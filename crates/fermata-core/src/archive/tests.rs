@@ -228,6 +228,33 @@ fn an_interrupted_channel_creation_can_be_retried() {
 }
 
 #[test]
+fn a_channel_folder_shows_its_name_and_id() {
+    let long = "가".repeat(100);
+    for (name, shown) in [
+        ("노래 채널", "노래 채널 "),
+        (r"a/b\..\c: live?", "a_b_.._c_ live_ "),
+        ("../escape", ".._escape "),
+        ("NUL.txt", "NUL.txt "),
+        ("  \t ", ""),
+        (long.as_str(), &format!("{} ", "가".repeat(40))),
+    ] {
+        let mut fixture = Fixture::new();
+        let channel = Channel::new(name, vec![]);
+        let id = channel.id();
+        indexed(
+            fixture
+                .archive
+                .create_channel(&channel, &mut fixture.workspace),
+        );
+        let fixture = fixture.reopen();
+        let entry = &fixture.archive.catalog().channels[&id];
+        assert_eq!(entry.folder, format!("channels/{shown}[{id}]"));
+        assert_eq!(entry.record.name, name);
+        assert_eq!(fixture.archive.catalog().problems, []);
+    }
+}
+
+#[test]
 fn a_partly_written_temporary_file_is_not_a_record() {
     let mut fixture = Fixture::new();
     let id = fixture.add_item("old", None);
@@ -400,7 +427,7 @@ fn an_invalid_channel_record_leaves_its_items_unowned() {
         );
         assert_eq!(
             catalog.problems[0].folders,
-            [format!("channels/{}", fixture.channel)]
+            [format!("channels/Creator [{}]", fixture.channel)]
         );
 
         indexed(

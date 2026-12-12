@@ -112,7 +112,8 @@ fn an_archive_recovers_its_index_and_moves_between_workspaces() {
     let original = folder(&archive, item.id());
     let item_files = contents(&original);
     let record = workspace.items().unwrap()[&item.id()].record.clone();
-    let moved_items = root.join(format!("channels/{}/items", second.id()));
+    let second_dir = root.join(&archive.catalog().channels[&second.id()].folder);
+    let moved_items = second_dir.join("items");
     fs::create_dir(&moved_items).unwrap();
     fs::rename(&original, moved_items.join("my favorite")).unwrap();
     let backup = dir.path().join("restored elsewhere");

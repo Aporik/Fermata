@@ -210,7 +210,7 @@ impl Archive {
         }
         self.verify_root()?;
 
-        let folder = format!("channels/{id}");
+        let folder = format!("channels/{}", channel_folder(channel));
         let dir = self.root.join(&folder);
         ensure_dir(&dir)?;
         self.reached(Step::Folder)?;
@@ -504,6 +504,29 @@ fn publish_media(dir: &Path, staged: &StagedMedia) -> Result<()> {
         .and_then(|file| file.sync_all())
         .at(&staged.path)?;
     publish(&staged.path, &target)
+}
+
+/// Names a new folder for people browsing the Archive. Nothing parses it or renames it later.
+fn channel_folder(channel: &Channel) -> String {
+    // Leaves room for an item path within the 260 characters that some Windows programs accept.
+    const NAME_CHARS: usize = 40;
+
+    let name: String = channel
+        .name
+        .trim()
+        .chars()
+        .take(NAME_CHARS)
+        .map(|c| {
+            if c.is_control() || r#"<>:"/\|?*"#.contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    format!("{} [{}]", name.trim_end(), channel.id())
+        .trim_start()
+        .to_owned()
 }
 
 fn temporary(name: &str) -> String {
