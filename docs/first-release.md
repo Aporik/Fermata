@@ -31,7 +31,7 @@ After changing the [Rust commands](../src-tauri/src/ipc/mod.rs), run `mise run b
 - [ ] Requires P02 and P03. Own `src/import/`, `crates/fermata-core/src/import/`, and `src-tauri/src/media/`.
 - [ ] Create a named local channel, copy in a supported file, and publish MKV or MKA with a representative version. Keep the source intact. Allow an existing YouTube ID when known.
 - [ ] An imported item opens in the external player without a network connection.
-- [ ] Unit check. Cover source collisions, duplicate external IDs, unsupported inputs, and cancellation.
+- [ ] Unit check. Cover source collisions, duplicate external IDs, unsupported inputs, and cancellation. Fail, rather than skip, when the media tool is missing. Verify that a debug build refuses any Archive other than `FERMATA_ARCHIVE`.
 - [ ] Live check. Import video and audio to a disposable Archive, cancel a second import, and restart. Play completed files and compare original hashes.
 - [ ] Performance check. Inspect the media tool trace. Fail if a compatible stream is re-encoded even once. Record bytes written and elapsed time.
 
@@ -40,7 +40,7 @@ After changing the [Rust commands](../src-tauri/src/ipc/mod.rs), run `mise run b
 - [ ] Requires P02. Own `crates/fermata-core/src/youtube/catalog/` and `tools/catalog-check/`.
 - [ ] Index RSS results first and then page through InnerTube lists. Merge by external ID. Store metadata-only entries and observed changes. Keep exact dates when newer observations are approximate.
 - [ ] A recent item appears before the historical scan ends. A second pass preserves one identity per item.
-- [ ] Unit check. Replay overlapping pages, a renamed video, changed thumbnails, interrupted pagination, and uncertain dates.
+- [ ] Unit check. Replay overlapping pages, a renamed video, changed thumbnails, interrupted pagination, an empty last page, and uncertain dates.
 - [ ] Live check. Run the catalog tool on a small public channel. Compare the resulting list with visible source entries, restart mid-scan, and inspect the Archive history.
 - [ ] Performance check. Trace request categories on first and repeat scans. Fail on any per-video detail request or statistics-only request during list discovery.
 
@@ -49,8 +49,8 @@ After changing the [Rust commands](../src-tauri/src/ipc/mod.rs), run `mise run b
 - [ ] Requires P03 and P05. Own `src/channels/`, `crates/fermata-core/src/channels/`, and `src-tauri/src/channels/`.
 - [ ] Register a channel by URL, prefill its editable name, and subscribe. Refresh recent items on launch and during foreground use. Allow linking another YouTube source. Show recent items, background progress, and approximate dates. Compare grouped dates with inline precision labels before choosing.
 - [ ] A user can browse a partial list and distinguish a known day from an estimate.
-- [ ] Unit check. Verify name overrides, linked sources, date precision, and duplicate registration.
-- [ ] Live check. Register a public channel, edit its name, attach another source, and restart. Confirm both sources appear under the chosen name without duplicate entries.
+- [ ] Unit check. Verify name overrides, linked sources, date precision, and duplicate registration. Order items from the same day by time when the time is known.
+- [ ] Live check. Register a public channel, edit its name, attach another source, and restart. Confirm both sources appear under the chosen name without duplicate entries. Confirm that the window responds during a channel scan. Run `mise run build` and confirm that the executable shows thumbnails, because its content security policy blocks remote images.
 - [ ] Performance check. Trace list requests when opening the same indexed view twice with refresh paused. Fail on any redundant discovery request caused by navigation.
 
 ## P07 · Save a selected video or audio track

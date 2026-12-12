@@ -35,4 +35,8 @@ jobs:
       - run: mise run check
       - if: steps.scope.outputs.full == 'true'
         run: mise run check:desktop
+      # The tempfile crate names its folders .tmp*.
+      - name: Tests leave no temporary folders
+        shell: bash
+        run: '! compgen -G "$(cygpath "$TEMP")/.tmp*"'
       - run: mise run check:ci

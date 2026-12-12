@@ -2,13 +2,17 @@ import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
 
-export function checkout(canonical, env = process.env) {
+export function checkoutHome(canonical, env = process.env) {
   const key = createHash("sha256")
     .update(process.platform === "win32" ? canonical.toLowerCase() : canonical)
     .digest("hex")
     .slice(0, 12);
   const cache = env.LOCALAPPDATA || env.XDG_CACHE_HOME || join(homedir(), ".cache");
-  const home = join(cache, "fm", key);
+  return { key, home: join(cache, "fm", key) };
+}
+
+export function checkout(canonical, env = process.env) {
+  const { key, home } = checkoutHome(canonical, env);
   const target = join(home, "t");
   for (const name of ["CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"]) {
     if (env[name] && relative(target, env[name])) {
