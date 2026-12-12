@@ -19,7 +19,7 @@ import { WatchPanel, type Queue } from "./watch-panel";
 const ranges = [
   { value: "all", label: "전체" },
   { value: "songs", label: "노래만", icon: "music" },
-  { value: "talk", label: "이야기만", icon: "talk" },
+  { value: "talk", label: "잡담만", icon: "talk" },
 ] as const;
 
 const queueNames = { video: "동영상", live: "라이브", short: "Shorts" };

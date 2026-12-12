@@ -46,11 +46,11 @@ const sorts = [
 const ranges = [
   { value: "all", label: "전체" },
   { value: "songs", label: "노래만", icon: "music" },
-  { value: "talk", label: "이야기만", icon: "talk" },
+  { value: "talk", label: "잡담만", icon: "talk" },
 ] as const;
 const tabs = [
   { value: "chat", label: "채팅" },
-  { value: "songs", label: "노래 목록" },
+  { value: "songs", label: "세트리스트" },
   { value: "memo", label: "메모" },
 ];
 

@@ -165,7 +165,7 @@ function Search() {
   return (
     <SearchField
       ref={(element) => (input = element)}
-      label="제목·채널·노래 검색"
+      label="제목·채널·세트리스트 검색"
       keys="Ctrl K"
       value={query()}
       onInput={setQuery}

@@ -33,7 +33,7 @@ export function WatchPanel(props: {
     ...(live()
       ? [
           { value: "chat", label: "채팅" },
-          { value: "songs", label: "노래 목록" },
+          { value: "songs", label: "세트리스트" },
         ]
       : []),
     { value: "queue", label: "재생목록" },
