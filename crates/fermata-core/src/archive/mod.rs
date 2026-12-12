@@ -1,0 +1,552 @@
+//! The portable Archive folder.
+//!
+//! ```text
+//! archive.json
+//! fermata.lock
+//! staging/<version-id>.mkv
+//! channels/<folder>/channel.json
+//! channels/<folder>/items/<folder>/item.json
+//! channels/<folder>/items/<folder>/<version-id>.mkv
+//! channels/<folder>/items/<folder>/history/000001.json
+//! ```
+//!
+//! Replacing `item.json` or `channel.json` commits a save. Everything before that step leaves the
+//! previous record readable. Nothing in this module deletes a file.
+
+mod record;
+mod scan;
+#[cfg(test)]
+mod tests;
+
+use std::fs::{self, File};
+use std::io::{self, ErrorKind, Write};
+use std::path::{Path, PathBuf};
+
+use crate::MediaKind;
+use crate::index::{self, Workspace};
+
+pub use record::{
+    ArchiveId, Channel, ChannelId, Item, ItemId, Provider, RecordError, SourceId, Version,
+    VersionId,
+};
+use record::{Marker, Record, parse, serialize};
+pub use scan::{Catalog, ChannelEntry, ItemEntry, Problem, ProblemKind};
+
+const LOCK: &str = "fermata.lock";
+
+/// The save did not complete. A previously saved record is still in place.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("{path}: {source}")]
+    Io { path: PathBuf, source: io::Error },
+    #[error("{0} is not a Fermata Archive")]
+    NotAnArchive(PathBuf),
+    #[error("{path} cannot be read: {source}")]
+    InvalidRecord { path: PathBuf, source: RecordError },
+    #[error("{0} already contains files")]
+    NotEmpty(PathBuf),
+    #[error("another Fermata instance is using {0}")]
+    InUse(PathBuf),
+    #[error("{0} now holds a different record. Scan the Archive again")]
+    Changed(PathBuf),
+    #[error("channel {0} is not in the Archive, or its record is ambiguous")]
+    UnknownChannel(ChannelId),
+    #[error("item {0} is not in the Archive, or its record or owner is ambiguous")]
+    UnknownItem(ItemId),
+    #[error("channel {0} already exists")]
+    ChannelExists(ChannelId),
+    #[error("item {0} already exists")]
+    ItemExists(ItemId),
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// The record is complete on disk in both cases.
+#[derive(Debug)]
+#[must_use]
+pub enum Saved {
+    Indexed,
+    /// The next save or [`Archive::reindex`] brings the whole index up to date.
+    IndexStale(index::Error),
+}
+
+/// A place to write one media file before it joins an item.
+#[derive(Debug)]
+pub struct StagedMedia {
+    version: Version,
+    path: PathBuf,
+}
+
+impl StagedMedia {
+    /// The caller writes the finished file here and closes it before saving the item.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn version(&self) -> Version {
+        self.version
+    }
+}
+
+/// The points at which an interruption leaves different files behind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    Folder,
+    Media,
+    RevisionWritten,
+    RevisionPublished,
+    RecordWritten,
+    RecordPublished,
+}
+
+/// An open Archive. The process holds an exclusive OS lock until this value is dropped.
+pub struct Archive {
+    root: PathBuf,
+    id: ArchiveId,
+    catalog: Catalog,
+    indexed: bool,
+    _lock: File,
+    #[cfg(test)]
+    interrupt: Option<Step>,
+}
+
+impl Archive {
+    /// Creates an Archive in a new or empty folder. The parent folder must exist.
+    pub fn create(root: impl AsRef<Path>) -> Result<Self> {
+        let root = absolute(root.as_ref())?;
+        ensure_dir(&root)?;
+        let channels = root.join("channels");
+        let marker_path = root.join(Marker::FILE);
+        // An interrupted creation leaves only these names and an empty channels folder.
+        for entry in fs::read_dir(&root).at(&root)? {
+            let name = entry.at(&root)?.file_name();
+            let resumable = name == LOCK
+                || name == temporary(Marker::FILE).as_str()
+                || (name == "channels" && is_empty(&channels)?);
+            if !resumable {
+                return Err(Error::NotEmpty(root));
+            }
+        }
+        let lock = lock(&root)?;
+        if marker_path.try_exists().at(&marker_path)? {
+            return Err(Error::NotEmpty(root));
+        }
+        ensure_dir(&channels)?;
+        let marker = Marker::new();
+        let temporary = root.join(temporary(Marker::FILE));
+        write_synced(&temporary, &serialize(&marker))?;
+        publish(&temporary, &marker_path)?;
+        Self::load(root, marker.id, lock)
+    }
+
+    /// Locks and scans an existing Archive. A missing root is an error, never an empty Archive.
+    pub fn open(root: impl AsRef<Path>) -> Result<Self> {
+        let root = absolute(root.as_ref())?;
+        fs::read_dir(&root).at(&root)?;
+        let id = read_marker(&root)?;
+        let lock = lock(&root)?;
+        Self::load(root, id, lock)
+    }
+
+    fn load(root: PathBuf, id: ArchiveId, lock: File) -> Result<Self> {
+        let mut archive = Self {
+            root,
+            id,
+            catalog: Catalog::default(),
+            indexed: false,
+            _lock: lock,
+            #[cfg(test)]
+            interrupt: None,
+        };
+        archive.rescan()?;
+        Ok(archive)
+    }
+
+    pub fn id(&self) -> ArchiveId {
+        self.id
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn catalog(&self) -> &Catalog {
+        &self.catalog
+    }
+
+    /// Reads every record again. Keeps the current catalog if the Archive goes away.
+    pub fn rescan(&mut self) -> Result<()> {
+        self.verify_root()?;
+        let catalog = scan::scan(&self.root).at(&self.root.join("channels"))?;
+        // A disconnection during the scan looks like many missing records.
+        self.verify_root()?;
+        self.catalog = catalog;
+        self.indexed = false;
+        Ok(())
+    }
+
+    /// Replaces the indexed rows with the current catalog. Does not read the Archive.
+    pub fn reindex(&mut self, workspace: &mut Workspace) -> index::Result<()> {
+        let result = workspace.rebuild(self.id, &self.catalog);
+        self.indexed = result.is_ok();
+        result
+    }
+
+    /// Saves a new channel. After an error, retry with the same `channel`.
+    pub fn create_channel(
+        &mut self,
+        channel: &Channel,
+        workspace: &mut Workspace,
+    ) -> Result<Saved> {
+        let id = channel.id();
+        if self.catalog.channels.contains_key(&id) || self.catalog.unresolved_channels.contains(&id)
+        {
+            return Err(Error::ChannelExists(id));
+        }
+        for source in channel.sources() {
+            if let Some(owner) = self.catalog.channel_by_source(source) {
+                return Err(Error::ChannelExists(owner));
+            }
+        }
+        self.verify_root()?;
+
+        let folder = format!("channels/{id}");
+        let dir = self.root.join(&folder);
+        ensure_dir(&dir)?;
+        self.reached(Step::Folder)?;
+        let previous = read_record::<Channel>(&dir, id)?.map(|(bytes, _)| bytes);
+        self.publish_record(&dir, channel, previous)?;
+
+        for source in channel.sources() {
+            self.catalog.channel_sources.insert(source.clone(), id);
+        }
+        let record = channel.clone();
+        self.catalog
+            .channels
+            .insert(id, ChannelEntry { folder, record });
+        Ok(self.index(workspace, |workspace, archive| {
+            workspace.save_channel(archive.id, &archive.catalog.channels[&id])
+        }))
+    }
+
+    /// Reserves a file on the Archive's volume. Scans ignore it until an item is saved with it.
+    pub fn stage_media(&self, kind: MediaKind) -> Result<StagedMedia> {
+        self.verify_root()?;
+        let staging = self.root.join("staging");
+        ensure_dir(&staging)?;
+        let version = Version {
+            id: VersionId::generate(),
+            kind,
+        };
+        let path = staging.join(version.file_name());
+        Ok(StagedMedia { version, path })
+    }
+
+    /// Saves a new item. After an error, retry with the same `item` and `media`.
+    pub fn create_item(
+        &mut self,
+        owner: ChannelId,
+        item: &Item,
+        media: Option<&StagedMedia>,
+        workspace: &mut Workspace,
+    ) -> Result<Saved> {
+        let id = item.id();
+        if self.catalog.items.contains_key(&id) || self.catalog.unresolved_items.contains(&id) {
+            return Err(Error::ItemExists(id));
+        }
+        if let Some(existing) = item
+            .source()
+            .and_then(|source| self.catalog.item_by_source(source))
+        {
+            return Err(Error::ItemExists(existing));
+        }
+        self.verify_root()?;
+        let channel = self
+            .catalog
+            .channels
+            .get(&owner)
+            .ok_or(Error::UnknownChannel(owner))?;
+        let channel_dir = self.root.join(&channel.folder);
+        if read_record::<Channel>(&channel_dir, owner)?.is_none() {
+            return Err(Error::Changed(channel_dir));
+        }
+
+        let folder = format!("{}/items/{id}", channel.folder);
+        ensure_dir(&channel_dir.join("items"))?;
+        ensure_dir(&self.root.join(&folder))?;
+        self.reached(Step::Folder)?;
+        self.save_item(owner, folder, item.clone(), media, workspace)
+    }
+
+    /// Edits the record as it is on disk and keeps the replaced record in `history`.
+    pub fn update_item(
+        &mut self,
+        id: ItemId,
+        media: Option<&StagedMedia>,
+        workspace: &mut Workspace,
+        edit: impl FnOnce(&mut Item),
+    ) -> Result<Saved> {
+        let entry = self.catalog.items.get(&id).ok_or(Error::UnknownItem(id))?;
+        let (owner, folder) = (entry.owner, entry.folder.clone());
+        self.verify_root()?;
+        let dir = self.root.join(&folder);
+        let (_, mut item) = read_record::<Item>(&dir, id)?.ok_or(Error::Changed(dir))?;
+        edit(&mut item);
+        self.save_item(owner, folder, item, media, workspace)
+    }
+
+    fn save_item(
+        &mut self,
+        owner: ChannelId,
+        folder: String,
+        mut record: Item,
+        media: Option<&StagedMedia>,
+        workspace: &mut Workspace,
+    ) -> Result<Saved> {
+        let id = record.id();
+        let dir = self.root.join(&folder);
+        let previous = read_record::<Item>(&dir, id)?.map(|(bytes, _)| bytes);
+        if let Some(staged) = media {
+            publish_media(&dir, staged)?;
+            self.reached(Step::Media)?;
+            record.add_version(staged.version);
+        }
+        self.publish_record(&dir, &record, previous)?;
+
+        if let Some(source) = record.source() {
+            self.catalog.item_sources.insert(source.clone(), id);
+        }
+        let entry = ItemEntry {
+            owner,
+            folder,
+            missing: scan::missing_media(&scan::file_names(&dir).unwrap_or_default(), &record),
+            record,
+        };
+        self.catalog.items.insert(id, entry);
+        Ok(self.index(workspace, |workspace, archive| {
+            workspace.save_item(archive.id, &archive.catalog.items[&id])
+        }))
+    }
+
+    /// Writes one row, or every row when an earlier write did not reach the index.
+    fn index(
+        &mut self,
+        workspace: &mut Workspace,
+        save_row: impl FnOnce(&mut Workspace, &Self) -> index::Result<()>,
+    ) -> Saved {
+        let result = if self.indexed {
+            save_row(workspace, self)
+        } else {
+            workspace.rebuild(self.id, &self.catalog)
+        };
+        self.indexed = result.is_ok();
+        match result {
+            Ok(()) => Saved::Indexed,
+            Err(error) => Saved::IndexStale(error),
+        }
+    }
+
+    fn publish_record<R: Record>(
+        &self,
+        dir: &Path,
+        record: &R,
+        previous: Option<Vec<u8>>,
+    ) -> Result<()> {
+        let bytes = serialize(record);
+        if let Some(previous) = previous {
+            if previous == bytes {
+                return Ok(());
+            }
+            self.keep_revision(&dir.join("history"), &previous)?;
+        }
+        let temporary = dir.join(temporary(R::FILE));
+        write_synced(&temporary, &bytes)?;
+        self.reached(Step::RecordWritten)?;
+        publish(&temporary, &dir.join(R::FILE))?;
+        self.reached(Step::RecordPublished)
+    }
+
+    /// Appends a replaced record, unless an interrupted save already did.
+    fn keep_revision(&self, history: &Path, bytes: &[u8]) -> Result<()> {
+        ensure_dir(history)?;
+        let mut last = 0;
+        for entry in fs::read_dir(history).at(history)? {
+            let path = entry.at(history)?.path();
+            let number = path.file_stem().and_then(|stem| stem.to_str());
+            if path
+                .extension()
+                .is_some_and(|extension| extension == "json")
+                && let Some(number) = number.and_then(|number| number.parse::<u32>().ok())
+            {
+                last = last.max(number);
+            }
+        }
+        let revision = |number: u32| history.join(format!("{number:06}.json"));
+        if last > 0 && fs::read(revision(last)).at(history)? == bytes {
+            return Ok(());
+        }
+        let temporary = history.join("revision.tmp");
+        write_synced(&temporary, bytes)?;
+        self.reached(Step::RevisionWritten)?;
+        publish(&temporary, &revision(last + 1))?;
+        self.reached(Step::RevisionPublished)
+    }
+
+    /// Detects a disconnected root and a different Archive at the same path.
+    fn verify_root(&self) -> Result<()> {
+        if read_marker(&self.root)? == self.id {
+            Ok(())
+        } else {
+            Err(Error::Changed(self.root.clone()))
+        }
+    }
+
+    #[cfg(test)]
+    fn reached(&self, step: Step) -> Result<()> {
+        if self.interrupt == Some(step) {
+            Err(io::Error::from(ErrorKind::Interrupted)).at(&self.root)
+        } else {
+            Ok(())
+        }
+    }
+
+    #[cfg(not(test))]
+    fn reached(&self, _: Step) -> Result<()> {
+        Ok(())
+    }
+}
+
+fn absolute(root: &Path) -> Result<PathBuf> {
+    std::path::absolute(root).at(root)
+}
+
+fn read_marker(root: &Path) -> Result<ArchiveId> {
+    let path = root.join(Marker::FILE);
+    match fs::read(&path) {
+        Ok(bytes) => parse::<Marker>(&bytes)
+            .map(|marker| marker.id)
+            .map_err(|source| Error::InvalidRecord { path, source }),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            Err(Error::NotAnArchive(root.to_owned()))
+        }
+        Err(error) => Err(error).at(&path),
+    }
+}
+
+/// Reads the record to replace. Refuses one that is damaged or belongs to another ID.
+fn read_record<R: Record>(dir: &Path, id: R::Id) -> Result<Option<(Vec<u8>, R)>> {
+    let path = dir.join(R::FILE);
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error).at(&path),
+    };
+    match parse::<R>(&bytes) {
+        Ok(record) if record.id() == id => Ok(Some((bytes, record))),
+        Ok(_) => Err(Error::Changed(path)),
+        Err(source) => Err(Error::InvalidRecord { path, source }),
+    }
+}
+
+/// Holds the lock until the file is closed. Backup tools can still copy the locked file.
+#[cfg(windows)]
+fn lock(root: &Path) -> Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    const FILE_SHARE_READ: u32 = 1;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+
+    let path = root.join(LOCK);
+    let result = File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .share_mode(FILE_SHARE_READ)
+        .open(&path);
+    match result {
+        Err(error) if error.raw_os_error() == Some(ERROR_SHARING_VIOLATION) => {
+            Err(Error::InUse(root.to_owned()))
+        }
+        result => result.at(&path),
+    }
+}
+
+#[cfg(not(windows))]
+fn lock(root: &Path) -> Result<File> {
+    use std::fs::TryLockError;
+
+    let path = root.join(LOCK);
+    let file = File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)
+        .at(&path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => Err(Error::InUse(root.to_owned())),
+        Err(TryLockError::Error(error)) => Err(error).at(&path),
+    }
+}
+
+fn publish_media(dir: &Path, staged: &StagedMedia) -> Result<()> {
+    let target = dir.join(staged.version.file_name());
+    let published = target.try_exists().at(&target)?;
+    if published && !staged.path.try_exists().at(&staged.path)? {
+        return Ok(());
+    }
+    if published {
+        return Err(Error::Changed(target));
+    }
+    File::options()
+        .write(true)
+        .open(&staged.path)
+        .and_then(|file| file.sync_all())
+        .at(&staged.path)?;
+    publish(&staged.path, &target)
+}
+
+fn temporary(name: &str) -> String {
+    format!("{name}.tmp")
+}
+
+fn write_synced(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut file = File::create(path).at(path)?;
+    file.write_all(bytes).at(path)?;
+    file.sync_all().at(path)
+}
+
+/// Moves a complete file to its final name within one volume.
+fn publish(from: &Path, to: &Path) -> Result<()> {
+    fs::rename(from, to).at(to)?;
+    #[cfg(unix)]
+    if let Some(dir) = to.parent() {
+        File::open(dir).and_then(|dir| dir.sync_all()).at(dir)?;
+    }
+    Ok(())
+}
+
+/// Creates one level only, so a vanished parent is an error.
+fn ensure_dir(dir: &Path) -> Result<()> {
+    match fs::create_dir(dir) {
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(()),
+        result => result.at(dir),
+    }
+}
+
+fn is_empty(dir: &Path) -> Result<bool> {
+    Ok(fs::read_dir(dir).at(dir)?.next().is_none())
+}
+
+trait At<T> {
+    fn at(self, path: &Path) -> Result<T>;
+}
+
+impl<T> At<T> for io::Result<T> {
+    fn at(self, path: &Path) -> Result<T> {
+        self.map_err(|source| Error::Io {
+            path: path.to_owned(),
+            source,
+        })
+    }
+}

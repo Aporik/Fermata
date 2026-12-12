@@ -1,0 +1,613 @@
+use std::fs;
+use std::path::PathBuf;
+
+use tempfile::TempDir;
+
+use super::*;
+
+struct Fixture {
+    dir: TempDir,
+    archive: Archive,
+    workspace: Workspace,
+    channel: ChannelId,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let mut archive = Archive::create(dir.path().join("archive")).unwrap();
+        let mut workspace = Workspace::open(dir.path().join("workspace.db")).unwrap();
+        let channel = Channel::new("Creator", vec![SourceId::youtube("UC-creator")]);
+        indexed(archive.create_channel(&channel, &mut workspace));
+        Self {
+            dir,
+            archive,
+            workspace,
+            channel: channel.id(),
+        }
+    }
+
+    fn add_item(&mut self, title: &str, source: Option<&str>) -> ItemId {
+        let item = Item::new(title, source.map(SourceId::youtube));
+        indexed(
+            self.archive
+                .create_item(self.channel, &item, None, &mut self.workspace),
+        );
+        item.id()
+    }
+
+    fn staged(&self, payload: &str) -> StagedMedia {
+        let staged = self.archive.stage_media(MediaKind::Video).unwrap();
+        fs::write(staged.path(), payload).unwrap();
+        staged
+    }
+
+    fn item_dir(&self, id: ItemId) -> PathBuf {
+        self.archive
+            .root()
+            .join(&self.archive.catalog().items[&id].folder)
+    }
+
+    fn channel_dir(&self) -> PathBuf {
+        self.archive
+            .root()
+            .join(&self.archive.catalog().channels[&self.channel].folder)
+    }
+
+    fn reopen(self) -> Self {
+        let Self {
+            dir,
+            archive,
+            workspace,
+            channel,
+        } = self;
+        let root = archive.root().to_owned();
+        drop(archive);
+        Self {
+            dir,
+            archive: Archive::open(root).unwrap(),
+            workspace,
+            channel,
+        }
+    }
+}
+
+fn indexed(result: Result<Saved>) {
+    assert!(matches!(result, Ok(Saved::Indexed)), "{result:?}");
+}
+
+fn file_count(dir: &Path) -> usize {
+    fs::read_dir(dir).map_or(0, Iterator::count)
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    fs::create_dir(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+#[test]
+fn an_interrupted_update_leaves_one_complete_record_and_can_be_retried() {
+    for step in [
+        Step::Media,
+        Step::RevisionWritten,
+        Step::RevisionPublished,
+        Step::RecordWritten,
+        Step::RecordPublished,
+    ] {
+        let mut fixture = Fixture::new();
+        let id = fixture.add_item("old", Some("video"));
+        let old_bytes = fs::read(fixture.item_dir(id).join("item.json")).unwrap();
+        let media = fixture.staged("payload");
+
+        fixture.archive.interrupt = Some(step);
+        let result =
+            fixture
+                .archive
+                .update_item(id, Some(&media), &mut fixture.workspace, |item| {
+                    item.title = "new".into();
+                });
+        assert!(result.is_err(), "{step:?}");
+        assert_eq!(fixture.workspace.items().unwrap()[&id].record.title, "old");
+
+        let mut fixture = fixture.reopen();
+        let committed = step == Step::RecordPublished;
+        let item = &fixture.archive.catalog().items[&id];
+        assert_eq!(item.record.title, if committed { "new" } else { "old" });
+        assert_eq!(item.record.versions().len(), usize::from(committed));
+        let unlisted = ProblemKind::UnlistedMedia(media.version().file_name());
+        let problems = &fixture.archive.catalog().problems;
+        assert_eq!(
+            problems.iter().any(|problem| problem.kind == unlisted),
+            !committed
+        );
+        assert_eq!(problems.len(), usize::from(!committed), "{step:?}");
+
+        indexed(
+            fixture
+                .archive
+                .update_item(id, Some(&media), &mut fixture.workspace, |item| {
+                    item.title = "new".into();
+                }),
+        );
+        let fixture = fixture.reopen();
+        let dir = fixture.item_dir(id);
+        let item = &fixture.archive.catalog().items[&id];
+        assert_eq!(item.record.title, "new");
+        assert_eq!(item.record.versions(), [media.version()]);
+        assert_eq!(item.record.representative(), Some(media.version().id));
+        assert_eq!(fixture.archive.catalog().problems, []);
+        assert_eq!(
+            fs::read_to_string(dir.join(media.version().file_name())).unwrap(),
+            "payload"
+        );
+        assert_eq!(file_count(&dir.join("history")), 1, "{step:?}");
+        assert_eq!(
+            fs::read(dir.join("history/000001.json")).unwrap(),
+            old_bytes
+        );
+    }
+}
+
+#[test]
+fn an_interrupted_creation_keeps_other_items_and_can_be_retried() {
+    for step in [
+        Step::Folder,
+        Step::Media,
+        Step::RecordWritten,
+        Step::RecordPublished,
+    ] {
+        let mut fixture = Fixture::new();
+        let earlier = fixture.add_item("earlier", None);
+        let media = fixture.staged("payload");
+        let item = Item::new("new", Some(SourceId::youtube("video")));
+        let create = |fixture: &mut Fixture| {
+            let (owner, workspace) = (fixture.channel, &mut fixture.workspace);
+            fixture
+                .archive
+                .create_item(owner, &item, Some(&media), workspace)
+        };
+
+        fixture.archive.interrupt = Some(step);
+        assert!(create(&mut fixture).is_err(), "{step:?}");
+        fixture.archive.interrupt = None;
+
+        let scanned = scan::scan(fixture.archive.root()).unwrap();
+        assert!(scanned.items.contains_key(&earlier));
+        if step == Step::RecordPublished {
+            assert_eq!(scanned.items[&item.id()].record.title, "new");
+            assert_eq!(scanned.problems, []);
+        } else {
+            assert!(!scanned.items.contains_key(&item.id()));
+            assert_eq!(scanned.problems.len(), 1);
+            assert_eq!(scanned.problems[0].kind, ProblemKind::MissingRecord);
+        }
+
+        indexed(create(&mut fixture));
+        let fixture = fixture.reopen();
+        assert_eq!(fixture.archive.catalog().items.len(), 2);
+        assert_eq!(fixture.archive.catalog().problems, []);
+        assert_eq!(
+            fixture.archive.catalog().items[&item.id()]
+                .record
+                .versions(),
+            [media.version()]
+        );
+    }
+}
+
+#[test]
+fn an_interrupted_channel_creation_can_be_retried() {
+    for step in [Step::Folder, Step::RecordWritten, Step::RecordPublished] {
+        let mut fixture = Fixture::new();
+        let channel = Channel::new("Second", vec![]);
+        fixture.archive.interrupt = Some(step);
+        assert!(
+            fixture
+                .archive
+                .create_channel(&channel, &mut fixture.workspace)
+                .is_err()
+        );
+        fixture.archive.interrupt = None;
+        indexed(
+            fixture
+                .archive
+                .create_channel(&channel, &mut fixture.workspace),
+        );
+        let fixture = fixture.reopen();
+        assert_eq!(fixture.archive.catalog().channels.len(), 2);
+        assert_eq!(fixture.archive.catalog().problems, []);
+    }
+}
+
+#[test]
+fn a_partly_written_temporary_file_is_not_a_record() {
+    let mut fixture = Fixture::new();
+    let id = fixture.add_item("old", None);
+    let dir = fixture.item_dir(id);
+    fs::create_dir(dir.join("history")).unwrap();
+    fs::write(dir.join("item.json.tmp"), "{\"format\":1,").unwrap();
+    fs::write(dir.join("history/revision.tmp"), "{").unwrap();
+
+    let mut fixture = fixture.reopen();
+    assert_eq!(fixture.archive.catalog().items[&id].record.title, "old");
+    assert_eq!(fixture.archive.catalog().problems, []);
+    for title in ["second", "third"] {
+        indexed(
+            fixture
+                .archive
+                .update_item(id, None, &mut fixture.workspace, |item| {
+                    item.title = title.into();
+                }),
+        );
+    }
+    let revision = |number: u32| {
+        let bytes = fs::read(dir.join(format!("history/{number:06}.json"))).unwrap();
+        parse::<Item>(&bytes).unwrap().title
+    };
+    assert_eq!([revision(1), revision(2)], ["old", "second"]);
+}
+
+#[test]
+fn a_failed_save_differs_from_a_stale_index() {
+    let mut fixture = Fixture::new();
+    let id = fixture.add_item("old", None);
+    let obstacle = fixture.item_dir(id).join("item.json.tmp");
+    let rename = |fixture: &mut Fixture, title: &str| {
+        fixture
+            .archive
+            .update_item(id, None, &mut fixture.workspace, |item| {
+                item.title = title.into();
+            })
+    };
+
+    fs::create_dir(&obstacle).unwrap();
+    assert!(matches!(
+        rename(&mut fixture, "lost"),
+        Err(Error::Io { .. })
+    ));
+    let on_disk = |fixture: &Fixture| {
+        scan::scan(fixture.archive.root()).unwrap().items[&id]
+            .record
+            .title
+            .clone()
+    };
+    assert_eq!(on_disk(&fixture), "old");
+    fs::remove_dir(&obstacle).unwrap();
+
+    let blocker = rusqlite::Connection::open(fixture.dir.path().join("workspace.db")).unwrap();
+    blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
+    fixture.workspace.fail_fast_when_blocked();
+    assert!(matches!(
+        rename(&mut fixture, "saved"),
+        Ok(Saved::IndexStale(index::Error::Database(_)))
+    ));
+    assert_eq!(on_disk(&fixture), "saved");
+    assert_eq!(fixture.workspace.items().unwrap()[&id].record.title, "old");
+    blocker.execute_batch("ROLLBACK").unwrap();
+
+    let other = fixture.add_item("other", None);
+    let rows = fixture.workspace.items().unwrap();
+    assert_eq!(rows[&id].record.title, "saved");
+    assert!(rows.contains_key(&other));
+}
+
+#[test]
+fn one_instance_holds_the_archive() {
+    let fixture = Fixture::new();
+    let root = fixture.archive.root().to_owned();
+    assert!(matches!(Archive::open(&root), Err(Error::InUse(_))));
+    drop(fixture.archive);
+    let first = Archive::open(&root).unwrap();
+    assert!(matches!(Archive::open(&root), Err(Error::InUse(_))));
+    drop(first);
+}
+
+#[test]
+fn creation_resumes_but_never_reuses_a_folder_with_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("archive");
+    fs::create_dir_all(root.join("channels")).unwrap();
+    fs::write(root.join("fermata.lock"), "").unwrap();
+    fs::write(root.join("archive.json.tmp"), "{").unwrap();
+    drop(Archive::create(&root).unwrap());
+    assert!(matches!(Archive::create(&root), Err(Error::NotEmpty(_))));
+
+    let photos = dir.path().join("photos");
+    fs::create_dir(&photos).unwrap();
+    fs::write(photos.join("family.jpg"), "photo").unwrap();
+    assert!(matches!(Archive::create(&photos), Err(Error::NotEmpty(_))));
+    assert_eq!(file_count(&photos), 1);
+
+    let disconnected = dir.path().join("disconnected/archive");
+    assert!(Archive::create(&disconnected).is_err());
+    assert!(!dir.path().join("disconnected").exists());
+}
+
+#[test]
+fn an_absent_root_is_not_an_empty_archive() {
+    let mut fixture = Fixture::new();
+    let id = fixture.add_item("kept", None);
+    let root = fixture.archive.root().to_owned();
+
+    let absent = fixture.dir.path().join("absent");
+    assert!(matches!(Archive::open(&absent), Err(Error::Io { .. })));
+    assert!(!absent.exists());
+    assert!(matches!(
+        Archive::open(fixture.dir.path()),
+        Err(Error::NotAnArchive(_))
+    ));
+    assert!(!fixture.dir.path().join("fermata.lock").exists());
+
+    let channels = root.join("channels");
+    let hidden = root.join("hidden");
+    fs::rename(&channels, &hidden).unwrap();
+    assert!(fixture.archive.rescan().is_err());
+    assert!(fixture.archive.catalog().items.contains_key(&id));
+    fs::rename(&hidden, &channels).unwrap();
+
+    fs::remove_file(root.join("archive.json")).unwrap();
+    assert!(fixture.archive.rescan().is_err());
+    assert!(fixture.archive.stage_media(MediaKind::Video).is_err());
+    assert!(!root.join("staging").exists());
+    assert!(fixture.archive.catalog().items.contains_key(&id));
+
+    fs::write(root.join("archive.json"), serialize(&Marker::new())).unwrap();
+    assert!(matches!(fixture.archive.rescan(), Err(Error::Changed(_))));
+    let channel = Channel::new("Wrong Archive", vec![]);
+    assert!(
+        fixture
+            .archive
+            .create_channel(&channel, &mut fixture.workspace)
+            .is_err()
+    );
+    assert_eq!(file_count(&channels), 1);
+}
+
+#[test]
+fn an_invalid_channel_record_leaves_its_items_unowned() {
+    for (contents, invalid) in [
+        (None, false),
+        (Some("{"), true),
+        (
+            Some(r#"{"format":2,"id":"6f2c1f3e-2f0a-4c53-9a55-0d6a1f0d7c11","name":"Future"}"#),
+            true,
+        ),
+    ] {
+        let mut fixture = Fixture::new();
+        fixture.add_item("stray", Some("video"));
+        let record = fixture.channel_dir().join("channel.json");
+        match contents {
+            None => fs::remove_file(&record).unwrap(),
+            Some(contents) => fs::write(&record, contents).unwrap(),
+        }
+        let other = Channel::new("Other", vec![]);
+
+        fixture.archive.rescan().unwrap();
+        let catalog = fixture.archive.catalog();
+        assert!(catalog.channels.is_empty() && catalog.items.is_empty());
+        assert_eq!(catalog.problems.len(), 1);
+        assert_eq!(
+            matches!(catalog.problems[0].kind, ProblemKind::InvalidRecord(_)),
+            invalid
+        );
+        assert_eq!(
+            catalog.problems[0].folders,
+            [format!("channels/{}", fixture.channel)]
+        );
+
+        indexed(
+            fixture
+                .archive
+                .create_channel(&other, &mut fixture.workspace),
+        );
+        let again = Item::new("again", Some(SourceId::youtube("video")));
+        assert!(matches!(
+            fixture
+                .archive
+                .create_item(other.id(), &again, None, &mut fixture.workspace),
+            Err(Error::ItemExists(_))
+        ));
+    }
+}
+
+#[test]
+fn ambiguous_identities_are_reported_and_never_overwritten() {
+    let mut fixture = Fixture::new();
+    let id = fixture.add_item("original", Some("video"));
+    let original = fixture.item_dir(id);
+    let copy = original.with_file_name("copy");
+    copy_tree(&original, &copy);
+
+    let mut fixture = fixture.reopen();
+    let problem = &fixture.archive.catalog().problems[0];
+    assert_eq!(problem.kind, ProblemKind::DuplicateItem(id));
+    assert_eq!(problem.folders.len(), 2);
+    assert!(fixture.archive.catalog().items.is_empty());
+    assert!(matches!(
+        fixture
+            .archive
+            .update_item(id, None, &mut fixture.workspace, |item| item.title.clear()),
+        Err(Error::UnknownItem(_))
+    ));
+    for dir in [&original, &copy] {
+        assert!(
+            fs::read_to_string(dir.join("item.json"))
+                .unwrap()
+                .contains("original")
+        );
+    }
+
+    let channel_copy = fixture.channel_dir().with_file_name("copy");
+    copy_tree(&fixture.channel_dir(), &channel_copy);
+    fixture.archive.rescan().unwrap();
+    let catalog = fixture.archive.catalog();
+    assert!(catalog.channels.is_empty());
+    assert!(
+        catalog
+            .problems
+            .iter()
+            .any(|problem| problem.kind == ProblemKind::DuplicateChannel(fixture.channel))
+    );
+    let item = Item::new("unowned", None);
+    assert!(matches!(
+        fixture
+            .archive
+            .create_item(fixture.channel, &item, None, &mut fixture.workspace),
+        Err(Error::UnknownChannel(_))
+    ));
+}
+
+#[test]
+fn a_record_swapped_after_the_scan_is_not_overwritten() {
+    let mut fixture = Fixture::new();
+    let first = fixture.add_item("first", None);
+    let second = fixture.add_item("second", None);
+    let record = fixture.item_dir(first).join("item.json");
+    let swapped = fs::read(fixture.item_dir(second).join("item.json")).unwrap();
+
+    for contents in [swapped.as_slice(), b"damaged"] {
+        fs::write(&record, contents).unwrap();
+        let result = fixture
+            .archive
+            .update_item(first, None, &mut fixture.workspace, |item| {
+                item.title = "overwritten".into();
+            });
+        assert!(matches!(
+            result,
+            Err(Error::Changed(_) | Error::InvalidRecord { .. })
+        ));
+        assert_eq!(fs::read(&record).unwrap(), contents);
+    }
+}
+
+#[test]
+fn external_ids_deduplicate_but_do_not_identify() {
+    let mut fixture = Fixture::new();
+    let first = fixture.add_item("first", Some("video"));
+    let second = fixture.add_item("second", Some("other"));
+    let repeated = Item::new("repeated", Some(SourceId::youtube("video")));
+    assert!(matches!(
+        fixture.archive.create_item(
+            fixture.channel,
+            &repeated,
+            None,
+            &mut fixture.workspace
+        ),
+        Err(Error::ItemExists(id)) if id == first
+    ));
+    let linked = Channel::new("Linked", vec![SourceId::youtube("UC-creator")]);
+    assert!(matches!(
+        fixture.archive.create_channel(&linked, &mut fixture.workspace),
+        Err(Error::ChannelExists(id)) if id == fixture.channel
+    ));
+
+    let record = fixture.item_dir(second).join("item.json");
+    let edited = fs::read_to_string(&record)
+        .unwrap()
+        .replace("other", "video");
+    fs::write(&record, edited).unwrap();
+    fixture.archive.rescan().unwrap();
+    let catalog = fixture.archive.catalog();
+    assert_eq!(catalog.items.len(), 2);
+    assert_eq!(catalog.problems.len(), 1);
+    assert_eq!(
+        catalog.problems[0].kind,
+        ProblemKind::DuplicateItemSource(SourceId::youtube("video"))
+    );
+}
+
+#[test]
+fn a_record_without_its_media_is_reported_as_incomplete() {
+    let mut fixture = Fixture::new();
+    let media = fixture.staged("payload");
+    let version = media.version();
+    let id = fixture.add_item("video", None);
+    indexed(
+        fixture
+            .archive
+            .update_item(id, Some(&media), &mut fixture.workspace, |_| {}),
+    );
+    fs::remove_file(fixture.item_dir(id).join(version.file_name())).unwrap();
+
+    fixture.archive.rescan().unwrap();
+    let catalog = fixture.archive.catalog();
+    assert_eq!(catalog.items[&id].missing, [version.id]);
+    assert_eq!(
+        catalog.problems[0].kind,
+        ProblemKind::MissingMedia(version.id)
+    );
+    fixture.archive.reindex(&mut fixture.workspace).unwrap();
+    assert_eq!(
+        fixture.workspace.items().unwrap(),
+        fixture.archive.catalog().items
+    );
+}
+
+#[test]
+fn format_1_records_stay_readable() {
+    let id = "6f2c1f3e-2f0a-4c53-9a55-0d6a1f0d7c11";
+    let version = "0b0f8f0e-93a5-4a0e-8d4b-0d9a5c0c9e22";
+    let channel = r#"{"format":1,"id":"6f2c1f3e-2f0a-4c53-9a55-0d6a1f0d7c11","name":"Creator",
+        "sources":[{"provider":"youtube","id":"UC1"},{"provider":"youtube","id":"UC2"}]}"#;
+    assert_eq!(
+        parse::<Channel>(channel.as_bytes())
+            .unwrap()
+            .sources()
+            .len(),
+        2
+    );
+
+    let metadata_only = format!(r#"{{"format":1,"id":"{id}","title":"Announced"}}"#);
+    let item = parse::<Item>(metadata_only.as_bytes()).unwrap();
+    assert_eq!(item.id().to_string(), id);
+    assert!(item.source().is_none() && item.versions().is_empty());
+
+    let with_media = |representative: &str| {
+        format!(
+            r#"{{"format":1,"id":"{id}","title":"Saved","source":{{"provider":"youtube","id":"v"}},
+            "versions":[{{"id":"{version}","kind":"audio"}}],"representative":"{representative}"}}"#
+        )
+    };
+    let item = parse::<Item>(with_media(version).as_bytes()).unwrap();
+    assert_eq!(item.versions()[0].file_name(), format!("{version}.mka"));
+    assert!(parse::<Item>(with_media(id).as_bytes()).is_err());
+
+    let unknown = metadata_only.replace("\"title\"", "\"owner\":\"x\",\"title\"");
+    assert!(parse::<Item>(unknown.as_bytes()).is_err());
+}
+
+/// An exclusive share mode makes any open for reading fail, so a scan that succeeds read nothing.
+#[cfg(windows)]
+#[test]
+fn a_scan_succeeds_while_media_payloads_cannot_be_opened() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let mut fixture = Fixture::new();
+    let media = fixture.staged("payload");
+    let id = fixture.add_item("video", None);
+    indexed(
+        fixture
+            .archive
+            .update_item(id, Some(&media), &mut fixture.workspace, |_| {}),
+    );
+    let payload = fixture.item_dir(id).join(media.version().file_name());
+    let exclusive = File::options()
+        .read(true)
+        .share_mode(0)
+        .open(&payload)
+        .unwrap();
+    assert!(fs::read(&payload).is_err());
+
+    fixture.archive.rescan().unwrap();
+    assert_eq!(fixture.archive.catalog().problems, []);
+    assert!(fixture.archive.catalog().items[&id].missing.is_empty());
+    drop(exclusive);
+}

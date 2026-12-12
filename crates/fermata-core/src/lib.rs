@@ -1,5 +1,12 @@
 #![forbid(unsafe_code)]
 
+pub mod archive;
+pub mod index;
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum MediaKind {
     Video,
     Audio,
