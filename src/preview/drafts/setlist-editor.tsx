@@ -140,7 +140,9 @@ function Correction(props: {
   let pane: HTMLElement | undefined;
   const setKind = (kind: Kind) => props.onChange({ song: kind === "song" });
   // Newer browsers return a promise here, which `onSettled` would take for a cleanup.
-  const showPane = () => void pane?.scrollIntoView({ block: "nearest" });
+  const showPane = () => {
+    pane?.scrollIntoView({ block: "nearest" });
+  };
   onSettled(showPane);
 
   /** Focuses the first control below the kind, which every step replaces. */
