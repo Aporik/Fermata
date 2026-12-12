@@ -3,9 +3,16 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   column-gap: 4px;
+
+  &[data-selected] .thumbnail {
+    border-radius: var(--radius-thumb);
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
 }
 
 .thumbnail {
+  position: relative;
   grid-column: 1 / -1;
 }
 
@@ -22,6 +29,27 @@
   -webkit-line-clamp: 2;
 }
 
+/* Covers the whole card, so a click anywhere opens or selects it. */
+.target {
+  text-align: start;
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: var(--radius-thumb);
+  }
+
+  &:focus-visible {
+    outline: none;
+
+    &::after {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+  }
+}
+
 .meta {
   display: flex;
   align-items: center;
@@ -30,4 +58,28 @@
   font-size: var(--text-meta);
   color: var(--fg-3);
   white-space: nowrap;
+}
+
+.menu {
+  position: relative;
+  margin: 7px -4px 0 0;
+}
+
+.mark {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--media-fg);
+  color: var(--media-fg);
+  background: var(--media-control);
+
+  .card[data-selected] & {
+    color: var(--brand-ink);
+    background: var(--brand-paper);
+  }
 }

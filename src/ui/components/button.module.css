@@ -128,6 +128,11 @@
   }
 }
 
+.button[data-active]:enabled {
+  color: var(--tone-fg);
+  background: color-mix(in oklch, var(--tone) 22%, var(--float-solid));
+}
+
 .button[data-pending] {
   color: transparent;
 

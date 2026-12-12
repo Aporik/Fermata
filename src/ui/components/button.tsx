@@ -33,9 +33,14 @@ export function Button(
 
 export function IconButton(
   props: Omit<ComponentProps<typeof Tooltip>, "class" | "style" | "children" | "render"> &
-    Look & { icon: IconName; shape?: "circle" | "tall" | "tool" | "player" },
+    Look & {
+      icon: IconName;
+      shape?: "circle" | "tall" | "tool" | "player";
+      /** Marks that what the button controls is switched on, such as a filter. */
+      active?: boolean;
+    },
 ) {
-  const rest = omit(props, "variant", "size", "icon", "shape");
+  const rest = omit(props, "variant", "size", "icon", "shape", "active");
   return (
     <Tooltip
       {...rest}
@@ -47,7 +52,8 @@ export function IconButton(
           data-variant={props.variant ?? "ghost"}
           data-size={props.size ?? "md"}
           data-shape={props.shape ?? "circle"}
-          data-tone={props.variant === "danger" ? "danger" : undefined}
+          data-active={props.active ? "" : undefined}
+          data-tone={props.active ? "info" : props.variant === "danger" ? "danger" : undefined}
           aria-label={props.label}
         >
           <Icon name={props.icon} size={iconSizes[props.shape ?? "circle"]} />
