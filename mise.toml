@@ -58,4 +58,8 @@ run = [
 
 [tasks."check:ci"]
 tools = { actionlint = "1.7.12", cargo-deny = "0.22.3" }
-run = ["actionlint", "cargo deny --locked check advisories licenses"]
+run = [
+  "node --test tools/dev/workflow.test.mjs",
+  "actionlint",
+  "cargo deny --locked check advisories licenses",
+]

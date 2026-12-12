@@ -2,7 +2,7 @@
 
 Ship a Windows app that saves a public YouTube video and a local file, searches offline, and restores both from an Archive backup. Keep the [feature map](roadmap.md) for intent. Code defines behavior. Replace each checklist item with a deterministic check where possible. Remove this plan after R1.
 
-Land P01 first. Start P02 (Archive) and P03 (UI) in parallel from that commit. Merge either when ready. Start P05 after P02 without waiting for P04. Follow the listed dependencies for the rest. Each change owns its matching tests and fixtures. Review interactions in P03, P04, and P06 through P09 with the user before merge.
+Start P02 (Archive) and P03 (UI) in parallel from the P01 commit. Merge either when ready. Start P05 after P02 without waiting for P04. Follow the listed dependencies for the rest. Each change owns its matching tests and fixtures. Review interactions in P03, P04, and P06 through P09 with the user before merge.
 
 ## Evidence
 
@@ -10,12 +10,9 @@ Use isolated profiles, disposable archives, and authorized media. Run the same p
 
 ## P01 · Development loop
 
-- [ ] Trunk. Own root manifests, lockfiles, CI, task definitions, `tools/dev/`, `src/`, `crates/fermata-core/`, and `src-tauri/` bootstrap. Provide a small shared fixture so P03 can run before the Archive exists.
-- [ ] Pin Node.js LTS, pnpm, Vite+, SolidJS 2, Rust, and Tauri 2. Use a local `vp` with its matching Vite alias. Enable type-aware checks. Keep the existing agent toolchain isolated.
-- [ ] Use `mise` as the task entry point. Run `check:ui` and `check:core` in parallel under `check`. Keep `check:desktop` explicit. Run local Vite+ checks and `pnpm run check:unused` in the UI task and CI. Use rustfmt, Clippy, cargo-nextest, and separate doctests.
-- [ ] Unit check. Derive short, distinct worktree targets, ports, profiles, and Archive paths. Reject another active checkout's target.
-- [ ] Live check. Launch two worktrees. Edit one and verify that only its window reloads. Discover tasks from JSON and verify that a failed child fails the aggregate command. Run without a custom shell profile.
-- [ ] Performance check. Require zero Cargo invocations for a UI edit and zero Tauri builds in core tests. Compare cold, warm, second-worktree, and concurrent runs. Record cache hits, link time, and lock waits. Test the existing sccache and lld-link settings before changing defaults.
+On Windows, install mise, rustup, MSVC Build Tools with the Windows SDK, and WebView2. From a reviewed checkout, run `mise trust`, `mise install`, then `mise run setup`. Use `mise run doctor` to see the active versions and checkout paths. Discover [tasks](../mise.toml) with `mise tasks ls --json`.
+
+Run `mise run dev:ui` for the [sample channel](../src/fixtures/channel.json) or `mise run dev` for the desktop window. Use `mise run check` during development. [Windows CI](../.github/workflows/check.yml) also runs `check:desktop` and `check:ci`. The [checkout tests](../tools/dev/checkout.test.mjs) and [workflow tests](../tools/dev/workflow.test.mjs) enforce isolation and failure handling.
 
 ## P02 · Archive recovery
 

@@ -5,10 +5,10 @@ version.workspace = true
 publish.workspace = true
 
 [build-dependencies]
-tauri-build = "=2.7.2"
+tauri-build = { version = "=2.7.2", features = [] }
 
 [dependencies]
-tauri = "=2.12.3"
+tauri = { version = "=2.12.3", features = [] }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

@@ -12,6 +12,9 @@
     ],
     "ignore": [
       ".agents/**"
+    ],
+    "ignoreBinaries": [
+      "mise"
     ]
   },
   "dependencies": {
