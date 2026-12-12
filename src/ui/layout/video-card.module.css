@@ -1,0 +1,33 @@
+.card {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 4px;
+}
+
+.thumbnail {
+  grid-column: 1 / -1;
+}
+
+.text {
+  margin-top: 8px;
+}
+
+.title {
+  display: -webkit-box;
+  overflow: hidden;
+  font-weight: 500;
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  font-size: var(--text-meta);
+  color: var(--fg-3);
+  white-space: nowrap;
+}

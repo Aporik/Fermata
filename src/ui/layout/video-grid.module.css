@@ -1,0 +1,47 @@
+.container {
+  container-type: inline-size;
+}
+
+.grid {
+  --columns: 2;
+  display: grid;
+  grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+  gap: 18px 14px;
+
+  &[data-shape="short"] {
+    --columns: 3;
+    gap: 16px 12px;
+  }
+}
+
+@container (width >= 600px) {
+  .grid {
+    --columns: 3;
+
+    &[data-shape="short"] {
+      --columns: 4;
+    }
+  }
+}
+
+@container (width >= 884px) {
+  .grid {
+    --columns: 4;
+
+    &[data-shape="short"] {
+      --columns: 5;
+    }
+  }
+}
+
+@container (width >= 1124px) {
+  .grid {
+    --columns: 5;
+    row-gap: 40px;
+
+    &[data-shape="short"] {
+      --columns: 6;
+      row-gap: 16px;
+    }
+  }
+}

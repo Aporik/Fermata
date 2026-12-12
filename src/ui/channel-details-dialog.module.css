@@ -1,0 +1,20 @@
+.facts {
+  margin-top: 16px;
+  font-variant-numeric: tabular-nums;
+
+  > div {
+    display: flex;
+    justify-content: space-between;
+    gap: 24px;
+    padding-block: 10px;
+    border-top: 1px solid var(--border);
+  }
+
+  dt {
+    color: var(--fg-2);
+  }
+
+  dd {
+    font-weight: 500;
+  }
+}
