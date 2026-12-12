@@ -1,0 +1,28 @@
+.bare {
+  flex: 1;
+  min-width: 0;
+  outline: none;
+  user-select: text;
+
+  &::placeholder {
+    color: var(--fg-3);
+  }
+}
+
+.item {
+  composes: item from "./menu.module.css";
+
+  > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+.description {
+  flex: 1;
+  margin-inline-start: auto;
+  font-size: var(--text-badge);
+  font-weight: 400;
+  text-align: end;
+  color: var(--fg-3);
+}

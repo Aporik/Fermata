@@ -3,11 +3,12 @@ import { DialogClose } from "@ui-sdk/solid/dialog";
 import { PopoverClose } from "@ui-sdk/solid/popover";
 import { Tabs, TabsPanel } from "@ui-sdk/solid/tabs";
 import { toast } from "@ui-sdk/solid/toast";
-import { createSignal, For } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import { Alert } from "../ui/components/alert";
 import { Avatar } from "../ui/components/avatar";
 import { BrandBadge, BrandMark } from "../ui/components/brand";
 import { Button, IconButton } from "../ui/components/button";
+import { Combobox } from "../ui/components/combobox";
 import { confirm, ConfirmDialog, Dialog } from "../ui/components/dialog";
 import { Empty } from "../ui/components/empty";
 import { Field, SearchField } from "../ui/components/field";
@@ -24,7 +25,7 @@ import {
   MenuSeparator,
   MenuSub,
 } from "../ui/components/menu";
-import { Popover } from "../ui/components/popover";
+import { Popover, PopoverItem, PopoverRadio, PopoverSwitch } from "../ui/components/popover";
 import { Progress } from "../ui/components/progress";
 import { GlassTabs, Segmented } from "../ui/components/segmented";
 import { Select } from "../ui/components/select";
@@ -32,6 +33,7 @@ import { Slider } from "../ui/components/slider";
 import { StatusChip, statuses, type Status } from "../ui/components/status";
 import { Switch } from "../ui/components/switch";
 import { Thumbnail } from "../ui/components/thumbnail";
+import { TimeField } from "../ui/components/time-field";
 import { ToastHost } from "../ui/components/toast";
 import { artwork } from "./artwork";
 import styles from "./gallery.module.css";
@@ -60,6 +62,9 @@ export function Gallery() {
   const [membersOnly, setMembersOnly] = createSignal(true);
   const [range, setRange] = createSignal<(typeof ranges)[number]["value"]>("all");
   const [automatic, setAutomatic] = createSignal(true);
+  const [sortPage, setSortPage] = createSignal(false);
+  const [found, setFound] = createSignal("");
+  const [time, setTime] = createSignal(192);
   const [query, setQuery] = createSignal("");
   const [seek, setSeek] = createSignal(80);
   const [volume, setVolume] = createSignal(60);
@@ -115,6 +120,9 @@ export function Gallery() {
           </Button>
           <Button variant="glass" icon="edit">
             편집
+          </Button>
+          <Button variant="glass" icon="fileText" count={3}>
+            원문
           </Button>
         </Row>
         <Row>
@@ -190,6 +198,34 @@ export function Gallery() {
                 </Button>
               )}
             />
+          </Popover>
+          <Popover
+            title={sortPage() ? "정렬" : "보기 설정"}
+            onBack={sortPage() ? () => setSortPage(false) : undefined}
+            onOpenChange={(open) => open && setSortPage(false)}
+            trigger={(trigger) => <Button {...trigger}>보기 설정</Button>}
+          >
+            <Show
+              when={sortPage()}
+              fallback={
+                <div>
+                  <PopoverSwitch
+                    icon="members"
+                    label="회원 전용"
+                    checked={membersOnly()}
+                    onChange={setMembersOnly}
+                  />
+                  <PopoverItem
+                    icon="filter"
+                    label="정렬"
+                    value={sorts.find((option) => option.value === sort())?.label}
+                    onSelect={() => setSortPage(true)}
+                  />
+                </div>
+              }
+            >
+              <PopoverRadio label="정렬" value={sort()} options={sorts} onChange={setSort} />
+            </Show>
           </Popover>
           <Select label="화질" value={quality()} options={sorts} onChange={setQuality} />
           <Select label="고정" value="newest" options={sorts} disabled onChange={() => {}} />
@@ -280,6 +316,27 @@ export function Gallery() {
 
       <Group title="입력">
         <SearchField label="제목과 채널 검색" keys="Ctrl K" value={query()} onInput={setQuery} />
+        <Combobox
+          label="정렬 찾기"
+          query={found()}
+          onQueryChange={setFound}
+          options={sorts}
+          onSelect={(value) => {
+            setSort(value);
+            setFound("");
+          }}
+          createLabel="새로 추가"
+          onCreate={() => setFound("")}
+        />
+        <Row>
+          <TimeField
+            label="시작 시간"
+            value={time()}
+            max={3600}
+            onChange={setTime}
+            presets={[{ icon: "reset", label: "원래 시간", seconds: 192 }]}
+          />
+        </Row>
         <Field
           label="채널 이름"
           defaultValue="느린오후 녹음실"

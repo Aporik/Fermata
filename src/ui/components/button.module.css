@@ -162,3 +162,16 @@
     rotate: 1turn;
   }
 }
+
+.count {
+  display: grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  margin-inline-end: -3px;
+  padding-inline: 5px;
+  border-radius: var(--radius-full);
+  font-size: var(--text-badge);
+  font-variant-numeric: tabular-nums;
+  background: var(--active);
+}

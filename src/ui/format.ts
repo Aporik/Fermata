@@ -10,6 +10,14 @@ export function formatDuration(totalSeconds: number) {
   return hours > 0 ? `${hours}시간 ${minutes}분` : `${minutes}분`;
 }
 
+/** Reads `3:07` or `1:10:05`. Anything else gives `undefined`. */
+export function parseClock(text: string) {
+  const match = /^(?:(\d+):)?([0-5]?\d):([0-5]\d)$/.exec(text.trim());
+  if (!match) return undefined;
+  const [, hours = "0", minutes, seconds] = match;
+  return Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds);
+}
+
 /** The length as a player shows it, such as `3:07` or `1:10:05`. */
 export function formatClock(totalSeconds: number) {
   const whole = Math.floor(totalSeconds);

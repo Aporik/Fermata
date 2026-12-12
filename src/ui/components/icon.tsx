@@ -1,5 +1,6 @@
 import drag from "remixicon/icons/Editor/draggable.svg?raw";
 import chevronDown from "remixicon/icons/Arrows/arrow-down-s-line.svg?raw";
+import chevronLeft from "remixicon/icons/Arrows/arrow-left-s-line.svg?raw";
 import chevronRight from "remixicon/icons/Arrows/arrow-right-s-line.svg?raw";
 import downloading from "remixicon/icons/Arrows/arrow-down-circle-line.svg?raw";
 import home from "remixicon/icons/Buildings/home-5-line.svg?raw";
@@ -15,8 +16,10 @@ import fileMissing from "remixicon/icons/Document/file-close-line.svg?raw";
 import fileText from "remixicon/icons/Document/file-text-line.svg?raw";
 import folder from "remixicon/icons/Document/folder-open-line.svg?raw";
 import link from "remixicon/icons/Editor/link.svg?raw";
+import unlink from "remixicon/icons/Editor/link-unlink-m.svg?raw";
 import translate from "remixicon/icons/Editor/translate-2.svg?raw";
 import tag from "remixicon/icons/Finance/price-tag-3-line.svg?raw";
+import position from "remixicon/icons/Map/map-pin-time-line.svg?raw";
 import youtube from "remixicon/icons/Logos/youtube-line.svg?raw";
 import capture from "remixicon/icons/Media/camera-line.svg?raw";
 import captions from "remixicon/icons/Media/closed-captioning-fill.svg?raw";
@@ -27,13 +30,16 @@ import pause from "remixicon/icons/Media/pause-large-fill.svg?raw";
 import play from "remixicon/icons/Media/play-fill.svg?raw";
 import playlist from "remixicon/icons/Media/play-list-2-line.svg?raw";
 import playlistAdd from "remixicon/icons/Media/play-list-add-line.svg?raw";
+import autoplay from "remixicon/icons/Media/play-circle-line.svg?raw";
 import record from "remixicon/icons/Media/record-circle-line.svg?raw";
 import repeat from "remixicon/icons/Media/repeat-2-line.svg?raw";
 import shuffle from "remixicon/icons/Media/shuffle-line.svg?raw";
 import previous from "remixicon/icons/Media/skip-back-fill.svg?raw";
+import speed from "remixicon/icons/Media/speed-up-line.svg?raw";
 import next from "remixicon/icons/Media/skip-forward-fill.svg?raw";
 import muted from "remixicon/icons/Media/volume-mute-fill.svg?raw";
 import volume from "remixicon/icons/Media/volume-up-fill.svg?raw";
+import glow from "remixicon/icons/Others/lightbulb-line.svg?raw";
 import key from "remixicon/icons/Others/key-2-line.svg?raw";
 import add from "remixicon/icons/System/add-line.svg?raw";
 import warning from "remixicon/icons/System/alert-line.svg?raw";
@@ -63,11 +69,13 @@ import styles from "./icon.module.css";
 
 export const icons = {
   add,
+  autoplay,
   calendar,
   captions,
   capture,
   check,
   chevronDown,
+  chevronLeft,
   chevronRight,
   clip,
   close,
@@ -81,6 +89,7 @@ export const icons = {
   filter,
   folder,
   fullscreen,
+  glow,
   hide,
   home,
   info,
@@ -105,6 +114,7 @@ export const icons = {
   play,
   playlist,
   playlistAdd,
+  position,
   previous,
   record,
   refresh,
@@ -115,10 +125,12 @@ export const icons = {
   select,
   settings,
   shuffle,
+  speed,
   tag,
   talk,
   translate,
   trash,
+  unlink,
   volume,
   waiting,
   warning,

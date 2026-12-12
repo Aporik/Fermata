@@ -13,9 +13,15 @@ interface Look {
 
 export function Button(
   props: Omit<BaseProps, "class" | "style" | "children"> &
-    Look & { icon?: IconName; trailingIcon?: IconName; children: JSX.Element },
+    Look & {
+      icon?: IconName;
+      trailingIcon?: IconName;
+      /** How many things the button opens. */
+      count?: number;
+      children: JSX.Element;
+    },
 ) {
-  const rest = omit(props, "variant", "size", "icon", "trailingIcon", "children");
+  const rest = omit(props, "variant", "size", "icon", "trailingIcon", "count", "children");
   return (
     <BaseButton
       {...rest}
@@ -26,6 +32,9 @@ export function Button(
     >
       <Show when={props.icon}>{(icon) => <Icon name={icon()} />}</Show>
       {props.children}
+      <Show when={props.count !== undefined}>
+        <span class={styles.count}>{props.count}</span>
+      </Show>
       <Show when={props.trailingIcon}>{(icon) => <Icon name={icon()} />}</Show>
     </BaseButton>
   );

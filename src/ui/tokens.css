@@ -64,6 +64,8 @@
   --float-blur: blur(24px) saturate(1.8);
   --control-bg: light-dark(rgb(230 232 236 / 70%), rgb(34 34 38 / 68%));
   --control-hover: light-dark(var(--float-solid), rgb(56 56 61 / 85%));
+  /* What a glass control opens. */
+  --float-pop: light-dark(rgb(255 255 255 / 92%), rgb(56 56 61 / 85%));
   --tabs-bg: light-dark(rgb(230 232 236 / 70%), rgb(26 26 30 / 55%));
   --tabs-blur: blur(14px) saturate(1.8);
   --tabs-thumb: light-dark(rgb(255 255 255 / 94%), rgb(255 255 255 / 12%));
@@ -208,6 +210,7 @@
   :root {
     --float-bg: var(--float-solid);
     --float-blur: none;
+    --float-pop: var(--float-solid);
     --control-bg: var(--float-solid);
     --control-hover: light-dark(#eeeff2, #38383d);
     --tabs-bg: var(--raised);
