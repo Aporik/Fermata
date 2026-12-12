@@ -21,6 +21,10 @@ run = [
   "node tools/dev/run.mjs paths",
 ]
 
+[tasks.clean]
+description = "Delete build and data folders of removed worktrees and of other clones"
+run = "node tools/dev/run.mjs clean"
+
 [tasks."dev:ui"]
 description = "Preview the sample channel without Cargo"
 run = "node tools/dev/run.mjs dev:ui"
