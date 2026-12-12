@@ -1,0 +1,57 @@
+import {
+  SegmentedControl,
+  SegmentedControlIndicator,
+  SegmentedControlItem,
+} from "@ui-sdk/solid/segmented-control";
+import { TabsIndicator, TabsList, TabsTab } from "@ui-sdk/solid/tabs";
+import { For, Show } from "solid-js";
+import { Icon, type IconName } from "./icon";
+import styles from "./segmented.module.css";
+
+interface Option<T extends string> {
+  value: T;
+  label: string;
+  icon?: IconName;
+}
+
+export function Segmented<T extends string>(props: {
+  label: string;
+  value: T;
+  options: Option<T>[];
+  onChange: (value: T) => void;
+}) {
+  return (
+    <SegmentedControl
+      class={styles.track}
+      aria-label={props.label}
+      value={props.value}
+      onValueChange={(value) => value && props.onChange(value as T)}
+    >
+      <SegmentedControlIndicator class={styles.thumb} />
+      <For each={props.options}>
+        {(option) => (
+          <SegmentedControlItem class={styles.item} value={option.value}>
+            <Show when={option.icon}>{(icon) => <Icon name={icon()} size={14} />}</Show>
+            {option.label}
+          </SegmentedControlItem>
+        )}
+      </For>
+    </SegmentedControl>
+  );
+}
+
+/** A tab list for content that scrolls below it. Render it inside UI SDK's `Tabs`. */
+export function GlassTabs(props: { label: string; tabs: Option<string>[] }) {
+  return (
+    <TabsList class={styles.glass} aria-label={props.label}>
+      <For each={props.tabs}>
+        {(tab) => (
+          <TabsTab class={styles.item} value={tab.value}>
+            {tab.label}
+          </TabsTab>
+        )}
+      </For>
+      <TabsIndicator class={styles.glassThumb} />
+    </TabsList>
+  );
+}

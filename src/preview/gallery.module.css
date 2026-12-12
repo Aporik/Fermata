@@ -43,3 +43,27 @@
     border-radius: var(--radius-sm);
   }
 }
+
+.form {
+  margin-top: 16px;
+}
+
+.glassDemo {
+  display: grid;
+  gap: 10px;
+}
+
+.player {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--radius-panel);
+  background: #000;
+}
+
+.thumbnails {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  align-items: start;
+  gap: 14px;
+}

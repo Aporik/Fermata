@@ -1,0 +1,19 @@
+.popover {
+  composes: surface from "./surface.module.css";
+  --list-height: var(--available-height);
+  border-radius: var(--radius-menu);
+  width: 280px;
+}
+
+.body {
+  display: grid;
+  gap: 10px;
+  max-height: var(--list-height);
+  overflow: auto;
+  padding: 12px;
+}
+
+.title {
+  font-size: var(--text-xs);
+  color: var(--fg-3);
+}

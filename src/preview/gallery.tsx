@@ -1,25 +1,91 @@
-import { For } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { DialogClose } from "@ui-sdk/solid/dialog";
+import { PopoverClose } from "@ui-sdk/solid/popover";
+import { Tabs, TabsPanel } from "@ui-sdk/solid/tabs";
+import { toast } from "@ui-sdk/solid/toast";
+import { createSignal, For } from "solid-js";
+import { Alert } from "../ui/components/alert";
+import { Avatar } from "../ui/components/avatar";
 import { BrandBadge, BrandMark } from "../ui/components/brand";
+import { Button, IconButton } from "../ui/components/button";
+import { confirm, ConfirmDialog, Dialog } from "../ui/components/dialog";
+import { Empty } from "../ui/components/empty";
+import { Field, SearchField } from "../ui/components/field";
+import { PageTitle, SectionHead } from "../ui/components/heading";
 import { Icon, icons, type IconName } from "../ui/components/icon";
+import { Kbd } from "../ui/components/kbd";
+import { LineTabs } from "../ui/components/line-tabs";
+import {
+  Menu,
+  MenuCheckbox,
+  MenuGroup,
+  MenuItem,
+  MenuRadio,
+  MenuSeparator,
+  MenuSub,
+} from "../ui/components/menu";
+import { Popover } from "../ui/components/popover";
+import { Progress } from "../ui/components/progress";
+import { GlassTabs, Segmented } from "../ui/components/segmented";
+import { Select } from "../ui/components/select";
+import { Slider } from "../ui/components/slider";
 import { StatusChip, statuses, type Status } from "../ui/components/status";
+import { Switch } from "../ui/components/switch";
+import { Thumbnail } from "../ui/components/thumbnail";
+import { ToastHost } from "../ui/components/toast";
+import { artwork } from "./artwork";
 import styles from "./gallery.module.css";
 
 const surfaces = ["--surface", "--raised", "--hover", "--active", "--press", "--primary"];
 const textSizes = ["--text-badge", "--text-xs", "--text-sm", "--text-base", "--text-xl"];
+const sorts = [
+  { value: "newest", label: "최신순" },
+  { value: "oldest", label: "오래된순" },
+  { value: "title", label: "제목순" },
+];
+const ranges = [
+  { value: "all", label: "전체" },
+  { value: "songs", label: "노래만", icon: "music" },
+  { value: "talk", label: "이야기만", icon: "talk" },
+] as const;
+const tabs = [
+  { value: "chat", label: "채팅" },
+  { value: "songs", label: "노래 목록" },
+  { value: "memo", label: "메모" },
+];
 
 export function Gallery() {
+  const [sort, setSort] = createSignal("newest");
+  const [quality, setQuality] = createSignal("title");
+  const [membersOnly, setMembersOnly] = createSignal(true);
+  const [range, setRange] = createSignal<(typeof ranges)[number]["value"]>("all");
+  const [automatic, setAutomatic] = createSignal(true);
+  const [query, setQuery] = createSignal("");
+  const [seek, setSeek] = createSignal(80);
+  const [volume, setVolume] = createSignal(60);
+  const [answer, setAnswer] = createSignal("아직 묻지 않았어요.");
+
+  async function ask() {
+    const agreed = await confirm({
+      title: "이 재생목록을 삭제할까요?",
+      description: "재생목록만 사라지고 영상은 그대로 남아요.",
+      confirmLabel: "삭제",
+      danger: true,
+    });
+    setAnswer(agreed ? "삭제를 골랐어요." : "취소했어요.");
+  }
+
   return (
     <main class={styles.gallery}>
-      <section class={styles.group}>
-        <h2>브랜드</h2>
-        <div class={styles.row}>
+      <Group title="브랜드">
+        <Row>
           <BrandBadge />
           <BrandMark size={48} />
-        </div>
-      </section>
-      <section class={styles.group}>
-        <h2>면과 글자</h2>
-        <div class={styles.row}>
+        </Row>
+      </Group>
+
+      <Group title="면과 글자">
+        <Row>
           <For each={surfaces}>
             {(token) => (
               <div class={styles.swatch}>
@@ -28,29 +94,289 @@ export function Gallery() {
               </div>
             )}
           </For>
-        </div>
+        </Row>
         <For each={textSizes}>
           {(token) => (
             <p style={{ "font-size": `var(${token})` }}>느린 오후 Fermata ひととき 0123</p>
           )}
         </For>
-      </section>
-      <section class={styles.group}>
-        <h2>아이콘</h2>
-        <div class={styles.row}>
-          <For each={Object.keys(icons) as IconName[]}>
-            {(name) => <Icon name={name} size={20} />}
+      </Group>
+
+      <Group title="버튼">
+        <Row>
+          <Button variant="primary" icon="add">
+            채널 추가
+          </Button>
+          <Button icon="refresh">새로 고침</Button>
+          <Button variant="outline">취소</Button>
+          <Button variant="ghost">건너뛰기</Button>
+          <Button variant="danger" icon="trash">
+            삭제
+          </Button>
+          <Button variant="glass" icon="edit">
+            편집
+          </Button>
+        </Row>
+        <Row>
+          <Button variant="primary" size="sm">
+            작게
+          </Button>
+          <Button size="lg" trailingIcon="chevronDown">
+            크게
+          </Button>
+          <Button disabled>비활성</Button>
+          <Button onClick={() => new Promise((resolve) => setTimeout(resolve, 2000))}>
+            2초 걸리는 일
+          </Button>
+        </Row>
+        <Row>
+          <IconButton icon="more" label="더 보기" />
+          <IconButton icon="filter" label="필터" variant="secondary" size="lg" />
+          <IconButton icon="close" label="닫기" variant="outline" size="sm" />
+          <IconButton icon="moreVertical" label="영상 메뉴" shape="tall" />
+          <IconButton icon="clip" label="클립" shape="tool" />
+          <IconButton icon="trash" label="삭제" variant="danger" />
+          <IconButton icon="download" label="다운로드" disabled />
+        </Row>
+      </Group>
+
+      <Group title="메뉴와 팝업">
+        <Row>
+          <Menu
+            trigger={(trigger) => (
+              <Button {...trigger} trailingIcon="chevronDown">
+                {sorts.find((option) => option.value === sort())?.label}
+              </Button>
+            )}
+          >
+            <MenuRadio value={sort()} options={sorts} onChange={setSort} />
+          </Menu>
+          <Menu
+            trigger={(trigger) => (
+              <IconButton {...trigger} icon="filter" label="필터" variant="secondary" />
+            )}
+          >
+            <MenuGroup label="필터">
+              <MenuCheckbox label="회원 전용" checked={membersOnly()} onChange={setMembersOnly} />
+            </MenuGroup>
+          </Menu>
+          <Menu trigger={(trigger) => <IconButton {...trigger} icon="more" label="영상 메뉴" />}>
+            <MenuItem icon="multiviewAdd">멀티뷰에 추가</MenuItem>
+            <MenuSub icon="playlistAdd" label="재생목록에 저장">
+              <MenuItem>비 오는 날</MenuItem>
+              <MenuItem>밤샘 작업</MenuItem>
+            </MenuSub>
+            <MenuItem icon="download" disabled>
+              다운로드
+            </MenuItem>
+            <MenuSeparator />
+            <MenuItem icon="trash" danger onSelect={ask}>
+              삭제
+            </MenuItem>
+          </Menu>
+          <Popover
+            title="새 재생목록"
+            trigger={(trigger) => (
+              <Button {...trigger} icon="add">
+                새 재생목록
+              </Button>
+            )}
+          >
+            <Field label="이름" placeholder="비 오는 날" />
+            <PopoverClose
+              render={(close) => (
+                <Button {...close} variant="primary">
+                  만들기
+                </Button>
+              )}
+            />
+          </Popover>
+          <Select label="화질" value={quality()} options={sorts} onChange={setQuality} />
+          <Select label="고정" value="newest" options={sorts} disabled onChange={() => {}} />
+        </Row>
+      </Group>
+
+      <Group title="대화상자와 알림">
+        <Row>
+          <Dialog
+            title="채널 추가"
+            description="채널 주소를 붙여 넣으면 이름과 최근 영상을 먼저 가져와요."
+            trigger={(trigger) => <Button {...trigger}>대화상자</Button>}
+            actions={
+              <>
+                <DialogClose
+                  render={(close) => (
+                    <Button {...close} variant="outline">
+                      취소
+                    </Button>
+                  )}
+                />
+                <DialogClose
+                  render={(close) => (
+                    <Button {...close} variant="primary">
+                      추가
+                    </Button>
+                  )}
+                />
+              </>
+            }
+          >
+            <div class={styles.form}>
+              <Field label="채널 주소" placeholder="https://www.youtube.com/@channel" />
+            </div>
+          </Dialog>
+          <Button variant="danger" onClick={ask}>
+            삭제 확인
+          </Button>
+          {answer()}
+        </Row>
+        <Row>
+          <Button
+            onClick={() =>
+              toast.success("재생목록에 저장했어요", {
+                description: "비 오는 날",
+                action: { label: "되돌리기", onAction: () => setAnswer("되돌렸어요.") },
+              })
+            }
+          >
+            저장 알림
+          </Button>
+          <Button onClick={() => toast.error("영상을 받지 못했어요")}>오류 알림</Button>
+        </Row>
+        <Alert
+          tone="warning"
+          title="로그인이 필요해요"
+          action={<Button variant="outline">로그인</Button>}
+        >
+          회원 전용 영상 한 개를 기다리고 있어요.
+        </Alert>
+        <Alert tone="danger" title="저장 공간에 연결할 수 없어요">
+          디스크를 다시 연결하면 이어서 저장해요.
+        </Alert>
+        <Alert tone="info" title="첫 목록을 모으고 있어요">
+          최근 영상부터 차례로 나타나요.
+        </Alert>
+      </Group>
+
+      <Group title="고르기">
+        <Row>
+          <Segmented label="재생 범위" value={range()} options={[...ranges]} onChange={setRange} />
+          <Switch label="자동 보존" checked={automatic()} onChange={setAutomatic} />
+          <Switch label="고정" checked disabled onChange={() => {}} />
+        </Row>
+        <Tabs defaultValue="chat">
+          <LineTabs label="선 탭" tabs={tabs} />
+          <For each={tabs}>
+            {(tab) => <TabsPanel value={tab.value}>{tab.label} 내용</TabsPanel>}
           </For>
+        </Tabs>
+        <Tabs defaultValue="chat" class={styles.glassDemo}>
+          <GlassTabs label="유리 탭" tabs={tabs} />
+          <For each={tabs}>
+            {(tab) => <TabsPanel value={tab.value}>{tab.label} 내용</TabsPanel>}
+          </For>
+        </Tabs>
+      </Group>
+
+      <Group title="입력">
+        <SearchField label="제목과 채널 검색" keys="Ctrl K" value={query()} onInput={setQuery} />
+        <Field
+          label="채널 이름"
+          defaultValue="느린오후 녹음실"
+          description="나만 보는 이름이에요."
+        />
+        <Field label="채널 주소" defaultValue="ftp://" error="YouTube 채널 주소를 넣어 주세요." />
+        <Field label="연결된 주소" defaultValue="youtube.com/@slow-afternoon" disabled />
+      </Group>
+
+      <Group title="진행과 재생">
+        <Progress label="영상 저장" value={42} />
+        <Progress label="목록 확인" value={null} />
+        <div class={styles.player}>
+          <Slider
+            kind="seek"
+            label="재생 위치"
+            value={seek()}
+            max={240}
+            format={(value) => `${value}초`}
+            onChange={setSeek}
+          />
+          <Slider
+            kind="volume"
+            label="음량"
+            value={volume()}
+            max={100}
+            format={(value) => `${value}%`}
+            onChange={setVolume}
+          />
         </div>
-      </section>
-      <section class={styles.group}>
-        <h2>상태</h2>
-        <div class={styles.row}>
+      </Group>
+
+      <Group title="상태">
+        <Row>
           <For each={Object.keys(statuses) as Status[]}>
             {(status) => <StatusChip status={status} />}
           </For>
+        </Row>
+        <Row>
+          단축키 <Kbd>Ctrl K</Kbd>
+        </Row>
+        <PageTitle action={<Button size="sm">동작</Button>}>페이지 제목</PageTitle>
+        <SectionHead count={3} action={<Button size="sm">모두 보기</Button>}>
+          섹션 제목
+        </SectionHead>
+      </Group>
+
+      <Group title="썸네일과 프로필">
+        <div class={styles.thumbnails}>
+          <Thumbnail image={artwork(1)} badge="42:18" watched={0.4} />
+          <Thumbnail badge="1:10:05" status="downloading" />
+          <Thumbnail image={artwork(2)} status="fileMissing" badge="3:20" />
+          <Thumbnail image={artwork(3)} status="recording" />
+          <Thumbnail shape="row" image={artwork(4)} />
+          <Thumbnail shape="compact" />
         </div>
-      </section>
+        <Row>
+          <Avatar name="느린오후 녹음실" size="sm" />
+          <Avatar name="물결다방" size="md" />
+          <Avatar name="Mokuyo" size="lg" />
+          <Avatar name="별밤" image={artwork(5)} size="lg" />
+        </Row>
+      </Group>
+
+      <Group title="빈 상태">
+        <Empty
+          icon="playlist"
+          title="재생목록이 없어요"
+          action={<Button variant="primary">새 재생목록</Button>}
+        >
+          마음에 드는 영상을 모아 이어서 볼 수 있어요.
+        </Empty>
+      </Group>
+
+      <Group title="아이콘">
+        <Row>
+          <For each={Object.keys(icons) as IconName[]}>
+            {(name) => <Icon name={name} size={20} />}
+          </For>
+        </Row>
+      </Group>
+
+      <ConfirmDialog />
+      <ToastHost />
     </main>
   );
+}
+
+function Group(props: { title: string; children: JSX.Element }) {
+  return (
+    <section class={styles.group}>
+      <h2>{props.title}</h2>
+      {props.children}
+    </section>
+  );
+}
+
+function Row(props: { children: JSX.Element }) {
+  return <div class={styles.row}>{props.children}</div>;
 }

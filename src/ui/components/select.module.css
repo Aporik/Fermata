@@ -1,0 +1,25 @@
+.field {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding-inline: 12px 10px;
+  border-radius: var(--radius-full);
+  font-weight: 500;
+  background: var(--active);
+  transition: background-color var(--dur-fast);
+
+  &:is(:hover:enabled, [aria-expanded="true"]) {
+    background: var(--press);
+  }
+
+  &:disabled {
+    opacity: 0.4;
+  }
+}

@@ -1,0 +1,31 @@
+.empty {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 10px;
+  padding: 48px 24px;
+  text-align: center;
+}
+
+.tile {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  margin-bottom: 4px;
+  border-radius: var(--radius-dialog);
+  color: var(--fg-2);
+  background: var(--active);
+}
+
+.title {
+  font-size: var(--text-xl);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.description {
+  max-width: 460px;
+  margin-bottom: 6px;
+  color: var(--fg-2);
+}

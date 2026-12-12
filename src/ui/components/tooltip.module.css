@@ -1,0 +1,14 @@
+.tooltip {
+  composes: surface from "./surface.module.css";
+  border-radius: var(--radius-lg);
+  max-width: 320px;
+  pointer-events: none;
+}
+
+.body {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 9px;
+  font-size: var(--text-meta);
+}

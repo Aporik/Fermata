@@ -1,0 +1,32 @@
+.page {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 34px;
+
+  > h1 {
+    font-size: var(--text-xl);
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+}
+
+.section {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+
+  > h2 {
+    font-size: var(--text-section);
+    font-weight: 600;
+  }
+
+  > :last-child:not(h2, .count) {
+    margin-inline-start: auto;
+  }
+}
+
+.count {
+  color: var(--fg-3);
+  font-variant-numeric: tabular-nums;
+}

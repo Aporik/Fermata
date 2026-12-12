@@ -1,0 +1,9 @@
+.kbd {
+  padding-inline: 5px;
+  border-radius: var(--radius-md);
+  box-shadow: inset 0 0 0 1px var(--border);
+  font: inherit;
+  font-size: var(--text-badge);
+  color: var(--fg-3);
+  white-space: nowrap;
+}

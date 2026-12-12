@@ -1,0 +1,50 @@
+.slider {
+  --thumb: 12px;
+  --track: 3px;
+
+  &[data-kind="seek"] {
+    --track: 4px;
+  }
+
+  &[data-kind="volume"] {
+    width: 64px;
+  }
+}
+
+.control {
+  display: flex;
+  align-items: center;
+  height: 16px;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.track {
+  width: 100%;
+  height: var(--track);
+  border-radius: var(--radius-full);
+  background: var(--media-track);
+}
+
+.indicator {
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: var(--media-fg);
+}
+
+.thumb {
+  width: var(--thumb);
+  height: var(--thumb);
+  border-radius: 50%;
+  background: var(--media-fg);
+  transition: scale var(--dur-fast) var(--ease-out);
+
+  &:has(:focus-visible) {
+    outline: 2px solid var(--media-fg);
+    outline-offset: 2px;
+  }
+}
+
+.slider[data-kind="seek"]:not(:hover, :focus-within, [data-dragging]) .thumb {
+  scale: 0.58;
+}

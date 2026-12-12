@@ -1,0 +1,41 @@
+.label {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.switch {
+  flex: none;
+  width: 34px;
+  height: 20px;
+  padding: 2px;
+  border-radius: var(--radius-full);
+  background: var(--scrollbar-hover);
+  cursor: pointer;
+  transition: background-color var(--dur-base) var(--ease-out);
+
+  &[data-checked] {
+    background: var(--primary);
+  }
+
+  &[data-disabled] {
+    opacity: 0.4;
+    cursor: default;
+  }
+}
+
+.thumb {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--brand-paper);
+  transition:
+    translate var(--dur-base) var(--ease-out),
+    background-color var(--dur-base) var(--ease-out);
+
+  &[data-checked] {
+    translate: 14px;
+    background: var(--primary-fg);
+  }
+}
