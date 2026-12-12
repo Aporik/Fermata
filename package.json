@@ -7,7 +7,12 @@
     "check:unused": "knip"
   },
   "knip": {
-    "ignoreFiles": [".agents/**"]
+    "entry": [
+      "tools/dev/*.test.mjs"
+    ],
+    "ignore": [
+      ".agents/**"
+    ]
   },
   "dependencies": {
     "@solidjs/web": "2.0.5",
@@ -15,6 +20,7 @@
   },
   "devDependencies": {
     "@solidjs/vite-plugin": "3.0.1",
+    "@tauri-apps/cli": "2.13.0",
     "knip": "6.55.0",
     "typescript": "7.0.2",
     "vite": "npm:@voidzero-dev/vite-plus-core@8.4.2000",

@@ -1,0 +1,12 @@
+[workspace]
+resolver = "3"
+members = ["crates/fermata-core", "src-tauri"]
+default-members = ["crates/fermata-core"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+publish = false
+
+[profile.dev]
+debug = "line-tables-only"

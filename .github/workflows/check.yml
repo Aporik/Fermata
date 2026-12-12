@@ -1,0 +1,21 @@
+name: Check
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@v5
+        with:
+          version: 2026.12.7
+      - run: mise run setup
+      - run: mise run check
+      - run: mise run check:desktop
+      - run: mise run check:ci

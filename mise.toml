@@ -1,0 +1,61 @@
+[tools]
+node = "26.13.0"
+pnpm = "12.29.0"
+cargo-nextest = "0.9.152"
+
+[tasks.setup]
+description = "Install locked frontend dependencies and prepare the Rust toolchain"
+run = ["pnpm install --frozen-lockfile --ignore-scripts", "rustup show active-toolchain"]
+
+[tasks.doctor]
+description = "Show active tools and checkout-specific paths"
+run = [
+  "node --version",
+  "pnpm --version",
+  "rustc --version",
+  "cargo nextest --version",
+  "node tools/dev/run.mjs paths",
+]
+
+[tasks."dev:ui"]
+description = "Preview the sample channel without Cargo"
+run = "node tools/dev/run.mjs dev:ui"
+
+[tasks.dev]
+description = "Start Vite and the desktop app"
+run = "node tools/dev/run.mjs dev"
+
+[tasks.build]
+description = "Build the release executable without an installer"
+run = "node tools/dev/run.mjs build"
+
+[tasks.check]
+description = "Run UI and core checks in parallel"
+depends = ["check:ui", "check:core"]
+
+[tasks."check:ui"]
+run = [
+  "pnpm exec vp check src vite.config.ts tools/dev",
+  "pnpm run check:unused",
+  "node --test tools/dev/checkout.test.mjs",
+]
+
+[tasks."check:core"]
+run = [
+  "node tools/dev/run.mjs core fmt -p fermata-core --check",
+  "node tools/dev/run.mjs core clippy --locked -p fermata-core --all-targets -- -D warnings",
+  "node tools/dev/run.mjs core nextest run --locked -p fermata-core",
+  "node tools/dev/run.mjs core test --locked -p fermata-core --doc",
+]
+
+[tasks."check:desktop"]
+run = [
+  "pnpm exec vp build",
+  "node tools/dev/run.mjs cargo fmt -p fermata --check",
+  "node tools/dev/run.mjs cargo clippy --locked -p fermata --all-targets -- -D warnings",
+  "node tools/dev/run.mjs cargo build --locked -p fermata --features custom-protocol",
+]
+
+[tasks."check:ci"]
+tools = { actionlint = "1.7.12", cargo-deny = "0.22.3" }
+run = ["actionlint", "cargo deny --locked check advisories licenses"]
