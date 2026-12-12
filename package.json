@@ -1,0 +1,14 @@
+{
+  "name": "fermata",
+  "private": true,
+  "packageManager": "pnpm@12.29.0",
+  "scripts": {
+    "check:unused": "knip"
+  },
+  "knip": {
+    "ignoreFiles": [".agents/**"]
+  },
+  "devDependencies": {
+    "knip": "6.55.0"
+  }
+}
