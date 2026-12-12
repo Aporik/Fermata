@@ -1,12 +1,27 @@
 # Fermata
 
-Fermata is a greenfield rewrite of Aporik/OshiArchive.
+Fermata is a greenfield rewrite of Aporik/OshiArchive, whose backend became too complex because it owned too much. Ask the user before Fermata takes on new recovery logic, synchronized state, or guarantees about files edited outside the app.
+
+Product decisions live in `docs/roadmap.md`. Read it before changing product behavior. When the user settles a decision, update its row under `Product decisions` in the same PR. Write exact names, formats, defaults, and exceptions. Put the reason in the PR description. Do not document what code or a test already shows.
+
+## Constraints
+
+- This repo is public and OshiArchive is private. Keep OshiArchive code, collected data, and personal information out of commits, PRs, and fixtures.
+- Build from OshiArchive's product descriptions, observed behavior, and reported failures. Do not open its source, patches, or tests while implementing.
+- Treat the local OshiArchive folder as read-only. It holds the only copy of some data.
+- Run the app and tests only against disposable Archives and Workspaces. Get the user's approval before touching real ones.
+- Until R1 ships, add no migrations or compatibility code for Workspace schemas or internal APIs. Delete what you replace.
 
 ## Git
 
 - Start each task on its own branch from `origin/main` and deliver it as one PR.
 - Locally, run only the checks for what you changed. CI runs the full suite, but skips `check:desktop` when only `.agents/`, `docs/`, or root Markdown files change.
+- Run `mise run check:archive` after changing `crates/fermata-core/src/archive/`. CI does not run it.
 - Merge your PR when checks pass. Get the user's approval first if it changes UI behavior, the Archive format, or a product decision.
+
+## UI
+
+Solid 2 differs from Solid 1 and React. Before writing UI code, read `node_modules/solid-js/skills/solid-2.0/SKILL.md` and the docs for the components you use in `node_modules/@ui-sdk/solid/docs/components/`.
 
 ## Browser checks
 
