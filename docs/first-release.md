@@ -12,7 +12,7 @@ Use isolated profiles, disposable archives, and authorized media. Run the same p
 
 On Windows, install mise, rustup, MSVC Build Tools with the Windows SDK, and WebView2. From a reviewed checkout, run `mise trust`, `mise install`, then `mise run setup`. Use `mise run doctor` to see the active versions and checkout paths. To keep build folders on another drive, set `FERMATA_DEV_HOME` to a folder there. Discover [tasks](../mise.toml) with `mise tasks ls --json`.
 
-Run `mise run dev:ui` for the [sample channel](../src/fixtures/channel.json) or `mise run dev` for the desktop window. Use `mise run check` during development. [Windows CI](../.github/workflows/check.yml) also runs `check:desktop` and `check:ci`. The [checkout tests](../tools/dev/checkout.test.mjs) and [workflow tests](../tools/dev/workflow.test.mjs) enforce isolation and failure handling.
+Run `mise run dev:ui` for the [screen drafts](../src/preview/drafts/app.tsx) or `mise run dev` for the desktop window. Use `mise run check` during development. [Windows CI](../.github/workflows/check.yml) also runs `check:desktop` and `check:ci`. The [checkout tests](../tools/dev/checkout.test.mjs) and [workflow tests](../tools/dev/workflow.test.mjs) enforce isolation and failure handling.
 
 ## P02 · Archive recovery
 
@@ -22,7 +22,7 @@ Opening an Archive needs write access and creates an empty `fermata.lock` when a
 
 ## P03 · UI preview and desktop boundary
 
-The [channel screen](../src/ui/channel-screen.tsx) accepts a [fixture](../src/preview/main.tsx) or a [desktop command](../src/desktop/main.tsx). Try `?variant=long-names`, `?variant=loading`, or `?variant=fails-once` in `dev:ui`. The [preview tests](../tools/dev/preview.test.mjs) reject desktop code at runtime.
+The [channel screen](../src/ui/channel-screen.tsx) accepts a [fixture](../src/preview/main.tsx) or a [desktop command](../src/desktop/main.tsx). `dev:ui` opens the screen drafts. Add `?variant=components` for the component gallery, or `sample`, `long-names`, `loading`, or `fails-once` for the channel screen. `?theme=light` and `?theme=dark` work everywhere. The [preview tests](../tools/dev/preview.test.mjs) reject desktop code at runtime.
 
 After changing the [Rust commands](../src-tauri/src/ipc/mod.rs), run `mise run bindings` and commit the [generated types](../src/desktop/bindings.ts). `check:desktop` checks for drift.
 

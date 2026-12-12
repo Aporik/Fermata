@@ -6,7 +6,7 @@ import { MenuItem, MenuSeparator, MenuSub } from "../../ui/components/menu";
 import { ownPlaylists, type Video } from "./fixtures";
 import { later } from "./later";
 
-/** The items every menu of a video shares, in the one order all of them use. */
+/** The items of every video menu. `children` add ways to take the video out of a list. */
 export function VideoMenuItems(props: { video: Video; children?: JSX.Element }) {
   return (
     <>
@@ -29,13 +29,13 @@ export function VideoMenuItems(props: { video: Video; children?: JSX.Element }) 
         YouTube에서 열기
       </MenuItem>
       <MenuSeparator />
-      {props.children}
       <MenuItem icon="people" onSelect={later}>
         함께한 채널 편집
       </MenuItem>
       <MenuItem icon="hide" onSelect={later}>
         목록에서 숨기기
       </MenuItem>
+      {props.children}
       <MenuItem icon="trash" danger onSelect={() => askToDelete(1)}>
         삭제
       </MenuItem>

@@ -22,6 +22,8 @@ Product decisions live in `docs/roadmap.md`. Read it before changing product beh
 
 ## UI
 
+Follow the [design rules](docs/design.md) and build screens from `src/ui/components/` and `src/ui/layout/`.
+
 Solid 2 differs from Solid 1 and React. Before writing UI code, read `node_modules/solid-js/skills/solid-2.0/SKILL.md` and the docs for the components you use in `node_modules/@ui-sdk/solid/docs/components/`.
 
 ## Browser checks

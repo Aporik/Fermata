@@ -26,7 +26,7 @@ description = "Delete build and data folders of removed worktrees and of other c
 run = "node tools/dev/run.mjs clean"
 
 [tasks."dev:ui"]
-description = "Preview the sample channel without Cargo"
+description = "Preview the screen drafts and components without Cargo"
 run = "node tools/dev/run.mjs dev:ui"
 
 [tasks.dev]
@@ -34,7 +34,7 @@ description = "Start Vite and the desktop app"
 run = "node tools/dev/run.mjs dev"
 
 [tasks."build:ui"]
-description = "Build the sample channel preview without Cargo"
+description = "Build the UI preview without Cargo"
 run = "pnpm exec vp build --mode preview"
 
 [tasks.bindings]
