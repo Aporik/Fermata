@@ -1,5 +1,3 @@
-@import "@ui-sdk/core/layer.css";
-
 :root {
   color-scheme: light dark;
   --ground: light-dark(#e6ecf2, #17233a);
@@ -10,7 +8,6 @@
   --surface: light-dark(#f6f9fc, #1f2d48);
   --scrim: light-dark(rgb(27 43 75 / 0.36), rgb(6 11 22 / 0.62));
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  font-family: Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
   line-height: 1.5;
   color: var(--ink);
   background: var(--ground);

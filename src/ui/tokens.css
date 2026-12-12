@@ -1,0 +1,232 @@
+/* Animated by floating surfaces. Children inherit them, so the glass can counter the scale. */
+@property --pop-o {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 1;
+}
+
+@property --pop-s {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 1;
+}
+
+:root {
+  color-scheme: light dark;
+
+  --backdrop:
+    linear-gradient(
+      light-dark(rgb(243 244 246 / 62%), rgb(25 25 27 / 78%)),
+      light-dark(rgb(243 244 246 / 62%), rgb(25 25 27 / 78%))
+    ),
+    radial-gradient(520px 420px at 0% 0%, light-dark(transparent, rgb(41 58 99)), transparent 70%),
+    radial-gradient(
+      420px 360px at 0% 100%,
+      light-dark(transparent, rgb(43 35 69)),
+      transparent 70%
+    ),
+    radial-gradient(
+      900px 500px at 100% 100%,
+      light-dark(transparent, rgb(52 40 80)),
+      transparent 65%
+    ),
+    radial-gradient(
+      1200px 600px at 20% 10%,
+      light-dark(rgb(179 201 255), transparent),
+      transparent 60%
+    ),
+    radial-gradient(
+      900px 500px at 90% 90%,
+      light-dark(rgb(239 197 241), transparent),
+      transparent 60%
+    ),
+    light-dark(rgb(221 229 247), rgb(26 26 28));
+  --surface: light-dark(#ffffff, #151517);
+  --raised: light-dark(#f7f8fa, #1f1f21);
+  --fg: light-dark(#1f1f22, #f9fafb);
+  --fg-2: light-dark(#5e5f66, #adb2b8);
+  --fg-3: light-dark(#717279, #8a8e95);
+  --border: light-dark(rgb(0 0 0 / 8%), rgb(255 255 255 / 8%));
+  --hover: light-dark(rgb(0 0 0 / 4%), rgb(255 255 255 / 6%));
+  --active: light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 8%));
+  --press: light-dark(rgb(0 0 0 / 9%), rgb(255 255 255 / 11%));
+  --primary: light-dark(#1f1f22, #f9fafb);
+  --primary-fg: light-dark(#fafafa, #151517);
+  --accent: light-dark(oklch(0.3 0.008 260), oklch(0.93 0.004 260));
+  --scrollbar: light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 11%));
+  --scrollbar-hover: light-dark(rgb(0 0 0 / 18%), rgb(255 255 255 / 22%));
+  --scrim: light-dark(rgb(0 0 0 / 25%), rgb(0 0 0 / 38%));
+  --brand-paper: #fff;
+  --brand-ink: #151517;
+
+  --float-bg: light-dark(rgb(252 252 253 / 80%), rgb(22 22 26 / 80%));
+  --float-solid: light-dark(#fcfcfd, #1c1c1f);
+  --float-blur: blur(24px) saturate(1.8);
+  --control-bg: light-dark(rgb(230 232 236 / 70%), rgb(34 34 38 / 68%));
+  --control-hover: light-dark(var(--float-solid), rgb(56 56 61 / 85%));
+  --tabs-bg: light-dark(rgb(230 232 236 / 70%), rgb(26 26 30 / 55%));
+  --tabs-blur: blur(14px) saturate(1.8);
+  --tabs-thumb: light-dark(rgb(255 255 255 / 94%), rgb(255 255 255 / 12%));
+  --segment-thumb: light-dark(#ffffff, rgb(255 255 255 / 13%));
+  /* Media overlays stay dark in both themes. */
+  --media-fg: #fff;
+  --media-track: rgb(255 255 255 / 25%);
+  --media-control: rgb(0 0 0 / 30%);
+  --media-badge: rgb(14 14 16 / 60%);
+  --media-badge-blur: blur(10px) saturate(1.5);
+
+  --shadow-panel:
+    0 0 0 1px light-dark(transparent, rgb(255 255 255 / 4%)),
+    0 1px 2px light-dark(rgb(0 0 0 / 4%), rgb(0 0 0 / 24%)),
+    0 4px 16px light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 18%));
+  --shadow-float:
+    0 0 0 1px light-dark(rgb(0 0 0 / 4%), rgb(255 255 255 / 10%)),
+    inset 0 1px 1px light-dark(transparent, rgb(255 255 255 / 5%)),
+    inset 0 -1px 1px light-dark(transparent, rgb(0 0 0 / 18%)),
+    inset 0 0 16px light-dark(transparent, rgb(255 255 255 / 3%)),
+    0 0 0 1px light-dark(transparent, rgb(0 0 0 / 40%)),
+    0 1px 2px light-dark(rgb(0 0 0 / 6%), transparent),
+    0 12px 32px -4px light-dark(rgb(0 0 0 / 14%), transparent),
+    0 16px 40px -6px light-dark(transparent, rgb(0 0 0 / 55%));
+  --shadow-tabs:
+    inset 0 0 0 0.5px light-dark(rgb(0 0 0 / 10%), rgb(255 255 255 / 12%)),
+    inset 0 1px 0 light-dark(rgb(255 255 255 / 50%), transparent),
+    inset 0 1px 1px light-dark(transparent, rgb(255 255 255 / 5%)),
+    inset 0 -1px 1px light-dark(transparent, rgb(0 0 0 / 18%)),
+    inset 0 0 16px light-dark(transparent, rgb(255 255 255 / 3%)),
+    0 0 0 1px light-dark(transparent, rgb(0 0 0 / 30%)),
+    0 10px 28px -12px light-dark(rgb(0 0 0 / 20%), transparent),
+    0 10px 28px -10px light-dark(transparent, rgb(0 0 0 / 55%)),
+    0 1px 3px light-dark(rgb(0 0 0 / 6%), transparent),
+    0 2px 6px -2px light-dark(transparent, rgb(0 0 0 / 40%));
+  --shadow-tabs-thumb:
+    0 0 0 0.5px light-dark(rgb(0 0 0 / 6%), transparent),
+    inset 0 0 0 0.5px light-dark(transparent, rgb(255 255 255 / 16%)),
+    inset 0 1px 1px light-dark(transparent, rgb(255 255 255 / 8%)),
+    inset 0 0 10px light-dark(transparent, rgb(255 255 255 / 4%)),
+    0 1px 2px light-dark(rgb(0 0 0 / 8%), transparent),
+    0 3px 10px -3px light-dark(rgb(0 0 0 / 12%), transparent),
+    0 2px 6px -1px light-dark(transparent, rgb(0 0 0 / 30%));
+  --shadow-segment-thumb: 0 1px 2px light-dark(rgb(0 0 0 / 10%), transparent);
+  --shadow-thumbnail: inset 0 0 0 1px rgb(255 255 255 / 6%);
+  --shadow-media-badge:
+    inset 0 0 0 0.5px rgb(255 255 255 / 16%), inset 0 1px 0 rgb(255 255 255 / 12%);
+  --shadow-brand: 0 0 0 1px light-dark(rgb(0 0 0 / 8%), transparent), 0 1px 2px rgb(0 0 0 / 10%);
+
+  --font: "Fermata Sans", "Segoe UI Emoji", sans-serif;
+  --text-badge: 11.5px;
+  --text-xs: 12px;
+  --text-meta: 12.5px;
+  --text-control: 13px;
+  --text-sm: 14px;
+  --text-section: 15px;
+  --text-base: 16px;
+  --text-dialog: 17px;
+  --text-lg: 18px;
+  --text-xl: 20px;
+
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-thumb: 10px;
+  --radius-panel: 12px;
+  --radius-menu: 14px;
+  --radius-dialog: 16px;
+  --radius-full: 999px;
+
+  --topbar: 48px;
+  --sidebar: 248px;
+  --sidebar-compact: 60px;
+  --content-max: 1300px;
+
+  --dur-fast: 120ms;
+  --dur-base: 180ms;
+  --dur-slow: 260ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-move: cubic-bezier(0.3, 0.7, 0.2, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --pop-enter: 0.96;
+  --pop-exit: 0.97;
+  --press-scale: 0.97;
+  --spin: 0.9s linear infinite;
+
+  --z-behind: -1;
+  --z-chrome: 10;
+  --z-sticky: 20;
+}
+
+/* --tone colors icons and dots (3:1 or more), --tone-fg colors text (4.5:1 or more). */
+[data-tone="live"] {
+  --tone: light-dark(oklch(0.575 0.18 27), oklch(0.585 0.18 27));
+  --tone-fg: light-dark(oklch(0.52 0.17 27), oklch(0.74 0.13 25));
+}
+
+[data-tone="danger"] {
+  --tone: light-dark(oklch(0.6 0.135 18), oklch(0.72 0.12 20));
+  --tone-fg: light-dark(oklch(0.52 0.13 18), oklch(0.76 0.1 20));
+}
+
+[data-tone="warning"] {
+  --tone: light-dark(oklch(0.67 0.11 62), oklch(0.82 0.11 78));
+  --tone-fg: light-dark(oklch(0.52 0.09 60), oklch(0.84 0.095 80));
+}
+
+[data-tone="success"] {
+  --tone: light-dark(oklch(0.63 0.1 155), oklch(0.76 0.105 155));
+  --tone-fg: light-dark(oklch(0.5 0.08 155), oklch(0.8 0.09 155));
+}
+
+[data-tone="info"] {
+  --tone: light-dark(oklch(0.6 0.11 255), oklch(0.74 0.1 255));
+  --tone-fg: light-dark(oklch(0.5 0.11 258), oklch(0.79 0.08 255));
+}
+
+[data-tone="progress"] {
+  --tone: var(--accent);
+  --tone-fg: var(--accent);
+}
+
+[data-tone="neutral"] {
+  --tone: light-dark(oklch(0.64 0.012 260), oklch(0.68 0.012 260));
+  --tone-fg: light-dark(oklch(0.5 0.012 260), oklch(0.74 0.012 260));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 1ms;
+    --dur-base: 1ms;
+    --dur-slow: 1ms;
+    --pop-enter: 1;
+    --pop-exit: 1;
+    --press-scale: 1;
+    --spin: 0s;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root {
+    --float-bg: var(--float-solid);
+    --float-blur: none;
+    --control-bg: var(--float-solid);
+    --control-hover: light-dark(#eeeff2, #38383d);
+    --tabs-bg: var(--raised);
+    --tabs-blur: none;
+    --media-control: rgb(0 0 0 / 72%);
+    --media-badge: rgb(14 14 16 / 82%);
+    --media-badge-blur: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --fg-2: light-dark(#46474d, #c4c8cd);
+    --fg-3: var(--fg-2);
+    --border: light-dark(rgb(0 0 0 / 22%), rgb(255 255 255 / 22%));
+    --scrollbar: light-dark(rgb(0 0 0 / 40%), rgb(255 255 255 / 45%));
+    --shadow-float:
+      0 0 0 1px light-dark(rgb(0 0 0 / 30%), rgb(255 255 255 / 35%)),
+      0 16px 40px -6px light-dark(rgb(0 0 0 / 14%), rgb(0 0 0 / 55%));
+    --shadow-media-badge: inset 0 0 0 1px rgb(255 255 255 / 45%);
+  }
+}

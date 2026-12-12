@@ -1,0 +1,45 @@
+.gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(460px, 100%), 1fr));
+  align-content: start;
+  gap: 16px;
+  height: 100%;
+  overflow: auto;
+  padding: 24px;
+  background: var(--surface);
+}
+
+.group {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+
+  > h2 {
+    font-size: var(--text-section);
+    font-weight: 600;
+  }
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.swatch {
+  display: grid;
+  gap: 4px;
+  width: 64px;
+  font-size: var(--text-badge);
+  color: var(--fg-2);
+
+  > div {
+    height: 40px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+  }
+}

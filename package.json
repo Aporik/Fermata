@@ -31,6 +31,7 @@
     "@tauri-apps/api": "2.12.5",
     "@ui-sdk/core": "0.1.0-beta.25",
     "@ui-sdk/solid": "0.1.0-beta.25",
+    "remixicon": "4.9.1",
     "solid-js": "2.0.5"
   },
   "devDependencies": {

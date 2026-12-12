@@ -1,0 +1,13 @@
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--text-meta);
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--tone-fg);
+
+  > [data-icon] {
+    color: var(--tone);
+  }
+}

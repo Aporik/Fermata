@@ -3,6 +3,7 @@ import type { ChannelDetails } from "../desktop/bindings";
 import { ChannelDetailsDialog } from "./channel-details-dialog";
 import type { ChannelSource } from "./channel-source";
 import { formatDate, formatDuration } from "./format";
+import "./style.css";
 
 export function ChannelScreen(props: { source: ChannelSource }) {
   return (

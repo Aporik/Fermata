@@ -1,4 +1,5 @@
+import { ChannelScreen } from "../ui/channel-screen";
 import { mount } from "../ui/mount";
 import { commands } from "./bindings";
 
-mount({ load: commands.sampleChannel });
+mount(() => <ChannelScreen source={{ load: commands.sampleChannel }} />);

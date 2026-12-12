@@ -1,8 +1,7 @@
 import { render } from "@solidjs/web";
-import { ChannelScreen } from "./channel-screen";
-import type { ChannelSource } from "./channel-source";
-import "./style.css";
+import type { JSX } from "@solidjs/web";
+import "./global.css";
 
-export function mount(source: ChannelSource) {
-  render(() => <ChannelScreen source={source} />, document.getElementById("root")!);
+export function mount(app: () => JSX.Element) {
+  render(app, document.getElementById("root")!);
 }

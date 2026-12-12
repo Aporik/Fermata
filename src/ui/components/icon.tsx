@@ -1,0 +1,140 @@
+import drag from "remixicon/icons/Editor/draggable.svg?raw";
+import chevronDown from "remixicon/icons/Arrows/arrow-down-s-line.svg?raw";
+import chevronRight from "remixicon/icons/Arrows/arrow-right-s-line.svg?raw";
+import downloading from "remixicon/icons/Arrows/arrow-down-circle-line.svg?raw";
+import home from "remixicon/icons/Buildings/home-5-line.svg?raw";
+import insights from "remixicon/icons/Business/bar-chart-2-line.svg?raw";
+import calendar from "remixicon/icons/Business/calendar-schedule-line.svg?raw";
+import talk from "remixicon/icons/Communication/chat-smile-2-line.svg?raw";
+import multiview from "remixicon/icons/Design/layout-grid-line.svg?raw";
+import panelRight from "remixicon/icons/Design/layout-right-line.svg?raw";
+import edit from "remixicon/icons/Design/pencil-line.svg?raw";
+import clip from "remixicon/icons/Design/scissors-cut-line.svg?raw";
+import maximize from "remixicon/icons/Design/square-line.svg?raw";
+import fileMissing from "remixicon/icons/Document/file-close-line.svg?raw";
+import fileText from "remixicon/icons/Document/file-text-line.svg?raw";
+import folder from "remixicon/icons/Document/folder-open-line.svg?raw";
+import link from "remixicon/icons/Editor/link.svg?raw";
+import translate from "remixicon/icons/Editor/translate-2.svg?raw";
+import tag from "remixicon/icons/Finance/price-tag-3-line.svg?raw";
+import youtube from "remixicon/icons/Logos/youtube-line.svg?raw";
+import capture from "remixicon/icons/Media/camera-line.svg?raw";
+import captions from "remixicon/icons/Media/closed-captioning-fill.svg?raw";
+import manage from "remixicon/icons/Media/equalizer-line.svg?raw";
+import fullscreen from "remixicon/icons/Media/fullscreen-line.svg?raw";
+import music from "remixicon/icons/Media/music-2-line.svg?raw";
+import pause from "remixicon/icons/Media/pause-large-fill.svg?raw";
+import play from "remixicon/icons/Media/play-fill.svg?raw";
+import playlist from "remixicon/icons/Media/play-list-2-line.svg?raw";
+import playlistAdd from "remixicon/icons/Media/play-list-add-line.svg?raw";
+import record from "remixicon/icons/Media/record-circle-line.svg?raw";
+import repeat from "remixicon/icons/Media/repeat-2-line.svg?raw";
+import shuffle from "remixicon/icons/Media/shuffle-line.svg?raw";
+import previous from "remixicon/icons/Media/skip-back-fill.svg?raw";
+import next from "remixicon/icons/Media/skip-forward-fill.svg?raw";
+import muted from "remixicon/icons/Media/volume-mute-fill.svg?raw";
+import volume from "remixicon/icons/Media/volume-up-fill.svg?raw";
+import key from "remixicon/icons/Others/key-2-line.svg?raw";
+import add from "remixicon/icons/System/add-line.svg?raw";
+import warning from "remixicon/icons/System/alert-line.svg?raw";
+import multiviewAdd from "remixicon/icons/System/apps-2-add-line.svg?raw";
+import saved from "remixicon/icons/System/checkbox-circle-line.svg?raw";
+import select from "remixicon/icons/System/checkbox-line.svg?raw";
+import check from "remixicon/icons/System/check-line.svg?raw";
+import close from "remixicon/icons/System/close-line.svg?raw";
+import trash from "remixicon/icons/System/delete-bin-line.svg?raw";
+import download from "remixicon/icons/System/download-2-line.svg?raw";
+import error from "remixicon/icons/System/error-warning-line.svg?raw";
+import hide from "remixicon/icons/System/eye-off-line.svg?raw";
+import filter from "remixicon/icons/System/filter-3-line.svg?raw";
+import info from "remixicon/icons/System/information-line.svg?raw";
+import loading from "remixicon/icons/System/loader-4-line.svg?raw";
+import moreVertical from "remixicon/icons/System/more-2-fill.svg?raw";
+import more from "remixicon/icons/System/more-fill.svg?raw";
+import refresh from "remixicon/icons/System/refresh-line.svg?raw";
+import reset from "remixicon/icons/System/reset-left-line.svg?raw";
+import search from "remixicon/icons/System/search-line.svg?raw";
+import settings from "remixicon/icons/System/settings-3-line.svg?raw";
+import members from "remixicon/icons/System/star-s-fill.svg?raw";
+import minimize from "remixicon/icons/System/subtract-line.svg?raw";
+import waiting from "remixicon/icons/System/time-line.svg?raw";
+import people from "remixicon/icons/User & Faces/team-line.svg?raw";
+import styles from "./icon.module.css";
+
+export const icons = {
+  add,
+  calendar,
+  captions,
+  capture,
+  check,
+  chevronDown,
+  chevronRight,
+  clip,
+  close,
+  download,
+  downloading,
+  drag,
+  edit,
+  error,
+  fileMissing,
+  fileText,
+  filter,
+  folder,
+  fullscreen,
+  hide,
+  home,
+  info,
+  insights,
+  key,
+  link,
+  loading,
+  manage,
+  maximize,
+  members,
+  minimize,
+  more,
+  moreVertical,
+  multiview,
+  multiviewAdd,
+  music,
+  muted,
+  next,
+  panelRight,
+  pause,
+  people,
+  play,
+  playlist,
+  playlistAdd,
+  previous,
+  record,
+  refresh,
+  repeat,
+  reset,
+  saved,
+  search,
+  select,
+  settings,
+  shuffle,
+  tag,
+  talk,
+  translate,
+  trash,
+  volume,
+  waiting,
+  warning,
+  youtube,
+};
+
+export type IconName = keyof typeof icons;
+
+export function Icon(props: { name: IconName; size?: number }) {
+  return (
+    <span
+      class={styles.icon}
+      data-icon={props.name}
+      style={{ width: `${props.size ?? 16}px` }}
+      innerHTML={icons[props.name]}
+      aria-hidden="true"
+    />
+  );
+}
