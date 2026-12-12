@@ -1,0 +1,97 @@
+:root {
+  color-scheme: light dark;
+  --ground: light-dark(#e6ecf2, #17233a);
+  --ink: light-dark(#1b2b4b, #e3eaf5);
+  --muted: light-dark(#4f5f7d, #a3b2cd);
+  --rule: light-dark(#c3cedc, #33445f);
+  --hold: light-dark(#3d5fc4, #93aefb);
+  font-family: Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
+  line-height: 1.5;
+  color: var(--ink);
+  background: var(--ground);
+}
+
+body,
+h1,
+h2,
+p,
+ul {
+  margin: 0;
+  padding: 0;
+}
+
+.channel {
+  box-sizing: border-box;
+  max-width: 44rem;
+  margin-inline: auto;
+  padding: clamp(3rem, 12vh, 7rem) 1.5rem 3rem;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.channel-header {
+  text-align: center;
+}
+
+.hold {
+  width: min(15rem, 60vw);
+  fill: var(--hold);
+}
+
+h1 {
+  margin-top: 1.25rem;
+  font-size: clamp(2rem, 7vw, 3.25rem);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.03em;
+}
+
+.channel-header p,
+.items p,
+.note {
+  color: var(--muted);
+}
+
+.channel-header p {
+  margin-top: 0.5rem;
+}
+
+.items {
+  margin-top: clamp(2.5rem, 8vh, 4.5rem);
+  list-style: none;
+}
+
+.items li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 2rem;
+  padding-block: 1.25rem;
+  border-top: 1px solid var(--rule);
+}
+
+h2 {
+  font-size: 1.1875rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.items p {
+  display: flex;
+  gap: 1.25rem;
+  font-size: 0.9375rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.note {
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--rule);
+  font-size: 0.875rem;
+}
+
+@media (max-width: 40rem) {
+  .items li {
+    flex-direction: column;
+  }
+}
