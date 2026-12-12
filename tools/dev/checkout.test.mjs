@@ -24,7 +24,7 @@ test("a long checkout path does not lengthen build or data paths", () => {
 test("clean deletes only the folders of checkouts that git no longer lists", (t) => {
   const cache = mkdtempSync(join(tmpdir(), "fermata-clean-"));
   t.after(() => rmSync(cache, { recursive: true }));
-  const env = { ...process.env, LOCALAPPDATA: cache };
+  const env = { ...process.env, FERMATA_DEV_HOME: cache };
   const { home } = checkoutHome(realpathSync.native("."), env);
   mkdirSync(join(home, "t"), { recursive: true });
   mkdirSync(join(cache, "fm/removed/t"), { recursive: true });

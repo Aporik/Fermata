@@ -7,7 +7,8 @@ export function checkoutHome(canonical, env = process.env) {
     .update(process.platform === "win32" ? canonical.toLowerCase() : canonical)
     .digest("hex")
     .slice(0, 12);
-  const cache = env.LOCALAPPDATA || env.XDG_CACHE_HOME || join(homedir(), ".cache");
+  const cache =
+    env.FERMATA_DEV_HOME || env.LOCALAPPDATA || env.XDG_CACHE_HOME || join(homedir(), ".cache");
   return { key, home: join(cache, "fm", key) };
 }
 
