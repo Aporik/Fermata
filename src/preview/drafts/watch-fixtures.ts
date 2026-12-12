@@ -27,11 +27,69 @@ export const description = [
   "앞부분은 신청곡, 뒷부분은 느긋한 이야기로 채웠어요. 소리가 작으면 이어폰을 써 보세요.",
 ];
 
-export const captions = [
-  "오늘은 조용한 노래를 많이 부를게요",
-  "창밖에 비가 오네요",
-  "천천히 시작해 볼까요",
-  "다음 곡은 조금 더 느려요",
+export const captionTracks = [
+  {
+    value: "ko",
+    label: "한국어",
+    lines: [
+      "오늘은 조용한 노래를 많이 부를게요",
+      "창밖에 비가 오네요",
+      "천천히 시작해 볼까요",
+      "다음 곡은 조금 더 느려요",
+    ],
+  },
+  {
+    value: "ja",
+    label: "日本語",
+    lines: [
+      "今日は静かな歌をたくさん歌いますね",
+      "外は雨が降っていますね",
+      "ゆっくり始めましょうか",
+      "次の曲はもう少しゆっくりです",
+    ],
+  },
+];
+
+/** Songs a setlist line can point to. */
+export const knownSongs = [
+  ...songs.map(({ title, artist }) => ({ title, artist })),
+  { title: "작은 우산", artist: "물결다방" },
+  { title: "창가의 화분", artist: "Mokuyo" },
+  { title: "さよなら電車", artist: "Mokuyo" },
+  { title: "Slow Lantern", artist: "Mokuyo" },
+];
+
+/** A line reads `time title / artist`. Without an artist it is not a song. */
+export const setlistTexts = [
+  {
+    source: "@slow-walker",
+    text: `타임라인 남겨요. 오늘도 좋았어요!
+
+0:00 인사
+3:12 창문을 두드리는 비 / 느린오후 녹음실
+8:45 ゆうがたの手紙 / 물결다방
+15:30 작은 등불 / 느린오후 녹음실
+23:40 막차가 지나간 뒤 / 물결다방
+28:30 신청곡 고르기
+33:05 이름을 잊은 자장가 / 별밤
+41:50 다음 겨울에도 / 느린오후 녹음실`,
+  },
+  {
+    source: "영상 챕터",
+    text: `0:00 시작
+3:12 창문을 두드리는 비
+8:45 ゆうがたの手紙
+15:30 작은 등불
+20:00 잡담
+41:50 마지막 곡`,
+  },
+  {
+    source: "@asagiri-note",
+    text: `3:14 창문을 두드리는 비 / 느린오후
+8:47 ゆうがたの手紙 / 물결다방
+15:33 작은 등불 / 느린오후
+33:08 さざなみワルツ / 느린오후`,
+  },
 ];
 
 export interface ChatMessage {

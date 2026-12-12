@@ -4,6 +4,8 @@
   overflow: hidden;
   aspect-ratio: 16 / 9;
   border-radius: var(--radius-panel);
+  /* What opens over the picture stays dark too. */
+  color-scheme: dark;
   color: var(--media-fg);
   background: #000;
   container-type: inline-size;

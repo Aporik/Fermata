@@ -1,0 +1,19 @@
+.speed {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+}
+
+.value {
+  font-size: var(--text-xl);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.steps {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  justify-self: stretch;
+  gap: 12px;
+}

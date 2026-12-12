@@ -11,6 +11,7 @@ import { later } from "./later";
 import { createPlayback, type Playback } from "./playback";
 import { Player } from "./player";
 import { href, navigate } from "./route";
+import { createSetlists } from "./setlists";
 import { PlaylistItems, VideoMenuItems } from "./video-menu";
 import { description, songs } from "./watch-fixtures";
 import styles from "./watch-page.module.css";
@@ -49,6 +50,7 @@ export function WatchPage(props: { video: Video; playlist?: string }) {
     Math.floor(props.video.durationSeconds * (props.video.watched ?? 0)),
     videoSongs(),
   );
+  const setlists = createSetlists();
   const [panelOpen, setPanelOpen] = createSignal(true);
 
   /** Opens the video `step` places away in the queue, when there is one. */
@@ -95,7 +97,7 @@ export function WatchPage(props: { video: Video; playlist?: string }) {
                 video={props.video}
                 queue={queue()}
                 playback={playback}
-                songs={videoSongs()}
+                setlists={setlists}
               />
             </div>
           </Show>

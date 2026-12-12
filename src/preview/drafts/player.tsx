@@ -1,18 +1,11 @@
 import { createSignal, For, onSettled, Show } from "solid-js";
 import { IconButton } from "../../ui/components/button";
-import { Menu, MenuGroup, MenuRadio, MenuSeparator, MenuSub } from "../../ui/components/menu";
 import { Slider } from "../../ui/components/slider";
 import { formatClock } from "../../ui/format";
 import type { Playback } from "./playback";
+import { formatSpeed, PlayerSettings } from "./player-settings";
 import styles from "./player.module.css";
-import { captions, type Song } from "./watch-fixtures";
-
-const speeds = ["0.75", "1", "1.25", "1.5"].map((value) => ({ value, label: `${value}배` }));
-const qualities = [
-  { value: "1080", label: "1080p" },
-  { value: "720", label: "720p" },
-  { value: "audio", label: "소리만" },
-];
+import { captionTracks, type Song } from "./watch-fixtures";
 
 /** The controls of a player over a still picture. `playback` is a clock without media. */
 export function Player(props: {
@@ -25,13 +18,18 @@ export function Player(props: {
   panelOpen: boolean;
   onTogglePanel: () => void;
 }) {
-  const { position, duration, playing, seek, toggle } = props.playback;
+  const { position, duration, playing, speed, seek, toggle } = props.playback;
   const [volume, setVolume] = createSignal(70);
   const [muted, setMuted] = createSignal(false);
   const [captionsOn, setCaptionsOn] = createSignal(true);
-  const [speed, setSpeed] = createSignal("1");
-  const [quality, setQuality] = createSignal("1080");
+  const [language, setLanguage] = createSignal("ko");
+  const [row, setRow] = createSignal<HTMLElement>();
   let player: HTMLElement | undefined;
+
+  const caption = () => {
+    const lines = captionTracks.find((track) => track.value === language())?.lines ?? [];
+    return lines[Math.floor(position() / 4) % lines.length];
+  };
 
   onSettled(() => {
     const shortcut = (event: KeyboardEvent) => {
@@ -57,7 +55,7 @@ export function Player(props: {
       {/* The play button does the same for the keyboard. */}
       <div class={styles.surface} onClick={toggle} />
       <Show when={captionsOn()}>
-        <p class={styles.caption}>{captions[Math.floor(position() / 4) % captions.length]}</p>
+        <p class={styles.caption}>{caption()}</p>
       </Show>
       <div class={styles.controls}>
         <div class={styles.seek}>
@@ -81,7 +79,7 @@ export function Player(props: {
             onChange={seek}
           />
         </div>
-        <div class={styles.row}>
+        <div class={styles.row} ref={setRow}>
           <div class={styles.group}>
             <span class={styles.roomy}>
               <IconButton
@@ -133,6 +131,9 @@ export function Player(props: {
           </div>
           <p class={[styles.group, styles.time]}>
             {formatClock(position())} <span>/ {formatClock(duration)}</span>
+            <Show when={speed() !== 100}>
+              <span>· {formatSpeed(speed())}</span>
+            </Show>
           </p>
           <div class={[styles.group, styles.end]}>
             <IconButton
@@ -142,20 +143,15 @@ export function Player(props: {
               aria-pressed={captionsOn() ? "true" : "false"}
               onClick={() => setCaptionsOn(!captionsOn())}
             />
-            <Menu
-              align="end"
-              trigger={(trigger) => (
-                <IconButton {...trigger} icon="settings" label="재생 설정" shape="player" />
-              )}
-            >
-              <MenuGroup label="속도">
-                <MenuRadio value={speed()} options={speeds} onChange={setSpeed} />
-              </MenuGroup>
-              <MenuSeparator />
-              <MenuSub icon="manage" label="화질">
-                <MenuRadio value={quality()} options={qualities} onChange={setQuality} />
-              </MenuSub>
-            </Menu>
+            <PlayerSettings
+              anchor={row()}
+              playback={props.playback}
+              language={language()}
+              onLanguageChange={(value) => {
+                setLanguage(value);
+                setCaptionsOn(true);
+              }}
+            />
             <span class={styles.roomy}>
               <IconButton
                 icon="panelRight"

@@ -1,0 +1,24 @@
+.write {
+  display: grid;
+  margin-top: 8px;
+}
+
+.text {
+  max-height: 280px;
+  overflow: auto;
+  font-size: var(--text-control);
+  line-height: 1.65;
+  white-space: pre-wrap;
+  user-select: text;
+
+  > button {
+    border-radius: var(--radius-sm);
+    font-variant-numeric: tabular-nums;
+    color: var(--fg-2);
+
+    &:hover {
+      color: var(--fg);
+      background: var(--active);
+    }
+  }
+}

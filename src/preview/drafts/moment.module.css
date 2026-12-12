@@ -1,0 +1,80 @@
+.moments {
+  display: grid;
+  gap: 2px;
+  padding-top: 4px;
+}
+
+.moment {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 50px;
+  padding: 6px 10px 6px 6px;
+  border-radius: var(--radius-lg);
+  font-size: var(--text-control);
+  text-align: start;
+
+  &:hover {
+    background: var(--hover);
+  }
+
+  &[aria-current] {
+    background: var(--active);
+  }
+
+  &[data-dim] {
+    min-height: 34px;
+    color: var(--fg-3);
+  }
+
+  &:focus-visible {
+    outline-offset: -2px;
+  }
+}
+
+.lead {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  font-size: var(--text-badge);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-3);
+
+  [aria-current] > & {
+    color: var(--fg);
+  }
+}
+
+.text {
+  flex: 1;
+  min-width: 0;
+}
+
+.title,
+.artist {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.title {
+  font-weight: 500;
+
+  [data-dim] & {
+    font-weight: 400;
+  }
+}
+
+.artist,
+.at {
+  font-size: var(--text-badge);
+  color: var(--fg-3);
+}
+
+.at {
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}

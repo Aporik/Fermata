@@ -27,9 +27,14 @@
     margin-top: 49px;
   }
 
-  /* Leaves room for the floating button. */
+  /* Leaves room for the floating buttons. */
   &:has(> .create) {
     padding-bottom: 60px;
+    scroll-padding-block: 53px 60px;
+
+    &::-webkit-scrollbar-track {
+      margin-bottom: 52px;
+    }
   }
 }
 
@@ -38,15 +43,25 @@
 .create {
   position: absolute;
   z-index: var(--z-chrome);
-  right: 21px;
 }
 
 .view {
   top: 53px;
+  right: 21px;
 }
 
 .create {
+  right: 11px;
   bottom: 11px;
+  display: flex;
+  gap: 6px;
+  max-width: calc(100% - 22px);
+  /* Popups open from a glass control, so they take over its lighter glass. */
+  --float-bg: var(--float-pop);
+
+  &[data-wide] {
+    left: 11px;
+  }
 }
 
 .chat {
@@ -69,83 +84,10 @@
   }
 }
 
-.moments,
 .rows {
   display: grid;
   gap: 2px;
-}
-
-.moments {
-  padding-top: 4px;
-}
-
-.rows {
   margin-top: 8px;
-}
-
-.moment {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 50px;
-  padding: 6px 10px 6px 6px;
-  border-radius: var(--radius-lg);
-  font-size: var(--text-control);
-  text-align: start;
-
-  &:hover {
-    background: var(--hover);
-  }
-
-  &[aria-current] {
-    background: var(--active);
-  }
-
-  &:focus-visible {
-    outline-offset: -2px;
-  }
-}
-
-.lead {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 20px;
-  font-size: var(--text-badge);
-  font-variant-numeric: tabular-nums;
-  color: var(--fg-3);
-
-  [aria-current] > & {
-    color: var(--fg);
-  }
-}
-
-.text {
-  flex: 1;
-  min-width: 0;
-}
-
-.name,
-.artist {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.name {
-  font-weight: 500;
-}
-
-.artist,
-.at {
-  font-size: var(--text-badge);
-  color: var(--fg-3);
-}
-
-.at {
-  font-variant-numeric: tabular-nums;
 }
 
 .queue {

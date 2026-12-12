@@ -19,11 +19,12 @@ The look and the layouts come from OshiArchive. [Tokens](../src/ui/tokens.css) a
 
 - Use a popover for a short task that starts from one button and loses nothing when the user clicks away. Saving to a playlist is one.
 - Use a dialog to confirm a deletion, for longer input with save and cancel, and for anything without a button to attach to, such as a step started from a menu.
+- A popover with more than one step swaps its page in place, with a back button. It never opens a second popover beside itself.
 
 ## Order
 
 - Menus of a video keep one order. First getting it (multiview, playlist, download), then data of the current screen, then opening it elsewhere, then the list itself (collaborators, hide, remove, delete). Separate the groups with a line and skip empty ones. Every item has an icon.
-- In the watch panel, floating buttons on top switch the view and buttons at the bottom create something.
+- In the watch panel, floating buttons on top switch the view. Buttons at the bottom work on the content, such as adding, editing, or choosing its source.
 - The row under the watch title stays on one line. The range control drops its text first, then the channel name gets an ellipsis. Only under 400 px does the channel take its own line.
 - Selection mode ends when its action succeeds. A failed or cancelled action keeps the selection.
 

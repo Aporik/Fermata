@@ -1,18 +1,19 @@
-import type { JSX } from "@solidjs/web";
 import { Tabs, TabsPanel } from "@ui-sdk/solid/tabs";
 import { createSignal, For, Show } from "solid-js";
 import { Button, IconButton } from "../../ui/components/button";
 import { Icon } from "../../ui/components/icon";
 import { Menu } from "../../ui/components/menu";
 import { GlassTabs } from "../../ui/components/segmented";
-import { formatClock } from "../../ui/format";
 import { VideoRow } from "../../ui/layout/video-row";
 import { findChannel, type Video } from "./fixtures";
 import { later } from "./later";
+import { Moment, Moments } from "./moment";
 import type { Playback } from "./playback";
 import { href } from "./route";
+import { SetlistTab } from "./setlist-tab";
+import type { Setlists } from "./setlists";
 import { VideoMenuItems } from "./video-menu";
-import { chat, notes, type Song } from "./watch-fixtures";
+import { chat, notes } from "./watch-fixtures";
 import styles from "./watch-panel.module.css";
 
 /** What plays before and after the video. */
@@ -26,7 +27,7 @@ export function WatchPanel(props: {
   video: Video;
   queue: Queue;
   playback: Playback;
-  songs: Song[];
+  setlists: Setlists;
 }) {
   const live = () => props.video.kind === "live";
   const tabs = () => [
@@ -51,7 +52,7 @@ export function WatchPanel(props: {
             <Chat />
           </TabsPanel>
           <TabsPanel class={styles.scroll} value="songs">
-            <Songs songs={props.songs} playback={props.playback} />
+            <SetlistTab setlists={props.setlists} playback={props.playback} />
           </TabsPanel>
         </Show>
         <TabsPanel class={styles.scroll} value="queue">
@@ -99,38 +100,10 @@ function Chat() {
   );
 }
 
-function Songs(props: { songs: Song[]; playback: Playback }) {
-  const { position, seek } = props.playback;
-  return (
-    <>
-      <ol class={styles.moments}>
-        <For each={props.songs}>
-          {(song, index) => (
-            <Moment
-              lead={index() + 1}
-              at={song.start}
-              current={position() >= song.start && position() < song.end}
-              onSeek={seek}
-            >
-              <span class={styles.name}>{song.title}</span>
-              <span class={styles.artist}>{song.artist}</span>
-            </Moment>
-          )}
-        </For>
-      </ol>
-      <div class={styles.create}>
-        <Button variant="glass" icon="add" onClick={later}>
-          곡 추가
-        </Button>
-      </div>
-    </>
-  );
-}
-
 function Notes(props: { playback: Playback }) {
   return (
     <>
-      <ul class={styles.moments}>
+      <Moments>
         <For each={notes}>
           {(note) => (
             <Moment lead={<Icon name="edit" size={14} />} at={note.at} onSeek={props.playback.seek}>
@@ -138,41 +111,13 @@ function Notes(props: { playback: Playback }) {
             </Moment>
           )}
         </For>
-      </ul>
+      </Moments>
       <div class={styles.create}>
         <Button variant="glass" icon="edit" onClick={later}>
           메모 쓰기
         </Button>
       </div>
     </>
-  );
-}
-
-/** A line that moves the player to its time. */
-function Moment(props: {
-  lead: JSX.Element;
-  at: number;
-  current?: boolean;
-  onSeek: (seconds: number) => void;
-  children: JSX.Element;
-}) {
-  return (
-    <li>
-      <button
-        type="button"
-        class={styles.moment}
-        aria-current={props.current ? "true" : undefined}
-        onClick={() => props.onSeek(props.at)}
-      >
-        <span class={styles.lead}>
-          <Show when={props.current} fallback={props.lead}>
-            <Icon name="play" size={12} />
-          </Show>
-        </span>
-        <span class={styles.text}>{props.children}</span>
-        <span class={styles.at}>{formatClock(props.at)}</span>
-      </button>
-    </li>
   );
 }
 

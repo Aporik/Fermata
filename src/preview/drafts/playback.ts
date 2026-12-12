@@ -10,6 +10,8 @@ export function createPlayback(duration: number, start: number, songs: Song[]) {
   const [position, setPosition] = createSignal(start);
   const [playing, setPlaying] = createSignal(false);
   const [range, setRange] = createSignal<Range>("all");
+  /** In percent. */
+  const [speed, setSpeed] = createSignal(100);
 
   function allowed(seconds: number) {
     if (range() === "all") return seconds;
@@ -21,7 +23,7 @@ export function createPlayback(duration: number, start: number, songs: Song[]) {
   createEffect(playing, (on) => {
     if (!on) return;
     const timer = setInterval(() => {
-      const next = Math.min(allowed(position() + 0.25), duration);
+      const next = Math.min(allowed(position() + (0.25 * speed()) / 100), duration);
       setPosition(next);
       if (next === duration) setPlaying(false);
     }, 250);
@@ -34,6 +36,8 @@ export function createPlayback(duration: number, start: number, songs: Song[]) {
     playing,
     range,
     setRange,
+    speed,
+    setSpeed,
     seek: (seconds: number) => void setPosition(seconds),
     toggle: () => void setPlaying(!playing()),
   };
