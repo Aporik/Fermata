@@ -22,7 +22,10 @@ switch (command) {
   case "dev:ui": {
     const { createServer } = await import("vite");
     const host = "127.0.0.1";
-    const server = await createServer({ server: { host, port, strictPort: true } });
+    const server = await createServer({
+      mode: command === "dev" ? "desktop" : "preview",
+      server: { host, port, strictPort: true },
+    });
     await server.listen();
     server.printUrls();
     if (command === "dev") {

@@ -25,6 +25,17 @@ run = "node tools/dev/run.mjs dev:ui"
 description = "Start Vite and the desktop app"
 run = "node tools/dev/run.mjs dev"
 
+[tasks."build:ui"]
+description = "Build the sample channel preview without Cargo"
+run = "pnpm exec vp build --mode preview"
+
+[tasks.bindings]
+description = "Regenerate TypeScript bindings from the Rust commands"
+run = [
+  "pnpm exec vp build --mode desktop",
+  "node tools/dev/run.mjs cargo nextest run --locked -p fermata --run-ignored only regenerate_bindings",
+]
+
 [tasks.build]
 description = "Build the release executable without an installer"
 run = "node tools/dev/run.mjs build"
@@ -37,7 +48,7 @@ depends = ["check:ui", "check:core"]
 run = [
   "pnpm exec vp check src vite.config.ts tools/dev",
   "pnpm run check:unused",
-  "node --test tools/dev/checkout.test.mjs",
+  "node --test tools/dev/checkout.test.mjs tools/dev/preview.test.mjs",
 ]
 
 [tasks."check:core"]
@@ -50,9 +61,10 @@ run = [
 
 [tasks."check:desktop"]
 run = [
-  "pnpm exec vp build",
+  "pnpm exec vp build --mode desktop",
   "node tools/dev/run.mjs cargo fmt -p fermata --check",
   "node tools/dev/run.mjs cargo clippy --locked -p fermata --all-targets -- -D warnings",
+  "node tools/dev/run.mjs cargo nextest run --locked -p fermata",
   "node tools/dev/run.mjs cargo build --locked -p fermata --features custom-protocol",
 ]
 

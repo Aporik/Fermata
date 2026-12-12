@@ -3,8 +3,8 @@
   "productName": "Fermata",
   "identifier": "app.fermata.desktop",
   "build": {
-    "frontendDist": "../dist",
-    "beforeBuildCommand": "pnpm exec vp build"
+    "frontendDist": "../dist/desktop",
+    "beforeBuildCommand": "pnpm exec vp build --mode desktop"
   },
   "app": {
     "windows": [{ "title": "Fermata", "width": 1080, "height": 720 }],

@@ -8,6 +8,7 @@
   },
   "knip": {
     "entry": [
+      "src/{desktop,preview}/main.tsx",
       "tools/dev/*.test.mjs"
     ],
     "ignore": [
@@ -15,10 +16,21 @@
     ],
     "ignoreBinaries": [
       "mise"
-    ]
+    ],
+    "ignoreUnresolved": [
+      "/src/%MODE%/main.tsx"
+    ],
+    "ignoreIssues": {
+      "src/desktop/bindings.ts": [
+        "types"
+      ]
+    }
   },
   "dependencies": {
     "@solidjs/web": "2.0.5",
+    "@tauri-apps/api": "2.12.5",
+    "@ui-sdk/core": "0.1.0-beta.25",
+    "@ui-sdk/solid": "0.1.0-beta.25",
     "solid-js": "2.0.5"
   },
   "devDependencies": {
