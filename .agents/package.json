@@ -1,0 +1,7 @@
+{
+  "name": "fermata-agent-tools",
+  "private": true,
+  "dependencies": {
+    "@playwright/cli": "0.1.26"
+  }
+}

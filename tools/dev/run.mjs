@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { realpathSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, symlinkSync } from "node:fs";
+import { resolve } from "node:path";
 import { checkout } from "./checkout.mjs";
 
 const [command, ...args] = process.argv.slice(2);
@@ -9,6 +10,13 @@ Object.assign(process.env, env);
 switch (command) {
   case "paths":
     console.log(JSON.stringify({ port, coreTarget, ...env }, null, 2));
+    break;
+  case "skills":
+    // Claude Code reads only this folder. Committed links break where Git disables symlinks.
+    if (!existsSync(".claude/skills")) {
+      mkdirSync(".claude", { recursive: true });
+      symlinkSync(resolve(".agents/skills"), ".claude/skills", "junction");
+    }
     break;
   case "core":
   case "cargo": {

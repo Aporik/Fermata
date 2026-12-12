@@ -1,0 +1,24 @@
+name: Dependencies
+
+on:
+  pull_request:
+    paths: [Cargo.lock, deny.toml, .github/workflows/dependencies.yml]
+  schedule:
+    - cron: "0 0 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@v5
+        with:
+          version: 2026.12.7
+          install: false
+      - run: mise run check:dependencies

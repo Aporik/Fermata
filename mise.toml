@@ -4,8 +4,12 @@ pnpm = "12.29.0"
 cargo-nextest = "0.9.152"
 
 [tasks.setup]
-description = "Install locked frontend dependencies and prepare the Rust toolchain"
-run = ["pnpm install --frozen-lockfile --ignore-scripts", "rustup show active-toolchain"]
+description = "Install locked frontend dependencies, link agent skills, and prepare the Rust toolchain"
+run = [
+  "pnpm install --frozen-lockfile --ignore-scripts",
+  "node tools/dev/run.mjs skills",
+  "rustup show active-toolchain",
+]
 
 [tasks.doctor]
 description = "Show active tools and checkout-specific paths"
@@ -45,7 +49,7 @@ depends = ["check:ui", "check:core"]
 run = [
   "pnpm exec vp check src vite.config.ts tools/dev",
   "pnpm run check:unused",
-  "node --test tools/dev/checkout.test.mjs tools/dev/preview.test.mjs",
+  "node --test tools/dev/checkout.test.mjs tools/dev/preview.test.mjs tools/dev/skills.test.mjs",
 ]
 
 [tasks."check:core"]
@@ -73,9 +77,10 @@ run = [
 ]
 
 [tasks."check:ci"]
-tools = { actionlint = "1.7.12", cargo-deny = "0.22.3" }
-run = [
-  "node --test tools/dev/workflow.test.mjs",
-  "actionlint",
-  "cargo deny --locked check advisories licenses",
-]
+tools = { actionlint = "1.7.12" }
+run = ["node --test tools/dev/workflow.test.mjs", "actionlint"]
+
+[tasks."check:dependencies"]
+description = "Check Rust dependency advisories and licenses"
+tools = { cargo-deny = "0.22.3" }
+run = "cargo deny --locked check advisories licenses"
