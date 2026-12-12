@@ -8,12 +8,13 @@ import { AddChannel } from "./add-channel";
 import { ChannelPage } from "./channel-page";
 import { ChannelsPage } from "./channels-page";
 import styles from "./drafts.module.css";
-import { channels, ownPlaylists } from "./fixtures";
+import { channels, findVideo, ownPlaylists } from "./fixtures";
 import { later } from "./later";
 import { DraftToCome, NotDesigned } from "./not-designed";
 import { PlaylistPage } from "./playlist-page";
 import { PlaylistsPage } from "./playlists-page";
 import { href, only, route } from "./route";
+import { WatchPage } from "./watch-page";
 
 const pages = [
   { page: "home", label: "홈", icon: "home" },
@@ -54,6 +55,13 @@ export function Drafts() {
             {(playlist) => (
               <Show when={playlist().id} keyed>
                 {(id) => <PlaylistPage id={id} />}
+              </Show>
+            )}
+          </Match>
+          <Match when={only(route(), "watch")}>
+            {(watch) => (
+              <Show when={watch().id} keyed>
+                {(id) => <WatchPage video={findVideo(id)} playlist={watch().playlist} />}
               </Show>
             )}
           </Match>

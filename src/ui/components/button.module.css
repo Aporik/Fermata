@@ -114,6 +114,15 @@
     color: inherit;
     background: rgb(255 255 255 / 14%);
   }
+
+  &:focus-visible {
+    outline-color: var(--media-fg);
+    outline-offset: -3px;
+  }
+
+  &[aria-pressed="false"] {
+    opacity: 0.55;
+  }
 }
 
 @container scroll-state(stuck: top) {

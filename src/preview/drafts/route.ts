@@ -51,7 +51,8 @@ function parse(hash: string): Route {
   }
   if (page === "playlist" && has(playlists)) return { page, id };
   if (page === "watch" && has(videos)) {
-    return { page, id, playlist: playlists.find((playlist) => playlist.id === rest)?.id };
+    const playlist = playlists.find((list) => list.id === rest && list.videoIds.includes(id));
+    return { page, id, playlist: playlist?.id };
   }
   return { page: plainPages.find((plain) => plain === page) ?? "channels" };
 }

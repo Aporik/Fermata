@@ -30,9 +30,9 @@ export function Segmented<T extends string>(props: {
       <SegmentedControlIndicator class={styles.thumb} />
       <For each={props.options}>
         {(option) => (
-          <SegmentedControlItem class={styles.item} value={option.value}>
+          <SegmentedControlItem class={styles.item} value={option.value} aria-label={option.label}>
             <Show when={option.icon}>{(icon) => <Icon name={icon()} size={14} />}</Show>
-            {option.label}
+            <span>{option.label}</span>
           </SegmentedControlItem>
         )}
       </For>

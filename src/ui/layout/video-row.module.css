@@ -16,7 +16,7 @@
 
   &[data-size="compact"] {
     gap: 8px;
-    padding: 5px 4px 5px 0;
+    padding: 5px 6px;
     border-radius: var(--radius-lg);
   }
 }
@@ -32,9 +32,8 @@
   color: var(--fg-3);
 
   [data-size="compact"] > & {
-    min-width: 24px;
-    margin-inline-end: -2px;
-    padding-inline-start: 6px;
+    min-width: 18px;
+    font-size: var(--text-badge);
   }
 }
 
@@ -93,4 +92,14 @@
 
 .menu {
   position: relative;
+}
+
+[data-size="compact"] {
+  & .title {
+    font-size: var(--text-control);
+  }
+
+  & .meta {
+    font-size: var(--text-badge);
+  }
 }

@@ -2,7 +2,7 @@
  * A floating surface. The glass is a pseudo element because Chromium draws a bright edge around a
  * rounded backdrop filter that scales, and because an element with its own opacity below 1 stops
  * its descendants from blurring the page. So the surface only scales, its children only fade, and
- * the glass undoes the scale.
+ * the glass undoes the scale. Scrolling belongs to an inner element, or the glass scrolls away.
  */
 .surface {
   position: fixed;
@@ -54,10 +54,4 @@
   &[data-instant] {
     transition: none;
   }
-}
-
-/* The surface cannot scroll itself, or its glass would scroll away with the content. */
-.scroll {
-  max-height: inherit;
-  overflow: auto;
 }

@@ -72,3 +72,10 @@
   background: var(--tabs-thumb);
   box-shadow: var(--shadow-tabs-thumb);
 }
+
+/* Options with an icon drop their text where the container is too narrow for both. */
+@container (width < 580px) {
+  .item > [data-icon] + span {
+    display: none;
+  }
+}
