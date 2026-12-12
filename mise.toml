@@ -31,10 +31,7 @@ run = "pnpm exec vp build --mode preview"
 
 [tasks.bindings]
 description = "Regenerate TypeScript bindings from the Rust commands"
-run = [
-  "pnpm exec vp build --mode desktop",
-  "node tools/dev/run.mjs cargo nextest run --locked -p fermata --run-ignored only regenerate_bindings",
-]
+run = "node tools/dev/run.mjs cargo nextest run --locked -p fermata --run-ignored only regenerate_bindings"
 
 [tasks.build]
 description = "Build the release executable without an installer"

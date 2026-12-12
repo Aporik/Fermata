@@ -2,6 +2,7 @@
 
 mod ipc;
 
+#[cfg(not(test))]
 fn main() {
     tauri::Builder::default()
         .invoke_handler(ipc::builder().invoke_handler())
