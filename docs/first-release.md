@@ -2,7 +2,7 @@
 
 Ship a Windows app that saves a public YouTube video and a local file, searches offline, and restores both from an Archive backup. Keep the [feature map](roadmap.md) for intent. Code defines behavior. Replace each checklist item with a deterministic check where possible. Remove this plan after R1.
 
-Start P02 (Archive) and P03 (UI) in parallel from the P01 commit. Merge either when ready. Start P05 after P02 without waiting for P04. Follow the listed dependencies for the rest. Each change owns its matching tests and fixtures. Review interactions in P03, P04, and P06 through P09 with the user before merge.
+Start P05 after P02 without waiting for P04. Follow the listed dependencies for the rest. Each change owns its matching tests and fixtures. Review interactions in P04 and P06 through P09 with the user before merge.
 
 ## Evidence
 
@@ -25,12 +25,9 @@ Run `mise run dev:ui` for the [sample channel](../src/fixtures/channel.json) or 
 
 ## P03 · UI preview and desktop boundary
 
-- [ ] Requires P01. Own `src/{ui,preview,desktop}/` and `src-tauri/src/ipc/`.
-- [ ] Use `@ui-sdk/core` and `@ui-sdk/solid` for a channel dialog. Drive the same screen from fixtures and desktop commands.
-- [ ] Generate TypeScript from Rust IPC types with Tauri Specta in the host. Pin the tested combination. Keep generated bindings available to UI-only worktrees. Regenerate in CI and fail on drift.
-- [ ] Unit check. Reject desktop modules in the Vite+ preview build. A type-only import must build. An indirect runtime import must fail for the expected module. Defer dependency-cruiser until a rule needs the full source graph.
-- [ ] Live check. Open, dismiss, and reopen the dialog with the keyboard in a browser and WebView. Check focus, scaling, long names, and one real IPC response.
-- [ ] Performance check. Require zero external requests and zero native calls in fixture mode. Record bundle size.
+The [channel screen](../src/ui/channel-screen.tsx) accepts a [fixture](../src/preview/main.tsx) or a [desktop command](../src/desktop/main.tsx). Try `?variant=long-names`, `?variant=loading`, or `?variant=fails-once` in `dev:ui`. The [preview tests](../tools/dev/preview.test.mjs) reject desktop code at runtime.
+
+After changing the [Rust commands](../src-tauri/src/ipc/mod.rs), run `mise run bindings` and commit the [generated types](../src/desktop/bindings.ts). `check:desktop` checks for drift.
 
 ## P04 · Import a local file
 
