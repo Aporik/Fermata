@@ -39,6 +39,7 @@ R1, R2, and R3 follow the preservation priority. R4 needs the catalog and subscr
 ## Open decisions
 
 - Before R2, classify scheduled streams, downtime discoveries, and historical backfills. A late discovery alone cannot prove an item is new.
+- Before R2, set a retry limit for each kind of failure. Include deleted and private videos.
 - Before R3, decide when recordings with dependent clips or citations can be replaced.
 - Before R4, decide whether following a playlist can trigger downloads for other channels.
 
