@@ -1,4 +1,5 @@
 [licenses]
+exceptions = [{ name = "Inflector", version = "=0.11.4", allow = ["BSD-2-Clause"] }]
 allow = [
   "Apache-2.0",
   "Apache-2.0 WITH LLVM-exception",
