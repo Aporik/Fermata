@@ -16,12 +16,9 @@ Run `mise run dev:ui` for the [sample channel](../src/fixtures/channel.json) or 
 
 ## P02 · Archive recovery
 
-- [ ] Requires P01. Own `crates/fermata-core/src/{archive,index}/` and `tools/archive-check/`.
-- [ ] Publish a complete item before indexing it in local SQLite. Keep Workspace settings separate from rebuildable rows. Reject a second instance for the same Archive.
-- [ ] Derive item ownership from the containing channel record on every scan. Report ambiguous IDs and incomplete records. Never scan an absent root as empty.
-- [ ] Unit check. Interrupt each publication step. Retain the last readable record and distinguish a stale index from a failed save.
-- [ ] Live check. Block SQLite writes, save, reindex twice, and verify one item and unchanged settings. Rename the folder and verify the same owner. Move it under another channel, restore the backup in a fresh Workspace, and verify only ownership changed.
-- [ ] Performance check. Read zero media payload bytes during metadata scans. Record scan time by item count.
+The [Archive](../crates/fermata-core/src/archive/mod.rs) publishes records before the [index](../crates/fermata-core/src/index/mod.rs) sees them. The [recovery test](../crates/fermata-core/tests/recovery.rs) blocks SQLite, moves an item between channels, and restores a backup in a fresh Workspace. Run `mise run check:archive` to kill real writers and time scans.
+
+Opening an Archive needs write access and creates an empty `fermata.lock` when a backup lacks one. P09 must resolve this against its no-write check.
 
 ## P03 · UI preview and desktop boundary
 

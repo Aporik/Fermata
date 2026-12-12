@@ -56,6 +56,13 @@ run = [
   "node tools/dev/run.mjs core test --locked -p fermata-core --doc",
 ]
 
+[tasks."check:archive"]
+description = "Kill Archive writers and time scans in disposable folders"
+run = [
+  "node tools/dev/run.mjs core run --locked --release -p fermata-core --example archive-check -- kill",
+  "node tools/dev/run.mjs core run --locked --release -p fermata-core --example archive-check -- scan",
+]
+
 [tasks."check:desktop"]
 run = [
   "pnpm exec vp build --mode desktop",
