@@ -7,6 +7,15 @@ export interface Song {
   end: number;
 }
 
+/** How busy the chat is along a recording, from 0 to 1. */
+export const chatDensity = Array.from({ length: 160 }, (_, index) => {
+  const wave = Math.sin(index / 5) + Math.sin(index / 13 + 2) + Math.sin(index * 1.7) / 2;
+  return Math.max(0.06, (wave + 2.5) / 5) ** 2;
+});
+
+/** Titles that the channel already sang before this recording. */
+export const sungBefore = ["창문을 두드리는 비", "작은 등불", "막차가 지나간 뒤"];
+
 export const songs: Song[] = [
   { title: "창문을 두드리는 비", artist: "느린오후 녹음실", start: 192, end: 431 },
   { title: "ゆうがたの手紙", artist: "물결다방", start: 525, end: 782 },
@@ -16,11 +25,10 @@ export const songs: Song[] = [
   { title: "다음 겨울에도", artist: "느린오후 녹음실", start: 2510, end: 2804 },
 ];
 
-export const notes = [
-  { at: 431, text: "여기 끝나고 나오는 이야기가 좋아요. 나중에 클립으로 만들기." },
-  { at: 1168, text: "마지막 화음이 원곡과 달라요." },
-  { at: 2510, text: "비 오는 날 재생목록에 넣을 곡." },
-];
+export const firstNotes = `첫 곡 전에 나누는 이야기가 좋아요
+7:11 끝나고 나오는 이야기, 나중에 클립으로 만들기
+19:28 마지막 화음이 원곡과 달라요
+41:50 비 오는 날 재생목록에 넣을 곡`;
 
 export const description = [
   "오늘도 찾아와 주셔서 고마워요.",
@@ -63,6 +71,7 @@ export const knownSongs = [
 export const setlistTexts = [
   {
     source: "@slow-walker",
+    kind: "comment",
     text: `타임라인 남겨요. 오늘도 좋았어요!
 
 0:00 인사
@@ -76,6 +85,7 @@ export const setlistTexts = [
   },
   {
     source: "영상 챕터",
+    kind: "chapters",
     text: `0:00 시작
 3:12 창문을 두드리는 비
 8:45 ゆうがたの手紙
@@ -85,17 +95,22 @@ export const setlistTexts = [
   },
   {
     source: "@asagiri-note",
+    kind: "comment",
     text: `3:14 창문을 두드리는 비 / 느린오후
 8:47 ゆうがたの手紙 / 물결다방
 15:33 작은 등불 / 느린오후
 33:08 さざなみワルツ / 느린오후`,
   },
-];
+] as const;
 
 export interface ChatMessage {
   author: string;
   text: string;
-  member?: boolean;
+  role?: "owner" | "moderator" | "member";
+  /** The amount of a paid message. */
+  paid?: string;
+  /** What a membership message says by itself. */
+  joined?: string;
   /** Set when the text is not Korean. */
   translation?: string;
 }
@@ -103,18 +118,21 @@ export interface ChatMessage {
 const openings: ChatMessage[] = [
   { author: "창가자리", text: "안녕하세요!" },
   { author: "mokuren", text: "こんばんは！", translation: "안녕하세요!" },
-  { author: "따뜻한우유", text: "오늘도 기다렸어요", member: true },
+  { author: "따뜻한우유", text: "오늘도 기다렸어요", role: "member" },
+  { author: "느린오후 녹음실", text: "다들 어서 오세요. 소리 괜찮나요?", role: "owner" },
   { author: "느린걸음", text: "소리 딱 좋아요" },
   {
     author: "asagiri",
     text: "この曲だいすきです",
     translation: "이 노래 정말 좋아해요",
-    member: true,
+    role: "member",
   },
   { author: "밤산책", text: "첫 곡부터 벌써 눈물이 나요" },
-  { author: "종이배", text: "퇴근길에 듣는 중이에요" },
-  { author: "열두시반", text: "비 소리랑 같이 들으니까 좋네요", member: true },
+  { author: "녹음실지기", text: "신청곡은 게시글 댓글로 부탁드려요", role: "moderator" },
+  { author: "종이배", text: "겨울마다 이 방송이 생각나요", paid: "₩10,000" },
+  { author: "열두시반", text: "비 소리랑 같이 들으니까 좋네요", role: "member" },
   { author: "tsukimi", text: "声がきれい", translation: "목소리가 예뻐요" },
+  { author: "구름한조각", text: "", joined: "새 회원" },
   { author: "라디오키드", text: "신청곡 받아 주셔서 고맙습니다. 일주일 동안 이 시간만 기다렸어요" },
 ];
 
@@ -122,10 +140,7 @@ const replies = ["👏👏👏", "좋아요", "여기 클립 따고 싶다", "�
 
 export const chat: ChatMessage[] = [
   ...openings,
-  ...openings.map(({ author, member }, index) => ({
-    author,
-    member,
-    text: replies[index % replies.length],
-  })),
-  ...openings,
+  ...openings
+    .filter(({ role, paid, joined }) => role !== "owner" && !paid && !joined)
+    .map(({ author, role }, index) => ({ author, role, text: replies[index % replies.length] })),
 ];

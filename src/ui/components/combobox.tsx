@@ -8,7 +8,7 @@ import {
 import { For } from "solid-js";
 import styles from "./combobox.module.css";
 import field from "./field.module.css";
-import { Icon } from "./icon";
+import { Icon, type IconName } from "./icon";
 import menu from "./menu.module.css";
 
 const create = "+create";
@@ -24,6 +24,7 @@ export function Combobox(props: {
   query: string;
   onQueryChange: (query: string) => void;
   options: { value: string; label: string; description?: string }[];
+  optionIcon: IconName;
   onSelect: (value: string) => void;
   createLabel: string;
   onCreate: () => void;
@@ -66,18 +67,33 @@ export function Combobox(props: {
           <For each={props.options}>
             {(option) => (
               <ComboboxItem class={styles.item} value={option.value} label={option.label}>
-                <span>{option.label}</span>
-                <span class={styles.description}>{option.description}</span>
+                <Icon name={props.optionIcon} />
+                <span class={styles.text}>
+                  <span>{option.label}</span>
+                  <span class={styles.description}>{option.description}</span>
+                </span>
+                <EnterHint />
               </ComboboxItem>
             )}
           </For>
+          {/* The library hides its own separator while the options are filtered. */}
+          <div class={styles.separator} />
           <ComboboxItem class={styles.item} value={create} label={props.createLabel}>
             <Icon name="add" />
-            {props.createLabel}
+            <span class={styles.text}>{props.createLabel}</span>
+            <EnterHint />
           </ComboboxItem>
         </ComboboxList>
       </ComboboxContent>
     </ComboboxRoot>
+  );
+}
+
+function EnterHint() {
+  return (
+    <span class={styles.enter}>
+      <Icon name="enter" size={14} />
+    </span>
   );
 }
 

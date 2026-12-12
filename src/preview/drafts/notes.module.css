@@ -1,0 +1,31 @@
+.notes {
+  min-height: 100%;
+}
+
+.text,
+.input {
+  width: 100%;
+  min-height: 260px;
+  padding: 8px 6px;
+  font-size: var(--text-control);
+  line-height: 1.75;
+  user-select: text;
+}
+
+.text {
+  cursor: text;
+
+  > p {
+    min-height: 1.75em;
+  }
+}
+
+.input {
+  display: block;
+  resize: none;
+  outline: none;
+
+  &::placeholder {
+    color: var(--fg-3);
+  }
+}

@@ -8,7 +8,8 @@ import { Tooltip } from "./tooltip";
 interface Look {
   /** `float` looks like `secondary` until its sticky bar is stuck, then turns into glass. */
   variant?: "primary" | "secondary" | "outline" | "ghost" | "danger" | "float" | "glass";
-  size?: "sm" | "md" | "lg";
+  /** `xs` only fits an icon, inside a chip. */
+  size?: "xs" | "sm" | "md" | "lg";
 }
 
 export function Button(
@@ -65,7 +66,10 @@ export function IconButton(
           data-tone={props.active ? "info" : props.variant === "danger" ? "danger" : undefined}
           aria-label={props.label}
         >
-          <Icon name={props.icon} size={iconSizes[props.shape ?? "circle"]} />
+          <Icon
+            name={props.icon}
+            size={props.size === "xs" ? 14 : iconSizes[props.shape ?? "circle"]}
+          />
         </button>
       )}
     />

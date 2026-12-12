@@ -1,4 +1,5 @@
 .player {
+  anchor-name: --player;
   position: relative;
   flex: none;
   overflow: hidden;
@@ -42,6 +43,53 @@
   pointer-events: none;
 }
 
+/* Grows a little while it fades, so it reads as an answer and not as a control. */
+.feedback {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 2px;
+  width: 92px;
+  height: 92px;
+  margin: auto;
+  border-radius: 50%;
+  font-size: var(--text-control);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: var(--media-control);
+  backdrop-filter: var(--media-badge-blur);
+  pointer-events: none;
+  animation: answer 700ms var(--ease-out) forwards;
+
+  @media (prefers-reduced-motion: reduce) {
+    animation-name: fade;
+  }
+}
+
+@keyframes fade {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes answer {
+  from {
+    scale: 0.9;
+  }
+
+  40% {
+    scale: 1;
+    opacity: 1;
+  }
+
+  to {
+    scale: 1.06;
+    opacity: 0;
+  }
+}
+
 .controls {
   position: absolute;
   inset: auto 0 0;
@@ -56,6 +104,54 @@
 .seek {
   position: relative;
   margin: 0 6px 6px;
+}
+
+.density {
+  position: absolute;
+  inset: auto 0 12px;
+  width: 100%;
+  height: 26px;
+  fill: rgb(255 255 255 / 22%);
+  pointer-events: none;
+}
+
+.hover {
+  position: absolute;
+  z-index: 1;
+  bottom: 24px;
+  left: clamp(40px, calc(var(--at) * 100%), calc(100% - 40px));
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  width: max-content;
+  translate: -50%;
+  font-size: var(--text-xs);
+  text-align: center;
+  pointer-events: none;
+
+  > span {
+    border-radius: var(--radius-lg);
+    background: var(--media-badge);
+    backdrop-filter: var(--media-badge-blur);
+    box-shadow: var(--shadow-media-badge);
+  }
+}
+
+.hoverSong {
+  display: grid;
+  max-width: 220px;
+  padding: 5px 10px;
+  line-height: 1.4;
+
+  > b {
+    font-weight: 600;
+  }
+}
+
+.hoverTime {
+  padding: 2px 9px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .song {
@@ -88,9 +184,9 @@
     width var(--dur-slow) var(--ease-out),
     opacity var(--dur-fast);
 
-  .volume:is(:hover, :focus-within) & {
+  .volume:is(:hover, :has(:focus-visible)) & {
     width: 88px;
-    padding-inline: 8px;
+    padding-inline: 8px 16px;
     opacity: 1;
   }
 }

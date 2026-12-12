@@ -1,7 +1,8 @@
-import { createSignal, flush, For, Match, onSettled, Show, Switch } from "solid-js";
+import { createSignal, flush, For, onSettled, Show } from "solid-js";
 import { Button, IconButton } from "../../ui/components/button";
 import { Combobox } from "../../ui/components/combobox";
-import { Field } from "../../ui/components/field";
+import { Field, SearchField } from "../../ui/components/field";
+import { Icon } from "../../ui/components/icon";
 import { Popover } from "../../ui/components/popover";
 import { Segmented } from "../../ui/components/segmented";
 import { TimeField } from "../../ui/components/time-field";
@@ -32,7 +33,7 @@ export function SetlistEditor(props: { setlists: Setlists; playback: Playback })
               setlists={props.setlists}
               playback={props.playback}
               correcting={correcting() === line().id}
-              onCorrect={() => setCorrecting(correcting() === line().id ? undefined : line().id)}
+              onCorrect={(open) => setCorrecting(open ? line().id : undefined)}
             />
           )}
         </For>
@@ -41,8 +42,9 @@ export function SetlistEditor(props: { setlists: Setlists; playback: Playback })
         <AddBar setlists={props.setlists} playback={props.playback} />
         <Button
           id="setlist-done"
-          variant="primary"
+          variant="glass"
           size="lg"
+          icon="check"
           onClick={() => {
             props.setlists.finish();
             focusNext("#setlist-edit");
@@ -62,7 +64,7 @@ function EditLine(props: {
   setlists: Setlists;
   playback: Playback;
   correcting: boolean;
-  onCorrect: () => void;
+  onCorrect: (open: boolean) => void;
 }) {
   const change = (values: Partial<Line>) => props.setlists.change(props.line.id, values);
 
@@ -85,8 +87,8 @@ function EditLine(props: {
           max={props.playback.duration}
           onChange={(at) => change({ at })}
           presets={[
-            { icon: "position", label: "현재 위치", seconds: props.playback.position() },
-            { icon: "reset", label: "원래 시간", seconds: props.line.foundAt },
+            { icon: "position", label: "현재 위치", seconds: () => props.playback.position() },
+            { icon: "reset", label: "원래 시간", seconds: () => props.line.foundAt },
           ]}
         />
         <SongText title={props.line.title} artist={props.line.artist} />
@@ -95,13 +97,11 @@ function EditLine(props: {
             when={props.line.removed}
             fallback={
               <>
-                <IconButton
-                  icon={props.line.song && !props.line.linked ? "unlink" : "edit"}
-                  label="곡 정보 교정"
-                  size="sm"
-                  aria-expanded={props.correcting ? "true" : "false"}
-                  onClick={() => props.onCorrect()}
-                />
+                <Show when={props.line.song && !props.line.linked}>
+                  <span class={styles.unlinked} role="img" aria-label="곡 정보와 연결되지 않음">
+                    <Icon name="unlink" size={14} />
+                  </span>
+                </Show>
                 <IconButton
                   icon="trash"
                   label="목록에서 지우기"
@@ -109,11 +109,19 @@ function EditLine(props: {
                   data-removal=""
                   onClick={() => setRemoved(true)}
                 />
+                <IconButton
+                  icon="edit"
+                  label="곡 정보 교정"
+                  size="sm"
+                  data-correct=""
+                  aria-expanded={props.correcting ? "true" : "false"}
+                  onClick={() => props.onCorrect(!props.correcting)}
+                />
               </>
             }
           >
             <IconButton
-              icon="reset"
+              icon="restore"
               label="되살리기"
               size="sm"
               data-removal=""
@@ -123,152 +131,215 @@ function EditLine(props: {
         </div>
       </div>
       <Show when={props.correcting && !props.line.removed}>
-        <Correction line={props.line} setlists={props.setlists} onChange={change} />
+        <Correction
+          line={props.line}
+          setlists={props.setlists}
+          onSave={change}
+          onClose={() => {
+            props.onCorrect(false);
+            focusNext(`#${lineElementId(props.line.id)} [data-correct]`);
+          }}
+        />
       </Show>
     </li>
   );
 }
 
-/** Says what a line is. Ctrl+Tab switches between a song and anything else. */
+/** Says what a line is, and changes it on `저장`. Ctrl+Tab switches the kind. */
 function Correction(props: {
   line: Line;
   setlists: Setlists;
-  onChange: (values: Partial<Line>) => void;
+  onSave: (values: Partial<Line>) => void;
+  onClose: () => void;
 }) {
-  const [query, setQuery] = createSignal("");
+  const [kind, setKind] = createSignal<Kind>(() => (props.line.song ? "song" : "other"));
+  const [song, setSong] = createSignal<SongInfo | undefined>(() =>
+    props.line.linked ? { title: props.line.title, artist: props.line.artist } : undefined,
+  );
+  const [name, setName] = createSignal(() => props.line.title);
+  const [query, setQuery] = createSignal(() => props.line.title);
+  // What the last search looked for, so the results stay while the text changes.
+  const [searched, setSearched] = createSignal<string>();
   const [naming, setNaming] = createSignal(false);
   let pane: HTMLElement | undefined;
-  const setKind = (kind: Kind) => props.onChange({ song: kind === "song" });
-  // Newer browsers return a promise here, which `onSettled` would take for a cleanup.
-  const showPane = () => {
-    pane?.scrollIntoView({ block: "nearest" });
-  };
-  onSettled(showPane);
 
-  /** Focuses the first control below the kind, which every step replaces. */
-  function nextStep(change: () => void) {
-    change();
+  const results = () =>
+    props.setlists
+      .songs()
+      .filter(({ title, artist }) =>
+        normalize(`${title} ${artist}`).includes(normalize(searched() ?? "")),
+      );
+
+  function showPane() {
     flush();
-    pane
-      ?.querySelector<HTMLElement>("input:not([type='radio']), button:not([role='radio'])")
-      ?.focus();
-    showPane();
+    pane?.scrollIntoView({ block: "nearest" });
   }
+  onSettled(() => {
+    pane?.scrollIntoView({ block: "nearest" });
+  });
 
-  function link(song: SongInfo) {
-    nextStep(() => {
-      props.onChange({ ...song, song: true, linked: true });
-      setQuery("");
-      setNaming(false);
-    });
+  function save() {
+    if (kind() === "other") {
+      const title = name().trim() || props.line.title;
+      props.onSave({ title, artist: "", song: false, linked: false });
+    } else props.onSave({ ...song(), song: true, linked: song() !== undefined });
+    props.onClose();
   }
 
   return (
     <div
       ref={(element) => (pane = element)}
       class={styles.correction}
-      onKeyDown={(event) => {
-        if (event.key !== "Tab" || !event.ctrlKey) return;
-        event.preventDefault();
-        setKind(props.line.song ? "other" : "song");
-      }}
+      onKeyDown={(event) => switchKind(event, kind, setKind)}
     >
       <Show when={props.line.text}>
-        <p class={styles.source}>{props.line.text}</p>
+        <div class={styles.source}>
+          <p>원문</p>
+          {props.line.text}
+        </div>
       </Show>
-      <Segmented
-        label="종류"
-        value={props.line.song ? "song" : "other"}
-        options={[...kinds]}
-        onChange={setKind}
-      />
-      <Switch>
-        <Match when={!props.line.song}>
-          <Field
-            label="이름"
-            defaultValue={props.line.title}
-            onChange={(event) => {
-              const title = event.currentTarget.value.trim();
-              if (title) props.onChange({ title, artist: "", linked: false });
-            }}
-          />
-        </Match>
-        <Match when={props.line.linked}>
-          <div class={styles.linked}>
-            <SongText title={props.line.title} artist={props.line.artist} />
+      <div class={styles.kind}>
+        항목 종류
+        <Segmented label="항목 종류" value={kind()} options={[...kinds]} onChange={setKind} />
+      </div>
+      <Show
+        when={kind() === "song"}
+        fallback={
+          <Field label="이름" inline value={name()} onValueChange={(value) => setName(value)} />
+        }
+      >
+        <div class={styles.part}>
+          <p>연결된 곡</p>
+          <Show
+            when={song()}
+            fallback={<p class={styles.none}>연결된 곡이 없어요. 아래에서 찾아 연결해 보세요.</p>}
+          >
+            {(linked) => (
+              <div class={styles.linked}>
+                <Icon name="music" />
+                <SongText title={linked().title} artist={linked().artist} />
+                <IconButton
+                  icon="close"
+                  label="연결 풀기"
+                  size="sm"
+                  onClick={() => setSong(undefined)}
+                />
+              </div>
+            )}
+          </Show>
+        </div>
+        <div class={styles.part}>
+          <p>곡 찾기</p>
+          <div class={styles.find}>
+            <SearchField
+              label="연결할 곡 찾기"
+              placeholder="곡명이나 아티스트"
+              value={query()}
+              onInput={setQuery}
+              onSubmit={() => {
+                setSearched(query());
+                showPane();
+              }}
+            />
             <Button
-              variant="outline"
-              size="sm"
-              icon="unlink"
-              onClick={() => nextStep(() => props.onChange({ linked: false }))}
+              onClick={() => {
+                setSearched(query());
+                showPane();
+              }}
             >
-              연결 풀기
+              찾기
             </Button>
           </div>
-        </Match>
-        <Match when={naming()}>
-          <NewLine
-            title={query() || props.line.title}
-            artist={props.line.artist}
-            kind="song"
-            submitLabel="추가하고 연결"
-            onSubmit={(song) => {
-              props.setlists.addSong(song);
-              link(song);
-            }}
-          />
-        </Match>
-        <Match when={true}>
-          <SongSearch
-            label="이을 곡 찾기"
-            songs={props.setlists.songs()}
-            query={query()}
-            onQueryChange={setQuery}
-            onSelect={link}
-            onCreate={() => nextStep(() => setNaming(true))}
-          />
-        </Match>
-      </Switch>
+          <Show when={searched() !== undefined}>
+            <ul class={styles.results}>
+              <For
+                each={results()}
+                fallback={<li class={styles.none}>맞는 곡을 찾지 못했어요.</li>}
+              >
+                {(found) => (
+                  <li>
+                    <SongText title={found.title} artist={found.artist} />
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      icon="add"
+                      aria-label={`${found.title} 연결`}
+                      onClick={() => {
+                        setSong(found);
+                        setSearched(undefined);
+                        showPane();
+                      }}
+                    >
+                      연결
+                    </Button>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </Show>
+          <Show
+            when={naming()}
+            fallback={
+              <span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon="add"
+                  onClick={() => {
+                    setNaming(true);
+                    showPane();
+                  }}
+                >
+                  새로 추가
+                </Button>
+              </span>
+            }
+          >
+            <div class={styles.newSong}>
+              <p>곡 정보 추가</p>
+              <NewLine
+                title={props.line.title}
+                artist={props.line.artist}
+                kind="song"
+                submitLabel="추가하고 연결"
+                onCancel={() => setNaming(false)}
+                onSubmit={(info) => {
+                  props.setlists.addSong(info);
+                  setSong(info);
+                  setNaming(false);
+                }}
+              />
+            </div>
+          </Show>
+        </div>
+      </Show>
+      <div class={styles.buttons}>
+        <Button variant="ghost" size="sm" onClick={() => props.onClose()}>
+          취소
+        </Button>
+        <Button variant="primary" size="sm" onClick={save}>
+          저장
+        </Button>
+      </div>
     </div>
   );
 }
 
-function SongSearch(props: {
-  label: string;
-  songs: SongInfo[];
-  query: string;
-  onQueryChange: (query: string) => void;
-  onSelect: (song: SongInfo) => void;
-  onCreate: () => void;
-  bare?: boolean;
-  side?: "top";
-  anchor?: Element;
-}) {
-  return (
-    <Combobox
-      label={props.label}
-      query={props.query}
-      onQueryChange={props.onQueryChange}
-      options={props.songs.map((song, index) => ({
-        value: String(index),
-        label: song.title,
-        description: song.artist,
-      }))}
-      onSelect={(index) => props.onSelect(props.songs[Number(index)])}
-      createLabel="새로 추가"
-      onCreate={() => props.onCreate()}
-      bare={props.bare}
-      side={props.side}
-      anchor={props.anchor}
-    />
-  );
+const normalize = (text: string) => text.normalize("NFKC").toLowerCase().trim();
+
+function switchKind(event: KeyboardEvent, kind: () => Kind, setKind: (kind: Kind) => void) {
+  if (event.key !== "Tab" || !event.ctrlKey) return;
+  event.preventDefault();
+  setKind(kind() === "song" ? "other" : "song");
 }
 
+/** Names a line and, for a song, its artist. */
 function NewLine(props: {
   title: string;
   artist?: string;
   kind: Kind;
   submitLabel: string;
+  onCancel: () => void;
   onSubmit: (info: SongInfo) => void;
 }) {
   const [title, setTitle] = createSignal(() => props.title);
@@ -283,13 +354,28 @@ function NewLine(props: {
         if (ready()) props.onSubmit({ title: title().trim(), artist: artist().trim() });
       }}
     >
-      <Field label="이름" value={title()} onValueChange={(value) => setTitle(value)} />
+      <Field
+        label={props.kind === "song" ? "곡명" : "이름"}
+        inline
+        value={title()}
+        onValueChange={(value) => setTitle(value)}
+      />
       <Show when={props.kind === "song"}>
-        <Field label="아티스트" value={artist()} onValueChange={(value) => setArtist(value)} />
+        <Field
+          label="아티스트"
+          inline
+          value={artist()}
+          onValueChange={(value) => setArtist(value)}
+        />
       </Show>
-      <Button type="submit" variant="primary" disabled={!ready()}>
-        {props.submitLabel}
-      </Button>
+      <div class={styles.buttons}>
+        <Button variant="ghost" size="sm" onClick={() => props.onCancel()}>
+          취소
+        </Button>
+        <Button type="submit" variant="primary" size="sm" disabled={!ready()}>
+          {props.submitLabel}
+        </Button>
+      </div>
     </form>
   );
 }
@@ -334,15 +420,22 @@ function AddBar(props: { setlists: Setlists; playback: Playback }) {
         max={props.playback.duration}
         onChange={setFixedAt}
       />
-      <SongSearch
-        label="곡 추가"
-        songs={props.setlists.songs()}
+      <Icon name="search" />
+      <Combobox
+        label="곡명으로 찾아 추가"
         query={query()}
         onQueryChange={(value) => {
           if (value && fixedAt() === undefined) setFixedAt(at());
           setQuery(value);
         }}
-        onSelect={(song) => add(song, true)}
+        options={props.setlists.songs().map((song, index) => ({
+          value: String(index),
+          label: song.title,
+          description: song.artist,
+        }))}
+        optionIcon="music"
+        onSelect={(index) => add(props.setlists.songs()[Number(index)], true)}
+        createLabel="새로 추가"
         onCreate={() => {
           setKind("song");
           setNaming(true);
@@ -353,17 +446,23 @@ function AddBar(props: { setlists: Setlists; playback: Playback }) {
       />
       <Popover
         title="새로 추가"
+        titleLook="heading"
         open={naming()}
         onOpenChange={(open) => !open && setNaming(false)}
         side="top"
         anchor={bar()}
+        wide
+        action={<Segmented label="종류" value={kind()} options={[...kinds]} onChange={setKind} />}
       >
-        <div class={styles.form}>
-          <Segmented label="종류" value={kind()} options={[...kinds]} onChange={setKind} />
+        <div class={styles.newEntry} onKeyDown={(event) => switchKind(event, kind, setKind)}>
           <NewLine
             title={query()}
             kind={kind()}
             submitLabel="추가"
+            onCancel={() => {
+              clear();
+              focusNext("#setlist-add input");
+            }}
             onSubmit={(info) => {
               const song = kind() === "song";
               if (song) props.setlists.addSong(info);

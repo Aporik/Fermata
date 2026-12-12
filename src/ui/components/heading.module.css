@@ -1,7 +1,7 @@
 .page {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 10px;
   min-height: 34px;
   margin-block: -5px;
 
@@ -9,6 +9,19 @@
     font-size: var(--text-xl);
     font-weight: 600;
     letter-spacing: -0.01em;
+  }
+}
+
+.parent {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-end: -6px;
+  font-size: var(--text-xl);
+  color: var(--fg-3);
+
+  &:hover {
+    color: var(--fg);
   }
 }
 
@@ -21,13 +34,19 @@
     font-size: var(--text-section);
     font-weight: 600;
   }
+}
 
-  > :last-child:not(h2, .count) {
-    margin-inline-start: auto;
-  }
+.note {
+  font-size: var(--text-control);
+  color: var(--fg-3);
 }
 
 .count {
   color: var(--fg-3);
   font-variant-numeric: tabular-nums;
+}
+
+.action {
+  display: flex;
+  margin-inline-start: auto;
 }

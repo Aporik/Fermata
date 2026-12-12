@@ -16,6 +16,10 @@
     background-color var(--dur-fast),
     color var(--dur-fast);
 
+  &[data-size="xs"] {
+    height: 22px;
+  }
+
   &[data-size="sm"] {
     height: 28px;
     padding-inline: 10px;

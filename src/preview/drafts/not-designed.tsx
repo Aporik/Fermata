@@ -9,12 +9,3 @@ export function NotDesigned(props: { icon: IconName }) {
     </Empty>
   );
 }
-
-/** Screens that will follow the inherited layout. */
-export function DraftToCome(props: { icon: IconName }) {
-  return (
-    <Empty icon={props.icon} title="시안을 준비하고 있어요">
-      예전 화면의 배치를 이어받은 시안이 여기에 들어와요.
-    </Empty>
-  );
-}

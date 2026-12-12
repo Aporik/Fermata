@@ -10,6 +10,8 @@ const icons = { warning: "warning", danger: "error", info: "info" } satisfies Re
 export function Alert(props: {
   tone: keyof typeof icons;
   title: string;
+  /** Takes the place of the icon of the tone. */
+  icon?: IconName;
   children?: JSX.Element;
   action?: JSX.Element;
 }) {
@@ -19,7 +21,7 @@ export function Alert(props: {
       data-tone={props.tone}
       role={props.tone === "info" ? "status" : "alert"}
     >
-      <Icon name={icons[props.tone]} size={18} />
+      <Icon name={props.icon ?? icons[props.tone]} size={18} />
       <div class={styles.text}>
         <p class={styles.title}>{props.title}</p>
         <p class={styles.description}>{props.children}</p>

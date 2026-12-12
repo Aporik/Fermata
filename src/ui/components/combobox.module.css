@@ -11,6 +11,16 @@
 
 .item {
   composes: item from "./menu.module.css";
+  height: auto;
+  min-height: 34px;
+  padding-block: 5px;
+}
+
+.text {
+  flex: 1;
+  display: grid;
+  min-width: 0;
+  line-height: 1.4;
 
   > span {
     overflow: hidden;
@@ -19,10 +29,26 @@
 }
 
 .description {
-  flex: 1;
-  margin-inline-start: auto;
   font-size: var(--text-badge);
   font-weight: 400;
-  text-align: end;
   color: var(--fg-3);
+}
+
+.enter {
+  visibility: hidden;
+  color: var(--fg-3);
+
+  [data-highlighted] > & {
+    visibility: visible;
+  }
+}
+
+/* Only below an option that matches. */
+.separator {
+  composes: separator from "./menu.module.css";
+  display: none;
+
+  .item:not([hidden]) ~ & {
+    display: block;
+  }
 }

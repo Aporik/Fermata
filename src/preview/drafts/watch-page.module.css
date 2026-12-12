@@ -4,6 +4,9 @@
 }
 
 .layout {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
   display: grid;
   gap: 20px;
   height: 100%;
@@ -15,6 +18,34 @@
 }
 
 /* Its scrollbar sits in the gap, so the player keeps the full width of the column. */
+.glow {
+  position: absolute;
+  z-index: var(--z-behind);
+  position-anchor: --player;
+  top: anchor(top);
+  left: anchor(left);
+  width: anchor-size(width);
+  height: anchor-size(height);
+  pointer-events: none;
+
+  > img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    border-radius: var(--radius-panel);
+    opacity: 0.4;
+    filter: blur(44px) saturate(1.5);
+  }
+
+  /* Hides the light in the light theme, where it would look like a stain. */
+  &::after {
+    content: "";
+    position: absolute;
+    inset: -160px;
+    background: light-dark(var(--surface), transparent);
+  }
+}
+
 .main {
   display: flex;
   flex-direction: column;
@@ -34,7 +65,7 @@
 }
 
 /* Too little width for two columns. The panel moves between the player and the details. */
-@container (aspect-ratio < 16 / 15) {
+@container (aspect-ratio < 16 / 15) or (width < 880px) {
   .layout,
   .layout[data-panel] {
     display: flex;
@@ -164,11 +195,34 @@
     margin-inline-end: 6px;
     border-radius: var(--radius-sm);
     text-align: start;
-    color: var(--fg-2);
+    color: var(--link);
 
     &:hover {
       color: var(--fg);
-      background: var(--active);
+    }
+  }
+}
+
+.lists {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 18px;
+
+  & a {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 26px;
+    padding-inline: 10px;
+    border-radius: var(--radius-full);
+    font-size: var(--text-control);
+    color: var(--fg-2);
+    background: var(--active);
+
+    &:hover {
+      color: var(--fg);
+      background: var(--press);
     }
   }
 }

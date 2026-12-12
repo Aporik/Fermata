@@ -1,21 +1,35 @@
 import { toast } from "@ui-sdk/solid/toast";
-import { createSignal, For, Show } from "solid-js";
+import { createStore, For, Show, untrack } from "solid-js";
 import { Avatar } from "../../ui/components/avatar";
-import { Button, IconButton } from "../../ui/components/button";
+import { IconButton } from "../../ui/components/button";
+import { Icon } from "../../ui/components/icon";
 import { Menu } from "../../ui/components/menu";
 import { Segmented } from "../../ui/components/segmented";
 import { formatClock, formatDate } from "../../ui/format";
 import { Panel } from "../../ui/layout/panel";
-import { findChannel, findPlaylist, playlistVideos, videos, type Video } from "./fixtures";
+import type { Video } from "./fixtures";
 import { later } from "./later";
+import {
+  findChannel,
+  findPlaylist,
+  isIn,
+  library,
+  ownPlaylists,
+  playlistVideos,
+  takesPart,
+} from "./library";
+import { SaveToPlaylist } from "./new-playlist";
 import { createPlayback, type Playback } from "./playback";
 import { Player } from "./player";
+import { autoplay, glow, panelOpen, repeat, shuffled } from "./preferences";
+import type { Queue } from "./queue-list";
 import { href, navigate } from "./route";
 import { createSetlists } from "./setlists";
-import { PlaylistItems, VideoMenuItems } from "./video-menu";
-import { description, songs } from "./watch-fixtures";
+import { TagsButton } from "./tags-button";
+import { WatchMenuItems } from "./video-menu";
+import { description, firstNotes, songs } from "./watch-fixtures";
 import styles from "./watch-page.module.css";
-import { WatchPanel, type Queue } from "./watch-panel";
+import { WatchPanel } from "./watch-panel";
 
 const ranges = [
   { value: "all", label: "전체" },
@@ -25,40 +39,75 @@ const ranges = [
 
 const queueNames = { video: "동영상", live: "라이브", short: "Shorts" };
 
-function queueOf(video: Video, playlistId: string | undefined): Queue {
-  if (playlistId) {
-    const playlist = findPlaylist(playlistId);
-    return { name: playlist.name, playlist: playlistId, videos: playlistVideos(playlist) };
-  }
-  return {
-    name: queueNames[video.kind],
-    videos: videos.filter(
-      (other) =>
-        other.channelId === video.channelId &&
-        other.kind === video.kind &&
-        (!other.hidden || other.id === video.id),
-    ),
+/** The ids in `order` first. The rest keeps its order. */
+function inOrder(videos: Video[], order: string[] | undefined) {
+  if (!order) return videos;
+  const place = (video: Video) => {
+    const index = order.indexOf(video.id);
+    return index < 0 ? order.length : index;
   };
+  return [...videos].sort((a, b) => place(a) - place(b));
 }
 
+function queueOf(video: Video, playlistId: string | undefined): Queue {
+  const playlist = playlistId ? findPlaylist(playlistId) : undefined;
+  if (playlist && isIn(playlist, video.id)) {
+    return {
+      name: playlist.name,
+      playlist: playlist.id,
+      own: !playlist.channelId,
+      videos: inOrder(playlistVideos(playlist), shuffled()),
+    };
+  }
+  const others = library.videos.filter(
+    (other) =>
+      takesPart(other, video.channelId) &&
+      other.kind === video.kind &&
+      ((!other.hidden && other.broadcast?.state !== "scheduled") || other.id === video.id),
+  );
+  return { name: queueNames[video.kind], own: false, videos: inOrder(others, shuffled()) };
+}
+
+// Set while one video leads to the next, so the next one starts by itself.
+let carryOn = false;
+/** The notes of each video. */
+const [notes, setNotes] = createStore<Record<string, string>>({});
+
 /** Stays mounted for one video, so `video` never changes. */
-export function WatchPage(props: { video: Video; playlist?: string }) {
+export function WatchPage(props: { video: Video; playlist?: string; at?: number }) {
   const queue = () => queueOf(props.video, props.playlist);
   const videoSongs = () => (props.video.kind === "live" ? songs : []);
-  const playback = createPlayback(
-    props.video.durationSeconds,
-    Math.floor(props.video.durationSeconds * (props.video.watched ?? 0)),
-    videoSongs(),
-  );
-  const setlists = createSetlists();
-  const [panelOpen, setPanelOpen] = createSignal(true);
+  const place = () => queue().videos.findIndex((video) => video.id === props.video.id);
 
-  /** Opens the video `step` places away in the queue, when there is one. */
+  function open(target: Video | undefined, playing: boolean) {
+    if (!target) return false;
+    carryOn = playing;
+    navigate({ page: "watch", id: target.id, playlist: queue().playlist });
+    return true;
+  }
+
+  const { duration, start } = untrack(() => ({
+    duration: props.video.durationSeconds,
+    start: props.at ?? Math.floor(props.video.durationSeconds * (props.video.watched ?? 0)),
+  }));
+  const playback = createPlayback(duration, start, untrack(videoSongs), {
+    playing: carryOn,
+    onEnd: () => {
+      if (repeat() === "one") return true;
+      const { videos } = queue();
+      const next = videos[place() + 1] ?? (repeat() === "list" ? videos[0] : undefined);
+      if (next?.id === props.video.id) return true;
+      if (autoplay()) open(next, true);
+      return false;
+    },
+  });
+  carryOn = false;
+  const setlists = createSetlists();
   const move = (step: number) => {
-    const list = queue().videos;
-    const target = list[list.findIndex((video) => video.id === props.video.id) + step];
-    return target && (() => navigate({ page: "watch", id: target.id, playlist: props.playlist }));
+    const target = queue().videos[place() + step];
+    return target && (() => void open(target, playback.playing()));
   };
+  const text = () => notes[props.video.id] ?? (props.video.kind === "live" ? firstNotes : "");
 
   return (
     <Panel fixed>
@@ -71,8 +120,6 @@ export function WatchPage(props: { video: Video; playlist?: string }) {
               songs={videoSongs()}
               onPrevious={move(-1)}
               onNext={move(1)}
-              panelOpen={panelOpen()}
-              onTogglePanel={() => setPanelOpen(!panelOpen())}
             />
             <div class={styles.details}>
               <h1 class={styles.title}>{props.video.title}</h1>
@@ -98,8 +145,18 @@ export function WatchPage(props: { video: Video; playlist?: string }) {
                 queue={queue()}
                 playback={playback}
                 setlists={setlists}
+                notes={text()}
+                onNotesChange={(value) => setNotes((draft) => void (draft[props.video.id] = value))}
               />
             </div>
+          </Show>
+          {/* Light that spills out of the picture. Only the dark theme shows it. */}
+          <Show when={glow() && props.video.thumbnail}>
+            {(image) => (
+              <div class={styles.glow} aria-hidden="true">
+                <img src={image()} alt="" />
+              </div>
+            )}
           </Show>
         </div>
       </div>
@@ -139,36 +196,33 @@ function Tools(props: { video: Video }) {
         shape="tool"
         onClick={() => void toast.success("링크를 복사했어요.")}
       />
-      <Menu
-        align="end"
+      <SaveToPlaylist
+        videoIds={[props.video.id]}
         trigger={(trigger) => (
           <IconButton {...trigger} icon="playlistAdd" label="재생목록에 저장" shape="tool" />
         )}
-      >
-        <PlaylistItems />
-      </Menu>
+      />
       <Menu
         align="end"
         trigger={(trigger) => (
           <IconButton {...trigger} icon="more" label="영상 메뉴" shape="tool" />
         )}
       >
-        <VideoMenuItems video={props.video} />
+        <WatchMenuItems video={props.video} />
       </Menu>
     </div>
   );
 }
 
 function Description(props: { video: Video; playback: Playback }) {
+  const lists = () => ownPlaylists().filter((playlist) => isIn(playlist, props.video.id));
   return (
     <section class={styles.description} aria-label="설명">
       <div class={styles.facts}>
         <time datetime={props.video.publishedOn}>{formatDate(props.video.publishedOn)}</time>
         <span class={styles.quality}>1080p</span>
-        <Show when={props.video.tags.length > 0}>
-          <Button variant="ghost" size="sm" icon="tag" onClick={later}>
-            {props.video.tags.join(", ")}
-          </Button>
+        <Show when={props.video.kind !== "short"}>
+          <TagsButton video={props.video} />
         </Show>
       </div>
       <For each={description}>{(line) => <p>{line}</p>}</For>
@@ -181,6 +235,20 @@ function Description(props: { video: Video; playback: Playback }) {
                   {formatClock(song.start)}
                 </button>
                 {song.title}
+              </li>
+            )}
+          </For>
+        </ul>
+      </Show>
+      <Show when={lists().length > 0}>
+        <ul class={styles.lists} aria-label="이 영상을 담은 재생목록">
+          <For each={lists()}>
+            {(playlist) => (
+              <li>
+                <a href={href({ page: "playlist", id: playlist.id })}>
+                  <Icon name="playlist" size={14} />
+                  {playlist.name}
+                </a>
               </li>
             )}
           </For>

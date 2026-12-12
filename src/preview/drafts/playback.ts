@@ -5,10 +5,22 @@ export type Range = "all" | "songs" | "talk";
 
 export type Playback = ReturnType<typeof createPlayback>;
 
+export const slowest = 25;
+export const fastest = 300;
+
 /** A clock that plays, pauses and seeks like a video. It skips what `range` leaves out. */
-export function createPlayback(duration: number, start: number, songs: Song[]) {
+export function createPlayback(
+  duration: number,
+  start: number,
+  songs: Song[],
+  options: {
+    playing?: boolean;
+    /** Runs at the end. Returns `true` to play again from the start. */
+    onEnd?: () => boolean;
+  } = {},
+) {
   const [position, setPosition] = createSignal(start);
-  const [playing, setPlaying] = createSignal(false);
+  const [playing, setPlaying] = createSignal(options.playing ?? false);
   const [range, setRange] = createSignal<Range>("all");
   /** In percent. */
   const [speed, setSpeed] = createSignal(100);
@@ -24,8 +36,12 @@ export function createPlayback(duration: number, start: number, songs: Song[]) {
     if (!on) return;
     const timer = setInterval(() => {
       const next = Math.min(allowed(position() + (0.25 * speed()) / 100), duration);
-      setPosition(next);
-      if (next === duration) setPlaying(false);
+      if (next < duration) setPosition(next);
+      else if (options.onEnd?.()) setPosition(0);
+      else {
+        setPosition(duration);
+        setPlaying(false);
+      }
     }, 250);
     return () => clearInterval(timer);
   });
@@ -37,8 +53,8 @@ export function createPlayback(duration: number, start: number, songs: Song[]) {
     range,
     setRange,
     speed,
-    setSpeed,
-    seek: (seconds: number) => void setPosition(seconds),
+    setSpeed: (percent: number) => void setSpeed(Math.min(Math.max(percent, slowest), fastest)),
+    seek: (seconds: number) => void setPosition(Math.min(Math.max(seconds, 0), duration)),
     toggle: () => void setPlaying(!playing()),
   };
 }

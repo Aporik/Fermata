@@ -53,6 +53,8 @@
   --primary: light-dark(#1f1f22, #f9fafb);
   --primary-fg: light-dark(#fafafa, #151517);
   --accent: light-dark(oklch(0.3 0.008 260), oklch(0.93 0.004 260));
+  --link: light-dark(oklch(0.48 0.11 258), oklch(0.79 0.08 255));
+  --match: light-dark(oklch(0.89 0.05 70), oklch(0.46 0.06 70));
   --scrollbar: light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 11%));
   --scrollbar-hover: light-dark(rgb(0 0 0 / 18%), rgb(255 255 255 / 22%));
   --scrim: light-dark(rgb(0 0 0 / 25%), rgb(0 0 0 / 38%));

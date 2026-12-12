@@ -17,6 +17,10 @@ export function Select<T extends string>(props: {
   value: T;
   options: { value: T; label: string }[];
   disabled?: boolean;
+  /** Only reads the label aloud, for a column that already has a heading. */
+  labelHidden?: boolean;
+  /** Leaves out the fill, for a bar that is a surface already. */
+  bare?: boolean;
   onChange: (value: T) => void;
 }) {
   return (
@@ -27,9 +31,11 @@ export function Select<T extends string>(props: {
         onValueChange={(value) => value && props.onChange(value as T)}
         disabled={props.disabled}
       >
-        <SelectLabel>{props.label}</SelectLabel>
-        <SelectTrigger class={styles.trigger}>
-          <SelectValue />
+        <SelectLabel class={props.labelHidden ? styles.hidden : undefined}>
+          {props.label}
+        </SelectLabel>
+        <SelectTrigger class={styles.trigger} data-bare={props.bare ? "" : undefined}>
+          <SelectValue class={styles.value} />
           <Icon name="chevronDown" />
         </SelectTrigger>
         <SelectContent class={menu.menu} align="start" sideOffset={4}>

@@ -150,6 +150,13 @@
   white-space: nowrap;
 }
 
+.count {
+  margin-left: -5px;
+  font-size: var(--text-control);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-3);
+}
+
 .alerts {
   display: flex;
   align-items: center;

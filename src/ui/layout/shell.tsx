@@ -108,12 +108,24 @@ export function NavItem(
     avatar?: { image?: string };
     current?: boolean;
     recording?: boolean;
+    /** How many things the page holds. */
+    count?: number;
     /** Number of problems to look at. */
     alerts?: number;
   },
 ) {
   const compact = useContext(Compact);
-  const rest = omit(props, "label", "href", "icon", "avatar", "current", "recording", "alerts");
+  const rest = omit(
+    props,
+    "label",
+    "href",
+    "icon",
+    "avatar",
+    "current",
+    "recording",
+    "count",
+    "alerts",
+  );
   const content = () => (
     <>
       <span class={styles.lead}>
@@ -122,6 +134,9 @@ export function NavItem(
         </Show>
       </span>
       <span class={compact() ? styles.hidden : styles.label}>{props.label}</span>
+      <Show when={props.count}>
+        <span class={compact() ? styles.hidden : styles.count}>{props.count}</span>
+      </Show>
       <Show when={props.alerts}>
         <span class={compact() ? styles.hidden : styles.alerts} data-tone="danger">
           <Icon name="error" size={14} />

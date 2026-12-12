@@ -1,5 +1,5 @@
 import { createSignal } from "solid-js";
-import { channels, playlists, videos } from "./fixtures";
+import { library, registeredChannels } from "./library";
 
 export const channelTabs = [
   { value: "videos", label: "동영상" },
@@ -12,8 +12,9 @@ export const channelTabs = [
 
 export type ChannelTab = (typeof channelTabs)[number]["value"];
 
+export const homeLists = { continue: "이어보기", recent: "최근 저장" };
+
 const plainPages = [
-  "home",
   "multiview",
   "downloads",
   "insights",
@@ -24,37 +25,46 @@ const plainPages = [
 
 export type Route =
   | { page: (typeof plainPages)[number] }
+  | { page: "home"; list?: keyof typeof homeLists }
+  | { page: "search"; query: string }
   | { page: "channel"; id: string; tab: ChannelTab }
   | { page: "playlist"; id: string }
-  | { page: "watch"; id: string; playlist?: string };
+  | { page: "watch"; id: string; playlist?: string; at?: number };
 
 export function href(route: Route) {
   switch (route.page) {
+    case "home":
+      return route.list ? `#/home/${route.list}` : "#/home";
+    case "search":
+      return `#/search/${encodeURIComponent(route.query)}`;
     case "channel":
       return `#/channel/${route.id}/${route.tab}`;
     case "playlist":
       return `#/playlist/${route.id}`;
     case "watch":
-      return `#/watch/${route.id}${route.playlist ? `/${route.playlist}` : ""}`;
+      return `#/watch/${route.id}/${route.playlist ?? ""}/${route.at ?? ""}`;
     default:
       return `#/${route.page}`;
   }
 }
 
-/** Anything unknown leads to the channel list. */
+/** Anything unknown leads home, and a missing channel or playlist to the list of them. */
 function parse(hash: string): Route {
-  const [page, id, rest] = hash.replace(/^#\//, "").split("/");
+  const [page, id, rest, time] = hash.replace(/^#\//, "").split("/");
+  if (page === "home" && id in homeLists) return { page, list: id as keyof typeof homeLists };
+  if (page === "search" && id) return { page, query: decodeURIComponent(id) };
   const has = (items: { id: string }[]) => items.some((item) => item.id === id);
-  if (page === "channel" && has(channels)) {
+  if (page === "channel" && has(registeredChannels())) {
     const tab = channelTabs.find((candidate) => candidate.value === rest)?.value ?? "videos";
     return { page, id, tab };
   }
-  if (page === "playlist" && has(playlists)) return { page, id };
-  if (page === "watch" && has(videos)) {
-    const playlist = playlists.find((list) => list.id === rest && list.videoIds.includes(id));
-    return { page, id, playlist: playlist?.id };
+  if (page === "channel") return { page: "channels" };
+  if (page === "playlist") return has(library.playlists) ? { page, id } : { page: "playlists" };
+  if (page === "watch" && has(library.videos)) {
+    const playlist = library.playlists.find((list) => list.id === rest);
+    return { page, id, playlist: playlist?.id, at: time ? Number(time) : undefined };
   }
-  return { page: plainPages.find((plain) => plain === page) ?? "channels" };
+  return { page: plainPages.find((plain) => plain === page) ?? "home" };
 }
 
 const [hash, setHash] = createSignal(location.hash);

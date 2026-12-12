@@ -11,7 +11,7 @@ export function TimeField(props: {
   max: number;
   onChange: (seconds: number) => void;
   /** Buttons that set a known time while the field is open. They go to the end of a flex row. */
-  presets?: { icon: IconName; label: string; seconds: number }[];
+  presets?: { icon: IconName; label: string; seconds: () => number }[];
 }) {
   const [draft, setDraft] = createSignal<string>();
   let chip: HTMLButtonElement | undefined;
@@ -40,6 +40,7 @@ export function TimeField(props: {
           ref={(element) => (chip = element)}
           type="button"
           class={styles.chip}
+          data-long={props.max >= 3600 ? "" : undefined}
           aria-label={`${props.label} ${formatClock(props.value)}`}
           onClick={() => setDraft(formatClock(props.value))}
         >
@@ -63,6 +64,7 @@ export function TimeField(props: {
         <input
           ref={(element) => queueMicrotask(() => element.select())}
           class={styles.input}
+          data-long={props.max >= 3600 ? "" : undefined}
           aria-label={props.label}
           aria-invalid={read(draft()) === undefined ? "true" : undefined}
           value={draft()}
@@ -82,7 +84,7 @@ export function TimeField(props: {
                   icon={preset.icon}
                   label={preset.label}
                   size="sm"
-                  onClick={() => closeAndReturn(Math.floor(preset.seconds))}
+                  onClick={() => closeAndReturn(Math.floor(preset.seconds()))}
                 />
               )}
             </For>

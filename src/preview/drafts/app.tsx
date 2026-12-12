@@ -8,12 +8,17 @@ import { AddChannel } from "./add-channel";
 import { ChannelPage } from "./channel-page";
 import { ChannelsPage } from "./channels-page";
 import styles from "./drafts.module.css";
-import { channels, findVideo, ownPlaylists } from "./fixtures";
+import { CollaboratorsDialog } from "./collaborators";
+import { HomePage } from "./home-page";
 import { later } from "./later";
-import { DraftToCome, NotDesigned } from "./not-designed";
+import { findVideo, library, ownPlaylists, registeredChannels } from "./library";
+import { MultiviewPage } from "./multiview-page";
+import { NewPlaylistDialog } from "./new-playlist";
+import { NotDesigned } from "./not-designed";
 import { PlaylistPage } from "./playlist-page";
 import { PlaylistsPage } from "./playlists-page";
-import { href, only, route } from "./route";
+import { href, navigate, only, route } from "./route";
+import { SearchPage } from "./search-page";
 import { WatchPage } from "./watch-page";
 
 const pages = [
@@ -38,12 +43,23 @@ export function Drafts() {
             current={route().page === "settings"}
           />
         }
-        compact={route().page === "watch"}
+        compact={route().page === "watch" || route().page === "multiview"}
         onMinimize={later}
         onMaximize={later}
         onClose={later}
       >
         <Switch>
+          <Match when={only(route(), "home")}>{(home) => <HomePage list={home().list} />}</Match>
+          <Match when={only(route(), "search")}>
+            {(search) => (
+              <Show when={search().query} keyed>
+                {(query) => <SearchPage query={query} />}
+              </Show>
+            )}
+          </Match>
+          <Match when={route().page === "multiview"}>
+            <MultiviewPage />
+          </Match>
           <Match when={only(route(), "channel")}>
             {(channel) => (
               <Show when={channel().id} keyed>
@@ -61,7 +77,9 @@ export function Drafts() {
           <Match when={only(route(), "watch")}>
             {(watch) => (
               <Show when={watch().id} keyed>
-                {(id) => <WatchPage video={findVideo(id)} playlist={watch().playlist} />}
+                {(id) => (
+                  <WatchPage video={findVideo(id)} playlist={watch().playlist} at={watch().at} />
+                )}
               </Show>
             )}
           </Match>
@@ -76,12 +94,6 @@ export function Drafts() {
               <Page>
                 <div class={styles.empty}>
                   <Switch fallback={<NotDesigned icon="settings" />}>
-                    <Match when={route().page === "home"}>
-                      <DraftToCome icon="home" />
-                    </Match>
-                    <Match when={route().page === "multiview"}>
-                      <DraftToCome icon="multiview" />
-                    </Match>
                     <Match when={route().page === "downloads"}>
                       <NotDesigned icon="download" />
                     </Match>
@@ -95,6 +107,8 @@ export function Drafts() {
           </Match>
         </Switch>
       </Shell>
+      <CollaboratorsDialog />
+      <NewPlaylistDialog />
       <ConfirmDialog />
       <ToastHost />
     </>
@@ -111,12 +125,13 @@ function Sidebar() {
             icon={item.icon}
             href={href(item)}
             current={route().page === item.page}
+            count={item.page === "multiview" ? library.multiview.length : undefined}
             alerts={item.page === "downloads" ? 2 : undefined}
           />
         )}
       </For>
       <NavSection label="채널" href={href({ page: "channels" })}>
-        <For each={channels}>
+        <For each={registeredChannels()}>
           {(channel) => (
             <NavItem
               label={channel.name}
@@ -135,7 +150,7 @@ function Sidebar() {
         compactIcon="playlist"
         current={route().page === "playlists" || route().page === "playlist"}
       >
-        <For each={ownPlaylists}>
+        <For each={ownPlaylists()}>
           {(playlist) => (
             <NavItem
               label={playlist.name}
@@ -151,7 +166,8 @@ function Sidebar() {
 }
 
 function Search() {
-  const [query, setQuery] = createSignal("");
+  // Follows the page, so the field says what a result page shows.
+  const [query, setQuery] = createSignal(() => only(route(), "search")?.query ?? "");
   let input: HTMLInputElement | undefined;
   onSettled(() => {
     const focus = (event: KeyboardEvent) => {
@@ -169,6 +185,7 @@ function Search() {
       keys="Ctrl K"
       value={query()}
       onInput={setQuery}
+      onSubmit={() => query().trim() && navigate({ page: "search", query: query().trim() })}
     />
   );
 }

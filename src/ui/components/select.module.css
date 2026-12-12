@@ -2,6 +2,7 @@
   display: inline-flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
 }
 
 .trigger {
@@ -22,4 +23,30 @@
   &:disabled {
     opacity: 0.4;
   }
+
+  &[data-bare] {
+    min-width: 0;
+    height: 26px;
+    padding-inline: 8px 6px;
+    font-size: var(--text-xs);
+    background: none;
+
+    &:is(:hover:enabled, [aria-expanded="true"]) {
+      background: var(--active);
+    }
+  }
+}
+
+.value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hidden {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
 }

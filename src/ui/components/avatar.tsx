@@ -3,7 +3,11 @@ import { Show } from "solid-js";
 import styles from "./avatar.module.css";
 
 /** Decorative. Put the name next to it as text, or label the control around it. */
-export function Avatar(props: { name: string; image?: string; size: "sm" | "md" | "lg" | "xl" }) {
+export function Avatar(props: {
+  name: string;
+  image?: string;
+  size: "xs" | "sm" | "md" | "lg" | "xl";
+}) {
   return (
     <AvatarRoot
       class={styles.avatar}

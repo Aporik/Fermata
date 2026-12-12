@@ -6,7 +6,7 @@ import { StatusChip } from "../../ui/components/status";
 import { Page, Panel } from "../../ui/layout/panel";
 import { AddChannel } from "./add-channel";
 import styles from "./channels-page.module.css";
-import { channels, videos } from "./fixtures";
+import { library, registeredChannels } from "./library";
 import { href } from "./route";
 
 export function ChannelsPage() {
@@ -27,9 +27,9 @@ export function ChannelsPage() {
           채널
         </PageTitle>
         <div class={styles.section}>
-          <SectionHead count={channels.length}>등록한 채널</SectionHead>
+          <SectionHead count={registeredChannels().length}>등록한 채널</SectionHead>
           <ul class={styles.grid}>
-            <For each={channels}>
+            <For each={registeredChannels()}>
               {(channel) => (
                 <li>
                   <a
@@ -42,8 +42,9 @@ export function ChannelsPage() {
                       <p class={styles.meta}>
                         {channel.automatic ? "자동 보존" : "직접 보존"}
                         {` · 보존 ${
-                          videos.filter((video) => video.channelId === channel.id && video.saved)
-                            .length
+                          library.videos.filter(
+                            (video) => video.channelId === channel.id && video.savedOn,
+                          ).length
                         }개`}
                       </p>
                     </div>

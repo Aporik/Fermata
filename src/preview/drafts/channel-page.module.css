@@ -13,3 +13,10 @@
 .playlists {
   margin-top: 20px;
 }
+
+.posts {
+  display: grid;
+  gap: 14px;
+  max-width: 800px;
+  margin-top: 14px;
+}

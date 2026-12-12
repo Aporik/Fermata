@@ -9,7 +9,7 @@ import calendar from "remixicon/icons/Business/calendar-schedule-line.svg?raw";
 import talk from "remixicon/icons/Communication/chat-smile-2-line.svg?raw";
 import multiview from "remixicon/icons/Design/layout-grid-line.svg?raw";
 import panelRight from "remixicon/icons/Design/layout-right-line.svg?raw";
-import edit from "remixicon/icons/Design/pencil-line.svg?raw";
+import edit from "remixicon/icons/Design/edit-line.svg?raw";
 import clip from "remixicon/icons/Design/scissors-cut-line.svg?raw";
 import maximize from "remixicon/icons/Design/square-line.svg?raw";
 import fileMissing from "remixicon/icons/Document/file-close-line.svg?raw";
@@ -39,7 +39,7 @@ import speed from "remixicon/icons/Media/speed-up-line.svg?raw";
 import next from "remixicon/icons/Media/skip-forward-fill.svg?raw";
 import muted from "remixicon/icons/Media/volume-mute-fill.svg?raw";
 import volume from "remixicon/icons/Media/volume-up-fill.svg?raw";
-import glow from "remixicon/icons/Others/lightbulb-line.svg?raw";
+import glow from "remixicon/icons/Weather/shining-line.svg?raw";
 import key from "remixicon/icons/Others/key-2-line.svg?raw";
 import add from "remixicon/icons/System/add-line.svg?raw";
 import warning from "remixicon/icons/System/alert-line.svg?raw";
@@ -52,6 +52,7 @@ import trash from "remixicon/icons/System/delete-bin-line.svg?raw";
 import download from "remixicon/icons/System/download-2-line.svg?raw";
 import error from "remixicon/icons/System/error-warning-line.svg?raw";
 import hide from "remixicon/icons/System/eye-off-line.svg?raw";
+import show from "remixicon/icons/System/eye-line.svg?raw";
 import filter from "remixicon/icons/System/filter-3-line.svg?raw";
 import info from "remixicon/icons/System/information-line.svg?raw";
 import loading from "remixicon/icons/System/loader-4-line.svg?raw";
@@ -65,11 +66,31 @@ import members from "remixicon/icons/System/star-s-fill.svg?raw";
 import minimize from "remixicon/icons/System/subtract-line.svg?raw";
 import waiting from "remixicon/icons/System/time-line.svg?raw";
 import people from "remixicon/icons/User & Faces/team-line.svg?raw";
+import analyze from "remixicon/icons/Media/voiceprint-line.svg?raw";
+import arrowDown from "remixicon/icons/Arrows/arrow-down-line.svg?raw";
+import comment from "remixicon/icons/Communication/chat-1-line.svg?raw";
+import enter from "remixicon/icons/Arrows/corner-down-left-line.svg?raw";
+import eraser from "remixicon/icons/Design/eraser-line.svg?raw";
+import film from "remixicon/icons/Media/film-line.svg?raw";
+import gift from "remixicon/icons/Finance/gift-line.svg?raw";
+import history from "remixicon/icons/System/history-line.svg?raw";
+import languages from "remixicon/icons/Media/closed-captioning-line.svg?raw";
+import moderator from "remixicon/icons/System/shield-fill.svg?raw";
+import repeatOne from "remixicon/icons/Media/repeat-one-line.svg?raw";
+import restore from "remixicon/icons/Arrows/arrow-go-back-line.svg?raw";
+import swap from "remixicon/icons/Arrows/arrow-left-right-line.svg?raw";
+import backward from "remixicon/icons/Media/rewind-fill.svg?raw";
+import forward from "remixicon/icons/Media/speed-fill.svg?raw";
+import copy from "remixicon/icons/Document/file-copy-line.svg?raw";
+import write from "remixicon/icons/Design/quill-pen-line.svg?raw";
 import styles from "./icon.module.css";
 
 export const icons = {
   add,
+  analyze,
+  arrowDown,
   autoplay,
+  backward,
   calendar,
   captions,
   capture,
@@ -79,28 +100,38 @@ export const icons = {
   chevronRight,
   clip,
   close,
+  comment,
+  copy,
   download,
   downloading,
   drag,
   edit,
+  enter,
+  eraser,
   error,
   fileMissing,
   fileText,
+  film,
   filter,
   folder,
+  forward,
   fullscreen,
+  gift,
   glow,
   hide,
+  history,
   home,
   info,
   insights,
   key,
+  languages,
   link,
   loading,
   manage,
   maximize,
   members,
   minimize,
+  moderator,
   more,
   moreVertical,
   multiview,
@@ -119,13 +150,17 @@ export const icons = {
   record,
   refresh,
   repeat,
+  repeatOne,
   reset,
+  restore,
   saved,
   search,
   select,
   settings,
+  show,
   shuffle,
   speed,
+  swap,
   tag,
   talk,
   translate,
@@ -134,6 +169,7 @@ export const icons = {
   volume,
   waiting,
   warning,
+  write,
   youtube,
 };
 

@@ -18,48 +18,70 @@ import {
 } from "@ui-sdk/solid/dialog";
 import type { JSX } from "@solidjs/web";
 import { Show, type ComponentProps } from "solid-js";
-import { Button } from "./button";
+import { Button, IconButton } from "./button";
 import styles from "./dialog.module.css";
 
 export function Dialog(props: {
-  trigger: ComponentProps<typeof DialogTrigger>["render"];
+  /** Leave it out when `open` controls the dialog, such as for one that a menu opens. */
+  trigger?: ComponentProps<typeof DialogTrigger>["render"];
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   title: string;
   description?: string;
-  /** Replaces the single close button. */
+  wide?: boolean;
+  /** Sits at the bottom right. Without it the dialog has a close button in its corner. */
   actions?: JSX.Element;
   children?: JSX.Element;
 }) {
   return (
-    <DialogRoot>
-      <DialogTrigger render={props.trigger} />
+    <DialogRoot open={props.open} onOpenChange={(open) => props.onOpenChange?.(open)}>
+      <Show when={props.trigger}>
+        <DialogTrigger render={props.trigger} />
+      </Show>
       <DialogBackdrop class={styles.backdrop} />
-      <DialogContent class={styles.dialog}>
+      <DialogContent class={styles.dialog} data-wide={props.wide ? "" : undefined}>
         <div class={styles.body}>
           <DialogTitle class={styles.title}>{props.title}</DialogTitle>
           <Show when={props.description}>
             <DialogDescription class={styles.description}>{props.description}</DialogDescription>
           </Show>
           {props.children}
-          <div class={styles.actions}>
-            {props.actions ?? (
-              <DialogClose
-                render={(close) => (
-                  <Button {...close} variant="outline">
-                    닫기
-                  </Button>
-                )}
-              />
-            )}
-          </div>
+          <Show
+            when={props.actions}
+            fallback={
+              <span class={styles.close}>
+                <DialogClose
+                  render={(close) => <IconButton {...close} icon="close" label="닫기" />}
+                />
+              </span>
+            }
+          >
+            {(actions) => <div class={styles.actions}>{actions()}</div>}
+          </Show>
         </div>
       </DialogContent>
     </DialogRoot>
   );
 }
 
+/** Leaves a dialog without saving. Goes first in its `actions`. */
+export function CancelButton() {
+  return (
+    <DialogClose
+      render={(close) => (
+        <Button {...close} variant="outline">
+          취소
+        </Button>
+      )}
+    />
+  );
+}
+
 interface Question {
   title: string;
   description: string;
+  /** A fact to weigh, such as how much space the files take. */
+  detail?: string;
   confirmLabel: string;
   danger?: boolean;
 }
@@ -78,6 +100,9 @@ export function ConfirmDialog() {
             <AlertDialogDescription class={styles.description}>
               {state.payload?.description}
             </AlertDialogDescription>
+            <Show when={state.payload?.detail}>
+              {(detail) => <p class={styles.detail}>{detail()}</p>}
+            </Show>
             <div class={styles.actions}>
               <AlertDialogClose
                 render={(close) => (

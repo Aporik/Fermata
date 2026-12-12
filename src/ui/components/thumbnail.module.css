@@ -67,6 +67,14 @@
   > [data-icon] {
     color: var(--tone);
   }
+
+  &[data-solid] {
+    background: var(--tone);
+
+    > [data-icon] {
+      color: inherit;
+    }
+  }
 }
 
 .corner {

@@ -1,24 +1,17 @@
-.write {
-  display: grid;
-  margin-top: 8px;
-}
-
 .text {
-  max-height: 280px;
-  overflow: auto;
+  width: 270px;
+  padding: 4px 8px 8px;
   font-size: var(--text-control);
-  line-height: 1.65;
+  line-height: 1.75;
   white-space: pre-wrap;
   user-select: text;
+}
 
-  > button {
-    border-radius: var(--radius-sm);
-    font-variant-numeric: tabular-nums;
-    color: var(--fg-2);
-
-    &:hover {
-      color: var(--fg);
-      background: var(--active);
-    }
-  }
+.used {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-end: 4px;
+  font-size: var(--text-xs);
+  color: var(--fg-3);
 }

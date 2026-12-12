@@ -1,6 +1,5 @@
 import type { JSX } from "@solidjs/web";
 import { DialogClose } from "@ui-sdk/solid/dialog";
-import { PopoverClose } from "@ui-sdk/solid/popover";
 import { Tabs, TabsPanel } from "@ui-sdk/solid/tabs";
 import { toast } from "@ui-sdk/solid/toast";
 import { createSignal, For, Show } from "solid-js";
@@ -9,7 +8,7 @@ import { Avatar } from "../ui/components/avatar";
 import { BrandBadge, BrandMark } from "../ui/components/brand";
 import { Button, IconButton } from "../ui/components/button";
 import { Combobox } from "../ui/components/combobox";
-import { confirm, ConfirmDialog, Dialog } from "../ui/components/dialog";
+import { CancelButton, confirm, ConfirmDialog, Dialog } from "../ui/components/dialog";
 import { Empty } from "../ui/components/empty";
 import { Field, SearchField } from "../ui/components/field";
 import { PageTitle, SectionHead } from "../ui/components/heading";
@@ -17,6 +16,7 @@ import { Icon, icons, type IconName } from "../ui/components/icon";
 import { Kbd } from "../ui/components/kbd";
 import { LineTabs } from "../ui/components/line-tabs";
 import {
+  ContextMenu,
   Menu,
   MenuCheckbox,
   MenuGroup,
@@ -25,7 +25,16 @@ import {
   MenuSeparator,
   MenuSub,
 } from "../ui/components/menu";
-import { Popover, PopoverItem, PopoverRadio, PopoverSwitch } from "../ui/components/popover";
+import {
+  Popover,
+  PopoverCheck,
+  PopoverItem,
+  PopoverNew,
+  PopoverRadio,
+  PopoverSeparator,
+  PopoverSwitch,
+} from "../ui/components/popover";
+import { NameForm } from "../ui/components/name-form";
 import { Progress } from "../ui/components/progress";
 import { GlassTabs, Segmented } from "../ui/components/segmented";
 import { Select } from "../ui/components/select";
@@ -74,6 +83,7 @@ export function Gallery() {
     const agreed = await confirm({
       title: "이 재생목록을 삭제할까요?",
       description: "재생목록만 사라지고 영상은 그대로 남아요.",
+      detail: "영상 6개",
       confirmLabel: "삭제",
       danger: true,
     });
@@ -190,13 +200,12 @@ export function Gallery() {
               </Button>
             )}
           >
-            <Field label="이름" placeholder="비 오는 날" />
-            <PopoverClose
-              render={(close) => (
-                <Button {...close} variant="primary">
-                  만들기
-                </Button>
-              )}
+            <NameForm
+              focused
+              label="재생목록 이름"
+              placeholder="재생목록 이름"
+              submitLabel="만들기"
+              onSubmit={setAnswer}
             />
           </Popover>
           <Popover
@@ -227,6 +236,39 @@ export function Gallery() {
               <PopoverRadio label="정렬" value={sort()} options={sorts} onChange={setSort} />
             </Show>
           </Popover>
+          <Popover
+            title="재생목록에 저장"
+            trigger={(trigger) => (
+              <Button {...trigger} icon="playlistAdd">
+                재생목록에 저장
+              </Button>
+            )}
+          >
+            <PopoverCheck
+              label="비 오는 날"
+              value="6개"
+              checked={membersOnly()}
+              onChange={setMembersOnly}
+            />
+            <PopoverSeparator />
+            <PopoverNew
+              label="새 재생목록"
+              placeholder="재생목록 이름"
+              submitLabel="만들기"
+              onSubmit={setAnswer}
+            />
+          </Popover>
+          <ContextMenu
+            menu={<MenuItem icon="search">곡 검색</MenuItem>}
+            render={(trigger, content) => (
+              <ul>
+                <li {...trigger} tabindex={0}>
+                  여기를 우클릭
+                  {content}
+                </li>
+              </ul>
+            )}
+          />
           <Select label="화질" value={quality()} options={sorts} onChange={setQuality} />
           <Select label="고정" value="newest" options={sorts} disabled onChange={() => {}} />
         </Row>
@@ -240,13 +282,7 @@ export function Gallery() {
             trigger={(trigger) => <Button {...trigger}>대화상자</Button>}
             actions={
               <>
-                <DialogClose
-                  render={(close) => (
-                    <Button {...close} variant="outline">
-                      취소
-                    </Button>
-                  )}
-                />
+                <CancelButton />
                 <DialogClose
                   render={(close) => (
                     <Button {...close} variant="primary">
@@ -321,6 +357,7 @@ export function Gallery() {
           query={found()}
           onQueryChange={setFound}
           options={sorts}
+          optionIcon="filter"
           onSelect={(value) => {
             setSort(value);
             setFound("");
@@ -334,7 +371,7 @@ export function Gallery() {
             value={time()}
             max={3600}
             onChange={setTime}
-            presets={[{ icon: "reset", label: "원래 시간", seconds: 192 }]}
+            presets={[{ icon: "reset", label: "원래 시간", seconds: () => 192 }]}
           />
         </Row>
         <Field
@@ -343,6 +380,7 @@ export function Gallery() {
           description="나만 보는 이름이에요."
         />
         <Field label="채널 주소" defaultValue="ftp://" error="YouTube 채널 주소를 넣어 주세요." />
+        <Field label="아티스트" inline defaultValue="물결다방" />
         <Field label="연결된 주소" defaultValue="youtube.com/@slow-afternoon" disabled />
       </Group>
 
@@ -379,6 +417,9 @@ export function Gallery() {
           단축키 <Kbd>Ctrl K</Kbd>
         </Row>
         <PageTitle action={<Button size="sm">동작</Button>}>페이지 제목</PageTitle>
+        <PageTitle parent={{ label: "홈", href: "#" }} count={7}>
+          이어보기
+        </PageTitle>
         <SectionHead count={3} action={<Button size="sm">모두 보기</Button>}>
           섹션 제목
         </SectionHead>
@@ -389,11 +430,12 @@ export function Gallery() {
           <Thumbnail image={artwork(1)} badge="42:18" watched={0.4} />
           <Thumbnail badge="1:10:05" status="downloading" />
           <Thumbnail image={artwork(2)} status="fileMissing" badge="3:20" />
-          <Thumbnail image={artwork(3)} status="recording" />
+          <Thumbnail image={artwork(3)} status="live" badge="녹화 중" />
           <Thumbnail shape="row" image={artwork(4)} />
           <Thumbnail shape="compact" />
         </div>
         <Row>
+          <Avatar name="느린오후 녹음실" size="xs" />
           <Avatar name="느린오후 녹음실" size="sm" />
           <Avatar name="물결다방" size="md" />
           <Avatar name="Mokuyo" size="lg" />

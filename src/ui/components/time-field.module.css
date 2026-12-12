@@ -1,7 +1,7 @@
 .chip,
 .input {
   flex: none;
-  width: 54px;
+  width: 44px;
   height: 24px;
   border-radius: var(--radius-full);
   font-size: var(--text-xs);
@@ -9,6 +9,11 @@
   text-align: center;
   color: var(--fg-2);
   background: var(--active);
+
+  /* Room for the hours. */
+  &[data-long] {
+    width: 54px;
+  }
 }
 
 .chip:hover {

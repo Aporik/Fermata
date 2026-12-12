@@ -5,6 +5,7 @@ import styles from "./status.module.css";
 export type Tone = "live" | "danger" | "warning" | "success" | "info" | "progress" | "neutral";
 
 export const statuses = {
+  live: { label: "라이브", icon: "record", tone: "live" },
   recording: { label: "녹화 중", icon: "record", tone: "live" },
   scheduled: { label: "예정", icon: "calendar", tone: "info" },
   collecting: { label: "수집 중", icon: "loading", tone: "progress" },

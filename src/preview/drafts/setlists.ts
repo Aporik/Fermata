@@ -1,6 +1,6 @@
 import { createSignal, createStore } from "solid-js";
 import { formatClock, parseClock } from "../../ui/format";
-import { knownSongs, setlistTexts } from "./watch-fixtures";
+import { knownSongs, setlistTexts, sungBefore } from "./watch-fixtures";
 
 export interface SongInfo {
   title: string;
@@ -24,8 +24,8 @@ export interface Line extends SongInfo {
 export interface Setlist {
   id: number;
   source: string;
-  /** Written by the user instead of collected. */
-  own: boolean;
+  /** `own` is written by the user, the others are collected. */
+  kind: "comment" | "chapters" | "own";
   text: string;
   lines: Line[];
 }
@@ -55,10 +55,13 @@ function readLines(text: string): Line[] {
   });
 }
 
+/** Whether the channel sings the song for the first time here. */
+export const isNew = (line: Line) => line.song && !sungBefore.includes(line.title);
+
 const byTime = (a: Line, b: Line) => a.at - b.at;
 
 export function setlistText(setlist: Setlist) {
-  if (!setlist.own) return setlist.text;
+  if (setlist.kind !== "own") return setlist.text;
   return setlist.lines
     .filter((line) => !line.removed)
     .sort(byTime)
@@ -70,10 +73,10 @@ export function setlistText(setlist: Setlist) {
 
 /** The setlists of one video, the one in use, and its edits. Nothing outlives the screen. */
 export function createSetlists() {
-  const collected = setlistTexts.map(({ source, text }) => ({
+  const collected = setlistTexts.map(({ source, kind, text }) => ({
     id: nextId(),
     source,
-    own: false,
+    kind,
     text,
     lines: readLines(text),
   }));
@@ -90,7 +93,7 @@ export function createSetlists() {
   function startOwn(lines: Line[]) {
     const id = nextId();
     usedBefore = usedId();
-    setAll((draft) => void draft.push({ id, source: "직접 작성", own: true, text: "", lines }));
+    setAll((draft) => void draft.push({ id, source: "직접 작성", kind: "own", text: "", lines }));
     setUsedId(id);
   }
 
@@ -140,7 +143,7 @@ export function createSetlists() {
         removed: false,
       };
       const current = used();
-      if (current?.own) {
+      if (current?.kind === "own") {
         setAll(
           (draft) => void draft.find((setlist) => setlist.id === current.id)?.lines.push(line),
         );
@@ -152,7 +155,7 @@ export function createSetlists() {
     addSong: (song: SongInfo) => void setSongs((before) => [...before, song]),
     finish: () => {
       const current = used();
-      if (current?.own) {
+      if (current?.kind === "own") {
         if (current.lines.every((line) => line.removed)) drop(current.id);
         else {
           setAll((draft) => {

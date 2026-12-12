@@ -1,3 +1,4 @@
+import { Checkbox, CheckboxIndicator } from "@ui-sdk/solid/checkbox";
 import {
   Popover as PopoverRoot,
   PopoverContent,
@@ -6,10 +7,11 @@ import {
 } from "@ui-sdk/solid/popover";
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/solid/radio";
 import type { JSX } from "@solidjs/web";
-import { flush, For, onSettled, Show, type ComponentProps } from "solid-js";
+import { createSignal, flush, For, onSettled, Show, type ComponentProps } from "solid-js";
 import { IconButton } from "./button";
 import { Icon, type IconName } from "./icon";
 import styles from "./popover.module.css";
+import { NameForm } from "./name-form";
 import { SwitchControl } from "./switch";
 
 /**
@@ -22,6 +24,11 @@ export function Popover(props: {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   title: string;
+  /**
+   * `caption` labels a list, `heading` stands above a line. `hidden` is only read aloud. A page with
+   * `onBack` always has a heading.
+   */
+  titleLook?: "caption" | "heading" | "hidden";
   onBack?: () => void;
   /** Sits beside the title. */
   action?: JSX.Element;
@@ -30,9 +37,12 @@ export function Popover(props: {
   /** Takes the place of the trigger as what the popover lines up with. */
   anchor?: Element;
   sideOffset?: number;
+  /** Fills the width of the anchor. */
+  wide?: boolean;
   children: JSX.Element;
 }) {
   let body: HTMLDivElement | undefined;
+  const look = () => (props.onBack ? "heading" : (props.titleLook ?? "caption"));
 
   function back() {
     const left = props.title;
@@ -49,13 +59,14 @@ export function Popover(props: {
       </Show>
       <PopoverContent
         class={styles.popover}
+        data-wide={props.wide ? "" : undefined}
         side={props.side ?? "bottom"}
         align={props.align ?? "start"}
         anchor={props.anchor}
         sideOffset={props.sideOffset ?? 6}
       >
         <div class={styles.body} ref={(element) => (body = element)}>
-          <header class={styles.header} data-page-open={props.onBack ? "" : undefined}>
+          <header class={styles.header} data-look={look()}>
             <Show when={props.onBack}>
               <BackButton onClick={back} />
             </Show>
@@ -83,26 +94,40 @@ function BackButton(props: { onClick: () => void }) {
   );
 }
 
-/** Opens another page of the popover. */
+/** Opens another page of the popover, or acts at once with `last`. */
 export function PopoverItem(props: {
   icon?: IconName;
   label: string;
   value?: string;
+  /** Marks the value as the current choice. */
+  checked?: boolean;
+  last?: boolean;
   onSelect: () => void;
 }) {
   return (
     <button
       type="button"
       class={styles.item}
-      data-page={props.label}
+      data-page={props.last ? undefined : props.label}
       onClick={() => props.onSelect()}
     >
       <Show when={props.icon}>{(icon) => <Icon name={icon()} />}</Show>
       <span class={styles.name}>{props.label}</span>
-      <span class={styles.value}>{props.value}</span>
-      <Icon name="chevronRight" />
+      <span class={styles.value}>
+        <Show when={props.checked}>
+          <Icon name="check" size={14} />
+        </Show>
+        {props.value}
+      </span>
+      <Show when={!props.last}>
+        <Icon name="chevronRight" />
+      </Show>
     </button>
   );
+}
+
+export function PopoverSeparator() {
+  return <hr class={styles.separator} />;
 }
 
 export function PopoverSwitch(props: {
@@ -117,6 +142,62 @@ export function PopoverSwitch(props: {
       <span class={styles.name}>{props.label}</span>
       <SwitchControl checked={props.checked} onChange={props.onChange} />
     </label>
+  );
+}
+
+/** Takes effect at once, so the popover needs no button to save. */
+export function PopoverCheck(props: {
+  label: string;
+  value?: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <label class={styles.item}>
+      <Checkbox
+        class={styles.box}
+        checked={props.checked}
+        onCheckedChange={(checked) => props.onChange(checked === true)}
+      >
+        <CheckboxIndicator>
+          <Icon name="check" size={14} />
+        </CheckboxIndicator>
+      </Checkbox>
+      <span class={styles.name}>{props.label}</span>
+      <span class={styles.value}>{props.value}</span>
+    </label>
+  );
+}
+
+/** The last row of a list that can grow. It turns into a name field in place. */
+export function PopoverNew(props: {
+  label: string;
+  placeholder: string;
+  submitLabel: string;
+  onSubmit: (name: string) => void;
+}) {
+  const [naming, setNaming] = createSignal(false);
+  return (
+    <Show
+      when={naming()}
+      fallback={
+        <button type="button" class={styles.item} onClick={() => setNaming(true)}>
+          <Icon name="add" />
+          <span class={styles.name}>{props.label}</span>
+        </button>
+      }
+    >
+      <NameForm
+        focused
+        label={props.label}
+        placeholder={props.placeholder}
+        submitLabel={props.submitLabel}
+        onSubmit={(name) => {
+          setNaming(false);
+          props.onSubmit(name);
+        }}
+      />
+    </Show>
   );
 }
 
@@ -135,10 +216,12 @@ export function PopoverRadio<T extends string>(props: {
       <For each={props.options}>
         {(option) => (
           <Radio class={styles.item} value={option.value}>
+            <span class={styles.mark}>
+              <RadioIndicator>
+                <Icon name="check" />
+              </RadioIndicator>
+            </span>
             <span class={styles.name}>{option.label}</span>
-            <RadioIndicator>
-              <Icon name="check" />
-            </RadioIndicator>
           </Radio>
         )}
       </For>

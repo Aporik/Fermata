@@ -88,6 +88,12 @@
   font-size: var(--text-meta);
   color: var(--fg-3);
   white-space: nowrap;
+
+  /* A dot separates the facts. An icon on its own needs none. */
+  > * + :not([role="img"])::before {
+    content: "·";
+    margin-inline-end: 5px;
+  }
 }
 
 .menu {

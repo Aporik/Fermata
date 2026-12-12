@@ -1,19 +1,56 @@
 .speed {
   display: grid;
-  justify-items: center;
   gap: 12px;
+  width: 244px;
+  padding: 6px 8px 4px;
 }
 
 .value {
-  font-size: var(--text-xl);
+  font-size: var(--text-lg);
   font-weight: 600;
+  line-height: 1.3;
   font-variant-numeric: tabular-nums;
+  text-align: center;
 }
 
 .steps {
   display: grid;
   grid-template-columns: auto 1fr auto;
   align-items: center;
-  justify-self: stretch;
   gap: 12px;
+}
+
+.quick {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  align-items: start;
+  gap: 6px;
+
+  > button {
+    display: grid;
+    gap: 3px;
+    border-radius: var(--radius-full);
+    font-size: var(--text-badge);
+    color: var(--fg-3);
+
+    > span {
+      height: 26px;
+      border-radius: var(--radius-full);
+      font-size: var(--text-control);
+      font-weight: 500;
+      line-height: 26px;
+      font-variant-numeric: tabular-nums;
+      color: var(--fg);
+      background: var(--active);
+    }
+
+    &:hover > span {
+      background: var(--press);
+    }
+
+    &[aria-pressed="true"] > span {
+      color: var(--primary-fg);
+      background: var(--primary);
+    }
+  }
 }

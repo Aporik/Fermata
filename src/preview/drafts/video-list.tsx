@@ -1,29 +1,23 @@
-import { createMemo, createSignal, flush, For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { createMemo, createSignal, flush, For, Match, Show, Switch } from "solid-js";
 import { Button, IconButton } from "../../ui/components/button";
 import { Empty } from "../../ui/components/empty";
 import { Icon } from "../../ui/components/icon";
-import {
-  Menu,
-  MenuCheckbox,
-  MenuGroup,
-  MenuItem,
-  MenuRadio,
-  MenuSeparator,
-} from "../../ui/components/menu";
+import { Menu, MenuCheckbox, MenuGroup, MenuRadio, MenuSeparator } from "../../ui/components/menu";
 import { formatClock } from "../../ui/format";
 import { VideoCard } from "../../ui/layout/video-card";
-import { VideoGrid } from "../../ui/layout/video-grid";
-import { formatDay } from "./day";
-import { findChannel, type Video } from "./fixtures";
-import { later } from "./later";
+import { VideoGrid, VideoGridSkeleton } from "../../ui/layout/video-grid";
+import { formatDay, formatTime } from "./day";
+import type { Video } from "./fixtures";
+import { deleteFiles, download, findChannel, hide, statusOf } from "./library";
+import { SaveToPlaylist } from "./new-playlist";
 import { href } from "./route";
 import styles from "./video-list.module.css";
-import { askToDelete, PlaylistItems, VideoMenuItems } from "./video-menu";
+import { VideoMenuItems } from "./video-menu";
 
 const sorts = [
   { value: "newest", label: "최신순" },
   { value: "oldest", label: "오래된순" },
-  { value: "title", label: "제목순" },
 ] as const;
 
 type Sort = (typeof sorts)[number]["value"];
@@ -31,7 +25,6 @@ type Sort = (typeof sorts)[number]["value"];
 const order: Record<Sort, (a: Video, b: Video) => number> = {
   newest: (a, b) => b.publishedOn.localeCompare(a.publishedOn),
   oldest: (a, b) => a.publishedOn.localeCompare(b.publishedOn),
-  title: (a, b) => a.title.localeCompare(b.title, "ko"),
 };
 
 interface Filter {
@@ -44,7 +37,12 @@ interface Filter {
 const noFilter: Filter = { membersOnly: false, together: false, hidden: false };
 
 /** One tab of a channel: the filter bar that floats over the grid, and the grid. */
-export function VideoList(props: { videos: Video[]; shape: "card" | "short" }) {
+export function VideoList(props: {
+  channelId: string;
+  videos: Video[];
+  tags: string[];
+  shape: "card" | "short";
+}) {
   const [sort, setSort] = createSignal<Sort>("newest");
   const [filter, setFilter] = createSignal(noFilter);
   const [tags, setTags] = createSignal<string[]>([]);
@@ -63,21 +61,47 @@ export function VideoList(props: { videos: Video[]; shape: "card" | "short" }) {
   const change = (part: Partial<Filter>) => setFilter({ ...filter(), ...part });
   const filtered = () =>
     Object.values(filter()).some((value) => value === true) || filter().saved === false;
+  function clear() {
+    setFilter(noFilter);
+    setTags([]);
+  }
 
   const shown = createMemo(() => {
     const { membersOnly, together, saved, hidden } = filter();
     return props.videos
       .filter(
         (video) =>
-          video.hidden === hidden &&
+          (hidden || !video.hidden) &&
           (!membersOnly || video.membersOnly) &&
           (!together || video.collaborators.length > 0) &&
-          (saved === undefined || video.saved === saved) &&
+          (saved === undefined || Boolean(video.savedOn) === saved) &&
           (tags().length === 0 || video.tags.some((tag) => tags().includes(tag))),
       )
       .sort(order[sort()]);
   });
-  const allTags = createMemo(() => [...new Set(props.videos.flatMap((video) => video.tags))]);
+
+  const Nothing = () => (
+    <Switch
+      fallback={
+        <Empty
+          icon="filter"
+          title="맞는 영상이 없어요"
+          action={<Button onClick={clear}>필터 지우기</Button>}
+        >
+          필터나 태그를 바꾸면 다른 영상이 보여요.
+        </Empty>
+      }
+    >
+      <Match when={props.videos.length === 0 && findChannel(props.channelId).status}>
+        <VideoGridSkeleton label="첫 목록을 모으고 있어요" />
+      </Match>
+      <Match when={props.videos.length === 0}>
+        <Empty icon="play" title="영상이 없어요">
+          이 채널이 영상을 올리면 여기에 나타나요.
+        </Empty>
+      </Match>
+    </Switch>
+  );
 
   return (
     <>
@@ -103,69 +127,38 @@ export function VideoList(props: { videos: Video[]; shape: "card" | "short" }) {
             />
           )}
         >
-          <MenuGroup label="필터">
+          <MenuGroup label="필터" onReset={filtered() ? () => setFilter(noFilter) : undefined}>
             <MenuCheckbox
               label="회원 전용"
               checked={filter().membersOnly}
               onChange={(membersOnly) => change({ membersOnly })}
             />
             <MenuCheckbox
-              label="함께한 영상"
+              label="콜라보"
               checked={filter().together}
               onChange={(together) => change({ together })}
             />
           </MenuGroup>
           <MenuSeparator />
           <MenuCheckbox
-            label="다운로드함"
+            label="다운로드"
             checked={filter().saved === true}
             onChange={(checked) => change({ saved: checked ? true : undefined })}
           />
           <MenuCheckbox
-            label="다운로드 안 함"
+            label="미다운로드"
             checked={filter().saved === false}
             onChange={(checked) => change({ saved: checked ? false : undefined })}
           />
           <MenuSeparator />
           <MenuCheckbox
-            label="숨긴 영상 보기"
+            label="숨긴 항목 보기"
             checked={filter().hidden}
             onChange={(hidden) => change({ hidden })}
           />
-          <Show when={filtered()}>
-            <MenuSeparator />
-            <MenuItem icon="reset" onSelect={() => setFilter(noFilter)}>
-              필터 지우기
-            </MenuItem>
-          </Show>
         </Menu>
-        <Show when={allTags().length > 0}>
-          <Menu
-            trigger={(trigger) => (
-              <IconButton
-                {...trigger}
-                icon="tag"
-                label="태그"
-                variant="float"
-                size="lg"
-                active={tags().length > 0}
-              />
-            )}
-          >
-            <MenuGroup label="태그">
-              <For each={allTags()}>
-                {(tag) => (
-                  <MenuCheckbox
-                    label={tag}
-                    checked={tags().includes(tag)}
-                    onChange={(checked) =>
-                      setTags(checked ? [...tags(), tag] : tags().filter((other) => other !== tag))
-                    }
-                  />
-                )}
-              </For>
-            </MenuGroup>
-          </Menu>
+        <Show when={props.tags.length > 0}>
+          <TagMenu all={props.tags} chosen={tags()} onChange={setTags} />
         </Show>
         <div class={styles.end} ref={(element) => (end = element)}>
           <Show
@@ -192,33 +185,13 @@ export function VideoList(props: { videos: Video[]; shape: "card" | "short" }) {
         </div>
       </div>
       <div class={styles.list}>
-        <Show
-          when={shown().length > 0}
-          fallback={
-            <Empty
-              icon="filter"
-              title="맞는 영상이 없어요"
-              action={
-                <Button
-                  onClick={() => {
-                    setFilter(noFilter);
-                    setTags([]);
-                  }}
-                >
-                  필터 지우기
-                </Button>
-              }
-            >
-              필터나 태그를 바꾸면 다른 영상이 보여요.
-            </Empty>
-          }
-        >
+        <Show when={shown().length > 0} fallback={<Nothing />}>
           <VideoGrid shape={props.shape}>
             <For each={shown()}>
               {(video) => (
-                <Card
+                <ListedVideo
                   video={video}
-                  short={props.shape === "short"}
+                  channelId={props.channelId}
                   selected={selected()}
                   onSelect={setSelected}
                 />
@@ -231,6 +204,46 @@ export function VideoList(props: { videos: Video[]; shape: "card" | "short" }) {
   );
 }
 
+export function TagMenu(props: {
+  all: string[];
+  chosen: string[];
+  onChange: (chosen: string[]) => void;
+}) {
+  return (
+    <Menu
+      trigger={(trigger) => (
+        <IconButton
+          {...trigger}
+          icon="tag"
+          label="태그"
+          variant="float"
+          size="lg"
+          active={props.chosen.length > 0}
+        />
+      )}
+    >
+      <MenuGroup
+        label="태그"
+        onReset={props.chosen.length > 0 ? () => props.onChange([]) : undefined}
+      >
+        <For each={props.all}>
+          {(tag) => (
+            <MenuCheckbox
+              label={tag}
+              checked={props.chosen.includes(tag)}
+              onChange={(checked) =>
+                props.onChange(
+                  checked ? [...props.chosen, tag] : props.chosen.filter((other) => other !== tag),
+                )
+              }
+            />
+          )}
+        </For>
+      </MenuGroup>
+    </Menu>
+  );
+}
+
 /** Replaces the select button while the list selects. Every finished action ends the mode. */
 function SelectionBar(props: {
   chosen: ReadonlySet<string>;
@@ -240,13 +253,13 @@ function SelectionBar(props: {
 }) {
   const none = () => props.chosen.size === 0;
 
-  function run() {
-    later();
+  function run(action: (ids: string[]) => void) {
+    action([...props.chosen]);
     props.onEnd();
   }
 
   async function remove() {
-    if (await askToDelete(props.chosen.size)) props.onEnd();
+    if (await deleteFiles([...props.chosen])) props.onEnd();
   }
 
   return (
@@ -263,9 +276,15 @@ function SelectionBar(props: {
         선택 반전
       </Button>
       <span class={styles.divider} />
-      <IconButton icon="download" label="다운로드" size="sm" disabled={none()} onClick={run} />
-      <Menu
-        align="end"
+      <IconButton
+        icon="download"
+        label="다운로드"
+        size="sm"
+        disabled={none()}
+        onClick={() => run(download)}
+      />
+      <SaveToPlaylist
+        videoIds={[...props.chosen]}
         trigger={(trigger) => (
           <IconButton
             {...trigger}
@@ -275,17 +294,23 @@ function SelectionBar(props: {
             disabled={none()}
           />
         )}
-      >
-        <PlaylistItems onDone={() => props.onEnd()} />
-      </Menu>
-      <IconButton icon="hide" label="목록에서 숨기기" size="sm" disabled={none()} onClick={run} />
+      />
       <IconButton
-        icon="trash"
-        label="삭제"
+        icon="hide"
+        label="목록에서 숨기기"
         size="sm"
         disabled={none()}
-        onClick={() => void remove()}
+        onClick={() => run(hide)}
       />
+      <span data-tone="danger" class={styles.delete}>
+        <IconButton
+          icon="trash"
+          label="삭제"
+          size="sm"
+          disabled={none()}
+          onClick={() => void remove()}
+        />
+      </span>
       <IconButton
         icon="close"
         label="선택 끝내기"
@@ -297,9 +322,9 @@ function SelectionBar(props: {
   );
 }
 
-function Card(props: {
+function ListedVideo(props: {
   video: Video;
-  short: boolean;
+  channelId: string;
   selected: ReadonlySet<string> | undefined;
   onSelect: (selected: ReadonlySet<string>) => void;
 }) {
@@ -310,56 +335,92 @@ function Card(props: {
   }
 
   return (
-    <VideoCard
-      title={props.video.title}
-      href={href({ page: "watch", id: props.video.id })}
-      image={props.video.thumbnail}
-      shape={props.short ? "short" : "card"}
-      status={props.video.status}
-      badge={props.short ? undefined : formatClock(props.video.durationSeconds)}
-      watched={props.video.watched}
+    <Card
+      video={props.video}
+      channel={props.video.channelId === props.channelId ? undefined : props.video.channelId}
       selection={
         props.selected && { selected: props.selected.has(props.video.id), onToggle: toggle }
-      }
-      meta={props.short ? undefined : <Meta video={props.video} />}
-      menu={
-        props.short ? undefined : (
-          <Menu
-            align="end"
-            trigger={(trigger) => (
-              <IconButton {...trigger} icon="moreVertical" label="영상 메뉴" shape="tall" />
-            )}
-          >
-            <VideoMenuItems video={props.video} />
-          </Menu>
-        )
       }
     />
   );
 }
 
-function Meta(props: { video: Video }) {
+/** A video as a card, the same on every screen. */
+export function Card(props: {
+  video: Video;
+  /** Id of the channel to name, where the screen does not say it. */
+  channel?: string;
+  /** Takes the place of the length, such as the time that is left. */
+  badge?: JSX.Element;
+  /** Leaves out the date where a heading already says it. */
+  dateHidden?: boolean;
+  /** Shows a Short like any other video. */
+  wide?: boolean;
+  selection?: { selected: boolean; onToggle: () => void };
+}) {
+  const short = () => props.video.kind === "short" && !props.wide;
+  const status = () => statusOf(props.video);
+  const badge = () => {
+    if (props.badge) return props.badge;
+    if (status() === "live") return <Recording />;
+    if (status() === "scheduled") return "녹화 예약됨";
+    return short() ? undefined : formatClock(props.video.durationSeconds);
+  };
+
+  return (
+    <VideoCard
+      title={props.video.title}
+      href={href({ page: "watch", id: props.video.id })}
+      image={props.video.thumbnail}
+      shape={short() ? "short" : "card"}
+      status={status()}
+      badge={badge()}
+      watched={props.video.watched}
+      dim={props.video.hidden}
+      selection={props.selection}
+      meta={
+        short() && !props.video.hidden ? undefined : (
+          <>
+            <Show when={props.channel}>
+              {(id) => <span class={styles.channel}>{findChannel(id()).name}</span>}
+            </Show>
+            <Show when={!short() && !props.dateHidden}>
+              <span>
+                {props.video.broadcast?.state === "scheduled"
+                  ? formatTime(props.video.broadcast.startsAt)
+                  : formatDay(props.video.publishedOn)}
+              </span>
+            </Show>
+            <Show when={props.video.membersOnly}>
+              <span class={styles.fact}>
+                <Icon name="members" size={14} />
+                회원 전용
+              </span>
+            </Show>
+            <Show when={props.video.hidden}>
+              <span class={styles.fact}>
+                <Icon name="hide" size={13} />
+                숨김
+              </span>
+            </Show>
+            <Show when={props.video.savedOn && !props.dateHidden}>
+              <span class={styles.saved} role="img" aria-label="보존됨">
+                <Icon name="download" size={14} />
+              </span>
+            </Show>
+          </>
+        )
+      }
+      menu={() => <VideoMenuItems video={props.video} />}
+    />
+  );
+}
+
+function Recording() {
   return (
     <>
-      <Show when={props.video.collaborators[0]}>
-        {(id) => (
-          <>
-            {findChannel(id()).name}
-            <span>·</span>
-          </>
-        )}
-      </Show>
-      {formatDay(props.video.publishedOn)}
-      <Show when={props.video.membersOnly}>
-        <span>·</span>
-        <Icon name="members" size={14} />
-        회원 전용
-      </Show>
-      <Show when={props.video.saved}>
-        <span class={styles.saved} role="img" aria-label="보존됨">
-          <Icon name="download" size={14} />
-        </span>
-      </Show>
+      <span class={styles.dot} data-tone="live" />
+      녹화 중
     </>
   );
 }

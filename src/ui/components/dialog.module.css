@@ -20,10 +20,15 @@
   height: fit-content;
   margin: auto;
   border-radius: var(--radius-dialog);
+
+  &[data-wide] {
+    width: min(600px, calc(100vw - 32px));
+  }
 }
 
 .body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   max-height: calc(100dvh - 32px);
   overflow: auto;
   padding: 22px;
@@ -39,6 +44,19 @@
   margin-top: 12px;
   font-size: var(--text-control);
   color: var(--fg-2);
+}
+
+.detail {
+  margin-top: 4px;
+  font-size: var(--text-control);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-3);
+}
+
+.close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
 }
 
 .actions {

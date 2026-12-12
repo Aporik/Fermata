@@ -19,7 +19,11 @@ export function Thumbnail(props: {
       <Show when={props.image}>{(image) => <img src={image()} alt="" draggable="false" />}</Show>
       <Show when={props.status && statuses[props.status]}>
         {(status) => (
-          <span class={[styles.badge, styles.status]} data-tone={status().tone}>
+          <span
+            class={[styles.badge, styles.status]}
+            data-tone={status().tone}
+            data-solid={props.status === "live" ? "" : undefined}
+          >
             <Icon name={status().icon} size={13} />
             {status().label}
           </span>

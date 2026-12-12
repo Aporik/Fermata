@@ -1,14 +1,17 @@
+import { toast } from "@ui-sdk/solid/toast";
 import { createSignal, For, Show } from "solid-js";
 import { Button } from "../../ui/components/button";
 import { Empty } from "../../ui/components/empty";
 import { Icon } from "../../ui/components/icon";
+import { MenuItem } from "../../ui/components/menu";
 import { focusNext } from "./focus-next";
 import { Moment, Moments, SongText } from "./moment";
 import type { Playback } from "./playback";
+import { navigate } from "./route";
 import { SetlistEditor } from "./setlist-editor";
 import { SetlistSources } from "./setlist-sources";
 import styles from "./setlist-tab.module.css";
-import type { Setlists } from "./setlists";
+import { isNew, type Line, type Setlists } from "./setlists";
 import panel from "./watch-panel.module.css";
 
 export function SetlistTab(props: { setlists: Setlists; playback: Playback }) {
@@ -59,13 +62,17 @@ function Lines(props: { setlists: Setlists; playback: Playback }) {
         <For each={lines()} keyed={(line) => line.id}>
           {(line) => (
             <Moment
-              lead={line().song ? songs().indexOf(line()) + 1 : undefined}
+              number={line().song ? songs().indexOf(line()) + 1 : undefined}
               at={line().at}
               current={line() === current()}
-              dim={!line().song}
+              playing={props.playback.playing()}
               onSeek={props.playback.seek}
+              menu={line().song ? () => <SongItems line={line()} /> : undefined}
             >
               <SongText title={line().title} artist={line().artist} />
+              <Show when={isNew(line())}>
+                <span class={styles.new}>New</span>
+              </Show>
               <Show when={line().song && !line().linked}>
                 <span class={styles.mark} role="img" aria-label="곡 정보와 연결되지 않음">
                   <Icon name="unlink" size={14} />
@@ -90,6 +97,28 @@ function Lines(props: { setlists: Setlists; playback: Playback }) {
           편집
         </Button>
       </div>
+    </>
+  );
+}
+
+function SongItems(props: { line: Line }) {
+  return (
+    <>
+      <MenuItem
+        icon="search"
+        onSelect={() => navigate({ page: "search", query: props.line.title })}
+      >
+        곡 검색
+      </MenuItem>
+      <MenuItem
+        icon="copy"
+        onSelect={() => {
+          void navigator.clipboard.writeText(props.line.title);
+          toast.success("곡명을 복사했어요.");
+        }}
+      >
+        곡명 복사
+      </MenuItem>
     </>
   );
 }

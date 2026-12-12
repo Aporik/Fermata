@@ -17,6 +17,11 @@
     object-fit: cover;
   }
 
+  &[data-size="xs"] {
+    --size: 20px;
+    font-size: 9px;
+  }
+
   &[data-size="sm"] {
     --size: 26px;
     font-size: 11px;
