@@ -6,10 +6,11 @@ use tempfile::TempDir;
 use super::*;
 
 struct Fixture {
-    dir: TempDir,
     archive: Archive,
     workspace: Workspace,
     channel: ChannelId,
+    /// Last, because Windows cannot delete files that the fields above hold open.
+    dir: TempDir,
 }
 
 impl Fixture {
