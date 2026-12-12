@@ -101,6 +101,7 @@ fn kill(rounds: u64) -> Result {
         let mut ready = String::new();
         BufReader::new(writer.stdout.take().ok_or("no output")?).read_line(&mut ready)?;
         let second = Archive::open(&root).err();
+        #[expect(clippy::disallowed_methods, reason = "varies when the writer dies")]
         std::thread::sleep(Duration::from_millis(40 + round * 7 % 50));
         writer.kill()?;
         writer.wait()?;

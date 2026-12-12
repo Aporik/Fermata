@@ -1,0 +1,3 @@
+disallowed-methods = [
+  { path = "std::thread::sleep", reason = "a fixed delay fails under load. Wait for the condition." },
+]
