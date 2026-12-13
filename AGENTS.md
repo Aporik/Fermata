@@ -18,7 +18,20 @@ Product decisions live in `docs/roadmap.md`. Read it before changing product beh
 - Locally, run only the checks for what you changed. CI runs the full suite, but skips `check:desktop` when only `.agents/`, `docs/`, or root Markdown files change.
 - Run `mise run check:archive` after changing `crates/fermata-core/src/archive/`. CI does not run it.
 - Run `mise run clean` from the main checkout after your PR merges and before you start a task. It deletes merged branches, their worktrees, and build folders no checkout uses, and says what it kept.
-- Merge your PR when checks pass. Get the user's approval first if it changes UI behavior, the Archive format, or a product decision.
+- Merge your PR when its required review and CI pass. Get the user's approval first if it changes UI behavior, the Archive format, or a product decision.
+
+## Review
+
+Before opening a PR, review it once at the tier of its riskiest change. When unsure, pick the higher tier. pstack skills load only on request, so read the named skill's `SKILL.md` under `.agents/skills/` and follow it.
+
+| Change | Review |
+| --- | --- |
+| Docs, comments, formatting | Review the diff yourself |
+| Features and bug fixes | One fresh agent that did not write the change, briefed with `.agents/agents/thermo-nuclear-review-subagent.md` |
+| Complex refactors, or code touching storage, concurrency, or data integrity, including `crates/fermata-core/src/archive/` | `thermos` |
+| Large architecture changes | `interrogate` on the design before implementing, then `thermos` on the diff |
+
+Fix confirmed defects. Skip taste and speculative findings. Do not review again after fixes unless a fix changes the design or raises the tier. Name the tier and outcome under `## Verification` in the PR description.
 
 ## UI
 
