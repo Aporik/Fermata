@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { build } from "vite";
 
-const command = "sample_channel";
+const command = "start_import";
 
 async function bundle(mode, modules) {
   const entry = {

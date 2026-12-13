@@ -2,9 +2,19 @@ mod channel;
 
 use tauri_specta::{Builder, ErrorHandlingMode, collect_commands};
 
+use crate::media;
+
 pub fn builder() -> Builder<tauri::Wry> {
     Builder::new()
-        .commands(collect_commands![channel::sample_channel])
+        .commands(collect_commands![
+            channel::sample_channel,
+            media::import_library,
+            media::create_local_channel,
+            media::pick_import_source,
+            media::start_import,
+            media::cancel_import,
+            media::open_item,
+        ])
         .error_handling(ErrorHandlingMode::Throw)
 }
 

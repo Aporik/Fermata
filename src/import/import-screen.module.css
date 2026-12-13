@@ -1,0 +1,146 @@
+.screen {
+  height: 100%;
+  padding: 8px;
+}
+
+.archive {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-block: 8px 20px;
+  overflow: hidden;
+  font-size: var(--text-meta);
+  color: var(--fg-3);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.form {
+  display: grid;
+  gap: 18px;
+  max-width: 560px;
+  margin-top: 20px;
+}
+
+.file {
+  display: grid;
+  gap: 6px;
+}
+
+.label {
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.picker {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.path {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg-2);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.submit {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.job {
+  display: grid;
+  gap: 10px;
+  max-width: 560px;
+  margin-top: 24px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.jobFile {
+  overflow: hidden;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.progress {
+  display: flex;
+  align-items: end;
+  gap: 12px;
+
+  > :first-child {
+    flex: 1;
+  }
+}
+
+.outcome {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--fg-2);
+
+  > button {
+    margin-inline-start: auto;
+  }
+}
+
+.items {
+  margin-top: 36px;
+}
+
+.list {
+  display: grid;
+  margin-top: 8px;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding-inline: 8px;
+  border-radius: var(--radius-md);
+  color: var(--fg-2);
+
+  &:hover {
+    background: var(--hover);
+  }
+}
+
+.title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.notice {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  padding-top: 30vh;
+  color: var(--fg-2);
+}
+
+.detail {
+  font-size: var(--text-meta);
+  color: var(--fg-3);
+}
+
+.loading {
+  transition: opacity var(--dur-base) 300ms;
+}
+
+@starting-style {
+  .loading {
+    opacity: 0;
+  }
+}
