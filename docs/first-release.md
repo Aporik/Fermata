@@ -30,7 +30,7 @@ After changing the [Rust commands](../src-tauri/src/ipc/mod.rs), run `mise run b
 
 An [import](../crates/fermata-core/src/import/mod.rs) copies the audio and video streams of a local file into a named channel with ffmpeg stream copy and publishes MKV or MKA. Its [tests](../crates/fermata-core/src/import/tests.rs) cover source collisions, duplicate YouTube IDs, unsupported files, cancellation, a missing media tool, and packets identical to the source. They need `ffmpeg` and `ffprobe` in `PATH` and fail without them. The [import screen](../src/import/import-screen.tsx) opens an item in the default player through the [desktop commands](../src-tauri/src/media/mod.rs). A [debug build](../src-tauri/src/media/library.rs) refuses any Archive other than `FERMATA_ARCHIVE`. `dev:ui` shows the screen with `?variant=import`, `import-stalls`, `import-fails`, `import-empty`, or `import-missing-tool`.
 
-The live check and the media tool trace are on the P04 pull request.
+The [live check](https://github.com/Aporik/Fermata/pull/11#issuecomment-7668386808) records the media tool trace, bytes written, elapsed time, and source hashes.
 
 ## P05 · Collect a public channel catalog
 
