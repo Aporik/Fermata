@@ -1,6 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, realpathSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+import {
+  existsSync,
+  lstatSync,
+  readlinkSync,
+  realpathSync,
+  rmdirSync,
+  rmSync,
+  unlinkSync,
+} from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 import { checkoutHome } from "./checkout.mjs";
 
 /**
@@ -13,7 +21,7 @@ import { checkoutHome } from "./checkout.mjs";
  */
 export function clean({ cwd, merged, env = process.env }) {
   const git = (args, at = cwd) =>
-    execFileSync("git", args, { cwd: at, encoding: "utf8", env }).trim();
+    execFileSync("git", args, { cwd: at, encoding: "utf8", env, stdio: "pipe" }).trimEnd();
   const kept = [];
   const changed = (path) => git(["status", "--porcelain", "--untracked-files=no"], path) !== "";
 
@@ -28,11 +36,11 @@ export function clean({ cwd, merged, env = process.env }) {
     const [branch, tip] = line.split(" ");
     if (branch === "main" || merged.get(branch) !== tip) continue;
     const worktree = worktrees.find((item) => item.branch === branch);
-    if (worktree && changed(worktree.path)) {
-      kept.push(`${branch}: ${worktree.path} has uncommitted changes`);
-      continue;
-    }
     if (worktree === main) {
+      if (changed(main.path)) {
+        kept.push(`${branch}: ${main.path} has uncommitted changes`);
+        continue;
+      }
       // Main may be checked out in another worktree.
       try {
         git(["switch", "--quiet", "main"], main.path);
@@ -44,11 +52,16 @@ export function clean({ cwd, merged, env = process.env }) {
       continue;
     } else if (worktree) {
       try {
-        git(["worktree", "remove", worktree.path]);
+        const reason = removeWorktree(git, worktree.path);
+        if (reason) {
+          kept.push(`${branch}: ${worktree.path} ${reason}`);
+          continue;
+        }
       } catch (error) {
-        kept.push(`${branch}: git could not remove ${worktree.path}. ${firstLine(error)}`);
+        kept.push(`${branch}: could not remove ${worktree.path}. ${firstLine(error)}`);
         continue;
       }
+      cleanHome(checkoutHome(worktree.path, env).home, kept);
     }
     git(["branch", "--quiet", "--delete", "--force", branch]);
     console.log(`Deleted ${branch}`);
@@ -67,20 +80,72 @@ export function clean({ cwd, merged, env = process.env }) {
     else kept.push(`main: ${holder.path} has uncommitted changes`);
   }
 
-  // Build and data folders of checkouts that git no longer lists, including other clones.
-  const homes = listWorktrees(git).map((item) => checkoutHome(item.path, env).home);
-  const root = dirname(homes[0]);
-  for (const name of existsSync(root) ? readdirSync(root) : []) {
-    const home = join(root, name);
-    if (homes.includes(home)) continue;
+  return kept;
+}
+
+const generated = new Set([
+  "node_modules/",
+  ".agents/node_modules/",
+  "dist/",
+  "target/",
+  "src-tauri/gen/",
+]);
+
+function setupLink(path) {
+  const link = join(path, ".claude", "skills");
+  if (!lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink()) return;
+  const target = resolve(dirname(link), readlinkSync(link));
+  if (relative(target, join(path, ".agents", "skills")) === "") return link;
+}
+
+function removeWorktree(git, path) {
+  const status = git(
+    ["status", "--porcelain", "-z", "--untracked-files=normal", "--ignored=matching"],
+    path,
+  );
+  for (const entry of status.split("\0")) {
+    if (!entry) continue;
+    const name = entry.slice(3);
+    if (entry.startsWith("?? ")) return `contains untracked ${name}`;
+    if (!entry.startsWith("!! ")) return "has uncommitted changes";
+    if (generated.has(name)) continue;
+    if ((name === ".claude/skills" || name === ".claude/skills/") && setupLink(path)) continue;
+    return `contains ignored ${name}`;
+  }
+  git(["worktree", "remove", path]);
+  // Git for Windows can leave the dangling setup junction behind.
+  const link = setupLink(path);
+  if (link) {
+    unlinkSync(link);
+    rmdirSync(join(path, ".claude"));
+    rmdirSync(path);
+  }
+  if (existsSync(path)) return "still exists";
+}
+
+function cleanHome(home, kept) {
+  function directory(path) {
     try {
-      rmSync(home, { recursive: true, maxRetries: 3 });
-      console.log(`Deleted ${home}`);
+      const stat = lstatSync(path, { throwIfNoEntry: false });
+      if (!stat) return false;
+      if (stat.isDirectory()) return true;
+      kept.push(`${path}: skipping link or file`);
     } catch (error) {
-      kept.push(`${home}: a running program may hold it. ${firstLine(error)}`);
+      kept.push(`${path}: ${firstLine(error)}`);
+    }
+    return false;
+  }
+  if (!directory(home)) return;
+  for (const name of ["t", "core", "archive", "workspace"]) {
+    const folder = join(home, name);
+    if (!directory(folder)) continue;
+    try {
+      rmSync(folder, { recursive: true, maxRetries: 3 });
+      console.log(`Deleted ${folder}`);
+    } catch (error) {
+      kept.push(`${folder}: ${firstLine(error)}`);
     }
   }
-  return kept;
 }
 
 function listWorktrees(git) {

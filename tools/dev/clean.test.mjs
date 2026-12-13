@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -32,6 +40,11 @@ test("clean removes merged work and keeps everything else", (t) => {
   const repo = join(root, "repo");
   git(root, "clone", "--quiet", "origin.git", repo);
   git(repo, "switch", "--quiet", "--create", "main");
+  writeFileSync(
+    join(repo, ".gitignore"),
+    "node_modules/\n/dist/\n/target/\n/src-tauri/gen/\n/.claude/skills\n.env\n",
+  );
+  git(repo, "add", ".gitignore");
   commit(repo, "base");
   git(repo, "push", "--quiet", "--set-upstream", "origin", "main");
 
@@ -45,6 +58,33 @@ test("clean removes merged work and keeps everything else", (t) => {
     return path;
   };
   const done = worktree("done");
+  for (const name of ["core", "archive", "workspace", "webview", "custom"]) {
+    mkdirSync(join(home(done), name));
+    writeFileSync(join(home(done), name, "data"), name);
+  }
+  for (const name of ["node_modules", "dist", "target", ".agents/node_modules", "src-tauri/gen"]) {
+    mkdirSync(join(done, name), { recursive: true });
+    writeFileSync(join(done, name, "generated"), name);
+  }
+  mkdirSync(join(done, ".claude"));
+  mkdirSync(join(done, ".agents", "skills"));
+  const target = join(done, ".agents", "skills");
+  symlinkSync(
+    process.platform === "win32" ? target.toUpperCase() : target,
+    join(done, ".claude", "skills"),
+    "junction",
+  );
+  const personal = worktree("personal");
+  mkdirSync(join(personal, ".claude", "skills"), { recursive: true });
+  writeFileSync(join(personal, ".claude", "skills", "notes"), "local");
+  const ignored = worktree("ignored");
+  writeFileSync(join(ignored, ".env"), "local");
+  const locked = worktree("locked");
+  git(repo, "worktree", "lock", locked);
+  mkdirSync(join(home(locked), "workspace"));
+  const scratch = worktree("scratch");
+  writeFileSync(join(scratch, "notes"), "local");
+  git(scratch, "config", "status.showUntrackedFiles", "no");
   const later = worktree("later");
   commit(later, "after-merge");
   const edited = worktree("edited");
@@ -58,26 +98,62 @@ test("clean removes merged work and keeps everything else", (t) => {
 
   const other = join(root, "other");
   git(root, "clone", "--quiet", "origin.git", other);
+  mkdirSync(join(home(other), "archive"), { recursive: true });
+  const linked = worktree("linked");
+  rmSync(home(linked), { recursive: true });
+  symlinkSync(home(other), home(linked), "junction");
+  const partial = worktree("partial");
+  const linkedArchive = join(home(partial), "archive");
+  symlinkSync(join(home(other), "archive"), linkedArchive, "junction");
   const newest = commit(other, "newest");
   git(other, "push", "--quiet", "origin", "main");
 
   for (const run of [1, 2]) {
     const kept = clean({ cwd: repo, merged, env });
-    assert.equal(kept.length, 1, `run ${run}: ${kept.join(", ")}`);
-    assert.match(kept[0], /^edited: .* uncommitted changes$/);
+    assert.ok(existsSync(join(home(other), "archive")), "another clone lost its Archive");
+    assert.ok(existsSync(join(env.FERMATA_DEV_HOME, "fm", "removed")));
+    const report = kept.join("\n");
+    assert.match(report, /^edited: .* uncommitted changes$/m);
+    assert.match(report, /^ignored: .*\.env/m);
+    assert.match(report, /^locked: .*could not remove/m);
+    assert.match(report, /^personal: .*\.claude\/skills/m);
+    assert.match(report, /^scratch: .*notes/m);
+    for (const path of [home(linked), linkedArchive]) {
+      assert.equal(
+        kept.some((line) => line.startsWith(`${path}:`)),
+        run === 1,
+        report,
+      );
+    }
     assert.deepEqual(git(repo, "branch", "--format=%(refname:short)").split("\n"), [
       "edited",
+      "ignored",
       "later",
+      "locked",
       "main",
       "open",
+      "personal",
+      "scratch",
     ]);
     assert.equal(git(repo, "branch", "--show-current"), "main");
     assert.equal(git(repo, "rev-parse", "main"), newest);
     assert.equal(existsSync(done), false);
     assert.equal(existsSync(later), true);
-    assert.equal(existsSync(home(done)), false);
+    for (const name of ["t", "core", "archive", "workspace"]) {
+      assert.equal(existsSync(join(home(done), name)), false, name);
+    }
+    for (const name of ["webview", "custom"]) {
+      assert.ok(existsSync(join(home(done), name, "data")), name);
+    }
+    assert.ok(existsSync(join(ignored, ".env")));
+    assert.ok(existsSync(join(personal, ".claude", "skills", "notes")));
+    assert.ok(existsSync(linkedArchive));
+    assert.equal(existsSync(join(home(partial), "t")), false);
+    assert.ok(existsSync(join(scratch, "notes")));
+    assert.ok(existsSync(join(home(ignored), "t")));
+    assert.ok(existsSync(join(home(scratch), "t")));
+    assert.ok(existsSync(join(home(locked), "workspace")));
     assert.equal(existsSync(home(later)), true);
     assert.equal(existsSync(home(repo)), true);
-    assert.equal(existsSync(join(env.FERMATA_DEV_HOME, "fm", "removed")), false);
   }
 });
