@@ -24,3 +24,7 @@ tempfile = "3"
 [[example]]
 name = "archive-check"
 path = "../../tools/archive-check/main.rs"
+
+[[example]]
+name = "import-check"
+path = "../../tools/import-check/main.rs"
