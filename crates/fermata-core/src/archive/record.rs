@@ -13,6 +13,7 @@ macro_rules! permanent_ids {
         #[derive(
             Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
         )]
+        #[cfg_attr(feature = "specta", derive(specta::Type))]
         #[serde(transparent)]
         pub struct $name(Uuid);
 
@@ -34,6 +35,7 @@ permanent_ids! { ArchiveId ChannelId ItemId VersionId }
 
 /// Identity assigned by a provider. Used for deduplication, never as a Fermata ID.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(deny_unknown_fields)]
 pub struct SourceId {
     pub provider: Provider,
@@ -50,6 +52,7 @@ impl SourceId {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
 pub enum Provider {
     Youtube,
@@ -189,13 +192,17 @@ impl Item {
 
 /// When the provider published an item, only as precisely as a source stated it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "precision", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Published {
+    /// RFC 3339 in UTC, such as `2023-11-14T22:13:20Z`.
     Exact {
+        #[cfg_attr(feature = "specta", specta(type = String))]
         at: Timestamp,
     },
-    /// A calendar day without a time, such as yt-dlp's `upload_date`.
+    /// A calendar day without a time, such as yt-dlp's `upload_date`, written `2023-11-14`.
     Day {
+        #[cfg_attr(feature = "specta", specta(type = String))]
         on: Date,
     },
 }
@@ -229,6 +236,7 @@ impl Attachment {
 
 /// What an attachment holds. Named after yt-dlp's output files.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum AttachmentKind {
     /// A provider's metadata as yt-dlp wrote it, kept unchanged.

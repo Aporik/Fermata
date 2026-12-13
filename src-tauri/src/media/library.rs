@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use fermata_core::archive::{self, Archive};
-use fermata_core::import::{Cancel, ImportError, Importer, MediaTool};
+use fermata_core::import::{Batch, Cancel, EntryId, ImportError, Importer, MediaTool};
 use fermata_core::index::Workspace;
 
 /// Development builds open only this Archive, so they never touch a real one by accident.
@@ -14,13 +14,19 @@ const ARCHIVE_VARIABLE: &str = "FERMATA_ARCHIVE";
 /// Replaces the app's local data folder as the home of Workspaces, such as in development.
 const WORKSPACE_VARIABLE: &str = "FERMATA_WORKSPACE";
 
-/// The Archive this window works on, and the imports running against it.
+/// The Archive this window works on, and the import batches running against it.
 pub struct Library {
     pub archive: Mutex<Archive>,
     pub workspace: Mutex<Workspace>,
     pub importer: Result<Importer, ImportError>,
-    jobs: Mutex<HashMap<u32, Cancel>>,
-    next_job: AtomicU32,
+    batches: Mutex<HashMap<u32, Cancels>>,
+    next_batch: AtomicU32,
+}
+
+/// Stops a whole batch, or one entry of it.
+struct Cancels {
+    batch: Cancel,
+    entries: HashMap<EntryId, Cancel>,
 }
 
 impl Library {
@@ -51,24 +57,38 @@ impl Library {
             archive: Mutex::new(archive),
             workspace: Mutex::new(workspace),
             importer: MediaTool::from_env().map(Importer::new),
-            jobs: Mutex::default(),
-            next_job: AtomicU32::new(1),
+            batches: Mutex::default(),
+            next_batch: AtomicU32::new(1),
         })
     }
 
-    pub fn start_job(&self) -> (u32, Cancel) {
-        let id = self.next_job.fetch_add(1, Ordering::Relaxed);
-        let cancel = Cancel::default();
-        lock(&self.jobs).insert(id, cancel.clone());
-        (id, cancel)
+    pub fn start_batch(&self, batch: &Batch) -> u32 {
+        let id = self.next_batch.fetch_add(1, Ordering::Relaxed);
+        let cancels = Cancels {
+            batch: batch.cancel().clone(),
+            entries: batch
+                .jobs()
+                .map(|(entry, cancel)| (entry, cancel.clone()))
+                .collect(),
+        };
+        lock(&self.batches).insert(id, cancels);
+        id
     }
 
-    pub fn end_job(&self, id: u32) {
-        lock(&self.jobs).remove(&id);
+    pub fn end_batch(&self, id: u32) {
+        lock(&self.batches).remove(&id);
     }
 
-    pub fn cancel_job(&self, id: u32) {
-        if let Some(cancel) = lock(&self.jobs).get(&id) {
+    pub fn cancel(&self, batch: u32, entry: Option<EntryId>) {
+        let batches = lock(&self.batches);
+        let Some(cancels) = batches.get(&batch) else {
+            return;
+        };
+        let cancel = match entry {
+            None => Some(&cancels.batch),
+            Some(entry) => cancels.entries.get(&entry),
+        };
+        if let Some(cancel) = cancel {
             cancel.cancel();
         }
     }

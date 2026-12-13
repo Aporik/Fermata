@@ -9,8 +9,9 @@ pub fn builder() -> Builder<tauri::Wry> {
         .commands(collect_commands![
             channel::sample_channel,
             media::import_library,
-            media::create_local_channel,
-            media::pick_import_source,
+            media::pick_import_sources,
+            media::plan_import,
+            media::move_import_entries,
             media::start_import,
             media::cancel_import,
             media::open_item,

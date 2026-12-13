@@ -1,4 +1,4 @@
-//! Local channels, file imports, and opening media in the default player.
+//! Imports of picked files and folders, and opening media in the default player.
 
 mod library;
 
@@ -8,9 +8,9 @@ use std::thread;
 use std::time::Duration;
 
 use fermata_core::MediaKind;
-use fermata_core::archive::{Channel, ChannelId, Item, ItemId, Version};
-use fermata_core::import::{ImportError, Request, Status};
-use serde::{Deserialize, Serialize};
+use fermata_core::archive::{ChannelId, Item, ItemId, Version};
+use fermata_core::import::{Batch, EntryId, Found, ImportError, ImportPlan, Status, Target};
+use serde::Serialize;
 use specta::Type;
 use tauri::ipc::Channel as Events;
 use tauri::{AppHandle, State};
@@ -60,13 +60,11 @@ pub enum Media {
     Audio,
 }
 
-#[derive(Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct ImportRequest {
-    #[specta(type = String)]
-    channel: ChannelId,
-    source: String,
-    youtube_id: Option<String>,
+/// A state of one entry of a running batch.
+#[derive(Clone, Serialize, Type)]
+pub struct EntryStatus {
+    entry: EntryId,
+    status: ImportStatus,
 }
 
 #[derive(Clone, Serialize, Type)]
@@ -76,6 +74,7 @@ pub struct ImportRequest {
     rename_all_fields = "camelCase"
 )]
 pub enum ImportStatus {
+    Queued,
     Probing,
     /// Milliseconds of the source copied so far.
     Copying {
@@ -104,6 +103,7 @@ pub enum ImportFailure {
     InsideArchive,
     InvalidYoutubeId,
     Duplicate,
+    AlreadyImported,
     Copy,
     Archive,
 }
@@ -111,6 +111,7 @@ pub enum ImportFailure {
 impl From<&Status> for ImportStatus {
     fn from(status: &Status) -> Self {
         match status {
+            Status::Queued => Self::Queued,
             Status::Probing => Self::Probing,
             Status::Copying { position, duration } => Self::Copying {
                 position_ms: millis(*position),
@@ -137,6 +138,7 @@ fn failed(error: &ImportError) -> ImportStatus {
         ImportError::InsideArchive(_) => ImportFailure::InsideArchive,
         ImportError::InvalidYoutubeId(_) => ImportFailure::InvalidYoutubeId,
         ImportError::Duplicate(_) => ImportFailure::Duplicate,
+        ImportError::AlreadyImported(_) => ImportFailure::AlreadyImported,
         ImportError::Remux(_) => ImportFailure::Copy,
         ImportError::Archive(_) => ImportFailure::Archive,
     };
@@ -203,81 +205,94 @@ pub fn import_library(opened: State<'_, Opened>) -> Result<ImportLibrary, String
     })
 }
 
-/// Saves a channel that has a name and no YouTube source.
+/// Asks for files, or for one folder, to import. Empty when the person closes the dialog.
 #[tauri::command]
 #[specta::specta]
-pub fn create_local_channel(
-    name: String,
+pub async fn pick_import_sources(folder: bool, app: AppHandle) -> Vec<String> {
+    let dialog = app.dialog().file();
+    let picked = if folder {
+        dialog.blocking_pick_folder().into_iter().collect()
+    } else {
+        dialog.blocking_pick_files().unwrap_or_default()
+    };
+    picked
+        .into_iter()
+        .filter_map(|path| path.into_path().ok())
+        .map(|path| path.display().to_string())
+        .collect()
+}
+
+/// Reads picked files and folders into a plan and writes nothing. Each entry and orphan reaches
+/// `on_found` as soon as it is known.
+#[tauri::command]
+#[specta::specta]
+pub async fn plan_import(
+    paths: Vec<String>,
+    on_found: Events<Found>,
     opened: State<'_, Opened>,
-) -> Result<ImportChannel, String> {
-    let name = name.trim();
-    if name.is_empty() {
-        return Err("a channel needs a name".into());
-    }
+) -> Result<ImportPlan, String> {
     let library = library(&opened)?;
-    let channel = Channel::new(name, vec![]);
-    let mut archive = lock(&library.archive);
-    let _ = archive
-        .create_channel(&channel, &mut lock(&library.workspace))
-        .map_err(|error| error.to_string())?;
-    Ok(ImportChannel {
-        id: channel.id(),
-        name: channel.name,
-        items: Vec::new(),
+    let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+    tauri::async_runtime::spawn_blocking(move || {
+        let importer = library.importer.as_ref().map_err(ToString::to_string)?;
+        importer
+            .plan(&library.archive, &paths, |found| {
+                let _ = on_found.send(found.clone());
+            })
+            .map_err(|error| error.to_string())
     })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
-/// Asks for a file to import. `None` when the person closes the dialog.
+/// Moves entries to another target. `Attach` entries stay with their item's channel.
 #[tauri::command]
 #[specta::specta]
-pub async fn pick_import_source(app: AppHandle) -> Option<String> {
-    let path = app.dialog().file().blocking_pick_file()?;
-    path.into_path().ok().map(|path| path.display().to_string())
+pub fn move_import_entries(plan: ImportPlan, ids: Vec<EntryId>, target: Target) -> ImportPlan {
+    plan.move_entries(&ids, target)
 }
 
-/// Starts an import and returns its job number. Every state arrives on `on_status`.
+/// Imports the `Ready` and `Attach` entries of assigned groups one at a time and returns the
+/// batch number. Every state of every entry arrives on `on_status`.
 #[tauri::command]
 #[specta::specta]
 pub fn start_import(
-    request: ImportRequest,
-    on_status: Events<ImportStatus>,
+    plan: ImportPlan,
+    on_status: Events<EntryStatus>,
     opened: State<'_, Opened>,
 ) -> Result<u32, String> {
     let library = library(&opened)?;
     if let Err(error) = &library.importer {
         return Err(error.to_string());
     }
-    let request = Request {
-        channel: request.channel,
-        source: PathBuf::from(request.source),
-        youtube_id: request
-            .youtube_id
-            .map(|id| id.trim().to_owned())
-            .filter(|id| !id.is_empty()),
-    };
-    let (job, cancel) = library.start_job();
+    let batch = Batch::new(plan);
+    let id = library.start_batch(&batch);
     thread::spawn(move || {
         if let Ok(importer) = &library.importer {
-            importer.run(
+            importer.run_batch(
                 &library.archive,
                 &library.workspace,
-                &request,
-                &cancel,
-                |status| {
-                    let _ = on_status.send(status.into());
+                &batch,
+                |entry, status| {
+                    let status = status.into();
+                    let _ = on_status.send(EntryStatus { entry, status });
                 },
             );
         }
-        library.end_job(job);
+        library.end_batch(id);
     });
-    Ok(job)
+    Ok(id)
 }
 
-/// Stops a running import before it publishes.
+/// Stops one entry of a batch, or every entry that has not published when `entry` is `None`.
 #[tauri::command]
 #[specta::specta]
-pub fn cancel_import(job: u32, opened: State<'_, Opened>) -> Result<(), String> {
-    library(&opened)?.cancel_job(job);
+pub fn cancel_import(
+    batch: u32,
+    entry: Option<EntryId>,
+    opened: State<'_, Opened>,
+) -> Result<(), String> {
+    library(&opened)?.cancel(batch, entry);
     Ok(())
 }
 
