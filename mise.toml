@@ -22,7 +22,7 @@ run = [
 ]
 
 [tasks.clean]
-description = "Delete merged branches, their worktrees, and build folders that no checkout uses"
+description = "Delete merged branches and clean worktrees with their builds, development Archives, and Workspaces"
 run = "node tools/dev/run.mjs clean"
 
 [tasks."dev:ui"]

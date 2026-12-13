@@ -17,7 +17,7 @@ Product decisions live in `docs/roadmap.md`. Read it before changing product beh
 - Start each task on its own branch from `origin/main` and deliver it as one PR.
 - Locally, run only the checks for what you changed. CI runs the full suite, but skips `check:desktop` when only `.agents/`, `docs/`, or root Markdown files change.
 - Run `mise run check:archive` after changing `crates/fermata-core/src/archive/`. CI does not run it.
-- Run `mise run clean` from the main checkout after your PR merges and before you start a task. It deletes merged branches, their worktrees, and build folders no checkout uses, and says what it kept.
+- Run `mise run clean` from the main checkout after your PR merges and before you start a task. It deletes merged branches and clean worktrees. Only worktrees removed by this run lose their builds, development Archive, and Workspace. WebView profiles stay.
 - Merge your PR when its required review and CI pass. Get the user's approval first if it changes UI behavior, the Archive format, or a product decision.
 
 ## Review
