@@ -1,0 +1,55 @@
+.look {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+
+  > :first-child {
+    flex: 1;
+  }
+}
+
+.found {
+  display: grid;
+  margin-top: 14px;
+  padding: 4px;
+  border-radius: var(--radius-panel);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.channel {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: var(--radius-lg);
+  text-align: start;
+  cursor: pointer;
+
+  &:is(:hover, [data-checked]) {
+    background: var(--hover);
+  }
+
+  &:focus-visible {
+    outline-offset: -2px;
+  }
+}
+
+.dot {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--fg-3);
+
+  [data-checked] > & {
+    box-shadow: inset 0 0 0 5px var(--primary);
+  }
+}
+
+.none {
+  margin-top: 14px;
+  color: var(--fg-3);
+}

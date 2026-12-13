@@ -1,0 +1,56 @@
+.list {
+  position: relative;
+  display: flex;
+  gap: 28px;
+  height: 44px;
+}
+
+.tab {
+  padding-inline: 2px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--fg-2);
+  transition: color var(--dur-fast);
+
+  &:hover {
+    color: var(--fg);
+  }
+
+  &[data-selected] {
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  &:focus-visible {
+    border-radius: var(--radius-sm);
+  }
+}
+
+.line {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: var(--active-tab-width);
+  height: 2px;
+  translate: var(--active-tab-left);
+  border-radius: var(--radius-xs);
+  background: var(--fg);
+  transition:
+    translate var(--dur-base) var(--ease-move),
+    width var(--dur-base) var(--ease-move);
+
+  &:not([data-visible]) {
+    display: none;
+  }
+
+  &[data-activation-direction="none"] {
+    transition: none;
+  }
+}
+
+.count {
+  margin-inline-start: 6px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-3);
+}

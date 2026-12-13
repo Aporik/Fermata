@@ -1,0 +1,15 @@
+.icon {
+  display: block;
+  flex: none;
+  aspect-ratio: 1;
+
+  &[data-icon="loading"] {
+    animation: spin var(--spin);
+  }
+}
+
+@keyframes spin {
+  to {
+    rotate: 1turn;
+  }
+}

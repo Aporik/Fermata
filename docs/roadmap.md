@@ -34,6 +34,7 @@ R1, R2, and R3 follow the preservation priority. R4 needs the catalog and subscr
 | Downloads | One entry per channel shows rules and batches. Use a shared condition editor and preview. Choose all linked channels or a subset. Run the highest-priority matching rule only. Automatic rules cover new items. Use one-time batches for old items. |
 | Background | Closing the window keeps monitoring in the tray. Vary polling by foreground state and preservation needs. With the Archive disconnected, allow indexed browsing and suspend collection and writes. |
 | Playback | Allow several media versions and one representative. Make automatic replacement an explicit retention choice. Keep inconclusive recordings and flag potential unique footage for review. |
+| Design | Inherit OshiArchive's visual design, screen layouts, and logo. Design Downloads, Insights, Settings, and the channel Statistics tab from scratch. Set text in Fermata Sans. Build components on UI SDK. Follow the [design rules](design.md). |
 | Analysis | Tie clips and citations to a media version and time range. Keep model and input revisions with generated results. Preserve user edits. Prioritize capture over analysis. Read saved outputs without models. |
 
 ## Open decisions

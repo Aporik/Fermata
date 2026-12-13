@@ -1,0 +1,173 @@
+import {
+  Menu as MenuRoot,
+  MenuCheckboxItem,
+  MenuContent,
+  MenuContextTrigger,
+  MenuGroup as BaseGroup,
+  MenuGroupLabel,
+  MenuItem as BaseItem,
+  MenuItemIndicator,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator as BaseSeparator,
+  MenuSub as BaseSub,
+  MenuSubContent,
+  MenuSubTrigger,
+  MenuTrigger,
+} from "@ui-sdk/solid/menu";
+import type { JSX } from "@solidjs/web";
+import { For, Show, type ComponentProps } from "solid-js";
+import { Icon, type IconName } from "./icon";
+import styles from "./menu.module.css";
+
+export type Trigger = ComponentProps<typeof MenuTrigger>["render"];
+
+export function Menu(props: { trigger: Trigger; align?: "start" | "end"; children: JSX.Element }) {
+  return (
+    <MenuRoot>
+      <MenuTrigger render={props.trigger} />
+      <MenuContent class={styles.menu} align={props.align ?? "start"} sideOffset={4}>
+        <div class={styles.list}>{props.children}</div>
+      </MenuContent>
+    </MenuRoot>
+  );
+}
+
+/** Opens `menu` on a right click inside what `render` returns, which has to hold the content. */
+export function ContextMenu(props: {
+  menu: JSX.Element;
+  disabled?: boolean;
+  render: (trigger: JSX.HTMLAttributes<HTMLLIElement>, content: JSX.Element) => JSX.Element;
+}) {
+  const content = () => (
+    <MenuContent class={styles.menu}>
+      <div class={styles.list}>{props.menu}</div>
+    </MenuContent>
+  );
+  return (
+    <MenuRoot>
+      <MenuContextTrigger
+        disabled={props.disabled}
+        render={(trigger) => props.render(trigger, content())}
+      />
+    </MenuRoot>
+  );
+}
+
+export function MenuItem(props: {
+  icon?: IconName;
+  danger?: boolean;
+  disabled?: boolean;
+  onSelect?: () => void;
+  children: JSX.Element;
+}) {
+  return (
+    <BaseItem
+      class={styles.item}
+      data-tone={props.danger ? "danger" : undefined}
+      disabled={props.disabled}
+      onSelect={() => {
+        // A returned promise would keep the menu open until it settles.
+        props.onSelect?.();
+      }}
+    >
+      <Show when={props.icon}>{(icon) => <Icon name={icon()} />}</Show>
+      {props.children}
+    </BaseItem>
+  );
+}
+
+export function MenuSub(props: { icon?: IconName; label: string; children: JSX.Element }) {
+  return (
+    <BaseSub>
+      <MenuSubTrigger class={styles.item}>
+        <Show when={props.icon}>{(icon) => <Icon name={icon()} />}</Show>
+        {props.label}
+        <span class={styles.end}>
+          <Icon name="chevronRight" />
+        </span>
+      </MenuSubTrigger>
+      <MenuSubContent class={styles.menu} sideOffset={4}>
+        <div class={styles.list}>{props.children}</div>
+      </MenuSubContent>
+    </BaseSub>
+  );
+}
+
+export function MenuRadio<T extends string>(props: {
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (value: T) => void;
+}) {
+  return (
+    <MenuRadioGroup value={props.value} onValueChange={(value) => props.onChange(value as T)}>
+      <For each={props.options}>
+        {(option) => (
+          <MenuRadioItem class={styles.item} value={option.value} closeOnSelect>
+            {option.label}
+            <MenuItemIndicator class={styles.end}>
+              <Icon name="check" />
+            </MenuItemIndicator>
+          </MenuRadioItem>
+        )}
+      </For>
+    </MenuRadioGroup>
+  );
+}
+
+export function MenuCheckbox(props: {
+  label: string;
+  /** Sits before the mark, such as a number of videos. */
+  value?: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <MenuCheckboxItem
+      class={styles.item}
+      value={props.label}
+      checked={props.checked}
+      onCheckedChange={(checked) => props.onChange(checked)}
+    >
+      {props.label}
+      <span class={styles.end}>
+        <span class={styles.value}>{props.value}</span>
+        <span class={styles.mark}>
+          <MenuItemIndicator>
+            <Icon name="check" />
+          </MenuItemIndicator>
+        </span>
+      </span>
+    </MenuCheckboxItem>
+  );
+}
+
+export function MenuGroup(props: {
+  label: string;
+  /** Clears what the group chooses. Leave it out while nothing is chosen. */
+  onReset?: () => void;
+  children: JSX.Element;
+}) {
+  return (
+    <BaseGroup>
+      <div class={styles.label}>
+        <MenuGroupLabel>{props.label}</MenuGroupLabel>
+        <Show when={props.onReset}>
+          <BaseItem
+            class={styles.reset}
+            aria-label={`${props.label} 초기화`}
+            closeOnSelect={false}
+            onSelect={() => props.onReset?.()}
+          >
+            <Icon name="reset" size={14} />
+          </BaseItem>
+        </Show>
+      </div>
+      {props.children}
+    </BaseGroup>
+  );
+}
+
+export function MenuSeparator() {
+  return <BaseSeparator class={styles.separator} />;
+}

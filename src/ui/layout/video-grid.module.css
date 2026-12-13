@@ -1,0 +1,107 @@
+.container {
+  container-type: inline-size;
+}
+
+.grid {
+  --columns: 2;
+  display: grid;
+  grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+  gap: 18px 14px;
+
+  &[data-shape="short"] {
+    --columns: 3;
+    gap: 16px 12px;
+  }
+}
+
+@container (width >= 600px) {
+  .grid {
+    --columns: 3;
+
+    &[data-shape="short"] {
+      --columns: 4;
+    }
+  }
+}
+
+@container (width >= 884px) {
+  .grid {
+    --columns: 4;
+
+    &[data-shape="short"] {
+      --columns: 5;
+    }
+  }
+}
+
+@container (width >= 1124px) {
+  .grid {
+    --columns: 5;
+    row-gap: 40px;
+
+    &[data-shape="short"] {
+      --columns: 6;
+      row-gap: 16px;
+    }
+  }
+}
+
+@container (width < 600px) {
+  .grid[data-one-row] > :nth-child(n + 3) {
+    display: none;
+  }
+}
+
+@container (600px <= width < 884px) {
+  .grid[data-one-row] > :nth-child(n + 4) {
+    display: none;
+  }
+}
+
+@container (884px <= width < 1124px) {
+  .grid[data-one-row] > :nth-child(n + 5) {
+    display: none;
+  }
+}
+
+@container (width >= 1124px) {
+  .grid[data-one-row] > :nth-child(n + 6) {
+    display: none;
+  }
+}
+
+.skeleton {
+  display: grid;
+  gap: 10px;
+  animation: breathe 1.6s ease-in-out infinite alternate;
+
+  &::before,
+  > span {
+    content: "";
+    height: 12px;
+    border-radius: var(--radius-full);
+    background: var(--active);
+  }
+
+  &::before {
+    height: auto;
+    aspect-ratio: 16 / 9;
+    border-radius: var(--radius-thumb);
+  }
+
+  > :last-child {
+    width: 55%;
+  }
+}
+
+@keyframes breathe {
+  to {
+    opacity: 0.5;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
+  }
+}

@@ -1,0 +1,67 @@
+.backdrop {
+  position: fixed;
+  inset: 0;
+  background: var(--scrim);
+  transition: opacity var(--dur-base) var(--ease-out);
+
+  &:is([data-starting-style], [data-ending-style]) {
+    opacity: 0;
+  }
+
+  &[data-ending-style] {
+    transition-duration: var(--dur-fast);
+  }
+}
+
+.dialog {
+  composes: surface from "./surface.module.css";
+  inset: 0;
+  width: min(440px, calc(100vw - 32px));
+  height: fit-content;
+  margin: auto;
+  border-radius: var(--radius-dialog);
+
+  &[data-wide] {
+    width: min(600px, calc(100vw - 32px));
+  }
+}
+
+.body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  padding: 22px;
+}
+
+.title {
+  font-size: var(--text-dialog);
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+.description {
+  margin-top: 12px;
+  font-size: var(--text-control);
+  color: var(--fg-2);
+}
+
+.detail {
+  margin-top: 4px;
+  font-size: var(--text-control);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-3);
+}
+
+.close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}

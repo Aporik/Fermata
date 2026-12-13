@@ -1,0 +1,57 @@
+/*
+ * A floating surface. The glass is a pseudo element because Chromium draws a bright edge around a
+ * rounded backdrop filter that scales, and because an element with its own opacity below 1 stops
+ * its descendants from blurring the page. So the surface only scales, its children only fade, and
+ * the glass undoes the scale. Scrolling belongs to an inner element, or the glass scrolls away.
+ */
+.surface {
+  position: fixed;
+  isolation: isolate;
+  overflow: visible;
+  border: 0;
+  padding: 0;
+  color: var(--fg);
+  background: none;
+  scale: var(--pop-s);
+  transform-origin: var(--transform-origin, center);
+  --pop-o: 1;
+  --pop-s: 1;
+  transition:
+    --pop-o var(--dur-base) var(--ease-out),
+    --pop-s var(--dur-base) var(--ease-out);
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: var(--z-behind);
+    border-radius: inherit;
+    background: var(--float-bg);
+    backdrop-filter: var(--float-blur);
+    box-shadow: var(--shadow-float);
+    opacity: var(--pop-o);
+    scale: calc(1 / var(--pop-s));
+    transform-origin: inherit;
+  }
+
+  /* Open submenus are children too, but they fade on their own. */
+  > :not([popover]) {
+    opacity: var(--pop-o);
+  }
+
+  &[data-starting-style] {
+    --pop-o: 0;
+    --pop-s: var(--pop-enter);
+  }
+
+  &[data-ending-style] {
+    --pop-o: 0;
+    --pop-s: var(--pop-exit);
+    transition-duration: var(--dur-fast);
+    transition-timing-function: var(--ease-exit);
+  }
+
+  &[data-instant] {
+    transition: none;
+  }
+}

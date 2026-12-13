@@ -1,0 +1,80 @@
+.card {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding-top: 9px;
+}
+
+/* Two layers peek out above the cover. */
+.cover {
+  position: relative;
+  grid-column: 1 / -1;
+
+  &::before,
+  &::after {
+    content: "";
+    position: absolute;
+    bottom: 100%;
+    border-radius: var(--radius-md) var(--radius-md) 0 0;
+    background: var(--active);
+  }
+
+  &::before {
+    inset-inline: 6%;
+    height: 5px;
+  }
+
+  &::after {
+    inset-inline: 12%;
+    height: 9px;
+  }
+}
+
+.text {
+  margin-top: 13px;
+}
+
+.name {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  > a::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: var(--radius-thumb);
+  }
+
+  > a:focus-visible {
+    outline: none;
+
+    &::after {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+  }
+}
+
+.meta {
+  margin-top: 5px;
+  font-size: var(--text-meta);
+  color: var(--fg-3);
+}
+
+.menu {
+  position: relative;
+  margin-top: 10px;
+}
+
+.rename {
+  position: relative;
+  width: calc(100% + 12px);
+  margin-inline: -6px;
+  padding-inline: 6px;
+  border-radius: var(--radius-md);
+  background: var(--active);
+  outline: none;
+  user-select: text;
+}

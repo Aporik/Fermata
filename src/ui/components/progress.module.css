@@ -1,0 +1,48 @@
+.progress {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px 12px;
+  font-size: var(--text-control);
+}
+
+.value {
+  color: var(--fg-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.track {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  height: 4px;
+  border-radius: var(--radius-xs);
+  background: var(--active);
+}
+
+.indicator {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--primary);
+
+  &[data-indeterminate] {
+    width: 35%;
+    animation: sweep 1.2s var(--ease-move) infinite;
+  }
+}
+
+@keyframes sweep {
+  from {
+    translate: -100%;
+  }
+
+  to {
+    translate: 286%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .indicator[data-indeterminate] {
+    width: 100%;
+    opacity: 0.4;
+    animation: none;
+  }
+}

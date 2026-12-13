@@ -1,0 +1,81 @@
+.track {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  gap: 2px;
+  flex: none;
+  padding: 3px;
+  border-radius: var(--radius-full);
+  background: var(--active);
+}
+
+.glass {
+  composes: track;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  background: var(--tabs-bg);
+  backdrop-filter: var(--tabs-blur);
+  box-shadow: var(--shadow-tabs);
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 26px;
+  padding-inline: 12px;
+  border-radius: var(--radius-full);
+  font-size: var(--text-control);
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--fg-2);
+  cursor: pointer;
+  transition: color var(--dur-fast);
+
+  &:is(:hover, [data-checked], [data-selected]) {
+    color: var(--fg);
+  }
+
+  &:has(:focus-visible) {
+    outline: 2px solid var(--accent);
+  }
+}
+
+.thumb,
+.glassThumb {
+  position: absolute;
+  z-index: var(--z-behind);
+  top: var(--segmented-control-indicator-top, var(--active-tab-top));
+  left: 0;
+  width: var(--segmented-control-indicator-width, var(--active-tab-width));
+  height: 26px;
+  translate: var(--segmented-control-indicator-left, var(--active-tab-left));
+  border-radius: var(--radius-full);
+  background: var(--segment-thumb);
+  box-shadow: var(--shadow-segment-thumb);
+  transition:
+    translate var(--dur-base) var(--ease-move),
+    width var(--dur-base) var(--ease-move);
+
+  &:not([data-visible]) {
+    display: none;
+  }
+
+  &[data-activation-direction="none"] {
+    transition: none;
+  }
+}
+
+.glassThumb {
+  background: var(--tabs-thumb);
+  box-shadow: var(--shadow-tabs-thumb);
+}
+
+/* Options with an icon drop their text where the container is too narrow for both. */
+@container (width < 580px) {
+  .item > [data-icon] + span {
+    display: none;
+  }
+}

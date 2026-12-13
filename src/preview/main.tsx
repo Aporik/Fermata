@@ -1,11 +1,14 @@
 import sample from "../fixtures/channel.json";
 import longNames from "../fixtures/long-names.json";
+import { ChannelScreen } from "../ui/channel-screen";
 import type { ChannelSource } from "../ui/channel-source";
 import { mount } from "../ui/mount";
+import { Drafts } from "./drafts/app";
+import { Gallery } from "./gallery";
 
 let attempts = 0;
 
-const variants: Record<string, ChannelSource> = {
+const channels: Record<string, ChannelSource> = {
   sample: { load: async () => sample },
   "long-names": { load: async () => longNames },
   loading: { load: () => new Promise(() => {}) },
@@ -17,5 +20,13 @@ const variants: Record<string, ChannelSource> = {
   },
 };
 
-const requested = new URLSearchParams(location.search).get("variant") ?? "sample";
-mount(variants[requested] ?? variants.sample);
+const search = new URLSearchParams(location.search);
+const variant = search.get("variant");
+const theme = search.get("theme");
+if (theme === "light" || theme === "dark") document.documentElement.style.colorScheme = theme;
+
+mount(() => {
+  if (variant === "components") return <Gallery />;
+  if (variant) return <ChannelScreen source={channels[variant]} />;
+  return <Drafts />;
+});

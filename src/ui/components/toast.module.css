@@ -1,0 +1,52 @@
+.region {
+  position: fixed;
+  bottom: 24px;
+  width: min(400px, calc(100vw - 32px));
+  height: calc(var(--toast-stack-height) + (var(--toast-count) - 1) * 10px);
+  border: 0;
+  padding: 0;
+  overflow: visible;
+  background: none;
+}
+
+.toast {
+  composes: surface from "./surface.module.css";
+  position: absolute;
+  inset: auto 0 0;
+  border-radius: var(--radius-menu);
+  translate: var(--toast-swipe-x, 0)
+    calc(var(--toast-swipe-y, 0px) - var(--toast-offset) - var(--toast-index) * 10px);
+  transition:
+    --pop-o var(--dur-base) var(--ease-out),
+    --pop-s var(--dur-base) var(--ease-out),
+    translate var(--dur-slow) var(--ease-move);
+
+  &[data-swiping] {
+    transition: none;
+  }
+}
+
+.body {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 10px 10px 14px;
+}
+
+.icon {
+  color: var(--tone);
+}
+
+.text {
+  flex: 1;
+  min-width: 0;
+}
+
+.title {
+  font-weight: 500;
+}
+
+.description {
+  font-size: var(--text-meta);
+  color: var(--fg-2);
+}

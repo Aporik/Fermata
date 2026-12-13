@@ -1,0 +1,59 @@
+.row {
+  position: relative;
+  display: flex;
+  gap: 16px;
+  padding: 8px;
+  border-radius: var(--radius-menu);
+
+  &:hover {
+    background: var(--hover);
+  }
+
+  &[data-dim] > :is(.thumbnail, .text) {
+    opacity: 0.45;
+  }
+}
+
+.thumbnail {
+  flex: none;
+  width: clamp(128px, 24%, 208px);
+}
+
+.text {
+  flex: 1;
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.title {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: var(--text-section);
+  font-weight: 600;
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+
+  > a::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+  }
+
+  > a:focus-visible {
+    outline: none;
+
+    &::after {
+      border-radius: var(--radius-menu);
+      outline: 2px solid var(--accent);
+      outline-offset: -2px;
+    }
+  }
+}
+
+.menu {
+  position: relative;
+}

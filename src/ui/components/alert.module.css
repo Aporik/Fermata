@@ -1,0 +1,33 @@
+.alert {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+
+  &[data-tone="danger"] {
+    border-color: transparent;
+    background: color-mix(in oklch, var(--tone) 10%, transparent);
+  }
+
+  > [data-icon] {
+    align-self: start;
+    margin-top: 2px;
+    color: var(--tone);
+  }
+}
+
+.text {
+  flex: 1;
+  min-width: 0;
+}
+
+.title {
+  font-weight: 600;
+}
+
+.description {
+  font-size: var(--text-control);
+  color: var(--fg-2);
+}

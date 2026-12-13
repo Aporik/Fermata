@@ -1,0 +1,66 @@
+.tabs {
+  margin: 8px 0 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.bar {
+  position: sticky;
+  z-index: var(--z-sticky);
+  top: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  margin-top: 16px;
+  container-type: scroll-state;
+  pointer-events: none;
+
+  > * {
+    pointer-events: auto;
+  }
+}
+
+.rows {
+  display: grid;
+  gap: 4px;
+  margin: 16px -8px 0;
+}
+
+.channel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-control);
+  color: var(--fg-2);
+}
+
+.meta {
+  font-size: var(--text-meta);
+  color: var(--fg-3);
+}
+
+.song {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-control);
+  color: var(--fg-2);
+
+  > span:first-of-type {
+    font-variant-numeric: tabular-nums;
+    color: var(--fg-3);
+  }
+}
+
+.posts {
+  display: grid;
+  gap: 14px;
+  max-width: 800px;
+  margin-top: 16px;
+}
+
+.match {
+  border-radius: var(--radius-sm);
+  color: inherit;
+  background: var(--match);
+}

@@ -1,0 +1,106 @@
+.card {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 4px;
+
+  /* The frame reaches into the gap, so the card keeps its place. */
+  &[data-selected] {
+    &::before {
+      content: "";
+      position: absolute;
+      inset: -6px;
+      border-radius: var(--radius-menu);
+      background: var(--press);
+    }
+
+    > .thumbnail {
+      scale: 0.97;
+    }
+  }
+
+  &[data-dim] > :is(.thumbnail, .text) {
+    opacity: 0.45;
+  }
+}
+
+.thumbnail {
+  position: relative;
+  grid-column: 1 / -1;
+  transition: scale var(--dur-fast) var(--ease-out);
+}
+
+.text {
+  position: relative;
+  margin-top: 8px;
+}
+
+.title {
+  display: -webkit-box;
+  overflow: hidden;
+  font-weight: 500;
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* Covers the whole card, so a click anywhere opens or selects it. */
+.target {
+  text-align: start;
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: var(--radius-thumb);
+  }
+
+  &:focus-visible {
+    outline: none;
+
+    &::after {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+  }
+}
+
+.meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  font-size: var(--text-meta);
+  color: var(--fg-3);
+  white-space: nowrap;
+
+  /* A dot separates the facts. An icon on its own needs none. */
+  > * + :not([role="img"])::before {
+    content: "·";
+    margin-inline-end: 5px;
+  }
+}
+
+.menu {
+  position: relative;
+  margin: 7px -4px 0 0;
+}
+
+.mark {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--media-fg);
+  color: var(--media-fg);
+  background: var(--media-control);
+
+  .card[data-selected] & {
+    color: var(--brand-ink);
+    background: var(--brand-paper);
+  }
+}

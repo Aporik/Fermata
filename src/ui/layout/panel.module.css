@@ -1,0 +1,19 @@
+.panel {
+  height: 100%;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: var(--shadow-panel);
+
+  &[data-fixed] {
+    overflow: hidden;
+    scrollbar-gutter: auto;
+  }
+}
+
+.page {
+  max-width: var(--content-max);
+  margin-inline: auto;
+  padding: 24px 24px 48px;
+}

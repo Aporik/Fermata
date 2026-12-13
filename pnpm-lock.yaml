@@ -197,6 +197,9 @@ importers:
       '@ui-sdk/solid':
         specifier: 0.1.0-beta.25
         version: 0.1.0-beta.25(@solidjs/web@2.0.5(solid-js@2.0.5))(@ui-sdk/core@0.1.0-beta.25)(solid-js@2.0.5)
+      remixicon:
+        specifier: 4.9.1
+        version: 4.9.1
       solid-js:
         specifier: 2.0.5
         version: 2.0.5
@@ -1582,6 +1585,9 @@ packages:
   react-is@17.0.2:
     resolution: {integrity: sha512-w2GsyukL62IJnlaff/nRegPQR94C/XXamvMWmSHRJ4y7Ts/4ocGRmTHvOs8PSE6pB3dWOrD/nueuU5sduBsQ4w==}
 
+  remixicon@4.9.1:
+    resolution: {integrity: sha512-36gLSoujkabnCFZFDyP17VNh9piuBA/rsXUb4auSJWLGsHVXtmxLj/EM5FjaEAGnk8oIAj1Azob/DZ2N+90lAQ==}
+
   resolve-pkg-maps@1.0.0:
     resolution: {integrity: sha512-seS2Tj26TBVOC2NIc2rOe2y2ZO7efxITtLZcGSOnHHNOQ7CkiUBfw0Iw2ck6xkIhPwLhKNLS8BO+hEpngQlqzw==}
 
@@ -2721,6 +2727,8 @@ snapshots:
       react-is: 17.0.2
 
   react-is@17.0.2: {}
+
+  remixicon@4.9.1: {}
 
   resolve-pkg-maps@1.0.0: {}
 

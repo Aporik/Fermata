@@ -1,0 +1,111 @@
+.row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 8px;
+  border-radius: var(--radius-panel);
+
+  &:hover {
+    background: var(--hover);
+  }
+
+  &[data-current] {
+    background: var(--active);
+  }
+
+  &[data-size="compact"] {
+    gap: 8px;
+    padding: 5px 6px;
+    border-radius: var(--radius-lg);
+  }
+}
+
+.lead {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 36px;
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-3);
+
+  [data-size="compact"] > & {
+    min-width: 18px;
+    font-size: var(--text-badge);
+  }
+}
+
+.thumbnail {
+  flex: none;
+  width: 128px;
+
+  [data-size="compact"] > & {
+    width: 96px;
+  }
+}
+
+.text {
+  flex: 1;
+  min-width: 0;
+}
+
+.dim {
+  opacity: 0.45;
+}
+
+.title {
+  overflow: hidden;
+  font-weight: 500;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  > a::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+  }
+
+  > a:focus-visible {
+    outline: none;
+
+    &::after {
+      border-radius: var(--radius-lg);
+      outline: 2px solid var(--accent);
+      outline-offset: -2px;
+    }
+  }
+}
+
+.meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  font-size: var(--text-meta);
+  color: var(--fg-3);
+  white-space: nowrap;
+
+  /* A dot separates the facts. An icon on its own needs none. */
+  > * + :not([role="img"])::before {
+    content: "·";
+    margin-inline-end: 5px;
+  }
+}
+
+.menu {
+  position: relative;
+}
+
+[data-size="compact"] {
+  & .title {
+    font-size: var(--text-control);
+  }
+
+  & .meta {
+    font-size: var(--text-badge);
+  }
+}
