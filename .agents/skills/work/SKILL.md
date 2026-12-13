@@ -23,7 +23,7 @@ The remaining triggers live only here:
 - A fork you could settle by running something → prototype it per `playbooks/prototype.md` instead of asking.
 - Code → name the data shape first. Across a function boundary → **architect**. Fan-out → **swarm**. Bakeoff → **arena**. Contested design → **interrogate**.
 - Prose, your reply included → **unslop**. Docs, PR descriptions, commit messages → **technical-writing**.
-- Before commit → `/deslop`. Before review → **no-comments**.
+- Before commit → `/deslop`. Run **no-comments** only when preparing code changes made in this task for review. Skip it for read-only tasks.
 - Shipping UI / IDE / CLI → the matching control skill. That is the project's verify skill when it has one (`/create-verification-skill` makes one). Otherwise web UIs run through T3's `preview_*` tools, simulators through T3's `device_*` tools, and CLIs and TUIs through their own commands. The evidence is the artifact, such as a `preview_snapshot` saved with `save: true`, a recording, or the real output.
 - A number you measured → **benchmark-checklist**.
 - PR status → the **Babysit** playbook. Landing a green stack → the **Shipping** playbook.
