@@ -1,7 +1,8 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { checkout, checkoutHome } from "./checkout.mjs";
+import { existsSync, mkdirSync, realpathSync, symlinkSync } from "node:fs";
+import { resolve } from "node:path";
+import { checkout } from "./checkout.mjs";
+import { clean } from "./clean.mjs";
 
 const [command, ...args] = process.argv.slice(2);
 const { port, coreTarget, ...env } = checkout(realpathSync.native(process.cwd()));
@@ -19,21 +20,21 @@ switch (command) {
     }
     break;
   case "clean": {
-    const homes = execFileSync("git", ["worktree", "list", "--porcelain", "-z"], {
-      encoding: "utf8",
-    })
-      .split("\0")
-      .filter((line) => line.startsWith("worktree "))
-      .map((line) => line.slice("worktree ".length))
-      .filter((path) => existsSync(path))
-      .map((path) => checkoutHome(realpathSync.native(path)).home);
-    const root = dirname(homes[0]);
-    for (const name of readdirSync(root)) {
-      const home = join(root, name);
-      if (homes.includes(home)) continue;
-      console.log(`Deleting ${home}`);
-      rmSync(home, { recursive: true });
+    let merged = new Map();
+    try {
+      const prs = JSON.parse(
+        execFileSync(
+          "gh",
+          ["pr", "list", "--state", "merged", "--limit", "200", "--json", "headRefName,headRefOid"],
+          { encoding: "utf8" },
+        ),
+      );
+      merged = new Map(prs.map((pr) => [pr.headRefName, pr.headRefOid]));
+    } catch (error) {
+      console.warn(`Keeping every branch, because gh could not list merged PRs. ${error.message}`);
     }
+    const kept = clean({ cwd: process.cwd(), merged });
+    for (const reason of kept) console.warn(`Kept ${reason}`);
     break;
   }
   case "core":
