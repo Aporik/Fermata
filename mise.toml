@@ -22,7 +22,7 @@ run = [
 ]
 
 [tasks.clean]
-description = "Delete build and data folders of removed worktrees and of other clones"
+description = "Delete merged branches, their worktrees, and build folders that no checkout uses"
 run = "node tools/dev/run.mjs clean"
 
 [tasks."dev:ui"]
@@ -53,7 +53,7 @@ depends = ["check:ui", "check:core"]
 run = [
   "pnpm exec vp check src vite.config.ts tools/dev",
   "pnpm run check:unused",
-  "node --test tools/dev/checkout.test.mjs tools/dev/preview.test.mjs tools/dev/skills.test.mjs",
+  "node --test tools/dev/checkout.test.mjs tools/dev/clean.test.mjs tools/dev/preview.test.mjs tools/dev/skills.test.mjs",
 ]
 
 [tasks."check:core"]
