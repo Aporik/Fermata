@@ -128,8 +128,12 @@ impl Importer {
         let _claim = self.claim(canonical.clone())?;
         {
             let archive = lock(archive);
-            let root = fs::canonicalize(archive.root())
-                .map_err(|error| ImportError::Source(archive.root().to_owned(), error))?;
+            let root = fs::canonicalize(archive.root()).map_err(|source| {
+                archive_error(archive::Error::Io {
+                    path: archive.root().to_owned(),
+                    source,
+                })
+            })?;
             if canonical.starts_with(root) {
                 return Err(ImportError::InsideArchive(source.clone()));
             }

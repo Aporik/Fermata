@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
@@ -10,7 +10,9 @@ use fermata_core::import::{Cancel, ImportError, Importer, MediaTool};
 use fermata_core::index::Workspace;
 
 /// Development builds open only this Archive, so they never touch a real one by accident.
-pub const ARCHIVE_VARIABLE: &str = "FERMATA_ARCHIVE";
+const ARCHIVE_VARIABLE: &str = "FERMATA_ARCHIVE";
+/// Replaces the app's local data folder as the home of Workspaces, such as in development.
+const WORKSPACE_VARIABLE: &str = "FERMATA_WORKSPACE";
 
 /// The Archive this window works on, and the imports running against it.
 pub struct Library {
@@ -29,10 +31,12 @@ impl Library {
         let root = variable
             .as_deref()
             .ok_or(format!("{ARCHIVE_VARIABLE} is not set"))?;
-        Self::open_at(Path::new(root), variable.as_deref(), app_data)
+        let workspaces = std::env::var_os(WORKSPACE_VARIABLE)
+            .map_or_else(|| app_data.join("workspaces"), PathBuf::from);
+        Self::open_at(Path::new(root), variable.as_deref(), &workspaces)
     }
 
-    fn open_at(root: &Path, permitted: Option<&OsStr>, app_data: &Path) -> Result<Self, String> {
+    fn open_at(root: &Path, permitted: Option<&OsStr>, workspaces: &Path) -> Result<Self, String> {
         check_root(root, permitted)?;
         let archive = match Archive::open(root) {
             Err(archive::Error::NotAnArchive(_)) => Archive::create(root),
@@ -40,8 +44,7 @@ impl Library {
         }
         .map_err(|error| error.to_string())?;
         // The Workspace mirrors one Archive, so each Archive gets its own.
-        let workspaces = app_data.join("workspaces");
-        fs::create_dir_all(&workspaces).map_err(|error| error.to_string())?;
+        fs::create_dir_all(workspaces).map_err(|error| error.to_string())?;
         let workspace = Workspace::open(workspaces.join(format!("{}.sqlite", archive.id())))
             .map_err(|error| error.to_string())?;
         Ok(Self {

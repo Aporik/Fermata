@@ -28,12 +28,9 @@ After changing the [Rust commands](../src-tauri/src/ipc/mod.rs), run `mise run b
 
 ## P04 · Import a local file
 
-- [ ] Requires P02 and P03. Own `src/import/`, `crates/fermata-core/src/import/`, and `src-tauri/src/media/`.
-- [ ] Create a named local channel, copy in a supported file, and publish MKV or MKA with a representative version. Keep the source intact. Allow an existing YouTube ID when known.
-- [ ] An imported item opens in the external player without a network connection.
-- [ ] Unit check. Cover source collisions, duplicate external IDs, unsupported inputs, and cancellation. Fail, rather than skip, when the media tool is missing. Verify that a debug build refuses any Archive other than `FERMATA_ARCHIVE`.
-- [ ] Live check. Import video and audio to a disposable Archive, cancel a second import, and restart. Play completed files and compare original hashes.
-- [ ] Performance check. Inspect the media tool trace. Fail if a compatible stream is re-encoded even once. Record bytes written and elapsed time.
+An [import](../crates/fermata-core/src/import/mod.rs) copies the audio and video streams of a local file into a named channel with ffmpeg stream copy and publishes MKV or MKA. Its [tests](../crates/fermata-core/src/import/tests.rs) cover source collisions, duplicate YouTube IDs, unsupported files, cancellation, a missing media tool, and packets identical to the source. They need `ffmpeg` and `ffprobe` in `PATH` and fail without them. The [import screen](../src/import/import-screen.tsx) opens an item in the default player through the [desktop commands](../src-tauri/src/media/mod.rs). A [debug build](../src-tauri/src/media/library.rs) refuses any Archive other than `FERMATA_ARCHIVE`. `dev:ui` shows the screen with `?variant=import`, `import-stalls`, `import-fails`, `import-empty`, or `import-missing-tool`.
+
+The live check and the media tool trace are on the P04 pull request.
 
 ## P05 · Collect a public channel catalog
 
