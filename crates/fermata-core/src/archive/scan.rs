@@ -61,6 +61,8 @@ pub enum ProblemKind {
     InvalidRecord(String),
     Unreadable(String),
     MissingMedia(VersionId),
+    /// An attachment that the record lists but the item folder does not contain.
+    MissingAttachment(String),
     /// A media file that the record does not name, such as after an interrupted save.
     UnlistedMedia(String),
     /// Neither folder is indexed until one of them is removed or restored.
@@ -193,6 +195,12 @@ impl Catalog {
                 ProblemKind::MissingMedia(*version),
                 &found.folder,
             ));
+        }
+        for attachment in found.record.attachments() {
+            if !files.contains(&attachment.file) {
+                let kind = ProblemKind::MissingAttachment(attachment.file.clone());
+                self.problems.push(Problem::new(kind, &found.folder));
+            }
         }
         let listed: BTreeSet<_> = found
             .record

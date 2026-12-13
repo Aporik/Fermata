@@ -4,9 +4,11 @@
 //! archive.json
 //! fermata.lock
 //! staging/<version-id>.mkv
+//! staging/<uuid>-<attachment>
 //! channels/<folder>/channel.json
 //! channels/<folder>/items/<folder>/item.json
 //! channels/<folder>/items/<folder>/<version-id>.mkv
+//! channels/<folder>/items/<folder>/<attachment>
 //! channels/<folder>/items/<folder>/history/000001.json
 //! ```
 //!
@@ -22,12 +24,14 @@ use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
+use uuid::Uuid;
+
 use crate::MediaKind;
 use crate::index::{self, Workspace};
 
 pub use record::{
-    ArchiveId, Channel, ChannelId, Item, ItemId, Provider, RecordError, SourceId, Version,
-    VersionId,
+    ArchiveId, Attachment, AttachmentKind, Channel, ChannelId, ImportedFile, Item, ItemId,
+    Provider, Published, RecordError, SourceId, Version, VersionId,
 };
 use record::{Marker, Record, parse, serialize};
 pub use scan::{Catalog, ChannelEntry, ItemEntry, Problem, ProblemKind};
@@ -57,6 +61,8 @@ pub enum Error {
     ChannelExists(ChannelId),
     #[error("item {0} already exists")]
     ItemExists(ItemId),
+    #[error("{0:?} cannot name an attachment")]
+    AttachmentName(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -88,11 +94,30 @@ impl StagedMedia {
     }
 }
 
+/// A place to write one attachment before it joins an item.
+#[derive(Debug)]
+pub struct StagedAttachment {
+    attachment: Attachment,
+    path: PathBuf,
+}
+
+impl StagedAttachment {
+    /// The caller writes the finished file here before saving the item.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn attachment(&self) -> &Attachment {
+        &self.attachment
+    }
+}
+
 /// The points at which an interruption leaves different files behind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
     Folder,
     Media,
+    Attachment,
     RevisionWritten,
     RevisionPublished,
     RecordWritten,
@@ -242,12 +267,25 @@ impl Archive {
         Ok(StagedMedia { version, path })
     }
 
-    /// Saves a new item. After an error, retry with the same `item` and `media`.
+    /// Reserves a file that an item will list under `attachment.file`. Scans ignore it until then.
+    pub fn stage_attachment(&self, attachment: Attachment) -> Result<StagedAttachment> {
+        if !Attachment::is_valid_name(&attachment.file) {
+            return Err(Error::AttachmentName(attachment.file));
+        }
+        self.verify_root()?;
+        let staging = self.root.join("staging");
+        ensure_dir(&staging)?;
+        let path = staging.join(format!("{}-{}", Uuid::new_v4(), attachment.file));
+        Ok(StagedAttachment { attachment, path })
+    }
+
+    /// Saves a new item. After an error, retry with the same `item`, `media`, and `attachments`.
     pub fn create_item(
         &mut self,
         owner: ChannelId,
         item: &Item,
         media: Option<&StagedMedia>,
+        attachments: &[StagedAttachment],
         workspace: &mut Workspace,
     ) -> Result<Saved> {
         let id = item.id();
@@ -275,7 +313,7 @@ impl Archive {
         ensure_dir(&channel_dir.join("items"))?;
         ensure_dir(&self.root.join(&folder))?;
         self.reached(Step::Folder)?;
-        self.save_item(owner, folder, item.clone(), media, workspace)
+        self.save_item(owner, folder, item.clone(), media, attachments, workspace)
     }
 
     /// Edits the record as it is on disk and keeps the replaced record in `history`.
@@ -283,6 +321,7 @@ impl Archive {
         &mut self,
         id: ItemId,
         media: Option<&StagedMedia>,
+        attachments: &[StagedAttachment],
         workspace: &mut Workspace,
         edit: impl FnOnce(&mut Item),
     ) -> Result<Saved> {
@@ -292,7 +331,7 @@ impl Archive {
         let dir = self.root.join(&folder);
         let (_, mut item) = read_record::<Item>(&dir, id)?.ok_or(Error::Changed(dir))?;
         edit(&mut item);
-        self.save_item(owner, folder, item, media, workspace)
+        self.save_item(owner, folder, item, media, attachments, workspace)
     }
 
     fn save_item(
@@ -301,15 +340,27 @@ impl Archive {
         folder: String,
         mut record: Item,
         media: Option<&StagedMedia>,
+        attachments: &[StagedAttachment],
         workspace: &mut Workspace,
     ) -> Result<Saved> {
         let id = record.id();
         let dir = self.root.join(&folder);
         let previous = read_record::<Item>(&dir, id)?.map(|(bytes, _)| bytes);
         if let Some(staged) = media {
-            publish_media(&dir, staged)?;
+            publish_staged(&staged.path, &dir.join(staged.version.file_name()))?;
             self.reached(Step::Media)?;
             record.add_version(staged.version);
+        }
+        for staged in attachments {
+            let listed = record.attachments().iter().any(|attachment| {
+                attachment.file == staged.attachment.file && attachment != &staged.attachment
+            });
+            if listed {
+                return Err(Error::AttachmentName(staged.attachment.file.clone()));
+            }
+            publish_staged(&staged.path, &dir.join(&staged.attachment.file))?;
+            self.reached(Step::Attachment)?;
+            record.add_attachment(&staged.attachment);
         }
         self.publish_record(&dir, &record, previous)?;
 
@@ -489,21 +540,21 @@ fn lock(root: &Path) -> Result<File> {
     }
 }
 
-fn publish_media(dir: &Path, staged: &StagedMedia) -> Result<()> {
-    let target = dir.join(staged.version.file_name());
-    let published = target.try_exists().at(&target)?;
-    if published && !staged.path.try_exists().at(&staged.path)? {
+/// Moves a staged file into an item folder. A retry after an interruption finds it there.
+fn publish_staged(staged: &Path, target: &Path) -> Result<()> {
+    let published = target.try_exists().at(target)?;
+    if published && !staged.try_exists().at(staged)? {
         return Ok(());
     }
     if published {
-        return Err(Error::Changed(target));
+        return Err(Error::Changed(target.to_owned()));
     }
     File::options()
         .write(true)
-        .open(&staged.path)
+        .open(staged)
         .and_then(|file| file.sync_all())
-        .at(&staged.path)?;
-    publish(&staged.path, &target)
+        .at(staged)?;
+    publish(staged, target)
 }
 
 /// Names a new folder for people browsing the Archive. Nothing parses it or renames it later.

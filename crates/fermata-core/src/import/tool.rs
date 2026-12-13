@@ -1,5 +1,6 @@
 //! The ffmpeg boundary. Everything here starts a process or parses its output.
 
+use std::collections::BTreeMap;
 use std::env;
 use std::ffi::OsStr;
 use std::io::{self, BufRead, BufReader, ErrorKind, Read};
@@ -67,25 +68,49 @@ impl MediaTool {
         Probe::new(raw).ok_or_else(unsupported)
     }
 
-    /// Starts copying the audio and video streams of `source` into a new Matroska file.
+    /// Starts copying `source` into a new Matroska file, and each attached picture into its own
+    /// file. Every output is a stream copy.
     pub(super) fn remux(
         &self,
         source: &Path,
         probe: &Probe,
         target: &Path,
+        pictures: &[(&Stream, &Path)],
     ) -> Result<Remux, ImportError> {
         let mut command = command(&self.ffmpeg);
         command
-            .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-nostats"])
+            .args([
+                "-nostdin",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-nostats",
+                "-n",
+            ])
             .args(["-progress", "pipe:1", "-stats_period", "0.25"])
             .arg("-i")
             .arg(source);
         for stream in probe.copied() {
             command.arg("-map").arg(format!("0:{}", stream.index));
         }
+        command.args(["-c", "copy", "-f", "matroska"]).arg(target);
+        for (stream, path) in pictures {
+            command
+                .arg("-map")
+                .arg(format!("0:{}", stream.index))
+                .args([
+                    "-c",
+                    "copy",
+                    "-frames:v",
+                    "1",
+                    "-update",
+                    "1",
+                    "-f",
+                    "image2",
+                ])
+                .arg(path);
+        }
         command
-            .args(["-c", "copy", "-f", "matroska", "-n"])
-            .arg(target)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -105,7 +130,62 @@ impl MediaTool {
             errors: Some(errors),
         })
     }
+
+    /// The text of a WebVTT or SubRip stream, copied without conversion.
+    pub(super) fn subtitle_text(
+        &self,
+        source: &Path,
+        stream: &Stream,
+    ) -> Result<String, ImportError> {
+        let format = match stream.codec.as_deref() {
+            Some("webvtt") => "webvtt",
+            _ => "srt",
+        };
+        let output = command(&self.ffmpeg)
+            .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-i"])
+            .arg(source)
+            .args([
+                "-map",
+                &format!("0:{}", stream.index),
+                "-c",
+                "copy",
+                "-f",
+                format,
+                "-",
+            ])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|error| spawn_error("ffmpeg", error))?;
+        if output.status.success() {
+            Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        } else {
+            let errors = String::from_utf8_lossy(&output.stderr);
+            Err(ImportError::Remux(errors.trim().to_owned()))
+        }
+    }
 }
+
+/// Subtitle codecs that Matroska holds as they are. Others, such as MP4's `mov_text`, stay in the
+/// source.
+const MATROSKA_SUBTITLES: [&str; 8] = [
+    "subrip",
+    "ass",
+    "ssa",
+    "webvtt",
+    "text",
+    "dvd_subtitle",
+    "hdmv_pgs_subtitle",
+    "dvb_subtitle",
+];
+
+/// Attached picture codecs and the extension of the file that holds one packet as it is.
+const PICTURES: [(&str, &str); 5] = [
+    ("mjpeg", "jpg"),
+    ("png", "png"),
+    ("webp", "webp"),
+    ("bmp", "bmp"),
+    ("gif", "gif"),
+];
 
 /// What ffprobe found in a supported file.
 #[derive(Clone, Debug, PartialEq)]
@@ -113,10 +193,17 @@ pub struct Probe {
     pub kind: MediaKind,
     pub streams: Vec<Stream>,
     pub duration: Option<Duration>,
+    /// Container tags, then the tags of each stream, with lowercase keys.
+    pub tags: Vec<(String, String)>,
 }
 
 impl Probe {
     fn new(raw: RawProbe) -> Option<Self> {
+        let format = raw.format.unwrap_or_default();
+        let mut tags = lowercase(format.tags);
+        for stream in &raw.streams {
+            tags.extend(lowercase(stream.tags.clone()));
+        }
         let streams: Vec<Stream> = raw.streams.into_iter().map(Stream::from).collect();
         let has = |kind| streams.iter().any(|stream| stream.kind == kind);
         let kind = if has(StreamKind::Video) {
@@ -126,23 +213,56 @@ impl Probe {
         } else {
             return None;
         };
-        let duration = raw
-            .format
-            .and_then(|format| format.duration?.parse::<f64>().ok())
+        let duration = format
+            .duration
+            .and_then(|seconds| seconds.parse::<f64>().ok())
             .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok());
         Some(Self {
             kind,
             streams,
             duration,
+            tags,
         })
     }
 
-    /// The streams that an import keeps. Cover art, subtitles, and data streams stay behind.
+    /// The streams that the Matroska copy keeps: video, audio, attachments, and the subtitles that
+    /// Matroska holds. Attached pictures become files instead. Data streams stay behind.
     pub fn copied(&self) -> impl Iterator<Item = &Stream> {
+        self.streams.iter().filter(|stream| match stream.kind {
+            StreamKind::Video | StreamKind::Audio | StreamKind::Attachment => true,
+            StreamKind::Subtitle => stream
+                .codec
+                .as_deref()
+                .is_some_and(|codec| MATROSKA_SUBTITLES.contains(&codec)),
+            StreamKind::Picture | StreamKind::Other => false,
+        })
+    }
+
+    /// Attached pictures that can be saved as image files, with the extension of each.
+    pub fn pictures(&self) -> impl Iterator<Item = (&Stream, &'static str)> {
         self.streams
             .iter()
-            .filter(|stream| matches!(stream.kind, StreamKind::Video | StreamKind::Audio))
+            .filter(|stream| stream.kind == StreamKind::Picture)
+            .filter_map(|stream| {
+                let codec = stream.codec.as_deref()?;
+                let (_, extension) = PICTURES.iter().find(|(name, _)| *name == codec)?;
+                Some((stream, *extension))
+            })
     }
+
+    /// The first value of a tag, in the container or any stream.
+    pub fn tag(&self, key: &str) -> Option<&str> {
+        self.tags
+            .iter()
+            .find(|(name, value)| name == key && !value.trim().is_empty())
+            .map(|(_, value)| value.as_str())
+    }
+}
+
+fn lowercase(tags: BTreeMap<String, String>) -> Vec<(String, String)> {
+    tags.into_iter()
+        .map(|(key, value)| (key.to_lowercase(), value))
+        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -160,6 +280,8 @@ pub enum StreamKind {
     /// A still image attached to the file, such as cover art.
     Picture,
     Subtitle,
+    /// A file inside a Matroska container, such as a font.
+    Attachment,
     Other,
 }
 
@@ -170,6 +292,7 @@ impl From<RawStream> for Stream {
             Some("video") => StreamKind::Video,
             Some("audio") => StreamKind::Audio,
             Some("subtitle") => StreamKind::Subtitle,
+            Some("attachment") => StreamKind::Attachment,
             _ => StreamKind::Other,
         };
         Self {
@@ -194,6 +317,8 @@ struct RawStream {
     codec_name: Option<String>,
     #[serde(default)]
     disposition: Disposition,
+    #[serde(default)]
+    tags: BTreeMap<String, String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -202,9 +327,11 @@ struct Disposition {
     attached_pic: u8,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct RawFormat {
     duration: Option<String>,
+    #[serde(default)]
+    tags: BTreeMap<String, String>,
 }
 
 /// A running ffmpeg copy. Dropping it stops ffmpeg.

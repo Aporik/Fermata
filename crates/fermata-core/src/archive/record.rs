@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
+use jiff::Timestamp;
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uuid::Uuid;
 
@@ -108,11 +110,27 @@ pub struct Item {
     id: ItemId,
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published: Option<Published>,
+    /// Whole seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration: Option<u32>,
+    /// Every distinct URL observed, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub thumbnails: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     source: Option<SourceId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     versions: Vec<Version>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     representative: Option<VersionId>,
+    /// Files in the item folder other than media and records.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    attachments: Vec<Attachment>,
+    /// The local files that versions were copied from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub imports: Vec<ImportedFile>,
 }
 
 impl Item {
@@ -121,9 +139,15 @@ impl Item {
             format: Format,
             id: ItemId::generate(),
             title: title.into(),
+            description: None,
+            published: None,
+            duration: None,
+            thumbnails: Vec::new(),
             source,
             versions: Vec::new(),
             representative: None,
+            attachments: Vec::new(),
+            imports: Vec::new(),
         }
     }
 
@@ -144,6 +168,10 @@ impl Item {
         self.representative
     }
 
+    pub fn attachments(&self) -> &[Attachment] {
+        &self.attachments
+    }
+
     /// The first version becomes the representative. Later ones never replace it.
     pub(super) fn add_version(&mut self, version: Version) {
         if !self.versions.contains(&version) {
@@ -151,6 +179,78 @@ impl Item {
         }
         self.representative.get_or_insert(version.id);
     }
+
+    pub(super) fn add_attachment(&mut self, attachment: &Attachment) {
+        if !self.attachments.contains(attachment) {
+            self.attachments.push(attachment.clone());
+        }
+    }
+}
+
+/// When the provider published an item, only as precisely as a source stated it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "precision", rename_all = "lowercase", deny_unknown_fields)]
+pub enum Published {
+    Exact {
+        at: Timestamp,
+    },
+    /// A calendar day without a time, such as yt-dlp's `upload_date`.
+    Day {
+        on: Date,
+    },
+}
+
+/// A file kept beside `item.json`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Attachment {
+    /// Name in the item folder.
+    pub file: String,
+    pub kind: AttachmentKind,
+}
+
+impl Attachment {
+    /// A plain file name that cannot replace a record, a media version, or the history folder.
+    pub fn is_valid_name(name: &str) -> bool {
+        let reserved = [Item::FILE, "history"];
+        !name.is_empty()
+            && name.len() <= 255
+            && !name.starts_with('.')
+            && !name.ends_with(['.', ' '])
+            && !name.ends_with(".tmp")
+            && !name.ends_with(".mkv")
+            && !name.ends_with(".mka")
+            && !reserved.contains(&name)
+            && !name
+                .chars()
+                .any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c))
+    }
+}
+
+/// What an attachment holds. Named after yt-dlp's output files.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum AttachmentKind {
+    /// A provider's metadata as yt-dlp wrote it, kept unchanged.
+    Info,
+    Description,
+    Thumbnail,
+    /// Subtitles or lyrics, with the language from the file name when it had one.
+    Subtitles(Option<String>),
+    LiveChat,
+    Annotations,
+}
+
+/// The local file that a version was copied from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportedFile {
+    pub version: VersionId,
+    /// File name without its folder.
+    pub name: String,
+    pub size: u64,
+    /// Lowercase hex.
+    pub sha256: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -194,6 +294,8 @@ pub enum RecordError {
     Json(#[from] serde_json::Error),
     #[error("media versions and the representative are inconsistent")]
     Versions,
+    #[error("attachment names are invalid or repeated")]
+    Attachments,
 }
 
 /// A JSON file that holds the permanent ID of its folder.
@@ -240,10 +342,15 @@ impl Record for Item {
             Some(id) => ids.contains(&id),
             None => ids.is_empty(),
         };
-        if ids.len() == self.versions.len() && representative_exists {
+        if ids.len() != self.versions.len() || !representative_exists {
+            return Err(RecordError::Versions);
+        }
+        let names: BTreeSet<_> = self.attachments.iter().map(|a| a.file.as_str()).collect();
+        let valid = names.iter().all(|name| Attachment::is_valid_name(name));
+        if valid && names.len() == self.attachments.len() {
             Ok(())
         } else {
-            Err(RecordError::Versions)
+            Err(RecordError::Attachments)
         }
     }
 }

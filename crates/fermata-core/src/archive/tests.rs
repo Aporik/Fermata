@@ -32,7 +32,7 @@ impl Fixture {
         let item = Item::new(title, source.map(SourceId::youtube));
         indexed(
             self.archive
-                .create_item(self.channel, &item, None, &mut self.workspace),
+                .create_item(self.channel, &item, None, &[], &mut self.workspace),
         );
         item.id()
     }
@@ -41,6 +41,25 @@ impl Fixture {
         let staged = self.archive.stage_media(MediaKind::Video).unwrap();
         fs::write(staged.path(), payload).unwrap();
         staged
+    }
+
+    /// A thumbnail and an info file, named after their contents.
+    fn attachments(&self) -> Vec<StagedAttachment> {
+        [
+            ("cover.jpg", AttachmentKind::Thumbnail),
+            ("info.json", AttachmentKind::Info),
+        ]
+        .into_iter()
+        .map(|(file, kind)| {
+            let attachment = Attachment {
+                file: file.into(),
+                kind,
+            };
+            let staged = self.archive.stage_attachment(attachment).unwrap();
+            fs::write(staged.path(), file).unwrap();
+            staged
+        })
+        .collect()
     }
 
     fn item_dir(&self, id: ItemId) -> PathBuf {
@@ -77,6 +96,16 @@ fn indexed(result: Result<Saved>) {
     assert!(matches!(result, Ok(Saved::Indexed)), "{result:?}");
 }
 
+/// Each listed attachment holds its own name, as [`Fixture::attachments`] wrote it.
+fn assert_attachments(dir: &Path, item: &Item, staged: &[StagedAttachment]) {
+    let listed: Vec<_> = staged.iter().map(|s| s.attachment().clone()).collect();
+    assert_eq!(item.attachments(), listed);
+    for attachment in &listed {
+        let contents = fs::read_to_string(dir.join(&attachment.file)).unwrap();
+        assert_eq!(contents, attachment.file);
+    }
+}
+
 fn file_count(dir: &Path) -> usize {
     fs::read_dir(dir).map_or(0, Iterator::count)
 }
@@ -98,6 +127,7 @@ fn copy_tree(from: &Path, to: &Path) {
 fn an_interrupted_update_leaves_one_complete_record_and_can_be_retried() {
     for step in [
         Step::Media,
+        Step::Attachment,
         Step::RevisionWritten,
         Step::RevisionPublished,
         Step::RecordWritten,
@@ -107,14 +137,18 @@ fn an_interrupted_update_leaves_one_complete_record_and_can_be_retried() {
         let id = fixture.add_item("old", Some("video"));
         let old_bytes = fs::read(fixture.item_dir(id).join("item.json")).unwrap();
         let media = fixture.staged("payload");
-
-        fixture.archive.interrupt = Some(step);
-        let result =
+        let attachments = fixture.attachments();
+        let update = |fixture: &mut Fixture| {
+            let workspace = &mut fixture.workspace;
             fixture
                 .archive
-                .update_item(id, Some(&media), &mut fixture.workspace, |item| {
+                .update_item(id, Some(&media), &attachments, workspace, |item| {
                     item.title = "new".into();
-                });
+                })
+        };
+
+        fixture.archive.interrupt = Some(step);
+        let result = update(&mut fixture);
         assert!(result.is_err(), "{step:?}");
         assert_eq!(fixture.workspace.items().unwrap()[&id].record.title, "old");
 
@@ -131,17 +165,13 @@ fn an_interrupted_update_leaves_one_complete_record_and_can_be_retried() {
         );
         assert_eq!(problems.len(), usize::from(!committed), "{step:?}");
 
-        indexed(
-            fixture
-                .archive
-                .update_item(id, Some(&media), &mut fixture.workspace, |item| {
-                    item.title = "new".into();
-                }),
-        );
+        fixture.archive.interrupt = None;
+        indexed(update(&mut fixture));
         let fixture = fixture.reopen();
         let dir = fixture.item_dir(id);
         let item = &fixture.archive.catalog().items[&id];
         assert_eq!(item.record.title, "new");
+        assert_attachments(&dir, &item.record, &attachments);
         assert_eq!(item.record.versions(), [media.version()]);
         assert_eq!(item.record.representative(), Some(media.version().id));
         assert_eq!(fixture.archive.catalog().problems, []);
@@ -162,18 +192,20 @@ fn an_interrupted_creation_keeps_other_items_and_can_be_retried() {
     for step in [
         Step::Folder,
         Step::Media,
+        Step::Attachment,
         Step::RecordWritten,
         Step::RecordPublished,
     ] {
         let mut fixture = Fixture::new();
         let earlier = fixture.add_item("earlier", None);
         let media = fixture.staged("payload");
+        let attachments = fixture.attachments();
         let item = Item::new("new", Some(SourceId::youtube("video")));
         let create = |fixture: &mut Fixture| {
             let (owner, workspace) = (fixture.channel, &mut fixture.workspace);
             fixture
                 .archive
-                .create_item(owner, &item, Some(&media), workspace)
+                .create_item(owner, &item, Some(&media), &attachments, workspace)
         };
 
         fixture.archive.interrupt = Some(step);
@@ -195,13 +227,70 @@ fn an_interrupted_creation_keeps_other_items_and_can_be_retried() {
         let fixture = fixture.reopen();
         assert_eq!(fixture.archive.catalog().items.len(), 2);
         assert_eq!(fixture.archive.catalog().problems, []);
-        assert_eq!(
-            fixture.archive.catalog().items[&item.id()]
-                .record
-                .versions(),
-            [media.version()]
+        let saved = &fixture.archive.catalog().items[&item.id()].record;
+        assert_eq!(saved.versions(), [media.version()]);
+        assert_attachments(&fixture.item_dir(item.id()), saved, &attachments);
+        assert_eq!(file_count(&fixture.archive.root().join("staging")), 0);
+    }
+}
+
+#[test]
+fn attachments_never_replace_records_media_or_other_files() {
+    let mut fixture = Fixture::new();
+    for name in [
+        "",
+        "item.json",
+        "item.json.tmp",
+        "history",
+        "a/b.jpg",
+        r"a\b.jpg",
+        "..",
+        ".hidden",
+        "cover.jpg.",
+        "x.mkv",
+        "x.mka",
+        "c:d.jpg",
+    ] {
+        let attachment = Attachment {
+            file: name.into(),
+            kind: AttachmentKind::Thumbnail,
+        };
+        assert!(
+            matches!(
+                fixture.archive.stage_attachment(attachment),
+                Err(Error::AttachmentName(_))
+            ),
+            "{name:?}"
         );
     }
+
+    let id = fixture.add_item("item", None);
+    let stray = fixture.item_dir(id).join("cover.jpg");
+    fs::write(&stray, "someone else's").unwrap();
+    let [cover, _] = <[_; 2]>::try_from(fixture.attachments()).unwrap();
+    let result = fixture
+        .archive
+        .update_item(id, None, &[cover], &mut fixture.workspace, |_| {});
+    assert!(matches!(result, Err(Error::Changed(_))), "{result:?}");
+    assert_eq!(fs::read_to_string(&stray).unwrap(), "someone else's");
+
+    let item = fixture.item_dir(id).join("item.json");
+    let listed = fs::read_to_string(&item).unwrap().replacen(
+        "\"title\"",
+        r#""attachments":[{"file":"a.jpg","kind":"thumbnail"},{"file":"a.jpg","kind":"info"}],"title""#,
+        1,
+    );
+    assert!(matches!(
+        parse::<Item>(listed.as_bytes()),
+        Err(RecordError::Attachments)
+    ));
+    let missing = listed.replace(r#",{"file":"a.jpg","kind":"info"}"#, "");
+    fs::write(&item, missing).unwrap();
+    fixture.archive.rescan().unwrap();
+    assert_eq!(
+        fixture.archive.catalog().problems[0].kind,
+        ProblemKind::MissingAttachment("a.jpg".into())
+    );
 }
 
 #[test]
@@ -271,7 +360,7 @@ fn a_partly_written_temporary_file_is_not_a_record() {
         indexed(
             fixture
                 .archive
-                .update_item(id, None, &mut fixture.workspace, |item| {
+                .update_item(id, None, &[], &mut fixture.workspace, |item| {
                     item.title = title.into();
                 }),
         );
@@ -291,7 +380,7 @@ fn a_failed_save_differs_from_a_stale_index() {
     let rename = |fixture: &mut Fixture, title: &str| {
         fixture
             .archive
-            .update_item(id, None, &mut fixture.workspace, |item| {
+            .update_item(id, None, &[], &mut fixture.workspace, |item| {
                 item.title = title.into();
             })
     };
@@ -440,7 +529,7 @@ fn an_invalid_channel_record_leaves_its_items_unowned() {
         assert!(matches!(
             fixture
                 .archive
-                .create_item(other.id(), &again, None, &mut fixture.workspace),
+                .create_item(other.id(), &again, None, &[], &mut fixture.workspace),
             Err(Error::ItemExists(_))
         ));
     }
@@ -462,7 +551,9 @@ fn ambiguous_identities_are_reported_and_never_overwritten() {
     assert!(matches!(
         fixture
             .archive
-            .update_item(id, None, &mut fixture.workspace, |item| item.title.clear()),
+            .update_item(id, None, &[], &mut fixture.workspace, |item| item
+                .title
+                .clear()),
         Err(Error::UnknownItem(_))
     ));
     for dir in [&original, &copy] {
@@ -488,7 +579,7 @@ fn ambiguous_identities_are_reported_and_never_overwritten() {
     assert!(matches!(
         fixture
             .archive
-            .create_item(fixture.channel, &item, None, &mut fixture.workspace),
+            .create_item(fixture.channel, &item, None, &[], &mut fixture.workspace),
         Err(Error::UnknownChannel(_))
     ));
 }
@@ -503,11 +594,12 @@ fn a_record_swapped_after_the_scan_is_not_overwritten() {
 
     for contents in [swapped.as_slice(), b"damaged"] {
         fs::write(&record, contents).unwrap();
-        let result = fixture
-            .archive
-            .update_item(first, None, &mut fixture.workspace, |item| {
-                item.title = "overwritten".into();
-            });
+        let result =
+            fixture
+                .archive
+                .update_item(first, None, &[], &mut fixture.workspace, |item| {
+                    item.title = "overwritten".into();
+                });
         assert!(matches!(
             result,
             Err(Error::Changed(_) | Error::InvalidRecord { .. })
@@ -527,6 +619,7 @@ fn external_ids_deduplicate_but_do_not_identify() {
             fixture.channel,
             &repeated,
             None,
+            &[],
             &mut fixture.workspace
         ),
         Err(Error::ItemExists(id)) if id == first
@@ -561,7 +654,7 @@ fn a_record_without_its_media_is_reported_as_incomplete() {
     indexed(
         fixture
             .archive
-            .update_item(id, Some(&media), &mut fixture.workspace, |_| {}),
+            .update_item(id, Some(&media), &[], &mut fixture.workspace, |_| {}),
     );
     fs::remove_file(fixture.item_dir(id).join(version.file_name())).unwrap();
 
@@ -624,7 +717,7 @@ fn a_scan_succeeds_while_media_payloads_cannot_be_opened() {
     indexed(
         fixture
             .archive
-            .update_item(id, Some(&media), &mut fixture.workspace, |_| {}),
+            .update_item(id, Some(&media), &[], &mut fixture.workspace, |_| {}),
     );
     let payload = fixture.item_dir(id).join(media.version().file_name());
     let exclusive = File::options()
