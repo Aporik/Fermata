@@ -2,4 +2,6 @@ node_modules/
 /dist/
 /target/
 /src-tauri/gen/
+/.audit/
+/.claude/agents
 /.claude/skills

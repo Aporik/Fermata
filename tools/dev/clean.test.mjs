@@ -42,9 +42,13 @@ test("clean removes merged work and keeps everything else", (t) => {
   git(repo, "switch", "--quiet", "--create", "main");
   writeFileSync(
     join(repo, ".gitignore"),
-    "node_modules/\n/dist/\n/target/\n/src-tauri/gen/\n/.claude/skills\n.env\n",
+    "node_modules/\n/dist/\n/target/\n/src-tauri/gen/\n/.audit/\n/.claude/agents\n/.claude/skills\n.env\n",
   );
-  git(repo, "add", ".gitignore");
+  for (const name of ["skills", "agents"]) {
+    mkdirSync(join(repo, ".agents", name), { recursive: true });
+    writeFileSync(join(repo, ".agents", name, "example.md"), name);
+  }
+  git(repo, "add", ".gitignore", ".agents");
   commit(repo, "base");
   git(repo, "push", "--quiet", "--set-upstream", "origin", "main");
 
@@ -62,21 +66,32 @@ test("clean removes merged work and keeps everything else", (t) => {
     mkdirSync(join(home(done), name));
     writeFileSync(join(home(done), name, "data"), name);
   }
-  for (const name of ["node_modules", "dist", "target", ".agents/node_modules", "src-tauri/gen"]) {
+  for (const name of [
+    "node_modules",
+    "dist",
+    "target",
+    ".agents/node_modules",
+    ".audit",
+    "src-tauri/gen",
+  ]) {
     mkdirSync(join(done, name), { recursive: true });
     writeFileSync(join(done, name, "generated"), name);
   }
   mkdirSync(join(done, ".claude"));
-  mkdirSync(join(done, ".agents", "skills"));
-  const target = join(done, ".agents", "skills");
-  symlinkSync(
-    process.platform === "win32" ? target.toUpperCase() : target,
-    join(done, ".claude", "skills"),
-    "junction",
-  );
+  for (const name of ["skills", "agents"]) {
+    const target = join(done, ".agents", name);
+    symlinkSync(
+      process.platform === "win32" ? target.toUpperCase() : target,
+      join(done, ".claude", name),
+      "junction",
+    );
+  }
   const personal = worktree("personal");
   mkdirSync(join(personal, ".claude", "skills"), { recursive: true });
   writeFileSync(join(personal, ".claude", "skills", "notes"), "local");
+  const personalAgents = worktree("personal-agents");
+  mkdirSync(join(personalAgents, ".claude", "agents"), { recursive: true });
+  writeFileSync(join(personalAgents, ".claude", "agents", "notes"), "local");
   const ignored = worktree("ignored");
   writeFileSync(join(ignored, ".env"), "local");
   const locked = worktree("locked");
@@ -117,6 +132,7 @@ test("clean removes merged work and keeps everything else", (t) => {
     assert.match(report, /^ignored: .*\.env/m);
     assert.match(report, /^locked: .*could not remove/m);
     assert.match(report, /^personal: .*\.claude\/skills/m);
+    assert.match(report, /^personal-agents: .*\.claude\/agents/m);
     assert.match(report, /^scratch: .*notes/m);
     for (const path of [home(linked), linkedArchive]) {
       assert.equal(
@@ -133,6 +149,7 @@ test("clean removes merged work and keeps everything else", (t) => {
       "main",
       "open",
       "personal",
+      "personal-agents",
       "scratch",
     ]);
     assert.equal(git(repo, "branch", "--show-current"), "main");
@@ -147,6 +164,7 @@ test("clean removes merged work and keeps everything else", (t) => {
     }
     assert.ok(existsSync(join(ignored, ".env")));
     assert.ok(existsSync(join(personal, ".claude", "skills", "notes")));
+    assert.ok(existsSync(join(personalAgents, ".claude", "agents", "notes")));
     assert.ok(existsSync(linkedArchive));
     assert.equal(existsSync(join(home(partial), "t")), false);
     assert.ok(existsSync(join(scratch, "notes")));

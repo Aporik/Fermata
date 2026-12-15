@@ -10,7 +10,7 @@ Use isolated profiles, disposable archives, and authorized media. Run the same p
 
 ## P01 · Development loop
 
-On Windows, install mise, rustup, MSVC Build Tools with the Windows SDK, and WebView2. From a reviewed checkout, run `mise trust`, `mise install`, then `mise run setup`. Use `mise run doctor` to see the active versions and checkout paths. To keep build folders on another drive, set `FERMATA_DEV_HOME` to a folder there. Discover [tasks](../mise.toml) with `mise tasks ls --json`.
+Follow [README.md](../README.md) for initial Windows setup (`mise trust`, `mise install`, `mise run setup`). Use `mise run doctor` to see active versions and checkout paths. To keep build folders on another drive, set `FERMATA_DEV_HOME` to a folder there. Discover [tasks](../mise.toml) with `mise tasks ls --json`.
 
 Run `mise run dev:ui` for the [screen drafts](../src/preview/drafts/app.tsx) or `mise run dev` for the desktop window. Use `mise run check` during development. [Windows CI](../.github/workflows/check.yml) also runs `check:desktop` and `check:ci`. The [checkout tests](../tools/dev/checkout.test.mjs) and [workflow tests](../tools/dev/workflow.test.mjs) enforce isolation and failure handling.
 
