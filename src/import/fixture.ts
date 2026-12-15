@@ -145,12 +145,10 @@ function fixture(library: ImportLibrary, ending: Ending): ImportSource {
     plan: (paths, onFound) => {
       const result = plan(!library.channels.length);
       if (paths[0] !== folder) {
-        result.groups = [
-          {
-            target: { kind: "unassigned" },
-            entries: [entry(5, "가족 여행.mp4", { kind: "ready" })],
-          },
-        ];
+        const picked = new Set(paths);
+        result.groups = result.groups
+          .map((group) => ({ ...group, entries: group.entries.filter((e) => picked.has(e.media)) }))
+          .filter((group) => group.entries.length);
         result.orphans = [];
       }
       const found = result.groups.flatMap((group) =>
@@ -198,12 +196,14 @@ function fixture(library: ImportLibrary, ending: Ending): ImportSource {
   ) {
     const stopped = () => cancelledEntries.has(entry.id) || cancelledBatches.has(batch);
     const tick = () =>
-      new Promise((resolve) => setTimeout(resolve, ending === "stalls" ? 180 : 24));
+      new Promise((resolve) =>
+        setTimeout(resolve, ending === "stalls" ? 180 : entry.id === 20 ? 420 : 24),
+      );
     if (stopped()) return report(entry.id, { state: "cancelled" });
     report(entry.id, { state: "probing" });
     await tick();
     if (stopped()) return report(entry.id, { state: "cancelled" });
-    if (ending === "fails") {
+    if (ending === "fails" || (ending === "done" && entry.id === 12)) {
       return report(entry.id, {
         state: "failed",
         reason: "unsupported",

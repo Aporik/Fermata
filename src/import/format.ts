@@ -1,4 +1,4 @@
-import type { AttachmentKind, PlanEntry, Published, Unsupported } from "../desktop/bindings";
+import type { PlanEntry, Published, Unsupported } from "../desktop/bindings";
 import type { IconName } from "../ui/components/icon";
 
 const reasons: Record<Unsupported, string> = {
@@ -57,24 +57,6 @@ export function byPublication(a: PlanEntry, b: PlanEntry) {
   return a.title.localeCompare(b.title, "ko", { numeric: true }) || a.id - b.id;
 }
 
-type Feature = Extract<AttachmentKind, string> | "subtitles";
-interface Badge {
-  kind: Feature;
-  icon: IconName;
-  label: string;
-}
-export const features: Badge[] = [
-  { kind: "thumbnail", icon: "capture", label: "썸네일" },
-  { kind: "subtitles", icon: "captions", label: "자막" },
-  { kind: "live_chat", icon: "comment", label: "실시간 채팅" },
-  { kind: "info", icon: "fileText", label: "info.json" },
-];
-export const sidecars: Badge[] = [
-  ...features,
-  { kind: "description", icon: "write", label: "설명" },
-  { kind: "annotations", icon: "tag", label: "주석" },
-];
-
-export function hasFeature(entry: PlanEntry, key: Feature) {
-  return entry.sidecars.some(({ kind }) => (typeof kind === "object" ? "subtitles" : kind) === key);
+export function mediaIcon(path: string): IconName {
+  return /\.(wav|mp3|flac|mka|m4a|aac|opus|ogg|aiff)$/i.test(path) ? "music" : "film";
 }

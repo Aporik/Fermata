@@ -1,3 +1,5 @@
+import { byPublication, fileName } from "./format";
+import type { ImportStatus, ImportFailure } from "../desktop/bindings";
 import type {
   EntryId,
   Found,
@@ -42,40 +44,15 @@ export function includesEntry(entry: PlanEntry) {
   return !entry.excluded && (entry.verdict.kind === "ready" || entry.verdict.kind === "attach");
 }
 
-export interface ReviewGroup {
-  target: Target;
-  included: PlanEntry[];
-  /** A rename or merge also moves skipped and excluded entries. */
-  movableIds: EntryId[];
-}
-
-export function review(plan: ImportPlan) {
-  const assigned: ReviewGroup[] = [];
-  const skipped: PlanEntry[] = [];
-  const excluded: PlanEntry[] = [];
-  const unassigned: PlanEntry[] = [];
-  let ready = 0;
-  let attach = 0;
+export function batchGroups(plan: ImportPlan) {
+  const assigned: PlanGroup[] = [];
   for (const group of plan.groups) {
-    const entries: PlanEntry[] = [];
-    for (const entry of group.entries) {
-      if (entry.excluded) excluded.push(entry);
-      else if (!includesEntry(entry)) skipped.push(entry);
-      else if (group.target.kind === "unassigned") unassigned.push(entry);
-      else {
-        entries.push(entry);
-        if (entry.verdict.kind === "attach") attach++;
-        else ready++;
-      }
-    }
-    if (entries.length)
-      assigned.push({
-        target: group.target,
-        included: entries,
-        movableIds: group.entries.filter((e) => e.verdict.kind !== "attach").map((e) => e.id),
-      });
+    const entries = group.entries.filter(includesEntry);
+    if (!entries.length) continue;
+    if (group.target.kind === "unassigned") return;
+    assigned.push({ target: group.target, entries });
   }
-  return { assigned, unassigned, skipped, excluded, ready, attach, total: ready + attach };
+  return assigned.length ? assigned : undefined;
 }
 
 /** Coalesce fast scans into a single partial plan per frame. The IPC result is authoritative. */
@@ -145,4 +122,105 @@ export function setExcluded(plan: ImportPlan, ids: EntryId[], excluded: boolean)
       ),
     })),
   };
+}
+
+export const failures: Record<ImportFailure, string> = {
+  unassignedEntries: "채널을 지정하지 않은 영상이 있어요.",
+  missingTool: "ffmpeg 또는 ffprobe를 찾지 못했어요.",
+  unreadable: "파일을 읽을 수 없어요.",
+  unsupported: "오디오나 영상이 없는 파일이에요.",
+  alreadyImporting: "이 파일을 이미 가져오고 있어요.",
+  insideArchive: "아카이브 안에 있는 파일이에요.",
+  invalidYoutubeId: "YouTube 영상 ID가 올바르지 않아요.",
+  duplicate: "이 YouTube 영상이 이미 있어요.",
+  alreadyImported: "이미 가져온 파일이에요.",
+  copy: "파일을 복사하지 못했어요.",
+  archive: "아카이브에 저장하지 못했어요.",
+};
+
+export function terminal(status: ImportStatus | undefined) {
+  return status?.state === "done" || status?.state === "failed" || status?.state === "cancelled";
+}
+
+export type Statuses = Partial<Record<EntryId, ImportStatus>>;
+export type Category =
+  | "unassigned"
+  | "ready"
+  | "attach"
+  | "skipped"
+  | "excluded"
+  | "failed"
+  | "cancelled";
+export interface Row {
+  key: string;
+  title: string;
+  path: string;
+  category: Category;
+  channel: string;
+  target?: Target;
+  entry?: PlanEntry;
+  status?: ImportStatus;
+}
+function category(entry: PlanEntry, target: Target, status?: ImportStatus): Category {
+  if (entry.excluded) return "excluded";
+  if (status?.state === "failed" || status?.state === "cancelled") return status.state;
+  if (!includesEntry(entry)) return "skipped";
+  if (target.kind === "unassigned") return "unassigned";
+  return entry.verdict.kind === "attach" ? "attach" : "ready";
+}
+export function rowsOf(plan: ImportPlan, channels: ImportChannel[], statuses?: Statuses) {
+  const rows: Row[] = [];
+  for (const { target, entries } of plan.groups) {
+    const channel = channelName(target, channels);
+    for (const entry of entries) {
+      const status = statuses?.[entry.id];
+      rows.push({
+        key: String(entry.id),
+        entry,
+        target,
+        channel,
+        status,
+        path: entry.media,
+        title: entry.title,
+        category: category(entry, target, status),
+      });
+    }
+  }
+  const priority: Record<Category, number> = {
+    failed: 0,
+    cancelled: 1,
+    unassigned: 2,
+    attach: 3,
+    ready: 4,
+    skipped: 5,
+    excluded: 6,
+  };
+  rows.sort(
+    (a, b) =>
+      priority[a.category] - priority[b.category] ||
+      (a.entry && b.entry ? byPublication(a.entry, b.entry) : 0),
+  );
+  for (const orphan of plan.orphans)
+    rows.push({
+      key: orphan.path,
+      path: orphan.path,
+      title: fileName(orphan.path),
+      channel: "",
+      category: "skipped",
+    });
+  return rows;
+}
+
+export function tally(rows: Row[]) {
+  const counts: Record<Category, number> = {
+    ready: 0,
+    attach: 0,
+    unassigned: 0,
+    skipped: 0,
+    excluded: 0,
+    cancelled: 0,
+    failed: 0,
+  };
+  for (const row of rows) counts[row.category]++;
+  return counts;
 }

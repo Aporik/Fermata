@@ -15,50 +15,57 @@ import {
 import type { EntryId, ImportLibrary, ImportPlan, ImportStatus, Target } from "../desktop/bindings";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
-import { Empty } from "../ui/components/empty";
-import { PageTitle, SectionHead } from "../ui/components/heading";
+import { BrandMark } from "../ui/components/brand";
+import { Kbd } from "../ui/components/kbd";
+import { Popover } from "../ui/components/popover";
+import { SectionHead } from "../ui/components/heading";
 import { Icon } from "../ui/components/icon";
 import { StatusChip } from "../ui/components/status";
-import { Page, Panel } from "../ui/layout/panel";
-import { BatchProgress, terminal, type Batch } from "./batch-progress";
+import { Panel } from "../ui/layout/panel";
+import { BatchProgress, type Batch } from "./batch-progress";
 import type { ImportSource } from "./import-source";
-import { moveEntries, setExcluded, review, scanPreview, type PlanActions } from "./plan";
+import {
+  terminal,
+  moveEntries,
+  setExcluded,
+  batchGroups,
+  scanPreview,
+  type PlanActions,
+} from "./plan";
 import { PlanView } from "./plan-view";
 import styles from "./import-screen.module.css";
 
 export function ImportScreen(props: { source: ImportSource }) {
   return (
     <div class={styles.screen}>
-      <Panel>
-        <Page>
-          <Errored
-            fallback={(error, retry) => (
-              <Alert
-                title="아카이브를 열지 못했어요"
-                tone="danger"
-                action={
-                  <Button icon="refresh" onClick={retry}>
-                    다시 시도
-                  </Button>
-                }
-              >
-                {String(error())}
-              </Alert>
-            )}
-          >
-            <Loading
-              fallback={
-                <div class={styles.skeleton} role="status" aria-label="아카이브 여는 중">
-                  <span />
-                  <span />
-                  <span />
-                </div>
+      <Panel fixed>
+        <Errored
+          fallback={(error, retry) => (
+            <Alert
+              title="아카이브를 열지 못했어요"
+              tone="danger"
+              action={
+                <Button icon="refresh" onClick={retry}>
+                  다시 시도
+                </Button>
               }
             >
-              <Importer source={props.source} />
-            </Loading>
-          </Errored>
-        </Page>
+              {String(error())}
+            </Alert>
+          )}
+        >
+          <Loading
+            fallback={
+              <div class={styles.skeleton} role="status" aria-label="아카이브 여는 중">
+                <span />
+                <span />
+                <span />
+              </div>
+            }
+          >
+            <Importer source={props.source} />
+          </Loading>
+        </Errored>
       </Panel>
     </div>
   );
@@ -110,10 +117,12 @@ function Importer(props: { source: ImportSource }) {
     }
   }
 
-  function pick(folder: boolean) {
+  function pick(folder: boolean, onPicked?: () => void, selected?: string[]) {
     void change(async () => {
-      const paths = await props.source.pick(folder);
+      const previous = stage();
+      const paths = selected ?? (await props.source.pick(folder));
       if (!paths.length) return;
+      onPicked?.();
       const scanning = (plan: ImportPlan) => setStage({ kind: "scanning", plan });
       scanning({ groups: [], orphans: [] });
       const preview = scanPreview(scanning);
@@ -121,7 +130,7 @@ function Importer(props: { source: ImportSource }) {
         const plan = await props.source.plan(paths, (found) => preview.found(found));
         setStage({ kind: "review", plan });
       } catch (error) {
-        setStage({ kind: "idle" });
+        setStage(previous);
         throw error;
       } finally {
         preview.close();
@@ -152,13 +161,12 @@ function Importer(props: { source: ImportSource }) {
   function start() {
     const current = plan();
     if (!current) return;
-    const { assigned, unassigned, total } = review(current);
-    if (unassigned.length || !total) return;
+    const groups = batchGroups(current);
+    if (!groups) return;
     void change(async () => {
       const [state, setState] = createStore<{ statuses: Partial<Record<EntryId, ImportStatus>> }>({
         statuses: {},
       });
-      const groups = assigned.map(({ target, included }) => ({ target, entries: included }));
       const remaining = new Set(groups.flatMap((group) => group.entries.map((entry) => entry.id)));
       const id = await props.source.start(current, ({ entry, status }) => {
         if (!remaining.has(entry)) return;
@@ -183,7 +191,7 @@ function Importer(props: { source: ImportSource }) {
       });
       setStage({
         kind: "batch",
-        batch: { id, groups, statuses: state.statuses },
+        batch: { id, plan: current, groups, statuses: state.statuses },
         done: remaining.size === 0,
       });
     });
@@ -193,26 +201,9 @@ function Importer(props: { source: ImportSource }) {
   };
   return (
     <div class={styles.content}>
-      <div>
-        <PageTitle
-          action={
-            <div class={styles.actions}>
-              <Button size="sm" icon="fileText" disabled={locked()} onClick={() => pick(false)}>
-                파일 선택
-              </Button>
-              <Button size="sm" icon="folder" disabled={locked()} onClick={() => pick(true)}>
-                폴더 선택
-              </Button>
-            </div>
-          }
-        >
-          파일 가져오기
-        </PageTitle>
-        <p class={styles.archive} title={library().archive}>
-          <Icon name="folder" size={15} />
-          {library().archive}
-        </p>
-      </div>
+      <Steps
+        step={batchStage() ? (batchStage()?.done ? 4 : 3) : stage().kind === "review" ? 2 : 1}
+      />
       <Show when={library().missingTool}>
         {(detail) => (
           <Alert
@@ -234,11 +225,48 @@ function Importer(props: { source: ImportSource }) {
       </Show>
       <Switch>
         <Match when={stage().kind === "idle"}>
-          <Show when={!library().missingTool}>
-            <Empty icon="folder" title="가져올 파일을 골라 주세요">
-              파일이나 폴더를 선택하면 채널별로 나눠서 보여 드려요.
-            </Empty>
-          </Show>
+          <section class={styles.idle}>
+            <div class={styles.picker}>
+              <Icon name="folder" size={48} />
+              <h2>동영상과 오디오 가져오기</h2>
+              <p>폴더를 선택하면 하위 폴더까지 찾아 채널별로 정리해요.</p>
+              <div class={styles.actions}>
+                <Button
+                  size="lg"
+                  variant="primary"
+                  icon="folder"
+                  disabled={locked()}
+                  onClick={() => pick(true)}
+                >
+                  폴더 선택
+                </Button>
+                <Button
+                  size="lg"
+                  variant="outline"
+                  icon="fileText"
+                  disabled={locked()}
+                  onClick={() => pick(false)}
+                >
+                  파일 선택
+                </Button>
+              </div>
+            </div>
+            <div class={styles.trust}>
+              <Icon name="copy" />
+              원본 파일 유지 <Icon name="music" />
+              무손실 스트림 복사 <Icon name="captions" />
+              자막·썸네일 자동 연결
+            </div>
+            <Library
+              library={library()}
+              onOpen={open}
+              refreshing={isPending(() => library())}
+              onRefresh={() => {
+                affects(library);
+                void refresh(library);
+              }}
+            />
+          </section>
         </Match>
         <Match when={plan()}>
           {(current) => (
@@ -247,35 +275,101 @@ function Importer(props: { source: ImportSource }) {
               scanning={stage().kind === "scanning"}
               actions={actions}
               onStart={start}
+              onPick={pick}
+              archive={library().archive}
             />
           )}
         </Match>
         <Match when={batchStage()}>
           {(current) => (
-            <BatchProgress
-              batch={current().batch}
-              channels={library().channels}
-              done={current().done}
-              onOpen={open}
-              onCancel={(entry) => {
-                void guarded(() => props.source.cancel(current().batch.id, entry));
-              }}
-            />
+            <Show
+              when={current().done}
+              fallback={
+                <BatchProgress
+                  batch={current().batch}
+                  channels={library().channels}
+                  onCancel={(entry) => {
+                    void guarded(() => props.source.cancel(current().batch.id, entry));
+                  }}
+                />
+              }
+            >
+              <PlanView
+                plan={current().batch.plan}
+                scanning={false}
+                actions={actions}
+                archive={library().archive}
+                result={{
+                  statuses: current().batch.statuses,
+                  onOpen: open,
+                  onReview: (paths) => pick(false, undefined, paths),
+                  onFinish: () => {
+                    setProblem(undefined);
+                    setStage({ kind: "idle" });
+                  },
+                }}
+              />
+            </Show>
           )}
         </Match>
       </Switch>
-      <Show when={stage().kind === "idle" || batchStage()?.done}>
-        <Library
-          library={library()}
-          onOpen={open}
-          refreshing={isPending(() => library())}
-          onRefresh={() => {
-            affects(library);
-            void refresh(library);
-          }}
-        />
-      </Show>
     </div>
+  );
+}
+
+function Steps(props: { step: number }) {
+  return (
+    <header class={styles.steps}>
+      <h1>
+        <BrandMark size={24} />
+        파일 가져오기
+      </h1>
+      <ol>
+        <For each={["파일 선택", "항목 검토", "가져오기", "결과"]}>
+          {(name, i) => (
+            <li
+              aria-current={props.step === i() + 1 ? "step" : undefined}
+              data-past={i() + 1 < props.step ? "" : undefined}
+            >
+              <span>{i() + 1 < props.step ? <Icon name="check" size={14} /> : i() + 1}</span>
+              {name}
+            </li>
+          )}
+        </For>
+      </ol>
+      <Show when={props.step === 2 || props.step === 4}>
+        <Popover
+          title="단축키"
+          align="end"
+          trigger={(trigger) => (
+            <Button {...trigger} size="sm" variant="ghost" icon="key">
+              단축키
+            </Button>
+          )}
+        >
+          <div class={styles.shortcut}>
+            검색<Kbd>/</Kbd>
+          </div>
+          <Show when={props.step === 2}>
+            <For
+              each={[
+                ["범위 선택", "Shift + 클릭"],
+                ["채널 변경", "M"],
+                ["제외 / 복원", "X"],
+                ["선택 해제", "Esc"],
+              ]}
+            >
+              {(pair) => (
+                <div class={styles.shortcut}>
+                  {pair[0]}
+                  <Kbd>{pair[1]}</Kbd>
+                </div>
+              )}
+            </For>
+          </Show>
+        </Popover>
+      </Show>
+    </header>
   );
 }
 
@@ -288,7 +382,6 @@ function Library(props: {
   return (
     <section class={styles.stack}>
       <SectionHead
-        count={props.library.channels.length}
         action={
           <Button
             size="sm"
@@ -302,39 +395,46 @@ function Library(props: {
           </Button>
         }
       >
-        아카이브
+        <span class={styles.archive}>
+          <Icon name="folder" /> {props.library.archive}
+        </span>
       </SectionHead>
-      <For each={props.library.channels} keyed={(channel) => channel.id}>
-        {(channel) => (
-          <details class={styles.card} open={props.library.channels.length === 1}>
-            <summary>
-              {channel().name} · {channel().items.length}개
-            </summary>
-            <ul>
-              <For each={channel().items} keyed={(item) => item.id}>
-                {(item) => (
-                  <li class={styles.line}>
-                    <Icon name={item().media === "audio" ? "music" : "film"} />
-                    <span class={styles.title}>{item().title}</span>
-                    <Show when={item().missing}>
-                      <StatusChip status="fileMissing" />
-                    </Show>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      icon="play"
-                      disabled={item().media === null || item().missing}
-                      onClick={() => props.onOpen(item().id)}
-                    >
-                      열기
-                    </Button>
-                  </li>
-                )}
-              </For>
-            </ul>
-          </details>
-        )}
-      </For>
+      <Show when={props.library.channels.length}>
+        <details class={styles.library}>
+          <summary>아카이브의 채널 {props.library.channels.length}개</summary>
+          <For each={props.library.channels} keyed={(channel) => channel.id}>
+            {(channel) => (
+              <details class={styles.card} open={props.library.channels.length === 1}>
+                <summary>
+                  {channel().name} · {channel().items.length}개
+                </summary>
+                <ul>
+                  <For each={channel().items} keyed={(item) => item.id}>
+                    {(item) => (
+                      <li class={styles.line}>
+                        <Icon name={item().media === "audio" ? "music" : "film"} />
+                        <span class={styles.title}>{item().title}</span>
+                        <Show when={item().missing}>
+                          <StatusChip status="fileMissing" />
+                        </Show>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          icon="play"
+                          disabled={item().media === null || item().missing}
+                          onClick={() => props.onOpen(item().id)}
+                        >
+                          열기
+                        </Button>
+                      </li>
+                    )}
+                  </For>
+                </ul>
+              </details>
+            )}
+          </For>
+        </details>
+      </Show>
     </section>
   );
 }

@@ -1,37 +1,20 @@
-import { For, Show, createMemo, createSignal } from "solid-js";
+import { For, Show, createMemo } from "solid-js";
 import type {
   EntryId,
   ImportChannel,
-  ImportFailure,
+  ImportPlan,
   ImportStatus,
   PlanGroup,
 } from "../desktop/bindings";
 import { Button } from "../ui/components/button";
-import { SectionHead } from "../ui/components/heading";
 import { Progress } from "../ui/components/progress";
 import { StatusChip } from "../ui/components/status";
+import { Icon } from "../ui/components/icon";
 import { formatClock } from "../ui/format";
-
-import { channelName } from "./plan";
+import { channelName, terminal, type Statuses } from "./plan";
+import { mediaIcon, bytes } from "./format";
+import { Failure } from "./entry-table";
 import styles from "./import-screen.module.css";
-
-const failures: Record<ImportFailure, string> = {
-  unassignedEntries: "채널을 지정하지 않은 영상이 있어요.",
-  missingTool: "ffmpeg 또는 ffprobe를 찾지 못했어요.",
-  unreadable: "파일을 읽을 수 없어요.",
-  unsupported: "오디오나 영상이 없는 파일이에요.",
-  alreadyImporting: "이 파일을 이미 가져오고 있어요.",
-  insideArchive: "아카이브 안에 있는 파일이에요.",
-  invalidYoutubeId: "YouTube 영상 ID가 올바르지 않아요.",
-  duplicate: "이 YouTube 영상이 이미 있어요.",
-  alreadyImported: "이미 가져온 파일이에요.",
-  copy: "파일을 복사하지 못했어요.",
-  archive: "아카이브에 저장하지 못했어요.",
-};
-
-export function terminal(status: ImportStatus | undefined) {
-  return status?.state === "done" || status?.state === "failed" || status?.state === "cancelled";
-}
 function progress(status: ImportStatus) {
   if (status.state !== "copying")
     return {
@@ -48,193 +31,133 @@ function progress(status: ImportStatus) {
 
 export interface Batch {
   id: number;
+  plan: ImportPlan;
   groups: PlanGroup[];
-  statuses: Partial<Record<EntryId, ImportStatus>>;
+  statuses: Statuses;
 }
-
 export function BatchProgress(props: {
   batch: Batch;
-  done: boolean;
   channels: ImportChannel[];
   onCancel: (entry: EntryId | null) => void;
-  onOpen: (item: string) => void;
 }) {
-  const entries = createMemo(() => props.batch.groups.flatMap((g) => g.entries));
+  const jobs = createMemo(() =>
+    props.batch.groups.flatMap((group) =>
+      group.entries.map((entry) => ({ entry, channel: channelName(group.target, props.channels) })),
+    ),
+  );
   const status = (id: number) => props.batch.statuses[id];
   const active = createMemo(() => {
-    for (const entry of entries()) {
-      const s = status(entry.id);
-      if (s && s.state !== "queued" && !terminal(s)) return { entry, status: s };
+    for (const job of jobs()) {
+      const s = status(job.entry.id);
+      if (s && s.state !== "queued" && !terminal(s)) return { ...job, status: s };
     }
   });
-  const outcomes = createMemo(() => {
-    let ready = 0,
-      attach = 0,
-      cancelled = 0,
-      failed = 0;
-    for (const entry of entries()) {
-      switch (status(entry.id)?.state) {
-        case "done":
-          if (entry.verdict.kind === "attach") attach++;
-          else ready++;
-          break;
-        case "cancelled":
-          cancelled++;
-          break;
-        case "failed":
-          failed++;
-          break;
-      }
-    }
-    return { ready, attach, cancelled, failed, finished: ready + attach + cancelled + failed };
-  });
+  const history = createMemo(() =>
+    jobs()
+      .filter((job) => terminal(status(job.entry.id)))
+      .reverse(),
+  );
+  const count = (state: ImportStatus["state"]) =>
+    history().filter((job) => status(job.entry.id)?.state === state).length;
   return (
-    <div class={styles.stack}>
-      <div class={styles.bar}>
-        <strong>
-          {props.done ? "가져오기 결과" : "가져오는 중"} · {outcomes().finished} /{" "}
-          {entries().length}
-        </strong>
-        <StatusChip pill status="ready" count={outcomes().ready} />
-        <StatusChip pill status="attach" count={outcomes().attach} />
-        <StatusChip pill status="cancelled" count={outcomes().cancelled} />
-        <StatusChip pill status="failed" count={outcomes().failed} />
-        <span class={styles.spacer} />
-        <Show when={!props.done}>
-          <Button icon="close" variant="outline" onClick={() => props.onCancel(null)}>
-            모두 취소
+    <section class={styles.running}>
+      <h2>파일을 가져오고 있어요</h2>
+      <div class={styles.hero}>
+        <div class={styles.overall}>
+          <Progress
+            value={Math.floor((100 * history().length) / jobs().length)}
+            label={history().length + " / " + jobs().length + "개 처리"}
+          />
+          <Button variant="outline" icon="close" onClick={() => props.onCancel(null)}>
+            전체 취소
           </Button>
-        </Show>
-      </div>
-      <Show when={active()}>
-        {(current) => (
-          <section class={styles.card}>
-            <div class={styles.flex}>
-              <strong class={styles.title}>{current().entry.title}</strong>
-              <Button
-                variant="ghost"
-                size="sm"
-                icon="close"
-                disabled={current().status.state === "publishing"}
-                onClick={() => props.onCancel(current().entry.id)}
-              >
-                이 영상 취소
-              </Button>
-            </div>
-            <Progress
-              label={progress(current().status).label}
-              value={progress(current().status).value}
-            />
-          </section>
-        )}
-      </Show>
-      <SectionHead count={props.batch.groups.length}>
-        {props.done ? "채널별 결과" : "채널별 진행 상황"}
-      </SectionHead>
-      <For each={props.batch.groups}>
-        {(group) => {
-          const [expanded, setExpanded] = createSignal(false);
-          const count = () => group.entries.filter((e) => terminal(status(e.id))).length;
-          const failuresInGroup = createMemo(() =>
-            group.entries.filter((e) => status(e.id)?.state === "failed"),
-          );
-          const listed = () => group.entries.length - failuresInGroup().length;
-          return (
-            <section class={styles.card}>
-              <div class={styles.flex}>
-                <div class={styles.meter}>
-                  <Progress
-                    label={`${channelName(group.target, props.channels)} · ${count()} / ${group.entries.length}`}
-                    value={(100 * count()) / group.entries.length}
-                  />
+        </div>
+        <div class={styles.current}>
+          <Show when={active()} fallback={<Progress value={null} label="가져오기 준비 중" />}>
+            {(job) => (
+              <>
+                <Icon name={mediaIcon(job().entry.media)} size={24} />
+                <div class={styles.text}>
+                  <strong>{job().entry.title}</strong>
+                  <p>
+                    {job().channel} ·{" "}
+                    {job().entry.verdict.kind === "attach" ? "기존 항목 연결" : "새로 저장"}
+                  </p>
                 </div>
                 <Button
-                  variant="ghost"
+                  icon="close"
                   size="sm"
-                  icon={expanded() ? "chevronDown" : "chevronRight"}
-                  aria-expanded={expanded() ? "true" : "false"}
-                  disabled={!listed()}
-                  onClick={() => setExpanded(!expanded())}
+                  variant="outline"
+                  disabled={job().status.state === "publishing"}
+                  onClick={() => props.onCancel(job().entry.id)}
                 >
-                  영상 {listed()}개 {expanded() ? "접기" : "보기"}
+                  이 파일 취소
                 </Button>
+                <Progress
+                  label={progress(job().status).label}
+                  value={progress(job().status).value}
+                />
+              </>
+            )}
+          </Show>
+        </div>
+      </div>
+      <div class={styles.history}>
+        <header>
+          <h3>처리 내역</h3>
+          <span>{history().length}</span>
+          <StatusChip status="saved" label="완료" count={count("done")} />
+          <StatusChip status="failed" count={count("failed")} />
+          <StatusChip status="cancelled" count={count("cancelled")} />
+        </header>
+        <div class={styles.record}>
+          <span>파일 이름</span>
+          <span>채널</span>
+          <span>크기</span>
+          <span>처리 결과</span>
+        </div>
+        <For each={history()}>
+          {(job) => {
+            const failure = () => {
+              const s = status(job.entry.id);
+              return s?.state === "failed" ? s : undefined;
+            };
+            return (
+              <div class={styles.record}>
+                <strong>
+                  <Icon name={mediaIcon(job.entry.media)} />
+                  <span class={styles.title}>{job.entry.title}</span>
+                </strong>
+                <span class={styles.title}>{job.channel}</span>
+                <span>{bytes(job.entry.size)}</span>
+                <Show
+                  when={failure()}
+                  fallback={
+                    <StatusChip
+                      status={
+                        status(job.entry.id)?.state === "cancelled"
+                          ? "cancelled"
+                          : job.entry.verdict.kind === "attach"
+                            ? "attach"
+                            : "saved"
+                      }
+                      label={
+                        status(job.entry.id)?.state === "cancelled"
+                          ? "취소됨"
+                          : job.entry.verdict.kind === "attach"
+                            ? "연결 완료"
+                            : "저장 완료"
+                      }
+                    />
+                  }
+                >
+                  {(s) => <Failure status={s()} />}
+                </Show>
               </div>
-              <For each={failuresInGroup()}>
-                {(entry) => {
-                  const failure = () => {
-                    const s = status(entry.id);
-                    return s?.state === "failed" ? s : undefined;
-                  };
-                  return (
-                    <Show when={failure()}>
-                      {(error) => (
-                        <details class={styles.failure}>
-                          <summary>
-                            <StatusChip pill status="failed" /> {entry.title} ·{" "}
-                            {failures[error().reason]}
-                          </summary>
-                          <p>{error().detail}</p>
-                        </details>
-                      )}
-                    </Show>
-                  );
-                }}
-              </For>
-              <Show when={expanded()}>
-                <ul>
-                  <For each={group.entries}>
-                    {(entry) => {
-                      const item = () => {
-                        const s = status(entry.id);
-                        return s?.state === "done" ? s.item : undefined;
-                      };
-                      return (
-                        <Show when={status(entry.id)?.state !== "failed"}>
-                          <li class={styles.line}>
-                            <span class={styles.title}>{entry.title}</span>
-                            <Show when={item()}>
-                              {(id) => (
-                                <Button
-                                  size="sm"
-                                  icon="play"
-                                  variant="ghost"
-                                  onClick={() => props.onOpen(id())}
-                                >
-                                  열기
-                                </Button>
-                              )}
-                            </Show>
-                            <Show when={status(entry.id)?.state === "cancelled"}>
-                              <StatusChip pill status="cancelled" />
-                            </Show>
-                            <Show when={!terminal(status(entry.id))}>
-                              <Show
-                                when={status(entry.id) && status(entry.id)?.state !== "queued"}
-                                fallback={<StatusChip pill status="queued" />}
-                              >
-                                <StatusChip pill status="importing" />
-                              </Show>
-                              <Button
-                                icon="close"
-                                size="sm"
-                                variant="ghost"
-                                disabled={status(entry.id)?.state === "publishing"}
-                                onClick={() => props.onCancel(entry.id)}
-                              >
-                                취소
-                              </Button>
-                            </Show>
-                          </li>
-                        </Show>
-                      );
-                    }}
-                  </For>
-                </ul>
-              </Show>
-            </section>
-          );
-        }}
-      </For>
-    </div>
+            );
+          }}
+        </For>
+      </div>
+    </section>
   );
 }

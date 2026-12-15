@@ -1,241 +1,230 @@
-import { For, Show, createMemo, createSignal, flush } from "solid-js";
-import type { EntryId, PlanEntry, Target } from "../desktop/bindings";
-import { Button, IconButton } from "../ui/components/button";
+import { For, Show, Switch, Match } from "solid-js";
+import attachment from "remixicon/icons/Editor/attachment-2.svg?raw";
+import lock from "remixicon/icons/System/lock-line.svg?raw";
+import type { ImportStatus } from "../desktop/bindings";
+import { Button } from "../ui/components/button";
 import { Icon } from "../ui/components/icon";
-import { Kbd } from "../ui/components/kbd";
-import { ChannelPicker } from "./channel-picker";
-import { byPublication, bytes, sidecars, hasFeature, published } from "./format";
-import type { PlanActions } from "./plan";
 import { StatusChip } from "../ui/components/status";
-import styles from "./import-screen.module.css";
-import rows from "./entry-table.module.css";
+import { Tooltip } from "../ui/components/tooltip";
+import { bytes, fileName, mediaIcon, published, skipReason } from "./format";
+import { failures, type Row } from "./plan";
+import styles from "./entry-table.module.css";
 
-type Mode = { kind: "excluded" } | { kind: "group"; target: Target };
-export function EntryTable(props: { entries: PlanEntry[]; mode: Mode; actions: PlanActions }) {
-  const items = createMemo(() => props.entries.toSorted(byPublication));
-  const excluded = () => props.mode.kind === "excluded";
-  const unassigned = () => props.mode.kind === "group" && props.mode.target.kind === "unassigned";
-  const [selected, setSelected] = createSignal(new Set<EntryId>());
-  const [active, setActive] = createSignal<EntryId>();
-  const [picker, setPicker] = createSignal<{ anchor: HTMLElement; entries: PlanEntry[] }>();
-  let anchor: EntryId | undefined;
-  let list: HTMLUListElement | undefined;
-  const selection = createMemo(() => items().filter((entry) => selected().has(entry.id)));
-  const focused = createMemo(() => items().find((entry) => entry.id === active()) ?? items()[0]);
-  const allOrSelected = () => (selection().length ? selection() : items());
-  const movable = (entries: PlanEntry[]) =>
-    entries.filter((entry) => entry.verdict.kind === "ready");
-  const indexOf = (id: EntryId | undefined) => items().findIndex((entry) => entry.id === id);
-  function clear() {
-    anchor = undefined;
-    setSelected(new Set<EntryId>());
-  }
-  function focus(index: number) {
-    const next = items()[Math.min(index, items().length - 1)];
-    if (next) list?.querySelector<HTMLButtonElement>(`[data-row="${next.id}"]`)?.focus();
-  }
-  function range(to: number, from: number) {
-    const i = indexOf(anchor);
-    const start = i < 0 ? from : i;
-    anchor = items()[start]?.id;
-    setSelected(
-      new Set(
-        items()
-          .slice(Math.min(start, to), Math.max(start, to) + 1)
-          .map((e) => e.id),
-      ),
-    );
-  }
-  function toggle(entry: PlanEntry, shift: boolean) {
-    if (shift) return range(indexOf(entry.id), indexOf(focused()?.id));
-    anchor = entry.id;
-    const next = new Set(selected());
-    if (next.has(entry.id)) next.delete(entry.id);
-    else next.add(entry.id);
-    setSelected(next);
-  }
-  function apply(applied: boolean) {
-    const index = indexOf(focused()?.id);
-    if (!applied) return;
-    clear();
-    flush();
-    if (list?.isConnected) focus(index);
-  }
-  function exclude(entries: PlanEntry[]) {
-    if (!props.actions.busy)
-      apply(
-        props.actions.exclude(
-          entries.map((e) => e.id),
-          !excluded(),
-        ),
-      );
-  }
-  function move(button: HTMLElement, entries: PlanEntry[]) {
-    const available = movable(entries);
-    if (!excluded() && available.length && !props.actions.busy)
-      setPicker({ anchor: button, entries: available });
-  }
-  function keydown(event: KeyboardEvent, entry: PlanEntry, button: HTMLElement) {
-    if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing || picker()) return;
-    const key = event.key.toLowerCase();
-    const delta =
-      key === "arrowup" || key === "k" ? -1 : key === "arrowdown" || key === "j" ? 1 : 0;
-    const entries = selection().length ? selection() : [entry];
-    if (delta) {
-      const index = indexOf(entry.id);
-      const next = Math.max(0, Math.min(items().length - 1, index + delta));
-      if (event.shiftKey) range(next, index);
-      else anchor = items()[next]?.id;
-      focus(next);
-    } else if (key === "escape") clear();
-    else if (key === "x") {
-      if (!event.repeat) exclude(entries);
-    } else if (key === "m") move(button, entries);
-    else return;
-    event.preventDefault();
-  }
+export function Failure(props: { status: Extract<ImportStatus, { state: "failed" }> }) {
   return (
-    <div class={rows.table}>
-      <div class={rows.tools}>
-        <Show when={unassigned()}>
-          <StatusChip pill status="unassigned" label={`먼저 정해 주세요 · ${items().length}개`} />
-        </Show>
-        <Show when={excluded()}>
-          <strong>제외한 영상 {items().length}개</strong>
-        </Show>
-        <Button
-          size="sm"
-          variant="ghost"
-          icon="select"
-          onClick={() => {
-            if (selection().length === items().length) clear();
-            else setSelected(new Set(items().map((entry) => entry.id)));
-          }}
-        >
-          {selection().length === items().length ? "선택 해제" : "전체 선택"}
-        </Button>
-        <Show
-          when={selection().length > 0}
-          fallback={
-            <span class={rows.hints}>
-              <Kbd>Shift</Kbd> 범위 선택{" "}
-              <Show when={!excluded()}>
-                <Kbd>M</Kbd> 이동
-              </Show>{" "}
-              <Kbd>X</Kbd> {excluded() ? "복원" : "제외"}
-            </span>
-          }
-        >
-          <span>{selection().length}개 선택</span>
-        </Show>
-        <span class={styles.spacer} />
-        <Show when={unassigned() || selection().length > 0}>
-          <Button
-            size="sm"
-            icon={excluded() ? "restore" : "close"}
-            variant="ghost"
-            disabled={props.actions.busy}
-            onClick={() => exclude(allOrSelected())}
-          >
-            {selection().length ? "선택" : "모두"} {excluded() ? "복원" : "제외"}
-          </Button>
-          <Show when={!excluded()}>
-            <Button
-              size="sm"
-              icon="swap"
-              trailingIcon="chevronDown"
-              disabled={props.actions.busy || !movable(allOrSelected()).length}
-              onClick={(event) => move(event.currentTarget, allOrSelected())}
-            >
-              {selection().length ? "선택 이동" : "모두 배정"}
-            </Button>
-          </Show>
-        </Show>
-      </div>
-      <ul
-        ref={(el) => {
-          list = el;
-        }}
-        class={rows.list}
-      >
-        <For each={items()} keyed={(entry) => entry.id}>
-          {(entry) => (
-            <li class={rows.row} data-selected={selected().has(entry().id) || undefined}>
-              <button
-                type="button"
-                class={rows.pick}
-                data-row={entry().id}
-                aria-pressed={selected().has(entry().id) ? "true" : "false"}
-                aria-keyshortcuts="ArrowUp ArrowDown Shift+ArrowUp Shift+ArrowDown M X Escape"
-                tabindex={focused()?.id === entry().id ? 0 : -1}
-                onFocus={() => setActive(entry().id)}
-                onClick={(event) => toggle(entry(), event.shiftKey)}
-                onKeyDown={(event) => keydown(event, entry(), event.currentTarget)}
-              >
-                <span class={rows.check}>
-                  <Show when={selected().has(entry().id)}>
-                    <Icon name="check" size={14} />
-                  </Show>
-                </span>
-                <StatusChip pill status={entry().verdict.kind === "attach" ? "attach" : "ready"} />
-                <span class={styles.title} title={entry().media}>
-                  {entry().title}
-                </span>
-                <span class={rows.badges}>
-                  <For each={sidecars}>
-                    {(feature) => (
-                      <Show when={hasFeature(entry(), feature.kind)}>
-                        <span class={rows.badge} title={feature.label} aria-label={feature.label}>
-                          <Icon name={feature.icon} size={15} />
-                        </span>
-                      </Show>
-                    )}
-                  </For>
-                </span>
-                <span class={rows.date}>{published(entry().published) || "—"}</span>
-                <span class={rows.size}>{bytes(entry().size)}</span>
-              </button>
-              <Show when={!excluded()}>
-                <IconButton
-                  icon="swap"
-                  size="sm"
-                  label="채널 이동"
-                  keys="M"
-                  disabled={props.actions.busy || entry().verdict.kind === "attach"}
-                  onClick={(event) => move(event.currentTarget, [entry()])}
-                />
-              </Show>
-              <IconButton
-                icon={excluded() ? "restore" : "close"}
-                size="sm"
-                label={excluded() ? "복원" : "제외"}
-                keys="X"
-                disabled={props.actions.busy}
-                onClick={() => exclude([entry()])}
-              />
-            </li>
-          )}
-        </For>
-      </ul>
-      <Show when={picker()}>
-        {(current) => (
-          <ChannelPicker
-            actions={props.actions}
-            anchor={current().anchor}
-            from={props.mode.kind === "group" ? props.mode.target : { kind: "unassigned" }}
-            onClose={() => {
-              const el = current().anchor;
-              setPicker(undefined);
-              el.focus();
-            }}
-            onMove={(target) => {
-              const ids = current().entries.map((e) => e.id);
-              setPicker(undefined);
-              apply(props.actions.move(ids, target));
-            }}
-          />
-        )}
+    <details class={styles.failure}>
+      <summary>
+        <StatusChip status="failed" /> {failures[props.status.reason]}
+      </summary>
+      <p>{props.status.detail}</p>
+    </details>
+  );
+}
+
+export function Check(props: {
+  label: string;
+  checked: boolean;
+  partial?: boolean;
+  disabled?: boolean;
+  onPick: (shift: boolean) => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-label={props.label}
+      aria-checked={props.partial ? "mixed" : props.checked ? "true" : "false"}
+      disabled={props.disabled}
+      class={styles.check}
+      onClick={(e) => props.onPick(e.shiftKey)}
+    >
+      <Show when={props.checked || props.partial}>
+        <Icon size={14} name={props.partial ? "minimize" : "check"} />
       </Show>
-    </div>
+    </button>
+  );
+}
+export function selectable(row: Row) {
+  return row.entry && row.category !== "skipped" ? row.entry : undefined;
+}
+export function EntryTable(props: {
+  rows: Row[];
+  selected: Set<number>;
+  scanning: boolean;
+  onPick: (id: number, shift: boolean) => void;
+  onMove: (row: Row, anchor: HTMLElement) => void;
+  onRestore: (id: number) => void;
+  onOpen?: (item: string) => void;
+}) {
+  return (
+    <For each={props.rows} keyed={(row) => row.key}>
+      {(row) => {
+        const entry = () => row().entry;
+        const files = () => entry()?.sidecars ?? [];
+        const meta = () => {
+          const e = entry();
+          return e
+            ? [bytes(e.size), published(e.published).slice(0, 10), fileName(e.media)]
+                .filter(Boolean)
+                .join(" · ")
+            : row().path;
+        };
+        const selected = () => props.selected.has(entry()?.id ?? -1);
+        const canPick = () => !props.onOpen && !props.scanning && selectable(row());
+        const failed = () => {
+          const s = row().status;
+          return s?.state === "failed" ? s : undefined;
+        };
+        const item = () => {
+          const s = row().status;
+          return s?.state === "done" ? s.item : undefined;
+        };
+        const blocked = () => row().category === "unassigned";
+        return (
+          <div class={styles.row} data-selected={selected() ? "" : undefined}>
+            <Show when={!props.onOpen}>
+              <div>
+                <Show when={canPick()}>
+                  {(e) => (
+                    <Check
+                      label={row().title + " 선택"}
+                      checked={selected()}
+                      onPick={(shift) => props.onPick(e().id, shift)}
+                    />
+                  )}
+                </Show>
+              </div>
+            </Show>
+            <div class={styles.file}>
+              <Icon name={entry() ? mediaIcon(row().path) : "fileText"} size={19} />
+              <div
+                class={styles.text}
+                title={[row().path, published(entry()?.published ?? null)]
+                  .filter(Boolean)
+                  .join(" · ")}
+              >
+                <strong>{row().title}</strong>
+                <small>{meta()}</small>
+              </div>
+            </div>
+            <Show when={!props.onOpen}>
+              <div class={styles.files}>
+                <Show when={files().length} fallback="—">
+                  <Tooltip
+                    label={files()
+                      .map((f) => fileName(f.path))
+                      .join(" · ")}
+                    render={(trigger) => (
+                      <span
+                        {...trigger}
+                        aria-label={"관련 파일 " + files().length + "개"}
+                        tabindex="0"
+                      >
+                        <span class={styles.glyph} innerHTML={attachment} />
+                        {files().length}개
+                      </span>
+                    )}
+                  />
+                </Show>
+              </div>
+            </Show>
+            <div class={styles.channel}>
+              <Switch
+                fallback={
+                  <span class={styles.clip}>
+                    {row().target?.kind === "unassigned" ? "—" : row().channel || "—"}
+                  </span>
+                }
+              >
+                <Match when={!props.onOpen && entry()?.verdict.kind === "attach"}>
+                  <Tooltip
+                    label="기존 항목의 채널은 변경할 수 없어요"
+                    render={(trigger) => (
+                      <span {...trigger} aria-label={row().channel + " 고정"} tabindex="0">
+                        <span class={styles.clip}>{row().channel}</span>
+                        <span class={styles.glyph} innerHTML={lock} />
+                      </span>
+                    )}
+                  />
+                </Match>
+                <Match when={canPick() && row().category !== "excluded"}>
+                  <button
+                    type="button"
+                    data-tone={blocked() ? "warning" : undefined}
+                    onClick={(e) => props.onMove(row(), e.currentTarget)}
+                  >
+                    <Show when={blocked()}>
+                      <Icon name="warning" size={14} />
+                    </Show>
+                    <span class={styles.clip}>{blocked() ? "채널 지정" : row().channel}</span>
+                    <Icon name="chevronDown" size={14} />
+                  </button>
+                </Match>
+                <Match when={blocked()}>
+                  <StatusChip status="unassigned" />
+                </Match>
+              </Switch>
+            </div>
+            <div class={styles.verdict}>
+              <Switch
+                fallback={
+                  <span data-tone="neutral">
+                    <Icon name="add" size={14} />
+                    새로 저장
+                  </span>
+                }
+              >
+                <Match when={failed()}>{(status) => <Failure status={status()} />}</Match>
+                <Match when={row().category === "cancelled"}>
+                  <StatusChip status="cancelled" />
+                </Match>
+                <Match when={row().category === "skipped"}>
+                  <span data-tone="neutral">
+                    <Icon name="hide" size={14} />
+                    {entry() ? skipReason(entry()!) : "짝 없는 파일"}
+                  </span>
+                </Match>
+                <Match when={row().category === "excluded"}>
+                  <span data-tone="neutral">
+                    <Icon name="close" size={14} />
+                    제외됨
+                  </span>
+                  <Show when={!props.onOpen}>
+                    <Button size="sm" variant="ghost" onClick={() => props.onRestore(entry()!.id)}>
+                      복원
+                    </Button>
+                  </Show>
+                </Match>
+                <Match when={row().category === "attach"}>
+                  <StatusChip
+                    status="attach"
+                    label={props.onOpen ? "연결 완료" : "기존 항목 연결"}
+                  />
+                </Match>
+                <Match when={item()}>
+                  <StatusChip status="saved" label="저장 완료" />
+                </Match>
+              </Switch>
+            </div>
+            <Show when={props.onOpen}>
+              <div>
+                <Show when={item()}>
+                  {(id) => (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      icon="play"
+                      onClick={() => props.onOpen?.(id())}
+                    >
+                      열기
+                    </Button>
+                  )}
+                </Show>
+              </div>
+            </Show>
+          </div>
+        );
+      }}
+    </For>
   );
 }
