@@ -364,7 +364,8 @@ fn cover_art_becomes_a_thumbnail_file_and_identical_sidecars_are_stored_once() {
         Target::Existing {
             channel: fixture.channel,
         },
-    ));
+    ))
+    .unwrap();
     fixture.run(&batch);
 
     let id = fixture.items()["song"];
@@ -523,7 +524,8 @@ fn metadata_comes_from_info_json_then_tags_then_the_file_name() {
         Target::Existing {
             channel: fixture.channel,
         },
-    ));
+    ))
+    .unwrap();
     fixture.run(&batch);
     let items = fixture.items();
     let (both, _) = fixture.item(items[&format!("Both [{VIDEO}] from info")]);
@@ -580,7 +582,7 @@ fn sidecars_with_content_the_item_holds_are_not_copied_again() {
     .unwrap();
 
     let plan = fixture.plan(&[&folder]);
-    fixture.run(&Batch::new(plan));
+    fixture.run(&Batch::new(plan).unwrap());
 
     let id = fixture.items()[&format!("{stem} from info")];
     let (item, file) = fixture.item(id);
@@ -629,7 +631,7 @@ fn mp4_subtitles_stay_in_the_source_and_their_sidecar_is_kept() {
     let target = Target::Existing {
         channel: fixture.channel,
     };
-    fixture.run(&Batch::new(plan.move_entries(&[id], target)));
+    fixture.run(&Batch::new(plan.move_entries(&[id], target)).unwrap());
 
     let (item, file) = fixture.item(fixture.items()["Lecture"]);
     assert_eq!(
@@ -694,7 +696,7 @@ fn files_are_grouped_by_their_youtube_channel() {
             source: None,
         },
     );
-    let states = fixture.run(&Batch::new(plan));
+    let states = fixture.run(&Batch::new(plan).unwrap());
     assert!(
         states
             .values()
@@ -729,6 +731,7 @@ fn moving_entries_keeps_attach_entries_and_drops_empty_groups() {
         youtube_id: None,
         published: None,
         size: 1,
+        excluded: false,
         verdict,
     };
     let channel = Channel::new("Existing", vec![]).id();
@@ -764,6 +767,18 @@ fn moving_entries_keeps_attach_entries_and_drops_empty_groups() {
             .collect()
     };
 
+    assert_eq!(plan.unassigned_blocking_count(), 1);
+    assert!(matches!(
+        Batch::new(plan.clone()),
+        Err(ImportError::UnassignedEntries(1))
+    ));
+    let omitted = [EntryId(0), EntryId(3)];
+    let excluded = plan.clone().set_excluded(&omitted, true);
+    assert_eq!(excluded.unassigned_blocking_count(), 0);
+    let batch = Batch::new(excluded.clone()).unwrap();
+    assert_eq!(batch.jobs().map(|(id, _)| id.0).collect::<Vec<_>>(), [1, 2]);
+    assert_eq!(excluded.set_excluded(&omitted, false), plan);
+
     let renamed = Target::New {
         name: "Renamed".into(),
         source: Some(SourceId::youtube(CHANNEL_B)),
@@ -785,6 +800,15 @@ fn moving_entries_keeps_attach_entries_and_drops_empty_groups() {
             (Target::Existing { channel }, vec![0]),
             (renamed, vec![2, 1, 3])
         ]
+    );
+
+    let merged = plan.move_entries(
+        &[EntryId(2), EntryId(1), EntryId(3)],
+        Target::Existing { channel },
+    );
+    assert_eq!(
+        ids(&merged),
+        [(Target::Existing { channel }, vec![0, 2, 1, 3])]
     );
 }
 
@@ -811,7 +835,7 @@ fn a_metadata_only_item_receives_the_media_and_keeps_its_identity() {
     let elsewhere = plan.clone().move_entries(&[planned.id], Target::Unassigned);
     assert_eq!(elsewhere, plan);
 
-    let states = fixture.run(&Batch::new(plan));
+    let states = fixture.run(&Batch::new(plan).unwrap());
     assert_eq!(
         states.values().next().unwrap().last().unwrap(),
         &format!("Done({id:?})")
@@ -870,7 +894,7 @@ fn a_youtube_id_with_media_is_a_duplicate_and_repeats_in_a_plan_import_once() {
     let target = Target::Existing {
         channel: fixture.channel,
     };
-    let batch = Batch::new(plan.move_entries(&ids, target));
+    let batch = Batch::new(plan.move_entries(&ids, target)).unwrap();
     assert_eq!(batch.jobs().count(), 1);
     fixture.run(&batch);
     assert_eq!(fixture.item_count(), 2);
@@ -889,7 +913,7 @@ fn rerunning_a_folder_imports_nothing_again() {
         let target = Target::Existing {
             channel: fixture.channel,
         };
-        Batch::new(plan.move_entries(&ids, target))
+        Batch::new(plan.move_entries(&ids, target)).unwrap()
     };
     fixture.run(&everything(fixture.plan(&[&folder])));
     let items = fixture.items();
@@ -934,7 +958,7 @@ fn cancelling_a_batch_stops_the_running_entry_and_the_queued_ones() {
         let target = Target::Existing {
             channel: fixture.channel,
         };
-        Batch::new(plan.move_entries(&ids, target))
+        Batch::new(plan.move_entries(&ids, target)).unwrap()
     };
 
     let plan = fixture.plan(&[&folder]);

@@ -8,8 +8,7 @@ use super::{
 use crate::archive::{Archive, Channel, ChannelId, SourceId};
 use crate::index::Workspace;
 
-/// The entries of a plan that import, in plan order. Planning has written nothing, so a batch can
-/// start from any plan, and a rerun skips what an earlier run imported.
+/// The entries of a plan that import, in plan order.
 pub struct Batch {
     cancel: Cancel,
     groups: Vec<Group>,
@@ -44,8 +43,12 @@ impl Job {
 }
 
 impl Batch {
-    /// Queues `Ready` and `Attach` entries outside the unassigned group.
-    pub fn new(plan: ImportPlan) -> Self {
+    /// Requires a channel for every included `Ready` or `Attach` entry.
+    pub fn new(plan: ImportPlan) -> Result<Self, ImportError> {
+        let count = plan.unassigned_blocking_count();
+        if count != 0 {
+            return Err(ImportError::UnassignedEntries(count));
+        }
         let cancel = Cancel::default();
         let groups = plan
             .groups
@@ -61,7 +64,7 @@ impl Batch {
                 let jobs = group
                     .entries
                     .into_iter()
-                    .filter(|entry| entry.verdict.imports())
+                    .filter(|entry| !entry.excluded && entry.verdict.imports())
                     .map(|entry| Job {
                         cancel: cancel.child(),
                         entry,
@@ -70,7 +73,7 @@ impl Batch {
                 Some(Group { owner, jobs })
             })
             .collect();
-        Self { cancel, groups }
+        Ok(Self { cancel, groups })
     }
 
     /// Cancels the running job and every queued one.

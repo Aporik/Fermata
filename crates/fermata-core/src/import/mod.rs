@@ -41,6 +41,8 @@ const POLL: Duration = Duration::from_millis(100);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ImportError {
+    #[error("{0} entries still need a channel")]
+    UnassignedEntries(usize),
     #[error("{0} was not found in PATH")]
     MissingTool(&'static str),
     #[error("{0} cannot be read: {1}")]

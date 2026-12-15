@@ -32,7 +32,7 @@ pub struct PlanGroup {
     pub entries: Vec<PlanEntry>,
 }
 
-/// The channel that receives a group. A batch skips an unassigned group.
+/// The channel that receives a group.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -68,6 +68,8 @@ pub struct PlanEntry {
     #[cfg_attr(feature = "specta", specta(type = f64))]
     pub size: u64,
     pub verdict: Verdict,
+    #[serde(default)]
+    pub excluded: bool,
 }
 
 /// Whether a batch imports an entry. It imports `Ready` and `Attach` entries only.
@@ -129,6 +131,26 @@ pub enum Found {
 }
 
 impl ImportPlan {
+    #[must_use]
+    pub fn set_excluded(mut self, ids: &[EntryId], excluded: bool) -> Self {
+        let ids: HashSet<_> = ids.iter().copied().collect();
+        for entry in self.groups.iter_mut().flat_map(|group| &mut group.entries) {
+            if ids.contains(&entry.id) {
+                entry.excluded = excluded;
+            }
+        }
+        self
+    }
+
+    pub fn unassigned_blocking_count(&self) -> usize {
+        self.groups
+            .iter()
+            .filter(|group| group.target == Target::Unassigned)
+            .flat_map(|group| &group.entries)
+            .filter(|entry| !entry.excluded && entry.verdict.imports())
+            .count()
+    }
+
     /// Moves entries into the group with `target`, which is created after the other assigned
     /// groups when no group has it. `Attach` entries stay with their item's channel. Empty groups
     /// disappear.
@@ -420,6 +442,7 @@ impl Decisions {
             published: fields.published,
             size: candidate.size,
             verdict,
+            excluded: false,
             media: candidate.media,
             sidecars: candidate.sidecars,
         };

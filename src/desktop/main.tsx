@@ -12,6 +12,7 @@ const source: ImportSource = {
     channel.onmessage = onFound;
     return commands.planImport(paths, channel);
   },
+  setExcluded: commands.setImportExcluded,
   move: commands.moveImportEntries,
   start: (plan, onStatus) => {
     const channel = new Channel<EntryStatus>();

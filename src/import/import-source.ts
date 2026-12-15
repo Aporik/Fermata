@@ -14,6 +14,7 @@ export interface ImportSource {
   pick(folder: boolean): Promise<string[]>;
   /** Reports each entry and orphan on `onFound` as it is found, then resolves to the plan. */
   plan(paths: string[], onFound: (found: Found) => void): Promise<ImportPlan>;
+  setExcluded(plan: ImportPlan, ids: EntryId[], excluded: boolean): Promise<ImportPlan>;
   move(plan: ImportPlan, ids: EntryId[], target: Target): Promise<ImportPlan>;
   /** Resolves to the batch number. Every state of every entry reaches `onStatus`. */
   start(plan: ImportPlan, onStatus: (status: EntryStatus) => void): Promise<number>;

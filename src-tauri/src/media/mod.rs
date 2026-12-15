@@ -96,6 +96,7 @@ pub enum ImportStatus {
 #[derive(Clone, Copy, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum ImportFailure {
+    UnassignedEntries,
     MissingTool,
     Unreadable,
     Unsupported,
@@ -131,6 +132,7 @@ fn millis(duration: Duration) -> u32 {
 
 fn failed(error: &ImportError) -> ImportStatus {
     let reason = match error {
+        ImportError::UnassignedEntries(_) => ImportFailure::UnassignedEntries,
         ImportError::MissingTool(_) => ImportFailure::MissingTool,
         ImportError::Source(..) => ImportFailure::Unreadable,
         ImportError::Unsupported(_) => ImportFailure::Unsupported,
@@ -252,6 +254,12 @@ pub fn move_import_entries(plan: ImportPlan, ids: Vec<EntryId>, target: Target) 
     plan.move_entries(&ids, target)
 }
 
+#[tauri::command]
+#[specta::specta]
+pub fn set_import_excluded(plan: ImportPlan, ids: Vec<EntryId>, excluded: bool) -> ImportPlan {
+    plan.set_excluded(&ids, excluded)
+}
+
 /// Imports the `Ready` and `Attach` entries of assigned groups one at a time and returns the
 /// batch number. Every state of every entry arrives on `on_status`.
 #[tauri::command]
@@ -265,7 +273,7 @@ pub fn start_import(
     if let Err(error) = &library.importer {
         return Err(error.to_string());
     }
-    let batch = Batch::new(plan);
+    let batch = Batch::new(plan).map_err(|error| error.to_string())?;
     let id = library.start_batch(&batch);
     thread::spawn(move || {
         if let Ok(importer) = &library.importer {

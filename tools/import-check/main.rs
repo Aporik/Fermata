@@ -192,7 +192,7 @@ fn import(root: &Path, tools: Option<&Path>) -> Result {
         .map(|entry| (entry.id, (entry.size, entry.media.clone())))
         .collect();
 
-    let batch = Batch::new(plan);
+    let batch = Batch::new(plan)?;
     let start = Instant::now();
     let mut ends = BTreeMap::new();
     importer.run_batch(&archive, &workspace, &batch, |id, status| {

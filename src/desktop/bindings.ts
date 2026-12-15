@@ -17,6 +17,7 @@ export const commands = {
 	planImport: (paths: string[], onFound: Channel<Found>) => __TAURI_INVOKE<ImportPlan>("plan_import", { paths, onFound }),
 	/**  Moves entries to another target. `Attach` entries stay with their item's channel. */
 	moveImportEntries: (plan: ImportPlan, ids: EntryId[], target: Target) => __TAURI_INVOKE<ImportPlan>("move_import_entries", { plan, ids, target }),
+	setImportExcluded: (plan: ImportPlan, ids: EntryId[], excluded: boolean) => __TAURI_INVOKE<ImportPlan>("set_import_excluded", { plan, ids, excluded }),
 	/**
 	 *  Imports the `Ready` and `Attach` entries of assigned groups one at a time and returns the
 	 *  batch number. Every state of every entry arrives on `on_status`.
@@ -68,7 +69,7 @@ export type ImportChannel = {
 	items: ImportedItem[],
 };
 
-export type ImportFailure = "missingTool" | "unreadable" | "unsupported" | "alreadyImporting" | "insideArchive" | "invalidYoutubeId" | "duplicate" | "alreadyImported" | "copy" | "archive";
+export type ImportFailure = "unassignedEntries" | "missingTool" | "unreadable" | "unsupported" | "alreadyImporting" | "insideArchive" | "invalidYoutubeId" | "duplicate" | "alreadyImported" | "copy" | "archive";
 
 export type ImportLibrary = {
 	archive: string,
@@ -109,6 +110,7 @@ export type PlanEntry = {
 	published: Published | null,
 	size: number | null,
 	verdict: Verdict,
+	excluded?: boolean,
 };
 
 export type PlanGroup = {
@@ -137,7 +139,7 @@ export type SourceId = {
 	id: string,
 };
 
-/**  The channel that receives a group. A batch skips an unassigned group. */
+/**  The channel that receives a group. */
 export type Target = { kind: "existing"; channel: string } | 
 /**  Creating it starts no subscription, even with a YouTube source. */
 { kind: "new"; name: string; source: SourceId | null } | { kind: "unassigned" };
