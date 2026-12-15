@@ -312,3 +312,12 @@ fn attachments(item: &Item) -> Vec<(String, AttachmentKind)> {
         .map(|attachment| (attachment.file.clone(), attachment.kind.clone()))
         .collect()
 }
+
+#[test]
+fn fixture_releases_the_workspace_and_archive_before_cleanup() {
+    let fixture = Fixture::new();
+    let path = fixture.dir.path().to_owned();
+    done(fixture.import(&fixture.video(), None));
+    drop(fixture);
+    assert!(!path.exists());
+}

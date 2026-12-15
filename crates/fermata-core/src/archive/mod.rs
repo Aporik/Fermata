@@ -355,8 +355,8 @@ impl Archive {
                 let key = file.to_ascii_lowercase();
                 let target = dir.join(file);
                 // The same handle can retry after its file has already moved.
-                let moved = !staged.path.try_exists().at(&staged.path)?
-                    && target.try_exists().at(&target)?;
+                let moved = !staged.path.try_exists().at(&staged.path)?;
+                let exists = target.try_exists().at(&target)?;
                 if !names.insert(key.clone())
                     || record.attachments().iter().any(|listed| {
                         listed.file.eq_ignore_ascii_case(file)
@@ -365,7 +365,7 @@ impl Archive {
                 {
                     return Err(Error::AttachmentName(file.clone()));
                 }
-                if occupied.contains(&key) && !moved {
+                if (moved && !exists) || (!moved && (exists || occupied.contains(&key))) {
                     return Err(Error::Changed(target));
                 }
             }

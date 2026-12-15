@@ -751,6 +751,7 @@ fn attachment_conflicts_are_detected_before_any_move() {
     let staged = fixture.archive.stage_attachment(duplicate).unwrap();
     fs::write(staged.path(), "duplicate").unwrap();
     attachments.push(staged);
+    let dir = fixture.item_dir(id);
     let mut update = |files: &[StagedAttachment]| {
         fixture
             .archive
@@ -760,6 +761,10 @@ fn attachment_conflicts_are_detected_before_any_move() {
         update(&attachments),
         Err(Error::AttachmentName(_))
     ));
+    let stray = dir.join(attachments[1].attachment.file.to_ascii_uppercase());
+    fs::write(&stray, "unlisted").unwrap();
+    assert!(matches!(update(&attachments[..2]), Err(Error::Changed(_))));
+    assert_eq!(fs::read(stray).unwrap(), b"unlisted");
     assert!(media.path().exists());
     assert!(attachments.iter().all(|file| file.path().exists()));
 }

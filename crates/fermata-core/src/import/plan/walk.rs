@@ -166,6 +166,10 @@ fn send_folder(
         if !seen.insert(canonical.clone()) {
             continue;
         }
+        let Ok(metadata) = fs::metadata(&path) else {
+            unreadable(candidates, &path);
+            continue;
+        };
         let unsupported = if sidecar::is_incomplete(name) {
             Some(Unsupported::Incomplete)
         } else if canonical.starts_with(archive) {
@@ -176,7 +180,7 @@ fn send_folder(
             None
         };
         let candidate = Candidate {
-            size: fs::metadata(&path).map_or(0, |metadata| metadata.len()),
+            size: metadata.len(),
             sidecars: sidecars
                 .get(sidecar::media_stem(name))
                 .cloned()
