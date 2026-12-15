@@ -39,9 +39,6 @@
 .row:hover {
   background: var(--hover);
 }
-.row [aria-disabled="true"] {
-  opacity: 0.4;
-}
 .row[data-selected] {
   background: var(--active);
 }

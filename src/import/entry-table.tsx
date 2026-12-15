@@ -6,7 +6,7 @@ import { Kbd } from "../ui/components/kbd";
 import { ChannelPicker } from "./channel-picker";
 import { byPublication, bytes, sidecars, hasFeature, published } from "./format";
 import type { PlanActions } from "./plan";
-import { Chip } from "./chip";
+import { StatusChip } from "../ui/components/status";
 import styles from "./import-screen.module.css";
 import rows from "./entry-table.module.css";
 
@@ -54,16 +54,16 @@ export function EntryTable(props: { entries: PlanEntry[]; mode: Mode; actions: P
     else next.add(entry.id);
     setSelected(next);
   }
-  async function apply(action: Promise<boolean>) {
+  function apply(applied: boolean) {
     const index = indexOf(focused()?.id);
-    if (!(await action)) return;
+    if (!applied) return;
     clear();
     flush();
     if (list?.isConnected) focus(index);
   }
   function exclude(entries: PlanEntry[]) {
     if (!props.actions.busy)
-      void apply(
+      apply(
         props.actions.exclude(
           entries.map((e) => e.id),
           !excluded(),
@@ -98,7 +98,7 @@ export function EntryTable(props: { entries: PlanEntry[]; mode: Mode; actions: P
     <div class={rows.table}>
       <div class={rows.tools}>
         <Show when={unassigned()}>
-          <Chip kind="warning" label={`먼저 정해 주세요 · ${items().length}개`} />
+          <StatusChip pill status="unassigned" label={`먼저 정해 주세요 · ${items().length}개`} />
         </Show>
         <Show when={excluded()}>
           <strong>제외한 영상 {items().length}개</strong>
@@ -177,7 +177,7 @@ export function EntryTable(props: { entries: PlanEntry[]; mode: Mode; actions: P
                     <Icon name="check" size={14} />
                   </Show>
                 </span>
-                <Chip kind={entry().verdict.kind === "attach" ? "attach" : "ready"} />
+                <StatusChip pill status={entry().verdict.kind === "attach" ? "attach" : "ready"} />
                 <span class={styles.title} title={entry().media}>
                   {entry().title}
                 </span>
@@ -201,9 +201,7 @@ export function EntryTable(props: { entries: PlanEntry[]; mode: Mode; actions: P
                   size="sm"
                   label="채널 이동"
                   keys="M"
-                  aria-disabled={
-                    props.actions.busy || entry().verdict.kind === "attach" ? "true" : undefined
-                  }
+                  disabled={props.actions.busy || entry().verdict.kind === "attach"}
                   onClick={(event) => move(event.currentTarget, [entry()])}
                 />
               </Show>
@@ -212,7 +210,7 @@ export function EntryTable(props: { entries: PlanEntry[]; mode: Mode; actions: P
                 size="sm"
                 label={excluded() ? "복원" : "제외"}
                 keys="X"
-                aria-disabled={props.actions.busy ? "true" : undefined}
+                disabled={props.actions.busy}
                 onClick={() => exclude([entry()])}
               />
             </li>
@@ -233,7 +231,7 @@ export function EntryTable(props: { entries: PlanEntry[]; mode: Mode; actions: P
             onMove={(target) => {
               const ids = current().entries.map((e) => e.id);
               setPicker(undefined);
-              void apply(props.actions.move(ids, target));
+              apply(props.actions.move(ids, target));
             }}
           />
         )}

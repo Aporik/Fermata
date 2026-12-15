@@ -6,7 +6,7 @@ import { SectionHead } from "../ui/components/heading";
 import { Icon } from "../ui/components/icon";
 import { Progress } from "../ui/components/progress";
 import { ChannelPicker, RenameChannel } from "./channel-picker";
-import { Chip } from "./chip";
+import { StatusChip } from "../ui/components/status";
 import { EntryTable } from "./entry-table";
 import { features, fileName, hasFeature, skipReason } from "./format";
 import { channelName, review, targetKey, type PlanActions, type ReviewGroup } from "./plan";
@@ -34,8 +34,8 @@ export function PlanView(props: {
         fallback={
           <div class={styles.bar}>
             <strong>가져올 영상 {summary().total}개</strong>
-            <Chip kind="ready" count={summary().ready} />
-            <Chip kind="attach" count={summary().attach} />
+            <StatusChip pill status="ready" count={summary().ready} />
+            <StatusChip pill status="attach" count={summary().attach} />
             <span class={styles.spacer} />
             <Button
               variant="primary"
@@ -59,7 +59,7 @@ export function PlanView(props: {
         <section class={styles.card}>
           <Show
             when={!props.scanning}
-            fallback={<Chip kind="warning" count={summary().unassigned.length} />}
+            fallback={<StatusChip pill status="unassigned" count={summary().unassigned.length} />}
           >
             <EntryTable
               entries={summary().unassigned}
@@ -134,11 +134,10 @@ function ChannelCard(props: { group: ReviewGroup; actions: PlanActions; scanning
     const target = props.group.target;
     return target.kind === "new" ? target : undefined;
   };
-  const ready = () => props.group.entries.filter((e) => e.verdict.kind === "ready").length;
+  const ready = () => props.group.included.filter((e) => e.verdict.kind === "ready").length;
   function retarget(target: Target) {
     setAnchor(undefined);
-    const ids = props.group.allEntries.filter((e) => e.verdict.kind !== "attach").map((e) => e.id);
-    void props.actions.move(ids, target);
+    props.actions.move(props.group.movableIds, target);
   }
   return (
     <section class={styles.card}>
@@ -148,8 +147,8 @@ function ChannelCard(props: { group: ReviewGroup; actions: PlanActions; scanning
         </span>
         <h3 class={styles.name}>{channelName(props.group.target, props.actions.channels)}</h3>
         <span class={styles.badge}>{proposed() ? "새 채널" : "기존 채널"}</span>
-        <Chip kind="ready" count={ready()} />
-        <Chip kind="attach" count={props.group.entries.length - ready()} />
+        <StatusChip pill status="ready" count={ready()} />
+        <StatusChip pill status="attach" count={props.group.included.length - ready()} />
         <span class={styles.spacer} />
         <Show when={!props.scanning}>
           <Show when={proposed()}>
@@ -189,7 +188,7 @@ function ChannelCard(props: { group: ReviewGroup; actions: PlanActions; scanning
             <span>
               <Icon name={feature.icon} size={15} />
               {feature.label}{" "}
-              {props.group.entries.filter((e) => hasFeature(e, feature.kind)).length}
+              {props.group.included.filter((e) => hasFeature(e, feature.kind)).length}
             </span>
           )}
         </For>
@@ -202,13 +201,13 @@ function ChannelCard(props: { group: ReviewGroup; actions: PlanActions; scanning
             aria-expanded={expanded() ? "true" : "false"}
             onClick={() => setExpanded(!expanded())}
           >
-            영상 {props.group.entries.length}개 {expanded() ? "접기" : "보기"}
+            영상 {props.group.included.length}개 {expanded() ? "접기" : "보기"}
           </Button>
         </Show>
       </div>
       <Show when={expanded() && !props.scanning}>
         <EntryTable
-          entries={props.group.entries}
+          entries={props.group.included}
           mode={{ kind: "group", target: props.group.target }}
           actions={props.actions}
         />

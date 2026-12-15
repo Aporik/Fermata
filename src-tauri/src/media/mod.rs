@@ -2,6 +2,7 @@
 
 mod library;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
@@ -9,7 +10,7 @@ use std::time::Duration;
 
 use fermata_core::MediaKind;
 use fermata_core::archive::{ChannelId, ItemId};
-use fermata_core::import::{Batch, EntryId, Found, ImportError, ImportPlan, Status, Target};
+use fermata_core::import::{Batch, EntryId, Found, ImportError, ImportPlan, Status};
 use serde::Serialize;
 use specta::Type;
 use tauri::ipc::Channel as Events;
@@ -34,7 +35,6 @@ pub struct ImportLibrary {
 #[derive(Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportChannel {
-    #[specta(type = String)]
     id: ChannelId,
     name: String,
     /// Sorted by title.
@@ -44,7 +44,6 @@ pub struct ImportChannel {
 #[derive(Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportedItem {
-    #[specta(type = String)]
     id: ItemId,
     title: String,
     /// The kind of the representative version. `None` for an item known only by its metadata.
@@ -83,7 +82,6 @@ pub enum ImportStatus {
     },
     Publishing,
     Done {
-        #[specta(type = String)]
         item: ItemId,
     },
     Cancelled,
@@ -170,12 +168,12 @@ pub fn import_library(opened: State<'_, Opened>) -> Result<ImportLibrary, String
             items: Vec::new(),
         })
         .collect();
-    channels.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut by_id: HashMap<_, _> = channels
+        .iter_mut()
+        .map(|channel| (channel.id, channel))
+        .collect();
     for entry in catalog.items.values() {
-        let Some(channel) = channels
-            .iter_mut()
-            .find(|channel| channel.id == entry.owner)
-        else {
+        let Some(channel) = by_id.get_mut(&entry.owner) else {
             continue;
         };
         let version = entry.record.representative();
@@ -189,6 +187,7 @@ pub fn import_library(opened: State<'_, Opened>) -> Result<ImportLibrary, String
             missing: version.is_some_and(|version| entry.missing.contains(&version.id)),
         });
     }
+    channels.sort_by(|a, b| a.name.cmp(&b.name));
     for channel in &mut channels {
         channel.items.sort_by(|a, b| a.title.cmp(&b.title));
     }
@@ -202,18 +201,22 @@ pub fn import_library(opened: State<'_, Opened>) -> Result<ImportLibrary, String
 /// Asks for files, or for one folder, to import. Empty when the person closes the dialog.
 #[tauri::command]
 #[specta::specta]
-pub async fn pick_import_sources(folder: bool, app: AppHandle) -> Vec<String> {
-    let dialog = app.dialog().file();
-    let picked = if folder {
-        dialog.blocking_pick_folder().into_iter().collect()
-    } else {
-        dialog.blocking_pick_files().unwrap_or_default()
-    };
-    picked
-        .into_iter()
-        .filter_map(|path| path.into_path().ok())
-        .map(|path| path.display().to_string())
-        .collect()
+pub async fn pick_import_sources(folder: bool, app: AppHandle) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dialog = app.dialog().file();
+        let picked = if folder {
+            dialog.blocking_pick_folder().into_iter().collect()
+        } else {
+            dialog.blocking_pick_files().unwrap_or_default()
+        };
+        picked
+            .into_iter()
+            .filter_map(|path| path.into_path().ok())
+            .map(|path| path.display().to_string())
+            .collect()
+    })
+    .await
+    .map_err(|error| error.to_string())
 }
 
 /// Reads picked files and folders into a plan and writes nothing. Each entry and orphan reaches
@@ -237,19 +240,6 @@ pub async fn plan_import(
     })
     .await
     .map_err(|error| error.to_string())?
-}
-
-/// Moves entries to another target. `Attach` entries stay with their item's channel.
-#[tauri::command]
-#[specta::specta]
-pub fn move_import_entries(plan: ImportPlan, ids: Vec<EntryId>, target: Target) -> ImportPlan {
-    plan.move_entries(&ids, target)
-}
-
-#[tauri::command]
-#[specta::specta]
-pub fn set_import_excluded(plan: ImportPlan, ids: Vec<EntryId>, excluded: bool) -> ImportPlan {
-    plan.set_excluded(&ids, excluded)
 }
 
 /// Imports the `Ready` and `Attach` entries of assigned groups one at a time and returns the
@@ -299,16 +289,14 @@ pub fn cancel_import(
 /// Opens the representative version of an item in the default player.
 #[tauri::command]
 #[specta::specta]
-pub fn open_item(item: String, opened: State<'_, Opened>) -> Result<(), String> {
+pub fn open_item(item: ItemId, opened: State<'_, Opened>) -> Result<(), String> {
     let library = library(&opened)?;
-    let id: ItemId =
-        serde_json::from_value(item.into()).map_err(|_| "not an item ID".to_string())?;
     let file = {
         let archive = lock(&library.archive);
         let entry = archive
             .catalog()
             .items
-            .get(&id)
+            .get(&item)
             .ok_or("the item is not in the Archive")?;
         let version = entry
             .record

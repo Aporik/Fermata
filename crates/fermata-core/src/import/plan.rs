@@ -39,7 +39,6 @@ pub struct PlanGroup {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Target {
     Existing {
-        #[cfg_attr(feature = "specta", specta(type = String))]
         channel: ChannelId,
     },
     /// Creating it starts no subscription, even with a YouTube source.
@@ -66,10 +65,10 @@ pub struct PlanEntry {
     pub title: String,
     pub youtube_id: Option<String>,
     pub published: Option<Published>,
-    #[cfg_attr(feature = "specta", specta(type = f64))]
+    // Export a non-null JS number. Keep the actual byte count as u64 for large media.
+    #[cfg_attr(feature = "specta", specta(type = u32))]
     pub size: u64,
     pub verdict: Verdict,
-    #[serde(default)]
     pub excluded: bool,
 }
 
@@ -82,12 +81,10 @@ pub enum Verdict {
     /// The YouTube ID belongs to an item known only by its metadata. The media becomes its
     /// first version, and the item stays in its channel.
     Attach {
-        #[cfg_attr(feature = "specta", specta(type = String))]
         item: ItemId,
     },
     /// The YouTube ID belongs to an item that already has media.
     Duplicate {
-        #[cfg_attr(feature = "specta", specta(type = String))]
         item: ItemId,
     },
     /// An earlier entry of this plan has the same YouTube ID and is imported instead.
@@ -96,7 +93,6 @@ pub enum Verdict {
     },
     /// An item records a source file with the same name, size, and SHA-256.
     AlreadyImported {
-        #[cfg_attr(feature = "specta", specta(type = String))]
         item: ItemId,
     },
     Unsupported {

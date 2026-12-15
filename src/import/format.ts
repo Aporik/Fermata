@@ -29,8 +29,7 @@ export function fileName(path: string) {
   return path.split(/[\\/]/).pop() ?? path;
 }
 
-export function bytes(size: number | null) {
-  if (size === null) return "—";
+export function bytes(size: number) {
   const units = ["B", "KB", "MB", "GB", "TB"];
   let unit = 0;
   while (size >= 1000 && unit < units.length - 1) {
@@ -50,11 +49,11 @@ export function published(value: Published | null) {
 
 // Keep date-only items on their calendar day and below known times on that day.
 export function byPublication(a: PlanEntry, b: PlanEntry) {
-  const time =
-    a.published?.precision === "exact" && b.published?.precision === "exact"
-      ? Date.parse(b.published.at) - Date.parse(a.published.at)
-      : published(b.published).localeCompare(published(a.published));
-  if (time) return time;
+  const key = (value: Published | null) =>
+    value?.precision === "exact" ? value.at.replace(/Z$/, "") : (value?.on ?? "");
+  const left = key(a.published);
+  const right = key(b.published);
+  if (left !== right) return left < right ? 1 : -1;
   return a.title.localeCompare(b.title, "ko", { numeric: true }) || a.id - b.id;
 }
 

@@ -46,6 +46,14 @@ impl Library {
         check_root(root, permitted)?;
         let archive = match Archive::open(root) {
             Err(archive::Error::NotAnArchive(_)) => Archive::create(root),
+            Err(archive::Error::Io { path, source })
+                if cfg!(debug_assertions)
+                    && source.kind() == std::io::ErrorKind::NotFound
+                    && path == std::path::absolute(root).map_err(|error| error.to_string())? =>
+            {
+                fs::create_dir_all(root).map_err(|error| error.to_string())?;
+                Archive::create(root)
+            }
             result => result,
         }
         .map_err(|error| error.to_string())?;
@@ -110,14 +118,26 @@ fn check_root(root: &Path, permitted: Option<&OsStr>) -> Result<(), String> {
 }
 
 pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .expect("a thread panicked while holding the Archive")
+    mutex.lock().expect("mutex poisoned")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fresh_checkout_creates_the_permitted_development_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("dev/archive");
+        let library = Library::open_at(
+            &root,
+            Some(root.as_os_str()),
+            &dir.path().join("workspaces"),
+        )
+        .unwrap();
+        assert!(root.join("archive.json").is_file());
+        assert!(lock(&library.archive).catalog().items.is_empty());
+    }
 
     #[test]
     fn a_debug_build_refuses_an_archive_other_than_fermata_archive() {

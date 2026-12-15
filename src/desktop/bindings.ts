@@ -15,9 +15,6 @@ export const commands = {
 	 *  `on_found` as soon as it is known.
 	 */
 	planImport: (paths: string[], onFound: Channel<Found>) => __TAURI_INVOKE<ImportPlan>("plan_import", { paths, onFound }),
-	/**  Moves entries to another target. `Attach` entries stay with their item's channel. */
-	moveImportEntries: (plan: ImportPlan, ids: EntryId[], target: Target) => __TAURI_INVOKE<ImportPlan>("move_import_entries", { plan, ids, target }),
-	setImportExcluded: (plan: ImportPlan, ids: EntryId[], excluded: boolean) => __TAURI_INVOKE<ImportPlan>("set_import_excluded", { plan, ids, excluded }),
 	/**
 	 *  Imports the `Ready` and `Attach` entries of assigned groups one at a time and returns the
 	 *  batch number. Every state of every entry arrives on `on_status`.
@@ -26,7 +23,7 @@ export const commands = {
 	/**  Stops one entry of a batch, or every entry that has not published when `entry` is `None`. */
 	cancelImport: (batch: number, entry: number | null) => __TAURI_INVOKE<null>("cancel_import", { batch, entry }),
 	/**  Opens the representative version of an item in the default player. */
-	openItem: (item: string) => __TAURI_INVOKE<null>("open_item", { item }),
+	openItem: (item: ItemId) => __TAURI_INVOKE<null>("open_item", { item }),
 };
 
 /* Types */
@@ -41,6 +38,8 @@ export type ChannelDetails = {
 	name: string,
 	items: ChannelItem[],
 };
+
+export type ChannelId = string;
 
 export type ChannelItem = {
 	id: string,
@@ -63,7 +62,7 @@ export type EntryStatus = {
 export type Found = { kind: "entry"; target: Target; entry: PlanEntry } | { kind: "orphan"; sidecar: Sidecar };
 
 export type ImportChannel = {
-	id: string,
+	id: ChannelId,
 	name: string,
 	/**  Sorted by title. */
 	items: ImportedItem[],
@@ -88,16 +87,18 @@ export type ImportPlan = {
 
 export type ImportStatus = { state: "queued" } | { state: "probing" } | 
 /**  Milliseconds of the source copied so far. */
-{ state: "copying"; positionMs: number; durationMs: number | null } | { state: "publishing" } | { state: "done"; item: string } | { state: "cancelled" } | { state: "failed"; reason: ImportFailure; detail: string };
+{ state: "copying"; positionMs: number; durationMs: number | null } | { state: "publishing" } | { state: "done"; item: ItemId } | { state: "cancelled" } | { state: "failed"; reason: ImportFailure; detail: string };
 
 export type ImportedItem = {
-	id: string,
+	id: ItemId,
 	title: string,
 	/**  The kind of the representative version. `None` for an item known only by its metadata. */
 	media: Media | null,
 	/**  The representative file is not in the item folder. */
 	missing: boolean,
 };
+
+export type ItemId = string;
 
 export type Media = "video" | "audio";
 
@@ -108,9 +109,9 @@ export type PlanEntry = {
 	title: string,
 	youtubeId: string | null,
 	published: Published | null,
-	size: number | null,
+	size: number,
 	verdict: Verdict,
-	excluded?: boolean,
+	excluded: boolean,
 };
 
 export type PlanGroup = {
@@ -140,7 +141,7 @@ export type SourceId = {
 };
 
 /**  The channel that receives a group. */
-export type Target = { kind: "existing"; channel: string } | 
+export type Target = { kind: "existing"; channel: ChannelId } | 
 /**  Creating it starts no subscription, even with a YouTube source. */
 { kind: "new"; name: string; source: SourceId | null } | { kind: "unassigned" };
 
@@ -156,11 +157,11 @@ export type Verdict = { kind: "ready" } |
  *  The YouTube ID belongs to an item known only by its metadata. The media becomes its
  *  first version, and the item stays in its channel.
  */
-{ kind: "attach"; item: string } | 
+{ kind: "attach"; item: ItemId } | 
 /**  The YouTube ID belongs to an item that already has media. */
-{ kind: "duplicate"; item: string } | 
+{ kind: "duplicate"; item: ItemId } | 
 /**  An earlier entry of this plan has the same YouTube ID and is imported instead. */
 { kind: "duplicateInBatch"; first: EntryId } | 
 /**  An item records a source file with the same name, size, and SHA-256. */
-{ kind: "alreadyImported"; item: string } | { kind: "unsupported"; reason: Unsupported };
+{ kind: "alreadyImported"; item: ItemId } | { kind: "unsupported"; reason: Unsupported };
 

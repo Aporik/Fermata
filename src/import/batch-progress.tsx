@@ -11,7 +11,7 @@ import { SectionHead } from "../ui/components/heading";
 import { Progress } from "../ui/components/progress";
 import { StatusChip } from "../ui/components/status";
 import { formatClock } from "../ui/format";
-import { Chip } from "./chip";
+
 import { channelName } from "./plan";
 import styles from "./import-screen.module.css";
 
@@ -95,10 +95,10 @@ export function BatchProgress(props: {
           {props.done ? "가져오기 결과" : "가져오는 중"} · {outcomes().finished} /{" "}
           {entries().length}
         </strong>
-        <Chip kind="ready" count={outcomes().ready} />
-        <Chip kind="attach" count={outcomes().attach} />
-        <Chip kind="cancelled" count={outcomes().cancelled} />
-        <Chip kind="failed" count={outcomes().failed} />
+        <StatusChip pill status="ready" count={outcomes().ready} />
+        <StatusChip pill status="attach" count={outcomes().attach} />
+        <StatusChip pill status="cancelled" count={outcomes().cancelled} />
+        <StatusChip pill status="failed" count={outcomes().failed} />
         <span class={styles.spacer} />
         <Show when={!props.done}>
           <Button icon="close" variant="outline" onClick={() => props.onCancel(null)}>
@@ -170,7 +170,7 @@ export function BatchProgress(props: {
                       {(error) => (
                         <details class={styles.failure}>
                           <summary>
-                            <StatusChip status="failed" /> {entry.title} ·{" "}
+                            <StatusChip pill status="failed" /> {entry.title} ·{" "}
                             {failures[error().reason]}
                           </summary>
                           <p>{error().detail}</p>
@@ -205,14 +205,14 @@ export function BatchProgress(props: {
                               )}
                             </Show>
                             <Show when={status(entry.id)?.state === "cancelled"}>
-                              <Chip kind="cancelled" />
+                              <StatusChip pill status="cancelled" />
                             </Show>
                             <Show when={!terminal(status(entry.id))}>
                               <Show
                                 when={status(entry.id) && status(entry.id)?.state !== "queued"}
-                                fallback={<StatusChip status="queued" />}
+                                fallback={<StatusChip pill status="queued" />}
                               >
-                                <Chip kind="importing" />
+                                <StatusChip pill status="importing" />
                               </Show>
                               <Button
                                 icon="close"

@@ -1,10 +1,14 @@
 import {
+  affects,
+  isPending,
   createMemo,
   createSignal,
   createStore,
   Errored,
   For,
   Loading,
+  Switch,
+  Match,
   Show,
   refresh,
 } from "solid-js";
@@ -18,7 +22,7 @@ import { StatusChip } from "../ui/components/status";
 import { Page, Panel } from "../ui/layout/panel";
 import { BatchProgress, terminal, type Batch } from "./batch-progress";
 import type { ImportSource } from "./import-source";
-import { review, scanPreview, type PlanActions } from "./plan";
+import { moveEntries, setExcluded, review, scanPreview, type PlanActions } from "./plan";
 import { PlanView } from "./plan-view";
 import styles from "./import-screen.module.css";
 
@@ -60,19 +64,26 @@ export function ImportScreen(props: { source: ImportSource }) {
   );
 }
 
+type Stage =
+  | { kind: "idle" }
+  | { kind: "scanning"; plan: ImportPlan }
+  | { kind: "review"; plan: ImportPlan }
+  | { kind: "batch"; batch: Batch; done: boolean };
+
 function Importer(props: { source: ImportSource }) {
   const library = createMemo(() => props.source.library());
-  const [plan, setPlan] = createSignal<ImportPlan>();
-  const [scanning, setScanning] = createSignal(false);
+  const [stage, setStage] = createSignal<Stage>({ kind: "idle" });
   const [busy, setBusy] = createSignal(false);
   const [problem, setProblem] = createSignal<string>();
-  const [batch, setBatch] = createSignal<Batch>();
-  const [done, setDone] = createSignal(false);
-  const [state, setState] = createStore<{ statuses: Partial<Record<EntryId, ImportStatus>> }>({
-    statuses: {},
-  });
-  const running = () => !!batch() && !done();
-  const locked = () => busy() || running() || !!library().missingTool;
+  const plan = () => {
+    const current = stage();
+    return current.kind === "review" || current.kind === "scanning" ? current.plan : undefined;
+  };
+  const batchStage = () => {
+    const current = stage();
+    return current.kind === "batch" ? current : undefined;
+  };
+  const locked = () => busy() || batchStage()?.done === false || !!library().missingTool;
   const targets = createMemo<Target[]>(() => [
     ...library().channels.map((channel): Target => ({ kind: "existing", channel: channel.id })),
     ...(plan()?.groups ?? []).map((g) => g.target).filter((t) => t.kind === "new"),
@@ -103,28 +114,26 @@ function Importer(props: { source: ImportSource }) {
     void change(async () => {
       const paths = await props.source.pick(folder);
       if (!paths.length) return;
-      setBatch(undefined);
-      setDone(false);
-      setScanning(true);
-      setPlan({ groups: [], orphans: [] });
-      const preview = scanPreview(setPlan);
+      const scanning = (plan: ImportPlan) => setStage({ kind: "scanning", plan });
+      scanning({ groups: [], orphans: [] });
+      const preview = scanPreview(scanning);
       try {
-        setPlan(await props.source.plan(paths, (found) => preview.found(found)));
+        const plan = await props.source.plan(paths, (found) => preview.found(found));
+        setStage({ kind: "review", plan });
       } catch (error) {
-        setPlan(undefined);
+        setStage({ kind: "idle" });
         throw error;
       } finally {
         preview.close();
-        setScanning(false);
       }
     });
   }
 
-  function edit(request: (plan: ImportPlan) => Promise<ImportPlan>) {
-    return change(async () => {
-      const current = plan();
-      if (current) setPlan(await request(current));
-    });
+  function edit(update: (plan: ImportPlan) => ImportPlan) {
+    const current = stage();
+    if (locked() || current.kind !== "review") return false;
+    setStage({ kind: "review", plan: update(current.plan) });
+    return true;
   }
   const actions: PlanActions = {
     get busy() {
@@ -136,8 +145,8 @@ function Importer(props: { source: ImportSource }) {
     get targets() {
       return targets();
     },
-    move: (ids, target) => edit((current) => props.source.move(current, ids, target)),
-    exclude: (ids, excluded) => edit((current) => props.source.setExcluded(current, ids, excluded)),
+    move: (ids, target) => edit((current) => moveEntries(current, ids, target)),
+    exclude: (ids, excluded) => edit((current) => setExcluded(current, ids, excluded)),
   };
 
   function start() {
@@ -146,12 +155,11 @@ function Importer(props: { source: ImportSource }) {
     const { assigned, unassigned, total } = review(current);
     if (unassigned.length || !total) return;
     void change(async () => {
-      setState((draft) => {
-        draft.statuses = {};
+      const [state, setState] = createStore<{ statuses: Partial<Record<EntryId, ImportStatus>> }>({
+        statuses: {},
       });
-      const remaining = new Set(
-        assigned.flatMap((group) => group.entries.map((entry) => entry.id)),
-      );
+      const groups = assigned.map(({ target, included }) => ({ target, entries: included }));
+      const remaining = new Set(groups.flatMap((group) => group.entries.map((entry) => entry.id)));
       const id = await props.source.start(current, ({ entry, status }) => {
         if (!remaining.has(entry)) return;
         setState((draft) => {
@@ -166,12 +174,18 @@ function Importer(props: { source: ImportSource }) {
         if (terminal(status)) {
           remaining.delete(entry);
           if (!remaining.size) {
-            setDone(true);
+            setStage((previous) =>
+              previous.kind === "batch" ? { ...previous, done: true } : previous,
+            );
             void refresh(library);
           }
         }
       });
-      setBatch({ id, groups: assigned, statuses: state.statuses });
+      setStage({
+        kind: "batch",
+        batch: { id, groups, statuses: state.statuses },
+        done: remaining.size === 0,
+      });
     });
   }
   const open = (item: string) => {
@@ -218,39 +232,48 @@ function Importer(props: { source: ImportSource }) {
           </Alert>
         )}
       </Show>
-      <Show
-        when={batch()}
-        fallback={
-          <Show
-            when={plan()}
-            fallback={
-              <Show when={!library().missingTool}>
-                <Empty icon="folder" title="가져올 파일을 골라 주세요">
-                  파일이나 폴더를 선택하면 채널별로 나눠서 보여 드려요.
-                </Empty>
-              </Show>
-            }
-          >
-            {(current) => (
-              <PlanView plan={current()} scanning={scanning()} actions={actions} onStart={start} />
-            )}
+      <Switch>
+        <Match when={stage().kind === "idle"}>
+          <Show when={!library().missingTool}>
+            <Empty icon="folder" title="가져올 파일을 골라 주세요">
+              파일이나 폴더를 선택하면 채널별로 나눠서 보여 드려요.
+            </Empty>
           </Show>
-        }
-      >
-        {(current) => (
-          <BatchProgress
-            batch={current()}
-            channels={library().channels}
-            done={done()}
-            onOpen={open}
-            onCancel={(entry) => {
-              void guarded(() => props.source.cancel(current().id, entry));
-            }}
-          />
-        )}
-      </Show>
-      <Show when={!plan() || done()}>
-        <Library library={library()} onOpen={open} onRefresh={() => refresh(library)} />
+        </Match>
+        <Match when={plan()}>
+          {(current) => (
+            <PlanView
+              plan={current()}
+              scanning={stage().kind === "scanning"}
+              actions={actions}
+              onStart={start}
+            />
+          )}
+        </Match>
+        <Match when={batchStage()}>
+          {(current) => (
+            <BatchProgress
+              batch={current().batch}
+              channels={library().channels}
+              done={current().done}
+              onOpen={open}
+              onCancel={(entry) => {
+                void guarded(() => props.source.cancel(current().batch.id, entry));
+              }}
+            />
+          )}
+        </Match>
+      </Switch>
+      <Show when={stage().kind === "idle" || batchStage()?.done}>
+        <Library
+          library={library()}
+          onOpen={open}
+          refreshing={isPending(() => library())}
+          onRefresh={() => {
+            affects(library);
+            void refresh(library);
+          }}
+        />
       </Show>
     </div>
   );
@@ -258,7 +281,8 @@ function Importer(props: { source: ImportSource }) {
 
 function Library(props: {
   library: ImportLibrary;
-  onRefresh: () => Promise<unknown>;
+  refreshing: boolean;
+  onRefresh: () => void;
   onOpen: (item: string) => void;
 }) {
   return (
@@ -270,9 +294,9 @@ function Library(props: {
             size="sm"
             variant="ghost"
             icon="refresh"
-            onClick={async () => {
-              await props.onRefresh();
-            }}
+            aria-busy={props.refreshing ? "true" : undefined}
+            disabled={props.refreshing}
+            onClick={() => props.onRefresh()}
           >
             새로고침
           </Button>

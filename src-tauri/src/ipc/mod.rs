@@ -11,8 +11,6 @@ pub fn builder() -> Builder<tauri::Wry> {
             media::import_library,
             media::pick_import_sources,
             media::plan_import,
-            media::move_import_entries,
-            media::set_import_excluded,
             media::start_import,
             media::cancel_import,
             media::open_item,

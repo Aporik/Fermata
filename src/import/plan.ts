@@ -12,8 +12,8 @@ export interface PlanActions {
   busy: boolean;
   targets: Target[];
   channels: ImportChannel[];
-  move(ids: EntryId[], target: Target): Promise<boolean>;
-  exclude(ids: EntryId[], excluded: boolean): Promise<boolean>;
+  move(ids: EntryId[], target: Target): boolean;
+  exclude(ids: EntryId[], excluded: boolean): boolean;
 }
 
 export function targetKey(target: Target) {
@@ -42,9 +42,11 @@ export function includesEntry(entry: PlanEntry) {
   return !entry.excluded && (entry.verdict.kind === "ready" || entry.verdict.kind === "attach");
 }
 
-export interface ReviewGroup extends PlanGroup {
+export interface ReviewGroup {
+  target: Target;
+  included: PlanEntry[];
   /** A rename or merge also moves skipped and excluded entries. */
-  allEntries: PlanEntry[];
+  movableIds: EntryId[];
 }
 
 export function review(plan: ImportPlan) {
@@ -66,7 +68,12 @@ export function review(plan: ImportPlan) {
         else ready++;
       }
     }
-    if (entries.length) assigned.push({ target: group.target, entries, allEntries: group.entries });
+    if (entries.length)
+      assigned.push({
+        target: group.target,
+        included: entries,
+        movableIds: group.entries.filter((e) => e.verdict.kind !== "attach").map((e) => e.id),
+      });
   }
   return { assigned, unassigned, skipped, excluded, ready, attach, total: ready + attach };
 }
@@ -102,5 +109,40 @@ export function scanPreview(update: (plan: ImportPlan) => void) {
       closed = true;
       if (frame !== undefined) cancelAnimationFrame(frame);
     },
+  };
+}
+
+/** Mirrors `ImportPlan::move_entries` in fermata-core. */
+export function moveEntries(plan: ImportPlan, ids: EntryId[], target: Target): ImportPlan {
+  const selected = new Set(ids);
+  const moved: PlanEntry[] = [];
+  const groups = plan.groups.map((group) => ({
+    target: group.target,
+    entries: group.entries.filter((entry) => {
+      const moves = selected.has(entry.id) && entry.verdict.kind !== "attach";
+      if (moves) moved.push(entry);
+      return !moves;
+    }),
+  }));
+  const destination = groups.find((group) => targetKey(group.target) === targetKey(target));
+  if (destination) {
+    for (const entry of moved) destination.entries.push(entry);
+  } else if (moved.length) {
+    const unassigned = groups.findIndex((group) => group.target.kind === "unassigned");
+    groups.splice(unassigned < 0 ? groups.length : unassigned, 0, { target, entries: moved });
+  }
+  return { ...plan, groups: groups.filter((group) => group.entries.length > 0) };
+}
+
+export function setExcluded(plan: ImportPlan, ids: EntryId[], excluded: boolean): ImportPlan {
+  const selected = new Set(ids);
+  return {
+    ...plan,
+    groups: plan.groups.map((group) => ({
+      ...group,
+      entries: group.entries.map((entry) =>
+        selected.has(entry.id) ? { ...entry, excluded } : entry,
+      ),
+    })),
   };
 }

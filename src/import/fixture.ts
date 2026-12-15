@@ -5,7 +5,7 @@ import type {
   PlanEntry,
   Target,
 } from "../desktop/bindings";
-import { includesEntry, targetKey } from "./plan";
+import { includesEntry } from "./plan";
 import type { ImportSource } from "./import-source";
 
 /** How the fixture's imports end. `stalls` holds each entry at 40% until it is cancelled. */
@@ -135,29 +135,6 @@ export const importFixtures: Record<string, () => ImportSource> = {
   "import-fails": () => fixture(sample(), "fails"),
 };
 
-/** Mirrors `ImportPlan::move_entries` in fermata-core. */
-function move(plan: ImportPlan, ids: number[], target: Target): ImportPlan {
-  const moved: PlanEntry[] = [];
-  const groups = plan.groups.map((group) => ({
-    target: group.target,
-    entries: group.entries.filter((entry) => {
-      const moves = ids.includes(entry.id) && entry.verdict.kind !== "attach";
-      if (moves) moved.push(entry);
-      return !moves;
-    }),
-  }));
-  for (const entry of moved) {
-    const group = groups.find((group) => targetKey(group.target) === targetKey(target));
-    if (group) {
-      group.entries.push(entry);
-      continue;
-    }
-    const unassigned = groups.findIndex((group) => group.target.kind === "unassigned");
-    groups.splice(unassigned < 0 ? groups.length : unassigned, 0, { target, entries: [entry] });
-  }
-  return { ...plan, groups: groups.filter((group) => group.entries.length > 0) };
-}
-
 function fixture(library: ImportLibrary, ending: Ending): ImportSource {
   let batches = 0;
   const cancelledBatches = new Set<number>();
@@ -189,14 +166,6 @@ function fixture(library: ImportLibrary, ending: Ending): ImportSource {
         }, 32);
       });
     },
-    setExcluded: async (plan, ids, excluded) => ({
-      ...plan,
-      groups: plan.groups.map((group) => ({
-        ...group,
-        entries: group.entries.map((e) => (ids.includes(e.id) ? { ...e, excluded } : e)),
-      })),
-    }),
-    move: async (plan, ids, target) => move(plan, ids, target),
     open: async () => {},
     cancel: async (batch, entry) => {
       if (entry === null) cancelledBatches.add(batch);

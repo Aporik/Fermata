@@ -25,7 +25,6 @@
 .line,
 .bar,
 .coverage,
-.chip,
 .coverage > span,
 .channelIcon {
   display: flex;
@@ -107,25 +106,14 @@
   flex: 1;
   color: var(--fg);
 }
-.badge,
-.chip {
+.badge {
   font-weight: 500;
   white-space: nowrap;
   border-radius: var(--radius-full);
-  font-size: var(--text-meta);
   padding: 2px 8px;
-}
-.badge {
   font-size: var(--text-xs);
   background: var(--active);
   color: var(--fg-2);
-}
-.chip {
-  display: inline-flex;
-  gap: 4px;
-  background: color-mix(in oklch, var(--tone) 10%, transparent);
-  color: var(--tone-fg);
-  font-variant-numeric: tabular-nums;
 }
 .coverage {
   margin-top: 6px;

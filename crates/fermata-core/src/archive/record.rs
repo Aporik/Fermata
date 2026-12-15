@@ -14,6 +14,7 @@ macro_rules! permanent_ids {
             Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
         )]
         #[cfg_attr(feature = "specta", derive(specta::Type))]
+        #[cfg_attr(feature = "specta", specta(transparent))]
         #[serde(transparent)]
         pub struct $name(Uuid);
 
