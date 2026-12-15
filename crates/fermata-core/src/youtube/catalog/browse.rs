@@ -6,6 +6,23 @@ use serde_json::Value;
 use super::{Listing, Observation, Tab, Token, canonical_thumbnail};
 use crate::archive::{Published, SourceId, TimeUnit};
 
+pub(super) fn following(tab: Tab) -> Option<Tab> {
+    match tab {
+        Tab::Videos => Some(Tab::Shorts),
+        Tab::Shorts => Some(Tab::Live),
+        Tab::Live => None,
+    }
+}
+
+/// Ends the URL of the selected tab in a browse response.
+fn path(tab: Tab) -> &'static str {
+    match tab {
+        Tab::Videos => "/videos",
+        Tab::Shorts => "/shorts",
+        Tab::Live => "/streams",
+    }
+}
+
 pub(super) fn first(body: &str, tab: Tab, seen: Timestamp) -> Result<Listing, String> {
     let response = json(body)?;
     let selected = response
@@ -21,7 +38,7 @@ pub(super) fn first(body: &str, tab: Tab, seen: Timestamp) -> Result<Listing, St
         .and_then(Value::as_str)
         .unwrap_or_default();
     // A channel without the tab answers with its home tab.
-    if !url.ends_with(tab.path()) {
+    if !url.ends_with(path(tab)) {
         return Ok(Listing::default());
     }
     listing(
@@ -32,11 +49,22 @@ pub(super) fn first(body: &str, tab: Tab, seen: Timestamp) -> Result<Listing, St
 
 pub(super) fn next(body: &str, seen: Timestamp) -> Result<Listing, String> {
     let response = json(body)?;
-    let items = array(response.get("onResponseReceivedActions"))
+    let mut actions = array(response.get("onResponseReceivedActions"))
         .iter()
-        .flat_map(|action| {
-            array(action.pointer("/appendContinuationItemsAction/continuationItems"))
-        });
+        .filter_map(|action| action.get("appendContinuationItemsAction"))
+        .peekable();
+    if actions.peek().is_none() {
+        return Err("missing continuation action".into());
+    }
+    let mut items = Vec::new();
+    for action in actions {
+        items.extend(
+            action
+                .get("continuationItems")
+                .and_then(Value::as_array)
+                .ok_or("missing continuation items")?,
+        );
+    }
     listing(items, seen)
 }
 
@@ -86,7 +114,7 @@ fn video(lockup: &Value, seen: Timestamp) -> Result<Option<Observation>, String>
     if lockup["contentType"] != "LOCKUP_CONTENT_TYPE_VIDEO" {
         return Ok(None);
     }
-    let id = string(lockup, "/contentId")?;
+    let id = non_empty_string(lockup, "/contentId")?;
     let metadata = &lockup["metadata"]["lockupMetadataViewModel"];
     let parts = array(metadata.pointer("/metadata/contentMetadataViewModel/metadataRows"))
         .iter()
@@ -123,7 +151,7 @@ fn video(lockup: &Value, seen: Timestamp) -> Result<Option<Observation>, String>
 
 fn short(lockup: &Value, seen: Timestamp) -> Result<Observation, String> {
     Ok(Observation {
-        video: SourceId::youtube(string(
+        video: SourceId::youtube(non_empty_string(
             lockup,
             "/onTap/innertubeCommand/reelWatchEndpoint/videoId",
         )?),
@@ -134,6 +162,14 @@ fn short(lockup: &Value, seen: Timestamp) -> Result<Observation, String> {
         thumbnails: thumbnails(&lockup["thumbnailViewModel"]["thumbnailViewModel"]),
         seen,
     })
+}
+
+fn non_empty_string<'a>(value: &'a Value, pointer: &str) -> Result<&'a str, String> {
+    let id = string(value, pointer)?;
+    if id.trim().is_empty() {
+        return Err(format!("empty {pointer}"));
+    }
+    Ok(id)
 }
 
 fn string<'a>(value: &'a Value, pointer: &str) -> Result<&'a str, String> {
@@ -280,5 +316,38 @@ mod tests {
         assert!(next(unknown, seen()).unwrap_err().contains("videoRenderer"));
         assert!(first("{}", Tab::Videos, seen()).is_err());
         assert!(first("<html>", Tab::Videos, seen()).is_err());
+    }
+
+    #[test]
+    fn continuation_requires_an_explicit_list() {
+        let empty = r#"{"onResponseReceivedActions":[{"appendContinuationItemsAction":{"continuationItems":[]}}]}"#;
+        assert!(next(empty, seen()).unwrap().observations.is_empty());
+        for body in [
+            "{}",
+            r#"{"error":{}}"#,
+            r#"{"onResponseReceivedActions":[]}"#,
+        ] {
+            assert!(next(body, seen()).is_err());
+        }
+    }
+
+    #[test]
+    fn empty_video_ids_are_invalid() {
+        assert!(
+            first(
+                &include_str!("fixtures/videos.json").replace("vid-recent1", ""),
+                Tab::Videos,
+                seen()
+            )
+            .is_err()
+        );
+        assert!(
+            first(
+                &include_str!("fixtures/shorts.json").replace("vid-short1", ""),
+                Tab::Shorts,
+                seen()
+            )
+            .is_err()
+        );
     }
 }

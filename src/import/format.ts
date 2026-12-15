@@ -40,51 +40,57 @@ export function bytes(size: number) {
 }
 
 const two = (n: number) => String(n).padStart(2, "0");
+const units = {
+  second: "초",
+  minute: "분",
+  hour: "시간",
+  day: "일",
+  week: "주",
+  month: "개월",
+  year: "년",
+};
+
+const seconds = {
+  second: 1,
+  minute: 60,
+  hour: 3600,
+  day: 86400,
+  week: 604800,
+  month: 2592000,
+  year: 31536000,
+};
+
+function localDay(d: Date) {
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+}
+
 export function published(value: Published | null) {
   if (!value) return "";
   if (value.precision === "day") return value.on;
   if (value.precision === "approximate") {
     if (value.unit === "unknown") return "";
-    const units = {
-      second: "초",
-      minute: "분",
-      hour: "시간",
-      day: "일",
-      week: "주",
-      month: "개월",
-      year: "년",
-    };
-    return `${value.observed.slice(0, 10)} 기준 약 ${value.ago}${units[value.unit]} 전`;
+    return `${localDay(new Date(value.observed))} 기준 약 ${value.ago}${units[value.unit]} 전`;
   }
   const d = new Date(value.at);
-  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+  return `${localDay(d)} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
 }
 
-// Keep date-only items on their calendar day and below known times on that day.
+function publicationTime(value: Published | null) {
+  if (!value) return Number.NEGATIVE_INFINITY;
+  if (value.precision === "exact") return Date.parse(value.at);
+  if (value.precision === "day") return Date.parse(value.on);
+  if (value.unit === "unknown") return Number.NEGATIVE_INFINITY;
+  return Date.parse(value.observed) - (value.ago + 0.5) * seconds[value.unit] * 1000;
+}
+
 export function byPublication(a: PlanEntry, b: PlanEntry) {
-  const key = (value: Published | null) => {
-    if (!value) return "";
-    if (value.precision === "exact") return value.at.replace(/Z$/, "");
-    if (value.precision === "day") return value.on;
-    if (value.unit === "unknown") return "";
-    const seconds = {
-      second: 1,
-      minute: 60,
-      hour: 3600,
-      day: 86400,
-      week: 604800,
-      month: 2592000,
-      year: 31536000,
-    };
-    const estimate = new Date(
-      Date.parse(value.observed) - (value.ago + 0.5) * seconds[value.unit] * 1000,
-    );
-    return Number.isFinite(estimate.getTime()) ? estimate.toISOString().replace(/Z$/, "") : "";
-  };
-  const left = key(a.published);
-  const right = key(b.published);
+  const left = publicationTime(a.published);
+  const right = publicationTime(b.published);
   if (left !== right) return left < right ? 1 : -1;
-  return a.title.localeCompare(b.title, "ko", { numeric: true }) || a.id - b.id;
+  // Known times precede date-only entries at midnight.
+  const dayFirst =
+    Number(a.published?.precision === "day") - Number(b.published?.precision === "day");
+  return dayFirst || a.title.localeCompare(b.title, "ko", { numeric: true }) || a.id - b.id;
 }
 
 export function mediaIcon(path: string): IconName {

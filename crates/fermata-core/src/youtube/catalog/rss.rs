@@ -28,7 +28,9 @@ pub(super) fn parse(body: &str, seen: Timestamp) -> Result<Listing, String> {
 }
 
 fn observation(entry: Node, seen: Timestamp) -> Result<Observation, String> {
-    let video = text(entry, (YT, "videoId")).ok_or("an entry has no video ID")?;
+    let video = text(entry, (YT, "videoId"))
+        .filter(|id| !id.trim().is_empty())
+        .ok_or("an entry has no video ID")?;
     let published = text(entry, (ATOM, "published"))
         .map(|at| at.parse().map_err(|error| format!("{video}: {error}")))
         .transpose()?
@@ -36,7 +38,10 @@ fn observation(entry: Node, seen: Timestamp) -> Result<Observation, String> {
     let group = child(entry, (MEDIA, "group"));
     Ok(Observation {
         video: SourceId::youtube(video),
-        title: text(entry, (ATOM, "title")).unwrap_or_default().to_owned(),
+        title: text(entry, (ATOM, "title"))
+            .filter(|title| !title.trim().is_empty())
+            .unwrap_or_default()
+            .to_owned(),
         description: group
             .and_then(|group| text(group, (MEDIA, "description")))
             .map(str::to_owned),

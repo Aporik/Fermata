@@ -412,9 +412,9 @@ fn missing_runs_follow_their_last_seen_neighbor_across_pages() {
         ..Prefix::default()
     };
     prefix.extend(["b", "a"].into_iter());
-    assert_eq!(prefix.merged(), ["first", "b", "c", "tail", "a", "x", "y"]);
+    assert_eq!(prefix.merged(), ["b", "c", "tail", "first", "a", "x", "y"]);
     prefix.extend(["a", "c"].into_iter());
-    assert_eq!(prefix.merged(), ["first", "b", "a", "x", "y", "c", "tail"]);
+    assert_eq!(prefix.merged(), ["b", "first", "a", "x", "y", "c", "tail"]);
 }
 
 #[test]
@@ -441,7 +441,7 @@ fn a_new_upload_only_changes_channel_order_and_its_own_record_even_when_interrup
     assert!(fixture.scan(&mut replay).is_err());
     let channel = &fixture.archive.catalog().channels[&fixture.owner].record;
     assert_eq!(
-        channel.orders[0].videos,
+        channel.orders()[0].videos,
         [
             "new-upload",
             "vid-recent1",
@@ -450,7 +450,7 @@ fn a_new_upload_only_changes_channel_order_and_its_own_record_even_when_interrup
             "vid-older4"
         ]
     );
-    assert_eq!(channel.orders[1].videos, ["vid-short1"]);
+    assert_eq!(channel.orders()[1].videos, ["vid-short1"]);
     let after = fixture.files();
     for (path, modified) in before {
         if path.ends_with("item.json") {
@@ -467,13 +467,13 @@ fn a_fresh_workspace_restores_the_same_timeline_without_transport() {
     let timeline = |workspace: &Workspace| {
         let channels = workspace.channels().unwrap();
         let items = workspace.items().unwrap();
-        order::newest_first(
-            &channels[&owner].record,
-            items.values().map(|entry| &entry.record),
-        )
-        .into_iter()
-        .map(Item::id)
-        .collect::<Vec<_>>()
+        let mut rows: Vec<_> = items.values().collect();
+        archive::order::sort_newest_first(&channels[&owner].record, &mut rows, |entry| {
+            &entry.record
+        });
+        rows.into_iter()
+            .map(|entry| entry.record.id())
+            .collect::<Vec<_>>()
     };
     let expected = timeline(&fixture.workspace);
     assert_eq!(expected.len(), 5);
@@ -484,4 +484,108 @@ fn a_fresh_workspace_restores_the_same_timeline_without_transport() {
     let mut workspace = Workspace::open(fixture._dir.path().join("fresh.db")).unwrap();
     archive.reindex(&mut workspace).unwrap();
     assert_eq!(timeline(&workspace), expected);
+}
+
+#[test]
+fn duplicate_channel_stops_before_transport() {
+    let mut f = Fixture::new();
+    let root = f.archive.root().to_owned();
+    let folder = root.join(&f.archive.catalog().channels[&f.owner].folder);
+    let duplicate = root.join("channels/copy");
+    fs::create_dir(&duplicate).unwrap();
+    fs::copy(folder.join("channel.json"), duplicate.join("channel.json")).unwrap();
+    drop(f.archive);
+    f.archive = Archive::open(root).unwrap();
+    assert!(
+        f.archive
+            .catalog()
+            .problems
+            .iter()
+            .any(|p| matches!(p.kind,archive::ProblemKind::DuplicateChannel(id) if id==f.owner))
+    );
+    let mut replay = Replay::upstream();
+    assert!(matches!(
+        f.scan(&mut replay),
+        Err(Error::Archive(archive::Error::UnknownChannel(_)))
+    ));
+    assert!(replay.sent.is_empty());
+}
+
+#[test]
+fn repeated_continuation_ends_the_scan() {
+    let mut f = Fixture::new();
+    let mut replay = Replay::upstream();
+    replay.edit(
+        &Request::BrowseNext {
+            token: Token("videos-page-2".into()),
+        },
+        "videos-page-3",
+        "videos-page-2",
+    );
+    assert!(matches!(f.scan(&mut replay), Err(Error::Response { .. })));
+    assert_eq!(replay.sent.len(), 3);
+}
+
+#[test]
+fn private_leading_video_keeps_its_following_neighbor_across_restart() {
+    let run = |restart| {
+        let mut f = Fixture::new();
+        let source = SourceId::youtube(CHANNEL);
+        let _ = f
+            .archive
+            .update_channel(f.owner, &mut f.workspace, |channel| {
+                channel.set_order(source.clone(), Tab::Videos, vec!["A".into(), "B".into()]);
+            })
+            .unwrap();
+        let mut replay = Replay::upstream();
+        for (request, pointer, id) in [
+            (
+                Request::BrowseFirst {
+                    channel: CHANNEL.into(),
+                    tab: Tab::Videos,
+                },
+                "/contents/twoColumnBrowseResultsRenderer/tabs/1/tabRenderer/content/richGridRenderer/contents",
+                "N",
+            ),
+            (
+                Request::BrowseNext {
+                    token: Token("videos-page-2".into()),
+                },
+                "/onResponseReceivedActions/0/appendContinuationItemsAction/continuationItems",
+                "B",
+            ),
+        ] {
+            let body = replay.responses.get_mut(&request).unwrap();
+            let mut json: serde_json::Value = serde_json::from_str(body).unwrap();
+            let rows = json.pointer_mut(pointer).unwrap().as_array_mut().unwrap();
+            rows.retain(|row| row.get("continuationItemRenderer").is_some());
+            let video = serde_json::json!({"contentId":id,"contentType":"LOCKUP_CONTENT_TYPE_VIDEO","metadata":{"lockupMetadataViewModel":{"title":{"content":id}}}});
+            rows.insert(
+                0,
+                serde_json::json!({"richItemRenderer":{"content":{"lockupViewModel":video}}}),
+            );
+            *body = json.to_string();
+        }
+        if restart {
+            let mut scan = Scan::new(f.owner, &source);
+            for _ in 0..2 {
+                scan.step(&mut replay, &mut f.archive, &mut f.workspace)
+                    .unwrap();
+            }
+            assert_eq!(
+                f.archive.catalog().channels[&f.owner]
+                    .record
+                    .order(&source, Tab::Videos),
+                ["N", "A", "B"]
+            );
+            let root = f.archive.root().to_owned();
+            drop(f.archive);
+            f.archive = Archive::open(root).unwrap();
+        }
+        f.scan(&mut replay).unwrap();
+        let channel = &f.archive.catalog().channels[&f.owner].record;
+        assert_eq!(channel.order(&source, Tab::Videos), ["N", "A", "B"]);
+        channel.orders().to_vec()
+    };
+    assert_eq!(run(false), run(true));
 }

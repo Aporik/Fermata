@@ -103,7 +103,7 @@ pub struct Channel {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     sources: Vec<SourceId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub orders: Vec<TabOrder>,
+    orders: Vec<TabOrder>,
 }
 
 impl Channel {
@@ -123,6 +123,30 @@ impl Channel {
 
     pub fn sources(&self) -> &[SourceId] {
         &self.sources
+    }
+
+    pub fn orders(&self) -> &[TabOrder] {
+        &self.orders
+    }
+
+    pub fn order(&self, source: &SourceId, tab: Tab) -> &[String] {
+        self.orders
+            .iter()
+            .find(|o| &o.source == source && o.tab == tab)
+            .map_or(&[], |o| o.videos.as_slice())
+    }
+
+    pub fn set_order(&mut self, source: SourceId, tab: Tab, videos: Vec<String>) {
+        self.orders.retain(|o| o.source != source || o.tab != tab);
+        if !videos.is_empty() {
+            self.orders.push(TabOrder {
+                source,
+                tab,
+                videos,
+            });
+        }
+        self.orders
+            .sort_by(|a, b| (&a.source, a.tab).cmp(&(&b.source, b.tab)));
     }
 }
 
@@ -257,12 +281,19 @@ pub enum TimeUnit {
     Unknown,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Precision {
+    Approximate(std::cmp::Reverse<TimeUnit>),
+    Day,
+    Exact,
+}
+
 impl Published {
-    pub(crate) fn precision(&self) -> u8 {
+    pub(crate) fn precision(&self) -> Precision {
         match self {
-            Self::Exact { .. } => 2,
-            Self::Day { .. } => 1,
-            Self::Approximate { .. } => 0,
+            Self::Exact { .. } => Precision::Exact,
+            Self::Day { .. } => Precision::Day,
+            Self::Approximate { unit, .. } => Precision::Approximate(std::cmp::Reverse(*unit)),
         }
     }
 }
@@ -359,6 +390,8 @@ impl From<Format> for u32 {
 
 #[derive(Debug, thiserror::Error)]
 pub enum RecordError {
+    #[error("unknown publication unit requires zero count")]
+    UnknownCount,
     #[error("invalid channel tab order")]
     TabOrder,
     #[error(transparent)]
@@ -426,6 +459,16 @@ impl Record for Item {
     }
 
     fn validate(&self) -> Result<(), RecordError> {
+        if matches!(
+            self.published,
+            Some(Published::Approximate {
+                unit: TimeUnit::Unknown,
+                ago: 1..,
+                ..
+            })
+        ) {
+            return Err(RecordError::UnknownCount);
+        }
         let ids: BTreeSet<_> = self.versions.iter().map(|version| version.id).collect();
         let representative_exists = match self.representative {
             Some(id) => ids.contains(&id),

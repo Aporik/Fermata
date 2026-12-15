@@ -7,12 +7,10 @@
 mod browse;
 mod http;
 mod merge;
-pub mod order;
 mod rss;
 #[cfg(test)]
 mod tests;
 
-use crate::archive::TabOrder;
 use std::collections::{HashMap, HashSet};
 use std::mem;
 
@@ -22,7 +20,7 @@ use crate::archive::{self, Archive, ChannelId, Item, Published, Saved, SourceId}
 use crate::index::Workspace;
 
 pub use http::Http;
-pub use merge::merge;
+use merge::merge;
 
 pub type TransportError = Box<dyn std::error::Error + Send + Sync>;
 
@@ -46,34 +44,6 @@ impl Request {
 
 pub use crate::archive::Tab;
 
-impl Tab {
-    fn following(self) -> Option<Self> {
-        match self {
-            Self::Videos => Some(Self::Shorts),
-            Self::Shorts => Some(Self::Live),
-            Self::Live => None,
-        }
-    }
-
-    /// Selects the tab in a browse request.
-    fn params(self) -> &'static str {
-        match self {
-            Self::Videos => "EgZ2aWRlb3PyBgQKAjoA",
-            Self::Shorts => "EgZzaG9ydHPyBgUKA5oBAA%3D%3D",
-            Self::Live => "EgdzdHJlYW1z8gYECgJ6AA%3D%3D",
-        }
-    }
-
-    /// Ends the URL of the selected tab in a browse response.
-    fn path(self) -> &'static str {
-        match self {
-            Self::Videos => "/videos",
-            Self::Shorts => "/shorts",
-            Self::Live => "/streams",
-        }
-    }
-}
-
 /// Continues a tab listing.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Token(String);
@@ -91,7 +61,7 @@ pub trait Transport {
 
 /// One video as a listing showed it. Absent fields say nothing about the stored item.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Observation {
+pub(crate) struct Observation {
     pub video: SourceId,
     pub title: String,
     pub description: Option<String>,
@@ -139,7 +109,15 @@ pub enum Error {
 #[derive(Debug)]
 enum State {
     Rss,
-    Browse { tab: Tab, next: Option<Token> },
+    BrowseFirst {
+        tab: Tab,
+    },
+    BrowseNext {
+        tab: Tab,
+        token: Token,
+        prefix: Prefix,
+        seen_tokens: HashSet<String>,
+    },
     Done,
 }
 
@@ -148,18 +126,16 @@ enum State {
 #[derive(Debug)]
 pub struct Scan {
     owner: ChannelId,
-    channel: String,
+    source: SourceId,
     state: State,
-    prefix: Prefix,
 }
 
 impl Scan {
     pub fn new(owner: ChannelId, channel: &SourceId) -> Self {
         Self {
             owner,
-            channel: channel.id.clone(),
+            source: channel.clone(),
             state: State::Rss,
-            prefix: Prefix::default(),
         }
     }
 
@@ -173,20 +149,25 @@ impl Scan {
         let state = mem::replace(&mut self.state, State::Done);
         let request = match &state {
             State::Rss => Request::Rss {
-                channel: self.channel.clone(),
+                channel: self.source.id.clone(),
             },
-            State::Browse { tab, next: None } => Request::BrowseFirst {
-                channel: self.channel.clone(),
+            State::BrowseFirst { tab } => Request::BrowseFirst {
+                channel: self.source.id.clone(),
                 tab: *tab,
             },
-            State::Browse {
-                next: Some(token), ..
-            } => Request::BrowseNext {
+            State::BrowseNext { token, .. } => Request::BrowseNext {
                 token: token.clone(),
             },
             State::Done => return Ok(None),
         };
-        let (listing, feed_error) = match fetch(transport, request) {
+        let catalog = archive.catalog();
+        let channel = catalog
+            .channels
+            .get(&self.owner)
+            .filter(|entry| entry.record.sources().contains(&self.source))
+            .filter(|_| catalog.channel_by_source(&self.source) == Some(self.owner))
+            .ok_or(archive::Error::UnknownChannel(self.owner))?;
+        let (listing, feed_error) = match fetch(transport, &request) {
             Ok(listing) => (listing, None),
             // The feed fails often on its own, and the Videos tab lists recent uploads too.
             Err(error) if matches!(state, State::Rss) => {
@@ -194,70 +175,55 @@ impl Scan {
             }
             Err(error) => return Err(error),
         };
-        if archive
-            .catalog()
-            .channel_by_source(&SourceId::youtube(&self.channel))
-            != Some(self.owner)
-        {
-            return Err(archive::Error::UnknownChannel(self.owner).into());
-        }
-        let mut page = Page {
-            feed_error,
-            ..self.save(&listing.observations, archive, workspace)?
-        };
-
-        if let State::Browse { tab, ref next } = state {
-            let source = SourceId::youtube(&self.channel);
-            let channel = &archive.catalog().channels[&self.owner].record;
-            let current = channel
-                .orders
-                .iter()
-                .find(|o| o.source == source && o.tab == tab)
-                .map_or(&[][..], |o| o.videos.as_slice());
-            if next.is_none() {
-                self.prefix = Prefix {
-                    original: current.to_vec(),
+        let (tab, mut prefix, mut seen_tokens) = match state {
+            State::Rss => {
+                let mut page = self.save(&listing.observations, archive, workspace)?;
+                page.feed_error = feed_error;
+                self.state = State::BrowseFirst { tab: Tab::Videos };
+                return Ok(Some(page));
+            }
+            State::BrowseFirst { tab } => (
+                tab,
+                Prefix {
+                    original: channel.record.order(&self.source, tab).to_vec(),
                     ..Prefix::default()
-                };
-            }
-            self.prefix
-                .extend(listing.observations.iter().map(|o| o.video.id.as_str()));
-            let videos = self.prefix.merged();
-            if videos != current {
-                let saved = archive.update_channel(self.owner, workspace, |channel| {
-                    if let Some(order) = channel
-                        .orders
-                        .iter_mut()
-                        .find(|o| o.source == source && o.tab == tab)
-                    {
-                        order.videos = videos;
-                    } else {
-                        channel.orders.push(TabOrder {
-                            source,
-                            tab,
-                            videos,
-                        });
-                    }
-                })?;
-                page.index_stale = matches!(saved, Saved::IndexStale(_));
-            }
-        }
-        self.state = match state {
-            State::Rss => State::Browse {
-                tab: Tab::Videos,
-                next: None,
-            },
-            // An empty page ends the tab even if it offers a token, so a loop cannot run forever.
-            State::Browse { tab, .. } => match listing.next {
-                Some(token) if !listing.observations.is_empty() => State::Browse {
-                    tab,
-                    next: Some(token),
                 },
-                _ => tab
-                    .following()
-                    .map_or(State::Done, |tab| State::Browse { tab, next: None }),
+                HashSet::new(),
+            ),
+            State::BrowseNext {
+                tab,
+                prefix,
+                seen_tokens,
+                ..
+            } => (tab, prefix, seen_tokens),
+            State::Done => return Ok(None),
+        };
+        if let Some(token) = &listing.next
+            && !seen_tokens.insert(token.0.clone())
+        {
+            return Err(Error::Response {
+                request,
+                reason: "repeated continuation token".into(),
+            });
+        }
+        prefix.extend(listing.observations.iter().map(|o| o.video.id.as_str()));
+        let videos = prefix.merged();
+        let changed = videos != channel.record.order(&self.source, tab);
+        let mut page = self.save(&listing.observations, archive, workspace)?;
+        if changed {
+            let saved = archive.update_channel(self.owner, workspace, |channel| {
+                channel.set_order(self.source.clone(), tab, videos);
+            })?;
+            page.index_stale = matches!(saved, Saved::IndexStale(_));
+        }
+        self.state = match listing.next {
+            Some(token) if !listing.observations.is_empty() => State::BrowseNext {
+                tab,
+                token,
+                prefix,
+                seen_tokens,
             },
-            State::Done => State::Done,
+            _ => browse::following(tab).map_or(State::Done, |tab| State::BrowseFirst { tab }),
         };
         Ok(Some(page))
     }
@@ -275,7 +241,8 @@ impl Scan {
         for seen in observations {
             let saved = match archive.catalog().item_by_source(&seen.video) {
                 None => {
-                    let item = merge(Item::new(&seen.title, Some(seen.video.clone())), seen);
+                    let mut item = Item::new("", Some(seen.video.clone()));
+                    merge(&mut item, seen);
                     page.created += 1;
                     archive.create_item(self.owner, &item, None, &[], workspace)?
                 }
@@ -284,12 +251,14 @@ impl Scan {
                         page.skipped += 1;
                         continue;
                     }
-                    Some(entry) if merge(entry.record.clone(), seen) == entry.record => continue,
-                    Some(_) => {
+                    Some(entry) => {
+                        let mut candidate = entry.record.clone();
+                        merge(&mut candidate, seen);
+                        if candidate == entry.record {
+                            continue;
+                        }
                         page.updated += 1;
-                        archive.update_item(id, None, &[], workspace, |item| {
-                            *item = merge(item.clone(), seen);
-                        })?
+                        archive.update_item(id, None, &[], workspace, |item| merge(item, seen))?
                     }
                 },
             };
@@ -330,8 +299,12 @@ impl Prefix {
         if anchor.is_none() {
             return [self.observed.as_slice(), &self.original].concat();
         }
-        let mut result = after.remove(&None).unwrap_or_default();
+        let first = self.original.iter().find(|id| self.seen.contains(*id));
+        let mut result = Vec::new();
         for id in &self.observed {
+            if Some(id) == first {
+                result.extend(after.remove(&None).unwrap_or_default());
+            }
             result.push(id.clone());
             if let Some(tail) = after.remove(&Some(id.as_str())) {
                 result.extend(tail);
@@ -341,18 +314,26 @@ impl Prefix {
     }
 }
 
-fn fetch(transport: &mut impl Transport, request: Request) -> Result<Listing, Error> {
-    let body = match transport.send(&request) {
+fn fetch(transport: &mut impl Transport, request: &Request) -> Result<Listing, Error> {
+    let body = match transport.send(request) {
         Ok(body) => body,
-        Err(source) => return Err(Error::Transport { request, source }),
+        Err(source) => {
+            return Err(Error::Transport {
+                request: request.clone(),
+                source,
+            });
+        }
     };
     let seen = Timestamp::now();
-    let parsed = match &request {
+    let parsed = match request {
         Request::Rss { .. } => rss::parse(&body, seen),
         Request::BrowseFirst { tab, .. } => browse::first(&body, *tab, seen),
         Request::BrowseNext { .. } => browse::next(&body, seen),
     };
-    parsed.map_err(|reason| Error::Response { request, reason })
+    parsed.map_err(|reason| Error::Response {
+        request: request.clone(),
+        reason,
+    })
 }
 
 /// Drops the query, which differs between requests for the same image, and the numbered host.

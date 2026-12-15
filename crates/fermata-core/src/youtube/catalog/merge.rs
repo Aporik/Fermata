@@ -4,10 +4,12 @@ use super::Observation;
 
 /// Applies an observation to a stored item. Merging the same observation again changes nothing.
 ///
-/// The title always follows the observation. Absent fields keep their stored values, thumbnails
+/// Blank titles and absent fields keep their stored values, thumbnails
 /// accumulate, and the first observation time stays.
-pub fn merge(mut item: Item, seen: &Observation) -> Item {
-    item.title.clone_from(&seen.title);
+pub(crate) fn merge(item: &mut Item, seen: &Observation) {
+    if !seen.title.trim().is_empty() {
+        item.title.clone_from(&seen.title);
+    }
     if seen.description.is_some() {
         item.description.clone_from(&seen.description);
     }
@@ -25,23 +27,13 @@ pub fn merge(mut item: Item, seen: &Observation) -> Item {
         }
     }
     item.discovered.get_or_insert(seen.seen);
-    item
 }
 
 /// An exact date replaces anything. An approximate one replaces only a coarser approximation,
 /// so the same relative text read on a later day leaves the record alone.
 fn refines(stored: Option<&Published>, observed: &Published) -> bool {
-    match (stored, observed) {
-        (None, _) | (_, Published::Exact { .. }) => true,
-        (Some(previous), next) if previous.precision() != next.precision() => {
-            next.precision() > previous.precision()
-        }
-        (
-            Some(Published::Approximate { unit: stored, .. }),
-            Published::Approximate { unit, .. },
-        ) => unit < stored,
-        _ => false,
-    }
+    matches!(observed, Published::Exact { .. })
+        || stored.is_none_or(|previous| observed.precision() > previous.precision())
 }
 
 #[cfg(test)]
@@ -143,9 +135,9 @@ mod tests {
         for (stored, observed, kept) in rows {
             let mut item = Item::new("Title", Some(SourceId::youtube("video")));
             item.published.clone_from(&stored);
-            let merged = merge(item, &observation(observed.clone()));
+            merge(&mut item, &observation(observed.clone()));
             assert_eq!(
-                merged.published, kept,
+                item.published, kept,
                 "stored {stored:?}, observed {observed:?}"
             );
         }
@@ -164,18 +156,21 @@ mod tests {
             "https://i.ytimg.com/vi/video/hqdefault.jpg".to_owned(),
         ];
 
-        let merged = merge(item, &seen);
-        assert_eq!(merged.title, "Title");
-        assert_eq!(merged.description.as_deref(), Some("Description"));
-        assert_eq!(merged.duration, Some(90));
+        merge(&mut item, &seen);
+        assert_eq!(item.title, "Title");
+        assert_eq!(item.description.as_deref(), Some("Description"));
+        assert_eq!(item.duration, Some(90));
         assert_eq!(
-            merged.thumbnails,
+            item.thumbnails,
             [
                 "https://i.ytimg.com/vi/video/hqdefault.jpg",
                 "https://i.ytimg.com/vi/video/hq720.jpg"
             ]
         );
-        assert_eq!(merged.discovered, Some(at("2026-11-01T00:00:00Z")));
-        assert_eq!(merge(merged.clone(), &seen), merged);
+        assert_eq!(item.discovered, Some(at("2026-11-01T00:00:00Z")));
+        let expected = item.clone();
+        seen.title = "  ".into();
+        merge(&mut item, &seen);
+        assert_eq!(item, expected);
     }
 }

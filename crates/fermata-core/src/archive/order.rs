@@ -3,8 +3,6 @@
 use std::cmp::Reverse;
 use std::collections::HashMap;
 
-use jiff::{Timestamp, tz::TimeZone};
-
 use crate::archive::{Channel, Item, Published, TimeUnit};
 
 const SECOND: i128 = 1_000_000_000;
@@ -12,26 +10,28 @@ const DAY: i128 = 86400 * SECOND;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Bounds {
-    low: i128,
-    high: i128,
+    low: Option<i128>,
+    high: Option<i128>,
 }
 
 impl Bounds {
     fn from_date(date: Option<&Published>) -> Self {
-        let min = Timestamp::MIN.as_nanosecond();
-        let max = Timestamp::MAX.as_nanosecond();
         match date {
             Some(Published::Exact { at }) => Self {
-                low: at.as_nanosecond(),
-                high: at.as_nanosecond(),
+                low: Some(at.as_nanosecond()),
+                high: Some(at.as_nanosecond()),
             },
             Some(Published::Day { on }) => {
-                let low = TimeZone::UTC
-                    .to_timestamp(on.at(0, 0, 0, 0))
-                    .map_or(if on.year() < 0 { min } else { max }, |z| z.as_nanosecond());
+                let epoch = jiff::civil::date(1970, 1, 1);
+                let low = i128::from(
+                    epoch
+                        .until((jiff::Unit::Day, *on))
+                        .expect("date difference fits in days")
+                        .get_days(),
+                ) * DAY;
                 Self {
-                    low,
-                    high: (low + DAY - 1).min(max),
+                    low: Some(low),
+                    high: Some(low + DAY - 1),
                 }
             }
             Some(Published::Approximate {
@@ -52,33 +52,26 @@ impl Bounds {
                     TimeUnit::Year => (365 * DAY, 366 * DAY),
                     TimeUnit::Unknown => {
                         return Self {
-                            low: min,
-                            high: end,
+                            low: None,
+                            high: None,
                         };
                     }
                 };
                 Self {
-                    low: (end - (n + 1) * long).max(min),
-                    high: (end - n * short).max(min),
+                    low: Some(end - (n + 1) * long),
+                    high: Some(end - n * short),
                 }
             }
             None => Self {
-                low: min,
-                high: max,
+                low: None,
+                high: None,
             },
         }
     }
 
     fn estimate(self) -> Option<i128> {
-        match (
-            self.low == Timestamp::MIN.as_nanosecond(),
-            self.high == Timestamp::MAX.as_nanosecond(),
-        ) {
-            (true, true) => None,
-            (true, false) => Some(self.high),
-            (false, true) => Some(self.low),
-            _ => Some((self.low + self.high) / 2),
-        }
+        let low = self.low?;
+        Some(self.high.map_or(low, |high| (low + high) / 2))
     }
 }
 
@@ -86,15 +79,17 @@ impl Bounds {
 /// A contradictory bound starts a new run. A point can never move.
 fn tighten(chain: &mut [Bounds]) {
     for i in 1..chain.len() {
-        let cap = chain[i - 1].high;
-        if chain[i].low <= cap {
-            chain[i].high = chain[i].high.min(cap);
+        if let Some(cap) = chain[i - 1].high
+            && chain[i].low.is_none_or(|low| low <= cap)
+        {
+            chain[i].high = Some(chain[i].high.map_or(cap, |high| high.min(cap)));
         }
     }
     for i in (1..chain.len()).rev() {
-        let floor = chain[i].low;
-        if chain[i - 1].high >= floor {
-            chain[i - 1].low = chain[i - 1].low.max(floor);
+        if let Some(floor) = chain[i].low
+            && chain[i - 1].high.is_none_or(|high| high >= floor)
+        {
+            chain[i - 1].low = Some(chain[i - 1].low.map_or(floor, |low| low.max(floor)));
         }
     }
 }
@@ -111,20 +106,21 @@ fn estimates(bounds: &[Bounds]) -> Vec<Option<i128>> {
             end += 1;
         }
         if end - start > 1
-            && interval.low > Timestamp::MIN.as_nanosecond()
-            && interval.high < Timestamp::MAX.as_nanosecond()
+            && let (Some(min), Some(max)) = (interval.low, interval.high)
         {
             let high = start
                 .checked_sub(1)
                 .and_then(|i| times[i])
-                .unwrap_or(interval.high)
-                .min(interval.high);
+                .filter(|&t| t >= min)
+                .unwrap_or(max)
+                .min(max);
             let low = times
                 .get(end)
                 .copied()
                 .flatten()
-                .unwrap_or(interval.low)
-                .max(interval.low);
+                .filter(|&t| t <= max)
+                .unwrap_or(min)
+                .max(min);
             if high > low {
                 for (i, time) in times[start..end].iter_mut().enumerate() {
                     *time = Some(high - (high - low) * (i + 1) as i128 / (end - start + 1) as i128);
@@ -133,18 +129,10 @@ fn estimates(bounds: &[Bounds]) -> Vec<Option<i128>> {
         }
         start = end;
     }
-    // A one-sided range borrows its neighbor's estimate. Using its sole endpoint
-    // directly can put an undated tail ahead of the dated item that bounds it.
-    for i in 1..times.len() {
-        if let (Some(previous), Some(time)) = (times[i - 1], times[i])
-            && bounds[i].low == Timestamp::MIN.as_nanosecond()
-        {
-            times[i] = Some(time.min(previous));
-        }
-    }
+    // An undated prefix cannot fall behind its first dated neighbor.
     for i in (1..times.len()).rev() {
         if let (Some(next), Some(time)) = (times[i], times[i - 1])
-            && bounds[i - 1].high == Timestamp::MAX.as_nanosecond()
+            && bounds[i - 1].high.is_none()
         {
             times[i - 1] = Some(time.max(next));
         }
@@ -154,49 +142,76 @@ fn estimates(bounds: &[Bounds]) -> Vec<Option<i128>> {
 
 /// Orders a channel's records newest first, independent of iteration order and discovery time.
 /// For a video listed in multiple tabs the first source/tab in canonical order breaks conflicts.
-pub fn newest_first<'a>(
-    channel: &Channel,
-    items: impl IntoIterator<Item = &'a Item>,
-) -> Vec<&'a Item> {
-    let mut rows: Vec<_> = items.into_iter().collect();
-    let by_video: HashMap<_, _> = rows
-        .iter()
-        .filter_map(|&item| Some((item.source()?.id.as_str(), item)))
-        .collect();
+pub fn sort_newest_first<T>(channel: &Channel, items: &mut [T], item: impl Fn(&T) -> &Item) {
     let mut keys = HashMap::new();
-    let mut orders: Vec<_> = channel.orders.iter().collect();
-    orders.sort_by_key(|order| (&order.source, order.tab));
-    for order in orders {
-        let chain: Vec<_> = order
-            .videos
-            .iter()
-            .filter_map(|id| by_video.get(id.as_str()).copied())
-            .collect();
-        let mut bounds: Vec<_> = chain
-            .iter()
-            .map(|item| Bounds::from_date(item.published.as_ref()))
-            .collect();
-        tighten(&mut bounds);
-        for (rank, (item, time)) in chain.into_iter().zip(estimates(&bounds)).enumerate() {
-            keys.entry(item.id()).or_insert((Reverse(time), rank));
+    {
+        let mut by_video = HashMap::new();
+        for record in items.iter().map(&item) {
+            if let Some(source) = record.source() {
+                by_video
+                    .entry((source.provider, source.id.as_str()))
+                    .or_insert_with(Vec::new)
+                    .push(record);
+            }
+        }
+        let mut orders: Vec<_> = channel.orders().iter().collect();
+        orders.sort_by_key(|order| (&order.source, order.tab));
+        for order in orders {
+            let chain: Vec<_> = order
+                .videos
+                .iter()
+                .filter_map(|id| by_video.get(&(order.source.provider, id.as_str())))
+                .collect();
+            // Choose one stable anchor per source even when the Archive reports duplicates.
+            let mut bounds: Vec<_> = chain
+                .iter()
+                .map(|group| {
+                    let anchor = group.iter().max_by_key(|r| {
+                        (
+                            r.published.as_ref().map(Published::precision),
+                            Reverse(r.id()),
+                        )
+                    });
+                    Bounds::from_date(anchor.and_then(|r| r.published.as_ref()))
+                })
+                .collect();
+            tighten(&mut bounds);
+            for (rank, (group, time)) in chain.into_iter().zip(estimates(&bounds)).enumerate() {
+                for record in group {
+                    let time = match record.published {
+                        Some(Published::Exact { at }) => Some(at.as_nanosecond()),
+                        _ => time,
+                    };
+                    keys.entry(record.id()).or_insert((Reverse(time), rank));
+                }
+            }
         }
     }
-    rows.sort_by_key(|item| {
-        let key = keys.get(&item.id()).copied().unwrap_or_else(|| {
+    for record in items.iter().map(&item) {
+        keys.entry(record.id()).or_insert_with(|| {
             (
-                Reverse(Bounds::from_date(item.published.as_ref()).estimate()),
+                Reverse(Bounds::from_date(record.published.as_ref()).estimate()),
                 usize::MAX,
             )
         });
-        (key, &item.title, item.id())
+    }
+    items.sort_by(|a, b| {
+        let (a, b) = (item(a), item(b));
+        (keys[&a.id()], &a.title, a.id()).cmp(&(keys[&b.id()], &b.title, b.id()))
     });
+}
+
+pub fn newest_first<'a>(channel: &Channel, items: &'a [Item]) -> Vec<&'a Item> {
+    let mut rows: Vec<_> = items.iter().collect();
+    sort_newest_first(channel, &mut rows, |item| item);
     rows
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::archive::{SourceId, Tab, TabOrder};
+    use crate::archive::{SourceId, Tab};
+    use jiff::Timestamp;
 
     fn video(id: &str, date: Option<Published>) -> Item {
         let mut item = Item::new(id, Some(SourceId::youtube(id)));
@@ -228,11 +243,11 @@ mod tests {
         let source = SourceId::youtube("creator");
         let mut channel = Channel::new("Channel", vec![source.clone()]);
         for (tab, ids) in tabs {
-            channel.orders.push(TabOrder {
-                source: source.clone(),
-                tab: *tab,
-                videos: ids.iter().map(|id| id.to_string()).collect(),
-            });
+            channel.set_order(
+                source.clone(),
+                *tab,
+                ids.iter().map(|id| id.to_string()).collect(),
+            );
         }
         channel
     }
@@ -284,20 +299,79 @@ mod tests {
     }
 
     #[test]
-    fn unknown_labels_have_only_an_observation_bound() {
-        let observed = Timestamp::UNIX_EPOCH;
-        let date = Published::Approximate {
-            ago: 0,
-            unit: TimeUnit::Unknown,
-            observed,
+    fn unknown_labels_never_sort_by_observation() {
+        let channel = channel(&[(Tab::Shorts, &["z", "a"])]);
+        let unknown = |observed| {
+            Some(Published::Approximate {
+                ago: 0,
+                unit: TimeUnit::Unknown,
+                observed,
+            })
         };
-        assert_eq!(
-            Bounds::from_date(Some(&date)),
-            Bounds {
-                low: Timestamp::MIN.as_nanosecond(),
-                high: 0
-            }
-        );
+        let items = [
+            video("a", unknown(Timestamp::MAX)),
+            video("z", unknown(Timestamp::UNIX_EPOCH)),
+            video("dated", Some(day())),
+        ];
+        assert_eq!(titles(&channel, &items), ["dated", "z", "a"]);
+    }
+
+    #[test]
+    fn undated_shorts_tail_stays_behind_yesterdays_video() {
+        let channel = channel(&[
+            (Tab::Shorts, &["recent", "z", "a"]),
+            (Tab::Videos, &["yesterday"]),
+        ]);
+        let items = [
+            video("a", None),
+            video("z", None),
+            video("recent", Some(exact(12))),
+            video(
+                "yesterday",
+                Some(Published::Day {
+                    on: "2026-10-31".parse().unwrap(),
+                }),
+            ),
+        ];
+        assert_eq!(titles(&channel, &items), ["recent", "yesterday", "z", "a"]);
+    }
+
+    #[test]
+    fn contradictory_pin_does_not_block_interpolation() {
+        let channel = channel(&[(Tab::Videos, &["pin", "a", "b"])]);
+        let items = [
+            video(
+                "pin",
+                Some(Published::Day {
+                    on: "2026-10-01".parse().unwrap(),
+                }),
+            ),
+            video("a", Some(day())),
+            video("b", Some(day())),
+            video("other", Some(exact(14))),
+        ];
+        assert_eq!(titles(&channel, &items), ["a", "other", "b", "pin"]);
+    }
+
+    #[test]
+    fn duplicate_sources_share_rank_in_every_permutation() {
+        let channel = channel(&[(Tab::Videos, &["z", "a"])]);
+        let mut items = [video("z", None), video("z", None), video("a", None)];
+        let ids = |items: &[Item]| {
+            newest_first(&channel, items)
+                .into_iter()
+                .map(Item::id)
+                .collect::<Vec<_>>()
+        };
+        let expected = ids(&items);
+        assert_eq!(expected[2], items[2].id());
+        for _ in 0..3 {
+            items.rotate_left(1);
+            assert_eq!(ids(&items), expected);
+            items.swap(0, 1);
+            assert_eq!(ids(&items), expected);
+            items.swap(0, 1);
+        }
     }
 
     #[test]

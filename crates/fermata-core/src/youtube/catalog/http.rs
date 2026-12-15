@@ -4,7 +4,7 @@ use serde_json::json;
 use ureq::Agent;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
-use super::{Request, Transport, TransportError};
+use super::{Request, Tab, Transport, TransportError};
 
 const FEED: &str = "https://www.youtube.com/feeds/videos.xml";
 const BROWSE: &str = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false";
@@ -35,18 +35,29 @@ impl Default for Http {
     }
 }
 
+/// Selects the tab in a browse request.
+fn params(tab: Tab) -> &'static str {
+    match tab {
+        Tab::Videos => "EgZ2aWRlb3PyBgQKAjoA",
+        Tab::Shorts => "EgZzaG9ydHPyBgUKA5oBAA%3D%3D",
+        Tab::Live => "EgdzdHJlYW1z8gYECgJ6AA%3D%3D",
+    }
+}
+
 impl Transport for Http {
     fn send(&mut self, request: &Request) -> Result<String, TransportError> {
-        let context = json!({
-            "client": { "clientName": CLIENT, "clientVersion": CLIENT_VERSION, "hl": "en", "gl": "US" }
-        });
+        let context = || {
+            json!({
+                "client": { "clientName": CLIENT, "clientVersion": CLIENT_VERSION, "hl": "en", "gl": "US" }
+            })
+        };
         let response = match request {
             Request::Rss { channel } => self.agent.get(FEED).query("channel_id", channel).call(),
             Request::BrowseFirst { channel, tab } => self.browse(json!({
-                "context": context, "browseId": channel, "params": tab.params()
+                "context": context(), "browseId": channel, "params": params(*tab)
             })),
             Request::BrowseNext { token } => self.browse(json!({
-                "context": context, "continuation": token.as_str()
+                "context": context(), "continuation": token.as_str()
             })),
         };
         Ok(response?.into_body().read_to_string()?)

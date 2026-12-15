@@ -14,9 +14,9 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use fermata_core::archive::order::sort_newest_first;
 use fermata_core::archive::{Archive, Channel, ChannelId, ItemId, Published, SourceId};
 use fermata_core::index::Workspace;
-use fermata_core::youtube::catalog::order::newest_first;
 use fermata_core::youtube::catalog::{Http, Page, Request, Scan, Transport, TransportError};
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
@@ -138,6 +138,10 @@ fn live(channel: &str, folder: Option<PathBuf>) -> Result {
             }
         }
     }
+    if pages < PAGES_BEFORE_KILL {
+        let status = child.wait()?;
+        return Err(format!("scan exited after {pages} pages ({status})").into());
+    }
     child.kill()?;
     child.wait()?;
 
@@ -172,7 +176,7 @@ fn live(channel: &str, folder: Option<PathBuf>) -> Result {
     let after = files(opened.archive.root())?;
     let written = after
         .iter()
-        .filter(|(path, bytes)| before.get(*path) != Some(*bytes))
+        .filter(|(path, mtime)| before.get(*path) != Some(*mtime))
         .count();
     println!(
         "repeat: {written} files written, {} updated, feed {}, requests {repeat:?}",
@@ -192,30 +196,14 @@ fn live(channel: &str, folder: Option<PathBuf>) -> Result {
         .count();
     println!("history: {history} revisions in {} files", after.len());
 
-    let catalog = opened.archive.catalog();
-    let ordered = newest_first(
-        &catalog.channels[&opened.owner].record,
-        catalog.items.values().map(|entry| &entry.record),
-    );
-    let exact: Vec<_> = ordered
-        .iter()
-        .filter_map(|item| match item.published {
-            Some(Published::Exact { at }) => Some(at),
-            _ => None,
-        })
-        .collect();
-    if exact.windows(2).any(|pair| pair[0] < pair[1]) {
-        return Err("exact publication times are out of order".into());
-    }
-    println!("verified {} exact timestamps", exact.len());
-    let timeline = items(&opened);
+    let timeline = items(&opened)?;
     println!("Newest first ({} items):", identities.len());
     for row in timeline.lines().take(6) {
         println!("{row}");
     }
     drop(opened);
     let restored = Opened::new(channel, &folder)?;
-    if items(&restored) != timeline {
+    if items(&restored)? != timeline {
         return Err("offline chronology changed after reopening".into());
     }
     if temporary.path() != folder {
@@ -230,15 +218,28 @@ fn feed(page: &Page) -> &str {
 }
 
 /// One line per item, newest first.
-fn items(opened: &Opened) -> String {
+fn items(opened: &Opened) -> Result<String> {
     let catalog = opened.archive.catalog();
-    let rows = newest_first(
+    let mut rows: Vec<_> = catalog.items.values().collect();
+    sort_newest_first(
         &catalog.channels[&opened.owner].record,
-        catalog.items.values().map(|entry| &entry.record),
+        &mut rows,
+        |entry| &entry.record,
     );
+    let exact: Vec<_> = rows
+        .iter()
+        .filter_map(|item| match item.record.published {
+            Some(Published::Exact { at }) => Some(at),
+            _ => None,
+        })
+        .collect();
+    if exact.windows(2).any(|pair| pair[0] < pair[1]) {
+        return Err("exact publication times are out of order".into());
+    }
+    println!("verified {} exact timestamps", exact.len());
     let mut tsv = String::from("video\ttitle\tpublished\tduration\thistory\n");
-    for record in rows {
-        let item = &catalog.items[&record.id()];
+    for item in rows {
+        let record = &item.record;
         let history = opened.archive.root().join(&item.folder).join("history");
         let revisions = fs::read_dir(history).map_or(0, Iterator::count);
         let published = record
@@ -250,11 +251,11 @@ fn items(opened: &Opened) -> String {
             tsv,
             "{}\t{}\t{published}\t{}\t{revisions}",
             record.source().map_or("", |source| source.id.as_str()),
-            record.title,
+            record.title.replace(['\t', '\r', '\n'], " "),
             record.duration.map(|d| d.to_string()).unwrap_or_default(),
         );
     }
-    tsv
+    Ok(tsv)
 }
 
 fn files(root: &Path) -> Result<BTreeMap<PathBuf, std::time::SystemTime>> {
