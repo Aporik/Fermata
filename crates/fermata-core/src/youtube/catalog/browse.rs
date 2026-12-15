@@ -1,0 +1,284 @@
+//! InnerTube browse responses for a channel tab and its continuations.
+
+use jiff::Timestamp;
+use serde_json::Value;
+
+use super::{Listing, Observation, Tab, Token, canonical_thumbnail};
+use crate::archive::{Published, SourceId, TimeUnit};
+
+pub(super) fn first(body: &str, tab: Tab, seen: Timestamp) -> Result<Listing, String> {
+    let response = json(body)?;
+    let selected = response
+        .pointer("/contents/twoColumnBrowseResultsRenderer/tabs")
+        .and_then(Value::as_array)
+        .ok_or("no channel tabs")?
+        .iter()
+        .filter_map(|tab| tab.get("tabRenderer"))
+        .find(|tab| tab["selected"] == true)
+        .ok_or("no selected tab")?;
+    let url = selected
+        .pointer("/endpoint/commandMetadata/webCommandMetadata/url")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    // A channel without the tab answers with its home tab.
+    if !url.ends_with(tab.path()) {
+        return Ok(Listing::default());
+    }
+    listing(
+        array(selected.pointer("/content/richGridRenderer/contents")),
+        seen,
+    )
+}
+
+pub(super) fn next(body: &str, seen: Timestamp) -> Result<Listing, String> {
+    let response = json(body)?;
+    let items = array(response.get("onResponseReceivedActions"))
+        .iter()
+        .flat_map(|action| {
+            array(action.pointer("/appendContinuationItemsAction/continuationItems"))
+        });
+    listing(items, seen)
+}
+
+fn json(body: &str) -> Result<Value, String> {
+    serde_json::from_str(body).map_err(|error| error.to_string())
+}
+
+fn array(value: Option<&Value>) -> &[Value] {
+    value.and_then(Value::as_array).map_or(&[], Vec::as_slice)
+}
+
+fn listing<'a>(
+    items: impl IntoIterator<Item = &'a Value>,
+    seen: Timestamp,
+) -> Result<Listing, String> {
+    let mut listing = Listing::default();
+    for item in items {
+        let token = item
+            .pointer("/continuationItemRenderer/continuationEndpoint/continuationCommand/token")
+            .and_then(Value::as_str);
+        if let Some(token) = token {
+            listing.next = Some(Token(token.to_owned()));
+            continue;
+        }
+        let Some(content) = item.pointer("/richItemRenderer/content") else {
+            continue;
+        };
+        let observation = if let Some(lockup) = content.get("lockupViewModel") {
+            video(lockup, seen)?
+        } else if let Some(lockup) = content.get("shortsLockupViewModel") {
+            Some(short(lockup, seen)?)
+        } else {
+            let kinds: Vec<_> = content
+                .as_object()
+                .into_iter()
+                .flat_map(|o| o.keys())
+                .collect();
+            return Err(format!("unsupported item {kinds:?}"));
+        };
+        listing.observations.extend(observation);
+    }
+    Ok(listing)
+}
+
+/// Returns `None` for a lockup of something other than a video, such as a playlist.
+fn video(lockup: &Value, seen: Timestamp) -> Result<Option<Observation>, String> {
+    if lockup["contentType"] != "LOCKUP_CONTENT_TYPE_VIDEO" {
+        return Ok(None);
+    }
+    let id = string(lockup, "/contentId")?;
+    let metadata = &lockup["metadata"]["lockupMetadataViewModel"];
+    let parts = array(metadata.pointer("/metadata/contentMetadataViewModel/metadataRows"))
+        .iter()
+        .flat_map(|row| array(row.get("metadataParts")))
+        .filter_map(|part| part.pointer("/text/content").and_then(Value::as_str));
+    let image = &lockup["contentImage"]["thumbnailViewModel"];
+    let badges = array(image.get("overlays"))
+        .iter()
+        .flat_map(|overlay| array(overlay.pointer("/thumbnailBottomOverlayViewModel/badges")))
+        .filter_map(|badge| {
+            badge
+                .pointer("/thumbnailBadgeViewModel/text")
+                .and_then(Value::as_str)
+        });
+    Ok(Some(Observation {
+        video: SourceId::youtube(id),
+        title: string(metadata, "/title/content")?.to_owned(),
+        description: None,
+        published: parts
+            .filter_map(|text| {
+                ago(text).or_else(|| text.ends_with(" ago").then_some((0, TimeUnit::Unknown)))
+            })
+            .next()
+            .map(|(ago, unit)| Published::Approximate {
+                ago,
+                unit,
+                observed: seen,
+            }),
+        duration: badges.filter_map(clock).next(),
+        thumbnails: thumbnails(image),
+        seen,
+    }))
+}
+
+fn short(lockup: &Value, seen: Timestamp) -> Result<Observation, String> {
+    Ok(Observation {
+        video: SourceId::youtube(string(
+            lockup,
+            "/onTap/innertubeCommand/reelWatchEndpoint/videoId",
+        )?),
+        title: string(lockup, "/overlayMetadata/primaryText/content")?.to_owned(),
+        description: None,
+        published: None,
+        duration: None,
+        thumbnails: thumbnails(&lockup["thumbnailViewModel"]["thumbnailViewModel"]),
+        seen,
+    })
+}
+
+fn string<'a>(value: &'a Value, pointer: &str) -> Result<&'a str, String> {
+    value
+        .pointer(pointer)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("an item has no {pointer}"))
+}
+
+fn thumbnails(image: &Value) -> Vec<String> {
+    let mut urls: Vec<String> = Vec::new();
+    for source in array(image.pointer("/image/sources")) {
+        if let Some(url) = source["url"].as_str().map(canonical_thumbnail)
+            && !urls.contains(&url)
+        {
+            urls.push(url);
+        }
+    }
+    urls
+}
+
+/// Reads English relative text such as `3 weeks ago` or `Streamed 1 day ago`.
+fn ago(text: &str) -> Option<(u32, TimeUnit)> {
+    let words: Vec<_> = text.split_whitespace().collect();
+    let [.., count, unit, "ago"] = words[..] else {
+        return None;
+    };
+    let unit = match unit.strip_suffix('s').unwrap_or(unit) {
+        "second" => TimeUnit::Second,
+        "minute" => TimeUnit::Minute,
+        "hour" => TimeUnit::Hour,
+        "day" => TimeUnit::Day,
+        "week" => TimeUnit::Week,
+        "month" => TimeUnit::Month,
+        "year" => TimeUnit::Year,
+        _ => return None,
+    };
+    Some((count.parse().ok()?, unit))
+}
+
+/// Reads a length badge such as `4:05` or `1:02:03`.
+fn clock(text: &str) -> Option<u32> {
+    let parts: Vec<_> = text.split(':').collect();
+    if !(2..=3).contains(&parts.len()) {
+        return None;
+    }
+    parts.iter().try_fold(0, |total: u32, part| {
+        let ok = !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+        ok.then(|| part.parse::<u32>().ok())
+            .flatten()
+            .and_then(|value| total.checked_mul(60)?.checked_add(value))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seen() -> Timestamp {
+        "2026-12-13T00:00:00Z".parse().unwrap()
+    }
+
+    #[test]
+    fn reads_relative_dates_and_lengths() {
+        for (label, count, unit) in [
+            ("5 seconds ago", 5, TimeUnit::Second),
+            ("12 minutes ago", 12, TimeUnit::Minute),
+            ("Premiered 3 hours ago", 3, TimeUnit::Hour),
+            ("2 days ago", 2, TimeUnit::Day),
+            ("5 months ago", 5, TimeUnit::Month),
+            ("2 years ago", 2, TimeUnit::Year),
+        ] {
+            assert_eq!(ago(label), Some((count, unit)));
+        }
+        assert_eq!(ago("3 weeks ago"), Some((3, TimeUnit::Week)));
+        assert_eq!(ago("Streamed 1 day ago"), Some((1, TimeUnit::Day)));
+        assert_eq!(ago("1.2K views"), None);
+        assert_eq!(ago("Scheduled for 12/24/26"), None);
+        assert_eq!(ago("a while ago"), None);
+        assert_eq!(clock("4:05"), Some(245));
+        assert_eq!(clock("1:02:03"), Some(3723));
+        assert_eq!(clock("LIVE"), None);
+        assert_eq!(clock("SHORTS"), None);
+        assert_eq!(clock("1:-2"), None);
+        assert_eq!(clock("99999999:00:00"), None);
+    }
+
+    #[test]
+    fn reads_a_videos_tab() {
+        let listing = first(include_str!("fixtures/videos.json"), Tab::Videos, seen()).unwrap();
+        let ids: Vec<_> = listing
+            .observations
+            .iter()
+            .map(|o| o.video.id.as_str())
+            .collect();
+        assert_eq!(ids, ["vid-recent1", "vid-older2", "vid-older3"]);
+        let first = &listing.observations[0];
+        assert_eq!(first.title, "Recent & upcoming");
+        assert_eq!(first.duration, Some(754));
+        assert_eq!(
+            first.published,
+            Some(Published::Approximate {
+                ago: 3,
+                unit: TimeUnit::Day,
+                observed: seen()
+            })
+        );
+        assert_eq!(
+            first.thumbnails,
+            ["https://i.ytimg.com/vi/vid-recent1/hq720.jpg"]
+        );
+        // Uncertain dates stay unknown rather than guessed.
+        assert_eq!(listing.observations[2].published, None);
+        assert_eq!(
+            listing.next.as_ref().map(Token::as_str),
+            Some("videos-page-2")
+        );
+    }
+
+    #[test]
+    fn reads_a_shorts_tab() {
+        let listing = first(include_str!("fixtures/shorts.json"), Tab::Shorts, seen()).unwrap();
+        let short = &listing.observations[0];
+        assert_eq!(short.video, SourceId::youtube("vid-short1"));
+        assert_eq!(short.title, "A short");
+        assert_eq!(
+            short.thumbnails,
+            ["https://i.ytimg.com/vi/vid-short1/oardefault.jpg"]
+        );
+        assert!(listing.next.is_none());
+    }
+
+    #[test]
+    fn a_missing_tab_lists_nothing() {
+        let listing = first(include_str!("fixtures/no-live-tab.json"), Tab::Live, seen()).unwrap();
+        assert!(listing.observations.is_empty());
+        assert!(listing.next.is_none());
+    }
+
+    #[test]
+    fn rejects_unknown_items_and_unexpected_responses() {
+        let unknown = r#"{"onResponseReceivedActions": [{"appendContinuationItemsAction":
+            {"continuationItems": [{"richItemRenderer": {"content": {"videoRenderer": {}}}}]}}]}"#;
+        assert!(next(unknown, seen()).unwrap_err().contains("videoRenderer"));
+        assert!(first("{}", Tab::Videos, seen()).is_err());
+        assert!(first("<html>", Tab::Videos, seen()).is_err());
+    }
+}

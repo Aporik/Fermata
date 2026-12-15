@@ -768,3 +768,53 @@ fn attachment_conflicts_are_detected_before_any_move() {
     assert!(media.path().exists());
     assert!(attachments.iter().all(|file| file.path().exists()));
 }
+
+#[test]
+fn channel_order_is_validated_and_published_atomically() {
+    for step in [
+        Step::RevisionWritten,
+        Step::RevisionPublished,
+        Step::RecordWritten,
+        Step::RecordPublished,
+    ] {
+        let mut fixture = Fixture::new();
+        let dir = fixture.channel_dir();
+        let id = fixture.channel;
+        let order = TabOrder {
+            source: SourceId::youtube("UC-creator"),
+            tab: Tab::Videos,
+            videos: vec!["video".into()],
+        };
+        let edit = |channel: &mut Channel| channel.orders = vec![order.clone()];
+        let result = fixture
+            .archive
+            .update_channel(id, &mut fixture.workspace, |channel| {
+                edit(channel);
+                channel.orders[0].videos.push("video".into());
+            });
+        assert!(matches!(result, Err(Error::InvalidRecord { .. })));
+        fixture.archive.interrupt = Some(step);
+        assert!(
+            fixture
+                .archive
+                .update_channel(id, &mut fixture.workspace, edit)
+                .is_err()
+        );
+        let (_, channel) = read_record::<Channel>(&dir, id).unwrap().unwrap();
+        assert_eq!(
+            channel.orders.len(),
+            usize::from(step == Step::RecordPublished)
+        );
+        fixture.archive.interrupt = None;
+        indexed(
+            fixture
+                .archive
+                .update_channel(id, &mut fixture.workspace, edit),
+        );
+        assert_eq!(
+            fixture.workspace.channels().unwrap()[&id].record.orders,
+            [order]
+        );
+        assert_eq!(file_count(&dir.join("history")), 1);
+    }
+}

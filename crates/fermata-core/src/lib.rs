@@ -3,6 +3,7 @@
 pub mod archive;
 pub mod import;
 pub mod index;
+pub mod youtube;
 
 use serde::{Deserialize, Serialize};
 

@@ -37,7 +37,7 @@ impl Fields {
             title: self.title.or(lower.title),
             description: self.description.or(lower.description),
             published: match (self.published, lower.published) {
-                (Some(Published::Day { .. }), exact @ Some(Published::Exact { .. })) => exact,
+                (Some(a), Some(b)) if b.precision() > a.precision() => Some(b),
                 (first, second) => first.or(second),
             },
             duration: self.duration.or(lower.duration),
@@ -88,7 +88,7 @@ pub(super) struct Sources {
 }
 
 impl Sources {
-    /// An exact publication time beats a day. Otherwise the first value wins:
+    /// Prefer exact time, then day, then approximation. At equal precision the first value wins:
     ///
     /// 1. `.info.json`
     /// 2. `.description`
@@ -377,6 +377,15 @@ mod tests {
             ..Sources::default()
         };
         assert_eq!(sources.merge(Some(&existing)).published, existing.published);
+        existing.published = Some(Published::Approximate {
+            ago: 3,
+            unit: crate::archive::TimeUnit::Week,
+            observed: jiff::Timestamp::UNIX_EPOCH,
+        });
+        assert_eq!(
+            sources.merge(Some(&existing)).published,
+            sources.info.published
+        );
         sources.info = info_json(br#"{"timestamp":10}"#);
         assert_eq!(
             sources.merge(Some(&existing)).published,

@@ -43,14 +43,44 @@ const two = (n: number) => String(n).padStart(2, "0");
 export function published(value: Published | null) {
   if (!value) return "";
   if (value.precision === "day") return value.on;
+  if (value.precision === "approximate") {
+    if (value.unit === "unknown") return "";
+    const units = {
+      second: "초",
+      minute: "분",
+      hour: "시간",
+      day: "일",
+      week: "주",
+      month: "개월",
+      year: "년",
+    };
+    return `${value.observed.slice(0, 10)} 기준 약 ${value.ago}${units[value.unit]} 전`;
+  }
   const d = new Date(value.at);
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
 }
 
 // Keep date-only items on their calendar day and below known times on that day.
 export function byPublication(a: PlanEntry, b: PlanEntry) {
-  const key = (value: Published | null) =>
-    value?.precision === "exact" ? value.at.replace(/Z$/, "") : (value?.on ?? "");
+  const key = (value: Published | null) => {
+    if (!value) return "";
+    if (value.precision === "exact") return value.at.replace(/Z$/, "");
+    if (value.precision === "day") return value.on;
+    if (value.unit === "unknown") return "";
+    const seconds = {
+      second: 1,
+      minute: 60,
+      hour: 3600,
+      day: 86400,
+      week: 604800,
+      month: 2592000,
+      year: 31536000,
+    };
+    const estimate = new Date(
+      Date.parse(value.observed) - (value.ago + 0.5) * seconds[value.unit] * 1000,
+    );
+    return Number.isFinite(estimate.getTime()) ? estimate.toISOString().replace(/Z$/, "") : "";
+  };
   const left = key(a.published);
   const right = key(b.published);
   if (left !== right) return left < right ? 1 : -1;

@@ -32,7 +32,7 @@ use crate::index::{self, Workspace};
 
 pub use record::{
     ArchiveId, Attachment, AttachmentKind, Channel, ChannelId, ImportedFile, Item, ItemId,
-    Provider, Published, RecordError, SourceId, Version, VersionId,
+    Provider, Published, RecordError, SourceId, Tab, TabOrder, TimeUnit, Version, VersionId,
 };
 use record::{Marker, Record, parse, serialize};
 pub use scan::{Catalog, ChannelEntry, ItemEntry, Problem, ProblemKind};
@@ -240,6 +240,10 @@ impl Archive {
         let dir = self.root.join(&folder);
         ensure_dir(&dir)?;
         self.reached(Step::Folder)?;
+        channel.validate().map_err(|source| Error::InvalidRecord {
+            path: dir.join(Channel::FILE),
+            source,
+        })?;
         let previous = read_record::<Channel>(&dir, id)?.map(|(bytes, _)| bytes);
         self.publish_record(&dir, channel, previous)?;
 
@@ -247,6 +251,40 @@ impl Archive {
             self.catalog.channel_sources.insert(source.clone(), id);
         }
         let record = channel.clone();
+        self.catalog
+            .channels
+            .insert(id, ChannelEntry { folder, record });
+        Ok(self.index(workspace, |workspace, archive| {
+            workspace.save_channel(archive.id, &archive.catalog.channels[&id])
+        }))
+    }
+
+    /// Atomically replaces channel metadata without changing ownership or folder names.
+    pub fn update_channel(
+        &mut self,
+        id: ChannelId,
+        workspace: &mut Workspace,
+        edit: impl FnOnce(&mut Channel),
+    ) -> Result<Saved> {
+        let entry = self
+            .catalog
+            .channels
+            .get(&id)
+            .ok_or(Error::UnknownChannel(id))?;
+        self.verify_root()?;
+        let folder = entry.folder.clone();
+        let dir = self.root.join(&folder);
+        let (previous, mut record) =
+            read_record::<Channel>(&dir, id)?.ok_or_else(|| Error::Changed(dir.clone()))?;
+        edit(&mut record);
+        if record.id() != id || record.sources() != entry.record.sources() {
+            return Err(Error::Changed(dir));
+        }
+        record.validate().map_err(|source| Error::InvalidRecord {
+            path: dir.join(Channel::FILE),
+            source,
+        })?;
+        self.publish_record(&dir, &record, Some(previous))?;
         self.catalog
             .channels
             .insert(id, ChannelEntry { folder, record });

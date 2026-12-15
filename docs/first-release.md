@@ -34,12 +34,9 @@ The [import check](../tools/import-check/main.rs) imports yt-dlp-style downloads
 
 ## P05 · Collect a public channel catalog
 
-- [ ] Requires P02. Own `crates/fermata-core/src/youtube/catalog/` and `tools/catalog-check/`.
-- [ ] Index RSS results first and then page through InnerTube lists. Merge by external ID. Store metadata-only entries and observed changes. Keep exact dates when newer observations are approximate.
-- [ ] A recent item appears before the historical scan ends. A second pass preserves one identity per item.
-- [ ] Unit check. Replay overlapping pages, a renamed video, changed thumbnails, interrupted pagination, an empty last page, and uncertain dates.
-- [ ] Live check. Run the catalog tool on a small public channel. Compare the resulting list with visible source entries, restart mid-scan, and inspect the Archive history.
-- [ ] Performance check. Trace request categories on first and repeat scans. Fail on any per-video detail request or statistics-only request during list discovery.
+- [x] [Catalog collection](../crates/fermata-core/src/youtube/catalog/mod.rs) and [portable records](../crates/fermata-core/src/archive/record.rs) build on P02.
+- [x] `mise run check` covers [feed fallback, overlapping pages, revisions, interrupted scans and offline restore](../crates/fermata-core/src/youtube/catalog/tests.rs), [chronological ordering](../crates/fermata-core/src/youtube/catalog/order.rs) and [local attachment](../crates/fermata-core/src/import/tests/batch.rs).
+- [x] `mise run check:catalog` runs the [live check](../tools/catalog-check/main.rs) against KiCad. Inspect the newest entries, request categories and history. Restart after two pages, verify stable identities and exact times, then repeat without writes and reopen offline.
 
 ## P06 · Register and browse a channel
 

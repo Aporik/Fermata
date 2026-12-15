@@ -76,6 +76,23 @@ impl Marker {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tab {
+    Videos,
+    Shorts,
+    Live,
+}
+
+/// YouTube video IDs, newest first within a single listing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TabOrder {
+    pub source: SourceId,
+    pub tab: Tab,
+    pub videos: Vec<String>,
+}
+
 /// Contents of `channel.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -85,6 +102,8 @@ pub struct Channel {
     pub name: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     sources: Vec<SourceId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub orders: Vec<TabOrder>,
 }
 
 impl Channel {
@@ -94,6 +113,7 @@ impl Channel {
             id: ChannelId::generate(),
             name: name.into(),
             sources,
+            orders: Vec::new(),
         }
     }
 
@@ -124,6 +144,8 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub thumbnails: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discovered: Option<Timestamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     source: Option<SourceId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     versions: Vec<Version>,
@@ -147,6 +169,7 @@ impl Item {
             published: None,
             duration: None,
             thumbnails: Vec::new(),
+            discovered: None,
             source,
             versions: Vec::new(),
             representative: None,
@@ -210,6 +233,38 @@ pub enum Published {
         #[cfg_attr(feature = "specta", specta(type = String))]
         on: Date,
     },
+    /// Relative text such as `3 weeks ago`, read at `observed`.
+    Approximate {
+        ago: u32,
+        unit: TimeUnit,
+        #[cfg_attr(feature = "specta", specta(type = String))]
+        observed: Timestamp,
+    },
+}
+
+/// Ordered from finest to coarsest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "lowercase")]
+pub enum TimeUnit {
+    Second,
+    Minute,
+    Hour,
+    Day,
+    Week,
+    Month,
+    Year,
+    Unknown,
+}
+
+impl Published {
+    pub(crate) fn precision(&self) -> u8 {
+        match self {
+            Self::Exact { .. } => 2,
+            Self::Day { .. } => 1,
+            Self::Approximate { .. } => 0,
+        }
+    }
 }
 
 /// A file kept beside `item.json`.
@@ -304,6 +359,8 @@ impl From<Format> for u32 {
 
 #[derive(Debug, thiserror::Error)]
 pub enum RecordError {
+    #[error("invalid channel tab order")]
+    TabOrder,
     #[error(transparent)]
     Json(#[from] serde_json::Error),
     #[error("media versions and the representative are inconsistent")]
@@ -336,6 +393,24 @@ impl Record for Marker {
 impl Record for Channel {
     type Id = ChannelId;
     const FILE: &str = "channel.json";
+
+    fn validate(&self) -> Result<(), RecordError> {
+        let mut tabs = BTreeSet::new();
+        for order in &self.orders {
+            let mut ids = BTreeSet::new();
+            if !self.sources.contains(&order.source)
+                || !tabs.insert((&order.source, order.tab))
+                || order.videos.is_empty()
+                || order
+                    .videos
+                    .iter()
+                    .any(|id| id.is_empty() || !ids.insert(id))
+            {
+                return Err(RecordError::TabOrder);
+            }
+        }
+        Ok(())
+    }
 
     fn id(&self) -> ChannelId {
         self.id
