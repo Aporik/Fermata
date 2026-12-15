@@ -26,14 +26,11 @@ The [channel screen](../src/ui/channel-screen.tsx) accepts a [fixture](../src/pr
 
 After changing the [Rust commands](../src-tauri/src/ipc/mod.rs), run `mise run bindings` and commit the [generated types](../src/desktop/bindings.ts). `check:desktop` checks for drift.
 
-## P04 · Import a local file
+## P04 · Import local files
 
-- [ ] Requires P02 and P03. Own `src/import/`, `crates/fermata-core/src/import/`, and `src-tauri/src/media/`.
-- [ ] Create a named local channel, copy in a supported file, and publish MKV or MKA with a representative version. Keep the source intact. Allow an existing YouTube ID when known.
-- [ ] An imported item opens in the external player without a network connection.
-- [ ] Unit check. Cover source collisions, duplicate external IDs, unsupported inputs, and cancellation. Fail, rather than skip, when the media tool is missing. Verify that a debug build refuses any Archive other than `FERMATA_ARCHIVE`.
-- [ ] Live check. Import video and audio to a disposable Archive, cancel a second import, and restart. Play completed files and compare original hashes.
-- [ ] Performance check. Inspect the media tool trace. Fail if a compatible stream is re-encoded even once. Record bytes written and elapsed time.
+An [import plan](../crates/fermata-core/src/import/plan.rs) reads picked files and folders, matches [sidecars](../crates/fermata-core/src/import/sidecar.rs), reads [metadata](../crates/fermata-core/src/import/metadata.rs), and groups entries by channel. A [batch](../crates/fermata-core/src/import/batch.rs) runs each entry through the [import](../crates/fermata-core/src/import/mod.rs), which copies streams with ffmpeg, keeps sidecars that hold [something new](../crates/fermata-core/src/import/same.rs), and publishes MKV or MKA with its attachments. The [tests](../crates/fermata-core/src/import/tests/mod.rs) need `ffmpeg` and `ffprobe` in `PATH` and fail without them. The [import screen](../src/import/import-screen.tsx) plans, retargets groups, and runs one batch through the [desktop commands](../src-tauri/src/media/mod.rs). A [debug build](../src-tauri/src/media/library.rs) refuses any Archive other than `FERMATA_ARCHIVE`. `dev:ui` shows the screen with `?variant=import`, `import-stalls`, `import-fails`, `import-empty`, or `import-missing-tool`.
+
+The [import check](../tools/import-check/main.rs) imports yt-dlp-style downloads, plain files, and duplicates on a disposable folder and traces every ffmpeg run. Run it with `node tools/dev/run.mjs core run --release -p fermata-core --example import-check -- run <empty folder>`, or `hash <empty folder>` to time hashing on a large file. Results are on the P04 pull request.
 
 ## P05 · Collect a public channel catalog
 

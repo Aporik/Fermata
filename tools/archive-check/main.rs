@@ -68,12 +68,12 @@ fn write_until_killed(root: &Path, database: &Path) -> Result {
         fs::write(media.path(), b"payload")?;
         let title = format!("update {number}");
         indexed(
-            archive.update_item(updated, Some(&media), &mut workspace, |item| {
+            archive.update_item(updated, Some(&media), &[], &mut workspace, |item| {
                 item.title = title;
             })?,
         )?;
         let item = Item::new("created", None);
-        indexed(archive.create_item(channel, &item, None, &mut workspace)?)?;
+        indexed(archive.create_item(channel, &item, None, &[], &mut workspace)?)?;
     }
     Ok(())
 }
@@ -87,7 +87,7 @@ fn kill(rounds: u64) -> Result {
     let channel = Channel::new("Creator", vec![]);
     let item = Item::new("update", None);
     indexed(archive.create_channel(&channel, &mut workspace)?)?;
-    indexed(archive.create_item(channel.id(), &item, None, &mut workspace)?)?;
+    indexed(archive.create_item(channel.id(), &item, None, &[], &mut workspace)?)?;
     workspace.set_setting("theme", "dark")?;
     drop((archive, workspace));
 
@@ -162,7 +162,13 @@ fn scan(counts: &[usize]) -> Result {
             let media = archive.stage_media(MediaKind::Video)?;
             fs::hard_link(&source, media.path())?;
             let item = Item::new(format!("Item {number}"), None);
-            indexed(archive.create_item(channel.id(), &item, Some(&media), &mut workspace)?)?;
+            indexed(archive.create_item(
+                channel.id(),
+                &item,
+                Some(&media),
+                &[],
+                &mut workspace,
+            )?)?;
         }
 
         let idle = bytes_read()?;

@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
+use jiff::Timestamp;
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uuid::Uuid;
 
@@ -11,6 +13,8 @@ macro_rules! permanent_ids {
         #[derive(
             Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
         )]
+        #[cfg_attr(feature = "specta", derive(specta::Type))]
+        #[cfg_attr(feature = "specta", specta(transparent))]
         #[serde(transparent)]
         pub struct $name(Uuid);
 
@@ -32,6 +36,7 @@ permanent_ids! { ArchiveId ChannelId ItemId VersionId }
 
 /// Identity assigned by a provider. Used for deduplication, never as a Fermata ID.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(deny_unknown_fields)]
 pub struct SourceId {
     pub provider: Provider,
@@ -48,6 +53,7 @@ impl SourceId {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
 pub enum Provider {
     Youtube,
@@ -108,11 +114,27 @@ pub struct Item {
     id: ItemId,
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published: Option<Published>,
+    /// Whole seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration: Option<u32>,
+    /// Every distinct URL observed, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub thumbnails: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     source: Option<SourceId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     versions: Vec<Version>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     representative: Option<VersionId>,
+    /// Files in the item folder other than media and records.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    attachments: Vec<Attachment>,
+    /// The local files that versions were copied from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub imports: Vec<ImportedFile>,
 }
 
 impl Item {
@@ -121,9 +143,15 @@ impl Item {
             format: Format,
             id: ItemId::generate(),
             title: title.into(),
+            description: None,
+            published: None,
+            duration: None,
+            thumbnails: Vec::new(),
             source,
             versions: Vec::new(),
             representative: None,
+            attachments: Vec::new(),
+            imports: Vec::new(),
         }
     }
 
@@ -140,8 +168,16 @@ impl Item {
         &self.versions
     }
 
-    pub fn representative(&self) -> Option<VersionId> {
-        self.representative
+    pub fn representative(&self) -> Option<Version> {
+        let id = self.representative?;
+        self.versions
+            .iter()
+            .copied()
+            .find(|version| version.id == id)
+    }
+
+    pub fn attachments(&self) -> &[Attachment] {
+        &self.attachments
     }
 
     /// The first version becomes the representative. Later ones never replace it.
@@ -151,6 +187,84 @@ impl Item {
         }
         self.representative.get_or_insert(version.id);
     }
+
+    pub(super) fn add_attachment(&mut self, attachment: &Attachment) {
+        if !self.attachments.contains(attachment) {
+            self.attachments.push(attachment.clone());
+        }
+    }
+}
+
+/// When the provider published an item, only as precisely as a source stated it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(tag = "precision", rename_all = "lowercase", deny_unknown_fields)]
+pub enum Published {
+    /// RFC 3339 in UTC, such as `2023-11-14T22:13:20Z`.
+    Exact {
+        #[cfg_attr(feature = "specta", specta(type = String))]
+        at: Timestamp,
+    },
+    /// A calendar day without a time, such as yt-dlp's `upload_date`, written `2023-11-14`.
+    Day {
+        #[cfg_attr(feature = "specta", specta(type = String))]
+        on: Date,
+    },
+}
+
+/// A file kept beside `item.json`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Attachment {
+    /// Name in the item folder.
+    pub file: String,
+    pub kind: AttachmentKind,
+}
+
+impl Attachment {
+    /// A plain file name that cannot replace a record, a media version, or the history folder.
+    pub fn is_valid_name(name: &str) -> bool {
+        let lower = name.to_ascii_lowercase();
+        let reserved = [Item::FILE, Channel::FILE, Marker::FILE, "history"];
+        !name.is_empty()
+            && name.len() <= 255
+            && !name.starts_with('.')
+            && !name.ends_with(['.', ' '])
+            && !lower.ends_with(".tmp")
+            && !lower.ends_with(".mkv")
+            && !lower.ends_with(".mka")
+            && !reserved.contains(&lower.as_str())
+            && !name
+                .chars()
+                .any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c))
+    }
+}
+
+/// What an attachment holds. Named after yt-dlp's output files.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum AttachmentKind {
+    /// A provider's metadata as yt-dlp wrote it, kept unchanged.
+    Info,
+    Description,
+    Thumbnail,
+    /// Subtitles or lyrics, with the language from the file name when it had one.
+    Subtitles(Option<String>),
+    LiveChat,
+    Annotations,
+}
+
+/// The local file that a version was copied from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportedFile {
+    pub version: VersionId,
+    /// File name without its folder.
+    pub name: String,
+    pub size: u64,
+    /// Lowercase hex.
+    pub sha256: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -194,6 +308,8 @@ pub enum RecordError {
     Json(#[from] serde_json::Error),
     #[error("media versions and the representative are inconsistent")]
     Versions,
+    #[error("attachment names are invalid or repeated")]
+    Attachments,
 }
 
 /// A JSON file that holds the permanent ID of its folder.
@@ -240,10 +356,19 @@ impl Record for Item {
             Some(id) => ids.contains(&id),
             None => ids.is_empty(),
         };
-        if ids.len() == self.versions.len() && representative_exists {
+        if ids.len() != self.versions.len() || !representative_exists {
+            return Err(RecordError::Versions);
+        }
+        let names: BTreeSet<_> = self
+            .attachments
+            .iter()
+            .map(|a| a.file.to_ascii_lowercase())
+            .collect();
+        let valid = names.iter().all(|name| Attachment::is_valid_name(name));
+        if valid && names.len() == self.attachments.len() {
             Ok(())
         } else {
-            Err(RecordError::Versions)
+            Err(RecordError::Attachments)
         }
     }
 }

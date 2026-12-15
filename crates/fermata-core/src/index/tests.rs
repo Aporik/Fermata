@@ -17,7 +17,7 @@ fn a_workspace_indexes_one_archive_and_keeps_settings_apart() {
     let item = Item::new("Video", None);
     for result in [
         first.create_channel(&channel, &mut workspace),
-        first.create_item(channel.id(), &item, None, &mut workspace),
+        first.create_item(channel.id(), &item, None, &[], &mut workspace),
     ] {
         assert!(matches!(result, Ok(Saved::Indexed)));
     }

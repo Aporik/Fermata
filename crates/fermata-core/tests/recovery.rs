@@ -73,7 +73,7 @@ fn an_archive_recovers_its_index_and_moves_between_workspaces() {
     let media = archive.stage_media(MediaKind::Video).unwrap();
     fs::write(media.path(), PAYLOAD).unwrap();
     let item = Item::new("Saved", Some(SourceId::youtube("video")));
-    let saved = archive.create_item(first.id(), &item, Some(&media), &mut workspace);
+    let saved = archive.create_item(first.id(), &item, Some(&media), &[], &mut workspace);
     assert!(matches!(saved, Ok(Saved::IndexStale(_))), "{saved:?}");
     assert!(workspace.items().unwrap().is_empty());
     blocker.execute_batch("ROLLBACK").unwrap();
@@ -89,7 +89,7 @@ fn an_archive_recovers_its_index_and_moves_between_workspaces() {
         assert_eq!(owner(&workspace, item.id()), first.id());
     }
     indexed(
-        archive.update_item(item.id(), None, &mut workspace, |item| {
+        archive.update_item(item.id(), None, &[], &mut workspace, |item| {
             item.title = "Renamed".into();
         }),
     );

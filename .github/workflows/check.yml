@@ -32,6 +32,8 @@ jobs:
         with:
           version: 2026.12.7
       - run: mise run setup
+      # Import tests run ffmpeg and ffprobe, and fail without them.
+      - run: choco install ffmpeg --no-progress -y
       - run: mise run check
       - if: steps.scope.outputs.full == 'true'
         run: mise run check:desktop

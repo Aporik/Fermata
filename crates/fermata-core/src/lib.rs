@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod archive;
+pub mod import;
 pub mod index;
 
 use serde::{Deserialize, Serialize};

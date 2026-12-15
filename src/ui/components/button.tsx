@@ -50,29 +50,39 @@ export function IconButton(
       active?: boolean;
     },
 ) {
-  const rest = omit(props, "variant", "size", "icon", "shape", "active");
+  const rest = omit(props, "variant", "size", "icon", "shape", "active", "disabled");
+  const button = (trigger: JSX.IntrinsicElements["button"]) => (
+    <button
+      {...trigger}
+      type="button"
+      disabled={props.disabled}
+      class={styles.button}
+      data-variant={props.variant ?? "ghost"}
+      data-size={props.size ?? "md"}
+      data-shape={props.shape ?? "circle"}
+      data-active={props.active ? "" : undefined}
+      data-tone={props.active ? "info" : props.variant === "danger" ? "danger" : undefined}
+      aria-label={props.label}
+    >
+      <Icon
+        name={props.icon}
+        size={props.size === "xs" ? 14 : iconSizes[props.shape ?? "circle"]}
+      />
+    </button>
+  );
   return (
-    <Tooltip
-      {...rest}
-      render={(trigger) => (
-        <button
-          {...trigger}
-          type="button"
-          class={styles.button}
-          data-variant={props.variant ?? "ghost"}
-          data-size={props.size ?? "md"}
-          data-shape={props.shape ?? "circle"}
-          data-active={props.active ? "" : undefined}
-          data-tone={props.active ? "info" : props.variant === "danger" ? "danger" : undefined}
-          aria-label={props.label}
-        >
-          <Icon
-            name={props.icon}
-            size={props.size === "xs" ? 14 : iconSizes[props.shape ?? "circle"]}
-          />
-        </button>
-      )}
-    />
+    <Show when={props.disabled} fallback={<Tooltip {...rest} render={button} />}>
+      <Tooltip
+        label={props.label}
+        keys={props.keys}
+        side={props.side}
+        render={(trigger) => (
+          <span {...trigger} class={styles.disabledTrigger}>
+            {button({})}
+          </span>
+        )}
+      />
+    </Show>
   );
 }
 

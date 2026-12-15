@@ -1,0 +1,421 @@
+//! The ffmpeg boundary. Everything here starts a process or parses its output.
+
+use std::collections::BTreeMap;
+use std::env;
+use std::ffi::OsStr;
+use std::io::{self, BufRead, BufReader, ErrorKind, Read};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdout, Command, Stdio};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use serde::Deserialize;
+
+use super::ImportError;
+use crate::MediaKind;
+
+/// The ffmpeg programs that every import runs.
+#[derive(Clone, Debug)]
+pub struct MediaTool {
+    pub(super) ffmpeg: PathBuf,
+    ffprobe: PathBuf,
+}
+
+impl MediaTool {
+    /// Finds `ffmpeg` and `ffprobe` in the folders of `PATH`.
+    pub fn from_env() -> Result<Self, ImportError> {
+        Self::find(&env::var_os("PATH").unwrap_or_default())
+    }
+
+    /// Finds both programs in a list of folders written like `PATH`.
+    pub fn find(folders: &OsStr) -> Result<Self, ImportError> {
+        let locate = |name: &'static str| {
+            let file = format!("{name}{}", env::consts::EXE_SUFFIX);
+            env::split_paths(folders)
+                .filter(|folder| folder.is_absolute())
+                .map(|folder| folder.join(&file))
+                .find(|path| path.is_file())
+                .ok_or(ImportError::MissingTool(name))
+        };
+        Ok(Self {
+            ffmpeg: locate("ffmpeg")?,
+            ffprobe: locate("ffprobe")?,
+        })
+    }
+
+    /// Reads the streams of `source`. A file without audio or video is unsupported.
+    pub fn probe(&self, source: &Path) -> Result<Probe, ImportError> {
+        let output = command(&self.ffprobe)
+            .args([
+                "-v",
+                "error",
+                "-print_format",
+                "json",
+                "-show_streams",
+                "-show_format",
+            ])
+            .arg("-i")
+            .arg(source)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|error| spawn_error("ffprobe", error))?;
+        let unsupported = || ImportError::Unsupported(source.to_owned());
+        if !output.status.success() {
+            return Err(unsupported());
+        }
+        let raw: RawProbe = serde_json::from_slice(&output.stdout).map_err(|_| unsupported())?;
+        Probe::new(raw).ok_or_else(unsupported)
+    }
+
+    /// Starts copying `source` into a new Matroska file, and each attached picture into its own
+    /// file. Every output is a stream copy.
+    pub(super) fn remux(
+        &self,
+        source: &Path,
+        probe: &Probe,
+        target: &Path,
+        pictures: &[(&Stream, &Path)],
+    ) -> Result<Remux, ImportError> {
+        let mut command = command(&self.ffmpeg);
+        command
+            .args([
+                "-nostdin",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-nostats",
+                "-n",
+            ])
+            .args(["-progress", "pipe:1", "-stats_period", "0.25"])
+            .arg("-i")
+            .arg(source);
+        for stream in probe.copied() {
+            command.arg("-map").arg(format!("0:{}", stream.index));
+        }
+        command.args(["-c", "copy", "-f", "matroska"]).arg(target);
+        for (stream, path) in pictures {
+            command
+                .arg("-map")
+                .arg(format!("0:{}", stream.index))
+                .args([
+                    "-c",
+                    "copy",
+                    "-frames:v",
+                    "1",
+                    "-update",
+                    "1",
+                    "-f",
+                    "image2",
+                ])
+                .arg(path);
+        }
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command
+            .spawn()
+            .map_err(|error| spawn_error("ffmpeg", error))?;
+        let positions = read_positions(child.stdout.take().expect("stdout is piped"));
+        let mut stderr = child.stderr.take().expect("stderr is piped");
+        let errors = thread::spawn(move || {
+            let mut text = String::new();
+            let _ = stderr.read_to_string(&mut text);
+            text
+        });
+        Ok(Remux {
+            child,
+            positions,
+            errors: Some(errors),
+        })
+    }
+
+    /// The text of a WebVTT or SubRip stream, copied without conversion.
+    pub(super) fn subtitle_text(
+        &self,
+        source: &Path,
+        stream: &Stream,
+    ) -> Result<String, ImportError> {
+        let format = match stream.codec.as_deref() {
+            Some("webvtt") => "webvtt",
+            _ => "srt",
+        };
+        let output = command(&self.ffmpeg)
+            .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-i"])
+            .arg(source)
+            .args([
+                "-map",
+                &format!("0:{}", stream.index),
+                "-c",
+                "copy",
+                "-f",
+                format,
+                "-",
+            ])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|error| spawn_error("ffmpeg", error))?;
+        if output.status.success() {
+            Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        } else {
+            let errors = String::from_utf8_lossy(&output.stderr);
+            Err(ImportError::Remux(errors.trim().to_owned()))
+        }
+    }
+}
+
+/// Subtitle codecs that Matroska holds as they are. Others, such as MP4's `mov_text`, stay in the
+/// source.
+const MATROSKA_SUBTITLES: [&str; 8] = [
+    "subrip",
+    "ass",
+    "ssa",
+    "webvtt",
+    "text",
+    "dvd_subtitle",
+    "hdmv_pgs_subtitle",
+    "dvb_subtitle",
+];
+
+/// Attached picture codecs and the extension of the file that holds one packet as it is.
+const PICTURES: [(&str, &str); 5] = [
+    ("mjpeg", "jpg"),
+    ("png", "png"),
+    ("webp", "webp"),
+    ("bmp", "bmp"),
+    ("gif", "gif"),
+];
+
+/// What ffprobe found in a supported file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Probe {
+    pub kind: MediaKind,
+    pub streams: Vec<Stream>,
+    pub duration: Option<Duration>,
+    /// Container tags, then the tags of each stream, with lowercase keys.
+    pub tags: Vec<(String, String)>,
+}
+
+impl Probe {
+    fn new(raw: RawProbe) -> Option<Self> {
+        let format = raw.format.unwrap_or_default();
+        let mut tags = lowercase(format.tags);
+        for stream in &raw.streams {
+            tags.extend(lowercase(stream.tags.clone()));
+        }
+        let streams: Vec<Stream> = raw.streams.into_iter().map(Stream::from).collect();
+        let has = |kind| streams.iter().any(|stream| stream.kind == kind);
+        let kind = if has(StreamKind::Video) {
+            MediaKind::Video
+        } else if has(StreamKind::Audio) {
+            MediaKind::Audio
+        } else {
+            return None;
+        };
+        let duration = format
+            .duration
+            .and_then(|seconds| seconds.parse::<f64>().ok())
+            .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok());
+        Some(Self {
+            kind,
+            streams,
+            duration,
+            tags,
+        })
+    }
+
+    /// The streams that the Matroska copy keeps: video, audio, attachments, and the subtitles that
+    /// Matroska holds. Attached pictures become files instead. Data streams stay behind.
+    pub fn copied(&self) -> impl Iterator<Item = &Stream> {
+        self.streams.iter().filter(|stream| match stream.kind {
+            StreamKind::Video | StreamKind::Audio | StreamKind::Attachment => true,
+            StreamKind::Subtitle => stream
+                .codec
+                .as_deref()
+                .is_some_and(|codec| MATROSKA_SUBTITLES.contains(&codec)),
+            StreamKind::Picture | StreamKind::Other => false,
+        })
+    }
+
+    /// Attached pictures that can be saved as image files, with the extension of each.
+    pub fn pictures(&self) -> impl Iterator<Item = (&Stream, &'static str)> {
+        self.streams
+            .iter()
+            .filter(|stream| stream.kind == StreamKind::Picture)
+            .filter_map(|stream| {
+                let codec = stream.codec.as_deref()?;
+                let (_, extension) = PICTURES.iter().find(|(name, _)| *name == codec)?;
+                Some((stream, *extension))
+            })
+    }
+
+    /// The first value of a tag, in the container or any stream.
+    pub fn tag(&self, key: &str) -> Option<&str> {
+        self.tags
+            .iter()
+            .find(|(name, value)| name == key && !value.trim().is_empty())
+            .map(|(_, value)| value.as_str())
+    }
+}
+
+fn lowercase(tags: BTreeMap<String, String>) -> Vec<(String, String)> {
+    tags.into_iter()
+        .map(|(key, value)| (key.to_lowercase(), value))
+        .collect()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stream {
+    /// Position in the source file.
+    pub index: u32,
+    pub kind: StreamKind,
+    pub codec: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StreamKind {
+    Video,
+    Audio,
+    /// A still image attached to the file, such as cover art.
+    Picture,
+    Subtitle,
+    /// A file inside a Matroska container, such as a font.
+    Attachment,
+    Other,
+}
+
+impl From<RawStream> for Stream {
+    fn from(raw: RawStream) -> Self {
+        let kind = match raw.codec_type.as_deref() {
+            Some("video") if raw.disposition.attached_pic != 0 => StreamKind::Picture,
+            Some("video") => StreamKind::Video,
+            Some("audio") => StreamKind::Audio,
+            Some("subtitle") => StreamKind::Subtitle,
+            Some("attachment") => StreamKind::Attachment,
+            _ => StreamKind::Other,
+        };
+        Self {
+            index: raw.index,
+            kind,
+            codec: raw.codec_name,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct RawProbe {
+    #[serde(default)]
+    streams: Vec<RawStream>,
+    format: Option<RawFormat>,
+}
+
+#[derive(Deserialize)]
+struct RawStream {
+    index: u32,
+    codec_type: Option<String>,
+    codec_name: Option<String>,
+    #[serde(default)]
+    disposition: Disposition,
+    #[serde(default)]
+    tags: BTreeMap<String, String>,
+}
+
+#[derive(Default, Deserialize)]
+struct Disposition {
+    #[serde(default)]
+    attached_pic: u8,
+}
+
+#[derive(Default, Deserialize)]
+struct RawFormat {
+    duration: Option<String>,
+    #[serde(default)]
+    tags: BTreeMap<String, String>,
+}
+
+/// A running ffmpeg copy. Dropping it stops ffmpeg.
+pub(super) struct Remux {
+    child: Child,
+    positions: Receiver<Duration>,
+    errors: Option<JoinHandle<String>>,
+}
+
+pub(super) enum Event {
+    Position(Duration),
+    Idle,
+    Ended,
+}
+
+impl Remux {
+    pub(super) fn next(&self, wait: Duration) -> Event {
+        match self.positions.recv_timeout(wait) {
+            Ok(position) => Event::Position(position),
+            Err(RecvTimeoutError::Timeout) => Event::Idle,
+            Err(RecvTimeoutError::Disconnected) => Event::Ended,
+        }
+    }
+
+    /// Waits for ffmpeg to exit and reports its error output when it fails.
+    pub(super) fn finish(mut self) -> Result<(), ImportError> {
+        let status = self
+            .child
+            .wait()
+            .map_err(|error| ImportError::Remux(error.to_string()))?;
+        let errors = self
+            .errors
+            .take()
+            .and_then(|errors| errors.join().ok())
+            .unwrap_or_default();
+        if status.success() {
+            Ok(())
+        } else {
+            Err(ImportError::Remux(format!("{status}: {}", errors.trim())))
+        }
+    }
+}
+
+impl Drop for Remux {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Parses `-progress` output, which reports the copied position as `out_time_us`.
+fn read_positions(stdout: ChildStdout) -> Receiver<Duration> {
+    let (send, receive) = mpsc::channel();
+    thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            let position = line
+                .strip_prefix("out_time_us=")
+                .and_then(|micros| micros.parse::<u64>().ok());
+            if let Some(micros) = position
+                && send.send(Duration::from_micros(micros)).is_err()
+            {
+                break;
+            }
+        }
+    });
+    receive
+}
+
+fn command(program: &Path) -> Command {
+    let mut command = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
+fn spawn_error(name: &'static str, error: io::Error) -> ImportError {
+    if error.kind() == ErrorKind::NotFound {
+        ImportError::MissingTool(name)
+    } else {
+        ImportError::Remux(format!("{name}: {error}"))
+    }
+}

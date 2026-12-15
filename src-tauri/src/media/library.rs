@@ -1,0 +1,157 @@
+use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, MutexGuard};
+
+use fermata_core::archive::{self, Archive};
+use fermata_core::import::{Batch, Cancel, EntryId, ImportError, Importer, MediaTool};
+use fermata_core::index::Workspace;
+
+/// Development builds open only this Archive, so they never touch a real one by accident.
+const ARCHIVE_VARIABLE: &str = "FERMATA_ARCHIVE";
+/// Replaces the app's local data folder as the home of Workspaces, such as in development.
+const WORKSPACE_VARIABLE: &str = "FERMATA_WORKSPACE";
+
+/// The Archive this window works on, and the import batches running against it.
+pub struct Library {
+    pub archive: Mutex<Archive>,
+    pub workspace: Mutex<Workspace>,
+    pub importer: Result<Importer, ImportError>,
+    batches: Mutex<HashMap<u32, Cancels>>,
+    next_batch: AtomicU32,
+}
+
+/// Stops a whole batch, or one entry of it.
+struct Cancels {
+    batch: Cancel,
+    entries: HashMap<EntryId, Cancel>,
+}
+
+impl Library {
+    /// Opens the Archive at `FERMATA_ARCHIVE`, or creates one in an empty folder there.
+    #[cfg_attr(test, expect(dead_code, reason = "only the app calls it"))]
+    pub fn open(app_data: &Path) -> Result<Self, String> {
+        let variable = std::env::var_os(ARCHIVE_VARIABLE);
+        let root = variable
+            .as_deref()
+            .ok_or(format!("{ARCHIVE_VARIABLE} is not set"))?;
+        let workspaces = std::env::var_os(WORKSPACE_VARIABLE)
+            .map_or_else(|| app_data.join("workspaces"), PathBuf::from);
+        Self::open_at(Path::new(root), variable.as_deref(), &workspaces)
+    }
+
+    fn open_at(root: &Path, permitted: Option<&OsStr>, workspaces: &Path) -> Result<Self, String> {
+        check_root(root, permitted)?;
+        let archive = match Archive::open(root) {
+            Err(archive::Error::NotAnArchive(_)) => Archive::create(root),
+            Err(archive::Error::Io { path, source })
+                if cfg!(debug_assertions)
+                    && source.kind() == std::io::ErrorKind::NotFound
+                    && path == std::path::absolute(root).map_err(|error| error.to_string())? =>
+            {
+                fs::create_dir_all(root).map_err(|error| error.to_string())?;
+                Archive::create(root)
+            }
+            result => result,
+        }
+        .map_err(|error| error.to_string())?;
+        // The Workspace mirrors one Archive, so each Archive gets its own.
+        fs::create_dir_all(workspaces).map_err(|error| error.to_string())?;
+        let workspace = Workspace::open(workspaces.join(format!("{}.sqlite", archive.id())))
+            .map_err(|error| error.to_string())?;
+        Ok(Self {
+            archive: Mutex::new(archive),
+            workspace: Mutex::new(workspace),
+            importer: MediaTool::from_env().map(Importer::new),
+            batches: Mutex::default(),
+            next_batch: AtomicU32::new(1),
+        })
+    }
+
+    pub fn start_batch(&self, batch: &Batch) -> u32 {
+        let id = self.next_batch.fetch_add(1, Ordering::Relaxed);
+        let cancels = Cancels {
+            batch: batch.cancel().clone(),
+            entries: batch
+                .jobs()
+                .map(|(entry, cancel)| (entry, cancel.clone()))
+                .collect(),
+        };
+        lock(&self.batches).insert(id, cancels);
+        id
+    }
+
+    pub fn end_batch(&self, id: u32) {
+        lock(&self.batches).remove(&id);
+    }
+
+    pub fn cancel(&self, batch: u32, entry: Option<EntryId>) {
+        let batches = lock(&self.batches);
+        let Some(cancels) = batches.get(&batch) else {
+            return;
+        };
+        let cancel = match entry {
+            None => Some(&cancels.batch),
+            Some(entry) => cancels.entries.get(&entry),
+        };
+        if let Some(cancel) = cancel {
+            cancel.cancel();
+        }
+    }
+}
+
+/// A debug build refuses every root except the one that `FERMATA_ARCHIVE` names.
+fn check_root(root: &Path, permitted: Option<&OsStr>) -> Result<(), String> {
+    if !cfg!(debug_assertions) {
+        return Ok(());
+    }
+    let absolute = |path: &Path| std::path::absolute(path).ok();
+    match permitted {
+        Some(permitted) if absolute(root) == absolute(Path::new(permitted)) => Ok(()),
+        _ => Err(format!(
+            "development builds open only the Archive in {ARCHIVE_VARIABLE}, not {}",
+            root.display()
+        )),
+    }
+}
+
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().expect("mutex poisoned")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fresh_checkout_creates_the_permitted_development_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("dev/archive");
+        let library = Library::open_at(
+            &root,
+            Some(root.as_os_str()),
+            &dir.path().join("workspaces"),
+        )
+        .unwrap();
+        assert!(root.join("archive.json").is_file());
+        assert!(lock(&library.archive).catalog().items.is_empty());
+    }
+
+    #[test]
+    fn a_debug_build_refuses_an_archive_other_than_fermata_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let permitted = dir.path().join("disposable");
+        let other = dir.path().join("real");
+        fs::create_dir(&permitted).unwrap();
+        fs::create_dir(&other).unwrap();
+
+        for refused in [Some(permitted.as_os_str()), None] {
+            assert!(Library::open_at(&other, refused, dir.path()).is_err());
+        }
+        assert_eq!(fs::read_dir(&other).unwrap().count(), 0);
+        let library = Library::open_at(&permitted, Some(permitted.as_os_str()), dir.path());
+        assert!(library.is_ok());
+    }
+}
