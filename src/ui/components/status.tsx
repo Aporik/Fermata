@@ -1,3 +1,4 @@
+import { Show } from "solid-js";
 import type { IconName } from "./icon";
 import { Icon } from "./icon";
 import styles from "./status.module.css";
@@ -5,6 +6,11 @@ import styles from "./status.module.css";
 export type Tone = "live" | "danger" | "warning" | "success" | "info" | "progress" | "neutral";
 
 export const statuses = {
+  ready: { tone: "success", icon: "add", label: "새 항목" },
+  attach: { tone: "info", icon: "link", label: "항목에 연결" },
+  unassigned: { tone: "warning", icon: "warning", label: "채널 미지정" },
+  cancelled: { tone: "neutral", icon: "close", label: "취소" },
+  importing: { tone: "progress", icon: "loading", label: "가져오는 중" },
   live: { label: "라이브", icon: "record", tone: "live" },
   recording: { label: "녹화 중", icon: "record", tone: "live" },
   scheduled: { label: "예정", icon: "calendar", tone: "info" },
@@ -19,11 +25,23 @@ export const statuses = {
 
 export type Status = keyof typeof statuses;
 
-export function StatusChip(props: { status: Status }) {
+export function StatusChip(props: {
+  status: Status;
+  count?: number;
+  label?: string;
+  pill?: boolean;
+}) {
   return (
-    <span class={styles.chip} data-tone={statuses[props.status].tone}>
-      <Icon name={statuses[props.status].icon} size={14} />
-      {statuses[props.status].label}
-    </span>
+    <Show when={props.count !== 0}>
+      <span
+        class={styles.chip}
+        data-pill={props.pill ? "" : undefined}
+        data-tone={statuses[props.status].tone}
+      >
+        <Icon name={statuses[props.status].icon} size={14} />
+        {props.label ?? statuses[props.status].label}
+        {props.count === undefined ? "" : " " + props.count}
+      </span>
+    </Show>
   );
 }

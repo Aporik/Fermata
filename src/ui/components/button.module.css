@@ -48,7 +48,7 @@
     aspect-ratio: auto;
   }
 
-  &:active:not([aria-disabled="true"]) {
+  &:enabled:active:not([aria-disabled="true"]) {
     scale: var(--press-scale);
   }
 
@@ -146,7 +146,7 @@
   background: color-mix(in oklch, var(--tone) 22%, var(--float-solid));
 }
 
-.button[data-pending] {
+.button:is([data-pending], [aria-busy="true"]) {
   color: transparent;
 
   &::after {
@@ -178,4 +178,12 @@
   font-size: var(--text-badge);
   font-variant-numeric: tabular-nums;
   background: var(--active);
+}
+
+.disabledTrigger {
+  display: inline-flex;
+
+  > button {
+    pointer-events: none;
+  }
 }
