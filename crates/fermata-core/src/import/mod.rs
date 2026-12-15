@@ -10,6 +10,8 @@ mod metadata;
 mod plan;
 mod same;
 mod sidecar;
+mod staging;
+use staging::{Sidecars, copy_sidecar};
 #[cfg(test)]
 mod tests;
 mod tool;
@@ -126,6 +128,8 @@ impl Cancel {
 pub struct Importer {
     tool: MediaTool,
     active: Mutex<HashSet<PathBuf>>,
+    #[cfg(test)]
+    after_sidecar: Option<fn(&Cancel)>,
 }
 
 /// Where a job's media goes.
@@ -140,6 +144,8 @@ impl Importer {
         Self {
             tool,
             active: Mutex::default(),
+            #[cfg(test)]
+            after_sidecar: None,
         }
     }
 
@@ -179,7 +185,7 @@ impl Importer {
 
         let probe = self.tool.probe(source)?;
         let size = fs::metadata(source).map_err(unreadable)?.len();
-        let sources = plan::read_sources(source, &request.sidecars, Some(&probe), &[]);
+        let sources = metadata::read_sources(source, &request.sidecars, Some(&probe), &[]);
         if cancel.is_cancelled() {
             return Ok(None);
         }
@@ -227,26 +233,36 @@ impl Importer {
 
         let fields = sources.merge(existing);
         let mut attachments: Vec<_> = pictures.into_iter().map(|(_, staged)| staged).collect();
-        let mut sidecars = Sidecars::new(self, source, &probe, &attachments)?;
+        let mut sidecars = Sidecars::new(self, source, &probe, &attachments, cancel)?;
         for sidecar in &request.sidecars {
             if cancel.is_cancelled() {
                 return Ok(None);
             }
             if sidecars.keep(sidecar, fields.description.as_deref())? {
+                if cancel.is_cancelled() {
+                    return Ok(None);
+                }
                 let file = names.next(&sidecar.kind, &sidecar::extension(sidecar));
                 let kind = sidecar.kind.clone();
                 let attachment = lock(archive).stage_attachment(Attachment { file, kind });
                 let attachment = staged.attachment(attachment)?;
-                fs::copy(&sidecar.path, attachment.path())
+                copy_sidecar(&sidecar.path, attachment.path(), cancel)
                     .map_err(|error| ImportError::Source(sidecar.path.clone(), error))?;
                 attachments.push(attachment);
+                #[cfg(test)]
+                if let Some(after) = self.after_sidecar {
+                    after(cancel);
+                }
             }
         }
 
+        if cancel.is_cancelled() {
+            return Ok(None);
+        }
         report(&Status::Publishing);
         let imported = ImportedFile {
             version: media.version().id,
-            name: plan::file_name(source),
+            name: metadata::base_name(source),
             size,
             sha256,
         };
@@ -400,83 +416,6 @@ fn already_imported(catalog: &Catalog, file: &ImportedFile) -> Option<ItemId> {
                 .any(|other| other.size == file.size && other.sha256 == file.sha256)
         })
         .map(|entry| entry.record.id())
-}
-
-/// Decides which sidecars the item keeps. A sidecar is left out when the item already holds the
-/// same content, as [`same`] defines it.
-struct Sidecars<'a> {
-    importer: &'a Importer,
-    source: &'a Path,
-    probe: &'a Probe,
-    /// SHA-256 of every thumbnail kept so far.
-    thumbnails: Vec<String>,
-    /// Cues of each WebVTT or SubRip stream in the Matroska copy, read when first needed.
-    embedded: Option<Vec<Vec<same::Cue>>>,
-}
-
-impl<'a> Sidecars<'a> {
-    fn new(
-        importer: &'a Importer,
-        source: &'a Path,
-        probe: &'a Probe,
-        pictures: &[StagedAttachment],
-    ) -> Result<Self, ImportError> {
-        let thumbnails = pictures
-            .iter()
-            .map(|picture| hash(picture.path()))
-            .collect::<Result<_, _>>()?;
-        Ok(Self {
-            importer,
-            source,
-            probe,
-            thumbnails,
-            embedded: None,
-        })
-    }
-
-    fn keep(&mut self, sidecar: &Sidecar, description: Option<&str>) -> Result<bool, ImportError> {
-        let read = || {
-            fs::read_to_string(&sidecar.path)
-                .map_err(|error| ImportError::Source(sidecar.path.clone(), error))
-        };
-        Ok(match &sidecar.kind {
-            AttachmentKind::Thumbnail => {
-                let hash = hash(&sidecar.path)?;
-                let new = !self.thumbnails.contains(&hash);
-                self.thumbnails.push(hash);
-                new
-            }
-            AttachmentKind::Description => match description {
-                Some(description) => !same::same_text(description, &read()?),
-                None => true,
-            },
-            AttachmentKind::Subtitles(_) => match same::cues(&read()?) {
-                Some(cues) => !self.embedded()?.contains(&cues),
-                None => true,
-            },
-            AttachmentKind::Info | AttachmentKind::LiveChat | AttachmentKind::Annotations => true,
-        })
-    }
-
-    fn embedded(&mut self) -> Result<&[Vec<same::Cue>], ImportError> {
-        if self.embedded.is_none() {
-            let mut embedded = Vec::new();
-            for stream in self.probe.copied() {
-                if matches!(stream.codec.as_deref(), Some("webvtt" | "subrip")) {
-                    let text = self.importer.tool.subtitle_text(self.source, stream)?;
-                    embedded.extend(same::cues(&text));
-                }
-            }
-            self.embedded = Some(embedded);
-        }
-        Ok(self.embedded.as_deref().unwrap_or_default())
-    }
-}
-
-fn hash(path: &Path) -> Result<String, ImportError> {
-    same::sha256(path, None)
-        .map_err(|error| ImportError::Source(path.to_owned(), error))
-        .map(|hash| hash.expect("not cancellable"))
 }
 
 /// The staged files of one job. Dropping it removes every one that was not published.

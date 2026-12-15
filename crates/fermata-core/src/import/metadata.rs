@@ -1,8 +1,14 @@
 //! What sidecars, embedded tags, and file names say about an item, and which source wins.
 
+use super::{
+    same,
+    sidecar::{self, Sidecar},
+};
+use crate::archive::AttachmentKind;
 use jiff::Timestamp;
 use jiff::civil::Date;
 use serde_json::Value;
+use std::{fs, path::Path};
 
 use super::tool::Probe;
 use crate::archive::{Item, Provider, Published};
@@ -115,7 +121,7 @@ pub(super) fn info_json(bytes: &[u8]) -> Fields {
         || text("extractor").as_deref() == Some("youtube");
     Fields {
         title: text("title"),
-        description: text("description"),
+        description: description(info.get("description").and_then(Value::as_str)),
         published: number("timestamp")
             .and_then(exact)
             .or_else(|| number("release_timestamp").and_then(exact))
@@ -131,7 +137,7 @@ pub(super) fn info_json(bytes: &[u8]) -> Fields {
 /// Reads yt-dlp's `.description`.
 pub(super) fn description_file(contents: &str) -> Fields {
     Fields {
-        description: text(Some(contents)),
+        description: description(Some(contents)),
         ..Fields::default()
     }
 }
@@ -148,7 +154,7 @@ pub(super) fn tags(probe: &Probe) -> Fields {
     };
     Fields {
         title: text(probe.tag("title")),
-        description: text(probe.tag("description").or_else(|| probe.tag("synopsis"))),
+        description: description(probe.tag("description").or_else(|| probe.tag("synopsis"))),
         published: probe.tag("date").and_then(|date| {
             day(date).or_else(|| date.parse().ok().map(|at| Published::Exact { at }))
         }),
@@ -260,19 +266,161 @@ fn channel_in_name(name: &str) -> Option<(String, String)> {
     })
 }
 
-/// `https://www.youtube.com/watch?v=<id>`, `https://youtu.be/<id>`, and the `shorts` and `live`
-/// forms.
-fn video_in_url(url: &str) -> Option<String> {
-    let id = ["watch?v=", "youtu.be/", "/shorts/", "/live/"]
-        .into_iter()
-        .find_map(|marker| url.split_once(marker).map(|(_, rest)| rest))?;
-    let id = id.get(..11)?;
-    (is_video_id(id) && url.contains("youtu")).then(|| id.to_owned())
+fn description(value: Option<&str>) -> Option<String> {
+    let value = same::lines(value?).collect::<Vec<_>>().join("\n");
+    (!value.is_empty()).then_some(value)
 }
 
-/// `https://www.youtube.com/channel/<id>`.
+fn youtube_url(url: &str) -> Option<(bool, &str, &str)> {
+    let (scheme, rest) = url.split_once("://")?;
+    if !matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https") {
+        return None;
+    }
+    let (host, route) = rest.split_once('/')?;
+    let short = match host.to_ascii_lowercase().as_str() {
+        "youtu.be" => true,
+        "youtube.com" | "www.youtube.com" | "m.youtube.com" | "music.youtube.com" => false,
+        _ => return None,
+    };
+    let route = route.split('#').next()?;
+    let (path, query) = route.split_once('?').unwrap_or((route, ""));
+    Some((short, path, query))
+}
+
+fn video_in_url(url: &str) -> Option<String> {
+    let (short, path, query) = youtube_url(url)?;
+    let id = if short {
+        path
+    } else if path == "watch" {
+        query.split('&').find_map(|pair| pair.strip_prefix("v="))?
+    } else {
+        ["shorts/", "live/", "embed/"]
+            .iter()
+            .find_map(|prefix| path.strip_prefix(prefix))?
+    };
+    is_video_id(id).then(|| id.to_owned())
+}
+
 fn channel_in_url(url: &str) -> Option<String> {
-    let (_, rest) = url.split_once("youtube.com/channel/")?;
-    let id = rest.get(..24)?;
-    is_channel_id(id).then(|| id.to_owned())
+    let (short, path, _) = youtube_url(url)?;
+    let id = path.strip_prefix("channel/")?;
+    (!short && is_channel_id(id)).then(|| id.to_owned())
+}
+
+/// Reads every metadata source of one media file. A missing or damaged sidecar says nothing.
+pub(super) fn read_sources(
+    media: &Path,
+    sidecars: &[Sidecar],
+    probe: Option<&Probe>,
+    folders: &[String],
+) -> Sources {
+    let read = |kind: AttachmentKind| {
+        sidecars
+            .iter()
+            .find(|sidecar| sidecar.kind == kind)
+            .and_then(|sidecar| fs::read(&sidecar.path).ok())
+    };
+    let stem = sidecar::media_stem(&base_name(media)).to_owned();
+    Sources {
+        info: read(AttachmentKind::Info)
+            .map(|bytes| info_json(&bytes))
+            .unwrap_or_default(),
+        description: read(AttachmentKind::Description)
+            .map(|bytes| description_file(&String::from_utf8_lossy(&bytes)))
+            .unwrap_or_default(),
+        tags: probe.map(tags).unwrap_or_default(),
+        file_name: file_name(&stem, folders),
+    }
+}
+
+pub(super) fn base_name(path: &Path) -> String {
+    path.file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jiff::civil::date;
+    #[test]
+    fn info_prefers_timestamp_then_release_timestamp_then_upload_day() {
+        let published = |bytes: &[u8]| info_json(bytes).published;
+        let exact = |seconds| {
+            Some(Published::Exact {
+                at: jiff::Timestamp::from_second(seconds).unwrap(),
+            })
+        };
+        assert_eq!(
+            published(br#"{"timestamp":10,"release_timestamp":20,"upload_date":"20210101"}"#),
+            exact(10)
+        );
+        assert_eq!(
+            published(br#"{"release_timestamp":20,"upload_date":"20210101"}"#),
+            exact(20)
+        );
+        assert_eq!(
+            published(br#"{"upload_date":"20210101"}"#),
+            Some(Published::Day {
+                on: date(2021, 1, 1)
+            })
+        );
+    }
+
+    #[test]
+    fn import_keeps_the_most_precise_publication_time() {
+        let mut existing = Item::new("RSS", None);
+        existing.published = Some(Published::Exact {
+            at: jiff::Timestamp::from_second(1_700_000_000).unwrap(),
+        });
+        let mut sources = Sources {
+            info: info_json(br#"{"upload_date":"20231114"}"#),
+            ..Sources::default()
+        };
+        assert_eq!(sources.merge(Some(&existing)).published, existing.published);
+        sources.info = info_json(br#"{"timestamp":10}"#);
+        assert_eq!(
+            sources.merge(Some(&existing)).published,
+            sources.info.published
+        );
+        existing.published = Some(Published::Day {
+            on: date(2023, 11, 14),
+        });
+        assert_eq!(
+            sources.merge(Some(&existing)).published,
+            sources.info.published
+        );
+    }
+
+    #[test]
+    fn youtube_urls_require_exact_hosts_routes_and_ids() {
+        let id = "abcdefghijk";
+        for route in [
+            "youtu.be/",
+            "www.youtube.com/watch?t=1&v=",
+            "m.youtube.com/shorts/",
+            "music.youtube.com/live/",
+            "youtube.com/embed/",
+        ] {
+            let url = format!("https://{route}{id}");
+            assert_eq!(video_in_url(&url).as_deref(), Some(id));
+            assert_eq!(video_in_url(&format!("{url}x")), None);
+        }
+        for route in [
+            "notyoutube.com/watch?v=",
+            "youtu.be.example/",
+            "youtube.com/foo/watch?v=",
+            "example.org/youtu.be/",
+        ] {
+            assert_eq!(video_in_url(&format!("https://{route}{id}")), None);
+        }
+        let channel = "UCaaaaaaaaaaaaaaaaaaaaaa";
+        let url = format!("https://youtube.com/channel/{channel}");
+        assert_eq!(channel_in_url(&url).as_deref(), Some(channel));
+        assert_eq!(channel_in_url(&format!("{url}x")), None);
+        assert_eq!(channel_in_url(&url.replace("youtube", "notyoutube")), None);
+        assert_eq!(
+            description_file("  first\nsecond").description.as_deref(),
+            Some("  first\nsecond")
+        );
+    }
 }

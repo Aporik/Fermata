@@ -20,7 +20,8 @@ use std::time::{Duration, Instant};
 
 use fermata_core::archive::{Archive, Channel, Item, SourceId};
 use fermata_core::import::{
-    Batch, Cancel, EntryId, ImportPlan, Importer, MediaTool, Request, Status, Target, Verdict,
+    Batch, Cancel, EntryId, ImportError, ImportPlan, Importer, MediaTool, Request, Status, Target,
+    Verdict,
 };
 use fermata_core::index::Workspace;
 use sha2::{Digest, Sha256};
@@ -195,10 +196,15 @@ fn import(root: &Path, tools: Option<&Path>) -> Result {
     let batch = Batch::new(plan)?;
     let start = Instant::now();
     let mut ends = BTreeMap::new();
+    let mut duplicate = None;
     importer.run_batch(&archive, &workspace, &batch, |id, status| {
         let end = match status {
             Status::Done(_) => "done".to_owned(),
             Status::Cancelled => "cancelled".to_owned(),
+            Status::Failed(ImportError::AlreadyImported(_)) => {
+                duplicate = Some(id);
+                "duplicate by content".to_owned()
+            }
             Status::Failed(error) => format!("failed: {error}"),
             _ => return,
         };
@@ -221,9 +227,23 @@ fn import(root: &Path, tools: Option<&Path>) -> Result {
         println!("- {}: {end}", relative(&sizes[id].1, &sources));
     }
 
+    // The renamed holiday copy passes planning and is refused by hash at publication.
+    if duplicate.is_none_or(|id| {
+        !matches!(
+            sizes[&id].1.file_name().and_then(|name| name.to_str()),
+            Some("holiday 1.mp4" | "holiday 1 (copy).mp4")
+        )
+    }) || ends.len() != 19
+        || ends.values().filter(|end| *end == "done").count() != 18
+    {
+        return Err("expected 18 imports and one duplicate by content".into());
+    }
     let mut archive = archive.into_inner()?;
     archive.rescan()?;
     let catalog = archive.catalog();
+    if !catalog.problems.is_empty() {
+        return Err(format!("scan problems: {:?}", catalog.problems).into());
+    }
     let written = folder_size(archive.root())?;
     println!(
         "\nArchive: {} channels, {} items, {written} B on disk, {} problems.",
@@ -236,9 +256,35 @@ fn import(root: &Path, tools: Option<&Path>) -> Result {
     let start = Instant::now();
     let rerun = importer.plan(&archive, std::slice::from_ref(&sources), |_| {})?;
     let replanned = start.elapsed();
+    let declined = &sizes[&duplicate.ok_or("missing duplicate")?].1;
+    for entry in rerun.entries() {
+        let expected = if &entry.media == declined {
+            matches!(entry.verdict, Verdict::Ready)
+        } else if entry.media.ends_with("unfinished.mp4.part") {
+            matches!(
+                entry.verdict,
+                Verdict::Unsupported {
+                    reason: fermata_core::import::Unsupported::Incomplete
+                }
+            )
+        } else {
+            matches!(entry.verdict, Verdict::AlreadyImported { .. })
+        };
+        if !expected {
+            return Err(format!(
+                "unexpected verdict for {}: {:?}",
+                entry.media.display(),
+                entry.verdict
+            )
+            .into());
+        }
+    }
     let mut verdicts = BTreeMap::<&str, usize>::new();
     for entry in rerun.entries() {
         *verdicts.entry(verdict(&entry.verdict)).or_default() += 1;
+    }
+    if verdicts != BTreeMap::from([("already imported", 19), ("ready", 1), ("unsupported", 1)]) {
+        return Err(format!("unexpected rerun: {verdicts:?}").into());
     }
     println!("\n## Rerun\n");
     println!("Planned again in {replanned:.1?}: {verdicts:?}.");
@@ -335,6 +381,9 @@ fn report_trace(trace: &Path) -> Result {
     commands.sort();
     for command in commands {
         println!("ffmpeg {command}");
+    }
+    if mappings == 0 {
+        return Err("no stream mappings found".into());
     }
     if !encoded.is_empty() {
         return Err("an import re-encoded a stream".into());

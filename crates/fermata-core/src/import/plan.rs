@@ -1,19 +1,20 @@
 //! Reads picked files and folders into an [`ImportPlan`]. Planning writes nothing.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::num::NonZero;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc;
 use std::thread;
 
 use serde::{Deserialize, Serialize};
 
-use super::metadata::{self, Sources};
-use super::sidecar::{self, Sidecar};
+use super::metadata::{Sources, base_name, read_sources};
+mod walk;
+use super::sidecar::Sidecar;
 use super::{ImportError, Importer, lock, same};
-use crate::archive::{Archive, AttachmentKind, Catalog, ChannelId, ItemId, Published, SourceId};
+use crate::archive::{Archive, Catalog, ChannelId, ItemId, Published, SourceId};
 
 /// What an import would do with each picked file, grouped by the channel that receives it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -220,15 +221,18 @@ impl Importer {
         let candidates = Mutex::new(candidates);
 
         thread::scope(|scope| {
-            let walker = {
+            {
                 let send_result = send_result.clone();
-                scope.spawn(move || collect(picked, &root, &send_candidate, &send_result))
-            };
+                scope.spawn(move || walk::collect(picked, &root, &send_candidate, &send_result));
+            }
             for _ in 0..workers {
                 let send_result = send_result.clone();
                 let (candidates, imported) = (&candidates, &imported);
                 scope.spawn(move || {
-                    while let Ok(candidate) = lock(candidates).recv() {
+                    loop {
+                        let Ok(candidate) = lock(candidates).recv() else {
+                            break;
+                        };
                         let inspected = self.inspect(candidate, imported);
                         let message = Message::Inspected(Box::new(inspected));
                         if send_result.send(message).is_err() {
@@ -244,7 +248,7 @@ impl Importer {
                     Message::Inspected(inspected) => {
                         let archive = lock(archive);
                         let (target, entry) =
-                            decisions.decide(*inspected, archive.catalog(), &imported);
+                            decisions.decide((*inspected)?, archive.catalog(), &imported);
                         plan.add(target.clone(), entry.clone());
                         Found::Entry { target, entry }
                     }
@@ -255,19 +259,26 @@ impl Importer {
                 };
                 found(&report);
             }
-            walker.join().expect("the planning walker panicked")
+            Ok::<_, ImportError>(())
         })?;
         Ok(plan)
     }
 
-    fn inspect(&self, mut candidate: Candidate, imported: &Imported) -> Inspected {
+    fn inspect(
+        &self,
+        mut candidate: Candidate,
+        imported: &Imported,
+    ) -> Result<Inspected, ImportError> {
         let probe = match candidate.unsupported {
             Some(_) => None,
-            None => self
-                .tool
-                .probe(&candidate.media)
-                .inspect_err(|_| candidate.unsupported = Some(Unsupported::NoMedia))
-                .ok(),
+            None => match self.tool.probe(&candidate.media) {
+                Ok(probe) => Some(probe),
+                Err(ImportError::Unsupported(_)) => {
+                    candidate.unsupported = Some(Unsupported::NoMedia);
+                    None
+                }
+                Err(error) => return Err(error),
+            },
         };
         let sources = read_sources(
             &candidate.media,
@@ -275,48 +286,21 @@ impl Importer {
             probe.as_ref(),
             &candidate.folders,
         );
-        let key = (file_name(&candidate.media), candidate.size);
-        let sha256 = imported
-            .contains_key(&key)
-            .then(|| same::sha256(&candidate.media, None).ok().flatten())
-            .flatten();
-        Inspected {
+        let key = (base_name(&candidate.media), candidate.size);
+        let sha256 = if candidate.unsupported.is_none() && imported.contains_key(&key) {
+            same::sha256(&candidate.media, None).unwrap_or_else(|_| {
+                candidate.unsupported = Some(Unsupported::Unreadable);
+                None
+            })
+        } else {
+            None
+        };
+        Ok(Inspected {
             candidate,
             sources,
             sha256,
-        }
+        })
     }
-}
-
-/// Reads every metadata source of one media file. A missing or damaged sidecar says nothing.
-pub(super) fn read_sources(
-    media: &Path,
-    sidecars: &[Sidecar],
-    probe: Option<&super::Probe>,
-    folders: &[String],
-) -> Sources {
-    let read = |kind: AttachmentKind| {
-        sidecars
-            .iter()
-            .find(|sidecar| sidecar.kind == kind)
-            .and_then(|sidecar| fs::read(&sidecar.path).ok())
-    };
-    let stem = sidecar::media_stem(&file_name(media)).to_owned();
-    Sources {
-        info: read(AttachmentKind::Info)
-            .map(|bytes| metadata::info_json(&bytes))
-            .unwrap_or_default(),
-        description: read(AttachmentKind::Description)
-            .map(|bytes| metadata::description_file(&String::from_utf8_lossy(&bytes)))
-            .unwrap_or_default(),
-        tags: probe.map(metadata::tags).unwrap_or_default(),
-        file_name: metadata::file_name(&stem, folders),
-    }
-}
-
-pub(super) fn file_name(path: &Path) -> String {
-    path.file_name()
-        .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
 }
 
 /// Earlier imports by file name and size, with the item and SHA-256 of each.
@@ -354,7 +338,7 @@ struct Inspected {
 }
 
 enum Message {
-    Inspected(Box<Inspected>),
+    Inspected(Box<Result<Inspected, ImportError>>),
     Orphan(Sidecar),
 }
 
@@ -393,7 +377,7 @@ impl Decisions {
             .filter(|entry| entry.record.versions().is_empty());
         let fields = sources.merge(attach.map(|entry| &entry.record));
         let previous = sha256.and_then(|sha256| {
-            imported[&(file_name(&candidate.media), candidate.size)]
+            imported[&(base_name(&candidate.media), candidate.size)]
                 .iter()
                 .find(|(_, hash)| *hash == sha256)
                 .map(|(item, _)| *item)
@@ -437,7 +421,7 @@ impl Decisions {
         };
         let entry = PlanEntry {
             id,
-            title: fields.title.unwrap_or_else(|| file_name(&candidate.media)),
+            title: fields.title.unwrap_or_else(|| base_name(&candidate.media)),
             youtube_id: video,
             published: fields.published,
             size: candidate.size,
@@ -448,159 +432,6 @@ impl Decisions {
         };
         (target, entry)
     }
-}
-
-/// Which files of a folder were picked.
-enum Picked {
-    All { folders: Vec<String> },
-    Files(BTreeSet<String>),
-}
-
-/// Lists each picked folder, and the folder of each picked file, and sends the media files and
-/// orphans in it. Each media file is sent once, however it was picked.
-fn collect(
-    picked: &[PathBuf],
-    archive: &Path,
-    candidates: &Sender<Candidate>,
-    results: &Sender<Message>,
-) -> Result<(), ImportError> {
-    let mut seen = HashSet::new();
-    let mut files: BTreeMap<PathBuf, BTreeSet<String>> = BTreeMap::new();
-    for path in picked {
-        if canonical(path)?.is_dir() {
-            let mut queue = vec![(path.clone(), Vec::new())];
-            while let Some((folder, parents)) = queue.pop() {
-                if canonical(&folder)? == archive {
-                    continue;
-                }
-                let mut folders: Vec<String> = folder_name(&folder).into_iter().collect();
-                folders.extend(parents);
-                let subfolders = send_folder(
-                    &folder,
-                    &Picked::All {
-                        folders: folders.clone(),
-                    },
-                    archive,
-                    &mut seen,
-                    candidates,
-                    results,
-                )?;
-                queue.extend(
-                    subfolders
-                        .into_iter()
-                        .rev()
-                        .map(|sub| (sub, folders.clone())),
-                );
-            }
-        } else {
-            let folder = path.parent().unwrap_or(Path::new("")).to_owned();
-            files.entry(folder).or_default().insert(file_name(path));
-        }
-    }
-    for (folder, names) in files {
-        send_folder(
-            &folder,
-            &Picked::Files(names),
-            archive,
-            &mut seen,
-            candidates,
-            results,
-        )?;
-    }
-    Ok(())
-}
-
-/// Sends the media files of one folder with their sidecars, and returns its subfolders.
-fn send_folder(
-    folder: &Path,
-    picked: &Picked,
-    archive: &Path,
-    seen: &mut HashSet<PathBuf>,
-    candidates: &Sender<Candidate>,
-    results: &Sender<Message>,
-) -> Result<Vec<PathBuf>, ImportError> {
-    let read_error = |error| ImportError::Source(folder.to_owned(), error);
-    let mut names = BTreeSet::new();
-    let mut subfolders = Vec::new();
-    for entry in fs::read_dir(folder).map_err(read_error)? {
-        let entry = entry.map_err(read_error)?;
-        let path = entry.path();
-        let file_type = entry.file_type().map_err(read_error)?;
-        if file_type.is_dir() {
-            subfolders.push(path);
-        } else if !file_type.is_symlink() || path.is_file() {
-            names.insert(file_name(&path));
-        }
-    }
-    subfolders.sort();
-
-    let (wanted, folders) = match picked {
-        Picked::All { folders } => (&names, folders.clone()),
-        Picked::Files(files) => (files, folder_name(folder).into_iter().collect()),
-    };
-    let is_media = |name: &&String| sidecar::sidecar_stems(name).is_empty();
-    let media: Vec<&String> = wanted.iter().filter(is_media).collect();
-    let mut sidecars: HashMap<&str, Vec<Sidecar>> = HashMap::new();
-    for name in &names {
-        let stems = sidecar::sidecar_stems(name);
-        let owner = stems.iter().find_map(|(stem, kind)| {
-            let media = media
-                .iter()
-                .map(|media| sidecar::media_stem(media))
-                .find(|media| media == stem)?;
-            Some((media, kind))
-        });
-        let sidecar = |kind: &AttachmentKind| Sidecar {
-            path: folder.join(name),
-            kind: kind.clone(),
-        };
-        match (owner, stems.first()) {
-            (Some((media, kind)), _) => sidecars.entry(media).or_default().push(sidecar(kind)),
-            (None, Some((_, kind))) if wanted.contains(name) => {
-                let _ = results.send(Message::Orphan(sidecar(kind)));
-            }
-            (None, _) => {}
-        }
-    }
-
-    for name in media {
-        let path = folder.join(name);
-        let Ok(canonical) = canonical(&path) else {
-            continue;
-        };
-        if !seen.insert(canonical.clone()) {
-            continue;
-        }
-        let unsupported = if sidecar::is_incomplete(name) {
-            Some(Unsupported::Incomplete)
-        } else if canonical.starts_with(archive) {
-            Some(Unsupported::InsideArchive)
-        } else if fs::File::open(&path).is_err() {
-            Some(Unsupported::Unreadable)
-        } else {
-            None
-        };
-        let candidate = Candidate {
-            size: fs::metadata(&path).map_or(0, |metadata| metadata.len()),
-            sidecars: sidecars
-                .get(sidecar::media_stem(name))
-                .cloned()
-                .unwrap_or_default(),
-            media: path,
-            folders: folders.clone(),
-            unsupported,
-        };
-        if candidates.send(candidate).is_err() {
-            break;
-        }
-    }
-    Ok(subfolders)
-}
-
-fn folder_name(folder: &Path) -> Option<String> {
-    folder
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
 }
 
 fn canonical(path: &Path) -> Result<PathBuf, ImportError> {

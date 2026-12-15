@@ -152,3 +152,121 @@ fn owner(
         .map(|_| channel.id())
         .map_err(ImportError::Archive)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::archive::Item;
+    use crate::import::{PlanGroup, Unsupported, Verdict};
+    use std::path::PathBuf;
+    const CHANNEL_B: &str = "UCbbbbbbbbbbbbbbbbbbbbbb";
+    fn example_plan() -> ImportPlan {
+        let entry = |id, verdict| PlanEntry {
+            id: EntryId(id),
+            media: PathBuf::from(format!("{id}.mp4")),
+            sidecars: Vec::new(),
+            title: id.to_string(),
+            youtube_id: None,
+            published: None,
+            size: 1,
+            excluded: false,
+            verdict,
+        };
+        let channel = Channel::new("Existing", vec![]).id();
+        let item = Item::new("catalog", None).id();
+        let proposed = Target::New {
+            name: "Proposed".into(),
+            source: Some(SourceId::youtube(CHANNEL_B)),
+        };
+        ImportPlan {
+            groups: vec![
+                PlanGroup {
+                    target: Target::Existing { channel },
+                    entries: vec![entry(0, Verdict::Attach { item }), entry(1, Verdict::Ready)],
+                },
+                PlanGroup {
+                    target: proposed,
+                    entries: vec![entry(2, Verdict::Ready)],
+                },
+                PlanGroup {
+                    target: Target::Unassigned,
+                    entries: vec![entry(3, Verdict::Ready)],
+                },
+            ],
+            orphans: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn only_included_importable_entries_need_a_channel() {
+        let mut plan = example_plan();
+        let unassigned = &mut plan.groups.last_mut().unwrap().entries;
+        let skipped = PlanEntry {
+            id: EntryId(4),
+            verdict: Verdict::Unsupported {
+                reason: Unsupported::NoMedia,
+            },
+            ..unassigned[0].clone()
+        };
+        unassigned.push(skipped);
+        assert_eq!(plan.unassigned_blocking_count(), 1);
+        assert!(matches!(
+            Batch::new(plan.clone()),
+            Err(ImportError::UnassignedEntries(1))
+        ));
+        let omitted = [EntryId(0), EntryId(3)];
+        let excluded = plan.clone().set_excluded(&omitted, true);
+        assert_eq!(excluded.unassigned_blocking_count(), 0);
+        let batch = Batch::new(excluded.clone()).unwrap();
+        assert_eq!(batch.jobs().map(|(id, _)| id.0).collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(excluded.set_excluded(&omitted, false), plan);
+    }
+
+    #[test]
+    fn moving_entries_keeps_attach_entries_and_drops_empty_groups() {
+        let plan = example_plan();
+        let Target::Existing { channel } = plan.groups[0].target else {
+            panic!("expected an existing channel");
+        };
+        let ids = |plan: &ImportPlan| -> Vec<(Target, Vec<u32>)> {
+            plan.groups
+                .iter()
+                .map(|group| {
+                    let ids = group.entries.iter().map(|entry| entry.id.0).collect();
+                    (group.target.clone(), ids)
+                })
+                .collect()
+        };
+        let renamed = Target::New {
+            name: "Renamed".into(),
+            source: Some(SourceId::youtube(CHANNEL_B)),
+        };
+        let plan = plan.move_entries(&[EntryId(2)], renamed.clone());
+        assert_eq!(
+            ids(&plan),
+            [
+                (Target::Existing { channel }, vec![0, 1]),
+                (renamed.clone(), vec![2]),
+                (Target::Unassigned, vec![3]),
+            ]
+        );
+
+        let plan = plan.move_entries(&[EntryId(0), EntryId(1), EntryId(3)], renamed.clone());
+        assert_eq!(
+            ids(&plan),
+            [
+                (Target::Existing { channel }, vec![0]),
+                (renamed, vec![2, 1, 3])
+            ]
+        );
+
+        let merged = plan.move_entries(
+            &[EntryId(2), EntryId(1), EntryId(3)],
+            Target::Existing { channel },
+        );
+        assert_eq!(
+            ids(&merged),
+            [(Target::Existing { channel }, vec![0, 2, 1, 3])]
+        );
+    }
+}

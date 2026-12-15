@@ -19,10 +19,11 @@ pub(super) fn same_text(a: &str, b: &str) -> bool {
     lines(a).eq(lines(b))
 }
 
-fn lines(text: &str) -> impl Iterator<Item = &str> {
-    text.trim_matches(|c: char| c.is_whitespace())
+pub(super) fn lines(text: &str) -> impl Iterator<Item = &str> {
+    text.trim_end()
         .lines()
         .map(str::trim_end)
+        .skip_while(|line| line.is_empty())
 }
 
 /// One subtitle cue: start and end in milliseconds, and its text.
@@ -79,5 +80,27 @@ pub(super) fn sha256(path: &Path, cancel: Option<&Cancel>) -> io::Result<Option<
             0 => return Ok(Some(format!("{:x}", hasher.finalize()))),
             read => hasher.update(&buffer[..read]),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn subtitle_cues_ignore_headers_settings_and_line_endings() {
+        let vtt = "WEBVTT\nKind: captions\n\nNOTE x\n\n1\n00:01.000 --> 00:02.500 align:start\nHi\nthere\n";
+        let srt = "1\r\n00:00:01,000 --> 00:00:02,500\r\nHi\r\nthere\r\n\r\n";
+        assert_eq!(cues(vtt), cues(srt));
+        assert!(cues(vtt).is_some());
+        assert_ne!(cues(vtt), cues(&srt.replace("there", "where")));
+        assert_eq!(cues("WEBVTT\n\n"), None);
+        assert!(same_text("a  \r\nb\n\n", "\na\nb"));
+        assert!(!same_text("a\nb", "a\n\nb"));
+    }
+
+    #[test]
+    fn indentation_is_significant() {
+        assert!(!same_text("  first\nsecond", "first\nsecond"));
+        assert!(same_text(" \n  first  \nsecond\n ", "  first\nsecond"));
     }
 }
