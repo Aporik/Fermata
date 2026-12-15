@@ -1,6 +1,6 @@
 //! yt-dlp's output names, which tie a file to the media file that shares its stem.
 
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -89,11 +89,11 @@ pub(super) fn media_stem(name: &str) -> &str {
 
 /// Picks attachment names in an item folder, so that no two attachments share one.
 #[derive(Default)]
-pub(super) struct Names(BTreeSet<String>);
+pub(super) struct Names(HashSet<String>);
 
 impl Names {
     pub(super) fn taken<'a>(names: impl IntoIterator<Item = &'a str>) -> Self {
-        Self(names.into_iter().map(str::to_owned).collect())
+        Self(names.into_iter().map(str::to_ascii_lowercase).collect())
     }
 
     /// `info.json`, `subtitles.en.vtt`, `thumbnail.jpg`, then `thumbnail-2.jpg` for a second one.
@@ -108,15 +108,13 @@ impl Names {
             AttachmentKind::Subtitles(None) => "subtitles".to_owned(),
         };
         let extension = extension.to_lowercase();
-        let name = (1..)
+        (1..)
             .map(|number| match number {
                 1 => format!("{base}.{extension}"),
                 n => format!("{base}-{n}.{extension}"),
             })
-            .find(|name| !self.0.contains(name))
-            .expect("some number is free");
-        self.0.insert(name.clone());
-        name
+            .find(|name| self.0.insert(name.to_ascii_lowercase()))
+            .expect("some number is free")
     }
 }
 

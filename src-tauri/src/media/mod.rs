@@ -8,7 +8,7 @@ use std::thread;
 use std::time::Duration;
 
 use fermata_core::MediaKind;
-use fermata_core::archive::{ChannelId, Item, ItemId, Version};
+use fermata_core::archive::{ChannelId, ItemId};
 use fermata_core::import::{Batch, EntryId, Found, ImportError, ImportPlan, Status, Target};
 use serde::Serialize;
 use specta::Type;
@@ -150,14 +150,6 @@ fn failed(error: &ImportError) -> ImportStatus {
     }
 }
 
-fn representative(item: &Item) -> Option<Version> {
-    let id = item.representative()?;
-    item.versions()
-        .iter()
-        .copied()
-        .find(|version| version.id == id)
-}
-
 fn library(opened: &Opened) -> Result<Arc<Library>, String> {
     opened.clone()
 }
@@ -186,7 +178,7 @@ pub fn import_library(opened: State<'_, Opened>) -> Result<ImportLibrary, String
         else {
             continue;
         };
-        let version = representative(&entry.record);
+        let version = entry.record.representative();
         channel.items.push(ImportedItem {
             id: entry.record.id(),
             title: entry.record.title.clone(),
@@ -318,7 +310,10 @@ pub fn open_item(item: String, opened: State<'_, Opened>) -> Result<(), String> 
             .items
             .get(&id)
             .ok_or("the item is not in the Archive")?;
-        let version = representative(&entry.record).ok_or("the item has no media")?;
+        let version = entry
+            .record
+            .representative()
+            .ok_or("the item has no media")?;
         archive.root().join(&entry.folder).join(version.file_name())
     };
     tauri_plugin_opener::open_path(file, None::<&str>).map_err(|error| error.to_string())

@@ -331,7 +331,7 @@ fn a_video_is_copied_into_matroska_without_re_encoding() {
     let (item, file) = fixture.item(finished.unwrap());
     assert_eq!(item.title, "clip");
     assert_eq!(item.versions()[0].kind, MediaKind::Video);
-    assert_eq!(item.representative(), Some(item.versions()[0].id));
+    assert_eq!(item.representative(), Some(item.versions()[0]));
     assert_eq!(file.extension(), Some(OsStr::new("mkv")));
     assert_eq!(fixture.packets(&file), fixture.packets(&source));
     assert_eq!(fs::read(&source).unwrap(), original);
@@ -913,7 +913,7 @@ fn a_metadata_only_item_receives_the_media_and_keeps_its_identity() {
     let (item, file) = fixture.item(id);
     assert_eq!(item.title, format!("{stem} from info"));
     assert_eq!(item.description.as_deref(), Some("Line one\nLine two"));
-    assert_eq!(item.representative(), Some(item.versions()[0].id));
+    assert_eq!(item.representative(), Some(item.versions()[0]));
     assert_eq!(item.imports[0].version, item.versions()[0].id);
     assert_eq!(fixture.packets(&file), fixture.packets(&source));
     assert_eq!(fs::read(dir.join("history/000001.json")).unwrap(), before);
@@ -1264,4 +1264,29 @@ fn subtitle_cues_ignore_headers_settings_and_line_endings() {
     assert_eq!(same::cues("WEBVTT\n\n"), None);
     assert!(same::same_text("a  \r\nb\n\n", "\na\nb"));
     assert!(!same::same_text("a\nb", "a\n\nb"));
+}
+
+#[test]
+fn retrying_attach_preserves_unlisted_files() {
+    let fixture = Fixture::new();
+    let id = fixture.catalog_item("Catalog", VIDEO);
+    let dir = fixture.item_dir(id);
+    fs::write(dir.join("info.json"), "old").unwrap();
+    fs::write(dir.join("INFO-2.JSON"), "older").unwrap();
+    let folder = fixture.sources();
+    fixture.clip(&folder.join("clip.mp4"), 300);
+    let info = info_json(&folder, "clip", VIDEO, (CHANNEL_A, "A"));
+    let plan = fixture.plan(&[&folder]);
+    assert_eq!(
+        entry(&plan, "clip.mp4").verdict,
+        Verdict::Attach { item: id }
+    );
+    fixture.run(&Batch::new(plan).unwrap());
+    assert_eq!(fs::read(dir.join("info.json")).unwrap(), b"old");
+    assert_eq!(fs::read(dir.join("INFO-2.JSON")).unwrap(), b"older");
+    assert_eq!(
+        fs::read(dir.join("info-3.json")).unwrap(),
+        fs::read(info).unwrap()
+    );
+    assert_eq!(fixture.item(id).0.attachments()[0].file, "info-3.json");
 }

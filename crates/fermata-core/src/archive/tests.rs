@@ -173,7 +173,7 @@ fn an_interrupted_update_leaves_one_complete_record_and_can_be_retried() {
         assert_eq!(item.record.title, "new");
         assert_attachments(&dir, &item.record, &attachments);
         assert_eq!(item.record.versions(), [media.version()]);
-        assert_eq!(item.record.representative(), Some(media.version().id));
+        assert_eq!(item.record.representative(), Some(media.version()));
         assert_eq!(fixture.archive.catalog().problems, []);
         assert_eq!(
             fs::read_to_string(dir.join(media.version().file_name())).unwrap(),
@@ -241,6 +241,13 @@ fn attachments_never_replace_records_media_or_other_files() {
         "",
         "item.json",
         "item.json.tmp",
+        "ITEM.JSON",
+        "Channel.json",
+        "ARCHIVE.JSON",
+        "History",
+        "a.TMP",
+        "a.MKV",
+        "a.Mka",
         "history",
         "a/b.jpg",
         r"a\b.jpg",
@@ -277,14 +284,14 @@ fn attachments_never_replace_records_media_or_other_files() {
     let item = fixture.item_dir(id).join("item.json");
     let listed = fs::read_to_string(&item).unwrap().replacen(
         "\"title\"",
-        r#""attachments":[{"file":"a.jpg","kind":"thumbnail"},{"file":"a.jpg","kind":"info"}],"title""#,
+        r#""attachments":[{"file":"a.jpg","kind":"thumbnail"},{"file":"A.JPG","kind":"info"}],"title""#,
         1,
     );
     assert!(matches!(
         parse::<Item>(listed.as_bytes()),
         Err(RecordError::Attachments)
     ));
-    let missing = listed.replace(r#",{"file":"a.jpg","kind":"info"}"#, "");
+    let missing = listed.replace(r#",{"file":"A.JPG","kind":"info"}"#, "");
     fs::write(&item, missing).unwrap();
     fixture.archive.rescan().unwrap();
     assert_eq!(
@@ -731,4 +738,28 @@ fn a_scan_succeeds_while_media_payloads_cannot_be_opened() {
     assert_eq!(fixture.archive.catalog().problems, []);
     assert!(fixture.archive.catalog().items[&id].missing.is_empty());
     drop(exclusive);
+}
+
+#[test]
+fn attachment_conflicts_are_detected_before_any_move() {
+    let mut fixture = Fixture::new();
+    let id = fixture.add_item("item", None);
+    let media = fixture.staged("payload");
+    let mut attachments = fixture.attachments();
+    let mut duplicate = attachments[0].attachment.clone();
+    duplicate.file.make_ascii_uppercase();
+    let staged = fixture.archive.stage_attachment(duplicate).unwrap();
+    fs::write(staged.path(), "duplicate").unwrap();
+    attachments.push(staged);
+    let mut update = |files: &[StagedAttachment]| {
+        fixture
+            .archive
+            .update_item(id, Some(&media), files, &mut fixture.workspace, |_| {})
+    };
+    assert!(matches!(
+        update(&attachments),
+        Err(Error::AttachmentName(_))
+    ));
+    assert!(media.path().exists());
+    assert!(attachments.iter().all(|file| file.path().exists()));
 }

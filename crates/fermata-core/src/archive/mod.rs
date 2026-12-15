@@ -20,6 +20,7 @@ mod scan;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -346,18 +347,35 @@ impl Archive {
         let id = record.id();
         let dir = self.root.join(&folder);
         let previous = read_record::<Item>(&dir, id)?.map(|(bytes, _)| bytes);
+        if !attachments.is_empty() {
+            let occupied = folder_names(&dir)?;
+            let mut names = HashSet::new();
+            for staged in attachments {
+                let file = &staged.attachment.file;
+                let key = file.to_ascii_lowercase();
+                let target = dir.join(file);
+                // The same handle can retry after its file has already moved.
+                let moved = !staged.path.try_exists().at(&staged.path)?
+                    && target.try_exists().at(&target)?;
+                if !names.insert(key.clone())
+                    || record.attachments().iter().any(|listed| {
+                        listed.file.eq_ignore_ascii_case(file)
+                            && !(moved && listed == &staged.attachment)
+                    })
+                {
+                    return Err(Error::AttachmentName(file.clone()));
+                }
+                if occupied.contains(&key) && !moved {
+                    return Err(Error::Changed(target));
+                }
+            }
+        }
         if let Some(staged) = media {
             publish_staged(&staged.path, &dir.join(staged.version.file_name()))?;
             self.reached(Step::Media)?;
             record.add_version(staged.version);
         }
         for staged in attachments {
-            let listed = record.attachments().iter().any(|attachment| {
-                attachment.file == staged.attachment.file && attachment != &staged.attachment
-            });
-            if listed {
-                return Err(Error::AttachmentName(staged.attachment.file.clone()));
-            }
             publish_staged(&staged.path, &dir.join(&staged.attachment.file))?;
             self.reached(Step::Attachment)?;
             record.add_attachment(&staged.attachment);
@@ -538,6 +556,19 @@ fn lock(root: &Path) -> Result<File> {
         Err(TryLockError::WouldBlock) => Err(Error::InUse(root.to_owned())),
         Err(TryLockError::Error(error)) => Err(error).at(&path),
     }
+}
+
+pub(crate) fn folder_names(dir: &Path) -> Result<HashSet<String>> {
+    fs::read_dir(dir)
+        .at(dir)?
+        .map(|entry| {
+            Ok(entry
+                .at(dir)?
+                .file_name()
+                .to_string_lossy()
+                .to_ascii_lowercase())
+        })
+        .collect()
 }
 
 /// Moves a staged file into an item folder. A retry after an interruption finds it there.

@@ -189,14 +189,24 @@ impl Importer {
             Destination::New(_) => None,
         };
         let mut staged = Staged::default();
-        let mut names = Names::taken(
-            existing
-                .into_iter()
-                .flat_map(Item::attachments)
-                .map(|attachment| attachment.file.as_str()),
-        );
+        let mut names = Names::default();
         let (media, pictures) = {
             let archive = lock(archive);
+            if let Some(item) = existing {
+                let entry = archive
+                    .catalog()
+                    .items
+                    .get(&item.id())
+                    .ok_or(ImportError::Archive(archive::Error::UnknownItem(item.id())))?;
+                let occupied = archive::folder_names(&archive.root().join(&entry.folder))
+                    .map_err(archive_error)?;
+                names = Names::taken(
+                    occupied
+                        .iter()
+                        .map(String::as_str)
+                        .chain(item.attachments().iter().map(|a| a.file.as_str())),
+                );
+            }
             let media = staged.media(archive.stage_media(probe.kind))?;
             let mut pictures = Vec::new();
             for (stream, extension) in probe.pictures() {
@@ -527,7 +537,5 @@ fn archive_error(error: archive::Error) -> ImportError {
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .expect("a thread panicked while holding the Archive")
+    mutex.lock().expect("mutex poisoned")
 }

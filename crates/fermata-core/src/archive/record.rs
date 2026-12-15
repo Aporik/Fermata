@@ -167,8 +167,12 @@ impl Item {
         &self.versions
     }
 
-    pub fn representative(&self) -> Option<VersionId> {
-        self.representative
+    pub fn representative(&self) -> Option<Version> {
+        let id = self.representative?;
+        self.versions
+            .iter()
+            .copied()
+            .find(|version| version.id == id)
     }
 
     pub fn attachments(&self) -> &[Attachment] {
@@ -219,15 +223,16 @@ pub struct Attachment {
 impl Attachment {
     /// A plain file name that cannot replace a record, a media version, or the history folder.
     pub fn is_valid_name(name: &str) -> bool {
-        let reserved = [Item::FILE, "history"];
+        let lower = name.to_ascii_lowercase();
+        let reserved = [Item::FILE, Channel::FILE, Marker::FILE, "history"];
         !name.is_empty()
             && name.len() <= 255
             && !name.starts_with('.')
             && !name.ends_with(['.', ' '])
-            && !name.ends_with(".tmp")
-            && !name.ends_with(".mkv")
-            && !name.ends_with(".mka")
-            && !reserved.contains(&name)
+            && !lower.ends_with(".tmp")
+            && !lower.ends_with(".mkv")
+            && !lower.ends_with(".mka")
+            && !reserved.contains(&lower.as_str())
             && !name
                 .chars()
                 .any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c))
@@ -353,7 +358,11 @@ impl Record for Item {
         if ids.len() != self.versions.len() || !representative_exists {
             return Err(RecordError::Versions);
         }
-        let names: BTreeSet<_> = self.attachments.iter().map(|a| a.file.as_str()).collect();
+        let names: BTreeSet<_> = self
+            .attachments
+            .iter()
+            .map(|a| a.file.to_ascii_lowercase())
+            .collect();
         let valid = names.iter().all(|name| Attachment::is_valid_name(name));
         if valid && names.len() == self.attachments.len() {
             Ok(())
