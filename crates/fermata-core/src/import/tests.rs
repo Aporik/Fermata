@@ -722,6 +722,55 @@ fn files_are_grouped_by_their_youtube_channel() {
 }
 
 #[test]
+fn info_prefers_timestamp_then_release_timestamp_then_upload_day() {
+    let published = |bytes: &[u8]| metadata::info_json(bytes).published;
+    let exact = |seconds| {
+        Some(Published::Exact {
+            at: jiff::Timestamp::from_second(seconds).unwrap(),
+        })
+    };
+    assert_eq!(
+        published(br#"{"timestamp":10,"release_timestamp":20,"upload_date":"20210101"}"#),
+        exact(10)
+    );
+    assert_eq!(
+        published(br#"{"release_timestamp":20,"upload_date":"20210101"}"#),
+        exact(20)
+    );
+    assert_eq!(
+        published(br#"{"upload_date":"20210101"}"#),
+        Some(Published::Day {
+            on: date(2021, 1, 1)
+        })
+    );
+}
+
+#[test]
+fn import_keeps_the_most_precise_publication_time() {
+    let mut existing = Item::new("RSS", None);
+    existing.published = Some(Published::Exact {
+        at: jiff::Timestamp::from_second(1_700_000_000).unwrap(),
+    });
+    let mut sources = metadata::Sources {
+        info: metadata::info_json(br#"{"upload_date":"20231114"}"#),
+        ..metadata::Sources::default()
+    };
+    assert_eq!(sources.merge(Some(&existing)).published, existing.published);
+    sources.info = metadata::info_json(br#"{"timestamp":10}"#);
+    assert_eq!(
+        sources.merge(Some(&existing)).published,
+        sources.info.published
+    );
+    existing.published = Some(Published::Day {
+        on: date(2023, 11, 14),
+    });
+    assert_eq!(
+        sources.merge(Some(&existing)).published,
+        sources.info.published
+    );
+}
+
+#[test]
 fn moving_entries_keeps_attach_entries_and_drops_empty_groups() {
     let entry = |id, verdict| PlanEntry {
         id: EntryId(id),

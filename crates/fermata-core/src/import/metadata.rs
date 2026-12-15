@@ -25,12 +25,15 @@ pub(super) struct Fields {
 }
 
 impl Fields {
-    /// Each field of `self`, or of `lower` where `self` has none.
+    /// Prefer the first source at equal precision.
     fn or(self, lower: Self) -> Self {
         Self {
             title: self.title.or(lower.title),
             description: self.description.or(lower.description),
-            published: self.published.or(lower.published),
+            published: match (self.published, lower.published) {
+                (Some(Published::Day { .. }), exact @ Some(Published::Exact { .. })) => exact,
+                (first, second) => first.or(second),
+            },
             duration: self.duration.or(lower.duration),
             thumbnail: self.thumbnail.or(lower.thumbnail),
             video: self.video.or(lower.video),
@@ -79,7 +82,7 @@ pub(super) struct Sources {
 }
 
 impl Sources {
-    /// Merges the sources field by field. The first source with a value wins:
+    /// An exact publication time beats a day. Otherwise the first value wins:
     ///
     /// 1. `.info.json`
     /// 2. `.description`
@@ -115,6 +118,7 @@ pub(super) fn info_json(bytes: &[u8]) -> Fields {
         description: text("description"),
         published: number("timestamp")
             .and_then(exact)
+            .or_else(|| number("release_timestamp").and_then(exact))
             .or_else(|| text("upload_date").as_deref().and_then(day)),
         duration: number("duration").and_then(whole_seconds),
         thumbnail: text("thumbnail"),
