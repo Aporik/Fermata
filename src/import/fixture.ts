@@ -5,6 +5,7 @@ import type {
   PlanEntry,
   Target,
 } from "../desktop/bindings";
+import { includesEntry, targetKey } from "./plan";
 import type { ImportSource } from "./import-source";
 
 /** How the fixture's imports end. `stalls` holds each entry at 40% until it is cancelled. */
@@ -43,6 +44,7 @@ function entry(id: number, file: string, verdict: PlanEntry["verdict"]): PlanEnt
     youtubeId,
     published: youtubeId ? { precision: "day", on: "2021-12-24" } : null,
     size: 48_000_000 + id * 1_000_000,
+    excluded: false,
     verdict,
   };
 }
@@ -53,12 +55,31 @@ const walk: Target = {
   source: { provider: "youtube", id: "UCxxxxxxxxxxxxxxxxxxxxxx" },
 };
 
-function plan(): ImportPlan {
-  return {
+function series(first: number, count: number, title: string) {
+  return Array.from({ length: count }, (_, i) => {
+    const id = first + i;
+    const item = entry(id, `${title} ${i + 1}회 [${String(id).padStart(11, "0")}].mkv`, {
+      kind: "ready",
+    });
+    item.published = {
+      precision: "exact",
+      at: new Date(Date.UTC(2025, 7, 22 - Math.floor(i / 2), i % 2 ? 18 : 5, 20)).toISOString(),
+    };
+    const base = item.media.slice(0, -4);
+    if (i % 5 === 0) item.sidecars.pop();
+    if (i % 3 !== 0) item.sidecars.push({ kind: { subtitles: "ko" }, path: base + ".ko.vtt" });
+    if (i % 2 === 0) item.sidecars.push({ kind: "live_chat", path: base + ".live_chat.json" });
+    return item;
+  });
+}
+
+function plan(empty: boolean): ImportPlan {
+  const result: ImportPlan = {
     groups: [
       {
         target: { kind: "existing", channel: "channel-1" },
         entries: [
+          ...series(10, 24, "우리의 작은 음악회"),
           entry(0, "2021 겨울 공연 [aaaaaaaaaaa].mkv", { kind: "ready" }),
           entry(1, "새벽 라디오 13회 [bbbbbbbbbbb].webm", { kind: "attach", item: "item-3" }),
           entry(4, "2019 봄 공연 실황 [ddddddddddd].mkv", { kind: "duplicate", item: "item-1" }),
@@ -67,14 +88,25 @@ function plan(): ImportPlan {
       {
         target: walk,
         entries: [
+          ...series(40, 16, "골목을 걷다"),
           entry(2, "산책 1 [ccccccccccc].mp4", { kind: "ready" }),
           entry(3, "복사본\\산책 1 [ccccccccccc].mp4", { kind: "duplicateInBatch", first: 2 }),
         ],
       },
       {
+        target: {
+          kind: "new",
+          name: "밤의 도서관",
+          source: { provider: "youtube", id: "UCyyyyyyyyyyyyyyyyyyyyyy" },
+        },
+        entries: series(60, 12, "잠들기 전 읽는 책"),
+      },
+      {
         target: { kind: "unassigned" },
         entries: [
           entry(5, "가족 여행.mp4", { kind: "ready" }),
+          entry(8, "여름 바다에서.mov", { kind: "ready" }),
+          entry(9, "첫 번째 합주 녹음.wav", { kind: "ready" }),
           entry(6, "녹음 메모.m4a", { kind: "alreadyImported", item: "item-2" }),
           entry(7, "받는 중.mp4.part", { kind: "unsupported", reason: "incomplete" }),
         ],
@@ -82,6 +114,16 @@ function plan(): ImportPlan {
     ],
     orphans: [{ path: `${folder}산책 2 [eeeeeeeeeee].info.json`, kind: "info" }],
   };
+  if (empty) {
+    const first = result.groups[0];
+    first.target = { kind: "new", name: "느린오후 녹음실", source: null };
+    first.entries = first.entries.filter((e) => e.verdict.kind === "ready");
+    result.groups = result.groups.map((group) => ({
+      ...group,
+      entries: group.entries.filter((e) => e.verdict.kind !== "alreadyImported"),
+    }));
+  }
+  return result;
 }
 
 export const importFixtures: Record<string, () => ImportSource> = {
@@ -92,14 +134,6 @@ export const importFixtures: Record<string, () => ImportSource> = {
   "import-stalls": () => fixture(sample(), "stalls"),
   "import-fails": () => fixture(sample(), "fails"),
 };
-
-function sameTarget(a: Target, b: Target) {
-  if (a.kind === "existing" && b.kind === "existing") return a.channel === b.channel;
-  if (a.kind === "new" && b.kind === "new") {
-    return a.name === b.name && a.source?.id === b.source?.id;
-  }
-  return a.kind === b.kind;
-}
 
 /** Mirrors `ImportPlan::move_entries` in fermata-core. */
 function move(plan: ImportPlan, ids: number[], target: Target): ImportPlan {
@@ -113,7 +147,7 @@ function move(plan: ImportPlan, ids: number[], target: Target): ImportPlan {
     }),
   }));
   for (const entry of moved) {
-    const group = groups.find((group) => sameTarget(group.target, target));
+    const group = groups.find((group) => targetKey(group.target) === targetKey(target));
     if (group) {
       group.entries.push(entry);
       continue;
@@ -131,21 +165,37 @@ function fixture(library: ImportLibrary, ending: Ending): ImportSource {
   return {
     library: async () => structuredClone(library),
     pick: async (wholeFolder) => [wholeFolder ? folder : `${folder}가족 여행.mp4`],
-    plan: (_, onFound) => {
-      const result = plan();
+    plan: (paths, onFound) => {
+      const result = plan(!library.channels.length);
+      if (paths[0] !== folder) {
+        result.groups = [
+          {
+            target: { kind: "unassigned" },
+            entries: [entry(5, "가족 여행.mp4", { kind: "ready" })],
+          },
+        ];
+        result.orphans = [];
+      }
       const found = result.groups.flatMap((group) =>
         group.entries.map((entry) => ({ kind: "entry" as const, target: group.target, entry })),
       );
+      for (const sidecar of result.orphans) onFound({ kind: "orphan", sidecar });
       return new Promise((resolve) => {
         const timer = setInterval(() => {
           const next = found.shift();
           if (next) return onFound(next);
           clearInterval(timer);
-          for (const sidecar of result.orphans) onFound({ kind: "orphan", sidecar });
           resolve(result);
-        }, 150);
+        }, 32);
       });
     },
+    setExcluded: async (plan, ids, excluded) => ({
+      ...plan,
+      groups: plan.groups.map((group) => ({
+        ...group,
+        entries: group.entries.map((e) => (ids.includes(e.id) ? { ...e, excluded } : e)),
+      })),
+    }),
     move: async (plan, ids, target) => move(plan, ids, target),
     open: async () => {},
     cancel: async (batch, entry) => {
@@ -153,14 +203,13 @@ function fixture(library: ImportLibrary, ending: Ending): ImportSource {
       else cancelledEntries.add(entry);
     },
     start: async (plan, onStatus) => {
+      if (plan.groups.some((g) => g.target.kind === "unassigned" && g.entries.some(includesEntry)))
+        throw new Error("Unassigned entries");
+      cancelledEntries.clear();
       const batch = ++batches;
       const jobs = plan.groups
         .filter((group) => group.target.kind !== "unassigned")
-        .flatMap((group) =>
-          group.entries
-            .filter((entry) => entry.verdict.kind === "ready" || entry.verdict.kind === "attach")
-            .map((entry) => ({ entry, group })),
-        );
+        .flatMap((group) => group.entries.filter(includesEntry).map((entry) => ({ entry, group })));
       const report = (entry: number, status: ImportStatus) => onStatus({ entry, status });
       for (const { entry } of jobs) report(entry.id, { state: "queued" });
       void (async () => {
@@ -179,10 +228,12 @@ function fixture(library: ImportLibrary, ending: Ending): ImportSource {
     report: (entry: number, status: ImportStatus) => void,
   ) {
     const stopped = () => cancelledEntries.has(entry.id) || cancelledBatches.has(batch);
-    const tick = () => new Promise((resolve) => setTimeout(resolve, 300));
+    const tick = () =>
+      new Promise((resolve) => setTimeout(resolve, ending === "stalls" ? 180 : 24));
     if (stopped()) return report(entry.id, { state: "cancelled" });
     report(entry.id, { state: "probing" });
     await tick();
+    if (stopped()) return report(entry.id, { state: "cancelled" });
     if (ending === "fails") {
       return report(entry.id, {
         state: "failed",
@@ -198,7 +249,7 @@ function fixture(library: ImportLibrary, ending: Ending): ImportSource {
     }
     report(entry.id, { state: "publishing" });
     await tick();
-    const item = entry.verdict.kind === "attach" ? entry.verdict.item : `item-${entry.id + 10}`;
+    const item = entry.verdict.kind === "attach" ? entry.verdict.item : `new-${batch}-${entry.id}`;
     if (entry.verdict.kind !== "attach") {
       let channel = library.channels.find(
         (channel) => target.kind === "existing" && channel.id === target.channel,
