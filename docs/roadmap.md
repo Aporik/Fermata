@@ -55,4 +55,4 @@ R1, R2, and R3 follow the preservation priority. R4 needs the catalog and subscr
 
 ## Clean-room development
 
-Use OshiArchive product descriptions, observed behavior, and reported failures to write independent scenarios. Keep its source, patches, tests, and internal structures out of implementation prompts and the Fermata tree. Reassess every inherited behavior against the current release goal. A large refactor is appropriate when it improves the result.
+Follow the clean-room constraints in [AGENTS.md](../AGENTS.md#constraints). Reassess every inherited behavior against the current release goal. A large refactor is appropriate when it improves the result.

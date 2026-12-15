@@ -5,13 +5,13 @@ description: Emil Kowalski desktop UI design and review for WebViews, components
 
 # Desktop UI
 
+Follow [docs/design.md](../../../docs/design.md) first (including the under-300 ms motion cap). Fermata uses Solid 2, `@ui-sdk/solid`, and CSS Modules; treat any React, Base UI, Sonner, Motion, or Tailwind snippets in references as conceptual examples only.
+
 Start with the single closest guide. Resolve paths relative to the document that mentions them. Read extra guides, recipes or catalogs only for a specific remaining question. Topic names are local references. If asked which workflow fits, recommend one after checking its guide.
 
 Preserve keyboard access, visible focus and reduced motion. Avoid delays in frequent actions. Check interruption and realistic content. Respect project conventions and host permissions for dependencies, delegation and browser use.
 
 - Compare interactive UI variants → [prototype](references/prototype/guide.md)
-- Select component libraries → [pick-ui-library](references/pick-ui-library/guide.md)
-- Implement Sonner toasts → [ask-sonner](references/ask-sonner/guide.md)
 - Apple-inspired web UI and motion → [apple-design](references/apple-design/guide.md)
 - Build transitions and single animations → [animate](references/animate/guide.md)
 - Coordinate multiple elements and stagger → [choreograph](references/choreograph/guide.md)

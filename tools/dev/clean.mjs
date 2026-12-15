@@ -86,16 +86,27 @@ export function clean({ cwd, merged, env = process.env }) {
 const generated = new Set([
   "node_modules/",
   ".agents/node_modules/",
+  ".audit/",
   "dist/",
   "target/",
   "src-tauri/gen/",
 ]);
 
-function setupLink(path) {
-  const link = join(path, ".claude", "skills");
+const claudeLinks = ["skills", "agents"];
+
+function setupLink(path, name) {
+  const link = join(path, ".claude", name);
   if (!lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink()) return;
   const target = resolve(dirname(link), readlinkSync(link));
-  if (relative(target, join(path, ".agents", "skills")) === "") return link;
+  if (relative(target, join(path, ".agents", name)) === "") return link;
+}
+
+function isSetupLinkEntry(path, entryName) {
+  return claudeLinks.some(
+    (name) =>
+      (entryName === `.claude/${name}` || entryName === `.claude/${name}/`) &&
+      Boolean(setupLink(path, name)),
+  );
 }
 
 function removeWorktree(git, path) {
@@ -109,16 +120,27 @@ function removeWorktree(git, path) {
     if (entry.startsWith("?? ")) return `contains untracked ${name}`;
     if (!entry.startsWith("!! ")) return "has uncommitted changes";
     if (generated.has(name)) continue;
-    if ((name === ".claude/skills" || name === ".claude/skills/") && setupLink(path)) continue;
+    if (isSetupLinkEntry(path, name)) continue;
     return `contains ignored ${name}`;
   }
   git(["worktree", "remove", path]);
-  // Git for Windows can leave the dangling setup junction behind.
-  const link = setupLink(path);
-  if (link) {
-    unlinkSync(link);
-    rmdirSync(join(path, ".claude"));
-    rmdirSync(path);
+  // Git for Windows can leave the dangling setup junctions behind.
+  let removedLink = false;
+  for (const name of claudeLinks) {
+    const link = setupLink(path, name);
+    if (link) {
+      unlinkSync(link);
+      removedLink = true;
+    }
+  }
+  if (removedLink) {
+    for (const dir of [join(path, ".claude"), path]) {
+      try {
+        rmdirSync(dir, { maxRetries: 3 });
+      } catch (error) {
+        if (error?.code !== "ENOENT" && error?.code !== "ENOTEMPTY") throw error;
+      }
+    }
   }
   if (existsSync(path)) return "still exists";
 }

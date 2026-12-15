@@ -2,6 +2,8 @@
 
 Fermata is a greenfield rewrite of Aporik/OshiArchive, whose backend became too complex because it owned too much. Ask the user before Fermata takes on new recovery logic, synchronized state, or guarantees about files edited outside the app.
 
+This file, `docs/roadmap.md`, `docs/design.md`, and host or user rules override vendored skills under `.agents/skills/` when they conflict.
+
 Product decisions live in `docs/roadmap.md`. Read it before changing product behavior. When the user settles a decision, update its row under `Product decisions` in the same PR. Write exact names, formats, defaults, and exceptions. Put the reason in the PR description. Do not document what code or a test already shows.
 
 ## Constraints
@@ -17,7 +19,8 @@ Product decisions live in `docs/roadmap.md`. Read it before changing product beh
 - Start each task on its own branch from `origin/main` and deliver it as one PR.
 - Locally, run only the checks for what you changed. CI runs the full suite, but skips `check:desktop` when only `.agents/`, `docs/`, or root Markdown files change.
 - Run `mise run check:archive` after changing `crates/fermata-core/src/archive/`. CI does not run it.
-- Run `mise run clean` from the main checkout after your PR merges and before you start a task. It deletes merged branches and clean worktrees. Only worktrees removed by this run lose their builds, development Archive, and Workspace. WebView profiles stay.
+- Run `mise run bindings` and commit `src/desktop/bindings.ts` after changing `src-tauri/src/ipc/mod.rs`. `check:desktop` checks for drift.
+- Run `mise run clean` from the main checkout after your PR merges and before you start a task. It deletes merged branches and clean worktrees. Only worktrees removed by this run lose their builds, development Archive, and Workspace. WebView profiles stay. Prefer `mise` tasks and host PR or watcher tools over POSIX-only pstack scripts.
 - Merge your PR when its required review and CI pass. Get the user's approval first if it changes UI behavior, the Archive format, or a product decision.
 
 ## Review
@@ -27,7 +30,7 @@ Before opening a PR, review it once at the tier of its riskiest change. When uns
 | Change | Review |
 | --- | --- |
 | Docs, comments, formatting | Review the diff yourself |
-| Features and bug fixes | One fresh agent that did not write the change, briefed with `.agents/agents/thermo-nuclear-review-subagent.md` |
+| Features and bug fixes | One fresh agent that did not write the change, briefed with `.agents/agents/thermo-nuclear-review-subagent.md` and `.agents/skills/thermo-nuclear-review/SKILL.md` |
 | Complex refactors, or code touching storage, concurrency, or data integrity, including `crates/fermata-core/src/archive/` | `thermos` |
 | Large architecture changes | `interrogate` on the design before implementing, then `thermos` on the diff |
 
@@ -37,8 +40,8 @@ Fix confirmed defects. Skip taste and speculative findings. Do not review again 
 
 Follow the [design rules](docs/design.md) and build screens from `src/ui/components/` and `src/ui/layout/`.
 
-Solid 2 differs from Solid 1 and React. Before writing UI code, read `node_modules/solid-js/skills/solid-2.0/SKILL.md` and the docs for the components you use in `node_modules/@ui-sdk/solid/docs/components/`.
+Solid 2 differs from Solid 1 and React. Before writing UI or TypeScript code, read `node_modules/solid-js/skills/solid-2.0/SKILL.md`, `.agents/skills/typescript-best-practices/SKILL.md`, and the docs for the components you use in `node_modules/@ui-sdk/solid/docs/components/`.
 
 ## Browser checks
 
-Run `./.agents/node_modules/.bin/playwright-cli.cmd` from the repo root. Omit `.cmd` on Unix. If missing, run `npm ci --prefix .agents --ignore-scripts`.
+Use host `preview_*` tools when the user asks for shared browser work. For local UI preview checks and automated Playwright runs, run `./.agents/node_modules/.bin/playwright-cli.cmd` from the repo root. Omit `.cmd` on Unix. If missing, run `npm ci --prefix .agents --ignore-scripts`.

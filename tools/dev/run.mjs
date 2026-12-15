@@ -1,11 +1,12 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, realpathSync, symlinkSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, lstatSync, mkdirSync, realpathSync, symlinkSync, unlinkSync } from "node:fs";
+import { join } from "node:path";
 import { checkout } from "./checkout.mjs";
 import { clean } from "./clean.mjs";
 
 const [command, ...args] = process.argv.slice(2);
-const { port, coreTarget, ...env } = checkout(realpathSync.native(process.cwd()));
+const root = realpathSync.native(process.cwd());
+const { port, coreTarget, ...env } = checkout(root);
 Object.assign(process.env, env);
 
 switch (command) {
@@ -14,9 +15,13 @@ switch (command) {
     break;
   case "skills":
     // Claude Code reads only this folder. Committed links break where Git disables symlinks.
-    if (!existsSync(".claude/skills")) {
-      mkdirSync(".claude", { recursive: true });
-      symlinkSync(resolve(".agents/skills"), ".claude/skills", "junction");
+    mkdirSync(".claude", { recursive: true });
+    for (const name of ["skills", "agents"]) {
+      const link = `.claude/${name}`;
+      const entry = lstatSync(link, { throwIfNoEntry: false });
+      if (entry?.isSymbolicLink() && !existsSync(link)) unlinkSync(link);
+      else if (entry) continue;
+      symlinkSync(join(root, ".agents", name), link, "junction");
     }
     break;
   case "clean": {
