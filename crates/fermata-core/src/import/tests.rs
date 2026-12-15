@@ -770,8 +770,7 @@ fn import_keeps_the_most_precise_publication_time() {
     );
 }
 
-#[test]
-fn moving_entries_keeps_attach_entries_and_drops_empty_groups() {
+fn example_plan() -> ImportPlan {
     let entry = |id, verdict| PlanEntry {
         id: EntryId(id),
         media: PathBuf::from(format!("{id}.mp4")),
@@ -789,14 +788,14 @@ fn moving_entries_keeps_attach_entries_and_drops_empty_groups() {
         name: "Proposed".into(),
         source: Some(SourceId::youtube(CHANNEL_B)),
     };
-    let plan = ImportPlan {
+    ImportPlan {
         groups: vec![
             PlanGroup {
                 target: Target::Existing { channel },
                 entries: vec![entry(0, Verdict::Attach { item }), entry(1, Verdict::Ready)],
             },
             PlanGroup {
-                target: proposed.clone(),
+                target: proposed,
                 entries: vec![entry(2, Verdict::Ready)],
             },
             PlanGroup {
@@ -805,17 +804,21 @@ fn moving_entries_keeps_attach_entries_and_drops_empty_groups() {
             },
         ],
         orphans: Vec::new(),
-    };
-    let ids = |plan: &ImportPlan| -> Vec<(Target, Vec<u32>)> {
-        plan.groups
-            .iter()
-            .map(|group| {
-                let ids = group.entries.iter().map(|entry| entry.id.0).collect();
-                (group.target.clone(), ids)
-            })
-            .collect()
-    };
+    }
+}
 
+#[test]
+fn only_included_importable_entries_need_a_channel() {
+    let mut plan = example_plan();
+    let unassigned = &mut plan.groups.last_mut().unwrap().entries;
+    let skipped = PlanEntry {
+        id: EntryId(4),
+        verdict: Verdict::Unsupported {
+            reason: Unsupported::NoMedia,
+        },
+        ..unassigned[0].clone()
+    };
+    unassigned.push(skipped);
     assert_eq!(plan.unassigned_blocking_count(), 1);
     assert!(matches!(
         Batch::new(plan.clone()),
@@ -827,7 +830,23 @@ fn moving_entries_keeps_attach_entries_and_drops_empty_groups() {
     let batch = Batch::new(excluded.clone()).unwrap();
     assert_eq!(batch.jobs().map(|(id, _)| id.0).collect::<Vec<_>>(), [1, 2]);
     assert_eq!(excluded.set_excluded(&omitted, false), plan);
+}
 
+#[test]
+fn moving_entries_keeps_attach_entries_and_drops_empty_groups() {
+    let plan = example_plan();
+    let Target::Existing { channel } = plan.groups[0].target else {
+        panic!("expected an existing channel");
+    };
+    let ids = |plan: &ImportPlan| -> Vec<(Target, Vec<u32>)> {
+        plan.groups
+            .iter()
+            .map(|group| {
+                let ids = group.entries.iter().map(|entry| entry.id.0).collect();
+                (group.target.clone(), ids)
+            })
+            .collect()
+    };
     let renamed = Target::New {
         name: "Renamed".into(),
         source: Some(SourceId::youtube(CHANNEL_B)),
