@@ -1,0 +1,19 @@
+{
+ "onResponseReceivedActions": [
+  {
+   "appendContinuationItemsAction": {
+    "continuationItems": [
+     {
+      "continuationItemRenderer": {
+       "continuationEndpoint": {
+        "continuationCommand": {
+         "token": "videos-page-4"
+        }
+       }
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

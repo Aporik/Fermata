@@ -1,0 +1,50 @@
+{
+ "contents": {
+  "twoColumnBrowseResultsRenderer": {
+   "tabs": [
+    {
+     "tabRenderer": {
+      "title": "Home",
+      "endpoint": {
+       "commandMetadata": {
+        "webCommandMetadata": {
+         "url": "/@example/featured"
+        }
+       }
+      },
+      "selected": true,
+      "content": {
+       "sectionListRenderer": {
+        "contents": []
+       }
+      }
+     }
+    },
+    {
+     "tabRenderer": {
+      "title": "Videos",
+      "endpoint": {
+       "commandMetadata": {
+        "webCommandMetadata": {
+         "url": "/@example/videos"
+        }
+       }
+      }
+     }
+    },
+    {
+     "tabRenderer": {
+      "title": "Shorts",
+      "endpoint": {
+       "commandMetadata": {
+        "webCommandMetadata": {
+         "url": "/@example/shorts"
+        }
+       }
+      }
+     }
+    }
+   ]
+  }
+ }
+}

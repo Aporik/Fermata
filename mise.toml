@@ -71,6 +71,10 @@ run = [
   "node tools/dev/run.mjs core run --locked --release -p fermata-core --example archive-check -- scan",
 ]
 
+[tasks."check:catalog"]
+description = "Scan a public YouTube channel into a disposable Archive, kill it, and rescan"
+run = "node tools/dev/run.mjs core run --locked --release -p fermata-core --example catalog-check -- live"
+
 [tasks."check:desktop"]
 run = [
   "pnpm exec vp build --mode desktop",

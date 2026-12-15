@@ -1,6 +1,56 @@
 use super::*;
 
 #[test]
+fn attach_refines_listing_dates_without_changing_identity() {
+    for (info, expected) in [
+        (
+            serde_json::json!({"upload_date":"20231114"}),
+            Published::Day {
+                on: date(2023, 11, 14),
+            },
+        ),
+        (
+            serde_json::json!({"timestamp":1700000000}),
+            Published::Exact {
+                at: jiff::Timestamp::from_second(1700000000).unwrap(),
+            },
+        ),
+    ] {
+        let fixture = Fixture::new();
+        let id = fixture.catalog_item("Listing", VIDEO);
+        let _ = fixture
+            .archive
+            .lock()
+            .unwrap()
+            .update_item(
+                id,
+                None,
+                &[],
+                &mut fixture.workspace.lock().unwrap(),
+                |item| {
+                    item.published = Some(Published::Approximate {
+                        ago: 3,
+                        unit: crate::archive::TimeUnit::Week,
+                        observed: jiff::Timestamp::UNIX_EPOCH,
+                    });
+                },
+            )
+            .unwrap();
+        let folder = fixture.sources();
+        let stem = format!("Song [{VIDEO}]");
+        fixture.clip(&folder.join(format!("{stem}.mp4")), 300);
+        fs::write(folder.join(format!("{stem}.info.json")), info.to_string()).unwrap();
+        let plan = fixture.plan(&[&folder]);
+        assert_eq!(
+            entry(&plan, &format!("{stem}.mp4")).verdict,
+            Verdict::Attach { item: id }
+        );
+        fixture.run(&Batch::new(plan).unwrap());
+        assert_eq!(fixture.item(id).0.published, Some(expected));
+    }
+}
+
+#[test]
 fn a_metadata_only_item_receives_the_media_and_keeps_its_identity() {
     let fixture = Fixture::new();
     let id = fixture.catalog_item("Catalog title", VIDEO);

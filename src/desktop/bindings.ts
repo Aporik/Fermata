@@ -126,7 +126,9 @@ export type Published =
 /**  RFC 3339 in UTC, such as `2023-11-14T22:13:20Z`. */
 { precision: "exact"; at: string } | 
 /**  A calendar day without a time, such as yt-dlp's `upload_date`, written `2023-11-14`. */
-{ precision: "day"; on: string };
+{ precision: "day"; on: string } | 
+/**  Relative text such as `3 weeks ago`, read at `observed`. */
+{ precision: "approximate"; ago: number; unit: TimeUnit; observed: string };
 
 /**  A file that belongs to a media file because it shares the media file's stem. */
 export type Sidecar = {
@@ -144,6 +146,9 @@ export type SourceId = {
 export type Target = { kind: "existing"; channel: ChannelId } | 
 /**  Creating it starts no subscription, even with a YouTube source. */
 { kind: "new"; name: string; source: SourceId | null } | { kind: "unassigned" };
+
+/**  Ordered from finest to coarsest. */
+export type TimeUnit = "second" | "minute" | "hour" | "day" | "week" | "month" | "year" | "unknown";
 
 export type Unsupported = 
 /**  ffprobe found no audio or video. */

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+ <id>yt:channel:example</id>
+ <yt:channelId>example</yt:channelId>
+ <title>Example Channel</title>
+ <entry>
+  <id>yt:video:vid-recent1</id>
+  <yt:videoId>vid-recent1</yt:videoId>
+  <yt:channelId>UC-example</yt:channelId>
+  <title>Recent &amp; upcoming</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=vid-recent1"/>
+  <published>2026-12-10T09:30:00+00:00</published>
+  <updated>2026-12-12T00:00:00+00:00</updated>
+  <media:group>
+   <media:title>Recent &amp; upcoming</media:title>
+   <media:thumbnail url="https://i2.ytimg.com/vi/vid-recent1/hqdefault.jpg" width="480" height="360"/>
+   <media:description>First line
+Second line</media:description>
+   <media:community>
+    <media:statistics views="1200"/>
+   </media:community>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:vid-short1</id>
+  <yt:videoId>vid-short1</yt:videoId>
+  <yt:channelId>UC-example</yt:channelId>
+  <title>A short</title>
+  <link rel="alternate" href="https://www.youtube.com/shorts/vid-short1"/>
+  <published>2026-12-08T18:00:00+00:00</published>
+  <updated>2026-12-12T00:00:00+00:00</updated>
+  <media:group>
+   <media:title>A short</media:title>
+   <media:thumbnail url="https://i4.ytimg.com/vi/vid-short1/hqdefault.jpg" width="480" height="360"/>
+   <media:description></media:description>
+  </media:group>
+ </entry>
+</feed>

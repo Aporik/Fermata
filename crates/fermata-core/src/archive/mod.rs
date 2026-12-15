@@ -15,6 +15,7 @@
 //! Replacing `item.json` or `channel.json` commits a save. Everything before that step leaves the
 //! previous record readable. Nothing in this module deletes a file.
 
+pub mod order;
 mod record;
 mod scan;
 #[cfg(test)]
@@ -32,7 +33,7 @@ use crate::index::{self, Workspace};
 
 pub use record::{
     ArchiveId, Attachment, AttachmentKind, Channel, ChannelId, ImportedFile, Item, ItemId,
-    Provider, Published, RecordError, SourceId, Version, VersionId,
+    Provider, Published, RecordError, SourceId, Tab, TabOrder, TimeUnit, Version, VersionId,
 };
 use record::{Marker, Record, parse, serialize};
 pub use scan::{Catalog, ChannelEntry, ItemEntry, Problem, ProblemKind};
@@ -238,6 +239,10 @@ impl Archive {
 
         let folder = format!("channels/{}", channel_folder(channel));
         let dir = self.root.join(&folder);
+        channel.validate().map_err(|source| Error::InvalidRecord {
+            path: dir.join(Channel::FILE),
+            source,
+        })?;
         ensure_dir(&dir)?;
         self.reached(Step::Folder)?;
         let previous = read_record::<Channel>(&dir, id)?.map(|(bytes, _)| bytes);
@@ -247,6 +252,51 @@ impl Archive {
             self.catalog.channel_sources.insert(source.clone(), id);
         }
         let record = channel.clone();
+        self.catalog
+            .channels
+            .insert(id, ChannelEntry { folder, record });
+        Ok(self.index(workspace, |workspace, archive| {
+            workspace.save_channel(archive.id, &archive.catalog.channels[&id])
+        }))
+    }
+
+    /// Atomically replaces channel metadata without changing ownership or folder names.
+    pub fn update_channel(
+        &mut self,
+        id: ChannelId,
+        workspace: &mut Workspace,
+        edit: impl FnOnce(&mut Channel),
+    ) -> Result<Saved> {
+        let entry = self
+            .catalog
+            .channels
+            .get(&id)
+            .ok_or(Error::UnknownChannel(id))?;
+        self.verify_root()?;
+        let folder = entry.folder.clone();
+        let dir = self.root.join(&folder);
+        let (previous, mut record) =
+            read_record::<Channel>(&dir, id)?.ok_or_else(|| Error::Changed(dir.clone()))?;
+        if record.sources() != entry.record.sources() {
+            return Err(Error::Changed(dir));
+        }
+        let old_name = record.name.clone();
+        edit(&mut record);
+        if record.id() != id || record.sources() != entry.record.sources() {
+            return Err(Error::Changed(dir));
+        }
+        record.validate().map_err(|source| Error::InvalidRecord {
+            path: dir.join(Channel::FILE),
+            source,
+        })?;
+        if old_name != record.name {
+            self.publish_record(&dir, &record, Some(previous))?;
+        } else {
+            let bytes = serialize(&record);
+            if bytes != previous {
+                self.replace_record(&dir, Channel::FILE, &bytes)?;
+            }
+        }
         self.catalog
             .channels
             .insert(id, ChannelEntry { folder, record });
@@ -428,10 +478,14 @@ impl Archive {
             }
             self.keep_revision(&dir.join("history"), &previous)?;
         }
-        let temporary = dir.join(temporary(R::FILE));
-        write_synced(&temporary, &bytes)?;
+        self.replace_record(dir, R::FILE, &bytes)
+    }
+
+    fn replace_record(&self, dir: &Path, file: &str, bytes: &[u8]) -> Result<()> {
+        let temporary = dir.join(temporary(file));
+        write_synced(&temporary, bytes)?;
         self.reached(Step::RecordWritten)?;
-        publish(&temporary, &dir.join(R::FILE))?;
+        publish(&temporary, &dir.join(file))?;
         self.reached(Step::RecordPublished)
     }
 

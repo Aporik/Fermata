@@ -6,12 +6,14 @@ publish.workspace = true
 
 [dependencies]
 jiff = { version = "1.1.1", default-features = false, features = ["std", "serde"] }
+roxmltree = "0.21.3"
 rusqlite = { version = "0.44.0", default-features = false, features = ["bundled", "cache"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10.9"
 specta = { version = "=2.0.0-rc.25", features = ["derive", "uuid"], optional = true }
 thiserror = "2"
+ureq = { version = "3.6.0", default-features = false, features = ["native-tls-no-default", "gzip"] }
 uuid = { version = "1", features = ["serde", "v4"] }
 
 [features]
@@ -24,6 +26,10 @@ tempfile = "3"
 [[example]]
 name = "archive-check"
 path = "../../tools/archive-check/main.rs"
+
+[[example]]
+name = "catalog-check"
+path = "../../tools/catalog-check/main.rs"
 
 [[example]]
 name = "import-check"
