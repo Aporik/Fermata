@@ -860,31 +860,37 @@ fn invalid_channel_leaves_no_folder_and_changed_sources_prevent_edits() {
 
 #[test]
 fn linking_preserves_previous_record_and_exclusive_source_ownership() {
-    let Fixture {
-        mut archive,
-        mut workspace,
-        channel,
-        dir,
-    } = Fixture::new();
+    let mut f = Fixture::new();
     let source = SourceId::youtube("UC-second");
     let other = Channel::new("Other", vec![]);
-    indexed(archive.create_channel(&other, &mut workspace));
-    let folder = archive
+    indexed(f.archive.create_channel(&other, &mut f.workspace));
+    let folder = f
+        .archive
         .root()
-        .join(&archive.catalog().channels[&channel].folder);
+        .join(&f.archive.catalog().channels[&f.channel].folder);
     let old = fs::read(folder.join("channel.json")).unwrap();
-    indexed(archive.link_channel_source(channel, source.clone(), &mut workspace));
+    indexed(
+        f.archive
+            .link_channel_source(f.channel, source.clone(), &mut f.workspace),
+    );
     assert_eq!(fs::read(folder.join("history/000001.json")).unwrap(), old);
-    for id in [channel, other.id()] {
+    for id in [f.channel, other.id()] {
         assert!(
-            matches!(archive.link_channel_source(id,source.clone(),&mut workspace),Err(Error::ChannelExists(owner)) if owner==channel)
+            matches!(f.archive.link_channel_source(id,source.clone(),&mut f.workspace),Err(Error::ChannelExists(owner)) if owner==f.channel)
         );
     }
     assert_eq!(fs::read_dir(folder.join("history")).unwrap().count(), 1);
-    drop(archive);
-    let archive = Archive::open(dir.path().join("archive")).unwrap();
-    assert_eq!(archive.catalog().channel_by_source(&source), Some(channel));
-    assert_eq!(workspace.channels().unwrap(), archive.catalog().channels);
+    let root = f.dir.path().join("archive");
+    drop(f.archive);
+    f.archive = Archive::open(root).unwrap();
+    assert_eq!(
+        f.archive.catalog().channel_by_source(&source),
+        Some(f.channel)
+    );
+    assert_eq!(
+        f.workspace.channels().unwrap(),
+        f.archive.catalog().channels
+    );
     let duplicate = Channel::new("Invalid", vec![source.clone(), source]);
     assert!(matches!(
         duplicate.validate(),
