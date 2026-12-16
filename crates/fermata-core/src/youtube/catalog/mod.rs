@@ -60,6 +60,12 @@ pub trait Transport {
     fn send(&mut self, request: &Request) -> Result<String, TransportError>;
 }
 
+impl<T: Transport + ?Sized> Transport for Box<T> {
+    fn send(&mut self, request: &Request) -> Result<String, TransportError> {
+        (**self).send(request)
+    }
+}
+
 /// One video as a listing showed it. Absent fields say nothing about the stored item.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Observation {

@@ -14,6 +14,7 @@ use specta::Type;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::background::Background;
 use crate::media::{ARCHIVE_VARIABLE, Library, Opened, check_root, lock};
 
 /// Replaces the app's local data folder as the home of Workspaces, such as in development.
@@ -169,7 +170,9 @@ impl Launcher {
     pub fn start(app: &AppHandle, home: Home) -> Self {
         let problem = match home.reopen() {
             Ok(Some(library)) => {
-                app.manage::<Opened>(Ok(Arc::new(library)));
+                let library = Arc::new(library);
+                app.manage::<Opened>(Ok(library.clone()));
+                Background::start(app, library);
                 None
             }
             Ok(None) => None,
@@ -391,7 +394,9 @@ pub async fn choose_archive(
             let root = Path::new(&folder);
             let problem = match launcher.home.choose(root, intent) {
                 Ok(library) => {
-                    app.manage::<Opened>(Ok(Arc::new(library)));
+                    let library = Arc::new(library);
+                    app.manage::<Opened>(Ok(library.clone()));
+                    Background::start(&app, library);
                     None
                 }
                 Err(detail) => Some(Refusal::at(root, detail)),

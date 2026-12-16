@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod background;
 mod channels;
 mod ipc;
 mod library;
@@ -16,11 +17,12 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .register_asynchronous_uri_scheme_protocol("thumb", channels::thumbnail::handle)
         .setup(|app| {
+            app.manage(Arc::new(background::Background::default()));
+            app.manage(Arc::new(channels::ChannelRuntime::default()));
+            app.manage(Arc::new(youtube::download::Downloads::default()));
             let home = workspace::Home::new(&app.path().app_local_data_dir()?);
             let launcher = workspace::Launcher::start(app.handle(), home);
             app.manage(launcher);
-            app.manage(Arc::new(channels::ChannelRuntime::default()));
-            app.manage(Arc::new(youtube::download::Downloads::default()));
             Ok(())
         })
         .invoke_handler(ipc::builder().invoke_handler())
@@ -31,6 +33,8 @@ fn main() {
             if let tauri::RunEvent::Exit = event
                 && let Some(Ok(library)) = app.try_state::<media::Opened>().as_deref()
             {
+                // A save that quitting cancels stays queued for the next launch.
+                app.state::<Arc<background::Background>>().stop();
                 library.jobs.stop();
             }
         });

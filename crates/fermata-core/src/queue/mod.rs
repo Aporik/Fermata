@@ -306,8 +306,8 @@ pub fn open_jobs(workspace: &Workspace) -> Result<Vec<Job>> {
 /// What the runner should do after [`run_next`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Next {
-    /// Call again at once.
-    Now,
+    /// A job ran and ended in this state. Call again at once.
+    Ran(Job),
     /// Nothing is due before this time.
     At(Timestamp),
     /// No job waits for a time. Something else must wake the runner.
@@ -316,12 +316,15 @@ pub enum Next {
 
 /// Claims the job that is due first and runs `work` on it without holding a lock. A rate limit
 /// backs off `backoff`, which also holds back the job while it lasts.
+///
+/// `work` returns `None` to leave the job running for [`recover`] at the next launch, such as
+/// when the app quits during the attempt.
 pub fn run_next(
     workspace: &Mutex<Workspace>,
     backoff: &Mutex<Backoff>,
     account: &dyn Account,
     now: Timestamp,
-    work: impl FnOnce(&Job) -> Outcome,
+    work: impl FnOnce(&Job) -> Option<Outcome>,
 ) -> Result<Next> {
     if let Some(until) = lock(backoff).until(now) {
         return Ok(Next::At(until));
@@ -341,7 +344,9 @@ pub fn run_next(
         workspace.put_job(&mut job)?;
         job
     };
-    let outcome = work(&job);
+    let Some(outcome) = work(&job) else {
+        return Ok(Next::Ran(job));
+    };
     if matches!(
         outcome,
         Outcome::Failed {
@@ -363,7 +368,7 @@ pub fn run_next(
     };
     let mut job = finish(job, outcome, account, scheduled, now);
     workspace.put_job(&mut job)?;
-    Ok(Next::Now)
+    Ok(Next::Ran(job))
 }
 
 /// The job after one of its attempts ended with `outcome` at `now`. `scheduled` is the item's

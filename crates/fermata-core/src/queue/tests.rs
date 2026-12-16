@@ -86,12 +86,12 @@ impl Queue {
                 self.now,
                 |job| {
                     self.ran.push(self.now);
-                    youtube(job)
+                    Some(youtube(job))
                 },
             )
             .unwrap();
             match next {
-                Next::Now => {}
+                Next::Ran(_) => {}
                 Next::At(at) => self.now = at,
                 Next::Idle => break,
             }
@@ -248,15 +248,23 @@ fn sign_in_waits_for_the_account_and_a_member_check_ends_the_job() {
 fn a_restart_resumes_running_jobs_and_an_update_retries_outdated_ones_once() {
     let mut queue = Queue::new();
     queue.enqueue(item(7), Origin::User);
-    // The previous run stopped mid-attempt.
-    {
-        let mut workspace = lock(&queue.workspace);
-        let mut job = workspace.due_job(queue.now).unwrap().unwrap();
-        job.state = State::Running;
-        job.attempts = 1;
-        workspace.put_job(&mut job).unwrap();
-        recover(&mut workspace, queue.now).unwrap();
-    }
+    // The app quits during the first attempt.
+    let next = run_next(
+        &queue.workspace,
+        &queue.backoff,
+        &queue.account,
+        queue.now,
+        |_| None,
+    )
+    .unwrap();
+    assert!(matches!(
+        next,
+        Next::Ran(Job {
+            state: State::Running,
+            ..
+        })
+    ));
+    recover(&mut lock(&queue.workspace), queue.now).unwrap();
     assert_eq!(queue.job(item(7)).state, State::Waiting);
     queue.run(queue.now, |_| failed(Failure::Outdated));
     let job = queue.job(item(7));

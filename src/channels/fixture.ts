@@ -81,7 +81,7 @@ function fixture(mode: "inline" | "scanning" | "empty") {
           },
           { id: "local", name: "공연 기록", subscribed: false, sources: [], items: [] },
         ];
-  let paused = false;
+  let automation = false;
   let emit: (event: ScanEventDto) => void;
   const active = new Set<string>();
   const find = (id: string) => {
@@ -169,14 +169,8 @@ function fixture(mode: "inline" | "scanning" | "empty") {
       return summary(channel);
     },
     refresh: async (id, full) => scan(find(id), full),
-    refreshSubscribed: async () => {
-      if (paused) return 0;
-      const subscribed = channels.filter((c) => c.subscribed);
-      for (const channel of subscribed) scan(channel, false);
-      return subscribed.length;
-    },
-    refreshStatus: async () => ({ paused, active: [...active], discoveryRequests: 0 }),
-    setRefreshPaused: async (value) => (paused = value),
+    refreshStatus: async () => ({ automation, active: [...active], discoveryRequests: 0 }),
+    setAutomation: async (value) => (automation = value),
     subscribeEvents: async (listener) => {
       emit = listener;
     },

@@ -26,8 +26,9 @@ const BACKOFF: [SignedDuration; 6] = [
 ];
 
 /// Whether the window is shown.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
+    #[default]
     Foreground,
     /// The window is closed and Fermata runs in the tray.
     Tray,

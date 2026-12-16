@@ -40,7 +40,7 @@ export function createDownloads(options: {
   return {
     status: (item: ItemId): DownloadStatusDto | undefined => states[item],
     save(item: ItemId, quality: QualityDto) {
-      receive({ item, status: { state: "preparing" } });
+      receive({ item, status: { state: "queued" } });
       options
         .source()
         .save(item, quality)

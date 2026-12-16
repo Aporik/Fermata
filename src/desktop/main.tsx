@@ -47,8 +47,7 @@ const channels: ChannelsSource = {
   refresh: async (id, full) => {
     await commands.refreshChannel(id, full);
   },
-  refreshSubscribed: commands.refreshSubscribed,
-  setRefreshPaused: commands.setRefreshPaused,
+  setAutomation: commands.setAutomation,
   refreshStatus: commands.refreshStatus,
   subscribeEvents: async (listener) => {
     const channel = new Channel<ScanEventDto>();

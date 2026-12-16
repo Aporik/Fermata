@@ -27,9 +27,24 @@ function megabytes(bytes: number) {
   return `${(bytes / 1_000_000).toFixed(1)} MB`;
 }
 
+function clock(at: string) {
+  return new Date(at).toLocaleString("ko-KR", {
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 /** One short line for a video card. */
 export function describe(status: DownloadStatusDto): string {
   switch (status.state) {
+    case "queued":
+      return "저장 대기 중";
+    case "retrying":
+      return status.at
+        ? `${failures[status.reason]} · ${clock(status.at)}에 다시 시도`
+        : `${failures[status.reason]} · 로그인하면 다시 시도`;
     case "preparing":
       return "저장 준비 중";
     case "downloading": {

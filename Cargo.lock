@@ -1001,6 +1001,7 @@ name = "fermata"
 version = "0.1.0"
 dependencies = [
  "fermata-core",
+ "jiff 1.1.1",
  "serde",
  "serde_json",
  "specta",

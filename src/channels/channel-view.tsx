@@ -31,8 +31,8 @@ export function ChannelView(props: {
   downloads: Downloads;
   channel: ChannelDetail;
   scan?: Scan;
-  paused: boolean;
-  onPause: () => void;
+  automation: boolean;
+  onAutomation: () => void;
   onVisit: (id: ChannelId) => void;
 }) {
   const [dialog, setDialog] = createSignal<"rename" | "link">();
@@ -101,10 +101,10 @@ export function ChannelView(props: {
             </Button>
             <Button
               variant="ghost"
-              icon={props.paused ? "play" : "pause"}
-              onClick={() => props.onPause()}
+              icon={props.automation ? "pause" : "play"}
+              onClick={() => props.onAutomation()}
             >
-              {props.paused ? "자동 갱신 재개" : "자동 갱신 일시정지"}
+              {props.automation ? "자동 갱신 끄기" : "자동 갱신 켜기"}
             </Button>
           </>
         }

@@ -2,7 +2,7 @@ mod channel;
 
 use tauri_specta::{Builder, ErrorHandlingMode, collect_commands};
 
-use crate::{channels, library, media, workspace, youtube};
+use crate::{background, channels, library, media, workspace, youtube};
 
 pub fn builder() -> Builder<tauri::Wry> {
     Builder::new()
@@ -23,9 +23,8 @@ pub fn builder() -> Builder<tauri::Wry> {
             channels::rename_channel,
             channels::link_channel_source,
             channels::refresh_channel,
-            channels::refresh_subscribed,
-            channels::set_refresh_paused,
             channels::refresh_status,
+            background::set_automation,
             channels::subscribe_channel_events,
             workspace::archive_status,
             workspace::pick_archive_folder,

@@ -12,9 +12,11 @@ use serde::Serialize;
 use specta::Type;
 use tauri::{State, ipc::Channel as Events};
 
+use crate::background::Background;
 use crate::media::{Library, Opened, lock};
 pub use refresh::ChannelRuntime;
-use refresh::{RefreshStatusDto, ScanEventDto};
+use refresh::RefreshStatusDto;
+pub(crate) use refresh::ScanEventDto;
 
 #[derive(Serialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -147,9 +149,11 @@ pub async fn register_channel(
     source: Option<SourceId>,
     opened: State<'_, Opened>,
     runtime: State<'_, Arc<ChannelRuntime>>,
+    background: State<'_, Arc<Background>>,
 ) -> Result<ChannelSummary, String> {
     let library = opened.inner().clone()?;
     let runtime = runtime.inner().clone();
+    let background = background.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let Some(source) = source else {
             return change(&library, |a, w| {
@@ -160,6 +164,7 @@ pub async fn register_channel(
             channels::register_youtube_channel(a, w, source.clone(), &name, channels::now())
         })?;
         runtime.spawn_channel_scan(library, summary.id, vec![source], true);
+        background.wake();
         Ok(summary)
     })
     .await
@@ -191,15 +196,18 @@ pub async fn link_channel_source(
     source: SourceId,
     opened: State<'_, Opened>,
     runtime: State<'_, Arc<ChannelRuntime>>,
+    background: State<'_, Arc<Background>>,
 ) -> Result<ChannelSummary, String> {
     let library = opened.inner().clone()?;
     let runtime = runtime.inner().clone();
+    let background = background.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let summary = change(&library, |a, w| {
             channels::link_youtube_source(a, w, id, source.clone(), channels::now())?;
             Ok(id)
         })?;
         runtime.spawn_channel_scan(library, id, vec![source], true);
+        background.wake();
         Ok(summary)
     })
     .await
@@ -234,31 +242,11 @@ pub async fn refresh_channel(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn refresh_subscribed(
-    opened: State<'_, Opened>,
+pub fn refresh_status(
     runtime: State<'_, Arc<ChannelRuntime>>,
-) -> Result<u32, String> {
-    let library = opened.inner().clone()?;
-    let runtime = runtime.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || runtime.refresh_subscribed(library))
-        .await
-        .map_err(error)?
-}
-
-#[tauri::command]
-#[specta::specta]
-pub fn set_refresh_paused(
-    paused: bool,
-    runtime: State<'_, Arc<ChannelRuntime>>,
-) -> Result<bool, String> {
-    runtime.set_paused(paused);
-    Ok(paused)
-}
-
-#[tauri::command]
-#[specta::specta]
-pub fn refresh_status(runtime: State<'_, Arc<ChannelRuntime>>) -> Result<RefreshStatusDto, String> {
-    Ok(runtime.status())
+    background: State<'_, Arc<Background>>,
+) -> Result<RefreshStatusDto, String> {
+    Ok(runtime.status(background.automation(), background.requests()))
 }
 
 #[tauri::command]

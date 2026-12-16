@@ -8,7 +8,6 @@ use fermata_core::archive::SourceId;
 use fermata_core::channels;
 
 use super::*;
-use crate::channels::ChannelRuntime;
 
 fn home(dir: &Path, workspaces: &str, permitted: &Path) -> Home {
     Home {
@@ -175,9 +174,11 @@ fn a_restored_backup_starts_no_refresh() {
             .unwrap()
             .is_empty()
     );
-    let runtime = Arc::new(ChannelRuntime::default());
-    assert_eq!(runtime.refresh_subscribed(library), Ok(0));
-    assert!(runtime.status().active.is_empty());
+    // A fresh Workspace starts with automation off.
+    assert_eq!(
+        lock(&library.workspace).setting("automation").unwrap(),
+        None
+    );
 }
 
 /// The bytes and modification time of a file, or `None` for a folder.

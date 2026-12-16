@@ -152,10 +152,9 @@ impl Harness {
             if self.youtube.sent.len() > before {
                 self.sent.push(self.now);
             }
-            match next {
-                Ok(Some(at)) => self.now = self.now.max(at),
-                Ok(None) => break,
-                Err(_) => {}
+            match next.wake {
+                Some(at) => self.now = self.now.max(at),
+                None => break,
             }
         }
     }

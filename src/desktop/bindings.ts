@@ -38,9 +38,9 @@ export const commands = {
 	renameChannel: (id: ChannelId, name: string) => __TAURI_INVOKE<ChannelSummary>("rename_channel", { id, name }),
 	linkChannelSource: (id: ChannelId, source: SourceId) => __TAURI_INVOKE<ChannelSummary>("link_channel_source", { id, source }),
 	refreshChannel: (id: ChannelId, full: boolean) => __TAURI_INVOKE<null>("refresh_channel", { id, full }),
-	refreshSubscribed: () => __TAURI_INVOKE<number>("refresh_subscribed"),
-	setRefreshPaused: (paused: boolean) => __TAURI_INVOKE<boolean>("set_refresh_paused", { paused }),
 	refreshStatus: () => __TAURI_INVOKE<RefreshStatusDto>("refresh_status"),
+	/**  Turns background polling on or off, and returns the new state. A fresh Workspace starts off. */
+	setAutomation: (on: boolean) => __TAURI_INVOKE<boolean>("set_automation", { on }),
 	subscribeChannelEvents: (onEvent: Channel<ScanEventDto>) => __TAURI_INVOKE<null>("subscribe_channel_events", { onEvent }),
 	/**  The open Archive, or why none is open. */
 	archiveStatus: () => __TAURI_INVOKE<ArchiveStatus>("archive_status"),
@@ -57,13 +57,13 @@ export const commands = {
 	 */
 	clearStaging: (names: string[]) => __TAURI_INVOKE<ArchiveStatus>("clear_staging", { names }),
 	/**
-	 *  Starts saving an item. Its states arrive on every subscriber, ending with `done`,
-	 *  `cancelled`, or `failed`.
+	 *  Queues a save of an item. Its states arrive on every subscriber, ending with `done`,
+	 *  `cancelled`, or `failed`, and `retrying` between attempts.
 	 */
 	saveItem: (item: ItemId, quality: QualityDto) => __TAURI_INVOKE<null>("save_item", { item, quality }),
-	/**  Stops a running save. Its files are removed and the item stays as it was. */
+	/**  Stops a queued or running save. Its files are removed and the item stays as it was. */
 	cancelSave: (item: ItemId) => __TAURI_INVOKE<null>("cancel_save", { item }),
-	/**  The last state of every running save. */
+	/**  The last state of every queued, waiting, and running save. */
 	runningSaves: () => __TAURI_INVOKE<DownloadEventDto[]>("running_saves"),
 	subscribeDownloadEvents: (onEvent: Channel<DownloadEventDto>) => __TAURI_INVOKE<null>("subscribe_download_events", { onEvent }),
 };
@@ -153,7 +153,11 @@ export type DownloadEventDto = {
 
 export type DownloadFailureDto = "missingTool" | "notYoutube" | "alreadySaving" | "notReady" | "limited" | "signInRequired" | "unavailable" | "formatUnavailable" | "outdated" | "mergeFailed" | "transient" | "noMedia" | "storage";
 
-export type DownloadStatusDto = { state: "preparing" } | { state: "downloading"; part: PartDto; received: number; size: number | null } | { state: "processing" } | { state: "publishing" } | { state: "done" } | { state: "cancelled" } | { state: "failed"; reason: DownloadFailureDto; detail: string };
+export type DownloadStatusDto = 
+/**  Waits for its turn. */
+{ state: "queued" } | 
+/**  Failed, and runs again at `at` (RFC 3339), or when the account changes if `at` is null. */
+{ state: "retrying"; reason: DownloadFailureDto; detail: string; at: string | null } | { state: "preparing" } | { state: "downloading"; part: PartDto; received: number; size: number | null } | { state: "processing" } | { state: "publishing" } | { state: "done" } | { state: "cancelled" } | { state: "failed"; reason: DownloadFailureDto; detail: string };
 
 /**  Names an entry within one plan. Moving the entry keeps it. */
 export type EntryId = number;
@@ -317,7 +321,9 @@ export type QualityDto = { kind: "best" } |
 { kind: "height"; height: number } | { kind: "audio" };
 
 export type RefreshStatusDto = {
-	paused: boolean,
+	/**  Background polling and automatic queueing are on. */
+	automation: boolean,
+	/**  Requests sent by manual refreshes and background polling since launch. */
 	discoveryRequests: number,
 	active: ChannelId[],
 };

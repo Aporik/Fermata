@@ -13,10 +13,29 @@ use jiff::Timestamp;
 
 use crate::archive::{Archive, ChannelId, SourceId, Tab};
 use crate::index::Workspace;
-use crate::youtube::catalog::{Error, Scan, ScanMode, Transport};
+use crate::youtube::catalog::{Error, Page, Scan, ScanMode, Transport};
 
 pub use discovery::{Class, Discovery, Listing, Sighting, class};
 pub use schedule::{Backoff, Mode, Next, Outcome, Poll, Schedule, Sweep, Task};
+
+/// What one [`Monitor::step`] did.
+#[derive(Debug)]
+pub struct Stepped {
+    /// When to step again. `None` means no source is subscribed.
+    pub wake: Option<Timestamp>,
+    /// The request this step sent.
+    pub ran: Option<Ran>,
+    /// Why the request or the Workspace failed. The schedule has already recorded it.
+    pub error: Option<Error>,
+}
+
+#[derive(Debug)]
+pub struct Ran {
+    pub channel: ChannelId,
+    pub source: SourceId,
+    /// What the response added. `None` when it failed.
+    pub page: Option<Page>,
+}
 
 /// Polls subscribed sources on the [`Schedule`] and runs their sweeps one page at a time.
 pub struct Monitor {
@@ -53,11 +72,8 @@ impl Monitor {
         self.requests
     }
 
-    /// Sends the next request if one is due, and returns when to call again. `None` means no
-    /// source is subscribed. `claim` holds a channel for the request, and `None` from it means a
-    /// manual scan holds the channel. Locks `archive` before `workspace`.
-    ///
-    /// An error is returned after the schedule has recorded it, so the caller only reports it.
+    /// Sends the next request if one is due. `claim` holds a channel for the request, and `None`
+    /// from it means a manual scan holds the channel. Locks `archive` before `workspace`.
     pub fn step<G>(
         &mut self,
         now: Timestamp,
@@ -66,12 +82,26 @@ impl Monitor {
         workspace: &Mutex<Workspace>,
         backoff: &Mutex<Backoff>,
         claim: impl FnOnce(ChannelId) -> Option<G>,
-    ) -> Result<Option<Timestamp>, Error> {
-        self.sync(&lock(archive), &lock(workspace), now)?;
+    ) -> Stepped {
+        let waited = |wake| Stepped {
+            wake,
+            ran: None,
+            error: None,
+        };
+        let archive_guard = lock(archive);
+        let synced = self.sync(&archive_guard, &lock(workspace), now);
+        drop(archive_guard);
+        if let Err(error) = synced {
+            return Stepped {
+                wake: Some(now + self.schedule.mode().spacing()),
+                ran: None,
+                error: Some(error),
+            };
+        }
         let blocked = lock(backoff).until(now);
         let task = match self.schedule.next(now, blocked) {
-            Next::Idle => return Ok(None),
-            Next::At(at) => return Ok(Some(at)),
+            Next::Idle => return waited(None),
+            Next::At(at) => return waited(Some(at)),
             Next::Run(task) => task,
         };
         let channel = self
@@ -80,12 +110,12 @@ impl Monitor {
             .expect("the schedule runs only watched sources");
         let Some(_claim) = claim(channel) else {
             self.schedule.finished(&task, Outcome::Busy, now);
-            return Ok(Some(now));
+            return waited(Some(now));
         };
         self.requests += 1;
         let result = self.run(&task, channel, now, transport, archive, workspace);
         let outcome = match &result {
-            Ok(outcome) => {
+            Ok((outcome, _)) => {
                 lock(backoff).succeeded();
                 *outcome
             }
@@ -106,7 +136,19 @@ impl Monitor {
             self.sweep = None;
         }
         self.schedule.finished(&task, outcome, now);
-        result.map(|_| Some(now))
+        let (page, error) = match result {
+            Ok((_, page)) => (page, None),
+            Err(error) => (None, Some(error)),
+        };
+        Stepped {
+            wake: Some(now),
+            ran: Some(Ran {
+                channel,
+                source: task.source().clone(),
+                page,
+            }),
+            error,
+        }
     }
 
     fn sync(
@@ -139,7 +181,7 @@ impl Monitor {
         transport: &mut impl Transport,
         archive: &Mutex<Archive>,
         workspace: &Mutex<Workspace>,
-    ) -> Result<Outcome, Error> {
+    ) -> Result<(Outcome, Option<Page>), Error> {
         match task {
             Task::Poll { source, poll } => {
                 let mode = match poll {
@@ -149,10 +191,10 @@ impl Monitor {
                 let scan = Scan::with_mode(channel, source, mode);
                 let (page, _) = page(scan, now, transport, archive, workspace)?;
                 let Some(page) = page else {
-                    return Ok(Outcome::Done);
+                    return Ok((Outcome::Done, None));
                 };
                 if *poll == Poll::Live {
-                    return Ok(Outcome::Done);
+                    return Ok((Outcome::Done, Some(page)));
                 }
                 let mut workspace = lock(workspace);
                 let previous = workspace.feed_checkpoint(source)?;
@@ -160,11 +202,12 @@ impl Monitor {
                 let continuous = previous.is_some_and(|previous| {
                     page.videos.is_empty() || page.videos.iter().any(|id| previous.contains(id))
                 });
-                Ok(if continuous {
+                let outcome = if continuous {
                     Outcome::Done
                 } else {
                     Outcome::Gap
-                })
+                };
+                Ok((outcome, Some(page)))
             }
             Task::Sweep { source, sweep } => {
                 let scan = match self.sweep.take() {
@@ -178,17 +221,17 @@ impl Monitor {
                         },
                     ),
                 };
-                let (_, next) = page(scan, now, transport, archive, workspace)?;
+                let (page, next) = page(scan, now, transport, archive, workspace)?;
                 match next {
                     Some(scan) => {
                         self.sweep = Some((source.clone(), *sweep, scan));
-                        Ok(Outcome::More)
+                        Ok((Outcome::More, page))
                     }
                     None => {
                         if *sweep == Sweep::Full {
                             lock(workspace).mark_source_scanned(source, now)?;
                         }
-                        Ok(Outcome::Done)
+                        Ok((Outcome::Done, page))
                     }
                 }
             }
@@ -204,7 +247,7 @@ fn page(
     transport: &mut impl Transport,
     archive: &Mutex<Archive>,
     workspace: &Mutex<Workspace>,
-) -> Result<(Option<crate::youtube::catalog::Page>, Option<Scan>), Error> {
+) -> Result<(Option<Page>, Option<Scan>), Error> {
     let Some(prepared) = scan.prepare(&lock(archive))? else {
         return Ok((None, None));
     };
