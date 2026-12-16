@@ -24,7 +24,8 @@
       "licenses/yt-dlp-third-party.txt": "licenses/yt-dlp-third-party.txt",
       "licenses/Deno-MIT.txt": "licenses/Deno-MIT.txt",
       "licenses/FFmpeg-LGPL-3.0.txt": "licenses/FFmpeg-LGPL-3.0.txt",
-      "licenses/GPL-3.0.txt": "licenses/GPL-3.0.txt"
+      "licenses/GPL-3.0.txt": "licenses/GPL-3.0.txt",
+      "binaries/*.dll": ""
     },
     "externalBin": ["binaries/yt-dlp", "binaries/deno", "binaries/ffmpeg", "binaries/ffprobe"],
     "windows": {
