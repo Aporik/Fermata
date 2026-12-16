@@ -80,9 +80,9 @@ Does not wait for P07 or P08. Owns `src/onboarding/`, `src-tauri/src/workspace/`
 
 Run once before tagging R1, on a packaged build with a fresh profile and a disposable Archive.
 
-- [ ] Register a public channel, save a video, and import a local file without a YouTube ID.
-- [ ] Search both offline and play them in an external player.
-- [ ] Copy the Archive to a different root. Open it in a fresh Workspace with the network blocked. Find and play both items. Compare media hashes, metadata history, names, and IDs.
+- [x] Register a public channel, save a video, and import a local file without a YouTube ID.
+- [x] Search both offline and play them in an external player.
+- [x] Copy the Archive to a different root. Open it in a fresh Workspace with the network blocked. Find and play both items. Compare media hashes, metadata history, names, and IDs.
 - [ ] Review every R1 screen with the user and fix what blocks the flow above.
 
 ## After R1
