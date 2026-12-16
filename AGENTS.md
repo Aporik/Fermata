@@ -54,4 +54,4 @@ Solid 2 differs from Solid 1 and React. Before writing UI or TypeScript code, re
 
 ## Browser checks
 
-Use host `preview_*` tools when the user asks for shared browser work. For local UI preview checks and automated Playwright runs, run `./.agents/node_modules/.bin/playwright-cli.cmd` from the repo root. Omit `.cmd` on Unix. If missing, run `npm ci --prefix .agents --ignore-scripts`.
+Use host `preview_*` tools when the user asks for shared browser work. For local UI preview checks and automated Playwright runs, run `./.agents/node_modules/.bin/playwright-cli.cmd` from the repo root. Omit `.cmd` on Unix. If missing, run `npm ci --prefix .agents --ignore-scripts`. Read page state from the output of `snapshot`. It does not write a file, so the newest file in `.playwright-cli/` can be stale.
