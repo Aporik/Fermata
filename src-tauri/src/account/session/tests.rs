@@ -28,6 +28,11 @@ struct Pages {
     /// The channel the profile acts as.
     active: Option<String>,
     signed_in: bool,
+    /// Pages never finish loading, as when YouTube sends a captcha.
+    failing: bool,
+    /// The own channel's switch path leaves the profile acting as a brand channel, as YouTube may.
+    sticky_brand: bool,
+    clears: usize,
 }
 
 #[derive(Clone, Default)]
@@ -37,8 +42,14 @@ impl Browser for FakeBrowser {
     fn load(&self, path: Option<&str>) -> Option<Active> {
         let mut pages = self.0.lock().unwrap();
         pages.loads.push(path.map(str::to_owned));
+        if pages.failing {
+            return None;
+        }
         if let Some(path) = path {
-            pages.active = path.strip_prefix("/switch/").map(str::to_owned);
+            let target = path.strip_prefix("/switch/").map(str::to_owned);
+            if target.is_some() || !pages.sticky_brand {
+                pages.active = target;
+            }
         }
         Some(pages.active.clone().map_or(Active::Owner, Active::Brand))
     }
@@ -53,22 +64,32 @@ impl Browser for FakeBrowser {
     }
 
     fn clear(&self) -> bool {
-        self.0.lock().unwrap().signed_in = false;
+        let mut pages = self.0.lock().unwrap();
+        pages.signed_in = false;
+        pages.clears += 1;
         true
     }
 }
 
-/// Answers every check with `signed_in`, and records the page ID of each check.
+/// Answers every check with `signed_in`, or not at all while offline, and records the page ID
+/// of each check.
 #[derive(Clone)]
-struct FakeYoutube(Arc<Mutex<(bool, Vec<Option<String>>)>>);
+struct FakeYoutube(Arc<Mutex<Answers>>);
+
+/// Whether checks pass, `None` while offline, and the page ID of each check.
+type Answers = (Option<bool>, Vec<Option<String>>);
 
 impl FakeYoutube {
     fn new() -> Self {
-        Self(Arc::new(Mutex::new((true, Vec::new()))))
+        Self(Arc::new(Mutex::new((Some(true), Vec::new()))))
     }
 
     fn accepts(&self, signed_in: bool) {
-        self.0.lock().unwrap().0 = signed_in;
+        self.0.lock().unwrap().0 = Some(signed_in);
+    }
+
+    fn offline(&self) {
+        self.0.lock().unwrap().0 = None;
     }
 
     fn checks(&self) -> Vec<Option<String>> {
@@ -88,9 +109,10 @@ impl Client for FakeYoutube {
             return Some((200, ACCOUNTS.to_owned()));
         }
         state.1.push(page_id);
+        let signed_in = state.0?;
         let body = format!(
             r#"{{"responseContext":{{"mainAppWebResponseContext":{{"loggedOut":{}}}}}}}"#,
-            !state.0
+            !signed_in
         );
         Some((200, body))
     }
@@ -145,7 +167,7 @@ impl Harness {
             youtube.clone(),
             Box::new(store.clone()),
             Box::new(move || *now.lock().unwrap()),
-            Box::new(move |status| seen.lock().unwrap().push(status)),
+            Box::new(move |status, _| seen.lock().unwrap().push(status)),
         );
         Self {
             owner: Arc::new(owner),
@@ -174,6 +196,17 @@ impl Harness {
 
     fn changes(&self) -> Vec<Status> {
         self.changes.lock().unwrap().clone()
+    }
+
+    fn status(&self) -> Status {
+        self.owner.snapshot().0
+    }
+
+    /// Runs one tick that saw `elapsed` pass without the system sleeping.
+    fn tick(&self, elapsed: Duration) {
+        let since = *self.clock.lock().unwrap();
+        self.pass(elapsed);
+        self.owner.tick(since, elapsed);
     }
 }
 
@@ -205,7 +238,7 @@ fn a_wake_from_sleep_refreshes_without_reporting_an_expiry() {
     harness.pass(Duration::from_secs(8 * 60 * 60));
     harness.owner.tick(since, Duration::from_secs(30));
     assert_eq!(harness.loads(), 2);
-    assert_eq!(harness.owner.status(), Status::SignedIn);
+    assert_eq!(harness.status(), Status::SignedIn);
     assert!(harness.changes().is_empty());
 }
 
@@ -254,7 +287,7 @@ fn a_second_signal_soon_after_a_refresh_signs_out_without_a_page() {
     let loads = harness.loads();
     assert!(!harness.owner.expired(session.id));
     assert_eq!(harness.loads(), loads);
-    assert_eq!(harness.owner.status(), Status::Expired);
+    assert_eq!(harness.status(), Status::Expired);
     assert_eq!(harness.changes(), [Status::Expired]);
     assert!(harness.owner.session().is_none());
 }
@@ -267,7 +300,7 @@ fn a_signal_after_the_window_refreshes_again() {
     harness.pass(SIGNAL_WINDOW);
     let session = harness.owner.session().unwrap();
     assert!(harness.owner.expired(session.id));
-    assert_eq!(harness.owner.status(), Status::SignedIn);
+    assert_eq!(harness.status(), Status::SignedIn);
 }
 
 #[test]
@@ -288,7 +321,7 @@ fn a_signal_after_sign_out_changes_nothing() {
     let loads = harness.loads();
     assert!(!harness.owner.expired(session.id));
     assert_eq!(harness.loads(), loads);
-    assert_eq!(harness.owner.status(), Status::SignedOut);
+    assert_eq!(harness.status(), Status::SignedOut);
     assert_eq!(harness.changes(), [Status::SignedOut]);
     assert_eq!(harness.store.0.lock().unwrap().last(), Some(&(false, None)));
 }
@@ -307,7 +340,7 @@ fn concurrent_signals_refresh_once() {
         assert!(signal.join().unwrap());
     }
     assert_eq!(harness.loads(), 2);
-    assert_eq!(harness.owner.status(), Status::SignedIn);
+    assert_eq!(harness.status(), Status::SignedIn);
 }
 
 #[test]
@@ -316,7 +349,7 @@ fn a_refresh_switches_a_drifted_profile_back_to_the_chosen_channel() {
     harness.owner.start();
     assert_eq!(
         harness.browser.0.lock().unwrap().loads,
-        [None, Some("/switch/brand".to_owned())]
+        [None, Some("/switch/brand".to_owned()), None]
     );
     assert_eq!(harness.youtube.checks(), [Some("brand".to_owned())]);
     let session = harness.owner.session().unwrap();
@@ -331,7 +364,10 @@ fn choosing_a_channel_switches_the_profile_and_stores_it() {
         .iter()
         .find(|channel| channel.page_id.is_some())
         .unwrap();
-    harness.owner.choose(brand_channel).unwrap();
+    harness
+        .owner
+        .choose(brand_channel.page_id.as_deref())
+        .unwrap();
     assert_eq!(
         harness.browser.0.lock().unwrap().active.as_deref(),
         Some("brand")
@@ -349,7 +385,20 @@ fn choosing_a_channel_switches_the_profile_and_stores_it() {
 }
 
 #[test]
-fn an_imported_file_never_touches_the_profile() {
+fn a_profile_stuck_on_a_brand_channel_keeps_the_choice_and_asks_for_a_new_sign_in() {
+    let harness = Harness::new(Some((Source::Profile, Some(brand()))));
+    harness.owner.start();
+    let saves = harness.store.0.lock().unwrap().len();
+    harness.browser.0.lock().unwrap().sticky_brand = true;
+    let error = harness.owner.choose(None).unwrap_err();
+    assert!(error.contains("sign in again"));
+    assert_eq!(harness.store.0.lock().unwrap().len(), saves);
+    let session = harness.owner.session().unwrap();
+    assert_eq!(session.data_sync_id.as_deref(), Some("brand||user"));
+}
+
+#[test]
+fn an_imported_file_never_loads_a_page() {
     let harness = Harness::new(None);
     harness.owner.import(jar("file")).unwrap();
     assert_eq!(
@@ -369,7 +418,9 @@ fn sign_in_takes_the_channel_the_page_acts_as() {
     let harness = Harness::new(None);
     harness.browser.0.lock().unwrap().signed_in = true;
     let status = harness.owner.finish_sign_in(&Active::Brand("brand".into()));
-    assert_eq!(status, Status::SignedIn);
+    assert_eq!(status, Some(Status::SignedIn));
+    // The window of a second sign-in stays open, since that one changed nothing.
+    assert_eq!(harness.owner.finish_sign_in(&Active::Owner), None);
     assert_eq!(
         harness.store.0.lock().unwrap().last(),
         Some(&(true, Some(brand())))
@@ -381,10 +432,11 @@ fn an_expired_session_can_be_replaced() {
     let harness = Harness::signed_in_profile();
     harness.youtube.accepts(false);
     harness.owner.check_now();
-    assert_eq!(harness.owner.status(), Status::Expired);
+    assert_eq!(harness.status(), Status::Expired);
     harness.youtube.accepts(true);
     harness.owner.import(jar("file")).unwrap();
-    assert_eq!(harness.owner.source(), Some(Source::File(jar("file"))));
+    assert_eq!(harness.owner.snapshot().1, Some(SourceKind::File));
+    assert!(!harness.browser.0.lock().unwrap().signed_in);
     assert_eq!(harness.changes(), [Status::Expired, Status::SignedIn]);
 }
 
@@ -400,4 +452,46 @@ fn a_session_without_a_channel_adopts_the_one_the_profile_acts_as() {
     );
     let session = harness.owner.session().unwrap();
     assert_eq!(session.data_sync_id.as_deref(), Some("brand||user"));
+}
+
+#[test]
+fn failed_pages_back_off_and_never_fold_signals() {
+    let harness = Harness::new(Some((Source::Profile, None)));
+    harness.browser.0.lock().unwrap().failing = true;
+    harness.youtube.offline();
+    harness.owner.start();
+    assert_eq!(harness.loads(), 1);
+    harness.tick(Duration::from_secs(30));
+    let session = harness
+        .owner
+        .session()
+        .expect("an unchecked session may still work");
+    assert_eq!(harness.loads(), 1);
+    // A refresh that renewed nothing does not absorb the signal, and says nothing about it.
+    assert!(harness.owner.expired(session.id));
+    assert_eq!(harness.loads(), 2);
+    assert_eq!(harness.owner.session().unwrap().id, session.id);
+    harness.tick(RETRY);
+    assert_eq!(harness.loads(), 3);
+    assert!(harness.changes().is_empty());
+}
+
+#[test]
+fn an_expired_session_loads_no_more_pages() {
+    let harness = Harness::signed_in_profile();
+    harness.youtube.accepts(false);
+    harness.owner.check_now();
+    let loads = harness.loads();
+    harness.tick(KEEP_ALIVE);
+    harness.owner.check_now();
+    assert!(harness.owner.session().is_none());
+    assert_eq!(harness.loads(), loads);
+}
+
+#[test]
+fn sign_out_clears_the_profile_for_every_source() {
+    let harness = Harness::new(None);
+    harness.owner.import(jar("file")).unwrap();
+    harness.owner.sign_out().unwrap();
+    assert_eq!(harness.browser.0.lock().unwrap().clears, 2);
 }

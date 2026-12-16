@@ -49,7 +49,6 @@ export function AccountScreen(props: { source: AccountSource }) {
   const chosen = createMemo(() => channels().find((channel) => channel.selected)?.pageId ?? OWN);
   function receive(next: AccountDto) {
     setAccount(next);
-    if (next.status === "signedIn") setSigningIn(false);
   }
   async function run(task: () => Promise<unknown>) {
     if (busy()) return;
@@ -65,8 +64,13 @@ export function AccountScreen(props: { source: AccountSource }) {
   }
   const signIn = () =>
     run(async () => {
-      await props.source.signIn();
       setSigningIn(true);
+      try {
+        // Resolves when the sign-in window closes, signed in or not.
+        await props.source.signIn();
+      } finally {
+        setSigningIn(false);
+      }
     });
   const importFile = () => run(() => props.source.importFile());
   const check = () => run(async () => receive(await props.source.check()));
@@ -87,14 +91,21 @@ export function AccountScreen(props: { source: AccountSource }) {
   }
   onSettled(() => {
     let disposed = false;
+    let heard = false;
     let stop: (() => void) | undefined;
+    // Reads the status again once subscribed, so a change between the first read and the
+    // subscription is not lost.
     void props.source
       .subscribe((next) => {
-        if (!disposed) receive(next);
+        if (disposed) return;
+        heard = true;
+        receive(next);
       })
-      .then((unsubscribe) => {
-        if (disposed) unsubscribe();
-        else stop = unsubscribe;
+      .then(async (unsubscribe) => {
+        if (disposed) return unsubscribe();
+        stop = unsubscribe;
+        const current = await props.source.status();
+        if (!disposed && !heard) receive(current);
       })
       .catch((error: unknown) => setFailure(String(error)));
     return () => {

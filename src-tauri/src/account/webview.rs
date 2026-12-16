@@ -2,7 +2,7 @@
 //! so YouTube's own scripts renew the cookies.
 
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -14,6 +14,7 @@ type Pages = Arc<Mutex<Option<Sender<Url>>>>;
 
 use super::profile;
 use super::session::{Active, Browser};
+use crate::media::lock;
 
 const LABEL: &str = "youtube-session";
 /// How long a page may take to finish loading.
@@ -25,7 +26,7 @@ const CLEAR: Duration = Duration::from_secs(5);
 
 /// Reads which channel the page acts as. `ytcfg` names a brand account's page ID in
 /// `DELEGATED_SESSION_ID`, and leaves it out for the account's own channel.
-pub const READOUT: &str = "(() => { const get = (key) => window.ytcfg?.get?.(key); \
+const READOUT: &str = "(() => { const get = (key) => window.ytcfg?.get?.(key); \
     return get('LOGGED_IN') === undefined ? null : (get('DELEGATED_SESSION_ID') ?? ''); })()";
 
 pub struct Profile {
@@ -67,9 +68,7 @@ impl Profile {
         let deadline = Instant::now() + LOAD;
         loop {
             match pages.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-                // The account switcher's `/signin` page redirects to the page that acts as the
-                // new channel, and still reads as the old one.
-                Ok(url) if profile::is_youtube(&url) && url.path() != "/signin" => return true,
+                Ok(url) if landed(&url) => return true,
                 Ok(_) => {}
                 Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => return false,
             }
@@ -124,8 +123,14 @@ impl Browser for Profile {
     }
 }
 
+/// Whether a finished page is a YouTube page that says which channel it acts as. YouTube's
+/// `/signin` page redirects to one, and still reads as the channel before the switch.
+pub(super) fn landed(url: &Url) -> bool {
+    profile::is_youtube(url) && url.path() != "/signin"
+}
+
 /// The channel a finished YouTube page acts as, once its `ytcfg` says whether it is signed in.
-pub fn active(window: &WebviewWindow) -> Active {
+pub(super) fn active(window: &WebviewWindow) -> Active {
     let deadline = Instant::now() + LOAD;
     while Instant::now() < deadline {
         let (sender, readout) = mpsc::channel();
@@ -154,7 +159,7 @@ fn poll_pause() {
 }
 
 /// The youtube.com cookies a window on the profile holds. Must not run on the main thread.
-pub fn read_cookies(window: &WebviewWindow) -> Option<Jar> {
+pub(super) fn read_cookies(window: &WebviewWindow) -> Option<Jar> {
     let url = Url::parse("https://www.youtube.com/").expect("valid URL");
     let cookies = window.cookies_for_url(url).ok()?;
     Some(Jar::new(cookies.iter().map(|cookie| {
@@ -174,8 +179,4 @@ pub fn read_cookies(window: &WebviewWindow) -> Option<Jar> {
             value: cookie.value().to_owned(),
         }
     })))
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().expect("account lock poisoned")
 }

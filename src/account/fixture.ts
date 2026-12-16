@@ -22,9 +22,13 @@ export function accountFixture(initial: AccountDto = { status: "signedOut", sour
         emit = () => {};
       };
     },
-    signIn: async () => {
-      window.setTimeout(() => set({ status: "signedIn", source: "profile" }), 800);
-    },
+    signIn: () =>
+      new Promise<void>((resolve) => {
+        window.setTimeout(() => {
+          set({ status: "signedIn", source: "profile" });
+          resolve();
+        }, 800);
+      }),
     importFile: async () => {
       set({ status: "signedIn", source: "file" });
       return true;

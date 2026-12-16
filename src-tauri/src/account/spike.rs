@@ -235,25 +235,14 @@ fn set_tracking(window: &WebviewWindow, level: &str) -> tauri::Result<()> {
 fn report_channels(window: WebviewWindow, channel: Option<usize>) {
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use fermata_core::youtube::account::{Cookie, Jar, Verdict, channels, check};
+    use fermata_core::youtube::account::{Verdict, channels, check};
     use fermata_core::youtube::catalog::Http;
 
     static SWITCHED: AtomicBool = AtomicBool::new(false);
     thread::spawn(move || {
-        let url = Url::parse("https://www.youtube.com/").expect("valid URL");
-        let Ok(cookies) = window.cookies_for_url(url) else {
+        let Some(jar) = super::webview::read_cookies(&window) else {
             return;
         };
-        let jar = Jar::new(cookies.iter().map(|cookie| Cookie {
-            domain: cookie.domain().unwrap_or_default().to_owned(),
-            subdomains: cookie.domain() == Some("youtube.com"),
-            path: cookie.path().unwrap_or("/").to_owned(),
-            secure: cookie.secure().unwrap_or_default(),
-            http_only: cookie.http_only().unwrap_or_default(),
-            expires: 0,
-            name: cookie.name().to_owned(),
-            value: cookie.value().to_owned(),
-        }));
         let http = Http::default();
         let Some(list) = channels(&jar, None, &http) else {
             println!("youtube spike: accounts_list returned no channels");

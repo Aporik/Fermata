@@ -105,7 +105,10 @@ const account: AccountSource = {
       channel.onmessage = (next) => {
         for (const notify of accountListeners) notify(next);
       };
-      return commands.subscribeAccountEvents(channel);
+      return commands.subscribeAccountEvents(channel).catch((error: unknown) => {
+        accountEvents = undefined;
+        throw error;
+      });
     })();
     await accountEvents;
     return () => {

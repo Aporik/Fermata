@@ -52,21 +52,25 @@ impl Folder {
 
 impl Store for Folder {
     fn save(&self, source: Option<&Source>, chosen: Option<&Chosen>) -> Result<(), String> {
-        let failed = |error: &dyn std::fmt::Display| format!("saving the account failed: {error}");
-        fs::create_dir_all(&self.0).map_err(|error| failed(&error))?;
+        self.write(source, chosen)
+            .map_err(|error| format!("saving the account failed: {error}"))
+    }
+}
+
+impl Folder {
+    /// Writes the cookie file before the record that names it, and removes it only after the
+    /// record no longer does, so a failure never leaves a record without its cookies.
+    fn write(&self, source: Option<&Source>, chosen: Option<&Chosen>) -> std::io::Result<()> {
+        fs::create_dir_all(&self.0)?;
         let kind = match source {
             None => {
-                remove(&self.0.join(ACCOUNT)).map_err(|error| failed(&error))?;
-                return remove(&self.0.join(COOKIES)).map_err(|error| failed(&error));
+                remove(&self.0.join(ACCOUNT))?;
+                return remove(&self.0.join(COOKIES));
             }
-            Some(Source::Profile) => {
-                remove(&self.0.join(COOKIES)).map_err(|error| failed(&error))?;
-                Kind::Profile
-            }
+            Some(Source::Profile) => Kind::Profile,
             Some(Source::File(jar)) => {
-                let sealed =
-                    dpapi::protect(jar.to_netscape().as_bytes()).map_err(|error| failed(&error))?;
-                replace(&self.0.join(COOKIES), &sealed).map_err(|error| failed(&error))?;
+                let sealed = dpapi::protect(jar.to_netscape().as_bytes())?;
+                replace(&self.0.join(COOKIES), &sealed)?;
                 Kind::File
             }
         };
@@ -74,8 +78,11 @@ impl Store for Folder {
             source: kind,
             chosen: chosen.cloned(),
         };
-        let json = serde_json::to_vec_pretty(&saved).map_err(|error| failed(&error))?;
-        replace(&self.0.join(ACCOUNT), &json).map_err(|error| failed(&error))
+        replace(&self.0.join(ACCOUNT), &serde_json::to_vec_pretty(&saved)?)?;
+        if source == Some(&Source::Profile) {
+            remove(&self.0.join(COOKIES))?;
+        }
+        Ok(())
     }
 }
 

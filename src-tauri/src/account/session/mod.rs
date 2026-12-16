@@ -1,20 +1,22 @@
-//! The one owner of the account's session. Every refresh, sign-in, import, channel choice, and
-//! sign-out runs under one lock, and every result applies only to the generation it started
-//! from, so a late result never replaces a newer state.
+//! The one owner of the account's session. Every refresh, sign-in, import, channel choice,
+//! sign-out, and read of the profile runs under one lock, so saves wait for a refresh in progress,
+//! such as the one after the system resumes, and never see half of a change.
 //!
-//! The generation grows with every change of state and after every refresh. Cookies handed to a
-//! save carry the generation they were read at, so an expiry signal from cookies older than the
-//! last refresh folds into that refresh.
+//! The generation grows with every change of state and with every refresh that renewed the
+//! cookies or reached a verdict. Cookies handed to a save carry the generation they were read at,
+//! so an expiry signal from cookies older than the last refresh folds into that refresh.
 
 #[cfg(test)]
 mod tests;
 
-use std::sync::{Condvar, Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
 use fermata_core::youtube::account::check::Client;
 use fermata_core::youtube::account::{Account, Channel, Jar, Session, Verdict, channels, check};
 use serde::{Deserialize, Serialize};
+
+use crate::media::lock;
 
 /// How often a hidden page refreshes a signed-in profile.
 pub const KEEP_ALIVE: Duration = Duration::from_secs(50 * 60);
@@ -23,10 +25,10 @@ pub const KEEP_ALIVE: Duration = Duration::from_secs(50 * 60);
 const FRESH_FOR_SAVE: Duration = Duration::from_secs(5 * 60);
 /// After a refresh caused by an expiry signal, the next signal signs out without a refresh.
 const SIGNAL_WINDOW: Duration = Duration::from_secs(10 * 60);
+/// After a page failed to load, the next scheduled or save-driven attempt waits this long.
+const RETRY: Duration = Duration::from_secs(5 * 60);
 /// A wall-clock gap this much longer than the tick means the system slept.
 const SLEPT: Duration = Duration::from_secs(60);
-/// The longest a save waits for a resume refresh.
-const RESUME_WAIT: Duration = Duration::from_secs(30);
 
 /// Where the session lives.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,8 +50,8 @@ pub struct Chosen {
     pub switch_path: Option<String>,
 }
 
-/// The account switcher lists no path for the Google account's own channel. Its `/signin` without
-/// a page ID acts as that channel again.
+/// The path the account switcher lists for the Google account's own channel while acting as a brand
+/// channel. The list made while acting as the own channel omits it.
 const OWN_SWITCH: &str = "/signin?action_handle_signin=true&authuser=0&next=%2F&feature=masthead_switcher&skip_identity_prompt=true";
 
 impl From<&Channel> for Chosen {
@@ -61,6 +63,22 @@ impl From<&Channel> for Chosen {
                 .switch_path
                 .clone()
                 .or_else(|| channel.page_id.is_none().then(|| OWN_SWITCH.to_owned())),
+        }
+    }
+}
+
+/// Where the session lives, without its cookies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceKind {
+    Profile,
+    File,
+}
+
+impl Source {
+    pub fn kind(&self) -> SourceKind {
+        match self {
+            Self::Profile => SourceKind::Profile,
+            Self::File(_) => SourceKind::File,
         }
     }
 }
@@ -111,16 +129,18 @@ pub trait Store: Send + Sync {
     fn save(&self, source: Option<&Source>, chosen: Option<&Chosen>) -> Result<(), String>;
 }
 
+/// Called with the status and source after every change of status.
+pub type OnChange = Box<dyn Fn(Status, Option<SourceKind>) + Send + Sync>;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
-    /// Scheduled, or before a save.
-    KeepAlive,
-    /// After the system resumed, or at launch.
-    Resume,
+    /// Scheduled, or before a save. Skipped while the last page is younger than this or a failed
+    /// load is recent.
+    IfOlder(Duration),
+    /// At launch, after the system resumed, or when the person asked.
+    Force,
     /// yt-dlp said the cookies stopped working.
     Signal,
-    /// The person asked.
-    Check,
 }
 
 struct State {
@@ -128,10 +148,10 @@ struct State {
     chosen: Option<Chosen>,
     status: Status,
     generation: u64,
-    /// While true, saves wait for their cookies and no expiry is reported.
-    resuming: bool,
     /// When a hidden page last finished loading.
     page: Option<SystemTime>,
+    /// When the last page load started, finished or not.
+    tried: Option<SystemTime>,
     /// When a refresh caused by a signal last confirmed the session.
     confirmed: Option<SystemTime>,
 }
@@ -141,10 +161,9 @@ pub struct Owner<B, C> {
     client: C,
     store: Box<dyn Store>,
     now: Box<dyn Fn() -> SystemTime + Send + Sync>,
-    on_change: Box<dyn Fn(Status) + Send + Sync>,
+    on_change: OnChange,
     state: Mutex<State>,
-    resumed: Condvar,
-    /// Held for the whole of each refresh and each change of state.
+    /// Held for the whole of each refresh, each change of state, and each use of the profile.
     serial: Mutex<()>,
 }
 
@@ -155,7 +174,7 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
         client: C,
         store: Box<dyn Store>,
         now: Box<dyn Fn() -> SystemTime + Send + Sync>,
-        on_change: Box<dyn Fn(Status) + Send + Sync>,
+        on_change: OnChange,
     ) -> Self {
         let (source, chosen) =
             stored.map_or((None, None), |(source, chosen)| (Some(source), chosen));
@@ -171,31 +190,28 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
                 } else {
                     Status::SignedOut
                 },
-                resuming: source == Some(Source::Profile),
                 source,
                 chosen,
                 generation: 1,
                 page: None,
+                tried: None,
                 confirmed: None,
             }),
-            resumed: Condvar::new(),
             serial: Mutex::new(()),
         }
     }
 
-    pub fn status(&self) -> Status {
-        self.lock().status
+    /// The status and where the session lives, read together.
+    pub fn snapshot(&self) -> (Status, Option<SourceKind>) {
+        let state = self.lock();
+        (state.status, state.source.as_ref().map(Source::kind))
     }
 
-    pub fn source(&self) -> Option<Source> {
-        self.lock().source.clone()
-    }
-
-    /// Refreshes a stored session before anything uses it. Saves wait for it.
+    /// Refreshes a stored session at launch, unless a save already did. Saves wait for it.
     pub fn start(&self) {
-        let kind = match self.lock().source {
-            Some(Source::Profile) => Kind::Resume,
-            Some(Source::File(_)) => Kind::Check,
+        let kind = match self.snapshot().1 {
+            Some(SourceKind::Profile) => Kind::IfOlder(FRESH_FOR_SAVE),
+            Some(SourceKind::File) => Kind::Force,
             None => return,
         };
         self.refresh(kind);
@@ -204,45 +220,27 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
     /// Runs the keep-alive when it is due, and a resume refresh when the wall clock moved further
     /// than `elapsed`, the monotonic time since the last tick at `since`.
     pub fn tick(&self, since: SystemTime, elapsed: Duration) {
-        let now = (self.now)();
-        let slept = now
+        let slept = (self.now)()
             .duration_since(since)
             .is_ok_and(|gap| gap > elapsed + SLEPT);
-        let due = {
-            let state = self.lock();
-            if state.source != Some(Source::Profile) {
-                return;
-            }
-            state.page.is_none_or(|page| age(now, page) >= KEEP_ALIVE)
-        };
-        if slept {
-            self.lock().resuming = true;
-            self.refresh(Kind::Resume);
-        } else if due {
-            self.refresh(Kind::KeepAlive);
-        }
+        self.refresh(if slept {
+            Kind::Force
+        } else {
+            Kind::IfOlder(KEEP_ALIVE)
+        });
     }
 
     /// The person asked to check the account now.
     pub fn check_now(&self) -> Status {
-        self.refresh(Kind::Check);
-        self.status()
+        self.refresh(Kind::Force);
+        self.lock().status
     }
 
-    /// Cookies for one save, or `None` while no one is signed in. Waits for a resume refresh,
-    /// and first refreshes a profile whose last page is too old for its device-bound cookies.
+    /// Cookies for one save, or `None` while no session may work. First refreshes a profile
+    /// whose last page is too old for its device-bound cookies.
     pub fn session(&self) -> Option<Session> {
-        {
-            let state = self.lock();
-            let (state, _) = self
-                .resumed
-                .wait_timeout_while(state, RESUME_WAIT, |state| state.resuming)
-                .expect("account lock poisoned");
-            if !usable(state.status) {
-                return None;
-            }
-        }
-        self.refresh(Kind::KeepAlive);
+        let _serial = lock(&self.serial);
+        self.refresh_serial(Kind::IfOlder(FRESH_FOR_SAVE));
         let (source, chosen, generation) = {
             let state = self.lock();
             if !usable(state.status) {
@@ -254,10 +252,7 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
                 state.generation,
             )
         };
-        let jar = match source {
-            Source::File(jar) => jar,
-            Source::Profile => self.browser.cookies()?,
-        };
+        let jar = self.jar(source)?;
         jar.signed_in().then(|| Session {
             id: generation,
             jar,
@@ -268,37 +263,36 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
     /// yt-dlp said that the cookies of generation `id` stopped working. A signal from cookies
     /// older than the last refresh folds into it. Otherwise the session refreshes once, and the
     /// next signal within 10 minutes of that refresh signs out without another one. Returns
-    /// whether the account is still signed in.
+    /// whether the session may still work.
     pub fn expired(&self, id: u64) -> bool {
         let _serial = lock(&self.serial);
         let (current, recent) = {
             let state = self.lock();
-            let now = (self.now)();
             let recent = state
                 .confirmed
-                .is_some_and(|confirmed| age(now, confirmed) < SIGNAL_WINDOW);
+                .is_some_and(|confirmed| age((self.now)(), confirmed) < SIGNAL_WINDOW);
             (state.generation, recent)
         };
-        if id < current {
-            return self.status() == Status::SignedIn;
+        if id == current {
+            if recent {
+                self.apply(Verdict::SignedOut, Kind::Signal, false);
+            } else {
+                self.refresh_serial(Kind::Signal);
+            }
         }
-        if recent {
-            self.apply(current, Verdict::SignedOut, Kind::Signal);
-        } else {
-            self.refresh_serial(Kind::Signal);
-        }
-        self.status() == Status::SignedIn
+        usable(self.lock().status)
     }
 
-    /// The sign-in window reached YouTube. Signs in, acting as the channel the page acts as,
-    /// once the profile's session checks out. Replaces an expired session.
-    pub fn finish_sign_in(&self, active: &Active) -> Status {
+    /// The sign-in window reached YouTube, acting as `active`. Signs in once the profile's
+    /// session checks out, and replaces a session that is not signed in. `None` when a signed-in
+    /// session already exists and nothing changed.
+    pub fn finish_sign_in(&self, active: &Active) -> Option<Status> {
         let _serial = lock(&self.serial);
         if !self.replaceable() {
-            return self.status();
+            return None;
         }
         let Some(jar) = self.browser.cookies() else {
-            return Status::Unknown;
+            return Some(Status::Unknown);
         };
         let page_id = match active {
             Active::Brand(id) => Some(id.as_str()),
@@ -306,20 +300,20 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
         };
         match check(&jar, page_id, &self.client) {
             Verdict::SignedIn => {}
-            Verdict::SignedOut => return Status::SignedOut,
-            Verdict::Unknown => return Status::Unknown,
+            Verdict::SignedOut => return Some(Status::SignedOut),
+            Verdict::Unknown => return Some(Status::Unknown),
         }
-        let chosen = channels(&jar, page_id, &self.client).and_then(|list| {
-            list.iter()
-                .find(|channel| channel.page_id.as_deref() == page_id)
-                .map(Chosen::from)
-        });
+        // A page that did not say is adopted by the next refresh.
+        let chosen = match active {
+            Active::Unknown => None,
+            Active::Owner | Active::Brand(_) => self.find(&jar, page_id),
+        };
         if self
             .store
             .save(Some(&Source::Profile), chosen.as_ref())
             .is_err()
         {
-            return Status::Unknown;
+            return Some(Status::Unknown);
         }
         let now = (self.now)();
         self.set(|state| {
@@ -327,11 +321,13 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
             state.chosen = chosen;
             state.status = Status::SignedIn;
             state.page = Some(now);
+            state.tried = Some(now);
         });
-        Status::SignedIn
+        Some(Status::SignedIn)
     }
 
-    /// Stores a cookie file once its session checks out. Refused while a session may still work.
+    /// Stores a cookie file once its session checks out, and clears the profile, so nothing
+    /// signed in is left behind. Refused while the session is signed in.
     pub fn import(&self, jar: Jar) -> Result<(), ImportError> {
         let _serial = lock(&self.serial);
         if !self.replaceable() {
@@ -342,11 +338,10 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
             Verdict::SignedOut => return Err(ImportError::NotSignedIn),
             Verdict::Unknown => return Err(ImportError::Unreachable),
         }
-        let chosen = channels(&jar, None, &self.client).and_then(|list| {
-            list.iter()
-                .find(|channel| channel.page_id.is_none())
-                .map(Chosen::from)
-        });
+        if !self.browser.clear() {
+            return Err(ImportError::Store(PROFILE_KEPT.into()));
+        }
+        let chosen = self.find(&jar, None);
         let source = Source::File(jar);
         self.store
             .save(Some(&source), chosen.as_ref())
@@ -355,27 +350,26 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
             state.source = Some(source);
             state.chosen = chosen;
             state.status = Status::SignedIn;
+            state.page = None;
+            state.tried = None;
         });
         Ok(())
     }
 
     /// Whether a sign-in or an import may take the place of the session: none is stored, or it
-    /// expired.
+    /// is not confirmed signed in.
     pub fn replaceable(&self) -> bool {
-        let state = self.lock();
-        state.source.is_none() || state.status == Status::Expired
+        self.lock().status != Status::SignedIn
     }
 
     /// The channels the account can act as, with the chosen one marked as selected.
     pub fn channels(&self) -> Option<Vec<Channel>> {
+        let _serial = lock(&self.serial);
         let (source, chosen) = {
             let state = self.lock();
             (state.source.clone()?, state.chosen.clone())
         };
-        let jar = match source {
-            Source::File(jar) => jar,
-            Source::Profile => self.browser.cookies()?,
-        };
+        let jar = self.jar(source)?;
         let page_id = chosen.as_ref().and_then(|chosen| chosen.page_id.as_deref());
         let mut list = channels(&jar, page_id, &self.client)?;
         for channel in &mut list {
@@ -384,42 +378,48 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
         Some(list)
     }
 
-    /// Acts as `channel` from now on. A profile switches through the account switcher's path.
-    pub fn choose(&self, channel: &Channel) -> Result<(), String> {
+    /// Acts as the channel with `page_id`, or the account's own channel for `None`, from now on.
+    /// A profile switches through the account switcher's path.
+    pub fn choose(&self, page_id: Option<&str>) -> Result<(), String> {
         let _serial = lock(&self.serial);
-        let chosen = Chosen::from(channel);
-        let (source, generation) = {
-            let state = self.lock();
-            (
-                state.source.clone().ok_or("no one is signed in")?,
-                state.generation,
-            )
-        };
+        let source = self.lock().source.clone().ok_or("no one is signed in")?;
+        let jar = self
+            .jar(source.clone())
+            .ok_or("the YouTube profile could not be read. Try again")?;
+        let chosen = self
+            .find(&jar, page_id)
+            .ok_or("YouTube did not list that channel. Try again")?;
         if source == Source::Profile {
-            let switched = self.browser.load(chosen.switch_path.as_deref());
+            let switched = self.switch(&chosen);
             if !switched.is_some_and(|active| active.is(&chosen)) {
-                return Err("YouTube did not switch to that channel. Try again".into());
+                // YouTube's switcher path for the own channel can leave the profile acting as a
+                // brand channel. A fresh sign-in acts as the own channel.
+                return Err(if chosen.page_id.is_none() {
+                    "YouTube kept acting as the other channel. Sign out and sign in again to act as your own channel"
+                } else {
+                    "YouTube did not switch to that channel. Try again"
+                }
+                .into());
             }
         }
         self.store.save(Some(&source), Some(&chosen))?;
         let now = (self.now)();
-        let mut state = self.lock();
-        if state.generation == generation {
+        self.set(|state| {
             state.chosen = Some(chosen);
-            state.generation += 1;
             if source == Source::Profile {
                 state.page = Some(now);
+                state.tried = Some(now);
             }
-        }
+        });
         Ok(())
     }
 
-    /// Forgets the session. A profile session is deleted from the profile first, and stays
-    /// when that fails.
+    /// Forgets the session and clears the profile. Nothing changes when the profile still holds a
+    /// sign-in.
     pub fn sign_out(&self) -> Result<(), String> {
         let _serial = lock(&self.serial);
-        if self.lock().source == Some(Source::Profile) && !self.browser.clear() {
-            return Err("the YouTube profile still holds a sign-in. Try again".into());
+        if !self.browser.clear() {
+            return Err(PROFILE_KEPT.into());
         }
         self.store.save(None, None)?;
         self.set(|state| {
@@ -427,8 +427,7 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
             state.chosen = None;
             state.status = Status::SignedOut;
             state.page = None;
-            state.confirmed = None;
-            state.resuming = false;
+            state.tried = None;
         });
         Ok(())
     }
@@ -439,85 +438,105 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
     }
 
     /// Loads a page in the profile when it holds the session, switches it back when it acts as
-    /// another channel, then checks the account as the chosen channel.
+    /// another channel, then checks the account as the chosen channel. Leaves an expired session
+    /// alone until the person signs in again.
     fn refresh_serial(&self, kind: Kind) {
-        let (source, chosen, generation, page) = {
+        let now = (self.now)();
+        let (source, chosen, page, tried) = {
             let state = self.lock();
+            if matches!(state.status, Status::SignedOut | Status::Expired) {
+                return;
+            }
             (
                 state.source.clone(),
                 state.chosen.clone(),
-                state.generation,
                 state.page,
+                state.tried,
             )
         };
         let Some(source) = source else {
             return;
         };
-        let fresh = page.is_some_and(|page| age((self.now)(), page) < FRESH_FOR_SAVE);
+        if let Kind::IfOlder(limit) = kind {
+            let stale = match &source {
+                Source::Profile => {
+                    page.is_none_or(|page| age(now, page) >= limit)
+                        && tried.is_none_or(|tried| age(now, tried) >= RETRY.min(limit))
+                }
+                // Nothing renews a file.
+                Source::File(_) => false,
+            };
+            if !stale {
+                return;
+            }
+        }
         let (jar, active) = match &source {
-            // Saves that waited for one refresh do not start another, and nothing renews a file.
-            Source::Profile if kind == Kind::KeepAlive && fresh => return,
-            Source::File(_) if kind == Kind::KeepAlive => return,
             Source::Profile => {
+                self.lock().tried = Some(now);
                 let mut active = self.browser.load(None);
                 if let (Some(found), Some(chosen)) = (&active, &chosen)
                     && !found.is(chosen)
                 {
-                    active = self.browser.load(chosen.switch_path.as_deref());
+                    active = self.switch(chosen);
                 }
                 if active.is_some() {
-                    let now = (self.now)();
-                    let mut state = self.lock();
-                    if state.generation == generation {
-                        state.page = Some(now);
-                    }
+                    self.lock().page = Some((self.now)());
                 }
                 (self.browser.cookies(), active)
             }
             Source::File(jar) => (Some(jar.clone()), None),
         };
+        let renewed = active.is_some();
         // A session stored without a channel acts as the one the profile acts as.
         let page_id = match (&chosen, &active) {
             (Some(chosen), _) => chosen.page_id.clone(),
             (None, Some(Active::Brand(id))) => Some(id.clone()),
             (None, _) => None,
         };
-        let Some(jar) = jar else {
-            self.apply(generation, Verdict::Unknown, kind);
-            return;
-        };
-        let verdict = check(&jar, page_id.as_deref(), &self.client);
-        if chosen.is_none()
+        let verdict = jar.as_ref().map_or(Verdict::Unknown, |jar| {
+            check(jar, page_id.as_deref(), &self.client)
+        });
+        if let Some(jar) = &jar
+            && chosen.is_none()
             && verdict == Verdict::SignedIn
             && matches!(active, Some(Active::Owner | Active::Brand(_)))
+            && let Some(found) = self.find(jar, page_id.as_deref())
+            && self.store.save(Some(&source), Some(&found)).is_ok()
         {
-            self.adopt(&source, &jar, page_id.as_deref(), generation);
+            self.lock().chosen = Some(found);
         }
-        self.apply(generation, verdict, kind);
+        self.apply(verdict, kind, renewed);
     }
 
-    /// Keeps the channel that `page_id` names as the chosen one.
-    fn adopt(&self, source: &Source, jar: &Jar, page_id: Option<&str>, generation: u64) {
-        let Some(found) = channels(jar, page_id, &self.client).and_then(|list| {
-            list.iter()
-                .find(|channel| channel.page_id.as_deref() == page_id)
-                .map(Chosen::from)
-        }) else {
-            return;
-        };
-        if self.store.save(Some(source), Some(&found)).is_ok() {
-            let mut state = self.lock();
-            if state.generation == generation {
-                state.chosen = Some(found);
-            }
+    /// Switches the profile to `chosen` and returns the channel a page loaded after the switch
+    /// acts as. The page the switcher lands on can still act as the channel before it.
+    fn switch(&self, chosen: &Chosen) -> Option<Active> {
+        self.browser.load(chosen.switch_path.as_deref())?;
+        self.browser.load(None)
+    }
+
+    /// The channel with `page_id` in the account switcher's list.
+    fn find(&self, jar: &Jar, page_id: Option<&str>) -> Option<Chosen> {
+        channels(jar, page_id, &self.client)?
+            .iter()
+            .find(|channel| channel.page_id.as_deref() == page_id)
+            .map(Chosen::from)
+    }
+
+    /// The cookies of `source`. Runs under `serial`, so the profile is never read mid-change.
+    fn jar(&self, source: Source) -> Option<Jar> {
+        match source {
+            Source::File(jar) => Some(jar),
+            Source::Profile => self.browser.cookies(),
         }
     }
 
-    /// Applies a verdict only to the generation it was reached for.
-    fn apply(&self, generation: u64, verdict: Verdict, kind: Kind) {
+    /// Applies a refresh's verdict. The generation grows only when the cookies were renewed or
+    /// YouTube answered, so a signal never folds into a refresh that changed nothing.
+    fn apply(&self, verdict: Verdict, kind: Kind, renewed: bool) {
         let now = (self.now)();
         let mut state = self.lock();
-        if state.generation != generation || state.source.is_none() {
+        if state.source.is_none() {
             return;
         }
         let before = state.status;
@@ -534,14 +553,10 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
             }
             Verdict::Unknown => {}
         }
-        state.generation += 1;
-        state.resuming = false;
-        self.resumed.notify_all();
-        let after = state.status;
-        drop(state);
-        if before != after {
-            (self.on_change)(after);
+        if renewed || verdict != Verdict::Unknown {
+            state.generation += 1;
         }
+        self.notify(before, state);
     }
 
     fn set(&self, change: impl FnOnce(&mut State)) {
@@ -550,11 +565,14 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
         change(&mut state);
         state.generation += 1;
         state.confirmed = None;
-        self.resumed.notify_all();
-        let after = state.status;
+        self.notify(before, state);
+    }
+
+    fn notify(&self, before: Status, state: MutexGuard<'_, State>) {
+        let after = (state.status, state.source.as_ref().map(Source::kind));
         drop(state);
-        if before != after {
-            (self.on_change)(after);
+        if before != after.0 {
+            (self.on_change)(after.0, after.1);
         }
     }
 
@@ -572,6 +590,8 @@ impl<B: Browser, C: Client + Send + Sync> Account for Owner<B, C> {
         Self::expired(self, id)
     }
 }
+
+const PROFILE_KEPT: &str = "the YouTube profile still holds a sign-in. Try again";
 
 /// Whether a save may try the session. An unchecked session may still work.
 fn usable(status: Status) -> bool {
@@ -592,8 +612,4 @@ pub enum ImportError {
     Unreachable,
     #[error("the cookie file could not be stored: {0}")]
     Store(String),
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().expect("account lock poisoned")
 }

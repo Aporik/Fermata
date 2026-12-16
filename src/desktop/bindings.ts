@@ -70,8 +70,9 @@ export const commands = {
 	/**  Sends the account every time its status changes. */
 	subscribeAccountEvents: (onEvent: Channel<AccountDto>) => __TAURI_INVOKE<null>("subscribe_account_events", { onEvent }),
 	/**
-	 *  Opens Google's sign-in page on the `youtube` profile. The window closes itself once YouTube
-	 *  accepts the session, and the status changes to `signedIn`.
+	 *  Opens Google's sign-in page on the `youtube` profile, or focuses it, and resolves when the
+	 *  window closes. The window closes itself once YouTube accepts the session, and the status
+	 *  changes to `signedIn`.
 	 */
 	signIn: () => __TAURI_INVOKE<null>("sign_in"),
 	/**  Asks for a Netscape cookie file and signs in with it. `Ok(false)` when nothing was picked. */

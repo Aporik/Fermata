@@ -345,6 +345,10 @@ impl Downloader {
                 }
                 _ => return result,
             };
+            // Getting a session can wait for a refresh, and the save may have been cancelled.
+            if cancel.is_cancelled() {
+                return Ok(None);
+            }
             let Some(next) = next else {
                 return result;
             };

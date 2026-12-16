@@ -2,7 +2,7 @@
 
 mod dpapi;
 pub mod profile;
-pub mod session;
+mod session;
 #[cfg(all(debug_assertions, not(test)))]
 pub mod spike;
 mod store;
@@ -11,7 +11,7 @@ mod webview;
 use std::fs;
 use std::io::Read;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
@@ -25,17 +25,15 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::media::lock;
-use session::{Owner, Source, Status};
+use session::{Owner, SourceKind, Status};
 
 /// How often the worker looks whether a keep-alive is due or the system slept.
 const TICK: Duration = Duration::from_secs(30);
 const SIGN_IN: &str = "youtube-sign-in";
 
-pub type Session = Owner<webview::Profile, Http>;
-
 /// The session owner and the windows that follow its status.
 pub struct Account {
-    pub owner: Session,
+    pub owner: Owner<webview::Profile, Http>,
     listeners: Arc<Mutex<Vec<Events<AccountDto>>>>,
 }
 
@@ -87,16 +85,17 @@ impl From<Status> for AccountStatusDto {
 
 impl Account {
     fn dto(&self) -> AccountDto {
-        dto(self.owner.status(), self.owner.source().as_ref())
+        let (status, source) = self.owner.snapshot();
+        dto(status, source)
     }
 }
 
-fn dto(status: Status, source: Option<&Source>) -> AccountDto {
+fn dto(status: Status, source: Option<SourceKind>) -> AccountDto {
     AccountDto {
         status: status.into(),
         source: source.map(|source| match source {
-            Source::Profile => AccountSourceDto::Profile,
-            Source::File(_) => AccountSourceDto::File,
+            SourceKind::Profile => AccountSourceDto::Profile,
+            SourceKind::File => AccountSourceDto::File,
         }),
     }
 }
@@ -108,18 +107,14 @@ pub fn start(app: &AppHandle, folder: PathBuf) {
     let store = store::Folder::new(folder);
     let listeners: Arc<Mutex<Vec<Events<AccountDto>>>> = Arc::default();
     let notify = Arc::clone(&listeners);
-    let reader = app.clone();
     let owner = Owner::new(
         store.load(),
         webview::Profile::new(app.clone()),
         Http::default(),
         Box::new(store),
         Box::new(SystemTime::now),
-        Box::new(move |status| {
-            let source = reader
-                .try_state::<Arc<Account>>()
-                .and_then(|account| account.owner.source());
-            let event = dto(status, source.as_ref());
+        Box::new(move |status, source| {
+            let event = dto(status, source);
             lock(&notify).retain(|listener| listener.send(event.clone()).is_ok());
         }),
     );
@@ -153,34 +148,52 @@ pub fn subscribe_account_events(
     Ok(())
 }
 
-/// Opens Google's sign-in page on the `youtube` profile. The window closes itself once YouTube
-/// accepts the session, and the status changes to `signedIn`.
+/// Opens Google's sign-in page on the `youtube` profile, or focuses it, and resolves when the
+/// window closes. The window closes itself once YouTube accepts the session, and the status
+/// changes to `signedIn`.
 #[tauri::command]
 #[specta::specta]
 pub async fn sign_in(app: AppHandle, account: State<'_, Arc<Account>>) -> Result<(), String> {
     if !account.owner.replaceable() {
         return Err("sign out first".into());
     }
-    if let Some(window) = app.get_webview_window(SIGN_IN) {
-        return window.set_focus().map_err(|error| error.to_string());
-    }
-    let account = Arc::clone(&account);
-    profile::sign_in_window(&app, SIGN_IN)
-        .on_page_load(move |window, payload| {
-            if payload.event() != PageLoadEvent::Finished || !profile::is_youtube(payload.url()) {
-                return;
-            }
+    let window = match app.get_webview_window(SIGN_IN) {
+        Some(window) => {
+            window.set_focus().map_err(|error| error.to_string())?;
+            window
+        }
+        None => {
             let account = Arc::clone(&account);
-            thread::spawn(move || {
-                let active = webview::active(&window);
-                if account.owner.finish_sign_in(&active) == Status::SignedIn {
-                    let _ = window.close();
-                }
-            });
-        })
-        .build()
-        .map(drop)
-        .map_err(|error| error.to_string())
+            profile::sign_in_window(&app, SIGN_IN)
+                .on_page_load(move |window, payload| {
+                    if payload.event() != PageLoadEvent::Finished || !webview::landed(payload.url())
+                    {
+                        return;
+                    }
+                    let account = Arc::clone(&account);
+                    thread::spawn(move || {
+                        let active = webview::active(&window);
+                        if account.owner.finish_sign_in(&active) == Some(Status::SignedIn) {
+                            let _ = window.close();
+                        }
+                    });
+                })
+                .build()
+                .map_err(|error| error.to_string())?
+        }
+    };
+    let (closed, wait) = mpsc::channel();
+    window.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::Destroyed) {
+            let _ = closed.send(());
+        }
+    });
+    tauri::async_runtime::spawn_blocking(move || {
+        // Also returns when the window drops the sender without the event.
+        let _ = wait.recv();
+    })
+    .await
+    .map_err(|error| error.to_string())
 }
 
 /// Asks for a Netscape cookie file and signs in with it. `Ok(false)` when nothing was picked.
@@ -279,17 +292,7 @@ pub async fn choose_youtube_channel(
     account: State<'_, Arc<Account>>,
 ) -> Result<(), String> {
     let account = Arc::clone(&account);
-    tauri::async_runtime::spawn_blocking(move || {
-        let list = account
-            .owner
-            .channels()
-            .ok_or("YouTube did not list the channels. Try again")?;
-        let channel = list
-            .iter()
-            .find(|channel| channel.page_id == page_id)
-            .ok_or("the account no longer has that channel")?;
-        account.owner.choose(channel)
-    })
-    .await
-    .map_err(|error| error.to_string())?
+    tauri::async_runtime::spawn_blocking(move || account.owner.choose(page_id.as_deref()))
+        .await
+        .map_err(|error| error.to_string())?
 }

@@ -13,7 +13,8 @@ const BROWSE: &str = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=fal
 pub(crate) const CLIENT: &str = "WEB";
 pub(crate) const CLIENT_VERSION: &str = "2.20261210.10.00";
 
-/// Sends requests to YouTube without cookies or an API key.
+/// Sends requests to YouTube without an API key. Only the account check sends cookies, which it
+/// adds itself.
 ///
 /// Uses the operating system's TLS and certificate store, so a proxy that the system trusts works.
 pub struct Http {
