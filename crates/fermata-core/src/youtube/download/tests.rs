@@ -12,10 +12,15 @@ const value = (flag) => args[args.indexOf(flag) + 1];
 const work = value("--paths");
 const format = value("--format");
 const write = (name, data) => Deno.writeTextFileSync(`${work}/${name}`, data);
+// Signed URLs carry the address that requested them. 203.0.113.0/24 is reserved for examples.
+const signed = "https://rr1---sn-example.googlevideo.com/videoplayback?expire=1700003600&ip=203.0.113.7&sig=AB";
 const info = (formats, protocol = "https+https") => write("media.info.json", JSON.stringify({
   id: "aaaaaaaaaaa", extractor_key: "Youtube", title: "Saved title", description: "Saved text",
-  timestamp: 1700000000, duration: 30, height: 1080, protocol, formats,
+  timestamp: 1700000000, duration: 30, height: 1080, protocol, formats, url: signed,
   thumbnail: "https://i.ytimg.com/vi/aaaaaaaaaaa/maxresdefault.webp",
+  webpage_url: "https://www.youtube.com/watch?v=aaaaaaaaaaa",
+  requested_formats: [{ format_id: "137", url: signed, fragments: [{ url: signed }] }],
+  subtitles: { en: [{ ext: "srv3", url: `https://www.youtube.com/api/timedtext?v=aaaaaaaaaaa&ip=203.0.113.7&expire=1700003600` }] },
 }));
 const progress = (vcodec, acodec) =>
   console.log(`fermata-progress downloading 512 1024 NA ${vcodec} ${acodec} https`);
@@ -225,6 +230,17 @@ fn a_save_adds_a_version_its_download_and_new_sidecars() {
         ]
     );
     assert_eq!(fixture.staging(), Vec::<String>::new());
+    // info.json keeps no signed URL or the address that requested it.
+    let info = fs::read_to_string(dir.join("info.json")).unwrap();
+    assert!(!info.contains("203.0.113.7"), "{info}");
+    assert!(!info.contains("googlevideo"), "{info}");
+    let info: serde_json::Value = serde_json::from_str(&info).unwrap();
+    assert_eq!(
+        info["webpage_url"],
+        "https://www.youtube.com/watch?v=aaaaaaaaaaa"
+    );
+    assert_eq!(info["requested_formats"][0]["format_id"], "137");
+    assert_eq!(info["subtitles"]["en"][0]["ext"], "srv3");
 
     // Audio only adds a second version. Sidecars with the same bytes are not added again.
     let states = fixture.save("save", Quality::Audio, &Cancel::default());
