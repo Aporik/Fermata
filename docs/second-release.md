@@ -51,14 +51,7 @@ Starts with public replays now. Members-only chat waits for P11. Owns a new `cra
 Owns a new `crates/fermata-core/src/monitor/`, the job queue, the tray, and the background policy. Read the private notes card `channel-monitoring` first. Run the [monitoring experiment](roadmap.md#evidence-to-gather-before-expanding-scope) first, and set the polling policy from its results.
 
 - [ ] Poll registered channels on a stated schedule with a request budget per mode. The starting point is OshiArchive's: streams every 5 minutes, RSS every 15 minutes, and a full pass every 30 days, staggered per channel. Lower the tray rates if the experiment allows.
-- [ ] Settle the open decisions on classifying discoveries and on retry limits. Proposed:
-  - Items listed during the first scan of a channel or rule are seen and never queue automatically.
-  - Afterwards, an item queues when its feed time is after registration, or when it is live or upcoming.
-  - A late discovery alone never makes an item new.
-  - Deleted or private: retry 3 times, at 1, 24, and 72 hours.
-  - Members-only for a non-member: never retry.
-  - Rate limits: spend no attempt, and back off the whole account from 15 minutes up to 6 hours.
-  - Other failures: retry 8 times or for 72 hours.
+- [x] Settle the open decisions on classifying discoveries and on retry limits in the [`Discoveries`](roadmap.md#product-decisions) and [`Retries`](roadmap.md#product-decisions) rows. The [`Monitoring`](roadmap.md#product-decisions) row holds the polling policy.
 - [ ] Closing the window keeps monitoring in the tray. A fresh Workspace starts with automation off.
 - [ ] With the Archive disconnected, keep browsing the index, and suspend collection and writes.
 - [ ] Retry a failed attachment without fetching the media again.
