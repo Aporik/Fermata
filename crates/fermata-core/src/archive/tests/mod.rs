@@ -6,6 +6,7 @@ use tempfile::TempDir;
 use super::*;
 
 mod downloads;
+mod staging;
 
 struct Fixture {
     archive: Archive,

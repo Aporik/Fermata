@@ -119,7 +119,7 @@ impl Cancel {
         Self(flags)
     }
 
-    pub(crate) fn is_cancelled(&self) -> bool {
+    pub fn is_cancelled(&self) -> bool {
         self.0.iter().any(|flag| flag.load(Ordering::Relaxed))
     }
 }
@@ -194,9 +194,8 @@ impl Importer {
             Destination::Attach(item) => Some(&**item),
             Destination::New(_) => None,
         };
-        let mut staged = Staged::default();
         let mut names = Names::default();
-        let (media, pictures) = {
+        let (mut staged, pictures) = {
             let archive = lock(archive);
             if let Some(item) = existing {
                 let entry = archive
@@ -213,27 +212,32 @@ impl Importer {
                         .chain(item.attachments().iter().map(|a| a.file.as_str())),
                 );
             }
-            let media = staged.media(archive.stage_media(probe.kind))?;
+            let mut staged = Staged {
+                media: archive.stage_media(probe.kind).map_err(archive_error)?,
+                attachments: Vec::new(),
+            };
             let mut pictures = Vec::new();
             for (stream, extension) in probe.pictures() {
                 let file = names.next(&AttachmentKind::Thumbnail, extension);
                 let kind = AttachmentKind::Thumbnail;
                 let attachment = archive.stage_attachment(Attachment { file, kind });
-                pictures.push((stream, staged.attachment(attachment)?));
+                staged.attachments.push(attachment.map_err(archive_error)?);
+                pictures.push(stream);
             }
-            (media, pictures)
+            (staged, pictures)
         };
         let targets: Vec<_> = pictures
-            .iter()
-            .map(|(stream, staged)| (*stream, staged.path()))
+            .into_iter()
+            .zip(&staged.attachments)
+            .map(|(stream, picture)| (stream, picture.path()))
             .collect();
-        let Some(sha256) = self.copy(source, &probe, &media, &targets, cancel, report)? else {
+        let Some(sha256) = self.copy(source, &probe, &staged.media, &targets, cancel, report)?
+        else {
             return Ok(None);
         };
 
         let fields = sources.merge(existing);
-        let mut attachments: Vec<_> = pictures.into_iter().map(|(_, staged)| staged).collect();
-        let mut sidecars = Sidecars::new(self, source, &probe, &attachments, cancel)?;
+        let mut sidecars = Sidecars::new(self, source, &probe, &staged.attachments, cancel)?;
         for sidecar in &request.sidecars {
             if cancel.is_cancelled() {
                 return Ok(None);
@@ -244,11 +248,13 @@ impl Importer {
                 }
                 let file = names.next(&sidecar.kind, &sidecar::extension(sidecar));
                 let kind = sidecar.kind.clone();
-                let attachment = lock(archive).stage_attachment(Attachment { file, kind });
-                let attachment = staged.attachment(attachment)?;
-                copy_sidecar(&sidecar.path, attachment.path(), cancel)
+                let attachment = lock(archive)
+                    .stage_attachment(Attachment { file, kind })
+                    .map_err(archive_error)?;
+                let path = attachment.path().to_owned();
+                staged.attachments.push(attachment);
+                copy_sidecar(&sidecar.path, &path, cancel)
                     .map_err(|error| ImportError::Source(sidecar.path.clone(), error))?;
-                attachments.push(attachment);
                 #[cfg(test)]
                 if let Some(after) = self.after_sidecar {
                     after(cancel);
@@ -261,7 +267,7 @@ impl Importer {
         }
         report(&Status::Publishing);
         let imported = ImportedFile {
-            version: media.version().id,
+            version: staged.media.version().id,
             name: metadata::base_name(source),
             size,
             sha256,
@@ -284,7 +290,13 @@ impl Importer {
                 fields.apply(&mut item);
                 item.imports.push(imported.clone());
                 archive
-                    .create_item(channel, &item, Some(&media), &attachments, workspace)
+                    .create_item(
+                        channel,
+                        &item,
+                        Some(&staged.media),
+                        &staged.attachments,
+                        workspace,
+                    )
                     .map(|_| item.id())
             }
             Destination::Attach(item) => {
@@ -294,12 +306,18 @@ impl Importer {
                     return Err(ImportError::Duplicate(id));
                 }
                 archive
-                    .update_item(id, Some(&media), &attachments, workspace, |item| {
-                        let fields = sources.merge(Some(item));
-                        item.title = title(&fields);
-                        fields.apply(item);
-                        item.imports.push(imported.clone());
-                    })
+                    .update_item(
+                        id,
+                        Some(&staged.media),
+                        &staged.attachments,
+                        workspace,
+                        |item| {
+                            let fields = sources.merge(Some(item));
+                            item.title = title(&fields);
+                            fields.apply(item);
+                            item.imports.push(imported.clone());
+                        },
+                    )
                     .map(|_| id)
             }
         };
@@ -418,31 +436,18 @@ fn already_imported(catalog: &Catalog, file: &ImportedFile) -> Option<ItemId> {
         .map(|entry| entry.record.id())
 }
 
-/// The staged files of one job. Dropping it removes every one that was not published.
-#[derive(Default)]
-struct Staged(Vec<PathBuf>);
-
-impl Staged {
-    fn media(&mut self, staged: archive::Result<StagedMedia>) -> Result<StagedMedia, ImportError> {
-        let staged = staged.map_err(archive_error)?;
-        self.0.push(staged.path().to_owned());
-        Ok(staged)
-    }
-
-    fn attachment(
-        &mut self,
-        staged: archive::Result<StagedAttachment>,
-    ) -> Result<StagedAttachment, ImportError> {
-        let staged = staged.map_err(archive_error)?;
-        self.0.push(staged.path().to_owned());
-        Ok(staged)
-    }
+/// The staged files of one import. Dropping it removes every one that was not published, before
+/// the handles let them count as leftovers.
+struct Staged {
+    media: StagedMedia,
+    attachments: Vec<StagedAttachment>,
 }
 
 impl Drop for Staged {
     fn drop(&mut self) {
-        for path in &self.0 {
-            let _ = fs::remove_file(path);
+        let _ = fs::remove_file(self.media.path());
+        for attachment in &self.attachments {
+            let _ = fs::remove_file(attachment.path());
         }
     }
 }

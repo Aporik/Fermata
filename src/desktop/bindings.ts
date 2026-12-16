@@ -52,6 +52,11 @@ export const commands = {
 	 */
 	chooseArchive: (folder: string, intent: ArchiveIntent) => __TAURI_INVOKE<ArchiveStatus>("choose_archive", { folder, intent }),
 	/**
+	 *  Deletes the leftovers in `staging/` that the person chose from the open status, and returns
+	 *  the status again. Skips files that a running save or import holds.
+	 */
+	clearStaging: (names: string[]) => __TAURI_INVOKE<ArchiveStatus>("clear_staging", { names }),
+	/**
 	 *  Starts saving an item. Its states arrive on every subscriber, ending with `done`,
 	 *  `cancelled`, or `failed`.
 	 */
@@ -74,7 +79,7 @@ export type ArchiveStatus =
 /**  Nothing is open yet. `problem` says why the last attempt failed. */
 { kind: "closed"; chosen: string | null; 
 /**  The chosen root is absent, such as on an unplugged drive. */
-disconnected: boolean; problem: Refusal | null } | { kind: "open"; root: string; conflicts: IdentityConflict[] };
+disconnected: boolean; problem: Refusal | null } | { kind: "open"; root: string; conflicts: IdentityConflict[]; staging: Staging };
 
 /**  What an attachment holds. Named after yt-dlp's output files. */
 export type AttachmentKind = 
@@ -217,6 +222,15 @@ export type ImportedItem = {
 
 export type ItemId = string;
 
+export type Leftover = {
+	/**  The file or folder name in `staging/`. */
+	name: string,
+	kind: LeftoverKind,
+	size: number,
+};
+
+export type LeftoverKind = "media" | "folder" | "file";
+
 export type LibraryCounts = {
 	all: number,
 	saved: number,
@@ -328,6 +342,14 @@ export type SourceId = {
 	provider: Provider,
 	id: string,
 };
+
+/**
+ *  What a crash left in the Archive's `staging/`, without the files of running saves and
+ *  imports. Opening the Archive deletes none of it.
+ */
+export type Staging = 
+/**  Sorted by name. */
+{ kind: "read"; leftovers: Leftover[] } | { kind: "unreadable"; detail: string };
 
 /**  The channel that receives a group. */
 export type Target = { kind: "existing"; channel: ChannelId } | 

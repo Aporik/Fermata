@@ -24,6 +24,14 @@ fn main() {
             Ok(())
         })
         .invoke_handler(ipc::builder().invoke_handler())
-        .run(tauri::generate_context!())
-        .expect("failed to run Fermata");
+        .build(tauri::generate_context!())
+        .expect("failed to build Fermata")
+        .run(|app, event| {
+            // Each save and import removes its own staged files, so only a crash leaves leftovers.
+            if let tauri::RunEvent::Exit = event
+                && let Some(Ok(library)) = app.try_state::<media::Opened>().as_deref()
+            {
+                library.jobs.stop();
+            }
+        });
 }

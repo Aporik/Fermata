@@ -1,6 +1,7 @@
 //! Archive probes that need real processes or real timing. Uses disposable folders only.
 //!
-//! - `kill [rounds]` kills a writer mid-save and checks that the Archive recovers.
+//! - `kill [rounds]` kills a writer mid-save and checks that the Archive recovers and that
+//!   opening it keeps every staging leftover.
 //! - `scan [item counts...]` times scans and compares bytes read with record and media sizes.
 
 use std::env::{args, current_exe};
@@ -92,6 +93,7 @@ fn kill(rounds: u64) -> Result {
     drop((archive, workspace));
 
     let (mut items, mut versions, mut interrupted) = (1, 0, 0);
+    let mut leftovers = Vec::new();
     for round in 0..rounds {
         let mut writer = Command::new(current_exe()?)
             .arg("write")
@@ -118,6 +120,11 @@ fn kill(rounds: u64) -> Result {
         items = catalog.items.len();
         versions = saved.record.versions().len();
         interrupted = catalog.problems.len();
+        let found: Vec<_> = archive.leftovers()?.into_iter().map(|l| l.name).collect();
+        if !leftovers.iter().all(|name| found.contains(name)) {
+            return Err("opening the Archive removed a staging leftover".into());
+        }
+        leftovers = found;
         for problem in &catalog.problems {
             let expected = matches!(
                 problem.kind,
@@ -137,7 +144,9 @@ fn kill(rounds: u64) -> Result {
     }
     println!(
         "{rounds} kills: {items} items and {versions} media versions intact, \
-         {interrupted} incomplete saves reported, second instance rejected every time"
+         {interrupted} incomplete saves reported, {} staging leftovers kept, \
+         second instance rejected every time",
+        leftovers.len()
     );
     Ok(())
 }

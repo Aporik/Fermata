@@ -5,7 +5,6 @@ mod library;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::thread;
 use std::time::Duration;
 
 use fermata_core::MediaKind;
@@ -18,7 +17,7 @@ use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
 pub use library::Library;
-pub(crate) use library::{ARCHIVE_VARIABLE, check_root, lock, tools_folder};
+pub(crate) use library::{ARCHIVE_VARIABLE, check_root, lock};
 
 /// The Archive this run works on. Managed only once one opens, always as `Ok`.
 pub type Opened = Result<Arc<Library>, String>;
@@ -257,11 +256,13 @@ pub fn start_import(
     }
     let batch = Batch::new(plan).map_err(|error| error.to_string())?;
     let id = library.start_batch(&batch);
-    thread::spawn(move || {
-        if let Ok(importer) = &library.importer {
+    let cancel = batch.cancel().clone();
+    let running = library.clone();
+    library.jobs.spawn(cancel, move || {
+        if let Ok(importer) = &running.importer {
             importer.run_batch(
-                &library.archive,
-                &library.workspace,
+                &running.archive,
+                &running.workspace,
                 &batch,
                 |entry, status| {
                     let status = status.into();
@@ -269,7 +270,7 @@ pub fn start_import(
                 },
             );
         }
-        library.end_batch(id);
+        running.end_batch(id);
     });
     Ok(id)
 }

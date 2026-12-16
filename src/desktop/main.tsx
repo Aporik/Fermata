@@ -6,6 +6,7 @@ import type { ImportSource } from "../import/import-source";
 import type { LibrarySource } from "../library/source";
 import { FirstRun } from "../onboarding/first-run";
 import type { ArchiveSource } from "../onboarding/source";
+import { ConfirmDialog } from "../ui/components/dialog";
 import { mount } from "../ui/mount";
 import {
   commands,
@@ -71,6 +72,7 @@ const archive: ArchiveSource = {
   status: commands.archiveStatus,
   pick: commands.pickArchiveFolder,
   choose: commands.chooseArchive,
+  clear: commands.clearStaging,
 };
 
 const downloads: DownloadsSource = {
@@ -89,7 +91,10 @@ const downloads: DownloadsSource = {
 };
 
 mount(() => (
-  <FirstRun source={archive}>
-    <ChannelsApp channels={channels} imports={source} library={library} downloads={downloads} />
-  </FirstRun>
+  <>
+    <FirstRun source={archive}>
+      <ChannelsApp channels={channels} imports={source} library={library} downloads={downloads} />
+    </FirstRun>
+    <ConfirmDialog />
+  </>
 ));

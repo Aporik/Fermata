@@ -3,7 +3,8 @@
 //! [`Downloader::run`] runs yt-dlp in its own folder under the Archive's `staging/`, then
 //! publishes the media and its sidecars with [`Archive::add_download`]. Cancelling or failing
 //! removes that folder and the staged files, and leaves the item and its earlier versions as
-//! they were.
+//! they were. Failing to publish removes the finished media too, which is safe only because it
+//! can be fetched again.
 
 mod info;
 #[cfg(test)]
@@ -11,7 +12,6 @@ mod tests;
 mod ytdlp;
 
 use std::collections::HashSet;
-use std::env;
 use std::fmt;
 use std::fs;
 use std::io;
@@ -170,6 +170,8 @@ pub enum Status {
 /// Runs saves, one at a time for each item.
 pub struct Downloader {
     programs: Programs,
+    /// Holds a temporary folder for each save, outside the Archive.
+    temp: PathBuf,
     active: Mutex<HashSet<ItemId>>,
     /// Replaces the watch page URL, so tests can run a fake yt-dlp.
     #[cfg(test)]
@@ -178,9 +180,11 @@ pub struct Downloader {
 
 impl Downloader {
     /// Finds the bundled yt-dlp, Deno, `ffmpeg`, and `ffprobe` in `folder`. Never looks in `PATH`.
-    pub fn in_folder(folder: &Path) -> Result<Self, DownloadError> {
+    /// Each save gets its own temporary folder in `temp`, which it creates and removes.
+    pub fn in_folder(folder: &Path, temp: &Path) -> Result<Self, DownloadError> {
         Ok(Self {
             programs: Programs::in_folder(folder)?,
+            temp: temp.to_owned(),
             active: Mutex::default(),
             #[cfg(test)]
             url: None,
@@ -231,7 +235,7 @@ impl Downloader {
                 .map_err(DownloadError::Archive)?;
             (video, media)
         };
-        let mut staged = Staged::new(&media)?;
+        let mut staged = Staged::new(media, &self.temp)?;
 
         let Some(formats) = self.download(&video, quality, &staged, cancel, report)? else {
             return Ok(false);
@@ -243,24 +247,21 @@ impl Downloader {
         if !file.is_file() {
             return Err(DownloadError::NoMedia);
         }
-        fs::rename(&file, media.path()).map_err(io_error(&file))?;
-        let size = fs::metadata(media.path())
-            .map_err(io_error(media.path()))?
-            .len();
-        let Some(sha256) =
-            same::sha256(media.path(), Some(cancel)).map_err(io_error(media.path()))?
-        else {
+        let path = staged.media.path();
+        fs::rename(&file, path).map_err(io_error(&file))?;
+        let size = fs::metadata(path).map_err(io_error(path))?.len();
+        let Some(sha256) = same::sha256(path, Some(cancel)).map_err(io_error(path))? else {
             return Ok(false);
         };
         let info = keep_private(&staged.work.join(INFO))?;
-        let attachments = stage_sidecars(archive, id, &mut staged, cancel)?;
+        stage_sidecars(archive, id, &mut staged, cancel)?;
 
         if cancel.is_cancelled() {
             return Ok(false);
         }
         report(&Status::Publishing);
         let download = Download {
-            version: media.version().id,
+            version: staged.media.version().id,
             formats,
             size,
             sha256,
@@ -270,9 +271,14 @@ impl Downloader {
         let workspace = &mut lock(workspace);
         // A stale index catches up on the next save or reindex.
         let _: archive::Saved = archive
-            .add_download(id, &media, &download, &attachments, workspace, |item| {
-                apply(&info, item);
-            })
+            .add_download(
+                id,
+                &staged.media,
+                &download,
+                &staged.attachments,
+                workspace,
+                |item| apply(&info, item),
+            )
             .map_err(DownloadError::Archive)?;
         Ok(true)
     }
@@ -430,14 +436,14 @@ fn entry(archive: &Archive, id: ItemId) -> Result<&archive::ItemEntry, DownloadE
         .ok_or(DownloadError::Archive(archive::Error::UnknownItem(id)))
 }
 
-/// Stages yt-dlp's sidecars as attachments, except an empty one and one with the same bytes as
-/// an attachment of the same kind that the item already has.
+/// Stages yt-dlp's sidecars in `staged` as attachments, except an empty one and one with the same
+/// bytes as an attachment of the same kind that the item already has.
 fn stage_sidecars(
     archive: &Mutex<Archive>,
     id: ItemId,
     staged: &mut Staged,
     cancel: &Cancel,
-) -> Result<Vec<StagedAttachment>, DownloadError> {
+) -> Result<(), DownloadError> {
     // Read after the download, since the item can gain attachments or move while yt-dlp runs.
     let (existing, mut names) = {
         let archive = lock(archive);
@@ -480,7 +486,6 @@ fn stage_sidecars(
     }
     sidecars.sort_by(|a, b| a.path.cmp(&b.path));
 
-    let mut attachments = Vec::new();
     for sidecar in sidecars {
         if duplicate(&sidecar, &existing, cancel)? {
             continue;
@@ -490,11 +495,11 @@ fn stage_sidecars(
         let attachment = lock(archive)
             .stage_attachment(Attachment { file, kind })
             .map_err(DownloadError::Archive)?;
-        staged.files.push(attachment.path().to_owned());
-        fs::rename(&sidecar.path, attachment.path()).map_err(io_error(&sidecar.path))?;
-        attachments.push(attachment);
+        let path = attachment.path().to_owned();
+        staged.attachments.push(attachment);
+        fs::rename(&sidecar.path, &path).map_err(io_error(&sidecar.path))?;
     }
-    Ok(attachments)
+    Ok(())
 }
 
 /// Whether an attachment of the same kind has the same bytes. A cancelled check says no, and the
@@ -526,22 +531,24 @@ fn duplicate(
 }
 
 /// The files of one save before it publishes. Dropping it removes yt-dlp's folders and every
-/// staged file that was not published.
+/// staged file that was not published, before the handles let them count as leftovers.
 struct Staged {
+    media: StagedMedia,
+    attachments: Vec<StagedAttachment>,
     work: PathBuf,
     /// yt-dlp's temporary folder, outside the Archive.
     temp: PathBuf,
-    files: Vec<PathBuf>,
 }
 
 impl Staged {
-    fn new(media: &StagedMedia) -> Result<Self, DownloadError> {
+    fn new(media: StagedMedia, temp: &Path) -> Result<Self, DownloadError> {
         let work = media.work_folder();
         fs::create_dir(&work).map_err(io_error(&work))?;
         let staged = Self {
+            temp: temp.join(media.version().id.to_string()),
             work,
-            temp: env::temp_dir().join(format!("fermata-{}", media.version().id)),
-            files: vec![media.path().to_owned()],
+            media,
+            attachments: Vec::new(),
         };
         fs::create_dir_all(&staged.temp).map_err(io_error(&staged.temp))?;
         Ok(staged)
@@ -558,8 +565,9 @@ impl Drop for Staged {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.work);
         let _ = fs::remove_dir_all(&self.temp);
-        for file in &self.files {
-            let _ = fs::remove_file(file);
+        let _ = fs::remove_file(self.media.path());
+        for attachment in &self.attachments {
+            let _ = fs::remove_file(attachment.path());
         }
     }
 }

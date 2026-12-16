@@ -1,9 +1,17 @@
 import type { JSX } from "@solidjs/web";
 import { createMemo, createSignal, Errored, For, Loading, Match, Show, Switch } from "solid-js";
-import type { ArchiveIntent, ConflictKind, IdentityConflict } from "../desktop/bindings";
+import type {
+  ArchiveIntent,
+  ConflictKind,
+  IdentityConflict,
+  Leftover,
+  LeftoverKind,
+} from "../desktop/bindings";
+import { bytes } from "../import/format";
 import { Alert } from "../ui/components/alert";
 import { BrandMark } from "../ui/components/brand";
 import { Button } from "../ui/components/button";
+import { confirm } from "../ui/components/dialog";
 import { Icon, type IconName } from "../ui/components/icon";
 import { Panel } from "../ui/layout/panel";
 import type { ArchiveSource } from "./source";
@@ -15,6 +23,7 @@ export function FirstRun(props: { source: ArchiveSource; children: JSX.Element }
   const [busy, setBusy] = createSignal(false);
   const [failure, setFailure] = createSignal<string>();
   const [acknowledged, setAcknowledged] = createSignal(false);
+  const [cleared, setCleared] = createSignal(false);
   const closed = createMemo(() => {
     const current = status();
     return current.kind === "closed" ? current : undefined;
@@ -27,11 +36,25 @@ export function FirstRun(props: { source: ArchiveSource; children: JSX.Element }
       ? problem
       : undefined;
   });
-  const conflicts = createMemo(() => {
+  /** The open Archive, until the person moves past what opening it found. */
+  const report = createMemo(() => {
     const current = status();
-    return current.kind === "open" && current.conflicts.length && !acknowledged()
-      ? current
-      : undefined;
+    if (current.kind !== "open" || acknowledged()) return undefined;
+    const staging = current.staging;
+    const found =
+      current.conflicts.length > 0 ||
+      staging.kind === "unreadable" ||
+      staging.leftovers.length > 0 ||
+      cleared();
+    return found ? current : undefined;
+  });
+  const leftovers = createMemo(() => {
+    const staging = report()?.staging;
+    return staging?.kind === "read" && staging.leftovers.length ? staging.leftovers : undefined;
+  });
+  const unreadable = createMemo(() => {
+    const staging = report()?.staging;
+    return staging?.kind === "unreadable" ? staging.detail : undefined;
   });
   async function choose(intent: ArchiveIntent, folder?: string | null) {
     if (busy()) return;
@@ -40,6 +63,29 @@ export function FirstRun(props: { source: ArchiveSource; children: JSX.Element }
     try {
       const picked = folder ?? (await props.source.pick());
       if (picked) setStatus(await props.source.choose(picked, intent));
+    } catch (error) {
+      setFailure(String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+  /** Deletes the leftovers that the report shows, once the person confirms. */
+  async function clear(entries: Leftover[]) {
+    if (busy()) return;
+    const agreed = await confirm({
+      title: "남은 파일을 지울까요?",
+      description:
+        "다시 받거나 다시 가져올 수 있는 파일이에요. 지금 진행 중인 저장과 가져오기의 파일은 지우지 않아요.",
+      detail: `${entries.length}개, ${bytes(total(entries))}`,
+      confirmLabel: "지우기",
+      danger: true,
+    });
+    if (!agreed) return;
+    setBusy(true);
+    setFailure(undefined);
+    try {
+      setStatus(await props.source.clear(entries.map((entry) => entry.name)));
+      setCleared(true);
     } catch (error) {
       setFailure(String(error));
     } finally {
@@ -146,20 +192,83 @@ export function FirstRun(props: { source: ArchiveSource; children: JSX.Element }
               </Window>
             )}
           </Match>
-          <Match when={conflicts()}>
+          <Match when={report()}>
             {(current) => (
               <Window>
-                <div class={styles.banner}>
-                  <Alert tone="warning" title="겹치는 기록이 있어요">
-                    ID가 같은 폴더는 하나만 남을 때까지 목록에 나오지 않아요. YouTube 소스가 같은
-                    기록은 각자 목록에 남아요.
-                  </Alert>
-                </div>
-                <ul class={styles.conflicts}>
-                  <For each={current().conflicts}>
-                    {(conflict) => <Conflict conflict={conflict} />}
-                  </For>
-                </ul>
+                <Show when={current().conflicts.length}>
+                  <div class={styles.banner}>
+                    <Alert tone="warning" title="겹치는 기록이 있어요">
+                      ID가 같은 폴더는 하나만 남을 때까지 목록에 나오지 않아요. YouTube 소스가 같은
+                      기록은 각자 목록에 남아요.
+                    </Alert>
+                  </div>
+                  <ul class={styles.list}>
+                    <For each={current().conflicts}>
+                      {(conflict) => <Conflict conflict={conflict} />}
+                    </For>
+                  </ul>
+                </Show>
+                <Switch>
+                  <Match when={unreadable()}>
+                    {(detail) => (
+                      <div class={styles.banner}>
+                        <Alert tone="danger" title="staging 폴더를 읽지 못했어요">
+                          {detail()}
+                        </Alert>
+                      </div>
+                    )}
+                  </Match>
+                  <Match when={leftovers()}>
+                    {(entries) => (
+                      <>
+                        <div class={styles.banner}>
+                          <Alert
+                            tone="warning"
+                            title="중단된 작업의 파일이 남아 있어요"
+                            action={
+                              <Button
+                                icon="trash"
+                                variant="danger"
+                                disabled={busy()}
+                                onClick={() => void clear(entries())}
+                              >
+                                비우기
+                              </Button>
+                            }
+                          >
+                            저장이나 가져오기 도중 앱이 종료되어 staging 폴더에 남은 파일이에요.
+                            비우기 전에는 그대로 둬요.
+                          </Alert>
+                        </div>
+                        <ul class={styles.list}>
+                          <For each={entries()}>
+                            {(leftover) => <LeftoverRow leftover={leftover} />}
+                          </For>
+                        </ul>
+                        <p class={styles.total}>
+                          <span>합계</span>
+                          <span>{bytes(total(entries()))}</span>
+                        </p>
+                      </>
+                    )}
+                  </Match>
+                  <Match when={cleared()}>
+                    <div class={styles.banner}>
+                      <Alert tone="info" title="남은 파일을 비웠어요">
+                        staging 폴더에 남은 파일이 없어요.
+                      </Alert>
+                    </div>
+                  </Match>
+                </Switch>
+                <Show when={failure()}>
+                  {(message) => (
+                    <div class={styles.banner}>
+                      <Alert tone="danger" title="요청을 처리하지 못했어요">
+                        {message()}
+                      </Alert>
+                    </div>
+                  )}
+                </Show>
                 <p class={styles.root}>{current().root}</p>
                 <Button variant="primary" onClick={() => setAcknowledged(true)}>
                   계속
@@ -212,7 +321,7 @@ const conflictLabels: Record<ConflictKind, string> = {
 
 function Conflict(props: { conflict: IdentityConflict }) {
   return (
-    <li class={styles.conflict}>
+    <li class={styles.row}>
       <p>
         {conflictLabels[props.conflict.kind]} <code>{props.conflict.id}</code>
       </p>
@@ -221,4 +330,26 @@ function Conflict(props: { conflict: IdentityConflict }) {
       </ul>
     </li>
   );
+}
+
+const leftoverLabels: Record<LeftoverKind, string> = {
+  media: "미디어 파일",
+  folder: "저장하던 폴더",
+  file: "기타 파일",
+};
+
+function LeftoverRow(props: { leftover: Leftover }) {
+  return (
+    <li class={[styles.row, styles.leftover]}>
+      <span class={styles.text}>
+        <strong>{leftoverLabels[props.leftover.kind]}</strong>
+        <span>{props.leftover.name}</span>
+      </span>
+      <span class={styles.size}>{bytes(props.leftover.size)}</span>
+    </li>
+  );
+}
+
+function total(entries: Leftover[]) {
+  return entries.reduce((sum, entry) => sum + entry.size, 0);
 }

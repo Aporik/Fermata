@@ -14,11 +14,13 @@
 //! ```
 //!
 //! Replacing `item.json` or `channel.json` commits a save. Everything before that step leaves the
-//! previous record readable. Nothing in this module deletes a file.
+//! previous record readable. Only [`Archive::clear_leftovers`] deletes files, in `staging/` and
+//! when the person asks.
 
 pub mod order;
 mod record;
 mod scan;
+mod staging;
 #[cfg(test)]
 mod tests;
 
@@ -39,6 +41,8 @@ pub use record::{
 };
 use record::{Marker, Record, parse, serialize};
 pub use scan::{Catalog, ChannelEntry, ItemEntry, Problem, ProblemKind};
+use staging::{Hold, Holds, STAGING};
+pub use staging::{Leftover, LeftoverKind};
 
 const LOCK: &str = "fermata.lock";
 
@@ -82,11 +86,13 @@ pub enum Saved {
     IndexStale(index::Error),
 }
 
-/// A place to write one media file before it joins an item.
+/// A place to write one media file before it joins an item. Until it is dropped, the file and
+/// [`Self::work_folder`] are not leftovers, so a caller that removes them does so first.
 #[derive(Debug)]
 pub struct StagedMedia {
     version: Version,
     path: PathBuf,
+    _hold: Hold,
 }
 
 impl StagedMedia {
@@ -106,11 +112,13 @@ impl StagedMedia {
     }
 }
 
-/// A place to write one attachment before it joins an item.
+/// A place to write one attachment before it joins an item. Until it is dropped, the file is not
+/// a leftover, so a caller that removes it does so first.
 #[derive(Debug)]
 pub struct StagedAttachment {
     attachment: Attachment,
     path: PathBuf,
+    _hold: Hold,
 }
 
 impl StagedAttachment {
@@ -142,6 +150,7 @@ pub struct Archive {
     id: ArchiveId,
     catalog: Catalog,
     indexed: bool,
+    holds: Holds,
     _lock: File,
     #[cfg(test)]
     interrupt: Option<Step>,
@@ -177,6 +186,7 @@ impl Archive {
     }
 
     /// Locks and scans an existing Archive. A missing root is an error, never an empty Archive.
+    /// Leaves `staging/` as it is.
     pub fn open(root: impl AsRef<Path>) -> Result<Self> {
         let root = absolute(root.as_ref())?;
         fs::read_dir(&root).at(&root)?;
@@ -191,6 +201,7 @@ impl Archive {
             id,
             catalog: Catalog::default(),
             indexed: false,
+            holds: Holds::default(),
             _lock: lock,
             #[cfg(test)]
             interrupt: None,
@@ -348,14 +359,21 @@ impl Archive {
     /// Reserves a file on the Archive's volume. Scans ignore it until an item is saved with it.
     pub fn stage_media(&self, kind: MediaKind) -> Result<StagedMedia> {
         self.verify_root()?;
-        let staging = self.root.join("staging");
+        let staging = self.root.join(STAGING);
         ensure_dir(&staging)?;
         let version = Version {
             id: VersionId::generate(),
             kind,
         };
         let path = staging.join(version.file_name());
-        Ok(StagedMedia { version, path })
+        let hold = self
+            .holds
+            .hold(vec![version.file_name(), version.id.to_string()]);
+        Ok(StagedMedia {
+            version,
+            path,
+            _hold: hold,
+        })
     }
 
     /// Reserves a file that an item will list under `attachment.file`. Scans ignore it until then.
@@ -364,10 +382,15 @@ impl Archive {
             return Err(Error::AttachmentName(attachment.file));
         }
         self.verify_root()?;
-        let staging = self.root.join("staging");
+        let staging = self.root.join(STAGING);
         ensure_dir(&staging)?;
-        let path = staging.join(format!("{}-{}", Uuid::new_v4(), attachment.file));
-        Ok(StagedAttachment { attachment, path })
+        let name = format!("{}-{}", Uuid::new_v4(), attachment.file);
+        let path = staging.join(&name);
+        Ok(StagedAttachment {
+            attachment,
+            path,
+            _hold: self.holds.hold(vec![name]),
+        })
     }
 
     /// Saves a new item. After an error, retry with the same `item`, `media`, and `attachments`.

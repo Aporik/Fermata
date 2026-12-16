@@ -1,7 +1,9 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::SystemTime;
 
+use fermata_core::MediaKind;
 use fermata_core::archive::SourceId;
 use fermata_core::channels;
 
@@ -176,4 +178,105 @@ fn a_restored_backup_starts_no_refresh() {
     let runtime = Arc::new(ChannelRuntime::default());
     assert_eq!(runtime.refresh_subscribed(library), Ok(0));
     assert!(runtime.status().active.is_empty());
+}
+
+/// The bytes and modification time of a file, or `None` for a folder.
+type Contents = Option<(Vec<u8>, SystemTime)>;
+
+/// Every folder and file under `root`.
+fn tree(root: &Path) -> Vec<(PathBuf, Contents)> {
+    let mut found = Vec::new();
+    let mut pending = vec![root.to_owned()];
+    while let Some(folder) = pending.pop() {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            let relative = path.strip_prefix(root).unwrap().to_owned();
+            if path.is_dir() {
+                found.push((relative, None));
+                pending.push(path);
+            } else {
+                let modified = fs::metadata(&path).unwrap().modified().unwrap();
+                found.push((relative, Some((fs::read(&path).unwrap(), modified))));
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+fn leftovers(library: &Library) -> Vec<(String, u64)> {
+    let ArchiveStatus::Open { staging, .. } = open_status(library) else {
+        panic!("the Archive is open");
+    };
+    let Staging::Read { leftovers } = staging else {
+        panic!("staging is readable");
+    };
+    leftovers
+        .into_iter()
+        .map(|leftover| (leftover.name, leftover.size))
+        .collect()
+}
+
+/// A finished download and yt-dlp's folder of another save, as a crash leaves them.
+fn crash(root: &Path) -> Vec<(String, u64)> {
+    let staging = root.join("staging");
+    let folder = "5d2c9a7e-8b1f-4c3d-9e6a-1f2b3c4d5e6f";
+    let media = "0b9f6c1e-3f0c-4f43-9a51-6a2f0d3c8e11.mkv";
+    fs::create_dir_all(staging.join(folder)).unwrap();
+    fs::write(staging.join(media), "media bytes").unwrap();
+    fs::write(staging.join(folder).join("media.f137.mp4.part"), "partial").unwrap();
+    vec![(media.to_owned(), 11), (folder.to_owned(), 7)]
+}
+
+#[test]
+fn reopening_reports_staging_leftovers_and_empties_only_workspace_scratch() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("archive");
+    fs::create_dir(&root).unwrap();
+    let home = release(dir.path());
+    let id = lock(&home.choose(&root, ArchiveIntent::Create).unwrap().archive).id();
+    let expected = crash(&root);
+    let scratch = dir.path().join(format!("workspaces/{id}.temp"));
+    fs::create_dir_all(scratch.join("5d2c9a7e-8b1f-4c3d-9e6a-1f2b3c4d5e6f/_MEIfake")).unwrap();
+    let before = tree(&root);
+
+    let library = home.reopen().unwrap().unwrap();
+    assert_eq!(leftovers(&library), expected);
+    assert!(!scratch.exists());
+    drop(library);
+    assert_eq!(tree(&root), before);
+}
+
+#[test]
+fn clearing_staging_keeps_what_a_running_save_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("archive");
+    fs::create_dir(&root).unwrap();
+    let library = home(dir.path(), "workspaces", &root)
+        .choose(&root, ArchiveIntent::Create)
+        .unwrap();
+    let crashed = crash(&root);
+    let running = lock(&library.archive)
+        .stage_media(MediaKind::Video)
+        .unwrap();
+    fs::write(running.path(), "downloaded").unwrap();
+    assert_eq!(leftovers(&library), crashed);
+
+    let file_name = |path: &Path| path.file_name().unwrap().to_string_lossy().into_owned();
+    let mut names: Vec<_> = crashed.into_iter().map(|(name, _)| name).collect();
+    names.push(file_name(running.path()));
+    let status = clear_staging_of(&library, &names).unwrap();
+    let ArchiveStatus::Open {
+        staging: Staging::Read { leftovers: after },
+        ..
+    } = status
+    else {
+        panic!("the Archive is open and staging is readable");
+    };
+    assert!(after.is_empty());
+    assert_eq!(fs::read(running.path()).unwrap(), b"downloaded");
+
+    let path = running.path().to_owned();
+    drop(running);
+    assert_eq!(leftovers(&library), [(file_name(&path), 10)]);
 }

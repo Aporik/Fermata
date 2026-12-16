@@ -7,4 +7,6 @@ export interface ArchiveSource {
   pick(): Promise<string | null>;
   /** A refusal resolves to a closed status with a `problem`. */
   choose(folder: string, intent: ArchiveIntent): Promise<ArchiveStatus>;
+  /** Deletes the named leftovers in `staging/` and resolves to the status after. */
+  clear(names: string[]): Promise<ArchiveStatus>;
 }

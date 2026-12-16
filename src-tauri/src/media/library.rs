@@ -1,13 +1,16 @@
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs;
+use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread::{self, JoinHandle};
 
 use fermata_core::archive::{self, Archive};
 use fermata_core::import::{Batch, Cancel, EntryId, ImportError, Importer, MediaTool};
 use fermata_core::index::Workspace;
+use fermata_core::youtube::download::{DownloadError, Downloader};
 
 /// Development builds open only this Archive, so they never touch a real one by accident.
 pub const ARCHIVE_VARIABLE: &str = "FERMATA_ARCHIVE";
@@ -16,7 +19,7 @@ const TOOLS_VARIABLE: &str = "FERMATA_TOOLS";
 
 /// The folder of yt-dlp, Deno, `ffmpeg`, and `ffprobe`: beside the executable, or in
 /// `FERMATA_TOOLS` in a development build.
-pub fn tools_folder() -> PathBuf {
+fn tools_folder() -> PathBuf {
     if cfg!(debug_assertions)
         && let Some(folder) = std::env::var_os(TOOLS_VARIABLE)
     {
@@ -28,12 +31,15 @@ pub fn tools_folder() -> PathBuf {
         .unwrap_or_default()
 }
 
-/// The Archive this window works on, and the import batches running against it.
+/// The Archive this window works on, and the saves and imports running against it.
 pub struct Library {
     pub cache_dir: PathBuf,
     pub archive: Mutex<Archive>,
     pub workspace: Mutex<Workspace>,
     pub importer: Result<Importer, ImportError>,
+    pub downloader: Result<Arc<Downloader>, DownloadError>,
+    /// Every save and import batch, so a normal exit can wait for each to remove its own files.
+    pub jobs: Jobs,
     batches: Mutex<HashMap<u32, Cancels>>,
     next_batch: AtomicU32,
 }
@@ -68,7 +74,8 @@ impl Library {
         Self::new(archive, workspaces)
     }
 
-    /// Indexes `archive` into its own Workspace under `workspaces`.
+    /// Indexes `archive` into its own Workspace under `workspaces`, and empties that Workspace's
+    /// temporary folder.
     pub(crate) fn new(mut archive: Archive, workspaces: &Path) -> Result<Self, String> {
         // The Workspace mirrors one Archive, so each Archive gets its own.
         fs::create_dir_all(workspaces).map_err(|error| error.to_string())?;
@@ -77,11 +84,18 @@ impl Library {
         archive
             .reindex(&mut workspace)
             .map_err(|error| error.to_string())?;
+        // Scratch that only this Workspace uses, never Archive data. The Archive's lock keeps
+        // other instances out, so nothing in it is in use yet.
+        let temp = workspaces.join(format!("{}.temp", archive.id()));
+        let _ = fs::remove_dir_all(&temp);
+        let tools = tools_folder();
         Ok(Self {
             cache_dir: workspaces.join(format!("{}.cache", archive.id())),
             archive: Mutex::new(archive),
             workspace: Mutex::new(workspace),
-            importer: MediaTool::in_folder(&tools_folder()).map(Importer::new),
+            importer: MediaTool::in_folder(&tools).map(Importer::new),
+            downloader: Downloader::in_folder(&tools, &temp).map(Arc::new),
+            jobs: Jobs::default(),
             batches: Mutex::default(),
             next_batch: AtomicU32::new(1),
         })
@@ -119,6 +133,29 @@ impl Library {
     }
 }
 
+/// Threads that write to the Archive, each with the token that cancels it.
+#[derive(Default)]
+pub struct Jobs(Mutex<Vec<(Cancel, JoinHandle<()>)>>);
+
+impl Jobs {
+    pub fn spawn(&self, cancel: Cancel, work: impl FnOnce() + Send + 'static) {
+        let mut jobs = lock(&self.0);
+        jobs.retain(|(_, thread)| !thread.is_finished());
+        jobs.push((cancel, thread::spawn(work)));
+    }
+
+    /// Cancels every job and waits until each has removed its own staged files.
+    pub fn stop(&self) {
+        let jobs = mem::take(&mut *lock(&self.0));
+        for (cancel, _) in &jobs {
+            cancel.cancel();
+        }
+        for (_, thread) in jobs {
+            let _ = thread.join();
+        }
+    }
+}
+
 /// A debug build refuses every root except the one that `FERMATA_ARCHIVE` names.
 pub fn check_root(root: &Path, permitted: Option<&OsStr>) -> Result<(), String> {
     if !cfg!(debug_assertions) {
@@ -141,6 +178,28 @@ pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stopping_waits_until_every_job_has_removed_its_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let jobs = Jobs::default();
+        let staged: Vec<_> = (0..3)
+            .map(|n| dir.path().join(format!("{n}.mkv")))
+            .collect();
+        for path in staged.clone() {
+            fs::write(&path, b"partial").unwrap();
+            let cancel = Cancel::default();
+            let token = cancel.clone();
+            jobs.spawn(cancel, move || {
+                while !token.is_cancelled() {
+                    thread::yield_now();
+                }
+                fs::remove_file(path).unwrap();
+            });
+        }
+        jobs.stop();
+        assert!(staged.iter().all(|path| !path.exists()));
+    }
 
     #[test]
     fn a_fresh_checkout_creates_the_permitted_development_archive() {

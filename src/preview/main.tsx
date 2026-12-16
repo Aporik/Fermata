@@ -11,6 +11,7 @@ import { onboardingFixtures } from "../onboarding/fixture";
 import { FirstRun } from "../onboarding/first-run";
 import { ChannelScreen } from "../ui/channel-screen";
 import type { ChannelSource } from "../ui/channel-source";
+import { ConfirmDialog } from "../ui/components/dialog";
 import { mount } from "../ui/mount";
 import { Drafts } from "./drafts/app";
 import { Gallery } from "./gallery";
@@ -51,14 +52,17 @@ mount(() => {
   const onboarding = variant ? onboardingFixtures[variant]?.() : undefined;
   if (onboarding)
     return (
-      <FirstRun source={onboarding}>
-        <ChannelsApp
-          {...channelFixtures.channels()}
-          imports={importFixtures.import()}
-          library={libraryFixtures.library()}
-          downloads={downloads}
-        />
-      </FirstRun>
+      <>
+        <FirstRun source={onboarding}>
+          <ChannelsApp
+            {...channelFixtures.channels()}
+            imports={importFixtures.import()}
+            library={libraryFixtures.library()}
+            downloads={downloads}
+          />
+        </FirstRun>
+        <ConfirmDialog />
+      </>
     );
   const library = variant ? libraryFixtures[variant]?.() : undefined;
   if (library) return <LibraryScreen source={library} />;

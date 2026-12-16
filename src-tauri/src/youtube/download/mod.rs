@@ -2,17 +2,16 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::thread;
 
 use fermata_core::archive::ItemId;
 use fermata_core::import::Cancel;
-use fermata_core::youtube::download::{DownloadError, Downloader, Failure, Part, Quality, Status};
+use fermata_core::youtube::download::{DownloadError, Failure, Part, Quality, Status};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::State;
 use tauri::ipc::Channel as Events;
 
-use crate::media::{Opened, lock, tools_folder};
+use crate::media::{Opened, lock};
 
 #[derive(Clone, Copy, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -147,24 +146,11 @@ fn failed(error: &DownloadError) -> DownloadStatusDto {
 }
 
 /// Running saves and the windows that follow them.
+#[derive(Default)]
 pub struct Downloads {
-    /// Without its programs, every save fails with this state.
-    downloader: Result<Arc<Downloader>, DownloadStatusDto>,
     /// The cancel and last state of each running save.
     active: Mutex<HashMap<ItemId, (Cancel, DownloadStatusDto)>>,
     listeners: Mutex<Vec<Events<DownloadEventDto>>>,
-}
-
-impl Default for Downloads {
-    fn default() -> Self {
-        Self {
-            downloader: Downloader::in_folder(&tools_folder())
-                .map(Arc::new)
-                .map_err(|error| failed(&error)),
-            active: Mutex::default(),
-            listeners: Mutex::default(),
-        }
-    }
 }
 
 impl Downloads {
@@ -186,10 +172,10 @@ pub fn save_item(
 ) -> Result<(), String> {
     let library = opened.inner().clone()?;
     let downloads = downloads.inner().clone();
-    let downloader = match &downloads.downloader {
+    let downloader = match &library.downloader {
         Ok(downloader) => downloader.clone(),
-        Err(status) => {
-            downloads.emit(item, status.clone());
+        Err(error) => {
+            downloads.emit(item, failed(error));
             return Ok(());
         }
     };
@@ -202,10 +188,11 @@ pub fn save_item(
         }
         active.insert(item, (cancel.clone(), DownloadStatusDto::Preparing));
     }
-    thread::spawn(move || {
+    let running = library.clone();
+    library.jobs.spawn(cancel.clone(), move || {
         downloader.run(
-            &library.archive,
-            &library.workspace,
+            &running.archive,
+            &running.workspace,
             item,
             quality.into(),
             &cancel,
