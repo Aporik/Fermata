@@ -80,11 +80,16 @@ fn leaks(text: &str, addresses: &[String]) -> bool {
             .any(|address| contains_address(text, address))
 }
 
-/// Whether `text` holds `address` with no other address character on either side.
+/// Whether `text` holds `address` and not a longer number around it. A port or a full stop may
+/// follow it.
 fn contains_address(text: &str, address: &str) -> bool {
-    let part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | ':' | '%');
     text.match_indices(address).any(|(start, _)| {
-        !text[..start].ends_with(part) && !text[start + address.len()..].starts_with(part)
+        let after = &text[start + address.len()..];
+        let longer = after.starts_with(|c: char| c.is_ascii_alphanumeric())
+            || after
+                .strip_prefix('.')
+                .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
+        !text[..start].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '.') && !longer
     })
 }
 
@@ -195,8 +200,29 @@ mod tests {
     }
 
     #[test]
+    fn an_address_followed_by_a_port_or_full_stop_is_removed() {
+        for leak in [
+            "Saved from 203.0.113.7.",
+            "Proxy at 203.0.113.7:8080",
+            "http://203.0.113.7/a",
+        ] {
+            let info = json!({"url": VIDEO, "description": leak});
+            assert_eq!(scrubbed(&info), json!({}), "{leak}");
+        }
+    }
+
+    #[test]
+    fn floats_keep_their_value() {
+        let info = br#"{"fps": 0.9452706955539223, "value": 0.38120423768821243}"#;
+        assert_eq!(
+            scrub(info).as_deref(),
+            Some(&br#"{"fps":0.9452706955539223,"value":0.38120423768821243}"#[..])
+        );
+    }
+
+    #[test]
     fn an_unspecified_address_and_similar_numbers_stay() {
-        let description = "Listen on 0.0.0.0, not 203.0.113.70 or 1203.0.113.7. \
+        let description = "Listen on 0.0.0.0, not 203.0.113.70, 203.0.113.7.5 or 1203.0.113.7. \
                            See https://example.com/ip/lookup for a lookup.";
         let info = json!({
             "url": VIDEO,
