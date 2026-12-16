@@ -2,7 +2,7 @@ mod channel;
 
 use tauri_specta::{Builder, ErrorHandlingMode, collect_commands};
 
-use crate::media;
+use crate::{channels, media};
 
 pub fn builder() -> Builder<tauri::Wry> {
     Builder::new()
@@ -14,6 +14,17 @@ pub fn builder() -> Builder<tauri::Wry> {
             media::start_import,
             media::cancel_import,
             media::open_item,
+            channels::list_channels,
+            channels::get_channel,
+            channels::lookup_youtube_channel,
+            channels::register_channel,
+            channels::rename_channel,
+            channels::link_channel_source,
+            channels::refresh_channel,
+            channels::refresh_subscribed,
+            channels::set_refresh_paused,
+            channels::refresh_status,
+            channels::subscribe_channel_events,
         ])
         .error_handling(ErrorHandlingMode::Throw)
 }

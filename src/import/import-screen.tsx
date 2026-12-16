@@ -1,6 +1,7 @@
 import {
   affects,
   isPending,
+  createEffect,
   createMemo,
   createSignal,
   createStore,
@@ -35,7 +36,14 @@ import {
 import { PlanView } from "./plan-view";
 import styles from "./import-screen.module.css";
 
-export function ImportScreen(props: { source: ImportSource }) {
+interface ImportProps {
+  active?: boolean;
+  source: ImportSource;
+  onActiveChange?: (active: boolean) => void;
+  onImported?: () => void;
+}
+
+export function ImportScreen(props: ImportProps) {
   return (
     <div class={styles.screen}>
       <Panel fixed>
@@ -63,7 +71,7 @@ export function ImportScreen(props: { source: ImportSource }) {
               </div>
             }
           >
-            <Importer source={props.source} />
+            <Importer {...props} />
           </Loading>
         </Errored>
       </Panel>
@@ -77,10 +85,25 @@ type Stage =
   | { kind: "review"; plan: ImportPlan }
   | { kind: "batch"; batch: Batch; done: boolean };
 
-function Importer(props: { source: ImportSource }) {
+function Importer(props: ImportProps) {
   const library = createMemo(() => props.source.library());
   const [stage, setStage] = createSignal<Stage>({ kind: "idle" });
   const [busy, setBusy] = createSignal(false);
+  const running = createMemo(() => {
+    const current = stage();
+    return (
+      busy() ||
+      current.kind === "scanning" ||
+      current.kind === "review" ||
+      (current.kind === "batch" && !current.done)
+    );
+  });
+  createEffect(
+    () => running(),
+    (active) => {
+      props.onActiveChange?.(active);
+    },
+  );
   const [problem, setProblem] = createSignal<string>();
   const plan = () => {
     const current = stage();
@@ -186,6 +209,7 @@ function Importer(props: { source: ImportSource }) {
               previous.kind === "batch" ? { ...previous, done: true } : previous,
             );
             void refresh(library);
+            props.onImported?.();
           }
         }
       });
@@ -271,6 +295,7 @@ function Importer(props: { source: ImportSource }) {
         <Match when={plan()}>
           {(current) => (
             <PlanView
+              active={props.active}
               plan={current()}
               scanning={stage().kind === "scanning"}
               actions={actions}
@@ -295,6 +320,7 @@ function Importer(props: { source: ImportSource }) {
               }
             >
               <PlanView
+                active={props.active}
                 plan={current().batch.plan}
                 scanning={false}
                 actions={actions}

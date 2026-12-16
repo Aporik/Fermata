@@ -1,0 +1,293 @@
+use super::*;
+use crate::archive::{Tab, TimeUnit};
+use crate::youtube::catalog::{Request, Scan, Transport, TransportError};
+use serde_json::json;
+
+const ID: &str = "UC0123456789abcdefghij_-";
+
+#[test]
+fn normalizes_channel_routes_only() {
+    for input in [ID, &format!("music.youtube.com/channel/{ID}/videos?view=0")] {
+        assert_eq!(
+            parse_channel_input(input).unwrap(),
+            ChannelInput::Id(ID.into())
+        );
+    }
+    for (input, path) in [
+        (" @creator ", "@creator"),
+        ("https://m.youtube.com/@creator/shorts", "@creator"),
+        ("http://www.youtube.com/c/Creator/featured", "c/Creator"),
+        ("youtube.com/user/Creator/live", "user/Creator"),
+    ] {
+        assert_eq!(
+            parse_channel_input(input).unwrap(),
+            ChannelInput::Url(format!("https://www.youtube.com/{path}"))
+        );
+    }
+    for input in [
+        "",
+        "@",
+        "UC123",
+        "youtube.com/channel/UCinvalid",
+        "youtu.be/123",
+        "youtube.com.evil/@handle",
+        "youtube.com/watch?v=1",
+        "youtube.com/shorts/123",
+        "youtube.com/live/123",
+        "youtube.com/playlist?list=1",
+        "youtube.com/@name/other",
+    ] {
+        assert!(parse_channel_input(input).is_err(), "{input}");
+    }
+}
+
+struct Responses(Vec<String>);
+impl LookupTransport for Responses {
+    fn send(&mut self, request: &LookupRequest) -> Result<String, LookupError> {
+        match request {
+            LookupRequest::ResolveUrl { url } => {
+                assert_eq!(url, "https://www.youtube.com/@creator")
+            }
+            LookupRequest::ChannelMetadata { channel_id } => assert_eq!(channel_id, ID),
+        }
+        Ok(self.0.remove(0))
+    }
+}
+
+#[test]
+fn lookup_requires_a_channel_endpoint_and_matching_metadata() {
+    let endpoint=json!({"endpoint":{"commandMetadata":{"webCommandMetadata":{"webPageType":"WEB_PAGE_TYPE_CHANNEL"}},"browseEndpoint":{"browseId":ID}}}).to_string();
+    let metadata=json!({"metadata":{"channelMetadataRenderer":{"title":"Creator","externalId":ID,"vanityChannelUrl":"http://www.youtube.com/@creator","avatar":{"thumbnails":[{"url":"small"},{"url":"large"}]}}}}).to_string();
+    let result = resolve_channel(
+        "@creator",
+        &mut Responses(vec![endpoint.clone(), metadata.clone()]),
+    )
+    .unwrap();
+    assert_eq!(
+        result,
+        ResolvedChannel {
+            source: SourceId::youtube(ID),
+            name: "Creator".into(),
+            handle: Some("@creator".into()),
+            avatar_url: Some("large".into())
+        }
+    );
+    for body in [
+        endpoint.replace("CHANNEL", "WATCH"),
+        endpoint.replace(ID, "bad"),
+    ] {
+        assert!(resolve_channel("@creator", &mut Responses(vec![body])).is_err());
+    }
+    for body in [
+        "{}".into(),
+        metadata.replace(ID, "other"),
+        metadata.replace("Creator", " "),
+    ] {
+        assert!(matches!(
+            resolve_channel(ID, &mut Responses(vec![body])),
+            Err(LookupError::InvalidResponse)
+        ));
+    }
+    assert!(matches!(
+        resolve_channel(ID, &mut Responses(vec![r#"{"error":{"code":404}}"#.into()])),
+        Err(LookupError::NotFound)
+    ));
+    assert!(resolve_channel("youtube.com/watch?v=1", &mut Responses(vec![])).is_err());
+}
+
+struct Listings(usize);
+impl Transport for Listings {
+    fn send(&mut self, request: &Request) -> Result<String, TransportError> {
+        self.0 += 1;
+        let body = match request {
+            Request::Rss { .. } => include_str!("../youtube/catalog/fixtures/feed.xml"),
+            Request::BrowseFirst {
+                tab: Tab::Videos, ..
+            } => include_str!("../youtube/catalog/fixtures/videos.json"),
+            Request::BrowseFirst {
+                tab: Tab::Shorts, ..
+            } => include_str!("../youtube/catalog/fixtures/shorts.json"),
+            Request::BrowseFirst { tab: Tab::Live, .. } => {
+                include_str!("../youtube/catalog/fixtures/no-live-tab.json")
+            }
+            Request::BrowseNext { token } if token.as_str() == "videos-page-2" => {
+                include_str!("../youtube/catalog/fixtures/videos-2.json")
+            }
+            Request::BrowseNext { .. } => include_str!("../youtube/catalog/fixtures/videos-3.json"),
+        };
+        if matches!(request,Request::BrowseFirst{channel,tab:Tab::Videos} if channel=="UC0123456789abcdefghij_2")
+        {
+            return Ok(body.replace("vid-recent1", "vid-second1"));
+        }
+        Ok(body.into())
+    }
+}
+
+#[test]
+fn linked_scans_share_one_renamed_channel_and_browse_offline() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("archive");
+    let mut a = Archive::create(&root).unwrap();
+    let mut w = Workspace::open(dir.path().join("ws")).unwrap();
+    let now = Timestamp::now();
+    let first = SourceId::youtube(ID);
+    let second = SourceId::youtube("UC0123456789abcdefghij_2");
+    assert!(matches!(
+        register_local_channel(&mut a, &mut w, " "),
+        Err(ChannelError::EmptyName)
+    ));
+    let local = register_local_channel(&mut a, &mut w, "alpha").unwrap();
+    for invalid in ["UC-short", "@handle"] {
+        let source = SourceId::youtube(invalid);
+        assert!(matches!(
+            register_youtube_channel(&mut a, &mut w, source.clone(), "Invalid", now),
+            Err(ChannelError::Lookup(LookupError::InvalidInput))
+        ));
+        assert!(matches!(
+            link_youtube_source(&mut a, &mut w, local, source, now),
+            Err(ChannelError::Lookup(LookupError::InvalidInput))
+        ));
+    }
+    assert!(!w.is_subscribed(local).unwrap());
+    let id = register_youtube_channel(&mut a, &mut w, first.clone(), " Chosen ", now).unwrap();
+    assert!(w.is_subscribed(id).unwrap());
+    let folder = a.catalog().channels[&id].folder.clone();
+    assert!(
+        matches!(register_youtube_channel(&mut a,&mut w,first.clone(),"Duplicate",now),Err(ChannelError::DuplicateSource{owner,owner_name,..}) if owner==id && owner_name=="Chosen")
+    );
+    rename_channel(&mut a, &mut w, id, " Renamed ").unwrap();
+    w.unsubscribe(id).unwrap();
+    link_youtube_source(&mut a, &mut w, id, second.clone(), now).unwrap();
+    assert!(matches!(
+        link_youtube_source(&mut a, &mut w, id, second.clone(), now),
+        Err(ChannelError::AlreadyLinked { .. })
+    ));
+    assert!(matches!(
+        link_youtube_source(&mut a, &mut w, local, first.clone(), now),
+        Err(ChannelError::DuplicateSource { .. })
+    ));
+    let mut replay = Listings(0);
+    let mut counts = Vec::new();
+    for source in [&first, &second] {
+        let mut scan = Scan::new(id, source);
+        while scan.step(&mut replay, &mut a, &mut w).unwrap().is_some() {}
+        counts.push(a.catalog().items.len());
+    }
+    assert!(counts[0] > 0);
+    assert_eq!(counts[0] + 1, counts[1]);
+    assert_eq!(
+        std::fs::read_dir(root.join(&folder).join("history"))
+            .unwrap()
+            .count(),
+        2
+    );
+    drop(a);
+    let a = Archive::open(root).unwrap();
+    assert_eq!(a.catalog().channels[&id].folder, folder);
+    let before = replay.0;
+    let detail = channel_detail(&a, &w, id).unwrap();
+    assert_eq!(channel_detail(&a, &w, id).unwrap(), detail);
+    assert_eq!(replay.0, before);
+    assert_eq!(detail.name, "Renamed");
+    assert_eq!(detail.sources, [first, second]);
+    assert!(detail.subscribed);
+    assert_eq!(detail.items.len(), counts[1]);
+    let summaries = list_channels(&a, &w).unwrap();
+    assert_eq!(summaries[0].id, local);
+    assert_eq!(summaries[1].item_count, u32::try_from(counts[1]).unwrap());
+    assert_eq!(channel_summary(&a, &w, id).unwrap(), summaries[1]);
+}
+
+#[test]
+fn detail_preserves_precision_and_orders_exact_times_across_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = Archive::create(dir.path().join("archive")).unwrap();
+    let mut w = Workspace::open(dir.path().join("ws")).unwrap();
+    let first = SourceId::youtube(ID);
+    let second = SourceId::youtube("UC0123456789abcdefghij_2");
+    let observed = "2026-10-01T00:00:00Z".parse().unwrap();
+    let id = register_youtube_channel(&mut a, &mut w, first.clone(), "Name", observed).unwrap();
+    let dates = [
+        Some(Published::Exact {
+            at: "2026-09-01T10:00:00Z".parse().unwrap(),
+        }),
+        Some(Published::Exact {
+            at: "2026-09-01T11:00:00Z".parse().unwrap(),
+        }),
+        Some(Published::Day {
+            on: "2026-08-31".parse().unwrap(),
+        }),
+        Some(Published::Approximate {
+            ago: 2,
+            unit: TimeUnit::Month,
+            observed,
+        }),
+        Some(Published::Approximate {
+            ago: 0,
+            unit: TimeUnit::Unknown,
+            observed,
+        }),
+        None,
+    ];
+    for (i, date) in dates.iter().enumerate() {
+        let mut item = Item::new(i.to_string(), Some(SourceId::youtube(i.to_string())));
+        item.published = date.clone();
+        let _saved = a.create_item(id, &item, None, &[], &mut w).unwrap();
+    }
+    for linked in [false, true] {
+        if linked {
+            link_youtube_source(&mut a, &mut w, id, second.clone(), observed).unwrap();
+        }
+        let _saved = a
+            .update_channel(id, &mut w, |channel| {
+                if linked {
+                    channel.set_order(first.clone(), Tab::Videos, vec!["0".into()]);
+                    channel.set_order(second.clone(), Tab::Videos, vec!["1".into()]);
+                } else {
+                    channel.set_order(first.clone(), Tab::Videos, vec!["0".into(), "1".into()]);
+                }
+            })
+            .unwrap();
+        let detail = channel_detail(&a, &w, id).unwrap();
+        assert_eq!(detail.items[0].title, "1");
+        assert_eq!(detail.items[1].title, "0");
+        for item in detail.items {
+            assert_eq!(item.published, dates[item.title.parse::<usize>().unwrap()]);
+        }
+    }
+}
+
+#[test]
+fn image_requests_reject_other_origins() {
+    for url in [
+        "http://i.ytimg.com/a",
+        "https://i.ytimg.com.evil.test/a",
+        "https://yt3.ggpht.com@evil.test/a",
+        "https://yt3.googleusercontent.com:444/a",
+        "file:///a",
+    ] {
+        assert_eq!(
+            fetch_youtube_image(url).unwrap_err(),
+            "Unsupported image URL"
+        );
+    }
+}
+
+#[test]
+fn image_type_comes_from_the_content() {
+    assert_eq!(detect_image_mime(b"\xff\xd8\xff"), Some("image/jpeg"));
+    assert_eq!(detect_image_mime(b"\x89PNG"), Some("image/png"));
+    assert_eq!(detect_image_mime(b"RIFF1234WEBP"), Some("image/webp"));
+    for bytes in [b"<html>".as_slice(), b"RIFF", b"RIFF1234WAVE"] {
+        assert_eq!(detect_image_mime(bytes), None);
+    }
+}
+
+#[test]
+fn cache_keys_are_stable_lowercase_sha256() {
+    assert_eq!(
+        url_cache_key("abc"),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    assert_ne!(url_cache_key("abc"), url_cache_key("abcd"));
+}

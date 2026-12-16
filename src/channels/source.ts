@@ -1,0 +1,37 @@
+import type {
+  ChannelDetail,
+  ChannelId,
+  ChannelItemView,
+  ChannelLookupDto,
+  ChannelSummary,
+  ItemId,
+  RefreshStatusDto,
+  ScanEventDto,
+  SourceId,
+} from "../desktop/bindings";
+
+export interface ChannelsSource {
+  list(): Promise<ChannelSummary[]>;
+  get(id: ChannelId): Promise<ChannelDetail>;
+  lookup(input: string): Promise<ChannelLookupDto>;
+  register(name: string, source: SourceId | null): Promise<ChannelSummary>;
+  rename(id: ChannelId, name: string): Promise<ChannelSummary>;
+  linkSource(id: ChannelId, source: SourceId): Promise<ChannelSummary>;
+  refresh(id: ChannelId, full: boolean): Promise<void>;
+  refreshSubscribed(): Promise<number>;
+  setRefreshPaused(paused: boolean): Promise<boolean>;
+  refreshStatus(): Promise<RefreshStatusDto>;
+  subscribeEvents(listener: (event: ScanEventDto) => void): Promise<void>;
+  thumbnailUrl(item: ChannelItemView): string | undefined;
+  openItem(item: ItemId): Promise<void>;
+}
+
+export interface Scan {
+  active: boolean;
+  full: boolean;
+  pages: number;
+  observed: number;
+  created: number;
+  feedError: string | null;
+  error: string | null;
+}

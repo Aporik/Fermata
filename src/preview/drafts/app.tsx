@@ -138,7 +138,7 @@ function Sidebar() {
               avatar={{ image: channel.image }}
               href={href({ page: "channel", id: channel.id, tab: "videos" })}
               current={only(route(), "channel")?.id === channel.id}
-              recording={channel.status === "recording"}
+              status={channel.status === "recording" ? "recording" : undefined}
             />
           )}
         </For>

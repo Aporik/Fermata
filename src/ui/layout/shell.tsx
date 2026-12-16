@@ -12,6 +12,7 @@ import { Avatar } from "../components/avatar";
 import { BrandBadge } from "../components/brand";
 import { Icon, type IconName } from "../components/icon";
 import { Tooltip } from "../components/tooltip";
+import { StatusChip } from "../components/status";
 import styles from "./shell.module.css";
 
 const Compact = createContext<() => boolean>(() => false);
@@ -25,9 +26,9 @@ export function Shell(props: {
   sidebarFooter: JSX.Element;
   /** Collapses the sidebar at any window width. */
   compact: boolean;
-  onMinimize: () => void;
-  onMaximize: () => void;
-  onClose: () => void;
+  onMinimize?: () => void;
+  onMaximize?: () => void;
+  onClose?: () => void;
   children: JSX.Element;
 }) {
   const narrow = matchMedia("(width < 1000px)");
@@ -47,17 +48,24 @@ export function Shell(props: {
           <Show when={!compact()}>Fermata</Show>
         </a>
         <div class={styles.search}>{props.search}</div>
-        <div class={styles.window}>
-          <button type="button" aria-label="최소화" onClick={() => props.onMinimize()}>
-            <Icon name="minimize" />
-          </button>
-          <button type="button" aria-label="최대화" onClick={() => props.onMaximize()}>
-            <Icon name="maximize" size={14} />
-          </button>
-          <button type="button" aria-label="닫기" data-tone="live" onClick={() => props.onClose()}>
-            <Icon name="close" size={18} />
-          </button>
-        </div>
+        <Show when={props.onMinimize && props.onMaximize && props.onClose}>
+          <div class={styles.window}>
+            <button type="button" aria-label="최소화" onClick={() => props.onMinimize?.()}>
+              <Icon name="minimize" />
+            </button>
+            <button type="button" aria-label="최대화" onClick={() => props.onMaximize?.()}>
+              <Icon name="maximize" size={14} />
+            </button>
+            <button
+              type="button"
+              aria-label="닫기"
+              data-tone="live"
+              onClick={() => props.onClose?.()}
+            >
+              <Icon name="close" size={18} />
+            </button>
+          </div>
+        </Show>
       </header>
       <Compact value={compact}>
         <nav class={styles.sidebar} aria-label="주 메뉴">
@@ -107,7 +115,7 @@ export function NavItem(
     /** Shows the avatar of `label` instead of an icon. */
     avatar?: { image?: string };
     current?: boolean;
-    recording?: boolean;
+    status?: "recording" | "collecting";
     /** How many things the page holds. */
     count?: number;
     /** Number of problems to look at. */
@@ -122,7 +130,7 @@ export function NavItem(
     "icon",
     "avatar",
     "current",
-    "recording",
+    "status",
     "count",
     "alerts",
   );
@@ -144,7 +152,10 @@ export function NavItem(
           <span class={styles.hidden}>개 문제</span>
         </span>
       </Show>
-      <Show when={props.recording}>
+      <Show when={props.status === "collecting" && !compact()}>
+        <StatusChip status="collecting" />
+      </Show>
+      <Show when={props.status === "recording"}>
         <span class={styles.live} data-tone="live" />
         <span class={styles.hidden}>녹화 중</span>
       </Show>
@@ -153,7 +164,13 @@ export function NavItem(
   return (
     <Tooltip
       {...rest}
-      label={props.recording ? `${props.label} · 녹화 중` : props.label}
+      label={
+        props.status === "collecting"
+          ? `${props.label} · 수집 중`
+          : props.status === "recording"
+            ? `${props.label} · 녹화 중`
+            : props.label
+      }
       side="right"
       disabled={!compact()}
       render={(trigger) => (

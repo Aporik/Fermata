@@ -24,6 +24,14 @@ macro_rules! permanent_ids {
             }
         }
 
+        impl std::str::FromStr for $name {
+            type Err = uuid::Error;
+
+            fn from_str(s: &str) -> Result<Self, Self::Err> {
+                Uuid::parse_str(s).map(Self)
+            }
+        }
+
         impl fmt::Display for $name {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 self.0.fmt(f)
@@ -123,6 +131,14 @@ impl Channel {
 
     pub fn sources(&self) -> &[SourceId] {
         &self.sources
+    }
+
+    pub(super) fn add_source(&mut self, source: SourceId) -> bool {
+        if self.sources.contains(&source) {
+            return false;
+        }
+        self.sources.push(source);
+        true
     }
 
     pub fn orders(&self) -> &[TabOrder] {
@@ -392,6 +408,8 @@ impl From<Format> for u32 {
 pub enum RecordError {
     #[error("unknown publication unit requires zero count")]
     UnknownCount,
+    #[error("duplicate channel source")]
+    DuplicateSource,
     #[error("invalid channel tab order")]
     TabOrder,
     #[error(transparent)]
@@ -428,6 +446,10 @@ impl Record for Channel {
     const FILE: &str = "channel.json";
 
     fn validate(&self) -> Result<(), RecordError> {
+        let mut sources = BTreeSet::new();
+        if self.sources.iter().any(|source| !sources.insert(source)) {
+            return Err(RecordError::DuplicateSource);
+        }
         let mut tabs = BTreeSet::new();
         for order in &self.orders {
             let mut ids = BTreeSet::new();

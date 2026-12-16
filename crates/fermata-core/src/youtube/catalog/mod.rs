@@ -118,24 +118,75 @@ enum State {
         prefix: Prefix,
         seen_tokens: HashSet<String>,
     },
-    Done,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScanMode {
+    Full,
+    Recent,
+}
+
+#[derive(Debug)]
+pub struct PreparedStep {
+    target: Target,
+    state: State,
+    request: Request,
+}
+
+#[derive(Debug)]
+pub struct FetchedStep {
+    prepared: PreparedStep,
+    listing: Listing,
+    feed_error: Option<String>,
+}
+
+impl PreparedStep {
+    pub fn fetch(self, transport: &mut impl Transport) -> Result<FetchedStep, Error> {
+        let (listing, feed_error) = match fetch(transport, &self.request) {
+            Ok(listing) => (listing, None),
+            // The feed fails often on its own, and the Videos tab lists recent uploads too.
+            Err(error) if matches!(self.state, State::Rss) => {
+                (Listing::default(), Some(error.to_string()))
+            }
+            Err(error) => return Err(error),
+        };
+
+        Ok(FetchedStep {
+            prepared: self,
+            listing,
+            feed_error,
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Target {
+    mode: ScanMode,
+    owner: ChannelId,
+    source: SourceId,
 }
 
 /// Scans one YouTube channel into the Fermata channel `owner`. An error after the feed ends the
 /// scan, and everything saved before it stays.
 #[derive(Debug)]
 pub struct Scan {
-    owner: ChannelId,
-    source: SourceId,
-    state: State,
+    target: Target,
+    state: Option<State>,
 }
 
 impl Scan {
     pub fn new(owner: ChannelId, channel: &SourceId) -> Self {
+        Self::with_mode(owner, channel, ScanMode::Full)
+    }
+
+    pub fn with_mode(owner: ChannelId, channel: &SourceId, mode: ScanMode) -> Self {
         Self {
-            owner,
-            source: channel.clone(),
-            state: State::Rss,
+            target: Target {
+                mode,
+                owner,
+                source: channel.clone(),
+            },
+            state: Some(State::Rss),
         }
     }
 
@@ -146,46 +197,77 @@ impl Scan {
         archive: &mut Archive,
         workspace: &mut Workspace,
     ) -> Result<Option<Page>, Error> {
-        let state = mem::replace(&mut self.state, State::Done);
+        let done = Scan {
+            target: self.target.clone(),
+            state: None,
+        };
+        let Some(prepared) = mem::replace(self, done).prepare(archive)? else {
+            return Ok(None);
+        };
+        let (page, next) = prepared.fetch(transport)?.commit(archive, workspace)?;
+        *self = next;
+        Ok(Some(page))
+    }
+
+    /// Transfers the scan state to the request. Only a successful commit resumes the scan.
+    pub fn prepare(self, archive: &Archive) -> Result<Option<PreparedStep>, Error> {
+        let Some(state) = self.state else {
+            return Ok(None);
+        };
         let request = match &state {
             State::Rss => Request::Rss {
-                channel: self.source.id.clone(),
+                channel: self.target.source.id.clone(),
             },
             State::BrowseFirst { tab } => Request::BrowseFirst {
-                channel: self.source.id.clone(),
+                channel: self.target.source.id.clone(),
                 tab: *tab,
             },
             State::BrowseNext { token, .. } => Request::BrowseNext {
                 token: token.clone(),
             },
-            State::Done => return Ok(None),
         };
-        let catalog = archive.catalog();
-        let channel = catalog
-            .channels
-            .get(&self.owner)
-            .filter(|entry| entry.record.sources().contains(&self.source))
-            .filter(|_| catalog.channel_by_source(&self.source) == Some(self.owner))
-            .ok_or(archive::Error::UnknownChannel(self.owner))?;
-        let (listing, feed_error) = match fetch(transport, &request) {
-            Ok(listing) => (listing, None),
-            // The feed fails often on its own, and the Videos tab lists recent uploads too.
-            Err(error) if matches!(state, State::Rss) => {
-                (Listing::default(), Some(error.to_string()))
-            }
-            Err(error) => return Err(error),
-        };
+        self.target.channel(archive)?;
+        Ok(Some(PreparedStep {
+            target: self.target,
+            state,
+            request,
+        }))
+    }
+}
+
+impl FetchedStep {
+    pub fn commit(
+        self,
+        archive: &mut Archive,
+        workspace: &mut Workspace,
+    ) -> Result<(Page, Scan), Error> {
+        let Self {
+            prepared:
+                PreparedStep {
+                    target,
+                    state,
+                    request,
+                },
+            listing,
+            feed_error,
+        } = self;
+        let channel = target.channel(archive)?;
         let (tab, mut prefix, mut seen_tokens) = match state {
             State::Rss => {
-                let mut page = self.save(&listing.observations, archive, workspace)?;
+                let mut page = target.save(&listing.observations, archive, workspace)?;
                 page.feed_error = feed_error;
-                self.state = State::BrowseFirst { tab: Tab::Videos };
-                return Ok(Some(page));
+                return Ok((
+                    page,
+                    Scan {
+                        target,
+                        state: Some(State::BrowseFirst { tab: Tab::Videos }),
+                    },
+                ));
             }
             State::BrowseFirst { tab } => (
                 tab,
                 Prefix {
-                    original: channel.record.order(&self.source, tab).to_vec(),
+                    original: channel.record.order(&target.source, tab).to_vec(),
                     ..Prefix::default()
                 },
                 HashSet::new(),
@@ -196,8 +278,15 @@ impl Scan {
                 seen_tokens,
                 ..
             } => (tab, prefix, seen_tokens),
-            State::Done => return Ok(None),
         };
+        prefix.extend(listing.observations.iter().map(|o| o.video.id.as_str()));
+        let mut listing = listing;
+        if target.mode == ScanMode::Recent
+            && (prefix.original.is_empty()
+                || prefix.original.iter().any(|id| prefix.seen.contains(id)))
+        {
+            listing.next = None;
+        }
         if let Some(token) = &listing.next
             && !seen_tokens.insert(token.0.clone())
         {
@@ -206,26 +295,37 @@ impl Scan {
                 reason: "repeated continuation token".into(),
             });
         }
-        prefix.extend(listing.observations.iter().map(|o| o.video.id.as_str()));
         let videos = prefix.merged();
-        let changed = videos != channel.record.order(&self.source, tab);
-        let mut page = self.save(&listing.observations, archive, workspace)?;
+        let changed = videos != channel.record.order(&target.source, tab);
+        let mut page = target.save(&listing.observations, archive, workspace)?;
         if changed {
-            let saved = archive.update_channel(self.owner, workspace, |channel| {
-                channel.set_order(self.source.clone(), tab, videos);
+            let saved = archive.update_channel(target.owner, workspace, |channel| {
+                channel.set_order(target.source.clone(), tab, videos);
             })?;
             page.index_stale = matches!(saved, Saved::IndexStale(_));
         }
-        self.state = match listing.next {
-            Some(token) if !listing.observations.is_empty() => State::BrowseNext {
+        let state = match listing.next {
+            Some(token) if !listing.observations.is_empty() => Some(State::BrowseNext {
                 tab,
                 token,
                 prefix,
                 seen_tokens,
-            },
-            _ => browse::following(tab).map_or(State::Done, |tab| State::BrowseFirst { tab }),
+            }),
+            _ => browse::following(tab).map(|tab| State::BrowseFirst { tab }),
         };
-        Ok(Some(page))
+        Ok((page, Scan { target, state }))
+    }
+}
+impl Target {
+    fn channel<'a>(&self, archive: &'a Archive) -> Result<&'a archive::ChannelEntry, Error> {
+        let catalog = archive.catalog();
+        let channel = catalog
+            .channels
+            .get(&self.owner)
+            .filter(|entry| entry.record.sources().contains(&self.source))
+            .filter(|_| catalog.channel_by_source(&self.source) == Some(self.owner))
+            .ok_or(archive::Error::UnknownChannel(self.owner))?;
+        Ok(channel)
     }
 
     fn save(

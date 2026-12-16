@@ -45,6 +45,7 @@ const facets: Facet[] = [
   { key: "excluded", name: "제외됨", icon: "unlink" },
 ];
 export function PlanView(props: {
+  active?: boolean;
   plan: ImportPlan;
   scanning: boolean;
   archive: string;
@@ -141,6 +142,7 @@ export function PlanView(props: {
   function onKey(e: KeyboardEvent) {
     if (
       e.defaultPrevented ||
+      props.active === false ||
       props.scanning ||
       picker() ||
       e.ctrlKey ||

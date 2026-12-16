@@ -1,21 +1,29 @@
 //! The local Workspace database. It belongs on a local disk, outside the Archive.
 //!
-//! `settings` holds user data. Every other table mirrors one Archive and can be rebuilt from it.
+//! Settings, subscriptions and scan completion survive index rebuilds.
 
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
+use jiff::Timestamp;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
-use crate::archive::{ArchiveId, Catalog, ChannelEntry, ChannelId, ItemEntry, ItemId};
+use crate::archive::{
+    ArchiveId, Catalog, ChannelEntry, ChannelId, ItemEntry, ItemId, Provider, SourceId,
+};
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 const SCHEMA: &str = "
     CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+    CREATE TABLE subscriptions (channel TEXT PRIMARY KEY, subscribed_at TEXT NOT NULL) STRICT;
+    CREATE TABLE scanned_sources (
+        provider TEXT NOT NULL, source_id TEXT NOT NULL, completed_at TEXT NOT NULL,
+        PRIMARY KEY (provider, source_id)
+    ) STRICT;
     CREATE TABLE indexed_archive (id TEXT NOT NULL) STRICT;
     CREATE TABLE channels (
         id TEXT PRIMARY KEY,
@@ -39,6 +47,8 @@ pub enum Error {
     UnsupportedSchema(i64),
     #[error("the Workspace does not index this Archive")]
     DifferentArchive,
+    #[error("the index contains an unreadable row: {0}")]
+    InvalidId(#[from] uuid::Error),
     #[error("the index contains an unreadable row: {0}")]
     InvalidRow(#[from] serde_json::Error),
 }
@@ -88,6 +98,55 @@ impl Workspace {
         Ok(())
     }
 
+    pub fn subscribe(&mut self, channel: ChannelId, at: Timestamp) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO subscriptions VALUES (?1, ?2) ON CONFLICT DO NOTHING",
+            [channel.to_string(), at.to_string()],
+        )?;
+        Ok(())
+    }
+
+    pub fn unsubscribe(&mut self, channel: ChannelId) -> Result<()> {
+        self.db.execute(
+            "DELETE FROM subscriptions WHERE channel = ?1",
+            [channel.to_string()],
+        )?;
+        Ok(())
+    }
+
+    pub fn is_subscribed(&self, channel: ChannelId) -> Result<bool> {
+        Ok(self
+            .db
+            .prepare("SELECT 1 FROM subscriptions WHERE channel = ?1")?
+            .exists([channel.to_string()])?)
+    }
+
+    pub fn subscribed_channels(&self) -> Result<BTreeSet<ChannelId>> {
+        let mut statement = self.db.prepare("SELECT channel FROM subscriptions")?;
+        let mut rows = statement.query([])?;
+        let mut ids = BTreeSet::new();
+        while let Some(row) = rows.next()? {
+            ids.insert(row.get::<_, String>(0)?.parse()?);
+        }
+        Ok(ids)
+    }
+
+    pub fn mark_source_scanned(&mut self, source: &SourceId, at: Timestamp) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO scanned_sources VALUES (?1, ?2, ?3)
+            ON CONFLICT (provider, source_id) DO UPDATE SET completed_at = excluded.completed_at",
+            params![provider_key(source.provider), source.id, at.to_string()],
+        )?;
+        Ok(())
+    }
+
+    pub fn is_source_scanned(&self, source: &SourceId) -> Result<bool> {
+        Ok(self
+            .db
+            .prepare("SELECT 1 FROM scanned_sources WHERE provider = ?1 AND source_id = ?2")?
+            .exists([provider_key(source.provider), &source.id])?)
+    }
+
     pub fn channels(&self) -> Result<BTreeMap<ChannelId, ChannelEntry>> {
         let mut statement = self.db.prepare("SELECT folder, record FROM channels")?;
         let mut rows = statement.query([])?;
@@ -110,7 +169,7 @@ impl Workspace {
         let mut items = BTreeMap::new();
         while let Some(row) = rows.next()? {
             let entry = ItemEntry {
-                owner: serde_json::from_value(row.get::<_, String>(0)?.into())?,
+                owner: row.get::<_, String>(0)?.parse()?,
                 folder: row.get(1)?,
                 record: serde_json::from_str(&row.get::<_, String>(2)?)?,
                 missing: serde_json::from_str(&row.get::<_, String>(3)?)?,
@@ -159,6 +218,12 @@ impl Workspace {
         Ok(self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?)
+    }
+}
+
+fn provider_key(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Youtube => "youtube",
     }
 }
 

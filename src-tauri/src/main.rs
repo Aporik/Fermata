@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod channels;
 mod ipc;
 mod media;
 
@@ -10,10 +11,12 @@ fn main() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .register_asynchronous_uri_scheme_protocol("thumb", channels::thumbnail::handle)
         .setup(|app| {
             let app_data = app.path().app_local_data_dir()?;
             let opened: media::Opened = media::Library::open(&app_data).map(Arc::new);
             app.manage(opened);
+            app.manage(Arc::new(channels::ChannelRuntime::default()));
             Ok(())
         })
         .invoke_handler(ipc::builder().invoke_handler())

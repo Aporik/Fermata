@@ -1,8 +1,9 @@
-import { Channel } from "@tauri-apps/api/core";
-import { ImportScreen } from "../import/import-screen";
+import { Channel, convertFileSrc } from "@tauri-apps/api/core";
+import { ChannelsApp } from "../channels/channels-app";
+import type { ChannelsSource } from "../channels/source";
 import type { ImportSource } from "../import/import-source";
 import { mount } from "../ui/mount";
-import { commands, type EntryStatus, type Found } from "./bindings";
+import { commands, type EntryStatus, type Found, type ScanEventDto } from "./bindings";
 
 const source: ImportSource = {
   library: commands.importLibrary,
@@ -25,4 +26,26 @@ const source: ImportSource = {
   },
 };
 
-mount(() => <ImportScreen source={source} />);
+const channels: ChannelsSource = {
+  list: commands.listChannels,
+  get: commands.getChannel,
+  lookup: commands.lookupYoutubeChannel,
+  register: commands.registerChannel,
+  rename: commands.renameChannel,
+  linkSource: commands.linkChannelSource,
+  refresh: async (id, full) => {
+    await commands.refreshChannel(id, full);
+  },
+  refreshSubscribed: commands.refreshSubscribed,
+  setRefreshPaused: commands.setRefreshPaused,
+  refreshStatus: commands.refreshStatus,
+  subscribeEvents: async (listener) => {
+    const channel = new Channel<ScanEventDto>();
+    channel.onmessage = listener;
+    await commands.subscribeChannelEvents(channel);
+  },
+  thumbnailUrl: (item) => (item.hasThumbnail ? convertFileSrc(item.id, "thumb") : undefined),
+  openItem: (item) => source.open(item),
+};
+
+mount(() => <ChannelsApp channels={channels} imports={source} />);

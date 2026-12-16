@@ -18,7 +18,7 @@ use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
 pub use library::Library;
-use library::lock;
+pub(crate) use library::lock;
 
 /// The Archive that opened at launch, or why none did.
 pub type Opened = Result<Arc<Library>, String>;
