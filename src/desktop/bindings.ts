@@ -30,6 +30,8 @@ export const commands = {
 	revealItem: (item: ItemId) => __TAURI_INVOKE<null>("reveal_item", { item }),
 	listChannels: () => __TAURI_INVOKE<ChannelSummary[]>("list_channels"),
 	getChannel: (id: ChannelId) => __TAURI_INVOKE<ChannelDetail>("get_channel", { id }),
+	/**  New items across channels, newest first. */
+	listFeed: () => __TAURI_INVOKE<FeedItem[]>("list_feed"),
 	lookupYoutubeChannel: (input: string) => __TAURI_INVOKE<ChannelLookupDto>("lookup_youtube_channel", { input }),
 	registerChannel: (name: string, source: {
 	provider: Provider,
@@ -107,6 +109,8 @@ export const commands = {
 
 /* Types */
 export type ActionDto = { kind: "save"; quality: QualityDto } | { kind: "skip" };
+
+export type Airing = "live" | "upcoming";
 
 export type ArchiveIntent = 
 /**  Make a new Archive in an empty folder. */
@@ -266,6 +270,14 @@ export type FailureReason = "missingTool" | "notYoutube" | "alreadySaving" | "no
 "chatRejected" | "chatLimited" | "chatNetwork" | 
 /**  YouTube's chat replay no longer offers what Fermata reads, such as the full view. */
 "chatChanged";
+
+export type FeedItem = {
+	channel: ChannelId,
+	channelName: string,
+	/**  The stream's state as the last tab listing showed it. */
+	airing: Airing | null,
+	item: ChannelItemView,
+};
 
 /**  What planning found, reported as soon as it is known. */
 export type Found = { kind: "entry"; target: Target; entry: PlanEntry } | { kind: "orphan"; sidecar: Sidecar };
