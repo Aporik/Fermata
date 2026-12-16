@@ -272,14 +272,17 @@ pub fn progress(workspace: &Workspace, batch: &Batch) -> Result<Progress> {
     Ok(progress)
 }
 
-/// Cancels the batch's jobs that have not started. Jobs that another origin took over stay.
+/// Cancels the batch's jobs that are not running, including retries of an item's chat or
+/// attachments alone. Jobs that another origin took over stay.
 pub fn stop_batch(workspace: &mut Workspace, batch: &Batch) -> Result<()> {
     for item in &batch.items {
-        if workspace
-            .job(*item, Purpose::Media)?
-            .is_some_and(|job| job.origin == Origin::Batch(batch.id))
-        {
-            queue::cancel(workspace, *item, Purpose::Media)?;
+        for purpose in [Purpose::Media, Purpose::Attachments, Purpose::Chat] {
+            if workspace
+                .job(*item, purpose)?
+                .is_some_and(|job| job.origin == Origin::Batch(batch.id))
+            {
+                queue::cancel(workspace, *item, purpose)?;
+            }
         }
     }
     Ok(())

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use fermata_core::archive::{ChannelId, SourceId, Tab};
 use fermata_core::channels::{self, ChannelItemView};
-use fermata_core::queue::{Origin, Purpose};
+use fermata_core::queue::{Job, Origin, Purpose, State as JobState};
 use fermata_core::rules::{self, Action, Batch, BatchId, Condition, Rule, RuleId};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -388,13 +388,16 @@ pub async fn remove_batch(
     .await
 }
 
-/// Sends the state of each job that `batch` still owns to every window.
+/// Sends the state of each waiting or ended job that `batch` still owns to every window.
 fn report(library: &Library, downloads: &Downloads, batch: &Batch) -> Result<(), String> {
     for item in &batch.items {
         let job = lock(&library.workspace)
             .job(*item, Purpose::Media)
             .map_err(error)?;
-        if let Some(job) = job.filter(|job| job.origin == Origin::Batch(batch.id)) {
+        // A running save reports itself, and `ended` would drop a cancel the person asked for.
+        let owned =
+            |job: &Job| job.origin == Origin::Batch(batch.id) && job.state != JobState::Running;
+        if let Some(job) = job.filter(owned) {
             downloads.ended(&library.workspace, job);
         }
     }
