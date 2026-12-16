@@ -225,11 +225,11 @@ export type ItemId = string;
 export type Leftover = {
 	/**  The file or folder name in `staging/`. */
 	name: string,
-	kind: LeftoverKindDto,
+	kind: LeftoverKind,
 	size: number,
 };
 
-export type LeftoverKindDto = "media" | "folder" | "file";
+export type LeftoverKind = "media" | "folder" | "file";
 
 export type LibraryCounts = {
 	all: number,

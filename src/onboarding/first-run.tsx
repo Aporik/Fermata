@@ -5,7 +5,7 @@ import type {
   ConflictKind,
   IdentityConflict,
   Leftover,
-  LeftoverKindDto,
+  LeftoverKind,
 } from "../desktop/bindings";
 import { bytes } from "../import/format";
 import { Alert } from "../ui/components/alert";
@@ -208,56 +208,58 @@ export function FirstRun(props: { source: ArchiveSource; children: JSX.Element }
                     </For>
                   </ul>
                 </Show>
-                <Show when={leftovers()}>
-                  {(entries) => (
-                    <>
+                <Switch>
+                  <Match when={unreadable()}>
+                    {(detail) => (
                       <div class={styles.banner}>
-                        <Alert
-                          tone="warning"
-                          title="중단된 작업의 파일이 남아 있어요"
-                          action={
-                            <Button
-                              icon="trash"
-                              variant="danger"
-                              disabled={busy()}
-                              onClick={() => void clear(entries())}
-                            >
-                              비우기
-                            </Button>
-                          }
-                        >
-                          저장이나 가져오기 도중 앱이 종료되어 staging 폴더에 남은 파일이에요.
-                          비우기 전에는 그대로 둬요.
+                        <Alert tone="danger" title="staging 폴더를 읽지 못했어요">
+                          {detail()}
                         </Alert>
                       </div>
-                      <ul class={styles.list}>
-                        <For each={entries()}>
-                          {(leftover) => <LeftoverRow leftover={leftover} />}
-                        </For>
-                      </ul>
-                      <p class={styles.total}>
-                        <span>합계</span>
-                        <span>{bytes(total(entries()))}</span>
-                      </p>
-                    </>
-                  )}
-                </Show>
-                <Show when={cleared() && !leftovers()}>
-                  <div class={styles.banner}>
-                    <Alert tone="info" title="남은 파일을 비웠어요">
-                      staging 폴더에 남은 파일이 없어요.
-                    </Alert>
-                  </div>
-                </Show>
-                <Show when={unreadable()}>
-                  {(detail) => (
+                    )}
+                  </Match>
+                  <Match when={leftovers()}>
+                    {(entries) => (
+                      <>
+                        <div class={styles.banner}>
+                          <Alert
+                            tone="warning"
+                            title="중단된 작업의 파일이 남아 있어요"
+                            action={
+                              <Button
+                                icon="trash"
+                                variant="danger"
+                                disabled={busy()}
+                                onClick={() => void clear(entries())}
+                              >
+                                비우기
+                              </Button>
+                            }
+                          >
+                            저장이나 가져오기 도중 앱이 종료되어 staging 폴더에 남은 파일이에요.
+                            비우기 전에는 그대로 둬요.
+                          </Alert>
+                        </div>
+                        <ul class={styles.list}>
+                          <For each={entries()}>
+                            {(leftover) => <LeftoverRow leftover={leftover} />}
+                          </For>
+                        </ul>
+                        <p class={styles.total}>
+                          <span>합계</span>
+                          <span>{bytes(total(entries()))}</span>
+                        </p>
+                      </>
+                    )}
+                  </Match>
+                  <Match when={cleared()}>
                     <div class={styles.banner}>
-                      <Alert tone="danger" title="staging 폴더를 읽지 못했어요">
-                        {detail()}
+                      <Alert tone="info" title="남은 파일을 비웠어요">
+                        staging 폴더에 남은 파일이 없어요.
                       </Alert>
                     </div>
-                  )}
-                </Show>
+                  </Match>
+                </Switch>
                 <Show when={failure()}>
                   {(message) => (
                     <div class={styles.banner}>
@@ -330,7 +332,7 @@ function Conflict(props: { conflict: IdentityConflict }) {
   );
 }
 
-const leftoverLabels: Record<LeftoverKindDto, string> = {
+const leftoverLabels: Record<LeftoverKind, string> = {
   media: "미디어 파일",
   folder: "저장하던 폴더",
   file: "기타 파일",

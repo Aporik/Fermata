@@ -19,7 +19,7 @@ const TOOLS_VARIABLE: &str = "FERMATA_TOOLS";
 
 /// The folder of yt-dlp, Deno, `ffmpeg`, and `ffprobe`: beside the executable, or in
 /// `FERMATA_TOOLS` in a development build.
-pub fn tools_folder() -> PathBuf {
+fn tools_folder() -> PathBuf {
     if cfg!(debug_assertions)
         && let Some(folder) = std::env::var_os(TOOLS_VARIABLE)
     {
@@ -88,12 +88,13 @@ impl Library {
         // other instances out, so nothing in it is in use yet.
         let temp = workspaces.join(format!("{}.temp", archive.id()));
         let _ = fs::remove_dir_all(&temp);
+        let tools = tools_folder();
         Ok(Self {
             cache_dir: workspaces.join(format!("{}.cache", archive.id())),
             archive: Mutex::new(archive),
             workspace: Mutex::new(workspace),
-            importer: MediaTool::in_folder(&tools_folder()).map(Importer::new),
-            downloader: Downloader::in_folder(&tools_folder(), &temp).map(Arc::new),
+            importer: MediaTool::in_folder(&tools).map(Importer::new),
+            downloader: Downloader::in_folder(&tools, &temp).map(Arc::new),
             jobs: Jobs::default(),
             batches: Mutex::default(),
             next_batch: AtomicU32::new(1),

@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use fermata_core::archive::{Archive, LeftoverKind, ProblemKind};
+use fermata_core::archive::{self, Archive, ProblemKind};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Manager};
@@ -227,7 +227,7 @@ pub enum Staging {
 pub struct Leftover {
     /// The file or folder name in `staging/`.
     name: String,
-    kind: LeftoverKindDto,
+    kind: LeftoverKind,
     // Export a non-null JS number. Keep the actual byte count as u64 for large media.
     #[specta(type = u32)]
     size: u64,
@@ -235,7 +235,7 @@ pub struct Leftover {
 
 #[derive(Serialize, Type)]
 #[serde(rename_all = "camelCase")]
-pub enum LeftoverKindDto {
+pub enum LeftoverKind {
     Media,
     Folder,
     File,
@@ -295,9 +295,9 @@ fn open_status(library: &Library) -> ArchiveStatus {
                 .map(|leftover| Leftover {
                     name: leftover.name,
                     kind: match leftover.kind {
-                        LeftoverKind::Media => LeftoverKindDto::Media,
-                        LeftoverKind::Folder => LeftoverKindDto::Folder,
-                        LeftoverKind::File => LeftoverKindDto::File,
+                        archive::LeftoverKind::Media => LeftoverKind::Media,
+                        archive::LeftoverKind::Folder => LeftoverKind::Folder,
+                        archive::LeftoverKind::File => LeftoverKind::File,
                     },
                     size: leftover.size,
                 })

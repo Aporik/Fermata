@@ -6,9 +6,9 @@
 //! them when the person asks.
 
 use std::collections::HashSet;
-use std::fs::{self, FileType};
+use std::fs::{self, DirEntry, FileType};
 use std::io::{self, ErrorKind};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::{Archive, At, Result};
@@ -38,44 +38,8 @@ pub enum LeftoverKind {
 impl Archive {
     /// Lists `staging/` without the entries that running saves and imports hold. Deletes nothing.
     pub fn leftovers(&self) -> Result<Vec<Leftover>> {
-        Ok(self
-            .staged_entries()?
-            .into_iter()
-            .map(|(leftover, _)| leftover)
-            .collect())
-    }
-
-    /// Deletes the leftovers named in `names`. Skips a name that a running save or import holds,
-    /// or that is not in `staging/`.
-    pub fn clear_leftovers(&self, names: &[String]) -> Result<()> {
-        for (leftover, path) in self.staged_entries()? {
-            if !names.contains(&leftover.name) {
-                continue;
-            }
-            match leftover.kind {
-                LeftoverKind::Folder => fs::remove_dir_all(&path),
-                LeftoverKind::Media | LeftoverKind::File => fs::remove_file(&path),
-            }
-            .at(&path)?;
-        }
-        Ok(())
-    }
-
-    /// Sorted by name.
-    fn staged_entries(&self) -> Result<Vec<(Leftover, PathBuf)>> {
-        self.verify_root()?;
-        let staging = self.root.join(STAGING);
-        let entries = match fs::read_dir(&staging) {
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-            result => result.at(&staging)?,
-        };
-        let mut found = Vec::new();
-        for entry in entries {
-            let entry = entry.at(&staging)?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if self.holds.contains(&name) {
-                continue;
-            }
+        let mut leftovers = Vec::new();
+        for (name, entry) in self.unheld()? {
             let path = entry.path();
             let file_type = entry.file_type().at(&path)?;
             let kind = if file_type.is_dir() {
@@ -89,10 +53,47 @@ impl Archive {
                 LeftoverKind::File
             };
             let size = size(&path, file_type).at(&path)?;
-            found.push((Leftover { name, kind, size }, path));
+            leftovers.push(Leftover { name, kind, size });
         }
-        found.sort_by(|(a, _), (b, _)| a.name.cmp(&b.name));
-        Ok(found)
+        leftovers.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(leftovers)
+    }
+
+    /// Deletes the leftovers named in `names`. Skips a name that a running save or import holds,
+    /// or that is not in `staging/`.
+    pub fn clear_leftovers(&self, names: &[String]) -> Result<()> {
+        for (name, entry) in self.unheld()? {
+            if !names.contains(&name) {
+                continue;
+            }
+            let path = entry.path();
+            if entry.file_type().at(&path)?.is_dir() {
+                fs::remove_dir_all(&path)
+            } else {
+                fs::remove_file(&path)
+            }
+            .at(&path)?;
+        }
+        Ok(())
+    }
+
+    /// The entries of `staging/` that no running save or import holds, with their names.
+    fn unheld(&self) -> Result<Vec<(String, DirEntry)>> {
+        self.verify_root()?;
+        let staging = self.root.join(STAGING);
+        let entries = match fs::read_dir(&staging) {
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            result => result.at(&staging)?,
+        };
+        let mut unheld = Vec::new();
+        for entry in entries {
+            let entry = entry.at(&staging)?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !self.holds.contains(&name) {
+                unheld.push((name, entry));
+            }
+        }
+        Ok(unheld)
     }
 }
 

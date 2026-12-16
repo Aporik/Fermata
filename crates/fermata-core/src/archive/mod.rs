@@ -87,7 +87,7 @@ pub enum Saved {
 }
 
 /// A place to write one media file before it joins an item. Until it is dropped, the file and
-/// [`Self::work_folder`] are not leftovers.
+/// [`Self::work_folder`] are not leftovers, so a caller that removes them does so first.
 #[derive(Debug)]
 pub struct StagedMedia {
     version: Version,
@@ -113,7 +113,7 @@ impl StagedMedia {
 }
 
 /// A place to write one attachment before it joins an item. Until it is dropped, the file is not
-/// a leftover.
+/// a leftover, so a caller that removes it does so first.
 #[derive(Debug)]
 pub struct StagedAttachment {
     attachment: Attachment,
