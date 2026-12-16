@@ -10,9 +10,7 @@ use fermata_core::import::{Batch, Cancel, EntryId, ImportError, Importer, MediaT
 use fermata_core::index::Workspace;
 
 /// Development builds open only this Archive, so they never touch a real one by accident.
-const ARCHIVE_VARIABLE: &str = "FERMATA_ARCHIVE";
-/// Replaces the app's local data folder as the home of Workspaces, such as in development.
-const WORKSPACE_VARIABLE: &str = "FERMATA_WORKSPACE";
+pub const ARCHIVE_VARIABLE: &str = "FERMATA_ARCHIVE";
 
 /// The Archive this window works on, and the import batches running against it.
 pub struct Library {
@@ -31,25 +29,14 @@ struct Cancels {
 }
 
 impl Library {
-    /// Opens the Archive at `FERMATA_ARCHIVE`, or creates one in an empty folder there.
-    #[cfg_attr(test, expect(dead_code, reason = "only the app calls it"))]
-    pub fn open(app_data: &Path) -> Result<Self, String> {
-        let variable = std::env::var_os(ARCHIVE_VARIABLE);
-        let root = variable
-            .as_deref()
-            .ok_or(format!("{ARCHIVE_VARIABLE} is not set"))?;
-        let workspaces = std::env::var_os(WORKSPACE_VARIABLE)
-            .map_or_else(|| app_data.join("workspaces"), PathBuf::from);
-        Self::open_at(Path::new(root), variable.as_deref(), &workspaces)
-    }
-
+    /// Opens the Archive at `root`, or creates one in a missing or empty folder there.
     pub(crate) fn open_at(
         root: &Path,
         permitted: Option<&OsStr>,
         workspaces: &Path,
     ) -> Result<Self, String> {
         check_root(root, permitted)?;
-        let mut archive = match Archive::open(root) {
+        let archive = match Archive::open(root) {
             Err(archive::Error::NotAnArchive(_)) => Archive::create(root),
             Err(archive::Error::Io { path, source })
                 if cfg!(debug_assertions)
@@ -62,6 +49,11 @@ impl Library {
             result => result,
         }
         .map_err(|error| error.to_string())?;
+        Self::new(archive, workspaces)
+    }
+
+    /// Indexes `archive` into its own Workspace under `workspaces`.
+    pub(crate) fn new(mut archive: Archive, workspaces: &Path) -> Result<Self, String> {
         // The Workspace mirrors one Archive, so each Archive gets its own.
         fs::create_dir_all(workspaces).map_err(|error| error.to_string())?;
         let mut workspace = Workspace::open(workspaces.join(format!("{}.sqlite", archive.id())))
@@ -112,7 +104,7 @@ impl Library {
 }
 
 /// A debug build refuses every root except the one that `FERMATA_ARCHIVE` names.
-fn check_root(root: &Path, permitted: Option<&OsStr>) -> Result<(), String> {
+pub fn check_root(root: &Path, permitted: Option<&OsStr>) -> Result<(), String> {
     if !cfg!(debug_assertions) {
         return Ok(());
     }

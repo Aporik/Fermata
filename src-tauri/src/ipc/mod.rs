@@ -2,7 +2,7 @@ mod channel;
 
 use tauri_specta::{Builder, ErrorHandlingMode, collect_commands};
 
-use crate::{channels, media};
+use crate::{channels, media, workspace};
 
 pub fn builder() -> Builder<tauri::Wry> {
     Builder::new()
@@ -25,6 +25,9 @@ pub fn builder() -> Builder<tauri::Wry> {
             channels::set_refresh_paused,
             channels::refresh_status,
             channels::subscribe_channel_events,
+            workspace::archive_status,
+            workspace::pick_archive_folder,
+            workspace::choose_archive,
         ])
         .error_handling(ErrorHandlingMode::Throw)
 }

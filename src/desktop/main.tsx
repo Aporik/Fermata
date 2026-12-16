@@ -2,6 +2,8 @@ import { Channel, convertFileSrc } from "@tauri-apps/api/core";
 import { ChannelsApp } from "../channels/channels-app";
 import type { ChannelsSource } from "../channels/source";
 import type { ImportSource } from "../import/import-source";
+import { FirstRun } from "../onboarding/first-run";
+import type { ArchiveSource } from "../onboarding/source";
 import { mount } from "../ui/mount";
 import { commands, type EntryStatus, type Found, type ScanEventDto } from "./bindings";
 
@@ -48,4 +50,14 @@ const channels: ChannelsSource = {
   openItem: (item) => source.open(item),
 };
 
-mount(() => <ChannelsApp channels={channels} imports={source} />);
+const archive: ArchiveSource = {
+  status: commands.archiveStatus,
+  pick: commands.pickArchiveFolder,
+  choose: commands.chooseArchive,
+};
+
+mount(() => (
+  <FirstRun source={archive}>
+    <ChannelsApp channels={channels} imports={source} />
+  </FirstRun>
+));

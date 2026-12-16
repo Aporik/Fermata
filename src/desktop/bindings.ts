@@ -38,9 +38,30 @@ export const commands = {
 	setRefreshPaused: (paused: boolean) => __TAURI_INVOKE<boolean>("set_refresh_paused", { paused }),
 	refreshStatus: () => __TAURI_INVOKE<RefreshStatusDto>("refresh_status"),
 	subscribeChannelEvents: (onEvent: Channel<ScanEventDto>) => __TAURI_INVOKE<null>("subscribe_channel_events", { onEvent }),
+	/**  The open Archive, or why none is open. */
+	archiveStatus: () => __TAURI_INVOKE<ArchiveStatus>("archive_status"),
+	/**  Asks for a folder. `None` when the person closes the dialog. */
+	pickArchiveFolder: () => __TAURI_INVOKE<string | null>("pick_archive_folder"),
+	/**
+	 *  Opens or creates the Archive at `folder` for the rest of this run and for later launches.
+	 *  A refusal leaves nothing open and comes back as the `problem` of a closed status.
+	 */
+	chooseArchive: (folder: string, intent: ArchiveIntent) => __TAURI_INVOKE<ArchiveStatus>("choose_archive", { folder, intent }),
 };
 
 /* Types */
+export type ArchiveIntent = 
+/**  Make a new Archive in an empty folder. */
+"create" | 
+/**  Open a folder that holds `archive.json`. */
+"open";
+
+export type ArchiveStatus = 
+/**  Nothing is open yet. `problem` says why the last attempt failed. */
+{ kind: "closed"; chosen: string | null; 
+/**  The chosen root is absent, such as on an unplugged drive. */
+disconnected: boolean; problem: string | null } | { kind: "open"; root: string; conflicts: IdentityConflict[] };
+
 /**  What an attachment holds. Named after yt-dlp's output files. */
 export type AttachmentKind = 
 /**  A provider's metadata as yt-dlp wrote it, kept unchanged. */
@@ -100,6 +121,12 @@ export type ChannelSummary = {
 	savedCount: number,
 };
 
+export type ConflictKind = "channel" | "item" | 
+/**  Two channels claim one YouTube channel. */
+"channelSource" | 
+/**  Two items claim one YouTube video. */
+"itemSource";
+
 /**  Names an entry within one plan. Moving the entry keeps it. */
 export type EntryId = number;
 
@@ -116,6 +143,14 @@ export type ExistingOwnerDto = {
 
 /**  What planning found, reported as soon as it is known. */
 export type Found = { kind: "entry"; target: Target; entry: PlanEntry } | { kind: "orphan"; sidecar: Sidecar };
+
+/**  Records that claim one identity. Their folders stay out of the index until one is removed. */
+export type IdentityConflict = {
+	kind: ConflictKind,
+	id: string,
+	/**  Relative to the Archive root. */
+	folders: string[],
+};
 
 export type ImportChannel = {
 	id: ChannelId,

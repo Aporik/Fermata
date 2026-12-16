@@ -4,6 +4,8 @@ import sample from "../fixtures/channel.json";
 import longNames from "../fixtures/long-names.json";
 import { importFixtures } from "../import/fixture";
 import { ImportScreen } from "../import/import-screen";
+import { onboardingFixtures } from "../onboarding/fixture";
+import { FirstRun } from "../onboarding/first-run";
 import { ChannelScreen } from "../ui/channel-screen";
 import type { ChannelSource } from "../ui/channel-source";
 import { mount } from "../ui/mount";
@@ -33,6 +35,13 @@ mount(() => {
   if (variant === "components") return <Gallery />;
   const fixture = variant ? channelFixtures[variant]?.() : undefined;
   if (fixture) return <ChannelsApp {...fixture} imports={importFixtures.import()} />;
+  const onboarding = variant ? onboardingFixtures[variant]?.() : undefined;
+  if (onboarding)
+    return (
+      <FirstRun source={onboarding}>
+        <ChannelsApp {...channelFixtures.channels()} imports={importFixtures.import()} />
+      </FirstRun>
+    );
   const imports = variant ? importFixtures[variant]?.() : undefined;
   if (imports) return <ImportScreen source={imports} />;
   if (variant) return <ChannelScreen source={channels[variant]} />;

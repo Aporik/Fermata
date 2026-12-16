@@ -3,6 +3,7 @@
 mod channels;
 mod ipc;
 mod media;
+mod workspace;
 
 #[cfg(not(test))]
 fn main() {
@@ -13,9 +14,9 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .register_asynchronous_uri_scheme_protocol("thumb", channels::thumbnail::handle)
         .setup(|app| {
-            let app_data = app.path().app_local_data_dir()?;
-            let opened: media::Opened = media::Library::open(&app_data).map(Arc::new);
-            app.manage(opened);
+            let home = workspace::Home::new(&app.path().app_local_data_dir()?);
+            let launcher = workspace::Launcher::start(app.handle(), home);
+            app.manage(launcher);
             app.manage(Arc::new(channels::ChannelRuntime::default()));
             Ok(())
         })
