@@ -11,7 +11,14 @@ use crate::channels::ChannelRuntime;
 fn home(dir: &Path, workspaces: &str, permitted: &Path) -> Home {
     Home {
         workspaces: dir.join(workspaces),
-        permitted: Some(permitted.as_os_str().to_owned()),
+        mode: Mode::Development(Some(permitted.as_os_str().to_owned())),
+    }
+}
+
+fn release(dir: &Path) -> Home {
+    Home {
+        workspaces: dir.join("workspaces"),
+        mode: Mode::Release,
     }
 }
 
@@ -46,7 +53,7 @@ fn a_folder_that_is_not_an_archive_is_refused_and_left_alone() {
         .map(|entry| entry.unwrap().file_name())
         .collect();
     assert_eq!(names, ["cat.jpg"]);
-    assert_eq!(home.chosen(), None);
+    assert_eq!(home.chosen(), Ok(None));
 }
 
 #[test]
@@ -62,19 +69,46 @@ fn a_debug_build_refuses_a_choice_other_than_fermata_archive() {
 }
 
 #[test]
-fn a_created_archive_reopens_at_the_next_launch() {
+fn a_release_build_reopens_the_archive_it_created() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("archive");
     fs::create_dir(&root).unwrap();
-    let home = home(dir.path(), "workspaces", &root);
+    let home = release(dir.path());
+    assert!(home.reopen().unwrap().is_none());
 
     let created = home.choose(&root, ArchiveIntent::Create).unwrap();
     let id = lock(&created.archive).id();
-    assert_eq!(home.chosen(), Some(std::path::absolute(&root).unwrap()));
     drop(created);
 
     let reopened = home.reopen().unwrap().unwrap();
     assert_eq!(lock(&reopened.archive).id(), id);
+}
+
+#[test]
+fn an_absent_chosen_root_is_refused_without_creating_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("unplugged");
+    fs::create_dir(&root).unwrap();
+    let home = release(dir.path());
+    drop(home.choose(&root, ArchiveIntent::Create).unwrap());
+    fs::rename(&root, dir.path().join("elsewhere")).unwrap();
+
+    let refusal = home.reopen().err().unwrap();
+    assert_eq!(
+        refusal.folder,
+        Some(std::path::absolute(&root).unwrap().display().to_string())
+    );
+    assert!(!root.exists());
+}
+
+#[test]
+fn a_development_build_without_fermata_archive_opens_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = Home {
+        workspaces: dir.path().join("workspaces"),
+        mode: Mode::Development(None),
+    };
+    assert!(home.reopen().is_err());
 }
 
 #[test]

@@ -39,7 +39,7 @@ function fixture(initial: ArchiveStatus): ArchiveSource {
               kind: "closed",
               chosen: initial.kind === "closed" ? initial.chosen : null,
               disconnected: initial.kind === "closed" && initial.disconnected,
-              problem: `${folder} is not a Fermata Archive`,
+              problem: { folder, detail: `${folder} is not a Fermata Archive` },
             },
       ),
   };
@@ -52,7 +52,10 @@ export const onboardingFixtures: Record<string, () => ArchiveSource> = {
       kind: "closed",
       chosen: "E:\\Fermata Archive",
       disconnected: true,
-      problem: "E:\\Fermata Archive: 지정된 경로를 찾을 수 없습니다. (os error 3)",
+      problem: {
+        folder: "E:\\Fermata Archive",
+        detail: "E:\\Fermata Archive: 지정된 경로를 찾을 수 없습니다. (os error 3)",
+      },
     }),
   "first-run-conflicts": () => fixture(conflicted),
 };

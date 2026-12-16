@@ -60,7 +60,7 @@ export type ArchiveStatus =
 /**  Nothing is open yet. `problem` says why the last attempt failed. */
 { kind: "closed"; chosen: string | null; 
 /**  The chosen root is absent, such as on an unplugged drive. */
-disconnected: boolean; problem: string | null } | { kind: "open"; root: string; conflicts: IdentityConflict[] };
+disconnected: boolean; problem: Refusal | null } | { kind: "open"; root: string; conflicts: IdentityConflict[] };
 
 /**  What an attachment holds. Named after yt-dlp's output files. */
 export type AttachmentKind = 
@@ -144,7 +144,10 @@ export type ExistingOwnerDto = {
 /**  What planning found, reported as soon as it is known. */
 export type Found = { kind: "entry"; target: Target; entry: PlanEntry } | { kind: "orphan"; sidecar: Sidecar };
 
-/**  Records that claim one identity. Their folders stay out of the index until one is removed. */
+/**
+ *  Records that claim one identity. Records that share a permanent ID stay out of the index
+ *  until one is removed. Records that share a YouTube source stay indexed under their own IDs.
+ */
 export type IdentityConflict = {
 	kind: ConflictKind,
 	id: string,
@@ -225,6 +228,13 @@ export type RefreshStatusDto = {
 	paused: boolean,
 	discoveryRequests: number,
 	active: ChannelId[],
+};
+
+/**  Why an attempt left nothing open. */
+export type Refusal = {
+	/**  The folder the attempt named, if any. */
+	folder: string | null,
+	detail: string,
 };
 
 export type ScanEventDto = { state: "started"; channelId: ChannelId; source: SourceId; full: boolean } | { state: "progress"; channelId: ChannelId; source: SourceId; pages: number; observed: number; created: number; updated: number; skipped: number; feedError: string | null; indexStale: boolean } | { state: "finished"; continuing: boolean; channelId: ChannelId; source: SourceId } | { state: "failed"; continuing: boolean; channelId: ChannelId; source: SourceId; error: string };
