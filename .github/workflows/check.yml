@@ -40,6 +40,8 @@ jobs:
         run: mise run check:ui
       - if: steps.scope.outputs.full == 'true'
         run: mise run check:desktop
+      - if: steps.scope.outputs.full == 'true'
+        run: mise run check:notices
       # The tempfile crate names its folders .tmp*.
       - name: Tests leave no temporary folders
         shell: bash

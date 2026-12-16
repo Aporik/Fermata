@@ -15,6 +15,7 @@
       ".agents/**"
     ],
     "ignoreBinaries": [
+      "cargo-about",
       "mise"
     ],
     "ignoreUnresolved": [

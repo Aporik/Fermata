@@ -16,7 +16,13 @@ import { pipeline } from "node:stream/promises";
 import { devCache } from "./checkout.mjs";
 
 const github = "https://github.com";
-const ffmpeg = "ffmpeg-n8.1.3-1018-g945159fc5b-win64-lgpl-shared-8.1";
+export const denoVersion = "2.9.9";
+// BtbN keeps the last build of each month.
+export const ffmpegBuild = {
+  release: "autobuild-2026-11-30-12-45",
+  name: "ffmpeg-n8.1.3-1018-g945159fc5b-win64-lgpl-shared-8.1",
+};
+const ffmpeg = ffmpegBuild.name;
 const ffmpegLibraries = [
   "avcodec-62",
   "avdevice-62",
@@ -39,13 +45,12 @@ const pins = {
       programs: { "yt-dlp": null },
     },
     {
-      url: `${github}/denoland/deno/releases/download/v2.9.9/deno-x86_64-pc-windows-msvc.zip`,
+      url: `${github}/denoland/deno/releases/download/v${denoVersion}/deno-x86_64-pc-windows-msvc.zip`,
       sha256: "efdeb5d780faba02b4af2dddaaae6b360c188f97f0e43774df56e0240b7aeade",
       programs: { deno: "deno.exe" },
     },
     {
-      // BtbN keeps the last build of each month.
-      url: `${github}/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/${ffmpeg}.zip`,
+      url: `${github}/BtbN/FFmpeg-Builds/releases/download/${ffmpegBuild.release}/${ffmpeg}.zip`,
       sha256: "ee25bbe9f737686b2184ff119cada3f3db3371e73d9a5839c63feaee84537d4e",
       programs: { ffmpeg: `${ffmpeg}/bin/ffmpeg.exe`, ffprobe: `${ffmpeg}/bin/ffprobe.exe` },
       libraries: ffmpegLibraries.map((name) => `${ffmpeg}/bin/${name}.dll`),
