@@ -26,11 +26,11 @@ Product decisions live in `docs/roadmap.md`. Read it before changing product beh
 ## Git
 
 - Start each task on its own branch from `origin/main` and deliver it as one PR.
-- Locally, run only the checks for what you changed. CI runs the full suite, but skips `check:desktop` when only `.agents/`, `docs/`, or root Markdown files change.
+- Locally, run only the checks for what you changed. CI runs the full suite. When only `.agents/`, `docs/`, or root Markdown files change, it runs only `check:ui` and `check:ci`.
 - Run `mise run check:archive` after changing `crates/fermata-core/src/archive/`. CI does not run it.
 - Run `mise run bindings` and commit `src/desktop/bindings.ts` after changing `src-tauri/src/ipc/mod.rs`. `check:desktop` checks for drift.
 - Run `mise run clean` from the main checkout after your PR merges and before you start a task. It deletes merged branches and clean worktrees. Only worktrees removed by this run lose their builds, development Archive, and Workspace. WebView profiles stay. Prefer `mise` tasks and host PR or watcher tools over POSIX-only pstack scripts.
-- Merge your PR when its required review and CI pass. Get the user's approval first only for a choice listed under [Decisions](#decisions). Until R1 ships, the user reviews UI behavior during [R1 acceptance](docs/first-release.md#r1-acceptance).
+- Merge your PR when its required review and CI pass. Enable squash auto-merge when you open it, unless it contains a choice listed under [Decisions](#decisions). Those wait for the user's approval. Until R1 ships, the user reviews UI behavior during [R1 acceptance](docs/first-release.md#r1-acceptance).
 
 ## Review
 
