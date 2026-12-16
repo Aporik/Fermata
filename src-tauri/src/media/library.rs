@@ -14,23 +14,6 @@ use fermata_core::youtube::download::{DownloadError, Downloader};
 
 /// Development builds open only this Archive, so they never touch a real one by accident.
 pub const ARCHIVE_VARIABLE: &str = "FERMATA_ARCHIVE";
-/// Development builds run the bundled programs from this folder when it is set.
-const TOOLS_VARIABLE: &str = "FERMATA_TOOLS";
-
-/// The folder of yt-dlp, Deno, `ffmpeg`, and `ffprobe`: beside the executable, or in
-/// `FERMATA_TOOLS` in a development build.
-fn tools_folder() -> PathBuf {
-    if cfg!(debug_assertions)
-        && let Some(folder) = std::env::var_os(TOOLS_VARIABLE)
-    {
-        return folder.into();
-    }
-    std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(Path::to_owned))
-        .unwrap_or_default()
-}
-
 /// The Archive this window works on, and the saves and imports running against it.
 pub struct Library {
     pub cache_dir: PathBuf,
@@ -88,7 +71,7 @@ impl Library {
         // other instances out, so nothing in it is in use yet.
         let temp = workspaces.join(format!("{}.temp", archive.id()));
         let _ = fs::remove_dir_all(&temp);
-        let tools = tools_folder();
+        let tools = crate::tools::bundled_folder();
         Ok(Self {
             cache_dir: workspaces.join(format!("{}.cache", archive.id())),
             archive: Mutex::new(archive),

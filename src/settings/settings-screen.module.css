@@ -1,0 +1,45 @@
+.section {
+  margin-top: 24px;
+}
+
+.note {
+  max-width: 64ch;
+  margin-top: 6px;
+  font-size: var(--text-meta);
+  color: var(--fg-3);
+}
+
+.problem {
+  margin-top: 16px;
+}
+
+.rows {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  align-items: center;
+  gap: 14px 24px;
+  margin-top: 20px;
+
+  > dt {
+    font-size: var(--text-control);
+    color: var(--fg-2);
+  }
+
+  > dd {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    min-height: 32px;
+  }
+}
+
+.version {
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
+.meta {
+  font-size: var(--text-meta);
+  color: var(--fg-3);
+}

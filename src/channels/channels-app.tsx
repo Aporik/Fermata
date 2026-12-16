@@ -16,6 +16,9 @@ import { ImportScreen } from "../import/import-screen";
 import type { ImportSource } from "../import/import-source";
 import { LibraryScreen } from "../library/library-screen";
 import type { LibrarySource } from "../library/source";
+import { SettingsScreen } from "../settings/settings-screen";
+import type { YtDlpSource } from "../settings/source";
+import { createYtDlp } from "../settings/yt-dlp";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import { Page, Panel } from "../ui/layout/panel";
@@ -31,12 +34,14 @@ type Route =
   | { kind: "channels" }
   | { kind: "channel"; id: ChannelId }
   | { kind: "import" }
-  | { kind: "library" };
+  | { kind: "library" }
+  | { kind: "settings" };
 const interval = 15 * 60 * 1000;
 function routeFromHash(initial?: ChannelId): Route {
   const hash = location.hash;
   if (hash === "#import") return { kind: "import" };
   if (hash === "#library") return { kind: "library" };
+  if (hash === "#settings") return { kind: "settings" };
   const id = hash ? hash.match(/^#channel\/([\w-]+)$/)?.[1] : initial;
   return id ? { kind: "channel", id } : { kind: "channels" };
 }
@@ -73,6 +78,7 @@ export function ChannelsApp(props: {
   imports: ImportSource;
   library: LibrarySource;
   downloads: DownloadsSource;
+  ytDlpSource: YtDlpSource;
   initialChannel?: ChannelId;
 }) {
   const [route, setRoute] = createSignal<Route>(routeFromHash(props.initialChannel));
@@ -99,6 +105,7 @@ export function ChannelsApp(props: {
     onSaved: () => reload(),
     onError: fail,
   });
+  const ytDlp = createYtDlp({ source: () => props.ytDlpSource });
   function reload(id?: ChannelId) {
     void refresh(list);
     if (current() && (!id || current() === id)) void refresh(detail);
@@ -193,12 +200,20 @@ export function ChannelsApp(props: {
         compact={false}
         search={null}
         sidebarFooter={
-          <NavItem
-            label="파일 가져오기"
-            icon="folder"
-            href="#import"
-            current={route().kind === "import"}
-          />
+          <>
+            <NavItem
+              label="파일 가져오기"
+              icon="folder"
+              href="#import"
+              current={route().kind === "import"}
+            />
+            <NavItem
+              label="설정"
+              icon="settings"
+              href="#settings"
+              current={route().kind === "settings"}
+            />
+          </>
         }
         sidebar={
           <>
@@ -232,6 +247,9 @@ export function ChannelsApp(props: {
       >
         <Show when={route().kind === "library"}>
           <LibraryScreen source={props.library} />
+        </Show>
+        <Show when={route().kind === "settings"}>
+          <SettingsScreen ytDlp={ytDlp} />
         </Show>
         <Show when={route().kind === "channels" || route().kind === "channel"}>
           <Panel>
