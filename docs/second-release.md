@@ -23,11 +23,17 @@ Does not wait for other phases. Owns the yt-dlp resolution in `crates/fermata-co
 
 Does not wait for other phases. Owns a new `src-tauri/src/account/`, the account screen, and cookie handling for yt-dlp. Follows the `Account` row. Read the private notes cards `youtube-auth` and `research/r2-auth-and-ytdlp-updates` first.
 
-- [ ] Spike first, and report before building the rest.
+- [x] Spike first, and report before building the rest. ([#33](https://github.com/Aporik/Fermata/pull/33))
   - Sign in on the `youtube` profile with the default user agent.
   - Play a members-only video in an iframe from the app's origin, with `frame-src` for YouTube added to the CSP.
   - Post live chat from an iframe and from a top-level webview on the same profile.
   - Record which of these work, and the tracking prevention level each one needs.
+  - Results:
+    - Sign-in works with the default user agent.
+    - A members-only video fails in the iframe at tracking prevention `none`, `basic`, and `balanced`, with the player's "no longer available" message. The same video plays in a top-level webview on the profile and in a normal browser. The profile's `LOGIN_INFO` and `__Secure-3P*` cookies are SameSite=None and unpartitioned, so neither attribute keeps them from the iframe.
+    - Live chat posting works from the iframe and from a top-level webview at the default `balanced` level.
+    - Public embeds load from the app's origin.
+    - The account chooser after a relaunch came from the spike opening Google's sign-in page again on every launch. Relaunches without it stay signed in.
 - [ ] Sign in inside the app with an https allowlist for Google and YouTube hosts. Treat sign-in as done only when the account check passes.
 - [ ] Import a cookie file. Accept only 7-field Netscape files with youtube.com login cookies, then check the account before storing.
 - [ ] Write a per-job cookie file for yt-dlp and delete it after the run. Pass cookies only to jobs that need them: members-only, age-restricted, or a save that failed as sign-in required.
