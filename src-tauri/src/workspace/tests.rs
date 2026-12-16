@@ -86,14 +86,66 @@ fn a_release_build_reopens_the_archive_it_created() {
 }
 
 #[test]
-fn an_absent_chosen_root_is_refused_without_creating_it() {
+fn an_absent_chosen_root_opens_its_index_without_creating_it() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("unplugged");
     fs::create_dir(&root).unwrap();
     let home = release(dir.path());
-    drop(home.choose(&root, ArchiveIntent::Create).unwrap());
-    fs::rename(&root, dir.path().join("elsewhere")).unwrap();
+    let library = home.choose(&root, ArchiveIntent::Create).unwrap();
+    let channel = channels::register_local_channel(
+        &mut lock(&library.archive),
+        &mut lock(&library.workspace),
+        "Kept",
+    )
+    .unwrap();
+    drop(library);
+    let elsewhere = dir.path().join("elsewhere");
+    fs::rename(&root, &elsewhere).unwrap();
 
+    let library = home.reopen().unwrap().unwrap();
+    assert!(!root.exists());
+    assert!(!library.connected());
+    assert!(matches!(
+        open_status(&library),
+        ArchiveStatus::Open {
+            connected: false,
+            ..
+        }
+    ));
+    assert!(
+        lock(&library.archive)
+            .catalog()
+            .channels
+            .contains_key(&channel)
+    );
+    let refused = channels::register_local_channel(
+        &mut lock(&library.archive),
+        &mut lock(&library.workspace),
+        "Lost",
+    );
+    assert!(refused.is_err());
+
+    fs::rename(&elsewhere, &root).unwrap();
+    assert!(library.refresh_connection());
+    channels::register_local_channel(
+        &mut lock(&library.archive),
+        &mut lock(&library.workspace),
+        "Saved",
+    )
+    .unwrap();
+    drop(library);
+
+    // Without the Workspace there is nothing to browse.
+    fs::rename(&root, &elsewhere).unwrap();
+    for entry in fs::read_dir(&home.workspaces).unwrap() {
+        let path = entry.unwrap().path();
+        if path
+            .extension()
+            .is_some_and(|extension| extension == "sqlite")
+        {
+            fs::remove_file(path).unwrap();
+        }
+    }
     let refusal = home.reopen().err().unwrap();
     assert_eq!(
         refusal.folder,

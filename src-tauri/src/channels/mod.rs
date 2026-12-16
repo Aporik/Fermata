@@ -224,6 +224,9 @@ pub async fn refresh_channel(
 ) -> Result<(), String> {
     let library = opened.inner().clone()?;
     let runtime = runtime.inner().clone();
+    if !library.connected() {
+        return Err("the Archive is disconnected, so scans wait".to_owned());
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let sources = lock(&library.archive)
             .catalog()

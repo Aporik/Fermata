@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use fermata_core::archive::{self, Archive, ProblemKind};
+use fermata_core::archive::{self, Archive, ArchiveId, ProblemKind};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Manager};
@@ -22,9 +22,11 @@ const WORKSPACE_VARIABLE: &str = "FERMATA_WORKSPACE";
 /// Names the Archive that later launches reopen. Lives beside the Workspaces.
 const CHOSEN: &str = "chosen-archive.json";
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Chosen {
     root: PathBuf,
+    /// Names the Workspace to browse while the root is disconnected.
+    archive: ArchiveId,
 }
 
 /// The Workspaces of this install and the Archive it opens at launch.
@@ -114,17 +116,39 @@ impl Home {
                 detail,
             })?,
         };
-        root.map(|root| {
-            self.open(&root, ArchiveIntent::Open)
-                .map_err(|detail| Refusal::at(&root, detail))
-        })
-        .transpose()
+        let Some(Chosen { root, archive }) = root else {
+            return Ok(None);
+        };
+        let refused = |detail| Refusal::at(&root, detail);
+        if Archive::id_at(&root).is_ok_and(|id| id == archive) {
+            return self
+                .open(&root, ArchiveIntent::Open)
+                .map(Some)
+                .map_err(refused);
+        }
+        // Missing, unreadable, or holding another Archive.
+        Library::disconnected(&root, archive, &self.workspaces)
+            .map_err(refused)?
+            .map(Some)
+            .ok_or_else(|| refused(format!("{} is disconnected", root.display())))
+    }
+
+    /// Makes later launches open the Archive at `root` in place of a disconnected one.
+    fn relocate(&self, root: &Path) -> Result<(), String> {
+        if !matches!(self.mode, Mode::Release) {
+            return Err(format!("development builds open {ARCHIVE_VARIABLE}"));
+        }
+        let id = Archive::id_at(root).map_err(|error| error.to_string())?;
+        let root = std::path::absolute(root).map_err(|error| error.to_string())?;
+        self.remember(&root, id)
     }
 
     /// Opens or creates the Archive at `root` and makes later launches reopen it.
     pub fn choose(&self, root: &Path, intent: ArchiveIntent) -> Result<Library, String> {
         let library = self.open(root, intent)?;
-        self.remember(lock(&library.archive).root())?;
+        let archive = lock(&library.archive);
+        self.remember(archive.root(), archive.id())?;
+        drop(archive);
         Ok(library)
     }
 
@@ -141,9 +165,10 @@ impl Home {
     }
 
     /// Replaces the record whole, so a crash leaves the previous choice or the new one.
-    fn remember(&self, root: &Path) -> Result<(), String> {
+    fn remember(&self, root: &Path, archive: ArchiveId) -> Result<(), String> {
         let chosen = Chosen {
             root: root.to_owned(),
+            archive,
         };
         let json = serde_json::to_vec(&chosen).map_err(|error| error.to_string())?;
         let path = self.workspaces.join(CHOSEN);
@@ -153,15 +178,15 @@ impl Home {
             .map_err(|error| error.to_string())
     }
 
-    /// The root that later launches reopen. `None` before the first choice.
-    fn chosen(&self) -> Result<Option<PathBuf>, String> {
+    /// The Archive that later launches reopen. `None` before the first choice.
+    fn chosen(&self) -> Result<Option<Chosen>, String> {
         let path = self.workspaces.join(CHOSEN);
         let bytes = match fs::read(&path) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             result => result.map_err(|error| format!("{}: {error}", path.display()))?,
         };
         serde_json::from_slice::<Chosen>(&bytes)
-            .map(|chosen| Some(chosen.root))
+            .map(Some)
             .map_err(|error| format!("{}: {error}", path.display()))
     }
 }
@@ -213,6 +238,9 @@ pub enum ArchiveStatus {
     },
     Open {
         root: String,
+        /// The root is reachable. While it is not, the index stays browsable, and collection
+        /// and writes wait.
+        connected: bool,
         conflicts: Vec<IdentityConflict>,
         staging: Staging,
     },
@@ -278,6 +306,7 @@ pub enum ConflictKind {
 }
 
 fn open_status(library: &Library) -> ArchiveStatus {
+    let connected = library.connected();
     let archive = lock(&library.archive);
     let conflicts = archive
         .catalog()
@@ -303,6 +332,9 @@ fn open_status(library: &Library) -> ArchiveStatus {
         })
         .collect();
     let staging = match archive.leftovers() {
+        Err(_) if !connected => Staging::Read {
+            leftovers: Vec::new(),
+        },
         Ok(leftovers) => Staging::Read {
             leftovers: leftovers
                 .into_iter()
@@ -323,6 +355,7 @@ fn open_status(library: &Library) -> ArchiveStatus {
     };
     ArchiveStatus::Open {
         root: archive.root().display().to_string(),
+        connected,
         conflicts,
         staging,
     }
@@ -339,7 +372,12 @@ fn status(app: &AppHandle, launcher: &Launcher) -> ArchiveStatus {
     match app.try_state::<Opened>().as_deref() {
         Some(Ok(library)) => open_status(library),
         _ => {
-            let chosen = launcher.home.chosen().ok().flatten();
+            let chosen = launcher
+                .home
+                .chosen()
+                .ok()
+                .flatten()
+                .map(|chosen| chosen.root);
             ArchiveStatus::Closed {
                 disconnected: chosen
                     .as_deref()
@@ -358,6 +396,32 @@ pub async fn archive_status(app: AppHandle) -> Result<ArchiveStatus, String> {
     tauri::async_runtime::spawn_blocking(move || status(&app, &app.state::<Launcher>()))
         .await
         .map_err(|error| error.to_string())
+}
+
+/// Whether the open Archive's folder was reachable when the background threads last looked.
+#[tauri::command]
+#[specta::specta]
+pub fn archive_connected(opened: tauri::State<'_, Opened>) -> Result<bool, String> {
+    Ok(opened.inner().clone()?.connected())
+}
+
+/// Opens the Archive at `folder` in place of the disconnected one, which moved or changed its
+/// drive. Fermata restarts to open it.
+#[tauri::command]
+#[specta::specta]
+pub async fn relocate_archive(folder: String, app: AppHandle) -> Result<(), String> {
+    let opened = app.try_state::<Opened>().ok_or("no Archive is open")?;
+    let library = opened.inner().clone()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        if library.refresh_connection() {
+            return Err("the Archive is connected".to_owned());
+        }
+        app.state::<Launcher>().home.relocate(Path::new(&folder))?;
+        app.request_restart();
+        Ok(())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /// Deletes the leftovers in `staging/` that the person chose from the open status, and returns

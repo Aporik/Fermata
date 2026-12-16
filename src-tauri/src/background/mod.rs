@@ -15,6 +15,7 @@ use fermata_core::monitor::{Mode, Monitor};
 use fermata_core::queue::{self, NoAccount, Outcome};
 use fermata_core::youtube::Backoff;
 use fermata_core::youtube::catalog::Http;
+use fermata_core::youtube::download::FailureReason;
 use jiff::{SignedDuration, Timestamp};
 use tauri::{AppHandle, Manager, State};
 
@@ -29,6 +30,8 @@ const AUTOMATION: &str = "automation";
 const SLEPT: SignedDuration = SignedDuration::from_mins(2);
 /// How long a thread waits after a Workspace error before it tries again.
 const RETRY: SignedDuration = SignedDuration::from_mins(1);
+/// How often a thread looks for a disconnected Archive to return.
+const RECONNECT: SignedDuration = SignedDuration::from_secs(30);
 /// The longest single wait, so time asleep, which a wait may not count, delays nothing long.
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
 
@@ -107,6 +110,12 @@ impl Background {
         }
     }
 
+    /// Polls at the rates of `mode` from now on.
+    #[cfg_attr(test, expect(dead_code, reason = "only the tray calls it"))]
+    pub fn set_mode(&self, mode: Mode) {
+        self.change(|state| state.mode = mode);
+    }
+
     /// Makes both threads look again, such as after a subscription or a new job.
     pub fn wake(&self) {
         self.change(|_| {});
@@ -122,7 +131,8 @@ impl Background {
     /// Waits until `until` or until something changes after `seen`.
     fn wait(&self, seen: u64, until: Option<Timestamp>) {
         let mut state = lock(&self.state);
-        while state.generation == seen {
+        // A stop between a thread's check and its snapshot would otherwise go unseen.
+        while state.generation == seen && !self.is_stopping() {
             let timeout = match until {
                 None => LONGEST_WAIT,
                 Some(until) => match Timestamp::now().duration_until(until) {
@@ -163,6 +173,12 @@ impl Background {
                 continue;
             };
             let now = Timestamp::now();
+            if !library.refresh_connection() {
+                // Collection waits, and polls every source once the Archive returns.
+                paused = true;
+                self.wait(generation, Some(now + RECONNECT));
+                continue;
+            }
             let monitor = monitor.get_or_insert_with(|| Monitor::new(mode));
             if monitor.mode() != mode {
                 monitor.set_mode(mode, now);
@@ -208,6 +224,11 @@ impl Background {
                 self.wait(generation, None);
                 continue;
             };
+            if !library.refresh_connection() {
+                // Jobs wait and spend nothing.
+                self.wait(generation, Some(Timestamp::now() + RECONNECT));
+                continue;
+            }
             let current = resolved();
             if current != tool {
                 tool = current;
@@ -223,9 +244,21 @@ impl Background {
                 &NoAccount,
                 Timestamp::now,
                 |job| {
-                    downloads
-                        .run(&library, yt_dlp, job)
-                        .filter(|outcome| *outcome != Outcome::Cancelled || !self.is_stopping())
+                    let drops = library.drops();
+                    match downloads.run(&library, yt_dlp, job)? {
+                        Outcome::Cancelled if self.is_stopping() => None,
+                        // yt-dlp or Fermata failing to write to a vanished Archive looks like
+                        // any other failure, so a disconnection during the attempt explains it.
+                        Outcome::Failed { reason, .. }
+                            if !matches!(
+                                reason,
+                                FailureReason::Limited | FailureReason::ChatLimited
+                            ) && (!library.refresh_connection() || library.drops() != drops) =>
+                        {
+                            Some(Outcome::Interrupted)
+                        }
+                        outcome => Some(outcome),
+                    }
                 },
             );
             match next {

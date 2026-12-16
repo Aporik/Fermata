@@ -171,6 +171,7 @@ impl From<FailureReason> for Failure {
             | FailureReason::Transient
             | FailureReason::NoMedia
             | FailureReason::Storage
+            | FailureReason::MissingAttachments
             | FailureReason::ChatRejected
             | FailureReason::ChatNetwork
             | FailureReason::ChatChanged => Self::Other,
@@ -182,6 +183,9 @@ impl From<FailureReason> for Failure {
 pub enum Outcome {
     Done,
     Cancelled,
+    /// Something outside the job stopped it, such as the Archive disconnecting. It runs again
+    /// at once and spends nothing.
+    Interrupted,
     Failed {
         reason: FailureReason,
         detail: String,
@@ -458,7 +462,7 @@ fn finish(
     job.at = None;
     let outcome_reason = match &outcome {
         Outcome::Failed { reason, .. } => Some(*reason),
-        Outcome::Done | Outcome::Cancelled => None,
+        Outcome::Done | Outcome::Cancelled | Outcome::Interrupted => None,
     };
     let (failure, detail) = match outcome {
         Outcome::Done => {
@@ -470,6 +474,12 @@ fn finish(
         }
         Outcome::Cancelled => {
             job.state = State::Cancelled;
+            return job;
+        }
+        Outcome::Interrupted => {
+            job.attempts = job.attempts.saturating_sub(1);
+            job.state = State::Waiting;
+            job.at = Some(now);
             return job;
         }
         Outcome::Failed { reason, detail } => (Failure::from(reason), detail),

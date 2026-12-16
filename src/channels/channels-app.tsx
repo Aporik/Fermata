@@ -8,6 +8,7 @@ import {
   onSettled,
   refresh,
   Show,
+  useContext,
 } from "solid-js";
 import type { ChannelId, ScanEventDto } from "../desktop/bindings";
 import { createDownloads } from "../downloads/downloads";
@@ -15,6 +16,7 @@ import type { DownloadsSource } from "../downloads/source";
 import { ImportScreen } from "../import/import-screen";
 import type { ImportSource } from "../import/import-source";
 import { LibraryScreen } from "../library/library-screen";
+import { ArchiveConnected } from "../onboarding/connection";
 import type { LibrarySource } from "../library/source";
 import { SettingsScreen } from "../settings/settings-screen";
 import type { YtDlpSource } from "../settings/source";
@@ -80,6 +82,7 @@ export function ChannelsApp(props: {
   ytDlpSource: YtDlpSource;
   initialChannel?: ChannelId;
 }) {
+  const connection = useContext(ArchiveConnected);
   const [route, setRoute] = createSignal<Route>(routeFromHash(props.initialChannel));
   const [registering, setRegistering] = createSignal(false);
   const [importActive, setImportActive] = createSignal(false);
@@ -184,6 +187,27 @@ export function ChannelsApp(props: {
         search={null}
         sidebarFooter={
           <>
+            <Show when={!connection.connected()}>
+              <Alert
+                tone="warning"
+                title="아카이브 연결이 끊겼어요"
+                action={
+                  <Button
+                    icon="folder"
+                    onClick={() =>
+                      void connection
+                        .relocate()
+                        .catch((error: unknown) => setProblem(String(error)))
+                    }
+                  >
+                    다른 폴더 선택
+                  </Button>
+                }
+              >
+                둘러보기만 할 수 있어요. 다시 연결하면 수집과 저장을 이어 가요. 아카이브를 옮겼다면
+                옮긴 폴더를 선택하세요.
+              </Alert>
+            </Show>
             <NavItem
               label="파일 가져오기"
               icon="folder"

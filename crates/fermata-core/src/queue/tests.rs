@@ -363,3 +363,52 @@ fn unavailable_after_other_failures_takes_the_next_slot_after_the_first_failure(
         (State::Waiting, Some(start() + hours(24)))
     );
 }
+
+#[test]
+fn a_missed_attachment_retries_alone_like_other_failures() {
+    let mut queue = Queue::new();
+    let job = retry_alone(
+        &mut lock(&queue.workspace),
+        item(12),
+        Purpose::Attachments,
+        Origin::User,
+        (FailureReason::MissingAttachments, "no captions".into()),
+        queue.now,
+    )
+    .unwrap();
+    assert_eq!(
+        (job.purpose, job.state, job.attempts, job.failure),
+        (
+            Purpose::Attachments,
+            State::Waiting,
+            1,
+            Some(Failure::Other)
+        )
+    );
+    queue.run(start() + hours(100), |_| {
+        failed(FailureReason::MissingAttachments)
+    });
+    assert_eq!(queue.ran.len(), 7);
+    let job = lock(&queue.workspace)
+        .job(item(12), Purpose::Attachments)
+        .unwrap()
+        .unwrap();
+    assert_eq!((job.state, job.attempts), (State::Ended, 8));
+}
+
+#[test]
+fn an_interrupted_attempt_spends_nothing() {
+    let mut queue = Queue::new();
+    queue.enqueue(item(13), Origin::User);
+    let mut interrupted = false;
+    queue.run(queue.now, |_| {
+        if interrupted {
+            Outcome::Done
+        } else {
+            interrupted = true;
+            Outcome::Interrupted
+        }
+    });
+    let job = queue.job(item(13));
+    assert_eq!((job.state, job.attempts), (State::Done, 1));
+}

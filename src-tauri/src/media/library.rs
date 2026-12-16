@@ -3,11 +3,11 @@ use std::ffi::OsStr;
 use std::fs;
 use std::mem;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 
-use fermata_core::archive::{self, Archive};
+use fermata_core::archive::{self, Archive, ArchiveId, Connection};
 use fermata_core::import::{Batch, Cancel, EntryId, ImportError, Importer, MediaTool};
 use fermata_core::index::Workspace;
 use fermata_core::youtube::download::Downloader;
@@ -25,6 +25,10 @@ pub struct Library {
     pub jobs: Jobs,
     batches: Mutex<HashMap<u32, Cancels>>,
     next_batch: AtomicU32,
+    /// What the last [`Self::refresh_connection`] found.
+    connected: AtomicBool,
+    /// How many times the Archive was found disconnected.
+    drops: AtomicU64,
 }
 
 /// Stops a whole batch, or one entry of it.
@@ -62,17 +66,42 @@ impl Library {
     pub(crate) fn new(mut archive: Archive, workspaces: &Path) -> Result<Self, String> {
         // The Workspace mirrors one Archive, so each Archive gets its own.
         fs::create_dir_all(workspaces).map_err(|error| error.to_string())?;
-        let mut workspace = Workspace::open(workspaces.join(format!("{}.sqlite", archive.id())))
+        let mut workspace = Workspace::open(workspace_file(workspaces, archive.id()))
             .map_err(|error| error.to_string())?;
         archive
             .reindex(&mut workspace)
             .map_err(|error| error.to_string())?;
         // Scratch that only this Workspace uses, never Archive data. The Archive's lock keeps
         // other instances out, so nothing in it is in use yet.
-        let temp = workspaces.join(format!("{}.temp", archive.id()));
-        let _ = fs::remove_dir_all(&temp);
+        let _ = fs::remove_dir_all(temp_folder(workspaces, archive.id()));
+        Ok(Self::assemble(archive, workspace, workspaces))
+    }
+
+    /// Opens the Workspace of the Archive `id` at the disconnected `root`, for browsing until
+    /// the root returns. `None` when this install has no Workspace that indexed it.
+    pub(crate) fn disconnected(
+        root: &Path,
+        id: ArchiveId,
+        workspaces: &Path,
+    ) -> Result<Option<Self>, String> {
+        let file = workspace_file(workspaces, id);
+        if !file.try_exists().map_err(|error| error.to_string())? {
+            return Ok(None);
+        }
+        let workspace = Workspace::open(file).map_err(|error| error.to_string())?;
+        let archive = Archive::disconnected(root, &workspace).map_err(|error| error.to_string())?;
+        Ok(archive
+            .filter(|archive| archive.id() == id)
+            .map(|archive| Self::assemble(archive, workspace, workspaces)))
+    }
+
+    fn assemble(archive: Archive, workspace: Workspace, workspaces: &Path) -> Self {
         let tools = crate::tools::bundled_folder();
-        Ok(Self {
+        let temp = temp_folder(workspaces, archive.id());
+        let connected = archive.is_connected();
+        Self {
+            connected: AtomicBool::new(connected),
+            drops: AtomicU64::new(u64::from(!connected)),
             cache_dir: workspaces.join(format!("{}.cache", archive.id())),
             archive: Mutex::new(archive),
             workspace: Mutex::new(workspace),
@@ -81,7 +110,44 @@ impl Library {
             jobs: Jobs::default(),
             batches: Mutex::default(),
             next_batch: AtomicU32::new(1),
-        })
+        }
+    }
+
+    /// Whether the Archive was connected when the background threads last looked. Collection
+    /// and writes wait while this is `false`.
+    pub fn connected(&self) -> bool {
+        self.connected.load(Ordering::Relaxed)
+    }
+
+    /// Increases each time the Archive is found disconnected, so a caller can tell whether it
+    /// went away for a moment.
+    pub fn drops(&self) -> u64 {
+        self.drops.load(Ordering::Relaxed)
+    }
+
+    /// Looks at the Archive's root again. Releases a root that went away, and takes back,
+    /// rescans, and reindexes one that returned. Only the background threads call this, since
+    /// a return rescans the whole Archive.
+    pub fn refresh_connection(&self) -> bool {
+        let mut archive = lock(&self.archive);
+        let found = archive.check_connection().unwrap_or_else(|error| {
+            eprintln!("archive: {error}");
+            Connection::Gone
+        });
+        if found == Connection::Returned
+            && let Err(error) = archive.reindex(&mut lock(&self.workspace))
+        {
+            eprintln!("reindex: {error}");
+        }
+        if found != Connection::Here {
+            // A return also means it was gone, even if no one looked meanwhile.
+            if self.connected.load(Ordering::Relaxed) {
+                self.drops.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        let connected = found != Connection::Gone;
+        self.connected.store(connected, Ordering::Relaxed);
+        connected
     }
 
     pub fn start_batch(&self, batch: &Batch) -> u32 {
@@ -114,6 +180,14 @@ impl Library {
             cancel.cancel();
         }
     }
+}
+
+fn workspace_file(workspaces: &Path, id: ArchiveId) -> PathBuf {
+    workspaces.join(format!("{id}.sqlite"))
+}
+
+fn temp_folder(workspaces: &Path, id: ArchiveId) -> PathBuf {
+    workspaces.join(format!("{id}.temp"))
 }
 
 /// Threads that write to the Archive, each with the token that cancels it.

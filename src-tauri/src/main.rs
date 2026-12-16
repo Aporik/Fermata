@@ -6,6 +6,8 @@ mod ipc;
 mod library;
 mod media;
 mod tools;
+#[cfg(not(test))]
+mod tray;
 mod workspace;
 mod youtube;
 
@@ -14,7 +16,13 @@ fn main() {
     use std::sync::Arc;
     use tauri::Manager;
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Every checkout shares the identifier, and development runs several checkouts at once.
+    #[cfg(not(debug_assertions))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        tray::show(app)
+    }));
+    builder
         .plugin(tauri_plugin_dialog::init())
         .register_asynchronous_uri_scheme_protocol("thumb", channels::thumbnail::handle)
         .setup(|app| {
@@ -28,8 +36,10 @@ fn main() {
             ));
             let launcher = workspace::Launcher::start(app.handle(), home);
             app.manage(launcher);
+            tray::install(app.handle())?;
             Ok(())
         })
+        .on_window_event(tray::on_window_event)
         .invoke_handler(ipc::builder().invoke_handler())
         .build(tauri::generate_context!())
         .expect("failed to build Fermata")

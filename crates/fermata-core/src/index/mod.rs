@@ -177,6 +177,15 @@ impl Workspace {
             .exists([provider_key(source.provider), &source.id])?)
     }
 
+    /// The Archive whose catalog the index holds.
+    pub(crate) fn indexed_archive(&self) -> Result<Option<ArchiveId>> {
+        let id: Option<String> = self
+            .db
+            .query_row("SELECT id FROM indexed_archive", [], |row| row.get(0))
+            .optional()?;
+        Ok(id.map(|id| id.parse()).transpose()?)
+    }
+
     pub fn channels(&self) -> Result<BTreeMap<ChannelId, ChannelEntry>> {
         let mut statement = self.db.prepare("SELECT folder, record FROM channels")?;
         let mut rows = statement.query([])?;

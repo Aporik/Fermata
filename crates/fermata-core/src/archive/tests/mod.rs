@@ -429,6 +429,62 @@ fn a_failed_save_differs_from_a_stale_index() {
 }
 
 #[test]
+fn a_disconnected_archive_browses_its_index_and_writes_once_reconnected() {
+    let mut fixture = Fixture::new();
+    let id = fixture.add_item("kept", Some("video"));
+    let root = fixture.archive.root().to_owned();
+    let items = fixture.archive.catalog().items.clone();
+    let channels = fixture.archive.catalog().channels.clone();
+    drop(fixture.archive);
+    // The drive is unplugged.
+    let away = fixture.dir.path().join("away");
+    fs::rename(&root, &away).unwrap();
+
+    let mut archive = Archive::disconnected(&root, &fixture.workspace)
+        .unwrap()
+        .unwrap();
+    assert!(!archive.is_connected());
+    assert_eq!(archive.catalog().items, items);
+    assert_eq!(archive.catalog().channels, channels);
+    assert_eq!(
+        archive
+            .catalog()
+            .item_by_source(&SourceId::youtube("video")),
+        Some(id)
+    );
+    let rename = |archive: &mut Archive, workspace: &mut Workspace| {
+        archive.update_item(id, None, &[], workspace, |item| item.title = "new".into())
+    };
+    assert!(matches!(
+        rename(&mut archive, &mut fixture.workspace),
+        Err(Error::Disconnected(_))
+    ));
+    assert_eq!(archive.check_connection().unwrap(), Connection::Gone);
+
+    // Plugged in again, possibly with changes made elsewhere.
+    fs::rename(&away, &root).unwrap();
+    assert!(matches!(
+        rename(&mut archive, &mut fixture.workspace),
+        Err(Error::Disconnected(_))
+    ));
+    assert_eq!(archive.check_connection().unwrap(), Connection::Returned);
+    assert!(archive.is_connected());
+    assert!(matches!(Archive::open(&root), Err(Error::InUse(_))));
+    indexed(rename(&mut archive, &mut fixture.workspace));
+    assert_eq!(fixture.workspace.items().unwrap()[&id].record.title, "new");
+
+    // Another Archive takes the path, so the lock goes.
+    let marker = root.join(Marker::FILE);
+    let bytes = fs::read(&marker).unwrap();
+    fs::write(&marker, serialize(&Marker::new())).unwrap();
+    assert_eq!(archive.check_connection().unwrap(), Connection::Gone);
+    assert!(!archive.is_connected());
+    fs::write(&marker, bytes).unwrap();
+    assert_eq!(archive.check_connection().unwrap(), Connection::Returned);
+    assert_eq!(archive.check_connection().unwrap(), Connection::Here);
+}
+
+#[test]
 fn one_instance_holds_the_archive() {
     let fixture = Fixture::new();
     let root = fixture.archive.root().to_owned();

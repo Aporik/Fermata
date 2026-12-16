@@ -74,6 +74,10 @@ const archive: ArchiveSource = {
   pick: commands.pickArchiveFolder,
   choose: commands.chooseArchive,
   clear: commands.clearStaging,
+  connected: commands.archiveConnected,
+  relocate: async (folder) => {
+    await commands.relocateArchive(folder);
+  },
 };
 
 const downloads: DownloadsSource = {

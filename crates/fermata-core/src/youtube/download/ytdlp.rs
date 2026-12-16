@@ -1,6 +1,7 @@
 //! The yt-dlp boundary. Everything here starts a process or parses its output.
 
 use std::ffi::OsString;
+use std::fs;
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -12,6 +13,8 @@ use serde_json::Value;
 
 use super::{DownloadError, Failure, Quality};
 use crate::MediaKind;
+use crate::archive::AttachmentKind;
+use crate::import::sidecar;
 use crate::process::{Process, bundled, command};
 
 /// The media file's name in the working folder, before its extension.
@@ -37,6 +40,16 @@ const NOT_READY: &str = "live_status!=is_live & live_status!=is_upcoming & live_
 
 /// The bundled programs that a save runs beside yt-dlp, which each save names. yt-dlp finds
 /// `ffmpeg` and `ffprobe` in `folder`.
+/// What one run of yt-dlp saves besides captions and the thumbnail.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Fetch {
+    /// The media at `quality` and info.json. Without `hls`, formats that come over HLS are
+    /// left out.
+    Media { quality: Quality, hls: bool },
+    /// Nothing else.
+    Attachments,
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct Programs {
     deno: PathBuf,
@@ -63,8 +76,8 @@ impl Programs {
         })
     }
 
-    /// Starts saving `url` into `work`. yt-dlp reads no configuration, plugins, cookies, or
-    /// programs of its own, and writes nothing outside `work` and `temp`.
+    /// Starts saving what `fetch` names from `url` into `work`. yt-dlp reads no configuration,
+    /// plugins, cookies, or programs of its own, and writes nothing outside `work` and `temp`.
     ///
     /// yt-dlp's Windows build unpacks itself into `temp` and leaves that copy behind when it is
     /// stopped, so `temp` should be removed after it exits.
@@ -72,20 +85,12 @@ impl Programs {
         &self,
         yt_dlp: &Path,
         url: &str,
-        quality: Quality,
-        hls: bool,
+        fetch: Fetch,
         work: &Path,
         temp: &Path,
     ) -> Result<Running, DownloadError> {
         let mut deno = OsString::from("deno:");
         deno.push(&self.deno);
-        let container = quality.kind().extension();
-        // Video merges into Matroska. yt-dlp refuses `mka` as a merge format, and audio alone
-        // needs no merge, so it is only remuxed.
-        let merge: &[&str] = match quality.kind() {
-            MediaKind::Video => &["--merge-output-format", container],
-            MediaKind::Audio => &[],
-        };
         let mut command = command(yt_dlp);
         #[cfg(test)]
         if let Some(fake) = &self.fake {
@@ -111,14 +116,32 @@ impl Programs {
             .args(["--newline", "--progress"])
             .args(["--progress-template", PROGRESS])
             .args(["--progress-template", POSTPROCESS])
-            .args(["--match-filters", NOT_READY])
-            .args(["--format", &quality.selector(hls)])
-            .args(merge)
-            .args(["--remux-video", container])
+            .args(["--match-filters", NOT_READY]);
+        match fetch {
+            Fetch::Media { quality, hls } => {
+                let container = quality.kind().extension();
+                // Video merges into Matroska. yt-dlp refuses `mka` as a merge format, and audio
+                // alone needs no merge, so it is only remuxed.
+                let merge: &[&str] = match quality.kind() {
+                    MediaKind::Video => &["--merge-output-format", container],
+                    MediaKind::Audio => &[],
+                };
+                command
+                    .args(["--format", &quality.selector(hls)])
+                    .args(merge)
+                    .args(["--remux-video", container])
+                    .arg("--write-info-json")
+                    .args(["--print", "after_move:fermata-done %(format_id)s"]);
+            }
+            Fetch::Attachments => {
+                command.arg("--skip-download");
+            }
+        }
+        command
             .arg("--paths")
             .arg(work)
             .args(["--output", &format!("{STEM}.%(ext)s")])
-            .args(["--write-info-json", "--write-thumbnail"])
+            .arg("--write-thumbnail")
             // Publisher captions. Automatic captions need `--write-auto-subs`. `live_chat` is
             // Top chat, so Fermata fetches the full replay itself.
             .args([
@@ -129,7 +152,6 @@ impl Programs {
                 "srv3/best",
             ])
             .args(["--sleep-subtitles", "3"])
-            .args(["--print", "after_move:fermata-done %(format_id)s"])
             .arg("--")
             .arg(url)
             .current_dir(work)
@@ -364,6 +386,37 @@ fn is_error(line: &str) -> bool {
     line.starts_with("error:")
 }
 
+/// yt-dlp's last message about a caption or thumbnail that it left out of `work`.
+/// `--ignore-errors` turns these into warnings, or errors that only set the exit code, and the
+/// save goes on without the file. A failed thumbnail falls back to a smaller one, so it counts
+/// only when `work` holds none.
+fn missed(errors: &str, work: &Path) -> Option<String> {
+    let thumbnail = || {
+        fs::read_dir(work)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|entry| {
+                sidecar::sidecar_stems(&entry.file_name().to_string_lossy())
+                    .iter()
+                    .any(|(_, kind)| *kind == AttachmentKind::Thumbnail)
+            })
+    };
+    errors
+        .lines()
+        .rev()
+        .filter_map(|line| {
+            line.strip_prefix("WARNING: ")
+                .or_else(|| line.strip_prefix("ERROR: "))
+        })
+        .find(|line| {
+            let line = line.to_lowercase();
+            line.contains("unable to download video subtitles")
+                || (line.contains("unable to download video thumbnail") && !thumbnail())
+        })
+        .map(|line| line.trim().to_owned())
+}
+
 /// The last `ERROR:` line, or else the last line of stderr.
 fn last_error(errors: &str) -> Option<&str> {
     errors
@@ -434,8 +487,14 @@ impl Running {
         self.process.stop();
     }
 
-    /// Waits for yt-dlp to exit and classifies its failure.
-    pub(super) fn finish(mut self) -> Result<(), DownloadError> {
+    /// Waits for yt-dlp to exit and classifies its failure. Returns yt-dlp's message about a
+    /// caption or thumbnail that it left out of `work`. After `media_done`, the media is in
+    /// `work`, so a failed exit can only mean such a file.
+    pub(super) fn finish(
+        mut self,
+        work: &Path,
+        media_done: bool,
+    ) -> Result<Option<String>, DownloadError> {
         let status = self.process.wait();
         let errors = self
             .errors
@@ -447,7 +506,12 @@ impl Running {
             message: error.to_string(),
         })?;
         if status.success() {
-            return Ok(());
+            return Ok(missed(&errors, work));
+        }
+        if media_done {
+            return Ok(Some(missed(&errors, work).unwrap_or_else(|| {
+                last_error(&errors).map_or_else(|| status.to_string(), str::to_owned)
+            })));
         }
         Err(DownloadError::YtDlp {
             failure: classify(&errors),

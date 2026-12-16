@@ -131,6 +131,28 @@ pub(super) fn scan(root: &Path) -> io::Result<Catalog> {
 }
 
 impl Catalog {
+    /// The catalog that a Workspace indexed, without the findings of its scan.
+    pub(super) fn indexed(
+        channels: BTreeMap<ChannelId, ChannelEntry>,
+        items: BTreeMap<ItemId, ItemEntry>,
+    ) -> Self {
+        let channel_sources = channels
+            .iter()
+            .flat_map(|(id, entry)| entry.record.sources().iter().map(|s| (s.clone(), *id)))
+            .collect();
+        let item_sources = items
+            .iter()
+            .filter_map(|(id, entry)| entry.record.source().map(|s| (s.clone(), *id)))
+            .collect();
+        Self {
+            channels,
+            items,
+            channel_sources,
+            item_sources,
+            ..Self::default()
+        }
+    }
+
     fn add_channels(&mut self, found: BTreeMap<ChannelId, Vec<ChannelEntry>>) {
         let mut sources: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for (id, mut entries) in found {
