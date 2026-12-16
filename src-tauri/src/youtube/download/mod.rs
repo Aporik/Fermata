@@ -1,11 +1,13 @@
-//! Saves of YouTube items, each on its own thread, with their states sent to every subscriber.
+//! Saves of YouTube items and their chat replays, each on its own thread, with their states sent
+//! to every subscriber.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use fermata_core::archive::ItemId;
 use fermata_core::import::Cancel;
-use fermata_core::youtube::download::{DownloadError, Failure, Part, Quality, Status};
+use fermata_core::youtube::chat;
+use fermata_core::youtube::download::{DownloadError, Failure, Job, Part, Quality, Status};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::State;
@@ -59,6 +61,8 @@ pub enum DownloadStatusDto {
     },
     Processing,
     Publishing,
+    /// The new version joined the item, and its chat replay comes next.
+    MediaSaved,
     Done,
     Cancelled,
     Failed {
@@ -92,6 +96,13 @@ pub enum DownloadFailureDto {
     Transient,
     NoMedia,
     Storage,
+    /// The video has no chat replay now.
+    NoChatReplay,
+    /// YouTube refused a chat replay token. A retry starts over.
+    ChatRejected,
+    ChatNetwork,
+    /// YouTube's chat replay no longer offers what Fermata reads, such as the full view.
+    ChatChanged,
 }
 
 impl From<&Status> for DownloadStatusDto {
@@ -114,6 +125,7 @@ impl From<&Status> for DownloadStatusDto {
             },
             Status::Processing => Self::Processing,
             Status::Publishing => Self::Publishing,
+            Status::MediaSaved => Self::MediaSaved,
             Status::Done(_) => Self::Done,
             Status::Cancelled => Self::Cancelled,
             Status::Failed(error) => failed(error),
@@ -135,6 +147,13 @@ fn failed(error: &DownloadError) -> DownloadStatusDto {
             Failure::Outdated => DownloadFailureDto::Outdated,
             Failure::MergeFailed => DownloadFailureDto::MergeFailed,
             Failure::Transient => DownloadFailureDto::Transient,
+        },
+        DownloadError::Chat { failure, .. } => match failure {
+            chat::Failure::NoReplay => DownloadFailureDto::NoChatReplay,
+            chat::Failure::Rejected => DownloadFailureDto::ChatRejected,
+            chat::Failure::Limited => DownloadFailureDto::Limited,
+            chat::Failure::Network => DownloadFailureDto::ChatNetwork,
+            chat::Failure::Changed => DownloadFailureDto::ChatChanged,
         },
         DownloadError::NoMedia => DownloadFailureDto::NoMedia,
         DownloadError::Io { .. } | DownloadError::Archive(_) => DownloadFailureDto::Storage,
@@ -160,8 +179,8 @@ impl Downloads {
     }
 }
 
-/// Starts saving an item. Its states arrive on every subscriber, ending with `done`,
-/// `cancelled`, or `failed`.
+/// Starts saving an item, then its chat replay when it has one. Its states arrive on every
+/// subscriber, ending with `done`, `cancelled`, or `failed`.
 #[tauri::command]
 #[specta::specta]
 pub fn save_item(
@@ -169,6 +188,27 @@ pub fn save_item(
     quality: QualityDto,
     opened: State<'_, Opened>,
     downloads: State<'_, Arc<Downloads>>,
+) -> Result<(), String> {
+    start(item, Job::Media(quality.into()), &opened, &downloads)
+}
+
+/// Starts saving an item's full chat replay beside its earlier chat files, with the same states
+/// as [`save_item`].
+#[tauri::command]
+#[specta::specta]
+pub fn save_chat(
+    item: ItemId,
+    opened: State<'_, Opened>,
+    downloads: State<'_, Arc<Downloads>>,
+) -> Result<(), String> {
+    start(item, Job::Chat, &opened, &downloads)
+}
+
+fn start(
+    item: ItemId,
+    job: Job,
+    opened: &State<'_, Opened>,
+    downloads: &State<'_, Arc<Downloads>>,
 ) -> Result<(), String> {
     let library = opened.inner().clone()?;
     let downloads = downloads.inner().clone();
@@ -194,7 +234,7 @@ pub fn save_item(
             &running.archive,
             &running.workspace,
             item,
-            quality.into(),
+            job,
             &cancel,
             |status| {
                 let status = DownloadStatusDto::from(status);

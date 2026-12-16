@@ -9,8 +9,8 @@ use super::{Request, Tab, Transport, TransportError};
 const FEED: &str = "https://www.youtube.com/feeds/videos.xml";
 const BROWSE: &str = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false";
 /// Relative dates are parsed as English, so the language is fixed.
-const CLIENT: &str = "WEB";
-const CLIENT_VERSION: &str = "2.20261210.10.00";
+pub(crate) const CLIENT: &str = "WEB";
+pub(crate) const CLIENT_VERSION: &str = "2.20261210.10.00";
 
 /// Sends requests to YouTube without cookies or an API key.
 ///
@@ -21,18 +21,21 @@ pub struct Http {
 
 impl Default for Http {
     fn default() -> Self {
-        let tls = TlsConfig::builder()
-            .provider(TlsProvider::NativeTls)
-            .root_certs(RootCerts::PlatformVerifier)
-            .build();
-        let config = Agent::config_builder()
-            .tls_config(tls)
-            .timeout_global(Some(Duration::from_secs(30)))
-            .build();
-        Self {
-            agent: config.into(),
-        }
+        Self { agent: agent() }
     }
+}
+
+/// An agent for YouTube that uses the operating system's TLS and certificate store.
+pub(crate) fn agent() -> Agent {
+    let tls = TlsConfig::builder()
+        .provider(TlsProvider::NativeTls)
+        .root_certs(RootCerts::PlatformVerifier)
+        .build();
+    Agent::config_builder()
+        .tls_config(tls)
+        .timeout_global(Some(Duration::from_secs(30)))
+        .build()
+        .into()
 }
 
 /// Selects the tab in a browse request.

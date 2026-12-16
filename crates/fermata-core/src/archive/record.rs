@@ -368,7 +368,10 @@ pub enum AttachmentKind {
     Thumbnail,
     /// Subtitles or lyrics, with the language from the file name when it had one.
     Subtitles(Option<String>),
+    /// yt-dlp's `live_chat.json`, which follows YouTube's filtered Top chat and may be partial.
     LiveChat,
+    /// Fermata's complete chat replay: one served action per line, as JSON Lines.
+    ChatReplay,
     Annotations,
 }
 

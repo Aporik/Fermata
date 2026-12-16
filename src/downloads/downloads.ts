@@ -17,7 +17,7 @@ export function createDownloads(options: {
       if (status.state === "done" || status.state === "cancelled") delete draft[item];
       else draft[item] = status;
     });
-    if (status.state === "done") options.onSaved(item);
+    if (status.state === "done" || status.state === "mediaSaved") options.onSaved(item);
   }
   onSettled(() => {
     let disposed = false;
@@ -37,16 +37,19 @@ export function createDownloads(options: {
       disposed = true;
     };
   });
+  function start(item: ItemId, run: (source: DownloadsSource) => Promise<void>) {
+    receive({ item, status: { state: "preparing" } });
+    run(options.source()).catch((error: unknown) =>
+      receive({ item, status: { state: "failed", reason: "storage", detail: String(error) } }),
+    );
+  }
   return {
     status: (item: ItemId): DownloadStatusDto | undefined => states[item],
     save(item: ItemId, quality: QualityDto) {
-      receive({ item, status: { state: "preparing" } });
-      options
-        .source()
-        .save(item, quality)
-        .catch((error: unknown) =>
-          receive({ item, status: { state: "failed", reason: "storage", detail: String(error) } }),
-        );
+      start(item, (source) => source.save(item, quality));
+    },
+    saveChat(item: ItemId) {
+      start(item, (source) => source.saveChat(item));
     },
     cancel(item: ItemId) {
       options.source().cancel(item).catch(options.onError);

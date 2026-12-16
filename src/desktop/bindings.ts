@@ -57,10 +57,15 @@ export const commands = {
 	 */
 	clearStaging: (names: string[]) => __TAURI_INVOKE<ArchiveStatus>("clear_staging", { names }),
 	/**
-	 *  Starts saving an item. Its states arrive on every subscriber, ending with `done`,
-	 *  `cancelled`, or `failed`.
+	 *  Starts saving an item, then its chat replay when it has one. Its states arrive on every
+	 *  subscriber, ending with `done`, `cancelled`, or `failed`.
 	 */
 	saveItem: (item: ItemId, quality: QualityDto) => __TAURI_INVOKE<null>("save_item", { item, quality }),
+	/**
+	 *  Starts saving an item's full chat replay beside its earlier chat files, with the same states
+	 *  as [`save_item`].
+	 */
+	saveChat: (item: ItemId) => __TAURI_INVOKE<null>("save_chat", { item }),
 	/**  Stops a running save. Its files are removed and the item stays as it was. */
 	cancelSave: (item: ItemId) => __TAURI_INVOKE<null>("cancel_save", { item }),
 	/**  The last state of every running save. */
@@ -86,7 +91,11 @@ export type AttachmentKind =
 /**  A provider's metadata as yt-dlp wrote it, kept unchanged. */
 "info" | "description" | "thumbnail" | 
 /**  Subtitles or lyrics, with the language from the file name when it had one. */
-{ subtitles: string | null } | "live_chat" | "annotations";
+{ subtitles: string | null } | 
+/**  yt-dlp's `live_chat.json`, which follows YouTube's filtered Top chat and may be partial. */
+"live_chat" | 
+/**  Fermata's complete chat replay: one served action per line, as JSON Lines. */
+"chat_replay" | "annotations";
 
 export type ChannelDetail = {
 	id: ChannelId,
@@ -151,9 +160,17 @@ export type DownloadEventDto = {
 	status: DownloadStatusDto,
 };
 
-export type DownloadFailureDto = "missingTool" | "notYoutube" | "alreadySaving" | "notReady" | "limited" | "signInRequired" | "unavailable" | "formatUnavailable" | "outdated" | "mergeFailed" | "transient" | "noMedia" | "storage";
+export type DownloadFailureDto = "missingTool" | "notYoutube" | "alreadySaving" | "notReady" | "limited" | "signInRequired" | "unavailable" | "formatUnavailable" | "outdated" | "mergeFailed" | "transient" | "noMedia" | "storage" | 
+/**  The video has no chat replay now. */
+"noChatReplay" | 
+/**  YouTube refused a chat replay token. A retry starts over. */
+"chatRejected" | "chatNetwork" | 
+/**  YouTube's chat replay no longer offers what Fermata reads, such as the full view. */
+"chatChanged";
 
-export type DownloadStatusDto = { state: "preparing" } | { state: "downloading"; part: PartDto; received: number; size: number | null } | { state: "processing" } | { state: "publishing" } | { state: "done" } | { state: "cancelled" } | { state: "failed"; reason: DownloadFailureDto; detail: string };
+export type DownloadStatusDto = { state: "preparing" } | { state: "downloading"; part: PartDto; received: number; size: number | null } | { state: "processing" } | { state: "publishing" } | 
+/**  The new version joined the item, and its chat replay comes next. */
+{ state: "mediaSaved" } | { state: "done" } | { state: "cancelled" } | { state: "failed"; reason: DownloadFailureDto; detail: string };
 
 /**  Names an entry within one plan. Moving the entry keeps it. */
 export type EntryId = number;

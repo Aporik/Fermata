@@ -1,9 +1,11 @@
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
+use serde_json::json;
 use tempfile::TempDir;
 
 use super::*;
 use crate::archive::{Channel, Item, SourceId};
+use crate::youtube::chat::tests::{Fake, no_pace, public_replay, watch_page};
 
 /// Stands in for yt-dlp. The URL names the scenario, and files go to `--paths`.
 const FAKE: &str = r#"
@@ -14,23 +16,29 @@ const format = value("--format");
 const write = (name, data) => Deno.writeTextFileSync(`${work}/${name}`, data);
 // Signed URLs carry the address that requested them. 203.0.113.0/24 is reserved for examples.
 const signed = "https://rr1---sn-example.googlevideo.com/videoplayback?expire=1700003600&ip=203.0.113.7&sig=AB";
+const scenario = args[args.length - 1];
+// yt-dlp lists a broadcast's chat replay as `live_chat` subtitles.
+const chat = scenario === "broadcast"
+  ? { live_chat: [{ ext: "json", url: "https://www.youtube.com/watch?v=aaaaaaaaaaa" }] }
+  : {};
 const info = (formats, protocol = "https+https") => write("media.info.json", JSON.stringify({
   id: "aaaaaaaaaaa", extractor_key: "Youtube", title: "Saved title", description: "Saved text",
   timestamp: 1700000000, duration: 30, height: 1080, protocol, formats, url: signed,
   thumbnail: "https://i.ytimg.com/vi/aaaaaaaaaaa/maxresdefault.webp",
   webpage_url: "https://www.youtube.com/watch?v=aaaaaaaaaaa",
   requested_formats: [{ format_id: "137", url: signed, fragments: [{ url: signed }] }],
-  subtitles: { en: [{ ext: "srv3", url: `https://www.youtube.com/api/timedtext?v=aaaaaaaaaaa&ip=203.0.113.7&expire=1700003600` }] },
+  subtitles: { en: [{ ext: "srv3", url: `https://www.youtube.com/api/timedtext?v=aaaaaaaaaaa&ip=203.0.113.7&expire=1700003600` }], ...chat },
 }));
 const progress = (vcodec, acodec) =>
-  console.log(`fermata-progress downloading 512 1024 NA ${vcodec} ${acodec} https`);
+  console.log(`fermata-progress downloading 512 1024 NA ${vcodec} ${acodec}`);
 const hold = () => setInterval(() => {}, 1000);
 const save = () => {
   info([]);
   write("media.webp", "thumbnail");
   write("media.en.srv3", "<timedtext/>");
   write("media.ja.srv3", "");
-  write("media.live_chat.json", "{}\n");
+  // Top chat, which a save must not ask for.
+  if (!value("--sub-langs").split(",").includes("-live_chat")) write("media.live_chat.json", "{}\n");
   progress("avc1", "none");
   progress("none", "opus");
   console.log("fermata-postprocess started Merger");
@@ -39,8 +47,9 @@ const save = () => {
   console.log("fermata-done 137+251");
 };
 
-switch (args[args.length - 1]) {
+switch (scenario) {
   case "save":
+  case "broadcast":
     save();
     break;
   case "hold": {
@@ -121,14 +130,14 @@ impl Fixture {
         }
     }
 
-    fn save(&mut self, scenario: &str, quality: Quality, cancel: &Cancel) -> Vec<String> {
+    fn save(&mut self, scenario: &str, job: Job, cancel: &Cancel) -> Vec<String> {
         self.downloader.url = Some(scenario.to_owned());
         let mut states = Vec::new();
         self.downloader.run(
             &self.archive,
             &self.workspace,
             self.item,
-            quality,
+            job,
             cancel,
             |status| {
                 if matches!(status, Status::Downloading { .. }) && scenario == "hold" {
@@ -138,6 +147,14 @@ impl Fixture {
             },
         );
         states
+    }
+
+    /// Answers chat requests from `fake` without waiting between them.
+    fn chat(&mut self, fake: Fake) -> Arc<Fake> {
+        let fake = Arc::new(fake);
+        self.downloader.chat = fake.clone();
+        self.downloader.pace = no_pace();
+        fake
     }
 
     fn record(&self) -> Item {
@@ -185,7 +202,7 @@ fn a_height_limit_applies_to_the_shorter_side() {
 #[test]
 fn a_save_adds_a_version_its_download_and_new_sidecars() {
     let mut fixture = Fixture::new();
-    let states = fixture.save("save", Quality::Best, &Cancel::default());
+    let states = fixture.save("save", Job::Media(Quality::Best), &Cancel::default());
     assert_eq!(states.first().map(String::as_str), Some("Preparing"));
     assert!(
         states.iter().any(|state| state == "Processing"),
@@ -221,15 +238,7 @@ fn a_save_adds_a_version_its_download_and_new_sidecars() {
     );
     // An empty caption track is left out.
     let files: Vec<_> = item.attachments().iter().map(|a| a.file.as_str()).collect();
-    assert_eq!(
-        files,
-        [
-            "subtitles.en.srv3",
-            "info.json",
-            "live_chat.json",
-            "thumbnail.webp"
-        ]
-    );
+    assert_eq!(files, ["subtitles.en.srv3", "info.json", "thumbnail.webp"]);
     assert_eq!(fixture.staging(), Vec::<String>::new());
     // info.json keeps no signed URL or the address that requested it.
     let info = fs::read_to_string(dir.join("info.json")).unwrap();
@@ -244,13 +253,13 @@ fn a_save_adds_a_version_its_download_and_new_sidecars() {
     assert_eq!(info["subtitles"]["en"][0]["ext"], "srv3");
 
     // Audio only adds a second version. Sidecars with the same bytes are not added again.
-    let states = fixture.save("save", Quality::Audio, &Cancel::default());
+    let states = fixture.save("save", Job::Media(Quality::Audio), &Cancel::default());
     assert!(states.last().unwrap().starts_with("Done"), "{states:?}");
     let item = fixture.record();
     assert_eq!(item.versions().len(), 2);
     assert_eq!(item.versions()[1].kind, MediaKind::Audio);
     assert_eq!(item.downloads().len(), 2);
-    assert_eq!(item.attachments().len(), 4);
+    assert_eq!(item.attachments().len(), 3);
     assert_eq!(fixture.staging(), Vec::<String>::new());
 }
 
@@ -258,7 +267,7 @@ fn a_save_adds_a_version_its_download_and_new_sidecars() {
 fn cancelling_stops_yt_dlp_and_removes_its_files() {
     let mut fixture = Fixture::new();
     let before = fixture.record();
-    let states = fixture.save("hold", Quality::Best, &Cancel::default());
+    let states = fixture.save("hold", Job::Media(Quality::Best), &Cancel::default());
     assert_eq!(states.last().map(String::as_str), Some("Cancelled"));
     assert_eq!(fixture.record(), before);
     assert_eq!(fixture.staging(), Vec::<String>::new());
@@ -273,14 +282,14 @@ fn cancelling_stops_yt_dlp_and_removes_its_files() {
 #[test]
 fn a_limited_caption_does_not_stop_the_save() {
     let mut fixture = Fixture::new();
-    let states = fixture.save("throttled", Quality::Best, &Cancel::default());
+    let states = fixture.save("throttled", Job::Media(Quality::Best), &Cancel::default());
     assert!(states.last().unwrap().starts_with("Done"), "{states:?}");
 }
 
 #[test]
 fn failures_keep_the_item_and_earlier_versions() {
     let mut fixture = Fixture::new();
-    fixture.save("save", Quality::Best, &Cancel::default());
+    fixture.save("save", Job::Media(Quality::Best), &Cancel::default());
     let saved = fixture.record();
     for (scenario, failure) in [
         ("private", Failure::Unavailable),
@@ -292,7 +301,7 @@ fn failures_keep_the_item_and_earlier_versions() {
             &fixture.archive,
             &fixture.workspace,
             fixture.item,
-            Quality::Best,
+            Job::Media(Quality::Best),
             &Cancel::default(),
             |_| {},
         );
@@ -308,7 +317,11 @@ fn failures_keep_the_item_and_earlier_versions() {
 #[test]
 fn a_failed_merge_retries_once_without_hls() {
     let mut fixture = Fixture::new();
-    let states = fixture.save("merge", Quality::Height(1080), &Cancel::default());
+    let states = fixture.save(
+        "merge",
+        Job::Media(Quality::Height(1080)),
+        &Cancel::default(),
+    );
     assert!(states.last().unwrap().starts_with("Done"), "{states:?}");
     let preparing = states.iter().filter(|state| *state == "Preparing").count();
     assert_eq!(preparing, 2, "{states:?}");
@@ -325,7 +338,7 @@ fn one_item_saves_once_at_a_time() {
         &fixture.archive,
         &fixture.workspace,
         fixture.item,
-        Quality::Best,
+        Job::Media(Quality::Best),
         &Cancel::default(),
         |_| {},
     );
@@ -333,4 +346,192 @@ fn one_item_saves_once_at_a_time() {
         status,
         Status::Failed(DownloadError::AlreadySaving(_))
     ));
+}
+
+fn chat_lines(path: &Path) -> Vec<serde_json::Value> {
+    fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+fn kinds(item: &Item) -> Vec<(String, AttachmentKind)> {
+    item.attachments()
+        .iter()
+        .map(|attachment| (attachment.file.clone(), attachment.kind.clone()))
+        .collect()
+}
+
+#[test]
+fn a_broadcast_saves_its_full_chat_after_the_media() {
+    let mut fixture = Fixture::new();
+    let fake = fixture.chat(public_replay());
+    let states = fixture.save("broadcast", Job::Media(Quality::Best), &Cancel::default());
+    let saved = states.iter().position(|state| state == "MediaSaved");
+    let chat = states
+        .iter()
+        .position(|state| state.starts_with("Downloading { part: Chat"));
+    assert!(saved.is_some() && saved < chat, "{states:?}");
+    assert!(states.last().unwrap().starts_with("Done"), "{states:?}");
+
+    let item = fixture.record();
+    assert_eq!(item.versions().len(), 1);
+    assert_eq!(
+        kinds(&item).last(),
+        Some(&("chat_replay.jsonl".to_owned(), AttachmentKind::ChatReplay))
+    );
+    assert!(
+        !kinds(&item)
+            .iter()
+            .any(|(_, kind)| *kind == AttachmentKind::LiveChat)
+    );
+    let lines = chat_lines(&fixture.item_dir().join("chat_replay.jsonl"));
+    assert_eq!(lines.len(), 4);
+    assert!(
+        lines[1]["replayChatItemAction"]["actions"][0]["markChatItemAsDeletedAction"].is_object()
+    );
+    assert_eq!(fixture.staging(), Vec::<String>::new());
+    assert_eq!(fake.sent().len(), 5);
+
+    // A video that never had chat makes no chat request.
+    let mut fixture = Fixture::new();
+    let fake = fixture.chat(public_replay());
+    let states = fixture.save("save", Job::Media(Quality::Best), &Cancel::default());
+    assert!(
+        !states.iter().any(|state| state == "MediaSaved"),
+        "{states:?}"
+    );
+    assert!(fake.sent().is_empty());
+}
+
+#[test]
+fn a_failed_chat_keeps_the_saved_media() {
+    let mut fixture = Fixture::new();
+    fixture.chat(public_replay().status("full-2", 400));
+    let mut last = None;
+    fixture.downloader.url = Some("broadcast".to_owned());
+    fixture.downloader.run(
+        &fixture.archive,
+        &fixture.workspace,
+        fixture.item,
+        Job::Media(Quality::Best),
+        &Cancel::default(),
+        |status| last = Some(format!("{status:?}")),
+    );
+    let last = last.unwrap();
+    assert!(last.contains("Chat { failure: Rejected"), "{last}");
+    let item = fixture.record();
+    assert_eq!(item.versions().len(), 1);
+    assert!(
+        !kinds(&item)
+            .iter()
+            .any(|(_, kind)| *kind == AttachmentKind::ChatReplay)
+    );
+    assert_eq!(fixture.staging(), Vec::<String>::new());
+}
+
+#[test]
+fn cancelling_the_chat_keeps_the_saved_media() {
+    let mut fixture = Fixture::new();
+    fixture.chat(public_replay());
+    fixture.downloader.url = Some("broadcast".to_owned());
+    let cancel = Cancel::default();
+    let status = fixture.downloader.run(
+        &fixture.archive,
+        &fixture.workspace,
+        fixture.item,
+        Job::Media(Quality::Best),
+        &cancel,
+        |status| {
+            if matches!(status, Status::MediaSaved) {
+                cancel.cancel();
+            }
+        },
+    );
+    assert!(matches!(status, Status::Cancelled), "{status:?}");
+    let item = fixture.record();
+    assert_eq!(item.versions().len(), 1);
+    assert!(
+        !kinds(&item)
+            .iter()
+            .any(|(_, kind)| *kind == AttachmentKind::ChatReplay)
+    );
+    assert_eq!(fixture.staging(), Vec::<String>::new());
+}
+
+#[test]
+fn saving_chat_again_keeps_every_earlier_chat_file() {
+    let mut fixture = Fixture::new();
+    // An R1 save kept yt-dlp's Top chat.
+    {
+        let mut archive = lock(&fixture.archive);
+        let staged = archive
+            .stage_attachment(Attachment {
+                file: "live_chat.json".into(),
+                kind: AttachmentKind::LiveChat,
+            })
+            .unwrap();
+        fs::write(staged.path(), "{\"top\":1}\n").unwrap();
+        let _: archive::Saved = archive
+            .update_item(
+                fixture.item,
+                None,
+                &[staged],
+                &mut lock(&fixture.workspace),
+                |_| {},
+            )
+            .unwrap();
+    }
+    fixture.chat(public_replay());
+    for _ in 0..2 {
+        let states = fixture.save("unused", Job::Chat, &Cancel::default());
+        assert!(states.last().unwrap().starts_with("Done"), "{states:?}");
+    }
+    assert_eq!(
+        kinds(&fixture.record()),
+        [
+            ("live_chat.json".to_owned(), AttachmentKind::LiveChat),
+            ("chat_replay.jsonl".to_owned(), AttachmentKind::ChatReplay),
+            ("chat_replay-2.jsonl".to_owned(), AttachmentKind::ChatReplay),
+        ]
+    );
+    let dir = fixture.item_dir();
+    assert_eq!(
+        fs::read_to_string(dir.join("live_chat.json")).unwrap(),
+        "{\"top\":1}\n"
+    );
+    assert_eq!(
+        chat_lines(&dir.join("chat_replay.jsonl")),
+        chat_lines(&dir.join("chat_replay-2.jsonl"))
+    );
+    assert_eq!(fixture.staging(), Vec::<String>::new());
+}
+
+#[test]
+fn chat_for_a_video_without_a_replay_fails_plainly() {
+    let mut fixture = Fixture::new();
+    let fake = fixture.chat(public_replay().with("watch", watch_page(&json!({}))));
+    let before = fixture.record();
+    let status = fixture.downloader.run(
+        &fixture.archive,
+        &fixture.workspace,
+        fixture.item,
+        Job::Chat,
+        &Cancel::default(),
+        |_| {},
+    );
+    assert!(
+        matches!(
+            status,
+            Status::Failed(DownloadError::Chat {
+                failure: chat::Failure::NoReplay,
+                ..
+            })
+        ),
+        "{status:?}"
+    );
+    assert_eq!(fixture.record(), before);
+    assert_eq!(fixture.staging(), Vec::<String>::new());
+    assert_eq!(fake.sent().len(), 1);
 }

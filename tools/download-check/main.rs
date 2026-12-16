@@ -16,7 +16,7 @@ use std::time::Instant;
 use fermata_core::archive::{Archive, Channel, Item, SourceId};
 use fermata_core::import::Cancel;
 use fermata_core::index::Workspace;
-use fermata_core::youtube::download::{Downloader, Quality, Status};
+use fermata_core::youtube::download::{Downloader, Job, Quality, Status};
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 
@@ -67,7 +67,7 @@ fn run(root: &Path, video: &str) -> Result {
             &archive,
             &workspace,
             item.id(),
-            quality,
+            Job::Media(quality),
             &cancel,
             |status| {
                 let name = format!("{status:?}");

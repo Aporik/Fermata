@@ -5,7 +5,7 @@
 //! starts again from the feed.
 
 mod browse;
-mod http;
+pub(crate) mod http;
 mod merge;
 mod rss;
 #[cfg(test)]

@@ -1,10 +1,15 @@
-//! Saves one YouTube item with the bundled yt-dlp and adds the media to it as a new version.
+//! Saves one YouTube item with the bundled yt-dlp and adds the media to it as a new version, then
+//! adds the broadcast's full chat replay.
 //!
 //! [`Downloader::run`] runs yt-dlp in its own folder under the Archive's `staging/`, then
 //! publishes the media and its sidecars with [`Archive::add_download`]. Cancelling or failing
 //! removes that folder and the staged files, and leaves the item and its earlier versions as
 //! they were. Failing to publish removes the finished media too, which is safe only because it
 //! can be fetched again.
+//!
+//! When info.json lists a chat replay, [`chat::fetch`] then writes it into `staging/`, and only a
+//! complete replay joins the item. yt-dlp's own `live_chat` follows Top chat, so it is never
+//! requested.
 
 mod info;
 #[cfg(test)]
@@ -13,10 +18,10 @@ mod ytdlp;
 
 use std::collections::HashSet;
 use std::fmt;
-use std::fs;
-use std::io;
+use std::fs::{self, File};
+use std::io::{self, BufWriter};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
@@ -31,6 +36,7 @@ use crate::import::metadata::{self, Fields, Sources};
 use crate::import::same;
 use crate::import::sidecar::{self, Names, Sidecar};
 use crate::index::Workspace;
+use crate::youtube::chat;
 
 pub use ytdlp::Part;
 use ytdlp::{Event, Line, Programs, STEM};
@@ -95,6 +101,15 @@ impl Quality {
     }
 }
 
+/// What a run saves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Job {
+    /// A new version, then the chat replay when info.json lists one.
+    Media(Quality),
+    /// Only the chat replay, added beside every earlier chat file.
+    Chat,
+}
+
 /// Why yt-dlp could not save an item, read from its error output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Failure {
@@ -141,6 +156,11 @@ pub enum DownloadError {
     AlreadySaving(ItemId),
     #[error("{failure}: {message}")]
     YtDlp { failure: Failure, message: String },
+    #[error("{failure}: {message}")]
+    Chat {
+        failure: chat::Failure,
+        message: String,
+    },
     #[error("yt-dlp finished without a media file")]
     NoMedia,
     #[error("{path}: {source}")]
@@ -162,6 +182,8 @@ pub enum Status {
     /// yt-dlp is merging the downloaded files, or Fermata is checking the result.
     Processing,
     Publishing,
+    /// The new version joined the item, and the chat replay comes next.
+    MediaSaved,
     Done(ItemId),
     Cancelled,
     Failed(DownloadError),
@@ -173,6 +195,9 @@ pub struct Downloader {
     /// Holds a temporary folder for each save, outside the Archive.
     temp: PathBuf,
     active: Mutex<HashSet<ItemId>>,
+    /// Signed out. Signed-in chat needs its own transport and pace.
+    chat: Arc<dyn chat::Transport>,
+    pace: chat::Pace,
     /// Replaces the watch page URL, so tests can run a fake yt-dlp.
     #[cfg(test)]
     url: Option<String>,
@@ -186,6 +211,8 @@ impl Downloader {
             programs: Programs::in_folder(folder)?,
             temp: temp.to_owned(),
             active: Mutex::default(),
+            chat: Arc::new(chat::Http::default()),
+            pace: chat::Pace::default(),
             #[cfg(test)]
             url: None,
         })
@@ -197,11 +224,11 @@ impl Downloader {
         archive: &Mutex<Archive>,
         workspace: &Mutex<Workspace>,
         item: ItemId,
-        quality: Quality,
+        job: Job,
         cancel: &Cancel,
         mut report: impl FnMut(&Status),
     ) -> Status {
-        let status = match self.save(archive, workspace, item, quality, cancel, &mut report) {
+        let status = match self.save(archive, workspace, item, job, cancel, &mut report) {
             Ok(true) => Status::Done(item),
             Ok(false) => Status::Cancelled,
             Err(error) => Status::Failed(error),
@@ -216,29 +243,47 @@ impl Downloader {
         archive: &Mutex<Archive>,
         workspace: &Mutex<Workspace>,
         id: ItemId,
-        quality: Quality,
+        job: Job,
         cancel: &Cancel,
         report: &mut impl FnMut(&Status),
     ) -> Result<bool, DownloadError> {
         report(&Status::Preparing);
         let _claim = self.claim(id)?;
-        let (video, media) = {
-            let archive = lock(archive);
-            let video = entry(&archive, id)?
-                .record
-                .source()
-                .filter(|source| source.provider == Provider::Youtube)
-                .map(|source| source.id.clone())
-                .ok_or(DownloadError::NotYoutube(id))?;
-            let media = archive
-                .stage_media(quality.kind())
-                .map_err(DownloadError::Archive)?;
-            (video, media)
-        };
+        let video = entry(&lock(archive), id)?
+            .record
+            .source()
+            .filter(|source| source.provider == Provider::Youtube)
+            .map(|source| source.id.clone())
+            .ok_or(DownloadError::NotYoutube(id))?;
+        if let Job::Media(quality) = job {
+            match self.save_media(archive, workspace, id, &video, quality, cancel, report)? {
+                None => return Ok(false),
+                Some(false) => return Ok(true),
+                Some(true) => report(&Status::MediaSaved),
+            }
+        }
+        self.save_chat(archive, workspace, id, &video, cancel, report)
+    }
+
+    /// Returns whether info.json lists a chat replay, or `None` when cancelled.
+    #[expect(clippy::too_many_arguments, reason = "one save's context")]
+    fn save_media(
+        &self,
+        archive: &Mutex<Archive>,
+        workspace: &Mutex<Workspace>,
+        id: ItemId,
+        video: &str,
+        quality: Quality,
+        cancel: &Cancel,
+        report: &mut impl FnMut(&Status),
+    ) -> Result<Option<bool>, DownloadError> {
+        let media = lock(archive)
+            .stage_media(quality.kind())
+            .map_err(DownloadError::Archive)?;
         let mut staged = Staged::new(media, &self.temp)?;
 
-        let Some(formats) = self.download(&video, quality, &staged, cancel, report)? else {
-            return Ok(false);
+        let Some(formats) = self.download(video, quality, &staged, cancel, report)? else {
+            return Ok(None);
         };
         report(&Status::Processing);
         let file = staged
@@ -251,13 +296,13 @@ impl Downloader {
         fs::rename(&file, path).map_err(io_error(&file))?;
         let size = fs::metadata(path).map_err(io_error(path))?.len();
         let Some(sha256) = same::sha256(path, Some(cancel)).map_err(io_error(path))? else {
-            return Ok(false);
+            return Ok(None);
         };
-        let info = keep_private(&staged.work.join(INFO))?;
+        let (info, chat) = keep_private(&staged.work.join(INFO))?;
         stage_sidecars(archive, id, &mut staged, cancel)?;
 
         if cancel.is_cancelled() {
-            return Ok(false);
+            return Ok(None);
         }
         report(&Status::Publishing);
         let download = Download {
@@ -278,6 +323,88 @@ impl Downloader {
                 &staged.attachments,
                 workspace,
                 |item| apply(&info, item),
+            )
+            .map_err(DownloadError::Archive)?;
+        Ok(Some(chat))
+    }
+
+    /// Adds the full chat replay as a new attachment, unless it has no actions. Returns `false`
+    /// when cancelled.
+    fn save_chat(
+        &self,
+        archive: &Mutex<Archive>,
+        workspace: &Mutex<Workspace>,
+        id: ItemId,
+        video: &str,
+        cancel: &Cancel,
+        report: &mut impl FnMut(&Status),
+    ) -> Result<bool, DownloadError> {
+        let staged = {
+            let archive = lock(archive);
+            let entry = entry(&archive, id)?;
+            let dir = archive.root().join(&entry.folder);
+            let occupied = archive::folder_names(&dir).map_err(DownloadError::Archive)?;
+            let listed = entry.record.attachments();
+            let mut names = Names::taken(
+                occupied
+                    .iter()
+                    .map(String::as_str)
+                    .chain(listed.iter().map(|attachment| attachment.file.as_str())),
+            );
+            let kind = AttachmentKind::ChatReplay;
+            let file = names.next(&kind, "jsonl");
+            Discarded(
+                archive
+                    .stage_attachment(Attachment { file, kind })
+                    .map_err(DownloadError::Archive)?,
+            )
+        };
+        let path = staged.0.path();
+        let mut out = BufWriter::new(File::create_new(path).map_err(io_error(path))?);
+        let fetched = chat::fetch(
+            self.chat.as_ref(),
+            &self.pace,
+            video,
+            cancel,
+            &mut out,
+            |summary| {
+                report(&Status::Downloading {
+                    part: Part::Chat,
+                    received: summary.bytes,
+                    size: None,
+                });
+            },
+        );
+        let summary = match fetched {
+            Ok(Some(summary)) => summary,
+            Ok(None) => return Ok(false),
+            Err(chat::Error::Failed { failure, detail }) => {
+                return Err(DownloadError::Chat {
+                    failure,
+                    message: detail,
+                });
+            }
+            Err(chat::Error::Write(error)) => return Err(io_error(path)(error)),
+        };
+        out.into_inner()
+            .map_err(io::IntoInnerError::into_error)
+            .and_then(|file| file.sync_all())
+            .map_err(io_error(path))?;
+        if summary.actions == 0 {
+            return Ok(true);
+        }
+        if cancel.is_cancelled() {
+            return Ok(false);
+        }
+        report(&Status::Publishing);
+        let mut archive = lock(archive);
+        let _: archive::Saved = archive
+            .update_item(
+                id,
+                None,
+                std::slice::from_ref(&staged.0),
+                &mut lock(workspace),
+                |_| {},
             )
             .map_err(DownloadError::Archive)?;
         Ok(true)
@@ -400,18 +527,18 @@ impl Downloader {
     }
 }
 
-/// Reads info.json, then rewrites it without signed URLs or the address that requested them.
-/// Removes an info.json that is not a JSON object.
-fn keep_private(path: &Path) -> Result<Fields, DownloadError> {
+/// Reads info.json and whether it lists a chat replay, then rewrites it without signed URLs or
+/// the address that requested them. Removes an info.json that is not a JSON object.
+fn keep_private(path: &Path) -> Result<(Fields, bool), DownloadError> {
     let Ok(bytes) = fs::read(path) else {
-        return Ok(Fields::default());
+        return Ok((Fields::default(), false));
     };
     match info::scrub(&bytes) {
         Some(scrubbed) => fs::write(path, scrubbed),
         None => fs::remove_file(path),
     }
     .map_err(io_error(path))?;
-    Ok(metadata::info_json(&bytes))
+    Ok((metadata::info_json(&bytes), info::lists_chat(&bytes)))
 }
 
 /// Writes what info.json says over the item's title, description, date, and duration, and adds
@@ -569,6 +696,15 @@ impl Drop for Staged {
         for attachment in &self.attachments {
             let _ = fs::remove_file(attachment.path());
         }
+    }
+}
+
+/// Removes a staged attachment's file unless it was published, before the hold is released.
+struct Discarded(StagedAttachment);
+
+impl Drop for Discarded {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(self.0.path());
     }
 }
 

@@ -16,6 +16,13 @@ const CAPTIONS: [&str; 3] = ["subtitles", "automatic_captions", "requested_subti
 /// Query parameters of a signed URL.
 const SIGNED: [&str; 4] = ["?ip=", "&ip=", "?expire=", "&expire="];
 
+/// Whether yt-dlp found a chat replay, which it lists as the `live_chat` subtitles even when the
+/// save leaves them out.
+pub(super) fn lists_chat(info: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(info)
+        .is_ok_and(|info| info.pointer("/subtitles/live_chat").is_some())
+}
+
 /// Removes [`MEDIA_URLS`] from the top level, each format, and each caption, then any other string
 /// that holds an `ip` or `expire` parameter or an address found in one. Returns `None` when `info`
 /// is not a JSON object.
