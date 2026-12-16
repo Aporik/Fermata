@@ -30,6 +30,7 @@ struct Pages {
     signed_in: bool,
     /// Pages never finish loading, as when YouTube sends a captcha.
     failing: bool,
+    unknown: bool,
     /// The own channel's switch path leaves the profile acting as a brand channel, as YouTube may.
     sticky_brand: bool,
     clears: usize,
@@ -50,6 +51,9 @@ impl Browser for FakeBrowser {
             if target.is_some() || !pages.sticky_brand {
                 pages.active = target;
             }
+        }
+        if pages.unknown {
+            return Some(Active::Unknown);
         }
         Some(pages.active.clone().map_or(Active::Owner, Active::Brand))
     }
@@ -382,6 +386,51 @@ fn choosing_a_channel_switches_the_profile_and_stores_it() {
             .iter()
             .any(|channel| channel.selected && channel.page_id.as_deref() == Some("brand"))
     );
+}
+
+#[test]
+fn switching_back_to_owner_survives_keep_alive_and_relaunch() {
+    let harness = Harness::new(Some((Source::Profile, Some(brand()))));
+    harness.owner.start();
+    harness.owner.choose(None).unwrap();
+    harness.tick(KEEP_ALIVE);
+    assert_eq!(harness.browser.0.lock().unwrap().active, None);
+    assert_eq!(harness.youtube.checks().last(), Some(&None));
+    let saved = harness
+        .store
+        .0
+        .lock()
+        .unwrap()
+        .last()
+        .unwrap()
+        .1
+        .clone()
+        .unwrap();
+    assert_eq!(saved.page_id, None);
+    let relaunched = Harness::new(Some((Source::Profile, Some(saved))));
+    relaunched.owner.start();
+    assert_eq!(relaunched.youtube.checks(), [None]);
+    assert_eq!(
+        relaunched.owner.session().unwrap().data_sync_id.as_deref(),
+        Some("user||")
+    );
+}
+
+#[test]
+fn an_unconfirmed_switch_neither_changes_the_choice_nor_requests_sign_out() {
+    for failing in [true, false] {
+        let harness = Harness::new(Some((Source::Profile, Some(brand()))));
+        harness.owner.start();
+        let saves = harness.store.0.lock().unwrap().len();
+        {
+            let mut pages = harness.browser.0.lock().unwrap();
+            pages.failing = failing;
+            pages.unknown = !failing;
+        }
+        let error = harness.owner.choose(None).unwrap_err();
+        assert!(!error.contains("sign in again"));
+        assert_eq!(harness.store.0.lock().unwrap().len(), saves);
+    }
 }
 
 #[test]
