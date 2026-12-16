@@ -53,6 +53,7 @@ fn observation(entry: Node, seen: Timestamp) -> Result<Observation, String> {
             .map(canonical_thumbnail)
             .into_iter()
             .collect(),
+        broadcast: None,
         seen,
     })
 }

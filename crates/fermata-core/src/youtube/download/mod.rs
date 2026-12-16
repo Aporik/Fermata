@@ -42,7 +42,8 @@ const REPORT_EVERY: Duration = Duration::from_millis(250);
 const INFO: &str = "media.info.json";
 
 /// What a save asks yt-dlp for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Quality {
     /// The best video with the best audio.
     Best,

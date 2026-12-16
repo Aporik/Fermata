@@ -5,7 +5,9 @@ pub mod channels;
 pub mod import;
 pub mod index;
 pub mod library;
+pub mod monitor;
 mod process;
+pub mod queue;
 pub mod youtube;
 
 use serde::{Deserialize, Serialize};

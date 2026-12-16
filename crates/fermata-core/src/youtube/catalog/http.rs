@@ -4,7 +4,7 @@ use serde_json::json;
 use ureq::Agent;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
-use super::{Request, Tab, Transport, TransportError};
+use super::{Request, Tab, Throttled, Transport, TransportError};
 
 const FEED: &str = "https://www.youtube.com/feeds/videos.xml";
 const BROWSE: &str = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false";
@@ -61,7 +61,11 @@ impl Transport for Http {
                 }),
             ),
         };
-        Ok(response?.into_body().read_to_string()?)
+        let response = match response {
+            Err(ureq::Error::StatusCode(code @ (403 | 429))) => return Err(Throttled(code).into()),
+            response => response?,
+        };
+        Ok(response.into_body().read_to_string()?)
     }
 }
 
@@ -72,7 +76,8 @@ impl Http {
         mut body: serde_json::Value,
     ) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
         body["context"] = json!({
-            "client": { "clientName": CLIENT, "clientVersion": CLIENT_VERSION, "hl": "en", "gl": "US" }
+            "client": { "clientName": CLIENT, "clientVersion": CLIENT_VERSION, "hl": "en", "gl": "US",
+                "timeZone": "UTC", "utcOffsetMinutes": 0 }
         });
         self.agent
             .post(endpoint)

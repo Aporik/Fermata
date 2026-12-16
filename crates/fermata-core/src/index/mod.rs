@@ -2,6 +2,8 @@
 //!
 //! Settings, subscriptions and scan completion survive index rebuilds.
 
+mod jobs;
+mod monitor;
 #[cfg(test)]
 mod tests;
 
@@ -16,7 +18,7 @@ use crate::archive::{
     ArchiveId, Catalog, ChannelEntry, ChannelId, ItemEntry, ItemId, Provider, SourceId,
 };
 
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 const SCHEMA: &str = "
     CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
     CREATE TABLE subscriptions (channel TEXT PRIMARY KEY, subscribed_at TEXT NOT NULL) STRICT;
@@ -25,6 +27,26 @@ const SCHEMA: &str = "
         PRIMARY KEY (provider, source_id)
     ) STRICT;
     CREATE TABLE indexed_archive (id TEXT NOT NULL) STRICT;
+    CREATE TABLE discoveries (
+        item TEXT PRIMARY KEY,
+        channel TEXT NOT NULL,
+        class TEXT NOT NULL,
+        first_seen TEXT NOT NULL,
+        broadcast TEXT
+    ) STRICT;
+    CREATE TABLE feed_checkpoints (
+        provider TEXT NOT NULL, source_id TEXT NOT NULL, videos TEXT NOT NULL,
+        PRIMARY KEY (provider, source_id)
+    ) STRICT;
+    CREATE TABLE jobs (
+        id INTEGER PRIMARY KEY,
+        item TEXT NOT NULL,
+        purpose TEXT NOT NULL,
+        record TEXT NOT NULL,
+        state TEXT NOT NULL,
+        at TEXT,
+        UNIQUE (item, purpose)
+    ) STRICT;
     CREATE TABLE channels (
         id TEXT PRIMARY KEY,
         folder TEXT NOT NULL,
@@ -51,11 +73,13 @@ pub enum Error {
     InvalidId(#[from] uuid::Error),
     #[error("the index contains an unreadable row: {0}")]
     InvalidRow(#[from] serde_json::Error),
+    #[error("the Workspace contains an unreadable time: {0}")]
+    InvalidTime(#[from] jiff::Error),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// Settings and the rebuildable index of one Archive. Readable while the Archive is disconnected.
+/// Settings, subscriptions, discoveries, jobs, and the rebuildable index of one Archive. Readable while the Archive is disconnected.
 pub struct Workspace {
     db: Connection,
 }
