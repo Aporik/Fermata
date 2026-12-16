@@ -30,7 +30,7 @@ switch (command) {
       const prs = JSON.parse(
         execFileSync(
           "gh",
-          ["pr", "list", "--state", "merged", "--limit", "200", "--json", "headRefName,headRefOid"],
+          ["pr", "list", "--state", "merged", "--base", "main", "--limit", "200", "--json", "headRefName,headRefOid"],
           { encoding: "utf8" },
         ),
       );
