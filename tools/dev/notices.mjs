@@ -5,7 +5,16 @@
 // upstream sources at the commits those builds used.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { devCache } from "./checkout.mjs";
@@ -241,9 +250,20 @@ function crateNotices(manifest, { target, features, locked, title }) {
     CARGO_BUILD_RUSTC_WRAPPER: "",
     CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER: "",
   };
-  const { licenses, crates } = JSON.parse(
-    execFileSync("cargo-about", args, { encoding: "utf8", env, maxBuffer: 1 << 28 }),
-  );
+  // cargo-about refuses to write to stdout when a PowerShell parent may re-encode it.
+  const out = mkdtempSync(join(tmpdir(), "fermata-about-"));
+  let report;
+  try {
+    const file = join(out, "about.json");
+    execFileSync("cargo-about", [...args, "-o", file], {
+      env,
+      stdio: ["ignore", "ignore", "inherit"],
+    });
+    report = JSON.parse(readFileSync(file, "utf8"));
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+  const { licenses, crates } = report;
   const sections = licenses.map((license) => {
     const users = license.used_by.map(({ crate }) => `  ${crate.name} ${crate.version}`);
     return section(`${license.name} (${license.id})`, ["Used by:", ...users], license.text);
