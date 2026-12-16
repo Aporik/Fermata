@@ -55,3 +55,35 @@ fn a_newer_workspace_is_left_untouched() {
         .unwrap();
     assert_eq!(tables, 0);
 }
+
+#[test]
+fn subscriptions_and_completed_sources_survive_rebuild_and_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("workspace.db");
+    let mut workspace = Workspace::open(&db).unwrap();
+    let mut archive = Archive::create(dir.path().join("archive")).unwrap();
+    let source = SourceId::youtube("UC-first");
+    let channel = Channel::new("Creator", vec![source.clone()]);
+    let id = channel.id();
+    let _saved = archive.create_channel(&channel, &mut workspace).unwrap();
+    assert!(!workspace.is_source_scanned(&source).unwrap());
+    for _ in 0..2 {
+        workspace.subscribe(id, Timestamp::now()).unwrap();
+        workspace
+            .mark_source_scanned(&source, Timestamp::now())
+            .unwrap();
+    }
+    archive.reindex(&mut workspace).unwrap();
+    drop(workspace);
+    let mut workspace = Workspace::open(db).unwrap();
+    assert_eq!(
+        workspace.subscribed_channels().unwrap(),
+        BTreeSet::from([id])
+    );
+    assert!(workspace.is_subscribed(id).unwrap());
+    assert!(workspace.is_source_scanned(&source).unwrap());
+    workspace.unsubscribe(id).unwrap();
+    workspace.unsubscribe(id).unwrap();
+    assert!(!workspace.is_subscribed(id).unwrap());
+    assert!(workspace.is_source_scanned(&source).unwrap());
+}

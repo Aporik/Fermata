@@ -267,11 +267,38 @@ impl Archive {
         workspace: &mut Workspace,
         edit: impl FnOnce(&mut Channel),
     ) -> Result<Saved> {
+        self.edit_channel(id, workspace, None, edit)
+    }
+
+    pub fn link_channel_source(
+        &mut self,
+        id: ChannelId,
+        source: SourceId,
+        workspace: &mut Workspace,
+    ) -> Result<Saved> {
+        self.edit_channel(id, workspace, Some(source), |_| {})
+    }
+
+    fn edit_channel(
+        &mut self,
+        id: ChannelId,
+        workspace: &mut Workspace,
+        link: Option<SourceId>,
+        edit: impl FnOnce(&mut Channel),
+    ) -> Result<Saved> {
         let entry = self
             .catalog
             .channels
             .get(&id)
             .ok_or(Error::UnknownChannel(id))?;
+        if let Some(source) = &link {
+            if let Some(owner) = self.catalog.channel_by_source(source) {
+                return Err(Error::ChannelExists(owner));
+            }
+            if entry.record.sources().contains(source) {
+                return Err(Error::ChannelExists(id));
+            }
+        }
         self.verify_root()?;
         let folder = entry.folder.clone();
         let dir = self.root.join(&folder);
@@ -285,17 +312,23 @@ impl Archive {
         if record.id() != id || record.sources() != entry.record.sources() {
             return Err(Error::Changed(dir));
         }
+        if let Some(source) = &link {
+            record.add_source(source.clone());
+        }
         record.validate().map_err(|source| Error::InvalidRecord {
             path: dir.join(Channel::FILE),
             source,
         })?;
-        if old_name != record.name {
+        if link.is_some() || old_name != record.name {
             self.publish_record(&dir, &record, Some(previous))?;
         } else {
             let bytes = serialize(&record);
             if bytes != previous {
                 self.replace_record(&dir, Channel::FILE, &bytes)?;
             }
+        }
+        if let Some(source) = link {
+            self.catalog.channel_sources.insert(source, id);
         }
         self.catalog
             .channels

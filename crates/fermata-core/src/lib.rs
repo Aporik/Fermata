@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod archive;
+pub mod channels;
 pub mod import;
 pub mod index;
 pub mod youtube;

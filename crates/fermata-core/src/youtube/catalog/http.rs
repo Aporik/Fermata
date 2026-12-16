@@ -46,31 +46,36 @@ fn params(tab: Tab) -> &'static str {
 
 impl Transport for Http {
     fn send(&mut self, request: &Request) -> Result<String, TransportError> {
-        let context = || {
-            json!({
-                "client": { "clientName": CLIENT, "clientVersion": CLIENT_VERSION, "hl": "en", "gl": "US" }
-            })
-        };
         let response = match request {
             Request::Rss { channel } => self.agent.get(FEED).query("channel_id", channel).call(),
-            Request::BrowseFirst { channel, tab } => self.browse(json!({
-                "context": context(), "browseId": channel, "params": params(*tab)
-            })),
-            Request::BrowseNext { token } => self.browse(json!({
-                "context": context(), "continuation": token.as_str()
-            })),
+            Request::BrowseFirst { channel, tab } => self.post(
+                BROWSE,
+                json!({
+                    "browseId": channel, "params": params(*tab)
+                }),
+            ),
+            Request::BrowseNext { token } => self.post(
+                BROWSE,
+                json!({
+                    "continuation": token.as_str()
+                }),
+            ),
         };
         Ok(response?.into_body().read_to_string()?)
     }
 }
 
 impl Http {
-    fn browse(
+    pub(crate) fn post(
         &self,
-        body: serde_json::Value,
+        endpoint: &str,
+        mut body: serde_json::Value,
     ) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+        body["context"] = json!({
+            "client": { "clientName": CLIENT, "clientVersion": CLIENT_VERSION, "hl": "en", "gl": "US" }
+        });
         self.agent
-            .post(BROWSE)
+            .post(endpoint)
             .content_type("application/json")
             .send(body.to_string())
     }

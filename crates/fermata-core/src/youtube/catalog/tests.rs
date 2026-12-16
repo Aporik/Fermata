@@ -589,3 +589,60 @@ fn private_leading_video_keeps_its_following_neighbor_across_restart() {
     };
     assert_eq!(run(false), run(true));
 }
+
+#[test]
+fn recent_fetches_until_first_overlap_or_one_page_for_an_empty_tab() {
+    for (known, expected) in [
+        (None, 0),
+        (Some("vid-recent1"), 0),
+        (Some("vid-older4"), 1),
+        (Some("unseen"), 2),
+    ] {
+        let mut f = Fixture::new();
+        let source = SourceId::youtube(CHANNEL);
+        if let Some(id) = known {
+            let _saved = f
+                .archive
+                .update_channel(f.owner, &mut f.workspace, |channel| {
+                    channel.set_order(source.clone(), Tab::Videos, vec![id.into()])
+                })
+                .unwrap();
+        }
+        let mut scan = Scan::with_mode(f.owner, &source, ScanMode::Recent);
+        let mut replay = Replay::upstream();
+        while let Some(prepared) = scan.prepare(&f.archive).unwrap() {
+            assert_eq!(
+                prepared.tab().is_none(),
+                matches!(prepared.request(), Request::Rss { .. })
+            );
+            let fetched = fetch_prepared(&mut replay, prepared).unwrap();
+            scan.commit(fetched, &mut f.archive, &mut f.workspace)
+                .unwrap();
+        }
+        assert!(scan.is_done());
+        let counts = replay.categories();
+        assert_eq!(counts["rss"], 1);
+        assert_eq!(counts["browse-first"], 3);
+        assert_eq!(
+            counts.get("browse-next").copied().unwrap_or_default(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn failed_browse_fetch_ends_split_scan() {
+    let mut f = Fixture::new();
+    let mut replay = Replay::upstream();
+    replay.responses.clear();
+    let mut scan = Scan::new(f.owner, &SourceId::youtube(CHANNEL));
+    let page = scan
+        .step(&mut replay, &mut f.archive, &mut f.workspace)
+        .unwrap()
+        .unwrap();
+    assert!(page.feed_error.is_some());
+    let prepared = scan.prepare(&f.archive).unwrap().unwrap();
+    assert_eq!(prepared.tab(), Some(Tab::Videos));
+    assert!(fetch_prepared(&mut replay, prepared).is_err());
+    assert!(scan.is_done());
+}

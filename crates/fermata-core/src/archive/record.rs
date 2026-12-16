@@ -125,6 +125,14 @@ impl Channel {
         &self.sources
     }
 
+    pub fn add_source(&mut self, source: SourceId) -> bool {
+        if self.sources.contains(&source) {
+            return false;
+        }
+        self.sources.push(source);
+        true
+    }
+
     pub fn orders(&self) -> &[TabOrder] {
         &self.orders
     }
@@ -392,6 +400,8 @@ impl From<Format> for u32 {
 pub enum RecordError {
     #[error("unknown publication unit requires zero count")]
     UnknownCount,
+    #[error("duplicate channel source")]
+    DuplicateSource,
     #[error("invalid channel tab order")]
     TabOrder,
     #[error(transparent)]
@@ -428,6 +438,10 @@ impl Record for Channel {
     const FILE: &str = "channel.json";
 
     fn validate(&self) -> Result<(), RecordError> {
+        let mut sources = BTreeSet::new();
+        if self.sources.iter().any(|source| !sources.insert(source)) {
+            return Err(RecordError::DuplicateSource);
+        }
         let mut tabs = BTreeSet::new();
         for order in &self.orders {
             let mut ids = BTreeSet::new();
