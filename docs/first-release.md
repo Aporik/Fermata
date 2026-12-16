@@ -67,10 +67,10 @@ Reads only the index, so it does not wait for P07. Saved YouTube items appear on
 
 Does not wait for P07 or P08. Owns `src/onboarding/`, `src-tauri/src/workspace/`, `tools/release-check/`, and packaging configuration.
 
-- [ ] Create an Archive or open an existing one on first run, and reopen it on later launches. Replace the debug-only `FERMATA_ARCHIVE` path for release builds.
+- [x] Create an Archive or open an existing one on first run, and reopen it on later launches. Replace the debug-only `FERMATA_ARCHIVE` path for release builds.
 - [ ] Package a Windows installer with the P07 sidecars. Hide actions that do not work yet.
-- [ ] Restoring a backup brings no credentials and starts no refresh until the user asks.
-- [ ] Unit check. Reject a folder that is not an Archive and report conflicting identities.
+- [x] Restoring a backup brings no credentials and starts no refresh until the user asks.
+- [x] Unit check. Reject a folder that is not an Archive and report conflicting identities.
 
 ## R1 acceptance
 
