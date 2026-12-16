@@ -21,10 +21,10 @@ pub(super) const STEM: &str = "media";
 const KEPT_ERRORS: usize = 256 * 1024;
 
 /// One line for every progress report: status, bytes received, total bytes, estimated total,
-/// and the codecs and protocol of the file being received.
+/// and the codecs of the file being received.
 const PROGRESS: &str = "download:fermata-progress %(progress.status)s \
     %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s \
-    %(info.vcodec)s %(info.acodec)s %(info.protocol)s";
+    %(info.vcodec)s %(info.acodec)s";
 /// One line when yt-dlp starts and ends each step after the download, such as merging.
 const POSTPROCESS: &str =
     "postprocess:fermata-postprocess %(progress.status)s %(progress.postprocessor)s";
@@ -47,8 +47,9 @@ pub(super) struct Programs {
 }
 
 impl Programs {
-    pub(super) fn in_folder(folder: &Path) -> Result<Self, DownloadError> {
-        let locate = |name| bundled(folder, name).ok_or(DownloadError::MissingTool(name));
+    /// Fails with the name of the first program missing.
+    pub(super) fn in_folder(folder: &Path) -> Result<Self, &'static str> {
+        let locate = |name| bundled(folder, name).ok_or(name);
         locate("ffprobe")?;
         let ffmpeg = locate("ffmpeg")?;
         Ok(Self {
@@ -118,11 +119,12 @@ impl Programs {
             .arg(work)
             .args(["--output", &format!("{STEM}.%(ext)s")])
             .args(["--write-info-json", "--write-thumbnail"])
-            // Publisher captions and chat replay. Automatic captions need `--write-auto-subs`.
+            // Publisher captions. Automatic captions need `--write-auto-subs`. `live_chat` is
+            // Top chat, so Fermata fetches the full replay itself.
             .args([
                 "--write-subs",
                 "--sub-langs",
-                "all",
+                "all,-live_chat",
                 "--sub-format",
                 "srv3/best",
             ])
@@ -200,6 +202,7 @@ pub enum Part {
     Video,
     Audio,
     Captions,
+    /// The full chat replay, which Fermata fetches after yt-dlp.
     Chat,
 }
 
@@ -232,15 +235,13 @@ impl Line {
             }
             "fermata-progress" => {
                 let fields: Vec<&str> = rest.split(' ').collect();
-                let [_, received, total, estimate, vcodec, acodec, protocol] = fields[..] else {
+                let [_, received, total, estimate, vcodec, acodec] = fields[..] else {
                     return None;
                 };
                 let part = if codec(vcodec) {
                     Part::Video
                 } else if codec(acodec) {
                     Part::Audio
-                } else if protocol.starts_with("youtube_live_chat") {
-                    Part::Chat
                 } else {
                     Part::Captions
                 };
@@ -514,7 +515,7 @@ mod tests {
     fn progress_lines_name_the_part_and_its_size() {
         let parse = |line| Line::parse(line).unwrap();
         assert_eq!(
-            parse("fermata-progress downloading 1024 10464440 NA avc1.640028 none https"),
+            parse("fermata-progress downloading 1024 10464440 NA avc1.640028 none"),
             Line::Progress {
                 part: Part::Video,
                 received: 1024,
@@ -522,7 +523,7 @@ mod tests {
             }
         );
         assert_eq!(
-            parse("fermata-progress finished 498944 NA 500000.5 none opus https"),
+            parse("fermata-progress finished 498944 NA 500000.5 none opus"),
             Line::Progress {
                 part: Part::Audio,
                 received: 498_944,
@@ -530,15 +531,7 @@ mod tests {
             }
         );
         assert!(matches!(
-            parse("fermata-progress downloading 7168 NA NA NA NA youtube_live_chat_replay"),
-            Line::Progress {
-                part: Part::Chat,
-                size: None,
-                ..
-            }
-        ));
-        assert!(matches!(
-            parse("fermata-progress downloading 10 20 NA NA NA https"),
+            parse("fermata-progress downloading 10 20 NA NA NA"),
             Line::Progress {
                 part: Part::Captions,
                 ..

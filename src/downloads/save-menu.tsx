@@ -16,29 +16,34 @@ export function isRunning(status: DownloadStatusDto | undefined) {
   return !!status && status.state !== "failed";
 }
 
-/** The first group of a video menu: saving it, or cancelling the save that runs. */
+/** The first group of a video menu: saving it or its chat, or cancelling the save that runs. */
 export function SaveMenuItems(props: {
   status: DownloadStatusDto | undefined;
   onSave: (quality: QualityDto) => void;
+  onSaveChat: () => void;
   onCancel: () => void;
 }) {
-  const save = (label: string) => (
-    <MenuSub icon="download" label={label}>
-      <For each={qualities}>
-        {(option) => (
-          <MenuItem icon={option.icon} onSelect={() => props.onSave(option.quality)}>
-            {option.label}
-          </MenuItem>
-        )}
-      </For>
-    </MenuSub>
+  const saves = () => (
+    <>
+      <MenuSub icon="download" label="저장">
+        <For each={qualities}>
+          {(option) => (
+            <MenuItem icon={option.icon} onSelect={() => props.onSave(option.quality)}>
+              {option.label}
+            </MenuItem>
+          )}
+        </For>
+      </MenuSub>
+      {/* Keeps every earlier chat file, including the Top chat that R1 saved. */}
+      <MenuItem icon="comment" onSelect={() => props.onSaveChat()}>
+        전체 채팅 저장
+      </MenuItem>
+    </>
   );
   return (
-    <Show when={isRunning(props.status)} fallback={save("저장")}>
+    <Show when={isRunning(props.status)} fallback={saves()}>
       {/* Saving by hand runs a waiting retry now. */}
-      <Show when={props.status?.state === "retrying" && props.status.at !== null}>
-        {save("지금 저장")}
-      </Show>
+      <Show when={props.status?.state === "retrying" && props.status.at !== null}>{saves()}</Show>
       {/* Publishing moves files into the Archive and cannot stop halfway. */}
       <MenuItem
         icon="close"

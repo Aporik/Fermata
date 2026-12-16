@@ -1,16 +1,11 @@
-use std::time::Duration;
-
 use serde_json::json;
 use ureq::Agent;
-use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 use super::{Request, Tab, Throttled, Transport, TransportError};
+use crate::youtube::http::{CLIENT, CLIENT_VERSION, agent};
 
 const FEED: &str = "https://www.youtube.com/feeds/videos.xml";
 const BROWSE: &str = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false";
-/// Relative dates are parsed as English, so the language is fixed.
-const CLIENT: &str = "WEB";
-const CLIENT_VERSION: &str = "2.20261210.10.00";
 
 /// Sends requests to YouTube without cookies or an API key.
 ///
@@ -21,17 +16,7 @@ pub struct Http {
 
 impl Default for Http {
     fn default() -> Self {
-        let tls = TlsConfig::builder()
-            .provider(TlsProvider::NativeTls)
-            .root_certs(RootCerts::PlatformVerifier)
-            .build();
-        let config = Agent::config_builder()
-            .tls_config(tls)
-            .timeout_global(Some(Duration::from_secs(30)))
-            .build();
-        Self {
-            agent: config.into(),
-        }
+        Self { agent: agent() }
     }
 }
 
@@ -76,6 +61,7 @@ impl Http {
         mut body: serde_json::Value,
     ) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
         body["context"] = json!({
+            // Relative dates are parsed as English, so the language is fixed.
             "client": { "clientName": CLIENT, "clientVersion": CLIENT_VERSION, "hl": "en", "gl": "US",
                 "timeZone": "UTC", "utcOffsetMinutes": 0 }
         });

@@ -57,11 +57,20 @@ export const commands = {
 	 */
 	clearStaging: (names: string[]) => __TAURI_INVOKE<ArchiveStatus>("clear_staging", { names }),
 	/**
-	 *  Queues a save of an item. Its states arrive on every subscriber, ending with `done`,
-	 *  `cancelled`, or `failed`, and `retrying` between attempts.
+	 *  Queues a save of an item, then of its chat replay when it has one. Its states arrive on
+	 *  every subscriber, ending with `done`, `cancelled`, or `failed`, and `retrying` between
+	 *  attempts.
 	 */
 	saveItem: (item: ItemId, quality: QualityDto) => __TAURI_INVOKE<null>("save_item", { item, quality }),
-	/**  Stops a queued or running save. Its files are removed and the item stays as it was. */
+	/**
+	 *  Queues a save of an item's full chat replay beside its earlier chat files, with the same
+	 *  states as [`save_item`].
+	 */
+	saveChat: (item: ItemId) => __TAURI_INVOKE<null>("save_chat", { item }),
+	/**
+	 *  Stops the queued or running saves of an item, of its media and of its chat replay. Their
+	 *  unpublished files are removed. A version that was already saved stays.
+	 */
 	cancelSave: (item: ItemId) => __TAURI_INVOKE<null>("cancel_save", { item }),
 	/**  The last state of every queued, waiting, and running save. */
 	runningSaves: () => __TAURI_INVOKE<DownloadEventDto[]>("running_saves"),
@@ -95,7 +104,9 @@ export type AttachmentKind =
 /**  A provider's metadata as yt-dlp wrote it, kept unchanged. */
 "info" | "description" | "thumbnail" | 
 /**  Subtitles or lyrics, with the language from the file name when it had one. */
-{ subtitles: string | null } | "live_chat" | "annotations";
+{ subtitles: string | null } | 
+/**  One served chat action per line, as yt-dlp writes `live_chat.json`. */
+"live_chat" | "annotations";
 
 export type ChannelDetail = {
 	id: ChannelId,
@@ -164,7 +175,9 @@ export type DownloadStatusDto =
 /**  Waits for its turn. */
 { state: "queued" } | 
 /**  Failed, and runs again at `at` (RFC 3339), or when the account changes if `at` is null. */
-{ state: "retrying"; reason: FailureReason; detail: string; at: string | null } | { state: "preparing" } | { state: "downloading"; part: PartDto; received: number; size: number | null } | { state: "processing" } | { state: "publishing" } | { state: "done" } | { state: "cancelled" } | { state: "failed"; reason: FailureReason; detail: string };
+{ state: "retrying"; reason: FailureReason; detail: string; at: string | null } | { state: "preparing" } | { state: "downloading"; part: PartDto; received: number; size: number | null } | { state: "processing" } | { state: "publishing" } | 
+/**  The new version joined the item, and its chat replay comes next. */
+{ state: "mediaSaved" } | { state: "done" } | { state: "cancelled" } | { state: "failed"; reason: FailureReason; detail: string };
 
 /**  Names an entry within one plan. Moving the entry keeps it. */
 export type EntryId = number;
@@ -184,7 +197,13 @@ export type ExistingOwnerDto = {
  *  Why a save failed, precisely enough to tell the person. The queue's retry limits group these
  *  into [`queue::Failure`](crate::queue::Failure)s.
  */
-export type FailureReason = "missingTool" | "notYoutube" | "alreadySaving" | "notReady" | "limited" | "signInRequired" | "unavailable" | "formatUnavailable" | "outdated" | "mergeFailed" | "transient" | "noMedia" | "storage";
+export type FailureReason = "missingTool" | "notYoutube" | "alreadySaving" | "notReady" | "limited" | "signInRequired" | "unavailable" | "formatUnavailable" | "outdated" | "mergeFailed" | "transient" | "noMedia" | "storage" | 
+/**  The video has no chat replay now. */
+"noChatReplay" | 
+/**  YouTube refused a chat replay token. A retry starts over. */
+"chatRejected" | "chatLimited" | "chatNetwork" | 
+/**  YouTube's chat replay no longer offers what Fermata reads, such as the full view. */
+"chatChanged";
 
 /**  What planning found, reported as soon as it is known. */
 export type Found = { kind: "entry"; target: Target; entry: PlanEntry } | { kind: "orphan"; sidecar: Sidecar };

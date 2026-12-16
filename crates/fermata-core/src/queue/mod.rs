@@ -82,6 +82,8 @@ pub enum Purpose {
     Media,
     /// Only the captions, chat, and thumbnail of an item whose media is saved.
     Attachments,
+    /// Only the full chat replay, added beside the item's earlier chat files.
+    Chat,
 }
 
 impl Purpose {
@@ -89,6 +91,7 @@ impl Purpose {
         match self {
             Self::Media => "media",
             Self::Attachments => "attachments",
+            Self::Chat => "chat",
         }
     }
 }
@@ -158,16 +161,19 @@ impl From<FailureReason> for Failure {
         match reason {
             FailureReason::MissingTool | FailureReason::NotYoutube => Self::Unsupported,
             FailureReason::NotReady => Self::NotReady,
-            FailureReason::Limited => Self::Limited,
+            FailureReason::Limited | FailureReason::ChatLimited => Self::Limited,
             FailureReason::SignInRequired => Self::SignInRequired,
-            FailureReason::Unavailable => Self::Unavailable,
+            FailureReason::Unavailable | FailureReason::NoChatReplay => Self::Unavailable,
             FailureReason::Outdated => Self::Outdated,
             FailureReason::AlreadySaving
             | FailureReason::FormatUnavailable
             | FailureReason::MergeFailed
             | FailureReason::Transient
             | FailureReason::NoMedia
-            | FailureReason::Storage => Self::Other,
+            | FailureReason::Storage
+            | FailureReason::ChatRejected
+            | FailureReason::ChatNetwork
+            | FailureReason::ChatChanged => Self::Other,
         }
     }
 }
@@ -268,6 +274,41 @@ fn fresh(item: ItemId, purpose: Purpose, quality: Quality, origin: Origin, now: 
         session: None,
         extra: false,
     }
+}
+
+/// Queues `purpose` of `item` to retry alone after a save of the item finished without it,
+/// saying why in `reason` and `detail`. That save counts as the first failed attempt, so retries
+/// follow the limits of its failure. An open job of the item for `purpose` stays as it is.
+pub fn retry_alone(
+    workspace: &mut Workspace,
+    item: ItemId,
+    purpose: Purpose,
+    origin: Origin,
+    failure: (FailureReason, String),
+    now: Timestamp,
+) -> Result<Job> {
+    let fresh = || fresh(item, purpose, Quality::Best, origin.clone(), now);
+    let mut job = match workspace.job(item, purpose)? {
+        Some(job) if job.state.is_open() => return Ok(job),
+        Some(job) => Job {
+            id: job.id,
+            round: job.round + 1,
+            ..fresh()
+        },
+        None => fresh(),
+    };
+    job.state = State::Running;
+    job.attempts = 1;
+    let (reason, detail) = failure;
+    let mut job = finish(
+        job,
+        Outcome::Failed { reason, detail },
+        &NoAccount,
+        None,
+        now,
+    );
+    workspace.put_job(&mut job)?;
+    Ok(job)
 }
 
 /// Cancels the open job of `item` for `purpose`. A running job is returned unchanged, so the

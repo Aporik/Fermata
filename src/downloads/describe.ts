@@ -21,6 +21,12 @@ const failures: Record<FailureReason, string> = {
   transient: "다운로드하지 못했어요. 다시 저장하세요",
   noMedia: "yt-dlp가 파일을 남기지 않았어요",
   storage: "Archive에 저장하지 못했어요",
+  // A chat failure can follow a saved version, so these point to saving chat alone.
+  noChatReplay: "채팅 다시보기가 없어요",
+  chatRejected: "YouTube가 채팅 요청을 거부했어요. 전체 채팅 저장으로 다시 받으세요",
+  chatLimited: "YouTube가 채팅 요청을 제한했어요. 잠시 뒤 전체 채팅 저장으로 다시 받으세요",
+  chatNetwork: "채팅을 받지 못했어요. 전체 채팅 저장으로 다시 받으세요",
+  chatChanged: "YouTube 채팅이 바뀌어 읽지 못했어요. 앱을 업데이트하세요",
 };
 
 function megabytes(bytes: number) {
@@ -56,6 +62,8 @@ export function describe(status: DownloadStatusDto): string {
       return "파일 처리 중";
     case "publishing":
       return "Archive에 저장 중";
+    case "mediaSaved":
+      return "영상 저장됨, 채팅 준비 중";
     case "done":
       return "저장됨";
     case "cancelled":

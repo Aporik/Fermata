@@ -239,6 +239,7 @@ function ChannelItemsGrid(props: {
                         <SaveMenuItems
                           status={props.downloads.status(item().id)}
                           onSave={(quality) => props.downloads.save(item().id, quality)}
+                          onSaveChat={() => props.downloads.saveChat(item().id)}
                           onCancel={() => props.downloads.cancel(item().id)}
                         />
                       </Show>
