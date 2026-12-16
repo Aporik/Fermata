@@ -2,8 +2,8 @@
 //!
 //! [`Monitor::step`] sends at most one request: a poll of a feed or a Live tab, or one page of a
 //! sweep. Every listing goes through the catalog, which saves the items and records each one's
-//! [`Class`](crate::discovery::Class) in the Workspace. P14's rules read those classes. Nothing
-//! here queues a job.
+//! [`Class`](crate::discovery::Class) in the Workspace. Each step first lets [`rules::apply`]
+//! queue the items that the last steps found new.
 
 mod schedule;
 
@@ -14,6 +14,8 @@ use jiff::Timestamp;
 
 use crate::archive::{Archive, ChannelId, SourceId, Tab};
 use crate::index::Workspace;
+use crate::queue::Job;
+use crate::rules;
 use crate::youtube::Backoff;
 use crate::youtube::catalog::{Error, Page, Scan, ScanMode, Transport};
 
@@ -28,6 +30,8 @@ pub struct Stepped {
     pub ran: Option<Ran>,
     /// Why the request or the Workspace failed. The schedule has already recorded it.
     pub error: Option<Error>,
+    /// The jobs that rules queued in this step.
+    pub queued: Vec<Job>,
 }
 
 #[derive(Debug)]
@@ -81,25 +85,34 @@ impl Monitor {
         backoff: &Mutex<Backoff>,
         claim: impl FnOnce(ChannelId) -> Option<G>,
     ) -> Stepped {
-        let waited = |wake| Stepped {
+        let archive_guard = lock(archive);
+        let mut workspace_guard = lock(workspace);
+        let synced = self
+            .sync(&archive_guard, &workspace_guard, now)
+            .and_then(|()| Ok(rules::apply(&archive_guard, &mut workspace_guard, now)?));
+        drop(workspace_guard);
+        drop(archive_guard);
+        let queued = match synced {
+            Ok(queued) => queued,
+            Err(error) => {
+                return Stepped {
+                    wake: Some(now + self.schedule.mode().spacing()),
+                    ran: None,
+                    error: Some(error),
+                    queued: Vec::new(),
+                };
+            }
+        };
+        let waited = |wake, queued| Stepped {
             wake,
             ran: None,
             error: None,
+            queued,
         };
-        let archive_guard = lock(archive);
-        let synced = self.sync(&archive_guard, &lock(workspace), now);
-        drop(archive_guard);
-        if let Err(error) = synced {
-            return Stepped {
-                wake: Some(now + self.schedule.mode().spacing()),
-                ran: None,
-                error: Some(error),
-            };
-        }
         let blocked = lock(backoff).until(now);
         let task = match self.schedule.next(now, blocked) {
-            Next::Idle => return waited(None),
-            Next::At(at) => return waited(Some(at)),
+            Next::Idle => return waited(None, queued),
+            Next::At(at) => return waited(Some(at), queued),
             Next::Run(task) => task,
         };
         let channel = self
@@ -108,7 +121,7 @@ impl Monitor {
             .expect("the schedule runs only watched sources");
         let Some(_claim) = claim(channel) else {
             self.finished(&task, Outcome::Busy, now);
-            return waited(Some(now));
+            return waited(Some(now), queued);
         };
         let result = self.run(&task, channel, now, transport, archive, workspace);
         let outcome = match &result {
@@ -133,6 +146,7 @@ impl Monitor {
             Err(error) => (None, Some(error)),
         };
         Stepped {
+            queued,
             wake: Some(now),
             ran: Some(Ran {
                 channel,

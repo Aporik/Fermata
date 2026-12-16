@@ -1,0 +1,307 @@
+use std::sync::{Mutex, MutexGuard};
+
+use jiff::SignedDuration;
+
+use super::*;
+use crate::archive::Published;
+use crate::channels;
+use crate::discovery::{Listing, Sighting};
+use crate::queue::{Next, NoAccount, Outcome};
+use crate::youtube::Backoff;
+
+const SOURCE: &str = "UCfakefakefakefakefake00";
+
+fn start() -> Timestamp {
+    "2030-01-01T00:00:00Z".parse().unwrap()
+}
+
+struct Fixture {
+    archive: Archive,
+    workspace: Workspace,
+    channel: ChannelId,
+    /// Last, so the files inside close before it goes.
+    dir: tempfile::TempDir,
+}
+
+impl Fixture {
+    /// A channel subscribed at [`start`] with automation on.
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let mut archive = Archive::create(dir.path().join("archive")).unwrap();
+        let mut workspace = Workspace::open(dir.path().join("workspace.db")).unwrap();
+        let channel = channels::register_youtube_channel(
+            &mut archive,
+            &mut workspace,
+            SourceId::youtube(SOURCE),
+            "Fake",
+            start(),
+        )
+        .unwrap();
+        workspace.set_automation(true).unwrap();
+        Self {
+            archive,
+            workspace,
+            channel,
+            dir,
+        }
+    }
+
+    /// An item of the channel titled `title`, listed under `tab` when it has one.
+    fn item(&mut self, title: &str, tab: Option<Tab>) -> ItemId {
+        let video = SourceId::youtube(title.replace(' ', "-"));
+        let item = Item::new(title, Some(video.clone()));
+        let _saved = self
+            .archive
+            .create_item(self.channel, &item, None, &[], &mut self.workspace)
+            .unwrap();
+        if let Some(tab) = tab {
+            let _saved = self
+                .archive
+                .update_channel(self.channel, &mut self.workspace, |channel| {
+                    let mut videos = channel.order(&SourceId::youtube(SOURCE), tab).to_vec();
+                    videos.push(video.id.clone());
+                    channel.set_order(SourceId::youtube(SOURCE), tab, videos);
+                })
+                .unwrap();
+        }
+        item.id()
+    }
+
+    /// Records a sighting that proves `item` new.
+    fn discover(&mut self, item: ItemId) {
+        let listing = Listing {
+            channel: self.channel,
+            subscribed: start(),
+            scanned: true,
+        };
+        let sighting = Sighting {
+            published: Some(Published::Exact {
+                at: start() + SignedDuration::from_mins(1),
+            }),
+            broadcast: None,
+            seen: start() + SignedDuration::from_mins(2),
+        };
+        self.workspace
+            .record_discovery(&listing, item, &sighting)
+            .unwrap();
+    }
+
+    fn rules(&mut self, rules: Vec<(Condition, Action)>) -> Vec<Rule> {
+        let mut rules: Vec<Rule> = rules
+            .into_iter()
+            .map(|(condition, action)| Rule {
+                id: RuleId(0),
+                condition,
+                action,
+            })
+            .collect();
+        self.workspace.set_rules(self.channel, &mut rules).unwrap();
+        rules
+    }
+
+    fn apply(&mut self) -> Vec<Job> {
+        apply(&self.archive, &mut self.workspace, start()).unwrap()
+    }
+
+    fn job(&self, item: ItemId) -> Option<Job> {
+        self.workspace.job(item, Purpose::Media).unwrap()
+    }
+}
+
+fn kinds(kinds: &[Tab]) -> Condition {
+    Condition {
+        kinds: kinds.to_vec(),
+        ..Condition::default()
+    }
+}
+
+fn words(words: &[&str]) -> Condition {
+    Condition {
+        words: words.iter().map(|word| (*word).to_owned()).collect(),
+        ..Condition::default()
+    }
+}
+
+#[test]
+fn the_first_matching_rule_decides_each_new_item_once() {
+    let mut fixture = Fixture::new();
+    let rules = fixture.rules(vec![
+        (kinds(&[Tab::Shorts]), Action::Skip),
+        // Folding matches katakana and full-width text against hiragana.
+        (words(&["うたわく"]), Action::Save(Quality::Audio)),
+        (Condition::default(), Action::Save(Quality::Height(720))),
+    ]);
+    let short = fixture.item("ウタワク short", Some(Tab::Shorts));
+    let karaoke = fixture.item("ＵＴＡ ウタワク", Some(Tab::Live));
+    let talk = fixture.item("talk", Some(Tab::Videos));
+    let unlisted = fixture.item("feed only", None);
+    let old = fixture.item("old", Some(Tab::Videos));
+    for item in [short, karaoke, talk, unlisted] {
+        fixture.discover(item);
+    }
+
+    let queued = fixture.apply();
+    assert_eq!(queued.len(), 2);
+    assert_eq!(fixture.job(short), None);
+    let karaoke_job = fixture.job(karaoke).unwrap();
+    assert_eq!(
+        (karaoke_job.origin, karaoke_job.quality),
+        (Origin::Rule(rules[1].id), Quality::Audio)
+    );
+    let talk_job = fixture.job(talk).unwrap();
+    assert_eq!(
+        (talk_job.origin, talk_job.quality),
+        (Origin::Rule(rules[2].id), Quality::Height(720))
+    );
+    // An item that no rule saw as new stays out.
+    assert_eq!(fixture.job(old), None);
+    // The first rule names a kind, and only the feed has listed this item.
+    assert_eq!(fixture.job(unlisted), None);
+    assert_eq!(fixture.workspace.pending_discoveries().unwrap(), [unlisted]);
+
+    // A tab lists it as a Short later, and the first rule skips it.
+    let _saved = fixture
+        .archive
+        .update_channel(fixture.channel, &mut fixture.workspace, |channel| {
+            channel.set_order(
+                SourceId::youtube(SOURCE),
+                Tab::Shorts,
+                vec!["ウタワク-short".into(), "feed-only".into()],
+            );
+        })
+        .unwrap();
+    assert_eq!(fixture.apply(), []);
+    assert_eq!(fixture.job(unlisted), None);
+    assert_eq!(fixture.workspace.pending_discoveries().unwrap(), []);
+
+    // A decided item never runs again, even when the rules change.
+    fixture.rules(vec![(Condition::default(), Action::Save(Quality::Best))]);
+    fixture.discover(short);
+    assert_eq!(fixture.apply(), []);
+    assert_eq!(fixture.job(short), None);
+}
+
+#[test]
+fn items_found_new_while_automation_is_off_never_queue() {
+    let mut fixture = Fixture::new();
+    fixture.rules(vec![(Condition::default(), Action::Save(Quality::Best))]);
+    let waiting = fixture.item("waiting", None);
+    fixture.discover(waiting);
+    fixture.workspace.set_automation(false).unwrap();
+    let off = fixture.item("off", None);
+    fixture.discover(off);
+    fixture.workspace.set_automation(true).unwrap();
+    assert_eq!(fixture.apply(), []);
+}
+
+#[test]
+fn a_restart_mid_batch_runs_each_remaining_item_once() {
+    let mut fixture = Fixture::new();
+    let items: Vec<ItemId> = (0..3)
+        .map(|n| fixture.item(&format!("archive {n}"), Some(Tab::Videos)))
+        .collect();
+    let other = fixture.item("talk", Some(Tab::Videos));
+    let earlier = fixture.item("archive earlier", Some(Tab::Videos));
+    queue::enqueue(
+        &mut fixture.workspace,
+        earlier,
+        Purpose::Media,
+        Quality::Best,
+        Origin::User,
+        start(),
+    )
+    .unwrap();
+
+    let condition = words(&["archive"]);
+    let shown = preview(
+        &fixture.archive,
+        &fixture.workspace,
+        fixture.channel,
+        &condition,
+    )
+    .unwrap();
+    assert_eq!(shown.matched.len(), 4);
+    let (batch, _) = start_batch(
+        &fixture.archive,
+        &mut fixture.workspace,
+        fixture.channel,
+        condition.clone(),
+        Quality::Audio,
+        start(),
+    )
+    .unwrap();
+    assert_eq!(batch.items, shown.queueable);
+    let mut queued = batch.items.clone();
+    queued.sort();
+    let mut expected = items.clone();
+    expected.sort();
+    assert_eq!(queued, expected);
+    assert_eq!(fixture.job(other), None);
+
+    let path = fixture.dir.path().join("workspace.db");
+    let workspace = Mutex::new(fixture.workspace);
+    let backoff = Mutex::new(Backoff::default());
+    let mut ran = Vec::new();
+    let mut run = |workspace: &Mutex<Workspace>, finish: bool| {
+        let next = queue::run_next(workspace, &backoff, &NoAccount, start, |job| {
+            ran.push(job.item);
+            finish.then_some(Outcome::Done)
+        });
+        match next.unwrap() {
+            Next::Ran(job) | Next::Abandoned(job) => Some(job),
+            Next::At(_) | Next::Idle => None,
+        }
+    };
+    // Saves by hand go first, even one queued after the batch.
+    queue::enqueue(
+        &mut lock(&workspace),
+        other,
+        Purpose::Media,
+        Quality::Best,
+        Origin::User,
+        start(),
+    )
+    .unwrap();
+    assert_eq!(run(&workspace, true).unwrap().item, earlier);
+    assert_eq!(run(&workspace, true).unwrap().item, other);
+    let first = run(&workspace, true).unwrap();
+    assert_eq!(first.origin, Origin::Batch(batch.id));
+    // The app quits during the second save.
+    let interrupted = run(&workspace, false).unwrap();
+    drop(workspace);
+
+    let mut reopened = Workspace::open(&path).unwrap();
+    queue::recover(&mut reopened, start()).unwrap();
+    let workspace = Mutex::new(reopened);
+    while run(&workspace, true).is_some() {}
+    let workspace = workspace.into_inner().unwrap();
+    let batch_runs: Vec<_> = ran
+        .iter()
+        .filter(|item| items.contains(item))
+        .copied()
+        .collect();
+    assert_eq!(batch_runs.len(), 4, "{batch_runs:?}");
+    assert_eq!(
+        batch_runs
+            .iter()
+            .filter(|item| **item == interrupted.item)
+            .count(),
+        2
+    );
+    let progress = progress(&workspace, &workspace.batch(batch.id).unwrap().unwrap()).unwrap();
+    assert_eq!(
+        progress,
+        Progress {
+            done: 3,
+            failed: 0,
+            open: 0
+        }
+    );
+    // The same batch again finds nothing left to queue.
+    let again = preview(&fixture.archive, &workspace, fixture.channel, &condition).unwrap();
+    assert_eq!(again.queueable, []);
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap()
+}

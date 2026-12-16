@@ -1,0 +1,322 @@
+//! Ordered channel rules that queue new items, and one-time batches that queue old ones. The
+//! `Downloads` row of the roadmap holds the decisions.
+//!
+//! An item that becomes [`Class::New`](crate::discovery::Class::New) while automation is on waits
+//! for [`apply`], which the monitor calls on every step. The first rule of the item's channel
+//! that matches decides it, once. A batch freezes its matching items when it starts and queues
+//! them all in one Workspace transaction, so a restart resumes it through the queue alone.
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+
+use crate::archive::{self, Archive, Channel, ChannelId, Item, ItemEntry, ItemId, SourceId, Tab};
+use crate::index::Workspace;
+use crate::library::fold;
+use crate::queue::{self, Job, Origin, Purpose, Result, State};
+use crate::youtube::download::Quality;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(transparent)]
+pub struct RuleId(#[cfg_attr(feature = "specta", specta(type = u32))] pub i64);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(transparent)]
+pub struct BatchId(#[cfg_attr(feature = "specta", specta(type = u32))] pub i64);
+
+/// Which items of a channel a rule or a batch takes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Condition {
+    /// The linked YouTube channels whose listings count. `None` takes every linked channel,
+    /// including ones linked later.
+    pub sources: Option<Vec<SourceId>>,
+    /// The tabs that list the item. Empty takes every tab.
+    pub kinds: Vec<Tab>,
+    /// The title contains at least one of these, folded as search folds. Empty takes every title.
+    pub words: Vec<String>,
+}
+
+/// Whether an item meets a condition, given what the listings have shown so far.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Match {
+    Yes,
+    No,
+    /// The condition names sources or kinds, and no tab has listed the item yet, as when only
+    /// the feed has.
+    Unknown,
+}
+
+impl Condition {
+    /// Whether `item` meets this condition. `listed` holds each linked source and tab whose
+    /// listing contains it.
+    pub fn check(&self, item: &Item, listed: &[(&SourceId, Tab)]) -> Match {
+        if !self.words.is_empty() {
+            let title = fold(&item.title);
+            if !self.words.iter().any(|word| title.contains(&fold(word))) {
+                return Match::No;
+            }
+        }
+        if self.sources.as_ref().is_some_and(Vec::is_empty) {
+            return Match::No;
+        }
+        if self.sources.is_none() && self.kinds.is_empty() {
+            return Match::Yes;
+        }
+        if listed.is_empty() {
+            return Match::Unknown;
+        }
+        let takes = |(source, tab): &(&SourceId, Tab)| {
+            self.sources
+                .as_ref()
+                .is_none_or(|sources| sources.contains(source))
+                && (self.kinds.is_empty() || self.kinds.contains(tab))
+        };
+        if listed.iter().any(takes) {
+            Match::Yes
+        } else {
+            Match::No
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Action {
+    Save(Quality),
+    /// Leaves the item alone, so later rules never see it.
+    Skip,
+}
+
+/// One rule of a channel. Rules earlier in the channel's list come first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rule {
+    pub id: RuleId,
+    pub condition: Condition,
+    pub action: Action,
+}
+
+/// A one-time save of the items that matched a condition when it started.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Batch {
+    pub id: BatchId,
+    pub channel: ChannelId,
+    pub condition: Condition,
+    pub quality: Quality,
+    pub created: Timestamp,
+    /// The items it queued, newest first.
+    pub items: Vec<ItemId>,
+}
+
+/// The first rule that decides `item`. `None` when an earlier rule cannot tell yet, so the item
+/// waits for a listing that says more. `Some(None)` when no rule matches.
+pub fn first_match<'a>(
+    rules: &'a [Rule],
+    item: &Item,
+    listed: &[(&SourceId, Tab)],
+) -> Option<Option<&'a Rule>> {
+    for rule in rules {
+        match rule.condition.check(item, listed) {
+            Match::Yes => return Some(Some(rule)),
+            Match::No => {}
+            Match::Unknown => return None,
+        }
+    }
+    Some(None)
+}
+
+/// Decides every new item that waits for its channel's rules, and queues the ones whose first
+/// matching rule saves them. Returns the jobs it queued. Call it only while automation is on.
+pub fn apply(archive: &Archive, workspace: &mut Workspace, now: Timestamp) -> Result<Vec<Job>> {
+    workspace.atomically(|workspace| decide(archive, workspace, now))
+}
+
+fn decide(archive: &Archive, workspace: &mut Workspace, now: Timestamp) -> Result<Vec<Job>> {
+    let catalog = archive.catalog();
+    let mut channels: HashMap<ChannelId, (Vec<Rule>, Listings)> = HashMap::new();
+    let mut queued = Vec::new();
+    for item in workspace.pending_discoveries()? {
+        let found = catalog.items.get(&item).and_then(|entry| {
+            let channel = catalog.channels.get(&entry.owner)?;
+            Some((entry, &channel.record))
+        });
+        let Some((entry, channel)) = found else {
+            workspace.settle_discovery(item)?;
+            continue;
+        };
+        let cached = match channels.entry(entry.owner) {
+            Entry::Occupied(known) => known.into_mut(),
+            Entry::Vacant(slot) => {
+                slot.insert((workspace.rules(entry.owner)?, Listings::index(channel)))
+            }
+        };
+        let (rules, listings) = &*cached;
+        let Some(decided) = first_match(rules, &entry.record, listings.get(&entry.record)) else {
+            continue;
+        };
+        if let Some(Rule {
+            id,
+            action: Action::Save(quality),
+            ..
+        }) = decided
+            && entry.record.versions().is_empty()
+        {
+            let origin = Origin::Rule(*id);
+            let job = queue::enqueue(workspace, item, Purpose::Media, *quality, origin, now)?;
+            if job.origin == Origin::Rule(*id) && job.state == State::Waiting {
+                queued.push(job);
+            }
+        }
+        workspace.settle_discovery(item)?;
+    }
+    Ok(queued)
+}
+
+/// What [`preview`] found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Preview {
+    /// Every item that matches, newest first.
+    pub matched: Vec<ItemId>,
+    /// The matched items that a batch would queue: without media and never queued.
+    pub queueable: Vec<ItemId>,
+}
+
+/// The items of `channel` that meet `condition` now, newest first.
+pub fn preview(
+    archive: &Archive,
+    workspace: &Workspace,
+    channel: ChannelId,
+    condition: &Condition,
+) -> Result<Preview> {
+    let catalog = archive.catalog();
+    let Some(record) = catalog.channels.get(&channel).map(|entry| &entry.record) else {
+        return Ok(Preview {
+            matched: Vec::new(),
+            queueable: Vec::new(),
+        });
+    };
+    let listings = Listings::index(record);
+    let mut entries: Vec<&ItemEntry> = catalog
+        .items
+        .values()
+        .filter(|entry| entry.owner == channel)
+        .filter(|entry| condition.check(&entry.record, listings.get(&entry.record)) == Match::Yes)
+        .collect();
+    archive::order::sort_newest_first(record, &mut entries, |entry| &entry.record);
+    let mut queueable = Vec::new();
+    for entry in &entries {
+        let id = entry.record.id();
+        if entry.record.versions().is_empty() && workspace.job(id, Purpose::Media)?.is_none() {
+            queueable.push(id);
+        }
+    }
+    Ok(Preview {
+        matched: entries.iter().map(|entry| entry.record.id()).collect(),
+        queueable,
+    })
+}
+
+/// Queues every item of `channel` that meets `condition`, has no media, and was never queued,
+/// newest first, in one Workspace transaction.
+pub fn start_batch(
+    archive: &Archive,
+    workspace: &mut Workspace,
+    channel: ChannelId,
+    condition: Condition,
+    quality: Quality,
+    now: Timestamp,
+) -> Result<(Batch, Vec<Job>)> {
+    let items = preview(archive, workspace, channel, &condition)?.queueable;
+    workspace.atomically(|workspace| {
+        let mut batch = Batch {
+            id: BatchId(0),
+            channel,
+            condition,
+            quality,
+            created: now,
+            items,
+        };
+        workspace.insert_batch(&mut batch)?;
+        let origin = Origin::Batch(batch.id);
+        let jobs = batch
+            .items
+            .iter()
+            .map(|item| queue::enqueue(workspace, *item, Purpose::Media, quality, origin, now))
+            .collect::<Result<_>>()?;
+        Ok((batch, jobs))
+    })
+}
+
+/// How far a batch got.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Progress {
+    pub done: u32,
+    /// Ended or cancelled.
+    pub failed: u32,
+    /// Waiting, running, or blocked.
+    pub open: u32,
+}
+
+pub fn progress(workspace: &Workspace, batch: &Batch) -> Result<Progress> {
+    let mut progress = Progress::default();
+    for item in &batch.items {
+        match workspace.job(*item, Purpose::Media)?.map(|job| job.state) {
+            Some(State::Done) => progress.done += 1,
+            Some(state) if state.is_open() => progress.open += 1,
+            _ => progress.failed += 1,
+        }
+    }
+    Ok(progress)
+}
+
+/// Cancels the batch's jobs that are not running, including retries of an item's chat or
+/// attachments alone, and returns them. Jobs that another origin took over stay.
+pub fn stop_batch(workspace: &mut Workspace, batch: &Batch) -> Result<Vec<Job>> {
+    workspace.atomically(|workspace| {
+        let mut cancelled = Vec::new();
+        for item in &batch.items {
+            for purpose in [Purpose::Media, Purpose::Attachments, Purpose::Chat] {
+                let owned = workspace
+                    .job(*item, purpose)?
+                    .is_some_and(|job| job.origin == Origin::Batch(batch.id));
+                if owned
+                    && let Some(job) = queue::cancel(workspace, *item, purpose)?
+                    && job.state == State::Cancelled
+                {
+                    cancelled.push(job);
+                }
+            }
+        }
+        Ok(cancelled)
+    })
+}
+
+/// Each linked source and tab whose listing contains an item, for every item of one channel.
+struct Listings<'a>(HashMap<&'a str, Vec<(&'a SourceId, Tab)>>);
+
+impl<'a> Listings<'a> {
+    fn index(channel: &'a Channel) -> Self {
+        let mut index: HashMap<&str, Vec<_>> = HashMap::new();
+        for order in channel.orders() {
+            for video in &order.videos {
+                index
+                    .entry(video.as_str())
+                    .or_default()
+                    .push((&order.source, order.tab));
+            }
+        }
+        Self(index)
+    }
+
+    fn get(&self, item: &Item) -> &[(&'a SourceId, Tab)] {
+        item.source()
+            .and_then(|video| self.0.get(video.id.as_str()))
+            .map_or(&[], Vec::as_slice)
+    }
+}

@@ -295,3 +295,89 @@ fn a_restart_polls_once_and_sweeps_only_when_the_feed_has_a_gap() {
     assert_eq!(harness.browsed(from), 1);
     assert_eq!(harness.class("gap0"), Some(Class::New));
 }
+
+#[test]
+fn a_rule_registered_during_the_first_scan_runs_one_new_item_once() {
+    use crate::queue::{self, NoAccount, Origin, Purpose};
+    use crate::rules::{Action, Condition, Rule, RuleId};
+    use crate::youtube::download::Quality;
+
+    let mut harness = Harness::new(subscribed_channel());
+    let channel = lock(&harness.workspace).subscribed_channels().unwrap();
+    let channel = *channel.first().unwrap();
+    lock(&harness.workspace).set_automation(true).unwrap();
+    harness.run(start() + SignedDuration::from_secs(40));
+    assert!(
+        !lock(&harness.workspace)
+            .is_source_scanned(&SourceId::youtube("UCfakefakefakefakefake00"))
+            .unwrap()
+    );
+
+    let mut rules = vec![
+        Rule {
+            id: RuleId(0),
+            condition: Condition {
+                words: vec!["upload".into()],
+                ..Condition::default()
+            },
+            action: Action::Save(Quality::Audio),
+        },
+        Rule {
+            id: RuleId(0),
+            condition: Condition::default(),
+            action: Action::Save(Quality::Best),
+        },
+    ];
+    lock(&harness.workspace)
+        .set_rules(channel, &mut rules)
+        .unwrap();
+    harness
+        .youtube
+        .feed
+        .insert(0, ("upload", "2030-01-01T00:01:00Z"));
+    harness.run(start() + hours(26));
+
+    let job = |harness: &Harness, video: &str| {
+        let item = lock(&harness.archive)
+            .catalog()
+            .item_by_source(&SourceId::youtube(video))
+            .unwrap();
+        lock(&harness.workspace).job(item, Purpose::Media).unwrap()
+    };
+    assert_eq!(job(&harness, "old1"), None);
+    assert_eq!(job(&harness, "frame1"), None);
+    let queued = job(&harness, "upload").unwrap();
+    assert_eq!(queued.origin, Origin::Rule(rules[0].id));
+    assert_eq!(queued.quality, Quality::Audio);
+
+    let backoff = Mutex::new(Backoff::default());
+    let mut runs = 0;
+    let mut run = |workspace: &Mutex<Workspace>, now: Timestamp| {
+        queue::run_next(
+            workspace,
+            &backoff,
+            &NoAccount,
+            || now,
+            |_| {
+                runs += 1;
+                Some(queue::Outcome::Done)
+            },
+        )
+        .unwrap()
+    };
+    assert!(matches!(
+        run(&harness.workspace, harness.now),
+        queue::Next::Ran(_)
+    ));
+
+    // After a restart the item is found again and stays done.
+    harness.monitor = Monitor::new(Mode::Foreground);
+    harness.now = start() + hours(50);
+    harness.run(start() + hours(51));
+    assert!(matches!(
+        run(&harness.workspace, harness.now),
+        queue::Next::Idle
+    ));
+    assert_eq!(runs, 1);
+    assert_eq!(job(&harness, "upload").unwrap().round, 1);
+}

@@ -12,6 +12,8 @@ import {
 } from "solid-js";
 import type { ChannelId, ScanEventDto } from "../desktop/bindings";
 import { createDownloads } from "../downloads/downloads";
+import { DownloadsScreen } from "../downloads/downloads-screen";
+import type { PlansSource } from "../downloads/plans";
 import type { DownloadsSource } from "../downloads/source";
 import { ImportScreen } from "../import/import-screen";
 import type { ImportSource } from "../import/import-source";
@@ -37,11 +39,13 @@ type Route =
   | { kind: "channel"; id: ChannelId }
   | { kind: "import" }
   | { kind: "library" }
+  | { kind: "downloads" }
   | { kind: "settings" };
 function routeFromHash(initial?: ChannelId): Route {
   const hash = location.hash;
   if (hash === "#import") return { kind: "import" };
   if (hash === "#library") return { kind: "library" };
+  if (hash === "#downloads") return { kind: "downloads" };
   if (hash === "#settings") return { kind: "settings" };
   const id = hash ? hash.match(/^#channel\/([\w-]+)$/)?.[1] : initial;
   return id ? { kind: "channel", id } : { kind: "channels" };
@@ -79,6 +83,7 @@ export function ChannelsApp(props: {
   imports: ImportSource;
   library: LibrarySource;
   downloads: DownloadsSource;
+  plans: PlansSource;
   ytDlpSource: YtDlpSource;
   initialChannel?: ChannelId;
 }) {
@@ -88,6 +93,7 @@ export function ChannelsApp(props: {
   const [importActive, setImportActive] = createSignal(false);
   const [automation, setAutomation] = createSignal(false);
   const [problem, setProblem] = createSignal<string>();
+  const [saves, setSaves] = createSignal(0);
   const [byChannel, setScans] = createStore<Record<string, ChannelScans>>({});
   const scans = createMemo(() =>
     Object.fromEntries(Object.entries(byChannel).map(([id, channel]) => [id, aggregate(channel)])),
@@ -104,7 +110,10 @@ export function ChannelsApp(props: {
   const fail = (error: unknown) => setProblem(String(error));
   const downloads = createDownloads({
     source: () => props.downloads,
-    onSaved: () => reload(),
+    onSaved: () => {
+      setSaves((count) => count + 1);
+      reload();
+    },
     onError: fail,
   });
   const ytDlp = createYtDlp({ source: () => props.ytDlpSource });
@@ -179,6 +188,9 @@ export function ChannelsApp(props: {
     };
   });
   const add = () => setRegistering(true);
+  const toggleAutomation = () => {
+    void props.channels.setAutomation(!automation()).then(setAutomation).catch(fail);
+  };
   return (
     <>
       <Shell
@@ -230,6 +242,12 @@ export function ChannelsApp(props: {
               href="#library"
               current={route().kind === "library"}
             />
+            <NavItem
+              label="다운로드"
+              icon="download"
+              href="#downloads"
+              current={route().kind === "downloads"}
+            />
             <NavSection label="채널" href="#channels">
               <Errored fallback={() => null}>
                 <Loading fallback={null}>
@@ -254,6 +272,14 @@ export function ChannelsApp(props: {
       >
         <Show when={route().kind === "library"}>
           <LibraryScreen source={props.library} />
+        </Show>
+        <Show when={route().kind === "downloads"}>
+          <DownloadsScreen
+            source={props.plans}
+            automation={automation()}
+            onAutomation={toggleAutomation}
+            revision={saves()}
+          />
         </Show>
         <Show when={route().kind === "settings"}>
           <SettingsScreen ytDlp={ytDlp} />
@@ -300,12 +326,7 @@ export function ChannelsApp(props: {
                             channel={channel()}
                             scan={scans()[id]}
                             automation={automation()}
-                            onAutomation={() => {
-                              void props.channels
-                                .setAutomation(!automation())
-                                .then(setAutomation)
-                                .catch(fail);
-                            }}
+                            onAutomation={toggleAutomation}
                             onVisit={visit}
                           />
                         )}

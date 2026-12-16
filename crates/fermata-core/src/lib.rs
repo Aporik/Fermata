@@ -9,6 +9,7 @@ pub mod library;
 pub mod monitor;
 mod process;
 pub mod queue;
+pub mod rules;
 pub mod youtube;
 
 use serde::{Deserialize, Serialize};
