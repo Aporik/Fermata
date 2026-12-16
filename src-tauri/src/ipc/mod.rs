@@ -2,7 +2,7 @@ mod channel;
 
 use tauri_specta::{Builder, ErrorHandlingMode, collect_commands};
 
-use crate::{background, channels, library, media, rules, tools, workspace, youtube};
+use crate::{account, background, channels, library, media, rules, tools, workspace, youtube};
 
 pub fn builder() -> Builder<tauri::Wry> {
     Builder::new()
@@ -49,6 +49,14 @@ pub fn builder() -> Builder<tauri::Wry> {
             tools::roll_back_yt_dlp,
             tools::open_yt_dlp_release,
             tools::subscribe_yt_dlp_events,
+            account::account_status,
+            account::subscribe_account_events,
+            account::sign_in,
+            account::import_cookie_file,
+            account::sign_out,
+            account::check_account,
+            account::list_youtube_channels,
+            account::choose_youtube_channel,
         ])
         .error_handling(ErrorHandlingMode::Throw)
 }

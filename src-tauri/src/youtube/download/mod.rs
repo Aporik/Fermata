@@ -20,6 +20,7 @@ use specta::Type;
 use tauri::State;
 use tauri::ipc::Channel as Events;
 
+use crate::account::Account;
 use crate::background::Background;
 use crate::media::{Library, Opened, lock};
 use crate::tools::YtDlp;
@@ -174,6 +175,7 @@ impl Downloads {
         self: &Arc<Self>,
         library: &Arc<Library>,
         yt_dlp: &Arc<YtDlp>,
+        account: &Arc<Account>,
         job: &Job,
     ) -> Option<Outcome> {
         let item = job.item;
@@ -198,6 +200,7 @@ impl Downloads {
         let (purpose, quality) = (job.purpose, job.quality);
         let token = cancel.clone();
         let tool = yt_dlp.clone();
+        let account = account.clone();
         let started = library.jobs.spawn(cancel, move || {
             let started = Instant::now();
             // What the saved version left out, once it is saved.
@@ -206,6 +209,7 @@ impl Downloads {
                 running.downloader.run(
                     &running.archive,
                     &running.workspace,
+                    &account.owner,
                     item,
                     job,
                     &token,

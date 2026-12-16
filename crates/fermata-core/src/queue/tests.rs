@@ -238,6 +238,42 @@ fn not_ready_waits_for_the_scheduled_start_then_checks_hourly_for_7_days() {
 }
 
 #[test]
+fn a_bot_check_backs_off_like_a_rate_limit() {
+    let mut queue = Queue::new();
+    queue.enqueue(item(3), Origin::User);
+    let mut checks = 1;
+    queue.run(start() + hours(2), |_| {
+        if checks > 0 {
+            checks -= 1;
+            failed(FailureReason::BotCheck)
+        } else {
+            Outcome::Done
+        }
+    });
+    assert_eq!(
+        queue.ran,
+        [start(), start() + SignedDuration::from_mins(15)]
+    );
+    let job = queue.job(item(3));
+    assert_eq!((job.state, job.attempts), (State::Done, 1));
+}
+
+#[test]
+fn expired_cookies_wait_for_a_new_sign_in_while_still_signed_in() {
+    let mut queue = Queue::new();
+    queue.account.signed_in.store(true, Ordering::Relaxed);
+    queue.enqueue(item(6), Origin::User);
+    queue.run(start() + hours(1), |_| failed(FailureReason::Expired));
+    let job = queue.job(item(6));
+    assert_eq!((job.state, job.attempts), (State::Blocked, 0));
+
+    queue.account.session.store(1, Ordering::Relaxed);
+    account_changed(&mut lock(&queue.workspace), &queue.account, queue.now).unwrap();
+    queue.run(queue.now, |_| Outcome::Done);
+    assert_eq!(queue.job(item(6)).state, State::Done);
+}
+
+#[test]
 fn sign_in_waits_for_the_account_and_a_member_check_ends_the_job() {
     let mut queue = Queue::new();
     queue.enqueue(item(6), Origin::User);

@@ -10,6 +10,8 @@ import {
   Show,
   useContext,
 } from "solid-js";
+import { AccountScreen } from "../account/account-screen";
+import type { AccountSource } from "../account/source";
 import type { ChannelId, ScanEventDto } from "../desktop/bindings";
 import { createDownloads } from "../downloads/downloads";
 import { DownloadsScreen } from "../downloads/downloads-screen";
@@ -40,13 +42,15 @@ type Route =
   | { kind: "import" }
   | { kind: "library" }
   | { kind: "downloads" }
-  | { kind: "settings" };
+  | { kind: "settings" }
+  | { kind: "account" };
 function routeFromHash(initial?: ChannelId): Route {
   const hash = location.hash;
   if (hash === "#import") return { kind: "import" };
   if (hash === "#library") return { kind: "library" };
   if (hash === "#downloads") return { kind: "downloads" };
   if (hash === "#settings") return { kind: "settings" };
+  if (hash === "#account") return { kind: "account" };
   const id = hash ? hash.match(/^#channel\/([\w-]+)$/)?.[1] : initial;
   return id ? { kind: "channel", id } : { kind: "channels" };
 }
@@ -85,6 +89,7 @@ export function ChannelsApp(props: {
   downloads: DownloadsSource;
   plans: PlansSource;
   ytDlpSource: YtDlpSource;
+  account: AccountSource;
   initialChannel?: ChannelId;
 }) {
   const connection = useContext(ArchiveConnected);
@@ -221,6 +226,12 @@ export function ChannelsApp(props: {
               </Alert>
             </Show>
             <NavItem
+              label="YouTube 계정"
+              icon="youtube"
+              href="#account"
+              current={route().kind === "account"}
+            />
+            <NavItem
               label="파일 가져오기"
               icon="folder"
               href="#import"
@@ -283,6 +294,9 @@ export function ChannelsApp(props: {
         </Show>
         <Show when={route().kind === "settings"}>
           <SettingsScreen ytDlp={ytDlp} />
+        </Show>
+        <Show when={route().kind === "account"}>
+          <AccountScreen source={props.account} />
         </Show>
         <Show when={route().kind === "channels" || route().kind === "channel"}>
           <Panel>

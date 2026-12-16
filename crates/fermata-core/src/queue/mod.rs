@@ -45,7 +45,7 @@ const OTHER_WINDOW: SignedDuration = SignedDuration::from_hours(72);
 const NOT_READY_EVERY: SignedDuration = SignedDuration::from_hours(1);
 const NOT_READY_WINDOW: SignedDuration = SignedDuration::from_hours(7 * 24);
 
-/// The account that signed-in jobs use. P11 implements it. Until then [`NoAccount`] stands in.
+/// The account that signed-in jobs use.
 ///
 /// A job that fails as sign-in required waits while no account is signed in, and runs again once
 /// [`Account::session`] changes and [`account_changed`] is called.
@@ -55,7 +55,9 @@ pub trait Account: Send + Sync {
     fn session(&self) -> u64;
 }
 
-pub struct NoAccount;
+/// Stands in for the account where a failure is recorded without a save, as for an attachment or
+/// chat replay that retries alone, and in tests.
+pub(crate) struct NoAccount;
 
 impl Account for NoAccount {
     fn signed_in(&self) -> bool {
@@ -164,8 +166,10 @@ impl From<FailureReason> for Failure {
         match reason {
             FailureReason::MissingTool | FailureReason::NotYoutube => Self::Unsupported,
             FailureReason::NotReady => Self::NotReady,
-            FailureReason::Limited | FailureReason::ChatLimited => Self::Limited,
-            FailureReason::SignInRequired => Self::SignInRequired,
+            FailureReason::Limited | FailureReason::BotCheck | FailureReason::ChatLimited => {
+                Self::Limited
+            }
+            FailureReason::SignInRequired | FailureReason::Expired => Self::SignInRequired,
             FailureReason::Unavailable | FailureReason::NoChatReplay => Self::Unavailable,
             FailureReason::Outdated => Self::Outdated,
             FailureReason::AlreadySaving
@@ -433,7 +437,7 @@ pub fn run_next(
     let now = clock();
     match outcome {
         Outcome::Failed {
-            reason: FailureReason::Limited,
+            reason: FailureReason::Limited | FailureReason::BotCheck,
             ..
         } => {
             lock(backoff).throttled(now);
@@ -509,7 +513,10 @@ fn finish(
                     .unwrap_or(now + NOT_READY_EVERY)
             })
         }
-        Failure::SignInRequired if account.signed_in() => {
+        // Expired cookies wait for a new sign-in even while the account still looks signed in.
+        Failure::SignInRequired
+            if account.signed_in() && outcome_reason != Some(FailureReason::Expired) =>
+        {
             job.failure = Some(Failure::NotEntitled);
             None
         }

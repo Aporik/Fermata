@@ -38,8 +38,6 @@ const VERSION_TIMEOUT: Duration = Duration::from_secs(60);
 /// Skips a stream that is live, scheduled, or still being processed after it ended.
 const NOT_READY: &str = "live_status!=is_live & live_status!=is_upcoming & live_status!=post_live";
 
-/// The bundled programs that a save runs beside yt-dlp, which each save names. yt-dlp finds
-/// `ffmpeg` and `ffprobe` in `folder`.
 /// What one run of yt-dlp saves besides captions and the thumbnail.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Fetch {
@@ -50,6 +48,16 @@ pub(super) enum Fetch {
     Attachments,
 }
 
+/// What a signed-in run passes to yt-dlp.
+#[derive(Clone, Copy)]
+pub(super) struct SignedIn<'a> {
+    pub cookies: &'a Path,
+    /// The channel the account acts as, which yt-dlp otherwise reads from the page.
+    pub data_sync_id: Option<&'a str>,
+}
+
+/// The bundled programs that a save runs beside yt-dlp, which each save names. yt-dlp finds
+/// `ffmpeg` and `ffprobe` in `folder`.
 #[derive(Clone, Debug)]
 pub(super) struct Programs {
     deno: PathBuf,
@@ -77,7 +85,9 @@ impl Programs {
     }
 
     /// Starts saving what `fetch` names from `url` into `work`. yt-dlp reads no configuration,
-    /// plugins, cookies, or programs of its own, and writes nothing outside `work` and `temp`.
+    /// plugins, browser cookies, or programs of its own, and writes nothing outside `work` and
+    /// `temp`. It reads and rewrites the signed-in cookie file when given, and runs without
+    /// cookies otherwise.
     ///
     /// yt-dlp's Windows build unpacks itself into `temp` and leaves that copy behind when it is
     /// stopped, so `temp` should be removed after it exits.
@@ -88,6 +98,7 @@ impl Programs {
         fetch: Fetch,
         work: &Path,
         temp: &Path,
+        account: Option<SignedIn<'_>>,
     ) -> Result<Running, DownloadError> {
         let mut deno = OsString::from("deno:");
         deno.push(&self.deno);
@@ -97,6 +108,19 @@ impl Programs {
             command = crate::process::command(&self.deno);
             command.args(["run", "--allow-all", "--quiet"]).arg(fake);
         }
+        match account {
+            Some(account) => {
+                command.arg("--cookies").arg(account.cookies);
+                if let Some(id) = account.data_sync_id {
+                    command
+                        .arg("--extractor-args")
+                        .arg(format!("youtube:data_sync_id={id}"));
+                }
+            }
+            None => {
+                command.arg("--no-cookies");
+            }
+        }
         command
             .args([
                 "--ignore-config",
@@ -104,7 +128,7 @@ impl Programs {
                 "--no-remote-components",
             ])
             .args(["--no-update", "--no-cache-dir"])
-            .args(["--no-cookies", "--no-cookies-from-browser"])
+            .arg("--no-cookies-from-browser")
             .args(["--no-js-runtimes", "--js-runtimes"])
             .arg(deno)
             .arg("--ffmpeg-location")
@@ -294,18 +318,24 @@ fn bytes(value: &str) -> Option<u64> {
     (bytes.is_finite() && (0.0..u64::MAX as f64).contains(&bytes)).then_some(bytes as u64)
 }
 
+/// yt-dlp warns with this when the cookies it was given stopped working during the run.
+const EXPIRED: &str = "cookies are no longer valid";
+
 /// Phrases in yt-dlp's errors, compared in lowercase. The first rule that matches wins, so a
 /// bot check, whose message also asks to sign in, never reads as a sign-in requirement.
 const RULES: [(Failure, &[&str]); 10] = [
     (
-        Failure::Limited,
+        Failure::BotCheck,
         &[
             "confirm you're not a bot",
             "confirm you\u{2019}re not a bot",
             "captcha",
         ],
     ),
-    (Failure::Limited, &["http error 429", "too many requests"]),
+    (
+        Failure::RateLimited,
+        &["http error 429", "too many requests", "rate-limited"],
+    ),
     (
         Failure::SignInRequired,
         &[
@@ -369,16 +399,21 @@ fn rule(text: &str) -> Option<Failure> {
 
 /// Classifies yt-dlp's stderr from its `ERROR:` lines, or from all of it when it has none, such
 /// as after a crash. Warnings often mention extraction problems that did not stop the save. A
-/// 403 in the middle of a download, a timeout, or anything unknown may pass on a retry.
+/// 403 in the middle of a download, a timeout, or anything unknown may pass on a retry. A run
+/// whose cookies stopped working failed because of it, unless YouTube limited it.
 pub(super) fn classify(errors: &str) -> Failure {
     let lower = errors.to_lowercase();
     let error_lines: Vec<&str> = lower.lines().filter(|line| is_error(line)).collect();
     let text = if error_lines.is_empty() {
-        lower
+        lower.clone()
     } else {
         error_lines.join("\n")
     };
-    rule(&text).unwrap_or(Failure::Transient)
+    match rule(&text) {
+        Some(failure @ (Failure::BotCheck | Failure::RateLimited)) => failure,
+        _ if lower.contains(EXPIRED) => Failure::Expired,
+        failure => failure.unwrap_or(Failure::Transient),
+    }
 }
 
 /// Whether a lowercase stderr line is one of yt-dlp's errors rather than a warning or a retry.
@@ -468,7 +503,7 @@ pub(super) struct Running {
 pub(super) enum Event {
     Line(String),
     /// stderr reported a bot check or a request limit. Further requests would make it worse.
-    Limited(String),
+    Limited(Failure, String),
     Idle,
     Ended,
 }
@@ -551,9 +586,12 @@ fn read_stderr(stderr: impl Read + Send + 'static, send: Sender<Event>) -> JoinH
         let mut limited = false;
         lines(stderr, |line| {
             let lower = line.to_lowercase();
-            if !limited && is_error(&lower) && rule(&lower) == Some(Failure::Limited) {
+            if !limited
+                && is_error(&lower)
+                && let Some(failure @ (Failure::BotCheck | Failure::RateLimited)) = rule(&lower)
+            {
                 limited = true;
-                let _ = send.send(Event::Limited(line.trim().to_owned()));
+                let _ = send.send(Event::Limited(failure, line.trim().to_owned()));
             }
             kept.push_str(&line);
             kept.push('\n');
@@ -623,11 +661,31 @@ mod tests {
         let cases = [
             (
                 "ERROR: [youtube] abc: Sign in to confirm you\u{2019}re not a bot. Use --cookies",
-                Failure::Limited,
+                Failure::BotCheck,
             ),
             (
                 "ERROR: unable to download webpage: HTTP Error 429: Too Many Requests",
-                Failure::Limited,
+                Failure::RateLimited,
+            ),
+            (
+                "ERROR: [youtube] abc: This content isn't available, try again later. The current \
+                 session has been rate-limited by YouTube for up to an hour.",
+                Failure::RateLimited,
+            ),
+            (
+                "ERROR: [youtube] abc: requiring a captcha challenge before playback",
+                Failure::BotCheck,
+            ),
+            (
+                "WARNING: [youtube] The provided YouTube account cookies are no longer valid. \
+                 They have likely been rotated in the browser as a security measure.\n\
+                 ERROR: [youtube] abc: Join this channel to get access to members-only content",
+                Failure::Expired,
+            ),
+            (
+                "WARNING: [youtube] The provided YouTube account cookies are no longer valid.\n\
+                 ERROR: unable to download webpage: HTTP Error 429: Too Many Requests",
+                Failure::RateLimited,
             ),
             (
                 "ERROR: [youtube] abc: Join this channel to get access to members-only content",

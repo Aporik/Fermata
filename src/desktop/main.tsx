@@ -1,4 +1,5 @@
 import { Channel, convertFileSrc } from "@tauri-apps/api/core";
+import type { AccountSource } from "../account/source";
 import { ChannelsApp } from "../channels/channels-app";
 import type { ChannelsSource } from "../channels/source";
 import type { PlansSource } from "../downloads/plans";
@@ -11,6 +12,7 @@ import type { YtDlpSource } from "../settings/source";
 import { ConfirmDialog } from "../ui/components/dialog";
 import { mount } from "../ui/mount";
 import {
+  type AccountDto,
   commands,
   type DownloadEventDto,
   type EntryStatus,
@@ -123,6 +125,48 @@ const ytDlpSource: YtDlpSource = {
   },
 };
 
+const accountListeners = new Set<(account: AccountDto) => void>();
+let accountEvents: Promise<null> | undefined;
+
+const account: AccountSource = {
+  status: commands.accountStatus,
+  subscribe: async (listener) => {
+    accountListeners.add(listener);
+    // One channel serves every subscriber, so revisiting the screen adds no listener in the app.
+    accountEvents ??= (() => {
+      const channel = new Channel<AccountDto>();
+      channel.onmessage = (next) => {
+        for (const notify of accountListeners) notify(next);
+      };
+      return commands.subscribeAccountEvents(channel).catch((error: unknown) => {
+        accountEvents = undefined;
+        throw error;
+      });
+    })();
+    try {
+      await accountEvents;
+    } catch (error) {
+      accountListeners.delete(listener);
+      throw error;
+    }
+    return () => {
+      accountListeners.delete(listener);
+    };
+  },
+  signIn: async () => {
+    await commands.signIn();
+  },
+  importFile: commands.importCookieFile,
+  signOut: async () => {
+    await commands.signOut();
+  },
+  check: commands.checkAccount,
+  channels: commands.listYoutubeChannels,
+  choose: async (pageId) => {
+    await commands.chooseYoutubeChannel(pageId);
+  },
+};
+
 mount(() => (
   <>
     <FirstRun source={archive}>
@@ -133,6 +177,7 @@ mount(() => (
         downloads={downloads}
         plans={plans}
         ytDlpSource={ytDlpSource}
+        account={account}
       />
     </FirstRun>
     <ConfirmDialog />

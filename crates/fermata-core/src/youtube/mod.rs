@@ -1,3 +1,4 @@
+pub mod account;
 mod backoff;
 pub mod catalog;
 pub mod chat;

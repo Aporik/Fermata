@@ -9,7 +9,6 @@ use tauri::{AppHandle, Url, WebviewUrl, WebviewWindowBuilder, Wry};
 
 /// tauri names the WebView2 profile after this identifier in hex, so the profile lives in
 /// `EBWebView/WV2Profile_796f7574756265000000000000000000` inside the WebView2 data folder.
-#[cfg_attr(test, expect(dead_code, reason = "only the app opens windows"))]
 pub const PROFILE: [u8; 16] = *b"youtube\0\0\0\0\0\0\0\0\0";
 
 /// The page that YouTube's own Sign in button opens.
@@ -26,7 +25,6 @@ static GOOGLE_DOMAINS: LazyLock<HashSet<&str>> = LazyLock::new(|| {
 
 /// Starts a window on the profile that opens only https Google and YouTube pages. It never opens
 /// new windows, downloads files, or shows devtools, and has no IPC.
-#[cfg_attr(test, expect(dead_code, reason = "only the app opens windows"))]
 pub fn window<'a>(
     app: &'a AppHandle,
     label: &str,
@@ -41,7 +39,6 @@ pub fn window<'a>(
 }
 
 /// Opens Google's sign-in page for YouTube.
-#[cfg_attr(test, expect(dead_code, reason = "only the app opens windows"))]
 pub fn sign_in_window<'a>(
     app: &'a AppHandle,
     label: &str,
@@ -81,7 +78,6 @@ pub fn allowed(url: &Url) -> bool {
 }
 
 /// Whether `url` is a YouTube page, where signing in ends.
-#[cfg_attr(test, expect(dead_code, reason = "only the app opens windows"))]
 pub fn is_youtube(url: &Url) -> bool {
     url.scheme() == "https"
         && url

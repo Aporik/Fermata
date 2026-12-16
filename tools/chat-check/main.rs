@@ -19,6 +19,7 @@ use std::time::Instant;
 use fermata_core::archive::{Archive, Channel, Item, SourceId};
 use fermata_core::import::Cancel;
 use fermata_core::index::Workspace;
+use fermata_core::youtube::account::SignedOut;
 use fermata_core::youtube::chat;
 use fermata_core::youtube::download::{Downloader, Job, Status};
 use serde_json::Value;
@@ -58,6 +59,7 @@ fn run(root: &Path, video: &str) -> Result {
     let status = downloader.run(
         &archive,
         &workspace,
+        &SignedOut,
         item.id(),
         Job::Chat,
         &Cancel::default(),

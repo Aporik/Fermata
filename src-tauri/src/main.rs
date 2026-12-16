@@ -36,6 +36,7 @@ fn main() {
                 home.yt_dlp_folder(),
                 &tools::bundled_folder(),
             ));
+            account::start(app.handle(), home.account());
             let launcher = workspace::Launcher::start(app.handle(), home);
             app.manage(launcher);
             tray::install(app.handle())?;
