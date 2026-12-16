@@ -49,7 +49,7 @@ fn run(root: &Path, video: &str) -> Result {
     let _ = archive.create_item(channel.id(), &item, None, &[], &mut workspace)?;
     let archive = Mutex::new(archive);
     let workspace = Mutex::new(workspace);
-    let downloader = Downloader::in_folder(&tools)?;
+    let downloader = Downloader::in_folder(&tools, &root.join("workspace.temp"))?;
 
     for (quality, cancel_early) in [
         (Quality::Height(360), false),

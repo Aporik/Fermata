@@ -109,7 +109,8 @@ impl Fixture {
             .unwrap();
         let fake = dir.path().join("fake-yt-dlp.js");
         fs::write(&fake, FAKE).unwrap();
-        let mut downloader = Downloader::in_folder(&crate::test_tools()).unwrap();
+        let mut downloader =
+            Downloader::in_folder(&crate::test_tools(), &dir.path().join("temp")).unwrap();
         downloader.programs.fake = Some(fake);
         Self {
             downloader,
@@ -262,7 +263,10 @@ fn cancelling_stops_yt_dlp_and_removes_its_files() {
     assert_eq!(fixture.record(), before);
     assert_eq!(fixture.staging(), Vec::<String>::new());
     let temp = PathBuf::from(fs::read_to_string(fixture.dir.path().join("temp.txt")).unwrap());
-    assert_ne!(temp, env::temp_dir());
+    assert_eq!(
+        temp.parent(),
+        Some(fixture.dir.path().join("temp").as_path())
+    );
     assert!(!temp.exists(), "{}", temp.display());
 }
 

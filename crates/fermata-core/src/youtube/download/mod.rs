@@ -3,7 +3,8 @@
 //! [`Downloader::run`] runs yt-dlp in its own folder under the Archive's `staging/`, then
 //! publishes the media and its sidecars with [`Archive::add_download`]. Cancelling or failing
 //! removes that folder and the staged files, and leaves the item and its earlier versions as
-//! they were.
+//! they were. Failing to publish removes the finished media too, which is safe only because it
+//! can be fetched again.
 
 mod info;
 #[cfg(test)]
@@ -11,7 +12,6 @@ mod tests;
 mod ytdlp;
 
 use std::collections::HashSet;
-use std::env;
 use std::fmt;
 use std::fs;
 use std::io;
@@ -170,6 +170,8 @@ pub enum Status {
 /// Runs saves, one at a time for each item.
 pub struct Downloader {
     programs: Programs,
+    /// Holds a temporary folder for each save, outside the Archive.
+    temp: PathBuf,
     active: Mutex<HashSet<ItemId>>,
     /// Replaces the watch page URL, so tests can run a fake yt-dlp.
     #[cfg(test)]
@@ -178,9 +180,11 @@ pub struct Downloader {
 
 impl Downloader {
     /// Finds the bundled yt-dlp, Deno, `ffmpeg`, and `ffprobe` in `folder`. Never looks in `PATH`.
-    pub fn in_folder(folder: &Path) -> Result<Self, DownloadError> {
+    /// Each save gets its own temporary folder in `temp`, which it creates and removes.
+    pub fn in_folder(folder: &Path, temp: &Path) -> Result<Self, DownloadError> {
         Ok(Self {
             programs: Programs::in_folder(folder)?,
+            temp: temp.to_owned(),
             active: Mutex::default(),
             #[cfg(test)]
             url: None,
@@ -231,7 +235,7 @@ impl Downloader {
                 .map_err(DownloadError::Archive)?;
             (video, media)
         };
-        let mut staged = Staged::new(&media)?;
+        let mut staged = Staged::new(&media, &self.temp)?;
 
         let Some(formats) = self.download(&video, quality, &staged, cancel, report)? else {
             return Ok(false);
@@ -535,12 +539,12 @@ struct Staged {
 }
 
 impl Staged {
-    fn new(media: &StagedMedia) -> Result<Self, DownloadError> {
+    fn new(media: &StagedMedia, temp: &Path) -> Result<Self, DownloadError> {
         let work = media.work_folder();
         fs::create_dir(&work).map_err(io_error(&work))?;
         let staged = Self {
             work,
-            temp: env::temp_dir().join(format!("fermata-{}", media.version().id)),
+            temp: temp.join(media.version().id.to_string()),
             files: vec![media.path().to_owned()],
         };
         fs::create_dir_all(&staged.temp).map_err(io_error(&staged.temp))?;
