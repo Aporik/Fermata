@@ -42,7 +42,7 @@ description = "Regenerate TypeScript bindings from the Rust commands"
 run = "node tools/dev/run.mjs cargo nextest run --locked -p fermata --run-ignored only regenerate_bindings"
 
 [tasks.build]
-description = "Build the release executable without an installer"
+description = "Build the release executable and its Windows installer"
 run = "node tools/dev/run.mjs build"
 
 [tasks.check]

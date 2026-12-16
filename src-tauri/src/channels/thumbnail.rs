@@ -21,11 +21,9 @@ pub fn handle(
 ) {
     let app = ctx.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let opened = app.state::<Opened>();
-        let image = opened
-            .as_deref()
-            .ok()
-            .and_then(|library| resolve(library, request.uri().path()));
+        let image = app
+            .try_state::<Opened>()
+            .and_then(|opened| resolve(opened.as_deref().ok()?, request.uri().path()));
         let response = match image {
             Some((bytes, mime)) => Response::builder()
                 .header("Content-Type", mime)

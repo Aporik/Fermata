@@ -84,7 +84,7 @@ switch (command) {
   }
   case "build": {
     const { run } = await import("@tauri-apps/cli");
-    await run(["build", "--no-bundle", ...args]);
+    await run(["build", ...args]);
     break;
   }
   default:
