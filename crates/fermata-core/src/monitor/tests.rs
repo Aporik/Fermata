@@ -102,7 +102,6 @@ fn hours(n: i64) -> SignedDuration {
 }
 
 struct Harness {
-    _dir: tempfile::TempDir,
     archive: Mutex<Archive>,
     workspace: Mutex<Workspace>,
     backoff: Mutex<Backoff>,
@@ -111,6 +110,8 @@ struct Harness {
     now: Timestamp,
     /// When each request was sent.
     sent: Vec<Timestamp>,
+    /// Last, so the files inside close before it goes.
+    _dir: tempfile::TempDir,
 }
 
 impl Harness {

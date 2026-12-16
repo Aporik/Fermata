@@ -31,7 +31,6 @@ impl Account for Fake {
 
 /// A queue with a fake clock that answers every attempt with whatever `youtube` says.
 struct Queue {
-    _dir: tempfile::TempDir,
     workspace: Mutex<Workspace>,
     backoff: Mutex<Backoff>,
     account: Fake,
@@ -40,6 +39,8 @@ struct Queue {
     took: SignedDuration,
     /// When each attempt started.
     ran: Vec<Timestamp>,
+    /// Last, so the files inside close before it goes.
+    _dir: tempfile::TempDir,
 }
 
 impl Queue {
