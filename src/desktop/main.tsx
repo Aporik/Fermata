@@ -2,6 +2,7 @@ import { Channel, convertFileSrc } from "@tauri-apps/api/core";
 import { ChannelsApp } from "../channels/channels-app";
 import type { ChannelsSource } from "../channels/source";
 import type { ImportSource } from "../import/import-source";
+import type { LibrarySource } from "../library/source";
 import { FirstRun } from "../onboarding/first-run";
 import type { ArchiveSource } from "../onboarding/source";
 import { mount } from "../ui/mount";
@@ -50,6 +51,15 @@ const channels: ChannelsSource = {
   openItem: (item) => source.open(item),
 };
 
+const library: LibrarySource = {
+  search: commands.searchLibrary,
+  open: (item) => source.open(item),
+  reveal: async (item) => {
+    await commands.revealItem(item);
+  },
+  thumbnailUrl: (item) => (item.hasThumbnail ? convertFileSrc(item.id, "thumb") : undefined),
+};
+
 const archive: ArchiveSource = {
   status: commands.archiveStatus,
   pick: commands.pickArchiveFolder,
@@ -58,6 +68,6 @@ const archive: ArchiveSource = {
 
 mount(() => (
   <FirstRun source={archive}>
-    <ChannelsApp channels={channels} imports={source} />
+    <ChannelsApp channels={channels} imports={source} library={library} />
   </FirstRun>
 ));

@@ -2,6 +2,7 @@
 
 mod channels;
 mod ipc;
+mod library;
 mod media;
 mod workspace;
 

@@ -35,15 +35,28 @@
   line-height: 1.45;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+}
 
-  > a::after {
+.target {
+  text-align: start;
+
+  /* A button is one inline box, so the title's line clamp cannot reach its lines. */
+  &:is(button) {
+    display: -webkit-box;
+    overflow: hidden;
+    width: 100%;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+
+  &::after {
     content: "";
     position: absolute;
     inset: 0;
     border-radius: inherit;
   }
 
-  > a:focus-visible {
+  &:focus-visible {
     outline: none;
 
     &::after {
@@ -56,4 +69,49 @@
 
 .menu {
   position: relative;
+}
+
+.skeletons {
+  display: grid;
+  gap: 4px;
+}
+
+.skeleton {
+  display: grid;
+  grid-template-columns: clamp(128px, 24%, 208px) 1fr;
+  grid-template-rows: auto auto 1fr;
+  gap: 10px 16px;
+  padding: 8px;
+  animation: breathe 1.6s ease-in-out infinite alternate;
+
+  &::before,
+  > span {
+    content: "";
+    height: 12px;
+    border-radius: var(--radius-full);
+    background: var(--active);
+  }
+
+  &::before {
+    grid-row: 1 / -1;
+    height: auto;
+    aspect-ratio: 16 / 9;
+    border-radius: var(--radius-thumb);
+  }
+
+  > :last-child {
+    width: 40%;
+  }
+}
+
+@keyframes breathe {
+  to {
+    opacity: 0.5;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
+  }
 }

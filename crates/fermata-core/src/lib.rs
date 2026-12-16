@@ -4,6 +4,7 @@ pub mod archive;
 pub mod channels;
 pub mod import;
 pub mod index;
+pub mod library;
 pub mod youtube;
 
 use serde::{Deserialize, Serialize};

@@ -12,6 +12,8 @@ import {
 import type { ChannelId, ScanEventDto } from "../desktop/bindings";
 import { ImportScreen } from "../import/import-screen";
 import type { ImportSource } from "../import/import-source";
+import { LibraryScreen } from "../library/library-screen";
+import type { LibrarySource } from "../library/source";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import { Page, Panel } from "../ui/layout/panel";
@@ -23,11 +25,16 @@ import { RegisterChannelDialog } from "./register-dialog";
 import type { ChannelsSource, Scan } from "./source";
 import styles from "./channels-app.module.css";
 
-type Route = { kind: "channels" } | { kind: "channel"; id: ChannelId } | { kind: "import" };
+type Route =
+  | { kind: "channels" }
+  | { kind: "channel"; id: ChannelId }
+  | { kind: "import" }
+  | { kind: "library" };
 const interval = 15 * 60 * 1000;
 function routeFromHash(initial?: ChannelId): Route {
   const hash = location.hash;
   if (hash === "#import") return { kind: "import" };
+  if (hash === "#library") return { kind: "library" };
   const id = hash ? hash.match(/^#channel\/([\w-]+)$/)?.[1] : initial;
   return id ? { kind: "channel", id } : { kind: "channels" };
 }
@@ -62,6 +69,7 @@ function aggregate(channel: ChannelScans): Scan {
 export function ChannelsApp(props: {
   channels: ChannelsSource;
   imports: ImportSource;
+  library: LibrarySource;
   initialChannel?: ChannelId;
 }) {
   const [route, setRoute] = createSignal<Route>(routeFromHash(props.initialChannel));
@@ -185,28 +193,39 @@ export function ChannelsApp(props: {
           />
         }
         sidebar={
-          <NavSection label="채널" href="#channels">
-            <Errored fallback={() => null}>
-              <Loading fallback={null}>
-                <For each={list()} keyed={(channel) => channel.id}>
-                  {(channel) => (
-                    <NavItem
-                      label={channel().name}
-                      avatar={{}}
-                      count={channel().itemCount}
-                      status={scans()[channel().id]?.active ? "collecting" : undefined}
-                      href={`#channel/${channel().id}`}
-                      current={current() === channel().id}
-                    />
-                  )}
-                </For>
-              </Loading>
-            </Errored>
-            <NavItem label="채널 추가" icon="add" onClick={add} />
-          </NavSection>
+          <>
+            <NavItem
+              label="검색"
+              icon="search"
+              href="#library"
+              current={route().kind === "library"}
+            />
+            <NavSection label="채널" href="#channels">
+              <Errored fallback={() => null}>
+                <Loading fallback={null}>
+                  <For each={list()} keyed={(channel) => channel.id}>
+                    {(channel) => (
+                      <NavItem
+                        label={channel().name}
+                        avatar={{}}
+                        count={channel().itemCount}
+                        status={scans()[channel().id]?.active ? "collecting" : undefined}
+                        href={`#channel/${channel().id}`}
+                        current={current() === channel().id}
+                      />
+                    )}
+                  </For>
+                </Loading>
+              </Errored>
+              <NavItem label="채널 추가" icon="add" onClick={add} />
+            </NavSection>
+          </>
         }
       >
-        <Show when={route().kind !== "import"}>
+        <Show when={route().kind === "library"}>
+          <LibraryScreen source={props.library} />
+        </Show>
+        <Show when={route().kind === "channels" || route().kind === "channel"}>
           <Panel>
             <Page>
               <Show when={problem()}>
