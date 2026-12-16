@@ -4,7 +4,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::archive::{Channel, Item, SourceId};
-use crate::youtube::account::SignedOut;
+use crate::youtube::account::{Jar, SignedOut};
 
 /// Stands in for yt-dlp. The URL names the scenario, and files go to `--paths`.
 const FAKE: &str = r#"
@@ -43,7 +43,8 @@ const save = () => {
 // Records whether each run got cookies, and which value its file held.
 const cookies = args.includes("--cookies") ? Deno.readTextFileSync(value("--cookies")) : null;
 Deno.writeTextFileSync(new URL("runs.txt", import.meta.url),
-  `${cookies === null ? (args.includes("--no-cookies") ? "anonymous" : "missing") : cookies.match(/LOGIN_INFO\t(\w+)/)?.[1]}\n`,
+  `${cookies === null ? (args.includes("--no-cookies") ? "anonymous" : "missing") : cookies.match(/LOGIN_INFO\t(\w+)/)?.[1]}${
+    args.includes("youtube:data_sync_id=brand||user") ? " as brand" : ""}\n`,
   { append: true });
 // yt-dlp writes rotated cookies back into the file it was given.
 if (cookies !== null) Deno.writeTextFileSync(value("--cookies"), "rotated\n");
@@ -386,6 +387,7 @@ impl Account for FakeAccount {
         Some(Session {
             id: u64::from(value == "fresh") + 1,
             jar: Jar::parse(file.as_bytes()).unwrap(),
+            data_sync_id: Some("brand||user".to_owned()),
         })
     }
 
@@ -432,7 +434,7 @@ fn only_a_sign_in_failure_gets_the_account() {
 
     let (status, runs) = fixture.save_as("members", &account);
     assert!(matches!(status, Status::Done(_)), "{status:?}");
-    assert_eq!(runs[1..], ["anonymous", "fresh"]);
+    assert_eq!(runs[1..], ["anonymous", "fresh as brand"]);
     assert!(lock(&account.expired).is_empty());
     assert!(fixture.no_cookie_file_left());
 }
@@ -460,7 +462,7 @@ fn expired_cookies_refresh_once_and_then_fail() {
     let account = FakeAccount::new(&["stale", "fresh"], true);
     let (status, runs) = fixture.save_as("members", &account);
     assert!(matches!(status, Status::Done(_)), "{status:?}");
-    assert_eq!(runs, ["anonymous", "stale", "fresh"]);
+    assert_eq!(runs, ["anonymous", "stale as brand", "fresh as brand"]);
     assert_eq!(*lock(&account.expired), [1]);
 
     let mut fixture = Fixture::new();
@@ -476,7 +478,7 @@ fn expired_cookies_refresh_once_and_then_fail() {
         ),
         "{status:?}"
     );
-    assert_eq!(runs, ["anonymous", "stale", "stale"]);
+    assert_eq!(runs, ["anonymous", "stale as brand", "stale as brand"]);
     // The second signal reaches the account too, which then signs out without another refresh.
     assert_eq!(*lock(&account.expired), [1, 1]);
     assert!(fixture.no_cookie_file_left());
@@ -494,5 +496,5 @@ fn expired_cookies_refresh_once_and_then_fail() {
         ),
         "{status:?}"
     );
-    assert_eq!(runs, ["anonymous", "stale"]);
+    assert_eq!(runs, ["anonymous", "stale as brand"]);
 }

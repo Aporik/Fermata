@@ -32,6 +32,14 @@ const POSTPROCESS: &str =
 /// Skips a stream that is live, scheduled, or still being processed after it ended.
 const NOT_READY: &str = "live_status!=is_live & live_status!=is_upcoming & live_status!=post_live";
 
+/// What a signed-in run passes to yt-dlp.
+#[derive(Clone, Copy)]
+pub(super) struct SignedIn<'a> {
+    pub cookies: &'a Path,
+    /// The channel the account acts as, which yt-dlp otherwise reads from the page.
+    pub data_sync_id: Option<&'a str>,
+}
+
 /// The bundled programs that a save runs. yt-dlp finds `ffmpeg` and `ffprobe` in `folder`.
 #[derive(Clone, Debug)]
 pub(super) struct Programs {
@@ -63,7 +71,7 @@ impl Programs {
 
     /// Starts saving `url` into `work`. yt-dlp reads no configuration, plugins, browser cookies,
     /// or programs of its own, and writes nothing outside `work` and `temp`. It reads and
-    /// rewrites `cookies` when given, and runs without cookies otherwise.
+    /// rewrites the signed-in cookie file when given, and runs without cookies otherwise.
     ///
     /// yt-dlp's Windows build unpacks itself into `temp` and leaves that copy behind when it is
     /// stopped, so `temp` should be removed after it exits.
@@ -74,7 +82,7 @@ impl Programs {
         hls: bool,
         work: &Path,
         temp: &Path,
-        cookies: Option<&Path>,
+        account: Option<SignedIn<'_>>,
     ) -> Result<Running, DownloadError> {
         let mut deno = OsString::from("deno:");
         deno.push(&self.deno);
@@ -91,10 +99,19 @@ impl Programs {
             command = crate::process::command(&self.deno);
             command.args(["run", "--allow-all", "--quiet"]).arg(fake);
         }
-        match cookies {
-            Some(file) => command.arg("--cookies").arg(file),
-            None => command.arg("--no-cookies"),
-        };
+        match account {
+            Some(account) => {
+                command.arg("--cookies").arg(account.cookies);
+                if let Some(id) = account.data_sync_id {
+                    command
+                        .arg("--extractor-args")
+                        .arg(format!("youtube:data_sync_id={id}"));
+                }
+            }
+            None => {
+                command.arg("--no-cookies");
+            }
+        }
         command
             .args([
                 "--ignore-config",

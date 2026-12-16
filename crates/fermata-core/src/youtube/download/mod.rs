@@ -31,7 +31,7 @@ use crate::import::metadata::{self, Fields, Sources};
 use crate::import::same;
 use crate::import::sidecar::{self, Names, Sidecar};
 use crate::index::Workspace;
-use crate::youtube::account::{Account, Jar, Session};
+use crate::youtube::account::{Account, Session};
 
 pub use ytdlp::Part;
 use ytdlp::{Event, Line, Programs, STEM};
@@ -326,8 +326,7 @@ impl Downloader {
         let mut session: Option<Session> = None;
         let mut renewed = false;
         loop {
-            let jar = session.as_ref().map(|session| &session.jar);
-            let result = self.download(&url, quality, staged, jar, cancel, report);
+            let result = self.download(&url, quality, staged, session.as_ref(), cancel, report);
             let next = match (&result, &session) {
                 (Err(DownloadError::YtDlp { failure, .. }), None)
                     if *failure == Failure::SignInRequired =>
@@ -365,11 +364,11 @@ impl Downloader {
         url: &str,
         quality: Quality,
         staged: &Staged,
-        cookies: Option<&Jar>,
+        session: Option<&Session>,
         cancel: &Cancel,
         report: &mut impl FnMut(&Status),
     ) -> Result<Option<String>, DownloadError> {
-        match self.attempt(url, quality, true, staged, cookies, cancel, report) {
+        match self.attempt(url, quality, true, staged, session, cancel, report) {
             Err(DownloadError::YtDlp {
                 failure: Failure::MergeFailed,
                 message,
@@ -378,7 +377,7 @@ impl Downloader {
             {
                 staged.clear_work()?;
                 report(&Status::Preparing);
-                match self.attempt(url, quality, false, staged, cookies, cancel, report) {
+                match self.attempt(url, quality, false, staged, session, cancel, report) {
                     Err(DownloadError::YtDlp {
                         failure: Failure::FormatUnavailable,
                         ..
@@ -393,8 +392,8 @@ impl Downloader {
         }
     }
 
-    /// Writes `cookies` to a file of its own for this run, and deletes it when the run ends.
-    /// What yt-dlp writes back into the file is discarded.
+    /// Writes the session's cookies to a file of its own for this run, and deletes it when the
+    /// run ends. What yt-dlp writes back into the file is discarded.
     #[expect(clippy::too_many_arguments, reason = "one run's whole context")]
     fn attempt(
         &self,
@@ -402,24 +401,20 @@ impl Downloader {
         quality: Quality,
         hls: bool,
         staged: &Staged,
-        cookies: Option<&Jar>,
+        session: Option<&Session>,
         cancel: &Cancel,
         report: &mut impl FnMut(&Status),
     ) -> Result<Option<String>, DownloadError> {
         let file = staged.temp.join(COOKIES);
-        if let Some(jar) = cookies {
-            fs::write(&file, jar.to_netscape()).map_err(io_error(&file))?;
+        if let Some(session) = session {
+            fs::write(&file, session.jar.to_netscape()).map_err(io_error(&file))?;
         }
-        let result = self.run_once(
-            url,
-            quality,
-            hls,
-            staged,
-            cookies.map(|_| file.as_path()),
-            cancel,
-            report,
-        );
-        if cookies.is_some() {
+        let account = session.map(|session| ytdlp::SignedIn {
+            cookies: &file,
+            data_sync_id: session.data_sync_id.as_deref(),
+        });
+        let result = self.run_once(url, quality, hls, staged, account, cancel, report);
+        if session.is_some() {
             let _ = fs::remove_file(&file);
         }
         result
@@ -432,13 +427,13 @@ impl Downloader {
         quality: Quality,
         hls: bool,
         staged: &Staged,
-        cookies: Option<&Path>,
+        account: Option<ytdlp::SignedIn<'_>>,
         cancel: &Cancel,
         report: &mut impl FnMut(&Status),
     ) -> Result<Option<String>, DownloadError> {
         let running =
             self.programs
-                .start(url, quality, hls, &staged.work, &staged.temp, cookies)?;
+                .start(url, quality, hls, &staged.work, &staged.temp, account)?;
         let mut formats = None;
         let mut not_ready = false;
         let mut reported: Option<(Part, Instant)> = None;

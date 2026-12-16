@@ -10,6 +10,8 @@ pub use cookies::{Cookie, CookieFileError, Jar, MAX_FILE};
 pub struct Session {
     pub id: u64,
     pub jar: Jar,
+    /// yt-dlp's `data_sync_id` of the channel the account acts as.
+    pub data_sync_id: Option<String>,
 }
 
 /// The app's one account, as saves see it.
