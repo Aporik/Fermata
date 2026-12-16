@@ -221,7 +221,7 @@ fn a_restart_mid_batch_runs_each_remaining_item_once() {
     )
     .unwrap();
     assert_eq!(shown.matched.len(), 4);
-    let batch = start_batch(
+    let (batch, _) = start_batch(
         &fixture.archive,
         &mut fixture.workspace,
         fixture.channel,

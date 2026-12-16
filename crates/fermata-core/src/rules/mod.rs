@@ -63,6 +63,9 @@ impl Condition {
                 return Match::No;
             }
         }
+        if self.sources.as_ref().is_some_and(Vec::is_empty) {
+            return Match::No;
+        }
         if self.sources.is_none() && self.kinds.is_empty() {
             return Match::Yes;
         }
@@ -131,6 +134,10 @@ pub fn first_match<'a>(
 /// Decides every new item that waits for its channel's rules, and queues the ones whose first
 /// matching rule saves them. Returns the jobs it queued. Call it only while automation is on.
 pub fn apply(archive: &Archive, workspace: &mut Workspace, now: Timestamp) -> Result<Vec<Job>> {
+    workspace.atomically(|workspace| decide(archive, workspace, now))
+}
+
+fn decide(archive: &Archive, workspace: &mut Workspace, now: Timestamp) -> Result<Vec<Job>> {
     let catalog = archive.catalog();
     let mut channels: HashMap<ChannelId, (Vec<Rule>, Listings)> = HashMap::new();
     let mut queued = Vec::new();
@@ -224,7 +231,7 @@ pub fn start_batch(
     condition: Condition,
     quality: Quality,
     now: Timestamp,
-) -> Result<Batch> {
+) -> Result<(Batch, Vec<Job>)> {
     let items = preview(archive, workspace, channel, &condition)?.queueable;
     workspace.atomically(|workspace| {
         let mut batch = Batch {
@@ -236,17 +243,13 @@ pub fn start_batch(
             items,
         };
         workspace.insert_batch(&mut batch)?;
-        for item in &batch.items {
-            queue::enqueue(
-                workspace,
-                *item,
-                Purpose::Media,
-                quality,
-                Origin::Batch(batch.id),
-                now,
-            )?;
-        }
-        Ok(batch)
+        let origin = Origin::Batch(batch.id);
+        let jobs = batch
+            .items
+            .iter()
+            .map(|item| queue::enqueue(workspace, *item, Purpose::Media, quality, origin, now))
+            .collect::<Result<_>>()?;
+        Ok((batch, jobs))
     })
 }
 
@@ -273,19 +276,25 @@ pub fn progress(workspace: &Workspace, batch: &Batch) -> Result<Progress> {
 }
 
 /// Cancels the batch's jobs that are not running, including retries of an item's chat or
-/// attachments alone. Jobs that another origin took over stay.
-pub fn stop_batch(workspace: &mut Workspace, batch: &Batch) -> Result<()> {
-    for item in &batch.items {
-        for purpose in [Purpose::Media, Purpose::Attachments, Purpose::Chat] {
-            if workspace
-                .job(*item, purpose)?
-                .is_some_and(|job| job.origin == Origin::Batch(batch.id))
-            {
-                queue::cancel(workspace, *item, purpose)?;
+/// attachments alone, and returns them. Jobs that another origin took over stay.
+pub fn stop_batch(workspace: &mut Workspace, batch: &Batch) -> Result<Vec<Job>> {
+    workspace.atomically(|workspace| {
+        let mut cancelled = Vec::new();
+        for item in &batch.items {
+            for purpose in [Purpose::Media, Purpose::Attachments, Purpose::Chat] {
+                let owned = workspace
+                    .job(*item, purpose)?
+                    .is_some_and(|job| job.origin == Origin::Batch(batch.id));
+                if owned
+                    && let Some(job) = queue::cancel(workspace, *item, purpose)?
+                    && job.state == State::Cancelled
+                {
+                    cancelled.push(job);
+                }
             }
         }
-    }
-    Ok(())
+        Ok(cancelled)
+    })
 }
 
 /// Each linked source and tab whose listing contains an item, for every item of one channel.

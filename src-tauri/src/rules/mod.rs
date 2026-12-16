@@ -4,8 +4,7 @@ use std::sync::Arc;
 
 use fermata_core::archive::{ChannelId, SourceId, Tab};
 use fermata_core::channels::{self, ChannelItemView};
-use fermata_core::queue::{Job, Origin, Purpose, State as JobState};
-use fermata_core::rules::{self, Action, Batch, BatchId, Condition, Rule, RuleId};
+use fermata_core::rules::{self, Action, BatchId, Condition, Rule, RuleId};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -318,7 +317,7 @@ pub async fn start_batch(
     let library = opened.inner().clone()?;
     let (downloads, background) = (downloads.inner().clone(), background.inner().clone());
     blocking(move || {
-        let batch = {
+        let (_, jobs) = {
             let archive = lock(&library.archive);
             let mut workspace = lock(&library.workspace);
             rules::start_batch(
@@ -331,8 +330,10 @@ pub async fn start_batch(
             )
             .map_err(error)?
         };
+        for job in jobs {
+            downloads.ended(&library.workspace, job);
+        }
         background.wake();
-        report(&library, &downloads, &batch)?;
         plan(&library, channel)
     })
     .await
@@ -349,17 +350,19 @@ pub async fn stop_batch(
     let library = opened.inner().clone()?;
     let downloads = downloads.inner().clone();
     blocking(move || {
-        let batch = {
+        let (channel, cancelled) = {
             let mut workspace = lock(&library.workspace);
             let batch = workspace
                 .batch(batch)
                 .map_err(error)?
                 .ok_or("the batch no longer exists")?;
-            rules::stop_batch(&mut workspace, &batch).map_err(error)?;
-            batch
+            let cancelled = rules::stop_batch(&mut workspace, &batch).map_err(error)?;
+            (batch.channel, cancelled)
         };
-        report(&library, &downloads, &batch)?;
-        plan(&library, batch.channel)
+        for job in cancelled {
+            downloads.ended(&library.workspace, job);
+        }
+        plan(&library, channel)
     })
     .await
 }
@@ -386,20 +389,4 @@ pub async fn remove_batch(
         plan(&library, channel)
     })
     .await
-}
-
-/// Sends the state of each waiting or ended job that `batch` still owns to every window.
-fn report(library: &Library, downloads: &Downloads, batch: &Batch) -> Result<(), String> {
-    for item in &batch.items {
-        let job = lock(&library.workspace)
-            .job(*item, Purpose::Media)
-            .map_err(error)?;
-        // A running save reports itself, and `ended` would drop a cancel the person asked for.
-        let owned =
-            |job: &Job| job.origin == Origin::Batch(batch.id) && job.state != JobState::Running;
-        if let Some(job) = job.filter(owned) {
-            downloads.ended(&library.workspace, job);
-        }
-    }
-    Ok(())
 }
