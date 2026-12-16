@@ -8,7 +8,8 @@
 //! can be fetched again.
 //!
 //! When info.json lists a chat replay, [`chat::fetch`] then writes it into `staging/`, and only a
-//! complete replay joins the item. yt-dlp's own `live_chat` follows Top chat, so it is never
+//! complete replay joins the item. Cancelling or failing then removes only the chat, and keeps the
+//! version that was already saved. yt-dlp's own `live_chat` follows Top chat, so it is never
 //! requested.
 
 mod info;

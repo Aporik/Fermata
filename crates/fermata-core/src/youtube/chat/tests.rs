@@ -11,6 +11,8 @@ use super::*;
 #[derive(Default)]
 pub(crate) struct Fake {
     pages: HashMap<String, Result<String, u16>>,
+    /// Statuses that a key answers before its page, one per request.
+    failures: Mutex<HashMap<String, Vec<u16>>>,
     sent: Mutex<Vec<(Request, Instant)>>,
 }
 
@@ -22,6 +24,14 @@ impl Fake {
 
     pub(crate) fn status(mut self, key: &str, status: u16) -> Self {
         self.pages.insert(key.to_owned(), Err(status));
+        self
+    }
+
+    fn flaky(self, key: &str, statuses: &[u16]) -> Self {
+        self.failures
+            .lock()
+            .unwrap()
+            .insert(key.to_owned(), statuses.to_vec());
         self
     }
 
@@ -45,6 +55,11 @@ impl Transport for Fake {
             .lock()
             .unwrap()
             .push((request.clone(), Instant::now()));
+        if let Some(statuses) = self.failures.lock().unwrap().get_mut(&key(request))
+            && !statuses.is_empty()
+        {
+            return Err(TransportError::Status(statuses.remove(0)));
+        }
         match self.pages.get(&key(request)) {
             Some(Ok(page)) => Ok(page.clone()),
             Some(Err(status)) => Err(TransportError::Status(*status)),
@@ -158,7 +173,7 @@ pub(crate) fn public_replay() -> Fake {
 }
 
 pub(crate) fn no_pace() -> Pace {
-    Pace::new(Duration::ZERO, Duration::ZERO)
+    Pace::new(Duration::ZERO, Duration::ZERO, Duration::ZERO)
 }
 
 fn run(fake: &Fake) -> (Result<Option<Summary>, Error>, Vec<Value>, Vec<Summary>) {
@@ -307,6 +322,26 @@ fn a_menu_in_another_language_picks_the_second_of_two_views() {
     let (result, lines, _) = run(&fake);
     assert!(result.unwrap().is_some());
     assert_eq!(lines[0], text("a", 1000));
+
+    // The selection decides, whatever the order.
+    let first = |selected_full: bool| {
+        menu(&[
+            ("실시간 채팅 다시보기", selected_full, "view-full"),
+            ("인기 채팅 다시보기", !selected_full, "view-top"),
+        ])
+    };
+    let fake = public_replay()
+        .with(
+            "watch-top",
+            page(&[], Some("top-2"), Some(first(false))).to_string(),
+        )
+        .with(
+            "view-full",
+            page(&[text("a", 1000)], Some("full-2"), Some(first(true))).to_string(),
+        );
+    let (result, lines, _) = run(&fake);
+    assert!(result.unwrap().is_some());
+    assert_eq!(lines[0], text("a", 1000));
 }
 
 #[test]
@@ -370,6 +405,9 @@ fn a_rejected_continuation_is_not_a_network_failure() {
         failure(run(&public_replay().status("full-2", 503)).0),
         Failure::Network
     );
+    // A page that names itself as the next one would never end.
+    let looping = public_replay().with("full-2", page(&[], Some("full-2"), None).to_string());
+    assert_eq!(failure(run(&looping).0), Failure::Changed);
     assert_eq!(
         failure(run(&public_replay().with("full-2", "<html>")).0),
         Failure::Changed
@@ -397,7 +435,7 @@ fn a_video_without_a_replay_says_so() {
 #[test]
 fn requests_wait_for_the_pace_shared_by_every_fetch() {
     let gap = Duration::from_millis(40);
-    let pace = Pace::new(gap, Duration::ZERO);
+    let pace = Pace::new(gap, Duration::ZERO, Duration::ZERO);
     let fake = public_replay();
     for _ in 0..2 {
         fetch(
@@ -445,8 +483,39 @@ fn cancelling_stops_before_the_next_request() {
 fn the_production_pace_is_at_least_two_seconds() {
     assert!(Pace::GAP >= Duration::from_secs(2));
     let pace = Pace::default();
-    assert_eq!((pace.gap, pace.jitter), (Pace::GAP, Pace::JITTER));
+    assert_eq!(
+        (pace.gap, pace.jitter, pace.retry),
+        (Pace::GAP, Pace::JITTER, Pace::RETRY)
+    );
     for _ in 0..100 {
         assert!((0.0..1.0).contains(&random()));
     }
+}
+
+#[test]
+fn a_network_failure_retries_the_same_page_twice() {
+    let fake = public_replay().flaky("full-2", &[503, 502]);
+    let (result, lines, _) = run(&fake);
+    assert_eq!(result.unwrap().unwrap().pages, 3);
+    assert_eq!(lines.len(), 4);
+    let tokens: Vec<String> = fake.sent().iter().map(key).collect();
+    assert_eq!(
+        tokens,
+        [
+            "watch",
+            "watch-top",
+            "view-full",
+            "full-2",
+            "full-2",
+            "full-2",
+            "full-3"
+        ]
+    );
+
+    let fake = public_replay().flaky("full-2", &[503, 503, 503]);
+    assert_eq!(failure(run(&fake).0), Failure::Network);
+    // A rejected token is never retried.
+    let fake = public_replay().flaky("full-2", &[400]);
+    assert_eq!(failure(run(&fake).0), Failure::Rejected);
+    assert_eq!(fake.sent().len(), 4);
 }

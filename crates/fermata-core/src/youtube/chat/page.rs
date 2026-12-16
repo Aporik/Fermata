@@ -90,17 +90,30 @@ fn page(data: &Value) -> Result<Page, String> {
     })
 }
 
-/// The full replay view. A signed-in page names its views in the account's language, so with
-/// no English title the second of exactly two views is the full one.
-pub(super) fn full_view(views: &[View]) -> Option<&View> {
-    views
-        .iter()
-        .find(|view| view.title == "Live chat replay")
-        .or(match views {
-            [top, full] if top.title != "Top chat replay" => Some(full),
-            _ => None,
-        })
+/// The full replay view in the menu of a page that shows Top chat: the other of exactly two
+/// views. A signed-in page names its views in the account's language, so the selection decides,
+/// not the titles.
+pub(super) fn other_view(views: &[View]) -> Option<&View> {
+    let [first, second] = views else {
+        return None;
+    };
+    if first.selected == second.selected {
+        return None;
+    }
+    let other = if first.selected { second } else { first };
+    (other.title != TOP_CHAT).then_some(other)
 }
+
+/// Whether a page's menu selects the view named `title`. A page without a menu passes.
+pub(super) fn shows(page: &Page, title: &str) -> bool {
+    page.views.is_empty()
+        || page
+            .views
+            .iter()
+            .any(|view| view.selected && view.title == title)
+}
+
+const TOP_CHAT: &str = "Top chat replay";
 
 /// The first `ytInitialData` object that a page assigns.
 fn initial_data(html: &str) -> Option<Value> {

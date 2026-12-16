@@ -100,6 +100,7 @@ pub enum DownloadFailureDto {
     NoChatReplay,
     /// YouTube refused a chat replay token. A retry starts over.
     ChatRejected,
+    ChatLimited,
     ChatNetwork,
     /// YouTube's chat replay no longer offers what Fermata reads, such as the full view.
     ChatChanged,
@@ -151,7 +152,7 @@ fn failed(error: &DownloadError) -> DownloadStatusDto {
         DownloadError::Chat { failure, .. } => match failure {
             chat::Failure::NoReplay => DownloadFailureDto::NoChatReplay,
             chat::Failure::Rejected => DownloadFailureDto::ChatRejected,
-            chat::Failure::Limited => DownloadFailureDto::Limited,
+            chat::Failure::Limited => DownloadFailureDto::ChatLimited,
             chat::Failure::Network => DownloadFailureDto::ChatNetwork,
             chat::Failure::Changed => DownloadFailureDto::ChatChanged,
         },
@@ -259,7 +260,8 @@ fn start(
     Ok(())
 }
 
-/// Stops a running save. Its files are removed and the item stays as it was.
+/// Stops a running save and removes its unpublished files. A version that was already saved
+/// stays when its chat replay is cancelled.
 #[tauri::command]
 #[specta::specta]
 pub fn cancel_save(item: ItemId, downloads: State<'_, Arc<Downloads>>) -> Result<(), String> {

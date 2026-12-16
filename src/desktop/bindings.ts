@@ -66,7 +66,10 @@ export const commands = {
 	 *  as [`save_item`].
 	 */
 	saveChat: (item: ItemId) => __TAURI_INVOKE<null>("save_chat", { item }),
-	/**  Stops a running save. Its files are removed and the item stays as it was. */
+	/**
+	 *  Stops a running save and removes its unpublished files. A version that was already saved
+	 *  stays when its chat replay is cancelled.
+	 */
 	cancelSave: (item: ItemId) => __TAURI_INVOKE<null>("cancel_save", { item }),
 	/**  The last state of every running save. */
 	runningSaves: () => __TAURI_INVOKE<DownloadEventDto[]>("running_saves"),
@@ -164,7 +167,7 @@ export type DownloadFailureDto = "missingTool" | "notYoutube" | "alreadySaving" 
 /**  The video has no chat replay now. */
 "noChatReplay" | 
 /**  YouTube refused a chat replay token. A retry starts over. */
-"chatRejected" | "chatNetwork" | 
+"chatRejected" | "chatLimited" | "chatNetwork" | 
 /**  YouTube's chat replay no longer offers what Fermata reads, such as the full view. */
 "chatChanged";
 

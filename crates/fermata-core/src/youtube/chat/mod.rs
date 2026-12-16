@@ -110,30 +110,51 @@ pub struct Summary {
 }
 
 /// Spaces the requests of every fetch that shares one account context. A request waits until
-/// at least [`Pace::GAP`] plus up to [`Pace::JITTER`] after the one before it.
+/// at least [`Pace::GAP`] plus up to [`Pace::JITTER`] after the one before it. A request that
+/// failed on the network waits [`Pace::RETRY`], then three times as long, before each retry.
 pub struct Pace {
     gap: Duration,
     jitter: Duration,
+    retry: Duration,
     next: Mutex<Option<Instant>>,
 }
 
 impl Default for Pace {
     fn default() -> Self {
-        Self::new(Self::GAP, Self::JITTER)
+        Self::new(Self::GAP, Self::JITTER, Self::RETRY)
     }
 }
 
 impl Pace {
     pub const GAP: Duration = Duration::from_secs(2);
     pub const JITTER: Duration = Duration::from_secs(1);
+    pub const RETRY: Duration = Duration::from_secs(10);
+    /// Retries of one request after a network or server error.
+    const RETRIES: u32 = 2;
     /// How often a wait checks for cancellation.
     const POLL: Duration = Duration::from_millis(100);
 
-    pub(crate) fn new(gap: Duration, jitter: Duration) -> Self {
+    pub(crate) fn new(gap: Duration, jitter: Duration, retry: Duration) -> Self {
         Self {
             gap,
             jitter,
+            retry,
             next: Mutex::default(),
+        }
+    }
+
+    /// Waits before retry `attempt`, counted from 1. Returns `false` when cancelled first.
+    fn back_off(&self, attempt: u32, cancel: &Cancel) -> bool {
+        let until = Instant::now() + self.retry * 3u32.pow(attempt - 1);
+        loop {
+            if cancel.is_cancelled() {
+                return false;
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return true;
+            }
+            nap(left);
         }
     }
 
@@ -155,13 +176,18 @@ impl Pace {
                     }
                 }
             };
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "pacing waits for a time, not a condition"
-            )]
-            thread::sleep(left.min(Self::POLL));
+            nap(left);
         }
     }
+}
+
+/// Sleeps for `left`, or until the next check for cancellation.
+fn nap(left: Duration) {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "pacing waits for a time, not a condition"
+    )]
+    thread::sleep(left.min(Pace::POLL));
 }
 
 /// A number in `[0, 1)`.
@@ -183,13 +209,30 @@ pub fn fetch(
     mut progress: impl FnMut(&Summary),
 ) -> Result<Option<Summary>, Error> {
     let send = |request: Request| -> Result<Option<String>, Error> {
-        if !pace.wait(cancel) {
-            return Ok(None);
+        let mut attempt = 0;
+        loop {
+            if !pace.wait(cancel) {
+                return Ok(None);
+            }
+            let error = match transport.send(&request) {
+                Ok(body) => return Ok(Some(body)),
+                Err(error) => classify(&request, &error),
+            };
+            attempt += 1;
+            let retry = matches!(
+                error,
+                Error::Failed {
+                    failure: Failure::Network,
+                    ..
+                }
+            ) && attempt <= Pace::RETRIES;
+            if !retry {
+                return Err(error);
+            }
+            if !pace.back_off(attempt, cancel) {
+                return Ok(None);
+            }
         }
-        transport
-            .send(&request)
-            .map(Some)
-            .map_err(|error| classify(&request, &error))
     };
     let Some(watch) = send(Request::Watch {
         video: video.to_owned(),
@@ -207,6 +250,7 @@ pub fn fetch(
         return Ok(None);
     };
     let mut summary = Summary::default();
+    let mut previous = None;
     loop {
         for action in &page.actions {
             let mut line = serde_json::to_vec(action).expect("a JSON value serializes");
@@ -221,6 +265,13 @@ pub fn fetch(
         let Some(next) = page.next else {
             return Ok(Some(summary));
         };
+        if previous.as_ref() == Some(&next) {
+            return Err(Error::failed(
+                Failure::Changed,
+                "a replay page names itself as the next one",
+            ));
+        }
+        previous = Some(next.clone());
         let request = Request::Replay {
             continuation: next,
             offset_ms: page.actions.iter().filter_map(offset_ms).max().unwrap_or(0),
@@ -246,19 +297,19 @@ fn open_full_view(
         return Ok(None);
     };
     // A members-only stream answers without a menu, but its popout page has one.
-    let full = page::replay(&top)
-        .ok()
-        .and_then(|top| page::full_view(&top.views).map(|view| view.continuation.clone()));
-    if let Some(full) = full {
+    let full = page::replay(&top).ok().and_then(|top| {
+        page::other_view(&top.views).map(|view| (view.title.clone(), view.continuation.clone()))
+    });
+    if let Some((title, continuation)) = full {
         let Some(body) = send(Request::Replay {
-            continuation: full,
+            continuation,
             offset_ms: 0,
         })?
         else {
             return Ok(None);
         };
         let first = page::replay(&body).map_err(changed)?;
-        return selected(first).map(Some);
+        return opened(first, &title).map(Some);
     }
     let Some(popout) = send(Request::Popout {
         continuation: watch.to_owned(),
@@ -267,7 +318,7 @@ fn open_full_view(
         return Ok(None);
     };
     let popout = page::popout(&popout).map_err(changed)?;
-    let Some(full) = page::full_view(&popout.views) else {
+    let Some(full) = page::other_view(&popout.views) else {
         return Err(Error::failed(
             Failure::Changed,
             "neither the replay nor its popout page offers the full replay view",
@@ -286,12 +337,12 @@ fn open_full_view(
             "the popout page lost its view menu",
         ));
     }
-    selected(first).map(Some)
+    opened(first, &full.title).map(Some)
 }
 
-/// Accepts a page whose menu, when it has one, selects the full view.
-fn selected(page: page::Page) -> Result<page::Page, Error> {
-    if page.views.is_empty() || page::full_view(&page.views).is_some_and(|view| view.selected) {
+/// Accepts a page whose menu, when it has one, selects the view named `title`.
+fn opened(page: page::Page, title: &str) -> Result<page::Page, Error> {
+    if page::shows(&page, title) {
         Ok(page)
     } else {
         Err(Error::failed(
