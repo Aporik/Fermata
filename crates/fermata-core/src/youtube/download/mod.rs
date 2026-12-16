@@ -5,6 +5,7 @@
 //! removes that folder and the staged files, and leaves the item and its earlier versions as
 //! they were.
 
+mod info;
 #[cfg(test)]
 mod tests;
 mod ytdlp;
@@ -251,9 +252,7 @@ impl Downloader {
         else {
             return Ok(false);
         };
-        let info = fs::read(staged.work.join(INFO))
-            .map(|bytes| metadata::info_json(&bytes))
-            .unwrap_or_default();
+        let info = keep_private(&staged.work.join(INFO))?;
         let attachments = stage_sidecars(archive, id, &mut staged, cancel)?;
 
         if cancel.is_cancelled() {
@@ -393,6 +392,20 @@ impl Downloader {
             Err(DownloadError::AlreadySaving(item))
         }
     }
+}
+
+/// Reads info.json, then rewrites it without signed URLs or the address that requested them.
+/// Removes an info.json that is not a JSON object.
+fn keep_private(path: &Path) -> Result<Fields, DownloadError> {
+    let Ok(bytes) = fs::read(path) else {
+        return Ok(Fields::default());
+    };
+    match info::scrub(&bytes) {
+        Some(scrubbed) => fs::write(path, scrubbed),
+        None => fs::remove_file(path),
+    }
+    .map_err(io_error(path))?;
+    Ok(metadata::info_json(&bytes))
 }
 
 /// Writes what info.json says over the item's title, description, date, and duration, and adds

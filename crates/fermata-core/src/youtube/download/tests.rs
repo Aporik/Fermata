@@ -235,7 +235,10 @@ fn a_save_adds_a_version_its_download_and_new_sidecars() {
     assert!(!info.contains("203.0.113.7"), "{info}");
     assert!(!info.contains("googlevideo"), "{info}");
     let info: serde_json::Value = serde_json::from_str(&info).unwrap();
-    assert_eq!(info["webpage_url"], "https://www.youtube.com/watch?v=aaaaaaaaaaa");
+    assert_eq!(
+        info["webpage_url"],
+        "https://www.youtube.com/watch?v=aaaaaaaaaaa"
+    );
     assert_eq!(info["requested_formats"][0]["format_id"], "137");
     assert_eq!(info["subtitles"]["en"][0]["ext"], "srv3");
 
