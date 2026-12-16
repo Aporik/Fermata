@@ -6,7 +6,9 @@ pub mod thumbnail;
 use std::sync::Arc;
 
 use fermata_core::archive::{Archive, ChannelId, SourceId};
-use fermata_core::channels::{self, ChannelDetail, ChannelError, ChannelSummary, HttpLookup};
+use fermata_core::channels::{
+    self, ChannelDetail, ChannelError, ChannelSummary, FeedItem, HttpLookup,
+};
 use fermata_core::index::Workspace;
 use serde::Serialize;
 use specta::Type;
@@ -68,6 +70,18 @@ pub async fn get_channel(
     tauri::async_runtime::spawn_blocking(move || detail(&library, id))
         .await
         .map_err(error)?
+}
+
+/// New items across channels, newest first.
+#[tauri::command]
+#[specta::specta]
+pub async fn list_feed(opened: State<'_, Opened>) -> Result<Vec<FeedItem>, String> {
+    let library = opened.inner().clone()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        channels::feed(&lock(&library.archive), &lock(&library.workspace)).map_err(error)
+    })
+    .await
+    .map_err(error)?
 }
 
 fn avatar_data_url(bytes: &[u8], mime: &str) -> String {

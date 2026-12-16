@@ -1,9 +1,11 @@
+mod feed;
 mod image;
 pub mod lookup;
 #[cfg(test)]
 mod tests;
 pub mod url;
 
+pub use feed::{Airing, FeedItem, feed};
 pub use image::{detect_image_mime, fetch_youtube_image, url_cache_key};
 pub use lookup::{
     HttpLookup, LookupError, LookupRequest, LookupTransport, ResolvedChannel, resolve_channel,

@@ -2,6 +2,7 @@ import type {
   ChannelDetail,
   ChannelItemView,
   ChannelSummary,
+  FeedItem,
   Published,
   ScanEventDto,
   SourceId,
@@ -82,6 +83,15 @@ function fixture(mode: "inline" | "scanning" | "empty") {
           },
           { id: "local", name: "공연 기록", subscribed: false, sources: [], items: [] },
         ];
+  const feed: FeedItem[] =
+    mode === "empty"
+      ? []
+      : [
+          { ...primary, item: { ...sample(0), hasMedia: false }, airing: "live" as const },
+          { ...primary, item: sample(1), airing: null },
+          { ...primary, item: sample(2), airing: null },
+          { ...primary, item: sample(3), airing: null },
+        ].map(({ id, name, item, airing }) => ({ channel: id, channelName: name, item, airing }));
   let automation = false;
   let emit: (event: ScanEventDto) => void;
   const active = new Set<string>();
@@ -126,6 +136,7 @@ function fixture(mode: "inline" | "scanning" | "empty") {
   const source: ChannelsSource = {
     list: async () => channels.map(summary),
     get: async (id) => structuredClone(find(id)),
+    feed: async () => structuredClone(feed),
     lookup: async (input) => {
       const key = input
         .replace(/^https?:\/\/(www\.)?youtube\.com\/(channel\/)?/i, "")

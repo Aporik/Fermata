@@ -14,6 +14,7 @@ import type { ChannelId, ScanEventDto } from "../desktop/bindings";
 import { createDownloads } from "../downloads/downloads";
 import { DownloadsScreen } from "../downloads/downloads-screen";
 import type { PlansSource } from "../downloads/plans";
+import { FeedScreen } from "../feed/feed-screen";
 import type { DownloadsSource } from "../downloads/source";
 import { ImportScreen } from "../import/import-screen";
 import type { ImportSource } from "../import/import-source";
@@ -37,12 +38,14 @@ import styles from "./channels-app.module.css";
 type Route =
   | { kind: "channels" }
   | { kind: "channel"; id: ChannelId }
+  | { kind: "feed" }
   | { kind: "import" }
   | { kind: "library" }
   | { kind: "downloads" }
   | { kind: "settings" };
 function routeFromHash(initial?: ChannelId): Route {
   const hash = location.hash;
+  if (hash === "#feed") return { kind: "feed" };
   if (hash === "#import") return { kind: "import" };
   if (hash === "#library") return { kind: "library" };
   if (hash === "#downloads") return { kind: "downloads" };
@@ -107,6 +110,7 @@ export function ChannelsApp(props: {
     const id = current();
     return id ? props.channels.get(id) : undefined;
   });
+  const feed = createMemo(() => (route().kind === "feed" ? props.channels.feed() : []));
   const fail = (error: unknown) => setProblem(String(error));
   const downloads = createDownloads({
     source: () => props.downloads,
@@ -119,6 +123,7 @@ export function ChannelsApp(props: {
   const ytDlp = createYtDlp({ source: () => props.ytDlpSource });
   function reload(id?: ChannelId) {
     void refresh(list);
+    if (route().kind === "feed") void refresh(feed);
     if (current() && (!id || current() === id)) void refresh(detail);
   }
   function visit(id: ChannelId) {
@@ -236,6 +241,7 @@ export function ChannelsApp(props: {
         }
         sidebar={
           <>
+            <NavItem label="새 항목" icon="feed" href="#feed" current={route().kind === "feed"} />
             <NavItem
               label="검색"
               icon="search"
@@ -270,6 +276,16 @@ export function ChannelsApp(props: {
           </>
         }
       >
+        <Show when={route().kind === "feed"}>
+          <FeedScreen
+            items={feed()}
+            downloads={downloads}
+            thumbnailUrl={(item) => props.channels.thumbnailUrl(item)}
+            open={(item) => props.channels.openItem(item)}
+            automation={automation()}
+            onAutomation={toggleAutomation}
+          />
+        </Show>
         <Show when={route().kind === "library"}>
           <LibraryScreen source={props.library} />
         </Show>

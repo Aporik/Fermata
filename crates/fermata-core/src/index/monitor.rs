@@ -50,13 +50,13 @@ impl Workspace {
 
     /// Records one sighting of `item`. Its class follows [`discovery::class`], and its broadcast
     /// state follows the last listing that shows one. An item that becomes new while automation
-    /// is on waits for [`crate::rules::apply`].
+    /// is on waits for [`crate::rules::apply`]. Returns whether the item just became new.
     pub(crate) fn record_discovery(
         &mut self,
         listing: &Listing,
         item: ItemId,
         sighting: &Sighting,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let previous: Option<String> = self
             .db
             .query_row(
@@ -67,7 +67,8 @@ impl Workspace {
             .optional()?;
         let previous = previous.as_deref().map(parse_class).transpose()?;
         let class = discovery::class(listing, sighting, previous);
-        let pending = class == Class::New && previous != Some(Class::New) && self.automation()?;
+        let became_new = class == Class::New && previous != Some(Class::New);
+        let pending = became_new && self.automation()?;
         self.db.execute(
             "INSERT INTO discoveries (item, channel, class, first_seen, broadcast, pending)
              VALUES (?1, ?2, ?3, ?4, ?5, ?7)
@@ -88,7 +89,7 @@ impl Workspace {
                 pending,
             ],
         )?;
-        Ok(())
+        Ok(became_new)
     }
 
     pub fn discovery(&self, item: ItemId) -> Result<Option<Discovery>> {

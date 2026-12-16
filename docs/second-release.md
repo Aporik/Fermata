@@ -75,8 +75,8 @@ Waits for P13's queue. Owns the Downloads screen. Follows the `Downloads` row.
 
 Waits for P13. Owns the feed screen.
 
-- [ ] Show new items across channels, newest first, with their save state.
-- [ ] Batch notifications per poll.
+- [x] [Show new items across channels](../src/feed/feed-screen.tsx), newest first, with their save state. Done in [#40](https://github.com/Aporik/Fermata/pull/40). [`channels::feed`](../crates/fermata-core/src/channels/feed.rs) orders them, and the [`Feed`](roadmap.md#product-decisions) row holds the rules.
+- [x] [Batch notifications per poll](../src-tauri/src/background/notice.rs), and per whole recent or full scan, from [`Ran::found`](../crates/fermata-core/src/monitor/mod.rs). Done in [#40](https://github.com/Aporik/Fermata/pull/40).
 
 ## R2 acceptance
 

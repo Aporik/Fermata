@@ -1,27 +1,15 @@
 import { createMemo, createSignal, For, Show, Switch, Match } from "solid-js";
-import type {
-  ChannelDetail,
-  ChannelId,
-  ChannelItemView,
-  DownloadStatusDto,
-  ItemId,
-} from "../desktop/bindings";
+import type { ChannelDetail, ChannelId, ChannelItemView, ItemId } from "../desktop/bindings";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
-import { describe } from "../downloads/describe";
 import type { Downloads } from "../downloads/downloads";
-import { isRunning, SaveMenuItems } from "../downloads/save-menu";
 import { Empty } from "../ui/components/empty";
-import { MenuItem, MenuSeparator } from "../ui/components/menu";
 import { Popover } from "../ui/components/popover";
 import { StatusChip } from "../ui/components/status";
-import { Tooltip } from "../ui/components/tooltip";
-import { formatClock } from "../ui/format";
 import { ChannelHeader } from "../ui/layout/channel-header";
 import { VideoGrid, VideoGridSkeleton } from "../ui/layout/video-grid";
-import { VideoCard } from "../ui/layout/video-card";
 import type { ChannelsSource, Scan } from "./source";
-import { formatPublished } from "./date";
+import { ItemCard } from "./item-card";
 import { RenameDialog } from "./rename-dialog";
 import { LinkSourceDialog } from "./link-source-dialog";
 import styles from "./channel-view.module.css";
@@ -186,94 +174,24 @@ export function ChannelView(props: {
   );
 }
 
-function PublishedDate(props: { item: ChannelItemView }) {
-  const date = createMemo(() => formatPublished(props.item.published));
-  return (
-    <span>
-      <Tooltip
-        label={date().tooltip}
-        render={(trigger) => (
-          <span {...trigger} aria-label={date().label} tabindex={0} class={styles.date}>
-            {date().label}
-            <Show when={date().precision === "approximate"}>
-              <span class={styles.estimate}>추정</span>
-            </Show>
-          </span>
-        )}
-      />
-    </span>
-  );
-}
-
 function ChannelItemsGrid(props: {
   items: ChannelItemView[];
   source: ChannelsSource;
   downloads: Downloads;
   onOpen: (id: ItemId) => void;
 }) {
-  function duration(seconds: number | null) {
-    return seconds === null ? undefined : formatClock(seconds);
-  }
-  function status(item: ChannelItemView) {
-    const download = props.downloads.status(item.id);
-    if (download) return isRunning(download) ? "downloading" : "failed";
-    return item.missingMedia ? "fileMissing" : item.hasMedia ? "saved" : undefined;
-  }
-  const playable = (item: ChannelItemView) => item.hasMedia && !item.missingMedia;
-  const saveable = (item: ChannelItemView) => item.source?.provider === "youtube";
   return (
     <VideoGrid>
       <For each={props.items} keyed={(item) => item.id}>
         {(item) => (
-          <VideoCard
-            title={item().title}
-            image={props.source.thumbnailUrl(item())}
-            badge={duration(item().durationSeconds)}
-            status={status(item())}
-            onOpen={playable(item()) ? () => props.onOpen(item().id) : undefined}
-            menu={
-              saveable(item()) || playable(item())
-                ? () => (
-                    <>
-                      <Show when={saveable(item())}>
-                        <SaveMenuItems
-                          status={props.downloads.status(item().id)}
-                          onSave={(quality) => props.downloads.save(item().id, quality)}
-                          onSaveChat={() => props.downloads.saveChat(item().id)}
-                          onCancel={() => props.downloads.cancel(item().id)}
-                        />
-                      </Show>
-                      <Show when={saveable(item()) && playable(item())}>
-                        <MenuSeparator />
-                      </Show>
-                      <Show when={playable(item())}>
-                        <MenuItem icon="play" onSelect={() => props.onOpen(item().id)}>
-                          열기
-                        </MenuItem>
-                      </Show>
-                    </>
-                  )
-                : undefined
-            }
-            meta={
-              <>
-                <PublishedDate item={item()} />
-                <Show when={props.downloads.status(item().id)}>
-                  {(download) => (
-                    <span role="status" title={failureDetail(download())}>
-                      {describe(download())}
-                    </span>
-                  )}
-                </Show>
-              </>
-            }
+          <ItemCard
+            item={item()}
+            downloads={props.downloads}
+            thumbnailUrl={(item) => props.source.thumbnailUrl(item)}
+            onOpen={props.onOpen}
           />
         )}
       </For>
     </VideoGrid>
   );
-}
-
-function failureDetail(status: DownloadStatusDto) {
-  return status.state === "failed" ? status.detail : undefined;
 }

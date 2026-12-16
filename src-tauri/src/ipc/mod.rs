@@ -18,6 +18,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             library::reveal_item,
             channels::list_channels,
             channels::get_channel,
+            channels::list_feed,
             channels::lookup_youtube_channel,
             channels::register_channel,
             channels::rename_channel,

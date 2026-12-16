@@ -43,6 +43,7 @@ const source: ImportSource = {
 const channels: ChannelsSource = {
   list: commands.listChannels,
   get: commands.getChannel,
+  feed: commands.listFeed,
   lookup: commands.lookupYoutubeChannel,
   register: commands.registerChannel,
   rename: commands.renameChannel,

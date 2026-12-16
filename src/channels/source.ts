@@ -4,6 +4,7 @@ import type {
   ChannelItemView,
   ChannelLookupDto,
   ChannelSummary,
+  FeedItem,
   ItemId,
   RefreshStatusDto,
   ScanEventDto,
@@ -13,6 +14,8 @@ import type {
 export interface ChannelsSource {
   list(): Promise<ChannelSummary[]>;
   get(id: ChannelId): Promise<ChannelDetail>;
+  /** New items across channels, newest first. */
+  feed(): Promise<FeedItem[]>;
   lookup(input: string): Promise<ChannelLookupDto>;
   register(name: string, source: SourceId | null): Promise<ChannelSummary>;
   rename(id: ChannelId, name: string): Promise<ChannelSummary>;
