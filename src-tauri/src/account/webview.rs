@@ -27,7 +27,18 @@ const CLEAR: Duration = Duration::from_secs(5);
 /// Reads which channel the page acts as. `ytcfg` names a brand account's page ID in
 /// `DELEGATED_SESSION_ID`, and leaves it out for the account's own channel.
 const READOUT: &str = "(() => { const get = (key) => window.ytcfg?.get?.(key); \
-    return get('LOGGED_IN') === undefined ? null : (get('DELEGATED_SESSION_ID') ?? ''); })()";
+    const signedIn = get('LOGGED_IN'); \
+    return signedIn === undefined ? null : signedIn && (get('DELEGATED_SESSION_ID') ?? ''); })()";
+
+// The switcher updates this tab's session storage before following signinUrl. Otherwise
+// YouTube can reload with sttick and restore the previous channel even after a successful 303.
+const PREPARE_SWITCH: &str = "(() => {
+    if (location.href !== 'https://www.youtube.com/robots.txt') return false;
+    sessionStorage.removeItem('stickiness_reload');
+    sessionStorage.removeItem('session_logininfo');
+    sessionStorage.setItem('from_switch_account', '1');
+    return true;
+})()";
 
 pub struct Profile {
     app: AppHandle,
@@ -64,6 +75,14 @@ impl Profile {
             .ok()
     }
 
+    fn navigate(&self, window: &WebviewWindow, url: Url) -> bool {
+        let (sender, pages) = mpsc::channel();
+        *lock(&self.finished) = Some(sender);
+        let loaded = window.navigate(url).is_ok() && self.wait_for_youtube(&pages);
+        *lock(&self.finished) = None;
+        loaded
+    }
+
     fn wait_for_youtube(&self, pages: &Receiver<Url>) -> bool {
         let deadline = Instant::now() + LOAD;
         loop {
@@ -89,11 +108,23 @@ impl Browser for Profile {
             return None;
         }
         let window = self.window()?;
-        let (sender, pages) = mpsc::channel();
-        *lock(&self.finished) = Some(sender);
-        let loaded = window.navigate(url).is_ok() && self.wait_for_youtube(&pages);
-        *lock(&self.finished) = None;
-        if !loaded {
+        if path.is_some() {
+            // Use a script-free document on the switcher's origin.
+            let page = Url::parse("https://www.youtube.com/robots.txt").expect("valid URL");
+            if !self.navigate(&window, page) {
+                return None;
+            }
+            let (send, prepared) = mpsc::channel();
+            window
+                .eval_with_callback(PREPARE_SWITCH, move |result| {
+                    let _ = send.send(result == "true");
+                })
+                .ok()?;
+            if !prepared.recv_timeout(LOAD).ok()? {
+                return None;
+            }
+        }
+        if !self.navigate(&window, url) {
             return None;
         }
         let active = active(&window);
@@ -179,4 +210,34 @@ pub(super) fn read_cookies(window: &WebviewWindow) -> Option<Jar> {
             value: cookie.value().to_owned(),
         }
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_switcher_releases_the_tabs_previous_identity_only_on_youtube() {
+        let test = format!(
+            r#"
+            const assert = require('node:assert/strict');
+            const location = new URL('https://example.org/robots.txt');
+            const prepare = () => {PREPARE_SWITCH};
+            sessionStorage.setItem('session_logininfo', 'previous');
+            sessionStorage.setItem('stickiness_reload', '1');
+            assert.equal(prepare(), false);
+            assert.equal(sessionStorage.getItem('session_logininfo'), 'previous');
+            location.href = 'https://www.youtube.com/robots.txt';
+            assert.equal(prepare(), true);
+            assert.equal(sessionStorage.getItem('session_logininfo'), null);
+            assert.equal(sessionStorage.getItem('stickiness_reload'), null);
+            assert.equal(sessionStorage.getItem('from_switch_account'), '1');
+            "#
+        );
+        let status = std::process::Command::new("node")
+            .args(["--eval", &test])
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
 }

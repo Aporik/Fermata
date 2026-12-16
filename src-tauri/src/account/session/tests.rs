@@ -396,16 +396,8 @@ fn switching_back_to_owner_survives_keep_alive_and_relaunch() {
     harness.tick(KEEP_ALIVE);
     assert_eq!(harness.browser.0.lock().unwrap().active, None);
     assert_eq!(harness.youtube.checks().last(), Some(&None));
-    let saved = harness
-        .store
-        .0
-        .lock()
-        .unwrap()
-        .last()
-        .unwrap()
-        .1
-        .clone()
-        .unwrap();
+    let (_, saved) = harness.store.0.lock().unwrap().pop().unwrap();
+    let saved = saved.unwrap();
     assert_eq!(saved.page_id, None);
     let relaunched = Harness::new(Some((Source::Profile, Some(saved))));
     relaunched.owner.start();
@@ -430,7 +422,27 @@ fn an_unconfirmed_switch_neither_changes_the_choice_nor_requests_sign_out() {
         let error = harness.owner.choose(None).unwrap_err();
         assert!(!error.contains("sign in again"));
         assert_eq!(harness.store.0.lock().unwrap().len(), saves);
+        {
+            let mut pages = harness.browser.0.lock().unwrap();
+            pages.failing = false;
+            pages.unknown = false;
+        }
+        let session = harness.owner.session().unwrap();
+        assert_eq!(session.data_sync_id.as_deref(), Some("brand||user"));
+        assert_eq!(
+            harness.browser.0.lock().unwrap().active.as_deref(),
+            Some("brand")
+        );
     }
+}
+
+#[test]
+fn a_save_waits_for_confirmation_after_an_unreadable_switch() {
+    let harness = Harness::new(Some((Source::Profile, Some(brand()))));
+    harness.owner.start();
+    harness.browser.0.lock().unwrap().unknown = true;
+    harness.owner.choose(None).unwrap_err();
+    assert!(harness.owner.session().is_none());
 }
 
 #[test]

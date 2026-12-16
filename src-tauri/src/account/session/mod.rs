@@ -107,7 +107,7 @@ impl Active {
         match self {
             Self::Owner => chosen.page_id.is_none(),
             Self::Brand(id) => chosen.page_id.as_deref() == Some(id),
-            Self::Unknown => true,
+            Self::Unknown => false,
         }
     }
 }
@@ -148,7 +148,7 @@ struct State {
     chosen: Option<Chosen>,
     status: Status,
     generation: u64,
-    /// When a hidden page last finished loading.
+    /// Last loaded profile page that confirmed the chosen channel, if one was chosen.
     page: Option<SystemTime>,
     /// When the last page load started, finished or not.
     tried: Option<SystemTime>,
@@ -244,6 +244,12 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
         let (source, chosen, generation) = {
             let state = self.lock();
             if !usable(state.status) {
+                return None;
+            }
+            if state.source == Some(Source::Profile)
+                && state.chosen.is_some()
+                && state.page.is_none()
+            {
                 return None;
             }
             (
@@ -390,11 +396,15 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
             .find(&jar, page_id)
             .ok_or("YouTube did not list that channel. Try again")?;
         if source == Source::Profile {
+            // Even a switch we cannot confirm can change the profile's cookies.
+            {
+                let mut state = self.lock();
+                state.page = None;
+                state.tried = None;
+            }
             let switched = self.switch(&chosen);
-            if !switched.is_some_and(|active| active.is(&chosen)) {
-                // YouTube's switcher path for the own channel can leave the profile acting as a
-                // brand channel. A fresh sign-in acts as the own channel.
-                return Err(if chosen.page_id.is_none() {
+            if !switched.as_ref().is_some_and(|active| active.is(&chosen)) {
+                return Err(if chosen.page_id.is_none() && matches!(switched, Some(Active::Brand(_))) {
                     "YouTube kept acting as the other channel. Sign out and sign in again to act as your own channel"
                 } else {
                     "YouTube did not switch to that channel. Try again"
@@ -475,11 +485,16 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
                 self.lock().tried = Some(now);
                 let mut active = self.browser.load(None);
                 if let (Some(found), Some(chosen)) = (&active, &chosen)
+                    && *found != Active::Unknown
                     && !found.is(chosen)
                 {
+                    self.lock().page = None;
                     active = self.switch(chosen);
                 }
-                if active.is_some() {
+                if active
+                    .as_ref()
+                    .is_some_and(|found| chosen.as_ref().is_none_or(|choice| found.is(choice)))
+                {
                     self.lock().page = Some((self.now)());
                 }
                 (self.browser.cookies(), active)
