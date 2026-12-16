@@ -11,6 +11,7 @@ use specta::Type;
 use tauri::State;
 use tauri::ipc::Channel as Events;
 
+use crate::account::Account;
 use crate::media::{Opened, lock};
 
 #[derive(Clone, Copy, Deserialize, Type)]
@@ -173,8 +174,10 @@ pub fn save_item(
     quality: QualityDto,
     opened: State<'_, Opened>,
     downloads: State<'_, Arc<Downloads>>,
+    account: State<'_, Arc<Account>>,
 ) -> Result<(), String> {
     let library = opened.inner().clone()?;
+    let account = Arc::clone(&account);
     let downloads = downloads.inner().clone();
     let downloader = match &library.downloader {
         Ok(downloader) => downloader.clone(),
@@ -197,7 +200,7 @@ pub fn save_item(
         downloader.run(
             &running.archive,
             &running.workspace,
-            &fermata_core::youtube::account::SignedOut,
+            &account.owner,
             item,
             quality.into(),
             &cancel,

@@ -978,8 +978,9 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-specta",
  "tempfile",
+ "thiserror 2.0.21",
  "webview2-com",
- "windows-core 0.62.2",
+ "windows 0.62.2",
 ]
 
 [[package]]

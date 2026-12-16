@@ -18,6 +18,7 @@ fn main() {
         .register_asynchronous_uri_scheme_protocol("thumb", channels::thumbnail::handle)
         .setup(|app| {
             let home = workspace::Home::new(&app.path().app_local_data_dir()?);
+            account::start(app.handle(), home.account());
             let launcher = workspace::Launcher::start(app.handle(), home);
             app.manage(launcher);
             app.manage(Arc::new(channels::ChannelRuntime::default()));

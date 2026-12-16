@@ -81,6 +81,12 @@ impl Home {
         }
     }
 
+    /// Holds the YouTube account of this install, beside the Workspaces and never in an Archive.
+    #[cfg_attr(test, expect(dead_code, reason = "only the app calls it"))]
+    pub fn account(&self) -> PathBuf {
+        self.workspaces.join("account")
+    }
+
     /// The Archive to open at launch. Development opens `FERMATA_ARCHIVE`, creating it when
     /// missing. Release opens the Archive chosen last, and `None` before the first choice.
     pub fn reopen(&self) -> Result<Option<Library>, Refusal> {

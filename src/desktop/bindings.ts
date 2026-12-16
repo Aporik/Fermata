@@ -66,9 +66,40 @@ export const commands = {
 	/**  The last state of every running save. */
 	runningSaves: () => __TAURI_INVOKE<DownloadEventDto[]>("running_saves"),
 	subscribeDownloadEvents: (onEvent: Channel<DownloadEventDto>) => __TAURI_INVOKE<null>("subscribe_download_events", { onEvent }),
+	accountStatus: () => __TAURI_INVOKE<AccountDto>("account_status"),
+	/**  Sends the account every time its status changes. */
+	subscribeAccountEvents: (onEvent: Channel<AccountDto>) => __TAURI_INVOKE<null>("subscribe_account_events", { onEvent }),
+	/**
+	 *  Opens Google's sign-in page on the `youtube` profile. The window closes itself once YouTube
+	 *  accepts the session, and the status changes to `signedIn`.
+	 */
+	signIn: () => __TAURI_INVOKE<null>("sign_in"),
+	/**  Asks for a Netscape cookie file and signs in with it. `Ok(false)` when nothing was picked. */
+	importCookieFile: () => __TAURI_INVOKE<boolean>("import_cookie_file"),
+	/**  Forgets the session. A session signed in inside the app is deleted from the profile. */
+	signOut: () => __TAURI_INVOKE<null>("sign_out"),
+	/**  Refreshes the session and asks YouTube whether it still works. */
+	checkAccount: () => __TAURI_INVOKE<AccountDto>("check_account"),
+	/**  The channels the account can act as. Empty while signed out or when YouTube did not answer. */
+	listYoutubeChannels: () => __TAURI_INVOKE<YoutubeChannelDto[]>("list_youtube_channels"),
+	/**  Makes Fermata act as the channel with `page_id`, or the account's own channel for `None`. */
+	chooseYoutubeChannel: (pageId: string | null) => __TAURI_INVOKE<null>("choose_youtube_channel", { pageId }),
 };
 
 /* Types */
+export type AccountDto = {
+	status: AccountStatusDto,
+	source: AccountSourceDto | null,
+};
+
+export type AccountSourceDto = 
+/**  Signed in inside the app. */
+"profile" | 
+/**  An imported cookie file. */
+"file";
+
+export type AccountStatusDto = "signedOut" | "expired" | "signedIn" | "unknown";
+
 export type ArchiveIntent = 
 /**  Make a new Archive in an empty folder. */
 "create" | 
@@ -151,7 +182,7 @@ export type DownloadEventDto = {
 	status: DownloadStatusDto,
 };
 
-export type DownloadFailureDto = "missingTool" | "notYoutube" | "alreadySaving" | "notReady" | "limited" | "signInRequired" | "unavailable" | "formatUnavailable" | "outdated" | "mergeFailed" | "transient" | "noMedia" | "storage";
+export type DownloadFailureDto = "missingTool" | "notYoutube" | "alreadySaving" | "notReady" | "rateLimited" | "botCheck" | "expired" | "signInRequired" | "unavailable" | "formatUnavailable" | "outdated" | "mergeFailed" | "transient" | "noMedia" | "storage";
 
 export type DownloadStatusDto = { state: "preparing" } | { state: "downloading"; part: PartDto; received: number; size: number | null } | { state: "processing" } | { state: "publishing" } | { state: "done" } | { state: "cancelled" } | { state: "failed"; reason: DownloadFailureDto; detail: string };
 
@@ -378,4 +409,12 @@ export type Verdict = { kind: "ready" } |
 { kind: "duplicateInBatch"; first: EntryId } | 
 /**  An item records a source file with the same name, size, and SHA-256. */
 { kind: "alreadyImported"; item: ItemId } | { kind: "unsupported"; reason: Unsupported };
+
+/**  A channel the account can act as. Its name is shown only in the account screen. */
+export type YoutubeChannelDto = {
+	name: string,
+	/**  `None` for the Google account's own channel. */
+	pageId: string | null,
+	selected: boolean,
+};
 

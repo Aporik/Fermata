@@ -14,8 +14,9 @@ const ACCOUNT_MENU: &str =
 const ACCOUNTS_LIST: &str =
     "https://www.youtube.com/youtubei/v1/account/accounts_list?prettyPrint=false";
 
-/// One YouTube channel of the signed-in Google account, as the account switcher lists it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// One YouTube channel of the signed-in Google account, as the account switcher lists it. Its
+/// `Debug` shows only which fields are present.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Channel {
     /// Shown only in the account screen, never logged.
     pub name: String,
@@ -27,6 +28,18 @@ pub struct Channel {
     /// The path that makes a YouTube page act as this channel.
     pub switch_path: Option<String>,
     pub selected: bool,
+}
+
+impl std::fmt::Debug for Channel {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Channel")
+            .field("brand", &self.page_id.is_some())
+            .field("data_sync_id", &self.data_sync_id.is_some())
+            .field("switch_path", &self.switch_path.is_some())
+            .field("selected", &self.selected)
+            .finish_non_exhaustive()
+    }
 }
 
 /// What one account check found.

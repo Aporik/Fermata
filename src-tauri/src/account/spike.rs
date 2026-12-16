@@ -203,7 +203,7 @@ fn set_tracking(window: &WebviewWindow, level: &str) -> tauri::Result<()> {
         COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BASIC, COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_NONE,
         COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_STRICT, ICoreWebView2_13, ICoreWebView2Profile3,
     };
-    use windows_core::Interface;
+    use windows::core::Interface;
 
     let level = match level {
         "none" => COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_NONE,
