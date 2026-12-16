@@ -53,7 +53,7 @@ Builds on P04's publication path and P06's channel view. Owns `src/downloads/`, 
 - [ ] Run the bundled yt-dlp to save one item at the best quality, a chosen height, or audio only. Include publisher captions and replay chat. Record the version under `downloads` in `item.json`.
 - [ ] Show progress, allow cancelling, and open the saved item. A failure keeps the catalog entry and earlier versions.
 - [ ] Unit check. Interrupt each publication step and retry. Keep one item with its original ID and history. Add a second version, move the item to another channel, and reopen. Verify both versions, stable IDs, and one owner.
-- [ ] Confirm that the bundled yt-dlp saves current YouTube videos without other runtimes. If it needs one, bundle that too.
+- [ ] Bundle yt-dlp, Deno, `ffmpeg`, and `ffprobe` as sidecars for development and packaging, and run only those copies, including for imports.
 
 ## P08 · Find and open saved items
 
@@ -68,7 +68,7 @@ Reads only the index, so it does not wait for P07. Saved YouTube items appear on
 Does not wait for P07 or P08. Owns `src/onboarding/`, `src-tauri/src/workspace/`, `tools/release-check/`, and packaging configuration.
 
 - [ ] Create an Archive or open an existing one on first run, and reopen it on later launches. Replace the debug-only `FERMATA_ARCHIVE` path for release builds.
-- [ ] Package a Windows installer with yt-dlp. Decide whether `ffmpeg` and `ffprobe` ship with it. Hide actions that do not work yet.
+- [ ] Package a Windows installer with the P07 sidecars. Hide actions that do not work yet.
 - [ ] Restoring a backup brings no credentials and starts no refresh until the user asks.
 - [ ] Unit check. Reject a folder that is not an Archive and report conflicting identities.
 
