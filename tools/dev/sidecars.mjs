@@ -2,21 +2,35 @@
 //
 // `fetchSidecars` downloads each archive once into a cache that every checkout shares. It extracts
 // the programs under their plain names into `toolsFolder()`, where tests and checks run them, and
-// copies them into `src-tauri/binaries/` under the names that Tauri's `externalBin` expects.
+// copies them into `src-tauri/binaries/` under the names that Tauri's `externalBin` expects. The
+// DLLs that `ffmpeg` and `ffprobe` share keep their names in both folders, and `bundle.resources`
+// installs them beside the programs.
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { copyFile, link, mkdir, mkdtemp, rename, rm, stat } from "node:fs/promises";
+import { copyFile, link, mkdir, mkdtemp, readdir, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { devCache } from "./checkout.mjs";
 
 const github = "https://github.com";
-const ffmpeg = "ffmpeg-n8.1.3-1018-g945159fc5b-win64-lgpl-8.1";
+const ffmpeg = "ffmpeg-n8.1.3-1018-g945159fc5b-win64-lgpl-shared-8.1";
+const ffmpegLibraries = [
+  "avcodec-62",
+  "avdevice-62",
+  "avfilter-11",
+  "avformat-62",
+  "avutil-60",
+  "swresample-6",
+  "swscale-9",
+];
 
-/** Each download and the programs inside it. `null` means the download is the program. */
+/**
+ * Each download, the programs inside it, and the DLLs they load. `null` means the download is the
+ * program.
+ */
 const pins = {
   "x86_64-pc-windows-msvc": [
     {
@@ -32,8 +46,9 @@ const pins = {
     {
       // BtbN keeps the last build of each month.
       url: `${github}/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/${ffmpeg}.zip`,
-      sha256: "a38f0e8a61686838186ac51e7b81afe3e23a5950b5e9346b38114689da8e02bc",
+      sha256: "ee25bbe9f737686b2184ff119cada3f3db3371e73d9a5839c63feaee84537d4e",
       programs: { ffmpeg: `${ffmpeg}/bin/ffmpeg.exe`, ffprobe: `${ffmpeg}/bin/ffprobe.exe` },
+      libraries: ffmpegLibraries.map((name) => `${ffmpeg}/bin/${name}.dll`),
     },
   ],
 };
@@ -70,27 +85,48 @@ export async function fetchSidecars(root, env = process.env) {
   await mkdir(cache, { recursive: true });
   await mkdir(tools, { recursive: true });
   for (const download of downloads) {
-    const names = Object.keys(download.programs);
     const missing = [];
-    for (const name of names) {
-      if (!(await exists(join(tools, name + extension)))) missing.push(name);
+    for (const file of files(download, triple)) {
+      if (!(await exists(join(tools, file.name)))) missing.push(file);
     }
     if (missing.length) {
-      const file = join(cache, `${download.sha256}-${download.url.split("/").pop()}`);
-      if (!(await exists(file)) || (await sha256(file)) !== download.sha256) {
-        await fetchVerified(download, file);
+      const archive = join(cache, `${download.sha256}-${download.url.split("/").pop()}`);
+      if (!(await exists(archive)) || (await sha256(archive)) !== download.sha256) {
+        await fetchVerified(download, archive);
       }
-      await extract(download, file, missing, tools);
+      await extract(archive, missing, tools);
     }
   }
   const binaries = join(root, "src-tauri", "binaries");
   await mkdir(binaries, { recursive: true });
+  const placed = new Set();
   for (const download of downloads) {
-    for (const name of Object.keys(download.programs)) {
-      const target = join(binaries, `${name}-${triple}${extension}`);
-      await place(join(tools, name + extension), target);
+    for (const file of files(download, triple)) {
+      await place(join(tools, file.name), join(binaries, file.bundled));
+      placed.add(file.bundled);
     }
   }
+  // The installer takes every DLL here, so a library from an earlier pin must not stay behind.
+  for (const name of await readdir(binaries)) {
+    if (!placed.has(name)) await rm(join(binaries, name), { force: true });
+  }
+}
+
+/**
+ * Each file of a download: its `entry` in the archive (`null` for the download itself), its `name`
+ * in the tools folder, and its name in `src-tauri/binaries/`.
+ */
+function files(download, triple) {
+  const programs = Object.entries(download.programs).map(([name, entry]) => ({
+    entry,
+    name: name + extension,
+    bundled: `${name}-${triple}${extension}`,
+  }));
+  const libraries = (download.libraries ?? []).map((entry) => {
+    const name = entry.split("/").pop();
+    return { entry, name, bundled: name };
+  });
+  return [...programs, ...libraries];
 }
 
 async function fetchVerified({ url, sha256: expected }, file) {
@@ -110,24 +146,22 @@ async function fetchVerified({ url, sha256: expected }, file) {
   await rename(partial, file);
 }
 
-/** Writes each program under its plain name, through a temporary folder beside the tools. */
-async function extract(download, file, names, tools) {
+/** Writes each file under its tools-folder name, through a temporary folder beside the tools. */
+async function extract(archive, files, tools) {
   const scratch = await mkdtemp(join(tools, "..", ".extract-"));
   try {
-    for (const name of names) {
-      const entry = download.programs[name];
-      let source = file;
-      if (entry) {
-        // Windows' own bsdtar reads zip files. Git's GNU tar earlier in PATH does not.
-        const tar = process.env.SystemRoot
-          ? join(process.env.SystemRoot, "System32", "tar.exe")
-          : "tar";
-        execFileSync(tar, ["-xf", file, "-C", scratch, entry], { stdio: "inherit" });
-        source = join(scratch, entry);
-      }
-      const staged = join(scratch, name + extension + ".new");
-      await copyFile(source, staged);
-      await rename(staged, join(tools, name + extension));
+    const entries = files.flatMap(({ entry }) => (entry ? [entry] : []));
+    if (entries.length) {
+      // Windows' own bsdtar reads zip files. Git's GNU tar earlier in PATH does not.
+      const tar = process.env.SystemRoot
+        ? join(process.env.SystemRoot, "System32", "tar.exe")
+        : "tar";
+      execFileSync(tar, ["-xf", archive, "-C", scratch, ...entries], { stdio: "inherit" });
+    }
+    for (const { entry, name } of files) {
+      const staged = join(scratch, name + ".new");
+      await copyFile(entry ? join(scratch, entry) : archive, staged);
+      await rename(staged, join(tools, name));
     }
   } finally {
     await rm(scratch, { recursive: true, force: true });
