@@ -31,6 +31,7 @@ use crate::import::metadata::{self, Fields, Sources};
 use crate::import::same;
 use crate::import::sidecar::{self, Names, Sidecar};
 use crate::index::Workspace;
+use crate::youtube::account::{Account, Jar, Session};
 
 pub use ytdlp::Part;
 use ytdlp::{Event, Line, Programs, STEM};
@@ -40,6 +41,8 @@ const POLL: Duration = Duration::from_millis(100);
 /// The shortest time between two progress reports for one part.
 const REPORT_EVERY: Duration = Duration::from_millis(250);
 const INFO: &str = "media.info.json";
+/// The per-run cookie file, in the save's temporary folder outside the Archive.
+const COOKIES: &str = "cookies.txt";
 
 /// What a save asks yt-dlp for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,9 +103,14 @@ impl Quality {
 pub enum Failure {
     /// The video is live, scheduled, or still processing after a stream.
     NotReady,
-    /// YouTube asked for a bot check or limited requests.
-    Limited,
-    /// Members-only or age-restricted. Saving it needs a signed-in account.
+    /// YouTube limited requests from this address or account.
+    RateLimited,
+    /// YouTube asked to confirm that this is not a bot, or for a captcha. Signing in again does
+    /// not help.
+    BotCheck,
+    /// The account's cookies stopped working, so the account needs to sign in again.
+    Expired,
+    /// Members-only or age-restricted, and no signed-in account could watch it.
     SignInRequired,
     /// Private, removed, blocked in this country, or otherwise gone.
     Unavailable,
@@ -120,8 +128,10 @@ impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::NotReady => "the video is live, scheduled, or still processing",
-            Self::Limited => "YouTube is limiting requests. Wait before saving more",
-            Self::SignInRequired => "the video needs a signed-in account",
+            Self::RateLimited => "YouTube is limiting requests. Wait before saving more",
+            Self::BotCheck => "YouTube asked to confirm this is not a bot. Wait before saving more",
+            Self::Expired => "the YouTube account is signed out. Sign in again",
+            Self::SignInRequired => "the video needs a signed-in account that can watch it",
             Self::Unavailable => "the video is unavailable",
             Self::FormatUnavailable => "no format matches the chosen quality",
             Self::Outdated => "yt-dlp is outdated",
@@ -192,16 +202,27 @@ impl Downloader {
     }
 
     /// Reports every state, ending with the one it returns. Locks `archive` before `workspace`.
+    /// Only an item that fails as sign-in required gets the account's cookies.
+    #[expect(clippy::too_many_arguments, reason = "one save's whole context")]
     pub fn run(
         &self,
         archive: &Mutex<Archive>,
         workspace: &Mutex<Workspace>,
+        account: &dyn Account,
         item: ItemId,
         quality: Quality,
         cancel: &Cancel,
         mut report: impl FnMut(&Status),
     ) -> Status {
-        let status = match self.save(archive, workspace, item, quality, cancel, &mut report) {
+        let status = match self.save(
+            archive,
+            workspace,
+            account,
+            item,
+            quality,
+            cancel,
+            &mut report,
+        ) {
             Ok(true) => Status::Done(item),
             Ok(false) => Status::Cancelled,
             Err(error) => Status::Failed(error),
@@ -211,10 +232,12 @@ impl Downloader {
     }
 
     /// Returns `false` when cancelled.
+    #[expect(clippy::too_many_arguments, reason = "one save's whole context")]
     fn save(
         &self,
         archive: &Mutex<Archive>,
         workspace: &Mutex<Workspace>,
+        account: &dyn Account,
         id: ItemId,
         quality: Quality,
         cancel: &Cancel,
@@ -237,7 +260,9 @@ impl Downloader {
         };
         let mut staged = Staged::new(media, &self.temp)?;
 
-        let Some(formats) = self.download(&video, quality, &staged, cancel, report)? else {
+        let Some(formats) =
+            self.signed_in_if_needed(&video, quality, &staged, account, cancel, report)?
+        else {
             return Ok(false);
         };
         report(&Status::Processing);
@@ -283,6 +308,53 @@ impl Downloader {
         Ok(true)
     }
 
+    /// Downloads without cookies first. After a sign-in-required failure, starts over with the
+    /// account's session. When yt-dlp says those cookies stopped working, the account refreshes
+    /// them, and the save starts over once more if it is still signed in.
+    fn signed_in_if_needed(
+        &self,
+        video: &str,
+        quality: Quality,
+        staged: &Staged,
+        account: &dyn Account,
+        cancel: &Cancel,
+        report: &mut impl FnMut(&Status),
+    ) -> Result<Option<String>, DownloadError> {
+        let url = format!("https://www.youtube.com/watch?v={video}");
+        #[cfg(test)]
+        let url = self.url.clone().unwrap_or(url);
+        let mut session: Option<Session> = None;
+        let mut renewed = false;
+        loop {
+            let jar = session.as_ref().map(|session| &session.jar);
+            let result = self.download(&url, quality, staged, jar, cancel, report);
+            let next = match (&result, &session) {
+                (Err(DownloadError::YtDlp { failure, .. }), None)
+                    if *failure == Failure::SignInRequired =>
+                {
+                    account.session()
+                }
+                (Err(DownloadError::YtDlp { failure, .. }), Some(current))
+                    if *failure == Failure::Expired =>
+                {
+                    let still_signed_in = account.expired(current.id);
+                    if renewed || !still_signed_in {
+                        return result;
+                    }
+                    renewed = true;
+                    account.session()
+                }
+                _ => return result,
+            };
+            let Some(next) = next else {
+                return result;
+            };
+            session = Some(next);
+            staged.clear_work()?;
+            report(&Status::Preparing);
+        }
+    }
+
     /// Runs yt-dlp until every file is in `staged.work`, and returns the format IDs it saved.
     /// Returns `None` when cancelled.
     ///
@@ -290,16 +362,14 @@ impl Downloader {
     /// when info.json lists other formats at least as tall.
     fn download(
         &self,
-        video: &str,
+        url: &str,
         quality: Quality,
         staged: &Staged,
+        cookies: Option<&Jar>,
         cancel: &Cancel,
         report: &mut impl FnMut(&Status),
     ) -> Result<Option<String>, DownloadError> {
-        let url = format!("https://www.youtube.com/watch?v={video}");
-        #[cfg(test)]
-        let url = self.url.clone().unwrap_or(url);
-        match self.attempt(&url, quality, true, staged, cancel, report) {
+        match self.attempt(url, quality, true, staged, cookies, cancel, report) {
             Err(DownloadError::YtDlp {
                 failure: Failure::MergeFailed,
                 message,
@@ -308,7 +378,7 @@ impl Downloader {
             {
                 staged.clear_work()?;
                 report(&Status::Preparing);
-                match self.attempt(&url, quality, false, staged, cancel, report) {
+                match self.attempt(url, quality, false, staged, cookies, cancel, report) {
                     Err(DownloadError::YtDlp {
                         failure: Failure::FormatUnavailable,
                         ..
@@ -323,18 +393,52 @@ impl Downloader {
         }
     }
 
+    /// Writes `cookies` to a file of its own for this run, and deletes it when the run ends.
+    /// What yt-dlp writes back into the file is discarded.
+    #[expect(clippy::too_many_arguments, reason = "one run's whole context")]
     fn attempt(
         &self,
         url: &str,
         quality: Quality,
         hls: bool,
         staged: &Staged,
+        cookies: Option<&Jar>,
         cancel: &Cancel,
         report: &mut impl FnMut(&Status),
     ) -> Result<Option<String>, DownloadError> {
-        let running = self
-            .programs
-            .start(url, quality, hls, &staged.work, &staged.temp)?;
+        let file = staged.temp.join(COOKIES);
+        if let Some(jar) = cookies {
+            fs::write(&file, jar.to_netscape()).map_err(io_error(&file))?;
+        }
+        let result = self.run_once(
+            url,
+            quality,
+            hls,
+            staged,
+            cookies.map(|_| file.as_path()),
+            cancel,
+            report,
+        );
+        if cookies.is_some() {
+            let _ = fs::remove_file(&file);
+        }
+        result
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "one run's whole context")]
+    fn run_once(
+        &self,
+        url: &str,
+        quality: Quality,
+        hls: bool,
+        staged: &Staged,
+        cookies: Option<&Path>,
+        cancel: &Cancel,
+        report: &mut impl FnMut(&Status),
+    ) -> Result<Option<String>, DownloadError> {
+        let running =
+            self.programs
+                .start(url, quality, hls, &staged.work, &staged.temp, cookies)?;
         let mut formats = None;
         let mut not_ready = false;
         let mut reported: Option<(Part, Instant)> = None;
@@ -367,12 +471,9 @@ impl Downloader {
                     Some(Line::NotReady) => not_ready = true,
                     None => {}
                 },
-                Event::Limited(message) => {
+                Event::Limited(failure, message) => {
                     running.stop();
-                    return Err(DownloadError::YtDlp {
-                        failure: Failure::Limited,
-                        message,
-                    });
+                    return Err(DownloadError::YtDlp { failure, message });
                 }
                 Event::Idle => {}
                 Event::Ended => break,

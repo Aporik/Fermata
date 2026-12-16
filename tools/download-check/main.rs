@@ -66,6 +66,7 @@ fn run(root: &Path, video: &str) -> Result {
         let status = downloader.run(
             &archive,
             &workspace,
+            &fermata_core::youtube::account::SignedOut,
             item.id(),
             quality,
             &cancel,

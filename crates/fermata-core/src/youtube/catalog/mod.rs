@@ -20,6 +20,7 @@ use crate::archive::{self, Archive, ChannelId, Item, Published, Saved, SourceId}
 use crate::index::Workspace;
 
 pub use http::Http;
+pub(crate) use http::{CLIENT, CLIENT_VERSION};
 use merge::merge;
 
 pub type TransportError = Box<dyn std::error::Error + Send + Sync>;
