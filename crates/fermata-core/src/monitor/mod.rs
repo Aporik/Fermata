@@ -161,7 +161,8 @@ impl Monitor {
             Task::Poll { .. } => new.to_vec(),
             Task::Sweep { .. } => {
                 self.found.extend_from_slice(new);
-                if outcome == Outcome::More {
+                // A limited sweep resumes after the backoff, like one with more pages.
+                if matches!(outcome, Outcome::More | Outcome::Throttled) {
                     Vec::new()
                 } else {
                     mem::take(&mut self.found)

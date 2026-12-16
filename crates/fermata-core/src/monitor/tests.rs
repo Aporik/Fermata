@@ -19,6 +19,8 @@ struct FakeYoutube {
     live: Vec<(&'static str, &'static str, &'static str)>,
     /// Requests to refuse with HTTP 429.
     throttle: usize,
+    /// Refuses the request after the next Videos tab, such as a sweep's next page.
+    throttle_after_videos: bool,
     sent: Vec<Request>,
 }
 
@@ -28,6 +30,16 @@ impl Transport for FakeYoutube {
         if self.throttle > 0 {
             self.throttle -= 1;
             return Err(Throttled(429).into());
+        }
+        if matches!(
+            request,
+            Request::BrowseFirst {
+                tab: Tab::Videos,
+                ..
+            }
+        ) && mem::take(&mut self.throttle_after_videos)
+        {
+            self.throttle = 1;
         }
         Ok(match request {
             Request::Rss { .. } => feed(&self.feed),
@@ -423,6 +435,14 @@ fn each_poll_and_each_whole_sweep_announces_its_new_items_once() {
     harness.youtube.videos.insert(0, ("fresh", "1 hour ago"));
     harness.run(start() + hours(26));
     assert_eq!(harness.found, [(vec![harness.item("fresh")], true)]);
+
+    // A sweep that YouTube limits after its first page resumes later, and still announces once.
+    harness.found.clear();
+    harness.youtube.videos.insert(0, ("limited", "1 hour ago"));
+    harness.youtube.throttle_after_videos = true;
+    harness.run(start() + hours(52));
+    assert!(!harness.youtube.throttle_after_videos);
+    assert_eq!(harness.found, [(vec![harness.item("limited")], true)]);
 }
 
 #[test]

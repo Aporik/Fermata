@@ -16,6 +16,7 @@
   text-underline-offset: 3px;
 }
 .channel {
+  position: relative;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
