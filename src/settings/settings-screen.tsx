@@ -1,0 +1,170 @@
+import { Match, Show, Switch } from "solid-js";
+import type { UpdateFailure, YtDlpChannel, YtDlpCheck } from "../desktop/bindings";
+import { Alert } from "../ui/components/alert";
+import { Button } from "../ui/components/button";
+import { PageTitle, SectionHead } from "../ui/components/heading";
+import { Segmented } from "../ui/components/segmented";
+import { StatusChip } from "../ui/components/status";
+import { Page, Panel } from "../ui/layout/panel";
+import type { YtDlp } from "./yt-dlp";
+import styles from "./settings-screen.module.css";
+
+const channels: { value: YtDlpChannel; label: string }[] = [
+  { value: "nightly", label: "나이틀리" },
+  { value: "stable", label: "안정" },
+  { value: "bundled", label: "앱에 포함된 버전" },
+];
+
+const failures = {
+  network: "GitHub에 연결하지 못했어요",
+  limited: "GitHub가 요청을 제한했어요. 나중에 다시 확인해요",
+  signature: "서명이 맞지 않아 설치하지 않았어요",
+  checksum: "체크섬이 맞지 않아 설치하지 않았어요",
+  version: "내려받은 yt-dlp가 버전을 알리지 않아 설치하지 않았어요",
+  storage: "도구 폴더에 쓰지 못했어요",
+} satisfies Record<UpdateFailure, string>;
+
+const when = new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short" });
+
+function outcome(check: YtDlpCheck) {
+  const result = check.outcome;
+  switch (result.kind) {
+    case "upToDate":
+      return "최신 버전이에요";
+    case "updated":
+      return `${result.tag}(으)로 업데이트했어요`;
+    case "failed":
+      return failures[result.failure];
+    default: {
+      const _exhaustive: never = result;
+      return _exhaustive;
+    }
+  }
+}
+
+export function SettingsScreen(props: { ytDlp: YtDlp }) {
+  const status = () => props.ytDlp.status();
+  const updates = () => status()?.channel !== "bundled";
+  return (
+    <Panel>
+      <Page>
+        <PageTitle>설정</PageTitle>
+        <section class={styles.section}>
+          <SectionHead
+            note="다운로드 엔진"
+            action={
+              <Button
+                icon={props.ytDlp.busy() ? "loading" : "refresh"}
+                disabled={!status() || !updates() || props.ytDlp.busy()}
+                onClick={() => props.ytDlp.check()}
+              >
+                지금 확인
+              </Button>
+            }
+          >
+            yt-dlp
+          </SectionHead>
+          <p class={styles.note}>
+            Fermata는 앱에 포함된 것보다 새로운 yt-dlp를 GitHub 릴리스에서 받아, 서명을 확인한 뒤
+            실행할 수 있어요. 받은 버전의 소스와 라이선스 고지는 릴리스 페이지에 있어요.
+          </p>
+          <Show when={props.ytDlp.problem()}>
+            {(message) => (
+              <div class={styles.problem}>
+                <Alert
+                  tone="danger"
+                  title="요청을 처리하지 못했어요"
+                  action={<Button onClick={() => props.ytDlp.dismiss()}>닫기</Button>}
+                >
+                  {message()}
+                </Alert>
+              </div>
+            )}
+          </Show>
+          <Show when={status()}>
+            {(status) => (
+              <dl class={styles.rows}>
+                <dt>사용 중</dt>
+                <dd>
+                  <Show when={status().current} fallback={<StatusChip status="fileMissing" />}>
+                    {(current) => (
+                      <>
+                        <Show when={current().version}>
+                          {(version) => <span class={styles.version}>{version()}</span>}
+                        </Show>
+                        <span class={styles.meta}>
+                          {current().downloaded ? "내려받음" : "앱에 포함됨"}
+                        </span>
+                        <Show when={current().downloaded}>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            icon="link"
+                            onClick={() => props.ytDlp.openRelease()}
+                          >
+                            릴리스와 고지
+                          </Button>
+                        </Show>
+                      </>
+                    )}
+                  </Show>
+                </dd>
+                <dt>채널</dt>
+                <dd>
+                  <Segmented
+                    label="yt-dlp 채널"
+                    value={status().channel}
+                    options={channels}
+                    onChange={(channel) => props.ytDlp.setChannel(channel)}
+                    disabled={props.ytDlp.busy()}
+                  />
+                </dd>
+                <Show when={updates() && status().previous}>
+                  {(previous) => (
+                    <>
+                      <dt>이전 버전</dt>
+                      <dd>
+                        <span class={styles.version}>{previous()}</span>
+                        <Button
+                          size="sm"
+                          icon="history"
+                          disabled={props.ytDlp.busy()}
+                          onClick={() => props.ytDlp.rollBack()}
+                        >
+                          되돌리기
+                        </Button>
+                      </dd>
+                    </>
+                  )}
+                </Show>
+                <Show when={updates()}>
+                  <dt>마지막 확인</dt>
+                  <dd>
+                    <Switch fallback={<span class={styles.meta}>아직 확인하지 않았어요</span>}>
+                      <Match when={status().checking}>
+                        <StatusChip status="collecting" label="확인하는 중" />
+                      </Match>
+                      <Match when={status().lastCheck}>
+                        {(check) => (
+                          <>
+                            <span class={styles.meta}>{when.format(new Date(check().at))}</span>
+                            <Show
+                              when={check().outcome.kind === "failed"}
+                              fallback={<span>{outcome(check())}</span>}
+                            >
+                              <StatusChip status="failed" label={outcome(check())} />
+                            </Show>
+                          </>
+                        )}
+                      </Match>
+                    </Switch>
+                  </dd>
+                </Show>
+              </dl>
+            )}
+          </Show>
+        </section>
+      </Page>
+    </Panel>
+  );
+}

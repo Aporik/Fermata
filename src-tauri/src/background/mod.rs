@@ -5,6 +5,7 @@
 //! the anonymous context's.
 
 use std::mem;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
@@ -19,6 +20,7 @@ use tauri::{AppHandle, Manager, State};
 
 use crate::channels::{ChannelRuntime, ScanEventDto};
 use crate::media::{Library, lock};
+use crate::tools::YtDlp;
 use crate::youtube::download::Downloads;
 
 /// The Workspace setting that holds whether automation is on: `on`, or anything else for off.
@@ -71,8 +73,9 @@ impl Background {
         let monitor = background.clone();
         thread::spawn(move || monitor.poll(&runtime));
         let downloads = app.state::<Arc<Downloads>>().inner().clone();
+        let yt_dlp = app.state::<Arc<YtDlp>>().inner().clone();
         let jobs = background.clone();
-        *lock(&background.jobs) = Some(thread::spawn(move || jobs.run_jobs(&downloads)));
+        *lock(&background.jobs) = Some(thread::spawn(move || jobs.run_jobs(&downloads, &yt_dlp)));
     }
 
     pub fn automation(&self) -> bool {
@@ -192,7 +195,11 @@ impl Background {
         }
     }
 
-    fn run_jobs(&self, downloads: &Arc<Downloads>) {
+    /// Runs due jobs one at a time. When the yt-dlp that saves run changes, every job that last
+    /// failed as outdated gets its extra attempt.
+    fn run_jobs(&self, downloads: &Arc<Downloads>, yt_dlp: &Arc<YtDlp>) {
+        let resolved = || yt_dlp.resolve().map(|used| used.path.clone());
+        let mut tool: Option<PathBuf> = resolved();
         while !self.is_stopping() {
             let (state, generation) = self.snapshot();
             let library = state.library.clone();
@@ -201,6 +208,15 @@ impl Background {
                 self.wait(generation, None);
                 continue;
             };
+            let current = resolved();
+            if current != tool {
+                tool = current;
+                if let Err(error) =
+                    queue::tool_updated(&mut lock(&library.workspace), Timestamp::now())
+                {
+                    eprintln!("queue: {error}");
+                }
+            }
             let next = queue::run_next(
                 &library.workspace,
                 &self.backoff,
@@ -208,7 +224,7 @@ impl Background {
                 Timestamp::now,
                 |job| {
                     downloads
-                        .run(&library, job)
+                        .run(&library, yt_dlp, job)
                         .filter(|outcome| *outcome != Outcome::Cancelled || !self.is_stopping())
                 },
             );

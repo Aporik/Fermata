@@ -6,6 +6,7 @@ import type { ImportSource } from "../import/import-source";
 import type { LibrarySource } from "../library/source";
 import { FirstRun } from "../onboarding/first-run";
 import type { ArchiveSource } from "../onboarding/source";
+import type { YtDlpSource } from "../settings/source";
 import { ConfirmDialog } from "../ui/components/dialog";
 import { mount } from "../ui/mount";
 import {
@@ -14,6 +15,7 @@ import {
   type EntryStatus,
   type Found,
   type ScanEventDto,
+  type YtDlpStatus,
 } from "./bindings";
 
 const source: ImportSource = {
@@ -89,10 +91,31 @@ const downloads: DownloadsSource = {
   },
 };
 
+const ytDlpSource: YtDlpSource = {
+  status: commands.ytDlpStatus,
+  check: commands.checkYtDlp,
+  setChannel: commands.setYtDlpChannel,
+  rollBack: commands.rollBackYtDlp,
+  openRelease: async () => {
+    await commands.openYtDlpRelease();
+  },
+  subscribe: async (listener) => {
+    const channel = new Channel<YtDlpStatus>();
+    channel.onmessage = listener;
+    await commands.subscribeYtDlpEvents(channel);
+  },
+};
+
 mount(() => (
   <>
     <FirstRun source={archive}>
-      <ChannelsApp channels={channels} imports={source} library={library} downloads={downloads} />
+      <ChannelsApp
+        channels={channels}
+        imports={source}
+        library={library}
+        downloads={downloads}
+        ytDlpSource={ytDlpSource}
+      />
     </FirstRun>
     <ConfirmDialog />
   </>

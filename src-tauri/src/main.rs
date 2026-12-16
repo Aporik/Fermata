@@ -5,6 +5,7 @@ mod channels;
 mod ipc;
 mod library;
 mod media;
+mod tools;
 mod workspace;
 mod youtube;
 
@@ -21,6 +22,10 @@ fn main() {
             app.manage(Arc::new(channels::ChannelRuntime::default()));
             app.manage(Arc::new(youtube::download::Downloads::default()));
             let home = workspace::Home::new(&app.path().app_local_data_dir()?);
+            app.manage(tools::YtDlp::start(
+                home.yt_dlp_folder(),
+                &tools::bundled_folder(),
+            ));
             let launcher = workspace::Launcher::start(app.handle(), home);
             app.manage(launcher);
             Ok(())

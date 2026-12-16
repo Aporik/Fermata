@@ -1,13 +1,17 @@
 //! Saves of YouTube items through the job queue, with their states sent to every subscriber.
 
 use std::collections::HashSet;
+use std::path::Path;
 use std::sync::{Arc, Mutex, mpsc};
+use std::time::Instant;
 
 use fermata_core::archive::ItemId;
 use fermata_core::import::Cancel;
 use fermata_core::index::Workspace;
 use fermata_core::queue::{self, Job, Origin, Outcome, Purpose, State as JobState};
-use fermata_core::youtube::download::{FailureReason, Part, Quality, Status};
+use fermata_core::youtube::download::{
+    DownloadError, Failure as YtDlpFailure, FailureReason, Part, Quality, Status,
+};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -16,6 +20,7 @@ use tauri::ipc::Channel as Events;
 
 use crate::background::Background;
 use crate::media::{Library, Opened, lock};
+use crate::tools::YtDlp;
 
 #[derive(Clone, Copy, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -146,8 +151,14 @@ impl Downloads {
     }
 
     /// Runs one attempt of `job` on a thread that quitting cancels and waits for. `None` when
-    /// quitting began first.
-    pub fn run(self: &Arc<Self>, library: &Arc<Library>, job: &Job) -> Option<Outcome> {
+    /// quitting began first. An attempt that fails as outdated after a newer yt-dlp arrives
+    /// tries once more with it.
+    pub fn run(
+        self: &Arc<Self>,
+        library: &Arc<Library>,
+        yt_dlp: &Arc<YtDlp>,
+        job: &Job,
+    ) -> Option<Outcome> {
         let item = job.item;
         let downloader = match &library.downloader {
             Ok(downloader) => downloader.clone(),
@@ -176,28 +187,44 @@ impl Downloads {
         let running = library.clone();
         let quality = job.quality;
         let token = cancel.clone();
+        let tool = yt_dlp.clone();
         let started = library.jobs.spawn(cancel, move || {
-            let status = downloader.run(
-                &running.archive,
-                &running.workspace,
-                item,
-                quality,
-                &token,
-                |status| {
-                    // The final state is reported once the queue has recorded it.
-                    if matches!(
-                        status,
-                        Status::Done(_) | Status::Cancelled | Status::Failed(_)
-                    ) {
-                        return;
-                    }
-                    let status = DownloadStatusDto::from(status);
-                    if let Some(running) = &mut lock(&downloads.slot).running {
-                        running.last = status.clone();
-                    }
-                    downloads.emit(item, status);
+            let started = Instant::now();
+            let save = |yt_dlp: &Path| {
+                downloader.run(
+                    yt_dlp,
+                    &running.archive,
+                    &running.workspace,
+                    item,
+                    quality,
+                    &token,
+                    |status| {
+                        // The final state is reported once the queue has recorded it.
+                        if matches!(
+                            status,
+                            Status::Done(_) | Status::Cancelled | Status::Failed(_)
+                        ) {
+                            return;
+                        }
+                        let status = DownloadStatusDto::from(status);
+                        if let Some(running) = &mut lock(&downloads.slot).running {
+                            running.last = status.clone();
+                        }
+                        downloads.emit(item, status);
+                    },
+                )
+            };
+            let status = match tool.resolve() {
+                None => Status::Failed(DownloadError::MissingTool("yt-dlp")),
+                Some(used) => match save(&used.path) {
+                    status if !outdated(&status) => status,
+                    status => match tool.after_outdated(&used, started, &token) {
+                        _ if token.is_cancelled() => Status::Cancelled,
+                        Some(newer) => save(&newer.path),
+                        None => status,
+                    },
                 },
-            );
+            };
             let _ = send.send(status);
         });
         let status = started.then(|| ended.recv().ok()).flatten();
@@ -233,6 +260,16 @@ impl Downloads {
             self.emit(job.item, status);
         }
     }
+}
+
+fn outdated(status: &Status) -> bool {
+    matches!(
+        status,
+        Status::Failed(DownloadError::YtDlp {
+            failure: YtDlpFailure::Outdated,
+            ..
+        })
+    )
 }
 
 /// The state a window shows for `job`. `None` for a job that is running, whose own reports win.

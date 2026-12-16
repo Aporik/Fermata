@@ -12,12 +12,12 @@ Use isolated profiles, disposable Archives, and authorized media. Sign-in checks
 
 Does not wait for other phases. Owns the yt-dlp resolution in `crates/fermata-core/src/youtube/download/`, a new `src-tauri/src/tools/`, and the settings entry for the tool. Follows the `Media tool` row.
 
-- [ ] Resolve the yt-dlp for each job from `tools/yt-dlp/active.json`, falling back to the bundled copy. Pass `--no-update` on every run.
-- [ ] Check the channel's latest tag from the release redirect without the GitHub API. Download to a temporary name, verify the pinned signature, the SHA-256, and `--version`, then switch the active tag atomically between jobs.
-- [ ] Check at launch, every 6 hours, and after a save fails as `outdated`. After an update, a save that failed as `outdated` gets one more attempt.
-- [ ] Settings show the active tag, whether it is bundled or downloaded, the channel, and the last check. The person can check now, switch the channel, roll back to the previous tag, or use the bundled copy.
-- [ ] Unit check with a local release server. Cover a bad signature, a bad checksum, a `--version` mismatch, an interrupted download, a running job during a switch, a rollback, and a restart. None of them may leave a job without a working yt-dlp.
-- [ ] Notices. Say that Fermata may run a newer yt-dlp than the bundled one, and link that release's notices.
+- [x] [Resolve the yt-dlp for each job](../src-tauri/src/tools/mod.rs) from `tools/yt-dlp/active.json`, falling back to the bundled copy. [Pass `--no-update`](../crates/fermata-core/src/youtube/download/ytdlp.rs) on every run.
+- [x] [Check the channel's latest tag](../src-tauri/src/tools/release.rs) from the release redirect without the GitHub API. Download to a temporary name, [verify the pinned signature](../src-tauri/src/tools/signature.rs), the SHA-256, and `--version`, then switch the active tag atomically between jobs.
+- [x] Check at launch, every 6 hours, and after a save fails as `outdated`. After an update, [a save that failed as `outdated`](../src-tauri/src/youtube/download/mod.rs) gets one more attempt.
+- [x] [Settings](../src/settings/settings-screen.tsx) show the active tag, whether it is bundled or downloaded, the channel, and the last check. The person can check now, switch the channel, roll back to the previous tag, or use the bundled copy.
+- [x] [Unit check with a local release server](../src-tauri/src/tools/tests.rs). Cover a bad signature, a bad checksum, a `--version` mismatch, an interrupted download, a running job during a switch, a rollback, and a restart. None of them may leave a job without a working yt-dlp. `cargo nextest run -p fermata --run-ignored only live_update` [updates from GitHub](../src-tauri/src/tools/tests.rs) into a temporary folder.
+- [x] [Notices](../THIRD_PARTY_NOTICES.md). Say that Fermata may run a newer yt-dlp than the bundled one, and link that release's notices.
 
 ## P11 · YouTube account
 

@@ -1,6 +1,6 @@
-//! Saves one YouTube item with the bundled yt-dlp and adds the media to it as a new version.
+//! Saves one YouTube item with yt-dlp and adds the media to it as a new version.
 //!
-//! [`Downloader::run`] runs yt-dlp in its own folder under the Archive's `staging/`, then
+//! [`Downloader::run`] runs the yt-dlp that the caller names in its own folder under the Archive's `staging/`, then
 //! publishes the media and its sidecars with [`Archive::add_download`]. Cancelling or failing
 //! removes that folder and the staged files, and leaves the item and its earlier versions as
 //! they were. Failing to publish removes the finished media too, which is safe only because it
@@ -32,8 +32,8 @@ use crate::import::same;
 use crate::import::sidecar::{self, Names, Sidecar};
 use crate::index::Workspace;
 
-pub use ytdlp::Part;
 use ytdlp::{Event, Line, Programs, STEM};
+pub use ytdlp::{Part, version as yt_dlp_version};
 
 /// How often a running save checks for cancellation.
 const POLL: Duration = Duration::from_millis(100);
@@ -109,7 +109,7 @@ pub enum Failure {
     Unavailable,
     /// No format matches the chosen quality.
     FormatUnavailable,
-    /// YouTube changed in a way that the bundled yt-dlp cannot handle.
+    /// YouTube changed in a way that this yt-dlp cannot handle.
     Outdated,
     /// ffmpeg could not merge the downloaded video and audio.
     MergeFailed,
@@ -223,8 +223,8 @@ pub struct Downloader {
 }
 
 impl Downloader {
-    /// Finds the bundled yt-dlp, Deno, `ffmpeg`, and `ffprobe` in `folder`. Never looks in `PATH`.
-    /// Each save gets its own temporary folder in `temp`, which it creates and removes.
+    /// Finds the bundled Deno, `ffmpeg`, and `ffprobe` in `folder`. Never looks in `PATH`. Each
+    /// save gets its own temporary folder in `temp`, which it creates and removes.
     pub fn in_folder(folder: &Path, temp: &Path) -> Result<Self, DownloadError> {
         Ok(Self {
             programs: Programs::in_folder(folder)?,
@@ -235,9 +235,12 @@ impl Downloader {
         })
     }
 
-    /// Reports every state, ending with the one it returns. Locks `archive` before `workspace`.
+    /// Saves with the yt-dlp at `yt_dlp`. Reports every state, ending with the one it returns.
+    /// Locks `archive` before `workspace`.
+    #[expect(clippy::too_many_arguments, reason = "the inputs of one save")]
     pub fn run(
         &self,
+        yt_dlp: &Path,
         archive: &Mutex<Archive>,
         workspace: &Mutex<Workspace>,
         item: ItemId,
@@ -245,7 +248,15 @@ impl Downloader {
         cancel: &Cancel,
         mut report: impl FnMut(&Status),
     ) -> Status {
-        let status = match self.save(archive, workspace, item, quality, cancel, &mut report) {
+        let status = match self.save(
+            yt_dlp,
+            archive,
+            workspace,
+            item,
+            quality,
+            cancel,
+            &mut report,
+        ) {
             Ok(true) => Status::Done(item),
             Ok(false) => Status::Cancelled,
             Err(error) => Status::Failed(error),
@@ -255,8 +266,10 @@ impl Downloader {
     }
 
     /// Returns `false` when cancelled.
+    #[expect(clippy::too_many_arguments, reason = "the inputs of one save")]
     fn save(
         &self,
+        yt_dlp: &Path,
         archive: &Mutex<Archive>,
         workspace: &Mutex<Workspace>,
         id: ItemId,
@@ -281,7 +294,7 @@ impl Downloader {
         };
         let mut staged = Staged::new(media, &self.temp)?;
 
-        let Some(formats) = self.download(&video, quality, &staged, cancel, report)? else {
+        let Some(formats) = self.download(yt_dlp, &video, quality, &staged, cancel, report)? else {
             return Ok(false);
         };
         report(&Status::Processing);
@@ -334,6 +347,7 @@ impl Downloader {
     /// when info.json lists other formats at least as tall.
     fn download(
         &self,
+        yt_dlp: &Path,
         video: &str,
         quality: Quality,
         staged: &Staged,
@@ -343,7 +357,7 @@ impl Downloader {
         let url = format!("https://www.youtube.com/watch?v={video}");
         #[cfg(test)]
         let url = self.url.clone().unwrap_or(url);
-        match self.attempt(&url, quality, true, staged, cancel, report) {
+        match self.attempt(yt_dlp, &url, quality, true, staged, cancel, report) {
             Err(DownloadError::YtDlp {
                 failure: Failure::MergeFailed,
                 message,
@@ -352,7 +366,7 @@ impl Downloader {
             {
                 staged.clear_work()?;
                 report(&Status::Preparing);
-                match self.attempt(&url, quality, false, staged, cancel, report) {
+                match self.attempt(yt_dlp, &url, quality, false, staged, cancel, report) {
                     Err(DownloadError::YtDlp {
                         failure: Failure::FormatUnavailable,
                         ..
@@ -367,8 +381,10 @@ impl Downloader {
         }
     }
 
+    #[expect(clippy::too_many_arguments, reason = "the inputs of one save")]
     fn attempt(
         &self,
+        yt_dlp: &Path,
         url: &str,
         quality: Quality,
         hls: bool,
@@ -378,7 +394,7 @@ impl Downloader {
     ) -> Result<Option<String>, DownloadError> {
         let running = self
             .programs
-            .start(url, quality, hls, &staged.work, &staged.temp)?;
+            .start(yt_dlp, url, quality, hls, &staged.work, &staged.temp)?;
         let mut formats = None;
         let mut not_ready = false;
         let mut reported: Option<(Part, Instant)> = None;
@@ -442,6 +458,11 @@ impl Downloader {
             Err(DownloadError::AlreadySaving(item))
         }
     }
+}
+
+/// The yt-dlp that Fermata bundles in `folder`, if it is there.
+pub fn bundled_yt_dlp(folder: &Path) -> Option<PathBuf> {
+    crate::process::bundled(folder, "yt-dlp")
 }
 
 /// Reads info.json, then rewrites it without signed URLs or the address that requested them.
