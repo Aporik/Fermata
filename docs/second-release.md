@@ -1,0 +1,93 @@
+# R2 delivery checklist
+
+Draft. Ship automatic preservation: one YouTube account, ordered channel rules and one-time batches that run from the tray, and a feed of new items. The [feature map](roadmap.md) holds the intent and the product decisions. This plan orders the work and lists the checks. Tag R1 after its [screen review](first-release.md#r1-acceptance). R2 work starts now and does not wait for that tag.
+
+Like R1, phases favor speed over finished intermediate states. They run in parallel where their owned paths do not overlap and merge as soon as they are useful. Only R2 must meet the [roadmap evidence](roadmap.md), checked once in [R2 acceptance](#r2-acceptance). Keep every check that protects Archive data.
+
+## Evidence
+
+Use isolated profiles, disposable Archives, and authorized media. Sign-in checks use a disposable Google account that has one channel membership. Never put cookies, account names, or members-only media into fixtures, logs, or pull requests. Measure request counts against YouTube for every polling and retry change.
+
+## P10 · Update yt-dlp
+
+Does not wait for other phases. Owns the yt-dlp resolution in `crates/fermata-core/src/youtube/download/`, a new `src-tauri/src/tools/`, and the settings entry for the tool. Follows the `Media tool` row.
+
+- [ ] Resolve the yt-dlp for each job from `tools/yt-dlp/active.json`, falling back to the bundled copy. Pass `--no-update` on every run.
+- [ ] Check the channel's latest tag from the release redirect without the GitHub API. Download to a temporary name, verify the pinned signature, the SHA-256, and `--version`, then switch the active tag atomically between jobs.
+- [ ] Check at launch, every 6 hours, and after a save fails as `outdated`. After an update, a save that failed as `outdated` gets one more attempt.
+- [ ] Settings show the active tag, whether it is bundled or downloaded, the channel, and the last check. The person can check now, switch the channel, roll back to the previous tag, or use the bundled copy.
+- [ ] Unit check with a local release server. Cover a bad signature, a bad checksum, a `--version` mismatch, an interrupted download, a running job during a switch, a rollback, and a restart. None of them may leave a job without a working yt-dlp.
+- [ ] Notices. Say that Fermata may run a newer yt-dlp than the bundled one, and link that release's notices.
+
+## P11 · YouTube account
+
+Does not wait for other phases. Owns a new `src-tauri/src/account/`, the account screen, and cookie handling for yt-dlp. Follows the `Account` row. Read the private notes cards `youtube-auth` and `research/r2-auth-and-ytdlp-updates` first.
+
+- [ ] Spike first, and report before building the rest.
+  - Sign in on the `youtube` profile with the default user agent.
+  - Play a members-only video in an iframe from the app's origin, with `frame-src` for YouTube added to the CSP.
+  - Post live chat from an iframe and from a top-level webview on the same profile.
+  - Record which of these work, and the tracking prevention level each one needs.
+- [ ] Sign in inside the app with an https allowlist for Google and YouTube hosts. Treat sign-in as done only when the account check passes.
+- [ ] Import a cookie file. Accept only 7-field Netscape files with youtube.com login cookies, then check the account before storing.
+- [ ] Write a per-job cookie file for yt-dlp and delete it after the run. Pass cookies only to jobs that need them: members-only, age-restricted, or a save that failed as sign-in required.
+- [ ] Keep-alive and resume refresh, with one owner that serializes refreshes and stamps each result with the session it belongs to, so a late result never replaces a newer one. Keep it small. OshiArchive's 3,600-line auth state machine caused most of its auth failures.
+- [ ] Classify yt-dlp failures as expired cookies, rate limit, bot check or captcha, and sign-in required. Only the first and last ask the person to sign in.
+- [ ] Unit check with fake yt-dlp output and a fake account check. Cover resume without false expiry notices, a refresh loop, and concurrent jobs.
+- [ ] Live check on the disposable account. Keep the session for 8 hours, including one sleep and resume, while saving a members-only video every hour.
+
+## P12 · Full live chat replay
+
+Starts with public replays now. Members-only chat waits for P11. Owns a new `crates/fermata-core/src/youtube/chat/`. Read the private notes card `live-chat-replay` first.
+
+- [ ] Fetch the full replay instead of yt-dlp's Top chat. Never save Top chat as a complete replay.
+- [ ] Pace pages at least 2 seconds apart, and keep every message kind, including deletions. Settle the `live_chat.json` format and update the `Attachments` row.
+- [ ] Classify a rejected continuation as its own failure, not a network timeout.
+- [ ] Refetch chat for items saved in R1 while the replay still exists, and keep the earlier file.
+- [ ] Unit check against recorded synthetic pages, and live check against one public replay. Compare message counts with Top chat.
+
+## P13 · Monitoring and queue
+
+Owns a new `crates/fermata-core/src/monitor/`, the job queue, the tray, and the background policy. Read the private notes card `channel-monitoring` first. Run the [monitoring experiment](roadmap.md#evidence-to-gather-before-expanding-scope) first, and set the polling policy from its results.
+
+- [ ] Poll registered channels on a stated schedule with a request budget per mode. The starting point is OshiArchive's: streams every 5 minutes, RSS every 15 minutes, and a full pass every 30 days, staggered per channel. Lower the tray rates if the experiment allows.
+- [ ] Settle the open decisions on classifying discoveries and on retry limits. Proposed:
+  - Items listed during the first scan of a channel or rule are seen and never queue automatically.
+  - Afterwards, an item queues when its feed time is after registration, or when it is live or upcoming.
+  - A late discovery alone never makes an item new.
+  - Deleted or private: retry 3 times, at 1, 24, and 72 hours.
+  - Members-only for a non-member: never retry.
+  - Rate limits: spend no attempt, and back off the whole account from 15 minutes up to 6 hours.
+  - Other failures: retry 8 times or for 72 hours.
+- [ ] Closing the window keeps monitoring in the tray. A fresh Workspace starts with automation off.
+- [ ] With the Archive disconnected, keep browsing the index, and suspend collection and writes.
+- [ ] Retry a failed attachment without fetching the media again.
+- [ ] Unit check with a fake clock and fake YouTube: downtime, restart, throttling, and the request budget.
+
+## P14 · Rules and batches
+
+Waits for P13's queue. Owns the Downloads screen. Follows the `Downloads` row.
+
+- [ ] One entry per channel shows its rules and batches. A shared condition editor previews matching items.
+- [ ] Rules are ordered. Only the highest-priority matching rule runs an item. Rules cover new items, and one-time batches cover old ones.
+- [ ] Unit check: a rule registered during the initial scan, rule order, and restarting mid-batch.
+
+## P15 · Feed
+
+Waits for P13. Owns the feed screen.
+
+- [ ] Show new items across channels, newest first, with their save state.
+- [ ] Batch notifications per poll.
+
+## R2 acceptance
+
+Run once before tagging R2, on a packaged build with a fresh profile, a disposable Archive, and the disposable account.
+
+- [ ] Register a rule during the initial scan. Old items stay out of the queue. One new matching item runs once under the first matching rule. Restart and verify the outcome.
+- [ ] Save a members-only video with in-app sign-in, and again with an imported cookie file.
+- [ ] Update yt-dlp from the nightly channel, roll back, and fall back to the bundled copy.
+- [ ] Review every R2 screen with the user.
+
+## Not in R2
+
+These stay after R1 until a release needs them: opening a backup without writing into it, recording transfer and resource metrics, and verifying external disks and SMB.
