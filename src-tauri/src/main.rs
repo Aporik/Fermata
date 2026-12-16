@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod account;
 mod background;
 mod channels;
 mod ipc;
@@ -37,6 +38,10 @@ fn main() {
             let launcher = workspace::Launcher::start(app.handle(), home);
             app.manage(launcher);
             tray::install(app.handle())?;
+            #[cfg(debug_assertions)]
+            if let Ok(spike) = std::env::var(account::spike::VARIABLE) {
+                account::spike::open(app.handle(), &spike)?;
+            }
             Ok(())
         })
         .on_window_event(tray::on_window_event)
