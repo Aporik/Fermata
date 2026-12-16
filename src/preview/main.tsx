@@ -1,3 +1,5 @@
+import { ChannelsApp } from "../channels/channels-app";
+import { channelFixtures } from "../channels/fixture";
 import sample from "../fixtures/channel.json";
 import longNames from "../fixtures/long-names.json";
 import { importFixtures } from "../import/fixture";
@@ -29,6 +31,8 @@ if (theme === "light" || theme === "dark") document.documentElement.style.colorS
 
 mount(() => {
   if (variant === "components") return <Gallery />;
+  const fixture = variant ? channelFixtures[variant]?.() : undefined;
+  if (fixture) return <ChannelsApp {...fixture} imports={importFixtures.import()} />;
   const imports = variant ? importFixtures[variant]?.() : undefined;
   if (imports) return <ImportScreen source={imports} />;
   if (variant) return <ChannelScreen source={channels[variant]} />;

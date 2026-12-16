@@ -6,13 +6,14 @@ import { ContextMenu, Menu } from "../components/menu";
 import { Thumbnail } from "../components/thumbnail";
 import styles from "./video-card.module.css";
 
-/** One cell of a `VideoGrid`. Plain text without `href` and `selection`. */
+/** One cell of a `VideoGrid`. */
 export function VideoCard(
   props: ComponentProps<typeof Thumbnail> & {
     title: string;
     /** One element per fact. */
     meta?: JSX.Element;
     href?: string;
+    onOpen?: () => void;
     /** Opens from a button and on a right click. A short card has no room for the button. */
     menu?: () => JSX.Element;
     dim?: boolean;
@@ -54,7 +55,20 @@ export function VideoCard(
               <Show
                 when={props.selection}
                 fallback={
-                  <Show when={props.href} fallback={props.title}>
+                  <Show
+                    when={props.href}
+                    fallback={
+                      <Show when={props.onOpen} fallback={props.title}>
+                        <button
+                          type="button"
+                          class={styles.target}
+                          onClick={() => props.onOpen?.()}
+                        >
+                          {props.title}
+                        </button>
+                      </Show>
+                    }
+                  >
                     {(href) => (
                       <a class={styles.target} href={href()} draggable="false">
                         {props.title}

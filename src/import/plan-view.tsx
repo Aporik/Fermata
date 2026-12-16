@@ -141,6 +141,7 @@ export function PlanView(props: {
   function onKey(e: KeyboardEvent) {
     if (
       e.defaultPrevented ||
+      list?.closest("[hidden]") ||
       props.scanning ||
       picker() ||
       e.ctrlKey ||

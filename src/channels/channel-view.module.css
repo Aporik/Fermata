@@ -1,0 +1,41 @@
+.view,
+.group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+}
+.group {
+  gap: 12px;
+}
+.meta,
+.progress,
+.date {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.progress {
+  font-size: var(--text-control);
+  color: var(--fg-3);
+  gap: 6px;
+}
+.sources {
+  padding: 4px 8px;
+  user-select: text;
+  line-height: 2;
+}
+.date {
+  position: relative;
+  gap: 6px;
+  cursor: help;
+  white-space: normal;
+}
+.estimate {
+  border-radius: var(--radius-full);
+  background: var(--hover);
+  color: var(--fg-2);
+  padding: 1px 7px;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}

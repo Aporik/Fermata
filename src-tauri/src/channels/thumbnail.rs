@@ -43,7 +43,11 @@ fn read_image(path: &Path) -> Option<(Vec<u8>, &'static str)> {
 }
 
 fn resolve(library: &Library, path: &str) -> Option<(Vec<u8>, &'static str)> {
-    let id = parse_item_id(path.strip_prefix("/item/")?)?;
+    let id = parse_item_id(
+        path.strip_prefix("/item/")
+            .or_else(|| path.strip_prefix("/item%2F"))
+            .or_else(|| path.strip_prefix('/'))?,
+    )?;
     let (local, url) = {
         let archive = lock(&library.archive);
         let entry = archive.catalog().items.get(&id)?;
@@ -127,10 +131,23 @@ mod tests {
             .join("thumbnails")
             .join(url_cache_key(url));
         cache_image(&cache, b"\xff\xd8\xffcached").unwrap();
-        assert_eq!(
-            resolve(&library, &path),
-            Some((b"\x89PNGlocal".to_vec(), "image/png"))
-        );
+        let id = item.id();
+        for valid in [path.clone(), format!("/{id}"), format!("/item%2F{id}")] {
+            assert_eq!(
+                resolve(&library, &valid),
+                Some((b"\x89PNGlocal".to_vec(), "image/png"))
+            );
+        }
+        for invalid in [
+            format!("/other/{id}"),
+            format!("/{id}/more"),
+            format!("{path}/more"),
+            "/../".into(),
+            "/item/not-an-id".into(),
+            "/item/../".into(),
+        ] {
+            assert!(resolve(&library, &invalid).is_none());
+        }
         fs::remove_file(file).unwrap();
         assert_eq!(
             resolve(&library, &path),
@@ -138,13 +155,5 @@ mod tests {
         );
         fs::write(cache, b"<html>").unwrap();
         assert!(resolve(&library, &path).is_none());
-        for invalid in [
-            path.replace("/item/", "/other/"),
-            format!("{path}/more"),
-            "/item/not-an-id".into(),
-            "/item/../".into(),
-        ] {
-            assert!(resolve(&library, &invalid).is_none());
-        }
     }
 }
