@@ -3,16 +3,18 @@
 //! [`Monitor::step`] sends at most one request: a poll of a feed or a Live tab, or one page of a
 //! sweep. Every listing goes through the catalog, which saves the items and records each one's
 //! [`Class`](crate::discovery::Class) in the Workspace. Each step first lets [`rules::apply`]
-//! queue the items that the last steps found new.
+//! queue the items that the last steps found new. [`Ran::found`] batches new items for one
+//! notification per poll or sweep.
 
 mod schedule;
 
 use std::collections::HashMap;
+use std::mem;
 use std::sync::{Mutex, MutexGuard};
 
 use jiff::Timestamp;
 
-use crate::archive::{Archive, ChannelId, SourceId, Tab};
+use crate::archive::{Archive, ChannelId, ItemId, SourceId, Tab};
 use crate::index::Workspace;
 use crate::queue::Job;
 use crate::rules;
@@ -40,6 +42,8 @@ pub struct Ran {
     pub source: SourceId,
     /// What the response added. `None` when it failed.
     pub page: Option<Page>,
+    /// Items that became new, to announce together: a poll's, or a whole sweep's once it ends.
+    pub found: Vec<ItemId>,
 }
 
 /// Polls subscribed sources on the [`Schedule`] and runs their sweeps one page at a time.
@@ -50,6 +54,9 @@ pub struct Monitor {
     /// Feeds that showed a gap. Each becomes its source's checkpoint once a sweep covers it, so
     /// quitting before then finds the gap again.
     gaps: HashMap<SourceId, Vec<String>>,
+    /// Items that sweeps made new since the last sweep ended. A sweep that stops without ending
+    /// leaves its items for the next one to announce.
+    found: Vec<ItemId>,
 }
 
 impl Monitor {
@@ -58,6 +65,7 @@ impl Monitor {
             schedule: Schedule::new(mode),
             sweep: None,
             gaps: HashMap::new(),
+            found: Vec::new(),
         }
     }
 
@@ -145,6 +153,21 @@ impl Monitor {
             Ok((_, page)) => (page, None),
             Err(error) => (None, Some(error)),
         };
+        let new = page
+            .as_ref()
+            .map(|page| page.new.as_slice())
+            .unwrap_or_default();
+        let found = match task {
+            Task::Poll { .. } => new.to_vec(),
+            Task::Sweep { .. } => {
+                self.found.extend_from_slice(new);
+                if outcome == Outcome::More {
+                    Vec::new()
+                } else {
+                    mem::take(&mut self.found)
+                }
+            }
+        };
         Stepped {
             queued,
             wake: Some(now),
@@ -152,6 +175,7 @@ impl Monitor {
                 channel,
                 source: task.source().clone(),
                 page,
+                found,
             }),
             error,
         }

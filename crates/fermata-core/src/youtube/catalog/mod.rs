@@ -16,7 +16,7 @@ use std::mem;
 
 use jiff::Timestamp;
 
-use crate::archive::{self, Archive, ChannelId, Item, Published, Saved, SourceId};
+use crate::archive::{self, Archive, ChannelId, Item, ItemId, Published, Saved, SourceId};
 use crate::discovery::Sighting;
 use crate::index::Workspace;
 
@@ -109,6 +109,8 @@ pub struct Page {
     pub feed_error: Option<String>,
     /// Video IDs in the order the response listed them.
     pub videos: Vec<String>,
+    /// Items that this response made [`New`](crate::discovery::Class::New), in listed order.
+    pub new: Vec<ItemId>,
 }
 
 /// YouTube refused a request with HTTP 429 or 403, which a bot check also answers.
@@ -434,7 +436,9 @@ impl Target {
                     broadcast: tabs.then_some(seen.broadcast),
                     seen: seen.seen,
                 };
-                workspace.record_discovery(listing, id, &sighting)?;
+                if workspace.record_discovery(listing, id, &sighting)? {
+                    page.new.push(id);
+                }
             }
         }
         Ok(page)

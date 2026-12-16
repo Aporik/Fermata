@@ -1,0 +1,26 @@
+.date {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  cursor: help;
+  white-space: normal;
+}
+.estimate {
+  border-radius: var(--radius-full);
+  background: var(--hover);
+  color: var(--fg-2);
+  padding: 1px 7px;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+.channel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+
+  &:hover {
+    color: var(--fg);
+  }
+}

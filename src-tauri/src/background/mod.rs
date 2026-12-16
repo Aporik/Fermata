@@ -4,6 +4,8 @@
 //! new items. Another runs queued jobs one at a time whether automation is on or not. Both share
 //! one backoff, the anonymous context's.
 
+mod notice;
+
 use std::mem;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -70,7 +72,8 @@ impl Background {
         let downloads = app.state::<Arc<Downloads>>().inner().clone();
         let monitor = background.clone();
         let queued = downloads.clone();
-        thread::spawn(move || monitor.poll(&runtime, &queued));
+        let handle = app.clone();
+        thread::spawn(move || monitor.poll(&handle, &runtime, &queued));
         let yt_dlp = app.state::<Arc<YtDlp>>().inner().clone();
         let jobs = background.clone();
         *lock(&background.jobs) = Some(thread::spawn(move || jobs.run_jobs(&downloads, &yt_dlp)));
@@ -151,7 +154,7 @@ impl Background {
         (state, generation)
     }
 
-    fn poll(&self, runtime: &Arc<ChannelRuntime>, downloads: &Downloads) {
+    fn poll(&self, app: &AppHandle, runtime: &Arc<ChannelRuntime>, downloads: &Downloads) {
         let mut transport = Http::default();
         let mut monitor: Option<Monitor> = None;
         let mut planned: Option<Timestamp> = None;
@@ -191,7 +194,13 @@ impl Background {
             );
             if let Some(ran) = stepped.ran {
                 self.requests.fetch_add(1, Ordering::Relaxed);
-                if ran.page.is_some_and(|page| page.created + page.updated > 0) {
+                if !ran.found.is_empty() {
+                    notice::announce(app, &lock(&library.archive), &ran.found);
+                }
+                if ran
+                    .page
+                    .is_some_and(|page| page.created + page.updated > 0 || !page.new.is_empty())
+                {
                     runtime.emit(ScanEventDto::Discovered {
                         channel_id: ran.channel,
                         source: ran.source,

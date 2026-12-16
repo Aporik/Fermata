@@ -110,6 +110,8 @@ struct Harness {
     now: Timestamp,
     /// When each request was sent.
     sent: Vec<Timestamp>,
+    /// Each batch of new items, and whether a recent scan of its source ended in that step.
+    found: Vec<(Vec<ItemId>, bool)>,
     /// Last, so the files inside close before it goes.
     _dir: tempfile::TempDir,
 }
@@ -137,6 +139,7 @@ impl Harness {
             monitor: Monitor::new(Mode::Foreground),
             now: start(),
             sent: Vec::new(),
+            found: Vec::new(),
         }
     }
 
@@ -154,6 +157,10 @@ impl Harness {
             if self.youtube.sent.len() > before {
                 self.sent.push(self.now);
             }
+            if let Some(ran) = next.ran.filter(|ran| !ran.found.is_empty()) {
+                let recent = lock(&self.workspace).source_recent_at(&ran.source).unwrap();
+                self.found.push((ran.found, recent == Some(self.now)));
+            }
             match next.wake {
                 Some(at) => self.now = self.now.max(at),
                 None => break,
@@ -170,6 +177,13 @@ impl Harness {
             .discovery(item)
             .unwrap()
             .map(|discovery| discovery.class)
+    }
+
+    fn item(&self, video: &str) -> ItemId {
+        lock(&self.archive)
+            .catalog()
+            .item_by_source(&SourceId::youtube(video))
+            .unwrap()
     }
 
     fn browsed(&self, from: usize) -> usize {
@@ -380,4 +394,69 @@ fn a_rule_registered_during_the_first_scan_runs_one_new_item_once() {
     ));
     assert_eq!(runs, 1);
     assert_eq!(job(&harness, "upload").unwrap().round, 1);
+}
+
+#[test]
+fn each_poll_and_each_whole_sweep_announces_its_new_items_once() {
+    let mut harness = Harness::new(subscribed_channel());
+    harness
+        .youtube
+        .feed
+        .insert(0, ("during", "2030-01-01T00:00:10Z"));
+    harness.run(start() + hours(1));
+    assert_eq!(harness.found, [(vec![harness.item("during")], false)]);
+
+    harness.found.clear();
+    harness.youtube.feed.splice(
+        0..0,
+        [
+            ("second", "2030-01-01T01:20:00Z"),
+            ("first", "2030-01-01T01:10:00Z"),
+        ],
+    );
+    harness.run(start() + hours(2));
+    let (second, first) = (harness.item("second"), harness.item("first"));
+    assert_eq!(harness.found, [(vec![second, first], false)]);
+
+    // Only the daily recent scan lists this one. It announces after its last tab, not its first.
+    harness.found.clear();
+    harness.youtube.videos.insert(0, ("fresh", "1 hour ago"));
+    harness.run(start() + hours(26));
+    assert_eq!(harness.found, [(vec![harness.item("fresh")], true)]);
+}
+
+#[test]
+fn the_feed_lists_new_items_newest_first_across_their_dates() {
+    let mut harness = Harness::new(subscribed_channel());
+    harness
+        .youtube
+        .feed
+        .insert(0, ("during", "2030-01-01T00:00:10Z"));
+    harness.run(start() + hours(1));
+    harness
+        .youtube
+        .feed
+        .insert(0, ("upload", "2030-01-01T03:00:00Z"));
+    harness
+        .youtube
+        .live
+        .insert(0, ("surprise", "LIVE", "120 watching"));
+    harness.youtube.videos.push(("older", "3 years ago"));
+    harness.run(start() + hours(26));
+
+    let feed = channels::feed(&lock(&harness.archive), &lock(&harness.workspace)).unwrap();
+    let rows: Vec<_> = feed
+        .iter()
+        .map(|row| (row.item.title.as_str(), row.airing))
+        .collect();
+    // The undated live stream counts from when a poll first listed it, just after the first hour.
+    assert_eq!(
+        rows,
+        [
+            ("upload", None),
+            ("surprise", Some(channels::Airing::Live)),
+            ("during", None),
+        ]
+    );
+    assert!(feed.iter().all(|row| row.channel_name == "Fake"));
 }
