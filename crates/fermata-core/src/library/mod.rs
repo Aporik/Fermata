@@ -3,8 +3,9 @@
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
+use icu_normalizer::ComposingNormalizerBorrowed;
 use serde::{Deserialize, Serialize};
 
 use crate::archive::{ChannelId, ItemEntry, ItemId, Published, SourceId, order};
@@ -13,13 +14,16 @@ use crate::index::{self, Workspace};
 
 /// The most items one search returns. The counts still cover every match.
 pub const LIMIT: usize = 200;
+/// Later words are ignored.
+pub const MAX_WORDS: usize = 8;
 
 #[derive(Clone, Debug, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryQuery {
-    /// Words that must each appear in the title or the channel name, ignoring case.
-    /// Blank matches every item.
+    /// Words that must each appear in the title or the channel name, ignoring case, width, and
+    /// kana script. Text equal to a YouTube video ID also finds that item. Blank matches every
+    /// item.
     pub text: String,
     pub filter: LibraryFilter,
 }
@@ -113,22 +117,39 @@ struct Group<'a> {
 pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<LibraryResults> {
     let channels = workspace.channels()?;
     let items = workspace.items()?;
-    let words: Vec<String> = query
-        .text
-        .split_whitespace()
-        .map(str::to_lowercase)
+    let folded = fold(&query.text);
+    let mut words: Vec<&str> = Vec::new();
+    for word in folded.split_whitespace() {
+        if words.len() == MAX_WORDS {
+            break;
+        }
+        if !words.contains(&word) {
+            words.push(word);
+        }
+    }
+    let video = query.text.trim();
+    let names: HashMap<ChannelId, String> = channels
+        .iter()
+        .map(|(&id, entry)| (id, fold(&entry.record.name)))
         .collect();
     let mut counts = LibraryCounts::default();
     let mut matches: BTreeMap<Group, Vec<&ItemEntry>> = BTreeMap::new();
     for entry in items.values() {
-        let Some(channel) = channels.get(&entry.owner) else {
+        let (Some(channel), Some(folded_name)) =
+            (channels.get(&entry.owner), names.get(&entry.owner))
+        else {
             continue;
         };
-        let name = &channel.record.name;
-        let (title, folded_name) = (entry.record.title.to_lowercase(), name.to_lowercase());
-        if !words
-            .iter()
-            .all(|word| title.contains(word) || folded_name.contains(word))
+        let title = fold(&entry.record.title);
+        let by_title = words.iter().all(|word| title.contains(word))
+            || entry
+                .record
+                .source()
+                .is_some_and(|source| source.id == video);
+        if !by_title
+            && !words
+                .iter()
+                .all(|word| title.contains(word) || folded_name.contains(word))
         {
             continue;
         }
@@ -137,11 +158,10 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
         counts.saved += u32::from(LibraryFilter::Saved.admits(media));
         counts.metadata_only += u32::from(LibraryFilter::MetadataOnly.admits(media));
         if query.filter.admits(media) {
-            let by_title = words.iter().all(|word| title.contains(word));
             let group = Group {
                 by_channel_name: !by_title,
-                folded_name,
-                name,
+                folded_name: folded_name.clone(),
+                name: &channel.record.name,
                 owner: entry.owner,
             };
             matches.entry(group).or_default().push(entry);
@@ -171,4 +191,19 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
         items: found,
         counts,
     })
+}
+
+/// NFKC, lowercase, then katakana as hiragana, so width, case, and kana script do not matter.
+fn fold(text: &str) -> String {
+    ComposingNormalizerBorrowed::new_nfkc()
+        .normalize(text)
+        .chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            '\u{30A1}'..='\u{30F6}' | '\u{30FD}'..='\u{30FE}' => {
+                char::from_u32(u32::from(c) - 0x60).unwrap_or(c)
+            }
+            _ => c,
+        })
+        .collect()
 }

@@ -12,7 +12,7 @@ const observed = "2026-12-16T12:15:00Z";
 const youtube: SourceId = { provider: "youtube", id: "dQw4w9WgXcQ" };
 const rows: [string, string, MediaState, Published | null, boolean][] = [
   [
-    "겨울밤 작업실 라이브 · 첫눈이 내리던 날",
+    "겨울밤 작업실 라이브 · 첫눈이 내리던 날 · 봄을 기다리며 치는 쇼팽 녹턴 전곡, 그리고 청취자 신청곡과 즉흥 연주까지 이어지는 세 시간 특별 방송",
     "달빛 작업실",
     "saved",
     { precision: "exact", at: "2026-12-16T12:15:00Z" },

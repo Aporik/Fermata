@@ -40,6 +40,15 @@
 .target {
   text-align: start;
 
+  /* A button is one inline box, so the title's line clamp cannot reach its lines. */
+  &:is(button) {
+    display: -webkit-box;
+    overflow: hidden;
+    width: 100%;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+
   &::after {
     content: "";
     position: absolute;

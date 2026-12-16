@@ -1011,6 +1011,7 @@ dependencies = [
 name = "fermata-core"
 version = "0.1.0"
 dependencies = [
+ "icu_normalizer",
  "jiff 1.1.1",
  "roxmltree",
  "rusqlite",

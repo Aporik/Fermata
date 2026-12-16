@@ -223,8 +223,9 @@ export type LibraryItem = {
 
 export type LibraryQuery = {
 	/**
-	 *  Words that must each appear in the title or the channel name, ignoring case.
-	 *  Blank matches every item.
+	 *  Words that must each appear in the title or the channel name, ignoring case, width, and
+	 *  kana script. Text equal to a YouTube video ID also finds that item. Blank matches every
+	 *  item.
 	 */
 	text: string,
 	filter: LibraryFilter,

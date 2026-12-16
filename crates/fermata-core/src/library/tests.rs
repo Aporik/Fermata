@@ -211,3 +211,42 @@ fn searches_with_the_archive_gone() {
     assert_eq!(results.items[0].title, "piano take 2");
     assert_eq!(results.items[0].media, MediaState::Saved);
 }
+
+#[test]
+fn ignores_width_case_and_kana_script() {
+    let mut fixture = Fixture::new();
+    let channel = fixture.channel("ＹＯＡＳＯＢＩ Ch", vec![]);
+    fixture.item(channel, "ｶﾗｵｹ 練習", None, 1, false);
+    fixture.item(channel, "カラオケ", None, 2, false);
+    fixture.item(channel, "【歌枠】 노래 방송", None, 3, false);
+    fixture.item(channel, "Live vol.2 #42", None, 4, false);
+
+    assert_eq!(
+        fixture.titles("からおけ", LibraryFilter::All),
+        ["カラオケ", "ｶﾗｵｹ 練習"]
+    );
+    for one_or_two in ["歌", "歌枠", "노", "노래"] {
+        assert_eq!(
+            fixture.titles(one_or_two, LibraryFilter::All),
+            ["【歌枠】 노래 방송"]
+        );
+    }
+    assert_eq!(
+        fixture.titles("vol.2", LibraryFilter::All),
+        ["Live vol.2 #42"]
+    );
+    assert_eq!(fixture.titles("yoasobi", LibraryFilter::All).len(), 4);
+}
+
+#[test]
+fn finds_an_item_by_its_video_id_and_applies_eight_distinct_words() {
+    let fixture = library();
+    assert_eq!(
+        fixture.titles(" bbbbbbbbbbb ", LibraryFilter::All),
+        ["Piano Practice"]
+    );
+    let titles = |text| fixture.titles(text, LibraryFilter::All);
+    assert!(titles("p i a n o t k missing").is_empty());
+    assert_eq!(titles("p i a n o t k e missing"), ["piano take 2"]);
+    assert!(titles("p p p p p p p p missing").is_empty());
+}
