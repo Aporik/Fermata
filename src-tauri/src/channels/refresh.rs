@@ -163,15 +163,16 @@ impl ChannelRuntime {
 
     pub fn refresh_subscribed(self: &Arc<Self>, library: Arc<Library>) -> Result<u32, String> {
         self.refresh_with(library, Http::default)
+            .map(|(queued, _)| queued)
     }
 
     fn refresh_with<T: Transport>(
         self: &Arc<Self>,
         library: Arc<Library>,
         transport: impl FnOnce() -> T + Send + 'static,
-    ) -> Result<u32, String> {
+    ) -> Result<(u32, Option<thread::JoinHandle<()>>), String> {
         if self.is_paused() || self.queue_running.swap(true, Ordering::AcqRel) {
-            return Ok(0);
+            return Ok((0, None));
         }
         let queue = Queue(self.clone());
         let targets: Vec<_> = {
@@ -188,7 +189,7 @@ impl ChannelRuntime {
                 .collect()
         };
         let queued = count(targets.len());
-        if queued > 0 {
+        let task = (queued > 0).then(|| {
             thread::spawn(move || {
                 let mut transport = transport();
                 for (id, sources) in targets {
@@ -200,9 +201,9 @@ impl ChannelRuntime {
                     }
                 }
                 drop(queue);
-            });
-        }
-        Ok(queued)
+            })
+        });
+        Ok((queued, task))
     }
 }
 
@@ -563,12 +564,10 @@ mod tests {
         let events = observe(&runtime);
         let (waiting, ready) = mpsc::channel();
         let (release, resume) = mpsc::channel();
-        assert_eq!(
-            runtime
-                .refresh_with(library.clone(), move || Listings { waiting, resume })
-                .unwrap(),
-            2
-        );
+        let (queued, task) = runtime
+            .refresh_with(library.clone(), move || Listings { waiting, resume })
+            .unwrap();
+        assert_eq!(queued, 2);
         ready.recv_timeout(Duration::from_secs(5)).unwrap();
         let (current, later) = if first.id < second.id {
             (first, second)
@@ -596,6 +595,7 @@ mod tests {
                 }
             }
         }
+        task.unwrap().join().unwrap();
         assert!(runtime.status().active.is_empty());
     }
 }
