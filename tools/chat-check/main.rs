@@ -71,7 +71,7 @@ fn run(root: &Path, video: &str) -> Result {
             status => println!("{:>6.1?} {status:?}", start.elapsed()),
         },
     );
-    if !matches!(status, Status::Done(_)) {
+    if !matches!(status, Status::Done { .. }) {
         return Err(format!("chat failed: {status:?}").into());
     }
     let elapsed = start.elapsed();

@@ -61,6 +61,8 @@ pub enum Error {
     InUse(PathBuf),
     #[error("{0} now holds a different record. Scan the Archive again")]
     Changed(PathBuf),
+    #[error("the Archive at {0} is disconnected")]
+    Disconnected(PathBuf),
     #[error("channel {0} is not in the Archive, or its record is ambiguous")]
     UnknownChannel(ChannelId),
     #[error("item {0} is not in the Archive, or its record or owner is ambiguous")]
@@ -144,16 +146,29 @@ enum Step {
     RecordPublished,
 }
 
-/// An open Archive. The process holds an exclusive OS lock until this value is dropped.
+/// An open Archive. The process holds an exclusive OS lock until this value is dropped, or until
+/// the root disconnects. Only a connected Archive writes.
 pub struct Archive {
     root: PathBuf,
     id: ArchiveId,
     catalog: Catalog,
     indexed: bool,
     holds: Holds,
-    _lock: File,
+    /// `None` while the root is disconnected.
+    lock: Option<File>,
     #[cfg(test)]
     interrupt: Option<Step>,
+}
+
+/// What [`Archive::check_connection`] found at the root.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Connection {
+    /// Still there and locked.
+    Here,
+    /// Missing, or holding another Archive. Writes are refused.
+    Gone,
+    /// Back after it was gone, locked and rescanned again.
+    Returned,
 }
 
 impl Archive {
@@ -202,12 +217,66 @@ impl Archive {
             catalog: Catalog::default(),
             indexed: false,
             holds: Holds::default(),
-            _lock: lock,
+            lock: Some(lock),
             #[cfg(test)]
             interrupt: None,
         };
         archive.rescan()?;
         Ok(archive)
+    }
+
+    /// The Archive at `root` as the Workspace last indexed it, for browsing while `root` is
+    /// disconnected. `None` when the Workspace never indexed an Archive. Nothing writes until
+    /// [`Self::check_connection`] finds the root again.
+    pub fn disconnected(
+        root: impl AsRef<Path>,
+        workspace: &Workspace,
+    ) -> index::Result<Option<Self>> {
+        let Some(id) = workspace.indexed_archive()? else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            root: std::path::absolute(root.as_ref()).unwrap_or_else(|_| root.as_ref().to_owned()),
+            id,
+            catalog: Catalog::indexed(workspace.channels()?, workspace.items()?),
+            indexed: true,
+            holds: Holds::default(),
+            lock: None,
+            #[cfg(test)]
+            interrupt: None,
+        }))
+    }
+
+    /// Whether the root was connected when last checked.
+    pub fn is_connected(&self) -> bool {
+        self.lock.is_some()
+    }
+
+    /// Releases the root once it disconnects or holds another Archive. Locks and rescans it
+    /// once it returns, after which the Workspace needs a reindex.
+    pub fn check_connection(&mut self) -> Result<Connection> {
+        let present = matches!(read_marker(&self.root), Ok(id) if id == self.id);
+        if let Some(held) = &self.lock {
+            // A quick replug leaves a handle to the old volume, which no longer locks anything.
+            if present && held.metadata().is_ok() {
+                return Ok(Connection::Here);
+            }
+            self.lock = None;
+        }
+        if !present {
+            return Ok(Connection::Gone);
+        }
+        self.lock = Some(lock(&self.root)?);
+        if let Err(error) = self.rescan() {
+            self.lock = None;
+            return Err(error);
+        }
+        Ok(Connection::Returned)
+    }
+
+    /// The ID of the Archive at `root`, without opening it.
+    pub fn id_at(root: &Path) -> Result<ArchiveId> {
+        read_marker(root)
     }
 
     pub fn id(&self) -> ArchiveId {
@@ -609,10 +678,16 @@ impl Archive {
 
     /// Detects a disconnected root and a different Archive at the same path.
     fn verify_root(&self) -> Result<()> {
-        if read_marker(&self.root)? == self.id {
-            Ok(())
-        } else {
-            Err(Error::Changed(self.root.clone()))
+        if self.lock.is_none() {
+            return Err(Error::Disconnected(self.root.clone()));
+        }
+        match read_marker(&self.root) {
+            Ok(id) if id == self.id => Ok(()),
+            Ok(_) => Err(Error::Changed(self.root.clone())),
+            Err(_) if !self.root.try_exists().unwrap_or(false) => {
+                Err(Error::Disconnected(self.root.clone()))
+            }
+            Err(error) => Err(error),
         }
     }
 

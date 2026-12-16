@@ -6,6 +6,7 @@ const picked = "D:\\Fermata Archive";
 const opened: ArchiveStatus = {
   kind: "open",
   root: picked,
+  connected: true,
   conflicts: [],
   staging: { kind: "read", leftovers: [] },
 };
@@ -42,6 +43,8 @@ function fixture(initial: ArchiveStatus): ArchiveSource {
   let current = initial;
   return {
     status: async () => current,
+    connected: async () => current.kind !== "open" || current.connected,
+    relocate: (folder) => Promise.reject(new Error(`${folder} is not a Fermata Archive`)),
     pick: async () => picked,
     choose: (folder, intent) =>
       delay<ArchiveStatus>(
@@ -78,4 +81,5 @@ export const onboardingFixtures: Record<string, () => ArchiveSource> = {
     }),
   "first-run-conflicts": () => fixture(conflicted),
   "first-run-leftovers": () => fixture({ ...opened, staging: { kind: "read", leftovers } }),
+  "archive-disconnected": () => fixture({ ...opened, connected: false }),
 };

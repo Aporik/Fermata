@@ -1,5 +1,15 @@
 import type { JSX } from "@solidjs/web";
-import { createMemo, createSignal, Errored, For, Loading, Match, Show, Switch } from "solid-js";
+import {
+  createMemo,
+  createSignal,
+  Errored,
+  For,
+  Loading,
+  Match,
+  onSettled,
+  Show,
+  Switch,
+} from "solid-js";
 import type {
   ArchiveIntent,
   ConflictKind,
@@ -14,6 +24,7 @@ import { Button } from "../ui/components/button";
 import { confirm } from "../ui/components/dialog";
 import { Icon, type IconName } from "../ui/components/icon";
 import { Panel } from "../ui/layout/panel";
+import { ArchiveConnected } from "./connection";
 import type { ArchiveSource } from "./source";
 import styles from "./first-run.module.css";
 
@@ -36,6 +47,31 @@ export function FirstRun(props: { source: ArchiveSource; children: JSX.Element }
       ? problem
       : undefined;
   });
+  /** What the background threads last found, once they looked after the status. */
+  const [found, setFound] = createSignal<boolean>();
+  const connected = () => {
+    const current = status();
+    return current.kind !== "open" || (found() ?? current.connected);
+  };
+  // The background threads look at the Archive's folder. This only shows what they found.
+  onSettled(() => {
+    const timer = setInterval(async () => {
+      if (status().kind !== "open") return;
+      try {
+        setFound(await props.source.connected());
+      } catch {
+        // The next tick asks again.
+      }
+    }, 15_000);
+    return () => clearInterval(timer);
+  });
+  const connection = {
+    connected,
+    async relocate() {
+      const folder = await props.source.pick();
+      if (folder) await props.source.relocate(folder);
+    },
+  };
   /** The open Archive, until the person moves past what opening it found. */
   const report = createMemo(() => {
     const current = status();
@@ -122,7 +158,7 @@ export function FirstRun(props: { source: ArchiveSource; children: JSX.Element }
       )}
     >
       <Loading fallback={null}>
-        <Switch fallback={props.children}>
+        <Switch fallback={<ArchiveConnected value={connection}>{props.children}</ArchiveConnected>}>
           <Match when={closed()}>
             {(current) => (
               <Window>

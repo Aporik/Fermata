@@ -44,6 +44,13 @@ export const commands = {
 	subscribeChannelEvents: (onEvent: Channel<ScanEventDto>) => __TAURI_INVOKE<null>("subscribe_channel_events", { onEvent }),
 	/**  The open Archive, or why none is open. */
 	archiveStatus: () => __TAURI_INVOKE<ArchiveStatus>("archive_status"),
+	/**  Whether the open Archive's folder was reachable when the background threads last looked. */
+	archiveConnected: () => __TAURI_INVOKE<boolean>("archive_connected"),
+	/**
+	 *  Opens the Archive at `folder` in place of the disconnected one, which moved or changed its
+	 *  drive. Fermata restarts to open it.
+	 */
+	relocateArchive: (folder: string) => __TAURI_INVOKE<null>("relocate_archive", { folder }),
 	/**  Asks for a folder. `None` when the person closes the dialog. */
 	pickArchiveFolder: () => __TAURI_INVOKE<string | null>("pick_archive_folder"),
 	/**
@@ -97,7 +104,12 @@ export type ArchiveStatus =
 /**  Nothing is open yet. `problem` says why the last attempt failed. */
 { kind: "closed"; chosen: string | null; 
 /**  The chosen root is absent, such as on an unplugged drive. */
-disconnected: boolean; problem: Refusal | null } | { kind: "open"; root: string; conflicts: IdentityConflict[]; staging: Staging };
+disconnected: boolean; problem: Refusal | null } | { kind: "open"; root: string; 
+/**
+ *  The root is reachable. While it is not, the index stays browsable, and collection
+ *  and writes wait.
+ */
+connected: boolean; conflicts: IdentityConflict[]; staging: Staging };
 
 /**  What an attachment holds. Named after yt-dlp's output files. */
 export type AttachmentKind = 
@@ -198,6 +210,8 @@ export type ExistingOwnerDto = {
  *  into [`queue::Failure`](crate::queue::Failure)s.
  */
 export type FailureReason = "missingTool" | "notYoutube" | "alreadySaving" | "notReady" | "limited" | "signInRequired" | "unavailable" | "formatUnavailable" | "outdated" | "mergeFailed" | "transient" | "noMedia" | "storage" | 
+/**  yt-dlp left out a caption or thumbnail. */
+"missingAttachments" | 
 /**  The video has no chat replay now. */
 "noChatReplay" | 
 /**  YouTube refused a chat replay token. A retry starts over. */

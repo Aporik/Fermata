@@ -1,9 +1,9 @@
 //! Saves of YouTube items and their chat replays through the job queue, with their states sent
 //! to every subscriber.
 
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Instant;
 
@@ -117,8 +117,8 @@ impl From<&Status> for DownloadStatusDto {
             },
             Status::Processing => Self::Processing,
             Status::Publishing => Self::Publishing,
-            Status::MediaSaved => Self::MediaSaved,
-            Status::Done(_) => Self::Done,
+            Status::MediaSaved { .. } => Self::MediaSaved,
+            Status::Done { .. } => Self::Done,
             Status::Cancelled => Self::Cancelled,
             Status::Failed(error) => Self::Failed {
                 reason: error.reason(),
@@ -156,9 +156,10 @@ impl Downloads {
     }
 
     /// Runs one attempt of `job` on a thread that quitting cancels and waits for. `None` when
-    /// quitting began first. A media save that fails as outdated after a newer yt-dlp arrives
-    /// tries once more with it. When its chat replay fails after the media saved, the save
-    /// counts as done and the chat retries alone.
+    /// quitting began first. A save that fails as outdated after a newer yt-dlp arrives tries
+    /// once more with it. A media save counts as done once its version is saved: a caption or
+    /// thumbnail that it left out, and a chat replay that failed after it, retry alone.
+    /// Attachments jobs report no states and take no person's cancel.
     pub fn run(
         self: &Arc<Self>,
         library: &Arc<Library>,
@@ -166,8 +167,9 @@ impl Downloads {
         job: &Job,
     ) -> Option<Outcome> {
         let item = job.item;
+        let visible = job.purpose != Purpose::Attachments;
         let cancel = Cancel::default();
-        {
+        if visible {
             let mut slot = lock(&self.slot);
             if slot.cancelled.contains(&item) {
                 cancel.cancel();
@@ -177,8 +179,9 @@ impl Downloads {
                 cancel: cancel.clone(),
                 last: DownloadStatusDto::Preparing,
             });
+            drop(slot);
+            self.emit(item, DownloadStatusDto::Preparing);
         }
-        self.emit(item, DownloadStatusDto::Preparing);
         let (send, ended) = mpsc::channel();
         let downloads = self.clone();
         let running = library.clone();
@@ -187,7 +190,8 @@ impl Downloads {
         let tool = yt_dlp.clone();
         let started = library.jobs.spawn(cancel, move || {
             let started = Instant::now();
-            let media_saved = Cell::new(false);
+            // What the saved version left out, once it is saved.
+            let media_saved: RefCell<Option<Option<String>>> = RefCell::default();
             let save = |job: SaveJob| {
                 running.downloader.run(
                     &running.archive,
@@ -198,9 +202,14 @@ impl Downloads {
                     |status| {
                         // The final state is reported once the queue has recorded it.
                         match status {
-                            Status::Done(_) | Status::Cancelled | Status::Failed(_) => return,
-                            Status::MediaSaved => media_saved.set(true),
+                            Status::Done { .. } | Status::Cancelled | Status::Failed(_) => return,
+                            Status::MediaSaved { missed } => {
+                                *media_saved.borrow_mut() = Some(missed.clone());
+                            }
                             _ => {}
+                        }
+                        if !visible {
+                            return;
                         }
                         let status = DownloadStatusDto::from(status);
                         if let Some(running) = &mut lock(&downloads.slot).running {
@@ -210,48 +219,60 @@ impl Downloads {
                     },
                 )
             };
-            let media = |yt_dlp: &Path| SaveJob::Media {
-                yt_dlp: yt_dlp.to_owned(),
-                quality,
-            };
-            let status = match purpose {
-                Purpose::Chat => save(SaveJob::Chat),
-                // Nothing queues attachments alone yet.
-                Purpose::Media | Purpose::Attachments => match tool.resolve() {
-                    None => Status::Failed(DownloadError::MissingTool("yt-dlp")),
-                    Some(used) => match save(media(&used.path)) {
-                        status if !outdated(&status) => status,
-                        status => match tool.after_outdated(&used, started, &token) {
-                            _ if token.is_cancelled() => Status::Cancelled,
-                            Some(newer) => save(media(&newer.path)),
-                            None => status,
-                        },
+            let with_yt_dlp = |job: &dyn Fn(PathBuf) -> SaveJob| match tool.resolve() {
+                None => Status::Failed(DownloadError::MissingTool("yt-dlp")),
+                Some(used) => match save(job(used.path.clone())) {
+                    status if !outdated(&status) => status,
+                    status => match tool.after_outdated(&used, started, &token) {
+                        _ if token.is_cancelled() => Status::Cancelled,
+                        Some(newer) => save(job(newer.path.clone())),
+                        None => status,
                     },
                 },
             };
-            let _ = send.send((status, media_saved.get()));
+            let status = match purpose {
+                Purpose::Media => with_yt_dlp(&|yt_dlp| SaveJob::Media { yt_dlp, quality }),
+                Purpose::Attachments => with_yt_dlp(&|yt_dlp| SaveJob::Attachments { yt_dlp }),
+                Purpose::Chat => save(SaveJob::Chat),
+            };
+            let _ = send.send((status, media_saved.take()));
         });
         let ended = started.then(|| ended.recv().ok()).flatten();
-        lock(&self.slot).running = None;
+        if visible {
+            lock(&self.slot).running = None;
+        }
         let (status, media_saved) = ended?;
+        let retry = |purpose, failure| {
+            let job = queue::retry_alone(
+                &mut lock(&library.workspace),
+                item,
+                purpose,
+                job.origin.clone(),
+                failure,
+                Timestamp::now(),
+            );
+            match job {
+                Ok(job) => self.ended(&library.workspace, job),
+                Err(error) => eprintln!("queue: {error}"),
+            }
+        };
+        let missed = match &status {
+            Status::Done { missed, .. } => missed.clone(),
+            _ => media_saved.clone().flatten(),
+        };
+        if let Some(missed) = missed {
+            retry(
+                Purpose::Attachments,
+                (FailureReason::MissingAttachments, missed),
+            );
+        }
         Some(match status {
-            Status::Done(_) => Outcome::Done,
-            Status::Failed(error) if media_saved => {
-                let chat = queue::retry_alone(
-                    &mut lock(&library.workspace),
-                    item,
-                    Purpose::Chat,
-                    job.origin.clone(),
-                    (error.reason(), error.to_string()),
-                    Timestamp::now(),
-                );
-                match chat {
-                    Ok(chat) => self.ended(&library.workspace, chat),
-                    Err(error) => eprintln!("queue: {error}"),
-                }
+            Status::Done { .. } => Outcome::Done,
+            Status::Failed(error) if media_saved.is_some() => {
+                retry(Purpose::Chat, (error.reason(), error.to_string()));
                 Outcome::Done
             }
-            Status::Cancelled if media_saved => {
+            Status::Cancelled if media_saved.is_some() => {
                 // Quitting stopped the chat replay, which runs alone at the next launch.
                 if !lock(&self.slot).cancelled.contains(&item) {
                     let chat = queue::enqueue(
@@ -280,6 +301,9 @@ impl Downloads {
     /// Reports the state that `job` reached after an attempt, after applying a cancel that
     /// arrived while it ran.
     pub fn ended(&self, workspace: &Mutex<Workspace>, job: Job) {
+        if job.purpose == Purpose::Attachments {
+            return;
+        }
         let cancelled = lock(&self.slot).cancelled.remove(&job.item);
         let job = if cancelled && job.state.is_open() {
             match queue::cancel(&mut lock(workspace), job.item, job.purpose) {

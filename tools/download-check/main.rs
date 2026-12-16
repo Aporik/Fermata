@@ -87,7 +87,7 @@ fn run(root: &Path, video: &str) -> Result {
         );
         println!("{:>6.1?} ended", start.elapsed());
         match (status, cancel_early) {
-            (Status::Done(_), false) | (Status::Cancelled, true) => {}
+            (Status::Done { .. }, false) | (Status::Cancelled, true) => {}
             (status, _) => return Err(format!("unexpected end: {status:?}").into()),
         }
     }

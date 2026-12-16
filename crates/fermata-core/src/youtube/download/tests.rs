@@ -32,13 +32,15 @@ const info = (formats, protocol = "https+https") => write("media.info.json", JSO
 const progress = (vcodec, acodec) =>
   console.log(`fermata-progress downloading 512 1024 NA ${vcodec} ${acodec}`);
 const hold = () => setInterval(() => {}, 1000);
-const save = () => {
-  info([]);
+const skip = args.includes("--skip-download");
+const save = (captions = true) => {
   write("media.webp", "thumbnail");
-  write("media.en.srv3", "<timedtext/>");
+  if (captions) write("media.en.srv3", "<timedtext/>");
   write("media.ja.srv3", "");
   // Top chat, which a save must not ask for.
   if (!value("--sub-langs").split(",").includes("-live_chat")) write("media.live_chat.json", "{}\n");
+  if (skip) return;
+  info([]);
   progress("avc1", "none");
   progress("none", "opus");
   console.log("fermata-postprocess started Merger");
@@ -71,7 +73,23 @@ switch (scenario) {
     hold();
     break;
   case "throttled":
-    console.error("WARNING: Unable to download video subtitles for 'en': HTTP Error 429: Too Many Requests");
+    // The caption comes through when only the attachments are saved again.
+    if (!skip)
+      console.error("WARNING: Unable to download video subtitles for 'en': HTTP Error 429: Too Many Requests");
+    save(skip);
+    break;
+  case "caption-error":
+    // Retries ran out on a caption. yt-dlp goes on to the media, then exits with 1.
+    if (skip) {
+      save();
+      break;
+    }
+    console.error("ERROR: Unable to download video subtitles for 'en': HTTP Error 503: Service Unavailable");
+    save(false);
+    Deno.exit(1);
+  case "thumbnail":
+    // yt-dlp falls back to a smaller thumbnail after the first one fails.
+    console.error("WARNING: Unable to download video thumbnail 44: HTTP Error 404: Not Found");
     save();
     break;
   case "filter":
@@ -219,7 +237,13 @@ fn a_save_adds_a_version_its_download_and_new_sidecars() {
     );
     assert_eq!(
         states.last(),
-        Some(&format!("{:?}", Status::Done(fixture.item))),
+        Some(&format!(
+            "{:?}",
+            Status::Done {
+                item: fixture.item,
+                missed: None
+            }
+        )),
         "{states:?}"
     );
 
@@ -289,14 +313,51 @@ fn cancelling_stops_yt_dlp_and_removes_its_files() {
 }
 
 #[test]
-fn a_limited_caption_does_not_stop_the_save() {
+fn a_missed_caption_does_not_stop_the_save_and_retries_without_the_media() {
+    let files = |item: &Item| -> Vec<String> {
+        let mut files: Vec<_> = item.attachments().iter().map(|a| a.file.clone()).collect();
+        files.sort();
+        files
+    };
+    for scenario in ["throttled", "caption-error"] {
+        let mut fixture = Fixture::new();
+        let states = fixture.save(scenario, fixture.media(Quality::Best), &Cancel::default());
+        let last = states.last().unwrap();
+        assert!(last.starts_with("Done"), "{scenario}: {states:?}");
+        assert!(
+            last.contains("Unable to download video subtitles"),
+            "{scenario}: {last}"
+        );
+        let saved = fixture.record();
+        assert!(!files(&saved).contains(&"subtitles.en.srv3".to_owned()));
+
+        let job = Job::Attachments {
+            yt_dlp: fixture.yt_dlp.clone(),
+        };
+        let states = fixture.save(scenario, job, &Cancel::default());
+        let last = states.last().unwrap();
+        let item = fixture.record();
+        assert_eq!(item.versions(), saved.versions());
+        assert_eq!(item.downloads(), saved.downloads());
+        let mut expected = files(&saved);
+        expected.push("subtitles.en.srv3".into());
+        expected.sort();
+        assert_eq!(files(&item), expected, "{scenario}");
+        assert_eq!(fixture.staging(), Vec::<String>::new());
+        assert!(last.contains("missed: None"), "{scenario}: {states:?}");
+    }
+}
+
+#[test]
+fn a_thumbnail_that_fell_back_to_a_smaller_one_is_not_missed() {
     let mut fixture = Fixture::new();
     let states = fixture.save(
-        "throttled",
+        "thumbnail",
         fixture.media(Quality::Best),
         &Cancel::default(),
     );
-    assert!(states.last().unwrap().starts_with("Done"), "{states:?}");
+    let last = states.last().unwrap();
+    assert!(last.contains("missed: None"), "{states:?}");
 }
 
 #[test]
@@ -409,7 +470,9 @@ fn a_broadcast_saves_its_full_chat_after_the_media() {
         fixture.media(Quality::Best),
         &Cancel::default(),
     );
-    let saved = states.iter().position(|state| state == "MediaSaved");
+    let saved = states
+        .iter()
+        .position(|state| state.starts_with("MediaSaved"));
     let chat = states
         .iter()
         .position(|state| state.starts_with("Downloading { part: Chat"));
@@ -442,7 +505,7 @@ fn a_broadcast_saves_its_full_chat_after_the_media() {
     let fake = fixture.chat(public_replay());
     let states = fixture.save("save", fixture.media(Quality::Best), &Cancel::default());
     assert!(
-        !states.iter().any(|state| state == "MediaSaved"),
+        !states.iter().any(|state| state.starts_with("MediaSaved")),
         "{states:?}"
     );
     assert!(fake.sent().is_empty());
@@ -483,7 +546,7 @@ fn cancelling_the_chat_keeps_the_saved_media() {
         fixture.media(Quality::Best),
         &cancel,
         |status| {
-            if matches!(status, Status::MediaSaved) {
+            if matches!(status, Status::MediaSaved { .. }) {
                 cancel.cancel();
             }
         },
@@ -599,7 +662,7 @@ fn a_name_taken_during_the_fetch_moves_the_chat_to_the_next_one() {
             }
         },
     );
-    assert!(matches!(status, Status::Done(_)), "{status:?}");
+    assert!(matches!(status, Status::Done { .. }), "{status:?}");
     assert_eq!(
         fetched(&fixture.record()),
         [("live_chat-2.json".to_owned(), ChatView::Full)]

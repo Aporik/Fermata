@@ -39,7 +39,7 @@ use crate::import::sidecar::{self, Names, Sidecar};
 use crate::index::Workspace;
 use crate::youtube::chat;
 
-use ytdlp::{Event, Line, Programs, STEM};
+use ytdlp::{Event, Fetch, Line, Programs, STEM};
 pub use ytdlp::{Part, version as yt_dlp_version};
 
 /// How often a running save checks for cancellation.
@@ -108,6 +108,9 @@ impl Quality {
 pub enum Job {
     /// A new version with the yt-dlp at `yt_dlp`, then the chat replay when info.json lists one.
     Media { yt_dlp: PathBuf, quality: Quality },
+    /// Only the captions and thumbnail again with the yt-dlp at `yt_dlp`, keeping those that
+    /// differ from the item's attachments.
+    Attachments { yt_dlp: PathBuf },
     /// Only the chat replay, added beside every earlier chat file.
     Chat,
 }
@@ -115,9 +118,20 @@ pub enum Job {
 /// How saving a new version ended.
 enum Media {
     Cancelled,
-    Saved,
-    /// info.json lists a chat replay to fetch next.
-    SavedWithChat,
+    Saved {
+        /// info.json lists a chat replay to fetch next.
+        chat: bool,
+        /// yt-dlp's warning about a caption or thumbnail that it left out.
+        missed: Option<String>,
+    },
+}
+
+/// What one run of yt-dlp left in its folder.
+struct Fetched {
+    /// The format IDs of the media. `None` when it fetched no media.
+    formats: Option<String>,
+    /// yt-dlp's warning about a caption or thumbnail that it left out.
+    missed: Option<String>,
 }
 
 /// Why yt-dlp could not save an item, read from its error output.
@@ -175,6 +189,8 @@ pub enum FailureReason {
     Transient,
     NoMedia,
     Storage,
+    /// yt-dlp left out a caption or thumbnail.
+    MissingAttachments,
     /// The video has no chat replay now.
     NoChatReplay,
     /// YouTube refused a chat replay token. A retry starts over.
@@ -202,6 +218,8 @@ pub enum DownloadError {
     },
     #[error("yt-dlp finished without a media file")]
     NoMedia,
+    #[error("{0}")]
+    MissingAttachments(String),
     #[error("{path}: {source}")]
     Io { path: PathBuf, source: io::Error },
     #[error(transparent)]
@@ -232,6 +250,7 @@ impl DownloadError {
                 chat::Failure::Changed => FailureReason::ChatChanged,
             },
             Self::NoMedia => FailureReason::NoMedia,
+            Self::MissingAttachments(_) => FailureReason::MissingAttachments,
             Self::Io { .. } | Self::Archive(_) => FailureReason::Storage,
         }
     }
@@ -250,9 +269,16 @@ pub enum Status {
     /// yt-dlp is merging the downloaded files, or Fermata is checking the result.
     Processing,
     Publishing,
-    /// The new version joined the item, and the chat replay comes next.
-    MediaSaved,
-    Done(ItemId),
+    /// The new version joined the item, and the chat replay comes next. `missed` is yt-dlp's
+    /// warning about a caption or thumbnail that the version left out.
+    MediaSaved {
+        missed: Option<String>,
+    },
+    /// `missed` is yt-dlp's warning about a caption or thumbnail that a media save left out.
+    Done {
+        item: ItemId,
+        missed: Option<String>,
+    },
     Cancelled,
     Failed(DownloadError),
 }
@@ -299,15 +325,15 @@ impl Downloader {
         mut report: impl FnMut(&Status),
     ) -> Status {
         let status = match self.save(archive, workspace, item, job, cancel, &mut report) {
-            Ok(true) => Status::Done(item),
-            Ok(false) => Status::Cancelled,
+            Ok(Some(missed)) => Status::Done { item, missed },
+            Ok(None) => Status::Cancelled,
             Err(error) => Status::Failed(error),
         };
         report(&status);
         status
     }
 
-    /// Returns `false` when cancelled.
+    /// Returns `None` when cancelled, or else what [`Status::Done`] reports as missed.
     fn save(
         &self,
         archive: &Mutex<Archive>,
@@ -316,7 +342,7 @@ impl Downloader {
         job: Job,
         cancel: &Cancel,
         report: &mut impl FnMut(&Status),
-    ) -> Result<bool, DownloadError> {
+    ) -> Result<Option<Option<String>>, DownloadError> {
         report(&Status::Preparing);
         let _claim = self.claim(id)?;
         let video = entry(&lock(archive), id)?
@@ -325,16 +351,31 @@ impl Downloader {
             .filter(|source| source.provider == Provider::Youtube)
             .map(|source| source.id.clone())
             .ok_or(DownloadError::NotYoutube(id))?;
-        if let Job::Media { yt_dlp, quality } = job {
-            match self.save_media(
+        let missed = match job {
+            Job::Media { yt_dlp, quality } => match self.save_media(
                 archive, workspace, id, &video, &yt_dlp, quality, cancel, report,
             )? {
-                Media::Cancelled => return Ok(false),
-                Media::Saved => return Ok(true),
-                Media::SavedWithChat => report(&Status::MediaSaved),
+                Media::Cancelled => return Ok(None),
+                Media::Saved {
+                    chat: false,
+                    missed,
+                } => return Ok(Some(missed)),
+                Media::Saved { chat: true, missed } => {
+                    report(&Status::MediaSaved {
+                        missed: missed.clone(),
+                    });
+                    missed
+                }
+            },
+            Job::Attachments { yt_dlp } => {
+                let saved =
+                    self.save_attachments(archive, workspace, id, &video, &yt_dlp, cancel, report)?;
+                return Ok(saved.then_some(None));
             }
-        }
-        self.save_chat(archive, workspace, id, &video, cancel, report)
+            Job::Chat => None,
+        };
+        let saved = self.save_chat(archive, workspace, id, &video, cancel, report)?;
+        Ok(saved.then_some(missed))
     }
 
     /// Saves a new version, and says whether info.json lists a chat replay.
@@ -355,7 +396,9 @@ impl Downloader {
             .map_err(DownloadError::Archive)?;
         let mut staged = Staged::new(media, &self.temp)?;
 
-        let Some(formats) = self.download(yt_dlp, video, quality, &staged, cancel, report)? else {
+        let Some((formats, missed)) =
+            self.download(yt_dlp, video, quality, &staged, cancel, report)?
+        else {
             return Ok(Media::Cancelled);
         };
         report(&Status::Processing);
@@ -398,11 +441,50 @@ impl Downloader {
                 |item| apply(&info, item),
             )
             .map_err(DownloadError::Archive)?;
-        Ok(if chat {
-            Media::SavedWithChat
-        } else {
-            Media::Saved
-        })
+        Ok(Media::Saved { chat, missed })
+    }
+
+    /// Saves the captions and thumbnail again, keeping only those that differ from the item's
+    /// attachments. Fails with [`DownloadError::MissingAttachments`] when yt-dlp left one out
+    /// again, after keeping the others. Returns `false` when cancelled.
+    #[expect(clippy::too_many_arguments, reason = "one save's context")]
+    fn save_attachments(
+        &self,
+        archive: &Mutex<Archive>,
+        workspace: &Mutex<Workspace>,
+        id: ItemId,
+        video: &str,
+        yt_dlp: &Path,
+        cancel: &Cancel,
+        report: &mut impl FnMut(&Status),
+    ) -> Result<bool, DownloadError> {
+        // Staging hands out yt-dlp's folder with a media version, which stays unwritten and is
+        // released when `staged` drops.
+        let media = lock(archive)
+            .stage_media(MediaKind::Video)
+            .map_err(DownloadError::Archive)?;
+        let mut staged = Staged::new(media, &self.temp)?;
+        let url = self.url(video);
+        let Some(fetched) =
+            self.attempt(yt_dlp, &url, Fetch::Attachments, &staged, cancel, report)?
+        else {
+            return Ok(false);
+        };
+        report(&Status::Processing);
+        stage_sidecars(archive, id, &mut staged, cancel)?;
+        if cancel.is_cancelled() {
+            return Ok(false);
+        }
+        if !staged.attachments.is_empty() {
+            report(&Status::Publishing);
+            let _: archive::Saved = lock(archive)
+                .update_item(id, None, &staged.attachments, &mut lock(workspace), |_| {})
+                .map_err(DownloadError::Archive)?;
+        }
+        match fetched.missed {
+            Some(missed) => Err(DownloadError::MissingAttachments(missed)),
+            None => Ok(true),
+        }
     }
 
     /// Adds the full chat replay as a new `live_chat` attachment, unless it has no actions. Returns `false`
@@ -477,8 +559,8 @@ impl Downloader {
         Ok(true)
     }
 
-    /// Runs yt-dlp until every file is in `staged.work`, and returns the format IDs it saved.
-    /// Returns `None` when cancelled.
+    /// Runs yt-dlp until every file is in `staged.work`, and returns the format IDs it saved
+    /// with its warning about a left-out caption or thumbnail. Returns `None` when cancelled.
     ///
     /// A merge can fail on parts that came over HLS. The save then starts over once without HLS,
     /// when info.json lists other formats at least as tall.
@@ -490,11 +572,10 @@ impl Downloader {
         staged: &Staged,
         cancel: &Cancel,
         report: &mut impl FnMut(&Status),
-    ) -> Result<Option<String>, DownloadError> {
-        let url = format!("https://www.youtube.com/watch?v={video}");
-        #[cfg(test)]
-        let url = self.url.clone().unwrap_or(url);
-        match self.attempt(yt_dlp, &url, quality, true, staged, cancel, report) {
+    ) -> Result<Option<(String, Option<String>)>, DownloadError> {
+        let url = self.url(video);
+        let media = |hls| Fetch::Media { quality, hls };
+        let fetched = match self.attempt(yt_dlp, &url, media(true), staged, cancel, report) {
             Err(DownloadError::YtDlp {
                 failure: Failure::MergeFailed,
                 message,
@@ -503,7 +584,7 @@ impl Downloader {
             {
                 staged.clear_work()?;
                 report(&Status::Preparing);
-                match self.attempt(yt_dlp, &url, quality, false, staged, cancel, report) {
+                match self.attempt(yt_dlp, &url, media(false), staged, cancel, report) {
                     Err(DownloadError::YtDlp {
                         failure: Failure::FormatUnavailable,
                         ..
@@ -515,25 +596,35 @@ impl Downloader {
                 }
             }
             result => result,
-        }
+        }?;
+        let Some(Fetched { formats, missed }) = fetched else {
+            return Ok(None);
+        };
+        Ok(Some((formats.ok_or(DownloadError::NoMedia)?, missed)))
     }
 
-    #[expect(clippy::too_many_arguments, reason = "the inputs of one save")]
+    fn url(&self, video: &str) -> String {
+        let url = format!("https://www.youtube.com/watch?v={video}");
+        #[cfg(test)]
+        let url = self.url.clone().unwrap_or(url);
+        url
+    }
+
+    /// Runs yt-dlp once. Returns `None` when cancelled.
     fn attempt(
         &self,
         yt_dlp: &Path,
         url: &str,
-        quality: Quality,
-        hls: bool,
+        fetch: Fetch,
         staged: &Staged,
         cancel: &Cancel,
         report: &mut impl FnMut(&Status),
-    ) -> Result<Option<String>, DownloadError> {
+    ) -> Result<Option<Fetched>, DownloadError> {
         let programs = self
             .programs
             .as_ref()
             .map_err(|name| DownloadError::MissingTool(name))?;
-        let running = programs.start(yt_dlp, url, quality, hls, &staged.work, &staged.temp)?;
+        let running = programs.start(yt_dlp, url, fetch, &staged.work, &staged.temp)?;
         let mut formats = None;
         let mut not_ready = false;
         let mut reported: Option<(Part, Instant)> = None;
@@ -577,14 +668,14 @@ impl Downloader {
                 Event::Ended => break,
             }
         }
-        running.finish()?;
+        let missed = running.finish(&staged.work, formats.is_some())?;
         if not_ready {
             return Err(DownloadError::YtDlp {
                 failure: Failure::NotReady,
                 message: "save it after the stream ends and YouTube finishes processing it".into(),
             });
         }
-        formats.map(Some).ok_or(DownloadError::NoMedia)
+        Ok(Some(Fetched { formats, missed }))
     }
 
     fn claim(&self, item: ItemId) -> Result<Claim<'_>, DownloadError> {

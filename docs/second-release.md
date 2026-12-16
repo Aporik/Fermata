@@ -52,9 +52,9 @@ Owns a new `crates/fermata-core/src/monitor/`, the job queue, the tray, and the 
 
 - [x] Poll registered channels on a stated schedule with a request budget per mode. Done in [#36](https://github.com/Aporik/Fermata/pull/36). The starting point is OshiArchive's: streams every 5 minutes, RSS every 15 minutes, and a full pass every 30 days, staggered per channel. Lower the tray rates if the experiment allows.
 - [x] Settle the open decisions on classifying discoveries and on retry limits in the [`Discoveries`](roadmap.md#product-decisions) and [`Retries`](roadmap.md#product-decisions) rows. The [`Monitoring`](roadmap.md#product-decisions) row holds the polling policy.
-- [ ] Closing the window keeps monitoring in the tray. A fresh Workspace starts with automation off.
-- [ ] With the Archive disconnected, keep browsing the index, and suspend collection and writes.
-- [ ] Retry a failed attachment without fetching the media again.
+- [x] Closing the window keeps monitoring in the tray. A fresh Workspace starts with automation off. Done in [#37](https://github.com/Aporik/Fermata/pull/37).
+- [x] With the Archive disconnected, keep browsing the index, and suspend collection and writes. Done in [#37](https://github.com/Aporik/Fermata/pull/37).
+- [x] Retry a failed attachment without fetching the media again. Done in [#37](https://github.com/Aporik/Fermata/pull/37).
 - [x] Unit check with a fake clock and fake YouTube: downtime, restart, throttling, and the request budget. Done in [#36](https://github.com/Aporik/Fermata/pull/36).
 
 ## P14 · Rules and batches
