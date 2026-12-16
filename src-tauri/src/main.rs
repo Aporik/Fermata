@@ -5,6 +5,7 @@ mod ipc;
 mod library;
 mod media;
 mod workspace;
+mod youtube;
 
 #[cfg(not(test))]
 fn main() {
@@ -19,6 +20,7 @@ fn main() {
             let launcher = workspace::Launcher::start(app.handle(), home);
             app.manage(launcher);
             app.manage(Arc::new(channels::ChannelRuntime::default()));
+            app.manage(Arc::new(youtube::download::Downloads::default()));
             Ok(())
         })
         .invoke_handler(ipc::builder().invoke_handler())

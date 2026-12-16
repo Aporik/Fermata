@@ -5,9 +5,18 @@ pub mod channels;
 pub mod import;
 pub mod index;
 pub mod library;
+mod process;
 pub mod youtube;
 
 use serde::{Deserialize, Serialize};
+
+/// The bundled programs that `mise run setup` fetched. `tools/dev/run.mjs` names the folder.
+#[cfg(test)]
+pub(crate) fn test_tools() -> std::path::PathBuf {
+    std::env::var_os("FERMATA_TOOLS")
+        .expect("run tests through mise, which sets FERMATA_TOOLS")
+        .into()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

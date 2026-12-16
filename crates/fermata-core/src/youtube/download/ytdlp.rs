@@ -1,0 +1,628 @@
+//! The yt-dlp boundary. Everything here starts a process or parses its output.
+
+use std::ffi::OsString;
+use std::io::{BufRead, BufReader, Read};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use serde_json::Value;
+
+use super::{DownloadError, Failure, Quality};
+use crate::MediaKind;
+use crate::process::{Process, bundled, command};
+
+/// The media file's name in the working folder, before its extension.
+pub(super) const STEM: &str = "media";
+
+/// How much of stderr a failure is classified from.
+const KEPT_ERRORS: usize = 256 * 1024;
+
+/// One line for every progress report: status, bytes received, total bytes, estimated total,
+/// and the codecs and protocol of the file being received.
+const PROGRESS: &str = "download:fermata-progress %(progress.status)s \
+    %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s \
+    %(info.vcodec)s %(info.acodec)s %(info.protocol)s";
+/// One line when yt-dlp starts and ends each step after the download, such as merging.
+const POSTPROCESS: &str =
+    "postprocess:fermata-postprocess %(progress.status)s %(progress.postprocessor)s";
+
+/// Skips a stream that is live, scheduled, or still being processed after it ended.
+const NOT_READY: &str = "live_status!=is_live & live_status!=is_upcoming & live_status!=post_live";
+
+/// The bundled programs that a save runs. yt-dlp finds `ffmpeg` and `ffprobe` in `folder`.
+#[derive(Clone, Debug)]
+pub(super) struct Programs {
+    yt_dlp: PathBuf,
+    deno: PathBuf,
+    folder: PathBuf,
+    /// A script that Deno runs in place of yt-dlp.
+    #[cfg(test)]
+    pub(super) fake: Option<PathBuf>,
+}
+
+impl Programs {
+    pub(super) fn in_folder(folder: &Path) -> Result<Self, DownloadError> {
+        let locate = |name| bundled(folder, name).ok_or(DownloadError::MissingTool(name));
+        locate("ffmpeg")?;
+        locate("ffprobe")?;
+        let yt_dlp = locate("yt-dlp")?;
+        Ok(Self {
+            folder: yt_dlp
+                .parent()
+                .expect("a bundled file has a folder")
+                .to_owned(),
+            deno: locate("deno")?,
+            yt_dlp,
+            #[cfg(test)]
+            fake: None,
+        })
+    }
+
+    /// Starts saving `url` into `work`. yt-dlp reads no configuration, plugins, cookies, or
+    /// programs of its own, and writes nothing outside `work` and `temp`.
+    ///
+    /// yt-dlp's Windows build unpacks itself into `temp` and leaves that copy behind when it is
+    /// stopped, so `temp` should be removed after it exits.
+    pub(super) fn start(
+        &self,
+        url: &str,
+        quality: Quality,
+        hls: bool,
+        work: &Path,
+        temp: &Path,
+    ) -> Result<Running, DownloadError> {
+        let mut deno = OsString::from("deno:");
+        deno.push(&self.deno);
+        let container = quality.kind().extension();
+        // Video merges into Matroska. yt-dlp refuses `mka` as a merge format, and audio alone
+        // needs no merge, so it is only remuxed.
+        let merge: &[&str] = match quality.kind() {
+            MediaKind::Video => &["--merge-output-format", container],
+            MediaKind::Audio => &[],
+        };
+        let mut command = command(&self.yt_dlp);
+        #[cfg(test)]
+        if let Some(fake) = &self.fake {
+            command = crate::process::command(&self.deno);
+            command.args(["run", "--allow-all", "--quiet"]).arg(fake);
+        }
+        command
+            .args([
+                "--ignore-config",
+                "--no-plugin-dirs",
+                "--no-remote-components",
+            ])
+            .args(["--no-update", "--no-cache-dir"])
+            .args(["--no-cookies", "--no-cookies-from-browser"])
+            .args(["--no-js-runtimes", "--js-runtimes"])
+            .arg(deno)
+            .arg("--ffmpeg-location")
+            .arg(&self.folder)
+            // `--print` implies `--quiet`, which would hide the match filter's message.
+            .args(["--no-playlist", "--no-simulate", "--no-quiet"])
+            // A caption or chat that fails is left out instead of failing the save.
+            .arg("--ignore-errors")
+            .args(["--newline", "--progress"])
+            .args(["--progress-template", PROGRESS])
+            .args(["--progress-template", POSTPROCESS])
+            .args(["--match-filters", NOT_READY])
+            .args(["--format", &quality.selector(hls)])
+            .args(merge)
+            .args(["--remux-video", container])
+            .arg("--paths")
+            .arg(work)
+            .args(["--output", &format!("{STEM}.%(ext)s")])
+            .args(["--write-info-json", "--write-thumbnail"])
+            // Publisher captions and chat replay. Automatic captions need `--write-auto-subs`.
+            .args([
+                "--write-subs",
+                "--sub-langs",
+                "all",
+                "--sub-format",
+                "srv3/best",
+            ])
+            .args(["--sleep-subtitles", "3"])
+            .args(["--print", "after_move:fermata-done %(format_id)s"])
+            .arg("--")
+            .arg(url)
+            .current_dir(work)
+            .env("TEMP", temp)
+            .env("TMP", temp)
+            .env("TMPDIR", temp)
+            .env("PYTHONIOENCODING", "utf-8")
+            .env("DENO_DIR", work.join(".deno"))
+            .env("DENO_NO_UPDATE_CHECK", "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut process = Process::spawn(command).map_err(|error| DownloadError::Io {
+            path: self.yt_dlp.clone(),
+            source: error,
+        })?;
+        let (send, events) = mpsc::channel();
+        let stdout = process.stdout().expect("stdout is piped");
+        let stderr = process.stderr().expect("stderr is piped");
+        read_stdout(stdout, send.clone());
+        let errors = read_stderr(stderr, send);
+        Ok(Running {
+            process,
+            events,
+            errors: Some(errors),
+        })
+    }
+}
+
+/// What a running save is receiving.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// Video, or video with sound.
+    Video,
+    Audio,
+    Captions,
+    Chat,
+}
+
+/// A line of yt-dlp's output that a save acts on.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Line {
+    Progress {
+        part: Part,
+        received: u64,
+        size: Option<u64>,
+    },
+    /// yt-dlp started merging or converting the downloaded files.
+    Processing,
+    /// The format IDs joined by `+`. Every file is complete and in its final place.
+    Done(String),
+    /// The video is live, scheduled, or still processing, so yt-dlp skipped it.
+    NotReady,
+}
+
+impl Line {
+    pub(super) fn parse(line: &str) -> Option<Self> {
+        if line.starts_with("[download] ") && line.contains(" does not pass filter ") {
+            return Some(Self::NotReady);
+        }
+        let (tag, rest) = line.trim_end().split_once(' ')?;
+        match tag {
+            "fermata-done" => Some(Self::Done(rest.to_owned())),
+            "fermata-postprocess" => {
+                (rest.split(' ').next() == Some("started")).then_some(Self::Processing)
+            }
+            "fermata-progress" => {
+                let fields: Vec<&str> = rest.split(' ').collect();
+                let [_, received, total, estimate, vcodec, acodec, protocol] = fields[..] else {
+                    return None;
+                };
+                let part = if codec(vcodec) {
+                    Part::Video
+                } else if codec(acodec) {
+                    Part::Audio
+                } else if protocol.starts_with("youtube_live_chat") {
+                    Part::Chat
+                } else {
+                    Part::Captions
+                };
+                Some(Self::Progress {
+                    part,
+                    received: bytes(received).unwrap_or(0),
+                    size: bytes(total).or_else(|| bytes(estimate)),
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
+/// yt-dlp writes `none` for a stream without that kind of media and `NA` for an unknown field.
+fn codec(value: &str) -> bool {
+    !matches!(value, "none" | "NA" | "")
+}
+
+/// yt-dlp writes byte counts as integers, and estimates as decimals.
+fn bytes(value: &str) -> Option<u64> {
+    let bytes: f64 = value.parse().ok()?;
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "range checked"
+    )]
+    (bytes.is_finite() && (0.0..u64::MAX as f64).contains(&bytes)).then_some(bytes as u64)
+}
+
+/// Phrases in yt-dlp's errors, compared in lowercase. The first rule that matches wins, so a
+/// bot check, whose message also asks to sign in, never reads as a sign-in requirement.
+const RULES: [(Failure, &[&str]); 10] = [
+    (
+        Failure::Limited,
+        &[
+            "confirm you're not a bot",
+            "confirm you\u{2019}re not a bot",
+            "captcha",
+        ],
+    ),
+    (Failure::Limited, &["http error 429", "too many requests"]),
+    (
+        Failure::SignInRequired,
+        &[
+            "members-only",
+            "join this channel",
+            "available to this channel's members",
+        ],
+    ),
+    (
+        Failure::SignInRequired,
+        &[
+            "sign in to confirm your age",
+            "this video may be inappropriate for some users",
+        ],
+    ),
+    (
+        Failure::Unavailable,
+        &[
+            "private video",
+            "video has been removed",
+            "account associated with this video has been terminated",
+            "due to a copyright claim",
+            "available in your country",
+            "geo restriction",
+        ],
+    ),
+    (
+        Failure::NotReady,
+        &["this live event will begin", "premieres in"],
+    ),
+    (
+        Failure::Unavailable,
+        &["video unavailable", "this video is unavailable"],
+    ),
+    (
+        Failure::FormatUnavailable,
+        &["requested format is not available"],
+    ),
+    (
+        Failure::Outdated,
+        &[
+            "signature extraction failed",
+            "nsig extraction failed",
+            "challenge solving failed",
+            "failed to extract any player response",
+            "unable to extract",
+            "no video formats found",
+            "please report this issue",
+            "traceback (most recent call last)",
+        ],
+    ),
+    (Failure::MergeFailed, &["postprocessing: conversion failed"]),
+];
+
+fn rule(text: &str) -> Option<Failure> {
+    RULES
+        .iter()
+        .find(|(_, phrases)| phrases.iter().any(|phrase| text.contains(phrase)))
+        .map(|(failure, _)| *failure)
+}
+
+/// Classifies yt-dlp's stderr from its `ERROR:` lines, or from all of it when it has none, such
+/// as after a crash. Warnings often mention extraction problems that did not stop the save. A
+/// 403 in the middle of a download, a timeout, or anything unknown may pass on a retry.
+pub(super) fn classify(errors: &str) -> Failure {
+    let lower = errors.to_lowercase();
+    let error_lines: Vec<&str> = lower.lines().filter(|line| is_error(line)).collect();
+    let text = if error_lines.is_empty() {
+        lower
+    } else {
+        error_lines.join("\n")
+    };
+    rule(&text).unwrap_or(Failure::Transient)
+}
+
+/// Whether a lowercase stderr line is one of yt-dlp's errors rather than a warning or a retry.
+fn is_error(line: &str) -> bool {
+    line.starts_with("error:")
+}
+
+/// The last `ERROR:` line, or else the last line of stderr.
+fn last_error(errors: &str) -> Option<&str> {
+    errors
+        .lines()
+        .rev()
+        .find_map(|line| line.strip_prefix("ERROR: "))
+        .or_else(|| errors.lines().rev().find(|line| !line.trim().is_empty()))
+        .map(str::trim)
+}
+
+/// Whether yt-dlp picked a format that comes over HLS, and info.json lists video and audio that
+/// do not, with video at least as tall. A merge that failed on HLS parts can then use them.
+pub(super) fn can_avoid_hls(info: &[u8]) -> bool {
+    let Ok(info) = serde_json::from_slice::<Value>(info) else {
+        return false;
+    };
+    if !text(&info, "protocol").contains("m3u8") {
+        return false;
+    }
+    let Some(Value::Array(formats)) = info.get("formats") else {
+        return false;
+    };
+    let chosen = info.get("height").and_then(Value::as_u64).unwrap_or(0);
+    let direct = formats
+        .iter()
+        .filter(|format| !text(format, "protocol").contains("m3u8"));
+    let mut video = false;
+    let mut audio = false;
+    for format in direct {
+        let has = |key| !matches!(text(format, key), "none" | "");
+        let height = format.get("height").and_then(Value::as_u64).unwrap_or(0);
+        video |= has("vcodec") && height >= chosen;
+        audio |= has("acodec") && !has("vcodec");
+    }
+    video && audio
+}
+
+fn text<'a>(format: &'a Value, key: &str) -> &'a str {
+    format.get(key).and_then(Value::as_str).unwrap_or("none")
+}
+
+/// A running yt-dlp. Dropping it stops yt-dlp and every program it started.
+pub(super) struct Running {
+    process: Process,
+    events: Receiver<Event>,
+    errors: Option<JoinHandle<String>>,
+}
+
+pub(super) enum Event {
+    Line(String),
+    /// stderr reported a bot check or a request limit. Further requests would make it worse.
+    Limited(String),
+    Idle,
+    Ended,
+}
+
+impl Running {
+    pub(super) fn next(&self, wait: Duration) -> Event {
+        match self.events.recv_timeout(wait) {
+            Ok(event) => event,
+            Err(RecvTimeoutError::Timeout) => Event::Idle,
+            Err(RecvTimeoutError::Disconnected) => Event::Ended,
+        }
+    }
+
+    /// Stops yt-dlp and everything it started, and waits until they have exited.
+    pub(super) fn stop(mut self) {
+        self.process.stop();
+    }
+
+    /// Waits for yt-dlp to exit and classifies its failure.
+    pub(super) fn finish(mut self) -> Result<(), DownloadError> {
+        let status = self.process.wait();
+        let errors = self
+            .errors
+            .take()
+            .and_then(|errors| errors.join().ok())
+            .unwrap_or_default();
+        let status = status.map_err(|error| DownloadError::YtDlp {
+            failure: Failure::Transient,
+            message: error.to_string(),
+        })?;
+        if status.success() {
+            return Ok(());
+        }
+        Err(DownloadError::YtDlp {
+            failure: classify(&errors),
+            message: last_error(&errors).map_or_else(|| status.to_string(), str::to_owned),
+        })
+    }
+}
+
+/// Reads lines that end in `\n` or `\r`, as progress output may.
+fn lines(stream: impl Read, mut each: impl FnMut(String) -> bool) {
+    let mut reader = BufReader::new(stream);
+    let mut buffer = Vec::new();
+    loop {
+        buffer.clear();
+        match reader.read_until(b'\n', &mut buffer) {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {}
+        }
+        for piece in buffer.split(|byte| matches!(byte, b'\r' | b'\n')) {
+            if !piece.is_empty() && !each(String::from_utf8_lossy(piece).into_owned()) {
+                return;
+            }
+        }
+    }
+}
+
+fn read_stdout(stdout: impl Read + Send + 'static, send: Sender<Event>) {
+    thread::spawn(move || lines(stdout, |line| send.send(Event::Line(line)).is_ok()));
+}
+
+/// Keeps the end of stderr, and reports the first error about a bot check or request limit as it
+/// arrives. yt-dlp retries a limited request and leaves out a limited caption with a warning, so
+/// those do not stop the save.
+fn read_stderr(stderr: impl Read + Send + 'static, send: Sender<Event>) -> JoinHandle<String> {
+    thread::spawn(move || {
+        let mut kept = String::new();
+        let mut limited = false;
+        lines(stderr, |line| {
+            let lower = line.to_lowercase();
+            if !limited && is_error(&lower) && rule(&lower) == Some(Failure::Limited) {
+                limited = true;
+                let _ = send.send(Event::Limited(line.trim().to_owned()));
+            }
+            kept.push_str(&line);
+            kept.push('\n');
+            if kept.len() > 2 * KEPT_ERRORS {
+                let mut cut = kept.len() - KEPT_ERRORS;
+                while !kept.is_char_boundary(cut) {
+                    cut += 1;
+                }
+                kept.drain(..cut);
+            }
+            true
+        });
+        drop(send);
+        kept
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn progress_lines_name_the_part_and_its_size() {
+        let parse = |line| Line::parse(line).unwrap();
+        assert_eq!(
+            parse("fermata-progress downloading 1024 10464440 NA avc1.640028 none https"),
+            Line::Progress {
+                part: Part::Video,
+                received: 1024,
+                size: Some(10_464_440),
+            }
+        );
+        assert_eq!(
+            parse("fermata-progress finished 498944 NA 500000.5 none opus https"),
+            Line::Progress {
+                part: Part::Audio,
+                received: 498_944,
+                size: Some(500_000),
+            }
+        );
+        assert!(matches!(
+            parse("fermata-progress downloading 7168 NA NA NA NA youtube_live_chat_replay"),
+            Line::Progress {
+                part: Part::Chat,
+                size: None,
+                ..
+            }
+        ));
+        assert!(matches!(
+            parse("fermata-progress downloading 10 20 NA NA NA https"),
+            Line::Progress {
+                part: Part::Captions,
+                ..
+            }
+        ));
+        assert_eq!(
+            parse("fermata-postprocess started Merger"),
+            Line::Processing
+        );
+        assert_eq!(Line::parse("fermata-postprocess finished Merger"), None);
+        assert_eq!(
+            parse("fermata-done 137+251\r"),
+            Line::Done("137+251".to_owned())
+        );
+        assert_eq!(
+            parse("[download] Stream does not pass filter (live_status!=is_live), skipping .."),
+            Line::NotReady
+        );
+        assert_eq!(Line::parse("[download] 5.0% of 9.98MiB"), None);
+        assert_eq!(Line::parse("fermata-progress downloading 1"), None);
+    }
+
+    #[test]
+    fn failures_follow_the_first_matching_rule() {
+        let cases = [
+            (
+                "ERROR: [youtube] abc: Sign in to confirm you\u{2019}re not a bot. Use --cookies",
+                Failure::Limited,
+            ),
+            (
+                "ERROR: unable to download webpage: HTTP Error 429: Too Many Requests",
+                Failure::Limited,
+            ),
+            (
+                "ERROR: [youtube] abc: Join this channel to get access to members-only content",
+                Failure::SignInRequired,
+            ),
+            (
+                "ERROR: [youtube] abc: Sign in to confirm your age",
+                Failure::SignInRequired,
+            ),
+            (
+                "ERROR: [youtube] abc: Private video. Sign in if you've been granted access",
+                Failure::Unavailable,
+            ),
+            (
+                "ERROR: [youtube] abc: This video is unavailable",
+                Failure::Unavailable,
+            ),
+            (
+                "ERROR: [youtube] abc: Video unavailable. This video has been removed by the uploader",
+                Failure::Unavailable,
+            ),
+            (
+                "ERROR: [youtube] abc: This live event will begin in 3 hours.",
+                Failure::NotReady,
+            ),
+            (
+                "ERROR: [youtube] abc: Requested format is not available",
+                Failure::FormatUnavailable,
+            ),
+            (
+                "ERROR: [youtube] abc: nsig extraction failed: Some formats may be missing",
+                Failure::Outdated,
+            ),
+            (
+                "ERROR: Postprocessing: Conversion failed!",
+                Failure::MergeFailed,
+            ),
+            (
+                "ERROR: unable to download video data: HTTP Error 403: Forbidden",
+                Failure::Transient,
+            ),
+            ("something else entirely", Failure::Transient),
+        ];
+        for (errors, failure) in cases {
+            assert_eq!(classify(errors), failure, "{errors}");
+        }
+        // Only `ERROR:` lines count when there are any.
+        let errors = "WARNING: [youtube] Unable to extract yt initial data\n\
+                      ERROR: [youtube] abc: Private video";
+        assert_eq!(classify(errors), Failure::Unavailable);
+        assert_eq!(last_error(errors), Some("[youtube] abc: Private video"));
+        let errors = "WARNING: [youtube] abc: nsig extraction failed: Some formats may be missing\n\
+                      ERROR: unable to download video data: HTTP Error 403: Forbidden";
+        assert_eq!(classify(errors), Failure::Transient);
+        let crash = "Traceback (most recent call last):\n  File \"yt_dlp\", line 1";
+        assert_eq!(classify(crash), Failure::Outdated);
+    }
+
+    #[test]
+    fn lines_end_at_carriage_returns_too() {
+        let mut seen = Vec::new();
+        lines(&b"one\rtwo\r\nthree\n\nfour"[..], |line| {
+            seen.push(line);
+            true
+        });
+        assert_eq!(seen, ["one", "two", "three", "four"]);
+    }
+
+    #[test]
+    fn hls_is_avoided_only_for_an_equal_direct_format() {
+        let info = |formats: &str| {
+            format!(
+                r#"{{"height": 1080, "protocol": "m3u8_native+https", "formats": [{formats}]}}"#
+            )
+        };
+        let hls =
+            r#"{"protocol": "m3u8_native", "vcodec": "vp9", "acodec": "none", "height": 1080}"#;
+        let audio = r#"{"protocol": "https", "vcodec": "none", "acodec": "opus"}"#;
+        let tall = r#"{"protocol": "https", "vcodec": "avc1", "acodec": "none", "height": 1080}"#;
+        let short = r#"{"protocol": "https", "vcodec": "avc1", "acodec": "none", "height": 720}"#;
+        assert!(can_avoid_hls(
+            info(&[hls, audio, tall].join(",")).as_bytes()
+        ));
+        assert!(!can_avoid_hls(
+            info(&[hls, audio, short].join(",")).as_bytes()
+        ));
+        assert!(!can_avoid_hls(info(&[hls, tall].join(",")).as_bytes()));
+        assert!(!can_avoid_hls(b"not json"));
+        let direct =
+            info(&[hls, audio, tall].join(",")).replace("m3u8_native+https", "https+https");
+        assert!(!can_avoid_hls(direct.as_bytes()));
+    }
+}

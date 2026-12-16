@@ -1,5 +1,5 @@
-//! Imports in real processes on disposable folders. Needs `ffmpeg` with libx264 and `ffprobe` in
-//! `PATH`.
+//! Imports in real processes on disposable folders. Runs the bundled `ffmpeg` and `ffprobe` in
+//! `FERMATA_TOOLS`, which `node tools/dev/run.mjs` sets.
 //!
 //! - `run <empty folder>` writes yt-dlp-style downloads from two channels, plain files, and
 //!   duplicates, then plans, imports, and plans again. Reports plan time, bytes, elapsed time,
@@ -58,14 +58,23 @@ fn empty(root: &Path) -> Result {
     Ok(())
 }
 
-/// Runs as `ffmpeg` or `ffprobe` in the traced import. Starts the program of that name in `PATH`
+/// The folder of the bundled programs.
+fn bundled() -> Result<PathBuf> {
+    Ok(env::var_os("FERMATA_TOOLS")
+        .ok_or("run through `node tools/dev/run.mjs`, which sets FERMATA_TOOLS")?
+        .into())
+}
+
+/// The traced import's wrappers find the real programs here, because their environment is
+/// cleared.
+const REAL: &str = "real-tools.txt";
+
+/// Runs as `ffmpeg` or `ffprobe` in the traced import. Starts the bundled program of that name
 /// with a report file of its own in the working folder, and writes the arguments beside it.
 fn wrap(tool: &str) -> Result {
-    let file = format!("{tool}{}", env::consts::EXE_SUFFIX);
-    let real = env::split_paths(&env::var_os("PATH").unwrap_or_default())
-        .map(|folder| folder.join(&file))
-        .find(|path| path.is_file())
-        .ok_or("the real program is not in PATH")?;
+    let exe = current_exe()?;
+    let folder = fs::read_to_string(exe.with_file_name(REAL))?;
+    let real = Path::new(&folder).join(format!("{tool}{}", env::consts::EXE_SUFFIX));
     let name = format!("{tool}-{}", std::process::id());
     let arguments: Vec<String> = env::args_os()
         .skip(1)
@@ -110,6 +119,7 @@ fn run(root: &Path) -> Result {
             tools.join(format!("{tool}{}", env::consts::EXE_SUFFIX)),
         )?;
     }
+    fs::write(tools.join(REAL), bundled()?.as_os_str().as_encoded_bytes())?;
     child(
         Command::new(&exe)
             .arg("import")
@@ -156,8 +166,8 @@ fn import(root: &Path, tools: Option<&Path>) -> Result {
     let archive = Mutex::new(archive);
     let workspace = Mutex::new(workspace);
     let tool = match tools {
-        Some(folder) => MediaTool::find(folder.as_os_str())?,
-        None => MediaTool::from_env()?,
+        Some(folder) => MediaTool::in_folder(folder)?,
+        None => MediaTool::in_folder(&bundled()?)?,
     };
     let importer = Importer::new(tool);
 
@@ -441,7 +451,7 @@ fn folder_size(folder: &Path) -> Result<u64> {
 
 /// Runs `ffmpeg <before> -i <inputs>... <after> <output>`. Only paths may hold spaces.
 fn ffmpeg(before: &str, inputs: &[&Path], after: &str, output: &Path) -> Result {
-    let mut command = Command::new("ffmpeg");
+    let mut command = Command::new(bundled()?.join(format!("ffmpeg{}", env::consts::EXE_SUFFIX)));
     command.args(["-hide_banner", "-loglevel", "error", "-y"]);
     command.args(before.split_whitespace());
     for input in inputs {
@@ -466,13 +476,13 @@ fn lavfi(seconds: u32, size: &str, tone: u32) -> String {
 }
 
 fn video(path: &Path, seconds: u32, tone: u32) -> Result {
-    let after = "-c:v libx264 -preset veryfast -c:a aac -shortest";
+    let after = "-c:v libopenh264 -c:a aac -shortest";
     ffmpeg(&lavfi(seconds, "640x360", tone), &[], after, path)
 }
 
 /// A Matroska video whose subtitle stream holds the cues of `subtitles`.
 fn video_with_subtitles(path: &Path, subtitles: &Path, tone: u32) -> Result {
-    let after = "-map 0 -map 1 -map 2 -c:v libx264 -preset veryfast -c:a aac -c:s srt -shortest";
+    let after = "-map 0 -map 1 -map 2 -c:v libopenh264 -c:a aac -c:s srt -shortest";
     ffmpeg(&lavfi(4, "640x360", tone), &[subtitles], after, path)
 }
 
@@ -637,7 +647,7 @@ fn hash(root: &Path, mib: u64) -> Result {
     let mut synced = Vec::new();
     let mut imported = Vec::new();
     let mut phases = [Vec::new(), Vec::new(), Vec::new()];
-    let tool = MediaTool::from_env()?;
+    let tool = MediaTool::in_folder(&bundled()?)?;
     for round in 0..ROUNDS {
         let start = Instant::now();
         let _ = sha256(&big)?;

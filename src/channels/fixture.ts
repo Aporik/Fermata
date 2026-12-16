@@ -41,7 +41,7 @@ function sample(index: number): ChannelItemView {
     title,
     published,
     description: null,
-    source: null,
+    source: { provider: "youtube", id: `video${index}`.padEnd(11, "_") },
     durationSeconds: index >= 7 ? 28 : 1850 + index * 391,
     hasMedia: index < 2 || index === 4,
     missingMedia: index === 4,

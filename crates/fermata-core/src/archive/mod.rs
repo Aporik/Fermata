@@ -4,6 +4,7 @@
 //! archive.json
 //! fermata.lock
 //! staging/<version-id>.mkv
+//! staging/<version-id>/       yt-dlp's working files while it saves that version
 //! staging/<uuid>-<attachment>
 //! channels/<folder>/channel.json
 //! channels/<folder>/items/<folder>/item.json
@@ -32,8 +33,9 @@ use crate::MediaKind;
 use crate::index::{self, Workspace};
 
 pub use record::{
-    ArchiveId, Attachment, AttachmentKind, Channel, ChannelId, ImportedFile, Item, ItemId,
-    Provider, Published, RecordError, SourceId, Tab, TabOrder, TimeUnit, Version, VersionId,
+    ArchiveId, Attachment, AttachmentKind, Channel, ChannelId, Download, ImportedFile, Item,
+    ItemId, Provider, Published, RecordError, SourceId, Tab, TabOrder, TimeUnit, Version,
+    VersionId,
 };
 use record::{Marker, Record, parse, serialize};
 pub use scan::{Catalog, ChannelEntry, ItemEntry, Problem, ProblemKind};
@@ -65,6 +67,8 @@ pub enum Error {
     ItemExists(ItemId),
     #[error("{0:?} cannot name an attachment")]
     AttachmentName(String),
+    #[error("the download record does not name the staged media")]
+    DownloadVersion,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -93,6 +97,12 @@ impl StagedMedia {
 
     pub fn version(&self) -> Version {
         self.version
+    }
+
+    /// A folder beside the file for a program's working files, such as yt-dlp's. The caller
+    /// creates and removes it.
+    pub fn work_folder(&self) -> PathBuf {
+        self.path.with_extension("")
     }
 }
 
@@ -415,6 +425,26 @@ impl Archive {
         self.save_item(owner, folder, item, media, attachments, workspace)
     }
 
+    /// Adds a version that yt-dlp saved to an item and records it under `downloads`, with the same
+    /// guarantees as [`Self::update_item`]. A retry with the same arguments adds it once.
+    pub fn add_download(
+        &mut self,
+        id: ItemId,
+        media: &StagedMedia,
+        download: &Download,
+        attachments: &[StagedAttachment],
+        workspace: &mut Workspace,
+        edit: impl FnOnce(&mut Item),
+    ) -> Result<Saved> {
+        if download.version != media.version.id {
+            return Err(Error::DownloadVersion);
+        }
+        self.update_item(id, Some(media), attachments, workspace, |item| {
+            edit(item);
+            item.add_download(download.clone());
+        })
+    }
+
     fn save_item(
         &mut self,
         owner: ChannelId,
@@ -451,14 +481,23 @@ impl Archive {
             }
         }
         if let Some(staged) = media {
+            record.add_version(staged.version);
+        }
+        for staged in attachments {
+            record.add_attachment(&staged.attachment);
+        }
+        // Nothing moves for a record that could not be read back.
+        record.validate().map_err(|source| Error::InvalidRecord {
+            path: dir.join(Item::FILE),
+            source,
+        })?;
+        if let Some(staged) = media {
             publish_staged(&staged.path, &dir.join(staged.version.file_name()))?;
             self.reached(Step::Media)?;
-            record.add_version(staged.version);
         }
         for staged in attachments {
             publish_staged(&staged.path, &dir.join(&staged.attachment.file))?;
             self.reached(Step::Attachment)?;
-            record.add_attachment(&staged.attachment);
         }
         self.publish_record(&dir, &record, previous)?;
 

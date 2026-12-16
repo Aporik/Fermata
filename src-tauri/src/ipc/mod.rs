@@ -2,7 +2,7 @@ mod channel;
 
 use tauri_specta::{Builder, ErrorHandlingMode, collect_commands};
 
-use crate::{channels, library, media, workspace};
+use crate::{channels, library, media, workspace, youtube};
 
 pub fn builder() -> Builder<tauri::Wry> {
     Builder::new()
@@ -30,6 +30,10 @@ pub fn builder() -> Builder<tauri::Wry> {
             workspace::archive_status,
             workspace::pick_archive_folder,
             workspace::choose_archive,
+            youtube::download::save_item,
+            youtube::download::cancel_save,
+            youtube::download::running_saves,
+            youtube::download::subscribe_download_events,
         ])
         .error_handling(ErrorHandlingMode::Throw)
 }

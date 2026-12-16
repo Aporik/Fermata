@@ -10,6 +10,8 @@ import {
   Show,
 } from "solid-js";
 import type { ChannelId, ScanEventDto } from "../desktop/bindings";
+import { createDownloads } from "../downloads/downloads";
+import type { DownloadsSource } from "../downloads/source";
 import { ImportScreen } from "../import/import-screen";
 import type { ImportSource } from "../import/import-source";
 import { LibraryScreen } from "../library/library-screen";
@@ -70,6 +72,7 @@ export function ChannelsApp(props: {
   channels: ChannelsSource;
   imports: ImportSource;
   library: LibrarySource;
+  downloads: DownloadsSource;
   initialChannel?: ChannelId;
 }) {
   const [route, setRoute] = createSignal<Route>(routeFromHash(props.initialChannel));
@@ -91,6 +94,11 @@ export function ChannelsApp(props: {
     return id ? props.channels.get(id) : undefined;
   });
   const fail = (error: unknown) => setProblem(String(error));
+  const downloads = createDownloads({
+    source: () => props.downloads,
+    onSaved: () => reload(),
+    onError: fail,
+  });
   function reload(id?: ChannelId) {
     void refresh(list);
     if (current() && (!id || current() === id)) void refresh(detail);
@@ -263,6 +271,7 @@ export function ChannelsApp(props: {
                         {(channel) => (
                           <ChannelView
                             source={props.channels}
+                            downloads={downloads}
                             channel={channel()}
                             scan={scans()[id]}
                             paused={paused()}

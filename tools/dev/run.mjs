@@ -3,15 +3,21 @@ import { existsSync, lstatSync, mkdirSync, realpathSync, symlinkSync, unlinkSync
 import { join } from "node:path";
 import { checkout } from "./checkout.mjs";
 import { clean } from "./clean.mjs";
+import { fetchSidecars, toolsFolder } from "./sidecars.mjs";
 
 const [command, ...args] = process.argv.slice(2);
 const root = realpathSync.native(process.cwd());
 const { port, coreTarget, ...env } = checkout(root);
+// Tests and checks run the same pinned programs that the app bundles.
+env.FERMATA_TOOLS = toolsFolder();
 Object.assign(process.env, env);
 
 switch (command) {
   case "paths":
     console.log(JSON.stringify({ port, coreTarget, ...env }, null, 2));
+    break;
+  case "sidecars":
+    await fetchSidecars(root);
     break;
   case "skills":
     // Claude Code reads only this folder. Committed links break where Git disables symlinks.

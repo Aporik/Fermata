@@ -68,7 +68,7 @@ fn millis(time: &str) -> Option<u64> {
 }
 
 /// Lowercase hex SHA-256 of a file. `None` when cancelled first.
-pub(super) fn sha256(path: &Path, cancel: Option<&Cancel>) -> io::Result<Option<String>> {
+pub(crate) fn sha256(path: &Path, cancel: Option<&Cancel>) -> io::Result<Option<String>> {
     let mut file = File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0; 1 << 20];

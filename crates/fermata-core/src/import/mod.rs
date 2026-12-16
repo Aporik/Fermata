@@ -6,10 +6,10 @@
 //! cancelled or failed job removes only its staged files.
 
 mod batch;
-mod metadata;
+pub(crate) mod metadata;
 mod plan;
-mod same;
-mod sidecar;
+pub(crate) mod same;
+pub(crate) mod sidecar;
 mod staging;
 use staging::{Sidecars, copy_sidecar};
 #[cfg(test)]
@@ -45,7 +45,7 @@ const POLL: Duration = Duration::from_millis(100);
 pub enum ImportError {
     #[error("{0} entries still need a channel")]
     UnassignedEntries(usize),
-    #[error("{0} was not found in PATH")]
+    #[error("Fermata's bundled {0} is missing")]
     MissingTool(&'static str),
     #[error("{0} cannot be read: {1}")]
     Source(PathBuf, io::Error),
@@ -119,7 +119,7 @@ impl Cancel {
         Self(flags)
     }
 
-    fn is_cancelled(&self) -> bool {
+    pub(crate) fn is_cancelled(&self) -> bool {
         self.0.iter().any(|flag| flag.load(Ordering::Relaxed))
     }
 }

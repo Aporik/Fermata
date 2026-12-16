@@ -1,0 +1,55 @@
+import type { DownloadFailureDto, DownloadStatusDto, PartDto } from "../desktop/bindings";
+
+const parts: Record<PartDto, string> = {
+  video: "영상",
+  audio: "오디오",
+  captions: "자막",
+  chat: "채팅",
+};
+
+const failures: Record<DownloadFailureDto, string> = {
+  missingTool: "앱에 포함된 다운로드 도구가 없어요",
+  notYoutube: "YouTube 항목이 아니에요",
+  alreadySaving: "이미 저장하고 있어요",
+  notReady: "방송 중이거나 처리 중이에요. 나중에 다시 저장하세요",
+  limited: "YouTube가 요청을 제한했어요. 잠시 뒤 다시 저장하세요",
+  signInRequired: "로그인해야 볼 수 있는 영상이에요",
+  unavailable: "볼 수 없는 영상이에요",
+  formatUnavailable: "고른 화질이 없어요",
+  outdated: "yt-dlp가 오래되었어요. 앱을 업데이트하세요",
+  mergeFailed: "영상과 소리를 합치지 못했어요",
+  transient: "다운로드하지 못했어요. 다시 저장하세요",
+  noMedia: "yt-dlp가 파일을 남기지 않았어요",
+  storage: "Archive에 저장하지 못했어요",
+};
+
+function megabytes(bytes: number) {
+  return `${(bytes / 1_000_000).toFixed(1)} MB`;
+}
+
+/** One short line for a video card. */
+export function describe(status: DownloadStatusDto): string {
+  switch (status.state) {
+    case "preparing":
+      return "저장 준비 중";
+    case "downloading": {
+      const { received, size } = status;
+      if (size) return `${parts[status.part]} ${Math.floor((received / size) * 100)}%`;
+      return `${parts[status.part]} ${megabytes(received)}`;
+    }
+    case "processing":
+      return "파일 처리 중";
+    case "publishing":
+      return "Archive에 저장 중";
+    case "done":
+      return "저장됨";
+    case "cancelled":
+      return "취소됨";
+    case "failed":
+      return failures[status.reason];
+    default: {
+      const _exhaustive: never = status;
+      return _exhaustive;
+    }
+  }
+}

@@ -197,6 +197,9 @@ pub struct Item {
     /// The local files that versions were copied from.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub imports: Vec<ImportedFile>,
+    /// The versions saved from YouTube.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    downloads: Vec<Download>,
 }
 
 impl Item {
@@ -215,6 +218,7 @@ impl Item {
             representative: None,
             attachments: Vec::new(),
             imports: Vec::new(),
+            downloads: Vec::new(),
         }
     }
 
@@ -243,6 +247,10 @@ impl Item {
         &self.attachments
     }
 
+    pub fn downloads(&self) -> &[Download] {
+        &self.downloads
+    }
+
     /// The first version becomes the representative. Later ones never replace it.
     pub(super) fn add_version(&mut self, version: Version) {
         if !self.versions.contains(&version) {
@@ -254,6 +262,13 @@ impl Item {
     pub(super) fn add_attachment(&mut self, attachment: &Attachment) {
         if !self.attachments.contains(attachment) {
             self.attachments.push(attachment.clone());
+        }
+    }
+
+    /// Records where a version came from, once per version.
+    pub(super) fn add_download(&mut self, download: Download) {
+        if !self.downloads.iter().any(|d| d.version == download.version) {
+            self.downloads.push(download);
         }
     }
 }
@@ -369,6 +384,32 @@ pub struct ImportedFile {
     pub sha256: String,
 }
 
+/// A version that yt-dlp saved from YouTube.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Download {
+    pub version: VersionId,
+    /// yt-dlp format IDs joined by `+`, such as `137+251`.
+    pub formats: String,
+    /// Bytes of the saved file.
+    pub size: u64,
+    /// Lowercase hex SHA-256 of the saved file.
+    pub sha256: String,
+    /// When the save completed, in UTC.
+    pub at: Timestamp,
+}
+
+impl Download {
+    fn is_valid(&self) -> bool {
+        !self.formats.is_empty()
+            && self.sha256.len() == 64
+            && self
+                .sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Version {
@@ -418,6 +459,8 @@ pub enum RecordError {
     Versions,
     #[error("attachment names are invalid or repeated")]
     Attachments,
+    #[error("a download is invalid, repeated, or names no version")]
+    Downloads,
 }
 
 /// A JSON file that holds the permanent ID of its folder.
@@ -498,6 +541,14 @@ impl Record for Item {
         };
         if ids.len() != self.versions.len() || !representative_exists {
             return Err(RecordError::Versions);
+        }
+        let mut downloaded = BTreeSet::new();
+        if !self.downloads.iter().all(|download| {
+            download.is_valid()
+                && ids.contains(&download.version)
+                && downloaded.insert(download.version)
+        }) {
+            return Err(RecordError::Downloads);
         }
         let names: BTreeSet<_> = self
             .attachments

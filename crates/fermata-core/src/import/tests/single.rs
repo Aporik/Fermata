@@ -231,7 +231,7 @@ fn a_cancelled_import_stops_before_copying() {
 #[test]
 fn a_missing_media_tool_is_an_error() {
     let empty = tempfile::tempdir().unwrap();
-    let error = MediaTool::find(empty.path().as_os_str()).unwrap_err();
+    let error = MediaTool::in_folder(empty.path()).unwrap_err();
     assert!(
         matches!(error, ImportError::MissingTool("ffmpeg")),
         "{error:?}"

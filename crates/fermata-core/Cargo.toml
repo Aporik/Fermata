@@ -7,6 +7,7 @@ publish.workspace = true
 [dependencies]
 icu_normalizer = { version = "2.3.0", default-features = false, features = ["compiled_data"] }
 jiff = { version = "1.1.1", default-features = false, features = ["std", "serde"] }
+process-wrap = { version = "11.1.0", default-features = false, features = ["std", "job-object", "kill-on-drop", "creation-flags", "process-group"] }
 roxmltree = "0.21.3"
 rusqlite = { version = "0.44.0", default-features = false, features = ["bundled", "cache"] }
 serde = { version = "1", features = ["derive"] }
@@ -31,6 +32,10 @@ path = "../../tools/archive-check/main.rs"
 [[example]]
 name = "catalog-check"
 path = "../../tools/catalog-check/main.rs"
+
+[[example]]
+name = "download-check"
+path = "../../tools/download-check/main.rs"
 
 [[example]]
 name = "import-check"

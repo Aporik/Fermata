@@ -246,7 +246,7 @@ fn a_probe_that_disappears_after_discovery_fails_the_plan() {
         )
         .unwrap();
     }
-    let importer = Importer::new(MediaTool::find(tools.path().as_os_str()).unwrap());
+    let importer = Importer::new(MediaTool::in_folder(tools.path()).unwrap());
     tools.close().unwrap();
     let result = importer.plan(&fixture.archive, &[fixture.video()], |_| {});
     assert!(matches!(result, Err(ImportError::MissingTool("ffprobe"))));
