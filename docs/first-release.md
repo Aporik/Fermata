@@ -2,11 +2,11 @@
 
 Ship a Windows app that saves a public YouTube video and a local file, searches offline, and restores both from an Archive backup. Keep the [feature map](roadmap.md) for intent. Code defines behavior. Replace each checklist item with a deterministic check where possible. Remove this plan after R1.
 
-Start P05 after P02 without waiting for P04. Follow the listed dependencies for the rest. Each change owns its matching tests and fixtures. Review interactions in P04 and P06 through P09 with the user before merge.
+P07 through P09 favor speed over finished intermediate states. They run in parallel and merge as soon as they are useful, even with incomplete screens or paths. Only R1 must meet the [roadmap evidence](roadmap.md), checked once in [R1 acceptance](#r1-acceptance). Each change owns its tests and fixtures. Keep every check that protects Archive data. Everything else waits for R1 acceptance or [after R1](#after-r1).
 
 ## Evidence
 
-Use isolated profiles, disposable archives, and authorized media. Run the same probe on trunk first, then the branch. Record both revisions and results. Mark missing baseline operations as unavailable. Retain evidence in CI or the change review. Keep UX judgment and real device checks separate from deterministic fixtures.
+Use isolated profiles, disposable Archives, and authorized media. Keep UX judgment and real device checks separate from deterministic fixtures.
 
 ## P01 · Development loop
 
@@ -18,7 +18,7 @@ Run `mise run dev:ui` for the [screen drafts](../src/preview/drafts/app.tsx) or 
 
 The [Archive](../crates/fermata-core/src/archive/mod.rs) publishes records before the [index](../crates/fermata-core/src/index/mod.rs) sees them. The [recovery test](../crates/fermata-core/tests/recovery.rs) blocks SQLite, moves an item between channels, and restores a backup in a fresh Workspace. Run `mise run check:archive` to kill real writers and time scans.
 
-Opening an Archive needs write access and creates an empty `fermata.lock` when a backup lacks one. P09 must resolve this against its no-write check.
+Opening an Archive needs write access and creates an empty `fermata.lock` when a backup lacks one. Opening a backup without writes waits until [after R1](#after-r1).
 
 ## P03 · UI preview and desktop boundary
 
@@ -46,29 +46,47 @@ The [import check](../tools/import-check/main.rs) imports yt-dlp-style downloads
 - [x] Interaction review. Browsing shows [inline date precision](../src/channels/channel-view.tsx) (`?variant=channels`, `channels-scanning`, `channels-empty`), chosen over grouped dates after comparing both layouts.
 - [x] Live check. Registered a public channel, edited its name, linked a second source, restarted, and confirmed thumbnails render under the CSP in `mise run build`.
 
-## P07 · Save a selected video or audio track
+## P07 · Save a YouTube item
 
-- [ ] Requires P04 and P06. Own `src/downloads/`, `src-tauri/src/youtube/download/`, and the Archive publication boundary in `crates/fermata-core/src/archive/`.
-- [ ] Download one selected item, include available publisher captions and replay chat by default, and keep metadata and history at their original paths. Keep automatic captions off. Let users retry a failed attachment without fetching finished media again.
-- [ ] A user sees progress, can cancel, and can open the completed item. Failure preserves the catalog entry and any earlier version.
-- [ ] Unit check. Interrupt each publication step and retry. Require one item with its original ID and history. Add a version and reassign the item. Verify both versions, stable IDs, and one unambiguous owner after reopening.
-- [ ] Live check. Save an authorized public video, interrupt a second save, retry, and open the file externally. Verify attachments and rebuild the catalog from disk.
-- [ ] Performance check. Count requests for completed media during an attachment retry. Fail above zero. Record transferred bytes separately for media and attachments.
+Builds on P04's publication path and P06's channel view. Owns `src/downloads/`, `src-tauri/src/youtube/download/`, and the download publication boundary in `crates/fermata-core/src/archive/`.
 
-## P08 · Browse offline
+- [ ] Run the bundled yt-dlp to save one item at the best quality, a chosen height, or audio only. Include publisher captions and replay chat. Record the version under `downloads` in `item.json`.
+- [ ] Show progress, allow cancelling, and open the saved item. A failure keeps the catalog entry and earlier versions.
+- [ ] Unit check. Interrupt each publication step and retry. Keep one item with its original ID and history. Add a second version, move the item to another channel, and reopen. Verify both versions, stable IDs, and one owner.
+- [ ] Confirm that the bundled yt-dlp saves current YouTube videos without other runtimes. If it needs one, bundle that too.
 
-- [ ] Requires P07. Own `src/library/`, `crates/fermata-core/src/library/`, and `src-tauri/src/library/`.
-- [ ] Search and filter local and YouTube items. Open media or reveal its folder. Keep indexed browsing available with the Archive disconnected. Pause collection and writes until reconnection.
-- [ ] A user can distinguish metadata-only, available, and disconnected items and reconnect without losing data.
-- [ ] Unit check. Verify filtering, offline actions, and a different Archive mounted at the previous path.
-- [ ] Live check. Disconnect a removable test Archive, search both item types, reconnect at a different path, and play both. Confirm no empty replacement Archive appeared.
-- [ ] Performance check. Trace filesystem access during offline search. Fail on any access to the disconnected root from search. Record query time on the same populated index.
+## P08 · Find and open saved items
 
-## P09 · Restore a backup and ship
+Reads only the index, so it does not wait for P07. Saved YouTube items appear once P07 lands. Owns `src/library/`, `crates/fermata-core/src/library/`, and `src-tauri/src/library/`.
 
-- [ ] Requires P08. Own `src/onboarding/`, `src-tauri/src/workspace/`, `tools/release-check/`, and packaging configuration.
-- [ ] Add first-run creation and reopening of an existing Archive. Identify what a backup restores and which settings remain local. Package the app with only working actions visible.
-- [ ] A fresh installation can restore and play local and public items without restoring credentials or starting subscriptions.
-- [ ] Unit check. Reject an unrelated root and surface conflicting identities. Verify that restored items do not recreate automation.
-- [ ] Live check. Install a packaged build with a fresh profile. Open a relocated backup offline. Compare media hashes, metadata history, user names, and IDs. Play both items. Repeat on external disk and SMB before advertising support for each.
-- [ ] Performance check. Record rebuild time, peak memory, and network destinations. Fail if offline restoration makes any provider request or writes any file into the backup.
+- [ ] Search titles and channel names across local and YouTube items. Filter by saved and metadata-only.
+- [ ] Open the representative version in the default player, or reveal its folder.
+- [ ] Unit check. Search and filters on a fixture index.
+
+## P09 · First run and packaging
+
+Does not wait for P07 or P08. Owns `src/onboarding/`, `src-tauri/src/workspace/`, `tools/release-check/`, and packaging configuration.
+
+- [ ] Create an Archive or open an existing one on first run, and reopen it on later launches. Replace the debug-only `FERMATA_ARCHIVE` path for release builds.
+- [ ] Package a Windows installer with yt-dlp. Decide whether `ffmpeg` and `ffprobe` ship with it. Hide actions that do not work yet.
+- [ ] Restoring a backup brings no credentials and starts no refresh until the user asks.
+- [ ] Unit check. Reject a folder that is not an Archive and report conflicting identities.
+
+## R1 acceptance
+
+Run once before tagging R1, on a packaged build with a fresh profile and a disposable Archive.
+
+- [ ] Register a public channel, save a video, and import a local file without a YouTube ID.
+- [ ] Search both offline and play them in an external player.
+- [ ] Copy the Archive to a different root. Open it in a fresh Workspace with the network blocked. Find and play both items. Compare media hashes, metadata history, names, and IDs.
+- [ ] Review every R1 screen with the user and fix what blocks the flow above.
+
+## After R1
+
+These were R1 requirements and now wait for a later release.
+
+- Retry a failed attachment without fetching the media again. Count zero media requests during the retry.
+- Browse with the Archive disconnected, pause collection and writes, and reconnect at another path. Detect a different Archive mounted at the previous path.
+- Open a backup without writing into it, including the `fermata.lock` that P02 creates.
+- Record transferred bytes, offline search filesystem access, rebuild time, peak memory, and network destinations.
+- Verify external disks and SMB before advertising support for each.
