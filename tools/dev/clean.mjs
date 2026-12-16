@@ -13,8 +13,10 @@ import { checkoutHome } from "./checkout.mjs";
 
 /**
  * Removes what finished work leaves behind. A branch is finished when a merged PR's head is its
- * tip, so a squash merge counts and a commit made after the PR keeps the branch. Running it again
- * changes nothing. Returns why it kept a finished branch or a folder.
+ * tip, so a squash merge counts and a commit made after the PR keeps the branch. A branch with
+ * another name counts too when every commit it adds to main is part of a merged PR's head, which
+ * covers a head pushed under a new name and the branches it absorbed. Running it again changes
+ * nothing. Returns why it kept a finished branch or a folder.
  *
  * @param {{ cwd: string; merged: Map<string, string>; env?: NodeJS.ProcessEnv }} options
  *   `merged` maps the head branch of each merged PR to its head commit.
@@ -29,12 +31,13 @@ export function clean({ cwd, merged, env = process.env }) {
   const worktrees = listWorktrees(git);
   const [main] = worktrees;
   const here = realpathSync.native(git(["rev-parse", "--show-toplevel"]));
+  const absorbed = absorbedCommits(git, cwd, env, merged);
 
   for (const line of git(["for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads"])
     .split("\n")
     .filter(Boolean)) {
     const [branch, tip] = line.split(" ");
-    if (branch === "main" || merged.get(branch) !== tip) continue;
+    if (branch === "main" || (merged.get(branch) !== tip && !absorbed.has(tip))) continue;
     const worktree = worktrees.find((item) => item.branch === branch);
     if (worktree === main) {
       if (changed(main.path)) {
@@ -86,6 +89,7 @@ export function clean({ cwd, merged, env = process.env }) {
 const generated = new Set([
   "node_modules/",
   ".agents/node_modules/",
+  ".playwright-cli/",
   ".audit/",
   "dist/",
   "target/",
@@ -119,7 +123,7 @@ function removeWorktree(git, path) {
     const name = entry.slice(3);
     if (entry.startsWith("?? ")) return `contains untracked ${name}`;
     if (!entry.startsWith("!! ")) return "has uncommitted changes";
-    if (generated.has(name)) continue;
+    if ([...generated].some((folder) => name.startsWith(folder))) continue;
     if (isSetupLinkEntry(path, name)) continue;
     return `contains ignored ${name}`;
   }
@@ -142,6 +146,8 @@ function removeWorktree(git, path) {
       }
     }
   }
+  // Git can leave generated folders such as node_modules behind. Nothing else was there.
+  rmSync(path, { recursive: true, force: true, maxRetries: 3 });
   if (existsSync(path)) return "still exists";
 }
 
@@ -168,6 +174,27 @@ function cleanHome(home, kept) {
       kept.push(`${folder}: ${firstLine(error)}`);
     }
   }
+}
+
+/** Commits in merged PR heads that main lacks. A branch that only branched from main has none. */
+function absorbedCommits(git, cwd, env, merged) {
+  const heads = [...new Set(merged.values())];
+  if (heads.length === 0) return new Set();
+  const present = execFileSync("git", ["cat-file", "--batch-check=%(objectname) %(objecttype)"], {
+    cwd,
+    env,
+    encoding: "utf8",
+    input: heads.join("\n"),
+  })
+    .split("\n")
+    .filter((line) => line.endsWith(" commit"))
+    .map((line) => line.split(" ")[0]);
+  if (present.length === 0) return new Set();
+  return new Set(
+    git(["rev-list", ...present, "--not", "origin/main"])
+      .split("\n")
+      .filter(Boolean),
+  );
 }
 
 function listWorktrees(git) {
