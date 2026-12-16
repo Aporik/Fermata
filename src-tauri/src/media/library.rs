@@ -10,7 +10,7 @@ use std::thread::{self, JoinHandle};
 use fermata_core::archive::{self, Archive};
 use fermata_core::import::{Batch, Cancel, EntryId, ImportError, Importer, MediaTool};
 use fermata_core::index::Workspace;
-use fermata_core::youtube::download::{DownloadError, Downloader};
+use fermata_core::youtube::download::Downloader;
 
 /// Development builds open only this Archive, so they never touch a real one by accident.
 pub const ARCHIVE_VARIABLE: &str = "FERMATA_ARCHIVE";
@@ -20,7 +20,7 @@ pub struct Library {
     pub archive: Mutex<Archive>,
     pub workspace: Mutex<Workspace>,
     pub importer: Result<Importer, ImportError>,
-    pub downloader: Result<Arc<Downloader>, DownloadError>,
+    pub downloader: Arc<Downloader>,
     /// Every save and import batch, so a normal exit can wait for each to remove its own files.
     pub jobs: Jobs,
     batches: Mutex<HashMap<u32, Cancels>>,
@@ -77,7 +77,7 @@ impl Library {
             archive: Mutex::new(archive),
             workspace: Mutex::new(workspace),
             importer: MediaTool::in_folder(&tools).map(Importer::new),
-            downloader: Downloader::in_folder(&tools, &temp).map(Arc::new),
+            downloader: Arc::new(Downloader::in_folder(&tools, &temp)),
             jobs: Jobs::default(),
             batches: Mutex::default(),
             next_batch: AtomicU32::new(1),

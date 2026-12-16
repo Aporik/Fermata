@@ -86,6 +86,10 @@ run = [
 description = "Scan a public YouTube channel into a disposable Archive, kill it, and rescan"
 run = "node tools/dev/run.mjs core run --locked --release -p fermata-core --example catalog-check -- live"
 
+[tasks."check:chat"]
+description = "Save a public broadcast's full chat replay into a disposable Archive and compare it with Top chat"
+run = "node tools/dev/run.mjs core run --locked --release -p fermata-core --example chat-check -- run"
+
 [tasks."check:desktop"]
 run = [
   "pnpm exec vp build --mode desktop",

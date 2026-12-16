@@ -104,6 +104,7 @@ mod tests {
                 .stage_attachment(Attachment {
                     file: "thumbnail.png".into(),
                     kind: AttachmentKind::Thumbnail,
+                    chat: None,
                 })
                 .unwrap();
             fs::write(attachment.path(), b"\x89PNGlocal").unwrap();

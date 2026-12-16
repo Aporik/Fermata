@@ -220,7 +220,11 @@ impl Importer {
             for (stream, extension) in probe.pictures() {
                 let file = names.next(&AttachmentKind::Thumbnail, extension);
                 let kind = AttachmentKind::Thumbnail;
-                let attachment = archive.stage_attachment(Attachment { file, kind });
+                let attachment = archive.stage_attachment(Attachment {
+                    file,
+                    kind,
+                    chat: None,
+                });
                 staged.attachments.push(attachment.map_err(archive_error)?);
                 pictures.push(stream);
             }
@@ -249,7 +253,11 @@ impl Importer {
                 let file = names.next(&sidecar.kind, &sidecar::extension(sidecar));
                 let kind = sidecar.kind.clone();
                 let attachment = lock(archive)
-                    .stage_attachment(Attachment { file, kind })
+                    .stage_attachment(Attachment {
+                        file,
+                        kind,
+                        chat: None,
+                    })
                     .map_err(archive_error)?;
                 let path = attachment.path().to_owned();
                 staged.attachments.push(attachment);

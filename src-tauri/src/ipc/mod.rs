@@ -32,6 +32,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             workspace::choose_archive,
             workspace::clear_staging,
             youtube::download::save_item,
+            youtube::download::save_chat,
             youtube::download::cancel_save,
             youtube::download::running_saves,
             youtube::download::subscribe_download_events,

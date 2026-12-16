@@ -81,6 +81,9 @@ const downloads: DownloadsSource = {
   save: async (item, quality) => {
     await commands.saveItem(item, quality);
   },
+  saveChat: async (item) => {
+    await commands.saveChat(item);
+  },
   cancel: async (item) => {
     await commands.cancelSave(item);
   },
