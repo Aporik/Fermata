@@ -34,12 +34,12 @@ Does not wait for other phases. Owns a new `src-tauri/src/account/`, the account
     - Live chat posting works from the iframe and from a top-level webview at the default `balanced` level.
     - Public embeds load from the app's origin.
     - The account chooser after a relaunch came from the spike opening Google's sign-in page again on every launch. Relaunches without it stay signed in.
-- [ ] Sign in inside the app with an https allowlist for Google and YouTube hosts. Treat sign-in as done only when the account check passes.
-- [ ] Import a cookie file. Accept only 7-field Netscape files with youtube.com login cookies, then check the account before storing.
-- [ ] Write a per-job cookie file for yt-dlp and delete it after the run. Pass cookies only to jobs that need them: members-only, age-restricted, or a save that failed as sign-in required.
-- [ ] Keep-alive and resume refresh, with one owner that serializes refreshes and stamps each result with the session it belongs to, so a late result never replaces a newer one. Keep it small. OshiArchive's 3,600-line auth state machine caused most of its auth failures.
-- [ ] Classify yt-dlp failures as expired cookies, rate limit, bot check or captcha, and sign-in required. Only the first and last ask the person to sign in.
-- [ ] Unit check with fake yt-dlp output and a fake account check. Cover resume without false expiry notices, a refresh loop, and concurrent jobs.
+- [x] Sign in inside the app with an https allowlist for Google and YouTube hosts. Treat sign-in as done only when the account check passes. ([#38](https://github.com/Aporik/Fermata/pull/38))
+- [x] Import a cookie file. Accept only 7-field Netscape files with youtube.com login cookies, then check the account before storing. ([#38](https://github.com/Aporik/Fermata/pull/38))
+- [x] Write a per-job cookie file for yt-dlp and delete it after the run. Pass cookies only to jobs that need them: members-only, age-restricted, or a save that failed as sign-in required. ([#38](https://github.com/Aporik/Fermata/pull/38))
+- [x] Keep-alive and resume refresh, with one owner that serializes refreshes and stamps each result with the session it belongs to, so a late result never replaces a newer one. Keep it small. OshiArchive's 3,600-line auth state machine caused most of its auth failures. ([#38](https://github.com/Aporik/Fermata/pull/38))
+- [x] Classify yt-dlp failures as expired cookies, rate limit, bot check or captcha, and sign-in required. Only the first and last ask the person to sign in. ([#38](https://github.com/Aporik/Fermata/pull/38))
+- [x] Unit check with fake yt-dlp output and a fake account check. Cover resume without false expiry notices, a refresh loop, and concurrent jobs. ([#38](https://github.com/Aporik/Fermata/pull/38))
 - [ ] Live check on the disposable account. Keep the session for 8 hours, including one sleep and resume, while saving a members-only video every hour.
 
 ## P12 · Full live chat replay
