@@ -11,6 +11,23 @@ use crate::youtube::catalog::{CLIENT, CLIENT_VERSION};
 const ORIGIN: &str = "https://www.youtube.com";
 const ACCOUNT_MENU: &str =
     "https://www.youtube.com/youtubei/v1/account/account_menu?prettyPrint=false";
+const ACCOUNTS_LIST: &str =
+    "https://www.youtube.com/youtubei/v1/account/accounts_list?prettyPrint=false";
+
+/// One YouTube channel of the signed-in Google account, as the account switcher lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Channel {
+    /// Shown only in the account screen, never logged.
+    pub name: String,
+    /// `None` for the Google account's own channel. A brand channel's ID, sent as
+    /// `X-Goog-PageId`.
+    pub page_id: Option<String>,
+    /// yt-dlp's `data_sync_id` for this channel.
+    pub data_sync_id: Option<String>,
+    /// The path that makes a YouTube page act as this channel.
+    pub switch_path: Option<String>,
+    pub selected: bool,
+}
 
 /// What one account check found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,27 +54,9 @@ pub trait Client {
 
 /// Checks the session with one InnerTube `account/account_menu` request. YouTube answers 200 with
 /// `loggedOut: true` for cookies it does not accept, so only `loggedOut: false` counts.
-pub fn check(jar: &Jar, client: &impl Client) -> Verdict {
-    let Some(authorization) = authorization(jar, unix_now()) else {
+pub fn check(jar: &Jar, page_id: Option<&str>, client: &impl Client) -> Verdict {
+    let Some(request) = request(ACCOUNT_MENU, jar, page_id, serde_json::json!({})) else {
         return Verdict::SignedOut;
-    };
-    let request = Request {
-        url: ACCOUNT_MENU,
-        headers: vec![
-            ("Cookie", jar.header()),
-            ("Authorization", authorization),
-            ("X-Goog-AuthUser", "0".to_owned()),
-            ("Origin", ORIGIN.to_owned()),
-        ],
-        body: serde_json::json!({
-            "context": { "client": {
-                "clientName": CLIENT,
-                "clientVersion": CLIENT_VERSION,
-                "hl": "en",
-                "gl": "US",
-            } }
-        })
-        .to_string(),
     };
     match client.send(request) {
         Some((401, _)) => Verdict::SignedOut,
@@ -71,6 +70,96 @@ pub fn check(jar: &Jar, client: &impl Client) -> Verdict {
         },
         _ => Verdict::Unknown,
     }
+}
+
+/// The channels the account switcher offers, or `None` when YouTube did not list them.
+pub fn channels(jar: &Jar, page_id: Option<&str>, client: &impl Client) -> Option<Vec<Channel>> {
+    let body = serde_json::json!({
+        "accountReadMask": {
+            "returnOwner": true,
+            "returnBrandAccounts": true,
+            "returnPersonaAccounts": false,
+        }
+    });
+    let (status, body) = client.send(request(ACCOUNTS_LIST, jar, page_id, body)?)?;
+    if status != 200 {
+        return None;
+    }
+    let body: Value = serde_json::from_str(&body).ok()?;
+    let mut items = Vec::new();
+    collect("accountItem", &body, &mut items);
+    let channels: Vec<Channel> = items.into_iter().filter_map(channel).collect();
+    (!channels.is_empty()).then_some(channels)
+}
+
+fn channel(item: &Value) -> Option<Channel> {
+    let name = item
+        .pointer("/accountName/simpleText")?
+        .as_str()?
+        .to_owned();
+    let mut tokens = Vec::new();
+    collect("supportedTokens", item, &mut tokens);
+    let token = |kind: &str, field: &str| {
+        tokens
+            .iter()
+            .filter_map(|list| list.as_array())
+            .flatten()
+            .find_map(|token| token.get(kind)?.get(field)?.as_str().map(str::to_owned))
+    };
+    Some(Channel {
+        name,
+        page_id: token("pageIdToken", "pageId"),
+        data_sync_id: token("datasyncIdToken", "datasyncIdToken"),
+        switch_path: token("accountSigninToken", "signinUrl"),
+        selected: item.get("isSelected").and_then(Value::as_bool) == Some(true),
+    })
+}
+
+/// Every value under `key`, at any depth.
+fn collect<'a>(key: &str, value: &'a Value, found: &mut Vec<&'a Value>) {
+    match value {
+        Value::Object(map) => {
+            for (name, child) in map {
+                if name == key {
+                    found.push(child);
+                } else {
+                    collect(key, child, found);
+                }
+            }
+        }
+        Value::Array(list) => list.iter().for_each(|child| collect(key, child, found)),
+        _ => {}
+    }
+}
+
+/// A signed InnerTube request, acting as the brand channel `page_id` when given. `None` when the
+/// jar cannot sign requests.
+fn request(
+    url: &'static str,
+    jar: &Jar,
+    page_id: Option<&str>,
+    mut body: Value,
+) -> Option<Request> {
+    let mut headers = vec![
+        ("Cookie", jar.header()),
+        ("Authorization", authorization(jar, unix_now())?),
+        ("X-Goog-AuthUser", "0".to_owned()),
+        ("Origin", ORIGIN.to_owned()),
+    ];
+    if let Some(page_id) = page_id {
+        headers.push(("X-Goog-PageId", page_id.to_owned()));
+    }
+    body["context"] = serde_json::json!({ "client": {
+        "clientName": CLIENT,
+        "clientVersion": CLIENT_VERSION,
+        "hl": "en",
+        "gl": "US",
+    } });
+    Some(Request {
+        url,
+        headers,
+        body: body.to_string(),
+    })
 }
 
 /// `SAPISIDHASH`, then `SAPISID1PHASH` and `SAPISID3PHASH` when their cookies exist.
@@ -157,7 +246,7 @@ mod tests {
                 answer,
                 sent: RefCell::default(),
             };
-            assert_eq!(check(&jar(), &fake), verdict, "{answer:?}");
+            assert_eq!(check(&jar(), None, &fake), verdict, "{answer:?}");
             let sent = fake.sent.borrow();
             let header = |name| {
                 sent[0]

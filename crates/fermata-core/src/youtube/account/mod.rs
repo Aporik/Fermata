@@ -3,7 +3,7 @@
 pub mod check;
 mod cookies;
 
-pub use check::{Verdict, check};
+pub use check::{Channel, Verdict, channels, check};
 pub use cookies::{Cookie, CookieFileError, Jar, MAX_FILE};
 
 /// The cookies of one session, stamped with that session's number.
