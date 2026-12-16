@@ -16,7 +16,8 @@
     ],
     "ignoreBinaries": [
       "cargo-about",
-      "mise"
+      "mise",
+      "rustup"
     ],
     "ignoreUnresolved": [
       "/src/%MODE%/main.tsx"
