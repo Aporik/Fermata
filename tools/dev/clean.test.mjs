@@ -77,6 +77,10 @@ test("clean removes merged work and keeps everything else", (t) => {
     mkdirSync(join(done, name), { recursive: true });
     writeFileSync(join(done, name, "generated"), name);
   }
+  // playwright-cli ignores its own folder.
+  mkdirSync(join(done, ".playwright-cli"));
+  writeFileSync(join(done, ".playwright-cli", ".gitignore"), "*\n");
+  writeFileSync(join(done, ".playwright-cli", "console.log"), "log");
   mkdirSync(join(done, ".claude"));
   for (const name of ["skills", "agents"]) {
     const target = join(done, ".agents", name);
@@ -105,6 +109,16 @@ test("clean removes merged work and keeps everything else", (t) => {
   const edited = worktree("edited");
   writeFileSync(join(edited, "edited"), "changed");
   git(repo, "branch", "open");
+  // The PR's head branch has another name on GitHub.
+  const renamed = worktree("renamed");
+  merged.set("renamed-on-github", merged.get("renamed"));
+  merged.delete("renamed");
+  // A delegate's branch that the merged head builds on.
+  const absorbed = worktree("absorbed");
+  merged.delete("absorbed");
+  const final = join(root, "final");
+  git(repo, "worktree", "add", "--quiet", "-b", "final", final, "absorbed");
+  merged.set("final", commit(final, "final"));
   // The checkout that runs clean sits on merged work too.
   git(repo, "switch", "--quiet", "--create", "here");
   merged.set("here", commit(repo, "here"));
@@ -155,6 +169,7 @@ test("clean removes merged work and keeps everything else", (t) => {
     assert.equal(git(repo, "branch", "--show-current"), "main");
     assert.equal(git(repo, "rev-parse", "main"), newest);
     assert.equal(existsSync(done), false);
+    for (const path of [renamed, absorbed, final]) assert.equal(existsSync(path), false, path);
     assert.equal(existsSync(later), true);
     for (const name of ["t", "core", "archive", "workspace"]) {
       assert.equal(existsSync(join(home(done), name)), false, name);
