@@ -5,7 +5,8 @@
 // the script's second repository, `deps` reads a revision from the source's gclient DEPS file, and
 // `cargo` adds the Rust crates that the library compiles in. A file under a submodule path is read
 // from that submodule. `header: true` reads only a file's leading comment, for sources whose license
-// lives in their headers.
+// lives in their headers. List the license of any vendored code that the build compiles in, such
+// as a `third_party` folder, beside the library's own.
 //
 // When the FFmpeg pin changes, check that every stage this build enables for win64 and the LGPL
 // variant appears here, then run `mise run notices:sidecars`.
@@ -83,7 +84,11 @@ export const ffmpegSources = [
   { name: "SPIRV-Cross", stage: "47-vulkan/55-spirv-cross.sh", files: ["LICENSE"] },
   { name: "SPIRV-Headers", stage: "47-vulkan/60-spirv-headers.sh", files: ["LICENSE"] },
   { name: "AMF", stage: "50-amf.sh", files: ["LICENSE.txt"] },
-  { name: "libaom", stage: "50-aom.sh", files: ["LICENSE", "PATENTS"] },
+  {
+    name: "libaom",
+    stage: "50-aom.sh",
+    files: ["LICENSE", "PATENTS", "third_party/fastfeat/LICENSE"],
+  },
   {
     name: "Chromaprint",
     stage: "50-chromaprint.sh",
@@ -144,7 +149,7 @@ export const ffmpegSources = [
   { name: "Theora", stage: "50-libtheora.sh", files: ["COPYING", "LICENSE"] },
   { name: "libvpx", stage: "50-libvpx.sh", files: ["LICENSE", "PATENTS"] },
   { name: "libwebp", stage: "50-libwebp.sh", files: ["COPYING", "PATENTS"] },
-  { name: "ZeroMQ", stage: "50-libzmq.sh", files: ["LICENSE"] },
+  { name: "ZeroMQ", stage: "50-libzmq.sh", files: ["LICENSE", "external/wepoll/license.txt"] },
   { name: "LV2", stage: "50-lilv/96-lv2.sh", files: ["COPYING"] },
   { name: "Serd", stage: "50-lilv/96-serd.sh", files: ["COPYING"] },
   { name: "Zix", stage: "50-lilv/96-zix.sh", files: ["COPYING"] },
@@ -164,14 +169,14 @@ export const ffmpegSources = [
     files: ["LICENSE", "PATENTS"],
     cargo: { manifest: "Cargo.toml", features: "capi" },
   },
-  { name: "SDL2", stage: "50-sdl.sh", files: ["LICENSE.txt"] },
+  { name: "SDL2", stage: "50-sdl.sh", files: ["LICENSE.txt", "src/video/yuv2rgb/LICENSE"] },
   { name: "Snappy", stage: "50-snappy.sh", files: ["COPYING"] },
   { name: "SoX Resampler", stage: "50-soxr.sh", files: ["LICENCE", "COPYING.LGPL"] },
   { name: "SRT", stage: "50-srt.sh", files: ["LICENSE"] },
   {
     name: "SVT-AV1",
     stage: "50-svtav1.sh",
-    files: ["LICENSE.md", "LICENSE-BSD2.md", "PATENTS.md"],
+    files: ["LICENSE.md", "LICENSE-BSD2.md", "PATENTS.md", "third_party/fastfeat/LICENSE"],
   },
   { name: "TwoLAME", stage: "50-twolame.sh", files: ["COPYING"] },
   { name: "uavs3d", stage: "50-uavs3d.sh", files: ["COPYING"] },

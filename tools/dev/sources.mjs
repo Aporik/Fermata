@@ -1,5 +1,6 @@
 // Reads files of upstream repositories at pinned commits, through shallow clones that every
-// checkout shares. Nothing here runs code from the fetched repositories.
+// checkout shares. Nothing here runs code from the fetched repositories, and callers that point a
+// tool at a checkout must keep it from doing so.
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -12,6 +13,10 @@ export class Sources {
 
   constructor(cache) {
     this.#cache = cache;
+  }
+
+  get cache() {
+    return this.#cache;
   }
 
   /** The commit that `ref` (a commit, tag, or `refs/...` name) names in `repo`. */
