@@ -118,22 +118,38 @@ impl Library {
 
 /// Threads that write to the Archive, each with the token that cancels it.
 #[derive(Default)]
-pub struct Jobs(Mutex<Vec<(Cancel, JoinHandle<()>)>>);
+pub struct Jobs(Mutex<Threads>);
+
+#[derive(Default)]
+struct Threads {
+    stopped: bool,
+    running: Vec<(Cancel, JoinHandle<()>)>,
+}
 
 impl Jobs {
-    pub fn spawn(&self, cancel: Cancel, work: impl FnOnce() + Send + 'static) {
-        let mut jobs = lock(&self.0);
-        jobs.retain(|(_, thread)| !thread.is_finished());
-        jobs.push((cancel, thread::spawn(work)));
+    /// Runs `work` on its own thread. Returns `false` without running it once quitting began.
+    pub fn spawn(&self, cancel: Cancel, work: impl FnOnce() + Send + 'static) -> bool {
+        let mut threads = lock(&self.0);
+        if threads.stopped {
+            return false;
+        }
+        threads.running.retain(|(_, thread)| !thread.is_finished());
+        threads.running.push((cancel, thread::spawn(work)));
+        true
     }
 
-    /// Cancels every job and waits until each has removed its own staged files.
+    /// Cancels every job and waits until each has removed its own staged files. Refuses new jobs
+    /// from then on.
     pub fn stop(&self) {
-        let jobs = mem::take(&mut *lock(&self.0));
-        for (cancel, _) in &jobs {
+        let running = {
+            let mut threads = lock(&self.0);
+            threads.stopped = true;
+            mem::take(&mut threads.running)
+        };
+        for (cancel, _) in &running {
             cancel.cancel();
         }
-        for (_, thread) in jobs {
+        for (_, thread) in running {
             let _ = thread.join();
         }
     }

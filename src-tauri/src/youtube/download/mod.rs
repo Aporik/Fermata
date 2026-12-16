@@ -1,21 +1,27 @@
-//! Saves of YouTube items and their chat replays, each on its own thread, with their states sent
+//! Saves of YouTube items and their chat replays through the job queue, with their states sent
 //! to every subscriber.
 
-use std::collections::HashMap;
+use std::cell::Cell;
+use std::collections::HashSet;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Instant;
 
 use fermata_core::archive::ItemId;
 use fermata_core::import::Cancel;
-use fermata_core::youtube::chat;
-use fermata_core::youtube::download::{DownloadError, Failure, Job, Part, Quality, Status};
+use fermata_core::index::Workspace;
+use fermata_core::queue::{self, Job, Origin, Outcome, Purpose, State as JobState};
+use fermata_core::youtube::download::{
+    DownloadError, Failure as YtDlpFailure, FailureReason, Job as SaveJob, Part, Quality, Status,
+};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::State;
 use tauri::ipc::Channel as Events;
 
-use crate::media::{Opened, lock};
+use crate::background::Background;
+use crate::media::{Library, Opened, lock};
 use crate::tools::YtDlp;
 
 #[derive(Clone, Copy, Deserialize, Type)]
@@ -53,6 +59,14 @@ pub struct DownloadEventDto {
     rename_all_fields = "camelCase"
 )]
 pub enum DownloadStatusDto {
+    /// Waits for its turn.
+    Queued,
+    /// Failed, and runs again at `at` (RFC 3339), or when the account changes if `at` is null.
+    Retrying {
+        reason: FailureReason,
+        detail: String,
+        at: Option<String>,
+    },
     Preparing,
     Downloading {
         part: PartDto,
@@ -69,7 +83,7 @@ pub enum DownloadStatusDto {
     Done,
     Cancelled,
     Failed {
-        reason: DownloadFailureDto,
+        reason: FailureReason,
         detail: String,
     },
 }
@@ -81,32 +95,6 @@ pub enum PartDto {
     Audio,
     Captions,
     Chat,
-}
-
-#[derive(Clone, Copy, Serialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub enum DownloadFailureDto {
-    MissingTool,
-    NotYoutube,
-    AlreadySaving,
-    NotReady,
-    Limited,
-    SignInRequired,
-    Unavailable,
-    FormatUnavailable,
-    Outdated,
-    MergeFailed,
-    Transient,
-    NoMedia,
-    Storage,
-    /// The video has no chat replay now.
-    NoChatReplay,
-    /// YouTube refused a chat replay token. A retry starts over.
-    ChatRejected,
-    ChatLimited,
-    ChatNetwork,
-    /// YouTube's chat replay no longer offers what Fermata reads, such as the full view.
-    ChatChanged,
 }
 
 impl From<&Status> for DownloadStatusDto {
@@ -132,48 +120,33 @@ impl From<&Status> for DownloadStatusDto {
             Status::MediaSaved => Self::MediaSaved,
             Status::Done(_) => Self::Done,
             Status::Cancelled => Self::Cancelled,
-            Status::Failed(error) => failed(error),
+            Status::Failed(error) => Self::Failed {
+                reason: error.reason(),
+                detail: error.to_string(),
+            },
         }
     }
 }
 
-fn failed(error: &DownloadError) -> DownloadStatusDto {
-    let reason = match error {
-        DownloadError::MissingTool(_) => DownloadFailureDto::MissingTool,
-        DownloadError::NotYoutube(_) => DownloadFailureDto::NotYoutube,
-        DownloadError::AlreadySaving(_) => DownloadFailureDto::AlreadySaving,
-        DownloadError::YtDlp { failure, .. } => match failure {
-            Failure::NotReady => DownloadFailureDto::NotReady,
-            Failure::Limited => DownloadFailureDto::Limited,
-            Failure::SignInRequired => DownloadFailureDto::SignInRequired,
-            Failure::Unavailable => DownloadFailureDto::Unavailable,
-            Failure::FormatUnavailable => DownloadFailureDto::FormatUnavailable,
-            Failure::Outdated => DownloadFailureDto::Outdated,
-            Failure::MergeFailed => DownloadFailureDto::MergeFailed,
-            Failure::Transient => DownloadFailureDto::Transient,
-        },
-        DownloadError::Chat { failure, .. } => match failure {
-            chat::Failure::NoReplay => DownloadFailureDto::NoChatReplay,
-            chat::Failure::Rejected => DownloadFailureDto::ChatRejected,
-            chat::Failure::Limited => DownloadFailureDto::ChatLimited,
-            chat::Failure::Network => DownloadFailureDto::ChatNetwork,
-            chat::Failure::Changed => DownloadFailureDto::ChatChanged,
-        },
-        DownloadError::NoMedia => DownloadFailureDto::NoMedia,
-        DownloadError::Io { .. } | DownloadError::Archive(_) => DownloadFailureDto::Storage,
-    };
-    DownloadStatusDto::Failed {
-        reason,
-        detail: error.to_string(),
-    }
-}
-
-/// Running saves and the windows that follow them.
+/// Queued saves, the one that runs, and the windows that follow them.
 #[derive(Default)]
 pub struct Downloads {
-    /// The cancel and last state of each running save.
-    active: Mutex<HashMap<ItemId, (Cancel, DownloadStatusDto)>>,
+    slot: Mutex<Slot>,
     listeners: Mutex<Vec<Events<DownloadEventDto>>>,
+}
+
+#[derive(Default)]
+struct Slot {
+    running: Option<Running>,
+    /// Items whose running job the person cancelled. The queue records the cancel once the
+    /// attempt ends, even if it ended another way.
+    cancelled: HashSet<ItemId>,
+}
+
+struct Running {
+    item: ItemId,
+    cancel: Cancel,
+    last: DownloadStatusDto,
 }
 
 impl Downloads {
@@ -182,154 +155,319 @@ impl Downloads {
         lock(&self.listeners).retain(|listener| listener.send(event.clone()).is_ok());
     }
 
-    /// Records the last state of a running save, or forgets the save when it ended, and sends
-    /// the state to every subscriber.
-    fn report(&self, item: ItemId, status: &Status) {
-        let ended = ended(status);
-        let status = DownloadStatusDto::from(status);
+    /// Runs one attempt of `job` on a thread that quitting cancels and waits for. `None` when
+    /// quitting began first. A media save that fails as outdated after a newer yt-dlp arrives
+    /// tries once more with it. When its chat replay fails after the media saved, the save
+    /// counts as done and the chat retries alone.
+    pub fn run(
+        self: &Arc<Self>,
+        library: &Arc<Library>,
+        yt_dlp: &Arc<YtDlp>,
+        job: &Job,
+    ) -> Option<Outcome> {
+        let item = job.item;
+        let cancel = Cancel::default();
         {
-            let mut active = lock(&self.active);
-            if ended {
-                active.remove(&item);
-            } else if let Some((_, last)) = active.get_mut(&item) {
-                *last = status.clone();
+            let mut slot = lock(&self.slot);
+            if slot.cancelled.contains(&item) {
+                cancel.cancel();
             }
+            slot.running = Some(Running {
+                item,
+                cancel: cancel.clone(),
+                last: DownloadStatusDto::Preparing,
+            });
         }
-        self.emit(item, status);
+        self.emit(item, DownloadStatusDto::Preparing);
+        let (send, ended) = mpsc::channel();
+        let downloads = self.clone();
+        let running = library.clone();
+        let (purpose, quality) = (job.purpose, job.quality);
+        let token = cancel.clone();
+        let tool = yt_dlp.clone();
+        let started = library.jobs.spawn(cancel, move || {
+            let started = Instant::now();
+            let media_saved = Cell::new(false);
+            let save = |job: SaveJob| {
+                running.downloader.run(
+                    &running.archive,
+                    &running.workspace,
+                    item,
+                    job,
+                    &token,
+                    |status| {
+                        // The final state is reported once the queue has recorded it.
+                        match status {
+                            Status::Done(_) | Status::Cancelled | Status::Failed(_) => return,
+                            Status::MediaSaved => media_saved.set(true),
+                            _ => {}
+                        }
+                        let status = DownloadStatusDto::from(status);
+                        if let Some(running) = &mut lock(&downloads.slot).running {
+                            running.last = status.clone();
+                        }
+                        downloads.emit(item, status);
+                    },
+                )
+            };
+            let media = |yt_dlp: &Path| SaveJob::Media {
+                yt_dlp: yt_dlp.to_owned(),
+                quality,
+            };
+            let status = match purpose {
+                Purpose::Chat => save(SaveJob::Chat),
+                // Nothing queues attachments alone yet.
+                Purpose::Media | Purpose::Attachments => match tool.resolve() {
+                    None => Status::Failed(DownloadError::MissingTool("yt-dlp")),
+                    Some(used) => match save(media(&used.path)) {
+                        status if !outdated(&status) => status,
+                        status => match tool.after_outdated(&used, started, &token) {
+                            _ if token.is_cancelled() => Status::Cancelled,
+                            Some(newer) => save(media(&newer.path)),
+                            None => status,
+                        },
+                    },
+                },
+            };
+            let _ = send.send((status, media_saved.get()));
+        });
+        let ended = started.then(|| ended.recv().ok()).flatten();
+        lock(&self.slot).running = None;
+        let (status, media_saved) = ended?;
+        Some(match status {
+            Status::Done(_) => Outcome::Done,
+            Status::Failed(error) if media_saved => {
+                let chat = queue::retry_alone(
+                    &mut lock(&library.workspace),
+                    item,
+                    Purpose::Chat,
+                    job.origin.clone(),
+                    (error.reason(), error.to_string()),
+                    Timestamp::now(),
+                );
+                match chat {
+                    Ok(chat) => self.ended(&library.workspace, chat),
+                    Err(error) => eprintln!("queue: {error}"),
+                }
+                Outcome::Done
+            }
+            Status::Cancelled if media_saved => {
+                // Quitting stopped the chat replay, which runs alone at the next launch.
+                if !lock(&self.slot).cancelled.contains(&item) {
+                    let chat = queue::enqueue(
+                        &mut lock(&library.workspace),
+                        item,
+                        Purpose::Chat,
+                        Quality::Best,
+                        job.origin.clone(),
+                        Timestamp::now(),
+                    );
+                    if let Err(error) = chat {
+                        eprintln!("queue: {error}");
+                    }
+                }
+                Outcome::Done
+            }
+            Status::Cancelled => Outcome::Cancelled,
+            Status::Failed(error) => Outcome::Failed {
+                reason: error.reason(),
+                detail: error.to_string(),
+            },
+            _ => unreachable!("a save ends done, cancelled, or failed"),
+        })
     }
-}
 
-fn ended(status: &Status) -> bool {
-    matches!(
-        status,
-        Status::Done(_) | Status::Cancelled | Status::Failed(_)
-    )
+    /// Reports the state that `job` reached after an attempt, after applying a cancel that
+    /// arrived while it ran.
+    pub fn ended(&self, workspace: &Mutex<Workspace>, job: Job) {
+        let cancelled = lock(&self.slot).cancelled.remove(&job.item);
+        let job = if cancelled && job.state.is_open() {
+            match queue::cancel(&mut lock(workspace), job.item, job.purpose) {
+                Ok(Some(job)) => job,
+                Ok(None) => return,
+                Err(error) => {
+                    eprintln!("queue: {error}");
+                    job
+                }
+            }
+        } else {
+            job
+        };
+        if let Some(status) = job_status(&job) {
+            self.emit(job.item, status);
+        }
+    }
 }
 
 fn outdated(status: &Status) -> bool {
     matches!(
         status,
         Status::Failed(DownloadError::YtDlp {
-            failure: Failure::Outdated,
+            failure: YtDlpFailure::Outdated,
             ..
         })
     )
 }
 
-/// Starts saving an item, then its chat replay when it has one. Its states arrive on every
-/// subscriber, ending with `done`, `cancelled`, or `failed`. A save that fails as outdated after
-/// a newer yt-dlp arrives tries once more with it before it reports.
+/// The state a window shows for `job`. `None` for a job that is running, whose own reports win.
+fn job_status(job: &Job) -> Option<DownloadStatusDto> {
+    let reason = || job.reason.unwrap_or(FailureReason::Transient);
+    let detail = || job.detail.clone().unwrap_or_default();
+    Some(match job.state {
+        JobState::Running => return None,
+        JobState::Waiting if job.failure.is_none() => DownloadStatusDto::Queued,
+        JobState::Waiting | JobState::Blocked => DownloadStatusDto::Retrying {
+            reason: reason(),
+            detail: detail(),
+            at: job.at.map(|at| at.to_string()),
+        },
+        JobState::Done => DownloadStatusDto::Done,
+        JobState::Cancelled => DownloadStatusDto::Cancelled,
+        JobState::Ended => DownloadStatusDto::Failed {
+            reason: reason(),
+            detail: detail(),
+        },
+    })
+}
+
+/// Queues a save of an item, then of its chat replay when it has one. Its states arrive on
+/// every subscriber, ending with `done`, `cancelled`, or `failed`, and `retrying` between
+/// attempts.
 #[tauri::command]
 #[specta::specta]
-pub fn save_item(
+pub async fn save_item(
     item: ItemId,
     quality: QualityDto,
     opened: State<'_, Opened>,
     downloads: State<'_, Arc<Downloads>>,
-    yt_dlp: State<'_, Arc<YtDlp>>,
+    background: State<'_, Arc<Background>>,
 ) -> Result<(), String> {
-    start(item, Some(quality.into()), &opened, &downloads, &yt_dlp)
+    let (library, downloads) = (opened.inner().clone()?, downloads.inner().clone());
+    let background = background.inner().clone();
+    enqueue(
+        library,
+        downloads,
+        background,
+        item,
+        Purpose::Media,
+        quality.into(),
+    )
+    .await
 }
 
-/// Starts saving an item's full chat replay beside its earlier chat files, with the same states
-/// as [`save_item`].
+/// Queues a save of an item's full chat replay beside its earlier chat files, with the same
+/// states as [`save_item`].
 #[tauri::command]
 #[specta::specta]
-pub fn save_chat(
+pub async fn save_chat(
     item: ItemId,
     opened: State<'_, Opened>,
     downloads: State<'_, Arc<Downloads>>,
-    yt_dlp: State<'_, Arc<YtDlp>>,
+    background: State<'_, Arc<Background>>,
 ) -> Result<(), String> {
-    start(item, None, &opened, &downloads, &yt_dlp)
+    let (library, downloads) = (opened.inner().clone()?, downloads.inner().clone());
+    let background = background.inner().clone();
+    // A chat job saves no media, so its quality is unused.
+    enqueue(
+        library,
+        downloads,
+        background,
+        item,
+        Purpose::Chat,
+        Quality::Best,
+    )
+    .await
 }
 
-/// Saves media at `quality` then its chat, or only the chat when `quality` is `None`.
-fn start(
+async fn enqueue(
+    library: Arc<Library>,
+    downloads: Arc<Downloads>,
+    background: Arc<Background>,
     item: ItemId,
-    quality: Option<Quality>,
-    opened: &State<'_, Opened>,
-    downloads: &State<'_, Arc<Downloads>>,
-    yt_dlp: &State<'_, Arc<YtDlp>>,
+    purpose: Purpose,
+    quality: Quality,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let job = queue::enqueue(
+            &mut lock(&library.workspace),
+            item,
+            purpose,
+            quality,
+            Origin::User,
+            Timestamp::now(),
+        )
+        .map_err(|error| error.to_string())?;
+        downloads.ended(&library.workspace, job);
+        background.wake();
+        Ok(())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Stops the queued or running saves of an item, of its media and of its chat replay. Their
+/// unpublished files are removed. A version that was already saved stays.
+#[tauri::command]
+#[specta::specta]
+pub async fn cancel_save(
+    item: ItemId,
+    opened: State<'_, Opened>,
+    downloads: State<'_, Arc<Downloads>>,
 ) -> Result<(), String> {
     let library = opened.inner().clone()?;
     let downloads = downloads.inner().clone();
-    let downloader = library.downloader.clone();
-    let cancel = Cancel::default();
-    {
-        let mut active = lock(&downloads.active);
-        // The running save keeps reporting to every subscriber.
-        if active.contains_key(&item) {
-            return Ok(());
-        }
-        active.insert(item, (cancel.clone(), DownloadStatusDto::Preparing));
-    }
-    let running = library.clone();
-    let tool = yt_dlp.inner().clone();
-    library.jobs.spawn(cancel.clone(), move || {
-        let started = Instant::now();
-        // The job reports how the save ended, which may follow a second attempt.
-        let save = |job: Job| {
-            downloader.run(
-                &running.archive,
-                &running.workspace,
-                item,
-                job,
-                &cancel,
-                |status| {
-                    if !ended(status) {
-                        downloads.report(item, status);
+    tauri::async_runtime::spawn_blocking(move || {
+        for purpose in [Purpose::Media, Purpose::Chat] {
+            let job = queue::cancel(&mut lock(&library.workspace), item, purpose)
+                .map_err(|error| error.to_string())?;
+            match job {
+                Some(job) if job.state == JobState::Running => {
+                    let mut slot = lock(&downloads.slot);
+                    slot.cancelled.insert(item);
+                    if let Some(running) = slot.running.as_ref().filter(|r| r.item == item) {
+                        running.cancel.cancel();
                     }
-                },
-            )
-        };
-        let media = |yt_dlp: &Path, quality| Job::Media {
-            yt_dlp: yt_dlp.to_owned(),
-            quality,
-        };
-        let status = match quality {
-            None => save(Job::Chat),
-            Some(quality) => match tool.resolve() {
-                None => Status::Failed(DownloadError::MissingTool("yt-dlp")),
-                Some(used) => match save(media(&used.path, quality)) {
-                    status if !outdated(&status) => status,
-                    status => match tool.after_outdated(&used, started, &cancel) {
-                        _ if cancel.is_cancelled() => Status::Cancelled,
-                        Some(newer) => save(media(&newer.path, quality)),
-                        None => status,
-                    },
-                },
-            },
-        };
-        downloads.report(item, &status);
-    });
-    Ok(())
+                }
+                Some(job) if job.state == JobState::Cancelled => {
+                    downloads.ended(&library.workspace, job);
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
-/// Stops a running save and removes its unpublished files. A version that was already saved
-/// stays when its chat replay is cancelled.
+/// The last state of every queued, waiting, and running save.
 #[tauri::command]
 #[specta::specta]
-pub fn cancel_save(item: ItemId, downloads: State<'_, Arc<Downloads>>) -> Result<(), String> {
-    if let Some((cancel, _)) = lock(&downloads.active).get(&item) {
-        cancel.cancel();
-    }
-    Ok(())
-}
-
-/// The last state of every running save.
-#[tauri::command]
-#[specta::specta]
-pub fn running_saves(
+pub async fn running_saves(
+    opened: State<'_, Opened>,
     downloads: State<'_, Arc<Downloads>>,
 ) -> Result<Vec<DownloadEventDto>, String> {
-    Ok(lock(&downloads.active)
-        .iter()
-        .map(|(item, (_, status))| DownloadEventDto {
-            item: *item,
-            status: status.clone(),
-        })
-        .collect())
+    let library = opened.inner().clone()?;
+    let downloads = downloads.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let jobs =
+            queue::open_jobs(&lock(&library.workspace)).map_err(|error| error.to_string())?;
+        let slot = lock(&downloads.slot);
+        let running = slot.running.as_ref();
+        Ok(jobs
+            .iter()
+            .filter(|job| job.purpose != Purpose::Attachments)
+            .map(|job| DownloadEventDto {
+                item: job.item,
+                status: running.filter(|r| r.item == job.item).map_or_else(
+                    || job_status(job).unwrap_or(DownloadStatusDto::Preparing),
+                    |running| running.last.clone(),
+                ),
+            })
+            .collect())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

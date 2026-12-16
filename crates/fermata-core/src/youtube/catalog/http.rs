@@ -1,7 +1,7 @@
 use serde_json::json;
 use ureq::Agent;
 
-use super::{Request, Tab, Transport, TransportError};
+use super::{Request, Tab, Throttled, Transport, TransportError};
 use crate::youtube::http::{CLIENT, CLIENT_VERSION, agent};
 
 const FEED: &str = "https://www.youtube.com/feeds/videos.xml";
@@ -46,7 +46,11 @@ impl Transport for Http {
                 }),
             ),
         };
-        Ok(response?.into_body().read_to_string()?)
+        let response = match response {
+            Err(ureq::Error::StatusCode(code @ (403 | 429))) => return Err(Throttled(code).into()),
+            response => response?,
+        };
+        Ok(response.into_body().read_to_string()?)
     }
 }
 
@@ -58,7 +62,8 @@ impl Http {
     ) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
         body["context"] = json!({
             // Relative dates are parsed as English, so the language is fixed.
-            "client": { "clientName": CLIENT, "clientVersion": CLIENT_VERSION, "hl": "en", "gl": "US" }
+            "client": { "clientName": CLIENT, "clientVersion": CLIENT_VERSION, "hl": "en", "gl": "US",
+                "timeZone": "UTC", "utcOffsetMinutes": 0 }
         });
         self.agent
             .post(endpoint)

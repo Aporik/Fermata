@@ -1,0 +1,285 @@
+//! Background polling of subscribed YouTube channels.
+//!
+//! [`Monitor::step`] sends at most one request: a poll of a feed or a Live tab, or one page of a
+//! sweep. Every listing goes through the catalog, which saves the items and records each one's
+//! [`Class`](crate::discovery::Class) in the Workspace. P14's rules read those classes. Nothing
+//! here queues a job.
+
+mod schedule;
+
+use std::collections::HashMap;
+use std::sync::{Mutex, MutexGuard};
+
+use jiff::Timestamp;
+
+use crate::archive::{Archive, ChannelId, SourceId, Tab};
+use crate::index::Workspace;
+use crate::youtube::Backoff;
+use crate::youtube::catalog::{Error, Page, Scan, ScanMode, Transport};
+
+pub use schedule::{Mode, Next, Outcome, Poll, Schedule, Sweep, Task};
+
+/// What one [`Monitor::step`] did.
+#[derive(Debug)]
+pub struct Stepped {
+    /// When to step again. `None` means no source is subscribed.
+    pub wake: Option<Timestamp>,
+    /// The request this step sent.
+    pub ran: Option<Ran>,
+    /// Why the request or the Workspace failed. The schedule has already recorded it.
+    pub error: Option<Error>,
+}
+
+#[derive(Debug)]
+pub struct Ran {
+    pub channel: ChannelId,
+    pub source: SourceId,
+    /// What the response added. `None` when it failed.
+    pub page: Option<Page>,
+}
+
+/// Polls subscribed sources on the [`Schedule`] and runs their sweeps one page at a time.
+pub struct Monitor {
+    schedule: Schedule,
+    /// The next page of the schedule's current sweep.
+    sweep: Option<(SourceId, Sweep, Scan)>,
+    /// Feeds that showed a gap. Each becomes its source's checkpoint once a sweep covers it, so
+    /// quitting before then finds the gap again.
+    gaps: HashMap<SourceId, Vec<String>>,
+}
+
+impl Monitor {
+    pub fn new(mode: Mode) -> Self {
+        Self {
+            schedule: Schedule::new(mode),
+            sweep: None,
+            gaps: HashMap::new(),
+        }
+    }
+
+    pub fn mode(&self) -> Mode {
+        self.schedule.mode()
+    }
+
+    pub fn set_mode(&mut self, mode: Mode, now: Timestamp) {
+        self.schedule.set_mode(mode, now);
+    }
+
+    /// Polls every source once more, such as after waking from sleep.
+    pub fn catch_up(&mut self, now: Timestamp) {
+        self.schedule.catch_up(now);
+    }
+
+    /// Sends the next request if one is due. `claim` holds a channel for the request, and `None`
+    /// from it means a manual scan holds the channel. Locks `archive` before `workspace`.
+    pub fn step<G>(
+        &mut self,
+        now: Timestamp,
+        transport: &mut impl Transport,
+        archive: &Mutex<Archive>,
+        workspace: &Mutex<Workspace>,
+        backoff: &Mutex<Backoff>,
+        claim: impl FnOnce(ChannelId) -> Option<G>,
+    ) -> Stepped {
+        let waited = |wake| Stepped {
+            wake,
+            ran: None,
+            error: None,
+        };
+        let archive_guard = lock(archive);
+        let synced = self.sync(&archive_guard, &lock(workspace), now);
+        drop(archive_guard);
+        if let Err(error) = synced {
+            return Stepped {
+                wake: Some(now + self.schedule.mode().spacing()),
+                ran: None,
+                error: Some(error),
+            };
+        }
+        let blocked = lock(backoff).until(now);
+        let task = match self.schedule.next(now, blocked) {
+            Next::Idle => return waited(None),
+            Next::At(at) => return waited(Some(at)),
+            Next::Run(task) => task,
+        };
+        let channel = self
+            .schedule
+            .channel(task.source())
+            .expect("the schedule runs only watched sources");
+        let Some(_claim) = claim(channel) else {
+            self.finished(&task, Outcome::Busy, now);
+            return waited(Some(now));
+        };
+        let result = self.run(&task, channel, now, transport, archive, workspace);
+        let outcome = match &result {
+            Ok((outcome, _)) => {
+                lock(backoff).succeeded(now);
+                *outcome
+            }
+            Err(error) if error.is_throttled() => {
+                lock(backoff).throttled(now);
+                Outcome::Throttled
+            }
+            Err(_) => match task {
+                Task::Poll {
+                    poll: Poll::Feed, ..
+                } => Outcome::Gap,
+                _ => Outcome::Failed,
+            },
+        };
+        self.finished(&task, outcome, now);
+        let (page, error) = match result {
+            Ok((_, page)) => (page, None),
+            Err(error) => (None, Some(error)),
+        };
+        Stepped {
+            wake: Some(now),
+            ran: Some(Ran {
+                channel,
+                source: task.source().clone(),
+                page,
+            }),
+            error,
+        }
+    }
+
+    /// Records the outcome, and keeps the next page only while its sweep stays current.
+    fn finished(&mut self, task: &Task, outcome: Outcome, now: Timestamp) {
+        self.schedule.finished(task, outcome, now);
+        if self
+            .sweep
+            .as_ref()
+            .is_some_and(|(source, sweep, _)| self.schedule.sweep() != Some((source, *sweep)))
+        {
+            self.sweep = None;
+        }
+    }
+
+    fn sync(
+        &mut self,
+        archive: &Archive,
+        workspace: &Workspace,
+        now: Timestamp,
+    ) -> Result<(), Error> {
+        let mut watched = Vec::new();
+        for id in workspace.subscribed_channels()? {
+            let Some(entry) = archive.catalog().channels.get(&id) else {
+                continue;
+            };
+            for source in entry.record.sources() {
+                let live_tab = !entry.record.order(source, Tab::Live).is_empty();
+                let last_full = workspace.source_scanned_at(source)?;
+                let last_recent = workspace.source_recent_at(source)?;
+                self.schedule
+                    .watch(id, source, live_tab, last_full, last_recent, now);
+                watched.push(source);
+            }
+        }
+        self.schedule.retain(&watched);
+        self.gaps.retain(|source, _| watched.contains(&source));
+        Ok(())
+    }
+
+    fn run(
+        &mut self,
+        task: &Task,
+        channel: ChannelId,
+        now: Timestamp,
+        transport: &mut impl Transport,
+        archive: &Mutex<Archive>,
+        workspace: &Mutex<Workspace>,
+    ) -> Result<(Outcome, Option<Page>), Error> {
+        match task {
+            Task::Poll { source, poll } => {
+                let mode = match poll {
+                    Poll::Live => ScanMode::Live,
+                    Poll::Feed => ScanMode::Feed,
+                };
+                let scan = Scan::with_mode(channel, source, mode);
+                let (page, _) = page(scan, now, transport, archive, workspace)?;
+                let Some(page) = page else {
+                    return Ok((Outcome::Done, None));
+                };
+                if *poll == Poll::Live {
+                    return Ok((Outcome::Done, Some(page)));
+                }
+                let mut workspace = lock(workspace);
+                let previous = workspace.feed_checkpoint(source)?;
+                let continuous = previous.is_some_and(|previous| {
+                    page.videos.is_empty() || page.videos.iter().any(|id| previous.contains(id))
+                });
+                if self.gaps.contains_key(source) {
+                    // The sweep for the first gap is queued or retries on its own.
+                    Ok((Outcome::Done, Some(page)))
+                } else if continuous {
+                    workspace.set_feed_checkpoint(source, &page.videos, now)?;
+                    Ok((Outcome::Done, Some(page)))
+                } else {
+                    self.gaps.insert(source.clone(), page.videos.clone());
+                    Ok((Outcome::Gap, Some(page)))
+                }
+            }
+            Task::Sweep { source, sweep } => {
+                let scan = match self.sweep.take() {
+                    Some((current, kind, scan)) if &current == source && kind == *sweep => scan,
+                    _ => Scan::with_mode(
+                        channel,
+                        source,
+                        match sweep {
+                            Sweep::Recent => ScanMode::Recent,
+                            Sweep::Full => ScanMode::Full,
+                        },
+                    ),
+                };
+                let resume = scan.clone();
+                let (page, next) = match page(scan, now, transport, archive, workspace) {
+                    Ok(paged) => paged,
+                    Err(error) => {
+                        if error.is_throttled() {
+                            self.sweep = Some((source.clone(), *sweep, resume));
+                        }
+                        return Err(error);
+                    }
+                };
+                if let Some(scan) = next {
+                    self.sweep = Some((source.clone(), *sweep, scan));
+                    return Ok((Outcome::More, page));
+                }
+                let mut workspace = lock(workspace);
+                match sweep {
+                    Sweep::Full => workspace.mark_source_scanned(source, now)?,
+                    Sweep::Recent => workspace.mark_source_recent(source, now)?,
+                }
+                if let Some(videos) = self.gaps.remove(source) {
+                    workspace.set_feed_checkpoint(source, &videos, now)?;
+                }
+                Ok((Outcome::Done, page))
+            }
+        }
+    }
+}
+
+/// Fetches and saves one page of `scan` without holding a lock during the request. Returns the
+/// page, and the scan when more pages follow.
+fn page(
+    scan: Scan,
+    now: Timestamp,
+    transport: &mut impl Transport,
+    archive: &Mutex<Archive>,
+    workspace: &Mutex<Workspace>,
+) -> Result<(Option<Page>, Option<Scan>), Error> {
+    let Some(prepared) = scan.prepare(&lock(archive))? else {
+        return Ok((None, None));
+    };
+    let fetched = prepared.fetch_at(transport, now)?;
+    let mut archive = lock(archive);
+    let (page, next) = fetched.commit(&mut archive, &mut lock(workspace))?;
+    Ok((Some(page), (!next.is_done()).then_some(next)))
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().expect("mutex poisoned")
+}
+
+#[cfg(test)]
+mod tests;

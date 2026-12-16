@@ -1,0 +1,552 @@
+//! Durable jobs that save YouTube items, with the retry limits of the `Retries` row of the
+//! roadmap.
+//!
+//! The save button calls [`enqueue`] with [`Origin::User`], and P14's rules call it with
+//! [`Origin::Rule`]. One runner calls [`run_next`] in a loop: it claims the job that is due first,
+//! runs it outside every lock, and records how it ended. Jobs live in the Workspace, so a restart
+//! resumes them through [`recover`]. One job exists per item and [`Purpose`]. Each save by hand
+//! after it ended starts a new round with a fresh attempt budget.
+//!
+//! An attempt is spent when a job is claimed, before any request. Failures that the `Retries`
+//! row says spend nothing give the attempt back.
+
+#[cfg(test)]
+mod tests;
+
+use std::sync::{Mutex, MutexGuard};
+
+use jiff::{SignedDuration, Timestamp};
+use serde::{Deserialize, Serialize};
+
+use crate::archive::ItemId;
+use crate::fnv1a;
+use crate::index::{self, Workspace};
+use crate::youtube::Backoff;
+use crate::youtube::catalog::Broadcast;
+use crate::youtube::download::{FailureReason, Quality};
+
+const UNAVAILABLE: [SignedDuration; 3] = [
+    SignedDuration::from_hours(1),
+    SignedDuration::from_hours(24),
+    SignedDuration::from_hours(72),
+];
+const OTHER: [SignedDuration; 7] = [
+    SignedDuration::from_mins(5),
+    SignedDuration::from_mins(15),
+    SignedDuration::from_mins(45),
+    SignedDuration::from_hours(2),
+    SignedDuration::from_hours(6),
+    SignedDuration::from_hours(12),
+    SignedDuration::from_hours(24),
+];
+const OTHER_ATTEMPTS: u32 = 8;
+const OTHER_WINDOW: SignedDuration = SignedDuration::from_hours(72);
+const NOT_READY_EVERY: SignedDuration = SignedDuration::from_hours(1);
+const NOT_READY_WINDOW: SignedDuration = SignedDuration::from_hours(7 * 24);
+
+/// The account that signed-in jobs use. P11 implements it. Until then [`NoAccount`] stands in.
+///
+/// A job that fails as sign-in required waits while no account is signed in, and runs again once
+/// [`Account::session`] changes and [`account_changed`] is called.
+pub trait Account: Send + Sync {
+    fn signed_in(&self) -> bool;
+    /// Changes whenever the signed-in session changes.
+    fn session(&self) -> u64;
+}
+
+pub struct NoAccount;
+
+impl Account for NoAccount {
+    fn signed_in(&self) -> bool {
+        false
+    }
+
+    fn session(&self) -> u64 {
+        0
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct JobId(pub i64);
+
+impl JobId {
+    /// A job that the Workspace has not stored yet.
+    pub(crate) const NEW: Self = Self(0);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Purpose {
+    /// The media with its captions, chat, and thumbnail.
+    Media,
+    /// Only the captions, chat, and thumbnail of an item whose media is saved.
+    Attachments,
+    /// Only the full chat replay, added beside the item's earlier chat files.
+    Chat,
+}
+
+impl Purpose {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Media => "media",
+            Self::Attachments => "attachments",
+            Self::Chat => "chat",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Origin {
+    /// The person asked for it.
+    User,
+    /// A rule queued it. Holds the rule's ID.
+    Rule(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum State {
+    /// Runs at [`Job::at`].
+    Waiting,
+    Running,
+    /// Waits for the account to change.
+    Blocked,
+    Done,
+    /// Failed for good, or ran out of attempts. [`Job::failure`] says why.
+    Ended,
+    Cancelled,
+}
+
+impl State {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Waiting => "waiting",
+            Self::Running => "running",
+            Self::Blocked => "blocked",
+            Self::Done => "done",
+            Self::Ended => "ended",
+            Self::Cancelled => "cancelled",
+        }
+    }
+
+    pub fn is_open(self) -> bool {
+        matches!(self, Self::Waiting | Self::Running | Self::Blocked)
+    }
+}
+
+/// Why an attempt failed, in the kinds the `Retries` row limits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Failure {
+    /// Private, deleted, or blocked.
+    Unavailable,
+    SignInRequired,
+    /// Members-only, and the signed-in account is not a member.
+    NotEntitled,
+    /// A rate limit or bot check.
+    Limited,
+    /// Live, upcoming, or still processing.
+    NotReady,
+    /// yt-dlp cannot read YouTube any more.
+    Outdated,
+    /// A bundled program is missing, or the item has no YouTube video.
+    Unsupported,
+    Other,
+}
+
+impl From<FailureReason> for Failure {
+    fn from(reason: FailureReason) -> Self {
+        match reason {
+            FailureReason::MissingTool | FailureReason::NotYoutube => Self::Unsupported,
+            FailureReason::NotReady => Self::NotReady,
+            FailureReason::Limited | FailureReason::ChatLimited => Self::Limited,
+            FailureReason::SignInRequired => Self::SignInRequired,
+            FailureReason::Unavailable | FailureReason::NoChatReplay => Self::Unavailable,
+            FailureReason::Outdated => Self::Outdated,
+            FailureReason::AlreadySaving
+            | FailureReason::FormatUnavailable
+            | FailureReason::MergeFailed
+            | FailureReason::Transient
+            | FailureReason::NoMedia
+            | FailureReason::Storage
+            | FailureReason::ChatRejected
+            | FailureReason::ChatNetwork
+            | FailureReason::ChatChanged => Self::Other,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Done,
+    Cancelled,
+    Failed {
+        reason: FailureReason,
+        detail: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Job {
+    pub id: JobId,
+    pub item: ItemId,
+    pub purpose: Purpose,
+    /// Fixed once the job first runs in a round.
+    pub quality: Quality,
+    pub origin: Origin,
+    pub state: State,
+    /// When a waiting job runs.
+    pub at: Option<Timestamp>,
+    pub round: u32,
+    /// Attempts spent in this round.
+    pub attempts: u32,
+    /// The first failure of this round that spent an attempt. Retry limits count from it.
+    pub first_failure: Option<Timestamp>,
+    /// Since when the item has not been ready: its scheduled start, or the first not-ready
+    /// failure. Checks stop 7 days later.
+    pub ready_from: Option<Timestamp>,
+    pub failure: Option<Failure>,
+    /// What the last failure was, precisely.
+    pub reason: Option<FailureReason>,
+    pub detail: Option<String>,
+    /// The session that a blocked job waits to change from.
+    pub session: Option<u64>,
+    /// This round has used its extra attempt after a yt-dlp update.
+    pub extra: bool,
+}
+
+pub type Result<T> = std::result::Result<T, index::Error>;
+
+/// Queues `item` for `purpose`, or returns its job.
+///
+/// A waiting job runs now when the person asks. A job that has not run yet takes the new
+/// quality. An ended job starts a new round only for [`Origin::User`], so finding an item again
+/// never resets a spent budget.
+pub fn enqueue(
+    workspace: &mut Workspace,
+    item: ItemId,
+    purpose: Purpose,
+    quality: Quality,
+    origin: Origin,
+    now: Timestamp,
+) -> Result<Job> {
+    let user = origin == Origin::User;
+    let mut job = match workspace.job(item, purpose)? {
+        None => fresh(item, purpose, quality, origin, now),
+        Some(job) if !user || job.state == State::Running || job.state == State::Blocked => {
+            return Ok(job);
+        }
+        Some(mut job) if job.state == State::Waiting => {
+            job.at = Some(now);
+            if job.attempts == 0 {
+                job.quality = quality;
+            }
+            job
+        }
+        Some(job) => Job {
+            id: job.id,
+            round: job.round + 1,
+            ..fresh(item, purpose, quality, origin, now)
+        },
+    };
+    workspace.put_job(&mut job)?;
+    Ok(job)
+}
+
+fn fresh(item: ItemId, purpose: Purpose, quality: Quality, origin: Origin, now: Timestamp) -> Job {
+    Job {
+        id: JobId::NEW,
+        item,
+        purpose,
+        quality,
+        origin,
+        state: State::Waiting,
+        at: Some(now),
+        round: 1,
+        attempts: 0,
+        first_failure: None,
+        ready_from: None,
+        failure: None,
+        reason: None,
+        detail: None,
+        session: None,
+        extra: false,
+    }
+}
+
+/// Queues `purpose` of `item` to retry alone after a save of the item finished without it,
+/// saying why in `reason` and `detail`. That save counts as the first failed attempt, so retries
+/// follow the limits of its failure. An open job of the item for `purpose` stays as it is.
+pub fn retry_alone(
+    workspace: &mut Workspace,
+    item: ItemId,
+    purpose: Purpose,
+    origin: Origin,
+    failure: (FailureReason, String),
+    now: Timestamp,
+) -> Result<Job> {
+    let fresh = || fresh(item, purpose, Quality::Best, origin.clone(), now);
+    let mut job = match workspace.job(item, purpose)? {
+        Some(job) if job.state.is_open() => return Ok(job),
+        Some(job) => Job {
+            id: job.id,
+            round: job.round + 1,
+            ..fresh()
+        },
+        None => fresh(),
+    };
+    job.state = State::Running;
+    job.attempts = 1;
+    let (reason, detail) = failure;
+    let mut job = finish(
+        job,
+        Outcome::Failed { reason, detail },
+        &NoAccount,
+        None,
+        now,
+    );
+    workspace.put_job(&mut job)?;
+    Ok(job)
+}
+
+/// Cancels the open job of `item` for `purpose`. A running job is returned unchanged, so the
+/// runner can stop it and report [`Outcome::Cancelled`].
+pub fn cancel(workspace: &mut Workspace, item: ItemId, purpose: Purpose) -> Result<Option<Job>> {
+    let Some(mut job) = workspace.job(item, purpose)? else {
+        return Ok(None);
+    };
+    if matches!(job.state, State::Waiting | State::Blocked) {
+        job.state = State::Cancelled;
+        job.at = None;
+        workspace.put_job(&mut job)?;
+    }
+    Ok(Some(job))
+}
+
+/// Puts back every job that a previous run left running. Its attempt stays spent.
+pub fn recover(workspace: &mut Workspace, now: Timestamp) -> Result<()> {
+    for mut job in workspace.jobs_in(&[State::Running])? {
+        job.state = State::Waiting;
+        job.at = Some(now);
+        workspace.put_job(&mut job)?;
+    }
+    Ok(())
+}
+
+/// Runs every job blocked on another session, without spending an attempt.
+pub fn account_changed(
+    workspace: &mut Workspace,
+    account: &dyn Account,
+    now: Timestamp,
+) -> Result<()> {
+    let session = account.session();
+    for mut job in workspace.jobs_in(&[State::Blocked])? {
+        if job.session != Some(session) {
+            job.state = State::Waiting;
+            job.at = Some(now);
+            job.session = None;
+            workspace.put_job(&mut job)?;
+        }
+    }
+    Ok(())
+}
+
+/// Gives each job that last failed as outdated one extra attempt now, once per round.
+pub fn tool_updated(workspace: &mut Workspace, now: Timestamp) -> Result<()> {
+    for mut job in workspace.jobs_in(&[State::Waiting, State::Ended])? {
+        if job.failure == Some(Failure::Outdated) && !job.extra {
+            job.extra = true;
+            job.state = State::Waiting;
+            job.at = Some(now);
+            job.attempts = job.attempts.saturating_sub(1);
+            workspace.put_job(&mut job)?;
+        }
+    }
+    Ok(())
+}
+
+/// Every waiting, running, and blocked job, oldest first.
+pub fn open_jobs(workspace: &Workspace) -> Result<Vec<Job>> {
+    let mut jobs = workspace.jobs_in(&[State::Waiting, State::Running, State::Blocked])?;
+    jobs.sort_by_key(|job| job.id);
+    Ok(jobs)
+}
+
+/// What the runner should do after [`run_next`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Next {
+    /// A job ran and ended in this state. Call again at once.
+    Ran(Job),
+    /// `work` gave up on the job, which stays running until [`recover`].
+    Abandoned(Job),
+    /// Nothing is due before this time.
+    At(Timestamp),
+    /// No job waits for a time. Something else must wake the runner.
+    Idle,
+}
+
+/// Claims the job that is due first and runs `work` on it without holding a lock. A rate limit
+/// backs off `backoff`, which also holds back the job while it lasts. `clock` gives the time
+/// before the attempt and again after it, since an attempt can take hours.
+///
+/// `work` returns `None` to leave the job running for [`recover`] at the next launch, such as
+/// when the app quits during the attempt.
+pub fn run_next(
+    workspace: &Mutex<Workspace>,
+    backoff: &Mutex<Backoff>,
+    account: &dyn Account,
+    clock: impl Fn() -> Timestamp,
+    work: impl FnOnce(&Job) -> Option<Outcome>,
+) -> Result<Next> {
+    let started = clock();
+    if let Some(until) = lock(backoff).until(started) {
+        return Ok(Next::At(until));
+    }
+    let job = {
+        let mut workspace = lock(workspace);
+        let Some(mut job) = workspace.due_job(started)? else {
+            let waiting = workspace.jobs_in(&[State::Waiting])?;
+            return Ok(waiting
+                .iter()
+                .filter_map(|job| job.at)
+                .min()
+                .map_or(Next::Idle, Next::At));
+        };
+        job.state = State::Running;
+        job.attempts += 1;
+        workspace.put_job(&mut job)?;
+        job
+    };
+    let Some(outcome) = work(&job) else {
+        return Ok(Next::Abandoned(job));
+    };
+    let now = clock();
+    match outcome {
+        Outcome::Failed {
+            reason: FailureReason::Limited,
+            ..
+        } => {
+            lock(backoff).throttled(now);
+        }
+        Outcome::Done => lock(backoff).succeeded(started),
+        _ => {}
+    }
+    let mut workspace = lock(workspace);
+    let scheduled = match workspace.discovery(job.item)? {
+        Some(discovery) => match discovery.broadcast {
+            Some(Broadcast::Upcoming { scheduled }) => scheduled,
+            _ => None,
+        },
+        None => None,
+    };
+    let mut job = finish(job, outcome, account, scheduled, now);
+    workspace.put_job(&mut job)?;
+    Ok(Next::Ran(job))
+}
+
+/// The job after one of its attempts ended with `outcome` at `now`. `scheduled` is the item's
+/// scheduled start, when it is upcoming.
+fn finish(
+    mut job: Job,
+    outcome: Outcome,
+    account: &dyn Account,
+    scheduled: Option<Timestamp>,
+    now: Timestamp,
+) -> Job {
+    job.at = None;
+    let outcome_reason = match &outcome {
+        Outcome::Failed { reason, .. } => Some(*reason),
+        Outcome::Done | Outcome::Cancelled => None,
+    };
+    let (failure, detail) = match outcome {
+        Outcome::Done => {
+            job.state = State::Done;
+            job.failure = None;
+            job.reason = None;
+            job.detail = None;
+            return job;
+        }
+        Outcome::Cancelled => {
+            job.state = State::Cancelled;
+            return job;
+        }
+        Outcome::Failed { reason, detail } => (Failure::from(reason), detail),
+    };
+    job.reason = outcome_reason;
+    job.failure = Some(failure);
+    job.detail = Some(detail);
+    let refund = |job: &mut Job| job.attempts = job.attempts.saturating_sub(1);
+    let retry = match failure {
+        Failure::Limited => {
+            refund(&mut job);
+            Some(now)
+        }
+        Failure::NotReady => {
+            refund(&mut job);
+            let start = match scheduled {
+                Some(scheduled) => *job.ready_from.insert(scheduled),
+                None => *job.ready_from.get_or_insert(now),
+            };
+            (now < start + NOT_READY_WINDOW).then(|| {
+                scheduled
+                    .filter(|at| *at > now)
+                    .unwrap_or(now + NOT_READY_EVERY)
+            })
+        }
+        Failure::SignInRequired if account.signed_in() => {
+            job.failure = Some(Failure::NotEntitled);
+            None
+        }
+        Failure::SignInRequired => {
+            refund(&mut job);
+            job.state = State::Blocked;
+            job.session = Some(account.session());
+            return job;
+        }
+        Failure::NotEntitled | Failure::Unsupported => None,
+        Failure::Unavailable => {
+            let first = *job.first_failure.get_or_insert(now);
+            UNAVAILABLE
+                .iter()
+                .map(|delay| first + *delay)
+                .find(|at| *at > now)
+        }
+        Failure::Outdated | Failure::Other => {
+            let first = *job.first_failure.get_or_insert(now);
+            OTHER
+                .get(job.attempts.saturating_sub(1) as usize)
+                .filter(|_| job.attempts < OTHER_ATTEMPTS)
+                .map(|delay| now + jitter(&job, *delay))
+                .filter(|at| *at <= first + OTHER_WINDOW)
+        }
+    };
+    match retry {
+        Some(at) => {
+            job.state = State::Waiting;
+            job.at = Some(at);
+        }
+        None => job.state = State::Ended,
+    }
+    job
+}
+
+/// Moves `delay` up to 20% either way, the same way for the same job, round, and attempt.
+fn jitter(job: &Job, delay: SignedDuration) -> SignedDuration {
+    let seed = format!(
+        "{}:{}:{}:{}",
+        job.item,
+        job.purpose.as_str(),
+        job.round,
+        job.attempts
+    );
+    let hash = fnv1a(seed.as_bytes());
+    // A whole percentage from 80 to 120.
+    let percent = 80 + i32::try_from(hash % 41).expect("below 41");
+    delay * percent / 100
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().expect("mutex poisoned")
+}

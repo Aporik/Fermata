@@ -75,6 +75,12 @@ impl Bounds {
     }
 }
 
+/// The earliest time an item with this date can have been published. `None` when unknown.
+pub(crate) fn earliest(date: &Published) -> Option<jiff::Timestamp> {
+    let low = Bounds::from_date(Some(date)).low?;
+    jiff::Timestamp::from_nanosecond(low).ok()
+}
+
 /// Propagate the newest possible time forward and the oldest possible time backward.
 /// A contradictory bound starts a new run. A point can never move.
 fn tighten(chain: &mut [Bounds]) {

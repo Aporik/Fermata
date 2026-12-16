@@ -36,7 +36,6 @@ type Route =
   | { kind: "import" }
   | { kind: "library" }
   | { kind: "settings" };
-const interval = 15 * 60 * 1000;
 function routeFromHash(initial?: ChannelId): Route {
   const hash = location.hash;
   if (hash === "#import") return { kind: "import" };
@@ -84,7 +83,7 @@ export function ChannelsApp(props: {
   const [route, setRoute] = createSignal<Route>(routeFromHash(props.initialChannel));
   const [registering, setRegistering] = createSignal(false);
   const [importActive, setImportActive] = createSignal(false);
-  const [paused, setPaused] = createSignal(false);
+  const [automation, setAutomation] = createSignal(false);
   const [problem, setProblem] = createSignal<string>();
   const [byChannel, setScans] = createStore<Record<string, ChannelScans>>({});
   const scans = createMemo(() =>
@@ -117,6 +116,10 @@ export function ChannelsApp(props: {
   }
   function receive(event: ScanEventDto) {
     const id = event.channelId;
+    if (event.state === "discovered") {
+      reload(id);
+      return;
+    }
     setScans((draft) => {
       const key = `${event.source.provider}:${event.source.id}`;
       const channel = (draft[id] ??= { continuing: false, sources: {} });
@@ -150,21 +153,9 @@ export function ChannelsApp(props: {
   }
   onSettled(() => {
     let disposed = false;
-    let timer: number | undefined;
-    let last = 0;
     function navigate() {
       setRoute(routeFromHash(props.initialChannel));
       setRegistering(false);
-    }
-    function schedule() {
-      window.clearTimeout(timer);
-      if (document.visibilityState !== "visible" || disposed) return;
-      const remaining = last + interval - Date.now();
-      if (remaining <= 0 && !paused()) {
-        last = Date.now();
-        void props.channels.refreshSubscribed().catch(fail);
-      }
-      timer = window.setTimeout(schedule, remaining > 0 ? remaining : interval);
     }
     async function launch() {
       await props.channels.subscribeEvents((event) => {
@@ -172,23 +163,15 @@ export function ChannelsApp(props: {
       });
       const status = await props.channels.refreshStatus();
       if (disposed) return;
-      setPaused(status.paused);
+      setAutomation(status.automation);
       setScans((draft) => {
         for (const id of status.active) draft[id] ??= { continuing: true, sources: {} };
       });
-      document.addEventListener("visibilitychange", schedule);
-      timer = window.setTimeout(schedule, interval);
-      if (!status.paused) {
-        last = Date.now();
-        await props.channels.refreshSubscribed();
-      }
     }
     window.addEventListener("hashchange", navigate);
     void launch().catch(fail);
     return () => {
       disposed = true;
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", schedule);
       window.removeEventListener("hashchange", navigate);
     };
   });
@@ -292,11 +275,11 @@ export function ChannelsApp(props: {
                             downloads={downloads}
                             channel={channel()}
                             scan={scans()[id]}
-                            paused={paused()}
-                            onPause={() => {
+                            automation={automation()}
+                            onAutomation={() => {
                               void props.channels
-                                .setRefreshPaused(!paused())
-                                .then(setPaused)
+                                .setAutomation(!automation())
+                                .then(setAutomation)
                                 .catch(fail);
                             }}
                             onVisit={visit}

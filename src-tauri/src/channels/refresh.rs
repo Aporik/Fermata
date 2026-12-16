@@ -1,13 +1,13 @@
 use std::collections::{HashMap, VecDeque, hash_map::Entry};
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, AtomicU32, Ordering},
+    atomic::{AtomicU32, Ordering},
 };
 use std::thread;
 
 use fermata_core::archive::{ChannelId, SourceId};
 use fermata_core::channels;
-use fermata_core::youtube::catalog::{Http, Scan, ScanMode, Transport};
+use fermata_core::youtube::catalog::{Http, Page, Scan, ScanMode, Transport};
 use serde::Serialize;
 use specta::Type;
 use tauri::ipc::Channel as Events;
@@ -49,43 +49,84 @@ pub enum ScanEventDto {
         source: SourceId,
         error: String,
     },
+    /// A background poll added or changed items of the channel.
+    Discovered {
+        channel_id: ChannelId,
+        source: SourceId,
+    },
+}
+
+impl ScanEventDto {
+    fn progress(channel_id: ChannelId, source: SourceId, pages: u32, page: Page) -> Self {
+        Self::Progress {
+            channel_id,
+            source,
+            pages,
+            observed: count(page.observed),
+            created: count(page.created),
+            updated: count(page.updated),
+            skipped: count(page.skipped),
+            feed_error: page.feed_error,
+            index_stale: page.index_stale,
+        }
+    }
 }
 
 #[derive(Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RefreshStatusDto {
-    pub paused: bool,
+    /// Background polling and automatic queueing are on.
+    pub automation: bool,
+    /// Requests sent by manual refreshes and background polling since launch.
     pub discovery_requests: u32,
     pub active: Vec<ChannelId>,
 }
 
-#[derive(Default)]
+type Connect = Box<dyn Fn() -> Box<dyn Transport + Send> + Send + Sync>;
+
+/// Manual scans, one channel at a time, and the claims that background polls hold.
 pub struct ChannelRuntime {
     active: Mutex<HashMap<ChannelId, ActiveScanState>>,
     listeners: Mutex<Vec<Events<ScanEventDto>>>,
-    paused: AtomicBool,
     discovery_requests: AtomicU32,
-    queue_running: AtomicBool,
+    /// Opens a transport for each manual scan.
+    connect: Connect,
+}
+
+impl Default for ChannelRuntime {
+    fn default() -> Self {
+        Self::with_transport(Box::new(|| Box::new(Http::default())))
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Refresh {
-    Automatic,
     Manual,
     Full,
 }
 
 struct ActiveScanState {
+    /// A background poll holds the channel, and no manual scan has run yet.
+    claimed: bool,
     in_flight: Option<(SourceId, Refresh)>,
     pending: VecDeque<(SourceId, Refresh)>,
 }
 
 impl ChannelRuntime {
+    fn with_transport(connect: Connect) -> Self {
+        Self {
+            active: Mutex::default(),
+            listeners: Mutex::default(),
+            discovery_requests: AtomicU32::default(),
+            connect,
+        }
+    }
+
     pub fn subscribe(&self, listener: Events<ScanEventDto>) {
         lock(&self.listeners).push(listener);
     }
 
-    fn emit(&self, event: ScanEventDto) {
+    pub(crate) fn emit(&self, event: ScanEventDto) {
         Self::send(&mut lock(&self.listeners), event);
     }
 
@@ -93,20 +134,39 @@ impl ChannelRuntime {
         listeners.retain(|listener| listener.send(event.clone()).is_ok());
     }
 
-    pub fn set_paused(&self, paused: bool) {
-        self.paused.store(paused, Ordering::Relaxed);
-    }
-
-    fn is_paused(&self) -> bool {
-        self.paused.load(Ordering::Relaxed)
-    }
-
-    pub fn status(&self) -> RefreshStatusDto {
+    pub fn status(&self, automation: bool, background_requests: u64) -> RefreshStatusDto {
+        let manual = u64::from(self.discovery_requests.load(Ordering::Relaxed));
         RefreshStatusDto {
-            paused: self.is_paused(),
-            discovery_requests: self.discovery_requests.load(Ordering::Relaxed),
-            active: lock(&self.active).keys().copied().collect(),
+            automation,
+            discovery_requests: u32::try_from(manual + background_requests).unwrap_or(u32::MAX),
+            active: lock(&self.active)
+                .iter()
+                .filter(|(_, state)| !state.claimed || !state.pending.is_empty())
+                .map(|(id, _)| *id)
+                .collect(),
         }
+    }
+
+    /// Holds `id` for one background request. `None` while a manual scan holds it. A manual
+    /// refresh asked for meanwhile runs when the claim drops.
+    pub fn claim(self: &Arc<Self>, library: &Arc<Library>, id: ChannelId) -> Option<Claim> {
+        let mut active = lock(&self.active);
+        if active.contains_key(&id) {
+            return None;
+        }
+        active.insert(
+            id,
+            ActiveScanState {
+                claimed: true,
+                in_flight: None,
+                pending: VecDeque::new(),
+            },
+        );
+        Some(Claim {
+            runtime: self.clone(),
+            library: library.clone(),
+            id,
+        })
     }
 
     fn reserve(
@@ -138,6 +198,7 @@ impl ChannelRuntime {
             Entry::Vacant(slot) => slot,
         };
         slot.insert(ActiveScanState {
+            claimed: false,
             in_flight: None,
             pending: sources.into_iter().map(|s| (s, refresh)).collect(),
         });
@@ -157,61 +218,44 @@ impl ChannelRuntime {
     ) {
         let refresh = if full { Refresh::Full } else { Refresh::Manual };
         if let Some(worker) = self.reserve(id, sources, refresh) {
-            thread::spawn(move || worker.run(&library, &mut Http::default()));
+            let mut transport = (self.connect)();
+            thread::spawn(move || worker.run(&library, &mut transport));
         }
-    }
-
-    pub fn refresh_subscribed(self: &Arc<Self>, library: Arc<Library>) -> Result<u32, String> {
-        self.refresh_with(library, Http::default)
-            .map(|(queued, _)| queued)
-    }
-
-    fn refresh_with<T: Transport>(
-        self: &Arc<Self>,
-        library: Arc<Library>,
-        transport: impl FnOnce() -> T + Send + 'static,
-    ) -> Result<(u32, Option<thread::JoinHandle<()>>), String> {
-        if self.is_paused() || self.queue_running.swap(true, Ordering::AcqRel) {
-            return Ok((0, None));
-        }
-        let queue = Queue(self.clone());
-        let targets: Vec<_> = {
-            let archive = lock(&library.archive);
-            let subscribed = lock(&library.workspace)
-                .subscribed_channels()
-                .map_err(error)?;
-            subscribed
-                .into_iter()
-                .filter_map(|id| {
-                    let channel = &archive.catalog().channels.get(&id)?.record;
-                    (!channel.sources().is_empty()).then(|| (id, channel.sources().to_vec()))
-                })
-                .collect()
-        };
-        let queued = count(targets.len());
-        let task = (queued > 0).then(|| {
-            thread::spawn(move || {
-                let mut transport = transport();
-                for (id, sources) in targets {
-                    if queue.0.is_paused() {
-                        break;
-                    }
-                    if let Some(worker) = queue.0.reserve(id, sources, Refresh::Automatic) {
-                        worker.run(&library, &mut transport);
-                    }
-                }
-                drop(queue);
-            })
-        });
-        Ok((queued, task))
     }
 }
 
-struct Queue(Arc<ChannelRuntime>);
+pub struct Claim {
+    runtime: Arc<ChannelRuntime>,
+    library: Arc<Library>,
+    id: ChannelId,
+}
 
-impl Drop for Queue {
+impl Drop for Claim {
     fn drop(&mut self) {
-        self.0.queue_running.store(false, Ordering::Release);
+        let pending = {
+            let mut active = lock(&self.runtime.active);
+            let pending = match active.get_mut(&self.id) {
+                Some(state) if !state.pending.is_empty() => {
+                    state.claimed = false;
+                    true
+                }
+                _ => false,
+            };
+            if !pending {
+                active.remove(&self.id);
+            }
+            pending
+        };
+        if pending {
+            let worker = Worker {
+                runtime: self.runtime.clone(),
+                id: self.id,
+                registered: true,
+            };
+            let library = self.library.clone();
+            let mut transport = (self.runtime.connect)();
+            thread::spawn(move || worker.run(&library, &mut transport));
+        }
     }
 }
 
@@ -233,11 +277,6 @@ impl Worker {
     fn take_next(&mut self) -> Option<(SourceId, Refresh)> {
         let mut active = lock(&self.runtime.active);
         let state = active.get_mut(&self.id).unwrap();
-        if self.runtime.is_paused() {
-            state
-                .pending
-                .retain(|(_, mode)| *mode != Refresh::Automatic);
-        }
         state.in_flight = state.pending.pop_front();
         if let Some(next) = &state.in_flight {
             return Some(next.clone());
@@ -300,15 +339,9 @@ impl Worker {
         let mut scan = Scan::with_mode(channel_id, source, mode);
         let mut pages = 0;
         loop {
-            if refresh == Refresh::Automatic && self.runtime.is_paused() {
-                return Ok(());
-            }
             let Some(step) = scan.prepare(&lock(&library.archive)).map_err(error)? else {
                 break;
             };
-            if refresh == Refresh::Automatic && self.runtime.is_paused() {
-                return Ok(());
-            }
             self.runtime
                 .discovery_requests
                 .fetch_add(1, Ordering::Relaxed);
@@ -318,17 +351,12 @@ impl Worker {
                 .map_err(error)?;
             scan = next;
             pages += 1;
-            self.runtime.emit(ScanEventDto::Progress {
+            self.runtime.emit(ScanEventDto::progress(
                 channel_id,
-                source: source.clone(),
+                source.clone(),
                 pages,
-                observed: count(page.observed),
-                created: count(page.created),
-                updated: count(page.updated),
-                skipped: count(page.skipped),
-                feed_error: page.feed_error,
-                index_stale: page.index_stale,
-            });
+                page,
+            ));
         }
         if full {
             lock(&library.workspace)
@@ -343,7 +371,7 @@ impl Worker {
 mod tests {
     use super::*;
     use crate::channels::{
-        change, detail,
+        detail,
         tests::{open, registered},
     };
     use fermata_core::youtube::catalog::{self, Request, TransportError};
@@ -382,7 +410,7 @@ mod tests {
     }
 
     #[test]
-    fn partial_results_are_readable_during_fetch_and_paused_navigation_is_local() {
+    fn partial_results_are_readable_during_fetch() {
         let dir = tempfile::tempdir().unwrap();
         let library = open(&dir);
         let summary = registered(&library);
@@ -392,13 +420,13 @@ mod tests {
         let (waiting, ready) = mpsc::channel();
         let (release, resume) = mpsc::channel();
         let worker = runtime
-            .reserve(id, summary.sources.clone(), Refresh::Automatic)
+            .reserve(id, summary.sources.clone(), Refresh::Manual)
             .unwrap();
         let background = library.clone();
         let task =
             thread::spawn(move || worker.run(&background, &mut Listings { waiting, resume }));
         ready.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert_eq!(runtime.status().active, [id]);
+        assert_eq!(runtime.status(false, 0).active, [id]);
         assert!(!detail(&library, id).unwrap().items.is_empty());
         release.send(()).unwrap();
         task.join().unwrap();
@@ -418,14 +446,8 @@ mod tests {
                 .is_source_scanned(&summary.sources[0])
                 .unwrap()
         );
-        assert!(runtime.status().active.is_empty());
-        assert_eq!(runtime.status().discovery_requests, 4);
-        runtime.set_paused(true);
-        assert_eq!(runtime.refresh_subscribed(library.clone()).unwrap(), 0);
-        for _ in 0..2 {
-            assert!(!detail(&library, id).unwrap().items.is_empty());
-        }
-        assert_eq!(runtime.status().discovery_requests, 4);
+        assert!(runtime.status(false, 0).active.is_empty());
+        assert_eq!(runtime.status(false, 3).discovery_requests, 7);
     }
 
     #[test]
@@ -451,7 +473,7 @@ mod tests {
             assert_eq!(started["full"], true);
             assert!(events.try_recv().unwrap()["feedError"].is_string());
             assert_eq!(events.try_recv().unwrap()["state"], "failed");
-            assert!(runtime.status().active.is_empty());
+            assert!(runtime.status(false, 0).active.is_empty());
         }
     }
 
@@ -492,7 +514,7 @@ mod tests {
             .mark_source_scanned(&summary.sources[0], channels::now())
             .unwrap();
         let worker = runtime
-            .reserve(summary.id, summary.sources.clone(), Refresh::Automatic)
+            .reserve(summary.id, summary.sources.clone(), Refresh::Manual)
             .unwrap();
         worker.run(
             &library,
@@ -520,82 +542,32 @@ mod tests {
     }
 
     #[test]
-    fn pause_stops_automatic_paging_but_manual_can_complete() {
+    fn a_manual_refresh_during_a_background_poll_runs_when_the_claim_drops() {
         let dir = tempfile::tempdir().unwrap();
         let library = open(&dir);
         let summary = registered(&library);
-        let runtime = Arc::new(ChannelRuntime::default());
+        let runtime = Arc::new(ChannelRuntime::with_transport(Box::new(|| {
+            Box::new(OnFeed(|_: &str| {}))
+        })));
         let events = observe(&runtime);
-        for mode in [Refresh::Automatic, Refresh::Manual] {
-            let worker = runtime
-                .reserve(summary.id, summary.sources.clone(), mode)
-                .unwrap();
-            worker.run(&library, &mut OnFeed(|_: &str| runtime.set_paused(true)));
-            assert_eq!(
-                lock(&library.workspace)
-                    .is_source_scanned(&summary.sources[0])
-                    .unwrap(),
-                mode == Refresh::Manual
-            );
-            assert_eq!(
-                runtime.status().discovery_requests,
-                if mode == Refresh::Manual { 5 } else { 1 }
-            );
-            assert_eq!(events.try_iter().last().unwrap()["state"], "finished");
-        }
-    }
-
-    #[test]
-    fn subscribed_queue_leaves_later_channels_available_for_manual_refresh() {
-        let dir = tempfile::tempdir().unwrap();
-        let library = open(&dir);
-        let first = registered(&library);
-        let second = change(&library, |a, w| {
-            channels::register_youtube_channel(
-                a,
-                w,
-                SourceId::youtube("UC0123456789abcdefghij_2"),
-                "Other",
-                channels::now(),
-            )
-        })
-        .unwrap();
-        let runtime = Arc::new(ChannelRuntime::default());
-        let events = observe(&runtime);
-        let (waiting, ready) = mpsc::channel();
-        let (release, resume) = mpsc::channel();
-        let (queued, task) = runtime
-            .refresh_with(library.clone(), move || Listings { waiting, resume })
-            .unwrap();
-        assert_eq!(queued, 2);
-        ready.recv_timeout(Duration::from_secs(5)).unwrap();
-        let (current, later) = if first.id < second.id {
-            (first, second)
-        } else {
-            (second, first)
-        };
-        assert_eq!(runtime.status().active, [current.id]);
-        runtime.set_paused(true);
-        let manual = runtime
-            .reserve(later.id, later.sources.clone(), Refresh::Manual)
-            .unwrap();
-        manual.run(&library, &mut OnFeed(|_: &str| {}));
+        let claim = runtime.claim(&library, summary.id).unwrap();
+        assert!(runtime.claim(&library, summary.id).is_none());
         assert!(
-            lock(&library.workspace)
-                .is_source_scanned(&later.sources[0])
-                .unwrap()
+            runtime
+                .reserve(summary.id, summary.sources.clone(), Refresh::Manual)
+                .is_none()
         );
-        release.send(()).unwrap();
-        for expected in [later.id, current.id] {
-            loop {
-                let event = events.recv_timeout(Duration::from_secs(5)).unwrap();
-                if event["state"] == "finished" {
-                    assert_eq!(event["channelId"], expected.to_string());
-                    break;
-                }
-            }
+        assert!(events.try_recv().is_err());
+        drop(claim);
+        assert_eq!(
+            events.recv_timeout(Duration::from_secs(5)).unwrap()["state"],
+            "started"
+        );
+        // Without a pending refresh, a claim only releases the channel.
+        while runtime.status(false, 0).active.contains(&summary.id) {
+            thread::yield_now();
         }
-        task.unwrap().join().unwrap();
-        assert!(runtime.status().active.is_empty());
+        drop(runtime.claim(&library, summary.id).unwrap());
+        assert!(runtime.status(false, 0).active.is_empty());
     }
 }

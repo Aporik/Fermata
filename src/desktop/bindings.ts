@@ -38,9 +38,9 @@ export const commands = {
 	renameChannel: (id: ChannelId, name: string) => __TAURI_INVOKE<ChannelSummary>("rename_channel", { id, name }),
 	linkChannelSource: (id: ChannelId, source: SourceId) => __TAURI_INVOKE<ChannelSummary>("link_channel_source", { id, source }),
 	refreshChannel: (id: ChannelId, full: boolean) => __TAURI_INVOKE<null>("refresh_channel", { id, full }),
-	refreshSubscribed: () => __TAURI_INVOKE<number>("refresh_subscribed"),
-	setRefreshPaused: (paused: boolean) => __TAURI_INVOKE<boolean>("set_refresh_paused", { paused }),
 	refreshStatus: () => __TAURI_INVOKE<RefreshStatusDto>("refresh_status"),
+	/**  Turns background polling on or off, and returns the new state. A fresh Workspace starts off. */
+	setAutomation: (on: boolean) => __TAURI_INVOKE<boolean>("set_automation", { on }),
 	subscribeChannelEvents: (onEvent: Channel<ScanEventDto>) => __TAURI_INVOKE<null>("subscribe_channel_events", { onEvent }),
 	/**  The open Archive, or why none is open. */
 	archiveStatus: () => __TAURI_INVOKE<ArchiveStatus>("archive_status"),
@@ -57,22 +57,22 @@ export const commands = {
 	 */
 	clearStaging: (names: string[]) => __TAURI_INVOKE<ArchiveStatus>("clear_staging", { names }),
 	/**
-	 *  Starts saving an item, then its chat replay when it has one. Its states arrive on every
-	 *  subscriber, ending with `done`, `cancelled`, or `failed`. A save that fails as outdated after
-	 *  a newer yt-dlp arrives tries once more with it before it reports.
+	 *  Queues a save of an item, then of its chat replay when it has one. Its states arrive on
+	 *  every subscriber, ending with `done`, `cancelled`, or `failed`, and `retrying` between
+	 *  attempts.
 	 */
 	saveItem: (item: ItemId, quality: QualityDto) => __TAURI_INVOKE<null>("save_item", { item, quality }),
 	/**
-	 *  Starts saving an item's full chat replay beside its earlier chat files, with the same states
-	 *  as [`save_item`].
+	 *  Queues a save of an item's full chat replay beside its earlier chat files, with the same
+	 *  states as [`save_item`].
 	 */
 	saveChat: (item: ItemId) => __TAURI_INVOKE<null>("save_chat", { item }),
 	/**
-	 *  Stops a running save and removes its unpublished files. A version that was already saved
-	 *  stays when its chat replay is cancelled.
+	 *  Stops the queued or running saves of an item, of its media and of its chat replay. Their
+	 *  unpublished files are removed. A version that was already saved stays.
 	 */
 	cancelSave: (item: ItemId) => __TAURI_INVOKE<null>("cancel_save", { item }),
-	/**  The last state of every running save. */
+	/**  The last state of every queued, waiting, and running save. */
 	runningSaves: () => __TAURI_INVOKE<DownloadEventDto[]>("running_saves"),
 	subscribeDownloadEvents: (onEvent: Channel<DownloadEventDto>) => __TAURI_INVOKE<null>("subscribe_download_events", { onEvent }),
 	ytDlpStatus: () => __TAURI_INVOKE<YtDlpStatus>("yt_dlp_status"),
@@ -171,17 +171,13 @@ export type DownloadEventDto = {
 	status: DownloadStatusDto,
 };
 
-export type DownloadFailureDto = "missingTool" | "notYoutube" | "alreadySaving" | "notReady" | "limited" | "signInRequired" | "unavailable" | "formatUnavailable" | "outdated" | "mergeFailed" | "transient" | "noMedia" | "storage" | 
-/**  The video has no chat replay now. */
-"noChatReplay" | 
-/**  YouTube refused a chat replay token. A retry starts over. */
-"chatRejected" | "chatLimited" | "chatNetwork" | 
-/**  YouTube's chat replay no longer offers what Fermata reads, such as the full view. */
-"chatChanged";
-
-export type DownloadStatusDto = { state: "preparing" } | { state: "downloading"; part: PartDto; received: number; size: number | null } | { state: "processing" } | { state: "publishing" } | 
+export type DownloadStatusDto = 
+/**  Waits for its turn. */
+{ state: "queued" } | 
+/**  Failed, and runs again at `at` (RFC 3339), or when the account changes if `at` is null. */
+{ state: "retrying"; reason: FailureReason; detail: string; at: string | null } | { state: "preparing" } | { state: "downloading"; part: PartDto; received: number; size: number | null } | { state: "processing" } | { state: "publishing" } | 
 /**  The new version joined the item, and its chat replay comes next. */
-{ state: "mediaSaved" } | { state: "done" } | { state: "cancelled" } | { state: "failed"; reason: DownloadFailureDto; detail: string };
+{ state: "mediaSaved" } | { state: "done" } | { state: "cancelled" } | { state: "failed"; reason: FailureReason; detail: string };
 
 /**  Names an entry within one plan. Moving the entry keeps it. */
 export type EntryId = number;
@@ -196,6 +192,18 @@ export type ExistingOwnerDto = {
 	id: ChannelId,
 	name: string,
 };
+
+/**
+ *  Why a save failed, precisely enough to tell the person. The queue's retry limits group these
+ *  into [`queue::Failure`](crate::queue::Failure)s.
+ */
+export type FailureReason = "missingTool" | "notYoutube" | "alreadySaving" | "notReady" | "limited" | "signInRequired" | "unavailable" | "formatUnavailable" | "outdated" | "mergeFailed" | "transient" | "noMedia" | "storage" | 
+/**  The video has no chat replay now. */
+"noChatReplay" | 
+/**  YouTube refused a chat replay token. A retry starts over. */
+"chatRejected" | "chatLimited" | "chatNetwork" | 
+/**  YouTube's chat replay no longer offers what Fermata reads, such as the full view. */
+"chatChanged";
 
 /**  What planning found, reported as soon as it is known. */
 export type Found = { kind: "entry"; target: Target; entry: PlanEntry } | { kind: "orphan"; sidecar: Sidecar };
@@ -345,7 +353,9 @@ export type QualityDto = { kind: "best" } |
 { kind: "height"; height: number } | { kind: "audio" };
 
 export type RefreshStatusDto = {
-	paused: boolean,
+	/**  Background polling and automatic queueing are on. */
+	automation: boolean,
+	/**  Requests sent by manual refreshes and background polling since launch. */
 	discoveryRequests: number,
 	active: ChannelId[],
 };
@@ -357,7 +367,9 @@ export type Refusal = {
 	detail: string,
 };
 
-export type ScanEventDto = { state: "started"; channelId: ChannelId; source: SourceId; full: boolean } | { state: "progress"; channelId: ChannelId; source: SourceId; pages: number; observed: number; created: number; updated: number; skipped: number; feedError: string | null; indexStale: boolean } | { state: "finished"; continuing: boolean; channelId: ChannelId; source: SourceId } | { state: "failed"; continuing: boolean; channelId: ChannelId; source: SourceId; error: string };
+export type ScanEventDto = { state: "started"; channelId: ChannelId; source: SourceId; full: boolean } | { state: "progress"; channelId: ChannelId; source: SourceId; pages: number; observed: number; created: number; updated: number; skipped: number; feedError: string | null; indexStale: boolean } | { state: "finished"; continuing: boolean; channelId: ChannelId; source: SourceId } | { state: "failed"; continuing: boolean; channelId: ChannelId; source: SourceId; error: string } | 
+/**  A background poll added or changed items of the channel. */
+{ state: "discovered"; channelId: ChannelId; source: SourceId };
 
 /**  A file that belongs to a media file because it shares the media file's stem. */
 export type Sidecar = {

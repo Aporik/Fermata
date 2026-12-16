@@ -69,6 +69,7 @@ mod tests {
             published,
             duration: None,
             thumbnails: Vec::new(),
+            broadcast: None,
             seen: at("2026-12-01T00:00:00Z"),
         }
     }

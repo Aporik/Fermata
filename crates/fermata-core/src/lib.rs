@@ -2,10 +2,13 @@
 
 pub mod archive;
 pub mod channels;
+pub mod discovery;
 pub mod import;
 pub mod index;
 pub mod library;
+pub mod monitor;
 mod process;
+pub mod queue;
 pub mod youtube;
 
 use serde::{Deserialize, Serialize};
@@ -16,6 +19,13 @@ pub(crate) fn test_tools() -> std::path::PathBuf {
     std::env::var_os("FERMATA_TOOLS")
         .expect("run tests through mise, which sets FERMATA_TOOLS")
         .into()
+}
+
+/// FNV-1a, which spreads polls and retries the same way on every run.
+pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

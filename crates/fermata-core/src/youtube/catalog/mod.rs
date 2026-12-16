@@ -17,6 +17,7 @@ use std::mem;
 use jiff::Timestamp;
 
 use crate::archive::{self, Archive, ChannelId, Item, Published, Saved, SourceId};
+use crate::discovery::Sighting;
 use crate::index::Workspace;
 
 pub use http::Http;
@@ -59,6 +60,12 @@ pub trait Transport {
     fn send(&mut self, request: &Request) -> Result<String, TransportError>;
 }
 
+impl<T: Transport + ?Sized> Transport for Box<T> {
+    fn send(&mut self, request: &Request) -> Result<String, TransportError> {
+        (**self).send(request)
+    }
+}
+
 /// One video as a listing showed it. Absent fields say nothing about the stored item.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Observation {
@@ -70,7 +77,16 @@ pub(crate) struct Observation {
     pub duration: Option<u32>,
     /// Canonical URLs.
     pub thumbnails: Vec<String>,
+    /// Set only by a listing that shows broadcast state.
+    pub broadcast: Option<Broadcast>,
     pub seen: Timestamp,
+}
+
+/// A stream that has not ended, as a tab listing showed it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Broadcast {
+    Live,
+    Upcoming { scheduled: Option<Timestamp> },
 }
 
 #[derive(Debug, Default)]
@@ -91,7 +107,14 @@ pub struct Page {
     pub index_stale: bool,
     /// The feed could not be read. The scan goes on with the tabs.
     pub feed_error: Option<String>,
+    /// Video IDs in the order the response listed them.
+    pub videos: Vec<String>,
 }
+
+/// YouTube refused a request with HTTP 429 or 403, which a bot check also answers.
+#[derive(Debug, thiserror::Error)]
+#[error("YouTube limited requests (HTTP {0})")]
+pub struct Throttled(pub u16);
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -104,9 +127,18 @@ pub enum Error {
     Response { request: Request, reason: String },
     #[error(transparent)]
     Archive(#[from] archive::Error),
+    #[error(transparent)]
+    Workspace(#[from] crate::index::Error),
 }
 
-#[derive(Debug)]
+impl Error {
+    /// Whether the transport reported [`Throttled`].
+    pub fn is_throttled(&self) -> bool {
+        matches!(self, Self::Transport { source, .. } if source.is::<Throttled>())
+    }
+}
+
+#[derive(Clone, Debug)]
 enum State {
     Rss,
     BrowseFirst {
@@ -122,8 +154,14 @@ enum State {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScanMode {
+    /// The feed, then every tab to its end.
     Full,
+    /// The feed, then each tab until a page lists a video it already listed.
     Recent,
+    /// Only the feed. A failed feed fails the scan.
+    Feed,
+    /// Only the first page of the Live tab.
+    Live,
 }
 
 #[derive(Debug)]
@@ -142,10 +180,24 @@ pub struct FetchedStep {
 
 impl PreparedStep {
     pub fn fetch(self, transport: &mut impl Transport) -> Result<FetchedStep, Error> {
-        let (listing, feed_error) = match fetch(transport, &self.request) {
+        self.fetch_at(transport, Timestamp::now())
+    }
+
+    /// Fetches as if the listing were read at `seen`.
+    pub fn fetch_at(
+        self,
+        transport: &mut impl Transport,
+        seen: Timestamp,
+    ) -> Result<FetchedStep, Error> {
+        let (listing, feed_error) = match fetch(transport, &self.request, seen) {
             Ok(listing) => (listing, None),
-            // The feed fails often on its own, and the Videos tab lists recent uploads too.
-            Err(error) if matches!(self.state, State::Rss) => {
+            // The feed fails often on its own, and the Videos tab lists recent uploads too. A
+            // limit holds back the tabs as well.
+            Err(error)
+                if matches!(self.state, State::Rss)
+                    && self.target.mode != ScanMode::Feed
+                    && !error.is_throttled() =>
+            {
                 (Listing::default(), Some(error.to_string()))
             }
             Err(error) => return Err(error),
@@ -168,7 +220,7 @@ struct Target {
 
 /// Scans one YouTube channel into the Fermata channel `owner`. An error after the feed ends the
 /// scan, and everything saved before it stays.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Scan {
     target: Target,
     state: Option<State>,
@@ -186,7 +238,10 @@ impl Scan {
                 owner,
                 source: channel.clone(),
             },
-            state: Some(State::Rss),
+            state: Some(match mode {
+                ScanMode::Live => State::BrowseFirst { tab: Tab::Live },
+                ScanMode::Full | ScanMode::Recent | ScanMode::Feed => State::Rss,
+            }),
         }
     }
 
@@ -207,6 +262,11 @@ impl Scan {
         let (page, next) = prepared.fetch(transport)?.commit(archive, workspace)?;
         *self = next;
         Ok(Some(page))
+    }
+
+    /// Whether the scan has sent its last request.
+    pub fn is_done(&self) -> bool {
+        self.state.is_none()
     }
 
     /// Transfers the scan state to the request. Only a successful commit resumes the scan.
@@ -254,15 +314,11 @@ impl FetchedStep {
         let channel = target.channel(archive)?;
         let (tab, mut prefix, mut seen_tokens) = match state {
             State::Rss => {
-                let mut page = target.save(&listing.observations, archive, workspace)?;
+                let mut page = target.save(&listing.observations, false, archive, workspace)?;
                 page.feed_error = feed_error;
-                return Ok((
-                    page,
-                    Scan {
-                        target,
-                        state: Some(State::BrowseFirst { tab: Tab::Videos }),
-                    },
-                ));
+                let state = (target.mode != ScanMode::Feed)
+                    .then_some(State::BrowseFirst { tab: Tab::Videos });
+                return Ok((page, Scan { target, state }));
             }
             State::BrowseFirst { tab } => (
                 tab,
@@ -281,9 +337,10 @@ impl FetchedStep {
         };
         prefix.extend(listing.observations.iter().map(|o| o.video.id.as_str()));
         let mut listing = listing;
-        if target.mode == ScanMode::Recent
-            && (prefix.original.is_empty()
-                || prefix.original.iter().any(|id| prefix.seen.contains(id)))
+        if target.mode == ScanMode::Live
+            || target.mode == ScanMode::Recent
+                && (prefix.original.is_empty()
+                    || prefix.original.iter().any(|id| prefix.seen.contains(id)))
         {
             listing.next = None;
         }
@@ -297,7 +354,7 @@ impl FetchedStep {
         }
         let videos = prefix.merged();
         let changed = videos != channel.record.order(&target.source, tab);
-        let mut page = target.save(&listing.observations, archive, workspace)?;
+        let mut page = target.save(&listing.observations, true, archive, workspace)?;
         if changed {
             let saved = archive.update_channel(target.owner, workspace, |channel| {
                 channel.set_order(target.source.clone(), tab, videos);
@@ -311,6 +368,7 @@ impl FetchedStep {
                 prefix,
                 seen_tokens,
             }),
+            _ if target.mode == ScanMode::Live => None,
             _ => browse::following(tab).map(|tab| State::BrowseFirst { tab }),
         };
         Ok((page, Scan { target, state }))
@@ -328,23 +386,29 @@ impl Target {
         Ok(channel)
     }
 
+    /// Saves what a listing showed. `tabs` says the listing shows broadcast state.
     fn save(
         &self,
         observations: &[Observation],
+        tabs: bool,
         archive: &mut Archive,
         workspace: &mut Workspace,
     ) -> Result<Page, Error> {
         let mut page = Page {
             observed: observations.len(),
+            videos: observations.iter().map(|o| o.video.id.clone()).collect(),
             ..Page::default()
         };
+        let listing = workspace.listing(self.owner, &self.source)?;
         for seen in observations {
-            let saved = match archive.catalog().item_by_source(&seen.video) {
+            let id = match archive.catalog().item_by_source(&seen.video) {
                 None => {
                     let mut item = Item::new("", Some(seen.video.clone()));
                     merge(&mut item, seen);
                     page.created += 1;
-                    archive.create_item(self.owner, &item, None, &[], workspace)?
+                    let saved = archive.create_item(self.owner, &item, None, &[], workspace)?;
+                    page.index_stale = matches!(saved, Saved::IndexStale(_));
+                    item.id()
                 }
                 Some(id) => match archive.catalog().items.get(&id) {
                     None => {
@@ -354,22 +418,31 @@ impl Target {
                     Some(entry) => {
                         let mut candidate = entry.record.clone();
                         merge(&mut candidate, seen);
-                        if candidate == entry.record {
-                            continue;
+                        if candidate != entry.record {
+                            page.updated += 1;
+                            let saved = archive
+                                .update_item(id, None, &[], workspace, |item| merge(item, seen))?;
+                            page.index_stale = matches!(saved, Saved::IndexStale(_));
                         }
-                        page.updated += 1;
-                        archive.update_item(id, None, &[], workspace, |item| merge(item, seen))?
+                        id
                     }
                 },
             };
-            page.index_stale = matches!(saved, Saved::IndexStale(_));
+            if let Some(listing) = &listing {
+                let sighting = Sighting {
+                    published: seen.published.clone(),
+                    broadcast: tabs.then_some(seen.broadcast),
+                    seen: seen.seen,
+                };
+                workspace.record_discovery(listing, id, &sighting)?;
+            }
         }
         Ok(page)
     }
 }
 
 /// Recompute against the pre-scan list so page boundaries never change anchors.
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 struct Prefix {
     original: Vec<String>,
     seen: HashSet<String>,
@@ -414,7 +487,11 @@ impl Prefix {
     }
 }
 
-fn fetch(transport: &mut impl Transport, request: &Request) -> Result<Listing, Error> {
+fn fetch(
+    transport: &mut impl Transport,
+    request: &Request,
+    seen: Timestamp,
+) -> Result<Listing, Error> {
     let body = match transport.send(request) {
         Ok(body) => body,
         Err(source) => {
@@ -424,7 +501,6 @@ fn fetch(transport: &mut impl Transport, request: &Request) -> Result<Listing, E
             });
         }
     };
-    let seen = Timestamp::now();
     let parsed = match request {
         Request::Rss { .. } => rss::parse(&body, seen),
         Request::BrowseFirst { tab, .. } => browse::first(&body, *tab, seen),

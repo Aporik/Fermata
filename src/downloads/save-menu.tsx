@@ -23,27 +23,27 @@ export function SaveMenuItems(props: {
   onSaveChat: () => void;
   onCancel: () => void;
 }) {
+  const saves = () => (
+    <>
+      <MenuSub icon="download" label="저장">
+        <For each={qualities}>
+          {(option) => (
+            <MenuItem icon={option.icon} onSelect={() => props.onSave(option.quality)}>
+              {option.label}
+            </MenuItem>
+          )}
+        </For>
+      </MenuSub>
+      {/* Keeps every earlier chat file, including the Top chat that R1 saved. */}
+      <MenuItem icon="comment" onSelect={() => props.onSaveChat()}>
+        전체 채팅 저장
+      </MenuItem>
+    </>
+  );
   return (
-    <Show
-      when={isRunning(props.status)}
-      fallback={
-        <>
-          <MenuSub icon="download" label="저장">
-            <For each={qualities}>
-              {(option) => (
-                <MenuItem icon={option.icon} onSelect={() => props.onSave(option.quality)}>
-                  {option.label}
-                </MenuItem>
-              )}
-            </For>
-          </MenuSub>
-          {/* Keeps every earlier chat file, including the Top chat that R1 saved. */}
-          <MenuItem icon="comment" onSelect={() => props.onSaveChat()}>
-            전체 채팅 저장
-          </MenuItem>
-        </>
-      }
-    >
+    <Show when={isRunning(props.status)} fallback={saves()}>
+      {/* Saving by hand runs a waiting retry now. */}
+      <Show when={props.status?.state === "retrying" && props.status.at !== null}>{saves()}</Show>
       {/* Publishing moves files into the Archive and cannot stop halfway. */}
       <MenuItem
         icon="close"

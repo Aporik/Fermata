@@ -1,0 +1,268 @@
+//! Polling and the job queue, which keep running while an Archive is open.
+//!
+//! One thread steps the [`Monitor`] while automation is on. Another runs queued jobs one at a
+//! time whether automation is on or not, since the person queued them. Both share one backoff,
+//! the anonymous context's.
+
+use std::mem;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use fermata_core::monitor::{Mode, Monitor};
+use fermata_core::queue::{self, NoAccount, Outcome};
+use fermata_core::youtube::Backoff;
+use fermata_core::youtube::catalog::Http;
+use jiff::{SignedDuration, Timestamp};
+use tauri::{AppHandle, Manager, State};
+
+use crate::channels::{ChannelRuntime, ScanEventDto};
+use crate::media::{Library, lock};
+use crate::tools::YtDlp;
+use crate::youtube::download::Downloads;
+
+/// The Workspace setting that holds whether automation is on: `on`, or anything else for off.
+const AUTOMATION: &str = "automation";
+/// A step that wakes this much later than planned slept through it, so every source catches up.
+const SLEPT: SignedDuration = SignedDuration::from_mins(2);
+/// How long a thread waits after a Workspace error before it tries again.
+const RETRY: SignedDuration = SignedDuration::from_mins(1);
+/// The longest single wait, so time asleep, which a wait may not count, delays nothing long.
+const LONGEST_WAIT: Duration = Duration::from_secs(60);
+
+#[derive(Default)]
+pub struct Background {
+    state: Mutex<Shared>,
+    changed: Condvar,
+    backoff: Mutex<Backoff>,
+    /// Background requests sent since launch.
+    requests: AtomicU64,
+    /// The app is quitting, so a cancelled job stays queued.
+    stopping: AtomicBool,
+    jobs: Mutex<Option<JoinHandle<()>>>,
+}
+
+#[derive(Default)]
+struct Shared {
+    library: Option<Arc<Library>>,
+    automation: bool,
+    mode: Mode,
+    /// Changes with every change above, so a waiting thread looks again.
+    generation: u64,
+}
+
+impl Background {
+    /// Starts both threads for `library`, the Archive this run opened.
+    pub fn start(app: &AppHandle, library: Arc<Library>) {
+        let background = app.state::<Arc<Self>>().inner().clone();
+        let automation = lock(&library.workspace)
+            .setting(AUTOMATION)
+            .ok()
+            .flatten()
+            .is_some_and(|value| value == "on");
+        if let Err(error) = queue::recover(&mut lock(&library.workspace), Timestamp::now()) {
+            eprintln!("queue: {error}");
+        }
+        background.change(|state| {
+            state.library = Some(library);
+            state.automation = automation;
+        });
+        let runtime = app.state::<Arc<ChannelRuntime>>().inner().clone();
+        let monitor = background.clone();
+        thread::spawn(move || monitor.poll(&runtime));
+        let downloads = app.state::<Arc<Downloads>>().inner().clone();
+        let yt_dlp = app.state::<Arc<YtDlp>>().inner().clone();
+        let jobs = background.clone();
+        *lock(&background.jobs) = Some(thread::spawn(move || jobs.run_jobs(&downloads, &yt_dlp)));
+    }
+
+    pub fn automation(&self) -> bool {
+        lock(&self.state).automation
+    }
+
+    pub fn requests(&self) -> u64 {
+        self.requests.load(Ordering::Relaxed)
+    }
+
+    fn is_stopping(&self) -> bool {
+        self.stopping.load(Ordering::Relaxed)
+    }
+
+    /// Stops claiming jobs. A job that quitting cancels stays queued for the next launch. Call
+    /// [`Self::join`] after cancelling the running save.
+    #[cfg_attr(test, expect(dead_code, reason = "only the app calls it"))]
+    pub fn stop(&self) {
+        self.stopping.store(true, Ordering::Relaxed);
+        self.wake();
+    }
+
+    /// Waits until the queue has recorded how the running job ended.
+    #[cfg_attr(test, expect(dead_code, reason = "only the app calls it"))]
+    pub fn join(&self) {
+        let jobs = lock(&self.jobs).take();
+        if let Some(jobs) = jobs {
+            let _ = jobs.join();
+        }
+    }
+
+    /// Makes both threads look again, such as after a subscription or a new job.
+    pub fn wake(&self) {
+        self.change(|_| {});
+    }
+
+    fn change(&self, update: impl FnOnce(&mut Shared)) {
+        let mut state = lock(&self.state);
+        update(&mut state);
+        state.generation += 1;
+        self.changed.notify_all();
+    }
+
+    /// Waits until `until` or until something changes after `seen`.
+    fn wait(&self, seen: u64, until: Option<Timestamp>) {
+        let mut state = lock(&self.state);
+        while state.generation == seen {
+            let timeout = match until {
+                None => LONGEST_WAIT,
+                Some(until) => match Timestamp::now().duration_until(until) {
+                    left if left.is_positive() => Duration::try_from(left)
+                        .unwrap_or_default()
+                        .min(LONGEST_WAIT),
+                    _ => return,
+                },
+            };
+            state = self
+                .changed
+                .wait_timeout(state, timeout)
+                .expect("mutex poisoned")
+                .0;
+        }
+    }
+
+    fn snapshot(&self) -> (MutexGuard<'_, Shared>, u64) {
+        let state = lock(&self.state);
+        let generation = state.generation;
+        (state, generation)
+    }
+
+    fn poll(&self, runtime: &Arc<ChannelRuntime>) {
+        let mut transport = Http::default();
+        let mut monitor: Option<Monitor> = None;
+        let mut planned: Option<Timestamp> = None;
+        let mut paused = false;
+        loop {
+            let (state, generation) = self.snapshot();
+            let library = state.library.clone().filter(|_| state.automation);
+            let mode = state.mode;
+            drop(state);
+            let Some(library) = library else {
+                // Turning automation on again polls each source once.
+                paused = true;
+                self.wait(generation, None);
+                continue;
+            };
+            let now = Timestamp::now();
+            let monitor = monitor.get_or_insert_with(|| Monitor::new(mode));
+            if monitor.mode() != mode {
+                monitor.set_mode(mode, now);
+            }
+            if mem::take(&mut paused) || planned.is_some_and(|planned| planned + SLEPT < now) {
+                monitor.catch_up(now);
+            }
+            let stepped = monitor.step(
+                now,
+                &mut transport,
+                &library.archive,
+                &library.workspace,
+                &self.backoff,
+                |id| runtime.claim(&library, id),
+            );
+            if let Some(ran) = stepped.ran {
+                self.requests.fetch_add(1, Ordering::Relaxed);
+                if ran.page.is_some_and(|page| page.created + page.updated > 0) {
+                    runtime.emit(ScanEventDto::Discovered {
+                        channel_id: ran.channel,
+                        source: ran.source,
+                    });
+                }
+            }
+            if let Some(error) = stepped.error {
+                eprintln!("monitor: {error}");
+            }
+            planned = stepped.wake;
+            self.wait(generation, stepped.wake);
+        }
+    }
+
+    /// Runs due jobs one at a time. When the yt-dlp that saves run changes, every job that last
+    /// failed as outdated gets its extra attempt.
+    fn run_jobs(&self, downloads: &Arc<Downloads>, yt_dlp: &Arc<YtDlp>) {
+        let resolved = || yt_dlp.resolve().map(|used| used.path.clone());
+        let mut tool: Option<PathBuf> = resolved();
+        while !self.is_stopping() {
+            let (state, generation) = self.snapshot();
+            let library = state.library.clone();
+            drop(state);
+            let Some(library) = library else {
+                self.wait(generation, None);
+                continue;
+            };
+            let current = resolved();
+            if current != tool {
+                tool = current;
+                if let Err(error) =
+                    queue::tool_updated(&mut lock(&library.workspace), Timestamp::now())
+                {
+                    eprintln!("queue: {error}");
+                }
+            }
+            let next = queue::run_next(
+                &library.workspace,
+                &self.backoff,
+                &NoAccount,
+                Timestamp::now,
+                |job| {
+                    downloads
+                        .run(&library, yt_dlp, job)
+                        .filter(|outcome| *outcome != Outcome::Cancelled || !self.is_stopping())
+                },
+            );
+            match next {
+                Ok(queue::Next::Ran(job)) => downloads.ended(&library.workspace, job),
+                Ok(queue::Next::Abandoned(_)) => {}
+                Ok(queue::Next::At(at)) => self.wait(generation, Some(at)),
+                Ok(queue::Next::Idle) => self.wait(generation, None),
+                Err(error) => {
+                    eprintln!("queue: {error}");
+                    self.wait(generation, Some(Timestamp::now() + RETRY));
+                }
+            }
+        }
+    }
+
+    fn set_automation(&self, on: bool) -> Result<(), String> {
+        let library = lock(&self.state)
+            .library
+            .clone()
+            .ok_or("no Archive is open")?;
+        lock(&library.workspace)
+            .set_setting(AUTOMATION, if on { "on" } else { "off" })
+            .map_err(|error| error.to_string())?;
+        self.change(|state| state.automation = on);
+        Ok(())
+    }
+}
+
+/// Turns background polling on or off, and returns the new state. A fresh Workspace starts off.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_automation(
+    on: bool,
+    background: State<'_, Arc<Background>>,
+) -> Result<bool, String> {
+    let background = background.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || background.set_automation(on).map(|()| on))
+        .await
+        .map_err(|error| error.to_string())?
+}

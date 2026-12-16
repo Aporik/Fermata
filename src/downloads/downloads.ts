@@ -38,7 +38,7 @@ export function createDownloads(options: {
     };
   });
   function start(item: ItemId, run: (source: DownloadsSource) => Promise<void>) {
-    receive({ item, status: { state: "preparing" } });
+    receive({ item, status: { state: "queued" } });
     run(options.source()).catch((error: unknown) =>
       receive({ item, status: { state: "failed", reason: "storage", detail: String(error) } }),
     );

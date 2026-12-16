@@ -161,6 +161,14 @@ impl Fixture {
     }
 }
 
+/// The counts of a page, without the video IDs it listed.
+fn counts(page: Page) -> Page {
+    Page {
+        videos: Vec::new(),
+        ..page
+    }
+}
+
 fn page(created: usize, updated: usize, observed: usize) -> Page {
     Page {
         observed,
@@ -177,7 +185,7 @@ fn recent_items_are_indexed_before_the_historical_scan_ends() {
     let mut scan = Scan::new(fixture.owner, &SourceId::youtube(CHANNEL));
 
     let first = scan.step(&mut upstream, &mut fixture.archive, &mut fixture.workspace);
-    assert_eq!(first.unwrap(), Some(page(2, 0, 2)));
+    assert_eq!(first.unwrap().map(counts), Some(page(2, 0, 2)));
     let indexed = fixture.workspace.items().unwrap();
     assert_eq!(
         indexed[&fixture.id("vid-recent1")],
@@ -190,7 +198,7 @@ fn recent_items_are_indexed_before_the_historical_scan_ends() {
         .step(&mut upstream, &mut fixture.archive, &mut fixture.workspace)
         .unwrap()
     {
-        pages.push(page);
+        pages.push(counts(page));
     }
     // Pages overlap with the feed and with each other. Each video still has one item.
     assert_eq!(

@@ -1,0 +1,297 @@
+//! The monitor against a fake YouTube and a fake clock.
+
+use jiff::SignedDuration;
+use serde_json::{Value, json};
+
+use super::*;
+use crate::channels;
+use crate::discovery::Class;
+use crate::youtube::catalog::{Request, Throttled, TransportError};
+
+/// A channel whose listings the test changes between steps.
+#[derive(Default)]
+struct FakeYoutube {
+    /// Video IDs with exact times, newest first.
+    feed: Vec<(&'static str, &'static str)>,
+    /// Video IDs with relative dates.
+    videos: Vec<(&'static str, &'static str)>,
+    /// Video IDs with a badge and a metadata line.
+    live: Vec<(&'static str, &'static str, &'static str)>,
+    /// Requests to refuse with HTTP 429.
+    throttle: usize,
+    sent: Vec<Request>,
+}
+
+impl Transport for FakeYoutube {
+    fn send(&mut self, request: &Request) -> Result<String, TransportError> {
+        self.sent.push(request.clone());
+        if self.throttle > 0 {
+            self.throttle -= 1;
+            return Err(Throttled(429).into());
+        }
+        Ok(match request {
+            Request::Rss { .. } => feed(&self.feed),
+            Request::BrowseFirst { tab, .. } => {
+                let items: Vec<Value> = match tab {
+                    Tab::Videos => self
+                        .videos
+                        .iter()
+                        .map(|(id, ago)| lockup(id, "10:00", ago))
+                        .collect(),
+                    Tab::Shorts => Vec::new(),
+                    Tab::Live => self
+                        .live
+                        .iter()
+                        .map(|(id, badge, meta)| lockup(id, badge, meta))
+                        .collect(),
+                };
+                let path = match tab {
+                    Tab::Videos => "videos",
+                    Tab::Shorts => "shorts",
+                    Tab::Live => "streams",
+                };
+                json!({"contents": {"twoColumnBrowseResultsRenderer": {"tabs": [{"tabRenderer": {
+                    "selected": true,
+                    "endpoint": {"commandMetadata": {"webCommandMetadata": {"url": format!("/@fake/{path}")}}},
+                    "content": {"richGridRenderer": {"contents": items}}
+                }}]}}})
+                .to_string()
+            }
+            Request::BrowseNext { .. } => return Err("the fake lists one page".into()),
+        })
+    }
+}
+
+fn lockup(id: &str, badge: &str, meta: &str) -> Value {
+    json!({"richItemRenderer": {"content": {"lockupViewModel": {
+        "contentId": id,
+        "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+        "contentImage": {"thumbnailViewModel": {"overlays": [{"thumbnailBottomOverlayViewModel": {
+            "badges": [{"thumbnailBadgeViewModel": {"text": badge}}]
+        }}]}},
+        "metadata": {"lockupMetadataViewModel": {
+            "title": {"content": id},
+            "metadata": {"contentMetadataViewModel": {"metadataRows": [
+                {"metadataParts": [{"text": {"content": meta}}]}
+            ]}}
+        }}
+    }}}})
+}
+
+fn feed(entries: &[(&str, &str)]) -> String {
+    let entries: String = entries
+        .iter()
+        .map(|(id, at)| {
+            format!(
+                "<entry><yt:videoId>{id}</yt:videoId><title>{id}</title>\
+                 <published>{at}</published></entry>"
+            )
+        })
+        .collect();
+    format!(
+        r#"<feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015">{entries}</feed>"#
+    )
+}
+
+fn start() -> Timestamp {
+    "2030-01-01T00:00:00Z".parse().unwrap()
+}
+
+fn hours(n: i64) -> SignedDuration {
+    SignedDuration::from_hours(n)
+}
+
+struct Harness {
+    archive: Mutex<Archive>,
+    workspace: Mutex<Workspace>,
+    backoff: Mutex<Backoff>,
+    youtube: FakeYoutube,
+    monitor: Monitor,
+    now: Timestamp,
+    /// When each request was sent.
+    sent: Vec<Timestamp>,
+    /// Last, so the files inside close before it goes.
+    _dir: tempfile::TempDir,
+}
+
+impl Harness {
+    /// A channel subscribed at [`start`], whose first full scan has not run.
+    fn new(youtube: FakeYoutube) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let mut archive = Archive::create(dir.path().join("archive")).unwrap();
+        let mut workspace = Workspace::open(dir.path().join("workspace.db")).unwrap();
+        channels::register_youtube_channel(
+            &mut archive,
+            &mut workspace,
+            SourceId::youtube("UCfakefakefakefakefake00"),
+            "Fake",
+            start(),
+        )
+        .unwrap();
+        Self {
+            _dir: dir,
+            archive: Mutex::new(archive),
+            workspace: Mutex::new(workspace),
+            backoff: Mutex::default(),
+            youtube,
+            monitor: Monitor::new(Mode::Foreground),
+            now: start(),
+            sent: Vec::new(),
+        }
+    }
+
+    fn run(&mut self, until: Timestamp) {
+        while self.now < until {
+            let before = self.youtube.sent.len();
+            let next = self.monitor.step(
+                self.now,
+                &mut self.youtube,
+                &self.archive,
+                &self.workspace,
+                &self.backoff,
+                |_| Some(()),
+            );
+            if self.youtube.sent.len() > before {
+                self.sent.push(self.now);
+            }
+            match next.wake {
+                Some(at) => self.now = self.now.max(at),
+                None => break,
+            }
+        }
+    }
+
+    fn class(&self, video: &str) -> Option<Class> {
+        let archive = lock(&self.archive);
+        let item = archive
+            .catalog()
+            .item_by_source(&SourceId::youtube(video))?;
+        lock(&self.workspace)
+            .discovery(item)
+            .unwrap()
+            .map(|discovery| discovery.class)
+    }
+
+    fn browsed(&self, from: usize) -> usize {
+        self.youtube.sent[from..]
+            .iter()
+            .filter(|request| {
+                matches!(
+                    request,
+                    Request::BrowseFirst {
+                        tab: Tab::Videos,
+                        ..
+                    }
+                )
+            })
+            .count()
+    }
+}
+
+fn subscribed_channel() -> FakeYoutube {
+    FakeYoutube {
+        feed: vec![("old1", "2029-06-01T00:00:00Z")],
+        videos: vec![("old1", "7 months ago")],
+        live: vec![("frame1", "Upcoming", "Scheduled for 3/14/30, 10:00 PM")],
+        ..FakeYoutube::default()
+    }
+}
+
+#[test]
+fn items_are_new_by_publication_and_airing_never_by_late_discovery() {
+    let mut harness = Harness::new(subscribed_channel());
+    // An upload lands while the first full scan runs.
+    harness
+        .youtube
+        .feed
+        .insert(0, ("during", "2030-01-01T00:00:10Z"));
+    harness.run(start() + hours(1));
+    assert!(
+        lock(&harness.workspace)
+            .is_source_scanned(&SourceId::youtube("UCfakefakefakefakefake00"))
+            .unwrap()
+    );
+    assert_eq!(harness.class("old1"), Some(Class::Baseline));
+    assert_eq!(harness.class("frame1"), Some(Class::Baseline));
+    assert_eq!(harness.class("during"), Some(Class::New));
+
+    harness
+        .youtube
+        .feed
+        .insert(0, ("upload", "2030-01-01T01:30:00Z"));
+    harness
+        .youtube
+        .live
+        .insert(0, ("surprise", "LIVE", "120 watching"));
+    harness.youtube.videos.push(("older", "3 years ago"));
+    harness.run(start() + hours(26));
+    assert_eq!(harness.class("upload"), Some(Class::New));
+    assert_eq!(harness.class("surprise"), Some(Class::New));
+    // The daily recent scan finds an old video, which stays old.
+    assert_eq!(harness.class("older"), Some(Class::Seen));
+    assert_eq!(harness.class("frame1"), Some(Class::Baseline));
+}
+
+#[test]
+fn a_day_of_polling_stays_within_the_foreground_budget() {
+    let mut harness = Harness::new(subscribed_channel());
+    harness.run(start() + hours(25));
+    let day: Vec<_> = harness
+        .sent
+        .iter()
+        .filter(|at| **at >= start() + hours(1))
+        .collect();
+    // 12 Live polls and 4 feeds an hour, and one recent scan of about 4 pages.
+    assert!((380..=392).contains(&day.len()), "{}", day.len());
+    for hour in 0..25 {
+        let from = start() + hours(hour);
+        let count = harness
+            .sent
+            .iter()
+            .filter(|at| **at >= from && **at < from + hours(1))
+            .count();
+        assert!(count <= 120, "hour {hour}: {count}");
+    }
+}
+
+#[test]
+fn throttling_sends_nothing_until_the_backoff_ends() {
+    let mut harness = Harness::new(subscribed_channel());
+    harness.run(start() + hours(1));
+    harness.youtube.throttle = 2;
+    let from = harness.sent.len();
+    harness.run(start() + hours(3));
+    let after = &harness.sent[from..];
+    let first = after[0];
+    assert_eq!(after[1], first + SignedDuration::from_mins(15));
+    assert_eq!(after[2], first + SignedDuration::from_mins(45));
+    assert_eq!(*lock(&harness.backoff), Backoff::default());
+}
+
+#[test]
+fn a_restart_polls_once_and_sweeps_only_when_the_feed_has_a_gap() {
+    let mut harness = Harness::new(subscribed_channel());
+    harness.run(start() + hours(1));
+
+    // Two days later, a fresh monitor polls each source once and the feed still overlaps.
+    harness.monitor = Monitor::new(Mode::Foreground);
+    harness.now = start() + hours(49);
+    let from = harness.youtube.sent.len();
+    harness.run(start() + hours(49) + SignedDuration::from_mins(2));
+    assert_eq!(harness.youtube.sent.len() - from, 2);
+    assert_eq!(harness.browsed(from), 0);
+
+    // Twenty uploads while closed push every known ID out of the feed.
+    harness.youtube.feed = (0..20)
+        .map(|n| {
+            let id: &'static str = Box::leak(format!("gap{n}").into_boxed_str());
+            (id, "2030-01-03T00:00:00Z")
+        })
+        .collect();
+    harness.monitor = Monitor::new(Mode::Foreground);
+    harness.now = start() + hours(60);
+    let from = harness.youtube.sent.len();
+    harness.run(start() + hours(60) + SignedDuration::from_mins(5));
+    assert_eq!(harness.browsed(from), 1);
+    assert_eq!(harness.class("gap0"), Some(Class::New));
+}

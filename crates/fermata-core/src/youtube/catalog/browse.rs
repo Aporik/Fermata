@@ -3,7 +3,7 @@
 use jiff::Timestamp;
 use serde_json::Value;
 
-use super::{Listing, Observation, Tab, Token, canonical_thumbnail};
+use super::{Broadcast, Listing, Observation, Tab, Token, canonical_thumbnail};
 use crate::archive::{Published, SourceId, TimeUnit};
 
 pub(super) fn following(tab: Tab) -> Option<Tab> {
@@ -121,19 +121,31 @@ fn video(lockup: &Value, seen: Timestamp) -> Result<Option<Observation>, String>
         .flat_map(|row| array(row.get("metadataParts")))
         .filter_map(|part| part.pointer("/text/content").and_then(Value::as_str));
     let image = &lockup["contentImage"]["thumbnailViewModel"];
-    let badges = array(image.get("overlays"))
+    let badges: Vec<&str> = array(image.get("overlays"))
         .iter()
         .flat_map(|overlay| array(overlay.pointer("/thumbnailBottomOverlayViewModel/badges")))
         .filter_map(|badge| {
             badge
                 .pointer("/thumbnailBadgeViewModel/text")
                 .and_then(Value::as_str)
-        });
+        })
+        .collect();
+    let parts: Vec<&str> = parts.collect();
+    let broadcast = if badges.contains(&"LIVE") {
+        Some(Broadcast::Live)
+    } else if badges.contains(&"Upcoming") {
+        Some(Broadcast::Upcoming {
+            scheduled: parts.iter().find_map(|text| scheduled(text)),
+        })
+    } else {
+        None
+    };
     Ok(Some(Observation {
         video: SourceId::youtube(id),
         title: string(metadata, "/title/content")?.to_owned(),
         description: None,
         published: parts
+            .iter()
             .filter_map(|text| {
                 ago(text).or_else(|| text.ends_with(" ago").then_some((0, TimeUnit::Unknown)))
             })
@@ -143,8 +155,9 @@ fn video(lockup: &Value, seen: Timestamp) -> Result<Option<Observation>, String>
                 unit,
                 observed: seen,
             }),
-        duration: badges.filter_map(clock).next(),
+        duration: badges.into_iter().filter_map(clock).next(),
         thumbnails: thumbnails(image),
+        broadcast,
         seen,
     }))
 }
@@ -160,6 +173,7 @@ fn short(lockup: &Value, seen: Timestamp) -> Result<Observation, String> {
         published: None,
         duration: None,
         thumbnails: thumbnails(&lockup["thumbnailViewModel"]["thumbnailViewModel"]),
+        broadcast: None,
         seen,
     })
 }
@@ -210,6 +224,15 @@ fn ago(text: &str) -> Option<(u32, TimeUnit)> {
     Some((count.parse().ok()?, unit))
 }
 
+/// Reads `Scheduled for 12/31/26, 6:30 AM`, which requests ask for in UTC.
+fn scheduled(text: &str) -> Option<Timestamp> {
+    let text = text
+        .strip_prefix("Scheduled for ")?
+        .replace('\u{202f}', " ");
+    let time = jiff::civil::DateTime::strptime("%m/%d/%y, %I:%M %p", &text).ok()?;
+    jiff::tz::Offset::UTC.to_timestamp(time).ok()
+}
+
 /// Reads a length badge such as `4:05` or `1:02:03`.
 fn clock(text: &str) -> Option<u32> {
     let parts: Vec<_> = text.split(':').collect();
@@ -255,6 +278,15 @@ mod tests {
         assert_eq!(clock("SHORTS"), None);
         assert_eq!(clock("1:-2"), None);
         assert_eq!(clock("99999999:00:00"), None);
+        assert_eq!(
+            scheduled("Scheduled for 12/31/26, 6:30\u{202f}PM"),
+            Some("2026-12-31T18:30:00Z".parse().unwrap())
+        );
+        assert_eq!(
+            scheduled("Scheduled for 1/2/27, 12:05 AM"),
+            Some("2027-01-02T00:05:00Z".parse().unwrap())
+        );
+        assert_eq!(scheduled("Scheduled for tomorrow"), None);
     }
 
     #[test]

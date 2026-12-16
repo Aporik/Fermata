@@ -49,7 +49,8 @@ const REPORT_EVERY: Duration = Duration::from_millis(250);
 const INFO: &str = "media.info.json";
 
 /// What a save asks yt-dlp for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Quality {
     /// The best video with the best audio.
     Best,
@@ -155,6 +156,35 @@ impl fmt::Display for Failure {
     }
 }
 
+/// Why a save failed, precisely enough to tell the person. The queue's retry limits group these
+/// into [`queue::Failure`](crate::queue::Failure)s.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum FailureReason {
+    MissingTool,
+    NotYoutube,
+    AlreadySaving,
+    NotReady,
+    Limited,
+    SignInRequired,
+    Unavailable,
+    FormatUnavailable,
+    Outdated,
+    MergeFailed,
+    Transient,
+    NoMedia,
+    Storage,
+    /// The video has no chat replay now.
+    NoChatReplay,
+    /// YouTube refused a chat replay token. A retry starts over.
+    ChatRejected,
+    ChatLimited,
+    ChatNetwork,
+    /// YouTube's chat replay no longer offers what Fermata reads, such as the full view.
+    ChatChanged,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum DownloadError {
     #[error("Fermata's bundled {0} is missing")]
@@ -176,6 +206,35 @@ pub enum DownloadError {
     Io { path: PathBuf, source: io::Error },
     #[error(transparent)]
     Archive(archive::Error),
+}
+
+impl DownloadError {
+    pub fn reason(&self) -> FailureReason {
+        match self {
+            Self::MissingTool(_) => FailureReason::MissingTool,
+            Self::NotYoutube(_) => FailureReason::NotYoutube,
+            Self::AlreadySaving(_) => FailureReason::AlreadySaving,
+            Self::YtDlp { failure, .. } => match failure {
+                Failure::NotReady => FailureReason::NotReady,
+                Failure::Limited => FailureReason::Limited,
+                Failure::SignInRequired => FailureReason::SignInRequired,
+                Failure::Unavailable => FailureReason::Unavailable,
+                Failure::FormatUnavailable => FailureReason::FormatUnavailable,
+                Failure::Outdated => FailureReason::Outdated,
+                Failure::MergeFailed => FailureReason::MergeFailed,
+                Failure::Transient => FailureReason::Transient,
+            },
+            Self::Chat { failure, .. } => match failure {
+                chat::Failure::NoReplay => FailureReason::NoChatReplay,
+                chat::Failure::Rejected => FailureReason::ChatRejected,
+                chat::Failure::Limited => FailureReason::ChatLimited,
+                chat::Failure::Network => FailureReason::ChatNetwork,
+                chat::Failure::Changed => FailureReason::ChatChanged,
+            },
+            Self::NoMedia => FailureReason::NoMedia,
+            Self::Io { .. } | Self::Archive(_) => FailureReason::Storage,
+        }
+    }
 }
 
 /// One save moves through these states and ends in one of the last three.

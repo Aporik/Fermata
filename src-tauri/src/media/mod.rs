@@ -258,7 +258,7 @@ pub fn start_import(
     let id = library.start_batch(&batch);
     let cancel = batch.cancel().clone();
     let running = library.clone();
-    library.jobs.spawn(cancel, move || {
+    let started = library.jobs.spawn(cancel, move || {
         if let Ok(importer) = &running.importer {
             importer.run_batch(
                 &running.archive,
@@ -272,6 +272,10 @@ pub fn start_import(
         }
         running.end_batch(id);
     });
+    if !started {
+        library.end_batch(id);
+        return Err("Fermata is quitting".into());
+    }
     Ok(id)
 }
 
