@@ -24,6 +24,10 @@ export const commands = {
 	cancelImport: (batch: number, entry: number | null) => __TAURI_INVOKE<null>("cancel_import", { batch, entry }),
 	/**  Opens the representative version of an item in the default player. */
 	openItem: (item: ItemId) => __TAURI_INVOKE<null>("open_item", { item }),
+	/**  Searches the Workspace, so it answers while the Archive is disconnected. */
+	searchLibrary: (query: LibraryQuery) => __TAURI_INVOKE<LibraryResults>("search_library", { query }),
+	/**  Opens the item folder in the file manager. */
+	revealItem: (item: ItemId) => __TAURI_INVOKE<null>("reveal_item", { item }),
 	listChannels: () => __TAURI_INVOKE<ChannelSummary[]>("list_channels"),
 	getChannel: (id: ChannelId) => __TAURI_INVOKE<ChannelDetail>("get_channel", { id }),
 	lookupYoutubeChannel: (input: string) => __TAURI_INVOKE<ChannelLookupDto>("lookup_youtube_channel", { input }),
@@ -194,7 +198,55 @@ export type ImportedItem = {
 
 export type ItemId = string;
 
+export type LibraryCounts = {
+	all: number,
+	saved: number,
+	metadataOnly: number,
+};
+
+export type LibraryFilter = "all" | 
+/**  Items with a representative version, including one whose file is missing. */
+"saved" | "metadataOnly";
+
+export type LibraryItem = {
+	id: ItemId,
+	title: string,
+	channel: ChannelId,
+	channelName: string,
+	/**  `None` for a local item without a provider identity. */
+	source: SourceId | null,
+	published: Published | null,
+	durationSeconds: number | null,
+	media: MediaState,
+	hasThumbnail: boolean,
+};
+
+export type LibraryQuery = {
+	/**
+	 *  Words that must each appear in the title or the channel name, ignoring case.
+	 *  Blank matches every item.
+	 */
+	text: string,
+	filter: LibraryFilter,
+};
+
+export type LibraryResults = {
+	/**
+	 *  Items whose titles match come first, then items matched through their channel name. Each
+	 *  group lists channels by name and items newest first. At most [`LIMIT`].
+	 */
+	items: LibraryItem[],
+	/**  Matches of the text under each filter, before the limit. */
+	counts: LibraryCounts,
+};
+
 export type Media = "video" | "audio";
+
+export type MediaState = "metadataOnly" | 
+/**  The representative version is in the item folder. */
+"saved" | 
+/**  The representative version was not in the item folder at the last scan. */
+"fileMissing";
 
 export type PlanEntry = {
 	id: EntryId,

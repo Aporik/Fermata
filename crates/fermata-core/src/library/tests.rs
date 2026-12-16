@@ -1,0 +1,213 @@
+use std::fs;
+use std::path::PathBuf;
+
+use jiff::civil::date;
+use tempfile::TempDir;
+
+use super::*;
+use crate::MediaKind;
+use crate::archive::{Archive, Channel, Item};
+
+struct Fixture {
+    _dir: TempDir,
+    root: PathBuf,
+    archive: Archive,
+    workspace: Workspace,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("archive");
+        let archive = Archive::create(&root).unwrap();
+        let workspace = Workspace::open(dir.path().join("workspace.sqlite")).unwrap();
+        Self {
+            _dir: dir,
+            root,
+            archive,
+            workspace,
+        }
+    }
+
+    fn channel(&mut self, name: &str, sources: Vec<SourceId>) -> ChannelId {
+        let channel = Channel::new(name, sources);
+        let _saved = self
+            .archive
+            .create_channel(&channel, &mut self.workspace)
+            .unwrap();
+        channel.id()
+    }
+
+    /// Saves media when `saved`, otherwise only the metadata.
+    fn item(&mut self, owner: ChannelId, title: &str, youtube: Option<&str>, day: i8, saved: bool) {
+        let mut item = Item::new(title, youtube.map(SourceId::youtube));
+        item.published = Some(Published::Day {
+            on: date(2026, 12, day),
+        });
+        let media = saved.then(|| {
+            let staged = self.archive.stage_media(MediaKind::Video).unwrap();
+            fs::write(staged.path(), title).unwrap();
+            staged
+        });
+        let _saved = self
+            .archive
+            .create_item(owner, &item, media.as_ref(), &[], &mut self.workspace)
+            .unwrap();
+    }
+
+    fn search(&self, text: &str, filter: LibraryFilter) -> LibraryResults {
+        let query = LibraryQuery {
+            text: text.into(),
+            filter,
+        };
+        search(&self.workspace, &query).unwrap()
+    }
+
+    fn titles(&self, text: &str, filter: LibraryFilter) -> Vec<String> {
+        let results = self.search(text, filter);
+        results.items.into_iter().map(|item| item.title).collect()
+    }
+}
+
+/// A YouTube channel with saved, missing, and metadata-only items, and a local channel.
+fn library() -> Fixture {
+    let mut fixture = Fixture::new();
+    let moon = fixture.channel(
+        "달빛 작업실",
+        vec![SourceId::youtube("UC0123456789abcdefghij_-")],
+    );
+    let local = fixture.channel("Local Files", vec![]);
+    fixture.item(moon, "겨울밤 라이브", Some("aaaaaaaaaaa"), 1, true);
+    fixture.item(moon, "Piano Practice", Some("bbbbbbbbbbb"), 10, false);
+    fixture.item(moon, "Rehearsal", Some("ccccccccccc"), 5, true);
+    fixture.item(local, "piano take 2", None, 3, true);
+    fixture.item(local, "달빛 아래 산책", None, 2, false);
+
+    let rehearsal = fixture
+        .archive
+        .catalog()
+        .items
+        .values()
+        .find(|entry| entry.record.title == "Rehearsal")
+        .unwrap();
+    let file = rehearsal.record.representative().unwrap().file_name();
+    fs::remove_file(fixture.root.join(&rehearsal.folder).join(file)).unwrap();
+    fixture.archive.rescan().unwrap();
+    fixture.archive.reindex(&mut fixture.workspace).unwrap();
+    fixture
+}
+
+#[test]
+fn finds_titles_across_local_and_youtube_items_ignoring_case() {
+    let fixture = library();
+    let results = fixture.search("PIANO", LibraryFilter::All);
+    let found: Vec<_> = results
+        .items
+        .iter()
+        .map(|item| {
+            (
+                item.title.as_str(),
+                item.channel_name.as_str(),
+                item.source.is_some(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("piano take 2", "Local Files", false),
+            ("Piano Practice", "달빛 작업실", true),
+        ]
+    );
+}
+
+#[test]
+fn channel_names_match_after_titles_and_list_items_newest_first() {
+    let fixture = library();
+    assert_eq!(
+        fixture.titles("달빛", LibraryFilter::All),
+        [
+            "달빛 아래 산책",
+            "Piano Practice",
+            "Rehearsal",
+            "겨울밤 라이브"
+        ]
+    );
+}
+
+#[test]
+fn every_word_must_appear_in_the_title_or_the_channel_name() {
+    let fixture = library();
+    assert_eq!(
+        fixture.titles("달빛  piano", LibraryFilter::All),
+        ["Piano Practice"]
+    );
+    assert!(
+        fixture
+            .titles("piano 겨울밤", LibraryFilter::All)
+            .is_empty()
+    );
+}
+
+#[test]
+fn filters_by_representative_version_and_counts_every_filter() {
+    let fixture = library();
+    assert_eq!(
+        fixture.titles("", LibraryFilter::Saved),
+        ["piano take 2", "Rehearsal", "겨울밤 라이브"]
+    );
+    assert_eq!(
+        fixture.titles("", LibraryFilter::MetadataOnly),
+        ["달빛 아래 산책", "Piano Practice"]
+    );
+
+    let results = fixture.search("", LibraryFilter::Saved);
+    let media: Vec<_> = results.items.iter().map(|item| item.media).collect();
+    assert_eq!(
+        media,
+        [
+            MediaState::Saved,
+            MediaState::FileMissing,
+            MediaState::Saved
+        ]
+    );
+    let expected = LibraryCounts {
+        all: 5,
+        saved: 3,
+        metadata_only: 2,
+    };
+    for filter in [
+        LibraryFilter::All,
+        LibraryFilter::Saved,
+        LibraryFilter::MetadataOnly,
+    ] {
+        assert_eq!(fixture.search("", filter).counts, expected);
+    }
+    let piano = LibraryCounts {
+        all: 2,
+        saved: 1,
+        metadata_only: 1,
+    };
+    assert_eq!(fixture.search("piano", LibraryFilter::Saved).counts, piano);
+}
+
+#[test]
+fn searches_with_the_archive_gone() {
+    let Fixture {
+        _dir,
+        root,
+        archive,
+        workspace,
+    } = library();
+    drop(archive);
+    fs::remove_dir_all(&root).unwrap();
+
+    let query = LibraryQuery {
+        text: "piano".into(),
+        filter: LibraryFilter::Saved,
+    };
+    let results = search(&workspace, &query).unwrap();
+    assert_eq!(results.items.len(), 1);
+    assert_eq!(results.items[0].title, "piano take 2");
+    assert_eq!(results.items[0].media, MediaState::Saved);
+}

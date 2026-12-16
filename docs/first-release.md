@@ -59,9 +59,9 @@ Builds on P04's publication path and P06's channel view. Owns `src/downloads/`, 
 
 Reads only the index, so it does not wait for P07. Saved YouTube items appear once P07 lands. Owns `src/library/`, `crates/fermata-core/src/library/`, and `src-tauri/src/library/`.
 
-- [ ] Search titles and channel names across local and YouTube items. Filter by saved and metadata-only.
-- [ ] Open the representative version in the default player, or reveal its folder.
-- [ ] Unit check. Search and filters on a fixture index.
+- [x] Search titles and channel names across local and YouTube items. Filter by saved and metadata-only. [`library::search`](../crates/fermata-core/src/library/mod.rs)
+- [x] Open the representative version in the default player, or reveal its folder. [`LibraryScreen`](../src/library/library-screen.tsx)
+- [x] Unit check. Search and filters on a fixture index. [`library/tests.rs`](../crates/fermata-core/src/library/tests.rs)
 
 ## P09 · First run and packaging
 

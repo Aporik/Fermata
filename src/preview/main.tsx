@@ -4,6 +4,8 @@ import sample from "../fixtures/channel.json";
 import longNames from "../fixtures/long-names.json";
 import { importFixtures } from "../import/fixture";
 import { ImportScreen } from "../import/import-screen";
+import { libraryFixtures } from "../library/fixture";
+import { LibraryScreen } from "../library/library-screen";
 import { onboardingFixtures } from "../onboarding/fixture";
 import { FirstRun } from "../onboarding/first-run";
 import { ChannelScreen } from "../ui/channel-screen";
@@ -34,14 +36,27 @@ if (theme === "light" || theme === "dark") document.documentElement.style.colorS
 mount(() => {
   if (variant === "components") return <Gallery />;
   const fixture = variant ? channelFixtures[variant]?.() : undefined;
-  if (fixture) return <ChannelsApp {...fixture} imports={importFixtures.import()} />;
+  if (fixture)
+    return (
+      <ChannelsApp
+        {...fixture}
+        imports={importFixtures.import()}
+        library={libraryFixtures.library()}
+      />
+    );
   const onboarding = variant ? onboardingFixtures[variant]?.() : undefined;
   if (onboarding)
     return (
       <FirstRun source={onboarding}>
-        <ChannelsApp {...channelFixtures.channels()} imports={importFixtures.import()} />
+        <ChannelsApp
+          {...channelFixtures.channels()}
+          imports={importFixtures.import()}
+          library={libraryFixtures.library()}
+        />
       </FirstRun>
     );
+  const library = variant ? libraryFixtures[variant]?.() : undefined;
+  if (library) return <LibraryScreen source={library} />;
   const imports = variant ? importFixtures[variant]?.() : undefined;
   if (imports) return <ImportScreen source={imports} />;
   if (variant) return <ChannelScreen source={channels[variant]} />;
