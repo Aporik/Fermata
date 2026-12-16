@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod account;
 mod channels;
 mod ipc;
 mod library;
@@ -21,7 +22,17 @@ fn main() {
             app.manage(launcher);
             app.manage(Arc::new(channels::ChannelRuntime::default()));
             app.manage(Arc::new(youtube::download::Downloads::default()));
+            #[cfg(debug_assertions)]
+            if let Ok(spike) = std::env::var(account::spike::VARIABLE) {
+                account::spike::open(app.handle(), &spike)?;
+            }
             Ok(())
+        })
+        // Windows on the `youtube` profile would otherwise keep the app running.
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                window.app_handle().exit(0);
+            }
         })
         .invoke_handler(ipc::builder().invoke_handler())
         .build(tauri::generate_context!())
