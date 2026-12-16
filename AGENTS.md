@@ -1,10 +1,19 @@
 # Fermata
 
-Fermata is a greenfield rewrite of Aporik/OshiArchive, whose backend became too complex because it owned too much. Ask the user before Fermata takes on new recovery logic, synchronized state, or guarantees about files edited outside the app.
+Fermata is a greenfield rewrite of Aporik/OshiArchive, whose backend became too complex because it owned too much.
 
 This file, `docs/roadmap.md`, `docs/design.md`, and host or user rules override vendored skills under `.agents/skills/` when they conflict.
 
-Product decisions live in `docs/roadmap.md`. Read it before changing product behavior. When the user settles a decision, update its row under `Product decisions` in the same PR. Write exact names, formats, defaults, and exceptions. Put the reason in the PR description. Do not document what code or a test already shows.
+## Decisions
+
+Decide and proceed without asking, except where a choice is costly to reverse later. Ask the user before you:
+
+- Change the Archive format or layout, which backups keep after the app changes.
+- Delete or overwrite acquired data, or change what Fermata retains.
+- Make Fermata own new recovery logic, synchronized state, or guarantees about files edited outside the app.
+- Ship a third-party binary or adopt a framework or service the app could not easily leave.
+
+Product decisions live in `docs/roadmap.md`. Read it before changing product behavior. When you or the user settle a decision, update its row under `Product decisions` in the same PR. Write exact names, formats, defaults, and exceptions. Put the reason in the PR description, and list the decisions you made yourself so the user can revisit them. Do not document what code or a test already shows.
 
 ## Constraints
 
@@ -21,7 +30,7 @@ Product decisions live in `docs/roadmap.md`. Read it before changing product beh
 - Run `mise run check:archive` after changing `crates/fermata-core/src/archive/`. CI does not run it.
 - Run `mise run bindings` and commit `src/desktop/bindings.ts` after changing `src-tauri/src/ipc/mod.rs`. `check:desktop` checks for drift.
 - Run `mise run clean` from the main checkout after your PR merges and before you start a task. It deletes merged branches and clean worktrees. Only worktrees removed by this run lose their builds, development Archive, and Workspace. WebView profiles stay. Prefer `mise` tasks and host PR or watcher tools over POSIX-only pstack scripts.
-- Merge your PR when its required review and CI pass. Get the user's approval first if it changes UI behavior, the Archive format, or a product decision.
+- Merge your PR when its required review and CI pass. Get the user's approval first only for a choice listed under [Decisions](#decisions). Until R1 ships, the user reviews UI behavior during [R1 acceptance](docs/first-release.md#r1-acceptance).
 
 ## Review
 
