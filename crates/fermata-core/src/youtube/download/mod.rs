@@ -337,6 +337,9 @@ impl Downloader {
                     if *failure == Failure::Expired =>
                 {
                     let still_signed_in = account.expired(current.id);
+                    if cancel.is_cancelled() {
+                        return Ok(None);
+                    }
                     if renewed || !still_signed_in {
                         return result;
                     }

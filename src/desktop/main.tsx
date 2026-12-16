@@ -110,7 +110,12 @@ const account: AccountSource = {
         throw error;
       });
     })();
-    await accountEvents;
+    try {
+      await accountEvents;
+    } catch (error) {
+      accountListeners.delete(listener);
+      throw error;
+    }
     return () => {
       accountListeners.delete(listener);
     };

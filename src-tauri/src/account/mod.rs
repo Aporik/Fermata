@@ -188,6 +188,11 @@ pub async fn sign_in(app: AppHandle, account: State<'_, Arc<Account>>) -> Result
             let _ = closed.send(());
         }
     });
+    drop(window);
+    // The window may have closed before the listener was added.
+    if app.get_webview_window(SIGN_IN).is_none() {
+        return Ok(());
+    }
     tauri::async_runtime::spawn_blocking(move || {
         // Also returns when the window drops the sender without the event.
         let _ = wait.recv();
