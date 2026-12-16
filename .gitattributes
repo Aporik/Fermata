@@ -6,3 +6,5 @@ src/desktop/bindings.ts linguist-generated=true whitespace=-blank-at-eof
 src-tauri/licenses/Fermata-*.txt linguist-generated=true
 src-tauri/licenses/FFmpeg-libraries.txt linguist-generated=true
 src-tauri/licenses/Deno-third-party.txt linguist-generated=true
+*.gpg binary
+src-tauri/src/tools/fixtures/** binary

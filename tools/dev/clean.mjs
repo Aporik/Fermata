@@ -165,7 +165,7 @@ function cleanHome(home, kept) {
     return false;
   }
   if (!directory(home)) return;
-  for (const name of ["t", "core", "archive", "workspace"]) {
+  for (const name of ["t", "core", "archive", "workspace", "tools"]) {
     const folder = join(home, name);
     if (!directory(folder)) continue;
     try {

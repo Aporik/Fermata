@@ -8,6 +8,7 @@ import { ImportScreen } from "../import/import-screen";
 import { libraryFixtures } from "../library/fixture";
 import { LibraryScreen } from "../library/library-screen";
 import { onboardingFixtures } from "../onboarding/fixture";
+import { ytDlpFixture } from "../settings/fixture";
 import { FirstRun } from "../onboarding/first-run";
 import { ChannelScreen } from "../ui/channel-screen";
 import type { ChannelSource } from "../ui/channel-source";
@@ -40,6 +41,7 @@ mount(() => {
   const fixture = variant ? channelFixtures[variant]?.() : undefined;
   // JSX reads a prop each time, so a fixture made inline would differ between reads.
   const downloads = downloadsFixture();
+  const ytDlpSource = ytDlpFixture();
   if (fixture)
     return (
       <ChannelsApp
@@ -47,6 +49,7 @@ mount(() => {
         imports={importFixtures.import()}
         library={libraryFixtures.library()}
         downloads={downloads}
+        ytDlpSource={ytDlpSource}
       />
     );
   const onboarding = variant ? onboardingFixtures[variant]?.() : undefined;
@@ -59,6 +62,7 @@ mount(() => {
             imports={importFixtures.import()}
             library={libraryFixtures.library()}
             downloads={downloads}
+            ytDlpSource={ytDlpSource}
           />
         </FirstRun>
         <ConfirmDialog />

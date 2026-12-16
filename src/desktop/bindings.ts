@@ -58,7 +58,8 @@ export const commands = {
 	clearStaging: (names: string[]) => __TAURI_INVOKE<ArchiveStatus>("clear_staging", { names }),
 	/**
 	 *  Starts saving an item. Its states arrive on every subscriber, ending with `done`,
-	 *  `cancelled`, or `failed`.
+	 *  `cancelled`, or `failed`. A save that fails as outdated after a newer yt-dlp arrives tries
+	 *  once more with it before it reports.
 	 */
 	saveItem: (item: ItemId, quality: QualityDto) => __TAURI_INVOKE<null>("save_item", { item, quality }),
 	/**  Stops a running save. Its files are removed and the item stays as it was. */
@@ -66,6 +67,15 @@ export const commands = {
 	/**  The last state of every running save. */
 	runningSaves: () => __TAURI_INVOKE<DownloadEventDto[]>("running_saves"),
 	subscribeDownloadEvents: (onEvent: Channel<DownloadEventDto>) => __TAURI_INVOKE<null>("subscribe_download_events", { onEvent }),
+	ytDlpStatus: () => __TAURI_INVOKE<YtDlpStatus>("yt_dlp_status"),
+	/**  Checks for a newer release now and installs it, even one that the person rolled back from. */
+	checkYtDlp: () => __TAURI_INVOKE<YtDlpStatus>("check_yt_dlp"),
+	/**  Switches the channel and installs its newest release. */
+	setYtDlpChannel: (channel: YtDlpChannel) => __TAURI_INVOKE<YtDlpStatus>("set_yt_dlp_channel", { channel }),
+	rollBackYtDlp: () => __TAURI_INVOKE<YtDlpStatus>("roll_back_yt_dlp"),
+	/**  Opens the release page of the downloaded yt-dlp in the browser. */
+	openYtDlpRelease: () => __TAURI_INVOKE<null>("open_yt_dlp_release"),
+	subscribeYtDlpEvents: (onEvent: Channel<YtDlpStatus>) => __TAURI_INVOKE<null>("subscribe_yt_dlp_events", { onEvent }),
 };
 
 /* Types */
@@ -365,6 +375,21 @@ export type Unsupported =
 /**  A download that yt-dlp has not finished, such as a `.part` file. */
 "incomplete" | "insideArchive" | "unreadable";
 
+/**  Why a check or an update stopped. */
+export type UpdateFailure = 
+/**  GitHub could not be reached, or a download broke off. */
+"network" | 
+/**  GitHub refused with 403 or 429. A later check may pass. */
+"limited" | 
+/**  `SHA2-256SUMS.sig` is not a valid signature by yt-dlp's key. */
+"signature" | 
+/**  `SHA2-256SUMS` lists no `yt-dlp.exe`, or the download does not match it. */
+"checksum" | 
+/**  The download does not run, or `--version` does not print the tag. */
+"version" | 
+/**  A file in Fermata's tools folder could not be written. */
+"storage";
+
 /**  Whether a batch imports an entry. It imports `Ready` and `Attach` entries only. */
 export type Verdict = { kind: "ready" } | 
 /**
@@ -378,4 +403,34 @@ export type Verdict = { kind: "ready" } |
 { kind: "duplicateInBatch"; first: EntryId } | 
 /**  An item records a source file with the same name, size, and SHA-256. */
 { kind: "alreadyImported"; item: ItemId } | { kind: "unsupported"; reason: Unsupported };
+
+/**  Where yt-dlp comes from. `bundled` never updates. */
+export type YtDlpChannel = "nightly" | "stable" | "bundled";
+
+export type YtDlpCheck = {
+	/**  RFC 3339 UTC. */
+	at: string,
+	outcome: YtDlpOutcome,
+};
+
+export type YtDlpCurrent = {
+	/**
+	 *  The release tag, which is also what `--version` prints. `None` while the bundled
+	 *  copy's version is unknown.
+	 */
+	version: string | null,
+	downloaded: boolean,
+};
+
+export type YtDlpOutcome = { kind: "upToDate" } | { kind: "updated"; tag: string } | { kind: "failed"; failure: UpdateFailure; detail: string };
+
+export type YtDlpStatus = {
+	channel: YtDlpChannel,
+	/**  What the next save runs. `None` when even the bundled copy is missing. */
+	current: YtDlpCurrent | null,
+	/**  The tag that a rollback returns to. */
+	previous: string | null,
+	checking: boolean,
+	lastCheck: YtDlpCheck | null,
+};
 

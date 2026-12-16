@@ -89,6 +89,8 @@ switch (args[args.length - 1]) {
 
 struct Fixture {
     downloader: Downloader,
+    /// The fake replaces it, so it only needs to exist.
+    yt_dlp: PathBuf,
     archive: Mutex<Archive>,
     workspace: Mutex<Workspace>,
     item: ItemId,
@@ -114,6 +116,7 @@ impl Fixture {
         downloader.programs.fake = Some(fake);
         Self {
             downloader,
+            yt_dlp: bundled_yt_dlp(&crate::test_tools()).unwrap(),
             archive: Mutex::new(archive),
             workspace: Mutex::new(workspace),
             item: item.id(),
@@ -125,6 +128,7 @@ impl Fixture {
         self.downloader.url = Some(scenario.to_owned());
         let mut states = Vec::new();
         self.downloader.run(
+            &self.yt_dlp,
             &self.archive,
             &self.workspace,
             self.item,
@@ -289,6 +293,7 @@ fn failures_keep_the_item_and_earlier_versions() {
     ] {
         fixture.downloader.url = Some(scenario.to_owned());
         let status = fixture.downloader.run(
+            &fixture.yt_dlp,
             &fixture.archive,
             &fixture.workspace,
             fixture.item,
@@ -318,10 +323,22 @@ fn a_failed_merge_retries_once_without_hls() {
 }
 
 #[test]
+fn the_version_is_what_yt_dlp_prints() {
+    let dir = tempfile::tempdir().unwrap();
+    let version = yt_dlp_version(&bundled_yt_dlp(&crate::test_tools()).unwrap(), dir.path());
+    let version = version.unwrap();
+    assert!(
+        version.split('.').all(|part| part.parse::<u32>().is_ok()),
+        "{version}"
+    );
+}
+
+#[test]
 fn one_item_saves_once_at_a_time() {
     let fixture = Fixture::new();
     let _claim = fixture.downloader.claim(fixture.item).unwrap();
     let status = fixture.downloader.run(
+        &fixture.yt_dlp,
         &fixture.archive,
         &fixture.workspace,
         fixture.item,

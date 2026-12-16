@@ -62,7 +62,7 @@ test("clean removes merged work and keeps everything else", (t) => {
     return path;
   };
   const done = worktree("done");
-  for (const name of ["core", "archive", "workspace", "webview", "custom"]) {
+  for (const name of ["core", "archive", "workspace", "tools", "webview", "custom"]) {
     mkdirSync(join(home(done), name));
     writeFileSync(join(home(done), name, "data"), name);
   }
@@ -171,7 +171,7 @@ test("clean removes merged work and keeps everything else", (t) => {
     assert.equal(existsSync(done), false);
     for (const path of [renamed, absorbed, final]) assert.equal(existsSync(path), false, path);
     assert.equal(existsSync(later), true);
-    for (const name of ["t", "core", "archive", "workspace"]) {
+    for (const name of ["t", "core", "archive", "workspace", "tools"]) {
       assert.equal(existsSync(join(home(done), name)), false, name);
     }
     for (const name of ["webview", "custom"]) {
