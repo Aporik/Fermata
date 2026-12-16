@@ -67,7 +67,9 @@ impl Profile {
         let deadline = Instant::now() + LOAD;
         loop {
             match pages.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-                Ok(url) if profile::is_youtube(&url) => return true,
+                // The account switcher's `/signin` page redirects to the page that acts as the
+                // new channel, and still reads as the old one.
+                Ok(url) if profile::is_youtube(&url) && url.path() != "/signin" => return true,
                 Ok(_) => {}
                 Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => return false,
             }

@@ -387,3 +387,17 @@ fn an_expired_session_can_be_replaced() {
     assert_eq!(harness.owner.source(), Some(Source::File(jar("file"))));
     assert_eq!(harness.changes(), [Status::Expired, Status::SignedIn]);
 }
+
+#[test]
+fn a_session_without_a_channel_adopts_the_one_the_profile_acts_as() {
+    let harness = Harness::new(Some((Source::Profile, None)));
+    harness.browser.0.lock().unwrap().active = Some("brand".into());
+    harness.owner.start();
+    assert_eq!(harness.youtube.checks(), [Some("brand".to_owned())]);
+    assert_eq!(
+        harness.store.0.lock().unwrap().last(),
+        Some(&(true, Some(brand())))
+    );
+    let session = harness.owner.session().unwrap();
+    assert_eq!(session.data_sync_id.as_deref(), Some("brand||user"));
+}

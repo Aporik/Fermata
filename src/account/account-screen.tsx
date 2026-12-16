@@ -32,8 +32,8 @@ const sources: Record<AccountSourceDto, string> = {
   file: "쿠키 파일을 가져왔어요",
 };
 
-/** The value that stands for the Google account's own channel, which has no page ID. */
-const OWN = "";
+/** Stands for the Google account's own channel, which has no page ID. Brand page IDs are digits. */
+const OWN = "own";
 
 /** Signs in to YouTube, shows whether the session still works, and picks the channel to act as. */
 export function AccountScreen(props: { source: AccountSource }) {

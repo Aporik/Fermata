@@ -48,12 +48,19 @@ pub struct Chosen {
     pub switch_path: Option<String>,
 }
 
+/// The account switcher lists no path for the Google account's own channel. Its `/signin` without
+/// a page ID acts as that channel again.
+const OWN_SWITCH: &str = "/signin?action_handle_signin=true&authuser=0&next=%2F&feature=masthead_switcher&skip_identity_prompt=true";
+
 impl From<&Channel> for Chosen {
     fn from(channel: &Channel) -> Self {
         Self {
             page_id: channel.page_id.clone(),
             data_sync_id: channel.data_sync_id.clone(),
-            switch_path: channel.switch_path.clone(),
+            switch_path: channel
+                .switch_path
+                .clone()
+                .or_else(|| channel.page_id.is_none().then(|| OWN_SWITCH.to_owned())),
         }
     }
 }
@@ -447,8 +454,7 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
             return;
         };
         let fresh = page.is_some_and(|page| age((self.now)(), page) < FRESH_FOR_SAVE);
-        let page_id = chosen.as_ref().and_then(|chosen| chosen.page_id.clone());
-        let jar = match source {
+        let (jar, active) = match &source {
             // Saves that waited for one refresh do not start another, and nothing renews a file.
             Source::Profile if kind == Kind::KeepAlive && fresh => return,
             Source::File(_) if kind == Kind::KeepAlive => return,
@@ -466,14 +472,45 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
                         state.page = Some(now);
                     }
                 }
-                self.browser.cookies()
+                (self.browser.cookies(), active)
             }
-            Source::File(jar) => Some(jar),
+            Source::File(jar) => (Some(jar.clone()), None),
         };
-        let verdict = jar.map_or(Verdict::Unknown, |jar| {
-            check(&jar, page_id.as_deref(), &self.client)
-        });
+        // A session stored without a channel acts as the one the profile acts as.
+        let page_id = match (&chosen, &active) {
+            (Some(chosen), _) => chosen.page_id.clone(),
+            (None, Some(Active::Brand(id))) => Some(id.clone()),
+            (None, _) => None,
+        };
+        let Some(jar) = jar else {
+            self.apply(generation, Verdict::Unknown, kind);
+            return;
+        };
+        let verdict = check(&jar, page_id.as_deref(), &self.client);
+        if chosen.is_none()
+            && verdict == Verdict::SignedIn
+            && matches!(active, Some(Active::Owner | Active::Brand(_)))
+        {
+            self.adopt(&source, &jar, page_id.as_deref(), generation);
+        }
         self.apply(generation, verdict, kind);
+    }
+
+    /// Keeps the channel that `page_id` names as the chosen one.
+    fn adopt(&self, source: &Source, jar: &Jar, page_id: Option<&str>, generation: u64) {
+        let Some(found) = channels(jar, page_id, &self.client).and_then(|list| {
+            list.iter()
+                .find(|channel| channel.page_id.as_deref() == page_id)
+                .map(Chosen::from)
+        }) else {
+            return;
+        };
+        if self.store.save(Some(source), Some(&found)).is_ok() {
+            let mut state = self.lock();
+            if state.generation == generation {
+                state.chosen = Some(found);
+            }
+        }
     }
 
     /// Applies a verdict only to the generation it was reached for.
