@@ -17,6 +17,7 @@ use tauri::{AppHandle, Url, WebviewWindow};
 use super::profile;
 
 pub const VARIABLE: &str = "FERMATA_YOUTUBE_SPIKE";
+static CHANNEL: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
 const PAGE: &str = "http://tauri.localhost/youtube-spike";
 /// The app's CSP with YouTube frames added.
 const CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src https://www.youtube.com";
@@ -24,6 +25,8 @@ const CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src
 #[derive(Default)]
 struct Spike {
     sign_in: bool,
+    /// Switches the watch window to the channel at this index of the account switcher's list.
+    channel: Option<usize>,
     members: Option<String>,
     live: Option<String>,
     tracking: Option<String>,
@@ -42,6 +45,7 @@ impl Spike {
                 "live" if video_id(&value) => spike.live = Some(value),
                 "tracking" => spike.tracking = Some(value),
                 "signin" => spike.sign_in = value == "1",
+                "channel" => spike.channel = value.parse().ok(),
                 _ => eprintln!("youtube spike: ignored {key}"),
             }
         }
@@ -86,6 +90,7 @@ pub fn open(app: &AppHandle, setting: &str) -> tauri::Result<()> {
         set_tracking(&player, level)?;
     }
 
+    let _ = CHANNEL.set(spike.channel);
     if let Some(members) = &spike.members {
         let url =
             Url::parse(&format!("https://www.youtube.com/watch?v={members}")).expect("valid URL");
@@ -129,6 +134,9 @@ fn reporting(
             );
             if profile::is_youtube(url) {
                 let _ = window.eval(READOUT);
+                if window.label() == "youtube-spike-watch" {
+                    report_channels(window.clone(), CHANNEL.get().copied().flatten());
+                }
                 report_cookies(window);
             }
         })
@@ -195,7 +203,7 @@ fn set_tracking(window: &WebviewWindow, level: &str) -> tauri::Result<()> {
         COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BASIC, COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_NONE,
         COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_STRICT, ICoreWebView2_13, ICoreWebView2Profile3,
     };
-    use windows_core::Interface;
+    use windows::core::Interface;
 
     let level = match level {
         "none" => COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_NONE,
@@ -220,4 +228,52 @@ fn set_tracking(window: &WebviewWindow, level: &str) -> tauri::Result<()> {
         };
         println!("youtube spike: tracking prevention set: {result:?}");
     })
+}
+
+/// Prints how many channels the account switcher lists, which one is selected, and whether each
+/// has the tokens Fermata needs, never names or IDs. Switches the window to `channel` once.
+fn report_channels(window: WebviewWindow, channel: Option<usize>) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use fermata_core::youtube::account::{Verdict, channels, check};
+    use fermata_core::youtube::catalog::Http;
+
+    static SWITCHED: AtomicBool = AtomicBool::new(false);
+    thread::spawn(move || {
+        let Some(jar) = super::webview::read_cookies(&window) else {
+            return;
+        };
+        let http = Http::default();
+        let Some(list) = channels(&jar, None, &http) else {
+            println!("youtube spike: accounts_list returned no channels");
+            return;
+        };
+        for (index, found) in list.iter().enumerate() {
+            let as_channel = check(&jar, found.page_id.as_deref(), &http);
+            println!(
+                "youtube spike: channel {index}: selected {}, page id {}, data sync id {} (two parts {}), switch path {}, check as it {:?}",
+                found.selected,
+                found.page_id.is_some(),
+                found.data_sync_id.is_some(),
+                found
+                    .data_sync_id
+                    .as_deref()
+                    .is_some_and(|id| id.contains("||") && !id.ends_with("||")),
+                found.switch_path.is_some(),
+                as_channel == Verdict::SignedIn,
+            );
+        }
+        if let Some(index) = channel
+            && !SWITCHED.swap(true, Ordering::Relaxed)
+            && let Some(path) = list.get(index).and_then(|found| found.switch_path.clone())
+            && let Ok(target) =
+                Url::parse("https://www.youtube.com/").and_then(|base| base.join(&path))
+        {
+            println!(
+                "youtube spike: switching to channel {index} through {}",
+                target.path()
+            );
+            let _ = window.navigate(target);
+        }
+    });
 }

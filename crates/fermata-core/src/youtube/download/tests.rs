@@ -5,6 +5,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::archive::{Channel, ChatMode, ChatView, Item, SourceId};
+use crate::youtube::account::{Jar, SignedOut};
 use crate::youtube::chat::tests::{Fake, no_pace, public_replay, watch_page};
 
 /// Stands in for yt-dlp. The URL names the scenario, and files go to `--paths`.
@@ -49,7 +50,27 @@ const save = (captions = true) => {
   console.log("fermata-done 137+251");
 };
 
+// Records whether each run got cookies, and which value its file held.
+const cookies = args.includes("--cookies") ? Deno.readTextFileSync(value("--cookies")) : null;
+Deno.writeTextFileSync(new URL("runs.txt", import.meta.url),
+  `${cookies === null ? (args.includes("--no-cookies") ? "anonymous" : "missing") : cookies.match(/LOGIN_INFO\t(\w+)/)?.[1]}${
+    args.includes("youtube:data_sync_id=brand||user") ? " as brand" : ""}\n`,
+  { append: true });
+// yt-dlp writes rotated cookies back into the file it was given.
+if (cookies !== null) Deno.writeTextFileSync(value("--cookies"), "rotated\n");
+
 switch (scenario) {
+  case "members":
+    if (cookies?.includes("fresh")) {
+      save();
+    } else {
+      if (cookies !== null) {
+        console.error("WARNING: [youtube] The provided YouTube account cookies are no longer valid.");
+      }
+      console.error("ERROR: [youtube] aaaaaaaaaaa: Join this channel to get access to members-only content");
+      Deno.exit(1);
+    }
+    break;
   case "save":
   case "broadcast":
     save();
@@ -156,6 +177,7 @@ impl Fixture {
         self.downloader.run(
             &self.archive,
             &self.workspace,
+            &SignedOut,
             self.item,
             job,
             cancel,
@@ -367,13 +389,15 @@ fn failures_keep_the_item_and_earlier_versions() {
     let saved = fixture.record();
     for (scenario, failure) in [
         ("private", Failure::Unavailable),
-        ("bot", Failure::Limited),
+        ("bot", Failure::BotCheck),
+        ("members", Failure::SignInRequired),
         ("filter", Failure::NotReady),
     ] {
         fixture.downloader.url = Some(scenario.to_owned());
         let status = fixture.downloader.run(
             &fixture.archive,
             &fixture.workspace,
+            &SignedOut,
             fixture.item,
             fixture.media(Quality::Best),
             &Cancel::default(),
@@ -422,6 +446,7 @@ fn one_item_saves_once_at_a_time() {
     let status = fixture.downloader.run(
         &fixture.archive,
         &fixture.workspace,
+        &SignedOut,
         fixture.item,
         fixture.media(Quality::Best),
         &Cancel::default(),
@@ -520,6 +545,7 @@ fn a_failed_chat_keeps_the_saved_media() {
     fixture.downloader.run(
         &fixture.archive,
         &fixture.workspace,
+        &SignedOut,
         fixture.item,
         fixture.media(Quality::Best),
         &Cancel::default(),
@@ -542,6 +568,7 @@ fn cancelling_the_chat_keeps_the_saved_media() {
     let status = fixture.downloader.run(
         &fixture.archive,
         &fixture.workspace,
+        &SignedOut,
         fixture.item,
         fixture.media(Quality::Best),
         &cancel,
@@ -624,6 +651,7 @@ fn chat_for_a_video_without_a_replay_fails_plainly() {
     let status = fixture.downloader.run(
         &fixture.archive,
         &fixture.workspace,
+        &SignedOut,
         fixture.item,
         Job::Chat,
         &Cancel::default(),
@@ -652,6 +680,7 @@ fn a_name_taken_during_the_fetch_moves_the_chat_to_the_next_one() {
     let status = fixture.downloader.run(
         &fixture.archive,
         &fixture.workspace,
+        &SignedOut,
         fixture.item,
         Job::Chat,
         &Cancel::default(),
@@ -688,4 +717,143 @@ fn chat_saves_without_the_programs_that_media_needs() {
     let states = fixture.save("unused", Job::Chat, &Cancel::default());
     assert!(states.last().unwrap().starts_with("Done"), "{states:?}");
     assert_eq!(fetched(&fixture.record()).len(), 1);
+}
+
+/// Hands out sessions in order and records every expiry signal.
+struct FakeAccount {
+    sessions: Mutex<Vec<&'static str>>,
+    still_signed_in: bool,
+    expired: Mutex<Vec<u64>>,
+}
+
+impl FakeAccount {
+    fn new(sessions: &[&'static str], still_signed_in: bool) -> Self {
+        Self {
+            sessions: Mutex::new(sessions.iter().rev().copied().collect()),
+            still_signed_in,
+            expired: Mutex::default(),
+        }
+    }
+}
+
+impl Account for FakeAccount {
+    fn session(&self) -> Option<Session> {
+        let value = lock(&self.sessions).pop()?;
+        let file = format!(
+            ".youtube.com\tTRUE\t/\tTRUE\t0\tLOGIN_INFO\t{value}\n\
+             .youtube.com\tTRUE\t/\tTRUE\t0\tSAPISID\tsecret\n"
+        );
+        Some(Session {
+            id: u64::from(value == "fresh") + 1,
+            jar: Jar::parse(file.as_bytes()).unwrap(),
+            data_sync_id: Some("brand||user".to_owned()),
+        })
+    }
+
+    fn expired(&self, id: u64) -> bool {
+        lock(&self.expired).push(id);
+        self.still_signed_in
+    }
+}
+
+impl Fixture {
+    fn save_as(&mut self, scenario: &str, account: &FakeAccount) -> (Status, Vec<String>) {
+        self.downloader.url = Some(scenario.to_owned());
+        let status = self.downloader.run(
+            &self.archive,
+            &self.workspace,
+            account,
+            self.item,
+            self.media(Quality::Best),
+            &Cancel::default(),
+            |_| {},
+        );
+        let runs = fs::read_to_string(self.dir.path().join("runs.txt")).unwrap_or_default();
+        (status, runs.lines().map(str::to_owned).collect())
+    }
+
+    fn no_cookie_file_left(&self) -> bool {
+        let temp = self.dir.path().join("temp");
+        fs::read_dir(&temp).map_or(true, |mut entries| entries.next().is_none())
+    }
+}
+
+#[test]
+fn only_a_sign_in_failure_gets_the_account() {
+    let mut fixture = Fixture::new();
+    let account = FakeAccount::new(&["fresh"], true);
+    let (status, runs) = fixture.save_as("save", &account);
+    assert!(matches!(status, Status::Done { .. }), "{status:?}");
+    assert_eq!(runs, ["anonymous"]);
+    assert_eq!(
+        lock(&account.sessions).len(),
+        1,
+        "the session was not taken"
+    );
+
+    let (status, runs) = fixture.save_as("members", &account);
+    assert!(matches!(status, Status::Done { .. }), "{status:?}");
+    assert_eq!(runs[1..], ["anonymous", "fresh as brand"]);
+    assert!(lock(&account.expired).is_empty());
+    assert!(fixture.no_cookie_file_left());
+}
+
+#[test]
+fn signed_out_members_only_fails_without_cookies() {
+    let mut fixture = Fixture::new();
+    let (status, runs) = fixture.save_as("members", &FakeAccount::new(&[], true));
+    assert!(
+        matches!(
+            status,
+            Status::Failed(DownloadError::YtDlp {
+                failure: Failure::SignInRequired,
+                ..
+            })
+        ),
+        "{status:?}"
+    );
+    assert_eq!(runs, ["anonymous"]);
+}
+
+#[test]
+fn expired_cookies_refresh_once_and_then_fail() {
+    let mut fixture = Fixture::new();
+    let account = FakeAccount::new(&["stale", "fresh"], true);
+    let (status, runs) = fixture.save_as("members", &account);
+    assert!(matches!(status, Status::Done { .. }), "{status:?}");
+    assert_eq!(runs, ["anonymous", "stale as brand", "fresh as brand"]);
+    assert_eq!(*lock(&account.expired), [1]);
+
+    let mut fixture = Fixture::new();
+    let account = FakeAccount::new(&["stale", "stale", "fresh"], true);
+    let (status, runs) = fixture.save_as("members", &account);
+    assert!(
+        matches!(
+            status,
+            Status::Failed(DownloadError::YtDlp {
+                failure: Failure::Expired,
+                ..
+            })
+        ),
+        "{status:?}"
+    );
+    assert_eq!(runs, ["anonymous", "stale as brand", "stale as brand"]);
+    // The second signal reaches the account too, which then signs out without another refresh.
+    assert_eq!(*lock(&account.expired), [1, 1]);
+    assert!(fixture.no_cookie_file_left());
+
+    let mut fixture = Fixture::new();
+    let account = FakeAccount::new(&["stale", "fresh"], false);
+    let (status, runs) = fixture.save_as("members", &account);
+    assert!(
+        matches!(
+            status,
+            Status::Failed(DownloadError::YtDlp {
+                failure: Failure::Expired,
+                ..
+            })
+        ),
+        "{status:?}"
+    );
+    assert_eq!(runs, ["anonymous", "stale as brand"]);
 }

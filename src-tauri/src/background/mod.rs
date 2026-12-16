@@ -14,13 +14,14 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use fermata_core::monitor::{Mode, Monitor};
-use fermata_core::queue::{self, NoAccount, Outcome};
+use fermata_core::queue::{self, Outcome};
 use fermata_core::youtube::Backoff;
 use fermata_core::youtube::catalog::Http;
 use fermata_core::youtube::download::FailureReason;
 use jiff::{SignedDuration, Timestamp};
 use tauri::{AppHandle, Manager, State};
 
+use crate::account::Account;
 use crate::channels::{ChannelRuntime, ScanEventDto};
 use crate::media::{Library, lock};
 use crate::tools::YtDlp;
@@ -75,8 +76,11 @@ impl Background {
         let handle = app.clone();
         thread::spawn(move || monitor.poll(&handle, &runtime, &queued));
         let yt_dlp = app.state::<Arc<YtDlp>>().inner().clone();
+        let account = app.state::<Arc<Account>>().inner().clone();
         let jobs = background.clone();
-        *lock(&background.jobs) = Some(thread::spawn(move || jobs.run_jobs(&downloads, &yt_dlp)));
+        *lock(&background.jobs) = Some(thread::spawn(move || {
+            jobs.run_jobs(&downloads, &yt_dlp, &account)
+        }));
     }
 
     pub fn automation(&self) -> bool {
@@ -222,10 +226,12 @@ impl Background {
     }
 
     /// Runs due jobs one at a time. When the yt-dlp that saves run changes, every job that last
-    /// failed as outdated gets its extra attempt.
-    fn run_jobs(&self, downloads: &Arc<Downloads>, yt_dlp: &Arc<YtDlp>) {
+    /// failed as outdated gets its extra attempt. When the account's session changes, jobs that
+    /// waited for a sign-in run again.
+    fn run_jobs(&self, downloads: &Arc<Downloads>, yt_dlp: &Arc<YtDlp>, account: &Arc<Account>) {
         let resolved = || yt_dlp.resolve().map(|used| used.path.clone());
         let mut tool: Option<PathBuf> = resolved();
+        let mut session = None;
         while !self.is_stopping() {
             let (state, generation) = self.snapshot();
             let library = state.library.clone();
@@ -248,21 +254,34 @@ impl Background {
                     eprintln!("queue: {error}");
                 }
             }
+            let current = queue::Account::session(&**account);
+            if session != Some(current) {
+                session = Some(current);
+                if let Err(error) = queue::account_changed(
+                    &mut lock(&library.workspace),
+                    &**account,
+                    Timestamp::now(),
+                ) {
+                    eprintln!("queue: {error}");
+                }
+            }
             let next = queue::run_next(
                 &library.workspace,
                 &self.backoff,
-                &NoAccount,
+                &**account,
                 Timestamp::now,
                 |job| {
                     let drops = library.drops();
-                    match downloads.run(&library, yt_dlp, job)? {
+                    match downloads.run(&library, yt_dlp, account, job)? {
                         Outcome::Cancelled if self.is_stopping() => None,
                         // yt-dlp or Fermata failing to write to a vanished Archive looks like
                         // any other failure, so a disconnection during the attempt explains it.
                         Outcome::Failed { reason, .. }
                             if !matches!(
                                 reason,
-                                FailureReason::Limited | FailureReason::ChatLimited
+                                FailureReason::Limited
+                                    | FailureReason::BotCheck
+                                    | FailureReason::ChatLimited
                             ) && (!library.refresh_connection() || library.drops() != drops) =>
                         {
                             Some(Outcome::Interrupted)

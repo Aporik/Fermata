@@ -2,12 +2,14 @@ use serde_json::json;
 use ureq::Agent;
 
 use super::{Request, Tab, Throttled, Transport, TransportError};
+use crate::youtube::account::check;
 use crate::youtube::http::{CLIENT, CLIENT_VERSION, agent};
 
 const FEED: &str = "https://www.youtube.com/feeds/videos.xml";
 const BROWSE: &str = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false";
 
-/// Sends requests to YouTube without cookies or an API key.
+/// Sends requests to YouTube without an API key. Only the account check sends cookies, which it
+/// adds itself.
 ///
 /// Uses the operating system's TLS and certificate store, so a proxy that the system trusts works.
 pub struct Http {
@@ -69,5 +71,23 @@ impl Http {
             .post(endpoint)
             .content_type("application/json")
             .send(body.to_string())
+    }
+}
+
+impl check::Client for Http {
+    fn send(&self, request: check::Request) -> Option<(u16, String)> {
+        let mut builder = self
+            .agent
+            .post(request.url)
+            .config()
+            .http_status_as_error(false)
+            .build()
+            .content_type("application/json");
+        for (name, value) in request.headers {
+            builder = builder.header(name, value);
+        }
+        let mut response = builder.send(request.body).ok()?;
+        let status = response.status().as_u16();
+        Some((status, response.body_mut().read_to_string().ok()?))
     }
 }
