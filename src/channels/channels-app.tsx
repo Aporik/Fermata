@@ -63,7 +63,6 @@ export function ChannelsApp(props: {
   channels: ChannelsSource;
   imports: ImportSource;
   initialChannel?: ChannelId;
-  dateLayout?: "inline" | "grouped";
 }) {
   const [route, setRoute] = createSignal<Route>(routeFromHash(props.initialChannel));
   const [registering, setRegistering] = createSignal(false);
@@ -247,7 +246,6 @@ export function ChannelsApp(props: {
                             source={props.channels}
                             channel={channel()}
                             scan={scans()[id]}
-                            dateLayout={props.dateLayout}
                             paused={paused()}
                             onPause={() => {
                               void props.channels

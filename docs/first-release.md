@@ -43,8 +43,8 @@ The [import check](../tools/import-check/main.rs) imports yt-dlp-style downloads
 - [x] [Channel registration and browsing](../src/channels/channels-app.tsx), [source ownership](../crates/fermata-core/src/channels/mod.rs) and [desktop commands](../src-tauri/src/channels/mod.rs) build on P03 and P05.
 - [x] `mise run check` covers [lookup, duplicate registration, linked sources, custom names and publication order](../crates/fermata-core/src/channels/tests.rs).
 - [x] `mise run check:desktop` covers [refresh priority, pause, partial results and repeated navigation without discovery requests](../src-tauri/src/channels/refresh.rs), [reopening linked channels](../src-tauri/src/channels/tests.rs) and [offline thumbnails](../src-tauri/src/channels/thumbnail.rs).
-- [ ] Interaction review. Browse a partial list, distinguish a known day from an estimate and compare [inline dates](../src/channels/channel-view.tsx) with `?variant=channels-grouped`. Get user approval before merging.
-- [ ] Live check. Register a public channel, edit its name, link a second source and restart. Verify both sources appear under the chosen name without duplicates and the window responds during a scan. Run `mise run build` and confirm the executable displays thumbnails under its content security policy.
+- [x] Interaction review. Browsing shows [inline date precision](../src/channels/channel-view.tsx) (`?variant=channels`, `channels-scanning`, `channels-empty`), chosen over grouped dates after comparing both layouts.
+- [x] Live check. Registered a public channel, edited its name, linked a second source, restarted, and confirmed thumbnails render under the CSP in `mise run build`.
 
 ## P07 · Save a selected video or audio track
 

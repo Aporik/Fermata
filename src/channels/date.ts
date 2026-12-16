@@ -1,12 +1,10 @@
-import type { ChannelItemView, Published } from "../desktop/bindings";
+import type { Published } from "../desktop/bindings";
 
 type FormattedDate = {
   label: string;
   tooltip: string;
-} & (
-  | { precision: "exact"; day: string; time: string }
-  | { precision: "day" | "approximate" | "unknown" }
-);
+  precision: "exact" | "day" | "approximate" | "unknown";
+};
 
 const units = {
   second: "초",
@@ -44,8 +42,6 @@ export function formatPublished(published: Published | null): FormattedDate {
       .join(":");
     return {
       label: `${day} ${time}`,
-      day,
-      time,
       precision,
       tooltip: "게시 날짜와 시각 확인됨 (현지 시각)",
     };
@@ -64,16 +60,4 @@ export function formatPublished(published: Published | null): FormattedDate {
     precision,
     tooltip: `${calendar(anchor)} 기준 약 ${ago}${units[unit]} 전으로 추정`,
   };
-}
-
-export function groupItemsByDate(items: readonly ChannelItemView[]) {
-  const groups: { label: string; items: ChannelItemView[] }[] = [];
-  for (const item of items) {
-    const date = formatPublished(item.published);
-    const label = date.precision === "exact" ? date.day : date.label;
-    const last = groups.at(-1);
-    if (last?.label === label) last.items.push(item);
-    else groups.push({ label, items: [item] });
-  }
-  return groups;
 }

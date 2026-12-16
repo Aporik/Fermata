@@ -59,7 +59,7 @@ function summary(channel: ChannelDetail): ChannelSummary {
     savedCount: items.filter((item) => item.hasMedia).length,
   };
 }
-function fixture(mode: "inline" | "grouped" | "scanning" | "empty") {
+function fixture(mode: "inline" | "scanning" | "empty") {
   const primary: ChannelDetail = {
     id: "studio",
     name: "달빛 작업실",
@@ -188,12 +188,10 @@ function fixture(mode: "inline" | "grouped" | "scanning" | "empty") {
   return {
     channels: source,
     initialChannel: channels[0]?.id,
-    dateLayout: mode === "grouped" ? ("grouped" as const) : ("inline" as const),
   };
 }
 export const channelFixtures: Record<string, () => ReturnType<typeof fixture>> = {
   channels: () => fixture("inline"),
-  "channels-grouped": () => fixture("grouped"),
   "channels-scanning": () => fixture("scanning"),
   "channels-empty": () => fixture("empty"),
 };

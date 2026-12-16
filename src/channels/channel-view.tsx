@@ -3,7 +3,6 @@ import type { ChannelDetail, ChannelId, ChannelItemView, ItemId } from "../deskt
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
-import { SectionHead } from "../ui/components/heading";
 import { Popover } from "../ui/components/popover";
 import { StatusChip } from "../ui/components/status";
 import { Tooltip } from "../ui/components/tooltip";
@@ -12,7 +11,7 @@ import { ChannelHeader } from "../ui/layout/channel-header";
 import { VideoGrid, VideoGridSkeleton } from "../ui/layout/video-grid";
 import { VideoCard } from "../ui/layout/video-card";
 import type { ChannelsSource, Scan } from "./source";
-import { formatPublished, groupItemsByDate } from "./date";
+import { formatPublished } from "./date";
 import { RenameDialog } from "./rename-dialog";
 import { LinkSourceDialog } from "./link-source-dialog";
 import styles from "./channel-view.module.css";
@@ -24,7 +23,6 @@ export function ChannelView(props: {
   paused: boolean;
   onPause: () => void;
   onVisit: (id: ChannelId) => void;
-  dateLayout?: "inline" | "grouped";
 }) {
   const [dialog, setDialog] = createSignal<"rename" | "link">();
   const [problem, setProblem] = createSignal<string>();
@@ -41,9 +39,6 @@ export function ChannelView(props: {
   }
   const refresh = () => run(props.source.refresh(props.channel.id, false));
   const open = (id: ItemId) => run(props.source.openItem(id));
-  const groups = createMemo(() =>
-    props.dateLayout === "grouped" ? groupItemsByDate(props.channel.items) : [],
-  );
   return (
     <div class={styles.view}>
       <ChannelHeader
@@ -151,28 +146,8 @@ export function ChannelView(props: {
               : "파일을 가져오면 여기에 표시돼요."}
           </Empty>
         </Match>
-        <Match when={props.dateLayout === "grouped"}>
-          <For each={groups()} keyed={(group) => group.label}>
-            {(group) => (
-              <section class={styles.group}>
-                <SectionHead count={group().items.length}>{group().label}</SectionHead>
-                <ChannelItemsGrid
-                  items={group().items}
-                  source={props.source}
-                  grouped
-                  onOpen={open}
-                />
-              </section>
-            )}
-          </For>
-        </Match>
         <Match when={true}>
-          <ChannelItemsGrid
-            items={props.channel.items}
-            source={props.source}
-            grouped={false}
-            onOpen={open}
-          />
+          <ChannelItemsGrid items={props.channel.items} source={props.source} onOpen={open} />
         </Match>
       </Switch>
       <Show when={dialog() === "rename"}>
@@ -195,37 +170,28 @@ export function ChannelView(props: {
   );
 }
 
-function PublishedDate(props: { item: ChannelItemView; grouped: boolean }) {
+function PublishedDate(props: { item: ChannelItemView }) {
   const date = createMemo(() => formatPublished(props.item.published));
-  const label = () => {
-    const value = date();
-    if (!props.grouped) return value.label;
-    if (value.precision === "exact") return value.time;
-    return value.precision === "day" ? "시각 미상" : "";
-  };
   return (
-    <Show when={label() || date().precision === "approximate"}>
-      <span>
-        <Tooltip
-          label={date().tooltip}
-          render={(trigger) => (
-            <span {...trigger} aria-label={date().label} tabindex={0} class={styles.date}>
-              {label()}
-              <Show when={date().precision === "approximate"}>
-                <span class={styles.estimate}>추정</span>
-              </Show>
-            </span>
-          )}
-        />
-      </span>
-    </Show>
+    <span>
+      <Tooltip
+        label={date().tooltip}
+        render={(trigger) => (
+          <span {...trigger} aria-label={date().label} tabindex={0} class={styles.date}>
+            {date().label}
+            <Show when={date().precision === "approximate"}>
+              <span class={styles.estimate}>추정</span>
+            </Show>
+          </span>
+        )}
+      />
+    </span>
   );
 }
 
 function ChannelItemsGrid(props: {
   items: ChannelItemView[];
   source: ChannelsSource;
-  grouped: boolean;
   onOpen: (id: ItemId) => void;
 }) {
   function duration(seconds: number | null) {
@@ -243,7 +209,7 @@ function ChannelItemsGrid(props: {
             onOpen={
               item().hasMedia && !item().missingMedia ? () => props.onOpen(item().id) : undefined
             }
-            meta={<PublishedDate item={item()} grouped={props.grouped} />}
+            meta={<PublishedDate item={item()} />}
           />
         )}
       </For>
