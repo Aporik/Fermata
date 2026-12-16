@@ -8,11 +8,12 @@ use super::*;
 use crate::MediaKind;
 use crate::archive::{Archive, Channel, Item};
 
+/// Fields drop in order, so the folder goes last, after the files that hold it open.
 struct Fixture {
-    _dir: TempDir,
     root: PathBuf,
     archive: Archive,
     workspace: Workspace,
+    _dir: TempDir,
 }
 
 impl Fixture {
@@ -22,10 +23,10 @@ impl Fixture {
         let archive = Archive::create(&root).unwrap();
         let workspace = Workspace::open(dir.path().join("workspace.sqlite")).unwrap();
         Self {
-            _dir: dir,
             root,
             archive,
             workspace,
+            _dir: dir,
         }
     }
 
