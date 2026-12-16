@@ -12,6 +12,9 @@ use crate::background::Background;
 
 const OPEN: &str = "open";
 const QUIT: &str = "quit";
+/// The app's own window. Windows on the `youtube` profile close normally and never keep the app
+/// running: quitting from the tray closes them with the app.
+const MAIN: &str = "main";
 
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, OPEN, "Fermata 열기", true, None::<&str>)?;
@@ -42,8 +45,11 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Hides the window instead of closing it.
+/// Hides the main window instead of closing it.
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
+    if window.label() != MAIN {
+        return;
+    }
     if let WindowEvent::CloseRequested { api, .. } = event {
         api.prevent_close();
         let _ = window.hide();
@@ -53,7 +59,7 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
 
 /// Shows the window, such as when the person launches Fermata again while it runs in the tray.
 pub fn show(app: &AppHandle) {
-    if let Some(window) = app.webview_windows().into_values().next() {
+    if let Some(window) = app.get_webview_window(MAIN) {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
