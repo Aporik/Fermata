@@ -102,7 +102,6 @@ impl Names {
         let base = match kind {
             AttachmentKind::Info => "info".to_owned(),
             AttachmentKind::LiveChat => "live_chat".to_owned(),
-            AttachmentKind::ChatReplay => "chat_replay".to_owned(),
             AttachmentKind::Annotations => "annotations".to_owned(),
             AttachmentKind::Description => "description".to_owned(),
             AttachmentKind::Thumbnail => "thumbnail".to_owned(),
@@ -124,7 +123,6 @@ impl Names {
 pub(crate) fn extension(sidecar: &Sidecar) -> String {
     match sidecar.kind {
         AttachmentKind::Info | AttachmentKind::LiveChat => "json".to_owned(),
-        AttachmentKind::ChatReplay => "jsonl".to_owned(),
         AttachmentKind::Annotations => "xml".to_owned(),
         AttachmentKind::Description => "txt".to_owned(),
         AttachmentKind::Thumbnail | AttachmentKind::Subtitles(_) => sidecar

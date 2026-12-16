@@ -29,8 +29,8 @@ use jiff::Timestamp;
 
 use crate::MediaKind;
 use crate::archive::{
-    self, Archive, Attachment, AttachmentKind, Download, ItemId, Provider, StagedAttachment,
-    StagedMedia,
+    self, Archive, Attachment, AttachmentKind, ChatMode, ChatSource, ChatView, Download, ItemId,
+    Provider, StagedAttachment, StagedMedia,
 };
 use crate::import::Cancel;
 use crate::import::metadata::{self, Fields, Sources};
@@ -341,7 +341,7 @@ impl Downloader {
         })
     }
 
-    /// Adds the full chat replay as a new attachment, unless it has no actions. Returns `false`
+    /// Adds the full chat replay as a new `live_chat` attachment, unless it has no actions. Returns `false`
     /// when cancelled.
     fn save_chat(
         &self,
@@ -352,8 +352,9 @@ impl Downloader {
         cancel: &Cancel,
         report: &mut impl FnMut(&Status),
     ) -> Result<bool, DownloadError> {
-        let mut staged = stage_chat(&lock(archive), id)?;
-        let path = staged.0.path();
+        // A placeholder until the replay is complete.
+        let fetching = stage_chat(&lock(archive), id, None)?;
+        let path = fetching.0.path();
         let mut out = BufWriter::new(File::create_new(path).map_err(io_error(path))?);
         let fetched = chat::fetch(
             self.chat.as_ref(),
@@ -392,12 +393,14 @@ impl Downloader {
         }
         report(&Status::Publishing);
         let mut archive = lock(archive);
-        // The item folder can gain a file of the same name during a long fetch.
-        let renamed = stage_chat(&archive, id)?;
-        if renamed.0.attachment() != staged.0.attachment() {
-            fs::rename(staged.0.path(), renamed.0.path()).map_err(io_error(renamed.0.path()))?;
-            staged = renamed;
-        }
+        // Named now, since the item folder can gain a file of the same name during a long fetch.
+        let chat = ChatSource {
+            mode: ChatMode::Replay,
+            view: ChatView::Full,
+            at: Timestamp::now(),
+        };
+        let staged = stage_chat(&archive, id, Some(chat))?;
+        fs::rename(path, staged.0.path()).map_err(io_error(path))?;
         let _: archive::Saved = archive
             .update_item(
                 id,
@@ -625,7 +628,11 @@ fn stage_sidecars(
         let file = names.next(&sidecar.kind, &sidecar::extension(&sidecar));
         let kind = sidecar.kind.clone();
         let attachment = lock(archive)
-            .stage_attachment(Attachment { file, kind })
+            .stage_attachment(Attachment {
+                file,
+                kind,
+                chat: None,
+            })
             .map_err(DownloadError::Archive)?;
         let path = attachment.path().to_owned();
         staged.attachments.push(attachment);
@@ -704,12 +711,16 @@ impl Drop for Staged {
     }
 }
 
-/// Reserves the next free chat replay name in item `id`.
-fn stage_chat(archive: &Archive, id: ItemId) -> Result<Discarded, DownloadError> {
-    let kind = AttachmentKind::ChatReplay;
-    let file = item_names(archive, id)?.next(&kind, "jsonl");
+/// Reserves the next free `live_chat` name in item `id`.
+fn stage_chat(
+    archive: &Archive,
+    id: ItemId,
+    chat: Option<ChatSource>,
+) -> Result<Discarded, DownloadError> {
+    let kind = AttachmentKind::LiveChat;
+    let file = item_names(archive, id)?.next(&kind, "json");
     archive
-        .stage_attachment(Attachment { file, kind })
+        .stage_attachment(Attachment { file, kind, chat })
         .map(Discarded)
         .map_err(DownloadError::Archive)
 }

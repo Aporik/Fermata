@@ -35,9 +35,9 @@ use crate::MediaKind;
 use crate::index::{self, Workspace};
 
 pub use record::{
-    ArchiveId, Attachment, AttachmentKind, Channel, ChannelId, Download, ImportedFile, Item,
-    ItemId, Provider, Published, RecordError, SourceId, Tab, TabOrder, TimeUnit, Version,
-    VersionId,
+    ArchiveId, Attachment, AttachmentKind, Channel, ChannelId, ChatMode, ChatSource, ChatView,
+    Download, ImportedFile, Item, ItemId, Provider, Published, RecordError, SourceId, Tab,
+    TabOrder, TimeUnit, Version, VersionId,
 };
 use record::{Marker, Record, parse, serialize};
 pub use scan::{Catalog, ChannelEntry, ItemEntry, Problem, ProblemKind};

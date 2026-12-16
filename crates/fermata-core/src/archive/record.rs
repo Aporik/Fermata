@@ -336,6 +336,37 @@ pub struct Attachment {
     /// Name in the item folder.
     pub file: String,
     pub kind: AttachmentKind,
+    /// How Fermata fetched a `live_chat` attachment itself. Absent on chat from yt-dlp or an
+    /// import, whose view is unknown, and on every other kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<ChatSource>,
+}
+
+/// A chat file that Fermata fetched, which is always complete.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChatSource {
+    pub mode: ChatMode,
+    pub view: ChatView,
+    /// When the last page arrived, in UTC.
+    pub at: Timestamp,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatMode {
+    /// Fetched after the broadcast ended.
+    Replay,
+}
+
+/// Which chat view YouTube served.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatView {
+    /// Every message YouTube still serves.
+    Full,
+    /// YouTube's filtered Top chat.
+    Top,
 }
 
 impl Attachment {
@@ -368,10 +399,8 @@ pub enum AttachmentKind {
     Thumbnail,
     /// Subtitles or lyrics, with the language from the file name when it had one.
     Subtitles(Option<String>),
-    /// yt-dlp's `live_chat.json`, which follows YouTube's filtered Top chat and may be partial.
+    /// One served chat action per line, as yt-dlp writes `live_chat.json`.
     LiveChat,
-    /// Fermata's complete chat replay: one served action per line, as JSON Lines.
-    ChatReplay,
     Annotations,
 }
 
@@ -460,7 +489,7 @@ pub enum RecordError {
     Json(#[from] serde_json::Error),
     #[error("media versions and the representative are inconsistent")]
     Versions,
-    #[error("attachment names are invalid or repeated")]
+    #[error("attachment names are invalid or repeated, or chat details are on a non-chat file")]
     Attachments,
     #[error("a download is invalid, repeated, or names no version")]
     Downloads,
@@ -558,7 +587,10 @@ impl Record for Item {
             .iter()
             .map(|a| a.file.to_ascii_lowercase())
             .collect();
-        let valid = names.iter().all(|name| Attachment::is_valid_name(name));
+        let valid = names.iter().all(|name| Attachment::is_valid_name(name))
+            && self.attachments.iter().all(|attachment| {
+                attachment.chat.is_none() || attachment.kind == AttachmentKind::LiveChat
+            });
         if valid && names.len() == self.attachments.len() {
             Ok(())
         } else {

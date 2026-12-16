@@ -235,13 +235,27 @@ pub fn fetch(
             }
         }
     };
-    let Some(watch) = send(Request::Watch {
-        video: video.to_owned(),
-    })?
-    else {
-        return Ok(None);
+    // YouTube sometimes serves a watch page without its data, so it gets the network retries.
+    let mut attempt = 0;
+    let watch = loop {
+        let Some(html) = send(Request::Watch {
+            video: video.to_owned(),
+        })?
+        else {
+            return Ok(None);
+        };
+        match page::watch(&html) {
+            Ok(watch) => break watch,
+            Err(_) if attempt < Pace::RETRIES => {
+                attempt += 1;
+                if !pace.back_off(attempt, cancel) {
+                    return Ok(None);
+                }
+            }
+            Err(reason) => return Err(changed(reason)),
+        }
     };
-    let Some(continuation) = page::watch(&watch).map_err(changed)? else {
+    let Some(continuation) = watch else {
         return Err(Error::failed(
             Failure::NoReplay,
             "the watch page has no chat replay",

@@ -437,8 +437,10 @@ fn a_video_without_a_replay_says_so() {
         assert_eq!(failure(run(&fake).0), Failure::NoReplay);
         assert_eq!(fake.sent().len(), 1);
     }
+    // A watch page without its data is asked for again before it counts as a change.
     let fake = public_replay().with("watch", "<html>consent</html>");
     assert_eq!(failure(run(&fake).0), Failure::Changed);
+    assert_eq!(fake.sent().len(), 3);
 }
 
 #[test]

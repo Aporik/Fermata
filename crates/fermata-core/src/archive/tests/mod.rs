@@ -57,6 +57,7 @@ impl Fixture {
             let attachment = Attachment {
                 file: file.into(),
                 kind,
+                chat: None,
             };
             let staged = self.archive.stage_attachment(attachment).unwrap();
             fs::write(staged.path(), file).unwrap();
@@ -264,6 +265,7 @@ fn attachments_never_replace_records_media_or_other_files() {
         let attachment = Attachment {
             file: name.into(),
             kind: AttachmentKind::Thumbnail,
+            chat: None,
         };
         assert!(
             matches!(
@@ -898,5 +900,69 @@ fn linking_preserves_previous_record_and_exclusive_source_ownership() {
     assert!(matches!(
         duplicate.validate(),
         Err(RecordError::DuplicateSource)
+    ));
+}
+
+#[test]
+fn only_live_chat_carries_chat_details() {
+    let mut fixture = Fixture::new();
+    let id = fixture.add_item("item", None);
+    let item = fixture.item_dir(id).join("item.json");
+    let with = |attachments: &str| {
+        fs::read_to_string(&item).unwrap().replacen(
+            "\"title\"",
+            &format!(r#""attachments":[{attachments}],"title""#),
+            1,
+        )
+    };
+    let details = r#""chat":{"mode":"replay","view":"full","at":"2026-12-17T01:02:03Z"}"#;
+
+    let fetched = parse::<Item>(
+        with(&format!(
+            r#"{{"file":"live_chat-2.json","kind":"live_chat",{details}}}"#
+        ))
+        .as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(
+        fetched.attachments()[0].chat,
+        Some(ChatSource {
+            mode: ChatMode::Replay,
+            view: ChatView::Full,
+            at: "2026-12-17T01:02:03Z".parse().unwrap(),
+        })
+    );
+    assert!(
+        String::from_utf8(serialize(&fetched))
+            .unwrap()
+            .contains(r#""view": "full""#)
+    );
+
+    // Chat from yt-dlp or an import has no details, and none are written for it.
+    let unknown =
+        parse::<Item>(with(r#"{"file":"live_chat.json","kind":"live_chat"}"#).as_bytes()).unwrap();
+    assert_eq!(unknown.attachments()[0].chat, None);
+    assert!(
+        !String::from_utf8(serialize(&unknown))
+            .unwrap()
+            .contains("\"chat\"")
+    );
+
+    for wrong in [
+        format!(r#"{{"file":"info.json","kind":"info",{details}}}"#),
+        // `realtime` is reserved for R3, and only complete files are published.
+        r#"{"file":"live_chat.json","kind":"live_chat","chat":{"mode":"realtime","view":"full","at":"2026-12-17T01:02:03Z"}}"#.to_owned(),
+        r#"{"file":"live_chat.json","kind":"live_chat","chat":{"mode":"replay","view":"full","at":"2026-12-17T01:02:03Z","complete":true}}"#.to_owned(),
+    ] {
+        assert!(parse::<Item>(with(&wrong).as_bytes()).is_err(), "{wrong}");
+    }
+    assert!(matches!(
+        parse::<Item>(
+            with(&format!(
+                r#"{{"file":"info.json","kind":"info",{details}}}"#
+            ))
+            .as_bytes()
+        ),
+        Err(RecordError::Attachments)
     ));
 }

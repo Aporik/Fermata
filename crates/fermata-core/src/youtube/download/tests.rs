@@ -4,7 +4,7 @@ use serde_json::json;
 use tempfile::TempDir;
 
 use super::*;
-use crate::archive::{Channel, Item, SourceId};
+use crate::archive::{Channel, ChatMode, ChatView, Item, SourceId};
 use crate::youtube::chat::tests::{Fake, no_pace, public_replay, watch_page};
 
 /// Stands in for yt-dlp. The URL names the scenario, and files go to `--paths`.
@@ -363,6 +363,19 @@ fn kinds(item: &Item) -> Vec<(String, AttachmentKind)> {
         .collect()
 }
 
+/// The chat files that Fermata fetched, with their view.
+fn fetched(item: &Item) -> Vec<(String, ChatView)> {
+    item.attachments()
+        .iter()
+        .filter_map(|attachment| {
+            let chat = attachment.chat.as_ref()?;
+            assert_eq!(attachment.kind, AttachmentKind::LiveChat);
+            assert_eq!(chat.mode, ChatMode::Replay);
+            Some((attachment.file.clone(), chat.view))
+        })
+        .collect()
+}
+
 #[test]
 fn a_broadcast_saves_its_full_chat_after_the_media() {
     let mut fixture = Fixture::new();
@@ -379,14 +392,16 @@ fn a_broadcast_saves_its_full_chat_after_the_media() {
     assert_eq!(item.versions().len(), 1);
     assert_eq!(
         kinds(&item).last(),
-        Some(&("chat_replay.jsonl".to_owned(), AttachmentKind::ChatReplay))
+        Some(&("live_chat.json".to_owned(), AttachmentKind::LiveChat))
     );
-    assert!(
-        !kinds(&item)
-            .iter()
-            .any(|(_, kind)| *kind == AttachmentKind::LiveChat)
+    // yt-dlp's Top chat is never asked for, so the only chat file is Fermata's.
+    assert_eq!(
+        fetched(&item),
+        [("live_chat.json".to_owned(), ChatView::Full)]
     );
-    let lines = chat_lines(&fixture.item_dir().join("chat_replay.jsonl"));
+    let started = item.attachments().last().unwrap().chat.as_ref().unwrap().at;
+    assert!(started <= Timestamp::now());
+    let lines = chat_lines(&fixture.item_dir().join("live_chat.json"));
     assert_eq!(lines.len(), 4);
     assert!(
         lines[1]["replayChatItemAction"]["actions"][0]["markChatItemAsDeletedAction"].is_object()
@@ -423,11 +438,7 @@ fn a_failed_chat_keeps_the_saved_media() {
     assert!(last.contains("Chat { failure: Rejected"), "{last}");
     let item = fixture.record();
     assert_eq!(item.versions().len(), 1);
-    assert!(
-        !kinds(&item)
-            .iter()
-            .any(|(_, kind)| *kind == AttachmentKind::ChatReplay)
-    );
+    assert!(fetched(&item).is_empty());
     assert_eq!(fixture.staging(), Vec::<String>::new());
 }
 
@@ -452,11 +463,7 @@ fn cancelling_the_chat_keeps_the_saved_media() {
     assert!(matches!(status, Status::Cancelled), "{status:?}");
     let item = fixture.record();
     assert_eq!(item.versions().len(), 1);
-    assert!(
-        !kinds(&item)
-            .iter()
-            .any(|(_, kind)| *kind == AttachmentKind::ChatReplay)
-    );
+    assert!(fetched(&item).is_empty());
     assert_eq!(fixture.staging(), Vec::<String>::new());
 }
 
@@ -470,6 +477,7 @@ fn saving_chat_again_keeps_every_earlier_chat_file() {
             .stage_attachment(Attachment {
                 file: "live_chat.json".into(),
                 kind: AttachmentKind::LiveChat,
+                chat: None,
             })
             .unwrap();
         fs::write(staged.path(), "{\"top\":1}\n").unwrap();
@@ -488,12 +496,21 @@ fn saving_chat_again_keeps_every_earlier_chat_file() {
         let states = fixture.save("unused", Job::Chat, &Cancel::default());
         assert!(states.last().unwrap().starts_with("Done"), "{states:?}");
     }
+    let item = fixture.record();
     assert_eq!(
-        kinds(&fixture.record()),
+        kinds(&item),
         [
             ("live_chat.json".to_owned(), AttachmentKind::LiveChat),
-            ("chat_replay.jsonl".to_owned(), AttachmentKind::ChatReplay),
-            ("chat_replay-2.jsonl".to_owned(), AttachmentKind::ChatReplay),
+            ("live_chat-2.json".to_owned(), AttachmentKind::LiveChat),
+            ("live_chat-3.json".to_owned(), AttachmentKind::LiveChat),
+        ]
+    );
+    // The R1 file keeps no chat details, since its view is unknown.
+    assert_eq!(
+        fetched(&item),
+        [
+            ("live_chat-2.json".to_owned(), ChatView::Full),
+            ("live_chat-3.json".to_owned(), ChatView::Full),
         ]
     );
     let dir = fixture.item_dir();
@@ -502,8 +519,8 @@ fn saving_chat_again_keeps_every_earlier_chat_file() {
         "{\"top\":1}\n"
     );
     assert_eq!(
-        chat_lines(&dir.join("chat_replay.jsonl")),
-        chat_lines(&dir.join("chat_replay-2.jsonl"))
+        chat_lines(&dir.join("live_chat-2.json")),
+        chat_lines(&dir.join("live_chat-3.json"))
     );
     assert_eq!(fixture.staging(), Vec::<String>::new());
 }
@@ -548,21 +565,20 @@ fn a_name_taken_during_the_fetch_moves_the_chat_to_the_next_one() {
         Job::Chat,
         &Cancel::default(),
         |status| {
-            if matches!(status, Status::Downloading { .. })
-                && !dir.join("chat_replay.jsonl").exists()
+            if matches!(status, Status::Downloading { .. }) && !dir.join("live_chat.json").exists()
             {
-                fs::write(dir.join("chat_replay.jsonl"), "copied by hand").unwrap();
+                fs::write(dir.join("live_chat.json"), "copied by hand").unwrap();
             }
         },
     );
     assert!(matches!(status, Status::Done(_)), "{status:?}");
     assert_eq!(
-        kinds(&fixture.record()),
-        [("chat_replay-2.jsonl".to_owned(), AttachmentKind::ChatReplay)]
+        fetched(&fixture.record()),
+        [("live_chat-2.json".to_owned(), ChatView::Full)]
     );
-    assert_eq!(chat_lines(&dir.join("chat_replay-2.jsonl")).len(), 4);
+    assert_eq!(chat_lines(&dir.join("live_chat-2.json")).len(), 4);
     assert_eq!(
-        fs::read_to_string(dir.join("chat_replay.jsonl")).unwrap(),
+        fs::read_to_string(dir.join("live_chat.json")).unwrap(),
         "copied by hand"
     );
     assert_eq!(fixture.staging(), Vec::<String>::new());

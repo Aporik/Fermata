@@ -95,10 +95,8 @@ export type AttachmentKind =
 "info" | "description" | "thumbnail" | 
 /**  Subtitles or lyrics, with the language from the file name when it had one. */
 { subtitles: string | null } | 
-/**  yt-dlp's `live_chat.json`, which follows YouTube's filtered Top chat and may be partial. */
-"live_chat" | 
-/**  Fermata's complete chat replay: one served action per line, as JSON Lines. */
-"chat_replay" | "annotations";
+/**  One served chat action per line, as yt-dlp writes `live_chat.json`. */
+"live_chat" | "annotations";
 
 export type ChannelDetail = {
 	id: ChannelId,

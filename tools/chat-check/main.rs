@@ -16,7 +16,7 @@ use std::process::Command;
 use std::sync::Mutex;
 use std::time::Instant;
 
-use fermata_core::archive::{Archive, AttachmentKind, Channel, Item, SourceId};
+use fermata_core::archive::{Archive, Channel, Item, SourceId};
 use fermata_core::import::Cancel;
 use fermata_core::index::Workspace;
 use fermata_core::youtube::chat;
@@ -81,8 +81,8 @@ fn run(root: &Path, video: &str) -> Result {
         .record
         .attachments()
         .iter()
-        .find(|attachment| attachment.kind == AttachmentKind::ChatReplay)
-        .ok_or("no chat_replay attachment")?;
+        .find(|attachment| attachment.chat.is_some())
+        .ok_or("no fetched live_chat attachment")?;
     let full = read(&archive.root().join(&entry.folder).join(&file.file))?;
     println!(
         "{} pages in {elapsed:.1?}, {:.2} s a page",
