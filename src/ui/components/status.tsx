@@ -19,6 +19,9 @@ export const statuses = {
   queued: { label: "대기 중", icon: "waiting", tone: "neutral" },
   saved: { label: "보존됨", icon: "saved", tone: "success" },
   signInNeeded: { label: "로그인 필요", icon: "key", tone: "warning" },
+  signedIn: { label: "로그인됨", icon: "check", tone: "success" },
+  signInExpired: { label: "로그인 만료", icon: "key", tone: "warning" },
+  unchecked: { label: "확인 전", icon: "waiting", tone: "neutral" },
   fileMissing: { label: "파일 없음", icon: "fileMissing", tone: "danger" },
   failed: { label: "실패", icon: "error", tone: "danger" },
 } satisfies Record<string, { label: string; icon: IconName; tone: Tone }>;

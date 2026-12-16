@@ -1,3 +1,4 @@
+import { accountFixture } from "../account/fixture";
 import { ChannelsApp } from "../channels/channels-app";
 import { channelFixtures } from "../channels/fixture";
 import { downloadsFixture } from "../downloads/fixture";
@@ -40,6 +41,7 @@ mount(() => {
   const fixture = variant ? channelFixtures[variant]?.() : undefined;
   // JSX reads a prop each time, so a fixture made inline would differ between reads.
   const downloads = downloadsFixture();
+  const account = accountFixture();
   if (fixture)
     return (
       <ChannelsApp
@@ -47,6 +49,7 @@ mount(() => {
         imports={importFixtures.import()}
         library={libraryFixtures.library()}
         downloads={downloads}
+        account={account}
       />
     );
   const onboarding = variant ? onboardingFixtures[variant]?.() : undefined;
@@ -59,6 +62,7 @@ mount(() => {
             imports={importFixtures.import()}
             library={libraryFixtures.library()}
             downloads={downloads}
+            account={account}
           />
         </FirstRun>
         <ConfirmDialog />

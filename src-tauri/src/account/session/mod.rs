@@ -284,10 +284,10 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
     }
 
     /// The sign-in window reached YouTube. Signs in, acting as the channel the page acts as,
-    /// once the profile's session checks out.
+    /// once the profile's session checks out. Replaces an expired session.
     pub fn finish_sign_in(&self, active: &Active) -> Status {
         let _serial = lock(&self.serial);
-        if self.lock().source.is_some() {
+        if !self.replaceable() {
             return self.status();
         }
         let Some(jar) = self.browser.cookies() else {
@@ -324,10 +324,10 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
         Status::SignedIn
     }
 
-    /// Stores a cookie file once its session checks out. Refused while signed in.
+    /// Stores a cookie file once its session checks out. Refused while a session may still work.
     pub fn import(&self, jar: Jar) -> Result<(), ImportError> {
         let _serial = lock(&self.serial);
-        if self.lock().source.is_some() {
+        if !self.replaceable() {
             return Err(ImportError::SignedIn);
         }
         match check(&jar, None, &self.client) {
@@ -350,6 +350,13 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
             state.status = Status::SignedIn;
         });
         Ok(())
+    }
+
+    /// Whether a sign-in or an import may take the place of the session: none is stored, or it
+    /// expired.
+    pub fn replaceable(&self) -> bool {
+        let state = self.lock();
+        state.source.is_none() || state.status == Status::Expired
     }
 
     /// The channels the account can act as, with the chosen one marked as selected.

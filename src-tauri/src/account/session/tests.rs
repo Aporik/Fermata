@@ -102,8 +102,11 @@ const ACCOUNTS: &str = r#"{"contents":[{"accountItem":{"accountName":{"simpleTex
     {"pageIdToken":{"pageId":"brand"}},{"datasyncIdToken":{"datasyncIdToken":"brand||user"}},
     {"accountSigninToken":{"signinUrl":"/switch/brand"}}]}}]}"#;
 
+/// Whether each save kept a session, and its channel.
+type Saves = Vec<(bool, Option<Chosen>)>;
+
 #[derive(Clone, Default)]
-struct FakeStore(Arc<Mutex<Vec<(bool, Option<Chosen>)>>>);
+struct FakeStore(Arc<Mutex<Saves>>);
 
 impl Store for FakeStore {
     fn save(&self, source: Option<&Source>, chosen: Option<&Chosen>) -> Result<(), String> {
@@ -371,4 +374,16 @@ fn sign_in_takes_the_channel_the_page_acts_as() {
         harness.store.0.lock().unwrap().last(),
         Some(&(true, Some(brand())))
     );
+}
+
+#[test]
+fn an_expired_session_can_be_replaced() {
+    let harness = Harness::signed_in_profile();
+    harness.youtube.accepts(false);
+    harness.owner.check_now();
+    assert_eq!(harness.owner.status(), Status::Expired);
+    harness.youtube.accepts(true);
+    harness.owner.import(jar("file")).unwrap();
+    assert_eq!(harness.owner.source(), Some(Source::File(jar("file"))));
+    assert_eq!(harness.changes(), [Status::Expired, Status::SignedIn]);
 }

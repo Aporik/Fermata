@@ -9,6 +9,8 @@ import {
   refresh,
   Show,
 } from "solid-js";
+import { AccountScreen } from "../account/account-screen";
+import type { AccountSource } from "../account/source";
 import type { ChannelId, ScanEventDto } from "../desktop/bindings";
 import { createDownloads } from "../downloads/downloads";
 import type { DownloadsSource } from "../downloads/source";
@@ -31,12 +33,14 @@ type Route =
   | { kind: "channels" }
   | { kind: "channel"; id: ChannelId }
   | { kind: "import" }
-  | { kind: "library" };
+  | { kind: "library" }
+  | { kind: "account" };
 const interval = 15 * 60 * 1000;
 function routeFromHash(initial?: ChannelId): Route {
   const hash = location.hash;
   if (hash === "#import") return { kind: "import" };
   if (hash === "#library") return { kind: "library" };
+  if (hash === "#account") return { kind: "account" };
   const id = hash ? hash.match(/^#channel\/([\w-]+)$/)?.[1] : initial;
   return id ? { kind: "channel", id } : { kind: "channels" };
 }
@@ -73,6 +77,7 @@ export function ChannelsApp(props: {
   imports: ImportSource;
   library: LibrarySource;
   downloads: DownloadsSource;
+  account: AccountSource;
   initialChannel?: ChannelId;
 }) {
   const [route, setRoute] = createSignal<Route>(routeFromHash(props.initialChannel));
@@ -193,12 +198,20 @@ export function ChannelsApp(props: {
         compact={false}
         search={null}
         sidebarFooter={
-          <NavItem
-            label="파일 가져오기"
-            icon="folder"
-            href="#import"
-            current={route().kind === "import"}
-          />
+          <>
+            <NavItem
+              label="YouTube 계정"
+              icon="youtube"
+              href="#account"
+              current={route().kind === "account"}
+            />
+            <NavItem
+              label="파일 가져오기"
+              icon="folder"
+              href="#import"
+              current={route().kind === "import"}
+            />
+          </>
         }
         sidebar={
           <>
@@ -232,6 +245,9 @@ export function ChannelsApp(props: {
       >
         <Show when={route().kind === "library"}>
           <LibraryScreen source={props.library} />
+        </Show>
+        <Show when={route().kind === "account"}>
+          <AccountScreen source={props.account} />
         </Show>
         <Show when={route().kind === "channels" || route().kind === "channel"}>
           <Panel>

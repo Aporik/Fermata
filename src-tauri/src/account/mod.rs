@@ -158,7 +158,7 @@ pub fn subscribe_account_events(
 #[tauri::command]
 #[specta::specta]
 pub async fn sign_in(app: AppHandle, account: State<'_, Arc<Account>>) -> Result<(), String> {
-    if account.owner.source().is_some() {
+    if !account.owner.replaceable() {
         return Err("sign out first".into());
     }
     if let Some(window) = app.get_webview_window(SIGN_IN) {
@@ -192,7 +192,7 @@ pub async fn import_cookie_file(
 ) -> Result<bool, String> {
     let account = Arc::clone(&account);
     tauri::async_runtime::spawn_blocking(move || {
-        if account.owner.source().is_some() {
+        if !account.owner.replaceable() {
             return Err("sign out before importing a cookie file".to_owned());
         }
         let Some(path) = app
