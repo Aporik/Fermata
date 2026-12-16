@@ -151,13 +151,11 @@ export type DownloadEventDto = {
 	status: DownloadStatusDto,
 };
 
-export type DownloadFailureDto = "missingTool" | "notYoutube" | "alreadySaving" | "notReady" | "limited" | "signInRequired" | "unavailable" | "formatUnavailable" | "outdated" | "mergeFailed" | "transient" | "noMedia" | "storage";
-
 export type DownloadStatusDto = 
 /**  Waits for its turn. */
 { state: "queued" } | 
 /**  Failed, and runs again at `at` (RFC 3339), or when the account changes if `at` is null. */
-{ state: "retrying"; reason: DownloadFailureDto; detail: string; at: string | null } | { state: "preparing" } | { state: "downloading"; part: PartDto; received: number; size: number | null } | { state: "processing" } | { state: "publishing" } | { state: "done" } | { state: "cancelled" } | { state: "failed"; reason: DownloadFailureDto; detail: string };
+{ state: "retrying"; reason: FailureReason; detail: string; at: string | null } | { state: "preparing" } | { state: "downloading"; part: PartDto; received: number; size: number | null } | { state: "processing" } | { state: "publishing" } | { state: "done" } | { state: "cancelled" } | { state: "failed"; reason: FailureReason; detail: string };
 
 /**  Names an entry within one plan. Moving the entry keeps it. */
 export type EntryId = number;
@@ -172,6 +170,12 @@ export type ExistingOwnerDto = {
 	id: ChannelId,
 	name: string,
 };
+
+/**
+ *  Why a save failed, precisely enough to tell the person. The queue's retry limits group these
+ *  into [`queue::Failure`](crate::queue::Failure)s.
+ */
+export type FailureReason = "missingTool" | "notYoutube" | "alreadySaving" | "notReady" | "limited" | "signInRequired" | "unavailable" | "formatUnavailable" | "outdated" | "mergeFailed" | "transient" | "noMedia" | "storage";
 
 /**  What planning found, reported as soon as it is known. */
 export type Found = { kind: "entry"; target: Target; entry: PlanEntry } | { kind: "orphan"; sidecar: Sidecar };
@@ -335,7 +339,9 @@ export type Refusal = {
 	detail: string,
 };
 
-export type ScanEventDto = { state: "started"; channelId: ChannelId; source: SourceId; full: boolean } | { state: "progress"; channelId: ChannelId; source: SourceId; pages: number; observed: number; created: number; updated: number; skipped: number; feedError: string | null; indexStale: boolean } | { state: "finished"; continuing: boolean; channelId: ChannelId; source: SourceId } | { state: "failed"; continuing: boolean; channelId: ChannelId; source: SourceId; error: string };
+export type ScanEventDto = { state: "started"; channelId: ChannelId; source: SourceId; full: boolean } | { state: "progress"; channelId: ChannelId; source: SourceId; pages: number; observed: number; created: number; updated: number; skipped: number; feedError: string | null; indexStale: boolean } | { state: "finished"; continuing: boolean; channelId: ChannelId; source: SourceId } | { state: "failed"; continuing: boolean; channelId: ChannelId; source: SourceId; error: string } | 
+/**  A background poll added or changed items of the channel. */
+{ state: "discovered"; channelId: ChannelId; source: SourceId };
 
 /**  A file that belongs to a media file because it shares the media file's stem. */
 export type Sidecar = {

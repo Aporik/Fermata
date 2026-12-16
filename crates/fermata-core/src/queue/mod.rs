@@ -19,10 +19,11 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::archive::ItemId;
+use crate::fnv1a;
 use crate::index::{self, Workspace};
-use crate::monitor::Backoff;
+use crate::youtube::Backoff;
 use crate::youtube::catalog::Broadcast;
-use crate::youtube::download::Quality;
+use crate::youtube::download::{FailureReason, Quality};
 
 const UNAVAILABLE: [SignedDuration; 3] = [
     SignedDuration::from_hours(1),
@@ -152,11 +153,33 @@ pub enum Failure {
     Other,
 }
 
+impl From<FailureReason> for Failure {
+    fn from(reason: FailureReason) -> Self {
+        match reason {
+            FailureReason::MissingTool | FailureReason::NotYoutube => Self::Unsupported,
+            FailureReason::NotReady => Self::NotReady,
+            FailureReason::Limited => Self::Limited,
+            FailureReason::SignInRequired => Self::SignInRequired,
+            FailureReason::Unavailable => Self::Unavailable,
+            FailureReason::Outdated => Self::Outdated,
+            FailureReason::AlreadySaving
+            | FailureReason::FormatUnavailable
+            | FailureReason::MergeFailed
+            | FailureReason::Transient
+            | FailureReason::NoMedia
+            | FailureReason::Storage => Self::Other,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
     Done,
     Cancelled,
-    Failed { failure: Failure, detail: String },
+    Failed {
+        reason: FailureReason,
+        detail: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -173,9 +196,14 @@ pub struct Job {
     pub round: u32,
     /// Attempts spent in this round.
     pub attempts: u32,
-    /// The first failure of this round. Retry limits count from it.
+    /// The first failure of this round that spent an attempt. Retry limits count from it.
     pub first_failure: Option<Timestamp>,
+    /// Since when the item has not been ready: its scheduled start, or the first not-ready
+    /// failure. Checks stop 7 days later.
+    pub ready_from: Option<Timestamp>,
     pub failure: Option<Failure>,
+    /// What the last failure was, precisely.
+    pub reason: Option<FailureReason>,
     pub detail: Option<String>,
     /// The session that a blocked job waits to change from.
     pub session: Option<u64>,
@@ -233,7 +261,9 @@ fn fresh(item: ItemId, purpose: Purpose, quality: Quality, origin: Origin, now: 
         round: 1,
         attempts: 0,
         first_failure: None,
+        ready_from: None,
         failure: None,
+        reason: None,
         detail: None,
         session: None,
         extra: false,
@@ -308,6 +338,8 @@ pub fn open_jobs(workspace: &Workspace) -> Result<Vec<Job>> {
 pub enum Next {
     /// A job ran and ended in this state. Call again at once.
     Ran(Job),
+    /// `work` gave up on the job, which stays running until [`recover`].
+    Abandoned(Job),
     /// Nothing is due before this time.
     At(Timestamp),
     /// No job waits for a time. Something else must wake the runner.
@@ -315,7 +347,8 @@ pub enum Next {
 }
 
 /// Claims the job that is due first and runs `work` on it without holding a lock. A rate limit
-/// backs off `backoff`, which also holds back the job while it lasts.
+/// backs off `backoff`, which also holds back the job while it lasts. `clock` gives the time
+/// before the attempt and again after it, since an attempt can take hours.
 ///
 /// `work` returns `None` to leave the job running for [`recover`] at the next launch, such as
 /// when the app quits during the attempt.
@@ -323,15 +356,16 @@ pub fn run_next(
     workspace: &Mutex<Workspace>,
     backoff: &Mutex<Backoff>,
     account: &dyn Account,
-    now: Timestamp,
+    clock: impl Fn() -> Timestamp,
     work: impl FnOnce(&Job) -> Option<Outcome>,
 ) -> Result<Next> {
-    if let Some(until) = lock(backoff).until(now) {
+    let started = clock();
+    if let Some(until) = lock(backoff).until(started) {
         return Ok(Next::At(until));
     }
     let job = {
         let mut workspace = lock(workspace);
-        let Some(mut job) = workspace.due_job(now)? else {
+        let Some(mut job) = workspace.due_job(started)? else {
             let waiting = workspace.jobs_in(&[State::Waiting])?;
             return Ok(waiting
                 .iter()
@@ -345,18 +379,18 @@ pub fn run_next(
         job
     };
     let Some(outcome) = work(&job) else {
-        return Ok(Next::Ran(job));
+        return Ok(Next::Abandoned(job));
     };
-    if matches!(
-        outcome,
+    let now = clock();
+    match outcome {
         Outcome::Failed {
-            failure: Failure::Limited,
+            reason: FailureReason::Limited,
             ..
+        } => {
+            lock(backoff).throttled(now);
         }
-    ) {
-        lock(backoff).throttled(now);
-    } else if !matches!(outcome, Outcome::Cancelled) {
-        lock(backoff).succeeded();
+        Outcome::Done => lock(backoff).succeeded(started),
+        _ => {}
     }
     let mut workspace = lock(workspace);
     let scheduled = match workspace.discovery(job.item)? {
@@ -381,10 +415,15 @@ fn finish(
     now: Timestamp,
 ) -> Job {
     job.at = None;
+    let outcome_reason = match &outcome {
+        Outcome::Failed { reason, .. } => Some(*reason),
+        Outcome::Done | Outcome::Cancelled => None,
+    };
     let (failure, detail) = match outcome {
         Outcome::Done => {
             job.state = State::Done;
             job.failure = None;
+            job.reason = None;
             job.detail = None;
             return job;
         }
@@ -392,11 +431,11 @@ fn finish(
             job.state = State::Cancelled;
             return job;
         }
-        Outcome::Failed { failure, detail } => (failure, detail),
+        Outcome::Failed { reason, detail } => (Failure::from(reason), detail),
     };
+    job.reason = outcome_reason;
     job.failure = Some(failure);
     job.detail = Some(detail);
-    let first = *job.first_failure.get_or_insert(now);
     let refund = |job: &mut Job| job.attempts = job.attempts.saturating_sub(1);
     let retry = match failure {
         Failure::Limited => {
@@ -405,7 +444,10 @@ fn finish(
         }
         Failure::NotReady => {
             refund(&mut job);
-            let start = scheduled.unwrap_or(first);
+            let start = match scheduled {
+                Some(scheduled) => *job.ready_from.insert(scheduled),
+                None => *job.ready_from.get_or_insert(now),
+            };
             (now < start + NOT_READY_WINDOW).then(|| {
                 scheduled
                     .filter(|at| *at > now)
@@ -423,12 +465,17 @@ fn finish(
             return job;
         }
         Failure::NotEntitled | Failure::Unsupported => None,
-        Failure::Unavailable => UNAVAILABLE
-            .get(job.attempts.saturating_sub(1) as usize)
-            .map(|delay| (first + *delay).max(now)),
+        Failure::Unavailable => {
+            let first = *job.first_failure.get_or_insert(now);
+            UNAVAILABLE
+                .iter()
+                .map(|delay| first + *delay)
+                .find(|at| *at > now)
+        }
         Failure::Outdated | Failure::Other => {
-            let delay = OTHER.get(job.attempts.saturating_sub(1) as usize);
-            delay
+            let first = *job.first_failure.get_or_insert(now);
+            OTHER
+                .get(job.attempts.saturating_sub(1) as usize)
                 .filter(|_| job.attempts < OTHER_ATTEMPTS)
                 .map(|delay| now + jitter(&job, *delay))
                 .filter(|at| *at <= first + OTHER_WINDOW)
@@ -453,9 +500,7 @@ fn jitter(job: &Job, delay: SignedDuration) -> SignedDuration {
         job.round,
         job.attempts
     );
-    let hash = seed.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
-    });
+    let hash = fnv1a(seed.as_bytes());
     // A whole percentage from 80 to 120.
     let percent = 80 + i32::try_from(hash % 41).expect("below 41");
     delay * percent / 100

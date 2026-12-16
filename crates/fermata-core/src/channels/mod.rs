@@ -154,6 +154,7 @@ pub fn register_youtube_channel(
 ) -> Result<ChannelId, ChannelError> {
     let name = name(display_name)?;
     check_source(archive, &source)?;
+    workspace.watch_source(&source, now)?;
     let record = Channel::new(name, vec![source]);
     let _saved = archive.create_channel(&record, workspace)?;
     workspace.subscribe(record.id(), now)?;
@@ -193,6 +194,7 @@ pub fn link_youtube_source(
         return Err(ChannelError::AlreadyLinked { source });
     }
     check_source(archive, &source)?;
+    workspace.watch_source(&source, now)?;
     let _saved = archive.link_channel_source(id, source, workspace)?;
     workspace.subscribe(id, now)?;
     Ok(())

@@ -6,18 +6,25 @@ use rusqlite::{OptionalExtension, params};
 
 use super::{Error, Result, Workspace, provider_key};
 use crate::archive::{ChannelId, ItemId, SourceId};
-use crate::monitor::{self, Class, Discovery, Listing, Sighting};
+use crate::discovery::{self, Class, Discovery, Listing, Sighting};
 use crate::youtube::catalog::Broadcast;
 
 impl Workspace {
     /// The subscription that a listing of `source` under `channel` belongs to. `None` when the
-    /// channel is not subscribed.
+    /// channel is not subscribed. A source linked after subscribing counts from its link.
     pub(crate) fn listing(&self, channel: ChannelId, source: &SourceId) -> Result<Option<Listing>> {
         let subscribed: Option<String> = self
             .db
             .query_row(
-                "SELECT subscribed_at FROM subscriptions WHERE channel = ?1",
-                [channel.to_string()],
+                "SELECT max(subscribed_at, coalesce(
+                     (SELECT since FROM watched_sources WHERE provider = ?2 AND source_id = ?3),
+                     subscribed_at))
+                 FROM subscriptions WHERE channel = ?1",
+                params![
+                    channel.to_string(),
+                    provider_key(source.provider),
+                    source.id
+                ],
                 |row| row.get(0),
             )
             .optional()?;
@@ -31,7 +38,17 @@ impl Workspace {
         }))
     }
 
-    /// Records one sighting of `item`. Its class follows [`monitor::class`], and its broadcast
+    /// Records when a subscribed channel gained `source`. Keeps an earlier time.
+    pub fn watch_source(&mut self, source: &SourceId, at: Timestamp) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO watched_sources (provider, source_id, since) VALUES (?1, ?2, ?3)
+             ON CONFLICT DO NOTHING",
+            params![provider_key(source.provider), source.id, at.to_string()],
+        )?;
+        Ok(())
+    }
+
+    /// Records one sighting of `item`. Its class follows [`discovery::class`], and its broadcast
     /// state follows the last listing that shows one.
     pub(crate) fn record_discovery(
         &mut self,
@@ -48,7 +65,7 @@ impl Workspace {
             )
             .optional()?;
         let previous = previous.as_deref().map(parse_class).transpose()?;
-        let class = monitor::class(listing, sighting, previous);
+        let class = discovery::class(listing, sighting, previous);
         self.db.execute(
             "INSERT INTO discoveries (item, channel, class, first_seen, broadcast)
              VALUES (?1, ?2, ?3, ?4, ?5)
@@ -105,17 +122,41 @@ impl Workspace {
         Ok(at.map(|at| at.parse()).transpose()?)
     }
 
-    /// The video IDs of the last successful feed of `source`.
-    pub(crate) fn feed_checkpoint(&self, source: &SourceId) -> Result<Option<Vec<String>>> {
-        let videos: Option<String> = self
+    /// When the last recent scan of `source` completed.
+    pub fn source_recent_at(&self, source: &SourceId) -> Result<Option<Timestamp>> {
+        let at: Option<Option<String>> = self
             .db
             .query_row(
-                "SELECT videos FROM feed_checkpoints WHERE provider = ?1 AND source_id = ?2",
+                "SELECT recent_at FROM watched_sources WHERE provider = ?1 AND source_id = ?2",
+                [provider_key(source.provider), &source.id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(at.flatten().map(|at| at.parse()).transpose()?)
+    }
+
+    pub(crate) fn mark_source_recent(&mut self, source: &SourceId, at: Timestamp) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO watched_sources (provider, source_id, since, recent_at)
+             VALUES (?1, ?2, ?3, ?3)
+             ON CONFLICT DO UPDATE SET recent_at = excluded.recent_at",
+            params![provider_key(source.provider), source.id, at.to_string()],
+        )?;
+        Ok(())
+    }
+
+    /// The video IDs of the feed of `source` that the last scan accounted for.
+    pub(crate) fn feed_checkpoint(&self, source: &SourceId) -> Result<Option<Vec<String>>> {
+        let videos: Option<Option<String>> = self
+            .db
+            .query_row(
+                "SELECT feed FROM watched_sources WHERE provider = ?1 AND source_id = ?2",
                 [provider_key(source.provider), &source.id],
                 |row| row.get(0),
             )
             .optional()?;
         Ok(videos
+            .flatten()
             .map(|videos| serde_json::from_str(&videos))
             .transpose()?)
     }
@@ -124,13 +165,16 @@ impl Workspace {
         &mut self,
         source: &SourceId,
         videos: &[String],
+        at: Timestamp,
     ) -> Result<()> {
         self.db.execute(
-            "INSERT INTO feed_checkpoints VALUES (?1, ?2, ?3)
-             ON CONFLICT (provider, source_id) DO UPDATE SET videos = excluded.videos",
+            "INSERT INTO watched_sources (provider, source_id, since, feed)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT DO UPDATE SET feed = excluded.feed",
             params![
                 provider_key(source.provider),
                 source.id,
+                at.to_string(),
                 serde_json::to_string(videos)?
             ],
         )?;

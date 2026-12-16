@@ -1,7 +1,8 @@
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use super::*;
-use crate::monitor::{Listing, Sighting};
+use crate::discovery::{Listing, Sighting};
 
 fn start() -> Timestamp {
     "2026-12-17T00:00:00Z".parse().unwrap()
@@ -35,7 +36,9 @@ struct Queue {
     backoff: Mutex<Backoff>,
     account: Fake,
     now: Timestamp,
-    /// When each attempt ran.
+    /// How long each attempt takes.
+    took: SignedDuration,
+    /// When each attempt started.
     ran: Vec<Timestamp>,
 }
 
@@ -52,6 +55,7 @@ impl Queue {
                 session: AtomicU64::new(0),
             },
             now: start(),
+            took: SignedDuration::ZERO,
             ran: Vec::new(),
         }
     }
@@ -79,19 +83,22 @@ impl Queue {
     /// Runs the queue until `until` or until nothing waits for a time.
     fn run(&mut self, until: Timestamp, mut youtube: impl FnMut(&Job) -> Outcome) {
         while self.now <= until {
+            let now = Cell::new(self.now);
             let next = run_next(
                 &self.workspace,
                 &self.backoff,
                 &self.account,
-                self.now,
+                || now.get(),
                 |job| {
-                    self.ran.push(self.now);
+                    self.ran.push(now.get());
+                    now.set(now.get() + self.took);
                     Some(youtube(job))
                 },
             )
             .unwrap();
+            self.now = now.get();
             match next {
-                Next::Ran(_) => {}
+                Next::Ran(_) | Next::Abandoned(_) => {}
                 Next::At(at) => self.now = at,
                 Next::Idle => break,
             }
@@ -99,10 +106,10 @@ impl Queue {
     }
 }
 
-fn failed(failure: Failure) -> Outcome {
+fn failed(reason: FailureReason) -> Outcome {
     Outcome::Failed {
-        failure,
-        detail: format!("{failure:?}"),
+        reason,
+        detail: format!("{reason:?}"),
     }
 }
 
@@ -114,7 +121,7 @@ fn hours(n: i64) -> SignedDuration {
 fn unavailable_retries_at_1_24_and_72_hours_and_only_a_person_reopens_it() {
     let mut queue = Queue::new();
     queue.enqueue(item(1), Origin::Rule("rule".into()));
-    queue.run(start() + hours(200), |_| failed(Failure::Unavailable));
+    queue.run(start() + hours(200), |_| failed(FailureReason::Unavailable));
     assert_eq!(
         queue.ran,
         [
@@ -145,7 +152,7 @@ fn unavailable_retries_at_1_24_and_72_hours_and_only_a_person_reopens_it() {
 fn other_failures_back_off_with_jitter_and_end_after_8_attempts() {
     let mut queue = Queue::new();
     queue.enqueue(item(2), Origin::User);
-    queue.run(start() + hours(100), |_| failed(Failure::Other));
+    queue.run(start() + hours(100), |_| failed(FailureReason::Transient));
     assert_eq!(queue.ran.len(), 8);
     for (pair, delay) in queue.ran.windows(2).zip(OTHER) {
         let gap = pair[0].duration_until(pair[1]);
@@ -170,7 +177,7 @@ fn rate_limits_spend_no_attempt_and_back_off_the_whole_context() {
     queue.run(start() + hours(2), |_| {
         if limits > 0 {
             limits -= 1;
-            failed(Failure::Limited)
+            failed(FailureReason::Limited)
         } else {
             Outcome::Done
         }
@@ -212,7 +219,17 @@ fn not_ready_waits_for_the_scheduled_start_then_checks_hourly_for_7_days() {
         .record_discovery(&listing, item(5), &sighting)
         .unwrap();
     queue.enqueue(item(5), Origin::User);
-    queue.run(start() + hours(1000), |_| failed(Failure::NotReady));
+    queue.run(scheduled, |_| failed(FailureReason::NotReady));
+    // The stream starts, so the listing no longer names a scheduled start.
+    let live = Sighting {
+        broadcast: Some(Some(Broadcast::Live)),
+        seen: scheduled,
+        ..sighting
+    };
+    lock(&queue.workspace)
+        .record_discovery(&listing, item(5), &live)
+        .unwrap();
+    queue.run(start() + hours(1000), |_| failed(FailureReason::NotReady));
     assert_eq!(&queue.ran[..3], [start(), scheduled, scheduled + hours(1)]);
     assert_eq!(*queue.ran.last().unwrap(), scheduled + hours(7 * 24));
     let job = queue.job(item(5));
@@ -223,7 +240,9 @@ fn not_ready_waits_for_the_scheduled_start_then_checks_hourly_for_7_days() {
 fn sign_in_waits_for_the_account_and_a_member_check_ends_the_job() {
     let mut queue = Queue::new();
     queue.enqueue(item(6), Origin::User);
-    queue.run(start() + hours(1), |_| failed(Failure::SignInRequired));
+    queue.run(start() + hours(1), |_| {
+        failed(FailureReason::SignInRequired)
+    });
     let job = queue.job(item(6));
     assert_eq!(
         (job.state, job.attempts, queue.ran.len()),
@@ -236,7 +255,7 @@ fn sign_in_waits_for_the_account_and_a_member_check_ends_the_job() {
     queue.account.signed_in.store(true, Ordering::Relaxed);
     queue.account.session.store(1, Ordering::Relaxed);
     account_changed(&mut lock(&queue.workspace), &queue.account, queue.now).unwrap();
-    queue.run(queue.now, |_| failed(Failure::SignInRequired));
+    queue.run(queue.now, |_| failed(FailureReason::SignInRequired));
     let job = queue.job(item(6));
     assert_eq!(
         (job.state, job.failure, queue.ran.len()),
@@ -253,20 +272,20 @@ fn a_restart_resumes_running_jobs_and_an_update_retries_outdated_ones_once() {
         &queue.workspace,
         &queue.backoff,
         &queue.account,
-        queue.now,
+        || queue.now,
         |_| None,
     )
     .unwrap();
     assert!(matches!(
         next,
-        Next::Ran(Job {
+        Next::Abandoned(Job {
             state: State::Running,
             ..
         })
     ));
     recover(&mut lock(&queue.workspace), queue.now).unwrap();
     assert_eq!(queue.job(item(7)).state, State::Waiting);
-    queue.run(queue.now, |_| failed(Failure::Outdated));
+    queue.run(queue.now, |_| failed(FailureReason::Outdated));
     let job = queue.job(item(7));
     assert_eq!((job.state, job.attempts), (State::Waiting, 2));
     for _ in 0..2 {
@@ -290,4 +309,56 @@ fn cancelling_a_waiting_job_stops_it_and_a_running_one_is_left_to_the_runner() {
     queue.run(queue.now, |_| Outcome::Done);
     assert!(queue.ran.is_empty());
     assert!(open_jobs(&lock(&queue.workspace)).unwrap().is_empty());
+}
+
+#[test]
+fn a_retry_counts_from_the_end_of_a_long_attempt() {
+    let mut queue = Queue::new();
+    queue.took = hours(3);
+    queue.enqueue(item(9), Origin::User);
+    queue.run(start() + hours(4), |_| failed(FailureReason::Transient));
+    let gap = queue.ran[0].duration_until(queue.ran[1]);
+    assert!(gap >= hours(3) + SignedDuration::from_mins(4), "{gap:?}");
+}
+
+#[test]
+fn waiting_without_attempts_starts_no_retry_window() {
+    let mut queue = Queue::new();
+    queue.enqueue(item(10), Origin::User);
+    // Processing for 80 hours, then one network error.
+    let mut checks = 0;
+    queue.run(start() + hours(81), |_| {
+        checks += 1;
+        if checks <= 81 {
+            failed(FailureReason::NotReady)
+        } else {
+            failed(FailureReason::Transient)
+        }
+    });
+    let job = queue.job(item(10));
+    assert_eq!(
+        (job.state, job.attempts, job.failure),
+        (State::Waiting, 1, Some(Failure::Other))
+    );
+}
+
+#[test]
+fn unavailable_after_other_failures_takes_the_next_slot_after_the_first_failure() {
+    let mut queue = Queue::new();
+    queue.enqueue(item(11), Origin::User);
+    let mut attempts = 0;
+    // The fourth attempt lands after the first hour.
+    queue.run(start() + hours(2), |_| {
+        attempts += 1;
+        if attempts <= 3 {
+            failed(FailureReason::Transient)
+        } else {
+            failed(FailureReason::Unavailable)
+        }
+    });
+    let job = queue.job(item(11));
+    assert_eq!(
+        (job.state, job.at),
+        (State::Waiting, Some(start() + hours(24)))
+    );
 }

@@ -4,13 +4,15 @@
 //! time whether automation is on or not, since the person queued them. Both share one backoff,
 //! the anonymous context's.
 
+use std::mem;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use fermata_core::monitor::{Backoff, Mode, Monitor};
-use fermata_core::queue::{self, NoAccount};
+use fermata_core::monitor::{Mode, Monitor};
+use fermata_core::queue::{self, NoAccount, Outcome};
+use fermata_core::youtube::Backoff;
 use fermata_core::youtube::catalog::Http;
 use jiff::{SignedDuration, Timestamp};
 use tauri::{AppHandle, Manager, State};
@@ -25,6 +27,8 @@ const AUTOMATION: &str = "automation";
 const SLEPT: SignedDuration = SignedDuration::from_mins(2);
 /// How long a thread waits after a Workspace error before it tries again.
 const RETRY: SignedDuration = SignedDuration::from_mins(1);
+/// The longest single wait, so time asleep, which a wait may not count, delays nothing long.
+const LONGEST_WAIT: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
 pub struct Background {
@@ -35,6 +39,7 @@ pub struct Background {
     requests: AtomicU64,
     /// The app is quitting, so a cancelled job stays queued.
     stopping: AtomicBool,
+    jobs: Mutex<Option<JoinHandle<()>>>,
 }
 
 #[derive(Default)]
@@ -67,7 +72,7 @@ impl Background {
         thread::spawn(move || monitor.poll(&runtime));
         let downloads = app.state::<Arc<Downloads>>().inner().clone();
         let jobs = background.clone();
-        thread::spawn(move || jobs.run_jobs(&downloads));
+        *lock(&background.jobs) = Some(thread::spawn(move || jobs.run_jobs(&downloads)));
     }
 
     pub fn automation(&self) -> bool {
@@ -78,14 +83,25 @@ impl Background {
         self.requests.load(Ordering::Relaxed)
     }
 
-    pub fn is_stopping(&self) -> bool {
+    fn is_stopping(&self) -> bool {
         self.stopping.load(Ordering::Relaxed)
     }
 
-    /// Lets a running job end as abandoned instead of cancelled, so the next launch resumes it.
+    /// Stops claiming jobs. A job that quitting cancels stays queued for the next launch. Call
+    /// [`Self::join`] after cancelling the running save.
     #[cfg_attr(test, expect(dead_code, reason = "only the app calls it"))]
     pub fn stop(&self) {
         self.stopping.store(true, Ordering::Relaxed);
+        self.wake();
+    }
+
+    /// Waits until the queue has recorded how the running job ended.
+    #[cfg_attr(test, expect(dead_code, reason = "only the app calls it"))]
+    pub fn join(&self) {
+        let jobs = lock(&self.jobs).take();
+        if let Some(jobs) = jobs {
+            let _ = jobs.join();
+        }
     }
 
     /// Makes both threads look again, such as after a subscription or a new job.
@@ -105,23 +121,19 @@ impl Background {
         let mut state = lock(&self.state);
         while state.generation == seen {
             let timeout = match until {
-                None => None,
+                None => LONGEST_WAIT,
                 Some(until) => match Timestamp::now().duration_until(until) {
-                    left if left.is_positive() => {
-                        Some(Duration::try_from(left).unwrap_or_default())
-                    }
+                    left if left.is_positive() => Duration::try_from(left)
+                        .unwrap_or_default()
+                        .min(LONGEST_WAIT),
                     _ => return,
                 },
             };
-            state = match timeout {
-                None => self.changed.wait(state).expect("mutex poisoned"),
-                Some(timeout) => {
-                    self.changed
-                        .wait_timeout(state, timeout)
-                        .expect("mutex poisoned")
-                        .0
-                }
-            };
+            state = self
+                .changed
+                .wait_timeout(state, timeout)
+                .expect("mutex poisoned")
+                .0;
         }
     }
 
@@ -135,14 +147,15 @@ impl Background {
         let mut transport = Http::default();
         let mut monitor: Option<Monitor> = None;
         let mut planned: Option<Timestamp> = None;
+        let mut paused = false;
         loop {
             let (state, generation) = self.snapshot();
             let library = state.library.clone().filter(|_| state.automation);
             let mode = state.mode;
             drop(state);
             let Some(library) = library else {
-                // Turning automation on again starts over with one catch-up poll per source.
-                monitor = None;
+                // Turning automation on again polls each source once.
+                paused = true;
                 self.wait(generation, None);
                 continue;
             };
@@ -151,7 +164,7 @@ impl Background {
             if monitor.mode() != mode {
                 monitor.set_mode(mode, now);
             }
-            if planned.is_some_and(|planned| planned + SLEPT < now) {
+            if mem::take(&mut paused) || planned.is_some_and(|planned| planned + SLEPT < now) {
                 monitor.catch_up(now);
             }
             let stepped = monitor.step(
@@ -164,8 +177,11 @@ impl Background {
             );
             if let Some(ran) = stepped.ran {
                 self.requests.fetch_add(1, Ordering::Relaxed);
-                if let Some(page) = ran.page.filter(|page| page.created + page.updated > 0) {
-                    runtime.emit(ScanEventDto::progress(ran.channel, ran.source, 1, page));
+                if ran.page.is_some_and(|page| page.created + page.updated > 0) {
+                    runtime.emit(ScanEventDto::Discovered {
+                        channel_id: ran.channel,
+                        source: ran.source,
+                    });
                 }
             }
             if let Some(error) = stepped.error {
@@ -177,7 +193,7 @@ impl Background {
     }
 
     fn run_jobs(&self, downloads: &Arc<Downloads>) {
-        loop {
+        while !self.is_stopping() {
             let (state, generation) = self.snapshot();
             let library = state.library.clone();
             drop(state);
@@ -185,20 +201,25 @@ impl Background {
                 self.wait(generation, None);
                 continue;
             };
-            let now = Timestamp::now();
-            let mut reason = None;
-            let next = queue::run_next(&library.workspace, &self.backoff, &NoAccount, now, |job| {
-                let (outcome, precise) = downloads.run(&library, job, self)?;
-                reason = precise;
-                Some(outcome)
-            });
+            let next = queue::run_next(
+                &library.workspace,
+                &self.backoff,
+                &NoAccount,
+                Timestamp::now,
+                |job| {
+                    downloads
+                        .run(&library, job)
+                        .filter(|outcome| *outcome != Outcome::Cancelled || !self.is_stopping())
+                },
+            );
             match next {
-                Ok(queue::Next::Ran(job)) => downloads.ended(&job, reason),
+                Ok(queue::Next::Ran(job)) => downloads.ended(&library.workspace, job),
+                Ok(queue::Next::Abandoned(_)) => {}
                 Ok(queue::Next::At(at)) => self.wait(generation, Some(at)),
                 Ok(queue::Next::Idle) => self.wait(generation, None),
                 Err(error) => {
                     eprintln!("queue: {error}");
-                    self.wait(generation, Some(now + RETRY));
+                    self.wait(generation, Some(Timestamp::now() + RETRY));
                 }
             }
         }

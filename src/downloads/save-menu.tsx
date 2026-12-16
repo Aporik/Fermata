@@ -22,21 +22,23 @@ export function SaveMenuItems(props: {
   onSave: (quality: QualityDto) => void;
   onCancel: () => void;
 }) {
+  const save = (label: string) => (
+    <MenuSub icon="download" label={label}>
+      <For each={qualities}>
+        {(option) => (
+          <MenuItem icon={option.icon} onSelect={() => props.onSave(option.quality)}>
+            {option.label}
+          </MenuItem>
+        )}
+      </For>
+    </MenuSub>
+  );
   return (
-    <Show
-      when={isRunning(props.status)}
-      fallback={
-        <MenuSub icon="download" label="저장">
-          <For each={qualities}>
-            {(option) => (
-              <MenuItem icon={option.icon} onSelect={() => props.onSave(option.quality)}>
-                {option.label}
-              </MenuItem>
-            )}
-          </For>
-        </MenuSub>
-      }
-    >
+    <Show when={isRunning(props.status)} fallback={save("저장")}>
+      {/* Saving by hand runs a waiting retry now. */}
+      <Show when={props.status?.state === "retrying" && props.status.at !== null}>
+        {save("지금 저장")}
+      </Show>
       {/* Publishing moves files into the Archive and cannot stop halfway. */}
       <MenuItem
         icon="close"

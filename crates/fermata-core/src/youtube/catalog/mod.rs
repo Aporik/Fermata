@@ -17,8 +17,8 @@ use std::mem;
 use jiff::Timestamp;
 
 use crate::archive::{self, Archive, ChannelId, Item, Published, Saved, SourceId};
+use crate::discovery::Sighting;
 use crate::index::Workspace;
-use crate::monitor::Sighting;
 
 pub use http::Http;
 use merge::merge;
@@ -138,7 +138,7 @@ impl Error {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 enum State {
     Rss,
     BrowseFirst {
@@ -191,9 +191,12 @@ impl PreparedStep {
     ) -> Result<FetchedStep, Error> {
         let (listing, feed_error) = match fetch(transport, &self.request, seen) {
             Ok(listing) => (listing, None),
-            // The feed fails often on its own, and the Videos tab lists recent uploads too.
+            // The feed fails often on its own, and the Videos tab lists recent uploads too. A
+            // limit holds back the tabs as well.
             Err(error)
-                if matches!(self.state, State::Rss) && self.target.mode != ScanMode::Feed =>
+                if matches!(self.state, State::Rss)
+                    && self.target.mode != ScanMode::Feed
+                    && !error.is_throttled() =>
             {
                 (Listing::default(), Some(error.to_string()))
             }
@@ -217,7 +220,7 @@ struct Target {
 
 /// Scans one YouTube channel into the Fermata channel `owner`. An error after the feed ends the
 /// scan, and everything saved before it stays.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Scan {
     target: Target,
     state: Option<State>,
@@ -439,7 +442,7 @@ impl Target {
 }
 
 /// Recompute against the pre-scan list so page boundaries never change anchors.
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 struct Prefix {
     original: Vec<String>,
     seen: HashSet<String>,

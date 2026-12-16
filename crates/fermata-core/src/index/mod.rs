@@ -1,6 +1,7 @@
 //! The local Workspace database. It belongs on a local disk, outside the Archive.
 //!
-//! Settings, subscriptions and scan completion survive index rebuilds.
+//! Settings, subscriptions, scan completion, discoveries, watched sources, and jobs survive index
+//! rebuilds.
 
 mod jobs;
 mod monitor;
@@ -34,8 +35,12 @@ const SCHEMA: &str = "
         first_seen TEXT NOT NULL,
         broadcast TEXT
     ) STRICT;
-    CREATE TABLE feed_checkpoints (
-        provider TEXT NOT NULL, source_id TEXT NOT NULL, videos TEXT NOT NULL,
+    CREATE TABLE watched_sources (
+        provider TEXT NOT NULL,
+        source_id TEXT NOT NULL,
+        since TEXT NOT NULL,
+        recent_at TEXT,
+        feed TEXT,
         PRIMARY KEY (provider, source_id)
     ) STRICT;
     CREATE TABLE jobs (
@@ -79,7 +84,8 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// Settings, subscriptions, discoveries, jobs, and the rebuildable index of one Archive. Readable while the Archive is disconnected.
+/// Settings, subscriptions, discoveries, jobs, and the rebuildable index of one Archive.
+/// Readable while the Archive is disconnected.
 pub struct Workspace {
     db: Connection,
 }

@@ -109,6 +109,10 @@ export function ChannelsApp(props: {
   }
   function receive(event: ScanEventDto) {
     const id = event.channelId;
+    if (event.state === "discovered") {
+      reload(id);
+      return;
+    }
     setScans((draft) => {
       const key = `${event.source.provider}:${event.source.id}`;
       const channel = (draft[id] ??= { continuing: false, sources: {} });

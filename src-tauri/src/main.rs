@@ -34,8 +34,10 @@ fn main() {
                 && let Some(Ok(library)) = app.try_state::<media::Opened>().as_deref()
             {
                 // A save that quitting cancels stays queued for the next launch.
-                app.state::<Arc<background::Background>>().stop();
+                let background = app.state::<Arc<background::Background>>();
+                background.stop();
                 library.jobs.stop();
+                background.join();
             }
         });
 }

@@ -49,15 +49,15 @@ pub enum ScanEventDto {
         source: SourceId,
         error: String,
     },
+    /// A background poll added or changed items of the channel.
+    Discovered {
+        channel_id: ChannelId,
+        source: SourceId,
+    },
 }
 
 impl ScanEventDto {
-    pub(crate) fn progress(
-        channel_id: ChannelId,
-        source: SourceId,
-        pages: u32,
-        page: Page,
-    ) -> Self {
+    fn progress(channel_id: ChannelId, source: SourceId, pages: u32, page: Page) -> Self {
         Self::Progress {
             channel_id,
             source,
@@ -106,6 +106,8 @@ enum Refresh {
 }
 
 struct ActiveScanState {
+    /// A background poll holds the channel, and no manual scan has run yet.
+    claimed: bool,
     in_flight: Option<(SourceId, Refresh)>,
     pending: VecDeque<(SourceId, Refresh)>,
 }
@@ -137,7 +139,11 @@ impl ChannelRuntime {
         RefreshStatusDto {
             automation,
             discovery_requests: u32::try_from(manual + background_requests).unwrap_or(u32::MAX),
-            active: lock(&self.active).keys().copied().collect(),
+            active: lock(&self.active)
+                .iter()
+                .filter(|(_, state)| !state.claimed || !state.pending.is_empty())
+                .map(|(id, _)| *id)
+                .collect(),
         }
     }
 
@@ -151,6 +157,7 @@ impl ChannelRuntime {
         active.insert(
             id,
             ActiveScanState {
+                claimed: true,
                 in_flight: None,
                 pending: VecDeque::new(),
             },
@@ -191,6 +198,7 @@ impl ChannelRuntime {
             Entry::Vacant(slot) => slot,
         };
         slot.insert(ActiveScanState {
+            claimed: false,
             in_flight: None,
             pending: sources.into_iter().map(|s| (s, refresh)).collect(),
         });
@@ -226,9 +234,13 @@ impl Drop for Claim {
     fn drop(&mut self) {
         let pending = {
             let mut active = lock(&self.runtime.active);
-            let pending = active
-                .get(&self.id)
-                .is_some_and(|state| !state.pending.is_empty());
+            let pending = match active.get_mut(&self.id) {
+                Some(state) if !state.pending.is_empty() => {
+                    state.claimed = false;
+                    true
+                }
+                _ => false,
+            };
             if !pending {
                 active.remove(&self.id);
             }

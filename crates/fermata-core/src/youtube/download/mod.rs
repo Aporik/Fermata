@@ -132,6 +132,27 @@ impl fmt::Display for Failure {
     }
 }
 
+/// Why a save failed, precisely enough to tell the person. The queue's retry limits group these
+/// into [`queue::Failure`](crate::queue::Failure)s.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum FailureReason {
+    MissingTool,
+    NotYoutube,
+    AlreadySaving,
+    NotReady,
+    Limited,
+    SignInRequired,
+    Unavailable,
+    FormatUnavailable,
+    Outdated,
+    MergeFailed,
+    Transient,
+    NoMedia,
+    Storage,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum DownloadError {
     #[error("Fermata's bundled {0} is missing")]
@@ -148,6 +169,28 @@ pub enum DownloadError {
     Io { path: PathBuf, source: io::Error },
     #[error(transparent)]
     Archive(archive::Error),
+}
+
+impl DownloadError {
+    pub fn reason(&self) -> FailureReason {
+        match self {
+            Self::MissingTool(_) => FailureReason::MissingTool,
+            Self::NotYoutube(_) => FailureReason::NotYoutube,
+            Self::AlreadySaving(_) => FailureReason::AlreadySaving,
+            Self::YtDlp { failure, .. } => match failure {
+                Failure::NotReady => FailureReason::NotReady,
+                Failure::Limited => FailureReason::Limited,
+                Failure::SignInRequired => FailureReason::SignInRequired,
+                Failure::Unavailable => FailureReason::Unavailable,
+                Failure::FormatUnavailable => FailureReason::FormatUnavailable,
+                Failure::Outdated => FailureReason::Outdated,
+                Failure::MergeFailed => FailureReason::MergeFailed,
+                Failure::Transient => FailureReason::Transient,
+            },
+            Self::NoMedia => FailureReason::NoMedia,
+            Self::Io { .. } | Self::Archive(_) => FailureReason::Storage,
+        }
+    }
 }
 
 /// One save moves through these states and ends in one of the last three.

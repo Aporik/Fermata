@@ -1,4 +1,4 @@
-import type { DownloadFailureDto, DownloadStatusDto, PartDto } from "../desktop/bindings";
+import type { FailureReason, DownloadStatusDto, PartDto } from "../desktop/bindings";
 
 const parts: Record<PartDto, string> = {
   video: "영상",
@@ -7,7 +7,7 @@ const parts: Record<PartDto, string> = {
   chat: "채팅",
 };
 
-const failures: Record<DownloadFailureDto, string> = {
+const failures: Record<FailureReason, string> = {
   missingTool: "앱에 포함된 다운로드 도구가 없어요",
   notYoutube: "YouTube 항목이 아니에요",
   alreadySaving: "이미 저장하고 있어요",

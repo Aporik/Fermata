@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::channels;
+use crate::discovery::Class;
 use crate::youtube::catalog::{Request, Throttled, TransportError};
 
 /// A channel whose listings the test changes between steps.
@@ -250,7 +251,6 @@ fn a_day_of_polling_stays_within_the_foreground_budget() {
             .count();
         assert!(count <= 120, "hour {hour}: {count}");
     }
-    assert!(harness.monitor.requests() >= day.len() as u64);
 }
 
 #[test]

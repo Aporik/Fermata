@@ -1,14 +1,13 @@
 //! Saves of YouTube items through the job queue, with their states sent to every subscriber.
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex, mpsc};
 
 use fermata_core::archive::ItemId;
 use fermata_core::import::Cancel;
-use fermata_core::queue::{self, Failure, Job, Origin, Outcome, Purpose, State as JobState};
-use fermata_core::youtube::download::{
-    DownloadError, Failure as YtDlpFailure, Part, Quality, Status,
-};
+use fermata_core::index::Workspace;
+use fermata_core::queue::{self, Job, Origin, Outcome, Purpose, State as JobState};
+use fermata_core::youtube::download::{FailureReason, Part, Quality, Status};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -57,7 +56,7 @@ pub enum DownloadStatusDto {
     Queued,
     /// Failed, and runs again at `at` (RFC 3339), or when the account changes if `at` is null.
     Retrying {
-        reason: DownloadFailureDto,
+        reason: FailureReason,
         detail: String,
         at: Option<String>,
     },
@@ -75,7 +74,7 @@ pub enum DownloadStatusDto {
     Done,
     Cancelled,
     Failed {
-        reason: DownloadFailureDto,
+        reason: FailureReason,
         detail: String,
     },
 }
@@ -87,24 +86,6 @@ pub enum PartDto {
     Audio,
     Captions,
     Chat,
-}
-
-#[derive(Clone, Copy, Serialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub enum DownloadFailureDto {
-    MissingTool,
-    NotYoutube,
-    AlreadySaving,
-    NotReady,
-    Limited,
-    SignInRequired,
-    Unavailable,
-    FormatUnavailable,
-    Outdated,
-    MergeFailed,
-    Transient,
-    NoMedia,
-    Storage,
 }
 
 impl From<&Status> for DownloadStatusDto {
@@ -130,39 +111,32 @@ impl From<&Status> for DownloadStatusDto {
             Status::Done(_) => Self::Done,
             Status::Cancelled => Self::Cancelled,
             Status::Failed(error) => Self::Failed {
-                reason: failure_dto(error),
+                reason: error.reason(),
                 detail: error.to_string(),
             },
         }
     }
 }
 
-fn failure_dto(error: &DownloadError) -> DownloadFailureDto {
-    match error {
-        DownloadError::MissingTool(_) => DownloadFailureDto::MissingTool,
-        DownloadError::NotYoutube(_) => DownloadFailureDto::NotYoutube,
-        DownloadError::AlreadySaving(_) => DownloadFailureDto::AlreadySaving,
-        DownloadError::YtDlp { failure, .. } => match failure {
-            YtDlpFailure::NotReady => DownloadFailureDto::NotReady,
-            YtDlpFailure::Limited => DownloadFailureDto::Limited,
-            YtDlpFailure::SignInRequired => DownloadFailureDto::SignInRequired,
-            YtDlpFailure::Unavailable => DownloadFailureDto::Unavailable,
-            YtDlpFailure::FormatUnavailable => DownloadFailureDto::FormatUnavailable,
-            YtDlpFailure::Outdated => DownloadFailureDto::Outdated,
-            YtDlpFailure::MergeFailed => DownloadFailureDto::MergeFailed,
-            YtDlpFailure::Transient => DownloadFailureDto::Transient,
-        },
-        DownloadError::NoMedia => DownloadFailureDto::NoMedia,
-        DownloadError::Io { .. } | DownloadError::Archive(_) => DownloadFailureDto::Storage,
-    }
-}
-
 /// Queued saves, the one that runs, and the windows that follow them.
 #[derive(Default)]
 pub struct Downloads {
-    /// The cancel and last state of the running save.
-    active: Mutex<HashMap<ItemId, (Cancel, DownloadStatusDto)>>,
+    slot: Mutex<Slot>,
     listeners: Mutex<Vec<Events<DownloadEventDto>>>,
+}
+
+#[derive(Default)]
+struct Slot {
+    running: Option<Running>,
+    /// Items whose running job the person cancelled. The queue records the cancel once the
+    /// attempt ends, even if it ended another way.
+    cancelled: HashSet<ItemId>,
+}
+
+struct Running {
+    item: ItemId,
+    cancel: Cancel,
+    last: DownloadStatusDto,
 }
 
 impl Downloads {
@@ -171,31 +145,38 @@ impl Downloads {
         lock(&self.listeners).retain(|listener| listener.send(event.clone()).is_ok());
     }
 
-    /// Runs one attempt of `job` on a thread that quitting cancels and waits for. Returns its
-    /// outcome with the precise reason of a failure, or `None` when the app is quitting.
-    pub fn run(
-        self: &Arc<Self>,
-        library: &Arc<Library>,
-        job: &Job,
-        background: &Background,
-    ) -> Option<(Outcome, Option<DownloadFailureDto>)> {
+    /// Runs one attempt of `job` on a thread that quitting cancels and waits for. `None` when
+    /// quitting began first.
+    pub fn run(self: &Arc<Self>, library: &Arc<Library>, job: &Job) -> Option<Outcome> {
         let item = job.item;
         let downloader = match &library.downloader {
             Ok(downloader) => downloader.clone(),
             Err(error) => {
-                let reason = failure_dto(error);
-                return Some((outcome(error), Some(reason)));
+                return Some(Outcome::Failed {
+                    reason: error.reason(),
+                    detail: error.to_string(),
+                });
             }
         };
         let cancel = Cancel::default();
-        lock(&self.active).insert(item, (cancel.clone(), DownloadStatusDto::Preparing));
+        {
+            let mut slot = lock(&self.slot);
+            if slot.cancelled.contains(&item) {
+                cancel.cancel();
+            }
+            slot.running = Some(Running {
+                item,
+                cancel: cancel.clone(),
+                last: DownloadStatusDto::Preparing,
+            });
+        }
         self.emit(item, DownloadStatusDto::Preparing);
         let (send, ended) = mpsc::channel();
         let downloads = self.clone();
         let running = library.clone();
         let quality = job.quality;
         let token = cancel.clone();
-        library.jobs.spawn(cancel, move || {
+        let started = library.jobs.spawn(cancel, move || {
             let status = downloader.run(
                 &running.archive,
                 &running.workspace,
@@ -211,37 +192,52 @@ impl Downloads {
                         return;
                     }
                     let status = DownloadStatusDto::from(status);
-                    if let Some((_, last)) = lock(&downloads.active).get_mut(&item) {
-                        *last = status.clone();
+                    if let Some(running) = &mut lock(&downloads.slot).running {
+                        running.last = status.clone();
                     }
                     downloads.emit(item, status);
                 },
             );
             let _ = send.send(status);
         });
-        let status = ended.recv().ok();
-        lock(&self.active).remove(&item);
-        match status? {
-            Status::Done(_) => Some((Outcome::Done, None)),
-            Status::Cancelled if background.is_stopping() => None,
-            Status::Cancelled => Some((Outcome::Cancelled, None)),
-            Status::Failed(error) => Some((outcome(&error), Some(failure_dto(&error)))),
+        let status = started.then(|| ended.recv().ok()).flatten();
+        lock(&self.slot).running = None;
+        Some(match status? {
+            Status::Done(_) => Outcome::Done,
+            Status::Cancelled => Outcome::Cancelled,
+            Status::Failed(error) => Outcome::Failed {
+                reason: error.reason(),
+                detail: error.to_string(),
+            },
             _ => unreachable!("a save ends done, cancelled, or failed"),
-        }
+        })
     }
 
-    /// Reports the state that `job` reached after an attempt. `reason` is the attempt's precise
-    /// failure, when it failed.
-    pub fn ended(&self, job: &Job, reason: Option<DownloadFailureDto>) {
-        if let Some(status) = job_status(job, reason) {
+    /// Reports the state that `job` reached after an attempt, after applying a cancel that
+    /// arrived while it ran.
+    pub fn ended(&self, workspace: &Mutex<Workspace>, job: Job) {
+        let cancelled = lock(&self.slot).cancelled.remove(&job.item);
+        let job = if cancelled && job.state.is_open() {
+            match queue::cancel(&mut lock(workspace), job.item, job.purpose) {
+                Ok(Some(job)) => job,
+                Ok(None) => return,
+                Err(error) => {
+                    eprintln!("queue: {error}");
+                    job
+                }
+            }
+        } else {
+            job
+        };
+        if let Some(status) = job_status(&job) {
             self.emit(job.item, status);
         }
     }
 }
 
 /// The state a window shows for `job`. `None` for a job that is running, whose own reports win.
-fn job_status(job: &Job, reason: Option<DownloadFailureDto>) -> Option<DownloadStatusDto> {
-    let reason = || reason.unwrap_or_else(|| coarse(job.failure));
+fn job_status(job: &Job) -> Option<DownloadStatusDto> {
+    let reason = || job.reason.unwrap_or(FailureReason::Transient);
     let detail = || job.detail.clone().unwrap_or_default();
     Some(match job.state {
         JobState::Running => return None,
@@ -258,43 +254,6 @@ fn job_status(job: &Job, reason: Option<DownloadFailureDto>) -> Option<DownloadS
             detail: detail(),
         },
     })
-}
-
-/// A failure's reason as the queue records it, for jobs read back from the Workspace.
-fn coarse(failure: Option<Failure>) -> DownloadFailureDto {
-    match failure {
-        Some(Failure::Unavailable) => DownloadFailureDto::Unavailable,
-        Some(Failure::SignInRequired | Failure::NotEntitled) => DownloadFailureDto::SignInRequired,
-        Some(Failure::Limited) => DownloadFailureDto::Limited,
-        Some(Failure::NotReady) => DownloadFailureDto::NotReady,
-        Some(Failure::Outdated) => DownloadFailureDto::Outdated,
-        Some(Failure::Unsupported) => DownloadFailureDto::MissingTool,
-        Some(Failure::Other) | None => DownloadFailureDto::Transient,
-    }
-}
-
-fn outcome(error: &DownloadError) -> Outcome {
-    let failure = match error {
-        DownloadError::MissingTool(_) | DownloadError::NotYoutube(_) => Failure::Unsupported,
-        DownloadError::YtDlp { failure, .. } => match failure {
-            YtDlpFailure::NotReady => Failure::NotReady,
-            YtDlpFailure::Limited => Failure::Limited,
-            YtDlpFailure::SignInRequired => Failure::SignInRequired,
-            YtDlpFailure::Unavailable => Failure::Unavailable,
-            YtDlpFailure::Outdated => Failure::Outdated,
-            YtDlpFailure::FormatUnavailable
-            | YtDlpFailure::MergeFailed
-            | YtDlpFailure::Transient => Failure::Other,
-        },
-        DownloadError::AlreadySaving(_)
-        | DownloadError::NoMedia
-        | DownloadError::Io { .. }
-        | DownloadError::Archive(_) => Failure::Other,
-    };
-    Outcome::Failed {
-        failure,
-        detail: error.to_string(),
-    }
 }
 
 /// Queues a save of an item. Its states arrive on every subscriber, ending with `done`,
@@ -321,7 +280,7 @@ pub async fn save_item(
             Timestamp::now(),
         )
         .map_err(|error| error.to_string())?;
-        downloads.ended(&job, None);
+        downloads.ended(&library.workspace, job);
         background.wake();
         Ok(())
     })
@@ -340,14 +299,18 @@ pub async fn cancel_save(
     let library = opened.inner().clone()?;
     let downloads = downloads.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        if let Some((cancel, _)) = lock(&downloads.active).get(&item) {
-            cancel.cancel();
-            return Ok(());
-        }
         let job = queue::cancel(&mut lock(&library.workspace), item, Purpose::Media)
             .map_err(|error| error.to_string())?;
-        if let Some(job) = job {
-            downloads.ended(&job, None);
+        match job {
+            Some(job) if job.state == JobState::Running => {
+                let mut slot = lock(&downloads.slot);
+                slot.cancelled.insert(item);
+                if let Some(running) = slot.running.as_ref().filter(|r| r.item == item) {
+                    running.cancel.cancel();
+                }
+            }
+            Some(job) => downloads.ended(&library.workspace, job),
+            None => {}
         }
         Ok(())
     })
@@ -367,15 +330,16 @@ pub async fn running_saves(
     tauri::async_runtime::spawn_blocking(move || {
         let jobs =
             queue::open_jobs(&lock(&library.workspace)).map_err(|error| error.to_string())?;
-        let active = lock(&downloads.active);
+        let slot = lock(&downloads.slot);
+        let running = slot.running.as_ref();
         Ok(jobs
             .iter()
             .filter(|job| job.purpose == Purpose::Media)
             .map(|job| DownloadEventDto {
                 item: job.item,
-                status: active.get(&job.item).map_or_else(
-                    || job_status(job, None).unwrap_or(DownloadStatusDto::Preparing),
-                    |(_, status)| status.clone(),
+                status: running.filter(|r| r.item == job.item).map_or_else(
+                    || job_status(job).unwrap_or(DownloadStatusDto::Preparing),
+                    |running| running.last.clone(),
                 ),
             })
             .collect())

@@ -2,21 +2,22 @@
 //!
 //! [`Monitor::step`] sends at most one request: a poll of a feed or a Live tab, or one page of a
 //! sweep. Every listing goes through the catalog, which saves the items and records each one's
-//! [`Class`] in the Workspace. P14's rules read those classes. Nothing here queues a job.
+//! [`Class`](crate::discovery::Class) in the Workspace. P14's rules read those classes. Nothing
+//! here queues a job.
 
-mod discovery;
 mod schedule;
 
+use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 
 use jiff::Timestamp;
 
 use crate::archive::{Archive, ChannelId, SourceId, Tab};
 use crate::index::Workspace;
+use crate::youtube::Backoff;
 use crate::youtube::catalog::{Error, Page, Scan, ScanMode, Transport};
 
-pub use discovery::{Class, Discovery, Listing, Sighting, class};
-pub use schedule::{Backoff, Mode, Next, Outcome, Poll, Schedule, Sweep, Task};
+pub use schedule::{Mode, Next, Outcome, Poll, Schedule, Sweep, Task};
 
 /// What one [`Monitor::step`] did.
 #[derive(Debug)]
@@ -40,9 +41,11 @@ pub struct Ran {
 /// Polls subscribed sources on the [`Schedule`] and runs their sweeps one page at a time.
 pub struct Monitor {
     schedule: Schedule,
-    /// The sweep at the front of the schedule's line, between its pages.
+    /// The next page of the schedule's current sweep.
     sweep: Option<(SourceId, Sweep, Scan)>,
-    requests: u64,
+    /// Feeds that showed a gap. Each becomes its source's checkpoint once a sweep covers it, so
+    /// quitting before then finds the gap again.
+    gaps: HashMap<SourceId, Vec<String>>,
 }
 
 impl Monitor {
@@ -50,7 +53,7 @@ impl Monitor {
         Self {
             schedule: Schedule::new(mode),
             sweep: None,
-            requests: 0,
+            gaps: HashMap::new(),
         }
     }
 
@@ -65,11 +68,6 @@ impl Monitor {
     /// Polls every source once more, such as after waking from sleep.
     pub fn catch_up(&mut self, now: Timestamp) {
         self.schedule.catch_up(now);
-    }
-
-    /// Requests sent since this monitor started.
-    pub fn requests(&self) -> u64 {
-        self.requests
     }
 
     /// Sends the next request if one is due. `claim` holds a channel for the request, and `None`
@@ -109,14 +107,13 @@ impl Monitor {
             .channel(task.source())
             .expect("the schedule runs only watched sources");
         let Some(_claim) = claim(channel) else {
-            self.schedule.finished(&task, Outcome::Busy, now);
+            self.finished(&task, Outcome::Busy, now);
             return waited(Some(now));
         };
-        self.requests += 1;
         let result = self.run(&task, channel, now, transport, archive, workspace);
         let outcome = match &result {
             Ok((outcome, _)) => {
-                lock(backoff).succeeded();
+                lock(backoff).succeeded(now);
                 *outcome
             }
             Err(error) if error.is_throttled() => {
@@ -130,12 +127,7 @@ impl Monitor {
                 _ => Outcome::Failed,
             },
         };
-        if matches!(task, Task::Sweep { .. })
-            && !matches!(outcome, Outcome::More | Outcome::Throttled)
-        {
-            self.sweep = None;
-        }
-        self.schedule.finished(&task, outcome, now);
+        self.finished(&task, outcome, now);
         let (page, error) = match result {
             Ok((_, page)) => (page, None),
             Err(error) => (None, Some(error)),
@@ -148,6 +140,18 @@ impl Monitor {
                 page,
             }),
             error,
+        }
+    }
+
+    /// Records the outcome, and keeps the next page only while its sweep stays current.
+    fn finished(&mut self, task: &Task, outcome: Outcome, now: Timestamp) {
+        self.schedule.finished(task, outcome, now);
+        if self
+            .sweep
+            .as_ref()
+            .is_some_and(|(source, sweep, _)| self.schedule.sweep() != Some((source, *sweep)))
+        {
+            self.sweep = None;
         }
     }
 
@@ -165,11 +169,14 @@ impl Monitor {
             for source in entry.record.sources() {
                 let live_tab = !entry.record.order(source, Tab::Live).is_empty();
                 let last_full = workspace.source_scanned_at(source)?;
-                self.schedule.watch(id, source, live_tab, last_full, now);
+                let last_recent = workspace.source_recent_at(source)?;
+                self.schedule
+                    .watch(id, source, live_tab, last_full, last_recent, now);
                 watched.push(source);
             }
         }
         self.schedule.retain(&watched);
+        self.gaps.retain(|source, _| watched.contains(&source));
         Ok(())
     }
 
@@ -198,16 +205,19 @@ impl Monitor {
                 }
                 let mut workspace = lock(workspace);
                 let previous = workspace.feed_checkpoint(source)?;
-                workspace.set_feed_checkpoint(source, &page.videos)?;
                 let continuous = previous.is_some_and(|previous| {
                     page.videos.is_empty() || page.videos.iter().any(|id| previous.contains(id))
                 });
-                let outcome = if continuous {
-                    Outcome::Done
+                if self.gaps.contains_key(source) {
+                    // The sweep for the first gap is queued or retries on its own.
+                    Ok((Outcome::Done, Some(page)))
+                } else if continuous {
+                    workspace.set_feed_checkpoint(source, &page.videos, now)?;
+                    Ok((Outcome::Done, Some(page)))
                 } else {
-                    Outcome::Gap
-                };
-                Ok((outcome, Some(page)))
+                    self.gaps.insert(source.clone(), page.videos.clone());
+                    Ok((Outcome::Gap, Some(page)))
+                }
             }
             Task::Sweep { source, sweep } => {
                 let scan = match self.sweep.take() {
@@ -221,19 +231,29 @@ impl Monitor {
                         },
                     ),
                 };
-                let (page, next) = page(scan, now, transport, archive, workspace)?;
-                match next {
-                    Some(scan) => {
-                        self.sweep = Some((source.clone(), *sweep, scan));
-                        Ok((Outcome::More, page))
-                    }
-                    None => {
-                        if *sweep == Sweep::Full {
-                            lock(workspace).mark_source_scanned(source, now)?;
+                let resume = scan.clone();
+                let (page, next) = match page(scan, now, transport, archive, workspace) {
+                    Ok(paged) => paged,
+                    Err(error) => {
+                        if error.is_throttled() {
+                            self.sweep = Some((source.clone(), *sweep, resume));
                         }
-                        Ok((Outcome::Done, page))
+                        return Err(error);
                     }
+                };
+                if let Some(scan) = next {
+                    self.sweep = Some((source.clone(), *sweep, scan));
+                    return Ok((Outcome::More, page));
                 }
+                let mut workspace = lock(workspace);
+                match sweep {
+                    Sweep::Full => workspace.mark_source_scanned(source, now)?,
+                    Sweep::Recent => workspace.mark_source_recent(source, now)?,
+                }
+                if let Some(videos) = self.gaps.remove(source) {
+                    workspace.set_feed_checkpoint(source, &videos, now)?;
+                }
+                Ok((Outcome::Done, page))
             }
         }
     }
