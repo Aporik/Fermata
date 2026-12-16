@@ -194,7 +194,7 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
 }
 
 /// NFKC, lowercase, then katakana as hiragana, so width, case, and kana script do not matter.
-fn fold(text: &str) -> String {
+pub(crate) fn fold(text: &str) -> String {
     ComposingNormalizerBorrowed::new_nfkc()
         .normalize(text)
         .chars()

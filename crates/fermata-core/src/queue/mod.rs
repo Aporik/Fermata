@@ -1,8 +1,8 @@
 //! Durable jobs that save YouTube items, with the retry limits of the `Retries` row of the
 //! roadmap.
 //!
-//! The save button calls [`enqueue`] with [`Origin::User`], and P14's rules call it with
-//! [`Origin::Rule`]. One runner calls [`run_next`] in a loop: it claims the job that is due first,
+//! The save button calls [`enqueue`] with [`Origin::User`], and [`crate::rules`] calls it with
+//! [`Origin::Rule`] and [`Origin::Batch`]. One runner calls [`run_next`] in a loop: it claims the job that is due first,
 //! runs it outside every lock, and records how it ended. Jobs live in the Workspace, so a restart
 //! resumes them through [`recover`]. One job exists per item and [`Purpose`]. Each save by hand
 //! after it ended starts a new round with a fresh attempt budget.
@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use crate::archive::ItemId;
 use crate::fnv1a;
 use crate::index::{self, Workspace};
+use crate::rules::{BatchId, RuleId};
 use crate::youtube::Backoff;
 use crate::youtube::catalog::Broadcast;
 use crate::youtube::download::{FailureReason, Quality};
@@ -96,13 +97,15 @@ impl Purpose {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Origin {
     /// The person asked for it.
     User,
-    /// A rule queued it. Holds the rule's ID.
-    Rule(String),
+    /// A rule queued a new item.
+    Rule(RuleId),
+    /// A batch queued an old item. It runs only when no other job is due.
+    Batch(BatchId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -225,9 +228,9 @@ pub type Result<T> = std::result::Result<T, index::Error>;
 
 /// Queues `item` for `purpose`, or returns its job.
 ///
-/// A waiting job runs now when the person asks. A job that has not run yet takes the new
-/// quality. An ended job starts a new round only for [`Origin::User`], so finding an item again
-/// never resets a spent budget.
+/// A waiting job runs now when the person asks, and becomes theirs. A job that has not run yet
+/// takes the new quality. An ended job starts a new round only for [`Origin::User`], so finding
+/// an item again never resets a spent budget.
 pub fn enqueue(
     workspace: &mut Workspace,
     item: ItemId,
@@ -244,6 +247,7 @@ pub fn enqueue(
         }
         Some(mut job) if job.state == State::Waiting => {
             job.at = Some(now);
+            job.origin = Origin::User;
             if job.attempts == 0 {
                 job.quality = quality;
             }
@@ -291,7 +295,7 @@ pub fn retry_alone(
     failure: (FailureReason, String),
     now: Timestamp,
 ) -> Result<Job> {
-    let fresh = || fresh(item, purpose, Quality::Best, origin.clone(), now);
+    let fresh = || fresh(item, purpose, Quality::Best, origin, now);
     let mut job = match workspace.job(item, purpose)? {
         Some(job) if job.state.is_open() => return Ok(job),
         Some(job) => Job {

@@ -1,8 +1,8 @@
 //! Polling and the job queue, which keep running while an Archive is open.
 //!
-//! One thread steps the [`Monitor`] while automation is on. Another runs queued jobs one at a
-//! time whether automation is on or not, since the person queued them. Both share one backoff,
-//! the anonymous context's.
+//! One thread steps the [`Monitor`] while automation is on, which also lets channel rules queue
+//! new items. Another runs queued jobs one at a time whether automation is on or not. Both share
+//! one backoff, the anonymous context's.
 
 use std::mem;
 use std::path::PathBuf;
@@ -24,8 +24,6 @@ use crate::media::{Library, lock};
 use crate::tools::YtDlp;
 use crate::youtube::download::Downloads;
 
-/// The Workspace setting that holds whether automation is on: `on`, or anything else for off.
-const AUTOMATION: &str = "automation";
 /// A step that wakes this much later than planned slept through it, so every source catches up.
 const SLEPT: SignedDuration = SignedDuration::from_mins(2);
 /// How long a thread waits after a Workspace error before it tries again.
@@ -60,11 +58,7 @@ impl Background {
     /// Starts both threads for `library`, the Archive this run opened.
     pub fn start(app: &AppHandle, library: Arc<Library>) {
         let background = app.state::<Arc<Self>>().inner().clone();
-        let automation = lock(&library.workspace)
-            .setting(AUTOMATION)
-            .ok()
-            .flatten()
-            .is_some_and(|value| value == "on");
+        let automation = lock(&library.workspace).automation().unwrap_or(false);
         if let Err(error) = queue::recover(&mut lock(&library.workspace), Timestamp::now()) {
             eprintln!("queue: {error}");
         }
@@ -73,9 +67,10 @@ impl Background {
             state.automation = automation;
         });
         let runtime = app.state::<Arc<ChannelRuntime>>().inner().clone();
-        let monitor = background.clone();
-        thread::spawn(move || monitor.poll(&runtime));
         let downloads = app.state::<Arc<Downloads>>().inner().clone();
+        let monitor = background.clone();
+        let queued = downloads.clone();
+        thread::spawn(move || monitor.poll(&runtime, &queued));
         let yt_dlp = app.state::<Arc<YtDlp>>().inner().clone();
         let jobs = background.clone();
         *lock(&background.jobs) = Some(thread::spawn(move || jobs.run_jobs(&downloads, &yt_dlp)));
@@ -156,7 +151,7 @@ impl Background {
         (state, generation)
     }
 
-    fn poll(&self, runtime: &Arc<ChannelRuntime>) {
+    fn poll(&self, runtime: &Arc<ChannelRuntime>, downloads: &Downloads) {
         let mut transport = Http::default();
         let mut monitor: Option<Monitor> = None;
         let mut planned: Option<Timestamp> = None;
@@ -205,6 +200,12 @@ impl Background {
             }
             if let Some(error) = stepped.error {
                 eprintln!("monitor: {error}");
+            }
+            if !stepped.queued.is_empty() {
+                for job in stepped.queued {
+                    downloads.ended(&library.workspace, job);
+                }
+                self.wake();
             }
             planned = stepped.wake;
             self.wait(generation, stepped.wake);
@@ -280,7 +281,7 @@ impl Background {
             .clone()
             .ok_or("no Archive is open")?;
         lock(&library.workspace)
-            .set_setting(AUTOMATION, if on { "on" } else { "off" })
+            .set_automation(on)
             .map_err(|error| error.to_string())?;
         self.change(|state| state.automation = on);
         Ok(())

@@ -68,6 +68,7 @@ import waiting from "remixicon/icons/System/time-line.svg?raw";
 import people from "remixicon/icons/User & Faces/team-line.svg?raw";
 import analyze from "remixicon/icons/Media/voiceprint-line.svg?raw";
 import arrowDown from "remixicon/icons/Arrows/arrow-down-line.svg?raw";
+import arrowUp from "remixicon/icons/Arrows/arrow-up-line.svg?raw";
 import comment from "remixicon/icons/Communication/chat-1-line.svg?raw";
 import enter from "remixicon/icons/Arrows/corner-down-left-line.svg?raw";
 import eraser from "remixicon/icons/Design/eraser-line.svg?raw";
@@ -89,6 +90,7 @@ export const icons = {
   add,
   analyze,
   arrowDown,
+  arrowUp,
   autoplay,
   backward,
   calendar,

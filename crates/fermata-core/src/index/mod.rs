@@ -1,10 +1,11 @@
 //! The local Workspace database. It belongs on a local disk, outside the Archive.
 //!
-//! Settings, subscriptions, scan completion, discoveries, watched sources, and jobs survive index
-//! rebuilds.
+//! Settings, subscriptions, scan completion, discoveries, watched sources, jobs, rules, and
+//! batches survive index rebuilds.
 
 mod jobs;
 mod monitor;
+mod rules;
 #[cfg(test)]
 mod tests;
 
@@ -19,7 +20,7 @@ use crate::archive::{
     ArchiveId, Catalog, ChannelEntry, ChannelId, ItemEntry, ItemId, Provider, SourceId,
 };
 
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 const SCHEMA: &str = "
     CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
     CREATE TABLE subscriptions (channel TEXT PRIMARY KEY, subscribed_at TEXT NOT NULL) STRICT;
@@ -33,7 +34,20 @@ const SCHEMA: &str = "
         channel TEXT NOT NULL,
         class TEXT NOT NULL,
         first_seen TEXT NOT NULL,
-        broadcast TEXT
+        broadcast TEXT,
+        pending INTEGER NOT NULL DEFAULT 0
+    ) STRICT;
+    CREATE INDEX pending_discoveries ON discoveries (item) WHERE pending;
+    CREATE TABLE rules (
+        id INTEGER PRIMARY KEY,
+        channel TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        record TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE batches (
+        id INTEGER PRIMARY KEY,
+        channel TEXT NOT NULL,
+        record TEXT NOT NULL
     ) STRICT;
     CREATE TABLE watched_sources (
         provider TEXT NOT NULL,
@@ -84,7 +98,7 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// Settings, subscriptions, discoveries, jobs, and the rebuildable index of one Archive.
+/// Settings, subscriptions, discoveries, jobs, rules, and the rebuildable index of one Archive.
 /// Readable while the Archive is disconnected.
 pub struct Workspace {
     db: Connection,
@@ -251,6 +265,24 @@ impl Workspace {
         require_archive(&tx, archive)?;
         put_item(&tx, entry)?;
         Ok(tx.commit()?)
+    }
+
+    /// Runs `change` in one transaction, which rolls back when it or the commit fails.
+    pub(crate) fn atomically<T, E: From<Error>>(
+        &mut self,
+        change: impl FnOnce(&mut Self) -> std::result::Result<T, E>,
+    ) -> std::result::Result<T, E> {
+        self.db
+            .execute_batch("BEGIN IMMEDIATE")
+            .map_err(Error::from)?;
+        let result = change(self).and_then(|value| {
+            self.db.execute_batch("COMMIT").map_err(Error::from)?;
+            Ok(value)
+        });
+        if result.is_err() && !self.db.is_autocommit() {
+            let _ = self.db.execute_batch("ROLLBACK");
+        }
+        result
     }
 
     fn write(&mut self) -> Result<Transaction<'_>> {

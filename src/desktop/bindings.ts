@@ -82,6 +82,18 @@ export const commands = {
 	/**  The last state of every queued, waiting, and running save. */
 	runningSaves: () => __TAURI_INVOKE<DownloadEventDto[]>("running_saves"),
 	subscribeDownloadEvents: (onEvent: Channel<DownloadEventDto>) => __TAURI_INVOKE<null>("subscribe_download_events", { onEvent }),
+	/**  Every channel with a linked YouTube channel, by name, with its rules and batches. */
+	downloadPlans: () => __TAURI_INVOKE<ChannelPlanDto[]>("download_plans"),
+	/**  Replaces the rules of a channel, in order. The first rule that matches a new item decides it. */
+	setRules: (channel: ChannelId, rules: RuleInputDto[]) => __TAURI_INVOKE<ChannelPlanDto>("set_rules", { channel, rules }),
+	/**  The items of a channel that meet `condition` now. */
+	previewCondition: (channel: ChannelId, condition: ConditionDto) => __TAURI_INVOKE<PreviewDto>("preview_condition", { channel, condition }),
+	/**  Queues every item of a channel that meets `condition`, has no media, and was never queued. */
+	startBatch: (channel: ChannelId, condition: ConditionDto, quality: QualityDto) => __TAURI_INVOKE<ChannelPlanDto>("start_batch", { channel, condition, quality }),
+	/**  Cancels the jobs of a batch that have not started. */
+	stopBatch: (batch: BatchId) => __TAURI_INVOKE<ChannelPlanDto>("stop_batch", { batch }),
+	/**  Takes a batch off the list. Its saves stay. */
+	removeBatch: (batch: BatchId) => __TAURI_INVOKE<ChannelPlanDto>("remove_batch", { batch }),
 	ytDlpStatus: () => __TAURI_INVOKE<YtDlpStatus>("yt_dlp_status"),
 	/**  Checks for a newer release now and installs it, even one that the person rolled back from. */
 	checkYtDlp: () => __TAURI_INVOKE<YtDlpStatus>("check_yt_dlp"),
@@ -94,6 +106,8 @@ export const commands = {
 };
 
 /* Types */
+export type ActionDto = { kind: "save"; quality: QualityDto } | { kind: "skip" };
+
 export type ArchiveIntent = 
 /**  Make a new Archive in an empty folder. */
 "create" | 
@@ -119,6 +133,21 @@ export type AttachmentKind =
 { subtitles: string | null } | 
 /**  One served chat action per line, as yt-dlp writes `live_chat.json`. */
 "live_chat" | "annotations";
+
+export type BatchDto = {
+	id: BatchId,
+	condition: ConditionDto,
+	quality: QualityDto,
+	created: string,
+	total: number,
+	done: number,
+	/**  Ended or cancelled. */
+	failed: number,
+	/**  Waiting, running, or blocked. */
+	open: number,
+};
+
+export type BatchId = number;
 
 export type ChannelDetail = {
 	id: ChannelId,
@@ -163,6 +192,16 @@ export type ChannelLookupDto = {
 	alreadyRegistered: ExistingOwnerDto | null,
 };
 
+/**  One entry of the Downloads screen. */
+export type ChannelPlanDto = {
+	id: ChannelId,
+	name: string,
+	sources: SourceId[],
+	rules: RuleDto[],
+	/**  Newest first. */
+	batches: BatchDto[],
+};
+
 export type ChannelSummary = {
 	id: ChannelId,
 	name: string,
@@ -170,6 +209,15 @@ export type ChannelSummary = {
 	subscribed: boolean,
 	itemCount: number,
 	savedCount: number,
+};
+
+export type ConditionDto = {
+	/**  `null` takes every linked YouTube channel, including ones linked later. */
+	sources: SourceId[] | null,
+	/**  Empty takes every kind. */
+	kinds: KindDto[],
+	/**  The title contains at least one of these. Empty takes every title. */
+	words: string[],
 };
 
 export type ConflictKind = "channel" | "item" | 
@@ -272,6 +320,8 @@ export type ImportedItem = {
 
 export type ItemId = string;
 
+export type KindDto = "videos" | "shorts" | "live";
+
 export type Leftover = {
 	/**  The file or folder name in `staging/`. */
 	name: string,
@@ -351,6 +401,14 @@ export type PlanGroup = {
 	entries: PlanEntry[],
 };
 
+export type PreviewDto = {
+	matched: number,
+	/**  Matched items without media that were never queued, which a batch would queue. */
+	queueable: number,
+	/**  The first matched items, newest first. */
+	items: ChannelItemView[],
+};
+
 export type Provider = "youtube";
 
 /**  When the provider published an item, only as precisely as a source stated it. */
@@ -379,6 +437,21 @@ export type Refusal = {
 	/**  The folder the attempt named, if any. */
 	folder: string | null,
 	detail: string,
+};
+
+export type RuleDto = {
+	id: RuleId,
+	condition: ConditionDto,
+	action: ActionDto,
+};
+
+export type RuleId = number;
+
+/**  A rule to keep. `id` is `null` for a new rule. */
+export type RuleInputDto = {
+	id: RuleId | null,
+	condition: ConditionDto,
+	action: ActionDto,
 };
 
 export type ScanEventDto = { state: "started"; channelId: ChannelId; source: SourceId; full: boolean } | { state: "progress"; channelId: ChannelId; source: SourceId; pages: number; observed: number; created: number; updated: number; skipped: number; feedError: string | null; indexStale: boolean } | { state: "finished"; continuing: boolean; channelId: ChannelId; source: SourceId } | { state: "failed"; continuing: boolean; channelId: ChannelId; source: SourceId; error: string } | 

@@ -49,7 +49,8 @@ impl Workspace {
     }
 
     /// Records one sighting of `item`. Its class follows [`discovery::class`], and its broadcast
-    /// state follows the last listing that shows one.
+    /// state follows the last listing that shows one. An item that becomes new while automation
+    /// is on waits for [`crate::rules::apply`].
     pub(crate) fn record_discovery(
         &mut self,
         listing: &Listing,
@@ -66,11 +67,13 @@ impl Workspace {
             .optional()?;
         let previous = previous.as_deref().map(parse_class).transpose()?;
         let class = discovery::class(listing, sighting, previous);
+        let pending = class == Class::New && previous != Some(Class::New) && self.automation()?;
         self.db.execute(
-            "INSERT INTO discoveries (item, channel, class, first_seen, broadcast)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO discoveries (item, channel, class, first_seen, broadcast, pending)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?7)
              ON CONFLICT (item) DO UPDATE SET class = excluded.class,
-                 broadcast = CASE WHEN ?6 THEN excluded.broadcast ELSE broadcast END",
+                 broadcast = CASE WHEN ?6 THEN excluded.broadcast ELSE broadcast END,
+                 pending = pending OR excluded.pending",
             params![
                 item.to_string(),
                 listing.channel.to_string(),
@@ -82,6 +85,7 @@ impl Workspace {
                     .map(|broadcast| serde_json::to_string(&BroadcastRow::from(broadcast)))
                     .transpose()?,
                 sighting.broadcast.is_some(),
+                pending,
             ],
         )?;
         Ok(())

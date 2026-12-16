@@ -121,7 +121,7 @@ fn hours(n: i64) -> SignedDuration {
 #[test]
 fn unavailable_retries_at_1_24_and_72_hours_and_only_a_person_reopens_it() {
     let mut queue = Queue::new();
-    queue.enqueue(item(1), Origin::Rule("rule".into()));
+    queue.enqueue(item(1), Origin::Rule(RuleId(1)));
     queue.run(start() + hours(200), |_| failed(FailureReason::Unavailable));
     assert_eq!(
         queue.ran,
@@ -136,7 +136,7 @@ fn unavailable_retries_at_1_24_and_72_hours_and_only_a_person_reopens_it() {
     assert_eq!((job.state, job.attempts), (State::Ended, 4));
 
     // Finding it again or restarting never resets the budget.
-    queue.enqueue(item(1), Origin::Rule("rule".into()));
+    queue.enqueue(item(1), Origin::Rule(RuleId(1)));
     recover(&mut lock(&queue.workspace), queue.now).unwrap();
     assert_eq!(queue.job(item(1)).state, State::Ended);
 

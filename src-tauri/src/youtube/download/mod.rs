@@ -24,7 +24,7 @@ use crate::background::Background;
 use crate::media::{Library, Opened, lock};
 use crate::tools::YtDlp;
 
-#[derive(Clone, Copy, Deserialize, Type)]
+#[derive(Clone, Copy, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum QualityDto {
     Best,
@@ -33,6 +33,16 @@ pub enum QualityDto {
         height: u32,
     },
     Audio,
+}
+
+impl From<Quality> for QualityDto {
+    fn from(quality: Quality) -> Self {
+        match quality {
+            Quality::Best => Self::Best,
+            Quality::Height(height) => Self::Height { height },
+            Quality::Audio => Self::Audio,
+        }
+    }
 }
 
 impl From<QualityDto> for Quality {
@@ -247,7 +257,7 @@ impl Downloads {
                 &mut lock(&library.workspace),
                 item,
                 purpose,
-                job.origin.clone(),
+                job.origin,
                 failure,
                 Timestamp::now(),
             );
@@ -280,7 +290,7 @@ impl Downloads {
                         item,
                         Purpose::Chat,
                         Quality::Best,
-                        job.origin.clone(),
+                        job.origin,
                         Timestamp::now(),
                     );
                     if let Err(error) = chat {

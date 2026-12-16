@@ -1,6 +1,7 @@
 import { Channel, convertFileSrc } from "@tauri-apps/api/core";
 import { ChannelsApp } from "../channels/channels-app";
 import type { ChannelsSource } from "../channels/source";
+import type { PlansSource } from "../downloads/plans";
 import type { DownloadsSource } from "../downloads/source";
 import type { ImportSource } from "../import/import-source";
 import type { LibrarySource } from "../library/source";
@@ -98,6 +99,15 @@ const downloads: DownloadsSource = {
   },
 };
 
+const plans: PlansSource = {
+  list: commands.downloadPlans,
+  setRules: commands.setRules,
+  preview: commands.previewCondition,
+  startBatch: commands.startBatch,
+  stopBatch: commands.stopBatch,
+  removeBatch: commands.removeBatch,
+};
+
 const ytDlpSource: YtDlpSource = {
   status: commands.ytDlpStatus,
   check: commands.checkYtDlp,
@@ -121,6 +131,7 @@ mount(() => (
         imports={source}
         library={library}
         downloads={downloads}
+        plans={plans}
         ytDlpSource={ytDlpSource}
       />
     </FirstRun>

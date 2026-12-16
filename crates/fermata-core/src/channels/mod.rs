@@ -11,7 +11,8 @@ pub use lookup::{
 pub use url::{ChannelInput, parse_channel_input};
 
 use crate::archive::{
-    self, Archive, AttachmentKind, Channel, ChannelId, Item, ItemId, Provider, Published, SourceId,
+    self, Archive, AttachmentKind, Channel, ChannelId, Item, ItemEntry, ItemId, Provider,
+    Published, SourceId,
 };
 use crate::index::{self, Workspace};
 use jiff::Timestamp;
@@ -261,23 +262,7 @@ pub fn channel_detail(
         .filter(|e| e.owner == id)
         .collect();
     archive::order::sort_newest_first(record, &mut entries, |e| &e.record);
-    let items = entries
-        .into_iter()
-        .map(|entry| {
-            let item = &entry.record;
-            ChannelItemView {
-                id: item.id(),
-                title: item.title.clone(),
-                description: item.description.clone(),
-                published: item.published.clone(),
-                duration_seconds: item.duration,
-                source: item.source().cloned(),
-                has_media: !item.versions().is_empty(),
-                missing_media: !entry.missing.is_empty(),
-                has_thumbnail: local_thumbnail_file(item).is_some() || !item.thumbnails.is_empty(),
-            }
-        })
-        .collect();
+    let items = entries.into_iter().map(item_view).collect();
     Ok(ChannelDetail {
         id,
         name: record.name.clone(),
@@ -285,6 +270,21 @@ pub fn channel_detail(
         subscribed: workspace.is_subscribed(id)?,
         items,
     })
+}
+
+pub fn item_view(entry: &ItemEntry) -> ChannelItemView {
+    let item = &entry.record;
+    ChannelItemView {
+        id: item.id(),
+        title: item.title.clone(),
+        description: item.description.clone(),
+        published: item.published.clone(),
+        duration_seconds: item.duration,
+        source: item.source().cloned(),
+        has_media: !item.versions().is_empty(),
+        missing_media: !entry.missing.is_empty(),
+        has_thumbnail: local_thumbnail_file(item).is_some() || !item.thumbnails.is_empty(),
+    }
 }
 
 pub fn preferred_thumbnail(item: &Item) -> Option<&str> {

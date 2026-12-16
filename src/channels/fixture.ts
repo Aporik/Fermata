@@ -6,6 +6,7 @@ import type {
   ScanEventDto,
   SourceId,
 } from "../desktop/bindings";
+import { plansFixture } from "../downloads/plans-fixture";
 import type { ChannelsSource } from "./source";
 
 const observed = "2026-12-16T12:15:00Z";
@@ -181,6 +182,7 @@ function fixture(mode: "inline" | "scanning" | "empty") {
   };
   return {
     channels: source,
+    plans: plansFixture(() => channels),
     initialChannel: channels[0]?.id,
   };
 }

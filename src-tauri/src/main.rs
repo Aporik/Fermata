@@ -6,6 +6,7 @@ mod channels;
 mod ipc;
 mod library;
 mod media;
+mod rules;
 mod tools;
 #[cfg(not(test))]
 mod tray;
