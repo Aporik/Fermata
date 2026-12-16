@@ -10,34 +10,17 @@ use std::thread::{self, JoinHandle};
 use fermata_core::archive::{self, Archive};
 use fermata_core::import::{Batch, Cancel, EntryId, ImportError, Importer, MediaTool};
 use fermata_core::index::Workspace;
-use fermata_core::youtube::download::{DownloadError, Downloader};
+use fermata_core::youtube::download::Downloader;
 
 /// Development builds open only this Archive, so they never touch a real one by accident.
 pub const ARCHIVE_VARIABLE: &str = "FERMATA_ARCHIVE";
-/// Development builds run the bundled programs from this folder when it is set.
-const TOOLS_VARIABLE: &str = "FERMATA_TOOLS";
-
-/// The folder of yt-dlp, Deno, `ffmpeg`, and `ffprobe`: beside the executable, or in
-/// `FERMATA_TOOLS` in a development build.
-fn tools_folder() -> PathBuf {
-    if cfg!(debug_assertions)
-        && let Some(folder) = std::env::var_os(TOOLS_VARIABLE)
-    {
-        return folder.into();
-    }
-    std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(Path::to_owned))
-        .unwrap_or_default()
-}
-
 /// The Archive this window works on, and the saves and imports running against it.
 pub struct Library {
     pub cache_dir: PathBuf,
     pub archive: Mutex<Archive>,
     pub workspace: Mutex<Workspace>,
     pub importer: Result<Importer, ImportError>,
-    pub downloader: Result<Arc<Downloader>, DownloadError>,
+    pub downloader: Arc<Downloader>,
     /// Every save and import batch, so a normal exit can wait for each to remove its own files.
     pub jobs: Jobs,
     batches: Mutex<HashMap<u32, Cancels>>,
@@ -88,13 +71,13 @@ impl Library {
         // other instances out, so nothing in it is in use yet.
         let temp = workspaces.join(format!("{}.temp", archive.id()));
         let _ = fs::remove_dir_all(&temp);
-        let tools = tools_folder();
+        let tools = crate::tools::bundled_folder();
         Ok(Self {
             cache_dir: workspaces.join(format!("{}.cache", archive.id())),
             archive: Mutex::new(archive),
             workspace: Mutex::new(workspace),
             importer: MediaTool::in_folder(&tools).map(Importer::new),
-            downloader: Downloader::in_folder(&tools, &temp).map(Arc::new),
+            downloader: Arc::new(Downloader::in_folder(&tools, &temp)),
             jobs: Jobs::default(),
             batches: Mutex::default(),
             next_batch: AtomicU32::new(1),

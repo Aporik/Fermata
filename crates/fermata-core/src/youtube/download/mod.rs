@@ -1,7 +1,7 @@
-//! Saves one YouTube item with the bundled yt-dlp and adds the media to it as a new version, then
-//! adds the broadcast's full chat replay.
+//! Saves one YouTube item with yt-dlp and adds the media to it as a new version, then adds the
+//! broadcast's full chat replay.
 //!
-//! [`Downloader::run`] runs yt-dlp in its own folder under the Archive's `staging/`, then
+//! [`Downloader::run`] runs the yt-dlp that the caller names in its own folder under the Archive's `staging/`, then
 //! publishes the media and its sidecars with [`Archive::add_download`]. Cancelling or failing
 //! removes that folder and the staged files, and leaves the item and its earlier versions as
 //! they were. Failing to publish removes the finished media too, which is safe only because it
@@ -39,8 +39,8 @@ use crate::import::sidecar::{self, Names, Sidecar};
 use crate::index::Workspace;
 use crate::youtube::chat;
 
-pub use ytdlp::Part;
 use ytdlp::{Event, Line, Programs, STEM};
+pub use ytdlp::{Part, version as yt_dlp_version};
 
 /// How often a running save checks for cancellation.
 const POLL: Duration = Duration::from_millis(100);
@@ -103,10 +103,10 @@ impl Quality {
 }
 
 /// What a run saves.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Job {
-    /// A new version, then the chat replay when info.json lists one.
-    Media(Quality),
+    /// A new version with the yt-dlp at `yt_dlp`, then the chat replay when info.json lists one.
+    Media { yt_dlp: PathBuf, quality: Quality },
     /// Only the chat replay, added beside every earlier chat file.
     Chat,
 }
@@ -132,7 +132,7 @@ pub enum Failure {
     Unavailable,
     /// No format matches the chosen quality.
     FormatUnavailable,
-    /// YouTube changed in a way that the bundled yt-dlp cannot handle.
+    /// YouTube changed in a way that this yt-dlp cannot handle.
     Outdated,
     /// ffmpeg could not merge the downloaded video and audio.
     MergeFailed,
@@ -200,7 +200,8 @@ pub enum Status {
 
 /// Runs saves, one at a time for each item.
 pub struct Downloader {
-    programs: Programs,
+    /// The programs, or the name of the first one missing. Only media needs them.
+    programs: Result<Programs, &'static str>,
     /// Holds a temporary folder for each save, outside the Archive.
     temp: PathBuf,
     active: Mutex<HashSet<ItemId>>,
@@ -213,18 +214,19 @@ pub struct Downloader {
 }
 
 impl Downloader {
-    /// Finds the bundled yt-dlp, Deno, `ffmpeg`, and `ffprobe` in `folder`. Never looks in `PATH`.
-    /// Each save gets its own temporary folder in `temp`, which it creates and removes.
-    pub fn in_folder(folder: &Path, temp: &Path) -> Result<Self, DownloadError> {
-        Ok(Self {
-            programs: Programs::in_folder(folder)?,
+    /// Finds the bundled Deno, `ffmpeg`, and `ffprobe` in `folder`. Never looks in `PATH`. A
+    /// missing one fails each media save, not chat. Each save gets its own temporary folder in
+    /// `temp`, which it creates and removes.
+    pub fn in_folder(folder: &Path, temp: &Path) -> Self {
+        Self {
+            programs: Programs::in_folder(folder),
             temp: temp.to_owned(),
             active: Mutex::default(),
             chat: Arc::new(chat::Http::default()),
             pace: chat::Pace::default(),
             #[cfg(test)]
             url: None,
-        })
+        }
     }
 
     /// Reports every state, ending with the one it returns. Locks `archive` before `workspace`.
@@ -264,8 +266,10 @@ impl Downloader {
             .filter(|source| source.provider == Provider::Youtube)
             .map(|source| source.id.clone())
             .ok_or(DownloadError::NotYoutube(id))?;
-        if let Job::Media(quality) = job {
-            match self.save_media(archive, workspace, id, &video, quality, cancel, report)? {
+        if let Job::Media { yt_dlp, quality } = job {
+            match self.save_media(
+                archive, workspace, id, &video, &yt_dlp, quality, cancel, report,
+            )? {
                 Media::Cancelled => return Ok(false),
                 Media::Saved => return Ok(true),
                 Media::SavedWithChat => report(&Status::MediaSaved),
@@ -282,6 +286,7 @@ impl Downloader {
         workspace: &Mutex<Workspace>,
         id: ItemId,
         video: &str,
+        yt_dlp: &Path,
         quality: Quality,
         cancel: &Cancel,
         report: &mut impl FnMut(&Status),
@@ -291,7 +296,7 @@ impl Downloader {
             .map_err(DownloadError::Archive)?;
         let mut staged = Staged::new(media, &self.temp)?;
 
-        let Some(formats) = self.download(video, quality, &staged, cancel, report)? else {
+        let Some(formats) = self.download(yt_dlp, video, quality, &staged, cancel, report)? else {
             return Ok(Media::Cancelled);
         };
         report(&Status::Processing);
@@ -420,6 +425,7 @@ impl Downloader {
     /// when info.json lists other formats at least as tall.
     fn download(
         &self,
+        yt_dlp: &Path,
         video: &str,
         quality: Quality,
         staged: &Staged,
@@ -429,7 +435,7 @@ impl Downloader {
         let url = format!("https://www.youtube.com/watch?v={video}");
         #[cfg(test)]
         let url = self.url.clone().unwrap_or(url);
-        match self.attempt(&url, quality, true, staged, cancel, report) {
+        match self.attempt(yt_dlp, &url, quality, true, staged, cancel, report) {
             Err(DownloadError::YtDlp {
                 failure: Failure::MergeFailed,
                 message,
@@ -438,7 +444,7 @@ impl Downloader {
             {
                 staged.clear_work()?;
                 report(&Status::Preparing);
-                match self.attempt(&url, quality, false, staged, cancel, report) {
+                match self.attempt(yt_dlp, &url, quality, false, staged, cancel, report) {
                     Err(DownloadError::YtDlp {
                         failure: Failure::FormatUnavailable,
                         ..
@@ -453,8 +459,10 @@ impl Downloader {
         }
     }
 
+    #[expect(clippy::too_many_arguments, reason = "the inputs of one save")]
     fn attempt(
         &self,
+        yt_dlp: &Path,
         url: &str,
         quality: Quality,
         hls: bool,
@@ -462,9 +470,11 @@ impl Downloader {
         cancel: &Cancel,
         report: &mut impl FnMut(&Status),
     ) -> Result<Option<String>, DownloadError> {
-        let running = self
+        let programs = self
             .programs
-            .start(url, quality, hls, &staged.work, &staged.temp)?;
+            .as_ref()
+            .map_err(|name| DownloadError::MissingTool(name))?;
+        let running = programs.start(yt_dlp, url, quality, hls, &staged.work, &staged.temp)?;
         let mut formats = None;
         let mut not_ready = false;
         let mut reported: Option<(Part, Instant)> = None;
@@ -528,6 +538,11 @@ impl Downloader {
             Err(DownloadError::AlreadySaving(item))
         }
     }
+}
+
+/// The yt-dlp that Fermata bundles in `folder`, if it is there.
+pub fn bundled_yt_dlp(folder: &Path) -> Option<PathBuf> {
+    crate::process::bundled(folder, "yt-dlp")
 }
 
 /// Reads info.json and whether it lists a chat replay, then rewrites it without signed URLs or

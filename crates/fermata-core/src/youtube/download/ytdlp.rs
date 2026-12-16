@@ -1,7 +1,7 @@
 //! The yt-dlp boundary. Everything here starts a process or parses its output.
 
 use std::ffi::OsString;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -29,13 +29,16 @@ const PROGRESS: &str = "download:fermata-progress %(progress.status)s \
 const POSTPROCESS: &str =
     "postprocess:fermata-postprocess %(progress.status)s %(progress.postprocessor)s";
 
+/// How long `--version` may take. The Windows build unpacks itself first.
+const VERSION_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// Skips a stream that is live, scheduled, or still being processed after it ended.
 const NOT_READY: &str = "live_status!=is_live & live_status!=is_upcoming & live_status!=post_live";
 
-/// The bundled programs that a save runs. yt-dlp finds `ffmpeg` and `ffprobe` in `folder`.
+/// The bundled programs that a save runs beside yt-dlp, which each save names. yt-dlp finds
+/// `ffmpeg` and `ffprobe` in `folder`.
 #[derive(Clone, Debug)]
 pub(super) struct Programs {
-    yt_dlp: PathBuf,
     deno: PathBuf,
     folder: PathBuf,
     /// A script that Deno runs in place of yt-dlp.
@@ -44,18 +47,17 @@ pub(super) struct Programs {
 }
 
 impl Programs {
-    pub(super) fn in_folder(folder: &Path) -> Result<Self, DownloadError> {
-        let locate = |name| bundled(folder, name).ok_or(DownloadError::MissingTool(name));
-        locate("ffmpeg")?;
+    /// Fails with the name of the first program missing.
+    pub(super) fn in_folder(folder: &Path) -> Result<Self, &'static str> {
+        let locate = |name| bundled(folder, name).ok_or(name);
         locate("ffprobe")?;
-        let yt_dlp = locate("yt-dlp")?;
+        let ffmpeg = locate("ffmpeg")?;
         Ok(Self {
-            folder: yt_dlp
+            folder: ffmpeg
                 .parent()
                 .expect("a bundled file has a folder")
                 .to_owned(),
             deno: locate("deno")?,
-            yt_dlp,
             #[cfg(test)]
             fake: None,
         })
@@ -68,6 +70,7 @@ impl Programs {
     /// stopped, so `temp` should be removed after it exits.
     pub(super) fn start(
         &self,
+        yt_dlp: &Path,
         url: &str,
         quality: Quality,
         hls: bool,
@@ -83,7 +86,7 @@ impl Programs {
             MediaKind::Video => &["--merge-output-format", container],
             MediaKind::Audio => &[],
         };
-        let mut command = command(&self.yt_dlp);
+        let mut command = command(yt_dlp);
         #[cfg(test)]
         if let Some(fake) = &self.fake {
             command = crate::process::command(&self.deno);
@@ -140,7 +143,7 @@ impl Programs {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let mut process = Process::spawn(command).map_err(|error| DownloadError::Io {
-            path: self.yt_dlp.clone(),
+            path: yt_dlp.to_owned(),
             source: error,
         })?;
         let (send, events) = mpsc::channel();
@@ -154,6 +157,42 @@ impl Programs {
             errors: Some(errors),
         })
     }
+}
+
+/// What `yt_dlp --version` prints, such as `2026.12.14.235905`. The Windows build unpacks itself
+/// into `temp` and may leave that copy behind, so `temp` should be removed afterwards.
+pub fn version(yt_dlp: &Path, temp: &Path) -> io::Result<String> {
+    let mut command = command(yt_dlp);
+    command
+        .args(["--ignore-config", "--no-update", "--version"])
+        .env("TEMP", temp)
+        .env("TMP", temp)
+        .env("TMPDIR", temp)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut process = Process::spawn(command)?;
+    let mut stdout = process.stdout().expect("stdout is piped");
+    let (send, output) = mpsc::channel();
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = send.send(stdout.read_to_end(&mut bytes).map(|_| bytes));
+    });
+    let Ok(output) = output.recv_timeout(VERSION_TIMEOUT) else {
+        process.stop();
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "yt-dlp --version did not finish",
+        ));
+    };
+    let output = output?;
+    let status = process.wait()?;
+    if !status.success() {
+        return Err(io::Error::other(format!(
+            "yt-dlp --version failed: {status}"
+        )));
+    }
+    Ok(String::from_utf8_lossy(&output).trim().to_owned())
 }
 
 /// What a running save is receiving.

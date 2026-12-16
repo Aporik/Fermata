@@ -17,3 +17,5 @@ yt-dlp, Deno, `ffmpeg`, and `ffprobe` are unmodified upstream programs that Ferm
 - yt-dlp: https://github.com/yt-dlp/yt-dlp/tree/2026.12.12. `licenses/yt-dlp-third-party.txt` lists the bundled components and how to request their source.
 - Deno: https://github.com/denoland/deno/tree/v2.9.9.
 - FFmpeg: https://github.com/FFmpeg/FFmpeg/commit/945159fc5b, built by the scripts at https://github.com/BtbN/FFmpeg-Builds with the `win64-lgpl-shared-8.1` target of release `autobuild-2026-11-30-12-45`. `licenses/FFmpeg-libraries.txt` names the source repository and commit of each library inside the DLLs.
+
+Fermata may run a newer yt-dlp than the bundled one. It downloads the unmodified `yt-dlp.exe` of a nightly or stable release, checks its signature, and runs it as a separate process. Settings names the version in use and opens its release page, which links its source and license notices: `https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/tag/<version>` for nightly and `https://github.com/yt-dlp/yt-dlp/releases/tag/<version>` for stable.

@@ -41,6 +41,11 @@
   &:has(:focus-visible) {
     outline: 2px solid var(--accent);
   }
+
+  &[data-disabled] {
+    opacity: 0.4;
+    cursor: default;
+  }
 }
 
 .thumb,

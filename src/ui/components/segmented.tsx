@@ -19,12 +19,14 @@ export function Segmented<T extends string>(props: {
   value: T;
   options: Option<T>[];
   onChange: (value: T) => void;
+  disabled?: boolean;
 }) {
   return (
     <SegmentedControl
       class={styles.track}
       aria-label={props.label}
       value={props.value}
+      disabled={props.disabled}
       onValueChange={(value) => value && props.onChange(value as T)}
     >
       <SegmentedControlIndicator class={styles.thumb} />

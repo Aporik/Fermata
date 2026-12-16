@@ -16,7 +16,7 @@ use std::time::Instant;
 use fermata_core::archive::{Archive, Channel, Item, SourceId};
 use fermata_core::import::Cancel;
 use fermata_core::index::Workspace;
-use fermata_core::youtube::download::{Downloader, Job, Quality, Status};
+use fermata_core::youtube::download::{Downloader, Job, Quality, Status, bundled_yt_dlp};
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 
@@ -49,7 +49,8 @@ fn run(root: &Path, video: &str) -> Result {
     let _ = archive.create_item(channel.id(), &item, None, &[], &mut workspace)?;
     let archive = Mutex::new(archive);
     let workspace = Mutex::new(workspace);
-    let downloader = Downloader::in_folder(&tools, &root.join("workspace.temp"))?;
+    let downloader = Downloader::in_folder(&tools, &root.join("workspace.temp"));
+    let yt_dlp = bundled_yt_dlp(&tools).ok_or("the bundled yt-dlp is missing")?;
 
     for (quality, cancel_early) in [
         (Quality::Height(360), false),
@@ -67,7 +68,10 @@ fn run(root: &Path, video: &str) -> Result {
             &archive,
             &workspace,
             item.id(),
-            Job::Media(quality),
+            Job::Media {
+                yt_dlp: yt_dlp.clone(),
+                quality,
+            },
             &cancel,
             |status| {
                 let name = format!("{status:?}");

@@ -98,6 +98,8 @@ switch (scenario) {
 
 struct Fixture {
     downloader: Downloader,
+    /// The fake replaces it, so it only needs to exist.
+    yt_dlp: PathBuf,
     archive: Mutex<Archive>,
     workspace: Mutex<Workspace>,
     item: ItemId,
@@ -118,11 +120,11 @@ impl Fixture {
             .unwrap();
         let fake = dir.path().join("fake-yt-dlp.js");
         fs::write(&fake, FAKE).unwrap();
-        let mut downloader =
-            Downloader::in_folder(&crate::test_tools(), &dir.path().join("temp")).unwrap();
-        downloader.programs.fake = Some(fake);
+        let mut downloader = Downloader::in_folder(&crate::test_tools(), &dir.path().join("temp"));
+        downloader.programs.as_mut().unwrap().fake = Some(fake);
         Self {
             downloader,
+            yt_dlp: bundled_yt_dlp(&crate::test_tools()).unwrap(),
             archive: Mutex::new(archive),
             workspace: Mutex::new(workspace),
             item: item.id(),
@@ -147,6 +149,13 @@ impl Fixture {
             },
         );
         states
+    }
+
+    fn media(&self, quality: Quality) -> Job {
+        Job::Media {
+            yt_dlp: self.yt_dlp.clone(),
+            quality,
+        }
     }
 
     /// Answers chat requests from `fake` without waiting between them.
@@ -202,7 +211,7 @@ fn a_height_limit_applies_to_the_shorter_side() {
 #[test]
 fn a_save_adds_a_version_its_download_and_new_sidecars() {
     let mut fixture = Fixture::new();
-    let states = fixture.save("save", Job::Media(Quality::Best), &Cancel::default());
+    let states = fixture.save("save", fixture.media(Quality::Best), &Cancel::default());
     assert_eq!(states.first().map(String::as_str), Some("Preparing"));
     assert!(
         states.iter().any(|state| state == "Processing"),
@@ -253,7 +262,7 @@ fn a_save_adds_a_version_its_download_and_new_sidecars() {
     assert_eq!(info["subtitles"]["en"][0]["ext"], "srv3");
 
     // Audio only adds a second version. Sidecars with the same bytes are not added again.
-    let states = fixture.save("save", Job::Media(Quality::Audio), &Cancel::default());
+    let states = fixture.save("save", fixture.media(Quality::Audio), &Cancel::default());
     assert!(states.last().unwrap().starts_with("Done"), "{states:?}");
     let item = fixture.record();
     assert_eq!(item.versions().len(), 2);
@@ -267,7 +276,7 @@ fn a_save_adds_a_version_its_download_and_new_sidecars() {
 fn cancelling_stops_yt_dlp_and_removes_its_files() {
     let mut fixture = Fixture::new();
     let before = fixture.record();
-    let states = fixture.save("hold", Job::Media(Quality::Best), &Cancel::default());
+    let states = fixture.save("hold", fixture.media(Quality::Best), &Cancel::default());
     assert_eq!(states.last().map(String::as_str), Some("Cancelled"));
     assert_eq!(fixture.record(), before);
     assert_eq!(fixture.staging(), Vec::<String>::new());
@@ -282,14 +291,18 @@ fn cancelling_stops_yt_dlp_and_removes_its_files() {
 #[test]
 fn a_limited_caption_does_not_stop_the_save() {
     let mut fixture = Fixture::new();
-    let states = fixture.save("throttled", Job::Media(Quality::Best), &Cancel::default());
+    let states = fixture.save(
+        "throttled",
+        fixture.media(Quality::Best),
+        &Cancel::default(),
+    );
     assert!(states.last().unwrap().starts_with("Done"), "{states:?}");
 }
 
 #[test]
 fn failures_keep_the_item_and_earlier_versions() {
     let mut fixture = Fixture::new();
-    fixture.save("save", Job::Media(Quality::Best), &Cancel::default());
+    fixture.save("save", fixture.media(Quality::Best), &Cancel::default());
     let saved = fixture.record();
     for (scenario, failure) in [
         ("private", Failure::Unavailable),
@@ -301,7 +314,7 @@ fn failures_keep_the_item_and_earlier_versions() {
             &fixture.archive,
             &fixture.workspace,
             fixture.item,
-            Job::Media(Quality::Best),
+            fixture.media(Quality::Best),
             &Cancel::default(),
             |_| {},
         );
@@ -319,7 +332,7 @@ fn a_failed_merge_retries_once_without_hls() {
     let mut fixture = Fixture::new();
     let states = fixture.save(
         "merge",
-        Job::Media(Quality::Height(1080)),
+        fixture.media(Quality::Height(1080)),
         &Cancel::default(),
     );
     assert!(states.last().unwrap().starts_with("Done"), "{states:?}");
@@ -331,6 +344,17 @@ fn a_failed_merge_retries_once_without_hls() {
 }
 
 #[test]
+fn the_version_is_what_yt_dlp_prints() {
+    let dir = tempfile::tempdir().unwrap();
+    let version = yt_dlp_version(&bundled_yt_dlp(&crate::test_tools()).unwrap(), dir.path());
+    let version = version.unwrap();
+    assert!(
+        version.split('.').all(|part| part.parse::<u32>().is_ok()),
+        "{version}"
+    );
+}
+
+#[test]
 fn one_item_saves_once_at_a_time() {
     let fixture = Fixture::new();
     let _claim = fixture.downloader.claim(fixture.item).unwrap();
@@ -338,7 +362,7 @@ fn one_item_saves_once_at_a_time() {
         &fixture.archive,
         &fixture.workspace,
         fixture.item,
-        Job::Media(Quality::Best),
+        fixture.media(Quality::Best),
         &Cancel::default(),
         |_| {},
     );
@@ -380,7 +404,11 @@ fn fetched(item: &Item) -> Vec<(String, ChatView)> {
 fn a_broadcast_saves_its_full_chat_after_the_media() {
     let mut fixture = Fixture::new();
     let fake = fixture.chat(public_replay());
-    let states = fixture.save("broadcast", Job::Media(Quality::Best), &Cancel::default());
+    let states = fixture.save(
+        "broadcast",
+        fixture.media(Quality::Best),
+        &Cancel::default(),
+    );
     let saved = states.iter().position(|state| state == "MediaSaved");
     let chat = states
         .iter()
@@ -412,7 +440,7 @@ fn a_broadcast_saves_its_full_chat_after_the_media() {
     // A video that never had chat makes no chat request.
     let mut fixture = Fixture::new();
     let fake = fixture.chat(public_replay());
-    let states = fixture.save("save", Job::Media(Quality::Best), &Cancel::default());
+    let states = fixture.save("save", fixture.media(Quality::Best), &Cancel::default());
     assert!(
         !states.iter().any(|state| state == "MediaSaved"),
         "{states:?}"
@@ -430,7 +458,7 @@ fn a_failed_chat_keeps_the_saved_media() {
         &fixture.archive,
         &fixture.workspace,
         fixture.item,
-        Job::Media(Quality::Best),
+        fixture.media(Quality::Best),
         &Cancel::default(),
         |status| last = Some(format!("{status:?}")),
     );
@@ -452,7 +480,7 @@ fn cancelling_the_chat_keeps_the_saved_media() {
         &fixture.archive,
         &fixture.workspace,
         fixture.item,
-        Job::Media(Quality::Best),
+        fixture.media(Quality::Best),
         &cancel,
         |status| {
             if matches!(status, Status::MediaSaved) {
@@ -582,4 +610,19 @@ fn a_name_taken_during_the_fetch_moves_the_chat_to_the_next_one() {
         "copied by hand"
     );
     assert_eq!(fixture.staging(), Vec::<String>::new());
+}
+
+#[test]
+fn chat_saves_without_the_programs_that_media_needs() {
+    let mut fixture = Fixture::new();
+    fixture.chat(public_replay());
+    fixture.downloader.programs = Err("deno");
+    let states = fixture.save("unused", fixture.media(Quality::Best), &Cancel::default());
+    assert!(
+        states.last().unwrap().contains("MissingTool(\"deno\")"),
+        "{states:?}"
+    );
+    let states = fixture.save("unused", Job::Chat, &Cancel::default());
+    assert!(states.last().unwrap().starts_with("Done"), "{states:?}");
+    assert_eq!(fetched(&fixture.record()).len(), 1);
 }

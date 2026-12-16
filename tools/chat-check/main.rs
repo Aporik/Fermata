@@ -50,7 +50,7 @@ fn run(root: &Path, video: &str) -> Result {
     let _ = archive.create_item(channel.id(), &item, None, &[], &mut workspace)?;
     let archive = Mutex::new(archive);
     let workspace = Mutex::new(workspace);
-    let downloader = Downloader::in_folder(&tools, &root.join("workspace.temp"))?;
+    let downloader = Downloader::in_folder(&tools, &root.join("workspace.temp"));
 
     println!("## Full replay\n");
     let start = Instant::now();

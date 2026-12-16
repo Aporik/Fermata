@@ -2,7 +2,7 @@ mod channel;
 
 use tauri_specta::{Builder, ErrorHandlingMode, collect_commands};
 
-use crate::{channels, library, media, workspace, youtube};
+use crate::{channels, library, media, tools, workspace, youtube};
 
 pub fn builder() -> Builder<tauri::Wry> {
     Builder::new()
@@ -36,6 +36,12 @@ pub fn builder() -> Builder<tauri::Wry> {
             youtube::download::cancel_save,
             youtube::download::running_saves,
             youtube::download::subscribe_download_events,
+            tools::yt_dlp_status,
+            tools::check_yt_dlp,
+            tools::set_yt_dlp_channel,
+            tools::roll_back_yt_dlp,
+            tools::open_yt_dlp_release,
+            tools::subscribe_yt_dlp_events,
         ])
         .error_handling(ErrorHandlingMode::Throw)
 }

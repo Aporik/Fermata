@@ -2,7 +2,9 @@
 //! to every subscriber.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use fermata_core::archive::ItemId;
 use fermata_core::import::Cancel;
@@ -14,6 +16,7 @@ use tauri::State;
 use tauri::ipc::Channel as Events;
 
 use crate::media::{Opened, lock};
+use crate::tools::YtDlp;
 
 #[derive(Clone, Copy, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -178,10 +181,44 @@ impl Downloads {
         let event = DownloadEventDto { item, status };
         lock(&self.listeners).retain(|listener| listener.send(event.clone()).is_ok());
     }
+
+    /// Records the last state of a running save, or forgets the save when it ended, and sends
+    /// the state to every subscriber.
+    fn report(&self, item: ItemId, status: &Status) {
+        let ended = ended(status);
+        let status = DownloadStatusDto::from(status);
+        {
+            let mut active = lock(&self.active);
+            if ended {
+                active.remove(&item);
+            } else if let Some((_, last)) = active.get_mut(&item) {
+                *last = status.clone();
+            }
+        }
+        self.emit(item, status);
+    }
+}
+
+fn ended(status: &Status) -> bool {
+    matches!(
+        status,
+        Status::Done(_) | Status::Cancelled | Status::Failed(_)
+    )
+}
+
+fn outdated(status: &Status) -> bool {
+    matches!(
+        status,
+        Status::Failed(DownloadError::YtDlp {
+            failure: Failure::Outdated,
+            ..
+        })
+    )
 }
 
 /// Starts saving an item, then its chat replay when it has one. Its states arrive on every
-/// subscriber, ending with `done`, `cancelled`, or `failed`.
+/// subscriber, ending with `done`, `cancelled`, or `failed`. A save that fails as outdated after
+/// a newer yt-dlp arrives tries once more with it before it reports.
 #[tauri::command]
 #[specta::specta]
 pub fn save_item(
@@ -189,8 +226,9 @@ pub fn save_item(
     quality: QualityDto,
     opened: State<'_, Opened>,
     downloads: State<'_, Arc<Downloads>>,
+    yt_dlp: State<'_, Arc<YtDlp>>,
 ) -> Result<(), String> {
-    start(item, Job::Media(quality.into()), &opened, &downloads)
+    start(item, Some(quality.into()), &opened, &downloads, &yt_dlp)
 }
 
 /// Starts saving an item's full chat replay beside its earlier chat files, with the same states
@@ -201,25 +239,22 @@ pub fn save_chat(
     item: ItemId,
     opened: State<'_, Opened>,
     downloads: State<'_, Arc<Downloads>>,
+    yt_dlp: State<'_, Arc<YtDlp>>,
 ) -> Result<(), String> {
-    start(item, Job::Chat, &opened, &downloads)
+    start(item, None, &opened, &downloads, &yt_dlp)
 }
 
+/// Saves media at `quality` then its chat, or only the chat when `quality` is `None`.
 fn start(
     item: ItemId,
-    job: Job,
+    quality: Option<Quality>,
     opened: &State<'_, Opened>,
     downloads: &State<'_, Arc<Downloads>>,
+    yt_dlp: &State<'_, Arc<YtDlp>>,
 ) -> Result<(), String> {
     let library = opened.inner().clone()?;
     let downloads = downloads.inner().clone();
-    let downloader = match &library.downloader {
-        Ok(downloader) => downloader.clone(),
-        Err(error) => {
-            downloads.emit(item, failed(error));
-            return Ok(());
-        }
-    };
+    let downloader = library.downloader.clone();
     let cancel = Cancel::default();
     {
         let mut active = lock(&downloads.active);
@@ -230,32 +265,43 @@ fn start(
         active.insert(item, (cancel.clone(), DownloadStatusDto::Preparing));
     }
     let running = library.clone();
+    let tool = yt_dlp.inner().clone();
     library.jobs.spawn(cancel.clone(), move || {
-        downloader.run(
-            &running.archive,
-            &running.workspace,
-            item,
-            job,
-            &cancel,
-            |status| {
-                let status = DownloadStatusDto::from(status);
-                let ended = matches!(
-                    status,
-                    DownloadStatusDto::Done
-                        | DownloadStatusDto::Cancelled
-                        | DownloadStatusDto::Failed { .. }
-                );
-                {
-                    let mut active = lock(&downloads.active);
-                    if ended {
-                        active.remove(&item);
-                    } else if let Some((_, last)) = active.get_mut(&item) {
-                        *last = status.clone();
+        let started = Instant::now();
+        // The job reports how the save ended, which may follow a second attempt.
+        let save = |job: Job| {
+            downloader.run(
+                &running.archive,
+                &running.workspace,
+                item,
+                job,
+                &cancel,
+                |status| {
+                    if !ended(status) {
+                        downloads.report(item, status);
                     }
-                }
-                downloads.emit(item, status);
+                },
+            )
+        };
+        let media = |yt_dlp: &Path, quality| Job::Media {
+            yt_dlp: yt_dlp.to_owned(),
+            quality,
+        };
+        let status = match quality {
+            None => save(Job::Chat),
+            Some(quality) => match tool.resolve() {
+                None => Status::Failed(DownloadError::MissingTool("yt-dlp")),
+                Some(used) => match save(media(&used.path, quality)) {
+                    status if !outdated(&status) => status,
+                    status => match tool.after_outdated(&used, started, &cancel) {
+                        _ if cancel.is_cancelled() => Status::Cancelled,
+                        Some(newer) => save(media(&newer.path, quality)),
+                        None => status,
+                    },
+                },
             },
-        );
+        };
+        downloads.report(item, &status);
     });
     Ok(())
 }

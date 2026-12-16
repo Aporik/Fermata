@@ -81,6 +81,17 @@ impl Home {
         }
     }
 
+    /// The folder of the yt-dlp that Fermata downloads, beside the Workspaces, so that a
+    /// development checkout keeps its own.
+    #[cfg_attr(test, expect(dead_code, reason = "only the app calls it"))]
+    pub fn yt_dlp_folder(&self) -> PathBuf {
+        self.workspaces
+            .parent()
+            .unwrap_or(&self.workspaces)
+            .join("tools")
+            .join("yt-dlp")
+    }
+
     /// The Archive to open at launch. Development opens `FERMATA_ARCHIVE`, creating it when
     /// missing. Release opens the Archive chosen last, and `None` before the first choice.
     pub fn reopen(&self) -> Result<Option<Library>, Refusal> {
