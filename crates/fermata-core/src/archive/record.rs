@@ -24,6 +24,14 @@ macro_rules! permanent_ids {
             }
         }
 
+        impl std::str::FromStr for $name {
+            type Err = uuid::Error;
+
+            fn from_str(s: &str) -> Result<Self, Self::Err> {
+                Uuid::parse_str(s).map(Self)
+            }
+        }
+
         impl fmt::Display for $name {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 self.0.fmt(f)
@@ -125,7 +133,7 @@ impl Channel {
         &self.sources
     }
 
-    pub fn add_source(&mut self, source: SourceId) -> bool {
+    pub(super) fn add_source(&mut self, source: SourceId) -> bool {
         if self.sources.contains(&source) {
             return false;
         }

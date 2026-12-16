@@ -5,6 +5,7 @@ use super::{
     sidecar::{self, Sidecar},
 };
 use crate::archive::AttachmentKind;
+use crate::channels::url::is_channel_id;
 use jiff::Timestamp;
 use jiff::civil::Date;
 use serde_json::Value;
@@ -239,10 +240,6 @@ pub(super) fn is_video_id(id: &str) -> bool {
 }
 
 /// `UC` and 22 characters, such as `UCuAXFkgsw1L7xaCfnd5JJOw`.
-fn is_channel_id(id: &str) -> bool {
-    id.len() == 24 && id.starts_with("UC") && is_id_text(id)
-}
-
 fn is_id_text(id: &str) -> bool {
     id.bytes()
         .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')

@@ -7,7 +7,7 @@ use std::thread;
 
 use fermata_core::archive::{ChannelId, SourceId};
 use fermata_core::channels;
-use fermata_core::youtube::catalog::{self, Http, Scan, ScanMode, Transport};
+use fermata_core::youtube::catalog::{Http, Scan, ScanMode, Transport};
 use serde::Serialize;
 use specta::Type;
 use tauri::ipc::Channel as Events;
@@ -39,10 +39,12 @@ pub enum ScanEventDto {
         index_stale: bool,
     },
     Finished {
+        continuing: bool,
         channel_id: ChannelId,
         source: SourceId,
     },
     Failed {
+        continuing: bool,
         channel_id: ChannelId,
         source: SourceId,
         error: String,
@@ -66,7 +68,7 @@ pub struct ChannelRuntime {
     queue_running: AtomicBool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Refresh {
     Automatic,
     Manual,
@@ -74,6 +76,7 @@ enum Refresh {
 }
 
 struct ActiveScanState {
+    in_flight: Option<(SourceId, Refresh)>,
     pending: VecDeque<(SourceId, Refresh)>,
 }
 
@@ -83,7 +86,11 @@ impl ChannelRuntime {
     }
 
     fn emit(&self, event: ScanEventDto) {
-        lock(&self.listeners).retain(|listener| listener.send(event.clone()).is_ok());
+        Self::send(&mut lock(&self.listeners), event);
+    }
+
+    fn send(listeners: &mut Vec<Events<ScanEventDto>>, event: ScanEventDto) {
+        listeners.retain(|listener| listener.send(event.clone()).is_ok());
     }
 
     pub fn set_paused(&self, paused: bool) {
@@ -114,14 +121,16 @@ impl ChannelRuntime {
         let mut active = lock(&self.active);
         let slot = match active.entry(id) {
             Entry::Occupied(mut slot) => {
-                if refresh == Refresh::Full {
-                    let pending = &mut slot.get_mut().pending;
-                    for source in sources {
-                        if let Some((_, mode)) = pending.iter_mut().find(|(s, _)| *s == source) {
-                            *mode = refresh;
-                        } else {
-                            pending.push_back((source, refresh));
-                        }
+                let state = slot.get_mut();
+                for source in sources {
+                    if let Some((_, mode)) = state.pending.iter_mut().find(|(s, _)| *s == source) {
+                        *mode = (*mode).max(refresh);
+                    } else if state
+                        .in_flight
+                        .as_ref()
+                        .is_none_or(|(s, current)| *s != source || *current < refresh)
+                    {
+                        state.pending.push_back((source, refresh));
                     }
                 }
                 return None;
@@ -129,6 +138,7 @@ impl ChannelRuntime {
             Entry::Vacant(slot) => slot,
         };
         slot.insert(ActiveScanState {
+            in_flight: None,
             pending: sources.into_iter().map(|s| (s, refresh)).collect(),
         });
         Some(Worker {
@@ -152,11 +162,19 @@ impl ChannelRuntime {
     }
 
     pub fn refresh_subscribed(self: &Arc<Self>, library: Arc<Library>) -> Result<u32, String> {
+        self.refresh_with(library, Http::default)
+    }
+
+    fn refresh_with<T: Transport>(
+        self: &Arc<Self>,
+        library: Arc<Library>,
+        transport: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<u32, String> {
         if self.is_paused() || self.queue_running.swap(true, Ordering::AcqRel) {
             return Ok(0);
         }
         let queue = Queue(self.clone());
-        let workers: Vec<_> = {
+        let targets: Vec<_> = {
             let archive = lock(&library.archive);
             let subscribed = lock(&library.workspace)
                 .subscribed_channels()
@@ -165,16 +183,21 @@ impl ChannelRuntime {
                 .into_iter()
                 .filter_map(|id| {
                     let channel = &archive.catalog().channels.get(&id)?.record;
-                    self.reserve(id, channel.sources().to_vec(), Refresh::Automatic)
+                    (!channel.sources().is_empty()).then(|| (id, channel.sources().to_vec()))
                 })
                 .collect()
         };
-        let queued = count(workers.len());
+        let queued = count(targets.len());
         if queued > 0 {
             thread::spawn(move || {
-                let mut http = Http::default();
-                for worker in workers {
-                    worker.run(&library, &mut http);
+                let mut transport = transport();
+                for (id, sources) in targets {
+                    if queue.0.is_paused() {
+                        break;
+                    }
+                    if let Some(worker) = queue.0.reserve(id, sources, Refresh::Automatic) {
+                        worker.run(&library, &mut transport);
+                    }
                 }
                 drop(queue);
             });
@@ -206,36 +229,48 @@ impl Drop for Worker {
 }
 
 impl Worker {
-    fn run(mut self, library: &Library, transport: &mut impl Transport) {
-        loop {
-            let (source, refresh) = {
-                let mut active = lock(&self.runtime.active);
-                let pending = &mut active.get_mut(&self.id).unwrap().pending;
-                if self.runtime.is_paused() {
-                    pending.retain(|(_, mode)| *mode != Refresh::Automatic);
-                }
-                let Some(next) = pending.front().cloned() else {
-                    active.remove(&self.id);
-                    self.registered = false;
-                    return;
-                };
-                next
-            };
-            let channel_id = self.id;
-            let event = match self.scan(library, transport, &source, refresh == Refresh::Full) {
-                Ok(()) => ScanEventDto::Finished { channel_id, source },
-                Err(error) => ScanEventDto::Failed {
-                    channel_id,
-                    source,
-                    error,
-                },
-            };
-            lock(&self.runtime.active)
-                .get_mut(&self.id)
-                .unwrap()
+    fn take_next(&mut self) -> Option<(SourceId, Refresh)> {
+        let mut active = lock(&self.runtime.active);
+        let state = active.get_mut(&self.id).unwrap();
+        if self.runtime.is_paused() {
+            state
                 .pending
-                .pop_front();
-            self.runtime.emit(event);
+                .retain(|(_, mode)| *mode != Refresh::Automatic);
+        }
+        state.in_flight = state.pending.pop_front();
+        if let Some(next) = &state.in_flight {
+            return Some(next.clone());
+        }
+        active.remove(&self.id);
+        self.registered = false;
+        None
+    }
+
+    fn run(mut self, library: &Library, transport: &mut impl Transport) {
+        let channel_id = self.id;
+        let runtime = self.runtime.clone();
+        let mut next = self.take_next();
+        while let Some((source, refresh)) = next {
+            let result = self.scan(library, transport, &source, refresh);
+            let mut listeners = lock(&runtime.listeners);
+            next = self.take_next();
+            let continuing = next.is_some();
+            ChannelRuntime::send(
+                &mut listeners,
+                match result {
+                    Ok(()) => ScanEventDto::Finished {
+                        channel_id,
+                        source,
+                        continuing,
+                    },
+                    Err(error) => ScanEventDto::Failed {
+                        channel_id,
+                        source,
+                        continuing,
+                        error,
+                    },
+                },
+            );
         }
     }
 
@@ -244,9 +279,9 @@ impl Worker {
         library: &Library,
         transport: &mut impl Transport,
         source: &SourceId,
-        force_full: bool,
+        refresh: Refresh,
     ) -> Result<(), String> {
-        let full = force_full
+        let full = refresh == Refresh::Full
             || !lock(&library.workspace)
                 .is_source_scanned(source)
                 .map_err(error)?;
@@ -264,20 +299,23 @@ impl Worker {
         let mut scan = Scan::with_mode(channel_id, source, mode);
         let mut pages = 0;
         loop {
+            if refresh == Refresh::Automatic && self.runtime.is_paused() {
+                return Ok(());
+            }
             let Some(step) = scan.prepare(&lock(&library.archive)).map_err(error)? else {
                 break;
             };
+            if refresh == Refresh::Automatic && self.runtime.is_paused() {
+                return Ok(());
+            }
             self.runtime
                 .discovery_requests
                 .fetch_add(1, Ordering::Relaxed);
-            let fetched = catalog::fetch_prepared(transport, step).map_err(error)?;
-            let page = scan
-                .commit(
-                    fetched,
-                    &mut lock(&library.archive),
-                    &mut lock(&library.workspace),
-                )
+            let fetched = step.fetch(transport).map_err(error)?;
+            let (page, next) = fetched
+                .commit(&mut lock(&library.archive), &mut lock(&library.workspace))
                 .map_err(error)?;
+            scan = next;
             pages += 1;
             self.runtime.emit(ScanEventDto::Progress {
                 channel_id,
@@ -304,10 +342,10 @@ impl Worker {
 mod tests {
     use super::*;
     use crate::channels::{
-        detail,
+        change, detail,
         tests::{open, registered},
     };
-    use fermata_core::youtube::catalog::{Request, TransportError};
+    use fermata_core::youtube::catalog::{self, Request, TransportError};
     use serde_json::Value;
     use std::sync::mpsc;
     use std::time::Duration;
@@ -349,11 +387,7 @@ mod tests {
         let summary = registered(&library);
         let id = summary.id;
         let runtime = Arc::new(ChannelRuntime::default());
-        let (tx, events) = mpsc::channel();
-        runtime.subscribe(Events::new(move |body| {
-            tx.send(body.deserialize::<Value>().unwrap()).unwrap();
-            Ok(())
-        }));
+        let events = observe(&runtime);
         let (waiting, ready) = mpsc::channel();
         let (release, resume) = mpsc::channel();
         let worker = runtime
@@ -364,7 +398,6 @@ mod tests {
             thread::spawn(move || worker.run(&background, &mut Listings { waiting, resume }));
         ready.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(runtime.status().active, [id]);
-        assert_eq!(runtime.refresh_subscribed(library.clone()).unwrap(), 0);
         assert!(!detail(&library, id).unwrap().items.is_empty());
         release.send(()).unwrap();
         task.join().unwrap();
@@ -406,11 +439,7 @@ mod tests {
         let library = open(&dir);
         let summary = registered(&library);
         let runtime = Arc::new(ChannelRuntime::default());
-        let (tx, events) = mpsc::channel();
-        runtime.subscribe(Events::new(move |body| {
-            tx.send(body.deserialize::<Value>().unwrap()).unwrap();
-            Ok(())
-        }));
+        let events = observe(&runtime);
         for _ in 0..2 {
             let worker = runtime
                 .reserve(summary.id, summary.sources.clone(), Refresh::Manual)
@@ -423,5 +452,150 @@ mod tests {
             assert_eq!(events.try_recv().unwrap()["state"], "failed");
             assert!(runtime.status().active.is_empty());
         }
+    }
+
+    fn observe(runtime: &ChannelRuntime) -> mpsc::Receiver<Value> {
+        let (tx, events) = mpsc::channel();
+        runtime.subscribe(Events::new(move |body| {
+            tx.send(body.deserialize::<Value>().unwrap()).unwrap();
+            Ok(())
+        }));
+        events
+    }
+
+    struct OnFeed<F>(F);
+    impl<F: FnMut(&str)> Transport for OnFeed<F> {
+        fn send(&mut self, request: &Request) -> Result<String, TransportError> {
+            if let Request::Rss { channel } = request {
+                (self.0)(channel);
+                return Ok(include_str!(
+                    "../../../crates/fermata-core/src/youtube/catalog/fixtures/feed.xml"
+                )
+                .into());
+            }
+            Ok(include_str!(
+                "../../../crates/fermata-core/src/youtube/catalog/fixtures/no-live-tab.json"
+            )
+            .into())
+        }
+    }
+
+    #[test]
+    fn full_follows_an_in_flight_recent_refresh() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = open(&dir);
+        let summary = registered(&library);
+        let runtime = Arc::new(ChannelRuntime::default());
+        let events = observe(&runtime);
+        lock(&library.workspace)
+            .mark_source_scanned(&summary.sources[0], channels::now())
+            .unwrap();
+        let worker = runtime
+            .reserve(summary.id, summary.sources.clone(), Refresh::Automatic)
+            .unwrap();
+        worker.run(
+            &library,
+            &mut OnFeed(|_: &str| {
+                assert!(
+                    runtime
+                        .reserve(summary.id, summary.sources.clone(), Refresh::Full)
+                        .is_none()
+                );
+            }),
+        );
+        let events: Vec<_> = events.try_iter().collect();
+        let finishes: Vec<_> = events
+            .iter()
+            .filter(|e| e["state"] == "finished")
+            .map(|e| e["continuing"].as_bool().unwrap())
+            .collect();
+        assert_eq!(finishes, [true, false]);
+        let starts: Vec<_> = events
+            .iter()
+            .filter(|e| e["state"] == "started")
+            .map(|e| e["full"].as_bool().unwrap())
+            .collect();
+        assert_eq!(starts, [false, true]);
+    }
+
+    #[test]
+    fn pause_stops_automatic_paging_but_manual_can_complete() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = open(&dir);
+        let summary = registered(&library);
+        let runtime = Arc::new(ChannelRuntime::default());
+        let events = observe(&runtime);
+        for mode in [Refresh::Automatic, Refresh::Manual] {
+            let worker = runtime
+                .reserve(summary.id, summary.sources.clone(), mode)
+                .unwrap();
+            worker.run(&library, &mut OnFeed(|_: &str| runtime.set_paused(true)));
+            assert_eq!(
+                lock(&library.workspace)
+                    .is_source_scanned(&summary.sources[0])
+                    .unwrap(),
+                mode == Refresh::Manual
+            );
+            assert_eq!(
+                runtime.status().discovery_requests,
+                if mode == Refresh::Manual { 5 } else { 1 }
+            );
+            assert_eq!(events.try_iter().last().unwrap()["state"], "finished");
+        }
+    }
+
+    #[test]
+    fn subscribed_queue_leaves_later_channels_available_for_manual_refresh() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = open(&dir);
+        let first = registered(&library);
+        let second = change(&library, |a, w| {
+            channels::register_youtube_channel(
+                a,
+                w,
+                SourceId::youtube("UC0123456789abcdefghij_2"),
+                "Other",
+                channels::now(),
+            )
+        })
+        .unwrap();
+        let runtime = Arc::new(ChannelRuntime::default());
+        let events = observe(&runtime);
+        let (waiting, ready) = mpsc::channel();
+        let (release, resume) = mpsc::channel();
+        assert_eq!(
+            runtime
+                .refresh_with(library.clone(), move || Listings { waiting, resume })
+                .unwrap(),
+            2
+        );
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        let (current, later) = if first.id < second.id {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        assert_eq!(runtime.status().active, [current.id]);
+        runtime.set_paused(true);
+        let manual = runtime
+            .reserve(later.id, later.sources.clone(), Refresh::Manual)
+            .unwrap();
+        manual.run(&library, &mut OnFeed(|_: &str| {}));
+        assert!(
+            lock(&library.workspace)
+                .is_source_scanned(&later.sources[0])
+                .unwrap()
+        );
+        release.send(()).unwrap();
+        for expected in [later.id, current.id] {
+            loop {
+                let event = events.recv_timeout(Duration::from_secs(5)).unwrap();
+                if event["state"] == "finished" {
+                    assert_eq!(event["channelId"], expected.to_string());
+                    break;
+                }
+            }
+        }
+        assert!(runtime.status().active.is_empty());
     }
 }

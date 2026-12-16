@@ -45,10 +45,12 @@ fn a_newer_workspace_is_left_untouched() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.db");
     let newer = Connection::open(&path).unwrap();
-    newer.pragma_update(None, "user_version", 2).unwrap();
+    newer
+        .pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+        .unwrap();
     assert!(matches!(
         Workspace::open(&path),
-        Err(Error::UnsupportedSchema(2))
+        Err(Error::UnsupportedSchema(version)) if version == SCHEMA_VERSION + 1
     ));
     let tables: i64 = newer
         .query_row("SELECT count(*) FROM sqlite_schema", [], |row| row.get(0))

@@ -40,12 +40,11 @@ The [import check](../tools/import-check/main.rs) imports yt-dlp-style downloads
 
 ## P06 · Register and browse a channel
 
-- [ ] Requires P03 and P05. Own `src/channels/`, `crates/fermata-core/src/channels/`, and `src-tauri/src/channels/`.
-- [ ] Register a channel by URL, prefill its editable name, and subscribe. Refresh recent items on launch and during foreground use. Allow linking another YouTube source. Show recent items, background progress, and approximate dates. Compare grouped dates with inline precision labels before choosing.
-- [ ] A user can browse a partial list and distinguish a known day from an estimate.
-- [ ] Unit check. Verify name overrides, linked sources, date precision, and duplicate registration. Order items from the same day by time when the time is known.
-- [ ] Live check. Register a public channel, edit its name, attach another source, and restart. Confirm both sources appear under the chosen name without duplicate entries. Confirm that the window responds during a channel scan. Run `mise run build` and confirm that the executable shows thumbnails, because its content security policy blocks remote images.
-- [ ] Performance check. Trace list requests when opening the same indexed view twice with refresh paused. Fail on any redundant discovery request caused by navigation.
+- [x] [Channel registration and browsing](../src/channels/channels-app.tsx), [source ownership](../crates/fermata-core/src/channels/mod.rs) and [desktop commands](../src-tauri/src/channels/mod.rs) build on P03 and P05.
+- [x] `mise run check` covers [lookup, duplicate registration, linked sources, custom names and publication order](../crates/fermata-core/src/channels/tests.rs).
+- [x] `mise run check:desktop` covers [refresh priority, pause, partial results and repeated navigation without discovery requests](../src-tauri/src/channels/refresh.rs), [reopening linked channels](../src-tauri/src/channels/tests.rs) and [offline thumbnails](../src-tauri/src/channels/thumbnail.rs).
+- [ ] Interaction review. Browse a partial list, distinguish a known day from an estimate and compare [inline dates](../src/channels/channel-view.tsx) with `?variant=channels-grouped`. Get user approval before merging.
+- [ ] Live check. Register a public channel, edit its name, link a second source and restart. Verify both sources appear under the chosen name without duplicates and the window responds during a scan. Run `mise run build` and confirm the executable displays thumbnails under its content security policy.
 
 ## P07 · Save a selected video or audio track
 

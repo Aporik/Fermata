@@ -1,5 +1,5 @@
 import { createSignal } from "solid-js";
-import type { ChannelDetailDto } from "../desktop/bindings";
+import type { ChannelDetail } from "../desktop/bindings";
 import { Dialog, CancelButton } from "../ui/components/dialog";
 import { Button } from "../ui/components/button";
 import { Field } from "../ui/components/field";
@@ -8,7 +8,7 @@ import styles from "./channels-app.module.css";
 
 export function RenameDialog(props: {
   source: ChannelsSource;
-  channel: ChannelDetailDto;
+  channel: ChannelDetail;
   onClose: () => void;
   onSaved: () => void;
 }) {

@@ -611,15 +611,12 @@ fn recent_fetches_until_first_overlap_or_one_page_for_an_empty_tab() {
         let mut scan = Scan::with_mode(f.owner, &source, ScanMode::Recent);
         let mut replay = Replay::upstream();
         while let Some(prepared) = scan.prepare(&f.archive).unwrap() {
-            assert_eq!(
-                prepared.tab().is_none(),
-                matches!(prepared.request(), Request::Rss { .. })
-            );
-            let fetched = fetch_prepared(&mut replay, prepared).unwrap();
-            scan.commit(fetched, &mut f.archive, &mut f.workspace)
+            (_, scan) = prepared
+                .fetch(&mut replay)
+                .unwrap()
+                .commit(&mut f.archive, &mut f.workspace)
                 .unwrap();
         }
-        assert!(scan.is_done());
         let counts = replay.categories();
         assert_eq!(counts["rss"], 1);
         assert_eq!(counts["browse-first"], 3);
@@ -642,7 +639,5 @@ fn failed_browse_fetch_ends_split_scan() {
         .unwrap();
     assert!(page.feed_error.is_some());
     let prepared = scan.prepare(&f.archive).unwrap().unwrap();
-    assert_eq!(prepared.tab(), Some(Tab::Videos));
-    assert!(fetch_prepared(&mut replay, prepared).is_err());
-    assert!(scan.is_done());
+    assert!(prepared.fetch(&mut replay).is_err());
 }

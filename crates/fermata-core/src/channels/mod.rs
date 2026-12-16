@@ -11,7 +11,7 @@ pub use lookup::{
 pub use url::{ChannelInput, parse_channel_input};
 
 use crate::archive::{
-    self, Archive, AttachmentKind, Channel, ChannelId, Item, ItemId, Published, SourceId,
+    self, Archive, AttachmentKind, Channel, ChannelId, Item, ItemId, Provider, Published, SourceId,
 };
 use crate::index::{self, Workspace};
 use jiff::Timestamp;
@@ -20,13 +20,6 @@ use std::fmt;
 
 pub fn now() -> Timestamp {
     Timestamp::now()
-}
-
-pub fn parse_item_id(raw: &str) -> Option<ItemId> {
-    serde::Deserialize::deserialize(
-        serde::de::value::StrDeserializer::<serde::de::value::Error>::new(raw),
-    )
-    .ok()
 }
 
 #[derive(Debug)]
@@ -79,17 +72,21 @@ impl From<LookupError> for ChannelError {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
 pub struct ChannelSummary {
     pub id: ChannelId,
     pub name: String,
     pub sources: Vec<SourceId>,
     pub subscribed: bool,
-    pub item_count: usize,
-    pub saved_count: usize,
+    pub item_count: u32,
+    pub saved_count: u32,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
 pub struct ChannelDetail {
     pub id: ChannelId,
     pub name: String,
@@ -98,7 +95,9 @@ pub struct ChannelDetail {
     pub items: Vec<ChannelItemView>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
 pub struct ChannelItemView {
     pub id: ItemId,
     pub title: String,
@@ -108,8 +107,7 @@ pub struct ChannelItemView {
     pub source: Option<SourceId>,
     pub has_media: bool,
     pub missing_media: bool,
-    pub thumbnail_url: Option<String>,
-    pub local_thumbnail: Option<String>,
+    pub has_thumbnail: bool,
 }
 
 fn name(display_name: &str) -> Result<&str, ChannelError> {
@@ -130,11 +128,18 @@ fn channel(archive: &Archive, id: ChannelId) -> Result<&Channel, ChannelError> {
 }
 
 fn check_source(archive: &Archive, source: &SourceId) -> Result<(), ChannelError> {
+    if source.provider != Provider::Youtube || !url::is_channel_id(&source.id) {
+        return Err(LookupError::InvalidInput.into());
+    }
     if let Some(owner) = archive.catalog().channel_by_source(source) {
         return Err(ChannelError::DuplicateSource {
             source: source.clone(),
             owner,
-            owner_name: channel(archive, owner)?.name.clone(),
+            owner_name: archive
+                .catalog()
+                .channels
+                .get(&owner)
+                .map_or_else(|| owner.to_string(), |entry| entry.record.name.clone()),
         });
     }
     Ok(())
@@ -193,6 +198,27 @@ pub fn link_youtube_source(
     Ok(())
 }
 
+pub fn channel_summary(
+    archive: &Archive,
+    workspace: &Workspace,
+    id: ChannelId,
+) -> Result<ChannelSummary, ChannelError> {
+    let record = channel(archive, id)?;
+    let mut summary = ChannelSummary {
+        id,
+        name: record.name.clone(),
+        sources: record.sources().to_vec(),
+        subscribed: workspace.is_subscribed(id)?,
+        item_count: 0,
+        saved_count: 0,
+    };
+    for entry in archive.catalog().items.values().filter(|e| e.owner == id) {
+        summary.item_count += 1;
+        summary.saved_count += u32::from(!entry.record.versions().is_empty());
+    }
+    Ok(summary)
+}
+
 pub fn list_channels(
     archive: &Archive,
     workspace: &Workspace,
@@ -202,7 +228,7 @@ pub fn list_channels(
     for entry in archive.catalog().items.values() {
         let (total, saved) = counts.entry(entry.owner).or_insert((0, 0));
         *total += 1;
-        *saved += usize::from(!entry.record.versions().is_empty());
+        *saved += u32::from(!entry.record.versions().is_empty());
     }
     let mut summaries = Vec::new();
     for (&id, entry) in &archive.catalog().channels {
@@ -246,8 +272,7 @@ pub fn channel_detail(
                 source: item.source().cloned(),
                 has_media: !item.versions().is_empty(),
                 missing_media: !entry.missing.is_empty(),
-                thumbnail_url: preferred_thumbnail(item).map(str::to_owned),
-                local_thumbnail: local_thumbnail_file(item).map(str::to_owned),
+                has_thumbnail: local_thumbnail_file(item).is_some() || !item.thumbnails.is_empty(),
             }
         })
         .collect();

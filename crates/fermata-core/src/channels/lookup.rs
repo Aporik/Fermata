@@ -1,4 +1,4 @@
-use super::url::{ChannelInput, parse_channel_input, valid_id};
+use super::url::{ChannelInput, is_channel_id, parse_channel_input};
 use crate::archive::SourceId;
 use crate::youtube::catalog::{Http, TransportError};
 use serde_json::{Value, json};
@@ -74,7 +74,7 @@ fn resolved_id(body: &str) -> Result<String, LookupError> {
     }
     endpoint["browseEndpoint"]["browseId"]
         .as_str()
-        .filter(|id| valid_id(id))
+        .filter(|id| is_channel_id(id))
         .map(str::to_owned)
         .ok_or(LookupError::InvalidResponse)
 }

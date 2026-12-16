@@ -1,9 +1,9 @@
 import type {
-  ChannelDetailDto,
+  ChannelDetail,
   ChannelId,
-  ChannelItemDto,
+  ChannelItemView,
   ChannelLookupDto,
-  ChannelSummaryDto,
+  ChannelSummary,
   ItemId,
   RefreshStatusDto,
   ScanEventDto,
@@ -11,25 +11,19 @@ import type {
 } from "../desktop/bindings";
 
 export interface ChannelsSource {
-  list(): Promise<ChannelSummaryDto[]>;
-  get(id: ChannelId): Promise<ChannelDetailDto>;
+  list(): Promise<ChannelSummary[]>;
+  get(id: ChannelId): Promise<ChannelDetail>;
   lookup(input: string): Promise<ChannelLookupDto>;
-  register(name: string, source: SourceId | null): Promise<ChannelSummaryDto>;
-  rename(id: ChannelId, name: string): Promise<ChannelSummaryDto>;
-  linkSource(id: ChannelId, source: SourceId): Promise<ChannelSummaryDto>;
+  register(name: string, source: SourceId | null): Promise<ChannelSummary>;
+  rename(id: ChannelId, name: string): Promise<ChannelSummary>;
+  linkSource(id: ChannelId, source: SourceId): Promise<ChannelSummary>;
   refresh(id: ChannelId, full: boolean): Promise<void>;
   refreshSubscribed(): Promise<number>;
   setRefreshPaused(paused: boolean): Promise<boolean>;
   refreshStatus(): Promise<RefreshStatusDto>;
   subscribeEvents(listener: (event: ScanEventDto) => void): Promise<void>;
-  thumbnailUrl(item: ChannelItemDto): string | undefined;
+  thumbnailUrl(item: ChannelItemView): string | undefined;
   openItem(item: ItemId): Promise<void>;
-}
-
-export interface WindowControls {
-  minimize: () => void;
-  maximize: () => void;
-  close: () => void;
 }
 
 export interface Scan {

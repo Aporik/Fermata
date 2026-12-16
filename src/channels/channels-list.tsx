@@ -1,5 +1,5 @@
 import { For, Show } from "solid-js";
-import type { ChannelSummaryDto } from "../desktop/bindings";
+import type { ChannelSummary } from "../desktop/bindings";
 import { Avatar } from "../ui/components/avatar";
 import { Button } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
@@ -9,7 +9,7 @@ import type { Scan } from "./source";
 import styles from "./channels-app.module.css";
 
 export function ChannelsList(props: {
-  channels: ChannelSummaryDto[];
+  channels: ChannelSummary[];
   scans: Record<string, Scan | undefined>;
   onAdd: () => void;
 }) {

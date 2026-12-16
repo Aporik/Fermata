@@ -1,7 +1,7 @@
 import type {
-  ChannelDetailDto,
-  ChannelItemDto,
-  ChannelSummaryDto,
+  ChannelDetail,
+  ChannelItemView,
+  ChannelSummary,
   Published,
   ScanEventDto,
   SourceId,
@@ -34,7 +34,7 @@ function artwork(index: number) {
 function youtube(handle: string): SourceId {
   return { provider: "youtube", id: "UC" + handle.padEnd(22, "_").slice(0, 22) };
 }
-function sample(index: number): ChannelItemDto {
+function sample(index: number): ChannelItemView {
   const [title, published] = examples[index];
   return {
     id: String(index),
@@ -48,7 +48,7 @@ function sample(index: number): ChannelItemDto {
     hasThumbnail: true,
   };
 }
-function summary(channel: ChannelDetailDto): ChannelSummaryDto {
+function summary(channel: ChannelDetail): ChannelSummary {
   const { id, name, sources, subscribed, items } = channel;
   return {
     id,
@@ -60,14 +60,14 @@ function summary(channel: ChannelDetailDto): ChannelSummaryDto {
   };
 }
 function fixture(mode: "inline" | "grouped" | "scanning" | "empty") {
-  const primary: ChannelDetailDto = {
+  const primary: ChannelDetail = {
     id: "studio",
     name: "달빛 작업실",
     subscribed: true,
     sources: [youtube("moonstudio"), youtube("moonradio")],
     items: examples.map((_, i) => sample(i)),
   };
-  const channels: ChannelDetailDto[] =
+  const channels: ChannelDetail[] =
     mode === "empty"
       ? []
       : [
@@ -91,7 +91,7 @@ function fixture(mode: "inline" | "grouped" | "scanning" | "empty") {
   };
   const owner = (source: SourceId) =>
     channels.find((c) => c.sources.some((s) => s.id === source.id));
-  function scan(channel: ChannelDetailDto, full: boolean) {
+  function scan(channel: ChannelDetail, full: boolean) {
     const source = channel.sources[0];
     if (!source || active.has(channel.id)) return;
     active.add(channel.id);
@@ -119,7 +119,7 @@ function fixture(mode: "inline" | "grouped" | "scanning" | "empty") {
       if (empty) channel.items = [sample(0), sample(1)];
       progress(empty ? 2 : 0);
       active.delete(channel.id);
-      emit({ ...base, state: "finished" });
+      emit({ ...base, state: "finished", continuing: false });
     }, 1200);
   }
   const source: ChannelsSource = {
@@ -144,7 +144,7 @@ function fixture(mode: "inline" | "grouped" | "scanning" | "empty") {
     },
     register: async (name, source) => {
       if (source && owner(source)) throw new Error("이미 연결된 소스예요.");
-      const channel: ChannelDetailDto = {
+      const channel: ChannelDetail = {
         id: "new-" + channels.length,
         name,
         subscribed: !!source,

@@ -291,13 +291,10 @@ impl Archive {
             .channels
             .get(&id)
             .ok_or(Error::UnknownChannel(id))?;
-        if let Some(source) = &link {
-            if let Some(owner) = self.catalog.channel_by_source(source) {
-                return Err(Error::ChannelExists(owner));
-            }
-            if entry.record.sources().contains(source) {
-                return Err(Error::ChannelExists(id));
-            }
+        if let Some(source) = &link
+            && let Some(owner) = self.catalog.channel_by_source(source)
+        {
+            return Err(Error::ChannelExists(owner));
         }
         self.verify_root()?;
         let folder = entry.folder.clone();

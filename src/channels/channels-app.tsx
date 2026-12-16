@@ -20,7 +20,7 @@ import { VideoGridSkeleton } from "../ui/layout/video-grid";
 import { ChannelsList } from "./channels-list";
 import { ChannelView } from "./channel-view";
 import { RegisterChannelDialog } from "./register-dialog";
-import type { ChannelsSource, Scan, WindowControls } from "./source";
+import type { ChannelsSource, Scan } from "./source";
 import styles from "./channels-app.module.css";
 
 type Route = { kind: "channels" } | { kind: "channel"; id: ChannelId } | { kind: "import" };
@@ -36,19 +36,44 @@ function started(full = true): Scan {
   return { active: true, full, pages: 0, observed: 0, created: 0, feedError: null, error: null };
 }
 
+type ChannelScans = { continuing: boolean; sources: Record<string, Scan> };
+
+function aggregate(channel: ChannelScans): Scan {
+  const sources = Object.values(channel.sources);
+  return {
+    active: channel.continuing || sources.some((scan) => scan.active),
+    full: sources.some((scan) => scan.full),
+    pages: sources.reduce((sum, scan) => sum + scan.pages, 0),
+    observed: sources.reduce((sum, scan) => sum + scan.observed, 0),
+    created: sources.reduce((sum, scan) => sum + scan.created, 0),
+    feedError:
+      sources
+        .map((scan) => scan.feedError)
+        .filter(Boolean)
+        .join(" · ") || null,
+    error:
+      sources
+        .map((scan) => scan.error)
+        .filter(Boolean)
+        .join(" · ") || null,
+  };
+}
+
 export function ChannelsApp(props: {
   channels: ChannelsSource;
   imports: ImportSource;
-  controls?: WindowControls;
   initialChannel?: ChannelId;
   dateLayout?: "inline" | "grouped";
 }) {
-  const [route, setRoute] = createSignal<Route>({ kind: "channels" });
+  const [route, setRoute] = createSignal<Route>(routeFromHash(props.initialChannel));
   const [registering, setRegistering] = createSignal(false);
   const [importActive, setImportActive] = createSignal(false);
   const [paused, setPaused] = createSignal(false);
   const [problem, setProblem] = createSignal<string>();
-  const [scans, setScans] = createStore<Record<string, Scan | undefined>>({});
+  const [byChannel, setScans] = createStore<Record<string, ChannelScans>>({});
+  const scans = createMemo(() =>
+    Object.fromEntries(Object.entries(byChannel).map(([id, channel]) => [id, aggregate(channel)])),
+  );
   const current = createMemo(() => {
     const page = route();
     return page.kind === "channel" ? page.id : undefined;
@@ -71,17 +96,25 @@ export function ChannelsApp(props: {
   function receive(event: ScanEventDto) {
     const id = event.channelId;
     setScans((draft) => {
-      draft[id] ??= started();
-      const scan = draft[id];
+      const key = `${event.source.provider}:${event.source.id}`;
+      const channel = (draft[id] ??= { continuing: false, sources: {} });
       if (event.state === "started") {
-        Object.assign(scan, started(event.full));
-      } else if (event.state === "progress") {
+        if (!channel.continuing && !Object.values(channel.sources).some((scan) => scan.active))
+          channel.sources = {};
+        channel.sources[key] = started(event.full);
+        channel.continuing = false;
+        return;
+      }
+      const scan = (channel.sources[key] ??= started());
+      if (event.state === "progress") {
+        channel.continuing = false;
         scan.active = true;
         scan.pages = event.pages;
         scan.observed += event.observed;
         scan.created += event.created;
         scan.feedError = event.feedError ?? scan.feedError;
       } else {
+        channel.continuing = event.continuing;
         scan.active = false;
         if (event.state === "failed") scan.error = event.error;
       }
@@ -105,9 +138,9 @@ export function ChannelsApp(props: {
       window.clearTimeout(timer);
       if (document.visibilityState !== "visible" || disposed) return;
       const remaining = last + interval - Date.now();
-      if (remaining <= 0) {
+      if (remaining <= 0 && !paused()) {
         last = Date.now();
-        if (!paused()) void props.channels.refreshSubscribed().catch(fail);
+        void props.channels.refreshSubscribed().catch(fail);
       }
       timer = window.setTimeout(schedule, remaining > 0 ? remaining : interval);
     }
@@ -119,14 +152,15 @@ export function ChannelsApp(props: {
       if (disposed) return;
       setPaused(status.paused);
       setScans((draft) => {
-        for (const id of status.active) draft[id] ??= started();
+        for (const id of status.active) draft[id] ??= { continuing: true, sources: {} };
       });
-      last = Date.now();
       document.addEventListener("visibilitychange", schedule);
-      schedule();
-      if (!status.paused) await props.channels.refreshSubscribed();
+      timer = window.setTimeout(schedule, interval);
+      if (!status.paused) {
+        last = Date.now();
+        await props.channels.refreshSubscribed();
+      }
     }
-    navigate();
     window.addEventListener("hashchange", navigate);
     void launch().catch(fail);
     return () => {
@@ -151,9 +185,6 @@ export function ChannelsApp(props: {
             current={route().kind === "import"}
           />
         }
-        onMinimize={props.controls?.minimize}
-        onMaximize={props.controls?.maximize}
-        onClose={props.controls?.close}
         sidebar={
           <NavSection label="채널" href="#channels">
             <Errored fallback={() => null}>
@@ -164,7 +195,7 @@ export function ChannelsApp(props: {
                       label={channel().name}
                       avatar={{}}
                       count={channel().itemCount}
-                      collecting={scans[channel().id]?.active}
+                      status={scans()[channel().id]?.active ? "collecting" : undefined}
                       href={`#channel/${channel().id}`}
                       current={current() === channel().id}
                     />
@@ -207,7 +238,7 @@ export function ChannelsApp(props: {
                   <Show
                     when={current()}
                     keyed
-                    fallback={<ChannelsList channels={list()} scans={scans} onAdd={add} />}
+                    fallback={<ChannelsList channels={list()} scans={scans()} onAdd={add} />}
                   >
                     {(id) => (
                       <Show when={detail()}>
@@ -215,7 +246,7 @@ export function ChannelsApp(props: {
                           <ChannelView
                             source={props.channels}
                             channel={channel()}
-                            scan={scans[id]}
+                            scan={scans()[id]}
                             dateLayout={props.dateLayout}
                             paused={paused()}
                             onPause={() => {
@@ -238,6 +269,7 @@ export function ChannelsApp(props: {
         <Show when={route().kind === "import" || importActive()}>
           <div class={styles.import} hidden={route().kind !== "import"}>
             <ImportScreen
+              active={route().kind === "import"}
               source={props.imports}
               onActiveChange={setImportActive}
               onImported={() => reload()}

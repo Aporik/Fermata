@@ -115,7 +115,8 @@ impl Transport for Listings {
             }
             Request::BrowseNext { .. } => include_str!("../youtube/catalog/fixtures/videos-3.json"),
         };
-        if matches!(request,Request::BrowseFirst{channel,tab:Tab::Videos} if channel=="UC-other") {
+        if matches!(request,Request::BrowseFirst{channel,tab:Tab::Videos} if channel=="UC0123456789abcdefghij_2")
+        {
             return Ok(body.replace("vid-recent1", "vid-second1"));
         }
         Ok(body.into())
@@ -130,12 +131,23 @@ fn linked_scans_share_one_renamed_channel_and_browse_offline() {
     let mut w = Workspace::open(dir.path().join("ws")).unwrap();
     let now = Timestamp::now();
     let first = SourceId::youtube(ID);
-    let second = SourceId::youtube("UC-other");
+    let second = SourceId::youtube("UC0123456789abcdefghij_2");
     assert!(matches!(
         register_local_channel(&mut a, &mut w, " "),
         Err(ChannelError::EmptyName)
     ));
     let local = register_local_channel(&mut a, &mut w, "alpha").unwrap();
+    for invalid in ["UC-short", "@handle"] {
+        let source = SourceId::youtube(invalid);
+        assert!(matches!(
+            register_youtube_channel(&mut a, &mut w, source.clone(), "Invalid", now),
+            Err(ChannelError::Lookup(LookupError::InvalidInput))
+        ));
+        assert!(matches!(
+            link_youtube_source(&mut a, &mut w, local, source, now),
+            Err(ChannelError::Lookup(LookupError::InvalidInput))
+        ));
+    }
     assert!(!w.is_subscribed(local).unwrap());
     let id = register_youtube_channel(&mut a, &mut w, first.clone(), " Chosen ", now).unwrap();
     assert!(w.is_subscribed(id).unwrap());
@@ -182,7 +194,8 @@ fn linked_scans_share_one_renamed_channel_and_browse_offline() {
     assert_eq!(detail.items.len(), counts[1]);
     let summaries = list_channels(&a, &w).unwrap();
     assert_eq!(summaries[0].id, local);
-    assert_eq!(summaries[1].item_count, counts[1]);
+    assert_eq!(summaries[1].item_count, u32::try_from(counts[1]).unwrap());
+    assert_eq!(channel_summary(&a, &w, id).unwrap(), summaries[1]);
 }
 
 #[test]
@@ -191,7 +204,7 @@ fn detail_preserves_precision_and_orders_exact_times_across_sources() {
     let mut a = Archive::create(dir.path().join("archive")).unwrap();
     let mut w = Workspace::open(dir.path().join("ws")).unwrap();
     let first = SourceId::youtube(ID);
-    let second = SourceId::youtube("UC-other");
+    let second = SourceId::youtube("UC0123456789abcdefghij_2");
     let observed = "2026-10-01T00:00:00Z".parse().unwrap();
     let id = register_youtube_channel(&mut a, &mut w, first.clone(), "Name", observed).unwrap();
     let dates = [

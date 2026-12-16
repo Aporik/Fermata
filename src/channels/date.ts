@@ -1,4 +1,4 @@
-import type { ChannelItemDto, Published } from "../desktop/bindings";
+import type { ChannelItemView, Published } from "../desktop/bindings";
 
 type FormattedDate = {
   label: string;
@@ -66,8 +66,8 @@ export function formatPublished(published: Published | null): FormattedDate {
   };
 }
 
-export function groupItemsByDate(items: readonly ChannelItemDto[]) {
-  const groups: { label: string; items: ChannelItemDto[] }[] = [];
+export function groupItemsByDate(items: readonly ChannelItemView[]) {
+  const groups: { label: string; items: ChannelItemView[] }[] = [];
   for (const item of items) {
     const date = formatPublished(item.published);
     const label = date.precision === "exact" ? date.day : date.label;

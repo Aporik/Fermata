@@ -1,5 +1,5 @@
 import type { JSX } from "@solidjs/web";
-import { Show, type ComponentProps } from "solid-js";
+import { Match, Switch, Show, type ComponentProps } from "solid-js";
 import { IconButton } from "../components/button";
 import { Icon } from "../components/icon";
 import { ContextMenu, Menu } from "../components/menu";
@@ -52,43 +52,33 @@ export function VideoCard(
           </div>
           <div class={styles.text}>
             <h2 class={styles.title}>
-              <Show
-                when={props.selection}
-                fallback={
-                  <Show
-                    when={props.href}
-                    fallback={
-                      <Show when={props.onOpen} fallback={props.title}>
-                        <button
-                          type="button"
-                          class={styles.target}
-                          onClick={() => props.onOpen?.()}
-                        >
-                          {props.title}
-                        </button>
-                      </Show>
-                    }
-                  >
-                    {(href) => (
-                      <a class={styles.target} href={href()} draggable="false">
-                        {props.title}
-                      </a>
-                    )}
-                  </Show>
-                }
-              >
-                {(selection) => (
-                  <button
-                    type="button"
-                    role="checkbox"
-                    aria-checked={selection().selected ? "true" : "false"}
-                    class={styles.target}
-                    onClick={() => selection().onToggle()}
-                  >
+              <Switch fallback={props.title}>
+                <Match when={props.selection}>
+                  {(selection) => (
+                    <button
+                      type="button"
+                      role="checkbox"
+                      aria-checked={selection().selected ? "true" : "false"}
+                      class={styles.target}
+                      onClick={() => selection().onToggle()}
+                    >
+                      {props.title}
+                    </button>
+                  )}
+                </Match>
+                <Match when={props.href}>
+                  {(href) => (
+                    <a class={styles.target} href={href()} draggable="false">
+                      {props.title}
+                    </a>
+                  )}
+                </Match>
+                <Match when={props.onOpen}>
+                  <button type="button" class={styles.target} onClick={() => props.onOpen?.()}>
                     {props.title}
                   </button>
-                )}
-              </Show>
+                </Match>
+              </Switch>
             </h2>
             <Show when={props.meta}>{(meta) => <div class={styles.meta}>{meta()}</div>}</Show>
           </div>

@@ -1,4 +1,4 @@
-import { createSignal, onCleanup, Show } from "solid-js";
+import { createSignal, onSettled, Show } from "solid-js";
 import type { ChannelId, ChannelLookupDto } from "../desktop/bindings";
 import { Avatar } from "../ui/components/avatar";
 import { Field } from "../ui/components/field";
@@ -19,7 +19,7 @@ export function YoutubeLookup(props: {
   const [problem, setProblem] = createSignal<string>();
   const [result, setResult] = createSignal<ChannelLookupDto>();
   let disposed = false;
-  onCleanup(() => {
+  onSettled(() => () => {
     disposed = true;
   });
   function update(next?: ChannelLookupDto) {
@@ -35,9 +35,9 @@ export function YoutubeLookup(props: {
       const channel = await props.source.lookup(input().trim());
       if (!disposed) update(channel);
     } catch (error) {
-      setProblem(String(error));
+      if (!disposed) setProblem(String(error));
     } finally {
-      setBusy(false);
+      if (!disposed) setBusy(false);
     }
   }
   return (

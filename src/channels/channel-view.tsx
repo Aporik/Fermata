@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, Show, Switch, Match } from "solid-js";
-import type { ChannelDetailDto, ChannelId, ChannelItemDto } from "../desktop/bindings";
+import type { ChannelDetail, ChannelId, ChannelItemView, ItemId } from "../desktop/bindings";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
@@ -19,7 +19,7 @@ import styles from "./channel-view.module.css";
 
 export function ChannelView(props: {
   source: ChannelsSource;
-  channel: ChannelDetailDto;
+  channel: ChannelDetail;
   scan?: Scan;
   paused: boolean;
   onPause: () => void;
@@ -40,28 +40,9 @@ export function ChannelView(props: {
     void task.catch((error) => setProblem(String(error)));
   }
   const refresh = () => run(props.source.refresh(props.channel.id, false));
-  function duration(seconds: number | null) {
-    return seconds === null ? undefined : formatClock(seconds);
-  }
-  const grid = (items: ChannelItemDto[]) => (
-    <VideoGrid>
-      <For each={items} keyed={(item) => item.id}>
-        {(item) => (
-          <VideoCard
-            title={item().title}
-            image={props.source.thumbnailUrl(item())}
-            badge={duration(item().durationSeconds)}
-            status={item().missingMedia ? "fileMissing" : item().hasMedia ? "saved" : undefined}
-            onOpen={
-              item().hasMedia && !item().missingMedia
-                ? () => run(props.source.openItem(item().id))
-                : undefined
-            }
-            meta={<PublishedDate item={item()} grouped={props.dateLayout === "grouped"} />}
-          />
-        )}
-      </For>
-    </VideoGrid>
+  const open = (id: ItemId) => run(props.source.openItem(id));
+  const groups = createMemo(() =>
+    props.dateLayout === "grouped" ? groupItemsByDate(props.channel.items) : [],
   );
   return (
     <div class={styles.view}>
@@ -171,16 +152,28 @@ export function ChannelView(props: {
           </Empty>
         </Match>
         <Match when={props.dateLayout === "grouped"}>
-          <For each={groupItemsByDate(props.channel.items)}>
+          <For each={groups()} keyed={(group) => group.label}>
             {(group) => (
               <section class={styles.group}>
-                <SectionHead count={group.items.length}>{group.label}</SectionHead>
-                {grid(group.items)}
+                <SectionHead count={group().items.length}>{group().label}</SectionHead>
+                <ChannelItemsGrid
+                  items={group().items}
+                  source={props.source}
+                  grouped
+                  onOpen={open}
+                />
               </section>
             )}
           </For>
         </Match>
-        <Match when={true}>{grid(props.channel.items)}</Match>
+        <Match when={true}>
+          <ChannelItemsGrid
+            items={props.channel.items}
+            source={props.source}
+            grouped={false}
+            onOpen={open}
+          />
+        </Match>
       </Switch>
       <Show when={dialog() === "rename"}>
         <RenameDialog
@@ -202,7 +195,7 @@ export function ChannelView(props: {
   );
 }
 
-function PublishedDate(props: { item: ChannelItemDto; grouped: boolean }) {
+function PublishedDate(props: { item: ChannelItemView; grouped: boolean }) {
   const date = createMemo(() => formatPublished(props.item.published));
   const label = () => {
     const value = date();
@@ -226,5 +219,34 @@ function PublishedDate(props: { item: ChannelItemDto; grouped: boolean }) {
         />
       </span>
     </Show>
+  );
+}
+
+function ChannelItemsGrid(props: {
+  items: ChannelItemView[];
+  source: ChannelsSource;
+  grouped: boolean;
+  onOpen: (id: ItemId) => void;
+}) {
+  function duration(seconds: number | null) {
+    return seconds === null ? undefined : formatClock(seconds);
+  }
+  return (
+    <VideoGrid>
+      <For each={props.items} keyed={(item) => item.id}>
+        {(item) => (
+          <VideoCard
+            title={item().title}
+            image={props.source.thumbnailUrl(item())}
+            badge={duration(item().durationSeconds)}
+            status={item().missingMedia ? "fileMissing" : item().hasMedia ? "saved" : undefined}
+            onOpen={
+              item().hasMedia && !item().missingMedia ? () => props.onOpen(item().id) : undefined
+            }
+            meta={<PublishedDate item={item()} grouped={props.grouped} />}
+          />
+        )}
+      </For>
+    </VideoGrid>
   );
 }

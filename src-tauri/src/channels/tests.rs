@@ -14,7 +14,7 @@ pub(super) fn open(dir: &TempDir) -> Arc<Library> {
     )
 }
 
-pub(super) fn registered(library: &Library) -> ChannelSummaryDto {
+pub(super) fn registered(library: &Library) -> ChannelSummary {
     change(library, |a, w| {
         channels::register_youtube_channel(
             a,

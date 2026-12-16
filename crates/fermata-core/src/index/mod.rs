@@ -16,7 +16,7 @@ use crate::archive::{
     ArchiveId, Catalog, ChannelEntry, ChannelId, ItemEntry, ItemId, Provider, SourceId,
 };
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 const SCHEMA: &str = "
     CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
     CREATE TABLE subscriptions (channel TEXT PRIMARY KEY, subscribed_at TEXT NOT NULL) STRICT;
@@ -47,6 +47,8 @@ pub enum Error {
     UnsupportedSchema(i64),
     #[error("the Workspace does not index this Archive")]
     DifferentArchive,
+    #[error("the index contains an unreadable row: {0}")]
+    InvalidId(#[from] uuid::Error),
     #[error("the index contains an unreadable row: {0}")]
     InvalidRow(#[from] serde_json::Error),
 }
@@ -124,7 +126,7 @@ impl Workspace {
         let mut rows = statement.query([])?;
         let mut ids = BTreeSet::new();
         while let Some(row) = rows.next()? {
-            ids.insert(serde_json::from_value(row.get::<_, String>(0)?.into())?);
+            ids.insert(row.get::<_, String>(0)?.parse()?);
         }
         Ok(ids)
     }
@@ -167,7 +169,7 @@ impl Workspace {
         let mut items = BTreeMap::new();
         while let Some(row) = rows.next()? {
             let entry = ItemEntry {
-                owner: serde_json::from_value(row.get::<_, String>(0)?.into())?,
+                owner: row.get::<_, String>(0)?.parse()?,
                 folder: row.get(1)?,
                 record: serde_json::from_str(&row.get::<_, String>(2)?)?,
                 missing: serde_json::from_str(&row.get::<_, String>(3)?)?,

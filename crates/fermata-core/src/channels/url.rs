@@ -6,7 +6,7 @@ pub enum ChannelInput {
     Url(String),
 }
 
-pub(super) fn valid_id(id: &str) -> bool {
+pub fn is_channel_id(id: &str) -> bool {
     id.len() == 24
         && id.starts_with("UC")
         && id
@@ -24,7 +24,7 @@ fn valid_name(name: &str) -> bool {
 
 pub fn parse_channel_input(raw: &str) -> Result<ChannelInput, LookupError> {
     let input = raw.trim();
-    if valid_id(input) {
+    if is_channel_id(input) {
         return Ok(ChannelInput::Id(input.into()));
     }
     let path = if input.starts_with('@') {
@@ -53,7 +53,7 @@ pub fn parse_channel_input(raw: &str) -> Result<ChannelInput, LookupError> {
     };
     let parts: Vec<_> = path.split('/').collect();
     let (base, tail) = match parts.as_slice() {
-        ["channel", id, tail @ ..] if valid_id(id) => (ChannelInput::Id((*id).into()), tail),
+        ["channel", id, tail @ ..] if is_channel_id(id) => (ChannelInput::Id((*id).into()), tail),
         [handle, tail @ ..] if handle.strip_prefix('@').is_some_and(valid_name) => (
             ChannelInput::Url(format!("https://www.youtube.com/{handle}")),
             tail,

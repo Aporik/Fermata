@@ -115,8 +115,7 @@ export function NavItem(
     /** Shows the avatar of `label` instead of an icon. */
     avatar?: { image?: string };
     current?: boolean;
-    recording?: boolean;
-    collecting?: boolean;
+    status?: "recording" | "collecting";
     /** How many things the page holds. */
     count?: number;
     /** Number of problems to look at. */
@@ -131,8 +130,7 @@ export function NavItem(
     "icon",
     "avatar",
     "current",
-    "recording",
-    "collecting",
+    "status",
     "count",
     "alerts",
   );
@@ -154,10 +152,10 @@ export function NavItem(
           <span class={styles.hidden}>개 문제</span>
         </span>
       </Show>
-      <Show when={props.collecting && !compact()}>
+      <Show when={props.status === "collecting" && !compact()}>
         <StatusChip status="collecting" />
       </Show>
-      <Show when={props.recording}>
+      <Show when={props.status === "recording"}>
         <span class={styles.live} data-tone="live" />
         <span class={styles.hidden}>녹화 중</span>
       </Show>
@@ -167,9 +165,9 @@ export function NavItem(
     <Tooltip
       {...rest}
       label={
-        props.collecting
+        props.status === "collecting"
           ? `${props.label} · 수집 중`
-          : props.recording
+          : props.status === "recording"
             ? `${props.label} · 녹화 중`
             : props.label
       }
