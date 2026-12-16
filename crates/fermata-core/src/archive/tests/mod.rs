@@ -5,6 +5,8 @@ use tempfile::TempDir;
 
 use super::*;
 
+mod downloads;
+
 struct Fixture {
     archive: Archive,
     workspace: Workspace,

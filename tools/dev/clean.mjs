@@ -94,6 +94,7 @@ const generated = new Set([
   "dist/",
   "target/",
   "src-tauri/gen/",
+  "src-tauri/binaries/",
 ]);
 
 const claudeLinks = ["skills", "agents"];

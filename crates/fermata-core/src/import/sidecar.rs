@@ -22,7 +22,8 @@ const FIXED: [(&str, AttachmentKind); 4] = [
     (".annotations.xml", AttachmentKind::Annotations),
     (".description", AttachmentKind::Description),
 ];
-const SUBTITLES: [&str; 4] = ["vtt", "srt", "ass", "lrc"];
+/// yt-dlp saves YouTube captions as `srv3`, which keeps their position and styling.
+const SUBTITLES: [&str; 5] = ["vtt", "srt", "ass", "lrc", "srv3"];
 const THUMBNAILS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
 
 /// Downloads that yt-dlp has not finished. Probing one can succeed on a partial file.
@@ -32,7 +33,7 @@ const INCOMPLETE: [&str; 2] = [".part", ".ytdl"];
 /// holds. Empty for a name that is not a sidecar, which may be media.
 ///
 /// `Song [id].en.vtt` belongs to `Song [id]` as English subtitles, or to `Song [id].en`.
-pub(super) fn sidecar_stems(name: &str) -> Vec<(String, AttachmentKind)> {
+pub(crate) fn sidecar_stems(name: &str) -> Vec<(String, AttachmentKind)> {
     let lower = name.to_lowercase();
     for (suffix, kind) in FIXED {
         if lower.ends_with(suffix) && name.len() > suffix.len() {
@@ -89,15 +90,15 @@ pub(super) fn media_stem(name: &str) -> &str {
 
 /// Picks attachment names in an item folder, so that no two attachments share one.
 #[derive(Default)]
-pub(super) struct Names(HashSet<String>);
+pub(crate) struct Names(HashSet<String>);
 
 impl Names {
-    pub(super) fn taken<'a>(names: impl IntoIterator<Item = &'a str>) -> Self {
+    pub(crate) fn taken<'a>(names: impl IntoIterator<Item = &'a str>) -> Self {
         Self(names.into_iter().map(str::to_ascii_lowercase).collect())
     }
 
     /// `info.json`, `subtitles.en.vtt`, `thumbnail.jpg`, then `thumbnail-2.jpg` for a second one.
-    pub(super) fn next(&mut self, kind: &AttachmentKind, extension: &str) -> String {
+    pub(crate) fn next(&mut self, kind: &AttachmentKind, extension: &str) -> String {
         let base = match kind {
             AttachmentKind::Info => "info".to_owned(),
             AttachmentKind::LiveChat => "live_chat".to_owned(),
@@ -119,7 +120,7 @@ impl Names {
 }
 
 /// The extension that a sidecar keeps in the item folder.
-pub(super) fn extension(sidecar: &Sidecar) -> String {
+pub(crate) fn extension(sidecar: &Sidecar) -> String {
     match sidecar.kind {
         AttachmentKind::Info | AttachmentKind::LiveChat => "json".to_owned(),
         AttachmentKind::Annotations => "xml".to_owned(),

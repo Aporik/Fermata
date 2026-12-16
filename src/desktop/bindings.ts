@@ -51,6 +51,16 @@ export const commands = {
 	 *  A refusal leaves nothing open and comes back as the `problem` of a closed status.
 	 */
 	chooseArchive: (folder: string, intent: ArchiveIntent) => __TAURI_INVOKE<ArchiveStatus>("choose_archive", { folder, intent }),
+	/**
+	 *  Starts saving an item. Its states arrive on every subscriber, ending with `done`,
+	 *  `cancelled`, or `failed`.
+	 */
+	saveItem: (item: ItemId, quality: QualityDto) => __TAURI_INVOKE<null>("save_item", { item, quality }),
+	/**  Stops a running save. Its files are removed and the item stays as it was. */
+	cancelSave: (item: ItemId) => __TAURI_INVOKE<null>("cancel_save", { item }),
+	/**  The last state of every running save. */
+	runningSaves: () => __TAURI_INVOKE<DownloadEventDto[]>("running_saves"),
+	subscribeDownloadEvents: (onEvent: Channel<DownloadEventDto>) => __TAURI_INVOKE<null>("subscribe_download_events", { onEvent }),
 };
 
 /* Types */
@@ -130,6 +140,15 @@ export type ConflictKind = "channel" | "item" |
 "channelSource" | 
 /**  Two items claim one YouTube video. */
 "itemSource";
+
+export type DownloadEventDto = {
+	item: ItemId,
+	status: DownloadStatusDto,
+};
+
+export type DownloadFailureDto = "missingTool" | "notYoutube" | "alreadySaving" | "notReady" | "limited" | "signInRequired" | "unavailable" | "formatUnavailable" | "outdated" | "mergeFailed" | "transient" | "noMedia" | "storage";
+
+export type DownloadStatusDto = { state: "preparing" } | { state: "downloading"; part: PartDto; received: number; size: number | null } | { state: "processing" } | { state: "publishing" } | { state: "done" } | { state: "cancelled" } | { state: "failed"; reason: DownloadFailureDto; detail: string };
 
 /**  Names an entry within one plan. Moving the entry keeps it. */
 export type EntryId = number;
@@ -249,6 +268,8 @@ export type MediaState = "metadataOnly" |
 /**  The representative version was not in the item folder at the last scan. */
 "fileMissing";
 
+export type PartDto = "video" | "audio" | "captions" | "chat";
+
 export type PlanEntry = {
 	id: EntryId,
 	media: string,
@@ -276,6 +297,10 @@ export type Published =
 { precision: "day"; on: string } | 
 /**  Relative text such as `3 weeks ago`, read at `observed`. */
 { precision: "approximate"; ago: number; unit: TimeUnit; observed: string };
+
+export type QualityDto = { kind: "best" } | 
+/**  The shorter side of the video is at most `height` pixels. */
+{ kind: "height"; height: number } | { kind: "audio" };
 
 export type RefreshStatusDto = {
 	paused: boolean,

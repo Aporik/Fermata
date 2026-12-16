@@ -2,6 +2,7 @@ node_modules/
 /dist/
 /target/
 /src-tauri/gen/
+/src-tauri/binaries/
 /.audit/
 /.claude/agents
 /.claude/skills

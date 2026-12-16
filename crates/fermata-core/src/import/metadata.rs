@@ -16,7 +16,7 @@ use crate::archive::{Item, Provider, Published};
 
 /// What one source says about an item. Every field is optional.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct Fields {
+pub(crate) struct Fields {
     pub title: Option<String>,
     pub description: Option<String>,
     pub published: Option<Published>,
@@ -67,7 +67,7 @@ impl Fields {
 
     /// Writes the fields that an item record holds, except the title. Keeps every thumbnail URL
     /// the item already lists.
-    pub(super) fn apply(&self, item: &mut Item) {
+    pub(crate) fn apply(&self, item: &mut Item) {
         item.description.clone_from(&self.description);
         item.published.clone_from(&self.published);
         item.duration = self.duration;
@@ -81,7 +81,7 @@ impl Fields {
 
 /// What each source of one media file says.
 #[derive(Clone, Debug, Default)]
-pub(super) struct Sources {
+pub(crate) struct Sources {
     pub info: Fields,
     pub description: Fields,
     pub tags: Fields,
@@ -96,7 +96,7 @@ impl Sources {
     /// 3. the item that already holds the YouTube ID, when the media joins it
     /// 4. tags in the media file, and its duration
     /// 5. the file name and the folders that contain it
-    pub(super) fn merge(&self, existing: Option<&Item>) -> Fields {
+    pub(crate) fn merge(&self, existing: Option<&Item>) -> Fields {
         let existing = existing.map(Fields::from_record).unwrap_or_default();
         [
             &self.info,
@@ -112,7 +112,7 @@ impl Sources {
 }
 
 /// Reads yt-dlp's `.info.json`. Damaged JSON says nothing.
-pub(super) fn info_json(bytes: &[u8]) -> Fields {
+pub(crate) fn info_json(bytes: &[u8]) -> Fields {
     let Ok(Value::Object(info)) = serde_json::from_slice::<Value>(bytes) else {
         return Fields::default();
     };
@@ -235,7 +235,7 @@ fn whole_seconds(seconds: f64) -> Option<u32> {
 }
 
 /// The 11-character ID of a YouTube video, such as `dQw4w9WgXcQ`.
-pub(super) fn is_video_id(id: &str) -> bool {
+pub(crate) fn is_video_id(id: &str) -> bool {
     id.len() == 11 && is_id_text(id)
 }
 

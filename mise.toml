@@ -4,9 +4,10 @@ pnpm = "12.29.0"
 cargo-nextest = "0.9.152"
 
 [tasks.setup]
-description = "Install locked frontend dependencies, link agent skills, and prepare the Rust toolchain"
+description = "Install locked frontend dependencies, fetch the bundled programs, link agent skills, and prepare the Rust toolchain"
 run = [
   "pnpm install --frozen-lockfile --ignore-scripts",
+  "node tools/dev/run.mjs sidecars",
   "node tools/dev/run.mjs skills",
   "rustup show active-toolchain",
 ]

@@ -1,5 +1,6 @@
 import { ChannelsApp } from "../channels/channels-app";
 import { channelFixtures } from "../channels/fixture";
+import { downloadsFixture } from "../downloads/fixture";
 import sample from "../fixtures/channel.json";
 import longNames from "../fixtures/long-names.json";
 import { importFixtures } from "../import/fixture";
@@ -36,12 +37,15 @@ if (theme === "light" || theme === "dark") document.documentElement.style.colorS
 mount(() => {
   if (variant === "components") return <Gallery />;
   const fixture = variant ? channelFixtures[variant]?.() : undefined;
+  // JSX reads a prop each time, so a fixture made inline would differ between reads.
+  const downloads = downloadsFixture();
   if (fixture)
     return (
       <ChannelsApp
         {...fixture}
         imports={importFixtures.import()}
         library={libraryFixtures.library()}
+        downloads={downloads}
       />
     );
   const onboarding = variant ? onboardingFixtures[variant]?.() : undefined;
@@ -52,6 +56,7 @@ mount(() => {
           {...channelFixtures.channels()}
           imports={importFixtures.import()}
           library={libraryFixtures.library()}
+          downloads={downloads}
         />
       </FirstRun>
     );

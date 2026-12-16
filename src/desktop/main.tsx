@@ -1,12 +1,19 @@
 import { Channel, convertFileSrc } from "@tauri-apps/api/core";
 import { ChannelsApp } from "../channels/channels-app";
 import type { ChannelsSource } from "../channels/source";
+import type { DownloadsSource } from "../downloads/source";
 import type { ImportSource } from "../import/import-source";
 import type { LibrarySource } from "../library/source";
 import { FirstRun } from "../onboarding/first-run";
 import type { ArchiveSource } from "../onboarding/source";
 import { mount } from "../ui/mount";
-import { commands, type EntryStatus, type Found, type ScanEventDto } from "./bindings";
+import {
+  commands,
+  type DownloadEventDto,
+  type EntryStatus,
+  type Found,
+  type ScanEventDto,
+} from "./bindings";
 
 const source: ImportSource = {
   library: commands.importLibrary,
@@ -66,8 +73,23 @@ const archive: ArchiveSource = {
   choose: commands.chooseArchive,
 };
 
+const downloads: DownloadsSource = {
+  save: async (item, quality) => {
+    await commands.saveItem(item, quality);
+  },
+  cancel: async (item) => {
+    await commands.cancelSave(item);
+  },
+  running: commands.runningSaves,
+  subscribe: async (listener) => {
+    const channel = new Channel<DownloadEventDto>();
+    channel.onmessage = listener;
+    await commands.subscribeDownloadEvents(channel);
+  },
+};
+
 mount(() => (
   <FirstRun source={archive}>
-    <ChannelsApp channels={channels} imports={source} library={library} />
+    <ChannelsApp channels={channels} imports={source} library={library} downloads={downloads} />
   </FirstRun>
 ));

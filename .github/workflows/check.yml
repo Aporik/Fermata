@@ -31,10 +31,8 @@ jobs:
       - uses: jdx/mise-action@v5
         with:
           version: 2026.12.7
+      # Setup fetches the pinned yt-dlp, Deno, ffmpeg, and ffprobe that tests run and the app bundles.
       - run: mise run setup
-      # Import tests run ffmpeg and ffprobe, and fail without them.
-      - if: steps.scope.outputs.full == 'true'
-        run: choco install ffmpeg --no-progress -y
       - if: steps.scope.outputs.full == 'true'
         run: mise run check
       # check:ui still covers the skills under .agents/.

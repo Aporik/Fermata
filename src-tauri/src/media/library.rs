@@ -11,6 +11,22 @@ use fermata_core::index::Workspace;
 
 /// Development builds open only this Archive, so they never touch a real one by accident.
 pub const ARCHIVE_VARIABLE: &str = "FERMATA_ARCHIVE";
+/// Development builds run the bundled programs from this folder when it is set.
+const TOOLS_VARIABLE: &str = "FERMATA_TOOLS";
+
+/// The folder of yt-dlp, Deno, `ffmpeg`, and `ffprobe`: beside the executable, or in
+/// `FERMATA_TOOLS` in a development build.
+pub fn tools_folder() -> PathBuf {
+    if cfg!(debug_assertions)
+        && let Some(folder) = std::env::var_os(TOOLS_VARIABLE)
+    {
+        return folder.into();
+    }
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_owned))
+        .unwrap_or_default()
+}
 
 /// The Archive this window works on, and the import batches running against it.
 pub struct Library {
@@ -65,7 +81,7 @@ impl Library {
             cache_dir: workspaces.join(format!("{}.cache", archive.id())),
             archive: Mutex::new(archive),
             workspace: Mutex::new(workspace),
-            importer: MediaTool::from_env().map(Importer::new),
+            importer: MediaTool::in_folder(&tools_folder()).map(Importer::new),
             batches: Mutex::default(),
             next_batch: AtomicU32::new(1),
         })

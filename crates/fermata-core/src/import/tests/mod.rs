@@ -33,7 +33,7 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let tool = MediaTool::from_env().expect("imports need ffmpeg and ffprobe in PATH");
+        let tool = MediaTool::in_folder(&crate::test_tools()).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let mut archive = Archive::create(dir.path().join("archive")).unwrap();
         let mut workspace = Workspace::open(dir.path().join("workspace.db")).unwrap();

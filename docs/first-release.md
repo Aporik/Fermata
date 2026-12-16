@@ -28,7 +28,7 @@ After changing the [Rust commands](../src-tauri/src/ipc/mod.rs), run `mise run b
 
 ## P04 · Import local files
 
-An [import plan](../crates/fermata-core/src/import/plan.rs) reads picked files and folders, matches [sidecars](../crates/fermata-core/src/import/sidecar.rs), reads [metadata](../crates/fermata-core/src/import/metadata.rs), and groups entries by channel. A [batch](../crates/fermata-core/src/import/batch.rs) runs each entry through the [import](../crates/fermata-core/src/import/mod.rs), which copies streams with ffmpeg, keeps sidecars that hold [something new](../crates/fermata-core/src/import/same.rs), and publishes MKV or MKA with its attachments. The [tests](../crates/fermata-core/src/import/tests/mod.rs) need `ffmpeg` and `ffprobe` in `PATH` and fail without them. The [import screen](../src/import/import-screen.tsx) plans, retargets groups, and runs one batch through the [desktop commands](../src-tauri/src/media/mod.rs). A [debug build](../src-tauri/src/media/library.rs) refuses any Archive other than `FERMATA_ARCHIVE`. `dev:ui` shows the screen with `?variant=import`, `import-stalls`, `import-fails`, `import-empty`, or `import-missing-tool`.
+An [import plan](../crates/fermata-core/src/import/plan.rs) reads picked files and folders, matches [sidecars](../crates/fermata-core/src/import/sidecar.rs), reads [metadata](../crates/fermata-core/src/import/metadata.rs), and groups entries by channel. A [batch](../crates/fermata-core/src/import/batch.rs) runs each entry through the [import](../crates/fermata-core/src/import/mod.rs), which copies streams with ffmpeg, keeps sidecars that hold [something new](../crates/fermata-core/src/import/same.rs), and publishes MKV or MKA with its attachments. The [tests](../crates/fermata-core/src/import/tests/mod.rs) run the bundled `ffmpeg` and `ffprobe` from `FERMATA_TOOLS`, which `mise run setup` fills, and fail without them. The [import screen](../src/import/import-screen.tsx) plans, retargets groups, and runs one batch through the [desktop commands](../src-tauri/src/media/mod.rs). A [debug build](../src-tauri/src/media/library.rs) refuses any Archive other than `FERMATA_ARCHIVE`. `dev:ui` shows the screen with `?variant=import`, `import-stalls`, `import-fails`, `import-empty`, or `import-missing-tool`.
 
 The [import check](../tools/import-check/main.rs) imports yt-dlp-style downloads, plain files, and duplicates on a disposable folder and traces every ffmpeg run. Run it with `node tools/dev/run.mjs core run --release -p fermata-core --example import-check -- run <empty folder>`, or `hash <empty folder>` to time hashing on a large file. Results are on the P04 pull request.
 
@@ -50,10 +50,12 @@ The [import check](../tools/import-check/main.rs) imports yt-dlp-style downloads
 
 Builds on P04's publication path and P06's channel view. Owns `src/downloads/`, `src-tauri/src/youtube/download/`, and the download publication boundary in `crates/fermata-core/src/archive/`.
 
-- [ ] Run the bundled yt-dlp to save one item at the best quality, a chosen height, or audio only. Include publisher captions and replay chat. Record the version under `downloads` in `item.json`.
-- [ ] Show progress, allow cancelling, and open the saved item. A failure keeps the catalog entry and earlier versions.
-- [ ] Unit check. Interrupt each publication step and retry. Keep one item with its original ID and history. Add a second version, move the item to another channel, and reopen. Verify both versions, stable IDs, and one owner.
-- [ ] Bundle yt-dlp, Deno, `ffmpeg`, and `ffprobe` as sidecars for development and packaging, and run only those copies, including for imports.
+- [x] [Run the bundled yt-dlp](../crates/fermata-core/src/youtube/download/mod.rs) to save one item at the best quality, a chosen height, or audio only. Include publisher captions and replay chat. Record the version under `downloads` in `item.json`.
+- [x] [Show progress, allow cancelling](../src/downloads/downloads.ts), and open the saved item. A failure keeps the catalog entry and earlier versions.
+- [x] [Unit check](../crates/fermata-core/src/archive/tests.rs). Interrupt each publication step and retry. Keep one item with its original ID and history. Add a second version, move the item to another channel, and reopen. Verify both versions, stable IDs, and one owner. [Download tests](../crates/fermata-core/src/youtube/download/tests.rs) run a fake yt-dlp for cancelling, failures, and the HLS retry.
+- [x] Bundle yt-dlp, Deno, `ffmpeg`, and `ffprobe` as [sidecars](../tools/dev/sidecars.mjs) for development and packaging, and run only those copies, including for imports.
+
+The [download check](../tools/download-check/main.rs) saves a public KiCad video at 360p and as audio, then cancels a best-quality save, on a disposable folder. Run it with `node tools/dev/run.mjs core run -p fermata-core --example download-check -- run <empty folder>`.
 
 ## P08 · Find and open saved items
 
@@ -90,3 +92,4 @@ These were R1 requirements and now wait for a later release.
 - Open a backup without writing into it, including the `fermata.lock` that P02 creates.
 - Record transferred bytes, offline search filesystem access, rebuild time, peak memory, and network destinations.
 - Verify external disks and SMB before advertising support for each.
+- Replace yt-dlp's Top chat with a full live chat replay client, and refetch chat for items saved in R1 where the replay still exists.

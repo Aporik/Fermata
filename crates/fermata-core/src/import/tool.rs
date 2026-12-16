@@ -1,11 +1,9 @@
 //! The ffmpeg boundary. Everything here starts a process or parses its output.
 
 use std::collections::BTreeMap;
-use std::env;
-use std::ffi::OsStr;
 use std::io::{self, BufRead, BufReader, ErrorKind, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdout, Command, Stdio};
+use std::process::{ChildStdout, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -14,6 +12,7 @@ use serde::Deserialize;
 
 use super::ImportError;
 use crate::MediaKind;
+use crate::process::{Process, bundled, command};
 
 /// The ffmpeg programs that every import runs.
 #[derive(Clone, Debug)]
@@ -23,21 +22,9 @@ pub struct MediaTool {
 }
 
 impl MediaTool {
-    /// Finds `ffmpeg` and `ffprobe` in the folders of `PATH`.
-    pub fn from_env() -> Result<Self, ImportError> {
-        Self::find(&env::var_os("PATH").unwrap_or_default())
-    }
-
-    /// Finds both programs in a list of folders written like `PATH`.
-    pub fn find(folders: &OsStr) -> Result<Self, ImportError> {
-        let locate = |name: &'static str| {
-            let file = format!("{name}{}", env::consts::EXE_SUFFIX);
-            env::split_paths(folders)
-                .filter(|folder| folder.is_absolute())
-                .map(|folder| folder.join(&file))
-                .find(|path| path.is_file())
-                .ok_or(ImportError::MissingTool(name))
-        };
+    /// Finds the bundled `ffmpeg` and `ffprobe` in `folder`. Never looks in `PATH`.
+    pub fn in_folder(folder: &Path) -> Result<Self, ImportError> {
+        let locate = |name| bundled(folder, name).ok_or(ImportError::MissingTool(name));
         Ok(Self {
             ffmpeg: locate("ffmpeg")?,
             ffprobe: locate("ffprobe")?,
@@ -46,7 +33,8 @@ impl MediaTool {
 
     /// Reads the streams of `source`. A file without audio or video is unsupported.
     pub fn probe(&self, source: &Path) -> Result<Probe, ImportError> {
-        let output = command(&self.ffprobe)
+        let mut probe = command(&self.ffprobe);
+        probe
             .args([
                 "-v",
                 "error",
@@ -58,8 +46,9 @@ impl MediaTool {
             .arg("-i")
             .arg(source)
             .stdin(Stdio::null())
-            .output()
-            .map_err(|error| spawn_error("ffprobe", error))?;
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let output = Process::output(probe).map_err(|error| spawn_error("ffprobe", error))?;
         let unsupported = || ImportError::Unsupported(source.to_owned());
         if !output.status.success() {
             return Err(unsupported());
@@ -114,18 +103,16 @@ impl MediaTool {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = command
-            .spawn()
-            .map_err(|error| spawn_error("ffmpeg", error))?;
-        let positions = read_positions(child.stdout.take().expect("stdout is piped"));
-        let mut stderr = child.stderr.take().expect("stderr is piped");
+        let mut process = Process::spawn(command).map_err(|error| spawn_error("ffmpeg", error))?;
+        let positions = read_positions(process.stdout().expect("stdout is piped"));
+        let mut stderr = process.stderr().expect("stderr is piped");
         let errors = thread::spawn(move || {
             let mut text = String::new();
             let _ = stderr.read_to_string(&mut text);
             text
         });
         Ok(Remux {
-            child,
+            process,
             positions,
             errors: Some(errors),
         })
@@ -141,8 +128,8 @@ impl MediaTool {
             Some("webvtt") => "webvtt",
             _ => "srt",
         };
-        let output = command(&self.ffmpeg)
-            .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-i"])
+        let mut copy = command(&self.ffmpeg);
+        copy.args(["-nostdin", "-hide_banner", "-loglevel", "error", "-i"])
             .arg(source)
             .args([
                 "-map",
@@ -154,8 +141,9 @@ impl MediaTool {
                 "-",
             ])
             .stdin(Stdio::null())
-            .output()
-            .map_err(|error| spawn_error("ffmpeg", error))?;
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let output = Process::output(copy).map_err(|error| spawn_error("ffmpeg", error))?;
         if output.status.success() {
             Ok(String::from_utf8_lossy(&output.stdout).into_owned())
         } else {
@@ -336,7 +324,7 @@ struct RawFormat {
 
 /// A running ffmpeg copy. Dropping it stops ffmpeg.
 pub(super) struct Remux {
-    child: Child,
+    process: Process,
     positions: Receiver<Duration>,
     errors: Option<JoinHandle<String>>,
 }
@@ -359,7 +347,7 @@ impl Remux {
     /// Waits for ffmpeg to exit and reports its error output when it fails.
     pub(super) fn finish(mut self) -> Result<(), ImportError> {
         let status = self
-            .child
+            .process
             .wait()
             .map_err(|error| ImportError::Remux(error.to_string()))?;
         let errors = self
@@ -372,13 +360,6 @@ impl Remux {
         } else {
             Err(ImportError::Remux(format!("{status}: {}", errors.trim())))
         }
-    }
-}
-
-impl Drop for Remux {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 }
 
@@ -399,17 +380,6 @@ fn read_positions(stdout: ChildStdout) -> Receiver<Duration> {
         }
     });
     receive
-}
-
-fn command(program: &Path) -> Command {
-    let mut command = Command::new(program);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-    command
 }
 
 fn spawn_error(name: &'static str, error: io::Error) -> ImportError {
