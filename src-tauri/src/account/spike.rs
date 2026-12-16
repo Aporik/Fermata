@@ -1,9 +1,11 @@
 //! Debug builds only: windows that show what the signed-in `youtube` profile can do.
 //!
-//! `FERMATA_YOUTUBE_SPIKE=members=<video id>,live=<video id>,tracking=<none|basic|balanced|strict>`
-//! opens, at launch, the sign-in window, an app page with a player iframe and a live chat iframe,
-//! and live chat as a top-level page. Every field is optional. The app page comes from the app's
-//! own origin only in a build with the `custom-protocol` feature.
+//! `FERMATA_YOUTUBE_SPIKE=signin=1,members=<video id>,live=<video id>,tracking=<none|basic|balanced|strict>`
+//! opens, at launch, the sign-in window when `signin` is set, an app page with a player iframe and
+//! a live chat iframe, the members-only watch page and live chat as top-level pages. Every field is
+//! optional. The app page comes from the app's own origin only in a build with the
+//! `custom-protocol` feature. Top-level YouTube pages print their path and whether they are signed
+//! in, never account details.
 
 use std::borrow::Cow;
 use std::thread;
@@ -21,6 +23,7 @@ const CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src
 
 #[derive(Default)]
 struct Spike {
+    sign_in: bool,
     members: Option<String>,
     live: Option<String>,
     tracking: Option<String>,
@@ -38,6 +41,7 @@ impl Spike {
                 "members" if video_id(&value) => spike.members = Some(value),
                 "live" if video_id(&value) => spike.live = Some(value),
                 "tracking" => spike.tracking = Some(value),
+                "signin" => spike.sign_in = value == "1",
                 _ => eprintln!("youtube spike: ignored {key}"),
             }
         }
@@ -54,13 +58,9 @@ fn video_id(value: &str) -> bool {
 
 pub fn open(app: &AppHandle, setting: &str) -> tauri::Result<()> {
     let spike = Spike::parse(setting);
-    profile::sign_in_window(app, "youtube-spike-sign-in")
-        .on_page_load(|window, payload| {
-            if payload.event() == PageLoadEvent::Finished && profile::is_youtube(payload.url()) {
-                report_cookies(window);
-            }
-        })
-        .build()?;
+    if spike.sign_in {
+        reporting(profile::sign_in_window(app, "youtube-spike-sign-in")).build()?;
+    }
 
     let html = page(&spike);
     let player = profile::window(
@@ -86,15 +86,57 @@ pub fn open(app: &AppHandle, setting: &str) -> tauri::Result<()> {
         set_tracking(&player, level)?;
     }
 
+    if let Some(members) = &spike.members {
+        let url =
+            Url::parse(&format!("https://www.youtube.com/watch?v={members}")).expect("valid URL");
+        reporting(profile::window(app, "youtube-spike-watch", url))
+            .title("YouTube spike: top-level watch page")
+            .inner_size(1000.0, 800.0)
+            .build()?;
+    }
     if let Some(live) = &spike.live {
         let url =
             Url::parse(&format!("https://www.youtube.com/live_chat?v={live}")).expect("valid URL");
-        profile::window(app, "youtube-spike-chat", url)
+        reporting(profile::window(app, "youtube-spike-chat", url))
             .title("YouTube spike: top-level chat")
             .inner_size(420.0, 720.0)
             .build()?;
     }
     Ok(())
+}
+
+/// Reads `ytcfg` a few seconds after a YouTube page loads and passes the result out through the
+/// document title, since the windows have no IPC.
+const READOUT: &str = "setTimeout(() => { const get = (key) => window.ytcfg?.get?.(key); \
+    document.title = 'fermata-spike ' + JSON.stringify({ loggedIn: get('LOGGED_IN'), \
+    delegated: Boolean(get('DELEGATED_SESSION_ID')), sessionIndex: get('SESSION_INDEX') }); }, 3000);";
+
+/// Prints each finished page's host and path and, on YouTube, the cookies and `ytcfg` readout.
+fn reporting(
+    builder: tauri::WebviewWindowBuilder<'_, tauri::Wry, AppHandle>,
+) -> tauri::WebviewWindowBuilder<'_, tauri::Wry, AppHandle> {
+    builder
+        .on_page_load(|window, payload| {
+            if payload.event() != PageLoadEvent::Finished {
+                return;
+            }
+            let url = payload.url();
+            println!(
+                "youtube spike: {} loaded {}{}",
+                window.label(),
+                url.host_str().unwrap_or_default(),
+                url.path()
+            );
+            if profile::is_youtube(url) {
+                let _ = window.eval(READOUT);
+                report_cookies(window);
+            }
+        })
+        .on_document_title_changed(|window, title| {
+            if let Some(readout) = title.strip_prefix("fermata-spike ") {
+                println!("youtube spike: {} {readout}", window.label());
+            }
+        })
 }
 
 fn page(spike: &Spike) -> String {
