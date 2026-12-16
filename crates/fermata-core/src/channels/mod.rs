@@ -1,8 +1,10 @@
+mod image;
 pub mod lookup;
 #[cfg(test)]
 mod tests;
 pub mod url;
 
+pub use image::{detect_image_mime, fetch_youtube_image, url_cache_key};
 pub use lookup::{
     HttpLookup, LookupError, LookupRequest, LookupTransport, ResolvedChannel, resolve_channel,
 };
@@ -15,6 +17,17 @@ use crate::index::{self, Workspace};
 use jiff::Timestamp;
 use std::collections::BTreeMap;
 use std::fmt;
+
+pub fn now() -> Timestamp {
+    Timestamp::now()
+}
+
+pub fn parse_item_id(raw: &str) -> Option<ItemId> {
+    serde::Deserialize::deserialize(
+        serde::de::value::StrDeserializer::<serde::de::value::Error>::new(raw),
+    )
+    .ok()
+}
 
 #[derive(Debug)]
 pub enum ChannelError {

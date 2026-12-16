@@ -243,3 +243,38 @@ fn detail_preserves_precision_and_orders_exact_times_across_sources() {
         }
     }
 }
+
+#[test]
+fn image_requests_reject_other_origins() {
+    for url in [
+        "http://i.ytimg.com/a",
+        "https://i.ytimg.com.evil.test/a",
+        "https://yt3.ggpht.com@evil.test/a",
+        "https://yt3.googleusercontent.com:444/a",
+        "file:///a",
+    ] {
+        assert_eq!(
+            fetch_youtube_image(url).unwrap_err(),
+            "Unsupported image URL"
+        );
+    }
+}
+
+#[test]
+fn image_type_comes_from_the_content() {
+    assert_eq!(detect_image_mime(b"\xff\xd8\xff"), Some("image/jpeg"));
+    assert_eq!(detect_image_mime(b"\x89PNG"), Some("image/png"));
+    assert_eq!(detect_image_mime(b"RIFF1234WEBP"), Some("image/webp"));
+    for bytes in [b"<html>".as_slice(), b"RIFF", b"RIFF1234WAVE"] {
+        assert_eq!(detect_image_mime(bytes), None);
+    }
+}
+
+#[test]
+fn cache_keys_are_stable_lowercase_sha256() {
+    assert_eq!(
+        url_cache_key("abc"),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    assert_ne!(url_cache_key("abc"), url_cache_key("abcd"));
+}

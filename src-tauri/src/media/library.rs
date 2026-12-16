@@ -16,6 +16,7 @@ const WORKSPACE_VARIABLE: &str = "FERMATA_WORKSPACE";
 
 /// The Archive this window works on, and the import batches running against it.
 pub struct Library {
+    pub cache_dir: PathBuf,
     pub archive: Mutex<Archive>,
     pub workspace: Mutex<Workspace>,
     pub importer: Result<Importer, ImportError>,
@@ -42,9 +43,13 @@ impl Library {
         Self::open_at(Path::new(root), variable.as_deref(), &workspaces)
     }
 
-    fn open_at(root: &Path, permitted: Option<&OsStr>, workspaces: &Path) -> Result<Self, String> {
+    pub(crate) fn open_at(
+        root: &Path,
+        permitted: Option<&OsStr>,
+        workspaces: &Path,
+    ) -> Result<Self, String> {
         check_root(root, permitted)?;
-        let archive = match Archive::open(root) {
+        let mut archive = match Archive::open(root) {
             Err(archive::Error::NotAnArchive(_)) => Archive::create(root),
             Err(archive::Error::Io { path, source })
                 if cfg!(debug_assertions)
@@ -59,9 +64,13 @@ impl Library {
         .map_err(|error| error.to_string())?;
         // The Workspace mirrors one Archive, so each Archive gets its own.
         fs::create_dir_all(workspaces).map_err(|error| error.to_string())?;
-        let workspace = Workspace::open(workspaces.join(format!("{}.sqlite", archive.id())))
+        let mut workspace = Workspace::open(workspaces.join(format!("{}.sqlite", archive.id())))
+            .map_err(|error| error.to_string())?;
+        archive
+            .reindex(&mut workspace)
             .map_err(|error| error.to_string())?;
         Ok(Self {
+            cache_dir: workspaces.join(format!("{}.cache", archive.id())),
             archive: Mutex::new(archive),
             workspace: Mutex::new(workspace),
             importer: MediaTool::from_env().map(Importer::new),

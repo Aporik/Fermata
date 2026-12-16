@@ -24,6 +24,20 @@ export const commands = {
 	cancelImport: (batch: number, entry: number | null) => __TAURI_INVOKE<null>("cancel_import", { batch, entry }),
 	/**  Opens the representative version of an item in the default player. */
 	openItem: (item: ItemId) => __TAURI_INVOKE<null>("open_item", { item }),
+	listChannels: () => __TAURI_INVOKE<ChannelSummaryDto[]>("list_channels"),
+	getChannel: (id: ChannelId) => __TAURI_INVOKE<ChannelDetailDto>("get_channel", { id }),
+	lookupYoutubeChannel: (input: string) => __TAURI_INVOKE<ChannelLookupDto>("lookup_youtube_channel", { input }),
+	registerChannel: (name: string, source: {
+	provider: Provider,
+	id: string,
+} | null) => __TAURI_INVOKE<ChannelSummaryDto>("register_channel", { name, source }),
+	renameChannel: (id: ChannelId, name: string) => __TAURI_INVOKE<ChannelSummaryDto>("rename_channel", { id, name }),
+	linkChannelSource: (id: ChannelId, source: SourceId) => __TAURI_INVOKE<ChannelSummaryDto>("link_channel_source", { id, source }),
+	refreshChannel: (id: ChannelId, full: boolean) => __TAURI_INVOKE<null>("refresh_channel", { id, full }),
+	refreshSubscribed: () => __TAURI_INVOKE<number>("refresh_subscribed"),
+	setRefreshPaused: (paused: boolean) => __TAURI_INVOKE<boolean>("set_refresh_paused", { paused }),
+	refreshStatus: () => __TAURI_INVOKE<RefreshStatusDto>("refresh_status"),
+	subscribeChannelEvents: (onEvent: Channel<ScanEventDto>) => __TAURI_INVOKE<null>("subscribe_channel_events", { onEvent }),
 };
 
 /* Types */
@@ -33,6 +47,14 @@ export type AttachmentKind =
 "info" | "description" | "thumbnail" | 
 /**  Subtitles or lyrics, with the language from the file name when it had one. */
 { subtitles: string | null } | "live_chat" | "annotations";
+
+export type ChannelDetailDto = {
+	id: ChannelId,
+	name: string,
+	sources: SourceId[],
+	subscribed: boolean,
+	items: ChannelItemDto[],
+};
 
 export type ChannelDetails = {
 	name: string,
@@ -49,6 +71,35 @@ export type ChannelItem = {
 	durationSeconds: number,
 };
 
+export type ChannelItemDto = {
+	id: ItemId,
+	title: string,
+	description: string | null,
+	published: Published | null,
+	durationSeconds: number | null,
+	source: SourceId | null,
+	hasMedia: boolean,
+	missingMedia: boolean,
+	hasThumbnail: boolean,
+};
+
+export type ChannelLookupDto = {
+	name: string,
+	source: SourceId,
+	handle: string | null,
+	avatarDataUrl: string | null,
+	alreadyRegistered: ExistingOwnerDto | null,
+};
+
+export type ChannelSummaryDto = {
+	id: ChannelId,
+	name: string,
+	sources: SourceId[],
+	subscribed: boolean,
+	itemCount: number,
+	savedCount: number,
+};
+
 /**  Names an entry within one plan. Moving the entry keeps it. */
 export type EntryId = number;
 
@@ -56,6 +107,11 @@ export type EntryId = number;
 export type EntryStatus = {
 	entry: EntryId,
 	status: ImportStatus,
+};
+
+export type ExistingOwnerDto = {
+	id: ChannelId,
+	name: string,
 };
 
 /**  What planning found, reported as soon as it is known. */
@@ -129,6 +185,14 @@ export type Published =
 { precision: "day"; on: string } | 
 /**  Relative text such as `3 weeks ago`, read at `observed`. */
 { precision: "approximate"; ago: number; unit: TimeUnit; observed: string };
+
+export type RefreshStatusDto = {
+	paused: boolean,
+	discoveryRequests: number,
+	active: ChannelId[],
+};
+
+export type ScanEventDto = { state: "started"; channelId: ChannelId; source: SourceId; full: boolean } | { state: "progress"; channelId: ChannelId; source: SourceId; pages: number; observed: number; created: number; updated: number; skipped: number; feedError: string | null; indexStale: boolean } | { state: "finished"; channelId: ChannelId; source: SourceId } | { state: "failed"; channelId: ChannelId; source: SourceId; error: string };
 
 /**  A file that belongs to a media file because it shares the media file's stem. */
 export type Sidecar = {
