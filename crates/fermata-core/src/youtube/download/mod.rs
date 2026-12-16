@@ -111,6 +111,14 @@ pub enum Job {
     Chat,
 }
 
+/// How saving a new version ended.
+enum Media {
+    Cancelled,
+    Saved,
+    /// info.json lists a chat replay to fetch next.
+    SavedWithChat,
+}
+
 /// Why yt-dlp could not save an item, read from its error output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Failure {
@@ -258,15 +266,15 @@ impl Downloader {
             .ok_or(DownloadError::NotYoutube(id))?;
         if let Job::Media(quality) = job {
             match self.save_media(archive, workspace, id, &video, quality, cancel, report)? {
-                None => return Ok(false),
-                Some(false) => return Ok(true),
-                Some(true) => report(&Status::MediaSaved),
+                Media::Cancelled => return Ok(false),
+                Media::Saved => return Ok(true),
+                Media::SavedWithChat => report(&Status::MediaSaved),
             }
         }
         self.save_chat(archive, workspace, id, &video, cancel, report)
     }
 
-    /// Returns whether info.json lists a chat replay, or `None` when cancelled.
+    /// Saves a new version, and says whether info.json lists a chat replay.
     #[expect(clippy::too_many_arguments, reason = "one save's context")]
     fn save_media(
         &self,
@@ -277,14 +285,14 @@ impl Downloader {
         quality: Quality,
         cancel: &Cancel,
         report: &mut impl FnMut(&Status),
-    ) -> Result<Option<bool>, DownloadError> {
+    ) -> Result<Media, DownloadError> {
         let media = lock(archive)
             .stage_media(quality.kind())
             .map_err(DownloadError::Archive)?;
         let mut staged = Staged::new(media, &self.temp)?;
 
         let Some(formats) = self.download(video, quality, &staged, cancel, report)? else {
-            return Ok(None);
+            return Ok(Media::Cancelled);
         };
         report(&Status::Processing);
         let file = staged
@@ -297,13 +305,13 @@ impl Downloader {
         fs::rename(&file, path).map_err(io_error(&file))?;
         let size = fs::metadata(path).map_err(io_error(path))?.len();
         let Some(sha256) = same::sha256(path, Some(cancel)).map_err(io_error(path))? else {
-            return Ok(None);
+            return Ok(Media::Cancelled);
         };
         let (info, chat) = keep_private(&staged.work.join(INFO))?;
         stage_sidecars(archive, id, &mut staged, cancel)?;
 
         if cancel.is_cancelled() {
-            return Ok(None);
+            return Ok(Media::Cancelled);
         }
         report(&Status::Publishing);
         let download = Download {
@@ -326,7 +334,11 @@ impl Downloader {
                 |item| apply(&info, item),
             )
             .map_err(DownloadError::Archive)?;
-        Ok(Some(chat))
+        Ok(if chat {
+            Media::SavedWithChat
+        } else {
+            Media::Saved
+        })
     }
 
     /// Adds the full chat replay as a new attachment, unless it has no actions. Returns `false`
@@ -340,26 +352,7 @@ impl Downloader {
         cancel: &Cancel,
         report: &mut impl FnMut(&Status),
     ) -> Result<bool, DownloadError> {
-        let staged = {
-            let archive = lock(archive);
-            let entry = entry(&archive, id)?;
-            let dir = archive.root().join(&entry.folder);
-            let occupied = archive::folder_names(&dir).map_err(DownloadError::Archive)?;
-            let listed = entry.record.attachments();
-            let mut names = Names::taken(
-                occupied
-                    .iter()
-                    .map(String::as_str)
-                    .chain(listed.iter().map(|attachment| attachment.file.as_str())),
-            );
-            let kind = AttachmentKind::ChatReplay;
-            let file = names.next(&kind, "jsonl");
-            Discarded(
-                archive
-                    .stage_attachment(Attachment { file, kind })
-                    .map_err(DownloadError::Archive)?,
-            )
-        };
+        let mut staged = stage_chat(&lock(archive), id)?;
         let path = staged.0.path();
         let mut out = BufWriter::new(File::create_new(path).map_err(io_error(path))?);
         let fetched = chat::fetch(
@@ -399,6 +392,12 @@ impl Downloader {
         }
         report(&Status::Publishing);
         let mut archive = lock(archive);
+        // The item folder can gain a file of the same name during a long fetch.
+        let renamed = stage_chat(&archive, id)?;
+        if renamed.0.attachment() != staged.0.attachment() {
+            fs::rename(staged.0.path(), renamed.0.path()).map_err(io_error(renamed.0.path()))?;
+            staged = renamed;
+        }
         let _: archive::Saved = archive
             .update_item(
                 id,
@@ -556,6 +555,17 @@ fn apply(info: &Fields, item: &mut archive::Item) {
     fields.apply(item);
 }
 
+/// The names that a new attachment of item `id` cannot take: its files and listed attachments.
+fn item_names(archive: &Archive, id: ItemId) -> Result<Names, DownloadError> {
+    let entry = entry(archive, id)?;
+    let occupied = archive::folder_names(&archive.root().join(&entry.folder))
+        .map_err(DownloadError::Archive)?;
+    let listed = entry.record.attachments();
+    Ok(Names::taken(occupied.iter().map(String::as_str).chain(
+        listed.iter().map(|attachment| attachment.file.as_str()),
+    )))
+}
+
 fn entry(archive: &Archive, id: ItemId) -> Result<&archive::ItemEntry, DownloadError> {
     archive
         .catalog()
@@ -577,19 +587,13 @@ fn stage_sidecars(
         let archive = lock(archive);
         let entry = entry(&archive, id)?;
         let dir = archive.root().join(&entry.folder);
-        let occupied = archive::folder_names(&dir).map_err(DownloadError::Archive)?;
-        let listed = entry.record.attachments();
-        let names = Names::taken(
-            occupied
-                .iter()
-                .map(String::as_str)
-                .chain(listed.iter().map(|attachment| attachment.file.as_str())),
-        );
-        let existing: Vec<_> = listed
+        let existing: Vec<_> = entry
+            .record
+            .attachments()
             .iter()
             .map(|attachment| (attachment.kind.clone(), dir.join(&attachment.file)))
             .collect();
-        (existing, names)
+        (existing, item_names(&archive, id)?)
     };
     let work = staged.work.clone();
     let mut sidecars = Vec::new();
@@ -698,6 +702,16 @@ impl Drop for Staged {
             let _ = fs::remove_file(attachment.path());
         }
     }
+}
+
+/// Reserves the next free chat replay name in item `id`.
+fn stage_chat(archive: &Archive, id: ItemId) -> Result<Discarded, DownloadError> {
+    let kind = AttachmentKind::ChatReplay;
+    let file = item_names(archive, id)?.next(&kind, "jsonl");
+    archive
+        .stage_attachment(Attachment { file, kind })
+        .map(Discarded)
+        .map_err(DownloadError::Archive)
 }
 
 /// Removes a staged attachment's file unless it was published, before the hold is released.

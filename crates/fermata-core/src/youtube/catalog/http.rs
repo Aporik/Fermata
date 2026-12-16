@@ -1,16 +1,11 @@
-use std::time::Duration;
-
 use serde_json::json;
 use ureq::Agent;
-use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 use super::{Request, Tab, Transport, TransportError};
+use crate::youtube::http::{CLIENT, CLIENT_VERSION, agent};
 
 const FEED: &str = "https://www.youtube.com/feeds/videos.xml";
 const BROWSE: &str = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false";
-/// Relative dates are parsed as English, so the language is fixed.
-pub(crate) const CLIENT: &str = "WEB";
-pub(crate) const CLIENT_VERSION: &str = "2.20261210.10.00";
 
 /// Sends requests to YouTube without cookies or an API key.
 ///
@@ -23,19 +18,6 @@ impl Default for Http {
     fn default() -> Self {
         Self { agent: agent() }
     }
-}
-
-/// An agent for YouTube that uses the operating system's TLS and certificate store.
-pub(crate) fn agent() -> Agent {
-    let tls = TlsConfig::builder()
-        .provider(TlsProvider::NativeTls)
-        .root_certs(RootCerts::PlatformVerifier)
-        .build();
-    Agent::config_builder()
-        .tls_config(tls)
-        .timeout_global(Some(Duration::from_secs(30)))
-        .build()
-        .into()
 }
 
 /// Selects the tab in a browse request.
@@ -75,6 +57,7 @@ impl Http {
         mut body: serde_json::Value,
     ) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
         body["context"] = json!({
+            // Relative dates are parsed as English, so the language is fixed.
             "client": { "clientName": CLIENT, "clientVersion": CLIENT_VERSION, "hl": "en", "gl": "US" }
         });
         self.agent

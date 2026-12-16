@@ -376,6 +376,15 @@ fn without_a_full_view_nothing_is_saved_as_complete() {
     assert_eq!(failure(result), Failure::Changed);
     assert!(lines.is_empty());
 
+    // The full view's first page has no menu to confirm it.
+    let fake = public_replay().with(
+        "view-full",
+        page(&[text("a", 1000)], Some("full-2"), None).to_string(),
+    );
+    let (result, lines, _) = run(&fake);
+    assert_eq!(failure(result), Failure::Changed);
+    assert!(lines.is_empty());
+
     // The full view's first page says Top chat is selected.
     let fake = public_replay().with(
         "view-full",

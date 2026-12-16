@@ -1,0 +1,24 @@
+//! What every request to YouTube shares.
+
+use std::time::Duration;
+
+use ureq::Agent;
+use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+
+/// The InnerTube client that every request names.
+pub(crate) const CLIENT: &str = "WEB";
+pub(crate) const CLIENT_VERSION: &str = "2.20261210.10.00";
+
+/// An agent that uses the operating system's TLS and certificate store, so a proxy that the
+/// system trusts works.
+pub(crate) fn agent() -> Agent {
+    let tls = TlsConfig::builder()
+        .provider(TlsProvider::NativeTls)
+        .root_certs(RootCerts::PlatformVerifier)
+        .build();
+    Agent::config_builder()
+        .tls_config(tls)
+        .timeout_global(Some(Duration::from_secs(30)))
+        .build()
+        .into()
+}

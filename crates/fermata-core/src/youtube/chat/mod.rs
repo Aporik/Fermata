@@ -11,6 +11,7 @@ mod page;
 #[cfg(test)]
 pub(crate) mod tests;
 
+use std::collections::HashSet;
 use std::fmt;
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Write};
@@ -250,7 +251,8 @@ pub fn fetch(
         return Ok(None);
     };
     let mut summary = Summary::default();
-    let mut previous = None;
+    let mut seen = HashSet::new();
+    let mut offset = 0;
     loop {
         for action in &page.actions {
             let mut line = serde_json::to_vec(action).expect("a JSON value serializes");
@@ -265,16 +267,20 @@ pub fn fetch(
         let Some(next) = page.next else {
             return Ok(Some(summary));
         };
-        if previous.as_ref() == Some(&next) {
+        if !seen.insert(next.clone()) {
             return Err(Error::failed(
                 Failure::Changed,
-                "a replay page names itself as the next one",
+                "a replay page leads back to an earlier one",
             ));
         }
-        previous = Some(next.clone());
+        offset = page
+            .actions
+            .iter()
+            .filter_map(offset_ms)
+            .fold(offset, u64::max);
         let request = Request::Replay {
             continuation: next,
-            offset_ms: page.actions.iter().filter_map(offset_ms).max().unwrap_or(0),
+            offset_ms: offset,
         };
         let Some(body) = send(request)? else {
             return Ok(None);
@@ -297,10 +303,15 @@ fn open_full_view(
         return Ok(None);
     };
     // A members-only stream answers without a menu, but its popout page has one.
-    let full = page::replay(&top).ok().and_then(|top| {
-        page::other_view(&top.views).map(|view| (view.title.clone(), view.continuation.clone()))
-    });
-    if let Some((title, continuation)) = full {
+    let top = page::replay(&top).ok().filter(|top| !top.views.is_empty());
+    if let Some(top) = top {
+        let Some(full) = page::other_view(&top.views) else {
+            return Err(Error::failed(
+                Failure::Changed,
+                "the replay's view menu has no full replay view",
+            ));
+        };
+        let (title, continuation) = (full.title.clone(), full.continuation.clone());
         let Some(body) = send(Request::Replay {
             continuation,
             offset_ms: 0,
@@ -331,16 +342,10 @@ fn open_full_view(
         return Ok(None);
     };
     let first = page::popout(&body).map_err(changed)?;
-    if first.views.is_empty() {
-        return Err(Error::failed(
-            Failure::Changed,
-            "the popout page lost its view menu",
-        ));
-    }
     opened(first, &full.title).map(Some)
 }
 
-/// Accepts a page whose menu, when it has one, selects the view named `title`.
+/// Accepts a page whose menu selects the view named `title`.
 fn opened(page: page::Page, title: &str) -> Result<page::Page, Error> {
     if page::shows(&page, title) {
         Ok(page)

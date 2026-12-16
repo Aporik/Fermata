@@ -535,3 +535,35 @@ fn chat_for_a_video_without_a_replay_fails_plainly() {
     assert_eq!(fixture.staging(), Vec::<String>::new());
     assert_eq!(fake.sent().len(), 1);
 }
+
+#[test]
+fn a_name_taken_during_the_fetch_moves_the_chat_to_the_next_one() {
+    let mut fixture = Fixture::new();
+    fixture.chat(public_replay());
+    let dir = fixture.item_dir();
+    let status = fixture.downloader.run(
+        &fixture.archive,
+        &fixture.workspace,
+        fixture.item,
+        Job::Chat,
+        &Cancel::default(),
+        |status| {
+            if matches!(status, Status::Downloading { .. })
+                && !dir.join("chat_replay.jsonl").exists()
+            {
+                fs::write(dir.join("chat_replay.jsonl"), "copied by hand").unwrap();
+            }
+        },
+    );
+    assert!(matches!(status, Status::Done(_)), "{status:?}");
+    assert_eq!(
+        kinds(&fixture.record()),
+        [("chat_replay-2.jsonl".to_owned(), AttachmentKind::ChatReplay)]
+    );
+    assert_eq!(chat_lines(&dir.join("chat_replay-2.jsonl")).len(), 4);
+    assert_eq!(
+        fs::read_to_string(dir.join("chat_replay.jsonl")).unwrap(),
+        "copied by hand"
+    );
+    assert_eq!(fixture.staging(), Vec::<String>::new());
+}

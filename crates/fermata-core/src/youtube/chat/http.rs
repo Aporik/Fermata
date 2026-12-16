@@ -2,7 +2,7 @@ use serde_json::json;
 use ureq::{Agent, RequestBuilder};
 
 use super::{Request, Transport, TransportError};
-use crate::youtube::catalog::http::{CLIENT, CLIENT_VERSION, agent};
+use crate::youtube::http::{CLIENT, CLIENT_VERSION, agent};
 
 const WATCH: &str = "https://www.youtube.com/watch";
 const REPLAY: &str =

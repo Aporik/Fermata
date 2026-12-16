@@ -45,20 +45,22 @@ pub(super) fn watch(html: &str) -> Result<Option<String>, String> {
 
 /// A `get_live_chat_replay` response.
 pub(super) fn replay(body: &str) -> Result<Page, String> {
-    let data: Value = serde_json::from_str(body).map_err(|error| error.to_string())?;
-    page(&data)
+    page(serde_json::from_str(body).map_err(|error| error.to_string())?)
 }
 
 /// A popout chat page, whose `ytInitialData` has the same shape as a replay response.
 pub(super) fn popout(html: &str) -> Result<Page, String> {
-    page(&initial_data(html).ok_or("the popout page has no ytInitialData")?)
+    page(initial_data(html).ok_or("the popout page has no ytInitialData")?)
 }
 
-fn page(data: &Value) -> Result<Page, String> {
+fn page(mut data: Value) -> Result<Page, String> {
     let chat = data
-        .pointer("/continuationContents/liveChatContinuation")
+        .pointer_mut("/continuationContents/liveChatContinuation")
         .ok_or("the response has no liveChatContinuation")?;
-    let actions = array(chat.get("actions")).to_vec();
+    let actions = match chat.get_mut("actions").map(Value::take) {
+        Some(Value::Array(actions)) => actions,
+        _ => Vec::new(),
+    };
     // `playerSeekContinuationData` seeks within the replay and does not page it.
     let next = array(chat.get("continuations"))
         .iter()
@@ -104,13 +106,11 @@ pub(super) fn other_view(views: &[View]) -> Option<&View> {
     (other.title != TOP_CHAT).then_some(other)
 }
 
-/// Whether a page's menu selects the view named `title`. A page without a menu passes.
+/// Whether a page's menu selects the view named `title`.
 pub(super) fn shows(page: &Page, title: &str) -> bool {
-    page.views.is_empty()
-        || page
-            .views
-            .iter()
-            .any(|view| view.selected && view.title == title)
+    page.views
+        .iter()
+        .any(|view| view.selected && view.title == title)
 }
 
 const TOP_CHAT: &str = "Top chat replay";

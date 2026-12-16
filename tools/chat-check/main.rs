@@ -7,6 +7,7 @@
 //! Keep the folder out of commits: it holds other people's messages.
 
 use std::collections::HashSet;
+use std::env::consts::EXE_SUFFIX;
 use std::env::{self, args};
 use std::error::Error;
 use std::fs;
@@ -91,11 +92,14 @@ fn run(root: &Path, video: &str) -> Result {
 
     println!("\n## Top chat from yt-dlp\n");
     let top_dir = root.join("top");
-    let output = Command::new(tools.join("yt-dlp.exe"))
+    let output = Command::new(tools.join(format!("yt-dlp{EXE_SUFFIX}")))
         .args(["--ignore-config", "--no-plugin-dirs", "--no-update"])
         .args(["--no-cookies", "--no-cookies-from-browser"])
         .args(["--no-js-runtimes", "--js-runtimes"])
-        .arg(format!("deno:{}", tools.join("deno.exe").display()))
+        .arg(format!(
+            "deno:{}",
+            tools.join(format!("deno{EXE_SUFFIX}")).display()
+        ))
         .args([
             "--skip-download",
             "--write-subs",
