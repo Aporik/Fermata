@@ -3,6 +3,7 @@ import { existsSync, lstatSync, mkdirSync, realpathSync, symlinkSync, unlinkSync
 import { join } from "node:path";
 import { checkout } from "./checkout.mjs";
 import { clean } from "./clean.mjs";
+import { writeAppNotices, writeSidecarNotices } from "./notices.mjs";
 import { fetchSidecars, toolsFolder } from "./sidecars.mjs";
 
 const [command, ...args] = process.argv.slice(2);
@@ -18,6 +19,12 @@ switch (command) {
     break;
   case "sidecars":
     await fetchSidecars(root);
+    break;
+  case "notices":
+    writeAppNotices(root);
+    break;
+  case "notices:sidecars":
+    writeSidecarNotices(root);
     break;
   case "skills":
     // Claude Code reads only this folder. Committed links break where Git disables symlinks.

@@ -40,6 +40,11 @@ jobs:
         run: mise run check:ui
       - if: steps.scope.outputs.full == 'true'
         run: mise run check:desktop
+      # mise resolves cargo-about's release through the GitHub API.
+      - if: steps.scope.outputs.full == 'true'
+        run: mise run check:notices
+        env:
+          MISE_GITHUB_TOKEN: ${{ github.token }}
       # The tempfile crate names its folders .tmp*.
       - name: Tests leave no temporary folders
         shell: bash

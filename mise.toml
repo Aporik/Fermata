@@ -46,6 +46,16 @@ run = "node tools/dev/run.mjs cargo nextest run --locked -p fermata --run-ignore
 description = "Build the release executable and its Windows installer"
 run = "node tools/dev/run.mjs build"
 
+[tasks.notices]
+description = "Regenerate the license notices for Fermata's Rust crates and npm packages"
+tools = { "github:EmbarkStudios/cargo-about" = "0.9.3" }
+run = "node tools/dev/run.mjs notices"
+
+[tasks."notices:sidecars"]
+description = "Regenerate the license notices for the libraries inside the pinned FFmpeg and Deno builds"
+tools = { "github:EmbarkStudios/cargo-about" = "0.9.3" }
+run = "node tools/dev/run.mjs notices:sidecars"
+
 [tasks.check]
 description = "Run UI and core checks in parallel"
 depends = ["check:ui", "check:core"]
@@ -84,6 +94,11 @@ run = [
   "node tools/dev/run.mjs cargo nextest run --locked -p fermata",
   "node tools/dev/run.mjs cargo build --locked -p fermata --features custom-protocol",
 ]
+
+[tasks."check:notices"]
+description = "Check that the license notices match the lockfiles and sidecar pins"
+depends = ["notices"]
+run = "git diff --exit-code -- src-tauri/licenses"
 
 [tasks."check:ci"]
 tools = { actionlint = "1.7.12" }

@@ -15,7 +15,9 @@
       ".agents/**"
     ],
     "ignoreBinaries": [
-      "mise"
+      "cargo-about",
+      "mise",
+      "rustup"
     ],
     "ignoreUnresolved": [
       "/src/%MODE%/main.tsx"
