@@ -15,7 +15,7 @@ use std::time::{Duration, Instant, SystemTime};
 use fermata_core::diagnostics::{self, AccountOutcome, Event, Trigger};
 use fermata_core::youtube::account::check::Client;
 use fermata_core::youtube::account::{
-    Account, Answer, Channel, Innertube, Jar, Session, Verdict, browse, channels, check,
+    Answer, Channel, Innertube, Jar, Session, Verdict, browse, channels, check,
 };
 use serde::{Deserialize, Serialize};
 
@@ -249,10 +249,12 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
     /// whose last page is too old for its device-bound cookies.
     pub fn session(&self) -> Option<Session> {
         let (jar, chosen, generation) = self.signed()?;
+        let chosen = chosen.unwrap_or_default();
         Some(Session {
             id: generation,
             jar,
-            data_sync_id: chosen.and_then(|chosen| chosen.data_sync_id),
+            data_sync_id: chosen.data_sync_id,
+            page_id: chosen.page_id,
         })
     }
 
@@ -649,16 +651,6 @@ impl<B: Browser, C: Client + Send + Sync> Innertube for Owner<B, C> {
 
     fn browse(&self, body: serde_json::Value) -> Answer {
         Self::browse(self, body)
-    }
-}
-
-impl<B: Browser, C: Client + Send + Sync> Account for Owner<B, C> {
-    fn session(&self) -> Option<Session> {
-        Self::session(self)
-    }
-
-    fn expired(&self, id: u64) -> bool {
-        Self::expired(self, id)
     }
 }
 

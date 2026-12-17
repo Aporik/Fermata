@@ -307,6 +307,8 @@ export type FailureReason = "missingTool" | "notYoutube" | "alreadySaving" | "no
 "missingAttachments" | 
 /**  The video has no chat replay now. */
 "noChatReplay" | 
+/**  YouTube turned the video's chat off. */
+"chatOff" | 
 /**  YouTube refused a chat replay token. A retry starts over. */
 "chatRejected" | "chatLimited" | "chatNetwork" | 
 /**  YouTube's chat replay no longer offers what Fermata reads, such as the full view. */

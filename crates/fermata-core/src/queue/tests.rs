@@ -259,6 +259,100 @@ fn a_bot_check_backs_off_like_a_rate_limit() {
 }
 
 #[test]
+fn a_chat_limit_backs_off_its_own_context() {
+    let mut queue = Queue::new();
+    queue.enqueue(item(3), Origin::User);
+    let mut limits = 1;
+    queue.run(start() + hours(2), |_| {
+        if limits > 0 {
+            limits -= 1;
+            failed(FailureReason::ChatLimited)
+        } else {
+            Outcome::Done
+        }
+    });
+    assert_eq!(
+        queue.ran,
+        [start(), start() + SignedDuration::from_mins(15)]
+    );
+
+    // A signed-in limit waits for the signed-in backoff alone.
+    let mut queue = Queue::new();
+    queue.enqueue(item(4), Origin::User);
+    let until = start() + SignedDuration::from_mins(30);
+    let mut limits = 1;
+    queue.run(start() + hours(2), |_| {
+        if limits > 0 {
+            limits -= 1;
+            Outcome::SignedInLimited {
+                until,
+                reason: FailureReason::ChatLimited,
+                detail: "limited".into(),
+            }
+        } else {
+            Outcome::Done
+        }
+    });
+    assert_eq!(queue.ran, [start(), until]);
+    assert_eq!(*lock(&queue.backoff), Backoff::default());
+    let job = queue.job(item(4));
+    assert_eq!((job.state, job.attempts), (State::Done, 1));
+}
+
+#[test]
+fn chat_that_retries_alone_follows_the_account_and_the_signed_in_backoff() {
+    let queue = Queue::new();
+    queue.account.signed_in.store(true, Ordering::Relaxed);
+    let until = start() + SignedDuration::from_mins(30);
+    let limited = Outcome::SignedInLimited {
+        until,
+        reason: FailureReason::ChatLimited,
+        detail: "limited".into(),
+    };
+    let job = retry_alone(
+        &mut lock(&queue.workspace),
+        item(13),
+        Purpose::Chat,
+        Origin::User,
+        limited,
+        &queue.account,
+        queue.now,
+    )
+    .unwrap();
+    assert_eq!(
+        (job.state, job.at, job.attempts),
+        (State::Waiting, Some(until), 0)
+    );
+
+    let job = retry_alone(
+        &mut lock(&queue.workspace),
+        item(14),
+        Purpose::Chat,
+        Origin::User,
+        failed(FailureReason::SignInRequired),
+        &queue.account,
+        queue.now,
+    )
+    .unwrap();
+    assert_eq!(
+        (job.state, job.failure),
+        (State::Ended, Some(Failure::NotEntitled))
+    );
+}
+
+#[test]
+fn chat_that_youtube_turned_off_ends_at_once() {
+    let mut queue = Queue::new();
+    queue.enqueue(item(5), Origin::Rule(RuleId(1)));
+    queue.run(start() + hours(200), |_| failed(FailureReason::ChatOff));
+    let job = queue.job(item(5));
+    assert_eq!(
+        (job.state, job.failure, queue.ran.len()),
+        (State::Ended, Some(Failure::Unsupported), 1)
+    );
+}
+
+#[test]
 fn expired_cookies_wait_for_a_new_sign_in_while_still_signed_in() {
     let mut queue = Queue::new();
     queue.account.signed_in.store(true, Ordering::Relaxed);
@@ -408,7 +502,8 @@ fn a_missed_attachment_retries_alone_like_other_failures() {
         item(12),
         Purpose::Attachments,
         Origin::User,
-        (FailureReason::MissingAttachments, "no captions".into()),
+        failed(FailureReason::MissingAttachments),
+        &queue.account,
         queue.now,
     )
     .unwrap();

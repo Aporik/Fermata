@@ -166,15 +166,7 @@ fn request(
     page_id: Option<&str>,
     mut body: Value,
 ) -> Option<Request> {
-    let mut headers = vec![
-        ("Cookie", jar.header()),
-        ("Authorization", authorization(jar, unix_now())?),
-        ("X-Goog-AuthUser", "0".to_owned()),
-        ("Origin", ORIGIN.to_owned()),
-    ];
-    if let Some(page_id) = page_id {
-        headers.push(("X-Goog-PageId", page_id.to_owned()));
-    }
+    let headers = headers(jar, page_id)?;
     body["context"] = serde_json::json!({ "client": {
         "clientName": CLIENT,
         "clientVersion": CLIENT_VERSION,
@@ -186,6 +178,21 @@ fn request(
         headers,
         body: body.to_string(),
     })
+}
+
+/// The headers that sign a request as the account, signed now, acting as the brand channel
+/// `page_id` when given. `None` when the jar cannot sign requests.
+pub fn headers(jar: &Jar, page_id: Option<&str>) -> Option<Vec<(&'static str, String)>> {
+    let mut headers = vec![
+        ("Cookie", jar.header()),
+        ("Authorization", authorization(jar, unix_now())?),
+        ("X-Goog-AuthUser", "0".to_owned()),
+        ("Origin", ORIGIN.to_owned()),
+    ];
+    if let Some(page_id) = page_id {
+        headers.push(("X-Goog-PageId", page_id.to_owned()));
+    }
+    Some(headers)
 }
 
 /// `SAPISIDHASH`, then `SAPISID1PHASH` and `SAPISID3PHASH` when their cookies exist.

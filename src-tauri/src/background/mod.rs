@@ -84,9 +84,10 @@ impl Background {
         thread::spawn(move || monitor.poll(&handle, &runtime, &queued, &signed_in));
         let yt_dlp = app.state::<Arc<YtDlp>>().inner().clone();
         let account = app.state::<Arc<Account>>().inner().clone();
+        let signed_in = app.state::<Arc<SignedIn>>().inner().clone();
         let jobs = background.clone();
         *lock(&background.jobs) = Some(thread::spawn(move || {
-            jobs.run_jobs(&downloads, &yt_dlp, &account)
+            jobs.run_jobs(&downloads, &yt_dlp, &account, &signed_in)
         }));
     }
 
@@ -252,8 +253,14 @@ impl Background {
 
     /// Runs due jobs one at a time. When the yt-dlp that saves run changes, every job that last
     /// failed as outdated gets its extra attempt. When the account's session changes, jobs that
-    /// waited for a sign-in run again.
-    fn run_jobs(&self, downloads: &Arc<Downloads>, yt_dlp: &Arc<YtDlp>, account: &Arc<Account>) {
+    /// waited for a sign-in run again. Signed-in chat shares `signed_in`'s backoff.
+    fn run_jobs(
+        &self,
+        downloads: &Arc<Downloads>,
+        yt_dlp: &Arc<YtDlp>,
+        account: &Arc<Account>,
+        signed_in: &Arc<SignedIn>,
+    ) {
         let resolved = || yt_dlp.resolve().map(|used| used.path.clone());
         let mut tool: Option<PathBuf> = resolved();
         let mut session = None;
@@ -299,7 +306,8 @@ impl Background {
                 |job| {
                     let drops = library.drops();
                     let start = Timestamp::now();
-                    let (outcome, used) = downloads.run(&library, yt_dlp, account, job)?;
+                    let (outcome, used) =
+                        downloads.run(&library, yt_dlp, account, signed_in, &self.backoff, job)?;
                     let end = Timestamp::now();
                     let outcome = match outcome {
                         Outcome::Cancelled if self.is_stopping() => None,

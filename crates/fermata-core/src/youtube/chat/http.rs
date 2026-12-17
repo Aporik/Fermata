@@ -2,6 +2,7 @@ use serde_json::json;
 use ureq::{Agent, RequestBuilder};
 
 use super::{Request, Transport, TransportError};
+use crate::youtube::account::{Jar, Session, headers as signed};
 use crate::youtube::http::{CLIENT, CLIENT_VERSION, agent};
 
 const WATCH: &str = "https://www.youtube.com/watch";
@@ -13,21 +14,51 @@ const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
 /// A popout page embeds its first page of chat.
 const LIMIT: u64 = 64 * 1024 * 1024;
 
-/// Sends chat requests signed out, without cookies, as a desktop browser in English.
+/// Sends chat requests as a desktop browser in English, signed out without cookies by default.
 pub struct Http {
     agent: Agent,
+    account: Option<(Jar, Option<String>)>,
 }
 
 impl Default for Http {
     fn default() -> Self {
-        Self { agent: agent() }
+        Self {
+            agent: agent(),
+            account: None,
+        }
+    }
+}
+
+impl Http {
+    /// Signs every request with `session`'s cookies and a fresh `Authorization`, acting as its
+    /// brand channel when it has one, as the account check does.
+    pub fn signed_in(session: &Session) -> Self {
+        Self {
+            agent: agent(),
+            account: Some((session.jar.clone(), session.page_id.clone())),
+        }
+    }
+
+    fn headers<B>(&self, request: RequestBuilder<B>) -> Result<RequestBuilder<B>, TransportError> {
+        let mut request = headers(request);
+        if let Some((jar, page_id)) = &self.account {
+            for (name, value) in signed(jar, page_id.as_deref()).ok_or(TransportError::Unsigned)? {
+                request = request.header(name, value);
+            }
+        }
+        Ok(request)
     }
 }
 
 impl Transport for Http {
+    fn signed_in(&self) -> bool {
+        self.account.is_some()
+    }
+
     fn send(&self, request: &Request) -> Result<String, TransportError> {
         let response = match request {
-            Request::Watch { video } => headers(self.agent.get(WATCH))
+            Request::Watch { video } => self
+                .headers(self.agent.get(WATCH))?
                 .query("v", video)
                 .query("hl", "en")
                 .query("bpctr", "9999999999")
@@ -36,7 +67,8 @@ impl Transport for Http {
             Request::Replay {
                 continuation,
                 offset_ms,
-            } => headers(self.agent.post(REPLAY))
+            } => self
+                .headers(self.agent.post(REPLAY))?
                 .content_type("application/json")
                 .send(
                     json!({
@@ -49,7 +81,8 @@ impl Transport for Http {
                     })
                     .to_string(),
                 ),
-            Request::Popout { continuation } => headers(self.agent.get(POPOUT))
+            Request::Popout { continuation } => self
+                .headers(self.agent.get(POPOUT))?
                 .query("continuation", continuation)
                 .query("is_popout", "1")
                 .query("hl", "en")
