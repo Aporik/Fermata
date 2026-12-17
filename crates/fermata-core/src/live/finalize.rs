@@ -11,6 +11,7 @@ use std::io;
 use std::path::Path;
 use std::process::Stdio;
 
+use super::lock;
 use super::part::{self, Part};
 use crate::MediaKind;
 use crate::archive::{ItemId, Live, Origin, Span, VersionId};
@@ -175,8 +176,4 @@ fn duration(ffprobe: &Path, file: &Path) -> Result<f64, String> {
         .ok()
         .filter(|length| length.is_finite() && *length > 0.0)
         .ok_or_else(|| "the remuxed part has no length".to_owned())
-}
-
-fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().expect("mutex poisoned")
 }

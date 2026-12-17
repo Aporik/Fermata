@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use jiff::Timestamp;
 use serde_json::Value;
 
+use super::lock;
 use crate::youtube::account::{Account, Session};
 use crate::youtube::chat::page::assigned;
 use crate::youtube::chat::{Http, Request, Transport, TransportError};
@@ -65,7 +66,11 @@ pub struct Probed {
     pub took: Duration,
     /// `None` when nothing was sent or no response arrived.
     pub http: Option<u16>,
+    /// A request went out, so the probe counts in the InnerTube budget.
+    pub sent: bool,
     pub signed_in: bool,
+    /// The end of the backoff that the probe's context is in afterwards.
+    pub backoff_until: Option<Timestamp>,
 }
 
 /// Asks watch pages. Tests stand in a fake.
@@ -117,7 +122,9 @@ impl Probe for Prober {
             start,
             took: Duration::ZERO,
             http: None,
+            sent: false,
             signed_in,
+            backoff_until: lock(backoff).until(start),
         };
         if lock(backoff).until(start).is_some() {
             return Some(unsent(Unknown::Limited));
@@ -161,12 +168,15 @@ impl Probe for Prober {
             Err(TransportError::HeldBack) => (Status::Unknown(Unknown::Limited), None),
             Err(TransportError::Network(_)) => (Status::Unknown(Unknown::Network), None),
         };
+        let backoff_until = lock(backoff).until(Timestamp::now());
         Some(Probed {
             status,
             start,
             took,
             http,
+            sent: true,
             signed_in,
+            backoff_until,
         })
     }
 }
@@ -274,10 +284,6 @@ fn messages(status: &Value) -> String {
     }
     add(subreason.and_then(|subreason| subreason.get("simpleText")));
     text
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().expect("mutex poisoned")
 }
 
 #[cfg(test)]

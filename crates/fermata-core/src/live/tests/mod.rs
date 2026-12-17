@@ -169,7 +169,9 @@ impl Probe for Page {
             start: Timestamp::now(),
             took: Duration::ZERO,
             http: Some(200),
+            sent: true,
             signed_in,
+            backoff_until: None,
         })
     }
 }
@@ -238,7 +240,9 @@ impl Running {
                     log.push(match event {
                         Event::Started { part, index } => Seen::Started(part, index),
                         Event::Broadcast { part, at } => Seen::Broadcast(part, at),
-                        Event::Ended { part, bytes, end } => Seen::Ended(part, bytes, end),
+                        Event::Ended {
+                            part, bytes, end, ..
+                        } => Seen::Ended(part, bytes, end),
                         Event::Gap { from, to } => Seen::Gap(from, to),
                         Event::Probed(_) => Seen::Probed,
                     });

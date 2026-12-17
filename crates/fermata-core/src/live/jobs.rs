@@ -44,9 +44,9 @@ pub fn running(workspace: &mut Workspace, item: ItemId) -> Result<Option<Job>> {
 /// How a capture ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ending {
-    /// The stream ended, or the recording was finished, with `detail` saying how. Parts that
-    /// could not be finalized end the job with `unfinalized` set.
-    Recorded { detail: String, unfinalized: bool },
+    /// The capture ended with `detail` saying how. `failed` when it broke, or a part could not
+    /// be finalized.
+    Recorded { detail: String, failed: bool },
     /// The stream was never recorded: it ended before a probe found it live, or never aired.
     Missed { detail: String },
     /// The person cancelled the recording before anything was received.
@@ -69,7 +69,7 @@ pub fn end(
         let (state, failure, detail) = match &ending {
             Ending::Recorded {
                 detail,
-                unfinalized: false,
+                failed: false,
             } => (State::Done, None, detail.clone()),
             Ending::Recorded { detail, .. } => (State::Ended, Some(Failure::Other), detail.clone()),
             Ending::Missed { detail } => (State::Ended, Some(Failure::NotReady), detail.clone()),

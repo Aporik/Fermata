@@ -243,8 +243,7 @@ pub(super) fn shows(views: &[View], title: &str) -> bool {
 const TOP_CHAT: &str = "Top chat replay";
 const LIVE_TOP_CHAT: &str = "Top chat";
 
-/// The first JSON object that a page assigns to `name`.
-/// The JSON object a page assigns to `name`, such as `ytInitialPlayerResponse`.
+/// The first JSON object that a page assigns to `name`, such as `ytInitialPlayerResponse`.
 pub(crate) fn assigned(html: &str, name: &str) -> Option<Value> {
     html.match_indices(name).find_map(|(at, found)| {
         let rest = html[at + found.len()..].trim_start_matches(['"', ']', '\'']);

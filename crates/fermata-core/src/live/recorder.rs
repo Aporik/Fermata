@@ -87,10 +87,12 @@ pub enum Event<'a> {
         part: u32,
         at: f64,
     },
+    /// A part ended, starting at `broadcast` on the broadcast clock when known.
     Ended {
         part: u32,
         bytes: u64,
         end: PartEnd,
+        broadcast: Option<f64>,
     },
     /// Broadcast seconds that no part holds, between two parts.
     Gap {
@@ -229,7 +231,7 @@ pub fn record(
                 assume::backfill(behind, airing.segment)
             }
         };
-        let (record, bytes, _) = run_part(
+        let (record, bytes) = run_part(
             target, &airing, number, index, capture, control, config, observe,
         )?;
         if bytes > 0 {
@@ -311,8 +313,8 @@ fn until(record: &Record) -> Option<f64> {
     Some(record.broadcast_at()? + record.received?)
 }
 
-/// Runs one part to its end. Returns its record, its size, and how it ended. A part that wrote
-/// nothing is removed, so its number is used again.
+/// Runs one part to its end. Returns its record and its size. A part that wrote nothing is
+/// removed, so its number is used again.
 #[expect(clippy::too_many_arguments, reason = "one part's whole context")]
 fn run_part(
     target: &Target,
@@ -323,7 +325,7 @@ fn run_part(
     control: &Control,
     config: &Config,
     observe: &mut dyn FnMut(Event<'_>),
-) -> io::Result<(Record, u64, PartEnd)> {
+) -> io::Result<(Record, u64)> {
     let folder = &target.folder;
     let stem = part::stem(number);
     let mut record = Record {
@@ -338,12 +340,12 @@ fn run_part(
     fs::create_dir_all(folder)?;
     part::write(folder, number, &record)?;
     let finish = |record: &Record, end: PartEnd, observe: &mut dyn FnMut(Event<'_>)| {
-        let bytes = size(folder, &stem);
+        let bytes = part::size(folder, number);
         if bytes == 0 {
             let empty = part::Part {
                 number,
                 record: record.clone(),
-                media: media(folder, &stem),
+                media: part::media(folder, number),
                 size: 0,
             };
             part::remove(folder, &empty)?;
@@ -354,8 +356,9 @@ fn run_part(
             part: number,
             bytes,
             end,
+            broadcast: record.broadcast_at().filter(|_| bytes > 0),
         });
-        Ok((record.clone(), bytes, end))
+        Ok((record.clone(), bytes))
     };
     let mut running = match capture.start(&target.video, index, folder, &stem) {
         Ok(running) => running,
@@ -408,7 +411,7 @@ fn run_part(
         }
         if checked.elapsed() >= config.tick {
             checked = Instant::now();
-            let now = size(folder, &stem);
+            let now = part::size(folder, number);
             if now > bytes {
                 bytes = now;
                 growth = Instant::now();
@@ -423,29 +426,12 @@ fn run_part(
             }
         }
     };
-    if !placed && let Some(at) = record.broadcast_at().filter(|_| size(folder, &stem) > 0) {
+    if !placed
+        && let Some(at) = record
+            .broadcast_at()
+            .filter(|_| part::size(folder, number) > 0)
+    {
         observe(Event::Broadcast { part: number, at });
     }
     finish(&record, end, observe)
-}
-
-/// The media file of a part, whatever extension the program gave it.
-fn media(folder: &std::path::Path, stem: &str) -> Option<PathBuf> {
-    let prefix = format!("{stem}.");
-    fs::read_dir(folder)
-        .ok()?
-        .flatten()
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .find(|name| {
-            name.starts_with(&prefix) && !name.ends_with(".json") && !name.ends_with(".tmp")
-        })
-        .map(|name| folder.join(name))
-}
-
-/// Bytes of a part's media, read by path, since a directory entry can show 0 for a file that a
-/// program holds open.
-fn size(folder: &std::path::Path, stem: &str) -> u64 {
-    media(folder, stem)
-        .and_then(|path| fs::metadata(path).ok())
-        .map_or(0, |metadata| metadata.len())
 }

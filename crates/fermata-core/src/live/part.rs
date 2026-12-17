@@ -108,15 +108,9 @@ pub fn list(folder: &Path) -> io::Result<Vec<Part>> {
     for entry in entries {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        let Some((stem, extension)) = name.split_once('.') else {
+        let Some((number, is_record)) = file(&name) else {
             continue;
         };
-        let Ok(number) = stem.parse::<u32>() else {
-            continue;
-        };
-        if stem.len() != 3 || extension.ends_with("tmp") {
-            continue;
-        }
         let at = match parts.iter().position(|part| part.number == number) {
             Some(at) => at,
             None => {
@@ -130,7 +124,7 @@ pub fn list(folder: &Path) -> io::Result<Vec<Part>> {
             }
         };
         let path = entry.path();
-        if extension == RECORD {
+        if is_record {
             if let Some(record) = fs::read(&path)
                 .ok()
                 .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -145,6 +139,31 @@ pub fn list(folder: &Path) -> io::Result<Vec<Part>> {
     }
     parts.sort_by_key(|part| part.number);
     Ok(parts)
+}
+
+/// Which part a file of the folder belongs to, and whether it is the part's record. `None` for
+/// a temporary file or anything else.
+fn file(name: &str) -> Option<(u32, bool)> {
+    let (stem, extension) = name.split_once('.')?;
+    let number = stem.parse().ok().filter(|_| stem.len() >= 3)?;
+    (!extension.ends_with("tmp")).then_some((number, extension == RECORD))
+}
+
+/// Part `number`'s media file, whatever extension the program gave it.
+pub(super) fn media(folder: &Path, number: u32) -> Option<PathBuf> {
+    fs::read_dir(folder)
+        .ok()?
+        .flatten()
+        .find(|entry| file(&entry.file_name().to_string_lossy()) == Some((number, false)))
+        .map(|entry| entry.path())
+}
+
+/// Bytes of part `number`'s media, read by path, since a directory entry can show 0 for a file
+/// that a program holds open.
+pub(super) fn size(folder: &Path, number: u32) -> u64 {
+    media(folder, number)
+        .and_then(|path| fs::metadata(path).ok())
+        .map_or(0, |metadata| metadata.len())
 }
 
 /// Deletes a part's files. The record goes last, so an interruption leaves the part listed.

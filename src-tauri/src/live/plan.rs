@@ -1,10 +1,13 @@
-//! What the supervisor does about a `record` job that no recording holds.
+//! What the supervisor does about a `record` job that no recording holds, and how a job ends.
 
-use fermata_core::diagnostics::LiveVerdict;
+use fermata_core::diagnostics::{LiveVerdict, RecordingEnd};
+use fermata_core::live::jobs::Ending;
 use fermata_core::live::{self, Airing, Status, jobs, watch};
 use fermata_core::queue::Job;
 use fermata_core::youtube::catalog::Broadcast;
 use jiff::Timestamp;
+use serde::Serialize;
+use specta::Type;
 
 /// What this run knows about the stream of one waiting job.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -27,7 +30,85 @@ pub enum Plan {
     /// Finalize the parts that an earlier run left, since the stream never came back.
     Finish,
     /// End the job without a recording, saying why.
-    Miss(&'static str),
+    Miss(Miss),
+}
+
+/// Why a stream was never recorded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum Miss {
+    /// Its wait ran out before it aired.
+    NeverAired,
+    Ended,
+    PostLive,
+    Private,
+    Deleted,
+}
+
+impl Miss {
+    fn name(self) -> &'static str {
+        match self {
+            Self::NeverAired => "never_aired",
+            Self::Ended => "ended",
+            Self::PostLive => "post_live",
+            Self::Private => "private",
+            Self::Deleted => "deleted",
+        }
+    }
+}
+
+/// How a `record` job ends.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// The capture ended this way.
+    Ended(RecordingEnd),
+    /// The capture broke, saying why.
+    Failed(String),
+    /// The stream was never recorded.
+    Missed(Miss),
+    /// The person ended it.
+    Finished,
+}
+
+/// What a finished job says: its ending in the queue, and what the window shows. `versions` and
+/// `unfinalized` count the parts that finalizing saved and kept.
+pub fn conclusion(outcome: &Outcome, versions: u32, unfinalized: u32) -> (Ending, Concluded) {
+    let recorded = versions + unfinalized > 0;
+    let failed = unfinalized > 0;
+    let ended = |how: RecordingEnd, failed: bool, detail: String| {
+        (Ending::Recorded { detail, failed }, Concluded::Ended(how))
+    };
+    match outcome {
+        Outcome::Failed(why) => ended(RecordingEnd::Failed, true, format!("failed: {why}")),
+        Outcome::Ended(how) if recorded => ended(*how, failed, how.name().to_owned()),
+        Outcome::Missed(miss) if recorded => {
+            ended(RecordingEnd::Ended, failed, miss.name().to_owned())
+        }
+        Outcome::Finished if recorded => {
+            ended(RecordingEnd::Finished, failed, "finished".to_owned())
+        }
+        Outcome::Finished => (Ending::Cancelled, Concluded::Cancelled),
+        Outcome::Ended(how) => (
+            Ending::Missed {
+                detail: how.name().to_owned(),
+            },
+            Concluded::Missed(Miss::Ended),
+        ),
+        Outcome::Missed(miss) => (
+            Ending::Missed {
+                detail: miss.name().to_owned(),
+            },
+            Concluded::Missed(*miss),
+        ),
+    }
+}
+
+/// What the window shows for a finished job.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Concluded {
+    Ended(RecordingEnd),
+    Missed(Miss),
+    Cancelled,
 }
 
 /// When to probe the stream of `job`, given what its channel's Live tab shows and whether
@@ -49,7 +130,7 @@ pub fn plan(
     };
     let from = job.ready_from.max(scheduled).unwrap_or(now);
     if from + jobs::WAIT <= now {
-        return Plan::Miss("never aired");
+        return Plan::Miss(Miss::NeverAired);
     }
     match broadcast {
         Some(Broadcast::Live) => Plan::Probe(watch::live_tab(watch.last)),
@@ -60,7 +141,7 @@ pub fn plan(
         // The Live tab stopped listing it as live or upcoming. One probe tells whether it airs.
         None if watch.last.is_none() => Plan::Probe(now),
         None if watch.verdict == Some(LiveVerdict::Upcoming) => Plan::Wait,
-        None => Plan::Miss("ended"),
+        None => Plan::Miss(Miss::Ended),
     }
 }
 
@@ -68,7 +149,7 @@ pub fn plan(
 pub enum After {
     Record(Airing),
     Finish,
-    Miss(&'static str),
+    Miss(Miss),
     /// Probe again on the cadence.
     Again,
 }
@@ -82,11 +163,13 @@ pub fn after(status: &Status, before: Option<LiveVerdict>, parts: bool) -> After
         Status::Live(airing) => After::Record(airing.clone()),
         Status::Gone { .. } if parts => After::Finish,
         Status::Ended { .. } if parts && ended_before => After::Finish,
-        Status::Gone { private: true } => After::Miss("private"),
-        Status::Gone { private: false } => After::Miss("deleted"),
-        Status::Ended { post_live } if ended_before => {
-            After::Miss(if *post_live { "post_live" } else { "ended" })
-        }
+        Status::Gone { private: true } => After::Miss(Miss::Private),
+        Status::Gone { private: false } => After::Miss(Miss::Deleted),
+        Status::Ended { post_live } if ended_before => After::Miss(if *post_live {
+            Miss::PostLive
+        } else {
+            Miss::Ended
+        }),
         Status::Ended { .. } | Status::Upcoming { .. } | Status::Unknown(_) => After::Again,
     }
 }
@@ -178,7 +261,7 @@ mod tests {
         let gone = Broadcast::Upcoming { scheduled: None };
         assert_eq!(
             plan(&job, Some(&gone), false, &watch, at(7 * 24 * 60)),
-            Plan::Miss("never aired")
+            Plan::Miss(Miss::NeverAired)
         );
     }
 
@@ -212,7 +295,53 @@ mod tests {
             verdict: Some(LiveVerdict::Ended),
             ..Watch::default()
         };
-        assert_eq!(plan(&job, None, false, &ended, at(6)), Plan::Miss("ended"));
+        assert_eq!(
+            plan(&job, None, false, &ended, at(6)),
+            Plan::Miss(Miss::Ended)
+        );
+    }
+
+    #[test]
+    fn a_broken_recording_ends_failed_and_one_that_received_nothing_is_missed_or_cancelled() {
+        let failed = conclusion(&Outcome::Failed("yt-dlp is missing".into()), 1, 0);
+        assert_eq!(
+            failed,
+            (
+                Ending::Recorded {
+                    detail: "failed: yt-dlp is missing".into(),
+                    failed: true
+                },
+                Concluded::Ended(RecordingEnd::Failed)
+            )
+        );
+        let ended = conclusion(&Outcome::Ended(RecordingEnd::Private), 2, 1);
+        assert_eq!(
+            ended,
+            (
+                Ending::Recorded {
+                    detail: "private".into(),
+                    failed: true
+                },
+                Concluded::Ended(RecordingEnd::Private)
+            )
+        );
+        assert_eq!(
+            conclusion(&Outcome::Finished, 0, 0),
+            (Ending::Cancelled, Concluded::Cancelled)
+        );
+        assert_eq!(
+            conclusion(&Outcome::Finished, 1, 0).1,
+            Concluded::Ended(RecordingEnd::Finished)
+        );
+        assert_eq!(
+            conclusion(&Outcome::Missed(Miss::NeverAired), 0, 0),
+            (
+                Ending::Missed {
+                    detail: "never_aired".into()
+                },
+                Concluded::Missed(Miss::NeverAired)
+            )
+        );
     }
 
     #[test]
@@ -226,12 +355,12 @@ mod tests {
         assert_eq!(after(&ended, None, false), After::Again);
         assert_eq!(
             after(&ended, Some(LiveVerdict::PostLive), false),
-            After::Miss("post_live")
+            After::Miss(Miss::PostLive)
         );
         assert_eq!(after(&ended, Some(LiveVerdict::Ended), true), After::Finish);
         assert_eq!(
             after(&Status::Gone { private: true }, None, false),
-            After::Miss("private")
+            After::Miss(Miss::Private)
         );
         assert_eq!(
             after(&Status::Gone { private: true }, None, true),

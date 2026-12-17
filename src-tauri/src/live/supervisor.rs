@@ -1,0 +1,266 @@
+//! The supervisor thread: probes each waiting job's stream when its cadence says, and starts a
+//! recording once a probe says live.
+
+use std::sync::Arc;
+use std::thread;
+
+use fermata_core::archive::ItemId;
+use fermata_core::diagnostics::{LiveVerdict, RecordingEnd, RecordingEvent};
+use fermata_core::live::jobs as live_jobs;
+use fermata_core::live::{self, Airing, Control, Probe};
+use fermata_core::queue::{self, Job};
+use jiff::{SignedDuration, Timestamp};
+
+use super::plan::{self, After, Outcome, Plan, Watch};
+use super::recording::{Context, Stream, has_parts, log_probe, record};
+use super::{Active, Recorder, RecordingStateDto};
+use crate::media::{Library, lock};
+
+/// How long the supervisor waits after a Workspace error, or for a disconnected Archive.
+const RETRY: SignedDuration = SignedDuration::from_mins(1);
+
+impl Recorder {
+    pub(super) fn supervise(self: &Arc<Self>, context: &Arc<Context>) {
+        while !self.is_stopping() {
+            let (library, generation) = {
+                let state = lock(&self.state);
+                (state.library.clone(), state.generation)
+            };
+            let Some(library) = library else {
+                self.wait(generation, None);
+                continue;
+            };
+            if !library.connected() {
+                self.wait(generation, Some(Timestamp::now() + RETRY));
+                continue;
+            }
+            self.reap();
+            let wake = self.step(&library, context).unwrap_or_else(|error| {
+                eprintln!("live: {error}");
+                Some(Timestamp::now() + RETRY)
+            });
+            self.wait(generation, wake);
+        }
+    }
+
+    /// Forgets recordings whose threads ended.
+    fn reap(&self) {
+        let ended: Vec<Active> = {
+            let mut state = lock(&self.state);
+            let done: Vec<_> = state
+                .active
+                .iter()
+                .filter(|(_, active)| active.thread.is_finished())
+                .map(|(item, _)| *item)
+                .collect();
+            done.iter()
+                .filter_map(|item| state.active.remove(item))
+                .collect()
+        };
+        for active in ended {
+            let _ = active.thread.join();
+        }
+    }
+
+    /// Looks at every open `record` job once, and probes the first one that is due. Returns
+    /// when to look again.
+    fn step(
+        self: &Arc<Self>,
+        library: &Arc<Library>,
+        context: &Arc<Context>,
+    ) -> queue::Result<Option<Timestamp>> {
+        let now = Timestamp::now();
+        let jobs = live_jobs::open(&lock(&library.workspace))?;
+        let mut wake: Option<Timestamp> = None;
+        for job in jobs {
+            let item = job.item;
+            if self.is_stopping() {
+                return Ok(None);
+            }
+            let (active, finish) = {
+                let mut state = lock(&self.state);
+                (state.active.contains_key(&item), state.finish.remove(&item))
+            };
+            if active {
+                continue;
+            }
+            if finish {
+                self.conclude(library, context, &job, &Outcome::Finished);
+                continue;
+            }
+            let parts = has_parts(library, item);
+            let job = live_jobs::watched(&mut lock(&library.workspace), job, now)?;
+            let broadcast = lock(&library.workspace)
+                .discovery(item)?
+                .and_then(|discovery| discovery.broadcast);
+            let watch = {
+                let mut state = lock(&self.state);
+                let watch = state.watches.entry(item).or_default();
+                if parts && watch.found.is_none() {
+                    watch.found = Some(now);
+                }
+                watch.clone()
+            };
+            match plan::plan(&job, broadcast.as_ref(), parts, &watch, now) {
+                Plan::Probe(at) if at <= now => {
+                    self.probe(library, context, &job, &watch, parts);
+                    // Probing took a pacer slot, so everything is looked at again.
+                    return Ok(Some(Timestamp::now()));
+                }
+                Plan::Probe(at) => {
+                    wake = Some(wake.map_or(at, |wake| wake.min(at)));
+                    self.waiting(item, Some(at), watch.verdict);
+                }
+                Plan::Wait => self.waiting(item, None, watch.verdict),
+                Plan::Finish => {
+                    self.conclude(library, context, &job, &Outcome::Ended(RecordingEnd::Ended))
+                }
+                Plan::Miss(miss) => self.conclude(library, context, &job, &Outcome::Missed(miss)),
+            }
+        }
+        Ok(wake)
+    }
+
+    fn waiting(&self, item: ItemId, next: Option<Timestamp>, said: Option<LiveVerdict>) {
+        let state = RecordingStateDto::Waiting {
+            next: next.map(|at| at.to_string()),
+            said,
+        };
+        if lock(&self.state).states.get(&item) != Some(&state) {
+            self.emit(item, state);
+        }
+    }
+
+    /// Probes a waiting job's stream once, and starts its recording when it is live.
+    fn probe(
+        self: &Arc<Self>,
+        library: &Arc<Library>,
+        context: &Arc<Context>,
+        job: &Job,
+        watch: &Watch,
+        parts: bool,
+    ) {
+        let item = job.item;
+        let Some(stream) = Stream::of(library, item) else {
+            self.conclude(
+                library,
+                context,
+                job,
+                &Outcome::Failed("the item has no YouTube video".into()),
+            );
+            return;
+        };
+        let due = Timestamp::now();
+        let stopped = || self.is_stopping();
+        let Some(probed) = context
+            .prober
+            .probe(&stream.video, watch.signed_in, &stopped)
+        else {
+            return;
+        };
+        log_probe(context, &probed, item, &stream, due);
+        let verdict = LiveVerdict::from(&probed.status);
+        if watch.verdict != Some(verdict) {
+            record(item, RecordingEvent::Probe { verdict });
+        }
+        let signed_in = plan::signs_in(&probed.status, watch.signed_in, context.is_signed_in());
+        if let Some(watch) = lock(&self.state).watches.get_mut(&item) {
+            watch.last = Some(probed.start);
+            watch.verdict = Some(verdict);
+            watch.signed_in = signed_in;
+        }
+        match plan::after(&probed.status, watch.verdict, parts) {
+            After::Record(airing) => self.begin(library, context, job, stream, airing, signed_in),
+            After::Finish => {
+                self.conclude(library, context, job, &Outcome::Ended(RecordingEnd::Ended))
+            }
+            After::Miss(miss) => self.conclude(library, context, job, &Outcome::Missed(miss)),
+            After::Again => {}
+        }
+    }
+
+    /// Starts recording a stream that a probe just found live.
+    fn begin(
+        self: &Arc<Self>,
+        library: &Arc<Library>,
+        context: &Arc<Context>,
+        job: &Job,
+        stream: Stream,
+        airing: Airing,
+        signed_in: bool,
+    ) {
+        let item = job.item;
+        let folder = match lock(&library.archive).item_folder(item) {
+            Ok(folder) => folder.join(live::part::FOLDER),
+            Err(error) => {
+                eprintln!("live: {error}");
+                return;
+            }
+        };
+        match live_jobs::running(&mut lock(&library.workspace), item) {
+            Ok(Some(_)) => {}
+            Ok(None) => return,
+            Err(error) => {
+                eprintln!("live: {error}");
+                return;
+            }
+        }
+        match live::provisional(&**library, item) {
+            Ok(true) => record(item, RecordingEvent::Provisional),
+            Ok(false) => {}
+            Err(error) => eprintln!("live: {error}"),
+        }
+        let now = Timestamp::now();
+        let delay = airing
+            .start
+            .map(|start| start.duration_until(now).as_secs());
+        record(
+            item,
+            RecordingEvent::Start {
+                dvr: airing.dvr,
+                seconds: delay,
+                signed_in,
+            },
+        );
+        self.emit(
+            item,
+            RecordingStateDto::Recording {
+                started: now.to_string(),
+                delay,
+                part: 0,
+                bytes: 0,
+                gaps: Vec::new(),
+                signed_in,
+            },
+        );
+        let target = live::Target {
+            item,
+            video: stream.video.clone(),
+            folder,
+            signed_in,
+            airing,
+        };
+        let control = Arc::new(Control::default());
+        let thread = {
+            let (recorder, library, context, control) = (
+                self.clone(),
+                library.clone(),
+                context.clone(),
+                control.clone(),
+            );
+            let job = job.clone();
+            thread::spawn(move || {
+                recorder.run(&library, &context, &job, &stream, &target, &control)
+            })
+        };
+        let mut state = lock(&self.state);
+        // A recording that starts as the app quits stops at once, and the next launch resumes it.
+        if self.is_stopping() {
+            drop(state);
+            control.stop();
+            let _ = thread.join();
+            return;
+        }
+        state.active.insert(item, Active { control, thread });
+    }
+}

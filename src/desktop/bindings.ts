@@ -452,6 +452,11 @@ export type MediaState = "metadataOnly" |
 /**  The representative version was not in the item folder at the last scan. */
 "fileMissing";
 
+/**  Why a stream was never recorded. */
+export type Miss = 
+/**  Its wait ran out before it aired. */
+"never_aired" | "ended" | "post_live" | "private" | "deleted";
+
 export type PartDto = "video" | "audio" | "captions" | "chat";
 
 export type PlanEntry = {
@@ -504,7 +509,9 @@ export type RecordingEnd = "ended" | "post_live" | "private" | "deleted" |
 /**  The person finished it. */
 "finished" | 
 /**  The app quit, and the next run resumes it. */
-"stopped";
+"stopped" | 
+/**  The capture broke, as when yt-dlp is missing. */
+"failed";
 
 export type RecordingStateDto = 
 /**
@@ -524,12 +531,15 @@ bytes: number;
 gaps: GapDto[]; signedIn: boolean } | 
 /**  The parts become versions. */
 { state: "finalizing" } | 
-/**  The recording ended, and the item waits for its `promote` job. */
+/**
+ *  The recording ended, and the item waits for its `promote` job. `ended` is `failed` when
+ *  the capture broke.
+ */
 { state: "ended"; ended: RecordingEnd; versions: number; 
 /**  Parts that could not become versions, kept in the item's `recording/` folder. */
 unfinalized: number } | 
-/**  The stream ended, or its wait ran out, before a probe found it live. */
-{ state: "missed"; detail: string } | { state: "cancelled" };
+/**  The stream was never recorded. */
+{ state: "missed"; reason: Miss } | { state: "cancelled" };
 
 export type RefreshStatusDto = {
 	/**  Background polling and automatic queueing are on. */

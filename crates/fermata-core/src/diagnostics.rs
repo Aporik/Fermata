@@ -529,6 +529,8 @@ pub enum RecordingEnd {
     Finished,
     /// The app quit, and the next run resumes it.
     Stopped,
+    /// The capture broke, as when yt-dlp is missing.
+    Failed,
 }
 
 impl From<live::Ended> for RecordingEnd {
@@ -554,6 +556,7 @@ impl RecordingEnd {
             Self::Deleted => "deleted",
             Self::Finished => "finished",
             Self::Stopped => "stopped",
+            Self::Failed => "failed",
         }
     }
 }
