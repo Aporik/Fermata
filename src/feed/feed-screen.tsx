@@ -3,7 +3,6 @@ import type { ChannelItemView, FeedItem, ItemId } from "../desktop/bindings";
 import { ItemCard } from "../channels/item-card";
 import type { Downloads } from "../downloads/downloads";
 import type { Live } from "../live/live";
-import { LiveReview } from "../live/review";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
@@ -44,7 +43,6 @@ export function FeedScreen(props: {
             </div>
           )}
         </Show>
-        <LiveReview live={props.live} />
         <div class={styles.list}>
           <Errored
             fallback={(error, retry) => (

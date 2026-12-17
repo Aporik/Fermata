@@ -321,19 +321,3 @@ fn fixture_releases_the_workspace_and_archive_before_cleanup() {
     drop(fixture);
     assert!(!path.exists());
 }
-
-#[test]
-fn a_probe_reads_the_size_of_each_video_stream() {
-    let fixture = Fixture::new();
-    let probe = fixture.importer.tool.probe(&fixture.video()).unwrap();
-    let sizes: Vec<_> = (probe.streams.iter())
-        .map(|stream| (stream.kind, stream.width, stream.height))
-        .collect();
-    assert_eq!(
-        sizes,
-        [
-            (StreamKind::Video, Some(64), Some(48)),
-            (StreamKind::Audio, None, None),
-        ]
-    );
-}

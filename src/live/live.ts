@@ -1,21 +1,14 @@
-import { createMemo, createSignal, createStore, onSettled } from "solid-js";
-import type {
-  ItemId,
-  PromotionDto,
-  RecordingDto,
-  RecordingStateDto,
-  VersionId,
-} from "../desktop/bindings";
-import { reviewChecks } from "./describe";
+import { createSignal, createStore, onSettled } from "solid-js";
+import type { BarDto, ItemId, RecordingDto, RecordingStateDto } from "../desktop/bindings";
 import type { LiveSource } from "./source";
 
 export type Live = ReturnType<typeof createLive>;
 
-/** Promotion runs in the background without events, so its list is read again this often. */
-const PROMOTIONS_EVERY_MS = 60_000;
+/** Promotion runs in the background without events, so the bars are read again this often. */
+const TIMELINES_EVERY_MS = 60_000;
 
 /**
- * Follows recordings and live items' promotion. An open recording keeps its last state. One that
+ * Follows recordings and live items' versions on broadcast time. An open recording keeps its last state. One that
  * ended well or was cancelled is dropped, and one that missed or broke stays until the next.
  */
 export function createLive(options: {
@@ -27,25 +20,13 @@ export function createLive(options: {
   onError: (error: unknown) => void;
 }) {
   const [recordings, setRecordings] = createStore<Record<ItemId, RecordingStateDto>>({});
-  const [promotions, setPromotions] = createSignal<PromotionDto[]>([]);
-  // Each showing is a new request, so the dialog reads the item again. The request stays while
-  // the dialog closes, so its content does not change as it leaves.
-  const [shown, setShown] = createSignal<{ item: ItemId }>();
-  const [open, setOpen] = createSignal(false);
-  const byItem = createMemo(
-    () => new Map(promotions().map((promotion) => [promotion.item, promotion])),
-  );
-  const review = createMemo(() =>
-    promotions().flatMap((promotion) =>
-      reviewChecks(promotion).map((check) => ({ promotion, check })),
-    ),
-  );
+  const [timelines, setTimelines] = createSignal<Map<ItemId, BarDto>>(new Map());
   let reading = 0;
   async function reload() {
     const read = ++reading;
-    const list = await options.source().promotions();
+    const list = await options.source().timelines();
     // A slower earlier read never replaces a newer one.
-    if (read === reading) setPromotions(list);
+    if (read === reading) setTimelines(new Map(list.map((entry) => [entry.item, entry.bar])));
   }
   function receive(event: RecordingDto) {
     const { item, state } = event;
@@ -82,7 +63,7 @@ export function createLive(options: {
     void reload().catch(options.onError);
     const timer = window.setInterval(
       () => void reload().catch(options.onError),
-      PROMOTIONS_EVERY_MS,
+      TIMELINES_EVERY_MS,
     );
     return () => {
       disposed = true;
@@ -91,29 +72,9 @@ export function createLive(options: {
   });
   return {
     recording: (item: ItemId): RecordingStateDto | undefined => recordings[item],
-    promotion: (item: ItemId): PromotionDto | undefined => byItem().get(item),
-    /** Comparisons that could not tell, with both versions kept whole. Nothing waits on them. */
-    review,
+    timeline: (item: ItemId): BarDto | undefined => timelines().get(item),
     reload() {
       void reload().catch(options.onError);
-    },
-    /** The item whose versions the dialog shows. */
-    shown,
-    open,
-    show(item: ItemId) {
-      setShown({ item });
-      setOpen(true);
-    },
-    hide() {
-      setOpen(false);
-    },
-    async settle(item: ItemId) {
-      await options.source().settle(item);
-      await reload();
-    },
-    /** Opens one version in the default player. */
-    play(item: ItemId, version: VersionId) {
-      return options.source().openVersion(item, version);
     },
   };
 }

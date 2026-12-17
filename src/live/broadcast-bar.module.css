@@ -1,0 +1,30 @@
+.bar {
+  display: flex;
+  gap: 2px;
+  height: 3px;
+  margin-top: 5px;
+}
+
+.track,
+.unplaced {
+  flex-basis: 0;
+  min-width: 2px;
+  border-radius: var(--radius-xs);
+}
+
+.track {
+  position: relative;
+  overflow: hidden;
+  background: var(--active);
+}
+
+.segment {
+  position: absolute;
+  inset-block: 0;
+  min-width: 2px;
+  background: var(--tone);
+}
+
+.unplaced {
+  background: var(--tone);
+}

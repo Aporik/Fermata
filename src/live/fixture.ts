@@ -1,10 +1,10 @@
 import type {
-  CheckDto,
-  PromotionDto,
+  BarDto,
   RecordingDto,
+  SourceDto,
+  TimelineDto,
   TrashEntryDto,
   TrashedDto,
-  VersionDto,
 } from "../desktop/bindings";
 import type { LiveSource } from "./source";
 
@@ -13,39 +13,6 @@ const day = 86_400_000;
 
 function at(offset: number) {
   return new Date(Date.now() + offset).toISOString();
-}
-
-function version(
-  id: string,
-  origin: VersionDto["origin"],
-  representative: boolean,
-  ranges: [number, number][],
-  media: VersionDto["media"],
-): VersionDto {
-  return {
-    id,
-    origin,
-    representative,
-    ranges: ranges.map(([start, end]) => ({ start, end })),
-    media,
-  };
-}
-
-function check(
-  candidate: string,
-  against: string,
-  fields: Pick<CheckDto, "verdict" | "reasons" | "defects" | "matchRate" | "outcome">,
-): CheckDto {
-  return {
-    candidate,
-    against,
-    stage: "vod",
-    method: "alignment",
-    why: null,
-    elapsedMs: 48_000,
-    at: at(-2 * day),
-    ...fields,
-  };
 }
 
 function trashed(versionId: string, reason: TrashedDto["reason"], ago: number): TrashedDto {
@@ -58,102 +25,45 @@ function trashed(versionId: string, reason: TrashedDto["reason"], ago: number): 
   };
 }
 
-/**
- * Item IDs match the channel fixture: 0 records, 1 could not be compared, 2 waits to record,
- * 5 kept an excerpt of its recording, and 6 discarded its recording as covered.
- */
-function promotions(): PromotionDto[] {
-  const base = {
-    nextProbe: null,
-    seen: null,
-    saving: null,
-    failures: [0, 0] as [number, number],
-    applying: false,
-    trash: [],
+function bar(placed: [SourceDto, number, number][], unplaced: [SourceDto, number][] = []): BarDto {
+  return {
+    end: Math.max(...placed.map(([, , end]) => end)),
+    placed: placed.map(([source, start, end]) => ({ source, start, end })),
+    unplaced: unplaced.map(([source, length]) => ({ source, length })),
   };
+}
+
+/**
+ * Item IDs match the channel fixture. 1 keeps its recording, with a VOD that could not be placed
+ * after it. 5 shows its VOD with recording excerpts over a cut and a mute. 6 shows its VOD with
+ * a recording part whose place is unknown after it.
+ */
+function timelines(): TimelineDto[] {
+  return [
+    { item: "1", bar: bar([["recording", 12, 2240]], [["vod", 2241]]) },
+    {
+      item: "5",
+      bar: bar([
+        ["vod", 0, 1400],
+        ["recording", 1400, 1520],
+        ["vod", 1520, 2530],
+        ["recording", 2530, 2645],
+        ["vod", 2645, 3820],
+      ]),
+    },
+    { item: "6", bar: bar([["vod", 0, 5400]], [["recording", 900]]) },
+  ];
+}
+
+/** Item 5 kept recording excerpts and item 6 discarded a recording it covered. */
+function discarded(): { item: string; title: string; trash: TrashedDto[] }[] {
   return [
     {
-      ...base,
-      item: "1",
-      title: "오후의 피아노 연습실",
-      ended: at(-5 * 60 * minute),
-      nextProbe: at(25 * minute),
-      seen: "post_live",
-      settled: null,
-      uncertain: true,
-      checks: [
-        {
-          ...check("1-replay", "1-rec", {
-            verdict: "uncertain",
-            reasons: ["low_match"],
-            defects: [],
-            matchRate: 0.62,
-            outcome: "kept_both",
-          }),
-          stage: "post_live",
-          method: "broadcast",
-        },
-      ],
-      versions: [
-        version("1-rec", "recording", true, [[12, 2240]], {
-          kind: "video",
-          quality: 1080,
-          length: 2228,
-        }),
-        version("1-replay", "postLive", false, [[0, 2241]], {
-          kind: "video",
-          quality: 720,
-          length: 2241,
-        }),
-      ],
-    },
-    {
-      ...base,
       item: "5",
       title: "새벽 라디오 · 청취자 사연 모음",
-      ended: at(-3 * day),
-      settled: { reason: "vod_compared", at: at(-2 * day) },
-      uncertain: false,
-      checks: [
-        check("5-vod", "5-rec", {
-          verdict: "defects",
-          reasons: [],
-          defects: [{ kind: "silence", start: 2530, end: 2645 }],
-          matchRate: 0.97,
-          outcome: "excerpted",
-        }),
-      ],
-      versions: [
-        version("5-vod", "vod", true, [[0, 3820]], { kind: "video", quality: 1080, length: 3820 }),
-        version("5-excerpt", "excerpt", false, [[2528, 2648]], {
-          kind: "video",
-          quality: 1080,
-          length: 120,
-        }),
-      ],
       trash: [trashed("5-rec", "excerpted", 2 * day)],
     },
-    {
-      ...base,
-      item: "6",
-      title: "첫 단독 공연 실황",
-      ended: at(-4 * day),
-      settled: { reason: "vod_compared", at: at(-day) },
-      uncertain: false,
-      checks: [
-        check("6-vod", "6-rec", {
-          verdict: "equivalent",
-          reasons: [],
-          defects: [],
-          matchRate: 0.99,
-          outcome: "covered",
-        }),
-      ],
-      versions: [
-        version("6-vod", "vod", true, [[0, 5400]], { kind: "video", quality: 1440, length: 5400 }),
-      ],
-      trash: [trashed("6-rec", "covered", day)],
-    },
+    { item: "6", title: "첫 단독 공연 실황", trash: [trashed("6-rec", "covered", day)] },
   ];
 }
 
@@ -175,9 +85,9 @@ function recordings(): RecordingDto[] {
   ];
 }
 
-/** Pretends to record and promote. Files cannot open, and restoring moves only the record. */
+/** Pretends to record and promote. Restoring moves only the record. */
 export function liveFixture(): LiveSource {
-  const list = promotions();
+  const list = discarded();
   const sizes: Record<string, number> = { "5-rec": 2_140_000_000, "6-rec": 1_830_000_000 };
   let orphan: TrashEntryDto | undefined = {
     path: "trash/7f2c9a.mkv",
@@ -187,20 +97,20 @@ export function liveFixture(): LiveSource {
     version: null,
   };
   function entries(): TrashEntryDto[] {
-    const discarded = list.flatMap((promotion) =>
-      promotion.trash.map((version) => ({
+    const discarded = list.flatMap((owner) =>
+      owner.trash.map((version) => ({
         path: `trash/${version.version}.mkv`,
         size: sizes[version.version] ?? null,
-        item: promotion.item,
-        title: promotion.title,
+        item: owner.item,
+        title: owner.title,
         version,
       })),
     );
     return orphan ? [...discarded, orphan] : discarded;
   }
   function find(item: string) {
-    const found = list.find((promotion) => promotion.item === item);
-    if (!found) throw new Error("이 항목에는 라이브 버전 기록이 없어요.");
+    const found = list.find((owner) => owner.item === item);
+    if (!found) throw new Error("이 항목에는 휴지통에 버린 버전이 없어요.");
     return found;
   }
   return {
@@ -212,33 +122,20 @@ export function liveFixture(): LiveSource {
         300,
       );
     },
-    promotions: async () => structuredClone(list),
-    promotion: async (item) => {
-      const found = list.find((promotion) => promotion.item === item);
-      return found ? structuredClone(found) : null;
-    },
-    settle: async (item) => {
-      find(item).settled = { reason: "requested", at: at(0) };
-    },
-    openVersion: async () => {
-      throw new Error("미리보기에서는 실제 파일을 열 수 없어요.");
-    },
+    timelines: async () => timelines(),
     trash: async () => {
       const all = entries();
       return { size: all.reduce((sum, entry) => sum + (entry.size ?? 0), 0), entries: all };
     },
     restore: async (item, id) => {
-      const promotion = find(item);
-      const discarded = promotion.trash.find((entry) => entry.version === id);
-      if (!discarded) throw new Error("휴지통에 없는 버전이에요.");
-      promotion.trash = promotion.trash.filter((entry) => entry !== discarded);
-      promotion.versions.push(version(id, discarded.origin, false, [], null));
+      const owner = find(item);
+      if (!owner.trash.some((entry) => entry.version === id))
+        throw new Error("휴지통에 없는 버전이에요.");
+      owner.trash = owner.trash.filter((entry) => entry.version !== id);
     },
     deleteTrash: async (paths) => {
-      for (const promotion of list)
-        promotion.trash = promotion.trash.filter(
-          (entry) => !paths.includes(`trash/${entry.version}.mkv`),
-        );
+      for (const owner of list)
+        owner.trash = owner.trash.filter((entry) => !paths.includes(`trash/${entry.version}.mkv`));
       if (orphan && paths.includes(orphan.path)) orphan = undefined;
     },
   };
