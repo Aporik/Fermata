@@ -176,9 +176,11 @@ function Row(props: {
   const status = () => (props.item.media === "metadataOnly" ? undefined : props.item.media);
   const menu = () => (
     <>
-      <MenuItem icon="play" disabled={!playable()} onSelect={() => props.onOpen(props.item.id)}>
-        기본 플레이어로 열기
-      </MenuItem>
+      <Show when={playable()}>
+        <MenuItem icon="play" onSelect={() => props.onOpen(props.item.id)}>
+          기본 플레이어로 열기
+        </MenuItem>
+      </Show>
       <MenuItem icon="folder" onSelect={() => props.onReveal(props.item.id)}>
         폴더 열기
       </MenuItem>

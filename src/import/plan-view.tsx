@@ -48,7 +48,6 @@ export function PlanView(props: {
   active?: boolean;
   plan: ImportPlan;
   scanning: boolean;
-  archive: string;
   actions: PlanActions;
   onStart?: () => void;
   onPick?: (folder: boolean, onPicked: () => void) => void;
@@ -223,15 +222,9 @@ export function PlanView(props: {
       </Show>
       <div class={styles.workspace} data-result={props.result ? "" : undefined}>
         <aside>
-          <div class={styles.archive}>
-            <strong title={props.archive}>
-              <Icon name="folder" />
-              <span class={styles.clip}>{props.archive}</span>
-            </strong>
-            <p>
-              미디어 {rows().length - props.plan.orphans.length}개 · {size()}
-            </p>
-          </div>
+          <p class={styles.archive}>
+            미디어 {rows().length - props.plan.orphans.length}개 · {size()}
+          </p>
           <For each={visibleFacets()}>
             {(facet) => (
               <button

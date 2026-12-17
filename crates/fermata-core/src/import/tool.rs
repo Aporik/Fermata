@@ -151,6 +151,43 @@ impl MediaTool {
             Err(ImportError::Remux(errors.trim().to_owned()))
         }
     }
+
+    /// One JPEG frame of the first video stream of `source`, 640 pixels wide, from 5 seconds in
+    /// or, in a shorter video, its first frame. `None` for a file without video.
+    pub fn still(&self, source: &Path) -> Option<Vec<u8>> {
+        ["5", "0"].into_iter().find_map(|seek| {
+            let mut still = command(&self.ffmpeg);
+            still
+                .args([
+                    "-nostdin",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-ss",
+                    seek,
+                    "-i",
+                ])
+                .arg(source)
+                .args([
+                    "-map",
+                    "0:v:0",
+                    "-frames:v",
+                    "1",
+                    "-vf",
+                    "scale=640:-2",
+                    "-c:v",
+                    "mjpeg",
+                    "-f",
+                    "image2pipe",
+                    "-",
+                ])
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null());
+            let output = Process::output(still).ok()?;
+            (output.status.success() && !output.stdout.is_empty()).then_some(output.stdout)
+        })
+    }
 }
 
 /// Subtitle codecs that Matroska holds as they are. Others, such as MP4's `mov_text`, stay in the

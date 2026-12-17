@@ -18,9 +18,8 @@
   padding: 22px 14px 100px;
 }
 .archive {
-  margin: 0 10px 20px;
+  margin: 0 10px 14px;
 }
-.archive strong,
 .facet,
 .group,
 .repick,
@@ -39,7 +38,7 @@
   gap: 8px;
   min-width: 0;
 }
-.archive p,
+.archive,
 .summary p {
   font-size: var(--text-control);
   color: var(--fg-2);
