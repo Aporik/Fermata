@@ -12,14 +12,8 @@ use jiff::Timestamp;
 use super::emit;
 
 /// Logs one monitor request that started at `start`, and every item it listed first or changed.
-pub fn polled(
-    ran: &Ran,
-    error: Option<&Error>,
-    mode: monitor::Mode,
-    start: Timestamp,
-    backoff_until: Option<Timestamp>,
-) {
-    for event in poll_events(ran, error, mode, start, backoff_until) {
+pub fn polled(ran: &Ran, error: Option<&Error>, mode: monitor::Mode, start: Timestamp) {
+    for event in poll_events(ran, error, mode, start) {
         emit(event);
     }
 }
@@ -29,7 +23,6 @@ pub(super) fn poll_events(
     error: Option<&Error>,
     mode: monitor::Mode,
     start: Timestamp,
-    backoff_until: Option<Timestamp>,
 ) -> Vec<Event> {
     let source = match ran.task {
         Task::Poll {
@@ -51,6 +44,7 @@ pub(super) fn poll_events(
         Task::Sweep {
             sweep: Sweep::Full, ..
         } => Source::FullScan,
+        Task::Members { .. } => Source::MembersScan,
     };
     let (outcome, status) = match (error, &ran.page) {
         (Some(error), _) => (
@@ -94,9 +88,11 @@ pub(super) fn poll_events(
             .filter(|seen| seen.recorded.before.is_none())
             .map(|seen| seen.item)
             .collect(),
-        backoff_until,
+        backoff_until: ran.backoff_until,
     })];
-    let tabs = ran.page.as_ref().is_some_and(|page| page.feed.is_none());
+    // The members listing shows no broadcast state either.
+    let tabs =
+        source != Source::MembersScan && ran.page.as_ref().is_some_and(|page| page.feed.is_none());
     events.extend(sightings.map(|seen| {
         let recorded = seen.recorded;
         let was_airing = recorded

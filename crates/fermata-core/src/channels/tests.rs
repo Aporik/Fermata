@@ -114,6 +114,9 @@ impl Transport for Listings {
                 include_str!("../youtube/catalog/fixtures/videos-2.json")
             }
             Request::BrowseNext { .. } => include_str!("../youtube/catalog/fixtures/videos-3.json"),
+            Request::Members { .. } | Request::MembersNext { .. } => {
+                return Err("the members listing is signed in".into());
+            }
         };
         if matches!(request,Request::BrowseFirst{channel,tab:Tab::Videos} if channel=="UC0123456789abcdefghij_2")
         {

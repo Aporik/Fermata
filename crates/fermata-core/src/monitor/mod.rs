@@ -1,7 +1,8 @@
 //! Background polling of subscribed YouTube channels.
 //!
-//! [`Monitor::step`] sends at most one request: a poll of a feed or a Live tab, or one page of a
-//! sweep. Every listing goes through the catalog, which saves the items and records each one's
+//! [`Monitor::step`] sends at most one request: a poll of a feed or a Live tab, one page of a
+//! sweep, or one page of a signed-in members listing. Every listing goes through the catalog,
+//! which saves the items and records each one's
 //! [`Class`](crate::discovery::Class) in the Workspace. Each step first lets [`rules::apply`]
 //! queue the items that the last steps found new. [`Ran::found`] batches new items for one
 //! notification per poll or sweep.
@@ -21,11 +22,12 @@ use crate::index::Workspace;
 use crate::queue::Job;
 use crate::rules;
 use crate::youtube::Backoff;
+use crate::youtube::catalog::members::{Listed, SignedIn};
 use crate::youtube::catalog::{
     Error, Feed, Page, Request, Scan, ScanMode, Transport, TransportError,
 };
 
-pub use schedule::{Mode, Next, Outcome, Poll, Schedule, Sweep, Task};
+pub use schedule::{Blocked, Context, Mode, Next, Outcome, Poll, Schedule, Sweep, Task};
 
 /// What one [`Monitor::step`] did.
 #[derive(Debug)]
@@ -48,9 +50,13 @@ pub struct Ran {
     pub due: Timestamp,
     /// How long the request and saving what it listed took.
     pub took: Duration,
-    /// Requests sent: one, or none when the channel had nothing left to read.
+    /// Requests sent: one, or none when the channel had nothing left to read or a members
+    /// listing was skipped.
     pub requests: u32,
-    /// What the response added. `None` when it failed, or when the channel has no members feed.
+    /// The end of the backoff that the task's context was left with.
+    pub backoff_until: Option<Timestamp>,
+    /// What the response added. `None` when it failed, when the channel has no members feed, or
+    /// when a members listing was skipped.
     pub page: Option<Page>,
     /// Items that became new, to announce together: a poll's, or a whole sweep's once it ends.
     pub found: Vec<ItemId>,
@@ -64,9 +70,11 @@ pub struct Monitor {
     /// Feeds that showed a gap. Each becomes its feed's checkpoint once a sweep of its source
     /// covers it, so quitting before then finds the gap again.
     gaps: HashMap<(SourceId, Feed), Vec<String>>,
-    /// Items that sweeps made new since the last sweep ended. A sweep that stops without ending
-    /// leaves its items for the next one to announce.
+    /// Items that sweeps and members listings made new since the last one ended. One that stops
+    /// without ending leaves its items for the next one to announce.
     found: Vec<ItemId>,
+    /// The RSS context's backoff. Only polls read feeds in the background.
+    rss: Backoff,
 }
 
 impl Monitor {
@@ -76,6 +84,7 @@ impl Monitor {
             sweep: None,
             gaps: HashMap::new(),
             found: Vec::new(),
+            rss: Backoff::default(),
         }
     }
 
@@ -92,8 +101,11 @@ impl Monitor {
         self.schedule.catch_up(now);
     }
 
-    /// Sends the next request if one is due. `claim` holds a channel for the request, and `None`
-    /// from it means a manual scan holds the channel. Locks `archive` before `workspace`.
+    /// Sends the next request if one is due. `transport` sends anonymous requests, `backoff` is
+    /// the anonymous InnerTube context's, and `signed` sends the members listings. `claim` holds a
+    /// channel for the request, and `None` from it means a manual scan holds the channel. Locks
+    /// `archive` before `workspace`.
+    #[expect(clippy::too_many_arguments, reason = "one per context and lock")]
     pub fn step<G>(
         &mut self,
         now: Timestamp,
@@ -101,6 +113,7 @@ impl Monitor {
         archive: &Mutex<Archive>,
         workspace: &Mutex<Workspace>,
         backoff: &Mutex<Backoff>,
+        signed: &SignedIn,
         claim: impl FnOnce(ChannelId) -> Option<G>,
     ) -> Stepped {
         let archive_guard = lock(archive);
@@ -127,7 +140,11 @@ impl Monitor {
             error: None,
             queued,
         };
-        let blocked = lock(backoff).until(now);
+        let blocked = Blocked {
+            rss: self.rss.until(now),
+            innertube: lock(backoff).until(now),
+            signed_in: !signed.ready(now),
+        };
         let task = match self.schedule.next(now, blocked) {
             Next::Idle => return waited(None, queued),
             Next::At(at) => return waited(Some(at), queued),
@@ -147,15 +164,35 @@ impl Monitor {
             inner: transport,
             sent: 0,
         };
-        let result = self.run(&task, channel, now, &mut counted, archive, workspace);
+        let result = self.run(
+            &task,
+            channel,
+            now,
+            &mut counted,
+            archive,
+            workspace,
+            signed,
+        );
         let (took, requests) = (started.elapsed(), counted.sent);
+        // Only an InnerTube task takes the lock it shares with the job queue. A members listing
+        // backs off its own context.
+        let mut innertube = None;
+        let mut context = match task.context() {
+            Context::Rss => Some(&mut self.rss),
+            Context::Innertube => Some(&mut **innertube.insert(lock(backoff))),
+            Context::SignedIn => None,
+        };
         let outcome = match &result {
             Ok((outcome, _)) => {
-                lock(backoff).succeeded(now);
+                if let Some(backoff) = context.as_deref_mut() {
+                    backoff.succeeded(now);
+                }
                 *outcome
             }
             Err(error) if error.is_throttled() => {
-                lock(backoff).throttled(now);
+                if let Some(backoff) = context.as_deref_mut() {
+                    backoff.throttled(now);
+                }
                 Outcome::Throttled
             }
             Err(_) => match task {
@@ -166,6 +203,11 @@ impl Monitor {
                 _ => Outcome::Failed,
             },
         };
+        let backoff_until = match context {
+            Some(backoff) => backoff.until(now),
+            None => signed.until(now),
+        };
+        drop(innertube);
         self.finished(&task, outcome, now);
         let (page, error) = match result {
             Ok((_, page)) => (page, None),
@@ -177,10 +219,12 @@ impl Monitor {
             .unwrap_or_default();
         let found = match task {
             Task::Poll { .. } => new.to_vec(),
-            Task::Sweep { .. } => {
+            Task::Sweep { .. } | Task::Members { .. } => {
                 self.found.extend_from_slice(new);
-                // A limited sweep resumes after the backoff, like one with more pages.
-                if matches!(outcome, Outcome::More | Outcome::Throttled) {
+                // A limited sweep resumes after the backoff, like one with more pages. A limited
+                // listing ends until the next scan.
+                let resumes = matches!(task, Task::Sweep { .. }) && outcome == Outcome::Throttled;
+                if outcome == Outcome::More || resumes {
                     Vec::new()
                 } else {
                     mem::take(&mut self.found)
@@ -196,6 +240,7 @@ impl Monitor {
                 due,
                 took,
                 requests,
+                backoff_until,
                 page,
                 found,
             }),
@@ -240,16 +285,34 @@ impl Monitor {
         Ok(())
     }
 
+    #[expect(clippy::too_many_arguments, reason = "one per context and lock")]
     fn run(
         &mut self,
         task: &Task,
         channel: ChannelId,
         now: Timestamp,
-        transport: &mut impl Transport,
+        transport: &mut Counted<'_, impl Transport + ?Sized>,
         archive: &Mutex<Archive>,
         workspace: &Mutex<Workspace>,
+        signed: &SignedIn,
     ) -> Result<(Outcome, Option<Page>), Error> {
         match task {
+            Task::Members { source } => {
+                let listed = signed.page(
+                    channel,
+                    source,
+                    now,
+                    archive,
+                    workspace,
+                    &mut transport.sent,
+                );
+                Ok(match listed? {
+                    Listed::More(page) => (Outcome::More, Some(page)),
+                    Listed::Done(page) => (Outcome::Done, page),
+                    Listed::Stopped(Some(error)) => return Err(error),
+                    Listed::Stopped(None) => (Outcome::Throttled, None),
+                })
+            }
             Task::Poll { source, poll } => {
                 let feed = match poll {
                     Poll::Live => {
@@ -288,12 +351,7 @@ impl Monitor {
                     }
                     Entry::Vacant(_) => {
                         workspace.set_feed_checkpoint(source, feed, &videos, now)?;
-                        let outcome = if missing {
-                            Outcome::Absent
-                        } else {
-                            Outcome::Done
-                        };
-                        Ok((outcome, page))
+                        Ok((Outcome::Done, page))
                     }
                 }
             }
@@ -307,7 +365,8 @@ impl Monitor {
                             Sweep::Recent => ScanMode::Recent,
                             Sweep::Full => ScanMode::Full,
                         },
-                    ),
+                    )
+                    .without_feeds(),
                 };
                 let resume = scan.clone();
                 let (page, next) = match page(scan, now, transport, archive, workspace) {

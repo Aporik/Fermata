@@ -676,3 +676,40 @@ fn failed_browse_fetch_ends_split_scan() {
     let prepared = scan.prepare(&f.archive).unwrap().unwrap();
     assert!(prepared.fetch(&mut replay).is_err());
 }
+
+#[test]
+fn an_empty_page_ends_a_playlist_only_after_a_short_first_page_or_at_its_count() {
+    let listing = |count: usize, next: Option<&str>, total: Option<usize>| Listing {
+        observations: vec![
+            Observation {
+                video: SourceId::youtube("video"),
+                title: String::new(),
+                description: None,
+                published: None,
+                duration: None,
+                thumbnails: Vec::new(),
+                broadcast: None,
+                seen: Timestamp::UNIX_EPOCH,
+            };
+            count
+        ],
+        next: next.map(|token| Token(token.to_owned())),
+        total,
+    };
+    // A first page of `first`, then a full page, then an empty one.
+    let ended = |first: usize, total: Option<usize>| {
+        let playlist = Playlist::default()
+            .after(listing(first, Some("2"), total))
+            .unwrap()
+            .unwrap()
+            .after(listing(playlist::PAGE, Some("3"), None))
+            .unwrap()
+            .unwrap();
+        playlist.after(listing(0, None, None))
+    };
+    // A short first page, as when some uploads are hidden, means a small playlist.
+    assert!(matches!(ended(98, None), Ok(None)));
+    assert!(matches!(ended(playlist::PAGE, Some(200)), Ok(None)));
+    assert!(ended(playlist::PAGE, None).is_err());
+    assert!(ended(playlist::PAGE, Some(1234)).is_err());
+}

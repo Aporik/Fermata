@@ -68,11 +68,11 @@ pub(super) fn next(body: &str, seen: Timestamp) -> Result<Listing, String> {
     listing(items, seen)
 }
 
-fn json(body: &str) -> Result<Value, String> {
+pub(super) fn json(body: &str) -> Result<Value, String> {
     serde_json::from_str(body).map_err(|error| error.to_string())
 }
 
-fn array(value: Option<&Value>) -> &[Value] {
+pub(super) fn array(value: Option<&Value>) -> &[Value] {
     value.and_then(Value::as_array).map_or(&[], Vec::as_slice)
 }
 
@@ -178,7 +178,7 @@ fn short(lockup: &Value, seen: Timestamp) -> Result<Observation, String> {
     })
 }
 
-fn non_empty_string<'a>(value: &'a Value, pointer: &str) -> Result<&'a str, String> {
+pub(super) fn non_empty_string<'a>(value: &'a Value, pointer: &str) -> Result<&'a str, String> {
     let id = string(value, pointer)?;
     if id.trim().is_empty() {
         return Err(format!("empty {pointer}"));
@@ -206,7 +206,7 @@ fn thumbnails(image: &Value) -> Vec<String> {
 }
 
 /// Reads English relative text such as `3 weeks ago` or `Streamed 1 day ago`.
-fn ago(text: &str) -> Option<(u32, TimeUnit)> {
+pub(super) fn ago(text: &str) -> Option<(u32, TimeUnit)> {
     let words: Vec<_> = text.split_whitespace().collect();
     let [.., count, unit, "ago"] = words[..] else {
         return None;

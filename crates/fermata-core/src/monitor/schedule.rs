@@ -1,7 +1,8 @@
 //! When each subscribed source is polled. The `Monitoring` row of the roadmap holds the policy.
 //!
 //! [`Schedule`] is a pure state machine over the time it is given, so tests drive it with a
-//! fake clock. One request runs per [`Task`], and the pacer spaces tasks by the mode's spacing.
+//! fake clock. One request runs per [`Task`]. Each [`Context`] backs off on its own. Feed polls
+//! have their own pacer, and the InnerTube pacer spaces every other task by the mode's spacing.
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -12,8 +13,8 @@ use crate::fnv1a;
 use crate::youtube::catalog::Feed;
 
 const FEED_EVERY: SignedDuration = SignedDuration::from_mins(15);
-/// A members feed that does not exist is polled this often, in case the channel opens one.
-const ABSENT_EVERY: SignedDuration = SignedDuration::from_hours(24);
+/// The least time between two feed requests, before up to a second of jitter.
+const FEED_SPACING: SignedDuration = SignedDuration::from_secs(2);
 const RECENT_EVERY: SignedDuration = SignedDuration::from_hours(24);
 const FULL_EVERY: SignedDuration = SignedDuration::from_hours(30 * 24);
 /// A sweep that failed, or could not start because a manual scan held the channel, tries again
@@ -44,7 +45,7 @@ impl Mode {
         }
     }
 
-    /// The least time between two background requests.
+    /// The least time between two InnerTube requests.
     pub fn spacing(self) -> SignedDuration {
         match self {
             Self::Foreground => SignedDuration::from_secs(30),
@@ -82,14 +83,56 @@ pub enum Task {
         source: SourceId,
         sweep: Sweep,
     },
+    /// The next page of the signed-in members listing at the front of its line.
+    Members {
+        source: SourceId,
+    },
+}
+
+/// Requests of one context back off together, and never hold back another context's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Context {
+    /// The public and members RSS feeds.
+    Rss,
+    /// Anonymous InnerTube requests, which saves share.
+    Innertube,
+    /// Requests that the signed-in account sends.
+    SignedIn,
 }
 
 impl Task {
     pub fn source(&self) -> &SourceId {
         match self {
-            Self::Poll { source, .. } | Self::Sweep { source, .. } => source,
+            Self::Poll { source, .. } | Self::Sweep { source, .. } | Self::Members { source } => {
+                source
+            }
         }
     }
+
+    pub fn context(&self) -> Context {
+        match self {
+            Self::Poll {
+                poll: Poll::Feed(_),
+                ..
+            } => Context::Rss,
+            Self::Poll {
+                poll: Poll::Live, ..
+            }
+            | Self::Sweep { .. } => Context::Innertube,
+            Self::Members { .. } => Context::SignedIn,
+        }
+    }
+}
+
+/// What holds back each context at the time [`Schedule::next`] is asked.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Blocked {
+    /// The end of the RSS backoff.
+    pub rss: Option<Timestamp>,
+    /// The end of the anonymous InnerTube backoff.
+    pub innertube: Option<Timestamp>,
+    /// No one is signed in, or the signed-in context backs off. Waiting members listings stop.
+    pub signed_in: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,13 +150,13 @@ pub enum Outcome {
     Done,
     /// A sweep page succeeded and more pages follow.
     More,
-    /// The feed failed or shares no video with the previous feed, so a recent sweep follows.
+    /// The feed failed or shares no video with the previous feed, so a recent sweep follows, and
+    /// for the members feed also a members listing.
     Gap,
-    /// The channel has no members feed.
-    Absent,
     /// The request failed. A sweep gives up until its next turn.
     Failed,
-    /// YouTube limited the request. The caller has backed off its context.
+    /// YouTube limited the request. The caller has backed off its context. A sweep resumes after
+    /// the backoff, and a members listing waits for the next scan that lists the channel.
     Throttled,
     /// A manual scan held the channel, so no request was sent.
     Busy,
@@ -138,10 +181,14 @@ pub struct Schedule {
     mode: Mode,
     watches: BTreeMap<SourceId, Watch>,
     sweeps: VecDeque<(SourceId, Sweep)>,
-    /// Since when the sweep at the front has waited for polls.
+    /// Signed-in members listings, which run after the sweeps.
+    listings: VecDeque<SourceId>,
+    /// Since when the sweep or listing at the front has waited for polls.
     sweep_waits: Option<Timestamp>,
-    /// The pacer. No task runs before this time.
+    /// The InnerTube pacer. No InnerTube or signed-in task runs before this time.
     ready: Option<Timestamp>,
+    /// The feed pacer.
+    feed_ready: Option<Timestamp>,
 }
 
 impl Schedule {
@@ -150,8 +197,10 @@ impl Schedule {
             mode,
             watches: BTreeMap::new(),
             sweeps: VecDeque::new(),
+            listings: VecDeque::new(),
             sweep_waits: None,
             ready: None,
+            feed_ready: None,
         }
     }
 
@@ -210,6 +259,7 @@ impl Schedule {
     pub fn retain(&mut self, sources: &[&SourceId]) {
         self.watches.retain(|source, _| sources.contains(&source));
         self.sweeps.retain(|(source, _)| sources.contains(&source));
+        self.listings.retain(|source| sources.contains(&source));
     }
 
     pub fn channel(&self, source: &SourceId) -> Option<ChannelId> {
@@ -238,76 +288,105 @@ impl Schedule {
         }
     }
 
-    /// The task to run now, or when to ask again. `blocked` is the end of the context's backoff.
-    pub fn next(&mut self, now: Timestamp, blocked: Option<Timestamp>) -> Next {
+    /// The task to run now, or when to ask again.
+    pub fn next(&mut self, now: Timestamp, blocked: Blocked) -> Next {
         if self.watches.is_empty() {
             return Next::Idle;
         }
-        if let Some(until) = blocked.filter(|until| *until > now) {
-            return Next::At(until);
-        }
-        if let Some(ready) = self.ready.filter(|ready| *ready > now) {
-            return Next::At(ready);
+        if blocked.signed_in {
+            self.listings.clear();
         }
         self.start_due_sweeps(now);
-        // The poll that is most overdue for its interval goes first, so when the pacer cannot
-        // keep up, every interval stretches by the same factor.
-        let live_every = self.mode.live_every();
-        let due = self
-            .watches
-            .iter()
-            .flat_map(|(source, watch)| {
-                let live = watch
-                    .live_tab
-                    .then_some((watch.live, live_every, source, Poll::Live));
-                [
-                    Some((watch.feed, FEED_EVERY, source, Poll::Feed(Feed::Uploads))),
-                    Some((watch.members, FEED_EVERY, source, Poll::Feed(Feed::Members))),
-                    live,
-                ]
-            })
-            .flatten()
-            .filter(|(at, _, _, _)| *at <= now)
-            .max_by(|a, b| {
-                let late = |(at, every, _, _): &(Timestamp, SignedDuration, _, _)| {
-                    at.duration_until(now).as_secs_f64() / every.as_secs_f64()
-                };
-                late(a).total_cmp(&late(b)).then(b.0.cmp(&a.0))
+        let feeds_at = self.feed_ready.max(blocked.rss);
+        if feeds_at.is_none_or(|at| at <= now)
+            && let Some((source, feed)) = self.due_feed(now)
+        {
+            return Next::Run(Task::Poll {
+                source,
+                poll: Poll::Feed(feed),
             });
-        if let Some((source, sweep)) = self.sweeps.front() {
-            let waits = *self.sweep_waits.get_or_insert(now);
-            if due.is_none() || waits + self.mode.spacing() * SWEEP_SHARE <= now {
-                return Next::Run(Task::Sweep {
+        }
+        let anonymous = blocked.innertube.is_none_or(|until| until <= now);
+        if self.ready.is_none_or(|ready| ready <= now) {
+            let live = self.due_live(now).filter(|_| anonymous);
+            let sweep = self
+                .sweeps
+                .front()
+                .filter(|_| anonymous)
+                .map(|(source, sweep)| Task::Sweep {
                     source: source.clone(),
                     sweep: *sweep,
+                })
+                .or_else(|| {
+                    self.listings.front().map(|source| Task::Members {
+                        source: source.clone(),
+                    })
+                });
+            if let Some(sweep) = sweep {
+                let waits = *self.sweep_waits.get_or_insert(now);
+                if live.is_none() || waits + self.mode.spacing() * SWEEP_SHARE <= now {
+                    return Next::Run(sweep);
+                }
+            } else {
+                self.sweep_waits = None;
+            }
+            if let Some(source) = live {
+                return Next::Run(Task::Poll {
+                    source,
+                    poll: Poll::Live,
                 });
             }
-        } else {
-            self.sweep_waits = None;
         }
-        if let Some((_, _, source, poll)) = due {
-            return Next::Run(Task::Poll {
-                source: source.clone(),
-                poll,
-            });
-        }
-        let earliest = self
+        let feeds = self
+            .watches
+            .values()
+            .map(|watch| watch.feed.min(watch.members))
+            .min()
+            .map(|at| not_before(at, feeds_at));
+        let innertube = self
             .watches
             .values()
             .flat_map(|watch| {
                 let live = watch.live_tab.then_some(watch.live);
-                [
-                    Some(watch.feed),
-                    Some(watch.members),
-                    live,
-                    Some(watch.recent),
-                    Some(watch.full),
-                ]
+                [live, Some(watch.recent), Some(watch.full)]
             })
             .flatten()
+            .chain((!self.sweeps.is_empty()).then_some(now))
             .min()
-            .expect("a watch has times");
-        Next::At(earliest)
+            .map(|at| not_before(at, self.ready.max(blocked.innertube)));
+        let listing = (!self.listings.is_empty()).then(|| not_before(now, self.ready));
+        Next::At(
+            [feeds, innertube, listing]
+                .into_iter()
+                .flatten()
+                .min()
+                .expect("a watch has times"),
+        )
+    }
+
+    /// The Live tab poll that came due first. Every Live tab shares one interval, so it is also
+    /// the most overdue for it.
+    fn due_live(&self, now: Timestamp) -> Option<SourceId> {
+        self.watches
+            .iter()
+            .filter(|(_, watch)| watch.live_tab && watch.live <= now)
+            .min_by_key(|(_, watch)| watch.live)
+            .map(|(source, _)| source.clone())
+    }
+
+    /// The feed poll that came due first. Both feeds share [`FEED_EVERY`].
+    fn due_feed(&self, now: Timestamp) -> Option<(SourceId, Feed)> {
+        self.watches
+            .iter()
+            .flat_map(|(source, watch)| {
+                [
+                    (watch.feed, source, Feed::Uploads),
+                    (watch.members, source, Feed::Members),
+                ]
+            })
+            .filter(|(at, _, _)| *at <= now)
+            .min_by_key(|(at, _, _)| *at)
+            .map(|(_, source, feed)| (source.clone(), feed))
     }
 
     fn start_due_sweeps(&mut self, now: Timestamp) {
@@ -337,14 +416,19 @@ impl Schedule {
                     Poll::Feed(Feed::Members) => watch.members,
                 })
             }
-            Task::Sweep { .. } => self.sweep_waits.unwrap_or(now),
+            Task::Sweep { .. } | Task::Members { .. } => self.sweep_waits.unwrap_or(now),
         }
     }
 
     /// Records how `task` ended at `now`.
     pub fn finished(&mut self, task: &Task, outcome: Outcome, now: Timestamp) {
         if outcome != Outcome::Busy {
-            self.ready = Some(now + self.mode.spacing());
+            match task.context() {
+                Context::Rss => self.feed_ready = Some(now + feed_spacing(now)),
+                Context::Innertube | Context::SignedIn => {
+                    self.ready = Some(now + self.mode.spacing());
+                }
+            }
         }
         match task {
             Task::Poll { source, poll } => {
@@ -356,17 +440,16 @@ impl Schedule {
                     Poll::Live => watch.live = slot_after(source, mode.live_every(), now),
                     Poll::Feed(Feed::Uploads) => watch.feed = slot_after(source, FEED_EVERY, now),
                     Poll::Feed(Feed::Members) => {
-                        let every = match outcome {
-                            Outcome::Absent => ABSENT_EVERY,
-                            _ => FEED_EVERY,
-                        };
-                        watch.members = slot_after(source, every, now);
+                        watch.members = slot_after(source, FEED_EVERY, now);
                     }
                 }
-                if outcome == Outcome::Gap
-                    && !self.sweeps.iter().any(|(queued, _)| queued == source)
-                {
-                    self.sweeps.push_back((source.clone(), Sweep::Recent));
+                if outcome == Outcome::Gap {
+                    if !self.sweeps.iter().any(|(queued, _)| queued == source) {
+                        self.sweeps.push_back((source.clone(), Sweep::Recent));
+                    }
+                    if *poll == Poll::Feed(Feed::Members) {
+                        self.list_members(source);
+                    }
                 }
             }
             Task::Sweep { source, sweep } => {
@@ -376,6 +459,9 @@ impl Schedule {
                 }
                 self.sweeps
                     .retain(|queued| queued != &(source.clone(), *sweep));
+                if (outcome, *sweep) == (Outcome::Done, Sweep::Full) {
+                    self.list_members(source);
+                }
                 let Some(watch) = self.watches.get_mut(source) else {
                     return;
                 };
@@ -385,8 +471,35 @@ impl Schedule {
                     (_, Sweep::Recent) => watch.recent = now + SWEEP_RETRY,
                 }
             }
+            Task::Members { source } => {
+                self.sweep_waits = None;
+                match outcome {
+                    // A scan of the channel holds it. The listing waits a slot rather than spin.
+                    Outcome::Busy => self.ready = Some(now + self.mode.spacing()),
+                    Outcome::More => {}
+                    _ => self.listings.retain(|queued| queued != source),
+                }
+            }
         }
     }
+
+    /// Queues the signed-in listing of `source`'s members-only uploads.
+    fn list_members(&mut self, source: &SourceId) {
+        if !self.listings.contains(source) {
+            self.listings.push_back(source.clone());
+        }
+    }
+}
+
+/// The feed pacer's spacing after a request at `now`.
+fn feed_spacing(now: Timestamp) -> SignedDuration {
+    let jitter = fnv1a(&now.as_millisecond().to_le_bytes()) % 1000;
+    FEED_SPACING + SignedDuration::from_millis(i64::try_from(jitter).expect("below a second"))
+}
+
+/// `at`, or `gate` when that is later.
+fn not_before(at: Timestamp, gate: Option<Timestamp>) -> Timestamp {
+    gate.map_or(at, |gate| gate.max(at))
 }
 
 /// The first slot of `every` after `now`. Each source keeps a fixed phase, FNV-1a of its ID, and
@@ -411,401 +524,4 @@ fn slot_after(source: &SourceId, every: SignedDuration, now: Timestamp) -> Times
 }
 
 #[cfg(test)]
-mod tests {
-    use std::collections::HashMap;
-
-    use super::*;
-    use crate::youtube::Backoff;
-
-    fn start() -> Timestamp {
-        "2026-12-17T00:00:00Z".parse().unwrap()
-    }
-
-    fn channel(n: usize) -> (ChannelId, SourceId) {
-        let id = format!("00000000-0000-4000-8000-{n:012}").parse().unwrap();
-        (id, SourceId::youtube(format!("UC{n:022}")))
-    }
-
-    /// Runs the schedule against a fake clock until `end`, answering every task with `answer`,
-    /// and returns when each task ran.
-    fn simulate(
-        schedule: &mut Schedule,
-        backoff: &mut Backoff,
-        from: Timestamp,
-        end: Timestamp,
-        mut answer: impl FnMut(&Task, Timestamp) -> Outcome,
-    ) -> Vec<(Timestamp, Task)> {
-        let mut now = from;
-        let mut ran = Vec::new();
-        while now < end {
-            match schedule.next(now, backoff.until(now)) {
-                Next::Idle => break,
-                Next::At(at) => now = at,
-                Next::Run(task) => {
-                    let outcome = answer(&task, now);
-                    match outcome {
-                        Outcome::Throttled => {
-                            backoff.throttled(now);
-                        }
-                        Outcome::Busy => {}
-                        _ => backoff.succeeded(now),
-                    }
-                    schedule.finished(&task, outcome, now);
-                    ran.push((now, task));
-                }
-            }
-        }
-        ran
-    }
-
-    fn watched(count: usize, mode: Mode) -> Schedule {
-        let mut schedule = Schedule::new(mode);
-        for n in 0..count {
-            let (id, source) = channel(n);
-            schedule.watch(id, &source, true, Some(start()), None, start());
-        }
-        schedule
-    }
-
-    fn polls(ran: &[(Timestamp, Task)], kind: Poll) -> HashMap<SourceId, Vec<Timestamp>> {
-        let mut times: HashMap<_, Vec<_>> = HashMap::new();
-        for (at, task) in ran {
-            if let Task::Poll { source, poll } = task
-                && *poll == kind
-            {
-                times.entry(source.clone()).or_default().push(*at);
-            }
-        }
-        times
-    }
-
-    fn largest_gap(times: &[Timestamp]) -> SignedDuration {
-        times
-            .windows(2)
-            .map(|pair| pair[0].duration_until(pair[1]))
-            .max()
-            .unwrap()
-    }
-
-    fn per_hour(ran: &[(Timestamp, Task)], from: Timestamp) -> Vec<usize> {
-        let mut hours = vec![0; 24];
-        for (at, _) in ran {
-            let hour = from.duration_until(*at).as_hours();
-            if let Some(count) = usize::try_from(hour).ok().and_then(|h| hours.get_mut(h)) {
-                *count += 1;
-            }
-        }
-        hours
-    }
-
-    #[test]
-    fn channels_poll_at_full_rate_within_the_budget() {
-        // Most channels have no members feed, which costs one request a day.
-        for (mode, members, channels, live_gap, hourly) in [
-            (Mode::Foreground, false, 7, SignedDuration::from_mins(5), 16),
-            (Mode::Tray, false, 7, SignedDuration::from_mins(15), 8),
-            (Mode::Foreground, true, 5, SignedDuration::from_mins(5), 20),
-            (Mode::Tray, true, 4, SignedDuration::from_mins(15), 12),
-        ] {
-            let mut schedule = watched(channels, mode);
-            let end = start() + SignedDuration::from_hours(25);
-            let ran = simulate(
-                &mut schedule,
-                &mut Backoff::default(),
-                start(),
-                end,
-                |task, _| match task {
-                    Task::Poll {
-                        poll: Poll::Feed(Feed::Members),
-                        ..
-                    } if !members => Outcome::Absent,
-                    _ => Outcome::Done,
-                },
-            );
-            let label = format!("{mode:?} members={members}");
-            let slack = SignedDuration::from_secs(2 * JITTER_SECONDS)
-                + mode.spacing() * i32::try_from(channels).unwrap();
-            // The catch-up polls at launch take up to a third of the first hour in the tray.
-            let steady_gap = |times: &Vec<Timestamp>| {
-                let hour = start() + SignedDuration::from_hours(1);
-                let skip = times.iter().take_while(|at| **at < hour).count();
-                largest_gap(&times[skip.saturating_sub(1)..])
-            };
-            for times in polls(&ran, Poll::Live).values() {
-                assert!(steady_gap(times) <= live_gap + slack, "{label}");
-            }
-            for feed in [Feed::Uploads, Feed::Members] {
-                let feeds = polls(&ran, Poll::Feed(feed));
-                assert_eq!(feeds.len(), channels);
-                if feed == Feed::Members && !members {
-                    // At launch, then once a day.
-                    assert!(feeds.values().all(|times| times.len() == 2), "{label}");
-                    continue;
-                }
-                for times in feeds.values() {
-                    assert!(steady_gap(times) <= FEED_EVERY + slack, "{label}");
-                }
-            }
-            // Skip the first hour's catch-up, and the daily recent sweeps in the last.
-            let steady = &per_hour(&ran, start())[1..23];
-            // Each source also sweeps its recent items and polls an absent members feed once a
-            // day.
-            assert!(
-                steady
-                    .iter()
-                    .all(|&n| n <= channels * hourly + 2 * channels),
-                "{label} {steady:?}"
-            );
-            let budget = 3600 / mode.spacing().as_secs();
-            assert!(per_hour(&ran, start()).iter().all(|&n| n as i64 <= budget));
-        }
-    }
-
-    #[test]
-    fn more_channels_stretch_every_interval_evenly_under_the_cap() {
-        let mut schedule = watched(20, Mode::Foreground);
-        let end = start() + SignedDuration::from_hours(6);
-        let ran = simulate(
-            &mut schedule,
-            &mut Backoff::default(),
-            start(),
-            end,
-            |_, _| Outcome::Done,
-        );
-        assert!(per_hour(&ran, start()).iter().all(|&n| n <= 120));
-        let live = polls(&ran, Poll::Live);
-        let feed = polls(&ran, Poll::Feed(Feed::Uploads));
-        let members = polls(&ran, Poll::Feed(Feed::Members));
-        assert_eq!((live.len(), feed.len(), members.len()), (20, 20, 20));
-        let mean = |times: &Vec<Timestamp>| {
-            let steady: Vec<_> = times
-                .iter()
-                .filter(|at| **at >= start() + SignedDuration::from_hours(1))
-                .collect();
-            steady[0].duration_until(**steady.last().unwrap())
-                / i32::try_from(steady.len() - 1).unwrap()
-        };
-        // 20 channels need about 400 requests an hour against a cap of 120, so every interval
-        // stretches by about 3.3: the Live tab to about 17 minutes and each feed to about 50.
-        for times in live.values() {
-            let mean = mean(times);
-            assert!(
-                mean >= SignedDuration::from_mins(14) && mean <= SignedDuration::from_mins(20),
-                "{mean:?}"
-            );
-            assert!(largest_gap(times) <= SignedDuration::from_mins(25));
-        }
-        for times in feed.values().chain(members.values()) {
-            let mean = mean(times);
-            assert!(
-                mean >= SignedDuration::from_mins(40) && mean <= SignedDuration::from_mins(60),
-                "{mean:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn sweeps_get_a_share_of_the_pacer_when_polls_never_catch_up() {
-        let mut schedule = watched(20, Mode::Foreground);
-        let (id, source) = channel(20);
-        schedule.watch(id, &source, true, None, None, start());
-        let mut pages = 0;
-        let ran = simulate(
-            &mut schedule,
-            &mut Backoff::default(),
-            start(),
-            start() + SignedDuration::from_hours(2),
-            |task, _| match task {
-                Task::Sweep { .. } if pages < 30 => {
-                    pages += 1;
-                    Outcome::More
-                }
-                _ => Outcome::Done,
-            },
-        );
-        let sweeps = ran
-            .iter()
-            .filter(|(_, task)| matches!(task, Task::Sweep { .. }))
-            .count();
-        // About one page every 5 minutes in the foreground.
-        assert!(sweeps >= 20, "{sweeps}");
-        assert!(per_hour(&ran, start()).iter().all(|&n| n <= 120));
-    }
-
-    #[test]
-    fn a_failed_sweep_tries_again_within_the_hour() {
-        let mut schedule = Schedule::new(Mode::Foreground);
-        let (id, source) = channel(0);
-        schedule.watch(id, &source, true, None, None, start());
-        let mut failures = 1;
-        let ran = simulate(
-            &mut schedule,
-            &mut Backoff::default(),
-            start(),
-            start() + SignedDuration::from_hours(2),
-            |task, _| match task {
-                Task::Sweep { .. } if failures > 0 => {
-                    failures -= 1;
-                    Outcome::Failed
-                }
-                _ => Outcome::Done,
-            },
-        );
-        let sweeps: Vec<_> = ran
-            .iter()
-            .filter(|(_, task)| matches!(task, Task::Sweep { .. }))
-            .map(|(at, _)| *at)
-            .collect();
-        assert_eq!(sweeps.len(), 2);
-        assert!(sweeps[0].duration_until(sweeps[1]) <= SignedDuration::from_mins(61));
-    }
-
-    #[test]
-    fn sources_keep_distinct_phases() {
-        let mut phases: Vec<_> = (0..10)
-            .map(|n| slot_after(&channel(n).1, FEED_EVERY, start()).as_second() % 900)
-            .collect();
-        phases.sort_unstable();
-        let crowded = phases
-            .windows(2)
-            .filter(|pair| pair[1] - pair[0] < 5)
-            .count();
-        assert!(crowded <= 1, "{phases:?}");
-    }
-
-    #[test]
-    fn downtime_gets_one_catch_up_poll_per_source_and_nothing_is_replayed() {
-        let mut schedule = watched(3, Mode::Foreground);
-        let mut backoff = Backoff::default();
-        let hour = start() + SignedDuration::from_hours(1);
-        simulate(&mut schedule, &mut backoff, start(), hour, |_, _| {
-            Outcome::Done
-        });
-        // Asleep for two days, then awake for 5 minutes.
-        let wake = hour + SignedDuration::from_hours(48);
-        schedule.catch_up(wake);
-        let ran = simulate(
-            &mut schedule,
-            &mut backoff,
-            wake,
-            wake + SignedDuration::from_mins(5),
-            |_, _| Outcome::Done,
-        );
-        // Nine catch-up polls need four and a half minutes of pacing. A source's next slot can
-        // follow.
-        for kind in [
-            Poll::Live,
-            Poll::Feed(Feed::Uploads),
-            Poll::Feed(Feed::Members),
-        ] {
-            let times = polls(&ran, kind);
-            assert_eq!(times.len(), 3);
-            assert!(times.values().all(|times| (1..=2).contains(&times.len())));
-        }
-        // The overdue recent and full sweeps start once each.
-        let sweeps: Vec<_> = ran
-            .iter()
-            .filter_map(|(_, task)| match task {
-                Task::Sweep { sweep, .. } => Some(*sweep),
-                Task::Poll { .. } => None,
-            })
-            .collect();
-        assert!(sweeps.len() <= 3, "{sweeps:?}");
-    }
-
-    #[test]
-    fn throttling_backs_off_every_request_until_a_success() {
-        let mut schedule = watched(2, Mode::Foreground);
-        let mut backoff = Backoff::default();
-        let mut refusals = 3;
-        let ran = simulate(
-            &mut schedule,
-            &mut backoff,
-            start(),
-            start() + SignedDuration::from_hours(3),
-            |_, _| {
-                if refusals > 0 {
-                    refusals -= 1;
-                    Outcome::Throttled
-                } else {
-                    Outcome::Done
-                }
-            },
-        );
-        let times: Vec<_> = ran.iter().map(|(at, _)| *at).collect();
-        // Refused at 0, then 15 and 30 minutes of backoff, then requests resume.
-        assert_eq!(times[1], times[0] + SignedDuration::from_mins(15));
-        assert_eq!(times[2], times[1] + SignedDuration::from_mins(30));
-        assert!(times[3] >= times[2] + SignedDuration::from_hours(1));
-        assert_eq!(backoff, Backoff::default());
-        let mut capped = Backoff::default();
-        let until = (0..10).fold(start(), |_, _| capped.throttled(start()));
-        assert_eq!(until, start() + SignedDuration::from_hours(6));
-    }
-
-    #[test]
-    fn a_gap_in_the_feed_sweeps_once_and_a_channel_without_a_live_tab_skips_it() {
-        let mut schedule = Schedule::new(Mode::Foreground);
-        let (id, source) = channel(1);
-        schedule.watch(id, &source, false, Some(start()), None, start());
-        let mut first = true;
-        let ran = simulate(
-            &mut schedule,
-            &mut Backoff::default(),
-            start(),
-            start() + SignedDuration::from_hours(1),
-            |task, _| match task {
-                Task::Poll { .. } if std::mem::take(&mut first) => Outcome::Gap,
-                Task::Sweep { .. } => Outcome::Done,
-                Task::Poll { .. } => Outcome::Done,
-            },
-        );
-        assert!(polls(&ran, Poll::Live).is_empty());
-        // At once, then 4 slots of 15 minutes.
-        assert_eq!(polls(&ran, Poll::Feed(Feed::Uploads))[&source].len(), 5);
-        let sweeps: Vec<_> = ran
-            .iter()
-            .filter(|(_, task)| matches!(task, Task::Sweep { .. }))
-            .collect();
-        assert_eq!(sweeps.len(), 1);
-    }
-
-    #[test]
-    fn the_tray_switches_rates_and_a_source_without_a_full_scan_sweeps_first() {
-        let mut schedule = Schedule::new(Mode::Tray);
-        let (id, source) = channel(2);
-        schedule.watch(id, &source, true, None, None, start());
-        assert!(matches!(
-            schedule.next(start(), None),
-            Next::Run(Task::Poll { .. })
-        ));
-        let ran = simulate(
-            &mut schedule,
-            &mut Backoff::default(),
-            start(),
-            start() + SignedDuration::from_mins(20),
-            |task, _| match task {
-                Task::Sweep { .. } => Outcome::Busy,
-                Task::Poll { .. } => Outcome::Done,
-            },
-        );
-        assert!(ran.iter().any(|(_, task)| task
-            == &Task::Sweep {
-                source: source.clone(),
-                sweep: Sweep::Full
-            }));
-        let now = start() + SignedDuration::from_mins(20);
-        schedule.set_mode(Mode::Foreground, now);
-        let next_live = polls(
-            &simulate(
-                &mut schedule,
-                &mut Backoff::default(),
-                now,
-                now + SignedDuration::from_secs(5 * 60 + JITTER_SECONDS + 1),
-                |_, _| Outcome::Done,
-            ),
-            Poll::Live,
-        );
-        assert!(!next_live[&source].is_empty());
-    }
-}
+mod tests;

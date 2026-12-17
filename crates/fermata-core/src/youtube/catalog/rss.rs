@@ -23,7 +23,7 @@ pub(super) fn parse(body: &str, seen: Timestamp) -> Result<Listing, String> {
         .collect::<Result<_, _>>()?;
     Ok(Listing {
         observations,
-        next: None,
+        ..Listing::default()
     })
 }
 

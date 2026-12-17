@@ -605,3 +605,26 @@ fn refreshes_log_their_trigger_and_outcome_and_nothing_of_the_session() {
         assert!(!text.contains(secret), "{secret} in {text}");
     }
 }
+
+#[test]
+fn a_signed_in_request_acts_as_the_chosen_channel_and_none_is_sent_signed_out() {
+    for (chosen, page_id) in [(Some(brand()), Some("brand".to_owned())), (None, None)] {
+        let harness = Harness::new(Some((Source::Profile, chosen)));
+        harness.owner.start();
+        assert!(harness.owner.signed_in());
+        let (checks, loads) = (harness.youtube.checks().len(), harness.loads());
+        let answer = harness
+            .owner
+            .browse(serde_json::json!({ "browseId": "VLUUMOchannel" }));
+        assert!(matches!(answer, Answer::Http(200, _)));
+        assert_eq!(harness.youtube.checks()[checks..], [page_id]);
+
+        harness.owner.sign_out().unwrap();
+        assert!(!harness.owner.signed_in());
+        let answer = harness.owner.browse(serde_json::json!({}));
+        assert!(matches!(answer, Answer::SignedOut));
+        assert_eq!(harness.youtube.checks().len(), checks + 1);
+        // A page loaded at launch is fresh enough.
+        assert_eq!(harness.loads(), loads);
+    }
+}

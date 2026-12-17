@@ -7,6 +7,8 @@ use std::thread;
 
 use fermata_core::archive::{ChannelId, SourceId};
 use fermata_core::channels;
+use fermata_core::youtube::account::SignedOut;
+use fermata_core::youtube::catalog::members::SignedIn;
 use fermata_core::youtube::catalog::{Http, Page, Scan, ScanMode, Transport};
 use serde::Serialize;
 use specta::Type;
@@ -91,11 +93,13 @@ pub struct ChannelRuntime {
     discovery_requests: AtomicU32,
     /// Opens a transport for each manual scan.
     connect: Connect,
+    /// Lists members-only uploads after a full scan.
+    signed_in: Arc<SignedIn>,
 }
 
 impl Default for ChannelRuntime {
     fn default() -> Self {
-        Self::with_transport(Box::new(|| Box::new(Http::default())))
+        Self::new(Arc::new(SignedIn::new(Arc::new(SignedOut))))
     }
 }
 
@@ -113,12 +117,17 @@ struct ActiveScanState {
 }
 
 impl ChannelRuntime {
-    fn with_transport(connect: Connect) -> Self {
+    pub fn new(signed_in: Arc<SignedIn>) -> Self {
+        Self::with_transport(Box::new(|| Box::new(Http::default())), signed_in)
+    }
+
+    fn with_transport(connect: Connect, signed_in: Arc<SignedIn>) -> Self {
         Self {
             active: Mutex::default(),
             listeners: Mutex::default(),
             discovery_requests: AtomicU32::default(),
             connect,
+            signed_in,
         }
     }
 
@@ -362,6 +371,28 @@ impl Worker {
             lock(&library.workspace)
                 .mark_source_scanned(source, channels::now())
                 .map_err(error)?;
+            // A listing that fails leaves the scan complete.
+            if let Err(error) = self.runtime.signed_in.list(
+                channel_id,
+                source,
+                &library.archive,
+                &library.workspace,
+                channels::now,
+                |page| {
+                    self.runtime
+                        .discovery_requests
+                        .fetch_add(1, Ordering::Relaxed);
+                    pages += 1;
+                    self.runtime.emit(ScanEventDto::progress(
+                        channel_id,
+                        source.clone(),
+                        pages,
+                        page,
+                    ));
+                },
+            ) {
+                eprintln!("members_scan: {error}");
+            }
         }
         Ok(())
     }
@@ -372,7 +403,7 @@ mod tests {
     use super::*;
     use crate::channels::{
         detail,
-        tests::{open, registered},
+        tests::{MEMBERS_ONLY, Member, open, registered},
     };
     use fermata_core::youtube::catalog::{self, Request, TransportError};
     use serde_json::Value;
@@ -549,9 +580,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let library = open(&dir);
         let summary = registered(&library);
-        let runtime = Arc::new(ChannelRuntime::with_transport(Box::new(|| {
-            Box::new(OnFeed(|_: &str| {}))
-        })));
+        let runtime = Arc::new(ChannelRuntime::with_transport(
+            Box::new(|| Box::new(OnFeed(|_: &str| {}))),
+            Arc::new(SignedIn::new(Arc::new(SignedOut))),
+        ));
         let events = observe(&runtime);
         let claim = runtime.claim(&library, summary.id).unwrap();
         assert!(runtime.claim(&library, summary.id).is_none());
@@ -572,5 +604,50 @@ mod tests {
         }
         drop(runtime.claim(&library, summary.id).unwrap());
         assert!(runtime.status(false, 0).active.is_empty());
+    }
+
+    #[test]
+    fn only_a_full_scan_lists_the_members_only_uploads_the_account_can_see() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = open(&dir);
+        let summary = registered(&library);
+        let member = Arc::new(Member::default());
+        let runtime = Arc::new(ChannelRuntime::with_transport(
+            Box::new(|| Box::new(OnFeed(|_: &str| {}))),
+            Arc::new(SignedIn::new(member.clone())),
+        ));
+        let events = observe(&runtime);
+        for refresh in [Refresh::Full, Refresh::Manual] {
+            let worker = runtime
+                .reserve(summary.id, summary.sources.clone(), refresh)
+                .unwrap();
+            worker.run(&library, &mut OnFeed(|_: &str| {}));
+        }
+        // Both pages of the playlist, once.
+        assert_eq!(member.requests.load(Ordering::Relaxed), 2);
+        let archive = lock(&library.archive);
+        for video in MEMBERS_ONLY {
+            assert!(
+                archive
+                    .catalog()
+                    .item_by_source(&SourceId::youtube(video))
+                    .is_some(),
+                "{video}"
+            );
+        }
+        let states: Vec<_> = events
+            .try_iter()
+            .map(|event| event["state"].as_str().unwrap().to_owned())
+            .collect();
+        // The feeds, the three tabs, and the two playlist pages, then a recent scan.
+        let full = states.iter().position(|state| state == "finished").unwrap();
+        assert_eq!(
+            states[..full]
+                .iter()
+                .filter(|state| *state == "progress")
+                .count(),
+            7
+        );
+        assert_eq!(runtime.status(false, 0).discovery_requests, 7 + 5);
     }
 }

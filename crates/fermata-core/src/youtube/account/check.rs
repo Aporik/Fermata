@@ -5,8 +5,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 use sha1::{Digest, Sha1};
 
-use super::Jar;
-use crate::youtube::http::{CLIENT, CLIENT_VERSION};
+use super::{Answer, Jar};
+use crate::youtube::http::{BROWSE, CLIENT, CLIENT_VERSION};
 
 const ORIGIN: &str = "https://www.youtube.com";
 const ACCOUNT_MENU: &str =
@@ -83,6 +83,19 @@ pub fn check(jar: &Jar, page_id: Option<&str>, client: &impl Client) -> Verdict 
         },
         _ => Verdict::Unknown,
     }
+}
+
+/// Sends one InnerTube `browse` request with `body`, acting as the brand channel `page_id` when
+/// given.
+pub fn browse(jar: &Jar, page_id: Option<&str>, body: Value, client: &impl Client) -> Answer {
+    let Some(request) = request(BROWSE, jar, page_id, body) else {
+        return Answer::SignedOut;
+    };
+    client
+        .send(request)
+        .map_or(Answer::Unreachable, |(status, body)| {
+            Answer::Http(status, body)
+        })
 }
 
 /// The channels the account switcher offers, or `None` when YouTube did not list them.
