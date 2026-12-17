@@ -52,7 +52,7 @@ R1, R2, and R3 follow the preservation priority. R4 needs the catalog and subscr
 
 ## Open decisions
 
-- Before R4, decide whether following a playlist can trigger downloads for other channels.
+- Before R4, approve the [proposed decisions](fourth-release.md#proposed-decisions), including whether following a playlist can save videos of other channels.
 
 ## Evidence to gather before expanding scope
 
