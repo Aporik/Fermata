@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::watch::Watch;
 use super::{Defect, Range, Reason, Verdict};
-use crate::archive::{ItemId, Origin, Span, VersionId};
+use crate::archive::{DefectKind, ItemId, Origin, Span, VersionId};
 
 /// A version that promotion saves after the broadcast ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -123,13 +123,13 @@ pub enum Plan {
         map: Vec<Span>,
     },
     /// `keep` becomes the representative, `candidate` takes `map`, and `reduce` is cut to
-    /// excerpts of the broadcast `ranges` before it goes to the trash as excerpted.
+    /// excerpts of what `keep` lacks before it goes to the trash as excerpted.
     Excerpt {
         keep: VersionId,
         reduce: Vec<VersionId>,
         candidate: VersionId,
         map: Vec<Span>,
-        ranges: Vec<Range>,
+        lacks: Vec<Lack>,
     },
     /// `candidate` takes `map`, and both stay whole.
     Keep {
@@ -137,6 +137,25 @@ pub enum Plan {
         map: Vec<Span>,
         why: Option<String>,
     },
+}
+
+/// A broadcast range that the kept representative lacks, cut from the versions it reduces.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Lack {
+    pub defect: DefectKind,
+    pub start: f64,
+    pub end: f64,
+    /// Only the sound is cut, as the representative's picture runs on across the range.
+    pub sound: bool,
+}
+
+impl Lack {
+    pub fn range(self) -> Range {
+        Range {
+            start: self.start,
+            end: self.end,
+        }
+    }
 }
 
 /// A check whose outcome is being applied.
@@ -177,6 +196,14 @@ impl Failures {
     }
 }
 
+/// The representative's picture, measured once it became the representative.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Height {
+    pub version: VersionId,
+    /// The shorter side of its video in pixels. `None` for sound alone.
+    pub pixels: Option<u32>,
+}
+
 /// One live item's promotion, from the end of its broadcast until it settles.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Progress {
@@ -198,6 +225,13 @@ pub struct Progress {
     pub settled: Option<Settled>,
     /// A chat replay job was queued after the watch page listed the replay chat.
     pub chat: bool,
+    /// `None` until measured, or when it could not be read.
+    #[serde(default)]
+    pub height: Option<Height>,
+    /// The best height the processed VOD's watch page listed last, while it was lower than the
+    /// representative's, so its save waits for a higher one until [`super::watch::WATCH_WINDOW`].
+    #[serde(default)]
+    pub lower: Option<u32>,
 }
 
 impl Progress {
@@ -215,6 +249,8 @@ impl Progress {
             settle: None,
             settled: None,
             chat: false,
+            height: None,
+            lower: None,
         }
     }
 

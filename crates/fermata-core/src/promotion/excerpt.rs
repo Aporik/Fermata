@@ -2,8 +2,9 @@
 //! the source's encoding.
 //!
 //! A video cut starts at the last keyframe at or before its range and ends at the first keyframe
-//! at or after it, so it plays from its first frame and loses nothing at either edge. An audio
-//! cut keeps its range, since every audio packet starts cleanly.
+//! at or after it, so it plays from its first frame and loses nothing at either edge. A cut of
+//! sound starts where a seek to its range lands, which in a video is that keyframe, and ends with
+//! the packet that holds the range's end.
 
 use std::path::Path;
 use std::process::Stdio;
@@ -64,6 +65,7 @@ pub(crate) fn slice(map: &[Span], start: f64, end: Option<f64>) -> Vec<Span> {
                 at: round(from - start),
                 broadcast: round(span.broadcast + from - span.at),
                 length: round(to - from),
+                estimated: span.estimated,
             })
         })
         .collect()
@@ -74,11 +76,13 @@ fn round(seconds: f64) -> f64 {
 }
 
 impl Comparator {
-    /// Where to cut `range` of `source`.
+    /// Where to cut `range` of `source`, whose media is `kind`, keeping only its sound when
+    /// `sound` says.
     pub(crate) fn cut_for(
         &self,
         source: &Path,
         kind: MediaKind,
+        sound: bool,
         range: Range,
     ) -> Result<Cut, String> {
         if kind == MediaKind::Audio {
@@ -93,7 +97,12 @@ impl Comparator {
             .find(|&&at| at <= range.start)
             .copied()
             .unwrap_or(0.0);
-        let end = keyframes.iter().find(|&&at| at >= range.end).copied();
+        // A seek lands on the video's keyframe even when only the sound is copied.
+        let end = if sound {
+            Some(range.end)
+        } else {
+            keyframes.iter().find(|&&at| at >= range.end).copied()
+        };
         Ok(Cut { start, end })
     }
 
@@ -156,8 +165,42 @@ impl Comparator {
             .collect())
     }
 
-    /// Copies `cut` of `source` to `target` without re-encoding.
-    pub(crate) fn excerpt(&self, source: &Path, cut: &Cut, target: &Path) -> Result<(), String> {
+    /// The shorter side of `source`'s video in pixels. `None` when it holds sound alone.
+    pub(crate) fn height(&self, source: &Path) -> Result<Option<u32>, String> {
+        let mut probe = command(&self.ffprobe);
+        probe
+            .args(["-v", "error", "-select_streams", "v:0"])
+            .args(["-show_entries", "stream=width,height", "-of", "csv=p=0"])
+            .arg(source)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let output = Process::output(probe).map_err(|error| error.to_string())?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        let Some(line) = text.lines().map(str::trim).find(|line| !line.is_empty()) else {
+            return Ok(None);
+        };
+        let sides: Option<Vec<u32>> = (line.split(',').take(2))
+            .map(|side| side.trim().parse().ok())
+            .collect();
+        match sides.as_deref() {
+            Some(&[width, height]) => Ok(Some(width.min(height))),
+            _ => Err(format!("ffprobe gave no size: {line}")),
+        }
+    }
+
+    /// Copies `cut` of `source` to `target` without re-encoding, only its sound when `kind` is
+    /// audio.
+    pub(crate) fn excerpt(
+        &self,
+        source: &Path,
+        cut: &Cut,
+        kind: MediaKind,
+        target: &Path,
+    ) -> Result<(), String> {
         let mut copy = command(&self.ffmpeg);
         copy.args(["-nostdin", "-hide_banner", "-loglevel", "error"]);
         if cut.start > 0.0 {
@@ -168,7 +211,12 @@ impl Comparator {
         if let Some(end) = cut.end {
             copy.args(["-t", &format!("{:.3}", end - cut.start)]);
         }
-        copy.args(["-map", "0:v?", "-map", "0:a?", "-c", "copy"])
+        if kind == MediaKind::Audio {
+            copy.args(["-map", "0:a"]);
+        } else {
+            copy.args(["-map", "0:v?", "-map", "0:a?"]);
+        }
+        copy.args(["-c", "copy"])
             .args(["-avoid_negative_ts", "make_zero", "-f", "matroska", "-y"])
             .arg(target)
             .stdin(Stdio::null())

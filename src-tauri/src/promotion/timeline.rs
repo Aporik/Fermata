@@ -150,10 +150,9 @@ pub fn bar(
     })
 }
 
-/// Whether a map measured where this span falls rather than estimating it. Maps mark no
-/// estimates, so every span of a placed version counts as measured.
-fn is_measured(_span: &Span) -> bool {
-    true
+/// Whether a map measured where this span falls rather than estimating it.
+fn is_measured(span: &Span) -> bool {
+    !span.estimated
 }
 
 /// Where `version` sits confidently: its measured spans, unless the latest comparison that
@@ -266,12 +265,14 @@ mod tests {
             id: id(n),
             kind: MediaKind::Video,
             origin,
+            defect: None,
             map: (map.iter())
                 .scan(0.0, |at, &(start, end)| {
                     let span = Span {
                         at: *at,
                         broadcast: start,
                         length: end - start,
+                        estimated: false,
                     };
                     *at += end - start;
                     Some(span)
@@ -489,7 +490,7 @@ mod tests {
                 reduce: vec![id(1)],
                 candidate: id(2),
                 map: Vec::new(),
-                ranges: Vec::new(),
+                lacks: Vec::new(),
             },
         };
         let versions = Versions {
@@ -507,6 +508,58 @@ mod tests {
             ]
         );
         assert!(bar.unplaced.is_empty());
+    }
+
+    #[test]
+    fn estimated_spans_follow_the_end() {
+        let cut = Defect {
+            kind: DefectKind::Cut,
+            start: 1000.0,
+            end: 1200.0,
+        };
+        let mut vod_check = check(2, 1, Verdict::Defects, &[cut]);
+        vod_check.outcome = Some(Outcome::Excerpted {
+            kept: id(2),
+            discarded: vec![id(1)],
+            excerpts: vec![id(3)],
+        });
+        // The VOD matched sound only up to 2000. Past it, its map estimates the clock.
+        let mut vod = version(
+            2,
+            Origin::Vod,
+            &[(0.0, 1000.0), (1200.0, 2000.0), (2000.0, 3600.0)],
+        );
+        vod.map[2].estimated = true;
+        let mut excerpt = version(3, Origin::Excerpt, &[(998.0, 1202.0), (1202.0, 1250.0)]);
+        excerpt.map[1].estimated = true;
+        let trash = [Trashed {
+            version: version(1, Origin::Recording, &[(0.0, 1500.0)]),
+            reason: fermata_core::archive::Reason::Excerpted,
+            at: jiff::Timestamp::UNIX_EPOCH,
+        }];
+        let bar = bar_of(&[vod, excerpt], 2, &trash, &[vod_check]).unwrap();
+        assert_eq!(bar.end, 2000.0);
+        assert_eq!(
+            bar.placed,
+            [
+                segment(Vod, 0.0, 998.0),
+                segment(Recording, 998.0, 1202.0),
+                segment(Vod, 1202.0, 2000.0),
+            ]
+        );
+        assert_eq!(
+            bar.unplaced,
+            [
+                UnplacedDto {
+                    source: Vod,
+                    length: 1600.0,
+                },
+                UnplacedDto {
+                    source: Recording,
+                    length: 48.0,
+                },
+            ]
+        );
     }
 
     #[test]

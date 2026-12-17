@@ -601,6 +601,8 @@ pub enum Promotion {
         /// What the page said, when it was read.
         watch: Option<Watch>,
         chat_replay: bool,
+        /// The shorter side of the largest video format it listed.
+        height: Option<u32>,
         /// When the page is read next.
         next: Option<Timestamp>,
         backoff_until: Option<Timestamp>,

@@ -13,7 +13,7 @@ use super::synth::{Encoding, Sound, encode, render};
 use super::{Piece, assemble, comparator, ffmpeg};
 use crate::MediaKind;
 use crate::archive::{
-    self, Archive, Channel, Download, Item, ItemId, Live, Origin, SourceId, Span, Step,
+    self, Archive, Channel, DefectKind, Download, Item, ItemId, Live, Origin, SourceId, Span, Step,
 };
 use crate::diagnostics;
 use crate::import::Cancel;
@@ -41,17 +41,22 @@ const SHOW: &[(Sound, f64)] = &[
 const RECORDING: Encoding = Encoding {
     codec: "aac",
     bitrate: "64k",
-    video: true,
+    video: Some(36),
 };
 const REPLAY: Encoding = Encoding {
     codec: "aac",
     bitrate: "128k",
-    video: true,
+    video: Some(36),
 };
 const VOD: Encoding = Encoding {
     codec: "libopus",
     bitrate: "96k",
-    video: true,
+    video: Some(36),
+};
+/// The VOD as YouTube first serves it after processing, at a lower height than the recording.
+const LOW_VOD: Encoding = Encoding {
+    video: Some(18),
+    ..VOD
 };
 /// The archive starts 1.5 seconds before the broadcast clock.
 const LEAD: Piece = Piece::Lead(1.5);
@@ -109,7 +114,12 @@ impl Fixture {
     /// A provisional live item whose recording takes `pieces` of the show, watched since its
     /// broadcast ended.
     fn new(pieces: &[Piece]) -> Self {
-        let fixture = Self::handed_off(pieces);
+        Self::of(SHOW, pieces)
+    }
+
+    /// As [`Self::new`], of the broadcast `show`.
+    fn of(show: &[(Sound, f64)], pieces: &[Piece]) -> Self {
+        let fixture = Self::handed_off_of(show, pieces);
         let progress = {
             let archive = lock(&fixture.archive);
             let mut workspace = lock(&fixture.workspace);
@@ -128,6 +138,10 @@ impl Fixture {
 
     /// The item as P18 hands it off: provisional, with a mapped recording, and not watched yet.
     fn handed_off(pieces: &[Piece]) -> Self {
+        Self::handed_off_of(SHOW, pieces)
+    }
+
+    fn handed_off_of(show: &[(Sound, f64)], pieces: &[Piece]) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let mut archive = Archive::create(dir.path().join("archive")).unwrap();
         let mut workspace = Workspace::open(dir.path().join("workspace.db")).unwrap();
@@ -138,7 +152,7 @@ impl Fixture {
         let _ = archive
             .create_item(channel.id(), &item, None, &[], &mut workspace)
             .unwrap();
-        let broadcast = render(SHOW);
+        let broadcast = render(show);
         let (sound, map) = assemble(pieces, &broadcast);
         let mut staged = archive
             .stage_media(MediaKind::Video, Origin::Recording)
@@ -177,8 +191,23 @@ impl Fixture {
 
     /// Reads the watch page as `watch` at `at`, and returns the purposes of the jobs it queued.
     fn see(&self, watch: Watch, chat_replay: bool, at: Timestamp) -> Vec<Purpose> {
+        self.see_listing(watch, chat_replay, None, at)
+    }
+
+    /// As [`Self::see`], with a page that lists video formats up to `height`.
+    fn see_listing(
+        &self,
+        watch: Watch,
+        chat_replay: bool,
+        height: Option<u32>,
+        at: Timestamp,
+    ) -> Vec<Purpose> {
         let archive = lock(&self.archive);
-        let probe = Probe { watch, chat_replay };
+        let probe = Probe {
+            watch,
+            chat_replay,
+            height,
+        };
         let observed = observe(
             &archive,
             &mut lock(&self.workspace),
@@ -226,6 +255,24 @@ impl Fixture {
         (self.record().trash().iter())
             .map(|trashed| (trashed.version.origin, trashed.reason))
             .collect()
+    }
+
+    fn excerpts(&self) -> Vec<archive::Version> {
+        (self.record().versions().iter())
+            .filter(|version| version.origin == Origin::Excerpt)
+            .cloned()
+            .collect()
+    }
+
+    /// Measures the representative's picture, as the first job after the hand-off does.
+    fn measure(&self) -> Option<u32> {
+        assert_eq!(self.run(), queue::Outcome::Done);
+        let height = self.progress().height.unwrap();
+        assert_eq!(
+            Some(height.version),
+            self.record().representative().map(|v| v.id)
+        );
+        height.pixels
     }
 
     fn representative(&self) -> Origin {
@@ -287,6 +334,10 @@ impl Fixture {
             );
         }
     }
+}
+
+fn broadcast_end(map: &[Span]) -> f64 {
+    map.last().map_or(0.0, |span| span.broadcast + span.length)
 }
 
 fn decode(path: &Path) -> Track {
@@ -383,6 +434,18 @@ fn a_muted_vod_stays_with_an_excerpt_of_the_partial_recording() {
     let excerpt = (record.versions().iter())
         .find(|version| version.origin == Origin::Excerpt)
         .unwrap();
+    // The VOD runs on across the mute, so only the recording's sound is kept there.
+    assert_eq!(excerpt.kind, MediaKind::Audio);
+    assert_eq!(excerpt.defect, Some(DefectKind::Silence));
+    assert!(
+        fixture
+            .path(&excerpt.file_name())
+            .ends_with(format!("{}.mka", excerpt.id))
+    );
+    assert_eq!(
+        comparator().height(&fixture.path(&excerpt.file_name())),
+        Ok(None)
+    );
     let start = excerpt.map[0].broadcast;
     let end = excerpt
         .map
@@ -390,7 +453,7 @@ fn a_muted_vod_stays_with_an_excerpt_of_the_partial_recording() {
         .map(|span| span.broadcast + span.length)
         .unwrap();
     assert!(start <= 150.0 && end >= 180.0, "{start}..{end}");
-    // Keyframes are 6 seconds apart, and the excerpt holds no more than it must.
+    // The excerpt holds no more than it must.
     assert!(start >= 140.0 && end <= 190.0, "{start}..{end}");
     // The excerpt's sound is where its map says.
     let recording = &record.trash()[0].version;
@@ -416,7 +479,8 @@ fn a_muted_vod_stays_with_an_excerpt_of_the_partial_recording() {
 }
 
 #[test]
-fn a_cut_vod_goes_to_the_trash_when_the_recording_holds_all_of_it() {
+fn a_studio_cut_vod_is_kept_with_a_video_excerpt_of_the_cut() {
+    // Cut in Studio's editor, so the VOD covers less than the recording.
     let mut fixture = Fixture::new(&[Take(0.0, 320.0)]);
     fixture.later(
         Stage::Vod,
@@ -427,9 +491,31 @@ fn a_cut_vod_goes_to_the_trash_when_the_recording_holds_all_of_it() {
     assert_eq!(fixture.run(), queue::Outcome::Done);
     let check = &fixture.progress().checks[0];
     assert_eq!(check.verdict, Verdict::Defects);
-    assert_eq!(fixture.representative(), Origin::Recording);
-    assert_eq!(fixture.trashed(), [(Origin::Vod, archive::Reason::Covered)]);
-    assert!(fixture.record().versions()[0].map.len() == 1);
+    assert_eq!(fixture.representative(), Origin::Vod);
+    assert_eq!(
+        fixture.trashed(),
+        [(Origin::Recording, archive::Reason::Excerpted)]
+    );
+    let excerpts = fixture.excerpts();
+    assert_eq!(excerpts.len(), 1, "{excerpts:?}");
+    let excerpt = &excerpts[0];
+    assert_eq!(excerpt.kind, MediaKind::Video);
+    assert_eq!(excerpt.defect, Some(DefectKind::Cut));
+    let (start, end) = (excerpt.map[0].broadcast, broadcast_end(&excerpt.map));
+    // Keyframes are 6 seconds apart.
+    assert!(start <= 100.0 && end >= 130.0, "{start}..{end}");
+    assert!(start >= 90.0 && end <= 140.0, "{start}..{end}");
+    // The VOD's map jumps over the cut where its sound placed both sides.
+    let vod = fixture.record().representative().unwrap().clone();
+    let measured: Vec<_> = vod.map.iter().filter(|span| !span.estimated).collect();
+    assert!(
+        measured.windows(2).any(|pair| {
+            let jump = pair[1].broadcast - (pair[0].broadcast + pair[0].length);
+            (pair[1].at - (pair[0].at + pair[0].length)).abs() < 1.0 && (jump - 30.0).abs() < 1.5
+        }),
+        "{:?}",
+        vod.map
+    );
     assert_eq!(fixture.settled(), SettleReason::VodCompared);
     fixture.assert_nothing_lost();
 }
@@ -688,36 +774,34 @@ fn a_dropout_in_the_recording_does_not_misplace_a_whole_vod() {
         );
         assert_eq!(fixture.origins(), [Origin::Vod]);
         let vod = fixture.record().versions()[0].clone();
-        assert!(vod.map.len() == 1 && (vod.map[0].at - vod.map[0].broadcast - 1.5).abs() < 0.5);
+        let measured: Vec<_> = vod.map.iter().filter(|span| !span.estimated).collect();
+        assert!(
+            measured.len() == 1 && (measured[0].at - measured[0].broadcast - 1.5).abs() < 0.5,
+            "{:?}",
+            vod.map
+        );
         fixture.assert_nothing_lost();
     }
 }
 
 #[test]
-fn sound_only_the_losing_vod_holds_over_a_dropout_is_excerpted() {
+fn a_vod_missing_its_end_is_kept_with_the_recordings_end() {
     // The recording lost its sound from 20 to 50, and the VOD ends at 250.
     let mut fixture = Fixture::new(&[Take(0.0, 20.0), Mute(20.0, 50.0), Take(50.0, 320.0)]);
     fixture.later(Stage::Vod, &[LEAD, Take(0.0, 250.0)], VOD);
     let _ = fixture.see(Watch::Processed, false, fixture.after(5));
     assert_eq!(fixture.run(), queue::Outcome::Done);
-    assert_eq!(fixture.representative(), Origin::Recording);
-    assert_eq!(fixture.origins(), [Origin::Excerpt, Origin::Recording]);
+    assert_eq!(fixture.representative(), Origin::Vod);
     assert_eq!(
         fixture.trashed(),
-        [(Origin::Vod, archive::Reason::Excerpted)]
+        [(Origin::Recording, archive::Reason::Excerpted)]
     );
-    let record = fixture.record();
-    let excerpt = (record.versions().iter())
-        .find(|version| version.origin == Origin::Excerpt)
-        .unwrap();
-    let start = excerpt.map[0].broadcast;
-    let end = (excerpt.map.last())
-        .map(|span| span.broadcast + span.length)
-        .unwrap();
-    assert!(
-        start <= 20.0 && end >= 50.0 && end - start < 50.0,
-        "{start}..{end}"
-    );
+    let excerpts = fixture.excerpts();
+    assert_eq!(excerpts.len(), 1, "{excerpts:?}");
+    assert_eq!(excerpts[0].defect, Some(DefectKind::MissingEnd));
+    assert_eq!(excerpts[0].kind, MediaKind::Video);
+    let start = excerpts[0].map[0].broadcast;
+    assert!((240.0..=250.0).contains(&start), "{:?}", excerpts[0].map);
     fixture.assert_nothing_lost();
 }
 
@@ -841,23 +925,21 @@ fn an_excerpt_map_says_where_its_sound_is() {
         at: 0.0,
         broadcast: 0.0,
         length: 320.0,
+        estimated: false,
     }];
-    for (encoding, kind) in [
+    // The source, its media, and whether only its sound is cut.
+    for (encoding, kind, sound) in [
         (
             Encoding {
-                video: false,
+                video: None,
                 ..RECORDING
             },
             MediaKind::Audio,
+            false,
         ),
-        (
-            Encoding {
-                video: false,
-                ..VOD
-            },
-            MediaKind::Audio,
-        ),
-        (RECORDING, MediaKind::Video),
+        (Encoding { video: None, ..VOD }, MediaKind::Audio, false),
+        (RECORDING, MediaKind::Video, false),
+        (RECORDING, MediaKind::Video, true),
     ] {
         let source = dir.path().join(format!("{}-{kind:?}.mkv", encoding.codec));
         encode(&ffmpeg(), &broadcast, encoding, &source);
@@ -866,10 +948,17 @@ fn an_excerpt_map_says_where_its_sound_is() {
                 start,
                 end: start + 40.0,
             };
-            let cut = comparator().cut_for(&source, kind, range).unwrap();
+            let cut = comparator().cut_for(&source, kind, sound, range).unwrap();
             assert!(cut.start <= start, "{cut:?}");
-            let target = dir.path().join(format!("{start}.mkv"));
-            comparator().excerpt(&source, &cut, &target).unwrap();
+            let target = dir.path().join(format!("{start}-{sound}.mkv"));
+            let copied = if sound { MediaKind::Audio } else { kind };
+            comparator()
+                .excerpt(&source, &cut, copied, &target)
+                .unwrap();
+            assert_eq!(
+                comparator().height(&target).unwrap().is_none(),
+                copied == MediaKind::Audio
+            );
             let parts = [Part {
                 path: &source,
                 map: &whole,
@@ -878,7 +967,7 @@ fn an_excerpt_map_says_where_its_sound_is() {
             let found = aligned.map[0].broadcast - aligned.map[0].at;
             assert!(
                 (found - cut.start).abs() < 0.5,
-                "{} {kind:?} at {start}: cut {cut:?}, sound at {found}",
+                "{} {kind:?} {sound} at {start}: cut {cut:?}, sound at {found}",
                 encoding.codec
             );
         }
@@ -892,6 +981,8 @@ fn the_first_run_of_a_handed_off_job_begins_watching() {
     assert_eq!(fixture.run(), queue::Outcome::Done);
     let progress = fixture.progress();
     assert!(progress.ended >= before && progress.probe == Some(progress.ended));
+    // It measured the recording's picture, so a lower VOD's save can wait.
+    assert_eq!(progress.height.and_then(|height| height.pixels), Some(36));
     assert!(matches!(
         lock(&fixture.events)[..],
         [diagnostics::Promotion::Begin { .. }]
@@ -912,4 +1003,191 @@ fn the_first_run_of_a_handed_off_job_begins_watching() {
         queue::Outcome::Done
     );
     assert!(lock(&fixture.workspace).promotion(other).unwrap().is_none());
+}
+
+#[test]
+fn a_vod_listed_lower_waits_for_one_as_high_as_the_recording() {
+    let whole = [Take(0.0, 320.0)];
+    let mut fixture = Fixture::new(&whole);
+    fixture.later(Stage::Vod, &[LEAD, Take(0.0, 320.0)], VOD);
+    assert_eq!(fixture.measure(), Some(36));
+    // Right after processing the page lists only a lower rendition.
+    assert_eq!(
+        fixture.see_listing(Watch::Processed, false, Some(18), fixture.after(30)),
+        []
+    );
+    let progress = fixture.progress();
+    assert_eq!((progress.lower, progress.save), (Some(18), None));
+    assert_eq!(progress.probe, Some(fixture.after(35)));
+    assert_eq!(
+        fixture.see_listing(Watch::Processed, false, Some(36), fixture.after(240)),
+        [Purpose::Promote]
+    );
+    assert_eq!(fixture.progress().lower, None);
+    assert_eq!(fixture.run(), queue::Outcome::Done);
+    assert_eq!(fixture.origins(), [Origin::Vod]);
+    assert_eq!(
+        fixture.trashed(),
+        [(Origin::Recording, archive::Reason::Covered)]
+    );
+    assert_eq!(fixture.settled(), SettleReason::VodCompared);
+    fixture.assert_nothing_lost();
+}
+
+#[test]
+fn a_vod_still_lower_at_the_deadline_leaves_the_recording_representative() {
+    // The recorder joined 100 seconds late and lost its sound from 150 to 180.
+    let mut fixture = Fixture::new(&[Take(100.0, 150.0), Mute(150.0, 180.0), Take(180.0, 320.0)]);
+    fixture.later(Stage::Vod, &[LEAD, Take(0.0, 320.0)], LOW_VOD);
+    assert_eq!(fixture.measure(), Some(36));
+    let last = fixture.ended + WATCH_WINDOW;
+    for at in [fixture.after(30), last - SignedDuration::from_mins(30)] {
+        assert_eq!(
+            fixture.see_listing(Watch::Processed, false, Some(18), at),
+            []
+        );
+        assert!(fixture.progress().probe.is_some());
+    }
+    // The last read of the window saves it anyway, for what only it holds.
+    assert_eq!(
+        fixture.see_listing(Watch::Processed, false, Some(18), last),
+        [Purpose::Promote]
+    );
+    assert_eq!(fixture.run(), queue::Outcome::Done);
+    assert_eq!(fixture.representative(), Origin::Recording);
+    assert_eq!(
+        fixture.trashed(),
+        [(Origin::Vod, archive::Reason::Excerpted)]
+    );
+    let excerpts = fixture.excerpts();
+    let of = |defect| {
+        (excerpts.iter())
+            .find(|excerpt| excerpt.defect == Some(defect))
+            .unwrap_or_else(|| panic!("no {defect:?} excerpt in {excerpts:?}"))
+    };
+    let start = of(DefectKind::MissingStart);
+    assert_eq!(start.kind, MediaKind::Video);
+    assert!(broadcast_end(&start.map) >= 100.0, "{:?}", start.map);
+    // A recording's map does not show that its picture ran on across its dropout.
+    let dropout = of(DefectKind::Silence);
+    assert_eq!(dropout.kind, MediaKind::Video);
+    assert!(
+        dropout.map[0].broadcast <= 150.0 && broadcast_end(&dropout.map) >= 180.0,
+        "{:?}",
+        dropout.map
+    );
+    assert_eq!(fixture.settled(), SettleReason::VodCompared);
+    fixture.assert_nothing_lost();
+}
+
+#[test]
+fn a_lower_vod_with_talk_before_the_clock_stays_whole() {
+    let mut fixture = Fixture::new(&[Take(0.0, 320.0)]);
+    let vod = [Other(&[(Talk(9), 8.0)]), LEAD, Take(0.0, 320.0)];
+    fixture.later(Stage::Vod, &vod, LOW_VOD);
+    assert_eq!(fixture.measure(), Some(36));
+    let last = fixture.ended + WATCH_WINDOW;
+    assert_eq!(
+        fixture.see_listing(Watch::Processed, false, Some(18), last),
+        [Purpose::Promote]
+    );
+    assert_eq!(fixture.run(), queue::Outcome::Done);
+    // Only the VOD holds the talk before the broadcast clock, which no map places.
+    assert_eq!(fixture.origins(), [Origin::Recording, Origin::Vod]);
+    assert_eq!(fixture.representative(), Origin::Recording);
+    assert!(fixture.trashed().is_empty());
+    assert!(matches!(
+        fixture.progress().checks[0].outcome,
+        Some(Outcome::KeptBoth { why: Some(_), .. })
+    ));
+}
+
+#[test]
+fn a_replay_kept_whole_is_never_discarded_by_the_vod() {
+    // The replay holds other sound from 200, so its check is uncertain and keeps it whole.
+    let mut fixture = Fixture::new(&[Take(0.0, 320.0)]);
+    let replay = [Take(0.0, 160.0), Other(&[(Talk(9), 160.0)])];
+    fixture.later(Stage::PostLive, &replay, REPLAY);
+    fixture.later(Stage::Vod, &[LEAD, Take(0.0, 320.0)], VOD);
+    let _ = fixture.see(Watch::PostLive, false, fixture.after(5));
+    assert_eq!(fixture.run(), queue::Outcome::Done);
+    assert_eq!(fixture.progress().checks[0].verdict, Verdict::Uncertain);
+    let _ = fixture.see(Watch::Processed, false, fixture.after(300));
+    assert_eq!(fixture.run(), queue::Outcome::Done);
+    assert_eq!(fixture.representative(), Origin::Vod);
+    assert!(
+        fixture.origins().contains(&Origin::PostLive),
+        "{:?}",
+        fixture.origins()
+    );
+    assert_eq!(
+        fixture.trashed(),
+        [(Origin::Recording, archive::Reason::Covered)]
+    );
+    fixture.assert_nothing_lost();
+}
+
+#[test]
+fn a_vod_that_holds_none_of_a_partial_recording_keeps_both_whole() {
+    // The recorder joined at 200, and the VOD ends at 150, so nothing aligns.
+    let mut fixture = Fixture::new(&[Take(200.0, 320.0)]);
+    fixture.later(Stage::Vod, &[LEAD, Take(0.0, 150.0)], VOD);
+    let _ = fixture.see(Watch::Processed, false, fixture.after(30));
+    assert_eq!(fixture.run(), queue::Outcome::Done);
+    let check = &fixture.progress().checks[0];
+    assert_eq!(check.verdict, Verdict::Uncertain, "{check:?}");
+    assert_eq!(fixture.origins(), [Origin::Recording, Origin::Vod]);
+    assert_eq!(fixture.representative(), Origin::Recording);
+    assert!(fixture.trashed().is_empty());
+    assert_eq!(fixture.settled(), SettleReason::VodCompared);
+}
+
+#[test]
+fn a_near_silent_stream_keeps_both_whole() {
+    const NEAR_SILENT: &[(Sound, f64)] = &[
+        (Sound::Silence, 60.0),
+        (Sound::Hum, 1.0),
+        (Sound::Silence, 90.0),
+        (Sound::Hum, 1.0),
+        (Sound::Silence, 88.0),
+    ];
+    let whole = [Take(0.0, 240.0)];
+    let mut fixture = Fixture::of(NEAR_SILENT, &whole);
+    fixture.later(Stage::Vod, &[LEAD, Take(0.0, 240.0)], VOD);
+    let _ = fixture.see(Watch::Processed, false, fixture.after(30));
+    assert_eq!(fixture.run(), queue::Outcome::Done);
+    let check = &fixture.progress().checks[0];
+    assert_eq!(check.verdict, Verdict::Uncertain, "{check:?}");
+    assert_eq!(fixture.origins(), [Origin::Recording, Origin::Vod]);
+    assert!(fixture.trashed().is_empty());
+}
+
+#[test]
+fn a_vod_aligned_only_in_its_first_half_keeps_both_whole() {
+    let mut fixture = Fixture::new(&[Take(0.0, 320.0)]);
+    let vod = [LEAD, Take(0.0, 160.0), Other(&[(Talk(9), 160.0)])];
+    fixture.later(Stage::Vod, &vod, VOD);
+    let _ = fixture.see(Watch::Processed, false, fixture.after(30));
+    assert_eq!(fixture.run(), queue::Outcome::Done);
+    let check = &fixture.progress().checks[0];
+    assert_eq!(check.verdict, Verdict::Uncertain, "{check:?}");
+    assert_eq!(fixture.origins(), [Origin::Recording, Origin::Vod]);
+    assert!(fixture.trashed().is_empty());
+    // The VOD's map says where only the carried offset places it.
+    let record = fixture.record();
+    let vod = (record.versions().iter())
+        .find(|version| version.origin == Origin::Vod)
+        .unwrap();
+    assert!(
+        (vod.map.iter())
+            .filter(|span| !span.estimated)
+            .all(|span| span.broadcast + span.length <= 165.0),
+        "{:?}",
+        vod.map
+    );
+    assert!(
+        (vod.map.iter()).any(|span| span.estimated && span.broadcast + span.length > 300.0),
+        "{:?}",
+        vod.map
+    );
 }

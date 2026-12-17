@@ -186,6 +186,7 @@ pub fn probed(probed: &Probed, error: Option<&Error>, start: Timestamp) {
         outcome,
         watch: probed.probe.map(|probe| probe.watch),
         chat_replay: probed.probe.is_some_and(|probe| probe.chat_replay),
+        height: probed.probe.and_then(|probe| probe.height),
         next: probed.next,
         backoff_until: probed.backoff_until,
     }));

@@ -93,13 +93,22 @@ pub(super) fn broadcast_at(
     began: Timestamp,
     stream_start: Option<Timestamp>,
 ) -> Option<f64> {
+    measured_at(first_sequence, segment, start)
+        .or_else(|| stream_start.map(|stream| seconds(stream, began).max(0.0)))
+}
+
+/// Where a part falls by its media sequence or ffmpeg's `start:`. `None` when only the wall
+/// clock can say, which marks its span estimated.
+pub(super) fn measured_at(
+    first_sequence: Option<u64>,
+    segment: Option<f64>,
+    start: Option<f64>,
+) -> Option<f64> {
     #[expect(clippy::cast_precision_loss, reason = "sequences stay far below 2^52")]
     let by_sequence = first_sequence
         .zip(segment.filter(|s| *s > 0.0))
         .map(|(sequence, segment)| sequence as f64 * segment);
-    by_sequence
-        .or(start.filter(|start| start.is_finite() && *start >= 0.0))
-        .or_else(|| stream_start.map(|stream| seconds(stream, began).max(0.0)))
+    by_sequence.or(start.filter(|start| start.is_finite() && *start >= 0.0))
 }
 
 /// The media sequence of a segment URL: YouTube's `/sq/<n>/`, or else the number that ends its

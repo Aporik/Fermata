@@ -326,6 +326,60 @@ fn reorders(alignment: &Alignment) -> Vec<Defect> {
         .collect()
 }
 
+/// Seconds of audible sound in the longest stretch of the candidate's own time that the alignment
+/// only carried an offset across, counting the frames it lands among the representative's parts.
+/// That sound may be the representative's, held where the map cannot say, so defects near it
+/// prove nothing.
+pub(super) fn unplaced(reference: &Reference, candidate: &Track, alignment: &Alignment) -> f64 {
+    let confident = alignment.confident();
+    let (mut longest, mut current) = (0, 0);
+    for frame in 0..candidate.len() {
+        if confident[frame] {
+            current = 0;
+            continue;
+        }
+        let lands = reference.at(frame, alignment.shift(frame)).is_some();
+        if lands && candidate.level[frame] >= AUDIBLE {
+            current += 1;
+            longest = longest.max(current);
+        }
+    }
+    time(longest)
+}
+
+/// Seconds of the candidate's audible sound that the comparison neither matched nor names, so
+/// only the candidate may hold it: sound before the broadcast clock, and different sound over the
+/// representative's audible frames outside a mismatch defect. Sound where the representative has
+/// no part or is inaudible is not counted, since excerpts of the candidate keep it.
+pub(super) fn unmatched(
+    reference: &Reference,
+    candidate: &Track,
+    alignment: &Alignment,
+    defects: &[Defect],
+) -> f64 {
+    let named = |at: usize| {
+        let at = time(at);
+        (defects.iter()).any(|defect| {
+            defect.kind == DefectKind::Mismatch && defect.start <= at && at < defect.end
+        })
+    };
+    let count = (0..candidate.len())
+        .filter(|&frame| {
+            if candidate.level[frame] < AUDIBLE || alignment.status[frame] == Status::Matched {
+                return false;
+            }
+            let Ok(at) = usize::try_from(frame as i64 + alignment.shift(frame)) else {
+                return true;
+            };
+            at < reference.len()
+                && reference.audible(at)
+                && alignment.status[frame] == Status::Mismatched
+                && !named(at)
+        })
+        .count();
+    time(count)
+}
+
 /// Joins overlapping defects of one kind.
 fn merge(mut defects: Vec<Defect>) -> Vec<Defect> {
     defects.sort_by(|a, b| a.start.total_cmp(&b.start));

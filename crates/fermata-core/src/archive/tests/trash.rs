@@ -30,6 +30,7 @@ impl Broadcast {
             at: 0.0,
             broadcast: 1.5,
             length: 9.0,
+            estimated: false,
         }]);
         indexed(
             fixture
@@ -395,7 +396,7 @@ fn versions_record_their_origin_map_and_live_state() {
             "versions":[
                 {{"id":"{vod}","kind":"video","origin":"vod","map":{map}}},
                 {{"id":"{excerpt}","kind":"audio","origin":"excerpt",
-                  "map":[{{"at":0,"broadcast":120.5,"length":30}}]}}
+                  "map":[{{"at":0,"broadcast":120.5,"length":30}}],"defect":"silence"}}
             ],
             "representative":"{representative}"{live},
             "trash":[{{"version":{{"id":"{recording}","kind":"video","origin":"recording",
@@ -411,6 +412,7 @@ fn versions_record_their_origin_map_and_live_state() {
     assert_eq!(item.representative().unwrap().map[0].broadcast, -1.25);
     assert_eq!(item.trash()[0].reason, Reason::Excerpted);
     assert_eq!(item.trash()[0].version.map.len(), 2);
+    assert_eq!(item.versions()[1].defect, Some(DefectKind::Silence));
     let written = serialize(&item);
     assert_eq!(parse::<Item>(&written).unwrap(), item);
 
@@ -434,6 +436,9 @@ fn versions_record_their_origin_map_and_live_state() {
         record(vod, live, r#"[{"at":-1,"broadcast":0,"length":5}]"#),
         // A version is listed once, under `versions` or `trash`.
         record(vod, live, span).replace(recording, vod),
+        // Only an excerpt names what the representative lacks, and never a reorder.
+        record(vod, live, span).replace(r#""origin":"vod""#, r#""origin":"vod","defect":"cut""#),
+        record(vod, live, span).replace(r#""defect":"silence""#, r#""defect":"reorder""#),
     ] {
         assert!(parse::<Item>(invalid.as_bytes()).is_err(), "{invalid}");
     }
@@ -500,6 +505,7 @@ fn only_listed_versions_take_a_map_or_become_the_representative() {
                     at: 0.0,
                     broadcast: 30.0,
                     length: 2.0,
+                    estimated: false,
                 };
                 assert!(item.set_map(recording, vec![span]));
                 assert!(!item.set_map(VersionId::generate(), vec![span]));
