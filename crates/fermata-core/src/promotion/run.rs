@@ -243,9 +243,10 @@ pub fn settle_now(workspace: &mut Workspace, item: ItemId, now: Timestamp) -> Re
 
 /// Queues each unsettled promotion with work left whose job is done, as when work arrived just as
 /// its job finished. An ended job stays ended, and a cancelled one too unless settling now asked
-/// for it.
+/// for it, except a job that ended because ffmpeg was missing, whether or not its promotion began.
+/// No signal says ffmpeg came back, so those are queued at each call.
 pub fn resume(workspace: &mut Workspace, now: Timestamp) -> Result<Vec<Job>> {
-    let mut queued = Vec::new();
+    let mut items = Vec::new();
     for progress in workspace.promotions()? {
         let work =
             progress.pending.is_some() || progress.save.is_some() || progress.settle.is_some();
@@ -261,13 +262,21 @@ pub fn resume(workspace: &mut Workspace, now: Timestamp) -> Result<Vec<Job>> {
             },
         };
         if finished {
-            queued.push(queue::promote(
-                workspace,
-                progress.item,
-                Purpose::Promote,
-                now,
-            )?);
+            items.push(progress.item);
         }
+    }
+    for job in workspace.jobs_in(&[queue::State::Ended])? {
+        let missing = job.purpose == Purpose::Promote
+            && job.reason == Some(FailureReason::MissingTool)
+            && !items.contains(&job.item);
+        let settled = (workspace.promotion(job.item)?).is_some_and(|p| p.settled.is_some());
+        if missing && !settled {
+            items.push(job.item);
+        }
+    }
+    let mut queued = Vec::new();
+    for item in items {
+        queued.push(queue::promote(workspace, item, Purpose::Promote, now)?);
     }
     Ok(queued)
 }
@@ -615,14 +624,21 @@ impl Promoter<'_> {
             }
             Stage::Vod => Prefer::Later,
         };
-        let plan = if estimated_overlap(&parts) {
-            Plan::Keep {
+        let plan = decide(&comparison, candidate, &representative, &parts, prefer);
+        let veto = if estimated_overlap(&parts) {
+            Some("compared versions overlap where a map is estimated")
+        } else if plan.discards().iter().any(|id| progress.discarded(*id)) {
+            Some("the person restored a version it would discard")
+        } else {
+            None
+        };
+        let plan = match veto {
+            Some(why) => Plan::Keep {
                 candidate: candidate.id,
                 map: comparison.map.clone(),
-                why: Some("compared versions overlap where a map is estimated".into()),
-            }
-        } else {
-            decide(&comparison, candidate, &representative, &parts, prefer)
+                why: Some(why.into()),
+            },
+            None => plan,
         };
         let check = Check {
             candidate: candidate.id,
@@ -891,7 +907,8 @@ enum Excerpts {
 
 /// The versions a candidate is compared with: every mapped version but the candidate, later
 /// versions not compared yet, and those a check kept whole, representative first. A
-/// version kept whole is never compared again, so no later check discards it.
+/// version kept whole is never compared again, so no later check discards it, and
+/// [`Promoter::check`] keeps both whole rather than discard a version the person restored.
 fn parts<'a>(record: &'a Item, candidate: VersionId, progress: &Progress) -> Vec<&'a Version> {
     let representative = record.representative().map(|version| version.id);
     let kept_whole = |id: VersionId| {
