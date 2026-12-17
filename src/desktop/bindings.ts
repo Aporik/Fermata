@@ -90,7 +90,10 @@ export const commands = {
 	setRules: (channel: ChannelId, rules: RuleInputDto[]) => __TAURI_INVOKE<ChannelPlanDto>("set_rules", { channel, rules }),
 	/**  The items of a channel that meet `condition` now. */
 	previewCondition: (channel: ChannelId, condition: ConditionDto) => __TAURI_INVOKE<PreviewDto>("preview_condition", { channel, condition }),
-	/**  Queues every item of a channel that meets `condition`, has no media, and was never queued. */
+	/**
+	 *  Queues every item of a channel that meets `condition`, has no media, and was never queued.
+	 *  While signed in, first lists the members-only uploads that the account can see.
+	 */
 	startBatch: (channel: ChannelId, condition: ConditionDto, quality: QualityDto) => __TAURI_INVOKE<ChannelPlanDto>("start_batch", { channel, condition, quality }),
 	/**  Cancels the jobs of a batch that have not started. */
 	stopBatch: (batch: BatchId) => __TAURI_INVOKE<ChannelPlanDto>("stop_batch", { batch }),

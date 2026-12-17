@@ -19,6 +19,7 @@ fn main() {
     use std::sync::Arc;
 
     use fermata_core::diagnostics::{App, Event};
+    use fermata_core::youtube::catalog::members::SignedIn;
     use tauri::Manager;
 
     let builder = tauri::Builder::default();
@@ -32,9 +33,6 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .register_asynchronous_uri_scheme_protocol("thumb", channels::thumbnail::handle)
         .setup(|app| {
-            app.manage(Arc::new(background::Background::default()));
-            app.manage(Arc::new(channels::ChannelRuntime::default()));
-            app.manage(Arc::new(youtube::download::Downloads::default()));
             let home = workspace::Home::new(&app.path().app_local_data_dir()?);
             diagnostics::start(home.logs());
             let yt_dlp = tools::YtDlp::start(home.yt_dlp_folder(), &tools::bundled_folder());
@@ -43,7 +41,14 @@ fn main() {
                 yt_dlp: yt_dlp.resolve().and_then(|used| yt_dlp.tag(&used)),
             }));
             app.manage(yt_dlp);
-            account::start(app.handle(), home.account());
+            let account = account::start(app.handle(), home.account());
+            let signed_in = Arc::new(SignedIn::new(account));
+            app.manage(Arc::new(background::Background::default()));
+            app.manage(Arc::new(channels::ChannelRuntime::new(Arc::clone(
+                &signed_in,
+            ))));
+            app.manage(signed_in);
+            app.manage(Arc::new(youtube::download::Downloads::default()));
             let launcher = workspace::Launcher::start(app.handle(), home);
             app.manage(launcher);
             tray::install(app.handle())?;

@@ -3,7 +3,7 @@
 pub mod check;
 mod cookies;
 
-pub use check::{Channel, Verdict, channels, check};
+pub use check::{Channel, Verdict, browse, channels, check};
 pub use cookies::{Cookie, CookieFileError, Jar, MAX_FILE};
 
 /// The cookies of one session, stamped with that session's number.
@@ -25,8 +25,37 @@ pub trait Account: Sync {
     fn expired(&self, id: u64) -> bool;
 }
 
-/// No account: saves never get cookies.
+/// What one signed-in InnerTube request got. Holds no cookies.
+pub enum Answer {
+    /// No session may sign requests, so nothing was sent.
+    SignedOut,
+    /// The network failed.
+    Unreachable,
+    /// The HTTP status and body.
+    Http(u16, String),
+}
+
+/// Sends InnerTube requests as the channel the account acts as.
+pub trait Innertube: Send + Sync {
+    /// Whether a session may sign requests, without sending one.
+    fn signed_in(&self) -> bool;
+
+    /// Sends one `browse` request with `body`.
+    fn browse(&self, body: serde_json::Value) -> Answer;
+}
+
+/// No account: saves never get cookies, and signed-in requests are never sent.
 pub struct SignedOut;
+
+impl Innertube for SignedOut {
+    fn signed_in(&self) -> bool {
+        false
+    }
+
+    fn browse(&self, _: serde_json::Value) -> Answer {
+        Answer::SignedOut
+    }
+}
 
 impl Account for SignedOut {
     fn session(&self) -> Option<Session> {

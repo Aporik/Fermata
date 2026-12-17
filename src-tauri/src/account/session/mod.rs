@@ -14,7 +14,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use fermata_core::diagnostics::{self, AccountOutcome, Event, Trigger};
 use fermata_core::youtube::account::check::Client;
-use fermata_core::youtube::account::{Account, Channel, Jar, Session, Verdict, channels, check};
+use fermata_core::youtube::account::{
+    Account, Answer, Channel, Innertube, Jar, Session, Verdict, browse, channels, check,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::diagnostics::emit;
@@ -246,6 +248,33 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
     /// Cookies for one save, or `None` while no session may work. First refreshes a profile
     /// whose last page is too old for its device-bound cookies.
     pub fn session(&self) -> Option<Session> {
+        let (jar, chosen, generation) = self.signed()?;
+        Some(Session {
+            id: generation,
+            jar,
+            data_sync_id: chosen.and_then(|chosen| chosen.data_sync_id),
+        })
+    }
+
+    /// Sends one InnerTube `browse` request as the chosen channel, with the cookies a save would
+    /// get. Nothing is sent while no session may work.
+    pub fn browse(&self, body: serde_json::Value) -> Answer {
+        let Some((jar, chosen, _)) = self.signed() else {
+            return Answer::SignedOut;
+        };
+        let page_id = chosen.as_ref().and_then(|chosen| chosen.page_id.as_deref());
+        browse(&jar, page_id, body, &self.client)
+    }
+
+    /// Whether a session may sign requests, without refreshing or sending anything.
+    pub fn signed_in(&self) -> bool {
+        let state = self.lock();
+        state.source.is_some() && usable(state.status)
+    }
+
+    /// The cookies that requests may use now, the chosen channel, and the generation. Refreshes
+    /// a profile whose last page is too old first.
+    fn signed(&self) -> Option<(Jar, Option<Chosen>, u64)> {
         let _serial = lock(&self.serial);
         self.refresh_serial(Kind::IfOlder(FRESH_FOR_SAVE), Trigger::BeforeSave);
         let (source, chosen, generation) = {
@@ -266,11 +295,7 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
             )
         };
         let jar = self.jar(source)?;
-        jar.signed_in().then(|| Session {
-            id: generation,
-            jar,
-            data_sync_id: chosen.and_then(|chosen| chosen.data_sync_id),
-        })
+        jar.signed_in().then_some((jar, chosen, generation))
     }
 
     /// yt-dlp said that the cookies of generation `id` stopped working. A signal from cookies
@@ -614,6 +639,16 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
 
     fn lock(&self) -> MutexGuard<'_, State> {
         lock(&self.state)
+    }
+}
+
+impl<B: Browser, C: Client + Send + Sync> Innertube for Owner<B, C> {
+    fn signed_in(&self) -> bool {
+        Self::signed_in(self)
+    }
+
+    fn browse(&self, body: serde_json::Value) -> Answer {
+        Self::browse(self, body)
     }
 }
 

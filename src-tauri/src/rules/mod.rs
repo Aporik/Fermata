@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::State;
 
+use fermata_core::youtube::catalog::members::SignedIn;
+
 use crate::background::Background;
 use crate::media::{Library, Opened, lock};
 use crate::youtube::download::{Downloads, QualityDto};
@@ -304,6 +306,7 @@ pub async fn preview_condition(
 }
 
 /// Queues every item of a channel that meets `condition`, has no media, and was never queued.
+/// While signed in, first lists the members-only uploads that the account can see.
 #[tauri::command]
 #[specta::specta]
 pub async fn start_batch(
@@ -313,10 +316,14 @@ pub async fn start_batch(
     opened: State<'_, Opened>,
     downloads: State<'_, Arc<Downloads>>,
     background: State<'_, Arc<Background>>,
+    signed_in: State<'_, Arc<SignedIn>>,
 ) -> Result<ChannelPlanDto, String> {
     let library = opened.inner().clone()?;
     let (downloads, background) = (downloads.inner().clone(), background.inner().clone());
+    let signed_in = signed_in.inner().clone();
     blocking(move || {
+        let condition: Condition = condition.into();
+        list_members(&library, &signed_in, channel, &condition);
         let (_, jobs) = {
             let archive = lock(&library.archive);
             let mut workspace = lock(&library.workspace);
@@ -324,7 +331,7 @@ pub async fn start_batch(
                 &archive,
                 &mut workspace,
                 channel,
-                condition.into(),
+                condition,
                 quality.into(),
                 Timestamp::now(),
             )
@@ -338,6 +345,39 @@ pub async fn start_batch(
         plan(&library, channel)
     })
     .await
+}
+
+/// Lists the members-only uploads of the channel's sources that `condition` takes. A listing
+/// that fails leaves the batch to the items already known.
+fn list_members(
+    library: &Library,
+    signed_in: &SignedIn,
+    channel: ChannelId,
+    condition: &Condition,
+) {
+    let sources: Vec<SourceId> = lock(&library.archive)
+        .catalog()
+        .channels
+        .get(&channel)
+        .map(|entry| entry.record.sources().to_vec())
+        .unwrap_or_default();
+    for source in sources.iter().filter(|source| {
+        condition
+            .sources
+            .as_ref()
+            .is_none_or(|taken| taken.contains(source))
+    }) {
+        if let Err(error) = signed_in.list(
+            channel,
+            source,
+            &library.archive,
+            &library.workspace,
+            Timestamp::now,
+            |_| {},
+        ) {
+            eprintln!("members_scan: {error}");
+        }
+    }
 }
 
 /// Cancels the jobs of a batch that have not started.
@@ -390,4 +430,58 @@ pub async fn remove_batch(
         plan(&library, channel)
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use fermata_core::youtube::account::SignedOut;
+
+    use super::*;
+    use crate::channels::tests::{MEMBERS_ONLY, Member, open, registered};
+
+    #[test]
+    fn a_batch_lists_members_only_uploads_of_the_sources_it_takes() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = open(&dir);
+        let summary = registered(&library);
+        let known = |library: &Library| {
+            let archive = lock(&library.archive);
+            MEMBERS_ONLY
+                .iter()
+                .filter(|video| {
+                    archive
+                        .catalog()
+                        .item_by_source(&SourceId::youtube(**video))
+                        .is_some()
+                })
+                .count()
+        };
+        let other_source = Condition {
+            sources: Some(vec![SourceId::youtube("UCsomeoneelse000000000000")]),
+            ..Condition::default()
+        };
+        let member = Arc::new(Member::default());
+        let signed_in = SignedIn::new(member.clone());
+        list_members(&library, &signed_in, summary.id, &other_source);
+        assert_eq!(
+            member.requests.load(std::sync::atomic::Ordering::Relaxed),
+            0
+        );
+        let signed_out = SignedIn::new(Arc::new(SignedOut));
+        list_members(&library, &signed_out, summary.id, &Condition::default());
+        assert_eq!(known(&library), 0);
+
+        list_members(&library, &signed_in, summary.id, &Condition::default());
+        assert_eq!(known(&library), MEMBERS_ONLY.len());
+        let (batch, _) = rules::start_batch(
+            &lock(&library.archive),
+            &mut lock(&library.workspace),
+            summary.id,
+            Condition::default(),
+            QualityDto::Best.into(),
+            Timestamp::now(),
+        )
+        .unwrap();
+        assert_eq!(batch.items.len(), MEMBERS_ONLY.len());
+    }
 }

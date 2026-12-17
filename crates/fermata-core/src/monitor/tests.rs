@@ -1,4 +1,6 @@
-//! The monitor against a fake YouTube and a fake clock.
+//! The monitor against a fake YouTube, a fake signed-in session, and a fake clock.
+
+use std::sync::Arc;
 
 use jiff::SignedDuration;
 use serde_json::{Value, json};
@@ -6,6 +8,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::channels;
 use crate::discovery::Class;
+use crate::youtube::account::{Answer, Innertube};
 use crate::youtube::catalog::{NotFound, Request, Throttled, TransportError};
 
 /// A channel whose listings the test changes between steps.
@@ -20,9 +23,11 @@ struct FakeYoutube {
     videos: Vec<(&'static str, &'static str)>,
     /// Video IDs with a badge and a metadata line.
     live: Vec<(&'static str, &'static str, &'static str)>,
-    /// Requests to refuse with HTTP 429.
+    /// InnerTube requests to refuse with HTTP 429.
     throttle: usize,
-    /// Refuses the request after the next Videos tab, such as a sweep's next page.
+    /// Feed requests to refuse with HTTP 429.
+    throttle_rss: usize,
+    /// Refuses the InnerTube request after the next Videos tab, such as a sweep's next page.
     throttle_after_videos: bool,
     sent: Vec<Request>,
 }
@@ -30,8 +35,12 @@ struct FakeYoutube {
 impl Transport for FakeYoutube {
     fn send(&mut self, request: &Request) -> Result<String, TransportError> {
         self.sent.push(request.clone());
-        if self.throttle > 0 {
-            self.throttle -= 1;
+        let throttle = match request {
+            Request::Rss { .. } => &mut self.throttle_rss,
+            _ => &mut self.throttle,
+        };
+        if *throttle > 0 {
+            *throttle -= 1;
             return Err(Throttled(429).into());
         }
         if matches!(
@@ -83,7 +92,83 @@ impl Transport for FakeYoutube {
                 .to_string()
             }
             Request::BrowseNext { .. } => return Err("the fake lists one page".into()),
+            Request::Members { .. } | Request::MembersNext { .. } => {
+                return Err("the members listing is signed in".into());
+            }
         })
+    }
+}
+
+/// The signed-in account, and the members-only playlist that YouTube shows it.
+#[derive(Default)]
+struct FakeSession {
+    signed_in: bool,
+    /// The account cannot see the playlist, as when it has no membership.
+    refused: bool,
+    /// Pages of video IDs with relative dates, newest first.
+    pages: Vec<Vec<(&'static str, &'static str)>>,
+    /// The page whose next request to refuse, and the HTTP status to refuse it with.
+    refuse_page: Option<(usize, u16)>,
+    /// Each request's body.
+    sent: Vec<Value>,
+}
+
+impl Innertube for Mutex<FakeSession> {
+    fn signed_in(&self) -> bool {
+        lock(self).signed_in
+    }
+
+    fn browse(&self, body: Value) -> Answer {
+        let mut session = lock(self);
+        if !session.signed_in {
+            return Answer::SignedOut;
+        }
+        session.sent.push(body.clone());
+        if session.refused {
+            let alert = json!({"alerts": [{"alertRenderer": {"type": "ERROR",
+                "text": {"runs": [{"text": "This playlist does not exist."}]}}}]});
+            return Answer::Http(200, alert.to_string());
+        }
+        let page = match body["continuation"].as_str() {
+            None => {
+                assert_eq!(body["browseId"], "VLUUMOfakefakefakefakefake00");
+                0
+            }
+            Some(token) => token.strip_prefix("members-").unwrap().parse().unwrap(),
+        };
+        if let Some((_, status)) = session.refuse_page.filter(|(refused, _)| *refused == page) {
+            session.refuse_page = None;
+            return Answer::Http(status, String::new());
+        }
+        let mut items: Vec<Value> = session.pages[page]
+            .iter()
+            .map(|(id, ago)| {
+                json!({"playlistVideoRenderer": {
+                    "videoId": id,
+                    "title": {"runs": [{"text": id}]},
+                    "videoInfo": {"runs": [{"text": "5 views"}, {"text": " • "}, {"text": ago}]}
+                }})
+            })
+            .collect();
+        if page + 1 < session.pages.len() {
+            items.push(
+                json!({"continuationItemRenderer": {"continuationEndpoint": {
+                    "continuationCommand": {"token": format!("members-{}", page + 1)}
+                }}}),
+            );
+        }
+        let response = if page == 0 {
+            json!({"contents": {"twoColumnBrowseResultsRenderer": {"tabs": [{"tabRenderer": {
+                "content": {"sectionListRenderer": {"contents": [{"itemSectionRenderer": {
+                    "contents": [{"playlistVideoListRenderer": {"contents": items}}]
+                }}]}}
+            }}]}}})
+        } else {
+            json!({"onResponseReceivedActions": [{"appendContinuationItemsAction": {
+                "continuationItems": items
+            }}]})
+        };
+        Answer::Http(200, response.to_string())
     }
 }
 
@@ -131,14 +216,18 @@ struct Harness {
     workspace: Mutex<Workspace>,
     backoff: Mutex<Backoff>,
     youtube: FakeYoutube,
+    session: Arc<Mutex<FakeSession>>,
+    signed: SignedIn,
     monitor: Monitor,
     now: Timestamp,
-    /// When each request was sent.
-    sent: Vec<Timestamp>,
+    /// When each request was sent, and its category.
+    sent: Vec<(Timestamp, &'static str)>,
     /// Each batch of new items, and whether a recent scan of its source ended in that step.
     found: Vec<(Vec<ItemId>, bool)>,
     /// Each failed request or Workspace write.
     errors: Vec<String>,
+    /// Each step of a members listing: its requests, and the backoff it left.
+    listed: Vec<(u32, Option<Timestamp>)>,
     /// Last, so the files inside close before it goes.
     _dir: tempfile::TempDir,
 }
@@ -157,36 +246,52 @@ impl Harness {
             start(),
         )
         .unwrap();
+        let session = Arc::new(Mutex::new(FakeSession::default()));
         Self {
             _dir: dir,
             archive: Mutex::new(archive),
             workspace: Mutex::new(workspace),
             backoff: Mutex::default(),
             youtube,
+            signed: SignedIn::new(session.clone()),
+            session,
             monitor: Monitor::new(Mode::Foreground),
             now: start(),
             sent: Vec::new(),
             found: Vec::new(),
             errors: Vec::new(),
+            listed: Vec::new(),
         }
     }
 
     fn run(&mut self, until: Timestamp) {
         while self.now < until {
             let before = self.youtube.sent.len();
+            let signed = lock(&self.session).sent.len();
             let next = self.monitor.step(
                 self.now,
                 &mut self.youtube,
                 &self.archive,
                 &self.workspace,
                 &self.backoff,
+                &self.signed,
                 |_| Some(()),
             );
-            if self.youtube.sent.len() > before {
-                self.sent.push(self.now);
+            for request in &self.youtube.sent[before..] {
+                self.sent.push((self.now, request.category()));
+            }
+            for _ in signed..lock(&self.session).sent.len() {
+                self.sent.push((self.now, "members_scan"));
             }
             if let Some(error) = next.error {
                 self.errors.push(error.to_string());
+            }
+            if let Some(ran) = next
+                .ran
+                .as_ref()
+                .filter(|ran| matches!(ran.task, Task::Members { .. }))
+            {
+                self.listed.push((ran.requests, ran.backoff_until));
             }
             if let Some(ran) = next.ran.filter(|ran| !ran.found.is_empty()) {
                 let recent = lock(&self.workspace)
@@ -289,26 +394,37 @@ fn items_are_new_by_publication_and_airing_never_by_late_discovery() {
 
 #[test]
 fn a_day_of_polling_stays_within_the_foreground_budget() {
-    // 12 Live polls and 4 feeds an hour, a daily poll of the missing members feed, and one
-    // recent scan of about 5 pages. A members feed adds 4 polls an hour.
-    for (members, expected) in [(None, 380..=392), (Some(Vec::new()), 476..=488)] {
+    // Each hour, 12 Live polls count against the InnerTube cap, and 4 polls of each feed, even a
+    // missing one, do not. The daily recent scan lists the three tabs.
+    for members in [None, Some(Vec::new())] {
         let mut harness = Harness::new(FakeYoutube {
             members,
             ..subscribed_channel()
         });
         harness.run(start() + hours(25));
-        let day: Vec<_> = harness
-            .sent
-            .iter()
-            .filter(|at| **at >= start() + hours(1))
-            .collect();
-        assert!(expected.contains(&day.len()), "{}", day.len());
+        let day = |category: &str| {
+            harness
+                .sent
+                .iter()
+                .filter(|(at, sent)| *at >= start() + hours(1) && *sent == category)
+                .count()
+        };
+        assert!((96..=97).contains(&day("rss")), "{}", day("rss"));
+        assert!(
+            (96..=97).contains(&day("rss_members")),
+            "{}",
+            day("rss_members")
+        );
+        let innertube = day("browse-first");
+        assert!((288..=292).contains(&innertube), "{innertube}");
         for hour in 0..25 {
             let from = start() + hours(hour);
             let count = harness
                 .sent
                 .iter()
-                .filter(|at| **at >= from && **at < from + hours(1))
+                .filter(|(at, sent)| {
+                    *at >= from && *at < from + hours(1) && !sent.starts_with("rss")
+                })
                 .count();
             assert!(count <= 120, "hour {hour}: {count}");
         }
@@ -316,17 +432,57 @@ fn a_day_of_polling_stays_within_the_foreground_budget() {
 }
 
 #[test]
-fn throttling_sends_nothing_until_the_backoff_ends() {
-    let mut harness = Harness::new(subscribed_channel());
+fn rss_and_innertube_back_off_alone() {
+    let mut harness = Harness::new(FakeYoutube {
+        members: Some(vec![("member1", "2029-12-01T00:00:00Z")]),
+        ..subscribed_channel()
+    });
     harness.run(start() + hours(1));
-    harness.youtube.throttle = 2;
-    let from = harness.sent.len();
-    harness.run(start() + hours(3));
-    let after = &harness.sent[from..];
-    let first = after[0];
-    assert_eq!(after[1], first + SignedDuration::from_mins(15));
-    assert_eq!(after[2], first + SignedDuration::from_mins(45));
+    for limited in ["innertube", "rss"] {
+        if limited == "rss" {
+            harness.youtube.throttle_rss = 2;
+        } else {
+            harness.youtube.throttle = 2;
+        }
+        let from = harness.sent.len();
+        let until = harness.now + hours(2);
+        harness.run(until);
+        let times = |feeds: bool| -> Vec<Timestamp> {
+            harness.sent[from..]
+                .iter()
+                .filter(|(_, sent)| sent.starts_with("rss") == feeds)
+                .map(|(at, _)| *at)
+                .collect()
+        };
+        let (refused, other, every) = if limited == "rss" {
+            (times(true), times(false), Mode::Foreground.live_every())
+        } else {
+            (times(false), times(true), SignedDuration::from_mins(15))
+        };
+        // Refused, then refused again after 15 minutes, then sent 30 minutes later.
+        assert_eq!(
+            refused[1],
+            refused[0] + SignedDuration::from_mins(15),
+            "{limited}"
+        );
+        assert_eq!(
+            refused[2],
+            refused[0] + SignedDuration::from_mins(45),
+            "{limited}"
+        );
+        // The other context kept its rate.
+        let gap = other
+            .windows(2)
+            .map(|pair| pair[0].duration_until(pair[1]))
+            .max()
+            .unwrap();
+        assert!(
+            gap <= every + SignedDuration::from_mins(1),
+            "{limited} {gap:?}"
+        );
+    }
     assert_eq!(*lock(&harness.backoff), Backoff::default());
+    assert_eq!(harness.monitor.rss, Backoff::default());
 }
 
 #[test]
@@ -542,7 +698,7 @@ fn members_only_uploads_are_found_at_registration_and_by_polls() {
 }
 
 #[test]
-fn a_channel_without_a_members_feed_neither_fails_nor_sweeps_and_polls_it_daily() {
+fn a_channel_without_a_members_feed_neither_fails_nor_sweeps_and_polls_it_as_usual() {
     let mut harness = Harness::new(subscribed_channel());
     harness.run(start() + hours(1));
     // Only the first full scan listed the tabs.
@@ -551,9 +707,9 @@ fn a_channel_without_a_members_feed_neither_fails_nor_sweeps_and_polls_it_daily(
 
     let from = harness.youtube.sent.len();
     harness.run(start() + hours(25));
-    // The daily poll, and the daily recent scan, which lists the tabs once.
-    assert_eq!(harness.sent(from, "rss_members"), 2);
-    assert_eq!(harness.sent(from, "rss"), 4 * 24 + 1);
+    // Every 15 minutes, and the daily recent scan lists the tabs once.
+    assert!((96..=97).contains(&harness.sent(from, "rss_members")));
+    assert!((96..=97).contains(&harness.sent(from, "rss")));
     assert_eq!(harness.browsed(from), 1);
     assert!(harness.errors.is_empty(), "{:?}", harness.errors);
 }
@@ -599,6 +755,7 @@ impl Harness {
                 &self.archive,
                 &self.workspace,
                 &self.backoff,
+                &self.signed,
                 |_| Some(()),
             );
             let started = self.now;
@@ -615,6 +772,78 @@ impl Harness {
                 return (started, ran);
             }
         }
+    }
+}
+
+/// A subscribed channel with a members feed, and a signed-in member whose playlist has `pages`.
+fn signed_in_member(pages: Vec<Vec<(&'static str, &'static str)>>) -> Harness {
+    let harness = Harness::new(FakeYoutube {
+        members: Some(vec![("member1", "2029-12-01T00:00:00Z")]),
+        ..subscribed_channel()
+    });
+    {
+        let mut session = lock(&harness.session);
+        session.signed_in = true;
+        session.pages = pages;
+    }
+    harness
+}
+
+#[test]
+fn a_full_scan_lists_every_members_only_upload_and_only_a_batch_queues_old_ones() {
+    use crate::queue::Purpose;
+    use crate::rules::{self, Action, Condition, Rule, RuleId};
+    use crate::youtube::download::Quality;
+
+    let mut harness = signed_in_member(vec![
+        vec![("member1", "1 month ago"), ("member0", "3 months ago")],
+        vec![("archived", "2 years ago")],
+    ]);
+    let channel = *lock(&harness.workspace)
+        .subscribed_channels()
+        .unwrap()
+        .first()
+        .unwrap();
+    lock(&harness.workspace).set_automation(true).unwrap();
+    let mut save_all = vec![Rule {
+        id: RuleId(0),
+        condition: Condition::default(),
+        action: Action::Save(Quality::Best),
+    }];
+    lock(&harness.workspace)
+        .set_rules(channel, &mut save_all)
+        .unwrap();
+    harness.run(start() + hours(1));
+
+    // The full scan of the tabs, then both pages of the playlist.
+    assert_eq!(lock(&harness.session).sent.len(), 2);
+    assert!(harness.errors.is_empty(), "{:?}", harness.errors);
+    assert_eq!(harness.class("member1"), Some(Class::Baseline));
+    assert_eq!(harness.class("member0"), Some(Class::Seen));
+    assert_eq!(harness.class("archived"), Some(Class::Seen));
+    let job = |harness: &Harness, video| {
+        lock(&harness.workspace)
+            .job(harness.item(video), Purpose::Media)
+            .unwrap()
+    };
+    for video in ["member1", "member0", "archived"] {
+        assert_eq!(job(&harness, video), None, "{video}");
+    }
+    // Polls never list the playlist.
+    harness.run(start() + hours(5));
+    assert_eq!(lock(&harness.session).sent.len(), 2);
+
+    let (batch, _) = rules::start_batch(
+        &lock(&harness.archive),
+        &mut lock(&harness.workspace),
+        channel,
+        Condition::default(),
+        Quality::Best,
+        harness.now,
+    )
+    .unwrap();
+    for video in ["member0", "archived"] {
+        assert!(batch.items.contains(&harness.item(video)), "{video}");
     }
 }
 
@@ -659,4 +888,115 @@ fn a_poll_reports_its_request_and_the_items_it_saw_first_or_changed() {
     // Nothing changed since.
     let (_, ran) = harness.next_live_poll();
     assert!(ran.page.unwrap().sightings.is_empty());
+}
+
+#[test]
+fn signed_out_or_without_membership_the_listing_is_skipped_silently() {
+    for (signed_in, refused) in [(false, false), (true, true)] {
+        let mut harness = signed_in_member(vec![vec![("hidden", "1 day ago")]]);
+        {
+            let mut session = lock(&harness.session);
+            session.signed_in = signed_in;
+            session.refused = refused;
+        }
+        harness.run(start() + hours(2));
+        assert_eq!(
+            lock(&harness.session).sent.len(),
+            usize::from(signed_in),
+            "{signed_in}"
+        );
+        assert_eq!(harness.class("hidden"), None);
+        assert!(harness.errors.is_empty(), "{:?}", harness.errors);
+        assert_eq!(harness.signed.until(harness.now), None);
+    }
+}
+
+#[test]
+fn a_limited_listing_backs_off_alone_and_resumes_at_its_page_in_the_next_scan() {
+    let mut harness = signed_in_member(vec![
+        vec![("page1", "1 year ago")],
+        vec![("page2", "2 years ago")],
+        vec![("page3", "3 years ago")],
+    ]);
+    lock(&harness.session).refuse_page = Some((1, 429));
+    harness.run(start() + hours(1));
+    assert_eq!(harness.class("page1"), Some(Class::Seen));
+    assert_eq!(harness.class("page2"), None);
+    let limited = harness
+        .sent
+        .iter()
+        .filter(|(_, sent)| *sent == "members_scan")
+        .nth(1)
+        .unwrap()
+        .0;
+    let until = limited + SignedDuration::from_mins(15);
+    assert_eq!(harness.signed.until(limited), Some(until));
+    // Each step reports its one request, and the limited one the backoff it left.
+    assert_eq!(harness.listed, [(1, None), (1, Some(until))]);
+    assert_eq!(harness.errors.len(), 1);
+    assert!(
+        harness.errors[0].contains("HTTP 429"),
+        "{:?}",
+        harness.errors
+    );
+
+    // Anonymous polls go on, and the listing waits for the next scan that lists members.
+    let from = harness.sent.len();
+    harness.run(start() + hours(3));
+    assert_eq!(lock(&harness.session).sent.len(), 2);
+    assert_eq!(*lock(&harness.backoff), Backoff::default());
+    let live = harness.sent[from..]
+        .iter()
+        .filter(|(_, sent)| *sent == "browse-first")
+        .count();
+    assert!(live >= 23, "{live}");
+
+    // Twenty members-only uploads leave a gap in the members feed. Its listing resumes.
+    harness.youtube.members = Some(
+        (0..20)
+            .map(|n| {
+                let id: &'static str = Box::leak(format!("mgap{n}").into_boxed_str());
+                (id, "2030-01-01T03:30:00Z")
+            })
+            .collect(),
+    );
+    harness.run(start() + hours(4));
+    let sent = lock(&harness.session).sent.clone();
+    assert_eq!(sent.len(), 4);
+    assert_eq!(sent[2]["continuation"], "members-1");
+    assert_eq!(harness.class("page2"), Some(Class::Seen));
+    assert_eq!(harness.class("page3"), Some(Class::Seen));
+    assert_eq!(harness.signed.until(harness.now), None);
+    assert_eq!(harness.errors.len(), 1, "{:?}", harness.errors);
+}
+
+#[test]
+fn a_page_that_youtube_rejects_ends_the_listing_without_backing_off_and_the_next_starts_over() {
+    let mut harness = signed_in_member(vec![
+        vec![("page1", "1 year ago")],
+        vec![("page2", "2 years ago")],
+    ]);
+    lock(&harness.session).refuse_page = Some((1, 400));
+    harness.run(start() + hours(1));
+    assert_eq!(harness.class("page2"), None);
+    assert_eq!(harness.signed.until(harness.now), None);
+    assert_eq!(harness.listed, [(1, None), (1, None)]);
+    assert_eq!(harness.errors.len(), 1);
+    assert!(harness.errors[0].contains("400"), "{:?}", harness.errors);
+
+    // A gap in the members feed lists from the first page again.
+    harness.youtube.members = Some(
+        (0..20)
+            .map(|n| {
+                let id: &'static str = Box::leak(format!("mgap{n}").into_boxed_str());
+                (id, "2030-01-01T00:30:00Z")
+            })
+            .collect(),
+    );
+    harness.run(start() + hours(2));
+    let sent = lock(&harness.session).sent.clone();
+    assert_eq!(sent.len(), 4);
+    assert_eq!(sent[2]["browseId"], "VLUUMOfakefakefakefakefake00");
+    assert_eq!(harness.class("page2"), Some(Class::Seen));
+    assert_eq!(harness.errors.len(), 1, "{:?}", harness.errors);
 }

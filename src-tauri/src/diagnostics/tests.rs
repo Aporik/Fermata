@@ -152,6 +152,7 @@ fn ran(poll: monitor::Poll, page: Option<Page>) -> Ran {
         due: at("2026-12-01T00:00:00Z"),
         took: Duration::from_millis(250),
         requests: 1,
+        backoff_until: None,
         page,
         found: Vec::new(),
     }
@@ -196,7 +197,6 @@ fn a_live_tab_poll_logs_first_sightings_and_live_changes() {
         None,
         monitor::Mode::Tray,
         start,
-        None,
     );
     let Event::Poll(poll) = &events[0] else {
         panic!("{events:?}");
@@ -242,7 +242,6 @@ fn a_feed_poll_logs_publication_times_and_no_live_state() {
         None,
         monitor::Mode::Foreground,
         at("2026-12-01T00:00:00Z"),
-        None,
     );
     let item = items(&events)[0];
     assert_eq!(
@@ -261,12 +260,15 @@ fn a_limited_poll_logs_its_status_and_backoff() {
         },
         source: Box::new(Throttled(429)),
     };
+    let limited = Ran {
+        backoff_until: Some(until),
+        ..ran(monitor::Poll::Feed(Feed::Uploads), None)
+    };
     let events = events::poll_events(
-        &ran(monitor::Poll::Feed(Feed::Uploads), None),
+        &limited,
         Some(&error),
         monitor::Mode::Foreground,
         at("2026-12-01T00:00:00Z"),
-        Some(until),
     );
     let Event::Poll(poll) = &events[0] else {
         panic!("{events:?}");
@@ -282,7 +284,7 @@ fn a_limited_poll_logs_its_status_and_backoff() {
 fn a_missing_members_feed_logs_as_absent_and_not_as_a_failure() {
     let start = at("2026-12-01T00:00:00Z");
     let poll = |ran: &Ran| {
-        let events = events::poll_events(ran, None, monitor::Mode::Tray, start, None);
+        let events = events::poll_events(ran, None, monitor::Mode::Tray, start);
         let Event::Poll(poll) = &events[0] else {
             panic!("{events:?}");
         };
@@ -308,5 +310,86 @@ fn a_missing_members_feed_logs_as_absent_and_not_as_a_failure() {
     assert_eq!(
         poll(&swept),
         (Source::RecentScan, PollOutcome::Absent, Some(404))
+    );
+}
+
+#[test]
+fn a_members_listing_logs_as_members_scan_with_its_own_backoff_and_no_live_state() {
+    let listing = |page, requests| Ran {
+        task: Task::Members {
+            source: SourceId::youtube("UC0000000000000000000001"),
+        },
+        requests,
+        ..ran(monitor::Poll::Live, page)
+    };
+    let logged = |ran: &Ran, error: Option<&Error>| {
+        let events =
+            events::poll_events(ran, error, monitor::Mode::Tray, at("2026-12-01T00:00:00Z"));
+        let Event::Poll(poll) = &events[0] else {
+            panic!("{events:?}");
+        };
+        let lives: Vec<_> = items(&events)
+            .iter()
+            .map(|item| (item.source, item.live))
+            .collect();
+        (
+            poll.source,
+            poll.outcome,
+            poll.status,
+            poll.requests,
+            poll.backoff_until,
+            lives,
+        )
+    };
+    let page = Page {
+        observed: 1,
+        sightings: vec![sighted(1, None, (Class::Seen, None))],
+        ..Page::default()
+    };
+    assert_eq!(
+        logged(&listing(Some(page), 1), None),
+        (
+            Source::MembersScan,
+            PollOutcome::Ok,
+            Some(200),
+            1,
+            None,
+            vec![(Source::MembersScan, None)]
+        )
+    );
+    // Signed out, nothing was sent.
+    assert_eq!(
+        logged(&listing(None, 0), None),
+        (
+            Source::MembersScan,
+            PollOutcome::Empty,
+            None,
+            0,
+            None,
+            vec![]
+        )
+    );
+    // A bot check answers HTTP 200 and backs off the signed-in context.
+    let until = at("2026-12-01T00:15:00Z");
+    let checked = Ran {
+        backoff_until: Some(until),
+        ..listing(None, 1)
+    };
+    let error = Error::Transport {
+        request: Request::Members {
+            channel: "UC0000000000000000000001".into(),
+        },
+        source: Box::new(Throttled(200)),
+    };
+    assert_eq!(
+        logged(&checked, Some(&error)),
+        (
+            Source::MembersScan,
+            PollOutcome::Throttled,
+            Some(200),
+            1,
+            Some(until),
+            vec![]
+        )
     );
 }

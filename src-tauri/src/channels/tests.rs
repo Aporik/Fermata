@@ -1,7 +1,43 @@
-use super::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use fermata_core::youtube::account::{Answer, Innertube};
+use serde_json::Value;
 use tempfile::TempDir;
 
-pub(super) fn open(dir: &TempDir) -> Arc<Library> {
+use super::*;
+
+/// A signed-in member whose members-only playlist has two pages, three videos in all.
+#[derive(Default)]
+pub(crate) struct Member {
+    pub requests: AtomicUsize,
+}
+
+impl Innertube for Member {
+    fn signed_in(&self) -> bool {
+        true
+    }
+
+    fn browse(&self, body: Value) -> Answer {
+        self.requests.fetch_add(1, Ordering::Relaxed);
+        Answer::Http(
+            200,
+            if body.get("continuation").is_some() {
+                include_str!(
+                    "../../../crates/fermata-core/src/youtube/catalog/fixtures/members-2.json"
+                )
+            } else {
+                include_str!(
+                    "../../../crates/fermata-core/src/youtube/catalog/fixtures/members.json"
+                )
+            }
+            .into(),
+        )
+    }
+}
+
+pub(crate) const MEMBERS_ONLY: [&str; 3] = ["mem-recent1", "mem-older2", "mem-oldest3"];
+
+pub(crate) fn open(dir: &TempDir) -> Arc<Library> {
     let root = dir.path().join("archive");
     std::fs::create_dir_all(&root).unwrap();
     Arc::new(
@@ -14,7 +50,7 @@ pub(super) fn open(dir: &TempDir) -> Arc<Library> {
     )
 }
 
-pub(super) fn registered(library: &Library) -> ChannelSummary {
+pub(crate) fn registered(library: &Library) -> ChannelSummary {
     change(library, |a, w| {
         channels::register_youtube_channel(
             a,
