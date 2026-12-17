@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
+use fermata_core::diagnostics::{App, Event};
 use fermata_core::queue;
 use fermata_core::youtube::account::{Jar, MAX_FILE};
 use fermata_core::youtube::catalog::Http;
@@ -26,11 +27,14 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::background::Background;
+use crate::diagnostics;
 use crate::media::lock;
 use session::{Owner, SourceKind, Status};
 
 /// How often the worker looks whether a keep-alive is due or the system slept.
 const TICK: Duration = Duration::from_secs(30);
+/// A tick this much later than planned goes into the log.
+const TICK_GAP: Duration = Duration::from_secs(60);
 const SIGN_IN: &str = "youtube-sign-in";
 
 /// The session owner and the windows that follow its status.
@@ -146,6 +150,16 @@ pub fn start(app: &AppHandle, folder: PathBuf) {
             let since = SystemTime::now();
             #[expect(clippy::disallowed_methods, reason = "a periodic timer, not a wait")]
             thread::sleep(TICK);
+            // The wall clock moves on while the system sleeps, and the timer does not.
+            let late = SystemTime::now()
+                .duration_since(since)
+                .unwrap_or_default()
+                .saturating_sub(TICK);
+            if late >= TICK_GAP {
+                diagnostics::emit(Event::App(App::TickGap {
+                    seconds: late.as_secs(),
+                }));
+            }
             account.owner.tick(since, TICK);
         }
     });

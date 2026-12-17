@@ -331,6 +331,7 @@ pub async fn start_batch(
             .map_err(error)?
         };
         for job in jobs {
+            crate::diagnostics::queued(&job);
             downloads.ended(&library.workspace, job);
         }
         background.wake();

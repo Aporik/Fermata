@@ -189,7 +189,9 @@ impl Harness {
                 self.errors.push(error.to_string());
             }
             if let Some(ran) = next.ran.filter(|ran| !ran.found.is_empty()) {
-                let recent = lock(&self.workspace).source_recent_at(&ran.source).unwrap();
+                let recent = lock(&self.workspace)
+                    .source_recent_at(ran.task.source())
+                    .unwrap();
                 self.found.push((ran.found, recent == Some(self.now)));
             }
             match next.wake {
@@ -585,4 +587,76 @@ fn a_gap_in_the_members_feed_sweeps_and_a_vanished_feed_sweeps_once() {
     harness.run(start() + hours(4));
     assert_eq!(harness.browsed(from), 1);
     assert!(harness.errors.is_empty(), "{:?}", harness.errors);
+}
+
+impl Harness {
+    /// Steps until a poll of the Live tab runs, and returns it with the time it started.
+    fn next_live_poll(&mut self) -> (Timestamp, Ran) {
+        loop {
+            let stepped = self.monitor.step(
+                self.now,
+                &mut self.youtube,
+                &self.archive,
+                &self.workspace,
+                &self.backoff,
+                |_| Some(()),
+            );
+            let started = self.now;
+            self.now = self.now.max(stepped.wake.expect("a source is watched"));
+            if let Some(ran) = stepped.ran
+                && matches!(
+                    ran.task,
+                    Task::Poll {
+                        poll: Poll::Live,
+                        ..
+                    }
+                )
+            {
+                return (started, ran);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_poll_reports_its_request_and_the_items_it_saw_first_or_changed() {
+    use crate::youtube::catalog::Broadcast;
+
+    let mut harness = Harness::new(subscribed_channel());
+    harness.run(start() + hours(1));
+    harness.youtube.live = vec![
+        ("next", "Upcoming", "Scheduled for 3/15/30, 10:00 PM"),
+        ("frame1", "LIVE", "12 watching"),
+    ];
+    let (started, ran) = harness.next_live_poll();
+    assert_eq!(ran.requests, 1);
+    assert!(ran.due <= started);
+    let seen: Vec<_> = ran
+        .page
+        .unwrap()
+        .sightings
+        .into_iter()
+        .map(|seen| (seen.title, seen.recorded.before, seen.recorded.broadcast))
+        .collect();
+    let upcoming = |at: &str| Broadcast::Upcoming {
+        scheduled: Some(at.parse().unwrap()),
+    };
+    assert_eq!(
+        seen,
+        [
+            (
+                "next".to_owned(),
+                None,
+                Some(upcoming("2030-03-15T22:00:00Z"))
+            ),
+            (
+                "frame1".to_owned(),
+                Some((Class::Baseline, Some(upcoming("2030-03-14T22:00:00Z")))),
+                Some(Broadcast::Live)
+            ),
+        ]
+    );
+    // Nothing changed since.
+    let (_, ran) = harness.next_live_poll();
+    assert!(ran.page.unwrap().sightings.is_empty());
 }

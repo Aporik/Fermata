@@ -13,6 +13,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use fermata_core::diagnostics::{App, Event, Run};
 use fermata_core::monitor::{Mode, Monitor};
 use fermata_core::queue::{self, Outcome};
 use fermata_core::youtube::Backoff;
@@ -23,6 +24,7 @@ use tauri::{AppHandle, Manager, State};
 
 use crate::account::Account;
 use crate::channels::{ChannelRuntime, ScanEventDto};
+use crate::diagnostics;
 use crate::media::{Library, lock};
 use crate::tools::YtDlp;
 use crate::youtube::download::Downloads;
@@ -61,7 +63,9 @@ impl Background {
     /// Starts both threads for `library`, the Archive this run opened.
     pub fn start(app: &AppHandle, library: Arc<Library>) {
         let background = app.state::<Arc<Self>>().inner().clone();
+        diagnostics::archive(lock(&library.archive).id());
         let automation = lock(&library.workspace).automation().unwrap_or(false);
+        diagnostics::emit(Event::App(App::Automation { on: automation }));
         if let Err(error) = queue::recover(&mut lock(&library.workspace), Timestamp::now()) {
             eprintln!("queue: {error}");
         }
@@ -115,7 +119,14 @@ impl Background {
     /// Polls at the rates of `mode` from now on.
     #[cfg_attr(test, expect(dead_code, reason = "only the tray calls it"))]
     pub fn set_mode(&self, mode: Mode) {
-        self.change(|state| state.mode = mode);
+        self.change(|state| {
+            if state.mode != mode {
+                diagnostics::emit(Event::App(App::Window {
+                    shown: mode == Mode::Foreground,
+                }));
+            }
+            state.mode = mode;
+        });
     }
 
     /// Makes both threads look again, such as after a subscription or a new job.
@@ -196,6 +207,10 @@ impl Background {
                 &self.backoff,
                 |id| runtime.claim(&library, id),
             );
+            if let Some(ran) = &stepped.ran {
+                let backoff = lock(&self.backoff).until(now);
+                diagnostics::polled(ran, stepped.error.as_ref(), mode, now, backoff);
+            }
             if let Some(ran) = stepped.ran {
                 self.requests.fetch_add(1, Ordering::Relaxed);
                 if !ran.found.is_empty() {
@@ -207,7 +222,7 @@ impl Background {
                 {
                     runtime.emit(ScanEventDto::Discovered {
                         channel_id: ran.channel,
-                        source: ran.source,
+                        source: ran.task.source().clone(),
                     });
                 }
             }
@@ -216,6 +231,7 @@ impl Background {
             }
             if !stepped.queued.is_empty() {
                 for job in stepped.queued {
+                    diagnostics::queued(&job);
                     downloads.ended(&library.workspace, job);
                 }
                 self.wake();
@@ -265,6 +281,7 @@ impl Background {
                     eprintln!("queue: {error}");
                 }
             }
+            let mut attempt = None;
             let next = queue::run_next(
                 &library.workspace,
                 &self.backoff,
@@ -272,7 +289,16 @@ impl Background {
                 Timestamp::now,
                 |job| {
                     let drops = library.drops();
-                    match downloads.run(&library, yt_dlp, account, job)? {
+                    let start = Timestamp::now();
+                    let (outcome, used) = downloads.run(&library, yt_dlp, account, job)?;
+                    attempt = Some(Run {
+                        start,
+                        end: Timestamp::now(),
+                        yt_dlp: used.yt_dlp,
+                        cookies: used.cookies,
+                        bytes: used.bytes,
+                    });
+                    match outcome {
                         Outcome::Cancelled if self.is_stopping() => None,
                         // yt-dlp or Fermata failing to write to a vanished Archive looks like
                         // any other failure, so a disconnection during the attempt explains it.
@@ -291,7 +317,12 @@ impl Background {
                 },
             );
             match next {
-                Ok(queue::Next::Ran(job)) => downloads.ended(&library.workspace, job),
+                Ok(queue::Next::Ran(job)) => {
+                    if let Some(run) = attempt.take() {
+                        diagnostics::ran(&job, run);
+                    }
+                    downloads.ended(&library.workspace, job);
+                }
                 Ok(queue::Next::Abandoned(_)) => {}
                 Ok(queue::Next::At(at)) => self.wait(generation, Some(at)),
                 Ok(queue::Next::Idle) => self.wait(generation, None),
@@ -312,6 +343,7 @@ impl Background {
             .set_automation(on)
             .map_err(|error| error.to_string())?;
         self.change(|state| state.automation = on);
+        diagnostics::emit(Event::App(App::Automation { on }));
         Ok(())
     }
 }

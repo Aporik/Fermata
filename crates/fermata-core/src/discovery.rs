@@ -81,6 +81,27 @@ pub fn class(listing: &Listing, sighting: &Sighting, previous: Option<Class>) ->
     }
 }
 
+/// What recording one sighting found before and left after.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Recorded {
+    /// The class and broadcast state before, or `None` when the item was first listed.
+    pub before: Option<(Class, Option<Broadcast>)>,
+    pub class: Class,
+    /// The state the last tab listing showed. `None` once it ended, or before a tab listed it.
+    pub broadcast: Option<Broadcast>,
+}
+
+impl Recorded {
+    pub fn became_new(&self) -> bool {
+        self.class == Class::New && self.before.map(|(class, _)| class) != Some(Class::New)
+    }
+
+    /// Whether the item was first listed, or its class or broadcast state changed.
+    pub fn changed(&self) -> bool {
+        self.before != Some((self.class, self.broadcast))
+    }
+}
+
 /// One item of a subscribed channel, as the Workspace records it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Discovery {

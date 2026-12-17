@@ -3,6 +3,7 @@
 mod account;
 mod background;
 mod channels;
+mod diagnostics;
 mod ipc;
 mod library;
 mod media;
@@ -16,6 +17,8 @@ mod youtube;
 #[cfg(not(test))]
 fn main() {
     use std::sync::Arc;
+
+    use fermata_core::diagnostics::{App, Event};
     use tauri::Manager;
 
     let builder = tauri::Builder::default();
@@ -33,10 +36,13 @@ fn main() {
             app.manage(Arc::new(channels::ChannelRuntime::default()));
             app.manage(Arc::new(youtube::download::Downloads::default()));
             let home = workspace::Home::new(&app.path().app_local_data_dir()?);
-            app.manage(tools::YtDlp::start(
-                home.yt_dlp_folder(),
-                &tools::bundled_folder(),
-            ));
+            diagnostics::start(home.logs());
+            let yt_dlp = tools::YtDlp::start(home.yt_dlp_folder(), &tools::bundled_folder());
+            diagnostics::emit(Event::App(App::Start {
+                version: app.package_info().version.to_string(),
+                yt_dlp: yt_dlp.resolve().and_then(|used| yt_dlp.tag(&used)),
+            }));
+            app.manage(yt_dlp);
             account::start(app.handle(), home.account());
             let launcher = workspace::Launcher::start(app.handle(), home);
             app.manage(launcher);
@@ -52,15 +58,18 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("failed to build Fermata")
         .run(|app, event| {
+            if !matches!(event, tauri::RunEvent::Exit) {
+                return;
+            }
             // Each save and import removes its own staged files, so only a crash leaves leftovers.
-            if let tauri::RunEvent::Exit = event
-                && let Some(Ok(library)) = app.try_state::<media::Opened>().as_deref()
-            {
+            if let Some(Ok(library)) = app.try_state::<media::Opened>().as_deref() {
                 // A save that quitting cancels stays queued for the next launch.
                 let background = app.state::<Arc<background::Background>>();
                 background.stop();
                 library.jobs.stop();
                 background.join();
             }
+            diagnostics::emit(Event::App(App::Quit));
+            diagnostics::flush();
         });
 }

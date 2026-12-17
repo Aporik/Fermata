@@ -1,0 +1,260 @@
+use std::collections::BTreeSet;
+
+use serde_json::Value;
+
+use super::*;
+use crate::queue::Failure;
+
+/// Every field name an event may write. A new field fails the test until it is added here, after
+/// checking that it can never hold a secret or name the signed-in account.
+const FIELDS: &[&str] = &[
+    "at",
+    "kind",
+    "event",
+    // app
+    "version",
+    "yt_dlp",
+    "shown",
+    "seconds",
+    "connected",
+    "on",
+    // poll
+    "channel",
+    "youtube",
+    "source",
+    "mode",
+    "due",
+    "start",
+    "duration_ms",
+    "requests",
+    "status",
+    "outcome",
+    "listed",
+    "new",
+    "backoff_until",
+    // item
+    "item",
+    "title",
+    "first",
+    "class",
+    "live",
+    "scheduled",
+    "published",
+    // job
+    "job",
+    "purpose",
+    "origin",
+    "rule",
+    "batch",
+    "state",
+    "round",
+    "attempts",
+    "next",
+    "failure",
+    "reason",
+    "wait",
+    "run",
+    "end",
+    "cookies",
+    "bytes",
+    // account
+    "trigger",
+    "renewed",
+    // tool
+    "manual",
+    "tag",
+    "from",
+    "to",
+    // notify
+    "items",
+];
+
+/// Parts of names that would hold a secret or name the account.
+const FORBIDDEN: &[&str] = &[
+    "cookie_", "token", "page_id", "sync", "sapisid", "sid", "password", "email", "account_",
+    "handle", "jar", "header", "url", "path", "detail", "message",
+];
+
+fn at(text: &str) -> Timestamp {
+    format!("2026-12-{text}Z").parse().unwrap()
+}
+
+fn id<T: std::str::FromStr<Err: std::fmt::Debug>>(n: u32) -> T {
+    format!("00000000-0000-4000-8000-{n:012}").parse().unwrap()
+}
+
+/// One sample of each event shape, with every optional field set.
+fn samples() -> Vec<Event> {
+    let job = Job {
+        event: JobEvent::Ran,
+        job: JobId(3),
+        item: id(2),
+        purpose: Purpose::Media,
+        origin: Origin::Rule(RuleId(4)),
+        state: JobState::Waiting,
+        round: 1,
+        attempts: 2,
+        next: Some(at("02T00:00:00")),
+        failure: Some(Failure::Other),
+        reason: Some(FailureReason::Transient),
+        wait: Some(Wait::Retry),
+        run: Some(Run {
+            start: at("01T00:00:00"),
+            end: at("01T00:05:00"),
+            yt_dlp: Some("2026.12.14".into()),
+            cookies: true,
+            bytes: 1024,
+        }),
+    };
+    vec![
+        Event::App(App::Start {
+            version: "0.1.0".into(),
+            yt_dlp: Some("2026.12.14".into()),
+        }),
+        Event::App(App::Quit),
+        Event::App(App::Window { shown: false }),
+        Event::App(App::TickGap { seconds: 600 }),
+        Event::App(App::Archive { connected: false }),
+        Event::App(App::Automation { on: true }),
+        Event::Poll(Poll {
+            channel: id(1),
+            youtube: "UC0000000000000000000001".into(),
+            source: Source::LiveTab,
+            mode: Mode::Tray,
+            due: at("01T00:00:00"),
+            start: at("01T00:00:01"),
+            duration_ms: 420,
+            requests: 1,
+            status: Some(429),
+            outcome: PollOutcome::Throttled,
+            listed: 30,
+            new: vec![id(2)],
+            backoff_until: Some(at("01T00:15:01")),
+        }),
+        Event::Item(Item {
+            item: id(2),
+            channel: id(1),
+            title: "Synthetic stream".into(),
+            source: Source::Rss,
+            first: true,
+            class: Class::New,
+            live: Some(Live::Upcoming),
+            scheduled: Some(at("02T12:00:00")),
+            published: Some(at("01T00:00:00")),
+        }),
+        Event::Job(job.clone()),
+        Event::Job(Job {
+            origin: Origin::Batch(BatchId(5)),
+            ..job.clone()
+        }),
+        Event::Job(Job {
+            origin: Origin::Manual,
+            ..job
+        }),
+        Event::Account(Account {
+            trigger: Trigger::KeepAlive,
+            outcome: AccountOutcome::SignedIn,
+            renewed: true,
+            duration_ms: 1500,
+        }),
+        Event::Tool(Tool::Check {
+            manual: false,
+            channel: "nightly".into(),
+            outcome: ToolOutcome::Failed,
+            tag: Some("2026.12.14".into()),
+            failure: Some("signature".into()),
+        }),
+        Event::Tool(Tool::Rollback {
+            from: "2026.12.14".into(),
+            to: "2026.12.12".into(),
+        }),
+        Event::Tool(Tool::Channel {
+            channel: "stable".into(),
+        }),
+        Event::Notify(Notify { items: 3 }),
+    ]
+}
+
+/// Names each shape, so a new one fails to compile until [`samples`] covers it.
+fn shape(event: &Event) -> &'static str {
+    match event {
+        Event::App(app) => match app {
+            App::Start { .. } => "app.start",
+            App::Quit => "app.quit",
+            App::Window { .. } => "app.window",
+            App::TickGap { .. } => "app.tick_gap",
+            App::Archive { .. } => "app.archive",
+            App::Automation { .. } => "app.automation",
+        },
+        Event::Poll(_) => "poll",
+        Event::Item(_) => "item",
+        Event::Job(job) => match job.origin {
+            Origin::Manual => "job.manual",
+            Origin::Rule(_) => "job.rule",
+            Origin::Batch(_) => "job.batch",
+        },
+        Event::Account(_) => "account",
+        Event::Tool(tool) => match tool {
+            Tool::Check { .. } => "tool.check",
+            Tool::Rollback { .. } => "tool.rollback",
+            Tool::Channel { .. } => "tool.channel",
+        },
+        Event::Notify(_) => "notify",
+    }
+}
+
+fn keys(value: &Value, found: &mut BTreeSet<String>) {
+    match value {
+        Value::Object(map) => {
+            for (key, value) in map {
+                found.insert(key.clone());
+                keys(value, found);
+            }
+        }
+        Value::Array(values) => values.iter().for_each(|value| keys(value, found)),
+        _ => {}
+    }
+}
+
+#[test]
+fn no_event_has_a_field_that_could_hold_a_secret_or_name_the_account() {
+    let samples = samples();
+    let shapes: BTreeSet<_> = samples.iter().map(shape).collect();
+    assert_eq!(shapes.len(), samples.len(), "one sample per shape");
+    let mut found = BTreeSet::new();
+    for event in samples {
+        let line = Line {
+            at: at("01T00:00:00"),
+            event,
+        };
+        keys(&serde_json::to_value(&line).unwrap(), &mut found);
+    }
+    for key in &found {
+        assert!(FIELDS.contains(&key.as_str()), "unreviewed field {key}");
+        let lower = key.to_lowercase();
+        for part in FORBIDDEN {
+            assert!(!lower.contains(part), "{key} looks like it holds {part}");
+        }
+    }
+    // Every reviewed field is still written, so the list stays the whole schema.
+    for field in FIELDS {
+        assert!(found.contains(*field), "{field} is no longer written");
+    }
+}
+
+#[test]
+fn lines_read_back_as_written() {
+    for event in samples() {
+        let line = Line {
+            at: at("01T00:00:00"),
+            event,
+        };
+        let text = serde_json::to_string(&line).unwrap();
+        assert!(!text.contains('\n'));
+        assert!(
+            text.starts_with(r#"{"at":"2026-12-01T00:00:00Z","kind":"#),
+            "{text}"
+        );
+        assert_eq!(serde_json::from_str::<Line>(&text).unwrap(), line);
+    }
+}

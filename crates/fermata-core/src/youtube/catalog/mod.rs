@@ -17,7 +17,7 @@ use std::mem;
 use jiff::Timestamp;
 
 use crate::archive::{self, Archive, ChannelId, Item, ItemId, Published, Saved, SourceId};
-use crate::discovery::Sighting;
+use crate::discovery::{Recorded, Sighting};
 use crate::index::Workspace;
 
 pub use http::Http;
@@ -128,6 +128,18 @@ pub struct Page {
     pub videos: Vec<String>,
     /// Items that this response made [`New`](crate::discovery::Class::New), in listed order.
     pub new: Vec<ItemId>,
+    /// Items of a subscription that this response listed first, or whose class or broadcast
+    /// state it changed, in listed order.
+    pub sightings: Vec<Sighted>,
+}
+
+/// One item that a response listed for the first time, or whose class or broadcast state changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sighted {
+    pub item: ItemId,
+    pub title: String,
+    pub published: Option<Published>,
+    pub recorded: Recorded,
 }
 
 /// YouTube refused a request with HTTP 429 or 403, which a bot check also answers.
@@ -170,6 +182,23 @@ impl Error {
                 source,
             } if source.is::<NotFound>()
         )
+    }
+
+    /// The HTTP status that failed the request, when YouTube answered with one.
+    pub fn status(&self) -> Option<u16> {
+        let Self::Transport { source, .. } = self else {
+            return None;
+        };
+        if let Some(Throttled(code)) = source.downcast_ref() {
+            return Some(*code);
+        }
+        if source.is::<NotFound>() {
+            return Some(404);
+        }
+        match source.downcast_ref() {
+            Some(ureq::Error::StatusCode(code)) => Some(*code),
+            _ => None,
+        }
     }
 }
 
@@ -475,8 +504,17 @@ impl Target {
                     broadcast: tabs.then_some(seen.broadcast),
                     seen: seen.seen,
                 };
-                if workspace.record_discovery(listing, id, &sighting)? {
+                let recorded = workspace.record_discovery(listing, id, &sighting)?;
+                if recorded.became_new() {
                     page.new.push(id);
+                }
+                if recorded.changed() {
+                    page.sightings.push(Sighted {
+                        item: id,
+                        title: seen.title.clone(),
+                        published: seen.published.clone(),
+                        recorded,
+                    });
                 }
             }
         }

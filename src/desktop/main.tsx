@@ -178,6 +178,9 @@ mount(() => (
         downloads={downloads}
         plans={plans}
         ytDlpSource={ytDlpSource}
+        openLogs={async () => {
+          await commands.openLogFolder();
+        }}
         account={account}
       />
     </FirstRun>

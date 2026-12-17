@@ -556,3 +556,52 @@ fn sign_out_clears_the_profile_for_every_source() {
     harness.owner.sign_out().unwrap();
     assert_eq!(harness.browser.0.lock().unwrap().clears, 2);
 }
+
+#[test]
+fn refreshes_log_their_trigger_and_outcome_and_nothing_of_the_session() {
+    let harness = Harness::new(Some((Source::Profile, Some(brand()))));
+    let events = crate::diagnostics::capture(|| {
+        harness.owner.start();
+        harness.tick(KEEP_ALIVE);
+        let since = *harness.clock.lock().unwrap();
+        harness.pass(Duration::from_secs(8 * 60 * 60));
+        harness.owner.tick(since, Duration::from_secs(30));
+        harness.owner.check_now();
+        harness.pass(Duration::from_secs(6 * 60));
+        assert!(harness.owner.session().is_some());
+        harness.youtube.accepts(false);
+        let generation = harness.owner.generation();
+        assert!(!harness.owner.expired(generation));
+    });
+    let logged: Vec<_> = events
+        .iter()
+        .map(|event| match event {
+            Event::Account(account) => (account.trigger, account.outcome, account.renewed),
+            other => panic!("unexpected {other:?}"),
+        })
+        .collect();
+    use AccountOutcome::{SignedIn, SignedOut};
+    assert_eq!(
+        logged,
+        [
+            (Trigger::Launch, SignedIn, true),
+            (Trigger::KeepAlive, SignedIn, true),
+            (Trigger::Resume, SignedIn, true),
+            (Trigger::CheckNow, SignedIn, true),
+            (Trigger::BeforeSave, SignedIn, true),
+            (Trigger::ExpirySignal, SignedOut, true),
+        ]
+    );
+    let text = serde_json::to_string(&events).unwrap();
+    for secret in [
+        "brand",
+        "user",
+        "secret",
+        "profile",
+        "LOGIN_INFO",
+        "SAPISID",
+        "switch",
+    ] {
+        assert!(!text.contains(secret), "{secret} in {text}");
+    }
+}

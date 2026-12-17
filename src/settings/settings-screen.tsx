@@ -1,4 +1,4 @@
-import { Match, Show, Switch } from "solid-js";
+import { Match, Show, Switch, createSignal } from "solid-js";
 import type { UpdateFailure, YtDlpChannel, YtDlpCheck } from "../desktop/bindings";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
@@ -42,9 +42,14 @@ function outcome(check: YtDlpCheck) {
   }
 }
 
-export function SettingsScreen(props: { ytDlp: YtDlp }) {
+export function SettingsScreen(props: { ytDlp: YtDlp; openLogs: () => Promise<void> }) {
   const status = () => props.ytDlp.status();
   const updates = () => status()?.channel !== "bundled";
+  const [logProblem, setLogProblem] = createSignal<string>();
+  function openLogs() {
+    setLogProblem(undefined);
+    props.openLogs().catch((error: unknown) => setLogProblem(String(error)));
+  }
   return (
     <Panel>
       <Page>
@@ -161,6 +166,35 @@ export function SettingsScreen(props: { ytDlp: YtDlp }) {
                   </dd>
                 </Show>
               </dl>
+            )}
+          </Show>
+        </section>
+        <section class={styles.section}>
+          <SectionHead
+            note="알파"
+            action={
+              <Button icon="folder" onClick={openLogs}>
+                폴더 열기
+              </Button>
+            }
+          >
+            진단 로그
+          </SectionHead>
+          <p class={styles.note}>
+            모니터링, 저장, 계정 확인 기록을 이 컴퓨터에만 남기고 어디로도 보내지 않아요. 쿠키나
+            계정 정보는 남기지 않고, 90일이 지난 기록은 지워요.
+          </p>
+          <Show when={logProblem()}>
+            {(message) => (
+              <div class={styles.problem}>
+                <Alert
+                  tone="danger"
+                  title="로그 폴더를 열지 못했어요"
+                  action={<Button onClick={() => setLogProblem(undefined)}>닫기</Button>}
+                >
+                  {message()}
+                </Alert>
+              </div>
             )}
           </Show>
         </section>

@@ -44,6 +44,8 @@ mount(() => {
   const downloads = downloadsFixture();
   const ytDlpSource = ytDlpFixture();
   const account = accountFixture();
+  // The preview has no log folder.
+  const openLogs = () => Promise.resolve();
   if (fixture)
     return (
       <ChannelsApp
@@ -53,6 +55,7 @@ mount(() => {
         downloads={downloads}
         ytDlpSource={ytDlpSource}
         account={account}
+        openLogs={openLogs}
       />
     );
   const onboarding = variant ? onboardingFixtures[variant]?.() : undefined;
@@ -67,6 +70,7 @@ mount(() => {
             downloads={downloads}
             ytDlpSource={ytDlpSource}
             account={account}
+            openLogs={openLogs}
           />
         </FirstRun>
         <ConfirmDialog />
