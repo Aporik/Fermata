@@ -2,10 +2,10 @@
 //!
 //! At each broadcast second the bar shows the representative where it is confidently placed.
 //! Where the representative lacks the content, it shows another version that holds that second
-//! at a confident place. What no version holds at a confident place follows the broadcast's end.
+//! at a confident place. An excerpt holds only what the representative lacked, so it wins. What no version holds at a confident place follows the broadcast's end.
 
 use fermata_core::archive::{Origin, Span, Trashed, Version, VersionId};
-use fermata_core::promotion::{Check, DefectKind, Outcome, Verdict};
+use fermata_core::promotion::{Check, DefectKind, Outcome, Pending, Plan, Verdict};
 use serde::Serialize;
 use specta::Type;
 
@@ -54,22 +54,31 @@ pub struct Versions<'a> {
 struct Track {
     id: VersionId,
     source: SourceDto,
+    excerpt: bool,
     /// Broadcast ranges where the version sits confidently.
     placed: Vec<(f64, f64)>,
 }
 
 /// The bar of an item, or `None` when every stretch would come from one source.
+/// `pending` is a check whose plan is being applied, so the Archive may already show its result.
 /// `length` reads a version's file length, asked only for a version placed nowhere.
 pub fn bar(
     versions: &Versions<'_>,
     checks: &[Check],
+    pending: Option<&Pending>,
     length: impl Fn(&Version) -> Option<f64>,
 ) -> Option<BarDto> {
+    let checks: Vec<&Check> = checks.iter().chain(pending.map(|p| &p.check)).collect();
+    let cutting = pending.and_then(|pending| match &pending.plan {
+        Plan::Excerpt { reduce, .. } => reduce.first().copied(),
+        Plan::Cover { .. } | Plan::Keep { .. } => None,
+    });
     let tracks: Vec<_> = (versions.listed.iter())
         .map(|version| Track {
             id: version.id,
-            source: source(version, versions, checks),
-            placed: placed(version, checks),
+            source: source(version, versions, &checks, cutting),
+            excerpt: version.origin == Origin::Excerpt,
+            placed: placed(version, &checks),
         })
         .collect();
     let end = (tracks.iter())
@@ -77,7 +86,7 @@ pub fn bar(
         .map(|&(_, end)| end)
         .fold(0.0, f64::max);
     let representative = (tracks.iter()).find(|track| Some(track.id) == versions.representative);
-    let lacks = lacks(versions.representative, checks);
+    let lacks = lacks(versions.representative, &checks);
     let mut cuts: Vec<f64> = (tracks.iter())
         .flat_map(|track| &track.placed)
         .chain(&lacks)
@@ -92,14 +101,13 @@ pub fn bar(
         let [start, end] = [pair[0], pair[1]];
         let middle = f64::midpoint(start, end);
         let holds = |track: &&Track| contains(&track.placed, middle);
+        let others = || (tracks.iter()).filter(|track| Some(track.id) != versions.representative);
         let own = representative.filter(holds);
-        let shown = own
-            .filter(|_| !contains(&lacks, middle))
-            .or_else(|| {
-                (tracks.iter())
-                    .filter(|track| Some(track.id) != versions.representative)
-                    .find(holds)
-            })
+        let shown = others()
+            .filter(|track| track.excerpt)
+            .find(holds)
+            .or_else(|| own.filter(|_| !contains(&lacks, middle)))
+            .or_else(|| others().find(holds))
             .or(own);
         let Some(track) = shown else { continue };
         match placed.last_mut() {
@@ -151,7 +159,7 @@ fn is_measured(_span: &Span) -> bool {
 /// Where `version` sits confidently: its measured spans, unless the latest comparison that
 /// placed it could not tell. Only a comparison places a VOD. Other versions keep the clock they
 /// were captured on, or a slice of one.
-fn placed(version: &Version, checks: &[Check]) -> Vec<(f64, f64)> {
+fn placed(version: &Version, checks: &[&Check]) -> Vec<(f64, f64)> {
     let confident = match checks
         .iter()
         .rev()
@@ -171,7 +179,7 @@ fn placed(version: &Version, checks: &[Check]) -> Vec<(f64, f64)> {
 
 /// Broadcast ranges where the latest comparison of the representative found its content cut,
 /// muted, or replaced.
-fn lacks(representative: Option<VersionId>, checks: &[Check]) -> Vec<(f64, f64)> {
+fn lacks(representative: Option<VersionId>, checks: &[&Check]) -> Vec<(f64, f64)> {
     (checks.iter().rev())
         .find(|check| Some(check.candidate) == representative)
         .filter(|check| check.verdict == Verdict::Defects)
@@ -188,9 +196,14 @@ fn contains(ranges: &[(f64, f64)], at: f64) -> bool {
     ranges.iter().any(|&(start, end)| start <= at && at < end)
 }
 
-fn source(version: &Version, versions: &Versions<'_>, checks: &[Check]) -> SourceDto {
+fn source(
+    version: &Version,
+    versions: &Versions<'_>,
+    checks: &[&Check],
+    cutting: Option<VersionId>,
+) -> SourceDto {
     match version.origin {
-        Origin::Excerpt => excerpt_source(version.id, versions, checks),
+        Origin::Excerpt => excerpt_source(version.id, versions, checks, cutting),
         origin => source_of(origin),
     }
 }
@@ -203,9 +216,15 @@ fn source_of(origin: Origin) -> SourceDto {
 }
 
 /// An excerpt keeps ranges of the version it was cut from, so it takes that version's source.
-/// Only the side that lost to the representative is cut, so an excerpt whose cut no outcome
-/// names takes the source the representative lacks.
-fn excerpt_source(id: VersionId, versions: &Versions<'_>, checks: &[Check]) -> SourceDto {
+/// An excerpt no outcome names yet was cut from `cutting`, the version a plan being applied
+/// reduces. Otherwise only the side that lost to the representative is cut, so it takes the
+/// source the representative lacks.
+fn excerpt_source(
+    id: VersionId,
+    versions: &Versions<'_>,
+    checks: &[&Check],
+    cutting: Option<VersionId>,
+) -> SourceDto {
     let origin = |id: VersionId| {
         (versions.listed.iter())
             .chain(versions.trash.iter().map(|trashed| &trashed.version))
@@ -220,6 +239,7 @@ fn excerpt_source(id: VersionId, versions: &Versions<'_>, checks: &[Check]) -> S
         }) if excerpts.contains(&id) => discarded.first().copied(),
         _ => None,
     });
+    let cut = cut.or(cutting);
     match cut.and_then(origin) {
         Some(origin) => source_of(origin),
         None => match versions.representative.and_then(origin).map(source_of) {
@@ -292,7 +312,7 @@ mod tests {
             representative: Some(id(representative)),
             trash,
         };
-        bar(&versions, checks, |version| {
+        bar(&versions, checks, None, |version| {
             (version.id == id(9)).then_some(600.0)
         })
     }
@@ -330,11 +350,11 @@ mod tests {
         assert_eq!(
             bar.placed,
             [
-                segment(Vod, 0.0, 1000.0),
-                segment(Recording, 1000.0, 1200.0),
-                segment(Vod, 1200.0, 2500.0),
-                segment(Recording, 2500.0, 2600.0),
-                segment(Vod, 2600.0, 3600.0),
+                segment(Vod, 0.0, 998.0),
+                segment(Recording, 998.0, 1202.0),
+                segment(Vod, 1202.0, 2498.0),
+                segment(Recording, 2498.0, 2602.0),
+                segment(Vod, 2602.0, 3600.0),
             ]
         );
         assert!(bar.unplaced.is_empty());
@@ -399,7 +419,7 @@ mod tests {
     }
 
     #[test]
-    fn a_recording_keeps_its_place_where_a_vod_excerpt_fills_its_gap() {
+    fn a_vod_excerpt_fills_a_late_recording_start() {
         let mut vod_check = check(2, 1, Verdict::Defects, &[]);
         vod_check.outcome = Some(Outcome::Excerpted {
             kept: id(1),
@@ -418,8 +438,75 @@ mod tests {
         let bar = bar_of(&listed, 1, &trash, &[vod_check]).unwrap();
         assert_eq!(
             bar.placed,
-            [segment(Vod, 0.0, 30.0), segment(Recording, 30.0, 600.0)]
+            [segment(Vod, 0.0, 32.0), segment(Recording, 32.0, 600.0)]
         );
+    }
+
+    #[test]
+    fn a_vod_excerpt_shows_where_its_representative_recording_is_inaudible() {
+        let mut vod_check = check(2, 1, Verdict::Defects, &[]);
+        vod_check.outcome = Some(Outcome::Excerpted {
+            kept: id(1),
+            discarded: vec![id(2)],
+            excerpts: vec![id(3)],
+        });
+        let listed = [
+            version(1, Origin::Recording, &[(0.0, 600.0)]),
+            version(3, Origin::Excerpt, &[(100.0, 120.0)]),
+        ];
+        let trash = [Trashed {
+            version: version(2, Origin::Vod, &[(0.0, 600.0)]),
+            reason: fermata_core::archive::Reason::Excerpted,
+            at: jiff::Timestamp::UNIX_EPOCH,
+        }];
+        let bar = bar_of(&listed, 1, &trash, &[vod_check]).unwrap();
+        assert_eq!(
+            bar.placed,
+            [
+                segment(Recording, 0.0, 100.0),
+                segment(Vod, 100.0, 120.0),
+                segment(Recording, 120.0, 600.0),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_plan_being_applied_counts_as_the_latest_check() {
+        // The VOD took its map and replaced the recording, but the check is not saved yet.
+        let listed = [
+            version(2, Origin::Vod, &[(0.0, 3600.0)]),
+            version(3, Origin::Excerpt, &[(1000.0, 1100.0)]),
+        ];
+        let trash = [Trashed {
+            version: version(1, Origin::Recording, &[(0.0, 3600.0)]),
+            reason: fermata_core::archive::Reason::Excerpted,
+            at: jiff::Timestamp::UNIX_EPOCH,
+        }];
+        let pending = Pending {
+            check: check(2, 1, Verdict::Defects, &[]),
+            plan: Plan::Excerpt {
+                keep: id(2),
+                reduce: vec![id(1)],
+                candidate: id(2),
+                map: Vec::new(),
+                ranges: Vec::new(),
+            },
+        };
+        let versions = Versions {
+            listed: &listed,
+            representative: Some(id(2)),
+            trash: &trash,
+        };
+        let bar = bar(&versions, &[], Some(&pending), |_| None).unwrap();
+        assert_eq!(
+            bar.placed,
+            [
+                segment(Vod, 0.0, 1000.0),
+                segment(Recording, 1000.0, 1100.0),
+                segment(Vod, 1100.0, 3600.0),
+            ]
+        );
+        assert!(bar.unplaced.is_empty());
     }
 
     #[test]

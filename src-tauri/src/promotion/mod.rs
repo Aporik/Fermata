@@ -142,7 +142,8 @@ pub async fn live_timelines(opened: State<'_, Opened>) -> Result<Vec<TimelineDto
                     representative: record.representative().map(|version| version.id),
                     trash: record.trash(),
                 };
-                let bar = timeline::bar(&versions, &progress.checks, |version| {
+                let pending = progress.pending.as_ref();
+                let bar = timeline::bar(&versions, &progress.checks, pending, |version| {
                     length(&library, folder, version)
                 })?;
                 Some(TimelineDto {
