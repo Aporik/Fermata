@@ -80,6 +80,15 @@
   }
 }
 
+.detail {
+  overflow: hidden;
+  margin-top: 2px;
+  font-size: var(--text-meta);
+  color: var(--fg-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .menu {
   position: relative;
   margin: 7px -4px 0 0;

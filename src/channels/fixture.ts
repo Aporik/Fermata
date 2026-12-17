@@ -45,9 +45,11 @@ function sample(index: number): ChannelItemView {
     description: null,
     source: { provider: "youtube", id: `video${index}`.padEnd(11, "_") },
     durationSeconds: index >= 7 ? 28 : 1850 + index * 391,
-    hasMedia: index < 2 || index === 4,
+    hasMedia: index === 1 || index === 4 || index === 5 || index === 6,
     missingMedia: index === 4,
     hasThumbnail: true,
+    // 0 records, 2 waits to record, and 3 is live without a recording.
+    airing: index === 0 || index === 3 ? "live" : index === 2 ? "upcoming" : null,
   };
 }
 function summary(channel: ChannelDetail): ChannelSummary {
@@ -87,11 +89,11 @@ function fixture(mode: "inline" | "scanning" | "empty") {
     mode === "empty"
       ? []
       : [
-          { ...primary, item: { ...sample(0), hasMedia: false }, airing: "live" as const },
-          { ...primary, item: sample(1), airing: null },
-          { ...primary, item: sample(2), airing: null },
-          { ...primary, item: sample(3), airing: null },
-        ].map(({ id, name, item, airing }) => ({ channel: id, channelName: name, item, airing }));
+          { ...primary, item: sample(0) },
+          { ...primary, item: sample(1) },
+          { ...primary, item: sample(2) },
+          { ...primary, item: sample(3) },
+        ].map(({ id, name, item }) => ({ channel: id, channelName: name, item }));
   let automation = false;
   let emit: (event: ScanEventDto) => void;
   const active = new Set<string>();

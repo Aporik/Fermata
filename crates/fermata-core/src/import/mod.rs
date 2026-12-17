@@ -149,6 +149,10 @@ impl Importer {
         }
     }
 
+    pub fn tool(&self) -> &MediaTool {
+        &self.tool
+    }
+
     /// Reports every state, ending with the one it returns. Locks `archive` before `workspace`.
     pub fn run(
         &self,

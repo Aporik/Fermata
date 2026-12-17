@@ -24,6 +24,8 @@ export const commands = {
 	cancelImport: (batch: number, entry: number | null) => __TAURI_INVOKE<null>("cancel_import", { batch, entry }),
 	/**  Opens the representative version of an item in the default player. */
 	openItem: (item: ItemId) => __TAURI_INVOKE<null>("open_item", { item }),
+	/**  Opens one version of an item in the default player. */
+	openVersion: (item: ItemId, version: VersionId) => __TAURI_INVOKE<null>("open_version", { item, version }),
 	/**  Searches the Workspace, so it answers while the Archive is disconnected. */
 	searchLibrary: (query: LibraryQuery) => __TAURI_INVOKE<LibraryResults>("search_library", { query }),
 	/**  Opens the item folder in the file manager. */
@@ -270,6 +272,8 @@ export type ChannelItemView = {
 	hasMedia: boolean,
 	missingMedia: boolean,
 	hasThumbnail: boolean,
+	/**  The stream's state as the last tab listing showed it. */
+	airing: Airing | null,
 };
 
 export type ChannelLookupDto = {
@@ -396,8 +400,6 @@ export type FailureReason = "missingTool" | "notYoutube" | "alreadySaving" | "no
 export type FeedItem = {
 	channel: ChannelId,
 	channelName: string,
-	/**  The stream's state as the last tab listing showed it. */
-	airing: Airing | null,
 	item: ChannelItemView,
 };
 
@@ -752,6 +754,8 @@ export type TrashEntryDto = {
 	path: string,
 	size: number | null,
 	item: ItemId | null,
+	/**  The item's title, when the Archive still lists the item. */
+	title: string | null,
 	version: TrashedDto | null,
 };
 
@@ -808,9 +812,23 @@ export type VersionDto = {
 	representative: boolean,
 	/**  Where it falls on the broadcast clock. Empty until something measured it. */
 	ranges: RangeDto[],
+	/**
+	 *  Read from the file only for one item's promotion. `None` in lists, and when the file
+	 *  cannot be read.
+	 */
+	media: VersionMediaDto | null,
 };
 
 export type VersionId = string;
+
+/**  What a version's file holds. */
+export type VersionMediaDto = {
+	kind: Media,
+	/**  The shorter side of the video in pixels. `None` for audio, or when the file does not say. */
+	quality: number | null,
+	/**  Seconds. */
+	length: number | null,
+};
 
 /**  What the watch page says about the broadcast. */
 export type Watch = 

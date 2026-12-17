@@ -1,8 +1,11 @@
 //! What the screens show of live items' promotion and of the trash, and what they ask of it.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use fermata_core::MediaKind;
 use fermata_core::archive::{self, Item, ItemId, Origin, VersionId};
+use fermata_core::import::{MediaTool, StreamKind};
 use fermata_core::index::Workspace;
 use fermata_core::promotion::{
     self, Check, Method, Outcome, Progress, SettleReason, Stage, Verdict, Watch,
@@ -13,7 +16,7 @@ use tauri::State;
 
 use crate::background::Background;
 use crate::diagnostics;
-use crate::media::{Library, Opened, lock};
+use crate::media::{Library, Media, Opened, lock};
 use crate::youtube::download::Downloads;
 
 /// How a version was made, as the Archive names it.
@@ -95,6 +98,20 @@ pub struct VersionDto {
     representative: bool,
     /// Where it falls on the broadcast clock. Empty until something measured it.
     ranges: Vec<RangeDto>,
+    /// Read from the file only for one item's promotion. `None` in lists, and when the file
+    /// cannot be read.
+    media: Option<VersionMediaDto>,
+}
+
+/// What a version's file holds.
+#[derive(Clone, Debug, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct VersionMediaDto {
+    kind: Media,
+    /// The shorter side of the video in pixels. `None` for audio, or when the file does not say.
+    quality: Option<u32>,
+    /// Seconds.
+    length: Option<f64>,
 }
 
 #[derive(Clone, Debug, Serialize, Type)]
@@ -181,6 +198,8 @@ pub struct TrashEntryDto {
     #[specta(type = f64)]
     size: u64,
     item: Option<ItemId>,
+    /// The item's title, when the Archive still lists the item.
+    title: Option<String>,
     version: Option<TrashedDto>,
 }
 
@@ -256,6 +275,7 @@ fn promotion(progress: &Progress, record: Option<&Item>) -> PromotionDto {
                         end: span.broadcast + span.length,
                     })
                     .collect(),
+                media: None,
             })
             .collect()
     });
@@ -333,9 +353,49 @@ pub async fn promotion_state(
     blocking(opened, move |library| {
         let progress =
             (lock(&library.workspace).promotion(item)).map_err(|error| error.to_string())?;
-        Ok(progress.map(|progress| read(&library, &[progress]).remove(0)))
+        let Some(progress) = progress else {
+            return Ok(None);
+        };
+        let mut promotion = read(&library, &[progress]).remove(0);
+        if let Ok(importer) = &library.importer {
+            // ffprobe runs after the Archive lock is released.
+            let files = files(&library, item);
+            for version in &mut promotion.versions {
+                version.media = (files.iter())
+                    .find(|(id, _)| *id == version.id)
+                    .and_then(|(_, file)| probe(importer.tool(), file));
+            }
+        }
+        Ok(Some(promotion))
     })
     .await
+}
+
+/// The file of each version of `item`.
+fn files(library: &Library, item: ItemId) -> Vec<(VersionId, PathBuf)> {
+    let archive = lock(&library.archive);
+    let Some(entry) = archive.catalog().items.get(&item) else {
+        return Vec::new();
+    };
+    let folder = archive.root().join(&entry.folder);
+    (entry.record.versions().iter())
+        .map(|version| (version.id, folder.join(version.file_name())))
+        .collect()
+}
+
+fn probe(tool: &MediaTool, file: &Path) -> Option<VersionMediaDto> {
+    let probe = tool.probe(file).ok()?;
+    Some(VersionMediaDto {
+        kind: match probe.kind {
+            MediaKind::Video => Media::Video,
+            MediaKind::Audio => Media::Audio,
+        },
+        quality: (probe.streams.iter())
+            .filter(|stream| stream.kind == StreamKind::Video)
+            .filter_map(|stream| Some(stream.width?.min(stream.height?)))
+            .max(),
+        length: probe.duration.map(|length| length.as_secs_f64()),
+    })
 }
 
 /// Settles a live item now and stops watching for later versions. Nothing more is saved or
@@ -380,6 +440,9 @@ pub async fn list_trash(opened: State<'_, Opened>) -> Result<TrashDto, String> {
                     path: entry.path.clone(),
                     size: entry.size,
                     item: entry.origin.as_ref().map(|origin| origin.item),
+                    title: (entry.origin.as_ref())
+                        .and_then(|origin| catalog.items.get(&origin.item))
+                        .map(|item| item.record.title.clone()),
                     version: entry.origin.as_ref().map(|origin| trashed(&origin.trashed)),
                 })
                 .collect(),

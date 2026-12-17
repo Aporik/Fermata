@@ -54,5 +54,11 @@ export function createDownloads(options: {
     cancel(item: ItemId) {
       options.source().cancel(item).catch(options.onError);
     },
+    /** Drops the state of a save that became a recording, which reports on its own. */
+    forget(item: ItemId) {
+      setStates((draft) => {
+        delete draft[item];
+      });
+    },
   };
 }

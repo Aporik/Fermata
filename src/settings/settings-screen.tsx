@@ -1,11 +1,13 @@
 import { Match, Show, Switch, createSignal } from "solid-js";
 import type { UpdateFailure, YtDlpChannel, YtDlpCheck } from "../desktop/bindings";
+import type { LiveSource } from "../live/source";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import { PageTitle, SectionHead } from "../ui/components/heading";
 import { Segmented } from "../ui/components/segmented";
 import { StatusChip } from "../ui/components/status";
 import { Page, Panel } from "../ui/layout/panel";
+import { TrashSection } from "./trash-section";
 import type { YtDlp } from "./yt-dlp";
 import styles from "./settings-screen.module.css";
 
@@ -42,7 +44,12 @@ function outcome(check: YtDlpCheck) {
   }
 }
 
-export function SettingsScreen(props: { ytDlp: YtDlp; openLogs: () => Promise<void> }) {
+export function SettingsScreen(props: {
+  ytDlp: YtDlp;
+  trash: LiveSource;
+  onTrashChanged: () => void;
+  openLogs: () => Promise<void>;
+}) {
   const status = () => props.ytDlp.status();
   const updates = () => status()?.channel !== "bundled";
   const [logProblem, setLogProblem] = createSignal<string>();
@@ -169,6 +176,7 @@ export function SettingsScreen(props: { ytDlp: YtDlp; openLogs: () => Promise<vo
             )}
           </Show>
         </section>
+        <TrashSection source={props.trash} onChanged={() => props.onTrashChanged()} />
         <section class={styles.section}>
           <SectionHead
             note="알파"

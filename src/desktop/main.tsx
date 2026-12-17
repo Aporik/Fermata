@@ -6,6 +6,7 @@ import type { PlansSource } from "../downloads/plans";
 import type { DownloadsSource } from "../downloads/source";
 import type { ImportSource } from "../import/import-source";
 import type { LibrarySource } from "../library/source";
+import type { LiveSource } from "../live/source";
 import { FirstRun } from "../onboarding/first-run";
 import type { ArchiveSource } from "../onboarding/source";
 import type { YtDlpSource } from "../settings/source";
@@ -17,6 +18,7 @@ import {
   type DownloadEventDto,
   type EntryStatus,
   type Found,
+  type RecordingDto,
   type ScanEventDto,
   type YtDlpStatus,
 } from "./bindings";
@@ -102,6 +104,30 @@ const downloads: DownloadsSource = {
   },
 };
 
+const live: LiveSource = {
+  recordings: commands.liveRecordings,
+  subscribe: async (listener) => {
+    const channel = new Channel<RecordingDto>();
+    channel.onmessage = listener;
+    await commands.subscribeLiveEvents(channel);
+  },
+  promotions: commands.listPromotions,
+  promotion: commands.promotionState,
+  settle: async (item) => {
+    await commands.settleItem(item);
+  },
+  openVersion: async (item, version) => {
+    await commands.openVersion(item, version);
+  },
+  trash: commands.listTrash,
+  restore: async (item, version) => {
+    await commands.restoreVersion(item, version);
+  },
+  deleteTrash: async (paths) => {
+    await commands.deleteTrash(paths);
+  },
+};
+
 const plans: PlansSource = {
   list: commands.downloadPlans,
   setRules: commands.setRules,
@@ -178,6 +204,7 @@ mount(() => (
         downloads={downloads}
         plans={plans}
         ytDlpSource={ytDlpSource}
+        live={live}
         openLogs={async () => {
           await commands.openLogFolder();
         }}

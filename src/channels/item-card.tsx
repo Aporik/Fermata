@@ -1,14 +1,21 @@
-import { createMemo, Show } from "solid-js";
+import { createMemo, Match, Show, Switch } from "solid-js";
 import type {
-  Airing,
   ChannelId,
   ChannelItemView,
   DownloadStatusDto,
   ItemId,
+  RecordingStateDto,
 } from "../desktop/bindings";
 import { describe } from "../downloads/describe";
 import type { Downloads } from "../downloads/downloads";
 import { isRunning, SaveMenuItems } from "../downloads/save-menu";
+import {
+  recordingDetail,
+  describeRecording,
+  recordingStatus,
+  reviewChecks,
+} from "../live/describe";
+import type { Live } from "../live/live";
 import { MenuItem, MenuSeparator } from "../ui/components/menu";
 import type { Status } from "../ui/components/status";
 import { Tooltip } from "../ui/components/tooltip";
@@ -17,25 +24,39 @@ import { VideoCard } from "../ui/layout/video-card";
 import { formatPublished } from "./date";
 import styles from "./item-card.module.css";
 
-/** One item with its save state and save menu. */
+/** One item with its save or recording state and its menu. */
 export function ItemCard(props: {
   item: ChannelItemView;
   downloads: Downloads;
+  live: Live;
   thumbnailUrl: (item: ChannelItemView) => string | undefined;
   onOpen: (id: ItemId) => void;
   /** Names the owner, for lists that mix channels. */
   channel?: { id: ChannelId; name: string };
-  airing?: Airing | null;
 }) {
   const download = () => props.downloads.status(props.item.id);
+  const recording = () => props.live.recording(props.item.id);
+  const promotion = () => props.live.promotion(props.item.id);
+  const capturing = () => {
+    const state = recording()?.state;
+    return state === "waiting" || state === "recording" || state === "finalizing";
+  };
   const status = (): Status | undefined => {
     const current = download();
     if (current) return isRunning(current) ? "downloading" : "failed";
-    if (props.airing) return props.airing === "live" ? "live" : "scheduled";
-    return props.item.missingMedia ? "fileMissing" : props.item.hasMedia ? "saved" : undefined;
+    const capture = recording();
+    const captured = capture && recordingStatus(capture);
+    if (captured) return captured;
+    if (props.item.airing) return props.item.airing === "live" ? "live" : "scheduled";
+    if (props.item.missingMedia) return "fileMissing";
+    const live = promotion();
+    if (live && reviewChecks(live).length) return "review";
+    if (live && !live.settled) return "provisional";
+    return props.item.hasMedia ? "saved" : undefined;
   };
   const playable = () => props.item.hasMedia && !props.item.missingMedia;
   const saveable = () => props.item.source?.provider === "youtube";
+  const versions = () => !!promotion();
   const duration = () =>
     props.item.durationSeconds === null ? undefined : formatClock(props.item.durationSeconds);
   return (
@@ -46,18 +67,38 @@ export function ItemCard(props: {
       status={status()}
       onOpen={playable() ? () => props.onOpen(props.item.id) : undefined}
       menu={
-        saveable() || playable()
+        saveable() || playable() || versions()
           ? () => (
               <>
                 <Show when={saveable()}>
-                  <SaveMenuItems
-                    status={download()}
-                    onSave={(quality) => props.downloads.save(props.item.id, quality)}
-                    onSaveChat={() => props.downloads.saveChat(props.item.id)}
-                    onCancel={() => props.downloads.cancel(props.item.id)}
-                  />
+                  <Show
+                    when={capturing() && recording()}
+                    fallback={
+                      <SaveMenuItems
+                        status={download()}
+                        onSave={(quality) => props.downloads.save(props.item.id, quality)}
+                        onSaveChat={() => props.downloads.saveChat(props.item.id)}
+                        onCancel={() => props.downloads.cancel(props.item.id)}
+                      />
+                    }
+                  >
+                    {(state) => (
+                      <RecordingMenuItem
+                        state={state()}
+                        onEnd={() => props.downloads.cancel(props.item.id)}
+                      />
+                    )}
+                  </Show>
                 </Show>
-                <Show when={saveable() && playable()}>
+                <Show when={saveable() && (versions() || playable())}>
+                  <MenuSeparator />
+                </Show>
+                <Show when={versions()}>
+                  <MenuItem icon="film" onSelect={() => props.live.show(props.item.id)}>
+                    버전
+                  </MenuItem>
+                </Show>
+                <Show when={versions() && playable()}>
                   <MenuSeparator />
                 </Show>
                 <Show when={playable()}>
@@ -79,16 +120,42 @@ export function ItemCard(props: {
             )}
           </Show>
           <PublishedDate item={props.item} />
-          <Show when={download()}>
-            {(current) => (
-              <span role="status" title={failureDetail(current())}>
-                {describe(current())}
-              </span>
-            )}
-          </Show>
         </>
       }
+      detail={
+        download() || recording() ? (
+          <Switch>
+            <Match when={download()}>
+              {(current) => (
+                <span role="status" title={failureDetail(current())}>
+                  {describe(current())}
+                </span>
+              )}
+            </Match>
+            <Match when={recording()}>
+              {(state) => (
+                <span role="status" title={recordingDetail(state())}>
+                  {describeRecording(state())}
+                </span>
+              )}
+            </Match>
+          </Switch>
+        ) : undefined
+      }
     />
+  );
+}
+
+/** Ending a recording keeps what it received. One that received nothing is cancelled. */
+function RecordingMenuItem(props: { state: RecordingStateDto; onEnd: () => void }) {
+  return (
+    <MenuItem
+      icon="close"
+      disabled={props.state.state === "finalizing"}
+      onSelect={() => props.onEnd()}
+    >
+      {props.state.state === "waiting" ? "녹화 취소" : "녹화 끝내기"}
+    </MenuItem>
   );
 }
 

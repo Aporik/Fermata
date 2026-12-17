@@ -3,6 +3,7 @@ import type { ChannelDetail, ChannelId, ChannelItemView, ItemId } from "../deskt
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import type { Downloads } from "../downloads/downloads";
+import type { Live } from "../live/live";
 import { Empty } from "../ui/components/empty";
 import { Popover } from "../ui/components/popover";
 import { StatusChip } from "../ui/components/status";
@@ -17,6 +18,7 @@ import styles from "./channel-view.module.css";
 export function ChannelView(props: {
   source: ChannelsSource;
   downloads: Downloads;
+  live: Live;
   channel: ChannelDetail;
   scan?: Scan;
   automation: boolean;
@@ -150,6 +152,7 @@ export function ChannelView(props: {
             items={props.channel.items}
             source={props.source}
             downloads={props.downloads}
+            live={props.live}
             onOpen={open}
           />
         </Match>
@@ -178,6 +181,7 @@ function ChannelItemsGrid(props: {
   items: ChannelItemView[];
   source: ChannelsSource;
   downloads: Downloads;
+  live: Live;
   onOpen: (id: ItemId) => void;
 }) {
   return (
@@ -187,6 +191,7 @@ function ChannelItemsGrid(props: {
           <ItemCard
             item={item()}
             downloads={props.downloads}
+            live={props.live}
             thumbnailUrl={(item) => props.source.thumbnailUrl(item)}
             onOpen={props.onOpen}
           />

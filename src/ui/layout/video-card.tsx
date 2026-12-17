@@ -12,6 +12,8 @@ export function VideoCard(
     title: string;
     /** One element per fact. */
     meta?: JSX.Element;
+    /** A line under the facts, such as the state of a save or a recording. */
+    detail?: JSX.Element;
     href?: string;
     onOpen?: () => void;
     /** Opens from a button and on a right click. A short card has no room for the button. */
@@ -81,6 +83,9 @@ export function VideoCard(
               </Switch>
             </h2>
             <Show when={props.meta}>{(meta) => <div class={styles.meta}>{meta()}</div>}</Show>
+            <Show when={props.detail}>
+              {(detail) => <div class={styles.detail}>{detail()}</div>}
+            </Show>
           </div>
           <Show when={props.menu && !props.selection && props.shape !== "short"}>
             <div class={styles.menu}>

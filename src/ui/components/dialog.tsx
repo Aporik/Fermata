@@ -29,6 +29,8 @@ export function Dialog(props: {
   title: string;
   description?: string;
   wide?: boolean;
+  /** Focuses the dialog itself, so reading starts at the top rather than on its first button. */
+  focusContent?: boolean;
   /** Sits at the bottom right. Without it the dialog has a close button in its corner. */
   actions?: JSX.Element;
   children?: JSX.Element;
@@ -39,7 +41,11 @@ export function Dialog(props: {
         <DialogTrigger render={props.trigger} />
       </Show>
       <DialogBackdrop class={styles.backdrop} />
-      <DialogContent class={styles.dialog} data-wide={props.wide ? "" : undefined}>
+      <DialogContent
+        class={styles.dialog}
+        data-wide={props.wide ? "" : undefined}
+        initialFocus={props.focusContent ? "content" : undefined}
+      >
         <div class={styles.body}>
           <DialogTitle class={styles.title}>{props.title}</DialogTitle>
           <Show when={props.description}>
