@@ -27,7 +27,9 @@ use specta::Type;
 use tauri::State;
 use tauri::ipc::Channel as Events;
 
+use crate::diagnostics;
 use crate::media::lock;
+use fermata_core::diagnostics::{Event, Tool, ToolOutcome};
 use release::{EXE, Error, Releases, storage};
 pub use release::{Repo, Tag, UpdateFailure};
 
@@ -43,6 +45,14 @@ const TEMP: &str = "temp";
 const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 /// How often a save that waits for a check looks for cancellation.
 const POLL: Duration = Duration::from_millis(100);
+
+/// The name a unit enum variant serializes as.
+fn name(value: impl Serialize) -> String {
+    serde_json::to_value(value)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
 
 /// The folder of the bundled yt-dlp, Deno, `ffmpeg`, and `ffprobe`: beside the executable, or
 /// in `FERMATA_TOOLS` in a development build.
@@ -276,6 +286,14 @@ impl YtDlp {
         Some(resolved)
     }
 
+    /// The tag of `used`: its release, or the bundled copy's version once known.
+    pub fn tag(&self, used: &Resolved) -> Option<String> {
+        match &used.install {
+            Some(install) => Some(install.tag.to_string()),
+            None => lock(&self.state).bundled_version.clone(),
+        }
+    }
+
     fn pick(&self, record: &Record) -> Option<Resolved> {
         if record.channel != YtDlpChannel::Bundled {
             for install in [&record.active, &record.previous].into_iter().flatten() {
@@ -349,6 +367,36 @@ impl YtDlp {
                 detail: error.detail,
             },
         };
+        let active = || {
+            let state = lock(&self.state);
+            match self.pick(&state.record)?.install {
+                Some(install) => Some(install.tag.to_string()),
+                None => state.bundled_version.clone(),
+            }
+        };
+        diagnostics::emit(Event::Tool(match &outcome {
+            YtDlpOutcome::UpToDate => Tool::Check {
+                manual,
+                channel: name(repo),
+                outcome: ToolOutcome::UpToDate,
+                tag: active(),
+                failure: None,
+            },
+            YtDlpOutcome::Updated { tag } => Tool::Check {
+                manual,
+                channel: name(repo),
+                outcome: ToolOutcome::Updated,
+                tag: Some(tag.clone()),
+                failure: None,
+            },
+            YtDlpOutcome::Failed { failure, .. } => Tool::Check {
+                manual,
+                channel: name(repo),
+                outcome: ToolOutcome::Failed,
+                tag: active(),
+                failure: Some(name(failure)),
+            },
+        }));
         {
             let mut state = lock(&self.state);
             state.checking = false;
@@ -455,6 +503,10 @@ impl YtDlp {
         if !self.exe(&previous.tag).is_file() {
             return Err(format!("yt-dlp {} is no longer there", previous.tag));
         }
+        let rollback = Tool::Rollback {
+            from: active.tag.to_string(),
+            to: previous.tag.to_string(),
+        };
         let record = Record {
             channel: record.channel,
             skipped: Some(active.tag.clone()),
@@ -464,6 +516,7 @@ impl YtDlp {
         self.commit(&mut state, record)
             .map_err(|error| error.detail)?;
         drop(state);
+        diagnostics::emit(Event::Tool(rollback));
         self.emit();
         Ok(())
     }
@@ -480,6 +533,9 @@ impl YtDlp {
         self.commit(&mut state, record)
             .map_err(|error| error.detail)?;
         drop(state);
+        diagnostics::emit(Event::Tool(Tool::Channel {
+            channel: name(channel),
+        }));
         self.emit();
         Ok(())
     }

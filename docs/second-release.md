@@ -82,17 +82,17 @@ Waits for P13. Owns the feed screen.
 
 Waits for nothing. Owns a new `src-tauri/src/diagnostics/` and `tools/alpha/`. Follows the `Diagnostics` row. R2 replaces live channel checks with the person's own use: the alpha. Each event answers a tuning question, such as whether the Live tab rate catches streams soon enough or whether the RSS rate wastes requests. R6 adds comment polls for setlists to the same log.
 
-- [ ] Log one JSON object per line with `at` (RFC 3339 UTC) and `kind`. Kinds and fields:
+- [x] Log one JSON object per line with `at` (RFC 3339 UTC) and `kind`. Done in [#44](https://github.com/Aporik/Fermata/pull/44). Kinds and fields:
   - `app`: start with app and yt-dlp versions, quit, window shown or hidden to the tray, a tick gap of 60 seconds or more with its length, Archive connected or disconnected, automation on or off.
-  - `poll`: channel ID, source (`live_tab`, `rss`, `rss_members`, `recent_scan`, `full_scan`, `batch`), mode (`foreground` or `tray`), due and start times, duration, requests sent, HTTP status, outcome (`ok`, `empty`, `throttled`, `bot_check`, `network`, `parse`), entries listed, IDs new to the Workspace, and backoff end.
+  - `poll`: channel ID, source (`live_tab`, `rss`, `rss_members`, `recent_scan`, `full_scan`, `members_scan`), mode (`foreground` or `tray`), due and start times, duration, requests sent, HTTP status, outcome (`ok`, `empty`, `throttled`, `network`, `parse`, `storage`, `absent`), entries listed, IDs new to the Workspace, and backoff end. A bot check answers a poll with 429 or 403, so it logs as `throttled` with that status. Batches read the Archive's catalog and send no request. A members feed that answers 404 logs as `absent`, since a channel without a membership program has none. The signed-in members listing logs as `members_scan`.
   - `item`: item and channel IDs, title, the source that first listed it, its class, live state (`upcoming`, `live`, `ended`, `none`), scheduled start, and feed `published` time. Log each later live state change with the source that saw it.
   - `job`: job and item IDs, kind, origin (rule ID, batch ID, or `manual`), queued, start, and end times, outcome and failure class, round and attempt, yt-dlp tag, whether cookies were passed, bytes written, and the wait reason while blocked.
-  - `account`: refresh trigger (`keep_alive`, `resume`, `before_save`, `check_now`), outcome (`signed_in`, `signed_out`, `failed`), and duration.
+  - `account`: refresh trigger (`launch`, `keep_alive`, `resume`, `before_save`, `check_now`, `expiry_signal`), or the person's `sign_in`, `import`, or `sign_out`, outcome (`signed_in`, `signed_out`, `failed`), and duration.
   - `tool`: yt-dlp checks, updates, rollbacks, and failures with the tag.
   - `notify`: each notification and the item count it announced.
-- [ ] Settings open the log folder.
-- [ ] `mise run alpha:report -- --days <N>` reads the logs, the Workspace, and the Archive's `item.json` and `info.json` files without writing, and prints text and JSON:
-  - Requests per day and per hour by source and mode. Throttling, bot checks, and time spent backed off.
+- [x] Settings open the log folder. Done in [#44](https://github.com/Aporik/Fermata/pull/44).
+- [x] `mise run alpha:report -- --days <N>` reads the logs, the Workspace, and the Archive's `item.json` and `info.json` files without writing, and prints text, or JSON with `--json`. Done in [#44](https://github.com/Aporik/Fermata/pull/44). It reads the packaged app's folders unless `--workspaces` or `--archive` names others:
+  - Requests per day and per hour by source and mode. Throttling, bot checks, time spent backed off, and members feeds found absent.
   - Live detection delay: the first poll that saw a stream live, minus its actual start from `info.json` (`release_timestamp`), else the scheduled start. Percentiles per mode. Streams first seen only after they ended, with their length.
   - Lead time from first seeing an upcoming stream to its scheduled start.
   - VOD detection delay: first listed minus the feed's `published`, for public and members feeds. Items found only by a fallback scan.
@@ -100,7 +100,7 @@ Waits for nothing. Owns a new `src-tauri/src/diagnostics/` and `tools/alpha/`. F
   - Rule outcomes: items queued per rule, any item queued twice, and any `baseline` or `seen` item queued by a rule.
   - Saves: time from discovery to saved, failures by class, retries, and `outdated` failures with the yt-dlp tag.
   - Session: keep-alive and resume refresh results, expiry signals, and sign-outs.
-- [ ] Unit check: rotation and the 90-day deletion, no secret in any event, and the report on a fixture log.
+- [x] Unit check: rotation and the 90-day deletion, no secret in any event, and the report on a fixture log. Done in [#44](https://github.com/Aporik/Fermata/pull/44).
 
 ## R2 acceptance
 

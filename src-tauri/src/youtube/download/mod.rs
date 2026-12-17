@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Instant;
 
@@ -11,6 +12,7 @@ use fermata_core::archive::ItemId;
 use fermata_core::import::Cancel;
 use fermata_core::index::Workspace;
 use fermata_core::queue::{self, Job, Origin, Outcome, Purpose, State as JobState};
+use fermata_core::youtube::account::{Account as SaveAccount, Session};
 use fermata_core::youtube::download::{
     DownloadError, Failure as YtDlpFailure, FailureReason, Job as SaveJob, Part, Quality, Status,
 };
@@ -22,6 +24,7 @@ use tauri::ipc::Channel as Events;
 
 use crate::account::Account;
 use crate::background::Background;
+use crate::diagnostics;
 use crate::media::{Library, Opened, lock};
 use crate::tools::YtDlp;
 
@@ -139,6 +142,35 @@ impl From<&Status> for DownloadStatusDto {
     }
 }
 
+/// What one attempt used, for the log.
+pub struct Attempt {
+    /// The tag of the last yt-dlp it ran.
+    pub yt_dlp: Option<String>,
+    pub cookies: bool,
+    /// The most each part received, summed, which approximates the bytes it wrote.
+    pub bytes: u64,
+}
+
+/// The account, noting whether a save took its cookies.
+struct Noted<'a> {
+    account: &'a dyn SaveAccount,
+    cookies: AtomicBool,
+}
+
+impl SaveAccount for Noted<'_> {
+    fn session(&self) -> Option<Session> {
+        let session = self.account.session();
+        if session.is_some() {
+            self.cookies.store(true, Ordering::Relaxed);
+        }
+        session
+    }
+
+    fn expired(&self, id: u64) -> bool {
+        self.account.expired(id)
+    }
+}
+
 /// Queued saves, the one that runs, and the windows that follow them.
 #[derive(Default)]
 pub struct Downloads {
@@ -177,7 +209,7 @@ impl Downloads {
         yt_dlp: &Arc<YtDlp>,
         account: &Arc<Account>,
         job: &Job,
-    ) -> Option<Outcome> {
+    ) -> Option<(Outcome, Attempt)> {
         let item = job.item;
         let visible = job.purpose != Purpose::Attachments;
         let cancel = Cancel::default();
@@ -205,15 +237,30 @@ impl Downloads {
             let started = Instant::now();
             // What the saved version left out, once it is saved.
             let media_saved: RefCell<Option<Option<String>>> = RefCell::default();
+            let received = RefCell::new([0_u64; 4]);
+            let used_tag = RefCell::new(None);
+            let noted = Noted {
+                account: &account.owner,
+                cookies: AtomicBool::new(false),
+            };
             let save = |job: SaveJob| {
                 running.downloader.run(
                     &running.archive,
                     &running.workspace,
-                    &account.owner,
+                    &noted,
                     item,
                     job,
                     &token,
                     |status| {
+                        if let Status::Downloading {
+                            part,
+                            received: got,
+                            ..
+                        } = status
+                        {
+                            let slot = &mut received.borrow_mut()[*part as usize];
+                            *slot = (*slot).max(*got);
+                        }
                         // The final state is reported once the queue has recorded it.
                         match status {
                             Status::Done { .. } | Status::Cancelled | Status::Failed(_) => return,
@@ -235,27 +282,38 @@ impl Downloads {
             };
             let with_yt_dlp = |job: &dyn Fn(PathBuf) -> SaveJob| match tool.resolve() {
                 None => Status::Failed(DownloadError::MissingTool("yt-dlp")),
-                Some(used) => match save(job(used.path.clone())) {
-                    status if !outdated(&status) => status,
-                    status => match tool.after_outdated(&used, started, &token) {
-                        _ if token.is_cancelled() => Status::Cancelled,
-                        Some(newer) => save(job(newer.path.clone())),
-                        None => status,
-                    },
-                },
+                Some(used) => {
+                    *used_tag.borrow_mut() = tool.tag(&used);
+                    match save(job(used.path.clone())) {
+                        status if !outdated(&status) => status,
+                        status => match tool.after_outdated(&used, started, &token) {
+                            _ if token.is_cancelled() => Status::Cancelled,
+                            Some(newer) => {
+                                *used_tag.borrow_mut() = tool.tag(&newer);
+                                save(job(newer.path.clone()))
+                            }
+                            None => status,
+                        },
+                    }
+                }
             };
             let status = match purpose {
                 Purpose::Media => with_yt_dlp(&|yt_dlp| SaveJob::Media { yt_dlp, quality }),
                 Purpose::Attachments => with_yt_dlp(&|yt_dlp| SaveJob::Attachments { yt_dlp }),
                 Purpose::Chat => save(SaveJob::Chat),
             };
-            let _ = send.send((status, media_saved.take()));
+            let attempt = Attempt {
+                yt_dlp: used_tag.take(),
+                cookies: noted.cookies.load(Ordering::Relaxed),
+                bytes: received.borrow().iter().sum(),
+            };
+            let _ = send.send((status, media_saved.take(), attempt));
         });
         let ended = started.then(|| ended.recv().ok()).flatten();
         if visible {
             lock(&self.slot).running = None;
         }
-        let (status, media_saved) = ended?;
+        let (status, media_saved, attempt) = ended?;
         let retry = |purpose, failure| {
             let job = queue::retry_alone(
                 &mut lock(&library.workspace),
@@ -266,7 +324,10 @@ impl Downloads {
                 Timestamp::now(),
             );
             match job {
-                Ok(job) => self.ended(&library.workspace, job),
+                Ok(job) => {
+                    diagnostics::queued(&job);
+                    self.ended(&library.workspace, job);
+                }
                 Err(error) => eprintln!("queue: {error}"),
             }
         };
@@ -280,7 +341,7 @@ impl Downloads {
                 (FailureReason::MissingAttachments, missed),
             );
         }
-        Some(match status {
+        let outcome = match status {
             Status::Done { .. } => Outcome::Done,
             Status::Failed(error) if media_saved.is_some() => {
                 retry(Purpose::Chat, (error.reason(), error.to_string()));
@@ -297,8 +358,9 @@ impl Downloads {
                         job.origin,
                         Timestamp::now(),
                     );
-                    if let Err(error) = chat {
-                        eprintln!("queue: {error}");
+                    match chat {
+                        Ok(chat) => diagnostics::queued(&chat),
+                        Err(error) => eprintln!("queue: {error}"),
                     }
                 }
                 Outcome::Done
@@ -309,7 +371,8 @@ impl Downloads {
                 detail: error.to_string(),
             },
             _ => unreachable!("a save ends done, cancelled, or failed"),
-        })
+        };
+        Some((outcome, attempt))
     }
 
     /// Reports the state that `job` reached after an attempt, after applying a cancel that
@@ -435,6 +498,10 @@ async fn enqueue(
             Timestamp::now(),
         )
         .map_err(|error| error.to_string())?;
+        // A running or blocked job comes back as it was.
+        if job.origin == Origin::User && job.state == JobState::Waiting {
+            diagnostics::queued(&job);
+        }
         downloads.ended(&library.workspace, job);
         background.wake();
         Ok(())

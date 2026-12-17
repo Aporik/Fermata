@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::mem;
 use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 
@@ -20,7 +21,9 @@ use crate::index::Workspace;
 use crate::queue::Job;
 use crate::rules;
 use crate::youtube::Backoff;
-use crate::youtube::catalog::{Error, Feed, Page, Scan, ScanMode, Transport};
+use crate::youtube::catalog::{
+    Error, Feed, Page, Request, Scan, ScanMode, Transport, TransportError,
+};
 
 pub use schedule::{Mode, Next, Outcome, Poll, Schedule, Sweep, Task};
 
@@ -40,7 +43,13 @@ pub struct Stepped {
 #[derive(Debug)]
 pub struct Ran {
     pub channel: ChannelId,
-    pub source: SourceId,
+    pub task: Task,
+    /// When the task came due.
+    pub due: Timestamp,
+    /// How long the request and saving what it listed took.
+    pub took: Duration,
+    /// Requests sent: one, or none when the channel had nothing left to read.
+    pub requests: u32,
     /// What the response added. `None` when it failed, or when the channel has no members feed.
     pub page: Option<Page>,
     /// Items that became new, to announce together: a poll's, or a whole sweep's once it ends.
@@ -132,7 +141,14 @@ impl Monitor {
             self.finished(&task, Outcome::Busy, now);
             return waited(Some(now), queued);
         };
-        let result = self.run(&task, channel, now, transport, archive, workspace);
+        let due = self.schedule.due(&task, now);
+        let started = Instant::now();
+        let mut counted = Counted {
+            inner: transport,
+            sent: 0,
+        };
+        let result = self.run(&task, channel, now, &mut counted, archive, workspace);
+        let (took, requests) = (started.elapsed(), counted.sent);
         let outcome = match &result {
             Ok((outcome, _)) => {
                 lock(backoff).succeeded(now);
@@ -176,7 +192,10 @@ impl Monitor {
             wake: Some(now),
             ran: Some(Ran {
                 channel,
-                source: task.source().clone(),
+                task,
+                due,
+                took,
+                requests,
                 page,
                 found,
             }),
@@ -336,6 +355,19 @@ fn page(
     let mut archive = lock(archive);
     let (page, next) = fetched.commit(&mut archive, &mut lock(workspace))?;
     Ok((Some(page), (!next.is_done()).then_some(next)))
+}
+
+/// Counts the requests a step sends.
+struct Counted<'a, T: ?Sized> {
+    inner: &'a mut T,
+    sent: u32,
+}
+
+impl<T: Transport + ?Sized> Transport for Counted<'_, T> {
+    fn send(&mut self, request: &Request) -> Result<String, TransportError> {
+        self.sent += 1;
+        self.inner.send(request)
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

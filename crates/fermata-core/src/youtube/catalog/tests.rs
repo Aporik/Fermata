@@ -168,10 +168,11 @@ impl Fixture {
     }
 }
 
-/// The counts of a page, without the video IDs it listed.
+/// The counts of a page, without the video IDs it listed or whether it was the feed.
 fn counts(page: Page) -> Page {
     Page {
         videos: Vec::new(),
+        feed: None,
         ..page
     }
 }
@@ -212,7 +213,10 @@ fn recent_items_are_indexed_before_the_historical_scan_ends() {
         pages,
         [
             // A channel without a membership program has no members feed.
-            page(0, 0, 0),
+            Page {
+                absent: true,
+                ..page(0, 0, 0)
+            },
             page(2, 1, 3),
             page(1, 0, 2),
             page(0, 0, 0),

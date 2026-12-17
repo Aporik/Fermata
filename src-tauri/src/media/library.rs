@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 
 use fermata_core::archive::{self, Archive, ArchiveId, Connection};
+use fermata_core::diagnostics::{App, Event};
 use fermata_core::import::{Batch, Cancel, EntryId, ImportError, Importer, MediaTool};
 use fermata_core::index::Workspace;
 use fermata_core::youtube::download::Downloader;
@@ -146,7 +147,9 @@ impl Library {
             }
         }
         let connected = found != Connection::Gone;
-        self.connected.store(connected, Ordering::Relaxed);
+        if self.connected.swap(connected, Ordering::Relaxed) != connected {
+            crate::diagnostics::emit(Event::App(App::Archive { connected }));
+        }
         connected
     }
 

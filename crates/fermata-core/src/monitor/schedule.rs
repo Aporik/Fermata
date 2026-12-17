@@ -326,6 +326,21 @@ impl Schedule {
         }
     }
 
+    /// When `task`, which [`Self::next`] just returned at `now`, came due: its poll's slot, or
+    /// when its sweep began waiting for this page.
+    pub fn due(&self, task: &Task, now: Timestamp) -> Timestamp {
+        match task {
+            Task::Poll { source, poll } => {
+                self.watches.get(source).map_or(now, |watch| match poll {
+                    Poll::Live => watch.live,
+                    Poll::Feed(Feed::Uploads) => watch.feed,
+                    Poll::Feed(Feed::Members) => watch.members,
+                })
+            }
+            Task::Sweep { .. } => self.sweep_waits.unwrap_or(now),
+        }
+    }
+
     /// Records how `task` ended at `now`.
     pub fn finished(&mut self, task: &Task, outcome: Outcome, now: Timestamp) {
         if outcome != Outcome::Busy {

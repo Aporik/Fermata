@@ -93,6 +93,8 @@ export function ChannelsApp(props: {
   plans: PlansSource;
   ytDlpSource: YtDlpSource;
   account: AccountSource;
+  /** Opens the folder of the diagnostic log. */
+  openLogs: () => Promise<void>;
   initialChannel?: ChannelId;
 }) {
   const connection = useContext(ArchiveConnected);
@@ -309,7 +311,7 @@ export function ChannelsApp(props: {
           />
         </Show>
         <Show when={route().kind === "settings"}>
-          <SettingsScreen ytDlp={ytDlp} />
+          <SettingsScreen ytDlp={ytDlp} openLogs={props.openLogs} />
         </Show>
         <Show when={route().kind === "account"}>
           <AccountScreen source={props.account} />

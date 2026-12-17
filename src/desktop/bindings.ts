@@ -105,6 +105,8 @@ export const commands = {
 	/**  Opens the release page of the downloaded yt-dlp in the browser. */
 	openYtDlpRelease: () => __TAURI_INVOKE<null>("open_yt_dlp_release"),
 	subscribeYtDlpEvents: (onEvent: Channel<YtDlpStatus>) => __TAURI_INVOKE<null>("subscribe_yt_dlp_events", { onEvent }),
+	/**  Opens the folder of the open Archive's log, or of every log before an Archive opens. */
+	openLogFolder: () => __TAURI_INVOKE<null>("open_log_folder"),
 	accountStatus: () => __TAURI_INVOKE<AccountDto>("account_status"),
 	/**  Sends the account every time its status changes. */
 	subscribeAccountEvents: (onEvent: Channel<AccountDto>) => __TAURI_INVOKE<null>("subscribe_account_events", { onEvent }),

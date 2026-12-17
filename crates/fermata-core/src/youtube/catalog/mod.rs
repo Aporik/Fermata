@@ -17,7 +17,7 @@ use std::mem;
 use jiff::Timestamp;
 
 use crate::archive::{self, Archive, ChannelId, Item, ItemId, Published, Saved, SourceId};
-use crate::discovery::Sighting;
+use crate::discovery::{Recorded, Sighting};
 use crate::index::Workspace;
 
 pub use http::Http;
@@ -128,6 +128,22 @@ pub struct Page {
     pub videos: Vec<String>,
     /// Items that this response made [`New`](crate::discovery::Class::New), in listed order.
     pub new: Vec<ItemId>,
+    /// Items of a subscription that this response listed first, or whose class or broadcast
+    /// state it changed, in listed order.
+    pub sightings: Vec<Sighted>,
+    /// The feed this response was, which shows no broadcast state. `None` for a tab.
+    pub feed: Option<Feed>,
+    /// The members feed answered HTTP 404, as it does for a channel without a membership program.
+    pub absent: bool,
+}
+
+/// One item that a response listed for the first time, or whose class or broadcast state changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sighted {
+    pub item: ItemId,
+    pub title: String,
+    pub published: Option<Published>,
+    pub recorded: Recorded,
 }
 
 /// YouTube refused a request with HTTP 429 or 403, which a bot check also answers.
@@ -171,6 +187,23 @@ impl Error {
             } if source.is::<NotFound>()
         )
     }
+
+    /// The HTTP status that failed the request, when YouTube answered with one.
+    pub fn status(&self) -> Option<u16> {
+        let Self::Transport { source, .. } = self else {
+            return None;
+        };
+        if let Some(Throttled(code)) = source.downcast_ref() {
+            return Some(*code);
+        }
+        if source.is::<NotFound>() {
+            return Some(404);
+        }
+        match source.downcast_ref() {
+            Some(ureq::Error::StatusCode(code)) => Some(*code),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -211,6 +244,7 @@ pub struct FetchedStep {
     prepared: PreparedStep,
     listing: Listing,
     feed_error: Option<String>,
+    absent: bool,
 }
 
 impl PreparedStep {
@@ -224,8 +258,8 @@ impl PreparedStep {
         transport: &mut impl Transport,
         seen: Timestamp,
     ) -> Result<FetchedStep, Error> {
-        let (listing, feed_error) = match fetch(transport, &self.request, seen) {
-            Ok(listing) => (listing, None),
+        let (listing, feed_error, absent) = match fetch(transport, &self.request, seen) {
+            Ok(listing) => (listing, None, false),
             // The feed fails often on its own, and the Videos tab lists recent uploads too. A
             // limit holds back the tabs as well.
             Err(error)
@@ -233,8 +267,9 @@ impl PreparedStep {
                     && !matches!(self.target.mode, ScanMode::Feed(_))
                     && !error.is_throttled() =>
             {
-                let feed_error = (!error.is_missing_members_feed()).then(|| error.to_string());
-                (Listing::default(), feed_error)
+                let absent = error.is_missing_members_feed();
+                let feed_error = (!absent).then(|| error.to_string());
+                (Listing::default(), feed_error, absent)
             }
             Err(error) => return Err(error),
         };
@@ -243,6 +278,7 @@ impl PreparedStep {
             prepared: self,
             listing,
             feed_error,
+            absent,
         })
     }
 }
@@ -348,12 +384,15 @@ impl FetchedStep {
                 },
             listing,
             feed_error,
+            absent,
         } = self;
         let channel = target.channel(archive)?;
         let (tab, mut prefix, mut seen_tokens) = match state {
             State::Rss(feed) => {
                 let mut page = target.save(&listing.observations, false, archive, workspace)?;
                 page.feed_error = feed_error;
+                page.feed = Some(feed);
+                page.absent = absent;
                 let state = match (target.mode, feed) {
                     (ScanMode::Feed(_), _) => None,
                     (_, Feed::Uploads) => Some(State::Rss(Feed::Members)),
@@ -475,8 +514,17 @@ impl Target {
                     broadcast: tabs.then_some(seen.broadcast),
                     seen: seen.seen,
                 };
-                if workspace.record_discovery(listing, id, &sighting)? {
+                let recorded = workspace.record_discovery(listing, id, &sighting)?;
+                if recorded.became_new() {
                     page.new.push(id);
+                }
+                if recorded.changed() {
+                    page.sightings.push(Sighted {
+                        item: id,
+                        title: seen.title.clone(),
+                        published: seen.published.clone(),
+                        recorded,
+                    });
                 }
             }
         }

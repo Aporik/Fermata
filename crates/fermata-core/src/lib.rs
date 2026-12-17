@@ -2,6 +2,7 @@
 
 pub mod archive;
 pub mod channels;
+pub mod diagnostics;
 pub mod discovery;
 pub mod import;
 pub mod index;

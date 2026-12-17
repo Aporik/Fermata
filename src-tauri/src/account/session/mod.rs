@@ -10,12 +10,14 @@
 mod tests;
 
 use std::sync::{Mutex, MutexGuard};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
+use fermata_core::diagnostics::{self, AccountOutcome, Event, Trigger};
 use fermata_core::youtube::account::check::Client;
 use fermata_core::youtube::account::{Account, Channel, Jar, Session, Verdict, channels, check};
 use serde::{Deserialize, Serialize};
 
+use crate::diagnostics::emit;
 use crate::media::lock;
 
 /// How often a hidden page refreshes a signed-in profile.
@@ -219,7 +221,7 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
             Some(SourceKind::File) => Kind::Force,
             None => return,
         };
-        self.refresh(kind);
+        self.refresh(kind, Trigger::Launch);
     }
 
     /// Runs the keep-alive when it is due, and a resume refresh when the wall clock moved further
@@ -228,16 +230,16 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
         let slept = (self.now)()
             .duration_since(since)
             .is_ok_and(|gap| gap > elapsed + SLEPT);
-        self.refresh(if slept {
-            Kind::Force
+        if slept {
+            self.refresh(Kind::Force, Trigger::Resume);
         } else {
-            Kind::IfOlder(KEEP_ALIVE)
-        });
+            self.refresh(Kind::IfOlder(KEEP_ALIVE), Trigger::KeepAlive);
+        }
     }
 
     /// The person asked to check the account now.
     pub fn check_now(&self) -> Status {
-        self.refresh(Kind::Force);
+        self.refresh(Kind::Force, Trigger::CheckNow);
         self.lock().status
     }
 
@@ -245,7 +247,7 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
     /// whose last page is too old for its device-bound cookies.
     pub fn session(&self) -> Option<Session> {
         let _serial = lock(&self.serial);
-        self.refresh_serial(Kind::IfOlder(FRESH_FOR_SAVE));
+        self.refresh_serial(Kind::IfOlder(FRESH_FOR_SAVE), Trigger::BeforeSave);
         let (source, chosen, generation) = {
             let state = self.lock();
             if !usable(state.status) {
@@ -287,8 +289,14 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
         if id == current {
             if recent {
                 self.apply(Verdict::SignedOut, Kind::Signal, false);
+                logged(
+                    Trigger::ExpirySignal,
+                    Verdict::SignedOut,
+                    false,
+                    Instant::now(),
+                );
             } else {
-                self.refresh_serial(Kind::Signal);
+                self.refresh_serial(Kind::Signal, Trigger::ExpirySignal);
             }
         }
         usable(self.lock().status)
@@ -298,6 +306,7 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
     /// session checks out, and replaces a session that is not signed in. `None` when a signed-in
     /// session already exists and nothing changed.
     pub fn finish_sign_in(&self, active: &Active) -> Option<Status> {
+        let started = Instant::now();
         let _serial = lock(&self.serial);
         if !self.replaceable() {
             return None;
@@ -334,12 +343,14 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
             state.page = Some(now);
             state.tried = Some(now);
         });
+        logged(Trigger::SignIn, Verdict::SignedIn, true, started);
         Some(Status::SignedIn)
     }
 
     /// Stores a cookie file once its session checks out, and clears the profile, so nothing
     /// signed in is left behind. Refused while the session is signed in.
     pub fn import(&self, jar: Jar) -> Result<(), ImportError> {
+        let started = Instant::now();
         let _serial = lock(&self.serial);
         if !self.replaceable() {
             return Err(ImportError::SignedIn);
@@ -364,6 +375,7 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
             state.page = None;
             state.tried = None;
         });
+        logged(Trigger::Import, Verdict::SignedIn, false, started);
         Ok(())
     }
 
@@ -432,6 +444,7 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
     /// Forgets the session and clears the profile. Nothing changes when the profile still holds a
     /// sign-in.
     pub fn sign_out(&self) -> Result<(), String> {
+        let started = Instant::now();
         let _serial = lock(&self.serial);
         if !self.browser.clear() {
             return Err(PROFILE_KEPT.into());
@@ -444,18 +457,20 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
             state.page = None;
             state.tried = None;
         });
+        logged(Trigger::SignOut, Verdict::SignedOut, false, started);
         Ok(())
     }
 
-    fn refresh(&self, kind: Kind) {
+    fn refresh(&self, kind: Kind, trigger: Trigger) {
         let _serial = lock(&self.serial);
-        self.refresh_serial(kind);
+        self.refresh_serial(kind, trigger);
     }
 
     /// Loads a page in the profile when it holds the session, switches it back when it acts as
     /// another channel, then checks the account as the chosen channel. Leaves an expired session
     /// alone until the person signs in again.
-    fn refresh_serial(&self, kind: Kind) {
+    fn refresh_serial(&self, kind: Kind, trigger: Trigger) {
+        let started = Instant::now();
         let now = (self.now)();
         let (source, chosen, page, tried) = {
             let state = self.lock();
@@ -526,6 +541,7 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
             self.lock().chosen = Some(found);
         }
         self.apply(verdict, kind, renewed);
+        logged(trigger, verdict, renewed, started);
     }
 
     /// Switches the profile to `chosen` and returns the channel a page loaded after the switch
@@ -608,6 +624,34 @@ impl<B: Browser, C: Client + Send + Sync> Account for Owner<B, C> {
 
     fn expired(&self, id: u64) -> bool {
         Self::expired(self, id)
+    }
+}
+
+/// Logs a refresh or a change the person made, without anything that names the account.
+fn logged(trigger: Trigger, verdict: Verdict, renewed: bool, started: Instant) {
+    emit(Event::Account(account_event(
+        trigger,
+        verdict,
+        renewed,
+        started.elapsed(),
+    )));
+}
+
+fn account_event(
+    trigger: Trigger,
+    verdict: Verdict,
+    renewed: bool,
+    took: Duration,
+) -> diagnostics::Account {
+    diagnostics::Account {
+        trigger,
+        outcome: match verdict {
+            Verdict::SignedIn => AccountOutcome::SignedIn,
+            Verdict::SignedOut => AccountOutcome::SignedOut,
+            Verdict::Unknown => AccountOutcome::Failed,
+        },
+        renewed,
+        duration_ms: u64::try_from(took.as_millis()).unwrap_or(u64::MAX),
     }
 }
 

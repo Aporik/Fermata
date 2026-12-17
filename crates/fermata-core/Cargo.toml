@@ -28,6 +28,12 @@ specta = ["dep:specta"]
 tempfile = "3"
 
 [[example]]
+name = "alpha-report"
+path = "../../tools/alpha/main.rs"
+# Runs the report's tests with the crate's.
+test = true
+
+[[example]]
 name = "archive-check"
 path = "../../tools/archive-check/main.rs"
 

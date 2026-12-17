@@ -1,8 +1,11 @@
 //! One Windows notification for each batch of new items that polling finds.
 
 use fermata_core::archive::{Archive, ItemId};
+use fermata_core::diagnostics::{Event, Notify};
 use tauri::AppHandle;
 use tauri_plugin_notification::NotificationExt;
+
+use crate::diagnostics;
 
 /// Items a notification names before it only counts the rest.
 const NAMED: usize = 3;
@@ -21,8 +24,9 @@ pub fn announce(app: &AppHandle, archive: &Archive, found: &[ItemId]) {
     let Some((title, body)) = notice(&rows) else {
         return;
     };
-    if let Err(error) = app.notification().builder().title(title).body(body).show() {
-        eprintln!("notification: {error}");
+    match app.notification().builder().title(title).body(body).show() {
+        Ok(()) => diagnostics::emit(Event::Notify(Notify { items: rows.len() })),
+        Err(error) => eprintln!("notification: {error}"),
     }
 }
 

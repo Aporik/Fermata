@@ -1,0 +1,397 @@
+//! The events of the alpha log. The `Diagnostics` row of the roadmap holds the decisions: one
+//! JSON object per line, with `at` and `kind`, and never a cookie, token, page ID,
+//! `data_sync_id`, or the signed-in account or channel. The desktop app writes them, and
+//! `tools/alpha` reads them back with these same types.
+
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+
+use crate::archive::{ChannelId, ItemId};
+use crate::discovery;
+use crate::queue::{self, JobId, Purpose};
+use crate::rules::{BatchId, RuleId};
+use crate::youtube::download::FailureReason;
+
+/// One line of the log.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Line {
+    pub at: Timestamp,
+    #[serde(flatten)]
+    pub event: Event,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Event {
+    App(App),
+    Poll(Poll),
+    Item(Item),
+    Job(Job),
+    Account(Account),
+    Tool(Tool),
+    Notify(Notify),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum App {
+    Start {
+        version: String,
+        /// The tag of the yt-dlp that saves run, when known.
+        yt_dlp: Option<String>,
+    },
+    Quit,
+    /// The window opened, or closed to the tray.
+    Window {
+        shown: bool,
+    },
+    /// A periodic tick woke this many seconds later than planned, as after sleep.
+    TickGap {
+        seconds: u64,
+    },
+    Archive {
+        connected: bool,
+    },
+    Automation {
+        on: bool,
+    },
+}
+
+/// What a poll or a sweep page read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Source {
+    LiveTab,
+    Rss,
+    /// The anonymous members-only feed.
+    RssMembers,
+    RecentScan,
+    FullScan,
+    /// The members-only listing that needs the signed-in session.
+    MembersScan,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    Foreground,
+    Tray,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PollOutcome {
+    /// Listed at least one entry.
+    Ok,
+    /// Answered with no entries.
+    Empty,
+    /// HTTP 429 or 403, which a bot check also answers.
+    Throttled,
+    Network,
+    /// The response was not what Fermata reads.
+    Parse,
+    /// The Archive or the Workspace failed to save what it listed.
+    Storage,
+    /// The members feed answered HTTP 404, as it does for a channel without a membership program.
+    Absent,
+}
+
+/// One background request to a channel: a poll, or one page of a sweep.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Poll {
+    pub channel: ChannelId,
+    /// The YouTube channel ID.
+    pub youtube: String,
+    pub source: Source,
+    pub mode: Mode,
+    pub due: Timestamp,
+    pub start: Timestamp,
+    pub duration_ms: u64,
+    pub requests: u32,
+    /// `None` when no response arrived.
+    pub status: Option<u16>,
+    pub outcome: PollOutcome,
+    /// Entries the response listed.
+    pub listed: usize,
+    /// Items the Workspace had not recorded before.
+    pub new: Vec<ItemId>,
+    /// The end of the backoff this request left.
+    pub backoff_until: Option<Timestamp>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Class {
+    Baseline,
+    Seen,
+    New,
+}
+
+impl From<discovery::Class> for Class {
+    fn from(class: discovery::Class) -> Self {
+        match class {
+            discovery::Class::Baseline => Self::Baseline,
+            discovery::Class::Seen => Self::Seen,
+            discovery::Class::New => Self::New,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Live {
+    Upcoming,
+    Live,
+    /// Was upcoming or live, and a tab now lists it without either.
+    Ended,
+    /// A tab listed it, and it never was upcoming or live.
+    None,
+}
+
+/// An item that a listing showed for the first time, or whose class or live state changed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Item {
+    pub item: ItemId,
+    pub channel: ChannelId,
+    pub title: String,
+    /// What listed it this time.
+    pub source: Source,
+    /// The Workspace had not recorded it before.
+    pub first: bool,
+    pub class: Class,
+    /// `None` when the listing cannot show it, as the feed cannot.
+    pub live: Option<Live>,
+    pub scheduled: Option<Timestamp>,
+    /// The feed's exact publication time.
+    pub published: Option<Timestamp>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Origin {
+    Manual,
+    Rule(RuleId),
+    Batch(BatchId),
+}
+
+impl From<queue::Origin> for Origin {
+    fn from(origin: queue::Origin) -> Self {
+        match origin {
+            queue::Origin::User => Self::Manual,
+            queue::Origin::Rule(id) => Self::Rule(id),
+            queue::Origin::Batch(id) => Self::Batch(id),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobEvent {
+    /// Queued, or queued again, to run at `next`.
+    Queued,
+    /// An attempt ended.
+    Ran,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobState {
+    Waiting,
+    Running,
+    Blocked,
+    Done,
+    Ended,
+    Cancelled,
+}
+
+impl From<queue::State> for JobState {
+    fn from(state: queue::State) -> Self {
+        match state {
+            queue::State::Waiting => Self::Waiting,
+            queue::State::Running => Self::Running,
+            queue::State::Blocked => Self::Blocked,
+            queue::State::Done => Self::Done,
+            queue::State::Ended => Self::Ended,
+            queue::State::Cancelled => Self::Cancelled,
+        }
+    }
+}
+
+/// Why a job waits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Wait {
+    /// For the account to sign in or change.
+    SignIn,
+    /// For the backoff after a rate limit or bot check.
+    Backoff,
+    /// For a live, upcoming, or processing item.
+    NotReady,
+    /// For its next attempt.
+    Retry,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Job {
+    pub event: JobEvent,
+    pub job: JobId,
+    pub item: ItemId,
+    pub purpose: Purpose,
+    pub origin: Origin,
+    pub state: JobState,
+    pub round: u32,
+    /// Attempts spent in this round.
+    pub attempts: u32,
+    /// When a waiting job runs next.
+    pub next: Option<Timestamp>,
+    pub failure: Option<queue::Failure>,
+    pub reason: Option<FailureReason>,
+    pub wait: Option<Wait>,
+    /// Set for [`JobEvent::Ran`].
+    pub run: Option<Run>,
+}
+
+/// One attempt of a job.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Run {
+    pub start: Timestamp,
+    pub end: Timestamp,
+    /// The tag of the yt-dlp it ran, or `None` without yt-dlp or with a bundled copy whose
+    /// version is unknown.
+    pub yt_dlp: Option<String>,
+    /// The account's cookies went to a run.
+    pub cookies: bool,
+    /// Bytes received, summed over the parts.
+    pub bytes: u64,
+    pub outcome: RunOutcome,
+}
+
+/// How an attempt ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunOutcome {
+    Done,
+    Failed,
+    Cancelled,
+    /// Something outside the job stopped it, such as the Archive disconnecting.
+    Interrupted,
+}
+
+impl From<&queue::Outcome> for RunOutcome {
+    fn from(outcome: &queue::Outcome) -> Self {
+        match outcome {
+            queue::Outcome::Done => Self::Done,
+            queue::Outcome::Failed { .. } => Self::Failed,
+            queue::Outcome::Cancelled => Self::Cancelled,
+            queue::Outcome::Interrupted => Self::Interrupted,
+        }
+    }
+}
+
+impl Job {
+    /// The event for `job` as the queue holds it now. The failure of an earlier attempt stays on
+    /// a job that `run` cancelled or interrupted, so it is left out.
+    pub fn new(event: JobEvent, job: &queue::Job, run: Option<Run>) -> Self {
+        let failed = run
+            .as_ref()
+            .is_none_or(|run| run.outcome == RunOutcome::Failed);
+        let wait = match (job.state, job.failure) {
+            (queue::State::Blocked, _) => Some(Wait::SignIn),
+            (queue::State::Waiting, Some(queue::Failure::Limited)) => Some(Wait::Backoff),
+            (queue::State::Waiting, Some(queue::Failure::NotReady)) => Some(Wait::NotReady),
+            (queue::State::Waiting, Some(_)) => Some(Wait::Retry),
+            _ => None,
+        };
+        Self {
+            event,
+            job: job.id,
+            item: job.item,
+            purpose: job.purpose,
+            origin: job.origin.into(),
+            state: job.state.into(),
+            round: job.round,
+            attempts: job.attempts,
+            next: job.at,
+            failure: job.failure.filter(|_| failed),
+            reason: job.reason.filter(|_| failed),
+            wait,
+            run,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Trigger {
+    /// The first refresh after launch.
+    Launch,
+    KeepAlive,
+    /// The system resumed from sleep.
+    Resume,
+    BeforeSave,
+    CheckNow,
+    /// yt-dlp said the cookies stopped working.
+    ExpirySignal,
+    /// The person signed in, imported a cookie file, or signed out.
+    SignIn,
+    Import,
+    SignOut,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountOutcome {
+    SignedIn,
+    SignedOut,
+    /// YouTube could not be reached, or did not answer clearly.
+    Failed,
+}
+
+/// A refresh of the session, or a change the person made. Holds nothing that names the account.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Account {
+    pub trigger: Trigger,
+    pub outcome: AccountOutcome,
+    /// A YouTube page loaded in the profile, which renews its cookies.
+    pub renewed: bool,
+    pub duration_ms: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolOutcome {
+    UpToDate,
+    Updated,
+    Failed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum Tool {
+    Check {
+        manual: bool,
+        /// `nightly` or `stable`.
+        channel: String,
+        outcome: ToolOutcome,
+        /// The tag installed, or the active one.
+        tag: Option<String>,
+        /// What failed, such as `network` or `signature`.
+        failure: Option<String>,
+    },
+    Rollback {
+        from: String,
+        to: String,
+    },
+    Channel {
+        channel: String,
+    },
+}
+
+/// One notification of new items.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Notify {
+    pub items: usize,
+}
+
+#[cfg(test)]
+mod tests;

@@ -82,6 +82,10 @@ run = [
   "node tools/dev/run.mjs core run --locked --release -p fermata-core --example archive-check -- scan",
 ]
 
+[tasks."alpha:report"]
+description = "Summarize the packaged app's alpha log, Workspace, and Archive without writing, such as `mise run alpha:report -- --days 14`"
+run = "node tools/dev/run.mjs core run --locked --release -p fermata-core --example alpha-report --"
+
 [tasks."check:catalog"]
 description = "Scan a public YouTube channel into a disposable Archive, kill it, and rescan"
 run = "node tools/dev/run.mjs core run --locked --release -p fermata-core --example catalog-check -- live"

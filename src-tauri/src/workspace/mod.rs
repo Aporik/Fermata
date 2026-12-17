@@ -95,6 +95,16 @@ impl Home {
             .join("yt-dlp")
     }
 
+    /// Holds the alpha log, one folder per Archive, beside the Workspaces and never in an
+    /// Archive.
+    #[cfg_attr(test, expect(dead_code, reason = "only the app calls it"))]
+    pub fn logs(&self) -> PathBuf {
+        self.workspaces
+            .parent()
+            .unwrap_or(&self.workspaces)
+            .join("logs")
+    }
+
     /// Holds the YouTube account of this install, beside the Workspaces and never in an Archive.
     #[cfg_attr(test, expect(dead_code, reason = "only the app calls it"))]
     pub fn account(&self) -> PathBuf {

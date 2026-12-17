@@ -6,7 +6,7 @@ use rusqlite::{OptionalExtension, params};
 
 use super::{Error, Result, Workspace, provider_key};
 use crate::archive::{ChannelId, ItemId, SourceId};
-use crate::discovery::{self, Class, Discovery, Listing, Sighting};
+use crate::discovery::{self, Class, Discovery, Listing, Recorded, Sighting};
 use crate::youtube::catalog::{Broadcast, Feed};
 
 impl Workspace {
@@ -50,25 +50,36 @@ impl Workspace {
 
     /// Records one sighting of `item`. Its class follows [`discovery::class`], and its broadcast
     /// state follows the last listing that shows one. An item that becomes new while automation
-    /// is on waits for [`crate::rules::apply`]. Returns whether the item just became new.
+    /// is on waits for [`crate::rules::apply`].
     pub(crate) fn record_discovery(
         &mut self,
         listing: &Listing,
         item: ItemId,
         sighting: &Sighting,
-    ) -> Result<bool> {
-        let previous: Option<String> = self
+    ) -> Result<Recorded> {
+        let previous: Option<(String, Option<String>)> = self
             .db
             .query_row(
-                "SELECT class FROM discoveries WHERE item = ?1",
+                "SELECT class, broadcast FROM discoveries WHERE item = ?1",
                 [item.to_string()],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
-        let previous = previous.as_deref().map(parse_class).transpose()?;
-        let class = discovery::class(listing, sighting, previous);
-        let became_new = class == Class::New && previous != Some(Class::New);
-        let pending = became_new && self.automation()?;
+        let before = previous
+            .map(|(class, broadcast)| {
+                Ok::<_, Error>((parse_class(&class)?, parse_broadcast(broadcast)?))
+            })
+            .transpose()?;
+        let class = discovery::class(listing, sighting, before.map(|(class, _)| class));
+        let recorded = Recorded {
+            before,
+            class,
+            broadcast: match sighting.broadcast {
+                Some(broadcast) => broadcast,
+                None => before.and_then(|(_, broadcast)| broadcast),
+            },
+        };
+        let pending = recorded.became_new() && self.automation()?;
         self.db.execute(
             "INSERT INTO discoveries (item, channel, class, first_seen, broadcast, pending)
              VALUES (?1, ?2, ?3, ?4, ?5, ?7)
@@ -89,7 +100,7 @@ impl Workspace {
                 pending,
             ],
         )?;
-        Ok(became_new)
+        Ok(recorded)
     }
 
     pub fn discovery(&self, item: ItemId) -> Result<Option<Discovery>> {
@@ -226,6 +237,16 @@ fn parse_class(text: &str) -> Result<Class> {
         .ok_or_else(|| Error::InvalidRow(serde::de::Error::custom(format!("unknown class {text}"))))
 }
 
+fn parse_broadcast(text: Option<String>) -> Result<Option<Broadcast>> {
+    Ok(text
+        .map(|text| serde_json::from_str::<BroadcastRow>(&text))
+        .transpose()?
+        .map(|row| match row {
+            BroadcastRow::Live => Broadcast::Live,
+            BroadcastRow::Upcoming { scheduled } => Broadcast::Upcoming { scheduled },
+        }))
+}
+
 fn read_discovery(row: &rusqlite::Row) -> rusqlite::Result<Result<Discovery>> {
     let item: String = row.get(0)?;
     let channel: String = row.get(1)?;
@@ -238,13 +259,7 @@ fn read_discovery(row: &rusqlite::Row) -> rusqlite::Result<Result<Discovery>> {
             channel: channel.parse()?,
             class: parse_class(&class)?,
             first_seen: first_seen.parse()?,
-            broadcast: broadcast
-                .map(|text| serde_json::from_str::<BroadcastRow>(&text))
-                .transpose()?
-                .map(|row| match row {
-                    BroadcastRow::Live => Broadcast::Live,
-                    BroadcastRow::Upcoming { scheduled } => Broadcast::Upcoming { scheduled },
-                }),
+            broadcast: parse_broadcast(broadcast)?,
         })
     })())
 }
