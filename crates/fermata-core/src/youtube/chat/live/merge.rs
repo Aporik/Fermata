@@ -77,7 +77,7 @@ pub fn reduce(
         }
         let Some(kept) = kept else {
             let _: archive::Saved =
-                archive.replace_attachment(item, &attachment.file, None, &mut lock(workspace))?;
+                archive.remove_attachment(item, &attachment.file, &mut lock(workspace))?;
             continue;
         };
         let staged = archive.stage_attachment(attachment.clone())?;
@@ -86,7 +86,7 @@ pub fn reduce(
             .map_err(io_error(staged.path()))
             .and_then(|()| {
                 archive
-                    .replace_attachment(item, &attachment.file, Some(&staged), &mut lock(workspace))
+                    .replace_attachment(item, &staged, &mut lock(workspace))
                     .map_err(ReduceError::from)
             });
         // A remainder that did not replace the file can be derived from it again.

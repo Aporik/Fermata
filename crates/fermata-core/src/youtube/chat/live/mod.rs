@@ -32,7 +32,7 @@ use serde_json::{Value, json};
 
 pub use merge::{ReduceError, reduce};
 
-use super::{Http, Request, Transport, TransportError, page};
+use super::{Http, Request, SignedChat, Transport, TransportError, page};
 use crate::archive::{
     self, Archive, Attachment, AttachmentKind, ChannelId, ChatMode, ChatSource, ChatView, Gap,
     ItemId,
@@ -41,7 +41,7 @@ use crate::diagnostics::{Event, Mode, Poll, PollOutcome, Source};
 use crate::import::sidecar::Names;
 use crate::index::Workspace;
 use crate::youtube::Backoff;
-use crate::youtube::account::{Account, Session};
+use crate::youtube::account::Account;
 
 /// The stream whose chat to collect.
 #[derive(Clone, Debug)]
@@ -68,6 +68,8 @@ pub enum Ended {
     SignedOut,
     /// The Archive could not keep what arrived.
     Storage(String),
+    /// The collector's thread panicked.
+    Panicked,
 }
 
 /// What one collection did.
@@ -118,9 +120,6 @@ impl Polled {
         })
     }
 }
-
-/// Makes the transport that sends signed in as a session.
-pub(crate) type SignedChat = Box<dyn Fn(&Session) -> Box<dyn Transport> + Send + Sync>;
 
 /// A running collection. Dropping it stops it.
 pub struct Collector {
@@ -202,7 +201,7 @@ impl Collector {
     fn join(&mut self) -> Report {
         let thread = self.thread.take().expect("a collector joins once");
         thread.join().unwrap_or_else(|_| Report {
-            ended: Ended::Storage("the collector panicked".to_owned()),
+            ended: Ended::Panicked,
             actions: 0,
             messages: 0,
             gaps: Vec::new(),
@@ -527,7 +526,8 @@ struct Run<'a> {
     /// The anonymous context's backoff, which this collection keeps for itself.
     backoff: Mutex<Backoff>,
     session: Option<(u64, Box<dyn Transport>)>,
-    /// Whether this run already asked the account to refresh an expired session.
+    /// Whether the account refreshed an expired session since the last response, so another
+    /// expiry in a row ends the collection.
     renewed: bool,
     continuation: Option<String>,
     /// Keys of the actions written, so a repeated one is written once.
@@ -664,7 +664,8 @@ impl Run<'_> {
                     Request::LivePopout { .. } => page::live_popout(&body)
                         .map_err(|_| Fail::Rejected)
                         .and_then(|page| page.ok_or(Fail::NoChat)),
-                    _ => page::live(&body).map_err(|_| Fail::Rejected),
+                    Request::Live { .. } => page::live(&body).map_err(|_| Fail::Rejected),
+                    request => unreachable!("a live collection sent {request:?}"),
                 }
                 .and_then(|page| {
                     if page.logged_out && signed_in {
@@ -751,14 +752,16 @@ impl Run<'_> {
             }
         }
         let at = (self.config.clock)();
+        // A gap is saved before the lines after it, since a later run finds gaps only from the
+        // newest line onward.
+        if gaps_changed {
+            sink.save(&self.gaps, at)?;
+        }
         if !lines.is_empty() {
             if std::mem::take(&mut self.needs_newline) {
                 lines.insert(0, b'\n');
             }
             sink.append(&lines, &self.gaps, at)?;
-        }
-        if gaps_changed {
-            sink.save(&self.gaps, at)?;
         }
         self.last_success = Some(received);
         self.failures = 0;

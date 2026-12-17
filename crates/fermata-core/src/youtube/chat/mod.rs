@@ -32,6 +32,7 @@ pub use http::Http;
 
 use crate::import::Cancel;
 use crate::youtube::Backoff;
+use crate::youtube::account::Session;
 
 /// Every request that fetching a replay makes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,6 +75,9 @@ pub trait Transport: Send + Sync {
     /// Whether requests carry the account's session.
     fn signed_in(&self) -> bool;
 }
+
+/// Makes the transport that sends signed in as a session.
+pub(crate) type SignedChat = Box<dyn Fn(&Session) -> Box<dyn Transport> + Send + Sync>;
 
 /// Sends through `transport` unless `backoff` lasts, and backs it off after HTTP 429.
 pub struct Backed<'a> {

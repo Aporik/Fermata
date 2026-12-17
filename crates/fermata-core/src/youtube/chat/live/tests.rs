@@ -6,7 +6,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::archive::{Channel, Item, SourceId};
-use crate::youtube::account::Jar;
+use crate::youtube::account::{Jar, Session};
 
 const START: &str = "2026-12-17T00:00:00Z";
 
@@ -853,29 +853,52 @@ fn reducing_without_a_full_replay_keeps_the_realtime_chat() {
     assert_eq!(fixture.attachments(), before);
 }
 
-#[test]
-fn a_collector_thread_stops_when_told() {
-    let fixture = Fixture::new();
+/// Starts a collector thread that opens the chat, then waits the 10 seconds that the response
+/// asks for. Returns once both requests went out.
+fn waiting_collector() -> Collector {
+    let (polled, sent) = std::sync::mpsc::channel();
+    let script = Script {
+        steps: Mutex::new(open(&[message("a", 50.0)], 0).into()),
+        clock: Arc::default(),
+        control: Arc::default(),
+        sent: Mutex::default(),
+    };
     let account: Arc<dyn Account + Send> = Arc::new(FakeAccount::with(&[]));
     let collector = Collector::spawn(
         Target {
-            item: fixture.item,
+            item: Item::new("Live", None).id(),
             video: "live-video".to_owned(),
             start: start(),
-            signed_in: true,
+            signed_in: false,
         },
-        Box::new(fixture.sink()),
+        Box::new(Memory::default()),
         account,
-        Box::new(Signed(Arc::new(Script {
-            steps: Mutex::default(),
-            clock: Arc::default(),
-            control: Arc::default(),
-            sent: Mutex::default(),
-        }))),
-        Box::new(|_: &Session| -> Box<dyn Transport> { panic!("no session") }),
+        Box::new(script),
+        Box::new(|_: &Session| -> Box<dyn Transport> { panic!("signed out") }),
         Config::default(),
-        Box::new(|_| {}),
+        Box::new(move |_| {
+            let _ = polled.send(());
+        }),
     );
+    for _ in 0..2 {
+        sent.recv_timeout(Duration::from_secs(10)).unwrap();
+    }
+    collector
+}
+
+#[test]
+fn stopping_a_waiting_collector_ends_it_at_once() {
+    let collector = waiting_collector();
+    assert!(!collector.is_finished());
+    let stopped = Instant::now();
     let report = collector.stop();
-    assert_eq!(report.ended, Ended::SignedOut);
+    assert!(stopped.elapsed() < Duration::from_secs(5));
+    assert_eq!(report.ended, Ended::Stopped);
+    assert_eq!(report.actions, 1);
+
+    // Dropping it stops it the same way.
+    let collector = waiting_collector();
+    let dropped = Instant::now();
+    drop(collector);
+    assert!(dropped.elapsed() < Duration::from_secs(5));
 }

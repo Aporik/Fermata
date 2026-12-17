@@ -307,9 +307,6 @@ pub enum Status {
     Failed(DownloadError),
 }
 
-/// Makes the transport that fetches chat signed in as a session.
-type SignedChat = Box<dyn Fn(&Session) -> Box<dyn chat::Transport> + Send + Sync>;
-
 /// Runs saves, one at a time for each item.
 pub struct Downloader {
     /// The programs, or the name of the first one missing. Only media needs them.
@@ -319,7 +316,7 @@ pub struct Downloader {
     active: Mutex<HashSet<ItemId>>,
     chat: Arc<dyn chat::Transport>,
     pace: chat::Pace,
-    signed_chat: SignedChat,
+    signed_chat: chat::SignedChat,
     signed_pace: chat::Pace,
     /// Replaces the watch page URL, so tests can run a fake yt-dlp.
     #[cfg(test)]
@@ -587,7 +584,7 @@ impl Downloader {
                 .map_err(DownloadError::Archive)?;
         }
         // The replay is saved either way. A failure keeps the realtime chat whole, which loses
-        // nothing, and a later reduction may still remove what the replay holds.
+        // nothing. It stays whole until another replay is saved or settling reduces it.
         let _: Result<(), chat::live::ReduceError> = chat::live::reduce(archive, workspace, id);
         Ok(true)
     }

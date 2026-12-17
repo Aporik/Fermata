@@ -1092,12 +1092,9 @@ fn an_interrupted_attachment_replacement_keeps_the_new_bytes_and_can_be_retried(
         let staged = fixture.archive.stage_attachment(realtime_chat(9)).unwrap();
         fs::write(staged.path(), "remainder\n").unwrap();
         let replace = |fixture: &mut Fixture| {
-            fixture.archive.replace_attachment(
-                id,
-                "live_chat.realtime.json",
-                Some(&staged),
-                &mut fixture.workspace,
-            )
+            fixture
+                .archive
+                .replace_attachment(id, &staged, &mut fixture.workspace)
         };
 
         fixture.archive.interrupt = Some(step);
@@ -1126,10 +1123,9 @@ fn removing_an_attachment_saves_the_record_before_deleting_its_file() {
         let id = fixture.add_item("live", Some("video"));
         fixture.add_realtime_chat(id);
         fixture.archive.interrupt = Some(step);
-        let removed = fixture.archive.replace_attachment(
+        let removed = fixture.archive.remove_attachment(
             id,
             "live_chat.realtime.json",
-            None,
             &mut fixture.workspace,
         );
         assert!(removed.is_err(), "{step:?}");
@@ -1147,10 +1143,9 @@ fn removing_an_attachment_saves_the_record_before_deleting_its_file() {
     let mut fixture = Fixture::new();
     let id = fixture.add_item("live", Some("video"));
     fixture.add_realtime_chat(id);
-    indexed(fixture.archive.replace_attachment(
+    indexed(fixture.archive.remove_attachment(
         id,
         "live_chat.realtime.json",
-        None,
         &mut fixture.workspace,
     ));
     assert!(
@@ -1162,12 +1157,9 @@ fn removing_an_attachment_saves_the_record_before_deleting_its_file() {
     assert_eq!(file_count(&fixture.item_dir(id).join("history")), 2);
     // A name that the item does not list, or a replacement of another kind, changes nothing.
     assert!(matches!(
-        fixture.archive.replace_attachment(
-            id,
-            "live_chat.realtime.json",
-            None,
-            &mut fixture.workspace
-        ),
+        fixture
+            .archive
+            .remove_attachment(id, "live_chat.realtime.json", &mut fixture.workspace),
         Err(Error::AttachmentName(_))
     ));
     fixture.add_realtime_chat(id);
@@ -1176,12 +1168,9 @@ fn removing_an_attachment_saves_the_record_before_deleting_its_file() {
     other.chat = None;
     let staged = fixture.archive.stage_attachment(other).unwrap();
     assert!(matches!(
-        fixture.archive.replace_attachment(
-            id,
-            "live_chat.realtime.json",
-            Some(&staged),
-            &mut fixture.workspace
-        ),
+        fixture
+            .archive
+            .replace_attachment(id, &staged, &mut fixture.workspace),
         Err(Error::AttachmentName(_))
     ));
 }
