@@ -62,9 +62,9 @@ depends = ["check:ui", "check:core"]
 
 [tasks."check:ui"]
 run = [
-  "pnpm exec vp check src vite.config.ts tools/dev",
+  "pnpm exec vp check src vite.config.ts tools/dev tools/live-study",
   "pnpm run check:unused",
-  "node --test tools/dev/checkout.test.mjs tools/dev/clean.test.mjs tools/dev/preview.test.mjs tools/dev/skills.test.mjs",
+  "node --test tools/dev/checkout.test.mjs tools/dev/clean.test.mjs tools/dev/preview.test.mjs tools/dev/skills.test.mjs tools/live-study/study.test.mjs",
 ]
 
 [tasks."check:core"]
@@ -90,6 +90,30 @@ run = "node tools/dev/run.mjs core nextest run --locked --release -p fermata-cor
 [tasks."alpha:report"]
 description = "Summarize the packaged app's alpha log, Workspace, and Archive without writing, such as `mise run alpha:report -- --days 14`"
 run = "node tools/dev/run.mjs core run --locked --release -p fermata-core --example alpha-report --"
+
+[tasks."live-study:stream"]
+description = "Stream generated media over RTMP for the live capture study, with the key from a file or stdin"
+run = "node tools/live-study/main.mjs stream"
+
+[tasks."live-study:record"]
+description = "Record a live stream with yt-dlp over HLS and DASH and fetch its HLS segments directly"
+run = "node tools/live-study/main.mjs record"
+
+[tasks."live-study:postlive"]
+description = "Wait for a broadcast's post-live replay and save it with yt-dlp and as HLS segments"
+run = "node tools/live-study/main.mjs postlive"
+
+[tasks."live-study:vod"]
+description = "Poll a broadcast's processing and save its VOD once processed"
+run = "node tools/live-study/main.mjs vod"
+
+[tasks."live-study:analyze"]
+description = "Compare a live study's captures and write a Markdown summary without identifiers"
+run = "node tools/live-study/main.mjs analyze"
+
+[tasks."live-study:selftest"]
+description = "Run the live study end to end against a local RTMP server and HLS playlist"
+run = "node tools/live-study/main.mjs selftest"
 
 [tasks."check:catalog"]
 description = "Scan a public YouTube channel into a disposable Archive, kill it, and rescan"

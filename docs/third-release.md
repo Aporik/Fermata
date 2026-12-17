@@ -43,7 +43,7 @@ A live item is `provisional` until it settles. It settles when the VOD compariso
 
 ## P17 · Live capture study
 
-Waits for nothing. Owns `tools/live-study/` and this document. Run on the test channel and report before P18 builds the recorder.
+Waits for nothing. Owns [`tools/live-study/`](../tools/live-study/README.md) and this document. Run on the test channel and report before P18 builds the recorder.
 
 - [ ] Stream three unlisted broadcasts of about 10 minutes from ffmpeg over RTMP: one clean, one with a 60-second encoder outage, and one with DVR off. Start one recording late.
 - [ ] For each, record with yt-dlp over HLS from sequence 0 and with `--live-from-start` over DASH. Also fetch the HLS playlist and segments directly from yt-dlp's manifest URL. Record the sequence numbers, segment length, DVR window, and any 403.
