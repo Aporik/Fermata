@@ -543,3 +543,43 @@ fn an_interrupted_attempt_spends_nothing() {
     let job = queue.job(item(13));
     assert_eq!((job.state, job.attempts), (State::Done, 1));
 }
+
+#[test]
+fn signing_in_during_an_attempt_runs_it_again_with_the_new_account() {
+    for reason in [FailureReason::SignInRequired, FailureReason::Expired] {
+        let queue = Queue::new();
+        let workspace = &queue.workspace;
+        enqueue(
+            &mut lock(workspace),
+            item(8),
+            Purpose::Media,
+            Quality::Best,
+            Origin::User,
+            queue.now,
+        )
+        .unwrap();
+        let next = run_next(
+            workspace,
+            &queue.backoff,
+            &queue.account,
+            || queue.now,
+            |_| {
+                // The person signs in while the signed-out attempt runs, and the account's
+                // change runs before the attempt ends, when the job is not yet blocked.
+                queue.account.signed_in.store(true, Ordering::Relaxed);
+                queue.account.session.store(1, Ordering::Relaxed);
+                account_changed(&mut lock(workspace), &queue.account, queue.now).unwrap();
+                Some(failed(reason))
+            },
+        )
+        .unwrap();
+        let Next::Ran(job) = next else {
+            panic!("the job ran");
+        };
+        assert_eq!(
+            (job.state, job.attempts, job.at),
+            (State::Waiting, 0, Some(queue.now)),
+            "{reason:?}"
+        );
+    }
+}
