@@ -141,7 +141,9 @@ export function describeRecording(state: RecordingStateDto): string {
     case "recording": {
       const facts: string[] = [];
       if (state.delay !== null)
-        facts.push(state.delay > 0 ? `${span(state.delay)} 늦게 시작` : "처음부터 녹화");
+        facts.push(
+          state.delay > 0 ? `방송 시작 ${span(state.delay)} 뒤 녹화 시작` : "방송 시작과 함께 녹화",
+        );
       if (state.gaps.length) facts.push(`빠진 구간 ${state.gaps.length}곳`);
       return facts.join(" · ") || "녹화 중";
     }
@@ -149,7 +151,11 @@ export function describeRecording(state: RecordingStateDto): string {
       return "버전으로 정리하는 중";
     case "ended": {
       const facts = [
-        state.ended === "failed" ? "녹화가 중간에 끊겼어요" : "녹화 끝남",
+        state.ended !== "failed"
+          ? "녹화 끝남"
+          : state.versions
+            ? "녹화가 중간에 끊겼어요"
+            : "녹화하지 못했어요",
         `버전 ${state.versions}개`,
       ];
       if (state.unfinalized) facts.push(`정리하지 못한 파트 ${state.unfinalized}개`);

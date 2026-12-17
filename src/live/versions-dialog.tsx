@@ -115,12 +115,7 @@ function Promotion(props: {
             <div class={styles.line}>
               <StatusChip status="provisional" />
               <span class={styles.meta}>{waiting(props.promotion)}</span>
-              <Button
-                size="sm"
-                icon="check"
-                disabled={props.busy || props.promotion.applying}
-                onClick={() => props.onSettle()}
-              >
+              <Button size="sm" icon="check" disabled={props.busy} onClick={() => props.onSettle()}>
                 지금 확정
               </Button>
             </div>

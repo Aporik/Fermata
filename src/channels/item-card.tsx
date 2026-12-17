@@ -120,6 +120,10 @@ export function ItemCard(props: {
             )}
           </Show>
           <PublishedDate item={props.item} />
+        </>
+      }
+      detail={
+        download() || recording() ? (
           <Switch>
             <Match when={download()}>
               {(current) => (
@@ -136,7 +140,7 @@ export function ItemCard(props: {
               )}
             </Match>
           </Switch>
-        </>
+        ) : undefined
       }
     />
   );

@@ -324,7 +324,12 @@ export function ChannelsApp(props: {
           />
         </Show>
         <Show when={route().kind === "settings"}>
-          <SettingsScreen ytDlp={ytDlp} trash={props.live} openLogs={props.openLogs} />
+          <SettingsScreen
+            ytDlp={ytDlp}
+            trash={props.live}
+            onTrashChanged={() => live.reload()}
+            openLogs={props.openLogs}
+          />
         </Show>
         <Show when={route().kind === "account"}>
           <AccountScreen source={props.account} />

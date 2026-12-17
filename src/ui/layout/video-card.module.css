@@ -66,9 +66,8 @@
 
 .meta {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 0 5px;
+  gap: 5px;
   margin-top: 2px;
   font-size: var(--text-meta);
   color: var(--fg-3);
@@ -79,6 +78,15 @@
     content: "·";
     margin-inline-end: 5px;
   }
+}
+
+.detail {
+  overflow: hidden;
+  margin-top: 2px;
+  font-size: var(--text-meta);
+  color: var(--fg-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .menu {

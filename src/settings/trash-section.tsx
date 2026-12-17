@@ -11,7 +11,11 @@ import { SectionHead } from "../ui/components/heading";
 import styles from "./settings-screen.module.css";
 
 /** The Archive's `trash/`: discarded versions to restore, and the button that empties it. */
-export function TrashSection(props: { source: LiveSource }) {
+export function TrashSection(props: {
+  source: LiveSource;
+  /** Restoring or deleting changed what live items list. */
+  onChanged: () => void;
+}) {
   const trash = createMemo(() => props.source.trash());
   const [busy, setBusy] = createSignal(false);
   const [problem, setProblem] = createSignal<string>();
@@ -25,6 +29,7 @@ export function TrashSection(props: { source: LiveSource }) {
     } finally {
       setBusy(false);
       void refresh(trash);
+      props.onChanged();
     }
   }
   async function empty(entries: TrashEntryDto[], size: number | null) {

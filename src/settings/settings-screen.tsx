@@ -47,6 +47,7 @@ function outcome(check: YtDlpCheck) {
 export function SettingsScreen(props: {
   ytDlp: YtDlp;
   trash: LiveSource;
+  onTrashChanged: () => void;
   openLogs: () => Promise<void>;
 }) {
   const status = () => props.ytDlp.status();
@@ -175,7 +176,7 @@ export function SettingsScreen(props: {
             )}
           </Show>
         </section>
-        <TrashSection source={props.trash} />
+        <TrashSection source={props.trash} onChanged={() => props.onTrashChanged()} />
         <section class={styles.section}>
           <SectionHead
             note="알파"
