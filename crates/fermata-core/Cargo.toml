@@ -55,3 +55,7 @@ path = "../../tools/download-check/main.rs"
 [[example]]
 name = "import-check"
 path = "../../tools/import-check/main.rs"
+
+[[example]]
+name = "live-study-compare"
+path = "../../tools/live-study/compare.rs"
