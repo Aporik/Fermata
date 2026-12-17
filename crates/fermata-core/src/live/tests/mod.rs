@@ -123,6 +123,7 @@ fn config() -> Config {
         confirm: Duration::from_millis(500),
         tick: Duration::from_millis(200),
         give_up: Duration::from_secs(3),
+        tolerance: Duration::from_secs(2),
     }
 }
 
@@ -185,6 +186,7 @@ enum Seen {
     Broadcast(u32, f64),
     Ended(u32, u64, PartEnd),
     Gap(f64, f64),
+    Unplaced(u32),
     Probed,
 }
 
@@ -251,6 +253,7 @@ impl Running {
                             part, bytes, end, ..
                         } => Seen::Ended(part, bytes, end),
                         Event::Gap { from, to } => Seen::Gap(from, to),
+                        Event::Unplaced { part, .. } => Seen::Unplaced(part),
                         Event::Probed(_) => Seen::Probed,
                     });
                 };
@@ -577,6 +580,44 @@ fn a_part_whose_remux_comes_up_short_keeps_its_bytes() {
     let error = finalized[0].outcome.as_ref().unwrap_err();
     assert!(error.contains("seconds received"), "{error}");
     assert!(part::list(&folder).unwrap()[0].size > 0);
+}
+
+/// The encoder restarts and the media sequence starts again at 0 on the same video ID. The part
+/// that follows must not claim the broadcast start, where it did not air.
+#[test]
+fn a_sequence_that_restarts_places_the_part_by_the_wall_clock_as_estimated() {
+    let fixture = Fixture::new();
+    let item = fixture.item("renumbered");
+    let stream = fixture.stream("renumbered", 60, None);
+    let page = Arc::new(Page::new(&stream, true));
+    let running = Running::start(&fixture, item, &stream, Arc::clone(&page));
+    running.wait_for_part(1);
+    stream.wait_for(25.0);
+    stream.set(Mode::Frozen);
+    let _ = running.wait_for_end(1);
+    stream.renumber();
+    stream.set(Mode::Live);
+    running.wait_for_part(2);
+    stream.wait_more(4.0);
+    stream.set(Mode::Ended);
+    let (ended, seen) = running.join();
+    assert_eq!(ended, Ended::Stream { post_live: true });
+    assert!(
+        seen.iter().any(|seen| matches!(seen, Seen::Unplaced(2))),
+        "{seen:?}"
+    );
+
+    // Later reconnects can follow while the stream settles. None of them claims the start.
+    assert!(saved(&fixture.finalize(item)) >= 2);
+    let spans = fixture.spans(item);
+    assert_eq!(spans[0].broadcast, 0.0);
+    assert!(!spans[0].estimated, "{spans:?}");
+    assert!(
+        spans[1..]
+            .iter()
+            .all(|span| span.estimated && span.broadcast >= 20.0),
+        "{spans:?}"
+    );
 }
 
 #[test]

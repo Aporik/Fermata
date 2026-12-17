@@ -449,6 +449,12 @@ pub enum RecordingEvent {
         from: f64,
         to: f64,
     },
+    /// A part's media sequence or ffmpeg's `start:` put it `at` broadcast seconds where it cannot
+    /// have aired, as after the sequence restarted. The wall clock places it, estimated.
+    Unplaced {
+        part: u32,
+        measured: f64,
+    },
     End {
         ended: RecordingEnd,
         parts: u32,

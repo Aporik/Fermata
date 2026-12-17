@@ -256,6 +256,15 @@ impl Recorder {
                     }
                 });
             }
+            live::Event::Unplaced { part, at } => {
+                record(
+                    item,
+                    RecordingEvent::Unplaced {
+                        part: *part,
+                        measured: *at,
+                    },
+                );
+            }
             live::Event::Probed(probed) => log_probe(context, probed, item, stream, probed.start),
         }
     }

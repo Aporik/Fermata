@@ -12,6 +12,8 @@
 //!   post-live replay or the VOD.
 //! - Clock: the HLS media sequence is 0 at the stream's actual start, and each segment lasts the
 //!   playlist's target duration, so a segment starts at `sequence × target` broadcast seconds.
+//!   A place that contradicts the wall clock or the reconnect, as when the sequence restarts on
+//!   the same video ID, is dropped for the wall clock's estimate. See [`contradicted`].
 //! - Reconnects: one on the same video ID is a new part with its own span. A new video ID is a
 //!   separate item, which the catalog already makes it.
 
@@ -111,6 +113,34 @@ pub(super) fn measured_at(
     by_sequence.or(start.filter(|start| start.is_finite() && *start >= 0.0))
 }
 
+/// The segment length to count with when the probe did not give one and a reach must not fall
+/// short: the longest that YouTube serves.
+const LONGEST_SEGMENT: f64 = 5.0;
+
+/// Whether a part's measured place, `at` broadcast seconds, cannot be where it aired. It can be
+/// neither after the wall clock's time since the stream started, nor before what an earlier part
+/// received, `before`, less the reach of a reconnect from playlist index `index`. `tolerance`
+/// allows for latency and clock error. Media sequences only grow on one stream, so the second
+/// bound holds even after the encoder paused.
+pub(super) fn contradicted(
+    at: f64,
+    index: i64,
+    segment: Option<f64>,
+    wall: Option<f64>,
+    before: Option<f64>,
+    tolerance: f64,
+) -> bool {
+    let late = wall.is_some_and(|wall| at > wall + tolerance);
+    #[expect(clippy::cast_precision_loss, reason = "a playlist is far shorter")]
+    let reach = (index < 0).then(|| {
+        index.unsigned_abs() as f64 * segment.filter(|s| *s > 0.0).unwrap_or(LONGEST_SEGMENT)
+    });
+    let early = before
+        .zip(reach)
+        .is_some_and(|(before, reach)| at < before - reach - tolerance);
+    late || early
+}
+
 /// The media sequence of a segment URL: YouTube's `/sq/<n>/`, or else the number that ends its
 /// file name. `None` for a playlist.
 pub(super) fn sequence(url: &str) -> Option<u64> {
@@ -191,6 +221,42 @@ mod tests {
             Some(900.0)
         );
         assert_eq!(broadcast_at(None, None, None, at(900), None), None);
+    }
+
+    #[test]
+    fn a_place_that_did_not_air_there_is_contradicted() {
+        // A reconnect 20 segments back after 600 seconds received lands near 580.
+        assert!(!contradicted(
+            585.0,
+            -20,
+            Some(1.0),
+            Some(700.0),
+            Some(600.0),
+            5.0
+        ));
+        // The sequence restarted on the same video ID.
+        assert!(contradicted(
+            3.0,
+            -20,
+            Some(1.0),
+            Some(700.0),
+            Some(600.0),
+            5.0
+        ));
+        // ffmpeg's `start:` far past the time since the stream started.
+        assert!(contradicted(36_000.0, 0, None, Some(700.0), None, 5.0));
+        // The wall clock runs ahead after an encoder pause, which is no contradiction.
+        assert!(!contradicted(
+            590.0,
+            -30,
+            Some(1.0),
+            Some(900.0),
+            Some(600.0),
+            5.0
+        ));
+        // A first part from the window start, and a part with nothing to check against.
+        assert!(!contradicted(0.0, 0, Some(1.0), Some(700.0), None, 5.0));
+        assert!(!contradicted(3.0, -20, None, None, None, 5.0));
     }
 
     #[test]

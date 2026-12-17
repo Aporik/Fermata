@@ -36,6 +36,8 @@ struct State {
     /// Seconds of broadcast that the stream has produced before `since`.
     produced: f64,
     since: Instant,
+    /// Segments before the media sequence started again at 0, as after an encoder restart.
+    renumbered: usize,
 }
 
 pub(super) struct Stream {
@@ -87,6 +89,7 @@ impl Stream {
                 mode: Mode::Live,
                 produced: 0.0,
                 since: Instant::now(),
+                renumbered: 0,
             }),
             changed: Condvar::new(),
             start: Timestamp::now(),
@@ -112,6 +115,13 @@ impl Stream {
         state.since = Instant::now();
         state.mode = mode;
         self.changed.notify_all();
+    }
+
+    /// Starts the media sequence again at 0 from the next segment, as an encoder restart on
+    /// the same video ID can.
+    pub(super) fn renumber(&self) {
+        let available = self.available();
+        self.lock().renumbered = available;
     }
 
     pub(super) fn mode(&self) -> Mode {
@@ -143,13 +153,16 @@ impl Stream {
 
     fn playlist(&self) -> String {
         let available = self.available();
+        let renumbered = self.lock().renumbered;
         let first = self
             .window
-            .map_or(0, |window| available.saturating_sub(window));
+            .map_or(0, |window| available.saturating_sub(window))
+            .max(renumbered);
         let mut text = format!(
-            "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{SEGMENT}\n#EXT-X-MEDIA-SEQUENCE:{first}\n"
+            "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{SEGMENT}\n#EXT-X-MEDIA-SEQUENCE:{}\n",
+            first - renumbered
         );
-        for sequence in first..available {
+        for sequence in first - renumbered..available - renumbered {
             text.push_str(&format!("#EXTINF:{SEGMENT:.3},\nseg-{sequence:04}.ts\n"));
         }
         if self.mode() == Mode::Ended {
@@ -186,6 +199,7 @@ impl Stream {
                         .strip_prefix("/live/seg-")
                         .and_then(|rest| rest.strip_suffix(".ts"))
                         .and_then(|number| number.parse::<usize>().ok())
+                        .map(|sequence| sequence + self.lock().renumbered)
                         .filter(|sequence| *sequence < self.available());
                     match sequence {
                         Some(sequence) => ("200 OK", self.segments[sequence].clone()),
