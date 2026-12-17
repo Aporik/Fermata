@@ -214,8 +214,8 @@ struct Done {
     bytes: u64,
     /// When its file last grew.
     growth: Option<Timestamp>,
-    /// Its measured place was contradicted.
-    unplaced: bool,
+    /// The media sequence has started again by the end of this part.
+    renumbered: bool,
 }
 
 /// Records `target` until it ends. Parts that an earlier run left in its folder count, so a
@@ -270,7 +270,7 @@ pub fn record(
             config,
             observe,
         )?;
-        renumbered |= done.unplaced;
+        renumbered = done.renumbered;
         let mut advanced = false;
         if done.bytes > 0 {
             let before = last.as_ref().and_then(|received| received.until);
@@ -414,8 +414,8 @@ struct Placing {
     first: bool,
     /// Broadcast seconds where what was received ends, when known.
     before: Option<f64>,
-    /// An earlier part of this run had its measured place contradicted, so the media sequence
-    /// started again and the wall clock places this part too.
+    /// The media sequence started again in an earlier part of this run, so the wall clock places
+    /// this part too.
     renumbered: bool,
 }
 
@@ -436,7 +436,7 @@ fn run_part(
         index,
         first,
         before,
-        renumbered,
+        mut renumbered,
     } = placing;
     let folder = &target.folder;
     let stem = part::stem(number);
@@ -454,7 +454,7 @@ fn run_part(
     let finish = |record: Record,
                   end: PartEnd,
                   growth: Option<Timestamp>,
-                  unplaced: bool,
+                  renumbered: bool,
                   observe: &mut dyn FnMut(Event<'_>)| {
         let bytes = part::size(folder, number);
         if bytes == 0 {
@@ -479,12 +479,12 @@ fn run_part(
             record,
             bytes,
             growth,
-            unplaced,
+            renumbered,
         })
     };
     let mut running = match capture.start(&target.video, index, folder, &stem) {
         Ok(running) => running,
-        Err(_) => return finish(record, PartEnd::Failed, None, false, observe),
+        Err(_) => return finish(record, PartEnd::Failed, None, renumbered, observe),
     };
     observe(Event::Started {
         part: number,
@@ -496,8 +496,8 @@ fn run_part(
     let (mut bytes, mut growth) = (0, Instant::now());
     let mut grew = None;
     let mut placed = false;
-    // Its measured place contradicted the wall clock or the reconnect, so the wall clock places
-    // it, and its span is estimated.
+    // Its measured place cannot be where it aired, so the wall clock places it, and its span is
+    // estimated.
     let mut unplaced = false;
     // The first part of a recording reports the start it misses as soon as it is placed, as one
     // past a DVR window or at the live edge.
@@ -541,9 +541,8 @@ fn run_part(
                 .zip(record.stream_start)
                 .map(|(began, start)| start.duration_until(began).as_secs_f64());
             let tolerance = config.tolerance.as_secs_f64();
-            if renumbered
-                || assume::contradicted(at, index, record.segment, wall, before, tolerance)
-            {
+            renumbered |= assume::renumbered(at, index, record.segment, before, tolerance);
+            if renumbered || assume::not_yet_aired(at, wall, tolerance) {
                 unplaced = true;
                 record.first_sequence = None;
                 record.start = None;
@@ -586,7 +585,7 @@ fn run_part(
     {
         place(&record, at, observe);
     }
-    finish(record, end, grew, unplaced, observe)
+    finish(record, end, grew, renumbered, observe)
 }
 
 #[cfg(test)]
