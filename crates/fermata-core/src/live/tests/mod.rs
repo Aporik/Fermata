@@ -445,6 +445,10 @@ fn a_dvr_window_shorter_than_the_broadcast_records_its_missing_start_as_a_gap() 
     let spans = fixture.spans(item);
     assert!(spans[0].broadcast >= 4.0, "{spans:?}");
     assert_eq!(gaps(&seen), [(0.0, spans[0].broadcast)], "{seen:?}");
+    // Reported once the part is placed, not when it ends, which may be hours later.
+    let gap = seen.iter().position(|seen| matches!(seen, Seen::Gap(..)));
+    let ended = seen.iter().position(|seen| matches!(seen, Seen::Ended(..)));
+    assert!(gap < ended, "{seen:?}");
 }
 
 #[test]
