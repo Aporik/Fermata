@@ -6,7 +6,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::MediaKind;
-use crate::archive::{Archive, Channel, Item};
+use crate::archive::{Archive, Channel, Item, Origin};
 
 /// Fields drop in order, so the folder goes last, after the files that hold it open.
 struct Fixture {
@@ -46,7 +46,10 @@ impl Fixture {
             on: date(2026, 12, day),
         });
         let media = saved.then(|| {
-            let staged = self.archive.stage_media(MediaKind::Video).unwrap();
+            let staged = self
+                .archive
+                .stage_media(MediaKind::Video, Origin::Download)
+                .unwrap();
             fs::write(staged.path(), title).unwrap();
             staged
         });

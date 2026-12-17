@@ -23,6 +23,8 @@ uuid = { version = "1", features = ["serde", "v4"] }
 [features]
 # Derives TypeScript types for the import plan, which the desktop app sends both ways.
 specta = ["dep:specta"]
+# Lets `archive-check` stop an Archive write at a chosen step and kill its process there.
+interrupts = []
 
 [dev-dependencies]
 tempfile = "3"
@@ -36,6 +38,7 @@ test = true
 [[example]]
 name = "archive-check"
 path = "../../tools/archive-check/main.rs"
+required-features = ["interrupts"]
 
 [[example]]
 name = "catalog-check"

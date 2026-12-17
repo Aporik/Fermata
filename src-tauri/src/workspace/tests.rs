@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use fermata_core::MediaKind;
-use fermata_core::archive::SourceId;
+use fermata_core::archive::{Origin, SourceId};
 use fermata_core::channels;
 
 use super::*;
@@ -310,7 +310,7 @@ fn clearing_staging_keeps_what_a_running_save_holds() {
         .unwrap();
     let crashed = crash(&root);
     let running = lock(&library.archive)
-        .stage_media(MediaKind::Video)
+        .stage_media(MediaKind::Video, Origin::Download)
         .unwrap();
     fs::write(running.path(), "downloaded").unwrap();
     assert_eq!(leftovers(&library), crashed);

@@ -70,16 +70,17 @@ run = [
 [tasks."check:core"]
 run = [
   "node tools/dev/run.mjs core fmt -p fermata-core --check",
-  "node tools/dev/run.mjs core clippy --locked -p fermata-core --all-targets -- -D warnings",
+  "node tools/dev/run.mjs core clippy --locked -p fermata-core --all-targets --all-features -- -D warnings",
   "node tools/dev/run.mjs core nextest run --locked -p fermata-core",
   "node tools/dev/run.mjs core test --locked -p fermata-core --doc",
 ]
 
 [tasks."check:archive"]
-description = "Kill Archive writers and time scans in disposable folders"
+description = "Kill Archive writers, including at each trash step, and time scans in disposable folders"
 run = [
-  "node tools/dev/run.mjs core run --locked --release -p fermata-core --example archive-check -- kill",
-  "node tools/dev/run.mjs core run --locked --release -p fermata-core --example archive-check -- scan",
+  "node tools/dev/run.mjs core run --locked --release -p fermata-core --features interrupts --example archive-check -- kill",
+  "node tools/dev/run.mjs core run --locked --release -p fermata-core --features interrupts --example archive-check -- trash",
+  "node tools/dev/run.mjs core run --locked --release -p fermata-core --features interrupts --example archive-check -- scan",
 ]
 
 [tasks."alpha:report"]

@@ -23,7 +23,7 @@ fn a_video_is_copied_into_matroska_without_re_encoding() {
     let (item, file) = fixture.item(finished.unwrap());
     assert_eq!(item.title, "clip");
     assert_eq!(item.versions()[0].kind, MediaKind::Video);
-    assert_eq!(item.representative(), Some(item.versions()[0]));
+    assert_eq!(item.representative(), item.versions().first());
     assert_eq!(file.extension(), Some(OsStr::new("mkv")));
     assert_eq!(fixture.packets(&file), fixture.packets(&source));
     assert_eq!(fs::read(&source).unwrap(), original);

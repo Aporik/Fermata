@@ -3,18 +3,24 @@
 //! - `kill [rounds]` kills a writer mid-save and checks that the Archive recovers and that
 //!   opening it keeps every staging leftover.
 //! - `scan [item counts...]` times scans and compares bytes read with record and media sizes.
+//! - `trash` kills a writer at each step of a discard, a restore, and the deletion 7 days after a
+//!   discard, and checks that the version stays listed, restorable, and in one place.
 
 use std::env::{args, current_exe};
 use std::error::Error;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, ErrorKind};
 use std::path::Path;
 use std::process::{Command, Stdio, id};
 use std::time::{Duration, Instant};
 
 use fermata_core::MediaKind;
-use fermata_core::archive::{self, Archive, Channel, Item, ProblemKind, Saved};
+use fermata_core::archive::{
+    self, Archive, Channel, Item, ItemId, Live, Origin, ProblemKind, Reason, Saved, SourceId, Step,
+    TRASH_KEPT, VersionId,
+};
 use fermata_core::index::Workspace;
+use jiff::Timestamp;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 
@@ -27,6 +33,10 @@ fn main() -> Result {
     let args: Vec<String> = args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["write", root, database] => write_until_killed(Path::new(root), Path::new(database)),
+        ["trash"] => trash(),
+        ["trash-write", root, database, operation, step] => {
+            trash_until_killed(Path::new(root), Path::new(database), operation, step)
+        }
         ["kill"] => kill(20),
         ["kill", rounds] => kill(rounds.parse()?),
         ["scan"] => scan(&[100, 1_000, 10_000]),
@@ -34,7 +44,7 @@ fn main() -> Result {
             let counts: std::result::Result<Vec<_>, _> = counts.iter().map(|n| n.parse()).collect();
             scan(&counts?)
         }
-        _ => Err("usage: archive-check kill [rounds] | scan [item counts...]".into()),
+        _ => Err("usage: archive-check kill [rounds] | scan [item counts...] | trash".into()),
     }
 }
 
@@ -65,7 +75,7 @@ fn write_until_killed(root: &Path, database: &Path) -> Result {
         .id();
     println!("ready");
     for number in 0.. {
-        let media = archive.stage_media(MediaKind::Audio)?;
+        let media = archive.stage_media(MediaKind::Audio, Origin::Download)?;
         fs::write(media.path(), b"payload")?;
         let title = format!("update {number}");
         indexed(
@@ -151,6 +161,236 @@ fn kill(rounds: u64) -> Result {
     Ok(())
 }
 
+const OPERATIONS: [(&str, [Step; 5]); 3] = [
+    (
+        "discard",
+        [
+            Step::RevisionWritten,
+            Step::RevisionPublished,
+            Step::RecordWritten,
+            Step::RecordPublished,
+            Step::Moved,
+        ],
+    ),
+    (
+        "restore",
+        [
+            Step::Moved,
+            Step::RevisionWritten,
+            Step::RevisionPublished,
+            Step::RecordWritten,
+            Step::RecordPublished,
+        ],
+    ),
+    (
+        "delete",
+        [
+            Step::Deleted,
+            Step::RevisionWritten,
+            Step::RevisionPublished,
+            Step::RecordWritten,
+            Step::RecordPublished,
+        ],
+    ),
+];
+
+/// A live item with a recording and its VOD, which is the representative.
+struct Broadcast {
+    item: ItemId,
+    recording: VersionId,
+    vod: VersionId,
+}
+
+impl Broadcast {
+    fn create(archive: &mut Archive, workspace: &mut Workspace) -> Result<Self> {
+        let channel = Channel::new("Creator", vec![]);
+        indexed(archive.create_channel(&channel, workspace)?)?;
+        let mut item = Item::new("Broadcast", Some(SourceId::youtube("live")));
+        item.live = Some(Live::Provisional);
+        let recording = archive.stage_media(MediaKind::Video, Origin::Recording)?;
+        fs::write(recording.path(), b"recording")?;
+        indexed(archive.create_item(channel.id(), &item, Some(&recording), &[], workspace)?)?;
+        let vod = archive.stage_media(MediaKind::Video, Origin::Vod)?;
+        fs::write(vod.path(), b"vod")?;
+        indexed(archive.update_item(item.id(), Some(&vod), &[], workspace, |_| {})?)?;
+        Ok(Self {
+            item: item.id(),
+            recording: recording.version().id,
+            vod: vod.version().id,
+        })
+    }
+
+    fn find(archive: &Archive) -> Result<Self> {
+        let entry = archive.catalog().items.values().next().ok_or("no item")?;
+        let record = &entry.record;
+        let vod = record.versions().iter().find(|v| v.origin == Origin::Vod);
+        let recording = (record.versions().iter())
+            .chain(record.trash().iter().map(|t| &t.version))
+            .find(|v| v.origin == Origin::Recording);
+        Ok(Self {
+            item: record.id(),
+            recording: recording.ok_or("no recording")?.id,
+            vod: vod.ok_or("no VOD")?.id,
+        })
+    }
+
+    fn run(&self, operation: &str, archive: &mut Archive, workspace: &mut Workspace) -> Result {
+        let saved = match operation {
+            "discard" => {
+                let vod = self.vod;
+                archive.discard(
+                    self.item,
+                    &[self.recording],
+                    Reason::Covered,
+                    workspace,
+                    |item| {
+                        assert!(item.set_representative(vod));
+                    },
+                )?
+            }
+            "restore" => archive.restore(self.item, self.recording, workspace)?,
+            // Every discard here was saved before now.
+            "delete" => archive.delete_expired_trash(Timestamp::now() + TRASH_KEPT, workspace)?,
+            other => return Err(format!("unknown operation {other}").into()),
+        };
+        indexed(saved)
+    }
+
+    /// Whether the recording is listed under `versions` and whether its file exists. Fails unless
+    /// the record and the files agree on one copy that the person can reach, or on none after a
+    /// deletion.
+    fn state(&self, archive: &Archive, deleting: bool) -> Result<(bool, bool)> {
+        let catalog = archive.catalog();
+        if !catalog.problems.is_empty() {
+            return Err(format!("unexpected damage: {:?}", catalog.problems).into());
+        }
+        let entry = &catalog.items[&self.item];
+        let listed = entry
+            .record
+            .versions()
+            .iter()
+            .any(|v| v.id == self.recording);
+        let trashed = entry
+            .record
+            .trash()
+            .iter()
+            .any(|t| t.version.id == self.recording);
+        let name = |folder: &str| format!("{folder}/{}.mkv", self.recording);
+        let in_folder = archive.root().join(name(&entry.folder)).exists();
+        let in_trash = archive.root().join(name("trash")).exists();
+        let shown = catalog.trash.iter().any(|e| {
+            e.origin.as_ref().map(|o| (o.item, o.trashed.version.id))
+                == Some((self.item, self.recording))
+        });
+        let file = u8::from(in_folder) + u8::from(in_trash);
+        let consistent = match (listed, trashed) {
+            (true, false) => in_folder && !in_trash && !shown,
+            (false, true) => file == 1 && shown || deleting && file == 0 && !shown,
+            (false, false) => deleting && file == 0 && !shown,
+            (true, true) => false,
+        };
+        if !consistent || entry.record.representative().is_none() {
+            return Err(format!(
+                "listed {listed}, trashed {trashed}, in folder {in_folder}, in trash \
+                 {in_trash}, shown {shown}"
+            )
+            .into());
+        }
+        Ok((listed, file == 1))
+    }
+}
+
+/// Runs one trash operation, stopping at `step`, and waits for the parent to kill this process.
+fn trash_until_killed(root: &Path, database: &Path, operation: &str, step: &str) -> Result {
+    let mut archive = Archive::open(root)?;
+    let mut workspace = Workspace::open(database)?;
+    let broadcast = Broadcast::find(&archive)?;
+    let step = OPERATIONS
+        .iter()
+        .flat_map(|(_, steps)| steps)
+        .find(|s| format!("{s:?}") == step)
+        .ok_or("unknown step")?;
+    archive.interrupt_at(Some(*step));
+    match broadcast.run(operation, &mut archive, &mut workspace) {
+        Err(error)
+            if matches!(
+                error.downcast_ref(),
+                Some(archive::Error::Io { source, .. }) if source.kind() == ErrorKind::Interrupted
+            ) =>
+        {
+            println!("stopped");
+        }
+        result => return result.and(Err("the operation did not stop".into())),
+    }
+    #[expect(clippy::disallowed_methods, reason = "waits for the parent's kill")]
+    std::thread::sleep(Duration::from_secs(60));
+    Err("not killed".into())
+}
+
+fn trash() -> Result {
+    let mut kills = 0;
+    for (operation, steps) in OPERATIONS {
+        for step in steps {
+            let dir = tempfile::tempdir()?;
+            let root = dir.path().join("archive");
+            let database = dir.path().join("workspace.db");
+            let mut archive = Archive::create(&root)?;
+            let mut workspace = Workspace::open(&database)?;
+            let broadcast = Broadcast::create(&mut archive, &mut workspace)?;
+            if operation != "discard" {
+                broadcast.run("discard", &mut archive, &mut workspace)?;
+            }
+            drop((archive, workspace));
+
+            let mut writer = Command::new(current_exe()?)
+                .arg("trash-write")
+                .args([&root, &database])
+                .args([operation, &format!("{step:?}")])
+                .stdout(Stdio::piped())
+                .spawn()?;
+            let mut stopped = String::new();
+            BufReader::new(writer.stdout.take().ok_or("no output")?).read_line(&mut stopped)?;
+            writer.kill()?;
+            writer.wait()?;
+            if stopped.trim() != "stopped" {
+                return Err(format!("{operation} did not reach {step:?}").into());
+            }
+            kills += 1;
+
+            let mut archive = Archive::open(&root)?;
+            let mut workspace = Workspace::open(&database)?;
+            archive.reindex(&mut workspace)?;
+            let context = |error| format!("{operation} killed at {step:?}: {error}");
+            let deleting = operation == "delete";
+            broadcast.state(&archive, deleting).map_err(context)?;
+            broadcast.run(operation, &mut archive, &mut workspace)?;
+            let (listed, present) = broadcast.state(&archive, deleting).map_err(context)?;
+            let expected = match operation {
+                "discard" => (false, true),
+                "restore" => (true, true),
+                _ => (false, false),
+            };
+            if (listed, present) != expected {
+                return Err(context("a retry did not finish".into()).into());
+            }
+            if operation == "discard" {
+                broadcast.run("restore", &mut archive, &mut workspace)?;
+                if broadcast.state(&archive, false).map_err(context)? != (true, true) {
+                    return Err(context("the discarded version was not restored".into()).into());
+                }
+            }
+            if workspace.items()? != archive.catalog().items {
+                return Err(context("the index did not follow".into()).into());
+            }
+        }
+    }
+    println!(
+        "{kills} kills at every step of a discard, a restore, and a 7-day deletion: each version \
+         stayed listed in one place, restorable until deleted, and every retry finished"
+    );
+    Ok(())
+}
+
 fn scan(counts: &[usize]) -> Result {
     if cfg!(debug_assertions) {
         eprintln!("debug build, so timings are not representative");
@@ -168,7 +408,7 @@ fn scan(counts: &[usize]) -> Result {
             if number % ITEMS_PER_PAYLOAD == 0 {
                 File::create(&source)?.set_len(PAYLOAD_BYTES)?;
             }
-            let media = archive.stage_media(MediaKind::Video)?;
+            let media = archive.stage_media(MediaKind::Video, Origin::Download)?;
             fs::hard_link(&source, media.path())?;
             let item = Item::new(format!("Item {number}"), None);
             indexed(archive.create_item(

@@ -14,7 +14,7 @@ use process_wrap::std::{ChildWrapper, CommandWrap, KillOnDrop};
 
 /// Variables that programs read to find the system, temporary files, and the user's folders.
 #[cfg(windows)]
-const KEPT: [&str; 8] = [
+const TRASH_KEPT: [&str; 8] = [
     "SystemRoot",
     "windir",
     "SystemDrive",
@@ -25,7 +25,7 @@ const KEPT: [&str; 8] = [
     "APPDATA",
 ];
 #[cfg(not(windows))]
-const KEPT: [&str; 4] = ["HOME", "TMPDIR", "LANG", "LC_ALL"];
+const TRASH_KEPT: [&str; 4] = ["HOME", "TMPDIR", "LANG", "LC_ALL"];
 
 /// A program that Fermata bundles, such as `ffmpeg`, under its plain name in `folder`.
 pub(crate) fn bundled(folder: &Path, name: &str) -> Option<PathBuf> {
@@ -39,7 +39,7 @@ pub(crate) fn bundled(folder: &Path, name: &str) -> Option<PathBuf> {
 pub(crate) fn command(program: &Path) -> Command {
     let mut command = Command::new(program);
     command.env_clear();
-    for name in KEPT {
+    for name in TRASH_KEPT {
         if let Some(value) = env::var_os(name) {
             command.env(name, value);
         }

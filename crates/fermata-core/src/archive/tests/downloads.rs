@@ -79,7 +79,10 @@ fn a_download_keeps_one_item_through_interruptions_versions_and_moves() {
         let entry = &catalog.items[&id];
         assert_eq!(entry.owner, other.id());
         assert_eq!(entry.record.title, "saved");
-        assert_eq!(entry.record.versions(), [first.version(), second.version()]);
+        assert_eq!(
+            entry.record.versions(),
+            [first.version().clone(), second.version().clone()]
+        );
         assert_eq!(entry.record.representative(), Some(first.version()));
         assert_eq!(
             entry.record.downloads(),
