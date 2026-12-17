@@ -319,6 +319,17 @@ fn a_waiting_save_becomes_a_recording_once_a_live_tab_lists_it_airing() {
     }
     fixture.apply();
     assert_eq!(fixture.job(stream).unwrap().state, State::Waiting);
+    // A batch keeps its saves, so its progress and its stop button still find them.
+    let batched = fixture.item("batched stream", None);
+    queue::enqueue(
+        &mut fixture.workspace,
+        batched,
+        Purpose::Media,
+        Quality::Best,
+        Origin::Batch(BatchId(1)),
+        start(),
+    )
+    .unwrap();
 
     // The Live tab then lists it as upcoming, and a Videos tab lists the premiere the same way.
     let listing = Listing {
@@ -331,19 +342,22 @@ fn a_waiting_save_becomes_a_recording_once_a_live_tab_lists_it_airing() {
         broadcast: Some(Some(Broadcast::Upcoming { scheduled: None })),
         seen: start() + SignedDuration::from_mins(3),
     };
-    for item in [stream, premiere] {
+    // Automation was off when the batch's item was found, so no rule decides it.
+    fixture.workspace.set_automation(false).unwrap();
+    for item in [stream, premiere, batched] {
         fixture
             .workspace
             .record_discovery(&listing, item, &upcoming)
             .unwrap();
     }
+    fixture.workspace.set_automation(true).unwrap();
     let _saved = fixture
         .archive
         .update_channel(fixture.channel, &mut fixture.workspace, |channel| {
             channel.set_order(
                 SourceId::youtube(SOURCE),
                 Tab::Live,
-                vec!["surprise-stream".to_owned()],
+                vec!["surprise-stream".to_owned(), "batched-stream".to_owned()],
             );
         })
         .unwrap();
@@ -364,4 +378,5 @@ fn a_waiting_save_becomes_a_recording_once_a_live_tab_lists_it_airing() {
         fixture.workspace.job(premiere, Purpose::Record).unwrap(),
         None
     );
+    assert_eq!(fixture.job(batched).unwrap().state, State::Waiting);
 }

@@ -184,7 +184,8 @@ fn decide(archive: &Archive, workspace: &mut Workspace, now: Timestamp) -> Resul
     // save converts once it fails as not ready, and a Premiere, which no Live tab lists, stays.
     let mut listings: HashMap<ChannelId, Listings> = HashMap::new();
     for job in workspace.jobs_in(&[State::Waiting])? {
-        if job.purpose != Purpose::Media {
+        // A batch keeps its saves, which its progress and its stop button track.
+        if job.purpose != Purpose::Media || matches!(job.origin, Origin::Batch(_)) {
             continue;
         }
         let Some(entry) = catalog.items.get(&job.item) else {
