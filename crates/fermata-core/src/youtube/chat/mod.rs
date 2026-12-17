@@ -65,9 +65,7 @@ pub trait Transport: Send + Sync {
     fn send(&self, request: &Request) -> Result<String, TransportError>;
 
     /// Whether requests carry the account's session.
-    fn signed_in(&self) -> bool {
-        false
-    }
+    fn signed_in(&self) -> bool;
 }
 
 /// Sends through `transport` unless `backoff` lasts, and backs it off after HTTP 429.
