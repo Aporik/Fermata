@@ -5,38 +5,67 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use super::{Comparator, Comparison, DefectKind, Part, Reason, Verdict, seconds};
+use super::{Comparator, Comparison, DefectKind, Part, Reason, TIME_SHARE, Verdict, seconds};
 use crate::archive::Span;
 use synth::{Encoding, RATE, RECORDING, Sound, VOD, encode, render};
 
-/// A piece of the candidate, in order.
+/// A piece of a recorded part or the candidate, in order.
 #[derive(Clone, Copy, Debug)]
 enum Piece {
     /// The broadcast between two of its seconds.
     Take(f64, f64),
-    /// Digital silence over the broadcast between two of its seconds, as a copyright mute.
+    /// Digital silence over the broadcast between two of its seconds, as a copyright mute or a
+    /// recorder's dropout.
     Mute(f64, f64),
-    /// Seconds of silence before the broadcast clock starts.
+    /// Seconds of silence off the broadcast clock.
     Lead(f64),
     /// Sound the broadcast never had.
     Other(&'static [(Sound, f64)]),
+}
+
+impl Piece {
+    fn length(self) -> f64 {
+        match self {
+            Piece::Take(from, to) | Piece::Mute(from, to) => to - from,
+            Piece::Lead(seconds) => seconds,
+            Piece::Other(script) => script.iter().map(|(_, seconds)| seconds).sum(),
+        }
+    }
+}
+
+/// Why a case is uncertain.
+#[derive(Clone, Copy, Debug)]
+enum Why {
+    LowMatch,
+    NoAlignment,
+}
+
+impl Why {
+    fn explains(self, reason: &Reason) -> bool {
+        match self {
+            Why::LowMatch => matches!(reason, Reason::LowMatch { .. }),
+            Why::NoAlignment => matches!(reason, Reason::NoAlignment),
+        }
+    }
 }
 
 /// A corpus case.
 #[derive(Clone, Copy, Debug)]
 struct Case {
     broadcast: &'static [(Sound, f64)],
-    /// Broadcast ranges that the recorded parts hold, one file each.
-    parts: &'static [(f64, f64)],
+    /// The recorded parts, one file each, mapped where they take or mute the broadcast.
+    parts: &'static [&'static [Piece]],
     vod: &'static [Piece],
     encoding: Encoding,
     /// Plays the candidate this much faster.
     speed: f64,
     verdict: Verdict,
+    /// Required when uncertain.
+    why: Option<Why>,
     defects: &'static [(DefectKind, f64, f64)],
 }
 
-/// A reported defect may reach this many seconds past an expected one.
+/// A reported defect may reach this many seconds past an expected one, or fall short of it.
 const SLACK: f64 = 3.0;
 /// Seconds near the candidate's own edits where its map may be off.
 const EDGE: f64 = 1.5;
@@ -54,6 +83,32 @@ fn samples(seconds: f64) -> usize {
     (seconds * RATE as f64).round() as usize
 }
 
+/// The samples of `pieces`, and the map of those on the broadcast clock.
+fn assemble(pieces: &[Piece], broadcast: &[f32]) -> (Vec<f32>, Vec<Span>) {
+    let mut sound = Vec::new();
+    let mut map = Vec::new();
+    for &piece in pieces {
+        let at = sound.len() as f64 / RATE as f64;
+        match piece {
+            Piece::Take(from, to) => {
+                sound.extend_from_slice(&broadcast[samples(from)..samples(to)]);
+            }
+            Piece::Mute(..) | Piece::Lead(_) => {
+                sound.resize(sound.len() + samples(piece.length()), 0.0);
+            }
+            Piece::Other(script) => sound.extend(render(script)),
+        }
+        if let Piece::Take(from, to) | Piece::Mute(from, to) = piece {
+            map.push(Span {
+                at,
+                broadcast: from,
+                length: to - from,
+            });
+        }
+    }
+    (sound, map)
+}
+
 /// Writes the case's parts and candidate into `folder`, and returns the parts' maps and the
 /// candidate's path.
 fn write(case: &Case, broadcast: &[f32], folder: &Path) -> (Vec<(PathBuf, Vec<Span>)>, PathBuf) {
@@ -62,35 +117,14 @@ fn write(case: &Case, broadcast: &[f32], folder: &Path) -> (Vec<(PathBuf, Vec<Sp
         .parts
         .iter()
         .enumerate()
-        .map(|(index, &(start, end))| {
+        .map(|(index, pieces)| {
             let path = folder.join(format!("part-{index}.mka"));
-            encode(
-                &ffmpeg,
-                &broadcast[samples(start)..samples(end)],
-                RECORDING,
-                &path,
-            );
-            let map = vec![Span {
-                at: 0.0,
-                broadcast: start,
-                length: end - start,
-            }];
+            let (sound, map) = assemble(pieces, broadcast);
+            encode(&ffmpeg, &sound, RECORDING, &path);
             (path, map)
         })
         .collect();
-    let mut candidate = Vec::new();
-    for piece in case.vod {
-        match *piece {
-            Piece::Take(start, end) => {
-                candidate.extend_from_slice(&broadcast[samples(start)..samples(end)]);
-            }
-            Piece::Mute(start, end) => {
-                candidate.resize(candidate.len() + samples(end - start), 0.0)
-            }
-            Piece::Lead(seconds) => candidate.resize(candidate.len() + samples(seconds), 0.0),
-            Piece::Other(script) => candidate.extend(render(script)),
-        }
-    }
+    let (mut candidate, _) = assemble(case.vod, broadcast);
     if case.speed != 1.0 {
         let length = (candidate.len() as f64 / case.speed) as usize;
         candidate = (0..length)
@@ -117,17 +151,15 @@ fn compare(parts: &[(PathBuf, Vec<Span>)], candidate: &Path) -> Comparison {
 fn expected(case: &Case, at: f64) -> Option<f64> {
     let source = at * case.speed;
     let mut start = 0.0;
-    for piece in case.vod {
-        let (length, broadcast) = match *piece {
-            Piece::Take(from, to) | Piece::Mute(from, to) => (to - from, Some(from)),
-            Piece::Lead(seconds) => (seconds, None),
-            Piece::Other(script) => (script.iter().map(|(_, seconds)| seconds).sum(), None),
-        };
+    for &piece in case.vod {
+        let length = piece.length();
         if source < start + length {
             let inside = source - start >= EDGE && start + length - source >= EDGE;
-            return broadcast
-                .filter(|_| inside)
-                .map(|from| from + source - start);
+            let from = match piece {
+                Piece::Take(from, _) | Piece::Mute(from, _) => Some(from),
+                _ => None,
+            };
+            return from.filter(|_| inside).map(|from| from + source - start);
         }
         start += length;
     }
@@ -140,9 +172,20 @@ fn mapped(map: &[Span], at: f64) -> Option<f64> {
         .map(|span| span.broadcast + at - span.at)
 }
 
-/// Whether the broadcast between two seconds is in `ranges`.
+/// Whether the broadcast second `at` is in `ranges`.
 fn within(ranges: &[(f64, f64)], at: f64) -> bool {
     ranges.iter().any(|&(start, end)| start <= at && at < end)
+}
+
+/// The broadcast ranges that `pieces` take.
+fn taken<'a>(pieces: impl IntoIterator<Item = &'a Piece>) -> Vec<(f64, f64)> {
+    pieces
+        .into_iter()
+        .filter_map(|piece| match *piece {
+            Piece::Take(from, to) => Some((from, to)),
+            _ => None,
+        })
+        .collect()
 }
 
 fn check(name: &str, case: &Case) {
@@ -160,16 +203,20 @@ fn check(name: &str, case: &Case) {
         comparison.map,
     );
     assert_eq!(comparison.verdict, case.verdict, "{name}");
+    assert!(Span::is_valid_map(&comparison.map), "{name}: invalid map");
     if comparison.verdict == Verdict::Uncertain {
-        assert!(!comparison.reasons.is_empty(), "{name}");
+        let why = case.why.expect("an uncertain case says why");
+        assert!(
+            comparison.reasons.iter().any(|reason| why.explains(reason)),
+            "{name}: not {why:?}"
+        );
         return;
     }
     for &(kind, start, end) in case.defects {
         assert!(
-            comparison
-                .defects
-                .iter()
-                .any(|defect| defect.kind == kind && defect.start < end && start < defect.end),
+            comparison.defects.iter().any(|defect| defect.kind == kind
+                && defect.start <= start + SLACK
+                && defect.end >= end - SLACK),
             "{name}: no {kind:?} over {start}-{end}"
         );
     }
@@ -184,9 +231,8 @@ fn check(name: &str, case: &Case) {
         );
     }
     no_loss(name, case, &broadcast, &comparison);
-    let length = comparison.candidate;
     let mut at = 0.0;
-    while at < length {
+    while at < comparison.candidate_length {
         if let Some(broadcast) = expected(case, at) {
             let found = mapped(&comparison.map, at);
             assert!(
@@ -198,9 +244,9 @@ fn check(name: &str, case: &Case) {
     }
 }
 
-/// Every audible tenth of a second that the representative holds and the candidate lacks is in a
-/// defect, except what the documented thresholds allow. Every second that only the candidate
-/// holds is in its coverage.
+/// Every audible tenth of a second that the parts record and the candidate lacks is in a defect,
+/// except what the documented thresholds allow. Every second that only the candidate holds is in
+/// its coverage.
 fn no_loss(name: &str, case: &Case, broadcast: &[f32], comparison: &Comparison) {
     let (chunks, _) = broadcast.as_chunks::<{ RATE / 10 }>();
     let frames = chunks.len();
@@ -211,24 +257,18 @@ fn no_loss(name: &str, case: &Case, broadcast: &[f32], comparison: &Comparison) 
             10.0 * power.max(1e-14).log10() >= -60.0
         })
         .collect();
-    let held: Vec<(f64, f64)> = case
-        .vod
-        .iter()
-        .filter_map(|piece| match *piece {
-            Piece::Take(from, to) => Some((from, to)),
-            _ => None,
-        })
-        .collect();
+    let recorded = taken(case.parts.iter().copied().flatten());
+    let held = taken(case.vod);
     let lost: Vec<bool> = (0..frames)
         .map(|frame| {
             let at = (frame as f64 + 0.5) / 10.0;
-            within(case.parts, at) && !within(&held, at)
+            within(&recorded, at) && !within(&held, at)
         })
         .collect();
     let first_held =
-        (0..frames).find(|&frame| !lost[frame] && within(case.parts, frame as f64 / 10.0));
+        (0..frames).find(|&frame| !lost[frame] && within(&recorded, frame as f64 / 10.0));
     let last_held =
-        (0..frames).rfind(|&frame| !lost[frame] && within(case.parts, frame as f64 / 10.0));
+        (0..frames).rfind(|&frame| !lost[frame] && within(&recorded, frame as f64 / 10.0));
     let defects: Vec<(f64, f64)> = comparison
         .defects
         .iter()
@@ -271,7 +311,7 @@ fn no_loss(name: &str, case: &Case, broadcast: &[f32], comparison: &Comparison) 
     for &(from, to) in &held {
         let mut at = from + EDGE;
         while at < to - EDGE {
-            if !within(case.parts, at) {
+            if !within(&recorded, at) {
                 assert!(
                     within(&covered, at),
                     "{name}: candidate-only second {at} not covered"
@@ -286,11 +326,12 @@ fn no_loss(name: &str, case: &Case, broadcast: &[f32], comparison: &Comparison) 
 fn short_pair(folder: &Path, broadcast: &[(Sound, f64)]) -> (Vec<(PathBuf, Vec<Span>)>, PathBuf) {
     const SHORT: Case = Case {
         broadcast: &[],
-        parts: &[(0.0, 30.0)],
+        parts: &[&[Piece::Take(0.0, 30.0)]],
         vod: &[Piece::Take(0.0, 30.0)],
         encoding: VOD,
         speed: 1.0,
         verdict: Verdict::Equivalent,
+        why: None,
         defects: &[],
     };
     write(&SHORT, &render(broadcast), folder)
@@ -305,6 +346,79 @@ fn a_candidate_that_cannot_decode_is_uncertain() {
     let comparison = compare(&parts, &broken);
     assert_eq!(comparison.verdict, Verdict::Uncertain);
     assert!(matches!(&comparison.reasons[..], [Reason::Decode { path, .. }] if *path == broken));
+}
+
+#[test]
+fn a_part_without_sound_is_uncertain() {
+    let folder = tempfile::tempdir().unwrap();
+    let (_, candidate) = short_pair(folder.path(), &[(Sound::Talk(1), 30.0)]);
+    let silent = folder.path().join("video.mkv");
+    let status = std::process::Command::new(ffmpeg())
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=gray:size=64x36:rate=2:d=30",
+        ])
+        .args(["-c:v", "mpeg4"])
+        .arg(&silent)
+        .status()
+        .expect("ffmpeg runs");
+    assert!(status.success());
+    let map = [Span {
+        at: 0.0,
+        broadcast: 0.0,
+        length: 30.0,
+    }];
+    let comparison = compare(&[(silent.clone(), map.to_vec())], &candidate);
+    assert_eq!(comparison.verdict, Verdict::Uncertain);
+    assert!(matches!(&comparison.reasons[..], [Reason::Decode { path, .. }] if *path == silent));
+}
+
+/// A candidate that ffmpeg reads from a connection that never sends.
+fn stalled() -> (std::net::TcpListener, PathBuf) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    (listener, PathBuf::from(format!("tcp://{address}")))
+}
+
+#[test]
+fn cancelling_stops_a_stalled_decode() {
+    let folder = tempfile::tempdir().unwrap();
+    let (parts, _) = short_pair(folder.path(), &[(Sound::Talk(1), 30.0)]);
+    let parts: Vec<Part> = parts.iter().map(|(path, map)| Part { path, map }).collect();
+    let (listener, candidate) = stalled();
+    let cancel = AtomicBool::new(false);
+    let comparison = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            // ffmpeg has connected, and waits for sound that never comes.
+            let _connection = listener.accept().unwrap();
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
+        comparator().compare_within(&parts, &candidate, &cancel, Some(Duration::from_secs(600)))
+    });
+    assert_eq!(comparison.verdict, Verdict::Uncertain);
+    assert_eq!(comparison.reasons, [Reason::Cancelled]);
+    assert!(comparison.elapsed < Duration::from_secs(10));
+}
+
+#[test]
+fn the_time_limit_stops_a_stalled_decode() {
+    let folder = tempfile::tempdir().unwrap();
+    let (parts, _) = short_pair(folder.path(), &[(Sound::Talk(1), 30.0)]);
+    let parts: Vec<Part> = parts.iter().map(|(path, map)| Part { path, map }).collect();
+    let (_listener, candidate) = stalled();
+    let comparison = comparator().compare_within(
+        &parts,
+        &candidate,
+        &AtomicBool::new(false),
+        Some(Duration::from_secs(1)),
+    );
+    assert_eq!(comparison.verdict, Verdict::Uncertain);
+    assert!(matches!(comparison.reasons[..], [Reason::TimeLimit { .. }]));
+    assert!(comparison.elapsed < Duration::from_secs(10));
 }
 
 #[test]
@@ -353,18 +467,19 @@ fn an_hour_compares_within_its_limit() {
     let script: &'static [(Sound, f64)] = Box::leak(script.into_boxed_slice());
     let case = Case {
         broadcast: script,
-        parts: &[(0.0, 1830.0), (1820.0, 3600.0)],
+        parts: &[&[Piece::Take(0.0, 1830.0)], &[Piece::Take(1820.0, 3600.0)]],
         vod: &[Piece::Lead(1.5), Piece::Take(0.0, 3600.0)],
         encoding: VOD,
         speed: 1.0,
         verdict: Verdict::Equivalent,
+        why: None,
         defects: &[],
     };
     let folder = tempfile::tempdir().unwrap();
     let broadcast = render(case.broadcast);
     let (parts, candidate) = write(&case, &broadcast, folder.path());
     let comparison = compare(&parts, &candidate);
-    let hours = comparison.candidate / 3600.0;
+    let hours = comparison.candidate_length / 3600.0;
     eprintln!(
         "compared {:.2} media hours in {:.1} s ({:.1} s decoding): {:.1} s per media hour, \
          coverage {:.0} s of {:.0} s",
@@ -376,5 +491,5 @@ fn an_hour_compares_within_its_limit() {
         comparison.recorded,
     );
     assert_eq!(comparison.verdict, Verdict::Equivalent, "{comparison:?}");
-    assert!(comparison.elapsed < Duration::from_secs(72));
+    assert!(comparison.elapsed < Duration::from_secs_f64(TIME_SHARE * 3600.0));
 }

@@ -19,6 +19,8 @@ pub(super) enum Sound {
     /// Breathy syllables near -50 dB under full scale.
     Whisper(u64),
     Silence,
+    /// A steady 440 Hz sine 20 dB under full scale, which is the same at every offset.
+    Hum,
     /// A song 16 dB under a voice.
     Over {
         song: u64,
@@ -36,6 +38,9 @@ pub(super) fn render(script: &[(Sound, f64)]) -> Vec<f32> {
             Sound::Song(seed) => song(seed, length),
             Sound::Whisper(seed) => talk(seed, length, true),
             Sound::Silence => vec![0.0; length],
+            Sound::Hum => (0..length)
+                .map(|index| 0.1 * (TAU * 440.0 * index as f32 / RATE as f32).sin())
+                .collect(),
             Sound::Over { song: tune, voice } => {
                 let mut mixed = talk(voice, length, false);
                 for (sample, other) in mixed.iter_mut().zip(song(tune, length)) {

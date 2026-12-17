@@ -1,8 +1,10 @@
 //! Reads what the candidate lacks off the representative's frames, once the candidate is placed.
 
-use super::align::{AUDIBLE, Alignment, Reference, SILENT, Status, runs};
-use super::audio::{FPS, Track};
-use super::{Defect, DefectKind, Range, SHORTER_TOLERANCE, time};
+use super::align::{Alignment, Status};
+use super::audio::Track;
+use super::reference::{AUDIBLE, Reference, SILENT, runs};
+use super::{Defect, DefectKind, FPS, Range, SHORTER_TOLERANCE, time};
+use crate::archive::Span;
 
 /// The shortest defect inside the broadcast, in seconds.
 pub(super) const MIN_DEFECT: f64 = 2.0;
@@ -13,10 +15,13 @@ const MIN_SHORTFALL: f64 = 1.0;
 /// A candidate frame this many dB quieter than the representative's, after their usual
 /// difference, lacks its sound.
 const QUIETER: f32 = 20.0;
-/// Inaudible frames may join two parts of one defect across at most this many seconds.
+/// Inaudible frames may join two parts of one silence or mismatch across at most this many
+/// seconds.
 const BRIDGE: f64 = 2.0;
 /// Seconds added on each side of a defect, beyond what the frames show.
 const MARGIN: f64 = 1.0;
+/// Segments in broadcast order may overlap by this many seconds, as boundaries are inexact.
+const ORDER_OVERLAP: f64 = 2.0;
 
 pub(super) struct Found {
     pub(super) defects: Vec<Defect>,
@@ -41,42 +46,34 @@ pub(super) fn find(
     reference: &Reference,
     candidate: &Track,
     alignment: &Alignment,
+    map: &[Span],
     short: bool,
 ) -> Found {
     let frames = classify(reference, candidate, alignment);
-    let held: Vec<bool> = frames
-        .iter()
-        .map(|&frame| !matches!(frame, Frame::Absent | Frame::Missing))
-        .collect();
-    let first_held = held.iter().position(|&held| held);
-    let last_held = held.iter().rposition(|&held| held);
-    let mut defects = Vec::new();
-    for frame in [Frame::Missing, Frame::Silenced, Frame::Mismatched] {
-        for (first, end) in spans(reference, &frames, frame, short) {
-            let kind = match frame {
-                Frame::Silenced => DefectKind::Silence,
-                Frame::Mismatched => DefectKind::Mismatch,
-                _ if first_held.is_none_or(|held| end <= held) => DefectKind::MissingStart,
-                _ if last_held.is_none_or(|held| first > held) => DefectKind::MissingEnd,
-                _ => DefectKind::Cut,
-            };
-            let length = time(end - first);
-            let enough = if short && frame == Frame::Missing {
-                length >= MIN_SHORTFALL
-            } else if matches!(kind, DefectKind::MissingStart | DefectKind::MissingEnd) {
-                length > EDGE_TOLERANCE
-            } else {
-                length >= MIN_DEFECT
-            };
-            if enough {
-                defects.push(Defect {
+    let mut defects = missing(reference, &frames, short);
+    defects.extend(
+        unheard(reference, &frames)
+            .filter(|&(first, end)| time(end - first) >= MIN_DEFECT)
+            .map(|(first, end)| {
+                let count = |kind| {
+                    frames[first..end]
+                        .iter()
+                        .filter(|&&frame| frame == kind)
+                        .count()
+                };
+                // Pauses in sound that replaced the representative's read as silence.
+                let kind = if count(Frame::Silenced) >= count(Frame::Mismatched) {
+                    DefectKind::Silence
+                } else {
+                    DefectKind::Mismatch
+                };
+                Defect {
                     kind,
                     start: time(first),
                     end: time(end),
-                });
-            }
-        }
-    }
+                }
+            }),
+    );
     defects.extend(reorders(alignment));
     let limit = time(reference.len());
     for defect in &mut defects {
@@ -84,20 +81,17 @@ pub(super) fn find(
         defect.end = (defect.end + MARGIN).min(limit);
     }
     let defects = merge(defects);
+    let silent = defects
+        .iter()
+        .filter(|defect| defect.kind == DefectKind::Silence)
+        .map(|defect| defect.range())
+        .collect::<Vec<_>>();
     let candidate = subtract(
-        &union(alignment.map().iter().map(|span| Range {
+        &union(map.iter().map(|span| Range {
             start: span.broadcast,
             end: span.broadcast + span.length,
         })),
-        &union(
-            defects
-                .iter()
-                .filter(|defect| matches!(defect.kind, DefectKind::Silence | DefectKind::Mismatch))
-                .map(|defect| Range {
-                    start: defect.start,
-                    end: defect.end,
-                }),
-        ),
+        &intersect(&union(silent.into_iter()), &reference.ranges()),
     );
     Found { defects, candidate }
 }
@@ -133,12 +127,11 @@ fn classify(reference: &Reference, candidate: &Track, alignment: &Alignment) -> 
             if !reference.present[at] {
                 return Frame::Absent;
             }
-            let theirs = reference.track.level[at];
             let Some(frame) = placed[at] else {
                 return Frame::Missing;
             };
-            let ours = candidate.level[frame];
-            if theirs < AUDIBLE {
+            let (ours, theirs) = (candidate.level[frame], reference.track.level[at]);
+            if !reference.audible(at) {
                 Frame::Held
             } else if ours < SILENT || ours - gain < theirs - QUIETER {
                 Frame::Silenced
@@ -151,38 +144,75 @@ fn classify(reference: &Reference, candidate: &Track, alignment: &Alignment) -> 
         .collect()
 }
 
-/// Runs of `kind` as `(first, end)` frames. A missing run is trimmed to audible frames unless
-/// `short` asks for every missing frame. Other runs hold audible frames only, and may cross at
-/// most [`BRIDGE`] of inaudible frames.
-fn spans(reference: &Reference, frames: &[Frame], kind: Frame, short: bool) -> Vec<(usize, usize)> {
-    let audible = |at: usize| reference.track.level[at] >= AUDIBLE;
-    let flags: Vec<bool> = frames.iter().map(|&frame| frame == kind).collect();
-    if kind == Frame::Missing {
-        return runs(&flags)
-            .filter_map(|(first, end)| {
-                if short {
-                    return Some((first, end));
-                }
-                let first = (first..end).find(|&at| audible(at))?;
-                let last = (first..end).rfind(|&at| audible(at))?;
-                Some((first, last + 1))
+/// Ranges the candidate does not reach, trimmed to audible frames unless `short` asks for every
+/// missing frame, and named by where they fall.
+fn missing(reference: &Reference, frames: &[Frame], short: bool) -> Vec<Defect> {
+    let held: Vec<bool> = frames
+        .iter()
+        .map(|&frame| !matches!(frame, Frame::Absent | Frame::Missing))
+        .collect();
+    let first_held = held.iter().position(|&held| held);
+    let last_held = held.iter().rposition(|&held| held);
+    let flags: Vec<bool> = frames
+        .iter()
+        .map(|&frame| frame == Frame::Missing)
+        .collect();
+    runs(&flags)
+        .filter_map(|(first, end)| {
+            if short {
+                return Some((first, end));
+            }
+            let first = (first..end).find(|&at| reference.audible(at))?;
+            let last = (first..end).rfind(|&at| reference.audible(at))?;
+            Some((first, last + 1))
+        })
+        .filter_map(|(first, end)| {
+            let kind = if first_held.is_none_or(|held| end <= held) {
+                DefectKind::MissingStart
+            } else if last_held.is_none_or(|held| first > held) {
+                DefectKind::MissingEnd
+            } else {
+                DefectKind::Cut
+            };
+            let length = time(end - first);
+            let enough = if short {
+                length >= MIN_SHORTFALL
+            } else if kind == DefectKind::Cut {
+                length >= MIN_DEFECT
+            } else {
+                length > EDGE_TOLERANCE
+            };
+            enough.then(|| Defect {
+                kind,
+                start: time(first),
+                end: time(end),
             })
-            .collect();
-    }
+        })
+        .collect()
+}
+
+/// Runs of silenced or mismatched frames, which only audible frames are, joined across at most
+/// [`BRIDGE`] of inaudible frames.
+fn unheard(reference: &Reference, frames: &[Frame]) -> impl Iterator<Item = (usize, usize)> {
     let bridge = (BRIDGE * FPS as f64) as usize;
-    let mut spans: Vec<(usize, usize)> = Vec::new();
+    let flags: Vec<bool> = frames
+        .iter()
+        .map(|&frame| matches!(frame, Frame::Silenced | Frame::Mismatched))
+        .collect();
+    let mut joined: Vec<(usize, usize)> = Vec::new();
     for (first, end) in runs(&flags) {
-        match spans.last_mut() {
+        match joined.last_mut() {
             Some(last)
                 if first - last.1 <= bridge
-                    && (last.1..first).all(|at| frames[at] != Frame::Absent && !audible(at)) =>
+                    && (last.1..first)
+                        .all(|at| frames[at] != Frame::Absent && !reference.audible(at)) =>
             {
                 last.1 = end;
             }
-            _ => spans.push((first, end)),
+            _ => joined.push((first, end)),
         }
     }
-    spans
+    joined.into_iter()
 }
 
 /// Segments outside the heaviest chain of segments in broadcast order hold their ranges out of
@@ -202,7 +232,7 @@ fn reorders(alignment: &Alignment) -> Vec<Defect> {
     let mut before: Vec<Option<usize>> = Vec::with_capacity(ranges.len());
     for (index, &(start, _, evidence)) in ranges.iter().enumerate() {
         let previous = (0..index)
-            .filter(|&other| ranges[other].1 <= start + MIN_DEFECT)
+            .filter(|&other| ranges[other].1 <= start + ORDER_OVERLAP)
             .max_by_key(|&other| weight[other]);
         weight.push(evidence + previous.map_or(0, |other| weight[other]));
         before.push(previous);
@@ -254,6 +284,20 @@ fn union(ranges: impl Iterator<Item = Range>) -> Vec<Range> {
         }
     }
     joined
+}
+
+/// Where two sets of sorted, disjoint ranges overlap.
+fn intersect(ours: &[Range], theirs: &[Range]) -> Vec<Range> {
+    let mut both = Vec::new();
+    for a in ours {
+        for b in theirs {
+            let (start, end) = (a.start.max(b.start), a.end.min(b.end));
+            if end > start {
+                both.push(Range { start, end });
+            }
+        }
+    }
+    union(both.into_iter())
 }
 
 /// `ranges` without `holes`, both sorted and disjoint.

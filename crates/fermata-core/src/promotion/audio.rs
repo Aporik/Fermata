@@ -4,7 +4,9 @@ use std::f32::consts::PI;
 use std::io::{ErrorKind, Read};
 use std::path::Path;
 use std::process::Stdio;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
+use std::time::Duration;
 
 use super::Budget;
 use crate::process::{Process, command};
@@ -23,6 +25,8 @@ const HIGHEST: f32 = 3800.0;
 /// Band energies below this many dB under full scale read as this, so codec noise in pauses
 /// matches digital silence.
 pub(super) const BAND_FLOOR: f32 = -80.0;
+/// How often a decode waiting on ffmpeg checks its budget.
+const POLL: Duration = Duration::from_millis(100);
 /// The level of a frame of digital zeros.
 pub(super) const ZERO_LEVEL: f32 = -120.0;
 
@@ -88,27 +92,46 @@ pub(super) fn decode(
         let _ = stderr.read_to_string(&mut text);
         text
     });
+    // Reads on its own thread, so a stalled ffmpeg cannot outlast the budget.
+    let (sender, chunks) = mpsc::sync_channel(4);
+    thread::spawn(move || {
+        loop {
+            let mut bytes = vec![0; 1 << 16];
+            let read = match stdout.read(&mut bytes) {
+                Ok(0) => return,
+                Ok(read) => read,
+                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+                Err(error) => {
+                    let _ = sender.send(Err(error));
+                    return;
+                }
+            };
+            bytes.truncate(read);
+            if sender.send(Ok(bytes)).is_err() {
+                return;
+            }
+        }
+    });
     let mut features = Features::new();
     let mut track = Track::default();
-    let mut bytes = vec![0; 1 << 16];
     let mut carry = None;
-    let mut samples = Vec::with_capacity(bytes.len() / 2);
+    let mut samples = Vec::new();
     loop {
         if budget.exhausted() {
             process.stop();
             return Err(DecodeError::Stopped);
         }
-        let read = match stdout.read(&mut bytes) {
-            Ok(0) => break,
-            Ok(read) => read,
-            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
-            Err(error) => {
+        let bytes = match chunks.recv_timeout(POLL) {
+            Ok(Ok(bytes)) => bytes,
+            Ok(Err(error)) => {
                 process.stop();
                 return Err(DecodeError::Failed(error.to_string()));
             }
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => break,
         };
         samples.clear();
-        let mut chunk = &bytes[..read];
+        let mut chunk = &bytes[..];
         if let Some(low) = carry.take()
             && let Some((&high, rest)) = chunk.split_first()
         {

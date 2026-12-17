@@ -5,12 +5,16 @@
 //! candidate lacks. Anchors from the whole representative propose offsets, and only offsets that
 //! several anchors agree on are considered. A path through them keeps its offset until the sound
 //! proves a change, so a song that repeats matches where it plays, and only a real change of
-//! order is a reorder. The verdict leans to [`Verdict::Uncertain`] whenever the evidence is thin.
-//! It discards nothing. Promotion decides what to keep from the result.
+//! order is a reorder. Every sounding second is then checked where the path placed it. The
+//! verdict leans to [`Verdict::Uncertain`] whenever the evidence is thin. It discards nothing.
+//! Promotion decides what to keep from the result.
 
 mod align;
+mod anchors;
 mod audio;
 mod defects;
+mod reference;
+mod sound;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -21,8 +25,8 @@ use serde::Serialize;
 
 use crate::archive::Span;
 use crate::process::bundled;
-use align::Reference;
 use audio::{DecodeError, FPS, Track};
+use reference::Reference;
 
 /// A candidate may be this many seconds shorter than the recorded audio, with overlap between
 /// parts counted once. A longer candidate is never penalized.
@@ -32,6 +36,8 @@ pub const MIN_TIME_LIMIT: Duration = Duration::from_secs(60);
 pub const TIME_SHARE: f64 = 0.02;
 /// The least share of compared sound that must match before defects are believed.
 pub const MIN_MATCH_RATE: f64 = 0.8;
+/// Maps may reach this many seconds past what the decoded files and the candidate can hold.
+const MAP_SLACK: f64 = 3600.0;
 
 /// Decodes and compares versions with the bundled ffmpeg.
 #[derive(Clone, Debug)]
@@ -59,9 +65,10 @@ pub struct Comparison {
     pub coverage: Coverage,
     /// The share of compared five-second blocks whose sound matched, when any were compared.
     pub match_rate: Option<f64>,
-    /// Seconds of each side, the representative's with overlap counted once.
+    /// Seconds the representative recorded, with overlap between parts counted once.
     pub recorded: f64,
-    pub candidate: f64,
+    /// Seconds of the candidate file.
+    pub candidate_length: f64,
     /// Time spent decoding, and in total.
     pub decoding: Duration,
     pub elapsed: Duration,
@@ -93,6 +100,8 @@ pub enum Reason {
     NoSound,
     /// No offset found agreement between enough anchors.
     NoAlignment,
+    /// The representative's maps reach far past what its files and the candidate hold.
+    Unplaced,
     Decode {
         path: PathBuf,
         message: String,
@@ -109,6 +118,15 @@ pub struct Defect {
     pub kind: DefectKind,
     pub start: f64,
     pub end: f64,
+}
+
+impl Defect {
+    pub fn range(self) -> Range {
+        Range {
+            start: self.start,
+            end: self.end,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -132,7 +150,8 @@ pub enum DefectKind {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Coverage {
     pub representative: Vec<Range>,
-    /// Where the candidate's map places it, without its silent and mismatched defects.
+    /// Where the candidate's map places it, except where it is silent and the representative is
+    /// not. Its mismatched sound counts, since only it holds that sound.
     pub candidate: Vec<Range>,
 }
 
@@ -179,18 +198,18 @@ impl Comparator {
         cancel: &AtomicBool,
         limit: Option<Duration>,
     ) -> Comparison {
-        let broadcast = representative
-            .iter()
-            .flat_map(|part| part.map)
+        let spans = || representative.iter().flat_map(|part| part.map);
+        let end = spans()
             .map(|span| span.broadcast + span.length)
             .fold(0.0, f64::max);
+        let recorded: f64 = spans().map(|span| span.length).sum();
         let budget = Budget {
             start: Instant::now(),
             limit,
-            broadcast,
+            broadcast: end.min(2.0 * recorded + MAP_SLACK),
             candidate: AtomicU64::new(0),
             cancel,
-            failed: AtomicBool::new(false),
+            stopped: AtomicBool::new(false),
         };
         let decoded = self.decode_all(representative, candidate, &budget);
         let decoding = budget.start.elapsed();
@@ -202,72 +221,29 @@ impl Comparator {
             coverage: Coverage::default(),
             match_rate: None,
             recorded: 0.0,
-            candidate: 0.0,
+            candidate_length: 0.0,
             decoding,
             elapsed: decoding,
         };
-        let (parts, track) = match decoded {
-            Ok(decoded) => decoded,
-            Err(reason) => {
-                comparison.reasons.push(reason);
-                return comparison;
+        match decoded {
+            Ok((parts, track)) => {
+                let maps: Vec<_> = representative.iter().map(|part| part.map).collect();
+                let limit = track.length() + parts.iter().map(Track::length).sum::<f64>();
+                comparison.candidate_length = track.length();
+                match Reference::new(&parts, &maps, limit + MAP_SLACK) {
+                    None => comparison.reasons.push(Reason::Unplaced),
+                    Some(reference) => {
+                        drop(parts);
+                        comparison.recorded = reference.recorded();
+                        comparison.coverage.representative = reference.ranges();
+                        judge(&reference, &track, &budget, &mut comparison);
+                    }
+                }
             }
-        };
-        let maps: Vec<_> = representative.iter().map(|part| part.map).collect();
-        let reference = Reference::new(&parts, &maps);
-        drop(parts);
-        comparison.recorded = reference.recorded();
-        comparison.candidate = track.length();
-        comparison.coverage.representative = reference.ranges();
-        self.judge(&reference, &track, &budget, &mut comparison);
+            Err(reason) => comparison.reasons.push(reason),
+        }
         comparison.elapsed = budget.start.elapsed();
         comparison
-    }
-
-    fn judge(
-        &self,
-        reference: &Reference,
-        track: &Track,
-        budget: &Budget,
-        comparison: &mut Comparison,
-    ) {
-        if !reference.audible() {
-            comparison.reasons.push(Reason::NoSound);
-            return;
-        }
-        let Some(alignment) = align::align(reference, track, budget) else {
-            comparison.reasons.push(budget.reason());
-            return;
-        };
-        if alignment.segments.is_empty() {
-            comparison.reasons.push(Reason::NoAlignment);
-            return;
-        }
-        comparison.map = alignment.map();
-        let shorter = comparison.recorded - comparison.candidate;
-        let too_short = shorter > SHORTER_TOLERANCE;
-        let found = defects::find(reference, track, &alignment, too_short);
-        comparison.defects = found.defects;
-        comparison.coverage.candidate = found.candidate;
-        let rate = alignment.match_rate();
-        comparison.match_rate = rate;
-        if too_short {
-            comparison.reasons.push(Reason::Shorter { by: shorter });
-        }
-        comparison.verdict = match rate {
-            None => {
-                comparison.reasons.push(Reason::NoAlignment);
-                Verdict::Uncertain
-            }
-            Some(rate) if rate < MIN_MATCH_RATE => {
-                comparison.reasons.push(Reason::LowMatch { rate });
-                Verdict::Uncertain
-            }
-            Some(_) if !comparison.defects.is_empty() => Verdict::Defects,
-            // Shorter, but no range explains it.
-            Some(_) if too_short => Verdict::Uncertain,
-            Some(_) => Verdict::Equivalent,
-        };
     }
 
     /// Decodes every part and the candidate at once.
@@ -279,14 +255,9 @@ impl Comparator {
     ) -> Result<(Vec<Track>, Track), Reason> {
         let decode = |path: &Path, progress: &dyn Fn(f64)| {
             audio::decode(&self.ffmpeg, path, budget, progress).map_err(|error| {
-                budget.failed.store(true, Ordering::Relaxed);
-                match error {
-                    DecodeError::Stopped => budget.reason(),
-                    DecodeError::Failed(message) => Reason::Decode {
-                        path: path.to_owned(),
-                        message,
-                    },
-                }
+                // Stops the other decodes, which have nothing left to compare with.
+                budget.stopped.store(true, Ordering::Relaxed);
+                (path.to_owned(), error)
             })
         };
         let (parts, candidate) = thread::scope(|scope| {
@@ -303,25 +274,66 @@ impl Comparator {
                 .collect();
             (parts, candidate)
         });
-        // A real failure explains the others, which it stopped.
         let mut tracks = Vec::with_capacity(parts.len());
-        let mut first = None;
+        let mut failure = None;
         for result in parts.into_iter().chain([candidate]) {
             match result {
                 Ok(track) => tracks.push(track),
-                Err(reason) => {
-                    if first.is_none() || matches!(reason, Reason::Decode { .. }) {
-                        first = Some(reason);
-                    }
+                Err((path, DecodeError::Failed(message))) => {
+                    failure.get_or_insert(Reason::Decode { path, message });
                 }
+                Err((_, DecodeError::Stopped)) => {}
             }
         }
-        if let Some(reason) = first {
+        if budget.cancel.load(Ordering::Relaxed) {
+            return Err(Reason::Cancelled);
+        }
+        if let Some(reason) = failure {
             return Err(reason);
+        }
+        if tracks.len() <= representative.len() {
+            return Err(budget.reason());
         }
         let candidate = tracks.pop().expect("the candidate decoded");
         Ok((tracks, candidate))
     }
+}
+
+fn judge(reference: &Reference, track: &Track, budget: &Budget, comparison: &mut Comparison) {
+    if !(0..reference.len()).any(|frame| reference.audible(frame)) {
+        comparison.reasons.push(Reason::NoSound);
+        return;
+    }
+    let Some(alignment) = align::align(reference, track, budget) else {
+        comparison.reasons.push(budget.reason());
+        return;
+    };
+    let rate = alignment.match_rate();
+    let Some(rate) = rate.filter(|_| !alignment.segments.is_empty()) else {
+        comparison.reasons.push(Reason::NoAlignment);
+        return;
+    };
+    comparison.match_rate = Some(rate);
+    comparison.map = alignment.map();
+    let shorter = comparison.recorded - comparison.candidate_length;
+    let too_short = shorter > SHORTER_TOLERANCE;
+    let found = defects::find(reference, track, &alignment, &comparison.map, too_short);
+    comparison.defects = found.defects;
+    comparison.coverage.candidate = found.candidate;
+    if too_short {
+        comparison.reasons.push(Reason::Shorter { by: shorter });
+    }
+    comparison.verdict = if rate < MIN_MATCH_RATE {
+        comparison.reasons.push(Reason::LowMatch { rate });
+        Verdict::Uncertain
+    } else if !comparison.defects.is_empty() {
+        Verdict::Defects
+    } else if too_short {
+        // Shorter, but no range explains it.
+        Verdict::Uncertain
+    } else {
+        Verdict::Equivalent
+    };
 }
 
 /// When a comparison must stop.
@@ -329,13 +341,13 @@ struct Budget<'a> {
     start: Instant,
     /// Replaces the share of the broadcast in tests.
     limit: Option<Duration>,
-    /// Seconds that the representative's maps reach.
+    /// Seconds of broadcast that the representative's maps reach, bounded by what they record.
     broadcast: f64,
     /// Seconds of the candidate decoded so far, as `f64` bits.
     candidate: AtomicU64,
     cancel: &'a AtomicBool,
-    /// Another decode failed.
-    failed: AtomicBool,
+    /// A decode failed, and the others stop.
+    stopped: AtomicBool,
 }
 
 impl Budget<'_> {
@@ -349,10 +361,11 @@ impl Budget<'_> {
 
     fn exhausted(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
-            || self.failed.load(Ordering::Relaxed)
+            || self.stopped.load(Ordering::Relaxed)
             || self.start.elapsed() > self.limit()
     }
 
+    /// Why an exhausted budget stopped the comparison.
     fn reason(&self) -> Reason {
         if self.cancel.load(Ordering::Relaxed) {
             Reason::Cancelled
@@ -367,6 +380,11 @@ impl Budget<'_> {
 /// Seconds of a frame index.
 fn time(frame: usize) -> f64 {
     frame as f64 / FPS as f64
+}
+
+/// The nearest frame index to a time in seconds.
+fn frames(seconds: f64) -> i64 {
+    (seconds * FPS as f64).round() as i64
 }
 
 #[cfg(test)]
