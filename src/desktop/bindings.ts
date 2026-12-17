@@ -24,6 +24,8 @@ export const commands = {
 	cancelImport: (batch: number, entry: number | null) => __TAURI_INVOKE<null>("cancel_import", { batch, entry }),
 	/**  Opens the representative version of an item in the default player. */
 	openItem: (item: ItemId) => __TAURI_INVOKE<null>("open_item", { item }),
+	/**  The representative version of an item, for the in-app player. */
+	playableItem: (item: ItemId) => __TAURI_INVOKE<Playable>("playable_item", { item }),
 	/**  Searches the Workspace, so it answers while the Archive is disconnected. */
 	searchLibrary: (query: LibraryQuery) => __TAURI_INVOKE<LibraryResults>("search_library", { query }),
 	/**  Opens the item folder in the file manager. */
@@ -497,6 +499,14 @@ export type PlanEntry = {
 export type PlanGroup = {
 	target: Target,
 	entries: PlanEntry[],
+};
+
+/**  What the in-app player plays for an item. */
+export type Playable = {
+	title: string,
+	/**  The representative version, served under [`SCHEME`]. */
+	version: VersionId,
+	video: boolean,
 };
 
 export type PreviewDto = {

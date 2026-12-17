@@ -180,6 +180,9 @@ function Row(props: {
         <MenuItem icon="play" onSelect={() => props.onOpen(props.item.id)}>
           기본 플레이어로 열기
         </MenuItem>
+        <MenuItem icon="play" onSelect={() => (location.hash = `play/${props.item.id}`)}>
+          앱에서 재생
+        </MenuItem>
       </Show>
       <MenuItem icon="folder" onSelect={() => props.onReveal(props.item.id)}>
         폴더 열기

@@ -34,6 +34,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .register_asynchronous_uri_scheme_protocol("thumb", channels::thumbnail::handle)
+        .register_asynchronous_uri_scheme_protocol(media::stream::SCHEME, media::stream::handle)
         .setup(|app| {
             let home = workspace::Home::new(&app.path().app_local_data_dir()?);
             diagnostics::start(home.logs());

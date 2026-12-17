@@ -12,7 +12,7 @@ import {
 } from "solid-js";
 import { AccountScreen } from "../account/account-screen";
 import type { AccountSource } from "../account/source";
-import type { ChannelId, ScanEventDto } from "../desktop/bindings";
+import type { ChannelId, ItemId, ScanEventDto } from "../desktop/bindings";
 import { createDownloads } from "../downloads/downloads";
 import type { PlansSource } from "../downloads/plans";
 import { FeedScreen } from "../feed/feed-screen";
@@ -32,6 +32,7 @@ import { Button } from "../ui/components/button";
 import { Page, Panel } from "../ui/layout/panel";
 import { NavItem, NavSection, Shell } from "../ui/layout/shell";
 import { VideoGridSkeleton } from "../ui/layout/video-grid";
+import { PlayerScreen } from "../player/player-screen";
 import { ChannelsList } from "./channels-list";
 import { ChannelView } from "./channel-view";
 import { RegisterChannelDialog } from "./register-dialog";
@@ -45,7 +46,8 @@ type Route =
   | { kind: "import" }
   | { kind: "library" }
   | { kind: "settings" }
-  | { kind: "account" };
+  | { kind: "account" }
+  | { kind: "play"; item: ItemId };
 function routeFromHash(initial?: ChannelId): Route {
   const hash = location.hash;
   if (hash === "#feed") return { kind: "feed" };
@@ -53,6 +55,8 @@ function routeFromHash(initial?: ChannelId): Route {
   if (hash === "#library") return { kind: "library" };
   if (hash === "#settings") return { kind: "settings" };
   if (hash === "#account") return { kind: "account" };
+  const play = hash.match(/^#play\/([\w-]+)$/)?.[1];
+  if (play) return { kind: "play", item: play as ItemId };
   const id = hash ? hash.match(/^#channel\/([\w-]+)$/)?.[1] : initial;
   return id ? { kind: "channel", id } : { kind: "channels" };
 }
@@ -111,6 +115,10 @@ export function ChannelsApp(props: {
   const current = createMemo(() => {
     const page = route();
     return page.kind === "channel" ? page.id : undefined;
+  });
+  const playing = createMemo(() => {
+    const page = route();
+    return page.kind === "play" ? page.item : undefined;
   });
   const list = createMemo(() => props.channels.list());
   const detail = createMemo(() => {
@@ -301,6 +309,9 @@ export function ChannelsApp(props: {
             automation={automation()}
             onAutomation={toggleAutomation}
           />
+        </Show>
+        <Show when={playing()} keyed>
+          {(item) => <PlayerScreen item={item} source={props.channels.player} />}
         </Show>
         <Show when={route().kind === "library"}>
           <LibraryScreen source={props.library} />

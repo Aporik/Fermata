@@ -88,6 +88,9 @@ export function ItemCard(props: {
                   <MenuItem icon="play" onSelect={() => props.onOpen(props.item.id)}>
                     열기
                   </MenuItem>
+                  <MenuItem icon="play" onSelect={() => (location.hash = `play/${props.item.id}`)}>
+                    앱에서 재생
+                  </MenuItem>
                 </Show>
               </>
             )

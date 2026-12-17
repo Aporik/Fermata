@@ -192,6 +192,12 @@ function fixture(mode: "inline" | "scanning" | "empty") {
     openItem: async () => {
       throw new Error("미리보기에서는 실제 파일을 열 수 없어요.");
     },
+    player: {
+      playable: async () => {
+        throw new Error("미리보기에서는 실제 파일을 재생할 수 없어요.");
+      },
+      mediaUrl: () => "",
+    },
   };
   return {
     channels: source,
