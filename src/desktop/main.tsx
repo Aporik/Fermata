@@ -62,7 +62,10 @@ const channels: ChannelsSource = {
     channel.onmessage = listener;
     await commands.subscribeChannelEvents(channel);
   },
-  thumbnailUrl: (item) => (item.hasThumbnail ? convertFileSrc(item.id, "thumb") : undefined),
+  thumbnailUrl: (item) =>
+    item.hasThumbnail || (item.hasMedia && !item.missingMedia)
+      ? convertFileSrc(item.id, "thumb")
+      : undefined,
   openItem: (item) => source.open(item),
 };
 
@@ -72,7 +75,8 @@ const library: LibrarySource = {
   reveal: async (item) => {
     await commands.revealItem(item);
   },
-  thumbnailUrl: (item) => (item.hasThumbnail ? convertFileSrc(item.id, "thumb") : undefined),
+  thumbnailUrl: (item) =>
+    item.hasThumbnail || item.media === "saved" ? convertFileSrc(item.id, "thumb") : undefined,
 };
 
 const archive: ArchiveSource = {

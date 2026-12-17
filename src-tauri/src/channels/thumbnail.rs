@@ -1,7 +1,9 @@
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use fermata_core::archive::ItemId;
 use fermata_core::channels::{
@@ -41,29 +43,65 @@ fn read_image(path: &Path) -> Option<(Vec<u8>, &'static str)> {
     Some((bytes, mime))
 }
 
+/// An item's own thumbnail, else its cached or fetched YouTube one, else a frame of its
+/// representative video, which only the Workspace cache keeps.
 fn resolve(library: &Library, path: &str) -> Option<(Vec<u8>, &'static str)> {
     let id = path.strip_prefix('/')?.parse::<ItemId>().ok()?;
-    let (local, url) = {
+    let (local, url, video) = {
         let archive = lock(&library.archive);
         let entry = archive.catalog().items.get(&id)?;
-        let local = local_thumbnail_file(&entry.record)
-            .map(|file| archive.root().join(&entry.folder).join(file));
-        (local, preferred_thumbnail(&entry.record).map(str::to_owned))
+        let folder = archive.root().join(&entry.folder);
+        let local = local_thumbnail_file(&entry.record).map(|file| folder.join(file));
+        let video = (entry.record.representative())
+            .filter(|version| !version.file_name().ends_with(".mka"))
+            .map(|version| (version.id, folder.join(version.file_name())));
+        (
+            local,
+            preferred_thumbnail(&entry.record).map(str::to_owned),
+            video,
+        )
     };
     if let Some(image) = local.as_deref().and_then(read_image) {
         return Some(image);
     }
-    let url = url?;
-    let cache = library
-        .cache_dir
-        .join("thumbnails")
-        .join(url_cache_key(&url));
+    let cache = library.cache_dir.join("thumbnails");
+    if let Some(url) = url {
+        let cache = cache.join(url_cache_key(&url));
+        if let Some(image) = read_image(&cache) {
+            return Some(image);
+        }
+        if let Some(image) = fetch(&url) {
+            let _ = cache_image(&cache, &image.0);
+            return Some(image);
+        }
+    }
+    let (version, file) = video?;
+    let cache = cache.join(format!("frame-{version}"));
     if let Some(image) = read_image(&cache) {
         return Some(image);
     }
-    let image = fetch_youtube_image(&url).ok()?;
-    let _ = cache_image(&cache, &image.0);
-    Some(image)
+    let still = library.importer.as_ref().ok()?.tool().still(&file)?;
+    let image = (detect_image_mime(&still)?, still);
+    let _ = cache_image(&cache, &image.1);
+    Some((image.1, image.0))
+}
+
+/// Fetches `url`, unless a fetch failed without an answer in the last minute. Offline, each
+/// fetch waits out its timeout, and the WebView queues every other thumbnail behind it.
+fn fetch(url: &str) -> Option<(Vec<u8>, &'static str)> {
+    static UNREACHABLE: Mutex<Option<Instant>> = Mutex::new(None);
+    if lock(&UNREACHABLE).is_some_and(|at| at.elapsed() < Duration::from_secs(60)) {
+        return None;
+    }
+    fetch_youtube_image(url)
+        .inspect_err(|error| {
+            // An HTTP error names its status code, and a refused URL or image is not the network.
+            if !error.starts_with(|c: char| c.is_ascii_digit()) && !error.starts_with("Unsupported")
+            {
+                *lock(&UNREACHABLE) = Some(Instant::now());
+            }
+        })
+        .ok()
 }
 
 fn cache_image(path: &Path, bytes: &[u8]) -> io::Result<()> {

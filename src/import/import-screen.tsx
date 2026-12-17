@@ -301,7 +301,6 @@ function Importer(props: ImportProps) {
               actions={actions}
               onStart={start}
               onPick={pick}
-              archive={library().archive}
             />
           )}
         </Match>
@@ -324,7 +323,6 @@ function Importer(props: ImportProps) {
                 plan={current().batch.plan}
                 scanning={false}
                 actions={actions}
-                archive={library().archive}
                 result={{
                   statuses: current().batch.statuses,
                   onOpen: open,
@@ -443,15 +441,16 @@ function Library(props: {
                         <Show when={item().missing}>
                           <StatusChip status="fileMissing" />
                         </Show>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          icon="play"
-                          disabled={item().media === null || item().missing}
-                          onClick={() => props.onOpen(item().id)}
-                        >
-                          열기
-                        </Button>
+                        <Show when={item().media !== null && !item().missing}>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            icon="play"
+                            onClick={() => props.onOpen(item().id)}
+                          >
+                            열기
+                          </Button>
+                        </Show>
                       </li>
                     )}
                   </For>

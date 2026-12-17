@@ -75,14 +75,16 @@ export function ChannelView(props: {
         }
         actions={
           <>
-            <Button
-              icon="refresh"
-              disabled={!linked() || active()}
-              aria-busy={active() ? "true" : undefined}
-              onClick={refresh}
-            >
-              {active() ? "갱신 중" : "갱신"}
-            </Button>
+            <Show when={linked()}>
+              <Button
+                icon="refresh"
+                disabled={active()}
+                aria-busy={active() ? "true" : undefined}
+                onClick={refresh}
+              >
+                {active() ? "갱신 중" : "갱신"}
+              </Button>
+            </Show>
             <Button icon="edit" onClick={() => setDialog("rename")}>
               이름 변경
             </Button>
