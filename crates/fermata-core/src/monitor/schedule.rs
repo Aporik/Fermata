@@ -9,8 +9,11 @@ use jiff::{SignedDuration, Timestamp};
 
 use crate::archive::{ChannelId, SourceId};
 use crate::fnv1a;
+use crate::youtube::catalog::Feed;
 
 const FEED_EVERY: SignedDuration = SignedDuration::from_mins(15);
+/// A members feed that does not exist is polled this often, in case the channel opens one.
+const ABSENT_EVERY: SignedDuration = SignedDuration::from_hours(24);
 const RECENT_EVERY: SignedDuration = SignedDuration::from_hours(24);
 const FULL_EVERY: SignedDuration = SignedDuration::from_hours(30 * 24);
 /// A sweep that failed, or could not start because a manual scan held the channel, tries again
@@ -55,8 +58,8 @@ impl Mode {
 pub enum Poll {
     /// The first page of the Live tab.
     Live,
-    /// The RSS feed.
-    Feed,
+    /// One RSS feed.
+    Feed(Feed),
 }
 
 /// A scan of several pages. Each page is one task.
@@ -106,6 +109,8 @@ pub enum Outcome {
     More,
     /// The feed failed or shares no video with the previous feed, so a recent sweep follows.
     Gap,
+    /// The channel has no members feed.
+    Absent,
     /// The request failed. A sweep gives up until its next turn.
     Failed,
     /// YouTube limited the request. The caller has backed off its context.
@@ -123,6 +128,7 @@ struct Watch {
     last_recent: Option<Timestamp>,
     live: Timestamp,
     feed: Timestamp,
+    members: Timestamp,
     recent: Timestamp,
     full: Timestamp,
 }
@@ -193,6 +199,7 @@ impl Schedule {
                 last_recent,
                 live: now,
                 feed: now,
+                members: now,
                 recent,
                 full,
             },
@@ -227,6 +234,7 @@ impl Schedule {
         for watch in self.watches.values_mut() {
             watch.live = now;
             watch.feed = now;
+            watch.members = now;
         }
     }
 
@@ -252,7 +260,11 @@ impl Schedule {
                 let live = watch
                     .live_tab
                     .then_some((watch.live, live_every, source, Poll::Live));
-                [Some((watch.feed, FEED_EVERY, source, Poll::Feed)), live]
+                [
+                    Some((watch.feed, FEED_EVERY, source, Poll::Feed(Feed::Uploads))),
+                    Some((watch.members, FEED_EVERY, source, Poll::Feed(Feed::Members))),
+                    live,
+                ]
             })
             .flatten()
             .filter(|(at, _, _, _)| *at <= now)
@@ -284,7 +296,13 @@ impl Schedule {
             .values()
             .flat_map(|watch| {
                 let live = watch.live_tab.then_some(watch.live);
-                [Some(watch.feed), live, Some(watch.recent), Some(watch.full)]
+                [
+                    Some(watch.feed),
+                    Some(watch.members),
+                    live,
+                    Some(watch.recent),
+                    Some(watch.full),
+                ]
             })
             .flatten()
             .min()
@@ -321,7 +339,14 @@ impl Schedule {
                 };
                 match poll {
                     Poll::Live => watch.live = slot_after(source, mode.live_every(), now),
-                    Poll::Feed => watch.feed = slot_after(source, FEED_EVERY, now),
+                    Poll::Feed(Feed::Uploads) => watch.feed = slot_after(source, FEED_EVERY, now),
+                    Poll::Feed(Feed::Members) => {
+                        let every = match outcome {
+                            Outcome::Absent => ABSENT_EVERY,
+                            _ => FEED_EVERY,
+                        };
+                        watch.members = slot_after(source, every, now);
+                    }
                 }
                 if outcome == Outcome::Gap
                     && !self.sweeps.iter().any(|(queued, _)| queued == source)
@@ -459,33 +484,62 @@ mod tests {
     }
 
     #[test]
-    fn seven_channels_poll_at_full_rate_within_the_budget() {
-        for (mode, live_gap, hourly) in [
-            (Mode::Foreground, SignedDuration::from_mins(5), 16),
-            (Mode::Tray, SignedDuration::from_mins(15), 8),
+    fn channels_poll_at_full_rate_within_the_budget() {
+        // Most channels have no members feed, which costs one request a day.
+        for (mode, members, channels, live_gap, hourly) in [
+            (Mode::Foreground, false, 7, SignedDuration::from_mins(5), 16),
+            (Mode::Tray, false, 7, SignedDuration::from_mins(15), 8),
+            (Mode::Foreground, true, 5, SignedDuration::from_mins(5), 20),
+            (Mode::Tray, true, 5, SignedDuration::from_mins(15), 12),
         ] {
-            let mut schedule = watched(7, mode);
+            let mut schedule = watched(channels, mode);
             let end = start() + SignedDuration::from_hours(25);
             let ran = simulate(
                 &mut schedule,
                 &mut Backoff::default(),
                 start(),
                 end,
-                |_, _| Outcome::Done,
+                |task, _| match task {
+                    Task::Poll {
+                        poll: Poll::Feed(Feed::Members),
+                        ..
+                    } if !members => Outcome::Absent,
+                    _ => Outcome::Done,
+                },
             );
-            let slack = SignedDuration::from_secs(2 * JITTER_SECONDS) + mode.spacing() * 7;
+            let label = format!("{mode:?} members={members}");
+            let slack = SignedDuration::from_secs(2 * JITTER_SECONDS)
+                + mode.spacing() * i32::try_from(channels).unwrap();
+            // The catch-up polls at launch take up to a third of the first hour in the tray.
+            let steady_gap = |times: &Vec<Timestamp>| {
+                let hour = start() + SignedDuration::from_hours(1);
+                let skip = times.iter().take_while(|at| **at < hour).count();
+                largest_gap(&times[skip.saturating_sub(1)..])
+            };
             for times in polls(&ran, Poll::Live).values() {
-                assert!(largest_gap(times) <= live_gap + slack, "{mode:?}");
+                assert!(steady_gap(times) <= live_gap + slack, "{label}");
             }
-            for times in polls(&ran, Poll::Feed).values() {
-                assert!(largest_gap(times) <= FEED_EVERY + slack, "{mode:?}");
+            for feed in [Feed::Uploads, Feed::Members] {
+                let feeds = polls(&ran, Poll::Feed(feed));
+                assert_eq!(feeds.len(), channels);
+                if feed == Feed::Members && !members {
+                    // At launch, then once a day.
+                    assert!(feeds.values().all(|times| times.len() == 2), "{label}");
+                    continue;
+                }
+                for times in feeds.values() {
+                    assert!(steady_gap(times) <= FEED_EVERY + slack, "{label}");
+                }
             }
             // Skip the first hour's catch-up, and the daily recent sweeps in the last.
             let steady = &per_hour(&ran, start())[1..23];
-            // Each source also sweeps its recent items once a day.
+            // Each source also sweeps its recent items and polls an absent members feed once a
+            // day.
             assert!(
-                steady.iter().all(|&n| n <= 7 * hourly + 7),
-                "{mode:?} {steady:?}"
+                steady
+                    .iter()
+                    .all(|&n| n <= channels * hourly + 2 * channels),
+                "{label} {steady:?}"
             );
             let budget = 3600 / mode.spacing().as_secs();
             assert!(per_hour(&ran, start()).iter().all(|&n| n as i64 <= budget));
@@ -505,8 +559,9 @@ mod tests {
         );
         assert!(per_hour(&ran, start()).iter().all(|&n| n <= 120));
         let live = polls(&ran, Poll::Live);
-        let feed = polls(&ran, Poll::Feed);
-        assert_eq!((live.len(), feed.len()), (20, 20));
+        let feed = polls(&ran, Poll::Feed(Feed::Uploads));
+        let members = polls(&ran, Poll::Feed(Feed::Members));
+        assert_eq!((live.len(), feed.len(), members.len()), (20, 20, 20));
         let mean = |times: &Vec<Timestamp>| {
             let steady: Vec<_> = times
                 .iter()
@@ -515,20 +570,20 @@ mod tests {
             steady[0].duration_until(**steady.last().unwrap())
                 / i32::try_from(steady.len() - 1).unwrap()
         };
-        // 20 channels need about 320 requests an hour against a cap of 120, so both intervals
-        // stretch by about 2.7: the Live tab to about 13 minutes and the feed to about 40.
+        // 20 channels need about 400 requests an hour against a cap of 120, so every interval
+        // stretches by about 3.3: the Live tab to about 17 minutes and each feed to about 50.
         for times in live.values() {
             let mean = mean(times);
             assert!(
-                mean >= SignedDuration::from_mins(11) && mean <= SignedDuration::from_mins(16),
+                mean >= SignedDuration::from_mins(14) && mean <= SignedDuration::from_mins(20),
                 "{mean:?}"
             );
-            assert!(largest_gap(times) <= SignedDuration::from_mins(20));
+            assert!(largest_gap(times) <= SignedDuration::from_mins(25));
         }
-        for times in feed.values() {
+        for times in feed.values().chain(members.values()) {
             let mean = mean(times);
             assert!(
-                mean >= SignedDuration::from_mins(30) && mean <= SignedDuration::from_mins(50),
+                mean >= SignedDuration::from_mins(40) && mean <= SignedDuration::from_mins(60),
                 "{mean:?}"
             );
         }
@@ -611,18 +666,23 @@ mod tests {
         simulate(&mut schedule, &mut backoff, start(), hour, |_, _| {
             Outcome::Done
         });
-        // Asleep for two days, then awake for 2 minutes.
+        // Asleep for two days, then awake for 5 minutes.
         let wake = hour + SignedDuration::from_hours(48);
         schedule.catch_up(wake);
         let ran = simulate(
             &mut schedule,
             &mut backoff,
             wake,
-            wake + SignedDuration::from_mins(3),
+            wake + SignedDuration::from_mins(5),
             |_, _| Outcome::Done,
         );
-        // Six catch-up polls need three minutes of pacing. A source's next slot can follow.
-        for kind in [Poll::Live, Poll::Feed] {
+        // Nine catch-up polls need four and a half minutes of pacing. A source's next slot can
+        // follow.
+        for kind in [
+            Poll::Live,
+            Poll::Feed(Feed::Uploads),
+            Poll::Feed(Feed::Members),
+        ] {
             let times = polls(&ran, kind);
             assert_eq!(times.len(), 3);
             assert!(times.values().all(|times| (1..=2).contains(&times.len())));
@@ -687,7 +747,7 @@ mod tests {
         );
         assert!(polls(&ran, Poll::Live).is_empty());
         // At once, then 4 slots of 15 minutes.
-        assert_eq!(polls(&ran, Poll::Feed)[&source].len(), 5);
+        assert_eq!(polls(&ran, Poll::Feed(Feed::Uploads))[&source].len(), 5);
         let sweeps: Vec<_> = ran
             .iter()
             .filter(|(_, task)| matches!(task, Task::Sweep { .. }))

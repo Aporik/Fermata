@@ -6,13 +6,16 @@ use serde_json::{Value, json};
 use super::*;
 use crate::channels;
 use crate::discovery::Class;
-use crate::youtube::catalog::{Request, Throttled, TransportError};
+use crate::youtube::catalog::{NotFound, Request, Throttled, TransportError};
 
 /// A channel whose listings the test changes between steps.
 #[derive(Default)]
 struct FakeYoutube {
     /// Video IDs with exact times, newest first.
     feed: Vec<(&'static str, &'static str)>,
+    /// The members feed, like `feed`. `None` answers HTTP 404, as for a channel without a
+    /// membership program.
+    members: Option<Vec<(&'static str, &'static str)>>,
     /// Video IDs with relative dates.
     videos: Vec<(&'static str, &'static str)>,
     /// Video IDs with a badge and a metadata line.
@@ -42,7 +45,17 @@ impl Transport for FakeYoutube {
             self.throttle = 1;
         }
         Ok(match request {
-            Request::Rss { .. } => feed(&self.feed),
+            Request::Rss {
+                feed: Feed::Uploads,
+                ..
+            } => feed(&self.feed),
+            Request::Rss {
+                feed: Feed::Members,
+                ..
+            } => match &self.members {
+                Some(members) => feed(members),
+                None => return Err(NotFound.into()),
+            },
             Request::BrowseFirst { tab, .. } => {
                 let items: Vec<Value> = match tab {
                     Tab::Videos => self
@@ -124,6 +137,8 @@ struct Harness {
     sent: Vec<Timestamp>,
     /// Each batch of new items, and whether a recent scan of its source ended in that step.
     found: Vec<(Vec<ItemId>, bool)>,
+    /// Each failed request or Workspace write.
+    errors: Vec<String>,
     /// Last, so the files inside close before it goes.
     _dir: tempfile::TempDir,
 }
@@ -152,6 +167,7 @@ impl Harness {
             now: start(),
             sent: Vec::new(),
             found: Vec::new(),
+            errors: Vec::new(),
         }
     }
 
@@ -168,6 +184,9 @@ impl Harness {
             );
             if self.youtube.sent.len() > before {
                 self.sent.push(self.now);
+            }
+            if let Some(error) = next.error {
+                self.errors.push(error.to_string());
             }
             if let Some(ran) = next.ran.filter(|ran| !ran.found.is_empty()) {
                 let recent = lock(&self.workspace).source_recent_at(&ran.source).unwrap();
@@ -196,6 +215,14 @@ impl Harness {
             .catalog()
             .item_by_source(&SourceId::youtube(video))
             .unwrap()
+    }
+
+    /// How many requests of `category` were sent since the `from`th request.
+    fn sent(&self, from: usize, category: &str) -> usize {
+        self.youtube.sent[from..]
+            .iter()
+            .filter(|request| request.category() == category)
+            .count()
     }
 
     fn browsed(&self, from: usize) -> usize {
@@ -260,23 +287,29 @@ fn items_are_new_by_publication_and_airing_never_by_late_discovery() {
 
 #[test]
 fn a_day_of_polling_stays_within_the_foreground_budget() {
-    let mut harness = Harness::new(subscribed_channel());
-    harness.run(start() + hours(25));
-    let day: Vec<_> = harness
-        .sent
-        .iter()
-        .filter(|at| **at >= start() + hours(1))
-        .collect();
-    // 12 Live polls and 4 feeds an hour, and one recent scan of about 4 pages.
-    assert!((380..=392).contains(&day.len()), "{}", day.len());
-    for hour in 0..25 {
-        let from = start() + hours(hour);
-        let count = harness
+    // 12 Live polls and 4 feeds an hour, a daily poll of the missing members feed, and one
+    // recent scan of about 5 pages. A members feed adds 4 polls an hour.
+    for (members, expected) in [(None, 380..=392), (Some(Vec::new()), 476..=488)] {
+        let mut harness = Harness::new(FakeYoutube {
+            members,
+            ..subscribed_channel()
+        });
+        harness.run(start() + hours(25));
+        let day: Vec<_> = harness
             .sent
             .iter()
-            .filter(|at| **at >= from && **at < from + hours(1))
-            .count();
-        assert!(count <= 120, "hour {hour}: {count}");
+            .filter(|at| **at >= start() + hours(1))
+            .collect();
+        assert!(expected.contains(&day.len()), "{}", day.len());
+        for hour in 0..25 {
+            let from = start() + hours(hour);
+            let count = harness
+                .sent
+                .iter()
+                .filter(|at| **at >= from && **at < from + hours(1))
+                .count();
+            assert!(count <= 120, "hour {hour}: {count}");
+        }
     }
 }
 
@@ -304,7 +337,8 @@ fn a_restart_polls_once_and_sweeps_only_when_the_feed_has_a_gap() {
     harness.now = start() + hours(49);
     let from = harness.youtube.sent.len();
     harness.run(start() + hours(49) + SignedDuration::from_mins(2));
-    assert_eq!(harness.youtube.sent.len() - from, 2);
+    // The Live tab and both feeds.
+    assert_eq!(harness.youtube.sent.len() - from, 3);
     assert_eq!(harness.browsed(from), 0);
 
     // Twenty uploads while closed push every known ID out of the feed.
@@ -479,4 +513,76 @@ fn the_feed_lists_new_items_newest_first_across_their_dates() {
         ]
     );
     assert!(feed.iter().all(|row| row.channel_name == "Fake"));
+}
+
+#[test]
+fn members_only_uploads_are_found_at_registration_and_by_polls() {
+    let mut harness = Harness::new(FakeYoutube {
+        members: Some(vec![("member1", "2029-12-01T00:00:00Z")]),
+        ..subscribed_channel()
+    });
+    harness.run(start() + hours(1));
+    assert_eq!(harness.class("member1"), Some(Class::Baseline));
+
+    let from = harness.youtube.sent.len();
+    harness
+        .youtube
+        .members
+        .as_mut()
+        .unwrap()
+        .insert(0, ("member2", "2030-01-01T01:10:00Z"));
+    harness.run(start() + hours(2));
+    assert_eq!(harness.class("member2"), Some(Class::New));
+    assert_eq!(harness.found, [(vec![harness.item("member2")], false)]);
+    // The members feed overlapped its checkpoint, so nothing else was listed.
+    assert_eq!(harness.browsed(from), 0);
+    assert!(harness.errors.is_empty(), "{:?}", harness.errors);
+}
+
+#[test]
+fn a_channel_without_a_members_feed_neither_fails_nor_sweeps_and_polls_it_daily() {
+    let mut harness = Harness::new(subscribed_channel());
+    harness.run(start() + hours(1));
+    // Only the first full scan listed the tabs.
+    assert_eq!(harness.browsed(0), 1);
+    assert!(harness.errors.is_empty(), "{:?}", harness.errors);
+
+    let from = harness.youtube.sent.len();
+    harness.run(start() + hours(25));
+    // The daily poll, and the daily recent scan, which lists the tabs once.
+    assert_eq!(harness.sent(from, "rss_members"), 2);
+    assert_eq!(harness.sent(from, "rss"), 4 * 24 + 1);
+    assert_eq!(harness.browsed(from), 1);
+    assert!(harness.errors.is_empty(), "{:?}", harness.errors);
+}
+
+#[test]
+fn a_gap_in_the_members_feed_sweeps_and_a_vanished_feed_sweeps_once() {
+    let mut harness = Harness::new(FakeYoutube {
+        members: Some(vec![("member1", "2029-12-01T00:00:00Z")]),
+        ..subscribed_channel()
+    });
+    harness.run(start() + hours(1));
+
+    // Twenty members-only uploads push every known ID out of the members feed.
+    harness.youtube.members = Some(
+        (0..20)
+            .map(|n| {
+                let id: &'static str = Box::leak(format!("mgap{n}").into_boxed_str());
+                (id, "2030-01-01T01:00:00Z")
+            })
+            .collect(),
+    );
+    let from = harness.youtube.sent.len();
+    harness.run(start() + hours(2));
+    assert_eq!(harness.browsed(from), 1);
+    assert_eq!(harness.class("mgap0"), Some(Class::New));
+
+    // The channel ends its membership program. Its known feed is gone, so the tabs are listed
+    // once, and after that the missing feed is normal.
+    harness.youtube.members = None;
+    let from = harness.youtube.sent.len();
+    harness.run(start() + hours(4));
+    assert_eq!(harness.browsed(from), 1);
+    assert!(harness.errors.is_empty(), "{:?}", harness.errors);
 }

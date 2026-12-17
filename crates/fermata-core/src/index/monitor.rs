@@ -1,5 +1,5 @@
 //! What polling keeps in the Workspace: each discovery's class and broadcast state, and the IDs
-//! of each source's last feed.
+//! of each source's last public and members feeds.
 
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, params};
@@ -7,7 +7,7 @@ use rusqlite::{OptionalExtension, params};
 use super::{Error, Result, Workspace, provider_key};
 use crate::archive::{ChannelId, ItemId, SourceId};
 use crate::discovery::{self, Class, Discovery, Listing, Sighting};
-use crate::youtube::catalog::Broadcast;
+use crate::youtube::catalog::{Broadcast, Feed};
 
 impl Workspace {
     /// The subscription that a listing of `source` under `channel` belongs to. `None` when the
@@ -150,12 +150,19 @@ impl Workspace {
         Ok(())
     }
 
-    /// The video IDs of the feed of `source` that the last scan accounted for.
-    pub(crate) fn feed_checkpoint(&self, source: &SourceId) -> Result<Option<Vec<String>>> {
+    /// The video IDs of the `feed` of `source` that the last scan accounted for.
+    pub(crate) fn feed_checkpoint(
+        &self,
+        source: &SourceId,
+        feed: Feed,
+    ) -> Result<Option<Vec<String>>> {
+        let column = checkpoint_column(feed);
         let videos: Option<Option<String>> = self
             .db
             .query_row(
-                "SELECT feed FROM watched_sources WHERE provider = ?1 AND source_id = ?2",
+                &format!(
+                    "SELECT {column} FROM watched_sources WHERE provider = ?1 AND source_id = ?2"
+                ),
                 [provider_key(source.provider), &source.id],
                 |row| row.get(0),
             )
@@ -169,13 +176,17 @@ impl Workspace {
     pub(crate) fn set_feed_checkpoint(
         &mut self,
         source: &SourceId,
+        feed: Feed,
         videos: &[String],
         at: Timestamp,
     ) -> Result<()> {
+        let column = checkpoint_column(feed);
         self.db.execute(
-            "INSERT INTO watched_sources (provider, source_id, since, feed)
-             VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT DO UPDATE SET feed = excluded.feed",
+            &format!(
+                "INSERT INTO watched_sources (provider, source_id, since, {column})
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT DO UPDATE SET {column} = excluded.{column}"
+            ),
             params![
                 provider_key(source.provider),
                 source.id,
@@ -184,6 +195,13 @@ impl Workspace {
             ],
         )?;
         Ok(())
+    }
+}
+
+fn checkpoint_column(feed: Feed) -> &'static str {
+    match feed {
+        Feed::Uploads => "feed",
+        Feed::Members => "members_feed",
     }
 }
 

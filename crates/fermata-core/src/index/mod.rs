@@ -20,7 +20,7 @@ use crate::archive::{
     ArchiveId, Catalog, ChannelEntry, ChannelId, ItemEntry, ItemId, Provider, SourceId,
 };
 
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
 const SCHEMA: &str = "
     CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
     CREATE TABLE subscriptions (channel TEXT PRIMARY KEY, subscribed_at TEXT NOT NULL) STRICT;
@@ -55,6 +55,7 @@ const SCHEMA: &str = "
         since TEXT NOT NULL,
         recent_at TEXT,
         feed TEXT,
+        members_feed TEXT,
         PRIMARY KEY (provider, source_id)
     ) STRICT;
     CREATE TABLE jobs (
