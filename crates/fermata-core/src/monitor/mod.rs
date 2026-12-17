@@ -41,7 +41,7 @@ pub struct Stepped {
 pub struct Ran {
     pub channel: ChannelId,
     pub source: SourceId,
-    /// What the response added. `None` when it failed.
+    /// What the response added. `None` when it failed, or when the channel has no members feed.
     pub page: Option<Page>,
     /// Items that became new, to announce together: a poll's, or a whole sweep's once it ends.
     pub found: Vec<ItemId>,

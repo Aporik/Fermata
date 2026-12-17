@@ -490,7 +490,7 @@ mod tests {
             (Mode::Foreground, false, 7, SignedDuration::from_mins(5), 16),
             (Mode::Tray, false, 7, SignedDuration::from_mins(15), 8),
             (Mode::Foreground, true, 5, SignedDuration::from_mins(5), 20),
-            (Mode::Tray, true, 5, SignedDuration::from_mins(15), 12),
+            (Mode::Tray, true, 4, SignedDuration::from_mins(15), 12),
         ] {
             let mut schedule = watched(channels, mode);
             let end = start() + SignedDuration::from_hours(25);
