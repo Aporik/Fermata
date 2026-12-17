@@ -83,6 +83,10 @@ run = [
   "node tools/dev/run.mjs core run --locked --release -p fermata-core --features interrupts --example archive-check -- scan",
 ]
 
+[tasks."check:promotion"]
+description = "Run the comparison corpus in a release build and time one media hour"
+run = "node tools/dev/run.mjs core nextest run --locked --release -p fermata-core --run-ignored all --no-capture promotion::"
+
 [tasks."alpha:report"]
 description = "Summarize the packaged app's alpha log, Workspace, and Archive without writing, such as `mise run alpha:report -- --days 14`"
 run = "node tools/dev/run.mjs core run --locked --release -p fermata-core --example alpha-report --"

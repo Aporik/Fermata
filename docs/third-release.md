@@ -84,7 +84,7 @@ Waits for P17. Owns the version records in `crates/fermata-core/src/archive/` an
 
 Waits for P18 and P20. Owns the comparison and promotion. Review with `thermos`.
 
-- [ ] Build the fixture corpus first, from generated media: repeated music, the same phrase sung twice, VOD-only digital silence of 3, 10, and 45 seconds, a cut, a reorder, a missing start, overlapping parts, a near-silent stream, and a higher-quality but shorter VOD.
+- [x] [Build the fixture corpus](../crates/fermata-core/src/promotion/tests/corpus.rs) first, from generated media: repeated music, the same phrase sung twice, VOD-only digital silence of 3, 10, and 45 seconds, a cut, a reorder, a missing start, overlapping parts, a near-silent stream, and a higher-quality but shorter VOD.
 - [ ] Watch an ended stream's watch page for the post-live replay and for processing, at most every 5 minutes for the first hour, every 15 minutes to 6 hours, then hourly, within 7 days.
 - [ ] Prove the recording-to-replay coverage as in [Promotion](#promotion), by the method P17 chose.
 - [ ] Align a VOD to the representative with ffmpeg-decoded low-rate mono audio and anchors that must agree, store the map, and find cuts, reorders, and VOD-only silence. Aim to detect VOD-only silence of 3 seconds or more. The corpus sets the final threshold. Treat a repeated song as matching unless the order really changed.

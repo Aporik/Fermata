@@ -1,0 +1,192 @@
+//! The comparison corpus: each case's broadcast, recorded parts, candidate, expected verdict, and
+//! expected defect ranges in broadcast seconds. Media is generated at test time.
+
+use super::synth::{Encoding, Sound, VOD};
+use super::{Case, Piece, check};
+use crate::promotion::DefectKind::{Cut, Mismatch, MissingEnd, MissingStart, Reorder, Silence};
+use crate::promotion::Verdict::{Defects, Equivalent, Uncertain};
+use Piece::{Lead, Mute, Other, Take};
+use Sound::{Over, Silence as Quiet, Song, Talk, Whisper};
+
+/// A 320-second show of talk and two songs.
+const SHOW: &[(Sound, f64)] = &[
+    (Talk(1), 70.0),
+    (Song(1), 60.0),
+    (Talk(2), 80.0),
+    (Song(2), 50.0),
+    (Talk(3), 60.0),
+];
+const WHOLE: &[(f64, f64)] = &[(0.0, 320.0)];
+/// The archive starts 1.5 seconds before the broadcast clock, as YouTube's do.
+const ARCHIVE: &[Piece] = &[Lead(1.5), Take(0.0, 320.0)];
+
+const fn case(
+    broadcast: &'static [(Sound, f64)],
+    parts: &'static [(f64, f64)],
+    vod: &'static [Piece],
+) -> Case {
+    Case {
+        broadcast,
+        parts,
+        vod,
+        encoding: VOD,
+        speed: 1.0,
+        verdict: Equivalent,
+        defects: &[],
+    }
+}
+
+const fn defects(case: Case, defects: &'static [(crate::promotion::DefectKind, f64, f64)]) -> Case {
+    Case {
+        verdict: Defects,
+        defects,
+        ..case
+    }
+}
+
+macro_rules! corpus {
+    ($($name:ident: $case:expr;)*) => {
+        $(
+            #[test]
+            fn $name() {
+                check(stringify!($name), &$case);
+            }
+        )*
+    };
+}
+
+corpus! {
+    clean_pair: case(SHOW, WHOLE, &[Take(0.0, 320.0)]);
+    archive_a_second_and_a_half_late: case(SHOW, WHOLE, ARCHIVE);
+    archive_two_seconds_late_with_video: Case {
+        encoding: Encoding { video: true, ..VOD },
+        ..case(SHOW, WHOLE, &[Lead(2.0), Take(0.0, 320.0)])
+    };
+    repeated_song: case(
+        &[
+            (Talk(4), 40.0),
+            (Song(3), 60.0),
+            (Talk(5), 40.0),
+            (Song(3), 60.0),
+            (Talk(6), 30.0),
+            (Song(3), 60.0),
+            (Song(3), 60.0),
+            (Talk(7), 40.0),
+        ],
+        &[(0.0, 390.0)],
+        &[Lead(1.5), Take(0.0, 390.0)],
+    );
+    same_phrase_twice: case(
+        &[
+            (Talk(8), 50.0),
+            (Talk(9), 20.0),
+            (Talk(10), 60.0),
+            (Talk(9), 20.0),
+            (Talk(11), 50.0),
+        ],
+        &[(0.0, 200.0)],
+        &[Lead(1.5), Take(0.0, 200.0)],
+    );
+    silence_of_one_second_is_below_the_threshold: case(
+        SHOW,
+        WHOLE,
+        &[Lead(1.5), Take(0.0, 95.0), Mute(95.0, 96.0), Take(96.0, 320.0)],
+    );
+    silence_of_3_seconds: defects(
+        case(SHOW, WHOLE, &[Lead(1.5), Take(0.0, 90.0), Mute(90.0, 93.0), Take(93.0, 320.0)]),
+        &[(Silence, 90.0, 93.0)],
+    );
+    silence_of_10_seconds: defects(
+        case(SHOW, WHOLE, &[Lead(1.5), Take(0.0, 240.0), Mute(240.0, 250.0), Take(250.0, 320.0)]),
+        &[(Silence, 240.0, 250.0)],
+    );
+    silence_at_the_start: defects(
+        case(SHOW, WHOLE, &[Lead(1.5), Mute(0.0, 12.0), Take(12.0, 320.0)]),
+        &[(Silence, 0.0, 12.0)],
+    );
+    silence_of_45_seconds: defects(
+        case(SHOW, WHOLE, &[Lead(1.5), Take(0.0, 100.0), Mute(100.0, 145.0), Take(145.0, 320.0)]),
+        &[(Silence, 100.0, 145.0)],
+    );
+    cut: defects(
+        case(SHOW, WHOLE, &[Lead(1.5), Take(0.0, 150.0), Take(210.0, 320.0)]),
+        &[(Cut, 150.0, 210.0)],
+    );
+    reorder_beside_a_repeated_song: defects(
+        case(
+            &[
+                (Song(4), 40.0),
+                (Talk(12), 40.0),
+                (Talk(13), 100.0),
+                (Song(4), 40.0),
+                (Talk(14), 50.0),
+            ],
+            &[(0.0, 270.0)],
+            &[Lead(1.5), Take(0.0, 40.0), Take(80.0, 180.0), Take(40.0, 80.0), Take(180.0, 270.0)],
+        ),
+        &[(Reorder, 40.0, 80.0)],
+    );
+    missing_start: defects(
+        case(SHOW, WHOLE, &[Take(60.0, 320.0)]),
+        &[(MissingStart, 0.0, 60.0)],
+    );
+    recording_in_overlapping_parts_with_a_reconnect_gap: case(
+        SHOW,
+        &[(0.0, 120.0), (110.0, 230.0), (263.0, 320.0)],
+        ARCHIVE,
+    );
+    overlap_between_parts_counts_once: case(
+        SHOW,
+        &[(0.0, 170.0), (160.0, 320.0)],
+        &[Take(0.0, 317.0)],
+    );
+    recording_started_late: case(SHOW, &[(90.0, 320.0)], ARCHIVE);
+    recording_ended_early: case(SHOW, &[(0.0, 250.0)], ARCHIVE);
+    gap_over_a_repeated_song: case(
+        &[
+            (Talk(4), 40.0),
+            (Song(3), 60.0),
+            (Talk(5), 50.0),
+            (Song(3), 60.0),
+            (Talk(6), 50.0),
+        ],
+        &[(0.0, 150.0), (210.0, 260.0)],
+        &[Lead(1.5), Take(0.0, 260.0)],
+    );
+    near_silent_stream: case(
+        &[(Whisper(1), 120.0), (Quiet, 5.0), (Whisper(2), 120.0)],
+        &[(0.0, 245.0)],
+        &[Lead(1.5), Take(0.0, 245.0)],
+    );
+    higher_quality_but_shorter: defects(
+        Case {
+            encoding: Encoding { codec: "libopus", bitrate: "160k", video: true },
+            ..case(SHOW, WHOLE, &[Lead(1.5), Take(0.0, 290.0)])
+        },
+        &[(MissingEnd, 290.0, 320.0)],
+    );
+    replaced_song: defects(
+        case(
+            SHOW,
+            WHOLE,
+            &[Lead(1.5), Take(0.0, 85.0), Other(&[(Song(20), 30.0)]), Take(115.0, 320.0)],
+        ),
+        &[(Mismatch, 85.0, 115.0)],
+    );
+    drift: Case {
+        speed: 1.002,
+        ..case(SHOW, WHOLE, ARCHIVE)
+    };
+    unrelated_candidate: Case {
+        verdict: Uncertain,
+        ..case(SHOW, WHOLE, &[Other(&[(Talk(30), 160.0), (Song(30), 160.0)])])
+    };
+    shared_background_with_different_voices: Case {
+        verdict: Uncertain,
+        ..case(
+            &[(Over { song: 5, voice: 15 }, 240.0)],
+            &[(0.0, 240.0)],
+            &[Lead(1.5), Other(&[(Over { song: 5, voice: 16 }, 240.0)])],
+        )
+    };
+}
