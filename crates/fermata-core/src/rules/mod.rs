@@ -132,7 +132,9 @@ pub fn first_match<'a>(
 }
 
 /// Decides every new item that waits for its channel's rules, and queues the ones whose first
-/// matching rule saves them. Returns the jobs it queued. Call it only while automation is on.
+/// matching rule saves them. Also turns each waiting media save, of any origin, of an item that a
+/// Live tab now lists as airing into a recording. Returns the jobs it queued or turned. Call it
+/// only while automation is on.
 pub fn apply(archive: &Archive, workspace: &mut Workspace, now: Timestamp) -> Result<Vec<Job>> {
     workspace.atomically(|workspace| decide(archive, workspace, now))
 }
@@ -196,7 +198,9 @@ fn decide(archive: &Archive, workspace: &mut Workspace, now: Timestamp) -> Resul
             .get(&entry.record)
             .iter()
             .any(|(_, tab)| *tab == Tab::Live);
-        if entry.record.versions().is_empty()
+        // Only an item on a Live tab costs a query.
+        if live_tab
+            && entry.record.versions().is_empty()
             && Purpose::save(workspace, job.item, live_tab)? == Purpose::Record
             && let Some(record) = queue::record_instead(workspace, &job, now)?
         {
