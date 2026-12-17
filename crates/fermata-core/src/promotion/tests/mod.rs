@@ -150,9 +150,12 @@ fn write(case: &Case, broadcast: &[f32], folder: &Path) -> (Vec<(PathBuf, Vec<Sp
     (parts, path)
 }
 
+/// Compares as [`Comparator::compare`] does, with a limit no busy test machine reaches, so a
+/// verdict never depends on load. The time-limit tests below check the limit itself.
 fn compare(parts: &[(PathBuf, Vec<Span>)], candidate: &Path) -> Comparison {
     let parts: Vec<Part> = parts.iter().map(|(path, map)| Part { path, map }).collect();
-    comparator().compare(&parts, candidate, &Cancel::default())
+    let limit = Some(Duration::from_secs(3600));
+    comparator().compare_within(&parts, candidate, &Cancel::default(), false, limit)
 }
 
 /// The candidate's broadcast second at its own second `at`, from the case.
