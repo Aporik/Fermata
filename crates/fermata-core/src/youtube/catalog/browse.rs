@@ -206,7 +206,7 @@ fn thumbnails(image: &Value) -> Vec<String> {
 }
 
 /// Reads English relative text such as `3 weeks ago` or `Streamed 1 day ago`.
-pub(super) fn ago(text: &str) -> Option<(u32, TimeUnit)> {
+pub(crate) fn ago(text: &str) -> Option<(u32, TimeUnit)> {
     let words: Vec<_> = text.split_whitespace().collect();
     let [.., count, unit, "ago"] = words[..] else {
         return None;

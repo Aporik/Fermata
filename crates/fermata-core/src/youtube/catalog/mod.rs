@@ -5,7 +5,7 @@
 //! A later scan starts again from the feeds. The signed-in [`members`] listing pages through every
 //! members-only upload.
 
-mod browse;
+pub(crate) mod browse;
 mod http;
 pub mod members;
 mod merge;
