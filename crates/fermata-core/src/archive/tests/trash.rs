@@ -1,7 +1,6 @@
 use jiff::Timestamp;
 
 use super::*;
-use crate::archive::trash::{KEPT, TrashEntry};
 
 /// A live item whose VOD is the representative and whose recording is not.
 struct Broadcast {
@@ -55,7 +54,7 @@ impl Broadcast {
             Reason::Covered,
             &mut self.fixture.workspace,
             |item| {
-                item.set_representative(vod);
+                assert!(item.set_representative(vod));
             },
         )
     }
@@ -205,12 +204,12 @@ fn trash_is_deleted_7_days_after_a_discard_even_when_interrupted_at_each_step() 
         indexed(live.discard());
         let at = live.record().trash()[0].at;
         let workspace = &mut live.fixture.workspace;
-        let early = at + KEPT - jiff::SignedDuration::from_secs(1);
+        let early = at + TRASH_KEPT - jiff::SignedDuration::from_secs(1);
         indexed(live.fixture.archive.delete_expired_trash(early, workspace));
         live.assert_trashed();
 
         live.fixture.archive.interrupt = Some(step);
-        let now = at + KEPT;
+        let now = at + TRASH_KEPT;
         let workspace = &mut live.fixture.workspace;
         assert!(
             (live.fixture.archive)
@@ -250,7 +249,7 @@ fn an_interrupted_discard_left_in_the_item_folder_is_deleted_on_time() {
     indexed(
         live.fixture
             .archive
-            .delete_expired_trash(at + KEPT, workspace),
+            .delete_expired_trash(at + TRASH_KEPT, workspace),
     );
     assert!(!live.in_item_folder() && !live.in_trash());
     assert_eq!(live.fixture.archive.catalog().trash, []);
@@ -316,7 +315,11 @@ fn discards_never_remove_the_representative_or_unasked_downloads() {
     let at = record.trash()[0].at;
 
     // The download record goes with the deleted file.
-    indexed(fixture.archive.delete_expired_trash(at + KEPT, workspace));
+    indexed(
+        fixture
+            .archive
+            .delete_expired_trash(at + TRASH_KEPT, workspace),
+    );
     let record = &fixture.archive.catalog().items[&id].record;
     assert_eq!(record.downloads().len(), 1);
     assert!(record.trash().is_empty());
@@ -346,7 +349,7 @@ fn unnamed_files_in_trash_are_listed_and_deleted_only_on_request() {
     assert_eq!(unnamed(&live.fixture.archive.catalog().trash), expected);
     assert_eq!(live.fixture.archive.catalog().trash_size(), 18);
 
-    let far = Timestamp::now() + KEPT * 100;
+    let far = Timestamp::now() + TRASH_KEPT * 100;
     let workspace = &mut live.fixture.workspace;
     indexed(live.fixture.archive.delete_expired_trash(far, workspace));
     assert_eq!(unnamed(&live.fixture.archive.catalog().trash), expected);
@@ -455,4 +458,71 @@ fn versions_saved_before_origins_came_from_an_import_or_a_download() {
     assert_eq!(origins, [Origin::Import, Origin::Download]);
     let upgraded = upgrade_item(&record).unwrap();
     assert_eq!(parse::<Item>(upgraded.as_bytes()).unwrap(), item);
+}
+
+#[test]
+fn a_deletion_reads_the_record_and_spares_a_version_listed_again() {
+    let mut live = Broadcast::new();
+    indexed(live.discard());
+    let at = live.record().trash()[0].at;
+    // Someone puts back the record from before the discard, and the file, before a rescan.
+    let dir = live.fixture.item_dir(live.item);
+    let name = live.recording.file_name();
+    let root = live.fixture.archive.root().to_owned();
+    fs::rename(root.join("trash").join(&name), dir.join(&name)).unwrap();
+    fs::copy(dir.join("history/000002.json"), dir.join("item.json")).unwrap();
+
+    let workspace = &mut live.fixture.workspace;
+    indexed(
+        live.fixture
+            .archive
+            .delete_expired_trash(at + TRASH_KEPT, workspace),
+    );
+    let paths = vec![format!("trash/{name}")];
+    let workspace = &mut live.fixture.workspace;
+    indexed(live.fixture.archive.delete_trash(&paths, workspace));
+    assert!(live.in_item_folder());
+    let live = live.reopen();
+    live.assert_listed();
+}
+
+#[test]
+fn only_listed_versions_take_a_map_or_become_the_representative() {
+    let mut live = Broadcast::new();
+    let excerpt = live.fixture.staged_from(Origin::Excerpt, "excerpt");
+    let (recording, excerpt_id) = (live.recording.id, excerpt.version().id);
+    let workspace = &mut live.fixture.workspace;
+    indexed(
+        live.fixture
+            .archive
+            .update_item(live.item, Some(&excerpt), &[], workspace, |item| {
+                let span = Span {
+                    at: 0.0,
+                    broadcast: 30.0,
+                    length: 2.0,
+                };
+                assert!(item.set_map(recording, vec![span]));
+                assert!(!item.set_map(VersionId::generate(), vec![span]));
+                assert!(!item.set_representative(VersionId::generate()));
+            }),
+    );
+    let mut record = live.record().clone();
+    assert_eq!(record.versions()[0].map[0].broadcast, 30.0);
+    assert!(!record.set_representative(excerpt_id));
+    assert!(record.set_representative(live.vod.id));
+    assert_eq!(record.representative(), Some(&live.vod));
+}
+
+#[test]
+fn a_trashed_download_must_have_been_requested() {
+    let id = "6f2c1f3e-2f0a-4c53-9a55-0d6a1f0d7c11";
+    let version = "0b0f8f0e-93a5-4a0e-8d4b-0d9a5c0c9e22";
+    let record = |reason: &str| {
+        format!(
+            r#"{{"format":1,"id":"{id}","title":"Saved","trash":[{{"version":{{"id":"{version}",
+            "kind":"video","origin":"download"}},"reason":"{reason}","at":"2026-12-01T00:00:00Z"}}]}}"#
+        )
+    };
+    assert!(parse::<Item>(record("requested").as_bytes()).is_ok());
+    assert!(parse::<Item>(record("covered").as_bytes()).is_err());
 }

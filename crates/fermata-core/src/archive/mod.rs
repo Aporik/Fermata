@@ -24,7 +24,7 @@ mod scan;
 mod staging;
 #[cfg(test)]
 mod tests;
-pub mod trash;
+mod trash;
 
 use std::collections::HashSet;
 use std::fs::{self, File};
@@ -46,6 +46,7 @@ use record::{Marker, Record, parse, serialize};
 pub use scan::{Catalog, ChannelEntry, ItemEntry, Problem, ProblemKind};
 use staging::{Hold, Holds, STAGING};
 pub use staging::{Leftover, LeftoverKind};
+pub use trash::{TRASH_KEPT, TrashEntry, TrashOrigin};
 
 const LOCK: &str = "fermata.lock";
 

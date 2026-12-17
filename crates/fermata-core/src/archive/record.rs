@@ -249,6 +249,7 @@ impl Item {
     }
 
     /// Makes a listed version other than an excerpt the representative. Returns whether it did.
+    #[must_use]
     pub fn set_representative(&mut self, id: VersionId) -> bool {
         let eligible = self
             .versions
@@ -261,6 +262,7 @@ impl Item {
     }
 
     /// Replaces a listed version's map to broadcast time. Returns whether the version is listed.
+    #[must_use]
     pub fn set_map(&mut self, id: VersionId, map: Vec<Span>) -> bool {
         match self.versions.iter_mut().find(|version| version.id == id) {
             Some(version) => {
@@ -778,21 +780,24 @@ impl Record for Item {
         ) {
             return Err(RecordError::UnknownCount);
         }
-        let ids: BTreeSet<_> = self.versions.iter().map(|version| version.id).collect();
         let representative_valid = match self.representative() {
             Some(version) => version.origin != Origin::Excerpt,
-            None => self.representative.is_none() && ids.is_empty(),
+            None => self.representative.is_none() && self.versions.is_empty(),
         };
-        let all: Vec<_> = (self.versions.iter())
-            .chain(self.trash.iter().map(|trashed| &trashed.version))
-            .collect();
         let mut known = BTreeSet::new();
-        let consistent = all.iter().all(|version| {
-            known.insert(version.id)
-                && Span::is_valid_map(&version.map)
-                && (self.live.is_some() || (version.map.is_empty() && !version.origin.is_live()))
-        });
-        if !consistent || !representative_valid {
+        let consistent = (self.versions.iter())
+            .chain(self.trash.iter().map(|trashed| &trashed.version))
+            .all(|version| {
+                known.insert(version.id)
+                    && Span::is_valid_map(&version.map)
+                    && (self.live.is_some()
+                        || (version.map.is_empty() && !version.origin.is_live()))
+            });
+        let asked = self
+            .trash
+            .iter()
+            .all(|trashed| trashed.reason == Reason::Requested || trashed.version.origin.is_live());
+        if !consistent || !representative_valid || !asked {
             return Err(RecordError::Versions);
         }
         let mut downloaded = BTreeSet::new();
@@ -830,11 +835,7 @@ pub(super) fn parse<R: Record>(bytes: &[u8]) -> Result<R, RecordError> {
 
 /// Rewrites an item record that an older version of Fermata serialized, as [`parse`] reads it.
 pub(crate) fn upgrade_item(json: &str) -> Result<String, RecordError> {
-    let mut value = serde_json::from_str(json)?;
-    Item::upgrade(&mut value);
-    Ok(serde_json::to_string(&serde_json::from_value::<Item>(
-        value,
-    )?)?)
+    Ok(serde_json::to_string(&parse::<Item>(json.as_bytes())?)?)
 }
 
 pub(super) fn serialize<R: Record>(record: &R) -> Vec<u8> {

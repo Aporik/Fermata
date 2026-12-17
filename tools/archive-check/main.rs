@@ -15,10 +15,9 @@ use std::process::{Command, Stdio, id};
 use std::time::{Duration, Instant};
 
 use fermata_core::MediaKind;
-use fermata_core::archive::trash::KEPT;
 use fermata_core::archive::{
     self, Archive, Channel, Item, ItemId, Live, Origin, ProblemKind, Reason, Saved, SourceId, Step,
-    VersionId,
+    TRASH_KEPT, VersionId,
 };
 use fermata_core::index::Workspace;
 use jiff::Timestamp;
@@ -245,13 +244,13 @@ impl Broadcast {
                     Reason::Covered,
                     workspace,
                     |item| {
-                        item.set_representative(vod);
+                        assert!(item.set_representative(vod));
                     },
                 )?
             }
             "restore" => archive.restore(self.item, self.recording, workspace)?,
             // Every discard here was saved before now.
-            "delete" => archive.delete_expired_trash(Timestamp::now() + KEPT, workspace)?,
+            "delete" => archive.delete_expired_trash(Timestamp::now() + TRASH_KEPT, workspace)?,
             other => return Err(format!("unknown operation {other}").into()),
         };
         indexed(saved)
