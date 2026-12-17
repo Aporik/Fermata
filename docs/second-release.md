@@ -107,7 +107,7 @@ Waits for nothing. Owns a new `src-tauri/src/diagnostics/` and `tools/alpha/`. F
 
 Run once before tagging R2, on a packaged build with a fresh profile, a disposable Archive, and the disposable account, except the alpha. Keep live channel checks to a minimum. Rules and polling are unit-checked, and the alpha supplies the real-use evidence.
 
-- [x] Save one members-only video with in-app sign-in, and one with an imported cookie file. On the packaged build from d936986, as the member channel of a real account, a 37-minute members-only replay saved at 360p both ways, with cookies passed and no `ip=` or `expire=` in `info.json`. Findings:
+- [x] Save one members-only video with in-app sign-in, and one with an imported cookie file. On the packaged build from 83269f9, as the member channel of a real account, a 37-minute members-only replay saved at 360p both ways, with cookies passed and no `ip=` or `expire=` in `info.json`. Findings:
   - Discovery needed [#43](https://github.com/Aporik/Fermata/pull/43), [#45](https://github.com/Aporik/Fermata/pull/45), and [#46](https://github.com/Aporik/Fermata/pull/46). The anonymous members feed answered 503 for the test channel all afternoon. The signed-in listing found the item at registration.
   - The first cookie file, exported from a private window, stopped working about 70 minutes after import. A second export from `robots.txt` worked. Watch file sessions in the alpha.
   - The members-only chat failed as `unavailable` because chat requests are sent signed out. A follow-up adds the signed-in chat transport.
