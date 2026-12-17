@@ -259,9 +259,6 @@ pub struct Stream {
     pub index: u32,
     pub kind: StreamKind,
     pub codec: Option<String>,
-    /// Pixels, for a video stream that states them.
-    pub width: Option<u32>,
-    pub height: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -290,8 +287,6 @@ impl From<RawStream> for Stream {
             index: raw.index,
             kind,
             codec: raw.codec_name,
-            width: raw.width.filter(|width| *width > 0),
-            height: raw.height.filter(|height| *height > 0),
         }
     }
 }
@@ -308,8 +303,6 @@ struct RawStream {
     index: u32,
     codec_type: Option<String>,
     codec_name: Option<String>,
-    width: Option<u32>,
-    height: Option<u32>,
     #[serde(default)]
     disposition: Disposition,
     #[serde(default)]

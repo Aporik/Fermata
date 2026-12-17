@@ -9,12 +9,8 @@ import type {
 import { describe } from "../downloads/describe";
 import type { Downloads } from "../downloads/downloads";
 import { isRunning, SaveMenuItems } from "../downloads/save-menu";
-import {
-  recordingDetail,
-  describeRecording,
-  recordingStatus,
-  reviewChecks,
-} from "../live/describe";
+import { BroadcastBar } from "../live/broadcast-bar";
+import { recordingDetail, describeRecording, recordingStatus } from "../live/describe";
 import type { Live } from "../live/live";
 import { MenuItem, MenuSeparator } from "../ui/components/menu";
 import type { Status } from "../ui/components/status";
@@ -36,7 +32,6 @@ export function ItemCard(props: {
 }) {
   const download = () => props.downloads.status(props.item.id);
   const recording = () => props.live.recording(props.item.id);
-  const promotion = () => props.live.promotion(props.item.id);
   const capturing = () => {
     const state = recording()?.state;
     return state === "waiting" || state === "recording" || state === "finalizing";
@@ -49,14 +44,10 @@ export function ItemCard(props: {
     if (captured) return captured;
     if (props.item.airing) return props.item.airing === "live" ? "live" : "scheduled";
     if (props.item.missingMedia) return "fileMissing";
-    const live = promotion();
-    if (live && reviewChecks(live).length) return "review";
-    if (live && !live.settled) return "provisional";
     return props.item.hasMedia ? "saved" : undefined;
   };
   const playable = () => props.item.hasMedia && !props.item.missingMedia;
   const saveable = () => props.item.source?.provider === "youtube";
-  const versions = () => !!promotion();
   const duration = () =>
     props.item.durationSeconds === null ? undefined : formatClock(props.item.durationSeconds);
   return (
@@ -67,7 +58,7 @@ export function ItemCard(props: {
       status={status()}
       onOpen={playable() ? () => props.onOpen(props.item.id) : undefined}
       menu={
-        saveable() || playable() || versions()
+        saveable() || playable()
           ? () => (
               <>
                 <Show when={saveable()}>
@@ -90,15 +81,7 @@ export function ItemCard(props: {
                     )}
                   </Show>
                 </Show>
-                <Show when={saveable() && (versions() || playable())}>
-                  <MenuSeparator />
-                </Show>
-                <Show when={versions()}>
-                  <MenuItem icon="film" onSelect={() => props.live.show(props.item.id)}>
-                    버전
-                  </MenuItem>
-                </Show>
-                <Show when={versions() && playable()}>
+                <Show when={saveable() && playable()}>
                   <MenuSeparator />
                 </Show>
                 <Show when={playable()}>
@@ -123,7 +106,7 @@ export function ItemCard(props: {
         </>
       }
       detail={
-        download() || recording() ? (
+        download() || recording() || props.live.timeline(props.item.id) ? (
           <Switch>
             <Match when={download()}>
               {(current) => (
@@ -138,6 +121,9 @@ export function ItemCard(props: {
                   {describeRecording(state())}
                 </span>
               )}
+            </Match>
+            <Match when={props.live.timeline(props.item.id)}>
+              {(bar) => <BroadcastBar bar={bar()} />}
             </Match>
           </Switch>
         ) : undefined

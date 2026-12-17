@@ -6,7 +6,7 @@ Phases favor speed over finished intermediate states, as in R2. They run in para
 
 ## Goal
 
-The person should not have to think about versions. Fermata keeps the best copy of each broadcast as its representative, discards an earlier copy only after proving that the later one holds all of its content, and keeps only the unique ranges when two copies each hold something the other lacks. A choice reaches the person only when a comparison is uncertain, and even then both copies stay and nothing waits on the answer.
+The person should not have to think about versions. Fermata keeps the best copy of each broadcast as its representative, discards an earlier copy only after proving that the later one holds all of its content, and keeps only the unique ranges when two copies each hold something the other lacks. No choice reaches the person. An uncertain comparison keeps both copies whole.
 
 ## Evidence
 
@@ -34,12 +34,12 @@ A live item moves through three versions. Each later version is compared with th
 - **Defects found** (a cut, a mute, a missing start):
   - The later version becomes the representative when it covers more of the broadcast. Otherwise the earlier one stays the representative.
   - The other version is reduced to excerpts of the ranges only it holds. An excerpt is a stream copy padded to keyframes, stored as its own version with its own map. The rest of it is discarded. A partial recording plus a VOD muted for copyright end as the VOD plus the recording's audio for the muted ranges.
-- **Uncertain** (low match rate, decode failure, over the time limit): keep both whole. The item shows why, and the person may choose later. Nothing waits on the choice.
+- **Uncertain** (low match rate, decode failure, over the time limit): keep both whole. Nothing waits on a choice.
 - **Discarded:** a discarded file moves to `trash/` in the Archive root. Fermata deletes it 7 days later, and the person can restore it until then.
 - **Check failed or cancelled:** nothing is discarded.
 - **Never automatic:** a redownload the person started is never discarded without asking.
 
-A live item is `provisional` until it settles. It settles when the VOD comparison ends, or when no VOD can come: the video turns private or deleted, it is still unprocessed 7 days after the stream ended, or YouTube did not archive a stream over 12 hours. The person can settle it now. Clips may be made at any time. Automatic setlist, transcript, and summary work waits until the item settles, so it never runs twice. Because settling has a deadline, it never waits forever.
+A live item is `provisional` until it settles. It settles when the VOD comparison ends, or when no VOD can come: the video turns private or deleted, it is still unprocessed 7 days after the stream ended, or YouTube did not archive a stream over 12 hours. Clips may be made at any time. Automatic setlist, transcript, and summary work waits until the item settles, so it never runs twice. Because settling has a deadline, it never waits forever.
 
 ## P17 · Live capture study
 
@@ -113,8 +113,7 @@ Waits for P18 and P20. Owns the comparison and promotion. Review with `thermos`.
 Waits for P18. Owns live UI. Follows the [design rules](design.md).
 
 - [x] Show upcoming, live, and recording states in the feed and the channel, with the recording's start delay and gaps.
-- [x] Show an item's versions, which one is representative, the verdict, excerpts, and `provisional`, with "Settle now".
-- [x] Show uncertain items as an optional review that lists the reason and both versions with an Open button each.
+- [x] Show a live item's versions as one bar of broadcast time, colored only by source, without text.
 - [x] Settings list `trash/` with its size and let the person restore or empty it.
 
 ## R3 acceptance

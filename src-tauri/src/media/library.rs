@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 
-use fermata_core::archive::{self, Archive, ArchiveId, Connection};
+use fermata_core::archive::{self, Archive, ArchiveId, Connection, VersionId};
 use fermata_core::diagnostics::{App, Event};
 use fermata_core::import::{Batch, Cancel, EntryId, ImportError, Importer, MediaTool};
 use fermata_core::index::Workspace;
@@ -28,6 +28,8 @@ pub struct Library {
     pub temp: PathBuf,
     /// Compares a live item's later versions. `None` without the bundled ffmpeg and ffprobe.
     pub comparator: Option<Comparator>,
+    /// Seconds of version files that ffprobe read. A version's file never changes.
+    pub lengths: Mutex<HashMap<VersionId, f64>>,
     /// Every save and import batch, so a normal exit can wait for each to remove its own files.
     pub jobs: Jobs,
     batches: Mutex<HashMap<u32, Cancels>>,
@@ -126,6 +128,7 @@ impl Library {
             downloader: Arc::new(Downloader::in_folder(&tools, &temp)),
             temp,
             comparator: Comparator::in_folder(&tools),
+            lengths: Mutex::default(),
             jobs: Jobs::default(),
             batches: Mutex::default(),
             next_batch: AtomicU32::new(1),

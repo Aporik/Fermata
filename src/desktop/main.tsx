@@ -111,14 +111,7 @@ const live: LiveSource = {
     channel.onmessage = listener;
     await commands.subscribeLiveEvents(channel);
   },
-  promotions: commands.listPromotions,
-  promotion: commands.promotionState,
-  settle: async (item) => {
-    await commands.settleItem(item);
-  },
-  openVersion: async (item, version) => {
-    await commands.openVersion(item, version);
-  },
+  timelines: commands.liveTimelines,
   trash: commands.listTrash,
   restore: async (item, version) => {
     await commands.restoreVersion(item, version);

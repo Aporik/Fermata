@@ -193,8 +193,6 @@ pub struct Downloads {
 #[derive(Default)]
 struct Slot {
     running: Option<Running>,
-    /// The item whose promotion job runs, which settling it now stops.
-    promoting: Option<(ItemId, Cancel)>,
     /// Items whose running job the person cancelled. The queue records the cancel once the
     /// attempt ends, even if it ended another way.
     cancelled: HashSet<ItemId>,
@@ -230,9 +228,6 @@ impl Downloads {
         let item = job.item;
         let visible = !matches!(job.purpose, Purpose::Attachments | Purpose::Promote);
         let cancel = Cancel::default();
-        if job.purpose == Purpose::Promote {
-            lock(&self.slot).promoting = Some((item, cancel.clone()));
-        }
         if visible {
             let mut slot = lock(&self.slot);
             if slot.cancelled.contains(&item) {
@@ -358,7 +353,6 @@ impl Downloads {
         if visible {
             lock(&self.slot).running = None;
         }
-        lock(&self.slot).promoting = None;
         let (status, media_saved, attempt) = ended?;
         let status = match status {
             Ended::Saved(status) => status,
@@ -458,17 +452,6 @@ impl Downloads {
         };
         if let Some(status) = job_status(&job) {
             self.emit(job.item, status);
-        }
-    }
-}
-
-impl Downloads {
-    /// Stops `item`'s running promotion job, if one runs.
-    pub fn stop_promotion(&self, item: ItemId) {
-        if let Some((_, cancel)) =
-            (lock(&self.slot).promoting.as_ref()).filter(|(running, _)| *running == item)
-        {
-            cancel.cancel();
         }
     }
 }

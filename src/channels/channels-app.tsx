@@ -23,7 +23,6 @@ import type { ImportSource } from "../import/import-source";
 import { LibraryScreen } from "../library/library-screen";
 import { createLive } from "../live/live";
 import type { LiveSource } from "../live/source";
-import { VersionsDialog } from "../live/versions-dialog";
 import { ArchiveConnected } from "../onboarding/connection";
 import type { LibrarySource } from "../library/source";
 import { SettingsScreen } from "../settings/settings-screen";
@@ -400,7 +399,6 @@ export function ChannelsApp(props: {
           </div>
         </Show>
       </Shell>
-      <VersionsDialog live={live} source={props.live} />
       <Show when={registering()}>
         <RegisterChannelDialog
           source={props.channels}
