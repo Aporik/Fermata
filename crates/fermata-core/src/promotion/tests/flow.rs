@@ -918,6 +918,34 @@ fn work_that_arrives_as_a_job_finishes_is_resumed() {
 }
 
 #[test]
+fn a_job_that_ended_without_ffmpeg_is_resumed() {
+    let fixture = Fixture::new(&[Take(0.0, 320.0)]);
+    let _ = fixture.see(Watch::Unavailable, false, fixture.after(5));
+    let mut workspace = lock(&fixture.workspace);
+    let mut job = workspace
+        .job(fixture.item, Purpose::Promote)
+        .unwrap()
+        .unwrap();
+    job.state = queue::State::Ended;
+    job.failure = Some(queue::Failure::Other);
+    workspace.put_job(&mut job).unwrap();
+    // A job that failed for good stays ended.
+    assert!(
+        crate::promotion::resume(&mut workspace, fixture.after(6))
+            .unwrap()
+            .is_empty()
+    );
+    job.failure = Some(queue::Failure::Unsupported);
+    workspace.put_job(&mut job).unwrap();
+    let resumed = crate::promotion::resume(&mut workspace, fixture.after(7)).unwrap();
+    assert_eq!(resumed.len(), 1);
+    assert_eq!(resumed[0].state, queue::State::Waiting);
+    drop(workspace);
+    assert_eq!(fixture.run(), queue::Outcome::Done);
+    assert_eq!(fixture.settled(), SettleReason::Unavailable);
+}
+
+#[test]
 fn an_excerpt_map_says_where_its_sound_is() {
     let dir = tempfile::tempdir().unwrap();
     let broadcast = render(SHOW);
@@ -1123,6 +1151,36 @@ fn a_replay_kept_whole_is_never_discarded_by_the_vod() {
     assert_eq!(
         fixture.trashed(),
         [(Origin::Recording, archive::Reason::Covered)]
+    );
+    fixture.assert_nothing_lost();
+}
+
+#[test]
+fn a_version_the_person_restored_is_never_discarded_again() {
+    let whole = [Take(0.0, 320.0)];
+    let mut fixture = Fixture::new(&whole);
+    fixture.later(Stage::PostLive, &whole, REPLAY);
+    fixture.later(Stage::Vod, &[LEAD, Take(0.0, 320.0)], VOD);
+    let _ = fixture.see(Watch::PostLive, false, fixture.after(5));
+    assert_eq!(fixture.run(), queue::Outcome::Done);
+    let recording = (fixture.record().trash().iter())
+        .find(|trashed| trashed.version.origin == Origin::Recording)
+        .unwrap()
+        .version
+        .id;
+    {
+        let mut archive = lock(&fixture.archive);
+        let _ = archive
+            .restore(fixture.item, recording, &mut lock(&fixture.workspace))
+            .unwrap();
+    }
+    let _ = fixture.see(Watch::Processed, false, fixture.after(300));
+    assert_eq!(fixture.run(), queue::Outcome::Done);
+    assert_eq!(fixture.settled(), SettleReason::VodCompared);
+    assert!(
+        (fixture.record().versions().iter()).any(|version| version.id == recording),
+        "{:?}",
+        fixture.trashed()
     );
     fixture.assert_nothing_lost();
 }

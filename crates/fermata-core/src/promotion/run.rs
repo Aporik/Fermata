@@ -242,8 +242,8 @@ pub fn settle_now(workspace: &mut Workspace, item: ItemId, now: Timestamp) -> Re
 }
 
 /// Queues each unsettled promotion with work left whose job is done, as when work arrived just as
-/// its job finished. An ended job stays ended, and a cancelled one too unless settling now asked
-/// for it.
+/// its job finished, or ended because ffmpeg was missing. Any other ended job stays ended, and a
+/// cancelled one too unless settling now asked for it.
 pub fn resume(workspace: &mut Workspace, now: Timestamp) -> Result<Vec<Job>> {
     let mut queued = Vec::new();
     for progress in workspace.promotions()? {
@@ -256,6 +256,9 @@ pub fn resume(workspace: &mut Workspace, now: Timestamp) -> Result<Vec<Job>> {
             None => true,
             Some(job) => match job.state {
                 queue::State::Done => true,
+                // A promotion fails only this way without the bundled ffmpeg, which the person
+                // may have restored since.
+                queue::State::Ended => job.failure == Some(queue::Failure::Unsupported),
                 queue::State::Cancelled => progress.settle == Some(SettleReason::Requested),
                 _ => false,
             },
@@ -622,7 +625,16 @@ impl Promoter<'_> {
                 why: Some("compared versions overlap where a map is estimated".into()),
             }
         } else {
-            decide(&comparison, candidate, &representative, &parts, prefer)
+            let plan = decide(&comparison, candidate, &representative, &parts, prefer);
+            if discards(&plan).iter().any(|id| restored(record, progress, *id)) {
+                Plan::Keep {
+                    candidate: candidate.id,
+                    map: comparison.map.clone(),
+                    why: Some("the person restored a version it would discard".into()),
+                }
+            } else {
+                plan
+            }
         };
         let check = Check {
             candidate: candidate.id,
@@ -912,6 +924,27 @@ fn parts<'a>(record: &'a Item, candidate: VersionId, progress: &Progress) -> Vec
         .collect();
     parts.sort_by_key(|version| Some(version.id) != representative);
     parts
+}
+
+/// The versions `plan` moves to the trash.
+fn discards(plan: &Plan) -> &[VersionId] {
+    match plan {
+        Plan::Cover { discard, .. } => discard,
+        Plan::Excerpt { reduce, .. } => reduce,
+        Plan::Keep { .. } => &[],
+    }
+}
+
+/// Whether `version` is listed although an earlier check discarded it, as after the person
+/// restored it from the trash. No check discards it again.
+fn restored(record: &Item, progress: &Progress, version: VersionId) -> bool {
+    let discarded = (progress.checks.iter()).any(|check| match &check.outcome {
+        Some(Outcome::Covered { discarded, .. } | Outcome::Excerpted { discarded, .. }) => {
+            discarded.contains(&version)
+        }
+        _ => false,
+    });
+    discarded && record.versions().iter().any(|listed| listed.id == version)
 }
 
 /// Whether two compared versions overlap in broadcast time where either map is estimated. One
