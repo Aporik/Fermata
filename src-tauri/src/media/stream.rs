@@ -24,6 +24,10 @@ pub fn handle(
     request: Request<Vec<u8>>,
     responder: UriSchemeResponder,
 ) {
+    if !served(ctx.webview_label()) {
+        responder.respond(empty(StatusCode::FORBIDDEN));
+        return;
+    }
     let app = ctx.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let response = match app.try_state::<Opened>() {
@@ -69,12 +73,18 @@ pub fn playable_item(item: ItemId, opened: State<'_, Opened>) -> Result<Playable
     })
 }
 
+/// Only the main window loads Fermata's own pages. The sign-in window loads YouTube's.
+fn served(webview: &str) -> bool {
+    webview == "main"
+}
+
 fn serve(library: &Library, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
-    let Some(id) = request
+    let Some((item, version)) = request
         .uri()
         .path()
         .strip_prefix('/')
-        .and_then(|id| id.parse::<VersionId>().ok())
+        .and_then(|path| path.split_once('/'))
+        .and_then(|(item, version)| Some((item.parse().ok()?, version.parse().ok()?)))
     else {
         return empty(StatusCode::NOT_FOUND);
     };
@@ -83,7 +93,7 @@ fn serve(library: &Library, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     }
     let found = {
         let archive = lock(&library.archive);
-        locate(&archive, id).map(|(path, kind)| (archive.root().to_owned(), path, kind))
+        locate(&archive, item, version).map(|(path, kind)| (archive.root().to_owned(), path, kind))
     };
     let Some((root, path, kind)) = found else {
         return empty(StatusCode::NOT_FOUND);
@@ -101,17 +111,16 @@ fn serve(library: &Library, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     }
 }
 
-/// The file of version `id` and its kind, through the Archive's records only.
-fn locate(archive: &Archive, id: VersionId) -> Option<(PathBuf, MediaKind)> {
-    archive.catalog().items.values().find_map(|entry| {
-        let version = entry
-            .record
-            .versions()
-            .iter()
-            .find(|version| version.id == id)?;
-        let path = archive.root().join(&entry.folder).join(version.file_name());
-        Some((path, version.kind))
-    })
+/// The file of version `id` of `item` and its kind, through the Archive's records only.
+fn locate(archive: &Archive, item: ItemId, id: VersionId) -> Option<(PathBuf, MediaKind)> {
+    let entry = archive.catalog().items.get(&item)?;
+    let version = entry
+        .record
+        .versions()
+        .iter()
+        .find(|version| version.id == id)?;
+    let path = archive.root().join(&entry.folder).join(version.file_name());
+    Some((path, version.kind))
 }
 
 /// Opens `path` only if it is a regular file, not a link, that resolves inside its Archive.
@@ -358,7 +367,7 @@ mod tests {
     }
 
     /// An Archive with one saved video, and that version's ID and file.
-    fn saved(dir: &tempfile::TempDir) -> (std::sync::Arc<Library>, VersionId, PathBuf) {
+    fn saved(dir: &tempfile::TempDir) -> (std::sync::Arc<Library>, String, PathBuf) {
         let library = open_library(dir);
         let channel = registered(&library);
         let item = Item::new("Video", None);
@@ -377,16 +386,16 @@ mod tests {
                 &mut lock(&library.workspace),
             )
             .unwrap();
-        let (path, _) = locate(&archive, id).unwrap();
+        let (path, _) = locate(&archive, item.id(), id).unwrap();
         drop(archive);
-        (library, id, path)
+        (library, format!("{}/{id}", item.id()), path)
     }
 
     #[test]
     fn a_saved_version_is_served_by_id() {
         let dir = tempfile::tempdir().unwrap();
         let (library, id, _) = saved(&dir);
-        let response = serve(&library, &request(&id.to_string()));
+        let response = serve(&library, &request(&id));
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.body(), &bytes(1000));
         assert_eq!(
@@ -399,12 +408,15 @@ mod tests {
     fn an_unknown_version_or_a_path_is_not_found() {
         let dir = tempfile::tempdir().unwrap();
         let (library, saved_id, _) = saved(&dir);
-        let mut unknown = saved_id.to_string();
+        let (item, version) = saved_id.split_once('/').unwrap();
+        let mut unknown = version.to_owned();
         let last = if unknown.ends_with('0') { "1" } else { "0" };
         unknown.replace_range(unknown.len() - 1.., last);
         assert!(unknown.parse::<VersionId>().is_ok());
         for id in [
-            unknown,
+            format!("{item}/{unknown}"),
+            format!("{unknown}/{version}"),
+            version.to_owned(),
             "..%2F..%2Fsecret".into(),
             "C:/Windows/win.ini".into(),
         ] {
@@ -415,11 +427,19 @@ mod tests {
     }
 
     #[test]
+    fn only_the_main_webview_is_served() {
+        assert!(served("main"));
+        for other in ["", "youtube-sign-in", "youtube-spike-watch", "Main"] {
+            assert!(!served(other), "{other}");
+        }
+    }
+
+    #[test]
     fn a_missing_file_is_not_found() {
         let dir = tempfile::tempdir().unwrap();
         let (library, id, path) = saved(&dir);
         fs::remove_file(path).unwrap();
-        let response = serve(&library, &request(&id.to_string()));
+        let response = serve(&library, &request(&id));
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
     }
 
@@ -429,7 +449,7 @@ mod tests {
         let (library, id, path) = saved(&dir);
         fs::remove_file(&path).unwrap();
         fs::create_dir(&path).unwrap();
-        let response = serve(&library, &request(&id.to_string()));
+        let response = serve(&library, &request(&id));
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
     }
 
@@ -446,7 +466,7 @@ mod tests {
         let library = Library::disconnected(&root, archive, &dir.path().join("workspaces"))
             .unwrap()
             .unwrap();
-        let response = serve(&library, &request(&id.to_string()));
+        let response = serve(&library, &request(&id));
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 }

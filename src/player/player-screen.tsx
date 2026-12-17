@@ -118,11 +118,14 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
 
   return (
     <div class={styles.screen}>
+      <header class={styles.header}>
+        <IconButton icon="chevronLeft" label="뒤로" onClick={() => history.back()} />
+        <Show when={playable()}>{(found) => <h1 class={styles.title}>{found().title}</h1>}</Show>
+      </header>
       <Show when={problem()}>{(text) => <Alert tone="danger" title={text()} />}</Show>
       <Show when={playable()}>
         {(found) => (
           <>
-            <h1 class={styles.title}>{found().title}</h1>
             <section
               ref={(element) => (player = element)}
               class={styles.player}
@@ -132,7 +135,7 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
               <video
                 ref={(element) => (video = element)}
                 class={styles.video}
-                src={props.source.mediaUrl(found().version)}
+                src={props.source.mediaUrl(props.item, found().version)}
                 preload="metadata"
                 autoplay
                 onTimeUpdate={(event) => setPosition(event.currentTarget.currentTime)}

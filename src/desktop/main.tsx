@@ -69,7 +69,7 @@ const channels: ChannelsSource = {
   openItem: (item) => source.open(item),
   player: {
     playable: commands.playableItem,
-    mediaUrl: (version) => convertFileSrc(version, "media"),
+    mediaUrl: (item, version) => `${convertFileSrc(item, "media")}/${version}`,
   },
 };
 
