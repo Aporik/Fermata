@@ -1,3 +1,4 @@
+import type { PlayerSource } from "../player/source";
 import type {
   ChannelDetail,
   ChannelId,
@@ -27,6 +28,7 @@ export interface ChannelsSource {
   subscribeEvents(listener: (event: ScanEventDto) => void): Promise<void>;
   thumbnailUrl(item: ChannelItemView): string | undefined;
   openItem(item: ItemId): Promise<void>;
+  player: PlayerSource;
 }
 
 export interface Scan {

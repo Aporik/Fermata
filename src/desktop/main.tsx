@@ -67,6 +67,10 @@ const channels: ChannelsSource = {
       ? convertFileSrc(item.id, "thumb")
       : undefined,
   openItem: (item) => source.open(item),
+  player: {
+    playable: commands.playableItem,
+    mediaUrl: (version) => convertFileSrc(version, "media"),
+  },
 };
 
 const library: LibrarySource = {
