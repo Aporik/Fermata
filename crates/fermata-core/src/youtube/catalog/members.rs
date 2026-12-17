@@ -65,6 +65,11 @@ impl SignedIn {
         lock(&self.backoff).until(now)
     }
 
+    /// The context's backoff, which signed-in chat shares.
+    pub fn backoff(&self) -> &Mutex<Backoff> {
+        &self.backoff
+    }
+
     /// Lists the next page of `source`'s members-only uploads into the channel `owner`, resuming
     /// the listing where it stopped. Sends at most one request, adds it to `sent`, and holds no
     /// lock during it. Any other answer YouTube refuses ends the listing with an error.

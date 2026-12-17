@@ -5,6 +5,9 @@
 //! replay" view through the view menu of the first replay response, or of the popout chat page
 //! when that response has none, as for members-only streams. It never stores Top chat, and fails
 //! when neither menu offers the full view.
+//!
+//! [`Http`] sends signed out. [`Http::signed_in`] signs every request as the account, and
+//! [`Backed`] holds those requests back while the signed-in context backs off.
 
 mod http;
 mod page;
@@ -15,15 +18,17 @@ use std::collections::HashSet;
 use std::fmt;
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Write};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use jiff::Timestamp;
 use serde_json::Value;
 
 pub use http::Http;
 
 use crate::import::Cancel;
+use crate::youtube::Backoff;
 
 /// Every request that fetching a replay makes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,12 +51,51 @@ pub enum TransportError {
     Status(u16),
     #[error(transparent)]
     Network(Box<dyn std::error::Error + Send + Sync>),
+    /// The context backs off, so nothing was sent.
+    #[error("the context is backing off")]
+    HeldBack,
+    /// The session's cookies cannot sign requests, so nothing was sent.
+    #[error("the session cannot sign requests")]
+    Unsigned,
 }
 
-/// Sends chat requests for one account context. [`Http`] sends them signed out. A signed-in
-/// transport adds the account's cookies and authorization, and shares no [`Pace`] with it.
+/// Sends chat requests for one account context. A signed-out and a signed-in transport share no
+/// [`Pace`].
 pub trait Transport: Send + Sync {
     fn send(&self, request: &Request) -> Result<String, TransportError>;
+
+    /// Whether requests carry the account's session.
+    fn signed_in(&self) -> bool {
+        false
+    }
+}
+
+/// Sends through `transport` unless `backoff` lasts, and backs it off after HTTP 429.
+pub struct Backed<'a> {
+    pub transport: &'a dyn Transport,
+    pub backoff: &'a Mutex<Backoff>,
+}
+
+impl Transport for Backed<'_> {
+    fn send(&self, request: &Request) -> Result<String, TransportError> {
+        let started = Timestamp::now();
+        if lock(self.backoff).until(started).is_some() {
+            return Err(TransportError::HeldBack);
+        }
+        let result = self.transport.send(request);
+        match &result {
+            Ok(_) => lock(self.backoff).succeeded(started),
+            Err(TransportError::Status(429)) => {
+                lock(self.backoff).throttled(Timestamp::now());
+            }
+            Err(_) => {}
+        }
+        result
+    }
+
+    fn signed_in(&self) -> bool {
+        self.transport.signed_in()
+    }
 }
 
 /// Why a replay could not be fetched.
@@ -59,10 +103,16 @@ pub trait Transport: Send + Sync {
 pub enum Failure {
     /// The video has no chat replay now. It may still be processing after the stream.
     NoReplay,
+    /// YouTube turned the video's chat off.
+    Off,
+    /// The video is members-only or age-restricted, and the request's account cannot watch it.
+    SignInRequired,
+    /// A signed-in request came back signed out, or with HTTP 401.
+    Expired,
     /// YouTube refused a replay token with a 4xx status. Retrying the same token cannot work,
     /// so a retry starts again from the watch page.
     Rejected,
-    /// HTTP 429. Further requests would make it worse.
+    /// HTTP 429, or the context was already backing off. Further requests would make it worse.
     Limited,
     /// A network or server error that a retry may fix.
     Network,
@@ -74,6 +124,9 @@ impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::NoReplay => "YouTube has no chat replay for this video",
+            Self::Off => "YouTube turned this video's chat off",
+            Self::SignInRequired => "the chat replay needs a signed-in account that can watch it",
+            Self::Expired => "the YouTube account is signed out",
             Self::Rejected => "YouTube rejected the chat replay request",
             Self::Limited => "YouTube is limiting requests",
             Self::Network => "the chat replay could not be received",
@@ -217,7 +270,7 @@ pub fn fetch(
             }
             let error = match transport.send(&request) {
                 Ok(body) => return Ok(Some(body)),
-                Err(error) => classify(&request, &error),
+                Err(error) => classify(&request, &error, transport.signed_in()),
             };
             attempt += 1;
             let retry = matches!(
@@ -255,11 +308,32 @@ pub fn fetch(
             Err(reason) => return Err(changed(reason)),
         }
     };
-    let Some(continuation) = watch else {
+    if watch.logged_out && transport.signed_in() {
         return Err(Error::failed(
-            Failure::NoReplay,
-            "the watch page has no chat replay",
+            Failure::Expired,
+            "the watch page came back signed out",
         ));
+    }
+    let continuation = match watch.chat {
+        page::Chat::Replay(continuation) => continuation,
+        page::Chat::None => {
+            return Err(Error::failed(
+                Failure::NoReplay,
+                "the watch page has no chat replay",
+            ));
+        }
+        page::Chat::Off => {
+            return Err(Error::failed(
+                Failure::Off,
+                "the watch page shows a message in place of chat",
+            ));
+        }
+        page::Chat::SignInRequired => {
+            return Err(Error::failed(
+                Failure::SignInRequired,
+                "the watch page does not play the video for this viewer",
+            ));
+        }
     };
     let Some(mut page) = open_full_view(&send, &continuation)? else {
         return Ok(None);
@@ -371,9 +445,11 @@ fn opened(page: page::Page, title: &str) -> Result<page::Page, Error> {
     }
 }
 
-fn classify(request: &Request, error: &TransportError) -> Error {
+fn classify(request: &Request, error: &TransportError, signed_in: bool) -> Error {
     let failure = match error {
-        TransportError::Status(429) => Failure::Limited,
+        TransportError::Status(429) | TransportError::HeldBack => Failure::Limited,
+        TransportError::Status(401) if signed_in => Failure::Expired,
+        TransportError::Unsigned => Failure::Expired,
         TransportError::Status(400..=499) => Failure::Rejected,
         TransportError::Status(_) | TransportError::Network(_) => Failure::Network,
     };
@@ -383,6 +459,10 @@ fn classify(request: &Request, error: &TransportError) -> Error {
         Request::Popout { .. } => "popout page",
     };
     Error::failed(failure, format!("{what}: {error}"))
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().expect("mutex poisoned")
 }
 
 fn changed(reason: String) -> Error {

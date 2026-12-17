@@ -20,17 +20,56 @@ pub(super) struct View {
     pub continuation: String,
 }
 
-/// The token that opens the replay in its Top chat view, or `None` when the video has no
-/// replay: it never had chat, is live, or is still processing.
-pub(super) fn watch(html: &str) -> Result<Option<String>, String> {
-    let data = initial_data(html).ok_or("the watch page has no ytInitialData")?;
-    let Some(chat) =
-        data.pointer("/contents/twoColumnWatchNextResults/conversationBar/liveChatRenderer")
-    else {
-        return Ok(None);
+/// What a watch page says about the video's chat.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Chat {
+    /// The token that opens the replay in its Top chat view.
+    Replay(String),
+    /// No replay now: the video never had chat, is live, or is still processing.
+    None,
+    /// YouTube shows a message in place of chat, such as "Live chat replay was turned off for
+    /// this video."
+    Off,
+    /// The viewer cannot watch the video, because it is members-only or age-restricted. Its
+    /// page then says chat was turned off whether or not it was.
+    SignInRequired,
+}
+
+#[derive(Debug)]
+pub(super) struct Watch {
+    pub chat: Chat,
+    /// YouTube served the page to no account.
+    pub logged_out: bool,
+}
+
+pub(super) fn watch(html: &str) -> Result<Watch, String> {
+    let data = assigned(html, "ytInitialData").ok_or("the watch page has no ytInitialData")?;
+    let player = assigned(html, "ytInitialPlayerResponse");
+    let logged_out = [player.as_ref(), Some(&data)]
+        .into_iter()
+        .flatten()
+        .any(|value| {
+            value.pointer("/responseContext/mainAppWebResponseContext/loggedOut")
+                == Some(&Value::Bool(true))
+        });
+    let chat = if player.as_ref().is_some_and(needs_sign_in) {
+        Chat::SignInRequired
+    } else {
+        conversation(&data)?
+    };
+    Ok(Watch { chat, logged_out })
+}
+
+fn conversation(data: &Value) -> Result<Chat, String> {
+    let bar = data.pointer("/contents/twoColumnWatchNextResults/conversationBar");
+    if bar.is_some_and(|bar| bar.get("conversationBarRenderer").is_some()) {
+        return Ok(Chat::Off);
+    }
+    let Some(chat) = bar.and_then(|bar| bar.get("liveChatRenderer")) else {
+        return Ok(Chat::None);
     };
     if chat.get("isReplay") != Some(&Value::Bool(true)) {
-        return Ok(None);
+        return Ok(Chat::None);
     }
     array(chat.get("continuations"))
         .iter()
@@ -39,8 +78,28 @@ pub(super) fn watch(html: &str) -> Result<Option<String>, String> {
                 .pointer("/reloadContinuationData/continuation")
                 .and_then(Value::as_str)
         })
-        .map(|token| Some(token.to_owned()))
+        .map(|token| Chat::Replay(token.to_owned()))
         .ok_or_else(|| "the replay chat has no continuation".to_owned())
+}
+
+/// Whether the player refuses this viewer a members-only or age-restricted video. A members-only
+/// video offers its membership in place of the player in every language. An age gate is read
+/// from the English reason that a signed-out page gives.
+fn needs_sign_in(player: &Value) -> bool {
+    let Some(status) = player.get("playabilityStatus") else {
+        return false;
+    };
+    if status.get("status").and_then(Value::as_str) == Some("OK") {
+        return false;
+    }
+    status
+        .pointer("/errorScreen/playerLegacyDesktopYpcOfferRenderer")
+        .is_some()
+        || status.get("desktopLegacyAgeGateReason").is_some()
+        || status
+            .get("reason")
+            .and_then(Value::as_str)
+            .is_some_and(|reason| reason.to_lowercase().contains("confirm your age"))
 }
 
 /// A `get_live_chat_replay` response.
@@ -50,7 +109,7 @@ pub(super) fn replay(body: &str) -> Result<Page, String> {
 
 /// A popout chat page, whose `ytInitialData` has the same shape as a replay response.
 pub(super) fn popout(html: &str) -> Result<Page, String> {
-    page(initial_data(html).ok_or("the popout page has no ytInitialData")?)
+    page(assigned(html, "ytInitialData").ok_or("the popout page has no ytInitialData")?)
 }
 
 fn page(mut data: Value) -> Result<Page, String> {
@@ -115,10 +174,10 @@ pub(super) fn shows(page: &Page, title: &str) -> bool {
 
 const TOP_CHAT: &str = "Top chat replay";
 
-/// The first `ytInitialData` object that a page assigns.
-fn initial_data(html: &str) -> Option<Value> {
-    html.match_indices("ytInitialData").find_map(|(at, name)| {
-        let rest = html[at + name.len()..].trim_start_matches(['"', ']', '\'']);
+/// The first JSON object that a page assigns to `name`.
+fn assigned(html: &str, name: &str) -> Option<Value> {
+    html.match_indices(name).find_map(|(at, found)| {
+        let rest = html[at + found.len()..].trim_start_matches(['"', ']', '\'']);
         let rest = rest.trim_start().strip_prefix('=')?.trim_start();
         serde_json::Deserializer::from_str(rest)
             .into_iter::<Value>()

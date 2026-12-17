@@ -12,7 +12,10 @@ use fermata_core::archive::ItemId;
 use fermata_core::import::Cancel;
 use fermata_core::index::Workspace;
 use fermata_core::queue::{self, Job, Origin, Outcome, Purpose, State as JobState};
+use fermata_core::youtube::Backoff;
 use fermata_core::youtube::account::{Account as SaveAccount, Session};
+use fermata_core::youtube::catalog::members::SignedIn;
+use fermata_core::youtube::chat;
 use fermata_core::youtube::download::{
     DownloadError, Failure as YtDlpFailure, FailureReason, Job as SaveJob, Part, Quality, Status,
 };
@@ -151,15 +154,16 @@ pub struct Attempt {
     pub bytes: u64,
 }
 
-/// The account, noting whether a save took its cookies.
+/// The account and the signed-in context's backoff, noting whether a save took its cookies.
 struct Noted<'a> {
-    account: &'a dyn SaveAccount,
+    account: &'a Account,
+    signed_in: &'a SignedIn,
     cookies: AtomicBool,
 }
 
 impl SaveAccount for Noted<'_> {
     fn session(&self) -> Option<Session> {
-        let session = self.account.session();
+        let session = self.account.owner.session();
         if session.is_some() {
             self.cookies.store(true, Ordering::Relaxed);
         }
@@ -167,7 +171,11 @@ impl SaveAccount for Noted<'_> {
     }
 
     fn expired(&self, id: u64) -> bool {
-        self.account.expired(id)
+        self.account.owner.expired(id)
+    }
+
+    fn backoff(&self) -> &Mutex<Backoff> {
+        self.signed_in.backoff()
     }
 }
 
@@ -208,6 +216,7 @@ impl Downloads {
         library: &Arc<Library>,
         yt_dlp: &Arc<YtDlp>,
         account: &Arc<Account>,
+        signed_in: &Arc<SignedIn>,
         job: &Job,
     ) -> Option<(Outcome, Attempt)> {
         let item = job.item;
@@ -233,6 +242,7 @@ impl Downloads {
         let token = cancel.clone();
         let tool = yt_dlp.clone();
         let account = account.clone();
+        let context = signed_in.clone();
         let started = library.jobs.spawn(cancel, move || {
             let started = Instant::now();
             // What the saved version left out, once it is saved.
@@ -240,7 +250,8 @@ impl Downloads {
             let received = RefCell::new([0_u64; 4]);
             let used_tag = RefCell::new(None);
             let noted = Noted {
-                account: &account.owner,
+                account: &account,
+                signed_in: &context,
                 cookies: AtomicBool::new(false),
             };
             let save = |job: SaveJob| {
@@ -366,6 +377,20 @@ impl Downloads {
                 Outcome::Done
             }
             Status::Cancelled => Outcome::Cancelled,
+            Status::Failed(
+                error @ DownloadError::Chat {
+                    failure: chat::Failure::Limited,
+                    signed_in: true,
+                    ..
+                },
+            ) => {
+                let now = Timestamp::now();
+                Outcome::SignedInLimited {
+                    until: signed_in.until(now).unwrap_or(now),
+                    reason: error.reason(),
+                    detail: error.to_string(),
+                }
+            }
             Status::Failed(error) => Outcome::Failed {
                 reason: error.reason(),
                 detail: error.to_string(),

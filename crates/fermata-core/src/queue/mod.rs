@@ -156,7 +156,8 @@ pub enum Failure {
     NotReady,
     /// yt-dlp cannot read YouTube any more.
     Outdated,
-    /// A bundled program is missing, or the item has no YouTube video.
+    /// A bundled program is missing, the item has no YouTube video, or YouTube turned its chat
+    /// off.
     Unsupported,
     Other,
 }
@@ -164,7 +165,9 @@ pub enum Failure {
 impl From<FailureReason> for Failure {
     fn from(reason: FailureReason) -> Self {
         match reason {
-            FailureReason::MissingTool | FailureReason::NotYoutube => Self::Unsupported,
+            FailureReason::MissingTool | FailureReason::NotYoutube | FailureReason::ChatOff => {
+                Self::Unsupported
+            }
             FailureReason::NotReady => Self::NotReady,
             FailureReason::Limited | FailureReason::BotCheck | FailureReason::ChatLimited => {
                 Self::Limited
@@ -194,6 +197,13 @@ pub enum Outcome {
     /// at once and spends nothing.
     Interrupted,
     Failed {
+        reason: FailureReason,
+        detail: String,
+    },
+    /// YouTube limited the signed-in context, which backs off until `until`. Spends no attempt,
+    /// waits for that backoff, and leaves the anonymous context's backoff alone.
+    SignedInLimited {
+        until: Timestamp,
         reason: FailureReason,
         detail: String,
     },
@@ -437,7 +447,7 @@ pub fn run_next(
     let now = clock();
     match outcome {
         Outcome::Failed {
-            reason: FailureReason::Limited | FailureReason::BotCheck,
+            reason: FailureReason::Limited | FailureReason::BotCheck | FailureReason::ChatLimited,
             ..
         } => {
             lock(backoff).throttled(now);
@@ -469,7 +479,7 @@ fn finish(
 ) -> Job {
     job.at = None;
     let outcome_reason = match &outcome {
-        Outcome::Failed { reason, .. } => Some(*reason),
+        Outcome::Failed { reason, .. } | Outcome::SignedInLimited { reason, .. } => Some(*reason),
         Outcome::Done | Outcome::Cancelled | Outcome::Interrupted => None,
     };
     let (failure, detail) = match outcome {
@@ -491,6 +501,19 @@ fn finish(
             return job;
         }
         Outcome::Failed { reason, detail } => (Failure::from(reason), detail),
+        Outcome::SignedInLimited {
+            until,
+            reason,
+            detail,
+        } => {
+            job.attempts = job.attempts.saturating_sub(1);
+            job.reason = Some(reason);
+            job.failure = Some(Failure::Limited);
+            job.detail = Some(detail);
+            job.state = State::Waiting;
+            job.at = Some(until.max(now));
+            return job;
+        }
     };
     job.reason = outcome_reason;
     job.failure = Some(failure);

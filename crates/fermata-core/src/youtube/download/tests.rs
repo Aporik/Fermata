@@ -5,8 +5,11 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::archive::{Channel, ChatMode, ChatView, Item, SourceId};
+use crate::youtube::Backoff;
 use crate::youtube::account::{Jar, SignedOut};
-use crate::youtube::chat::tests::{Fake, no_pace, public_replay, watch_page};
+use crate::youtube::chat::tests::{
+    Fake, members_only_page, no_pace, not_a_member_page, public_replay, watch_page,
+};
 
 /// Stands in for yt-dlp. The URL names the scenario, and files go to `--paths`.
 const FAKE: &str = r#"
@@ -724,6 +727,7 @@ struct FakeAccount {
     sessions: Mutex<Vec<&'static str>>,
     still_signed_in: bool,
     expired: Mutex<Vec<u64>>,
+    backoff: Mutex<Backoff>,
 }
 
 impl FakeAccount {
@@ -732,6 +736,7 @@ impl FakeAccount {
             sessions: Mutex::new(sessions.iter().rev().copied().collect()),
             still_signed_in,
             expired: Mutex::default(),
+            backoff: Mutex::default(),
         }
     }
 }
@@ -747,12 +752,17 @@ impl Account for FakeAccount {
             id: u64::from(value == "fresh") + 1,
             jar: Jar::parse(file.as_bytes()).unwrap(),
             data_sync_id: Some("brand||user".to_owned()),
+            page_id: Some("brand".to_owned()),
         })
     }
 
     fn expired(&self, id: u64) -> bool {
         lock(&self.expired).push(id);
         self.still_signed_in
+    }
+
+    fn backoff(&self) -> &Mutex<Backoff> {
+        &self.backoff
     }
 }
 
@@ -856,4 +866,203 @@ fn expired_cookies_refresh_once_and_then_fail() {
         "{status:?}"
     );
     assert_eq!(runs, ["anonymous", "stale as brand"]);
+}
+
+/// Hands the signed-in chat requests of every session to one fake, and keeps each session's brand
+/// channel.
+struct SignedChat {
+    fake: Arc<Fake>,
+}
+
+impl chat::Transport for SignedChat {
+    fn send(&self, request: &chat::Request) -> Result<String, chat::TransportError> {
+        self.fake.send(request)
+    }
+
+    fn signed_in(&self) -> bool {
+        chat::Transport::signed_in(&*self.fake)
+    }
+}
+
+/// The chat fakes of both contexts, and the brand channel of each session that signed-in chat
+/// used.
+struct Contexts {
+    anonymous: Arc<Fake>,
+    signed: Arc<Fake>,
+    brands: Arc<Mutex<Vec<Option<String>>>>,
+}
+
+impl Fixture {
+    /// Answers signed-out chat with `anonymous` and signed-in chat with `signed`.
+    fn chat_as(&mut self, anonymous: Fake, signed: Fake) -> Contexts {
+        let anonymous = self.chat(anonymous);
+        let signed = Arc::new(signed.signed());
+        let brands = Arc::new(Mutex::new(Vec::new()));
+        let (fake, used) = (signed.clone(), brands.clone());
+        self.downloader.signed_chat = Box::new(move |session| {
+            lock(&used).push(session.page_id.clone());
+            Box::new(SignedChat { fake: fake.clone() })
+        });
+        self.downloader.signed_pace = no_pace();
+        Contexts {
+            anonymous,
+            signed,
+            brands,
+        }
+    }
+
+    fn save_chat_as(&self, account: &FakeAccount) -> Status {
+        self.downloader.run(
+            &self.archive,
+            &self.workspace,
+            account,
+            self.item,
+            Job::Chat,
+            &Cancel::default(),
+            |_| {},
+        )
+    }
+}
+
+fn chat_failure(status: &Status) -> Option<(chat::Failure, bool)> {
+    match status {
+        Status::Failed(DownloadError::Chat {
+            failure, signed_in, ..
+        }) => Some((*failure, *signed_in)),
+        _ => None,
+    }
+}
+
+#[test]
+fn members_only_chat_is_fetched_again_as_the_account() {
+    let mut fixture = Fixture::new();
+    let Contexts {
+        anonymous,
+        signed,
+        brands,
+    } = fixture.chat_as(
+        public_replay().with("watch", members_only_page()),
+        public_replay(),
+    );
+    let account = FakeAccount::new(&["fresh"], true);
+    let status = fixture.save_chat_as(&account);
+    assert!(matches!(status, Status::Done { .. }), "{status:?}");
+    assert_eq!(
+        anonymous.sent().len(),
+        1,
+        "only the watch page goes out signed out"
+    );
+    assert_eq!(signed.sent().len(), 5);
+    assert_eq!(*lock(&brands), [Some("brand".to_owned())]);
+    assert_eq!(
+        fetched(&fixture.record()),
+        [("live_chat.json".to_owned(), ChatView::Full)]
+    );
+    assert_eq!(
+        chat_lines(&fixture.item_dir().join("live_chat.json")).len(),
+        4
+    );
+    assert_eq!(fixture.staging(), Vec::<String>::new());
+}
+
+#[test]
+fn members_only_chat_waits_for_a_sign_in_and_then_resumes() {
+    let mut fixture = Fixture::new();
+    let Contexts {
+        anonymous, signed, ..
+    } = fixture.chat_as(
+        public_replay().with("watch", members_only_page()),
+        public_replay(),
+    );
+    let status = fixture.save_chat_as(&FakeAccount::new(&[], false));
+    assert_eq!(
+        chat_failure(&status),
+        Some((chat::Failure::SignInRequired, false))
+    );
+    if let Status::Failed(error) = &status {
+        assert_eq!(error.reason(), FailureReason::SignInRequired);
+    }
+    assert!(signed.sent().is_empty());
+    assert!(fetched(&fixture.record()).is_empty());
+    assert_eq!(fixture.staging(), Vec::<String>::new());
+
+    let status = fixture.save_chat_as(&FakeAccount::new(&["fresh"], true));
+    assert!(matches!(status, Status::Done { .. }), "{status:?}");
+    assert_eq!(anonymous.sent().len(), 2);
+    assert_eq!(fetched(&fixture.record()).len(), 1);
+}
+
+#[test]
+fn a_member_of_no_such_channel_gets_no_chat() {
+    let mut fixture = Fixture::new();
+    let Contexts { signed, .. } = fixture.chat_as(
+        public_replay().with("watch", members_only_page()),
+        public_replay().with("watch", not_a_member_page()),
+    );
+    let account = FakeAccount::new(&["fresh"], true);
+    let status = fixture.save_chat_as(&account);
+    assert_eq!(
+        chat_failure(&status),
+        Some((chat::Failure::SignInRequired, true))
+    );
+    assert_eq!(signed.sent().len(), 1);
+    assert!(lock(&account.expired).is_empty());
+    assert!(fetched(&fixture.record()).is_empty());
+}
+
+#[test]
+fn a_public_replay_never_gets_the_account() {
+    let mut fixture = Fixture::new();
+    let Contexts {
+        anonymous,
+        signed,
+        brands,
+    } = fixture.chat_as(public_replay(), public_replay());
+    let account = FakeAccount::new(&["fresh"], true);
+    let status = fixture.save_chat_as(&account);
+    assert!(matches!(status, Status::Done { .. }), "{status:?}");
+    assert_eq!(anonymous.sent().len(), 5);
+    assert!(signed.sent().is_empty() && lock(&brands).is_empty());
+    assert_eq!(
+        lock(&account.sessions).len(),
+        1,
+        "the session was not taken"
+    );
+}
+
+#[test]
+fn a_limit_on_signed_in_chat_backs_off_only_the_signed_in_context() {
+    let mut fixture = Fixture::new();
+    let Contexts {
+        anonymous, signed, ..
+    } = fixture.chat_as(
+        public_replay().with("watch", members_only_page()),
+        public_replay().flaky("full-2", &[429]),
+    );
+    let account = FakeAccount::new(&["fresh", "fresh"], true);
+    let status = fixture.save_chat_as(&account);
+    assert_eq!(chat_failure(&status), Some((chat::Failure::Limited, true)));
+    assert!(lock(&account.backoff).until(Timestamp::now()).is_some());
+    let sent = signed.sent().len();
+
+    // While it backs off, the next save sends nothing signed in.
+    let status = fixture.save_chat_as(&account);
+    assert_eq!(chat_failure(&status), Some((chat::Failure::Limited, true)));
+    assert_eq!(signed.sent().len(), sent);
+    assert_eq!(anonymous.sent().len(), 2);
+    assert!(fetched(&fixture.record()).is_empty());
+}
+
+#[test]
+fn expired_chat_cookies_refresh_once() {
+    let mut fixture = Fixture::new();
+    let Contexts { signed, .. } = fixture.chat_as(
+        public_replay().with("watch", members_only_page()),
+        public_replay().flaky("watch", &[401]),
+    );
+    let account = FakeAccount::new(&["stale", "fresh"], true);
+    let status = fixture.save_chat_as(&account);
+    assert!(matches!(status, Status::Done { .. }), "{status:?}");
+    assert_eq!(*lock(&account.expired), [1]);
+    assert_eq!(signed.sent().len(), 6);
 }

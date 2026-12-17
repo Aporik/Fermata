@@ -10,7 +10,8 @@
 //! When info.json lists a chat replay, [`chat::fetch`] then writes it into `staging/`, and only a
 //! complete replay joins the item. Cancelling or failing then removes only the chat, and keeps the
 //! version that was already saved. yt-dlp's own `live_chat` follows Top chat, so it is never
-//! requested.
+//! requested. Chat starts signed out, and only a replay that needs a sign-in is fetched again as
+//! the account, paced apart from signed-out chat and held back by the signed-in backoff.
 
 mod info;
 #[cfg(test)]
@@ -207,6 +208,8 @@ pub enum FailureReason {
     MissingAttachments,
     /// The video has no chat replay now.
     NoChatReplay,
+    /// YouTube turned the video's chat off.
+    ChatOff,
     /// YouTube refused a chat replay token. A retry starts over.
     ChatRejected,
     ChatLimited,
@@ -229,6 +232,8 @@ pub enum DownloadError {
     Chat {
         failure: chat::Failure,
         message: String,
+        /// The failed fetch was signed in.
+        signed_in: bool,
     },
     #[error("yt-dlp finished without a media file")]
     NoMedia,
@@ -260,6 +265,9 @@ impl DownloadError {
             },
             Self::Chat { failure, .. } => match failure {
                 chat::Failure::NoReplay => FailureReason::NoChatReplay,
+                chat::Failure::Off => FailureReason::ChatOff,
+                chat::Failure::SignInRequired => FailureReason::SignInRequired,
+                chat::Failure::Expired => FailureReason::Expired,
                 chat::Failure::Rejected => FailureReason::ChatRejected,
                 chat::Failure::Limited => FailureReason::ChatLimited,
                 chat::Failure::Network => FailureReason::ChatNetwork,
@@ -299,6 +307,9 @@ pub enum Status {
     Failed(DownloadError),
 }
 
+/// Makes the transport that fetches chat signed in as a session.
+type SignedChat = Box<dyn Fn(&Session) -> Box<dyn chat::Transport> + Send + Sync>;
+
 /// Runs saves, one at a time for each item.
 pub struct Downloader {
     /// The programs, or the name of the first one missing. Only media needs them.
@@ -306,9 +317,10 @@ pub struct Downloader {
     /// Holds a temporary folder for each save, outside the Archive.
     temp: PathBuf,
     active: Mutex<HashSet<ItemId>>,
-    /// Signed out. Signed-in chat needs its own transport and pace.
     chat: Arc<dyn chat::Transport>,
     pace: chat::Pace,
+    signed_chat: SignedChat,
+    signed_pace: chat::Pace,
     /// Replaces the watch page URL, so tests can run a fake yt-dlp.
     #[cfg(test)]
     url: Option<String>,
@@ -325,13 +337,15 @@ impl Downloader {
             active: Mutex::default(),
             chat: Arc::new(chat::Http::default()),
             pace: chat::Pace::default(),
+            signed_chat: Box::new(|session| Box::new(chat::Http::signed_in(session))),
+            signed_pace: chat::Pace::default(),
             #[cfg(test)]
             url: None,
         }
     }
 
     /// Reports every state, ending with the one it returns. Locks `archive` before `workspace`.
-    /// Only a yt-dlp run that fails as sign-in required gets the account's cookies.
+    /// Only a yt-dlp run or chat fetch that fails as sign-in required gets the account's cookies.
     #[expect(clippy::too_many_arguments, reason = "one save's whole context")]
     pub fn run(
         &self,
@@ -396,7 +410,7 @@ impl Downloader {
             }
             Job::Chat => None,
         };
-        let saved = self.save_chat(archive, workspace, id, &video, cancel, report)?;
+        let saved = self.save_chat(archive, workspace, account, id, &video, cancel, report)?;
         Ok(saved.then_some(missed))
     }
 
@@ -420,8 +434,9 @@ impl Downloader {
         let mut staged = Staged::new(media, &self.temp)?;
 
         let url = self.url(video);
+        let reset = || staged.clear_work();
         let Some((formats, missed)) =
-            self.signed_in_if_needed(&staged, account, cancel, report, |session, report| {
+            self.signed_in_if_needed(reset, account, cancel, report, |session, report| {
                 self.download(yt_dlp, &url, quality, &staged, session, cancel, report)
             })?
         else {
@@ -492,8 +507,9 @@ impl Downloader {
             .map_err(DownloadError::Archive)?;
         let mut staged = Staged::new(media, &self.temp)?;
         let url = self.url(video);
+        let reset = || staged.clear_work();
         let Some(fetched) =
-            self.signed_in_if_needed(&staged, account, cancel, report, |session, report| {
+            self.signed_in_if_needed(reset, account, cancel, report, |session, report| {
                 let fetch = Fetch::Attachments;
                 self.attempt(yt_dlp, &url, fetch, &staged, session, cancel, report)
             })?
@@ -519,10 +535,12 @@ impl Downloader {
 
     /// Adds the full chat replay as a new `live_chat` attachment, unless it has no actions. Returns `false`
     /// when cancelled.
+    #[expect(clippy::too_many_arguments, reason = "one save's context")]
     fn save_chat(
         &self,
         archive: &Mutex<Archive>,
         workspace: &Mutex<Workspace>,
+        account: &dyn Account,
         id: ItemId,
         video: &str,
         cancel: &Cancel,
@@ -531,36 +549,14 @@ impl Downloader {
         // A placeholder until the replay is complete.
         let fetching = stage_chat(&lock(archive), id, None)?;
         let path = fetching.0.path();
-        let mut out = BufWriter::new(File::create_new(path).map_err(io_error(path))?);
-        let fetched = chat::fetch(
-            self.chat.as_ref(),
-            &self.pace,
-            video,
-            cancel,
-            &mut out,
-            |summary| {
-                report(&Status::Downloading {
-                    part: Part::Chat,
-                    received: summary.bytes,
-                    size: None,
-                });
-            },
-        );
-        let summary = match fetched {
-            Ok(Some(summary)) => summary,
-            Ok(None) => return Ok(false),
-            Err(chat::Error::Failed { failure, detail }) => {
-                return Err(DownloadError::Chat {
-                    failure,
-                    message: detail,
-                });
-            }
-            Err(chat::Error::Write(error)) => return Err(io_error(path)(error)),
+        let reset = || Ok(());
+        let Some(summary) =
+            self.signed_in_if_needed(reset, account, cancel, report, |session, report| {
+                self.fetch_chat(account, session, video, path, cancel, report)
+            })?
+        else {
+            return Ok(false);
         };
-        out.into_inner()
-            .map_err(io::IntoInnerError::into_error)
-            .and_then(|file| file.sync_all())
-            .map_err(io_error(path))?;
         if summary.actions == 0 {
             return Ok(true);
         }
@@ -589,12 +585,75 @@ impl Downloader {
         Ok(true)
     }
 
-    /// Runs `run` without cookies first. After a sign-in-required failure, starts over with the
-    /// account's session. When yt-dlp says those cookies stopped working, the account refreshes
-    /// them, and the run starts over once more if it is still signed in.
+    /// Writes the full replay to `path`, replacing what an earlier fetch left there, signed in as
+    /// `session` when given. Returns `None` when cancelled.
+    fn fetch_chat(
+        &self,
+        account: &dyn Account,
+        session: Option<&Session>,
+        video: &str,
+        path: &Path,
+        cancel: &Cancel,
+        report: &mut impl FnMut(&Status),
+    ) -> Result<Option<chat::Summary>, DownloadError> {
+        let mut out = BufWriter::new(File::create(path).map_err(io_error(path))?);
+        let progress = |summary: &chat::Summary| {
+            report(&Status::Downloading {
+                part: Part::Chat,
+                received: summary.bytes,
+                size: None,
+            });
+        };
+        let fetched = match session {
+            None => chat::fetch(
+                self.chat.as_ref(),
+                &self.pace,
+                video,
+                cancel,
+                &mut out,
+                progress,
+            ),
+            Some(session) => {
+                let transport = (self.signed_chat)(session);
+                let backed = chat::Backed {
+                    transport: transport.as_ref(),
+                    backoff: account.backoff(),
+                };
+                chat::fetch(
+                    &backed,
+                    &self.signed_pace,
+                    video,
+                    cancel,
+                    &mut out,
+                    progress,
+                )
+            }
+        };
+        let summary = match fetched {
+            Ok(Some(summary)) => summary,
+            Ok(None) => return Ok(None),
+            Err(chat::Error::Failed { failure, detail }) => {
+                return Err(DownloadError::Chat {
+                    failure,
+                    message: detail,
+                    signed_in: session.is_some(),
+                });
+            }
+            Err(chat::Error::Write(error)) => return Err(io_error(path)(error)),
+        };
+        out.into_inner()
+            .map_err(io::IntoInnerError::into_error)
+            .and_then(|file| file.sync_all())
+            .map_err(io_error(path))?;
+        Ok(Some(summary))
+    }
+
+    /// Runs `run` without cookies first. After a sign-in-required failure, `reset`s and starts
+    /// over with the account's session. When those cookies stopped working, the account
+    /// refreshes them, and the run starts over once more if it is still signed in.
     fn signed_in_if_needed<T, R: FnMut(&Status)>(
         &self,
-        staged: &Staged,
+        reset: impl Fn() -> Result<(), DownloadError>,
         account: &dyn Account,
         cancel: &Cancel,
         report: &mut R,
@@ -604,15 +663,10 @@ impl Downloader {
         let mut renewed = false;
         loop {
             let result = run(session.as_ref(), report);
-            let next = match (&result, &session) {
-                (Err(DownloadError::YtDlp { failure, .. }), None)
-                    if *failure == Failure::SignInRequired =>
-                {
-                    account.session()
-                }
-                (Err(DownloadError::YtDlp { failure, .. }), Some(current))
-                    if *failure == Failure::Expired =>
-                {
+            let reason = result.as_ref().err().map(DownloadError::reason);
+            let next = match (reason, &session) {
+                (Some(FailureReason::SignInRequired), None) => account.session(),
+                (Some(FailureReason::Expired), Some(current)) => {
                     let still_signed_in = account.expired(current.id);
                     if cancel.is_cancelled() {
                         return Ok(None);
@@ -633,7 +687,7 @@ impl Downloader {
                 return result;
             };
             session = Some(next);
-            staged.clear_work()?;
+            reset()?;
             report(&Status::Preparing);
         }
     }
