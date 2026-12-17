@@ -110,7 +110,7 @@ fn listing<'a>(
 }
 
 /// Returns `None` for a lockup of something other than a video, such as a playlist.
-fn video(lockup: &Value, seen: Timestamp) -> Result<Option<Observation>, String> {
+pub(super) fn video(lockup: &Value, seen: Timestamp) -> Result<Option<Observation>, String> {
     if lockup["contentType"] != "LOCKUP_CONTENT_TYPE_VIDEO" {
         return Ok(None);
     }

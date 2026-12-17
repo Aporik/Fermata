@@ -29,6 +29,8 @@ struct FakeYoutube {
     throttle_rss: usize,
     /// Refuses the InnerTube request after the next Videos tab, such as a sweep's next page.
     throttle_after_videos: bool,
+    /// Members feed requests to fail with HTTP 503.
+    members_unavailable: usize,
     sent: Vec<Request>,
 }
 
@@ -58,6 +60,13 @@ impl Transport for FakeYoutube {
                 feed: Feed::Uploads,
                 ..
             } => feed(&self.feed),
+            Request::Rss {
+                feed: Feed::Members,
+                ..
+            } if self.members_unavailable > 0 => {
+                self.members_unavailable -= 1;
+                return Err(ureq::Error::StatusCode(503).into());
+            }
             Request::Rss {
                 feed: Feed::Members,
                 ..
@@ -140,14 +149,12 @@ impl Innertube for Mutex<FakeSession> {
             session.refuse_page = None;
             return Answer::Http(status, String::new());
         }
+        // The lockup layout that YouTube shows a member.
         let mut items: Vec<Value> = session.pages[page]
             .iter()
             .map(|(id, ago)| {
-                json!({"playlistVideoRenderer": {
-                    "videoId": id,
-                    "title": {"runs": [{"text": id}]},
-                    "videoInfo": {"runs": [{"text": "5 views"}, {"text": " • "}, {"text": ago}]}
-                }})
+                lockup(id, "10:00", &format!("5 views • {ago}"))["richItemRenderer"]["content"]
+                    .clone()
             })
             .collect();
         if page + 1 < session.pages.len() {
@@ -160,7 +167,7 @@ impl Innertube for Mutex<FakeSession> {
         let response = if page == 0 {
             json!({"contents": {"twoColumnBrowseResultsRenderer": {"tabs": [{"tabRenderer": {
                 "content": {"sectionListRenderer": {"contents": [{"itemSectionRenderer": {
-                    "contents": [{"playlistVideoListRenderer": {"contents": items}}]
+                    "contents": items
                 }}]}}
             }}]}}})
         } else {
@@ -888,6 +895,19 @@ fn a_poll_reports_its_request_and_the_items_it_saw_first_or_changed() {
     // Nothing changed since.
     let (_, ran) = harness.next_live_poll();
     assert!(ran.page.unwrap().sightings.is_empty());
+}
+
+#[test]
+fn a_failing_members_feed_lists_members_signed_in() {
+    let mut harness = signed_in_member(vec![vec![("member1", "1 month ago")]]);
+    harness.run(start() + hours(1));
+    assert_eq!(lock(&harness.session).sent.len(), 1);
+
+    lock(&harness.session).pages[0].insert(0, ("hidden", "1 day ago"));
+    harness.youtube.members_unavailable = 1;
+    harness.run(start() + hours(2));
+    assert_eq!(lock(&harness.session).sent.len(), 2);
+    assert!(harness.class("hidden").is_some());
 }
 
 #[test]

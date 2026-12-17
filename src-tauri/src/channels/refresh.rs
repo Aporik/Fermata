@@ -4,17 +4,19 @@ use std::sync::{
     atomic::{AtomicU32, Ordering},
 };
 use std::thread;
+use std::time::Instant;
 
 use fermata_core::archive::{ChannelId, SourceId};
 use fermata_core::channels;
 use fermata_core::youtube::account::SignedOut;
-use fermata_core::youtube::catalog::members::SignedIn;
-use fermata_core::youtube::catalog::{Http, Page, Scan, ScanMode, Transport};
+use fermata_core::youtube::catalog::members::{Listed, SignedIn};
+use fermata_core::youtube::catalog::{Feed, Http, Page, Scan, ScanMode, Transport};
 use serde::Serialize;
 use specta::Type;
 use tauri::ipc::Channel as Events;
 
 use super::{count, error};
+use crate::diagnostics;
 use crate::media::{Library, lock};
 
 #[derive(Clone, Serialize, Type)]
@@ -345,39 +347,34 @@ impl Worker {
         } else {
             ScanMode::Recent
         };
-        let mut scan = Scan::with_mode(channel_id, source, mode);
         let mut pages = 0;
-        loop {
-            let Some(step) = scan.prepare(&lock(&library.archive)).map_err(error)? else {
-                break;
-            };
-            self.runtime
-                .discovery_requests
-                .fetch_add(1, Ordering::Relaxed);
-            let fetched = step.fetch(transport).map_err(error)?;
-            let (page, next) = fetched
-                .commit(&mut lock(&library.archive), &mut lock(&library.workspace))
-                .map_err(error)?;
-            scan = next;
-            pages += 1;
-            self.runtime.emit(ScanEventDto::progress(
-                channel_id,
-                source.clone(),
-                pages,
-                page,
-            ));
-        }
-        if full {
-            lock(&library.workspace)
-                .mark_source_scanned(source, channels::now())
-                .map_err(error)?;
-            // A listing that fails leaves the scan complete.
-            if let Err(error) = self.runtime.signed_in.list(
+        let mut members_failed = false;
+        let scanned = self
+            .pages(
+                library,
+                transport,
+                source,
+                mode,
+                &mut pages,
+                &mut members_failed,
+            )
+            .and_then(|()| {
+                if full {
+                    lock(&library.workspace)
+                        .mark_source_scanned(source, channels::now())
+                        .map_err(error)?;
+                }
+                Ok(())
+            });
+        // A full scan, as at registration, lists members-only uploads even when a tab failed,
+        // and so does any scan whose members feed failed, unless the Archive went away. A
+        // listing that fails leaves the scan as it ended.
+        if (full || members_failed) && library.connected() {
+            list_members(
+                &self.runtime.signed_in,
+                library,
                 channel_id,
                 source,
-                &library.archive,
-                &library.workspace,
-                channels::now,
                 |page| {
                     self.runtime
                         .discovery_requests
@@ -390,11 +387,87 @@ impl Worker {
                         page,
                     ));
                 },
-            ) {
-                eprintln!("members_scan: {error}");
-            }
+            );
         }
-        Ok(())
+        scanned
+    }
+
+    /// Saves each page of `source` in `mode`, and notes whether its members feed failed.
+    fn pages(
+        &self,
+        library: &Library,
+        transport: &mut impl Transport,
+        source: &SourceId,
+        mode: ScanMode,
+        pages: &mut u32,
+        members_failed: &mut bool,
+    ) -> Result<(), String> {
+        let mut scan = Scan::with_mode(self.id, source, mode);
+        loop {
+            let Some(step) = scan.prepare(&lock(&library.archive)).map_err(error)? else {
+                return Ok(());
+            };
+            self.runtime
+                .discovery_requests
+                .fetch_add(1, Ordering::Relaxed);
+            let fetched = step.fetch(transport).map_err(error)?;
+            let (page, next) = fetched
+                .commit(&mut lock(&library.archive), &mut lock(&library.workspace))
+                .map_err(error)?;
+            scan = next;
+            *members_failed |= page.feed == Some(Feed::Members) && page.feed_error.is_some();
+            *pages += 1;
+            self.runtime.emit(ScanEventDto::progress(
+                self.id,
+                source.clone(),
+                *pages,
+                page,
+            ));
+        }
+    }
+}
+
+/// Lists every page of `source`'s members-only uploads that the signed-in account can see into
+/// the channel `channel`, logs each page, and calls `saved` with each. Stops early when the
+/// signed-in context must wait. A listing that fails leaves what it saved.
+pub(crate) fn list_members(
+    signed_in: &SignedIn,
+    library: &Library,
+    channel: ChannelId,
+    source: &SourceId,
+    mut saved: impl FnMut(Page),
+) {
+    let mut sent = 0;
+    loop {
+        let (start, started, before) = (channels::now(), Instant::now(), sent);
+        let listed = signed_in.page(
+            channel,
+            source,
+            start,
+            &library.archive,
+            &library.workspace,
+            &mut sent,
+        );
+        diagnostics::listed(
+            channel,
+            source,
+            start,
+            started.elapsed(),
+            sent - before,
+            listed.as_ref(),
+            signed_in.until(channels::now()),
+        );
+        match listed {
+            Ok(Listed::More(page)) => saved(page),
+            Ok(Listed::Done(page)) => return page.into_iter().for_each(saved),
+            Ok(Listed::Stopped(error)) => {
+                if let Some(error) = error {
+                    eprintln!("members_scan: {error}");
+                }
+                return;
+            }
+            Err(error) => return eprintln!("members_scan: {error}"),
+        }
     }
 }
 
@@ -405,6 +478,7 @@ mod tests {
         detail,
         tests::{MEMBERS_ONLY, Member, open, registered},
     };
+    use fermata_core::diagnostics::{Event, PollOutcome, Source};
     use fermata_core::youtube::catalog::{self, Request, TransportError};
     use serde_json::Value;
     use std::sync::mpsc;
@@ -649,5 +723,53 @@ mod tests {
             7
         );
         assert_eq!(runtime.status(false, 0).discovery_requests, 7 + 5);
+    }
+
+    #[test]
+    fn a_failed_members_feed_or_a_failed_full_scan_still_lists_members_and_logs_each_page() {
+        struct Failing {
+            members_feed: bool,
+        }
+        impl Transport for Failing {
+            fn send(&mut self, request: &Request) -> Result<String, TransportError> {
+                match request {
+                    Request::Rss {
+                        feed: Feed::Members,
+                        ..
+                    } if self.members_feed => Err(ureq::Error::StatusCode(503).into()),
+                    Request::BrowseFirst { .. } if !self.members_feed => Err("offline".into()),
+                    _ => OnFeed(|_: &str| {}).send(request),
+                }
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let library = open(&dir);
+        let summary = registered(&library);
+        lock(&library.workspace)
+            .mark_source_scanned(&summary.sources[0], channels::now())
+            .unwrap();
+        let member = Arc::new(Member::default());
+        let runtime = Arc::new(ChannelRuntime::with_transport(
+            Box::new(|| Box::new(OnFeed(|_: &str| {}))),
+            Arc::new(SignedIn::new(member.clone())),
+        ));
+        let logged = crate::diagnostics::capture(|| {
+            // A recent scan whose members feed answers 503, then a full scan whose tabs fail.
+            for (refresh, members_feed) in [(Refresh::Manual, true), (Refresh::Full, false)] {
+                let worker = runtime
+                    .reserve(summary.id, summary.sources.clone(), refresh)
+                    .unwrap();
+                worker.run(&library, &mut Failing { members_feed });
+            }
+        });
+        assert_eq!(member.requests.load(Ordering::Relaxed), 4);
+        let listings = logged
+            .iter()
+            .filter(|event| {
+                matches!(event, Event::Poll(poll)
+                    if poll.source == Source::MembersScan && poll.outcome == PollOutcome::Ok)
+            })
+            .count();
+        assert_eq!(listings, 4, "{logged:?}");
     }
 }

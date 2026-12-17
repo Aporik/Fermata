@@ -110,13 +110,14 @@ fn the_report_answers_each_alpha_question_from_the_fixture_log() {
     let (workspaces, root, id) = fixture(folder.path());
     let now = "2026-12-11T00:00:00Z".parse().unwrap();
     let inputs = read(&workspaces, &root, id, 2, now).unwrap();
-    assert_eq!((inputs.lines.len(), inputs.unreadable), (29, 2));
+    assert_eq!((inputs.lines.len(), inputs.unreadable), (31, 2));
     let report = report::report(&inputs);
 
     let day = &report.requests.by_day["2026-12-10"];
     let expected: BTreeMap<String, u64> = [
         ("live_tab/foreground", 2),
         ("live_tab/tray", 1),
+        ("members_scan/foreground", 2),
         ("recent_scan/tray", 1),
         ("rss/foreground", 1),
         ("rss_members/foreground", 1),
@@ -133,6 +134,14 @@ fn the_report_answers_each_alpha_question_from_the_fixture_log() {
     assert_eq!(report.requests.backed_off_minutes, 15);
     // A channel without a membership program, which is no failure and no idle poll.
     assert_eq!(report.requests.members_absent, 1);
+    // The signed-in listing counts apart, failures and skips included.
+    let listing: Vec<_> = report
+        .requests
+        .members_listing
+        .iter()
+        .map(|(outcome, n)| (outcome.as_str(), *n))
+        .collect();
+    assert_eq!(listing, [("absent", 1), ("parse", 1)]);
 
     // Seen live at 12:04 in the foreground, three minutes after it started.
     assert_eq!(report.live.delay["foreground"], stats(&[180]));
@@ -188,6 +197,7 @@ fn the_report_answers_each_alpha_question_from_the_fixture_log() {
         "{text}"
     );
     assert!(text.contains("queued twice: 1"), "{text}");
+    assert!(text.contains("members listing: absent=1 parse=1"), "{text}");
     assert!(serde_json::to_string(&report).is_ok());
 }
 
