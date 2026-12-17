@@ -42,7 +42,8 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
   }
 
   function seek(seconds: number) {
-    if (video) video.currentTime = Math.min(Math.max(seconds, 0), duration());
+    // The element itself stops at its end, which a file without a duration does not tell.
+    if (video) video.currentTime = Math.max(seconds, 0);
   }
 
   function skip(seconds: number) {
@@ -169,7 +170,9 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
                     value={position()}
                     max={duration()}
                     format={(value) => `${formatClock(value)} / ${formatClock(duration())}`}
-                    onChange={seek}
+                    onChange={(seconds) => {
+                      if (duration()) seek(seconds);
+                    }}
                   />
                 </div>
                 <div class={styles.row}>
