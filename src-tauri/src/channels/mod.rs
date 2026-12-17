@@ -18,7 +18,7 @@ use crate::background::Background;
 use crate::media::{Library, Opened, lock};
 pub use refresh::ChannelRuntime;
 use refresh::RefreshStatusDto;
-pub(crate) use refresh::ScanEventDto;
+pub(crate) use refresh::{ScanEventDto, list_members};
 
 #[derive(Serialize, Type)]
 #[serde(rename_all = "camelCase")]

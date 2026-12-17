@@ -64,6 +64,8 @@ pub struct Requests {
     pub bot_checks: u64,
     /// Members feed requests that found none, as for a channel without a membership program.
     pub members_absent: u64,
+    /// Signed-in members listing pages by outcome, skips and failures included.
+    pub members_listing: BTreeMap<String, u64>,
     pub backed_off_minutes: i64,
 }
 
@@ -227,7 +229,13 @@ pub fn report(inputs: &Inputs) -> Report {
                         .map_or("none".to_owned(), |code| code.to_string());
                     *report.requests.throttled.entry(status).or_default() += 1;
                 }
-                if poll.outcome == PollOutcome::Absent {
+                if poll.source == Source::MembersScan {
+                    *report
+                        .requests
+                        .members_listing
+                        .entry(name(poll.outcome))
+                        .or_default() += 1;
+                } else if poll.outcome == PollOutcome::Absent {
                     report.requests.members_absent += 1;
                 }
                 if let Some(until) = poll.backoff_until {
@@ -541,6 +549,20 @@ pub fn text(report: &Report) -> String {
         report.requests.bot_checks,
         report.requests.backed_off_minutes,
         report.requests.members_absent
+    ));
+    let listing: Vec<_> = report
+        .requests
+        .members_listing
+        .iter()
+        .map(|(outcome, n)| format!("{outcome}={n}"))
+        .collect();
+    line(format!(
+        "members listing: {}",
+        if listing.is_empty() {
+            "0".to_owned()
+        } else {
+            listing.join(" ")
+        }
     ));
 
     line("\n## Live detection".into());

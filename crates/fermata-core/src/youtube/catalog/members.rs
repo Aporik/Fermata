@@ -24,8 +24,8 @@ use crate::youtube::account::{Answer, Innertube};
 pub enum Listed {
     /// It saved a page, and more pages follow.
     More(Page),
-    /// The listing ended. `None` when it was skipped because no one is signed in or the account
-    /// cannot see the playlist, which is no failure.
+    /// The listing ended. `None` when it was skipped because no one is signed in, and a page
+    /// marked `absent` when the account cannot see the playlist. Neither is a failure.
     Done(Option<Page>),
     /// YouTube limited the context, showed a bot check, could not be reached, or answered a
     /// server error, and the context backs off. `None` when it was already backing off and sent
@@ -96,6 +96,12 @@ impl SignedIn {
         };
         let fetched = match prepared.fetch_at(&mut account, now) {
             Ok(fetched) => fetched,
+            Err(error) if is_missing(&error) => {
+                return Ok(Listed::Done(Some(Page {
+                    absent: true,
+                    ..Page::default()
+                })));
+            }
             Err(error) if skips(&error) => return Ok(Listed::Done(None)),
             Err(error) if waits(&error) => {
                 lock(&self.backoff).throttled(now);
@@ -113,37 +119,16 @@ impl SignedIn {
         lock(&self.listings).insert(source.clone(), next);
         Ok(Listed::More(page))
     }
-
-    /// Lists every page of `source` at once, as a manual full scan or a batch does, and calls
-    /// `saved` with each page. Stops early when the context must wait.
-    pub fn list(
-        &self,
-        owner: ChannelId,
-        source: &SourceId,
-        archive: &Mutex<Archive>,
-        workspace: &Mutex<Workspace>,
-        clock: impl Fn() -> Timestamp,
-        mut saved: impl FnMut(Page),
-    ) -> Result<(), Error> {
-        let mut sent = 0;
-        loop {
-            match self.page(owner, source, clock(), archive, workspace, &mut sent)? {
-                Listed::More(page) => saved(page),
-                Listed::Done(page) => {
-                    page.into_iter().for_each(saved);
-                    return Ok(());
-                }
-                Listed::Stopped(_) => return Ok(()),
-            }
-        }
-    }
 }
 
-/// Whether the account has nothing to list: no one is signed in, YouTube did not accept the
-/// session, or it has no such playlist.
+/// Whether YouTube has no such playlist for the account.
+fn is_missing(error: &Error) -> bool {
+    matches!(error, Error::Transport { source, .. } if source.is::<NotFound>())
+}
+
+/// Whether no one is signed in, or YouTube did not accept the session.
 fn skips(error: &Error) -> bool {
-    matches!(error, Error::Transport { source, .. }
-        if source.is::<NotSignedIn>() || source.is::<NotFound>())
+    matches!(error, Error::Transport { source, .. } if source.is::<NotSignedIn>())
 }
 
 /// Whether the context must back off and resume the listing later: YouTube limited it, showed a
@@ -261,7 +246,7 @@ mod tests {
                         request: request.clone(),
                         source,
                     };
-                    if skips(&error) {
+                    if skips(&error) || is_missing(&error) {
                         "skips"
                     } else if waits(&error) {
                         "waits"

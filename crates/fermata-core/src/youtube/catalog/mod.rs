@@ -132,6 +132,8 @@ struct Listing {
     next: Option<Token>,
     /// How many videos a playlist's first page says it holds.
     total: Option<usize>,
+    /// The playlist showed only an error alert, as to an account that is not a member.
+    absent: bool,
 }
 
 /// What one response added to the Archive.
@@ -155,7 +157,8 @@ pub struct Page {
     pub sightings: Vec<Sighted>,
     /// The feed this response was, which shows no broadcast state. `None` for a tab.
     pub feed: Option<Feed>,
-    /// The members feed answered HTTP 404, as it does for a channel without a membership program.
+    /// The members feed answered HTTP 404, as it does for a channel without a membership program,
+    /// or the members listing found no playlist that the account can see.
     pub absent: bool,
 }
 
@@ -290,7 +293,10 @@ impl PreparedStep {
         seen: Timestamp,
     ) -> Result<FetchedStep, Error> {
         let (listing, feed_error, absent) = match fetch(transport, &self.request, seen) {
-            Ok(listing) => (listing, None, false),
+            Ok(listing) => {
+                let absent = listing.absent;
+                (listing, None, absent)
+            }
             // The feed fails often on its own, and the Videos tab lists recent uploads too. A
             // limit holds back the tabs as well.
             Err(error)
@@ -449,7 +455,8 @@ impl FetchedStep {
                 return Ok((page, Scan { target, state }));
             }
             State::Members(playlist) => {
-                let page = target.save(&listing.observations, false, archive, workspace)?;
+                let mut page = target.save(&listing.observations, false, archive, workspace)?;
+                page.absent = absent;
                 let state = playlist
                     .after(listing)
                     .map_err(|reason| Error::Response {

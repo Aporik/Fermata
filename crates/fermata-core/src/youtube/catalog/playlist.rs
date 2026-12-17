@@ -3,28 +3,41 @@
 use jiff::Timestamp;
 use serde_json::Value;
 
-use super::browse::{ago, array, json, non_empty_string};
+use super::browse::{ago, array, json, non_empty_string, video};
 use super::{Listing, Observation, Token, canonical_thumbnail};
 use crate::archive::{Published, SourceId, TimeUnit};
 
 /// The most videos one playlist page lists.
 pub(super) const PAGE: usize = 100;
 
-/// Reads the first page. A playlist that YouTube shows only as an error, as for an account that
-/// cannot see it, lists nothing.
+/// Reads the first page, in the classic layout that nests `playlistVideoListRenderer` in the
+/// item section or the lockup layout that lists videos in the section itself. A playlist that
+/// YouTube shows only with an error alert, as to an account that is not a member, is absent.
 pub(super) fn first(body: &str, seen: Timestamp) -> Result<Listing, String> {
     let response = json(body)?;
-    let Some(list) = find("playlistVideoListRenderer", &response["contents"]) else {
-        let refused = array(response.get("alerts")).iter().any(|alert| {
-            alert.pointer("/alertRenderer/type").and_then(Value::as_str) == Some("ERROR")
-        });
-        return if refused {
-            Ok(Listing::default())
-        } else {
-            Err("no playlist".into())
-        };
+    let contents = &response["contents"];
+    let list = find("playlistVideoListRenderer", contents)
+        .or_else(|| find("itemSectionRenderer", contents));
+    let mut listing = match list {
+        Some(list) => listing(array(list.get("contents")), seen)?,
+        None => Listing::default(),
     };
-    let mut listing = listing(array(list.get("contents")), seen)?;
+    if listing.observations.is_empty() && listing.next.is_none() {
+        let refused = array(response.get("alerts")).iter().any(|alert| {
+            ["alertRenderer", "alertWithButtonRenderer"]
+                .iter()
+                .any(|kind| alert[kind]["type"] == "ERROR")
+        });
+        if refused {
+            return Ok(Listing {
+                absent: true,
+                ..Listing::default()
+            });
+        }
+        if list.is_none() {
+            return Err("no playlist".into());
+        }
+    }
     listing.total = texts(&response["header"])
         .iter()
         .find_map(|text| count(text));
@@ -76,6 +89,8 @@ fn listing<'a>(
             listing.next = Some(Token(token.to_owned()));
         } else if let Some(video) = item.get("playlistVideoRenderer") {
             listing.observations.push(observation(video, seen)?);
+        } else if let Some(lockup) = item.get("lockupViewModel") {
+            listing.observations.extend(video(lockup, seen)?);
         } else {
             let kinds: Vec<_> = item
                 .as_object()
@@ -187,31 +202,37 @@ mod tests {
     }
 
     #[test]
-    fn reads_a_members_playlist_and_its_continuation() {
-        let listing = first(include_str!("fixtures/members.json"), seen()).unwrap();
-        assert_eq!(ids(&listing), ["mem-recent1", "mem-older2"]);
-        assert_eq!(listing.total, Some(1234));
-        assert_eq!(
-            listing.next.as_ref().map(Token::as_str),
-            Some("members-page-2")
-        );
-        let recent = &listing.observations[0];
-        assert_eq!(recent.title, "Members & friends");
-        assert_eq!(recent.duration, Some(754));
-        assert_eq!(
-            recent.published,
-            Some(Published::Approximate {
-                ago: 2,
-                unit: TimeUnit::Week,
-                observed: seen()
-            })
-        );
-        assert_eq!(
-            recent.thumbnails,
-            ["https://i.ytimg.com/vi/mem-recent1/hqdefault.jpg"]
-        );
-        assert_eq!(recent.broadcast, None);
-        assert_eq!(listing.observations[1].published, None);
+    fn reads_a_members_playlist_in_either_layout_and_its_continuation() {
+        for body in [
+            include_str!("fixtures/members.json"),
+            include_str!("fixtures/members-lockup.json"),
+        ] {
+            let listing = first(body, seen()).unwrap();
+            assert_eq!(ids(&listing), ["mem-recent1", "mem-older2"]);
+            assert_eq!(listing.total, Some(1234));
+            assert!(!listing.absent);
+            assert_eq!(
+                listing.next.as_ref().map(Token::as_str),
+                Some("members-page-2")
+            );
+            let recent = &listing.observations[0];
+            assert_eq!(recent.title, "Members & friends");
+            assert_eq!(recent.duration, Some(754));
+            assert_eq!(
+                recent.published,
+                Some(Published::Approximate {
+                    ago: 2,
+                    unit: TimeUnit::Week,
+                    observed: seen()
+                })
+            );
+            assert_eq!(
+                recent.thumbnails,
+                ["https://i.ytimg.com/vi/mem-recent1/hqdefault.jpg"]
+            );
+            assert_eq!(recent.broadcast, None);
+            assert_eq!(listing.observations[1].published, None);
+        }
 
         let page = next(include_str!("fixtures/members-2.json"), seen()).unwrap();
         assert_eq!(ids(&page), ["mem-oldest3"]);
@@ -219,32 +240,55 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_playlist_lists_nothing_and_anything_else_unexpected_fails() {
-        let refused = r#"{"alerts": [{"alertRenderer": {"type": "ERROR",
-            "text": {"runs": [{"text": "This playlist does not exist."}]}}}]}"#;
-        let listing = first(refused, seen()).unwrap();
-        assert!(listing.observations.is_empty() && listing.next.is_none());
+    fn a_playlist_shown_only_with_an_error_alert_is_absent_and_anything_else_unexpected_fails() {
+        let lockup = include_str!("fixtures/members-lockup.json");
+        let section = serde_json::json!({"contents": {"twoColumnBrowseResultsRenderer": {"tabs":
+            [{"tabRenderer": {"content": {"sectionListRenderer": {"contents":
+            [{"itemSectionRenderer": {"contents": []}}]}}}}]}}})
+        .to_string();
+        let section = section.as_str();
+        for refused in [
+            r#"{"alerts": [{"alertRenderer": {"type": "ERROR",
+                "text": {"runs": [{"text": "This playlist does not exist."}]}}}]}"#
+                .to_owned(),
+            r#"{"alerts": [{"alertWithButtonRenderer": {"type": "ERROR",
+                "text": {"simpleText": "This playlist type is unviewable."}}}]}"#
+                .to_owned(),
+            section.replacen(
+                '{',
+                r#"{"alerts": [{"alertRenderer": {"type": "ERROR"}}], "#,
+                1,
+            ),
+        ] {
+            let listing = first(&refused, seen()).unwrap();
+            assert!(listing.absent, "{refused}");
+            assert!(listing.observations.is_empty() && listing.next.is_none());
+        }
+        let empty = first(section, seen()).unwrap();
+        assert!(!empty.absent && empty.observations.is_empty());
         for body in [
             "{}",
             "<html>",
             r#"{"alerts": [{"alertRenderer": {"type": "INFO"}}]}"#,
+            r#"{"alerts": [{"alertWithButtonRenderer": {"type": "INFO"}}]}"#,
         ] {
             assert!(first(body, seen()).is_err(), "{body}");
         }
-        let unknown = include_str!("fixtures/members.json")
-            .replace("\"playlistVideoRenderer\"", "\"lockupViewModel\"");
-        assert!(
-            first(&unknown, seen())
-                .unwrap_err()
-                .contains("lockupViewModel")
-        );
-        assert!(
-            first(
-                &include_str!("fixtures/members.json").replace("mem-recent1", ""),
-                seen()
-            )
-            .is_err()
-        );
+        for (body, kind) in [
+            (
+                include_str!("fixtures/members.json"),
+                "\"playlistVideoRenderer\"",
+            ),
+            (lockup, "\"lockupViewModel\""),
+        ] {
+            let unknown = body.replace(kind, "\"gridVideoRenderer\"");
+            assert!(
+                first(&unknown, seen())
+                    .unwrap_err()
+                    .contains("gridVideoRenderer")
+            );
+            assert!(first(&body.replace("mem-recent1", ""), seen()).is_err());
+        }
     }
 
     #[test]

@@ -367,16 +367,7 @@ fn list_members(
             .as_ref()
             .is_none_or(|taken| taken.contains(source))
     }) {
-        if let Err(error) = signed_in.list(
-            channel,
-            source,
-            &library.archive,
-            &library.workspace,
-            Timestamp::now,
-            |_| {},
-        ) {
-            eprintln!("members_scan: {error}");
-        }
+        crate::channels::list_members(signed_in, library, channel, source, |_| {});
     }
 }
 
@@ -434,6 +425,7 @@ pub async fn remove_batch(
 
 #[cfg(test)]
 mod tests {
+    use fermata_core::diagnostics::{Event, PollOutcome, Source};
     use fermata_core::youtube::account::SignedOut;
 
     use super::*;
@@ -471,8 +463,23 @@ mod tests {
         list_members(&library, &signed_out, summary.id, &Condition::default());
         assert_eq!(known(&library), 0);
 
-        list_members(&library, &signed_in, summary.id, &Condition::default());
+        let logged = crate::diagnostics::capture(|| {
+            list_members(&library, &signed_in, summary.id, &Condition::default());
+        });
         assert_eq!(known(&library), MEMBERS_ONLY.len());
+        // Each page logs as the members listing.
+        let polls: Vec<_> = logged
+            .iter()
+            .filter_map(|event| match event {
+                Event::Poll(poll) => Some((poll.source, poll.outcome, poll.requests)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            polls,
+            [(Source::MembersScan, PollOutcome::Ok, 1); 2],
+            "{logged:?}"
+        );
         let (batch, _) = rules::start_batch(
             &lock(&library.archive),
             &mut lock(&library.workspace),
