@@ -4,8 +4,8 @@ use std::time::Duration;
 use fermata_core::archive::{ChannelId, ItemId, Published, SourceId};
 use fermata_core::diagnostics::{Item, Live, PollOutcome, Source};
 use fermata_core::discovery::{Class, Recorded};
-use fermata_core::monitor::{self, Ran, Task};
-use fermata_core::youtube::catalog::{Broadcast, Error, Page, Request, Sighted, Throttled};
+use fermata_core::monitor::{self, Ran, Sweep, Task};
+use fermata_core::youtube::catalog::{Broadcast, Error, Feed, Page, Request, Sighted, Throttled};
 
 use super::*;
 
@@ -234,11 +234,11 @@ fn a_feed_poll_logs_publication_times_and_no_live_state() {
     let page = Page {
         observed: 15,
         sightings: vec![seen],
-        feed: true,
+        feed: Some(Feed::Uploads),
         ..Page::default()
     };
     let events = events::poll_events(
-        &ran(monitor::Poll::Feed, Some(page)),
+        &ran(monitor::Poll::Feed(Feed::Uploads), Some(page)),
         None,
         monitor::Mode::Foreground,
         at("2026-12-01T00:00:00Z"),
@@ -257,11 +257,12 @@ fn a_limited_poll_logs_its_status_and_backoff() {
     let error = Error::Transport {
         request: Request::Rss {
             channel: "UC0000000000000000000001".into(),
+            feed: Feed::Uploads,
         },
         source: Box::new(Throttled(429)),
     };
     let events = events::poll_events(
-        &ran(monitor::Poll::Feed, None),
+        &ran(monitor::Poll::Feed(Feed::Uploads), None),
         Some(&error),
         monitor::Mode::Foreground,
         at("2026-12-01T00:00:00Z"),
@@ -275,4 +276,37 @@ fn a_limited_poll_logs_its_status_and_backoff() {
         (PollOutcome::Throttled, Some(429), Some(until))
     );
     assert_eq!(events.len(), 1);
+}
+
+#[test]
+fn a_missing_members_feed_logs_as_absent_and_not_as_a_failure() {
+    let start = at("2026-12-01T00:00:00Z");
+    let poll = |ran: &Ran| {
+        let events = events::poll_events(ran, None, monitor::Mode::Tray, start, None);
+        let Event::Poll(poll) = &events[0] else {
+            panic!("{events:?}");
+        };
+        (poll.source, poll.outcome, poll.status)
+    };
+    let polled = ran(monitor::Poll::Feed(Feed::Members), None);
+    assert_eq!(
+        poll(&polled),
+        (Source::RssMembers, PollOutcome::Absent, Some(404))
+    );
+    let swept = Ran {
+        task: Task::Sweep {
+            source: polled.task.source().clone(),
+            sweep: Sweep::Recent,
+        },
+        page: Some(Page {
+            feed: Some(Feed::Members),
+            absent: true,
+            ..Page::default()
+        }),
+        ..polled
+    };
+    assert_eq!(
+        poll(&swept),
+        (Source::RecentScan, PollOutcome::Absent, Some(404))
+    );
 }

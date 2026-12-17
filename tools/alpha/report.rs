@@ -62,6 +62,8 @@ pub struct Requests {
     pub throttled: BTreeMap<String, u64>,
     /// Saves that met a bot check.
     pub bot_checks: u64,
+    /// Members feed requests that found none, as for a channel without a membership program.
+    pub members_absent: u64,
     pub backed_off_minutes: i64,
 }
 
@@ -224,6 +226,9 @@ pub fn report(inputs: &Inputs) -> Report {
                         .status
                         .map_or("none".to_owned(), |code| code.to_string());
                     *report.requests.throttled.entry(status).or_default() += 1;
+                }
+                if poll.outcome == PollOutcome::Absent {
+                    report.requests.members_absent += 1;
                 }
                 if let Some(until) = poll.backoff_until {
                     backoffs.push((poll.start, until));
@@ -527,14 +532,15 @@ pub fn text(report: &Report) -> String {
         .map(|(status, n)| format!("{status}={n}"))
         .collect();
     line(format!(
-        "throttled polls: {}; bot checks in saves: {}; backed off {} min",
+        "throttled polls: {}; bot checks in saves: {}; backed off {} min; no members feed: {}",
         if throttled.is_empty() {
             "0".to_owned()
         } else {
             throttled.join(" ")
         },
         report.requests.bot_checks,
-        report.requests.backed_off_minutes
+        report.requests.backed_off_minutes,
+        report.requests.members_absent
     ));
 
     line("\n## Live detection".into());

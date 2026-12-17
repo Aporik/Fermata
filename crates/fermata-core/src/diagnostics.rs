@@ -67,6 +67,8 @@ pub enum Source {
     RssMembers,
     RecentScan,
     FullScan,
+    /// The members-only listing that needs the signed-in session.
+    MembersScan,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -90,6 +92,8 @@ pub enum PollOutcome {
     Parse,
     /// The Archive or the Workspace failed to save what it listed.
     Storage,
+    /// The members feed answered HTTP 404, as it does for a channel without a membership program.
+    Absent,
 }
 
 /// One background request to a channel: a poll, or one page of a sweep.

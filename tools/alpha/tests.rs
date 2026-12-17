@@ -110,7 +110,7 @@ fn the_report_answers_each_alpha_question_from_the_fixture_log() {
     let (workspaces, root, id) = fixture(folder.path());
     let now = "2026-12-11T00:00:00Z".parse().unwrap();
     let inputs = read(&workspaces, &root, id, 2, now).unwrap();
-    assert_eq!((inputs.lines.len(), inputs.unreadable), (28, 2));
+    assert_eq!((inputs.lines.len(), inputs.unreadable), (29, 2));
     let report = report::report(&inputs);
 
     let day = &report.requests.by_day["2026-12-10"];
@@ -119,6 +119,7 @@ fn the_report_answers_each_alpha_question_from_the_fixture_log() {
         ("live_tab/tray", 1),
         ("recent_scan/tray", 1),
         ("rss/foreground", 1),
+        ("rss_members/foreground", 1),
         ("rss/tray", 2),
     ]
     .into_iter()
@@ -130,6 +131,8 @@ fn the_report_answers_each_alpha_question_from_the_fixture_log() {
     assert!((report.requests.mean_hour["tray"] - 2.0).abs() < f64::EPSILON);
     assert_eq!(report.requests.throttled["429"], 1);
     assert_eq!(report.requests.backed_off_minutes, 15);
+    // A channel without a membership program, which is no failure and no idle poll.
+    assert_eq!(report.requests.members_absent, 1);
 
     // Seen live at 12:04 in the foreground, three minutes after it started.
     assert_eq!(report.live.delay["foreground"], stats(&[180]));

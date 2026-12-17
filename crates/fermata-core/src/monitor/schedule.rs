@@ -333,7 +333,8 @@ impl Schedule {
             Task::Poll { source, poll } => {
                 self.watches.get(source).map_or(now, |watch| match poll {
                     Poll::Live => watch.live,
-                    Poll::Feed => watch.feed,
+                    Poll::Feed(Feed::Uploads) => watch.feed,
+                    Poll::Feed(Feed::Members) => watch.members,
                 })
             }
             Task::Sweep { .. } => self.sweep_waits.unwrap_or(now),

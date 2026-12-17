@@ -6,7 +6,7 @@ use fermata_core::diagnostics::{
 };
 use fermata_core::monitor::{self, Ran, Sweep, Task};
 use fermata_core::queue;
-use fermata_core::youtube::catalog::{Broadcast, Error};
+use fermata_core::youtube::catalog::{Broadcast, Error, Feed};
 use jiff::Timestamp;
 
 use super::emit;
@@ -37,9 +37,13 @@ pub(super) fn poll_events(
             ..
         } => Source::LiveTab,
         Task::Poll {
-            poll: monitor::Poll::Feed,
+            poll: monitor::Poll::Feed(Feed::Uploads),
             ..
         } => Source::Rss,
+        Task::Poll {
+            poll: monitor::Poll::Feed(Feed::Members),
+            ..
+        } => Source::RssMembers,
         Task::Sweep {
             sweep: Sweep::Recent,
             ..
@@ -60,6 +64,11 @@ pub(super) fn poll_events(
         ),
         // A sweep goes on with the tabs after its feed failed.
         (None, Some(page)) if page.feed_error.is_some() => (PollOutcome::Network, None),
+        (None, Some(page)) if page.absent => (PollOutcome::Absent, Some(404)),
+        // The poll took a missing members feed for its answer.
+        (None, None) if source == Source::RssMembers && ran.requests > 0 => {
+            (PollOutcome::Absent, Some(404))
+        }
         (None, Some(page)) if page.observed > 0 => (PollOutcome::Ok, Some(200)),
         (None, Some(_)) => (PollOutcome::Empty, Some(200)),
         (None, None) => (PollOutcome::Empty, None),
@@ -87,7 +96,7 @@ pub(super) fn poll_events(
             .collect(),
         backoff_until,
     })];
-    let tabs = ran.page.as_ref().is_some_and(|page| !page.feed);
+    let tabs = ran.page.as_ref().is_some_and(|page| page.feed.is_none());
     events.extend(sightings.map(|seen| {
         let recorded = seen.recorded;
         let was_airing = recorded

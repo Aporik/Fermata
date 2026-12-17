@@ -50,8 +50,6 @@ pub struct Ran {
     pub took: Duration,
     /// Requests sent: one, or none when the channel had nothing left to read.
     pub requests: u32,
-    /// What the schedule recorded for the request.
-    pub outcome: Outcome,
     /// What the response added. `None` when it failed, or when the channel has no members feed.
     pub page: Option<Page>,
     /// Items that became new, to announce together: a poll's, or a whole sweep's once it ends.
@@ -198,7 +196,6 @@ impl Monitor {
                 due,
                 took,
                 requests,
-                outcome,
                 page,
                 found,
             }),
