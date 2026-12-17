@@ -626,7 +626,10 @@ impl Promoter<'_> {
             }
         } else {
             let plan = decide(&comparison, candidate, &representative, &parts, prefer);
-            if discards(&plan).iter().any(|id| restored(record, progress, *id)) {
+            if discards(&plan)
+                .iter()
+                .any(|id| restored(record, progress, *id))
+            {
                 Plan::Keep {
                     candidate: candidate.id,
                     map: comparison.map.clone(),
