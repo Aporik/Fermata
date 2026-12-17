@@ -2,6 +2,8 @@ import { createSignal, Errored, For, Loading, Show } from "solid-js";
 import type { ChannelItemView, FeedItem, ItemId } from "../desktop/bindings";
 import { ItemCard } from "../channels/item-card";
 import type { Downloads } from "../downloads/downloads";
+import type { Live } from "../live/live";
+import { LiveReview } from "../live/review";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
@@ -14,6 +16,7 @@ import styles from "./feed-screen.module.css";
 export function FeedScreen(props: {
   items: FeedItem[];
   downloads: Downloads;
+  live: Live;
   thumbnailUrl: (item: ChannelItemView) => string | undefined;
   open: (item: ItemId) => Promise<void>;
   automation: boolean;
@@ -41,6 +44,7 @@ export function FeedScreen(props: {
             </div>
           )}
         </Show>
+        <LiveReview live={props.live} />
         <div class={styles.list}>
           <Errored
             fallback={(error, retry) => (
@@ -80,8 +84,8 @@ export function FeedScreen(props: {
                       <ItemCard
                         item={row().item}
                         channel={{ id: row().channel, name: row().channelName }}
-                        airing={row().airing}
                         downloads={props.downloads}
+                        live={props.live}
                         thumbnailUrl={props.thumbnailUrl}
                         onOpen={open}
                       />

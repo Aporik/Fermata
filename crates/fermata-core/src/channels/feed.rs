@@ -1,11 +1,12 @@
 //! The feed: items that discoveries classed new, across channels.
 
 use std::cmp::Reverse;
+use std::collections::HashMap;
 
 use jiff::Timestamp;
 
 use super::{ChannelError, ChannelItemView, item_view};
-use crate::archive::{Archive, ChannelId, order};
+use crate::archive::{Archive, ChannelId, ItemId, order};
 use crate::discovery::Class;
 use crate::index::Workspace;
 use crate::youtube::catalog::Broadcast;
@@ -16,8 +17,6 @@ use crate::youtube::catalog::Broadcast;
 pub struct FeedItem {
     pub channel: ChannelId,
     pub channel_name: String,
-    /// The stream's state as the last tab listing showed it.
-    pub airing: Option<Airing>,
     pub item: ChannelItemView,
 }
 
@@ -27,6 +26,22 @@ pub struct FeedItem {
 pub enum Airing {
     Live,
     Upcoming,
+}
+
+impl From<Broadcast> for Airing {
+    fn from(broadcast: Broadcast) -> Self {
+        match broadcast {
+            Broadcast::Live => Self::Live,
+            Broadcast::Upcoming { .. } => Self::Upcoming,
+        }
+    }
+}
+
+/// Items that the last tab listing showing them showed as live or upcoming.
+pub fn airings(workspace: &Workspace) -> Result<HashMap<ItemId, Airing>, ChannelError> {
+    Ok((workspace.discoveries()?.into_iter())
+        .filter_map(|discovery| Some((discovery.item, discovery.broadcast?.into())))
+        .collect())
 }
 
 /// Every new item, newest first. An item is as new as the earliest time it can have been
@@ -51,11 +66,7 @@ pub fn feed(archive: &Archive, workspace: &Workspace) -> Result<Vec<FeedItem>, C
                 FeedItem {
                     channel: entry.owner,
                     channel_name: channel.record.name.clone(),
-                    airing: discovery.broadcast.map(|broadcast| match broadcast {
-                        Broadcast::Live => Airing::Live,
-                        Broadcast::Upcoming { .. } => Airing::Upcoming,
-                    }),
-                    item: item_view(entry),
+                    item: item_view(entry, discovery.broadcast.map(Airing::from)),
                 },
             ))
         })

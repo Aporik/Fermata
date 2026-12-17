@@ -7,6 +7,7 @@ import longNames from "../fixtures/long-names.json";
 import { importFixtures } from "../import/fixture";
 import { ImportScreen } from "../import/import-screen";
 import { libraryFixtures } from "../library/fixture";
+import { liveFixture } from "../live/fixture";
 import { LibraryScreen } from "../library/library-screen";
 import { onboardingFixtures } from "../onboarding/fixture";
 import { ytDlpFixture } from "../settings/fixture";
@@ -44,19 +45,24 @@ mount(() => {
   const downloads = downloadsFixture();
   const ytDlpSource = ytDlpFixture();
   const account = accountFixture();
+  const live = liveFixture();
   // The preview has no log folder.
   const openLogs = () => Promise.resolve();
   if (fixture)
     return (
-      <ChannelsApp
-        {...fixture}
-        imports={importFixtures.import()}
-        library={libraryFixtures.library()}
-        downloads={downloads}
-        ytDlpSource={ytDlpSource}
-        account={account}
-        openLogs={openLogs}
-      />
+      <>
+        <ChannelsApp
+          {...fixture}
+          imports={importFixtures.import()}
+          library={libraryFixtures.library()}
+          downloads={downloads}
+          ytDlpSource={ytDlpSource}
+          live={live}
+          account={account}
+          openLogs={openLogs}
+        />
+        <ConfirmDialog />
+      </>
     );
   const onboarding = variant ? onboardingFixtures[variant]?.() : undefined;
   if (onboarding)
@@ -69,6 +75,7 @@ mount(() => {
             library={libraryFixtures.library()}
             downloads={downloads}
             ytDlpSource={ytDlpSource}
+            live={live}
             account={account}
             openLogs={openLogs}
           />

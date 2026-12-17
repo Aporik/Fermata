@@ -17,6 +17,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             media::start_import,
             media::cancel_import,
             media::open_item,
+            media::open_version,
             library::search_library,
             library::reveal_item,
             channels::list_channels,

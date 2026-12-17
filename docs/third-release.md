@@ -112,10 +112,10 @@ Waits for P18 and P20. Owns the comparison and promotion. Review with `thermos`.
 
 Waits for P18. Owns live UI. Follows the [design rules](design.md).
 
-- [ ] Show upcoming, live, and recording states in the feed and the channel, with the recording's start delay and gaps.
-- [ ] Show an item's versions, which one is representative, the verdict, excerpts, and `provisional`, with "Settle now".
-- [ ] Show uncertain items as an optional review that lists the reason and both versions with an Open button each.
-- [ ] Settings list `trash/` with its size and let the person restore or empty it.
+- [x] Show upcoming, live, and recording states in the feed and the channel, with the recording's start delay and gaps.
+- [x] Show an item's versions, which one is representative, the verdict, excerpts, and `provisional`, with "Settle now".
+- [x] Show uncertain items as an optional review that lists the reason and both versions with an Open button each.
+- [x] Settings list `trash/` with its size and let the person restore or empty it.
 
 ## R3 acceptance
 

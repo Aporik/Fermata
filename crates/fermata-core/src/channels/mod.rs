@@ -5,7 +5,7 @@ pub mod lookup;
 mod tests;
 pub mod url;
 
-pub use feed::{Airing, FeedItem, feed};
+pub use feed::{Airing, FeedItem, airings, feed};
 pub use image::{detect_image_mime, fetch_youtube_image, url_cache_key};
 pub use lookup::{
     HttpLookup, LookupError, LookupRequest, LookupTransport, ResolvedChannel, resolve_channel,
@@ -111,6 +111,8 @@ pub struct ChannelItemView {
     pub has_media: bool,
     pub missing_media: bool,
     pub has_thumbnail: bool,
+    /// The stream's state as the last tab listing showed it.
+    pub airing: Option<Airing>,
 }
 
 fn name(display_name: &str) -> Result<&str, ChannelError> {
@@ -264,7 +266,10 @@ pub fn channel_detail(
         .filter(|e| e.owner == id)
         .collect();
     archive::order::sort_newest_first(record, &mut entries, |e| &e.record);
-    let items = entries.into_iter().map(item_view).collect();
+    let airings = airings(workspace)?;
+    let items = (entries.into_iter())
+        .map(|entry| item_view(entry, airings.get(&entry.record.id()).copied()))
+        .collect();
     Ok(ChannelDetail {
         id,
         name: record.name.clone(),
@@ -274,7 +279,7 @@ pub fn channel_detail(
     })
 }
 
-pub fn item_view(entry: &ItemEntry) -> ChannelItemView {
+pub fn item_view(entry: &ItemEntry, airing: Option<Airing>) -> ChannelItemView {
     let item = &entry.record;
     ChannelItemView {
         id: item.id(),
@@ -286,6 +291,7 @@ pub fn item_view(entry: &ItemEntry) -> ChannelItemView {
         has_media: !item.versions().is_empty(),
         missing_media: !entry.missing.is_empty(),
         has_thumbnail: local_thumbnail_file(item).is_some() || !item.thumbnails.is_empty(),
+        airing,
     }
 }
 

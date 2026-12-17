@@ -21,6 +21,9 @@ import type { DownloadsSource } from "../downloads/source";
 import { ImportScreen } from "../import/import-screen";
 import type { ImportSource } from "../import/import-source";
 import { LibraryScreen } from "../library/library-screen";
+import { createLive } from "../live/live";
+import type { LiveSource } from "../live/source";
+import { VersionsDialog } from "../live/versions-dialog";
 import { ArchiveConnected } from "../onboarding/connection";
 import type { LibrarySource } from "../library/source";
 import { SettingsScreen } from "../settings/settings-screen";
@@ -92,6 +95,7 @@ export function ChannelsApp(props: {
   downloads: DownloadsSource;
   plans: PlansSource;
   ytDlpSource: YtDlpSource;
+  live: LiveSource;
   account: AccountSource;
   /** Opens the folder of the diagnostic log. */
   openLogs: () => Promise<void>;
@@ -124,7 +128,14 @@ export function ChannelsApp(props: {
     onSaved: () => {
       setSaves((count) => count + 1);
       reload();
+      live.reload();
     },
+    onError: fail,
+  });
+  const live = createLive({
+    source: () => props.live,
+    onRecording: (item) => downloads.forget(item),
+    onEnded: () => reload(),
     onError: fail,
   });
   const ytDlp = createYtDlp({ source: () => props.ytDlpSource });
@@ -180,6 +191,7 @@ export function ChannelsApp(props: {
     function navigate() {
       setRoute(routeFromHash(props.initialChannel));
       setRegistering(false);
+      live.reload();
     }
     async function launch() {
       await props.channels.subscribeEvents((event) => {
@@ -293,6 +305,7 @@ export function ChannelsApp(props: {
           <FeedScreen
             items={feed()}
             downloads={downloads}
+            live={live}
             thumbnailUrl={(item) => props.channels.thumbnailUrl(item)}
             open={(item) => props.channels.openItem(item)}
             automation={automation()}
@@ -311,7 +324,7 @@ export function ChannelsApp(props: {
           />
         </Show>
         <Show when={route().kind === "settings"}>
-          <SettingsScreen ytDlp={ytDlp} openLogs={props.openLogs} />
+          <SettingsScreen ytDlp={ytDlp} trash={props.live} openLogs={props.openLogs} />
         </Show>
         <Show when={route().kind === "account"}>
           <AccountScreen source={props.account} />
@@ -355,6 +368,7 @@ export function ChannelsApp(props: {
                           <ChannelView
                             source={props.channels}
                             downloads={downloads}
+                            live={live}
                             channel={channel()}
                             scan={scans()[id]}
                             automation={automation()}
@@ -381,6 +395,7 @@ export function ChannelsApp(props: {
           </div>
         </Show>
       </Shell>
+      <VersionsDialog live={live} source={props.live} />
       <Show when={registering()}>
         <RegisterChannelDialog
           source={props.channels}

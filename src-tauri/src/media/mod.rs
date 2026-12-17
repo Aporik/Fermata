@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use fermata_core::MediaKind;
-use fermata_core::archive::{ChannelId, ItemId};
+use fermata_core::archive::{ChannelId, ItemId, VersionId};
 use fermata_core::import::{Batch, EntryId, Found, ImportError, ImportPlan, Status};
 use serde::Serialize;
 use specta::Type;
@@ -51,7 +51,7 @@ pub struct ImportedItem {
     missing: bool,
 }
 
-#[derive(Clone, Copy, Serialize, Type)]
+#[derive(Clone, Copy, Debug, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum Media {
     Video,
@@ -295,7 +295,23 @@ pub fn cancel_import(
 #[tauri::command]
 #[specta::specta]
 pub fn open_item(item: ItemId, opened: State<'_, Opened>) -> Result<(), String> {
-    let library = library(&opened)?;
+    open(&opened, item, None)
+}
+
+/// Opens one version of an item in the default player.
+#[tauri::command]
+#[specta::specta]
+pub fn open_version(
+    item: ItemId,
+    version: VersionId,
+    opened: State<'_, Opened>,
+) -> Result<(), String> {
+    open(&opened, item, Some(version))
+}
+
+/// Opens `version`, or the representative when it is `None`.
+fn open(opened: &Opened, item: ItemId, version: Option<VersionId>) -> Result<(), String> {
+    let library = library(opened)?;
     let file = {
         let archive = lock(&library.archive);
         let entry = archive
@@ -303,10 +319,13 @@ pub fn open_item(item: ItemId, opened: State<'_, Opened>) -> Result<(), String> 
             .items
             .get(&item)
             .ok_or("the item is not in the Archive")?;
-        let version = entry
-            .record
-            .representative()
-            .ok_or("the item has no media")?;
+        let record = &entry.record;
+        let version = match version {
+            None => record.representative().ok_or("the item has no media")?,
+            Some(id) => (record.versions().iter())
+                .find(|version| version.id == id)
+                .ok_or("the item does not list this version")?,
+        };
         archive.root().join(&entry.folder).join(version.file_name())
     };
     tauri_plugin_opener::open_path(file, None::<&str>).map_err(|error| error.to_string())

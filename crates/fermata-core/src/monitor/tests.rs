@@ -672,7 +672,7 @@ fn the_feed_lists_new_items_newest_first_across_their_dates() {
     let feed = channels::feed(&lock(&harness.archive), &lock(&harness.workspace)).unwrap();
     let rows: Vec<_> = feed
         .iter()
-        .map(|row| (row.item.title.as_str(), row.airing))
+        .map(|row| (row.item.title.as_str(), row.item.airing))
         .collect();
     // The undated live stream counts from when a poll first listed it, just after the first hour.
     assert_eq!(
@@ -684,6 +684,21 @@ fn the_feed_lists_new_items_newest_first_across_their_dates() {
         ]
     );
     assert!(feed.iter().all(|row| row.channel_name == "Fake"));
+
+    // The channel shows the same state as the feed.
+    let detail = channels::channel_detail(
+        &lock(&harness.archive),
+        &lock(&harness.workspace),
+        feed[0].channel,
+    )
+    .unwrap();
+    let airing = |title: &str| {
+        (detail.items.iter())
+            .find(|item| item.title == title)
+            .map(|item| item.airing)
+    };
+    assert_eq!(airing("surprise"), Some(Some(channels::Airing::Live)));
+    assert_eq!(airing("older"), Some(None));
 }
 
 #[test]
