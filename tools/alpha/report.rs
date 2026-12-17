@@ -392,6 +392,7 @@ pub fn report(inputs: &Inputs) -> Report {
                     RecordingEvent::Provisional
                     | RecordingEvent::Part { .. }
                     | RecordingEvent::PartEnd { .. }
+                    | RecordingEvent::Unplaced { .. }
                     | RecordingEvent::HandOff { .. } => {}
                 }
             }

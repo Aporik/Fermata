@@ -65,6 +65,7 @@ const FIELDS: &[&str] = &[
     "manual",
     "tag",
     "from",
+    "measured",
     "to",
     // notify
     "items",
@@ -263,6 +264,10 @@ fn samples() -> Vec<Event> {
             from: 700.0,
             to: 722.0,
         }),
+        recording(RecordingEvent::Unplaced {
+            part: 2,
+            measured: 3.0,
+        }),
         recording(RecordingEvent::End {
             ended: RecordingEnd::PostLive,
             parts: 2,
@@ -368,6 +373,7 @@ fn shape(event: &Event) -> &'static str {
             RecordingEvent::Part { .. } => "recording.part",
             RecordingEvent::PartEnd { .. } => "recording.part_end",
             RecordingEvent::Gap { .. } => "recording.gap",
+            RecordingEvent::Unplaced { .. } => "recording.unplaced",
             RecordingEvent::End { .. } => "recording.end",
             RecordingEvent::Finalized { .. } => "recording.finalized",
             RecordingEvent::Missed => "recording.missed",

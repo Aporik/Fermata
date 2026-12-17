@@ -12,6 +12,8 @@
 //!   post-live replay or the VOD.
 //! - Clock: the HLS media sequence is 0 at the stream's actual start, and each segment lasts the
 //!   playlist's target duration, so a segment starts at `sequence × target` broadcast seconds.
+//!   A place that had [not aired yet](not_yet_aired), or that shows the sequence
+//!   [restarted](renumbered) on the same video ID, is dropped for the wall clock's estimate.
 //! - Reconnects: one on the same video ID is a new part with its own span. A new video ID is a
 //!   separate item, which the catalog already makes it.
 
@@ -111,6 +113,37 @@ pub(super) fn measured_at(
     by_sequence.or(start.filter(|start| start.is_finite() && *start >= 0.0))
 }
 
+/// The segment length to count with when the probe did not give one and a reach must not fall
+/// short: the longest that YouTube serves.
+const LONGEST_SEGMENT: f64 = 5.0;
+
+/// Whether a part's measured place, `at` broadcast seconds, is after the wall clock's time since
+/// the stream started, where nothing had aired yet. `tolerance` allows for latency and clock
+/// error. This computer's clock may be the wrong one, so it says nothing about later parts.
+pub(super) fn not_yet_aired(at: f64, wall: Option<f64>, tolerance: f64) -> bool {
+    wall.is_some_and(|wall| at > wall + tolerance)
+}
+
+/// Whether the media sequence started again: a part's measured place, `at` broadcast seconds, is
+/// before what an earlier part received, `before`, less the reach of a reconnect from playlist
+/// index `index`. Media sequences only grow on one stream, so this holds even after the encoder
+/// paused, and later parts count from the new start too.
+pub(super) fn renumbered(
+    at: f64,
+    index: i64,
+    segment: Option<f64>,
+    before: Option<f64>,
+    tolerance: f64,
+) -> bool {
+    #[expect(clippy::cast_precision_loss, reason = "a playlist is far shorter")]
+    let reach = (index < 0).then(|| {
+        index.unsigned_abs() as f64 * segment.filter(|s| *s > 0.0).unwrap_or(LONGEST_SEGMENT)
+    });
+    before
+        .zip(reach)
+        .is_some_and(|(before, reach)| at < before - reach - tolerance)
+}
+
 /// The media sequence of a segment URL: YouTube's `/sq/<n>/`, or else the number that ends its
 /// file name. `None` for a playlist.
 pub(super) fn sequence(url: &str) -> Option<u64> {
@@ -191,6 +224,25 @@ mod tests {
             Some(900.0)
         );
         assert_eq!(broadcast_at(None, None, None, at(900), None), None);
+    }
+
+    #[test]
+    fn a_place_after_the_wall_clock_had_not_aired() {
+        // ffmpeg's `start:` far past the time since the stream started.
+        assert!(not_yet_aired(36_000.0, Some(700.0), 5.0));
+        // The wall clock runs ahead after an encoder pause, which is no contradiction.
+        assert!(!not_yet_aired(590.0, Some(900.0), 5.0));
+        assert!(!not_yet_aired(36_000.0, None, 5.0));
+    }
+
+    #[test]
+    fn a_place_before_the_reach_of_a_reconnect_was_renumbered() {
+        // A reconnect 20 segments back after 600 seconds received lands near 580.
+        assert!(!renumbered(585.0, -20, Some(1.0), Some(600.0), 5.0));
+        assert!(renumbered(3.0, -20, Some(1.0), Some(600.0), 5.0));
+        // A first part from the window start, and a part with nothing to check against.
+        assert!(!renumbered(0.0, 0, Some(1.0), None, 5.0));
+        assert!(!renumbered(3.0, -20, None, None, 5.0));
     }
 
     #[test]
