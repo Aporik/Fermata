@@ -4,17 +4,7 @@ Draft. Ship posts and playlists: keep channel posts with their images and every 
 
 Phases favor speed over finished intermediate states, as in R2 and R3. Only R4 must meet the [roadmap evidence](roadmap.md), checked once in [R4 acceptance](#r4-acceptance). Keep every check that protects Archive data. Every Workspace schema change ships with its migration from schema 7.
 
-## Proposed decisions
-
-These change the Archive layout, retention, or what Fermata saves. Each moves to its roadmap row once the user approves it.
-
-1. **One entry point.** Posts and playlists are conditions in the channel's download dialog, beside videos, Shorts, and live. Nothing is read or saved until a condition asks for it. Approved for playlists.
-2. **Other channels' videos.** Saving a video whose uploader is not in the Archive adds that uploader as a channel without a subscription, as an import does. The video then has one owner and one identity, and subscribing later moves nothing. Approved.
-3. **Posts.** Reading a post saves it with its images. An automatic condition that takes posts reads the Posts tab every 6 hours, and a one-time one reads all of it once.
-4. **Posts tab.** The channel always shows its Posts tab. Without saved posts, it holds one button that opens the download dialog with posts chosen. Showing the tab sends no request.
-5. **Post layout.** `channels/<folder>/posts/<post-id>/post.json`, with its images beside it and replaced records in `history/`, as items have. `<post-id>` is a permanent Fermata ID, and `post.json` holds YouTube's ID. Every observed body and image is kept, also after the post disappears upstream.
-6. **Playlist layout.** `playlists/<name> [<playlist-id>]/playlist.json` in the Archive root. A playlist belongs to no channel folder, since its videos have several owners and its publisher may not be in the Archive.
-7. **Playlist order.** Keep only the current order. An entry that leaves the playlist stays in the record as removed, with its title and when it was last seen. Earlier orders are not kept.
+The `Layout`, `Retention`, and `Attachments` rows hold the decisions on where posts and playlists live, what is kept, and how conditions turn them on.
 
 ## Evidence
 
@@ -65,7 +55,7 @@ Waits for nothing. Report before P25 and P26 fix their readers.
 
 ## P24 · Records
 
-Waits for approval of the proposed decisions. Owns `crates/fermata-core/src/archive/` and the Workspace schema. Review with `thermos`.
+Waits for nothing. Owns `crates/fermata-core/src/archive/` and the Workspace schema. Review with `thermos`.
 
 - [ ] Write, scan, and index `post.json` with its history, and `playlist.json`. Report damage and duplicates as for items.
 - [ ] Migrate the Workspace from schema 7 without reading the Archive twice.
