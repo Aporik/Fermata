@@ -217,23 +217,7 @@ pub fn record(
 ) -> io::Result<Ended> {
     let existing = part::list(&target.folder)?;
     let mut number = existing.last().map_or(1, |last| last.number + 1);
-    let mut last = existing
-        .iter()
-        .rev()
-        .find(|part| part.size > 0)
-        .map(|part| {
-            let growth = part
-                .media
-                .as_ref()
-                .and_then(|media| fs::metadata(media).ok())
-                .and_then(|metadata| metadata.modified().ok())
-                .and_then(|modified| Timestamp::try_from(modified).ok())
-                .unwrap_or_else(Timestamp::now);
-            Received {
-                until: until(&part.record),
-                growth,
-            }
-        });
+    let mut last = resumed(&existing);
     let mut airing = target.airing.clone();
     // Reconnects in a row that brought nothing new, which space out the next ones.
     let mut quiet = 0;
@@ -254,7 +238,10 @@ pub fn record(
         if done.bytes > 0 {
             let before = last.as_ref().and_then(|received| received.until);
             let after = until(&done.record);
-            if let (Some(from), Some(to)) = (before, done.record.broadcast_at())
+            // The first part of a recording that starts after the broadcast did, as one past a
+            // DVR window or at the live edge, misses the start.
+            let from = if last.is_none() { Some(0.0) } else { before };
+            if let (Some(from), Some(to)) = (from, done.record.broadcast_at())
                 && to > from + 0.5
             {
                 observe(Event::Gap { from, to });
@@ -342,6 +329,33 @@ fn decide(
             Status::Upcoming { .. } | Status::Unknown(_) => return Decision::Reconnect(None),
         }
     }
+}
+
+/// What the parts that an earlier run left received: the furthest end among them, since the
+/// last part can be a repeat that a reconnect cut short.
+fn resumed(existing: &[part::Part]) -> Option<Received> {
+    let mut received: Option<Received> = None;
+    for part in existing.iter().filter(|part| part.size > 0) {
+        let growth = part
+            .media
+            .as_ref()
+            .and_then(|media| fs::metadata(media).ok())
+            .and_then(|metadata| metadata.modified().ok())
+            .and_then(|modified| Timestamp::try_from(modified).ok())
+            .unwrap_or_else(Timestamp::now);
+        let until = until(&part.record);
+        received = Some(match received {
+            Some(before) => Received {
+                until: match (before.until, until) {
+                    (Some(a), Some(b)) => Some(a.max(b)),
+                    (a, b) => a.or(b),
+                },
+                growth: before.growth.max(growth),
+            },
+            None => Received { until, growth },
+        });
+    }
+    received
 }
 
 /// Broadcast seconds where a part's received media ends.
@@ -481,4 +495,37 @@ fn run_part(
         observe(Event::Broadcast { part: number, at });
     }
     finish(record, end, grew, observe)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn part(dir: &std::path::Path, number: u32, sequence: u64, received: f64) -> part::Part {
+        let media = dir.join(format!("{number:03}.ts"));
+        fs::write(&media, b"ts").unwrap();
+        part::Part {
+            number,
+            record: Record {
+                video: "v".into(),
+                began: Some(Timestamp::now()),
+                segment: Some(2.0),
+                first_sequence: Some(sequence),
+                received: Some(received),
+                ..Record::default()
+            },
+            media: Some(media),
+            size: 2,
+        }
+    }
+
+    #[test]
+    fn a_relaunch_resumes_after_the_furthest_part_not_the_last() {
+        let dir = tempfile::tempdir().unwrap();
+        // Part 2 repeats the start of part 1, cut short by a second outage.
+        let parts = [part(dir.path(), 1, 0, 100.0), part(dir.path(), 2, 10, 20.0)];
+        let received = resumed(&parts).unwrap();
+        assert_eq!(received.until, Some(100.0));
+        assert!(resumed(&[]).is_none());
+    }
 }

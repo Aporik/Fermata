@@ -424,6 +424,29 @@ fn a_late_start_without_dvr_records_from_the_live_edge() {
     assert_eq!(spans[0].broadcast.fract(), 0.0);
 }
 
+/// A DVR window shorter than what aired: the first segment's sequence is past 0, and the start
+/// that the window no longer holds is a gap.
+#[test]
+fn a_dvr_window_shorter_than_the_broadcast_records_its_missing_start_as_a_gap() {
+    let fixture = Fixture::new();
+    let item = fixture.item("window");
+    let stream = fixture.stream("window", 40, Some(4));
+    stream.wait_for(10.0);
+    let page = Arc::new(Page::new(&stream, true));
+    let running = Running::start(&fixture, item, &stream, Arc::clone(&page));
+    running.wait_for_part(1);
+    stream.wait_for(14.0);
+    stream.set(Mode::Ended);
+    let (ended, seen) = running.join();
+    assert_eq!(ended, Ended::Stream { post_live: true });
+    assert_eq!(starts(&seen), [0]);
+
+    assert_eq!(saved(&fixture.finalize(item)), 1);
+    let spans = fixture.spans(item);
+    assert!(spans[0].broadcast >= 4.0, "{spans:?}");
+    assert_eq!(gaps(&seen), [(0.0, spans[0].broadcast)], "{seen:?}");
+}
+
 #[test]
 fn an_outage_reconnects_with_an_overlapping_backfill() {
     let fixture = Fixture::new();
