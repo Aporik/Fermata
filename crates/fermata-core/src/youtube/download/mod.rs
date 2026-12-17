@@ -533,8 +533,8 @@ impl Downloader {
         }
     }
 
-    /// Adds the full chat replay as a new `live_chat` attachment, unless it has no actions. Returns `false`
-    /// when cancelled.
+    /// Adds the full chat replay as a new `live_chat` attachment, unless it has no actions, then
+    /// reduces the realtime chat to what the replay lacks. Returns `false` when cancelled.
     #[expect(clippy::too_many_arguments, reason = "one save's context")]
     fn save_chat(
         &self,
@@ -564,24 +564,31 @@ impl Downloader {
             return Ok(false);
         }
         report(&Status::Publishing);
-        let mut archive = lock(archive);
-        // Named now, since the item folder can gain a file of the same name during a long fetch.
-        let chat = ChatSource {
-            mode: ChatMode::Replay,
-            view: ChatView::Full,
-            at: Timestamp::now(),
-        };
-        let staged = stage_chat(&archive, id, Some(chat))?;
-        fs::rename(path, staged.0.path()).map_err(io_error(path))?;
-        let _: archive::Saved = archive
-            .update_item(
-                id,
-                None,
-                std::slice::from_ref(&staged.0),
-                &mut lock(workspace),
-                |_| {},
-            )
-            .map_err(DownloadError::Archive)?;
+        {
+            let mut archive = lock(archive);
+            // Named now, since the item folder can gain a file of the same name during a long
+            // fetch.
+            let chat = ChatSource {
+                mode: ChatMode::Replay,
+                view: ChatView::Full,
+                at: Timestamp::now(),
+                gaps: Vec::new(),
+            };
+            let staged = stage_chat(&archive, id, Some(chat))?;
+            fs::rename(path, staged.0.path()).map_err(io_error(path))?;
+            let _: archive::Saved = archive
+                .update_item(
+                    id,
+                    None,
+                    std::slice::from_ref(&staged.0),
+                    &mut lock(workspace),
+                    |_| {},
+                )
+                .map_err(DownloadError::Archive)?;
+        }
+        // The replay is saved either way. A failure keeps the realtime chat whole, which loses
+        // nothing, and a later reduction may still remove what the replay holds.
+        let _: Result<(), chat::live::ReduceError> = chat::live::reduce(archive, workspace, id);
         Ok(true)
     }
 

@@ -39,8 +39,8 @@ use crate::index::{self, Workspace};
 pub(crate) use record::upgrade_item;
 pub use record::{
     ArchiveId, Attachment, AttachmentKind, Channel, ChannelId, ChatMode, ChatSource, ChatView,
-    Download, ImportedFile, Item, ItemId, Live, Origin, Provider, Published, Reason, RecordError,
-    SourceId, Span, Tab, TabOrder, TimeUnit, Trashed, Version, VersionId,
+    Download, Gap, ImportedFile, Item, ItemId, Live, Origin, Provider, Published, Reason,
+    RecordError, SourceId, Span, Tab, TabOrder, TimeUnit, Trashed, Version, VersionId,
 };
 use record::{Marker, Record, parse, serialize};
 pub use scan::{Catalog, ChannelEntry, ItemEntry, Problem, ProblemKind};
@@ -535,6 +535,65 @@ impl Archive {
         let (owner, folder, _, mut item) = self.read_item(id)?;
         edit(&mut item);
         self.save_item(owner, folder, item, media, attachments, workspace)
+    }
+
+    /// Replaces the listed attachment `file` with `replacement`, a staged file of the same name
+    /// and kind, or removes it when `replacement` is `None`. Overwrites or deletes acquired data,
+    /// so only realtime chat that a replay holds calls it.
+    ///
+    /// A replacement moves over the old file before the record is saved, and a removal deletes the
+    /// file after. An interruption leaves the new bytes under the old record, or an unlisted file
+    /// that nothing deletes. After an error, a replacement retries with the same arguments.
+    pub fn replace_attachment(
+        &mut self,
+        id: ItemId,
+        file: &str,
+        replacement: Option<&StagedAttachment>,
+        workspace: &mut Workspace,
+    ) -> Result<Saved> {
+        let (owner, folder, previous, mut record) = self.read_item(id)?;
+        let dir = self.root.join(&folder);
+        let listed = (record.attachments().iter()).position(|attachment| attachment.file == file);
+        match (listed, replacement) {
+            (Some(at), Some(staged))
+                if staged.attachment.file == file
+                    && staged.attachment.kind == record.attachments()[at].kind =>
+            {
+                record.set_attachment(at, staged.attachment.clone());
+            }
+            (Some(at), None) => record.remove_attachment(at),
+            _ => return Err(Error::AttachmentName(file.to_owned())),
+        }
+        record.validate().map_err(|source| Error::InvalidRecord {
+            path: dir.join(Item::FILE),
+            source,
+        })?;
+        let target = dir.join(file);
+        if let Some(staged) = replacement
+            && staged.path.try_exists().at(&staged.path)?
+        {
+            File::options()
+                .write(true)
+                .open(&staged.path)
+                .and_then(|file| file.sync_all())
+                .at(&staged.path)?;
+            publish(&staged.path, &target)?;
+            self.reached(Step::Attachment)?;
+        }
+        self.publish_record(&dir, &record, Some(previous))?;
+        if replacement.is_none() {
+            match fs::remove_file(&target) {
+                Err(error) if error.kind() != ErrorKind::NotFound => return Err(error).at(&target),
+                _ => self.reached(Step::Deleted)?,
+            }
+        }
+        Ok(self.saved_item(owner, folder, record, workspace))
+    }
+
+    /// The folder that holds an item's record, media, and attachments.
+    pub fn item_folder(&self, id: ItemId) -> Result<PathBuf> {
+        let entry = self.catalog.items.get(&id).ok_or(Error::UnknownItem(id))?;
+        Ok(self.root.join(&entry.folder))
     }
 
     /// The item as it is on disk, with its bytes.

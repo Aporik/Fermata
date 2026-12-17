@@ -4,7 +4,7 @@ use serde_json::json;
 use tempfile::TempDir;
 
 use super::*;
-use crate::archive::{Channel, ChatMode, ChatView, Item, SourceId};
+use crate::archive::{Channel, ChatMode, ChatSource, ChatView, Item, SourceId};
 use crate::youtube::Backoff;
 use crate::youtube::account::{Jar, SignedOut};
 use crate::youtube::chat::tests::{
@@ -586,6 +586,76 @@ fn cancelling_the_chat_keeps_the_saved_media() {
     assert_eq!(item.versions().len(), 1);
     assert!(fetched(&item).is_empty());
     assert_eq!(fixture.staging(), Vec::<String>::new());
+}
+
+impl Fixture {
+    /// Lists realtime chat that adds messages with these IDs, as a collection during the stream
+    /// leaves it.
+    fn add_realtime_chat(&self, ids: &[&str]) {
+        let mut lines = String::new();
+        for id in ids {
+            let action = json!({ "addChatItemAction": { "item": {
+                "liveChatTextMessageRenderer": { "id": id, "timestampUsec": "1700000000000000" },
+            }}});
+            let line = json!({
+                "replayChatItemAction": { "actions": [action], "videoOffsetTimeMsec": "0" },
+                "isLive": true,
+            });
+            lines.push_str(&format!("{line}\n"));
+        }
+        let mut archive = lock(&self.archive);
+        let staged = archive
+            .stage_attachment(Attachment {
+                file: "live_chat.realtime.json".into(),
+                kind: AttachmentKind::LiveChat,
+                chat: Some(ChatSource {
+                    mode: ChatMode::Realtime,
+                    view: ChatView::Full,
+                    at: Timestamp::now(),
+                    gaps: vec![archive::Gap { from: 5.0, to: 8.0 }],
+                }),
+            })
+            .unwrap();
+        fs::write(staged.path(), lines).unwrap();
+        let _: archive::Saved = archive
+            .update_item(
+                self.item,
+                None,
+                &[staged],
+                &mut lock(&self.workspace),
+                |_| {},
+            )
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_saved_replay_takes_live_chat_json_and_reduces_the_realtime_chat() {
+    // The replay serves `a` and `b`, but not `deleted`, which only the realtime chat saw.
+    let mut fixture = Fixture::new();
+    fixture.add_realtime_chat(&["a", "deleted", "b"]);
+    fixture.chat(public_replay());
+    let states = fixture.save("unused", Job::Chat, &Cancel::default());
+    assert!(states.last().unwrap().starts_with("Done"), "{states:?}");
+    let item = fixture.record();
+    let files: Vec<_> = kinds(&item).into_iter().map(|(file, _)| file).collect();
+    assert_eq!(files, ["live_chat.realtime.json", "live_chat.json"]);
+    let kept = fs::read_to_string(fixture.item_dir().join("live_chat.realtime.json")).unwrap();
+    assert_eq!(kept.lines().count(), 1);
+    assert!(kept.contains("\"deleted\""), "{kept}");
+
+    // A replay that holds every realtime message replaces it.
+    let mut fixture = Fixture::new();
+    fixture.add_realtime_chat(&["b", "a"]);
+    fixture.chat(public_replay());
+    let states = fixture.save("unused", Job::Chat, &Cancel::default());
+    assert!(states.last().unwrap().starts_with("Done"), "{states:?}");
+    let files: Vec<_> = kinds(&fixture.record())
+        .into_iter()
+        .map(|(file, _)| file)
+        .collect();
+    assert_eq!(files, ["live_chat.json"]);
+    assert!(!fixture.item_dir().join("live_chat.realtime.json").exists());
 }
 
 #[test]

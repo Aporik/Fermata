@@ -53,6 +53,8 @@ fn key(request: &Request) -> String {
         Request::Watch { .. } => "watch".to_owned(),
         Request::Replay { continuation, .. } => continuation.clone(),
         Request::Popout { continuation } => format!("popout {continuation}"),
+        Request::LivePopout { .. } => "live popout".to_owned(),
+        Request::Live { continuation } => format!("live {continuation}"),
     }
 }
 

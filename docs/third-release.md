@@ -67,9 +67,9 @@ Waits for P17. Owns a new `src-tauri/src/live/` and live jobs. Follows the `Moni
 
 Waits for P17. Owns live chat collection during the stream. Follows the `Attachments` row.
 
-- [ ] Collect chat while the stream runs, with the signed-in transport for members-only and age-gated streams. Write it in the replay chat format, and record gaps with their broadcast-time ranges.
-- [ ] When the replay chat arrives, keep the replay as `live_chat.json` and discard the realtime chat only when every realtime message ID appears in the replay. Otherwise keep the realtime messages the replay lacks.
-- [ ] Unit check with recorded chat fixtures: an outage, a stream that ends private, and a replay missing messages.
+- [x] [Collect chat while the stream runs](../crates/fermata-core/src/youtube/chat/live/mod.rs), with the signed-in transport for members-only and age-gated streams. Write it in the replay chat format, and record gaps with their broadcast-time ranges. P18 calls `Collector::start`, then `finish` or `stop`, and logs each `Polled` as an event.
+- [x] When the replay chat arrives, keep the replay as `live_chat.json` and [discard the realtime chat](../crates/fermata-core/src/youtube/chat/live/merge.rs) only when every realtime message ID appears in the replay. Otherwise keep the realtime messages the replay lacks.
+- [x] [Unit check with synthesized chat fixtures](../crates/fermata-core/src/youtube/chat/live/tests.rs): an outage, a stream that ends private, a replay missing messages, a message served again across a reconnect, a restart, and members-only chat on a faked signed-in transport.
 
 ## P20 · Versions and trash
 

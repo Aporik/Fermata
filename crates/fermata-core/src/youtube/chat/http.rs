@@ -9,6 +9,8 @@ const WATCH: &str = "https://www.youtube.com/watch";
 const REPLAY: &str =
     "https://www.youtube.com/youtubei/v1/live_chat/get_live_chat_replay?prettyPrint=false";
 const POPOUT: &str = "https://www.youtube.com/live_chat_replay";
+const LIVE_POPOUT: &str = "https://www.youtube.com/live_chat";
+const LIVE: &str = "https://www.youtube.com/youtubei/v1/live_chat/get_live_chat?prettyPrint=false";
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
     (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
 /// A popout page embeds its first page of chat.
@@ -72,15 +74,22 @@ impl Transport for Http {
                 .content_type("application/json")
                 .send(
                     json!({
-                        "context": { "client": {
-                            "clientName": CLIENT, "clientVersion": CLIENT_VERSION,
-                            "hl": "en", "gl": "US", "timeZone": "UTC", "utcOffsetMinutes": 0,
-                        }},
+                        "context": context(),
                         "continuation": continuation,
                         "currentPlayerState": { "playerOffsetMs": offset_ms.to_string() },
                     })
                     .to_string(),
                 ),
+            Request::LivePopout { video } => self
+                .headers(self.agent.get(LIVE_POPOUT))?
+                .query("v", video)
+                .query("is_popout", "1")
+                .query("hl", "en")
+                .call(),
+            Request::Live { continuation } => self
+                .headers(self.agent.post(LIVE))?
+                .content_type("application/json")
+                .send(json!({ "context": context(), "continuation": continuation }).to_string()),
             Request::Popout { continuation } => self
                 .headers(self.agent.get(POPOUT))?
                 .query("continuation", continuation)
@@ -99,6 +108,13 @@ impl Transport for Http {
             .read_to_string()
             .map_err(|error| TransportError::Network(error.into()))
     }
+}
+
+fn context() -> serde_json::Value {
+    json!({ "client": {
+        "clientName": CLIENT, "clientVersion": CLIENT_VERSION,
+        "hl": "en", "gl": "US", "timeZone": "UTC", "utcOffsetMinutes": 0,
+    }})
 }
 
 fn headers<B>(request: RequestBuilder<B>) -> RequestBuilder<B> {

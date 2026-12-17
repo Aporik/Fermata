@@ -8,8 +8,11 @@
 //!
 //! [`Http`] sends signed out. [`Http::signed_in`] signs every request as the account, and
 //! [`Backed`] holds those requests back while the signed-in context backs off.
+//!
+//! [`live`] collects the chat of a stream while it runs, and reduces it to what a replay lacks.
 
 mod http;
+pub mod live;
 mod page;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -42,6 +45,10 @@ pub enum Request {
     },
     /// The popout chat page, which embeds its first page and the view menu.
     Popout { continuation: String },
+    /// The popout chat page of a live stream, with its Top chat and the view menu.
+    LivePopout { video: String },
+    /// One response of `get_live_chat`.
+    Live { continuation: String },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -433,7 +440,7 @@ fn open_full_view(
 
 /// Accepts a page whose menu selects the view named `title`.
 fn opened(page: page::Page, title: &str) -> Result<page::Page, Error> {
-    if page::shows(&page, title) {
+    if page::shows(&page.views, title) {
         Ok(page)
     } else {
         Err(Error::failed(
@@ -455,6 +462,8 @@ fn classify(request: &Request, error: &TransportError, signed_in: bool) -> Error
         Request::Watch { .. } => "watch page",
         Request::Replay { .. } => "replay page",
         Request::Popout { .. } => "popout page",
+        Request::LivePopout { .. } => "live chat page",
+        Request::Live { .. } => "live chat",
     };
     Error::failed(failure, format!("{what}: {error}"))
 }

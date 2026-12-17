@@ -130,6 +130,7 @@ pub(super) fn poll_events(
             .map(|seen| seen.item)
             .collect(),
         backoff_until: ran.backoff_until,
+        item: None,
     })];
     // The members listing shows no broadcast state either.
     let tabs =
