@@ -282,6 +282,21 @@ impl Item {
         &self.attachments
     }
 
+    /// Replaces how Fermata fetched the listed `live_chat` attachment `file`. Returns whether it
+    /// is listed.
+    #[must_use]
+    pub fn set_chat(&mut self, file: &str, chat: ChatSource) -> bool {
+        match (self.attachments.iter_mut()).find(|attachment| {
+            attachment.file == file && attachment.kind == AttachmentKind::LiveChat
+        }) {
+            Some(attachment) => {
+                attachment.chat = Some(chat);
+                true
+            }
+            None => false,
+        }
+    }
+
     pub fn downloads(&self) -> &[Download] {
         &self.downloads
     }
@@ -341,6 +356,14 @@ impl Item {
         self.imports.retain(|import| import.version != id);
         self.downloads.retain(|download| download.version != id);
         self.trash.len() != before
+    }
+
+    pub(super) fn remove_attachment(&mut self, at: usize) {
+        self.attachments.remove(at);
+    }
+
+    pub(super) fn set_attachment(&mut self, at: usize, attachment: Attachment) {
+        self.attachments[at] = attachment;
     }
 
     pub(super) fn add_attachment(&mut self, attachment: &Attachment) {
@@ -414,7 +437,7 @@ impl Published {
 }
 
 /// A file kept beside `item.json`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Attachment {
     /// Name in the item folder.
@@ -426,14 +449,19 @@ pub struct Attachment {
     pub chat: Option<ChatSource>,
 }
 
-/// A chat file that Fermata fetched, which is always complete.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// A chat file that Fermata fetched. A replay is always complete.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChatSource {
     pub mode: ChatMode,
     pub view: ChatView,
-    /// When the last page arrived, in UTC.
+    /// When the last page of a replay arrived, or when a realtime collection last saved the item,
+    /// in UTC.
     pub at: Timestamp,
+    /// Broadcast-time ranges that a realtime collection may have missed, ascending without
+    /// overlap. Only realtime chat has them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gaps: Vec<Gap>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -441,6 +469,33 @@ pub struct ChatSource {
 pub enum ChatMode {
     /// Fetched after the broadcast ended.
     Replay,
+    /// Collected while the broadcast ran.
+    Realtime,
+}
+
+/// A range of the broadcast clock, in seconds since the stream's actual start.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Gap {
+    pub from: f64,
+    pub to: f64,
+}
+
+impl Gap {
+    fn is_valid_list(gaps: &[Self]) -> bool {
+        let mut end = f64::NEG_INFINITY;
+        gaps.iter().all(|gap| {
+            let valid = gap.from.is_finite() && gap.to.is_finite() && gap.from >= end;
+            end = gap.to;
+            valid && gap.to > gap.from
+        })
+    }
+}
+
+impl ChatSource {
+    fn is_valid(&self) -> bool {
+        Gap::is_valid_list(&self.gaps) && (self.gaps.is_empty() || self.mode == ChatMode::Realtime)
+    }
 }
 
 /// Which chat view YouTube served.
@@ -815,7 +870,9 @@ impl Record for Item {
             .collect();
         let valid = names.iter().all(|name| Attachment::is_valid_name(name))
             && self.attachments.iter().all(|attachment| {
-                attachment.chat.is_none() || attachment.kind == AttachmentKind::LiveChat
+                attachment.chat.as_ref().is_none_or(|chat| {
+                    attachment.kind == AttachmentKind::LiveChat && chat.is_valid()
+                })
             });
         if valid && names.len() == self.attachments.len() {
             Ok(())

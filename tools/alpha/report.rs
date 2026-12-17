@@ -220,9 +220,14 @@ pub fn report(inputs: &Inputs) -> Report {
                     .or_default()
                     .entry(format!("{}/{mode}", name(poll.source)))
                     .or_default() += u64::from(poll.requests);
-                *hours
-                    .entry((mode, line.at.as_second().div_euclid(3600)))
-                    .or_default() += u64::from(poll.requests);
+                // Live chat follows YouTube's pace and its own backoff, apart from the pacers
+                // whose budget and backoffs these measure. `by_day` still counts it.
+                let paced = poll.source != Source::LiveChat;
+                if paced {
+                    *hours
+                        .entry((mode, line.at.as_second().div_euclid(3600)))
+                        .or_default() += u64::from(poll.requests);
+                }
                 if poll.outcome == PollOutcome::Throttled {
                     let status = poll
                         .status
@@ -235,10 +240,10 @@ pub fn report(inputs: &Inputs) -> Report {
                         .members_listing
                         .entry(name(poll.outcome))
                         .or_default() += 1;
-                } else if poll.outcome == PollOutcome::Absent {
+                } else if poll.outcome == PollOutcome::Absent && paced {
                     report.requests.members_absent += 1;
                 }
-                if let Some(until) = poll.backoff_until {
+                if let Some(until) = poll.backoff_until.filter(|_| paced) {
                     backoffs.push((poll.start, until));
                 }
                 let polled = matches!(

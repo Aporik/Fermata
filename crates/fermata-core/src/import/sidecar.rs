@@ -108,6 +108,11 @@ impl Names {
             AttachmentKind::Subtitles(Some(language)) => format!("subtitles.{language}"),
             AttachmentKind::Subtitles(None) => "subtitles".to_owned(),
         };
+        self.next_named(&base, extension)
+    }
+
+    /// `<base>.<extension>`, then `<base>-2.<extension>` when that is taken.
+    pub(crate) fn next_named(&mut self, base: &str, extension: &str) -> String {
         let extension = extension.to_lowercase();
         (1..)
             .map(|number| match number {

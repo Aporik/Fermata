@@ -69,6 +69,9 @@ pub enum Source {
     FullScan,
     /// The members-only listing that needs the signed-in session.
     MembersScan,
+    /// The chat of a stream while it runs, polled at YouTube's pace apart from the InnerTube
+    /// pacer.
+    LiveChat,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -118,6 +121,9 @@ pub struct Poll {
     pub new: Vec<ItemId>,
     /// The end of the backoff this request left.
     pub backoff_until: Option<Timestamp>,
+    /// The item whose chat a `live_chat` poll read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<ItemId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

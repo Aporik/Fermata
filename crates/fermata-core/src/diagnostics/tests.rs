@@ -32,7 +32,7 @@ const FIELDS: &[&str] = &[
     "listed",
     "new",
     "backoff_until",
-    // item
+    // item, which a live chat poll also names
     "item",
     "title",
     "first",
@@ -131,6 +131,23 @@ fn samples() -> Vec<Event> {
             listed: 30,
             new: vec![id(2)],
             backoff_until: Some(at("01T00:15:01")),
+            item: None,
+        }),
+        Event::Poll(Poll {
+            channel: id(1),
+            youtube: "UC0000000000000000000001".into(),
+            source: Source::LiveChat,
+            mode: Mode::Foreground,
+            due: at("01T00:00:02"),
+            start: at("01T00:00:02"),
+            duration_ms: 200,
+            requests: 1,
+            status: Some(200),
+            outcome: PollOutcome::Ok,
+            listed: 12,
+            new: Vec::new(),
+            backoff_until: None,
+            item: Some(id(2)),
         }),
         Event::Item(Item {
             item: id(2),
@@ -187,6 +204,7 @@ fn shape(event: &Event) -> &'static str {
             App::Archive { .. } => "app.archive",
             App::Automation { .. } => "app.automation",
         },
+        Event::Poll(poll) if poll.source == Source::LiveChat => "poll.live_chat",
         Event::Poll(_) => "poll",
         Event::Item(_) => "item",
         Event::Job(job) => match job.origin {

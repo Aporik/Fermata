@@ -39,8 +39,8 @@ use crate::index::{self, Workspace};
 pub(crate) use record::upgrade_item;
 pub use record::{
     ArchiveId, Attachment, AttachmentKind, Channel, ChannelId, ChatMode, ChatSource, ChatView,
-    Download, ImportedFile, Item, ItemId, Live, Origin, Provider, Published, Reason, RecordError,
-    SourceId, Span, Tab, TabOrder, TimeUnit, Trashed, Version, VersionId,
+    Download, Gap, ImportedFile, Item, ItemId, Live, Origin, Provider, Published, Reason,
+    RecordError, SourceId, Span, Tab, TabOrder, TimeUnit, Trashed, Version, VersionId,
 };
 use record::{Marker, Record, parse, serialize};
 pub use scan::{Catalog, ChannelEntry, ItemEntry, Problem, ProblemKind};
@@ -535,6 +535,110 @@ impl Archive {
         let (owner, folder, _, mut item) = self.read_item(id)?;
         edit(&mut item);
         self.save_item(owner, folder, item, media, attachments, workspace)
+    }
+
+    /// Replaces the listed attachment of the same name and kind with `staged`, overwriting its
+    /// bytes, so only realtime chat that a replay partly holds calls it. The file moves before the
+    /// record is saved, so an interruption leaves the new bytes under the old record. After an
+    /// error, retry with the same arguments.
+    pub fn replace_attachment(
+        &mut self,
+        id: ItemId,
+        staged: &StagedAttachment,
+        workspace: &mut Workspace,
+    ) -> Result<Saved> {
+        let file = &staged.attachment.file;
+        let (owner, folder, previous, mut record) = self.read_item(id)?;
+        let dir = self.root.join(&folder);
+        let at = (record.attachments().iter())
+            .position(|listed| &listed.file == file && listed.kind == staged.attachment.kind)
+            .ok_or_else(|| Error::AttachmentName(file.clone()))?;
+        record.set_attachment(at, staged.attachment.clone());
+        record.validate().map_err(|source| Error::InvalidRecord {
+            path: dir.join(Item::FILE),
+            source,
+        })?;
+        if staged.path.try_exists().at(&staged.path)? {
+            File::options()
+                .write(true)
+                .open(&staged.path)
+                .and_then(|file| file.sync_all())
+                .at(&staged.path)?;
+            publish(&staged.path, &dir.join(file))?;
+            self.reached(Step::Attachment)?;
+        }
+        self.publish_record(&dir, &record, Some(previous))?;
+        Ok(self.saved_item(owner, folder, record, workspace))
+    }
+
+    /// Removes the listed attachment `file` and deletes it, so only realtime chat that a replay
+    /// holds calls it. The record is saved first, so an interruption leaves the file listed or
+    /// unlisted, and nothing deletes an unlisted one. A file left unlisted stays.
+    pub fn remove_attachment(
+        &mut self,
+        id: ItemId,
+        file: &str,
+        workspace: &mut Workspace,
+    ) -> Result<Saved> {
+        let (owner, folder, previous, mut record) = self.read_item(id)?;
+        let dir = self.root.join(&folder);
+        let at = (record.attachments().iter())
+            .position(|listed| listed.file == file)
+            .ok_or_else(|| Error::AttachmentName(file.to_owned()))?;
+        record.remove_attachment(at);
+        record.validate().map_err(|source| Error::InvalidRecord {
+            path: dir.join(Item::FILE),
+            source,
+        })?;
+        self.publish_record(&dir, &record, Some(previous))?;
+        let saved = self.saved_item(owner, folder, record, workspace);
+        let target = dir.join(file);
+        match fs::remove_file(&target) {
+            Err(error) if error.kind() != ErrorKind::NotFound => Err(error).at(&target),
+            _ => self.reached(Step::Deleted).map(|()| saved),
+        }
+    }
+
+    /// Lists `attachment`, whose file is already in the item folder, as realtime chat written
+    /// there as it arrives is. Listing it again unchanged does nothing, so a retry is safe.
+    pub fn list_attachment(
+        &mut self,
+        id: ItemId,
+        attachment: &Attachment,
+        workspace: &mut Workspace,
+    ) -> Result<Saved> {
+        let file = &attachment.file;
+        if !Attachment::is_valid_name(file) {
+            return Err(Error::AttachmentName(file.clone()));
+        }
+        let (owner, folder, previous, mut record) = self.read_item(id)?;
+        let dir = self.root.join(&folder);
+        if let Some(listed) =
+            (record.attachments().iter()).find(|listed| listed.file.eq_ignore_ascii_case(file))
+        {
+            return if listed == attachment {
+                Ok(self.saved_item(owner, folder, record, workspace))
+            } else {
+                Err(Error::AttachmentName(file.clone()))
+            };
+        }
+        let target = dir.join(file);
+        if !target.try_exists().at(&target)? {
+            return Err(Error::Changed(target));
+        }
+        record.add_attachment(attachment);
+        record.validate().map_err(|source| Error::InvalidRecord {
+            path: dir.join(Item::FILE),
+            source,
+        })?;
+        self.publish_record(&dir, &record, Some(previous))?;
+        Ok(self.saved_item(owner, folder, record, workspace))
+    }
+
+    /// The folder that holds an item's record, media, and attachments.
+    pub fn item_folder(&self, id: ItemId) -> Result<PathBuf> {
+        let entry = self.catalog.items.get(&id).ok_or(Error::UnknownItem(id))?;
+        Ok(self.root.join(&entry.folder))
     }
 
     /// The item as it is on disk, with its bytes.

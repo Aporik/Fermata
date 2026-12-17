@@ -996,7 +996,30 @@ fn only_live_chat_carries_chat_details() {
             mode: ChatMode::Replay,
             view: ChatView::Full,
             at: "2026-12-17T01:02:03Z".parse().unwrap(),
+            gaps: Vec::new(),
         })
+    );
+    assert!(
+        !String::from_utf8(serialize(&fetched))
+            .unwrap()
+            .contains("gaps")
+    );
+
+    // Realtime chat lists the broadcast-time ranges that its collection may have missed.
+    let realtime = r#"{"file":"live_chat.realtime.json","kind":"live_chat","chat":{"mode":"realtime","view":"full","at":"2026-12-17T01:02:03Z","gaps":[{"from":12.5,"to":40.0},{"from":40.0,"to":41.0}]}}"#;
+    let collected = parse::<Item>(with(realtime).as_bytes()).unwrap();
+    assert_eq!(
+        collected.attachments()[0].chat.as_ref().unwrap().gaps,
+        [
+            Gap {
+                from: 12.5,
+                to: 40.0
+            },
+            Gap {
+                from: 40.0,
+                to: 41.0
+            }
+        ]
     );
     assert!(
         String::from_utf8(serialize(&fetched))
@@ -1016,8 +1039,10 @@ fn only_live_chat_carries_chat_details() {
 
     for wrong in [
         format!(r#"{{"file":"info.json","kind":"info",{details}}}"#),
-        // `realtime` is reserved for R3, and only complete files are published.
-        r#"{"file":"live_chat.json","kind":"live_chat","chat":{"mode":"realtime","view":"full","at":"2026-12-17T01:02:03Z"}}"#.to_owned(),
+        // Only realtime chat has gaps, and each is a forward range after the one before.
+        r#"{"file":"live_chat.json","kind":"live_chat","chat":{"mode":"replay","view":"full","at":"2026-12-17T01:02:03Z","gaps":[{"from":1.0,"to":2.0}]}}"#.to_owned(),
+        r#"{"file":"live_chat.json","kind":"live_chat","chat":{"mode":"realtime","view":"full","at":"2026-12-17T01:02:03Z","gaps":[{"from":2.0,"to":2.0}]}}"#.to_owned(),
+        r#"{"file":"live_chat.json","kind":"live_chat","chat":{"mode":"realtime","view":"full","at":"2026-12-17T01:02:03Z","gaps":[{"from":5.0,"to":9.0},{"from":8.0,"to":10.0}]}}"#.to_owned(),
         r#"{"file":"live_chat.json","kind":"live_chat","chat":{"mode":"replay","view":"full","at":"2026-12-17T01:02:03Z","complete":true}}"#.to_owned(),
     ] {
         assert!(parse::<Item>(with(&wrong).as_bytes()).is_err(), "{wrong}");
@@ -1031,4 +1056,184 @@ fn only_live_chat_carries_chat_details() {
         ),
         Err(RecordError::Attachments)
     ));
+}
+
+/// Realtime chat as a collection lists it, saved at `second` past the minute.
+fn realtime_chat(second: u8) -> Attachment {
+    Attachment {
+        file: "live_chat.realtime.json".into(),
+        kind: AttachmentKind::LiveChat,
+        chat: Some(ChatSource {
+            mode: ChatMode::Realtime,
+            view: ChatView::Full,
+            at: format!("2026-12-17T01:02:{second:02}Z").parse().unwrap(),
+            gaps: vec![Gap { from: 1.0, to: 2.0 }],
+        }),
+    }
+}
+
+impl Fixture {
+    fn add_realtime_chat(&mut self, id: ItemId) {
+        let staged = self.archive.stage_attachment(realtime_chat(0)).unwrap();
+        fs::write(staged.path(), "whole\n").unwrap();
+        indexed(
+            self.archive
+                .update_item(id, None, &[staged], &mut self.workspace, |_| {}),
+        );
+    }
+}
+
+#[test]
+fn an_interrupted_attachment_replacement_keeps_the_new_bytes_and_can_be_retried() {
+    for step in [Step::Attachment, Step::RecordWritten, Step::RecordPublished] {
+        let mut fixture = Fixture::new();
+        let id = fixture.add_item("live", Some("video"));
+        fixture.add_realtime_chat(id);
+        let staged = fixture.archive.stage_attachment(realtime_chat(9)).unwrap();
+        fs::write(staged.path(), "remainder\n").unwrap();
+        let replace = |fixture: &mut Fixture| {
+            fixture
+                .archive
+                .replace_attachment(id, &staged, &mut fixture.workspace)
+        };
+
+        fixture.archive.interrupt = Some(step);
+        assert!(replace(&mut fixture).is_err(), "{step:?}");
+        let mut fixture = fixture.reopen();
+        let file = fixture.item_dir(id).join("live_chat.realtime.json");
+        // The file moves first, and the record lists it under either version.
+        assert_eq!(fs::read_to_string(&file).unwrap(), "remainder\n");
+        let listed = fixture.archive.catalog().items[&id].record.attachments()[0].clone();
+        let committed = step == Step::RecordPublished;
+        assert_eq!(listed, realtime_chat(if committed { 9 } else { 0 }));
+        assert_eq!(fixture.archive.catalog().problems, []);
+
+        indexed(replace(&mut fixture));
+        let fixture = fixture.reopen();
+        let item = &fixture.archive.catalog().items[&id].record;
+        assert_eq!(item.attachments(), [realtime_chat(9)]);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "remainder\n");
+    }
+}
+
+#[test]
+fn removing_an_attachment_saves_the_record_before_deleting_its_file() {
+    for step in [Step::RecordWritten, Step::RecordPublished, Step::Deleted] {
+        let mut fixture = Fixture::new();
+        let id = fixture.add_item("live", Some("video"));
+        fixture.add_realtime_chat(id);
+        fixture.archive.interrupt = Some(step);
+        let removed = fixture.archive.remove_attachment(
+            id,
+            "live_chat.realtime.json",
+            &mut fixture.workspace,
+        );
+        assert!(removed.is_err(), "{step:?}");
+        if step == Step::Deleted {
+            // The catalog follows the saved record even when the file outlives it.
+            assert!(
+                fixture.archive.catalog().items[&id]
+                    .record
+                    .attachments()
+                    .is_empty()
+            );
+        }
+        let fixture = fixture.reopen();
+        let file = fixture.item_dir(id).join("live_chat.realtime.json");
+        let listed = !fixture.archive.catalog().items[&id]
+            .record
+            .attachments()
+            .is_empty();
+        assert_eq!(listed, step == Step::RecordWritten, "{step:?}");
+        // Only a listed file or one whose removal was saved is ever left.
+        assert_eq!(file.exists(), step != Step::Deleted, "{step:?}");
+    }
+
+    let mut fixture = Fixture::new();
+    let id = fixture.add_item("live", Some("video"));
+    fixture.add_realtime_chat(id);
+    indexed(fixture.archive.remove_attachment(
+        id,
+        "live_chat.realtime.json",
+        &mut fixture.workspace,
+    ));
+    assert!(
+        !fixture
+            .item_dir(id)
+            .join("live_chat.realtime.json")
+            .exists()
+    );
+    assert_eq!(file_count(&fixture.item_dir(id).join("history")), 2);
+    // A name that the item does not list, or a replacement of another kind, changes nothing.
+    assert!(matches!(
+        fixture
+            .archive
+            .remove_attachment(id, "live_chat.realtime.json", &mut fixture.workspace),
+        Err(Error::AttachmentName(_))
+    ));
+    fixture.add_realtime_chat(id);
+    let mut other = realtime_chat(0);
+    other.kind = AttachmentKind::Info;
+    other.chat = None;
+    let staged = fixture.archive.stage_attachment(other).unwrap();
+    assert!(matches!(
+        fixture
+            .archive
+            .replace_attachment(id, &staged, &mut fixture.workspace),
+        Err(Error::AttachmentName(_))
+    ));
+}
+
+#[test]
+fn a_file_already_in_the_item_folder_is_listed_once() {
+    for step in [Step::RecordWritten, Step::RecordPublished] {
+        let mut fixture = Fixture::new();
+        let id = fixture.add_item("live", Some("video"));
+        let file = fixture.item_dir(id).join("live_chat.realtime.json");
+        // Nothing lists a file that is not there.
+        assert!(matches!(
+            fixture
+                .archive
+                .list_attachment(id, &realtime_chat(0), &mut fixture.workspace),
+            Err(Error::Changed(_))
+        ));
+        fs::write(&file, "first\n").unwrap();
+        fixture.archive.interrupt = Some(step);
+        assert!(
+            fixture
+                .archive
+                .list_attachment(id, &realtime_chat(0), &mut fixture.workspace)
+                .is_err()
+        );
+        let mut fixture = fixture.reopen();
+        let listed = fixture.archive.catalog().items[&id]
+            .record
+            .attachments()
+            .len();
+        assert_eq!(
+            listed,
+            usize::from(step == Step::RecordPublished),
+            "{step:?}"
+        );
+        // A retry lists it once, and keeps its bytes.
+        for _ in 0..2 {
+            indexed(
+                fixture
+                    .archive
+                    .list_attachment(id, &realtime_chat(0), &mut fixture.workspace),
+            );
+        }
+        assert_eq!(
+            fixture.archive.catalog().items[&id].record.attachments(),
+            [realtime_chat(0)]
+        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), "first\n");
+        // Another attachment of the same name is refused.
+        assert!(matches!(
+            fixture
+                .archive
+                .list_attachment(id, &realtime_chat(1), &mut fixture.workspace),
+            Err(Error::AttachmentName(_))
+        ));
+    }
 }
