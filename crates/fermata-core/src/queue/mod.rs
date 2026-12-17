@@ -384,7 +384,7 @@ pub fn retry_alone(
     };
     job.state = State::Running;
     job.attempts = 1;
-    let mut job = finish(job, outcome, account, account.session(), None, now);
+    let mut job = finish(job, outcome, account, account.signed_in(), None, now);
     workspace.put_job(&mut job)?;
     Ok(job)
 }
@@ -521,7 +521,7 @@ pub fn run_next(
         workspace.put_job(&mut job)?;
         job
     };
-    let session = account.session();
+    let signed_in = account.signed_in();
     let Some(outcome) = work(&job) else {
         return Ok(Next::Abandoned(job));
     };
@@ -544,19 +544,19 @@ pub fn run_next(
         },
         None => None,
     };
-    let mut job = finish(job, outcome, account, session, scheduled, now);
+    let mut job = finish(job, outcome, account, signed_in, scheduled, now);
     workspace.put_job(&mut job)?;
     Ok(Next::Ran(job))
 }
 
-/// The job after one of its attempts ended with `outcome` at `now`. `session` is the account's
-/// session when the attempt started, and `scheduled` is the item's scheduled start, when it is
-/// upcoming.
+/// The job after one of its attempts ended with `outcome` at `now`. `signed_in` says whether the
+/// account was signed in when the attempt started, and `scheduled` is the item's scheduled start,
+/// when it is upcoming.
 fn finish(
     mut job: Job,
     outcome: Outcome,
     account: &dyn Account,
-    session: u64,
+    signed_in: bool,
     scheduled: Option<Timestamp>,
     now: Timestamp,
 ) -> Job {
@@ -619,8 +619,8 @@ fn finish(
                     .unwrap_or(now + NOT_READY_EVERY)
             })
         }
-        // The account changed during the attempt, so the change found no blocked job to run.
-        Failure::SignInRequired if account.session() != session => {
+        // The person signed in during the attempt, so the sign-in found no blocked job to run.
+        Failure::SignInRequired if !signed_in && account.signed_in() => {
             refund(&mut job);
             Some(now)
         }

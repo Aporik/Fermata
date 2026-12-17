@@ -583,3 +583,38 @@ fn signing_in_during_an_attempt_runs_it_again_with_the_new_account() {
         );
     }
 }
+
+#[test]
+fn a_session_refresh_during_an_attempt_still_ends_a_non_member_save() {
+    let queue = Queue::new();
+    queue.account.signed_in.store(true, Ordering::Relaxed);
+    let workspace = &queue.workspace;
+    enqueue(
+        &mut lock(workspace),
+        item(9),
+        Purpose::Media,
+        Quality::Best,
+        Origin::User,
+        queue.now,
+    )
+    .unwrap();
+    let next = run_next(
+        workspace,
+        &queue.backoff,
+        &queue.account,
+        || queue.now,
+        |_| {
+            // Refreshing the profile during the attempt renews the session's cookies.
+            queue.account.session.store(1, Ordering::Relaxed);
+            Some(failed(FailureReason::SignInRequired))
+        },
+    )
+    .unwrap();
+    let Next::Ran(job) = next else {
+        panic!("the job ran");
+    };
+    assert_eq!(
+        (job.state, job.failure),
+        (State::Ended, Some(Failure::NotEntitled))
+    );
+}
