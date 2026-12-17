@@ -40,7 +40,7 @@ Does not wait for other phases. Owns a new `src-tauri/src/account/`, the account
 - [x] Keep-alive and resume refresh, with one owner that serializes refreshes and stamps each result with the session it belongs to, so a late result never replaces a newer one. Keep it small. OshiArchive's 3,600-line auth state machine caused most of its auth failures. ([#38](https://github.com/Aporik/Fermata/pull/38))
 - [x] Classify yt-dlp failures as expired cookies, rate limit, bot check or captcha, and sign-in required. Only the first and last ask the person to sign in. ([#38](https://github.com/Aporik/Fermata/pull/38))
 - [x] Unit check with fake yt-dlp output and a fake account check. Cover resume without false expiry notices, a refresh loop, and concurrent jobs. ([#38](https://github.com/Aporik/Fermata/pull/38))
-- [ ] Live check on the disposable account. Keep the session for 8 hours, including one sleep and resume, while saving a members-only video every hour.
+- [ ] Live check: replaced by the [alpha](#p16--alpha-logs) account events. The session stays signed in across days, sleeps, and resumes, with no false expiry notice.
 
 ## P12 · Full live chat replay
 
@@ -78,13 +78,37 @@ Waits for P13. Owns the feed screen.
 - [x] [Show new items across channels](../src/feed/feed-screen.tsx), newest first, with their save state. Done in [#40](https://github.com/Aporik/Fermata/pull/40). [`channels::feed`](../crates/fermata-core/src/channels/feed.rs) orders them, and the [`Feed`](roadmap.md#product-decisions) row holds the rules.
 - [x] [Batch notifications per poll](../src-tauri/src/background/notice.rs), and per whole recent or full scan, from [`Ran::found`](../crates/fermata-core/src/monitor/mod.rs). Done in [#40](https://github.com/Aporik/Fermata/pull/40).
 
+## P16 · Alpha logs
+
+Waits for nothing. Owns a new `src-tauri/src/diagnostics/` and `tools/alpha/`. Follows the `Diagnostics` row. R2 replaces live channel checks with the person's own use: the alpha. Each event answers a tuning question, such as whether the Live tab rate catches streams soon enough or whether the RSS rate wastes requests. R6 adds comment polls for setlists to the same log.
+
+- [ ] Log one JSON object per line with `at` (RFC 3339 UTC) and `kind`. Kinds and fields:
+  - `app`: start with app and yt-dlp versions, quit, window shown or hidden to the tray, a tick gap of 60 seconds or more with its length, Archive connected or disconnected, automation on or off.
+  - `poll`: channel ID, source (`live_tab`, `rss`, `rss_members`, `recent_scan`, `full_scan`, `batch`), mode (`foreground` or `tray`), due and start times, duration, requests sent, HTTP status, outcome (`ok`, `empty`, `throttled`, `bot_check`, `network`, `parse`), entries listed, IDs new to the Workspace, and backoff end.
+  - `item`: item and channel IDs, title, the source that first listed it, its class, live state (`upcoming`, `live`, `ended`, `none`), scheduled start, and feed `published` time. Log each later live state change with the source that saw it.
+  - `job`: job and item IDs, kind, origin (rule ID, batch ID, or `manual`), queued, start, and end times, outcome and failure class, round and attempt, yt-dlp tag, whether cookies were passed, bytes written, and the wait reason while blocked.
+  - `account`: refresh trigger (`keep_alive`, `resume`, `before_save`, `check_now`), outcome (`signed_in`, `signed_out`, `failed`), and duration.
+  - `tool`: yt-dlp checks, updates, rollbacks, and failures with the tag.
+  - `notify`: each notification and the item count it announced.
+- [ ] Settings open the log folder.
+- [ ] `mise run alpha:report -- --days <N>` reads the logs, the Workspace, and the Archive's `item.json` and `info.json` files without writing, and prints text and JSON:
+  - Requests per day and per hour by source and mode. Throttling, bot checks, and time spent backed off.
+  - Live detection delay: the first poll that saw a stream live, minus its actual start from `info.json` (`release_timestamp`), else the scheduled start. Percentiles per mode. Streams first seen only after they ended, with their length.
+  - Lead time from first seeing an upcoming stream to its scheduled start.
+  - VOD detection delay: first listed minus the feed's `published`, for public and members feeds. Items found only by a fallback scan.
+  - Share of Live tab and RSS polls that found nothing new, per channel.
+  - Rule outcomes: items queued per rule, any item queued twice, and any `baseline` or `seen` item queued by a rule.
+  - Saves: time from discovery to saved, failures by class, retries, and `outdated` failures with the yt-dlp tag.
+  - Session: keep-alive and resume refresh results, expiry signals, and sign-outs.
+- [ ] Unit check: rotation and the 90-day deletion, no secret in any event, and the report on a fixture log.
+
 ## R2 acceptance
 
-Run once before tagging R2, on a packaged build with a fresh profile, a disposable Archive, and the disposable account.
+Run once before tagging R2, on a packaged build with a fresh profile, a disposable Archive, and the disposable account, except the alpha. Keep live channel checks to a minimum. Rules and polling are unit-checked, and the alpha supplies the real-use evidence.
 
-- [ ] Register a rule during the initial scan. Old items stay out of the queue. One new matching item runs once under the first matching rule. Restart and verify the outcome.
-- [ ] Save a members-only video with in-app sign-in, and again with an imported cookie file.
-- [ ] Update yt-dlp from the nightly channel, roll back, and fall back to the bundled copy.
+- [ ] Save one members-only video with in-app sign-in, and one with an imported cookie file.
+- [x] Update yt-dlp from the nightly channel, roll back, and fall back to the bundled copy. On the packaged build from fcdc1f9, launch updated the bundled 2026.12.12 to nightly 2026.12.14.235905. Stable installed 2026.12.12, nightly switched back, rollback returned to the stable download and skipped the nightly tag, and `bundled` showed the app's copy.
+- [ ] Run the alpha for 14 days with automation on, on the person's own Archive. From the `alpha:report`, every new item that matches a rule runs once under its first matching rule, no `baseline` or `seen` item is queued by a rule, and the session stays signed in. Review the report with the user and revisit the `Monitoring`, `Retries`, and `Account` timings.
 - [ ] Review every R2 screen with the user.
 
 ## Not in R2
