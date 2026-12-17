@@ -27,7 +27,10 @@ impl Replay {
         };
         let responses = [
             (
-                Request::Rss { channel: channel() },
+                Request::Rss {
+                    channel: channel(),
+                    feed: Feed::Uploads,
+                },
                 include_str!("fixtures/feed.xml"),
             ),
             (browse(Tab::Videos), include_str!("fixtures/videos.json")),
@@ -70,6 +73,10 @@ impl Transport for Replay {
     fn send(&mut self, request: &Request) -> Result<String, TransportError> {
         self.sent.push(request.clone());
         let body = self.responses.get(request).cloned();
+        // Most channels have no membership program.
+        if body.is_none() && request.category() == "rss_members" {
+            return Err(NotFound.into());
+        }
         body.ok_or_else(|| "connection reset".into())
     }
 }
@@ -204,6 +211,8 @@ fn recent_items_are_indexed_before_the_historical_scan_ends() {
     assert_eq!(
         pages,
         [
+            // A channel without a membership program has no members feed.
+            page(0, 0, 0),
             page(2, 1, 3),
             page(1, 0, 2),
             page(0, 0, 0),
@@ -284,7 +293,12 @@ fn a_second_pass_writes_nothing_and_sends_the_same_list_requests() {
     assert_eq!(fixture.identities(), identities);
 
     // The request types admit no per-video detail or statistics request, so only counts vary.
-    let expected = BTreeMap::from([("browse-first", 3), ("browse-next", 2), ("rss", 1)]);
+    let expected = BTreeMap::from([
+        ("browse-first", 3),
+        ("browse-next", 2),
+        ("rss", 1),
+        ("rss_members", 1),
+    ]);
     assert_eq!(first.categories(), expected);
     assert_eq!(second.categories(), expected);
     // The empty last page offered another token, which the scan did not follow.
@@ -339,8 +353,9 @@ fn interrupted_pagination_keeps_saved_pages_and_a_restart_converges() {
 
     let mut scan = Scan::new(fixture.owner, &SourceId::youtube(CHANNEL));
     let mut step = || scan.step(&mut failing, &mut fixture.archive, &mut fixture.workspace);
-    assert!(step().unwrap().is_some());
-    assert!(step().unwrap().is_some());
+    for _ in 0..3 {
+        assert!(step().unwrap().is_some());
+    }
     assert!(matches!(step(), Err(Error::Transport { request, .. }) if request == page_2));
     assert_eq!(step().unwrap(), None);
     let partial = fixture.identities();
@@ -390,6 +405,7 @@ fn a_failed_feed_leaves_approximate_dates_until_a_later_feed_refines_them() {
     let mut upstream = Replay::upstream();
     let feed = Request::Rss {
         channel: CHANNEL.to_owned(),
+        feed: Feed::Uploads,
     };
     upstream
         .responses
@@ -531,7 +547,7 @@ fn repeated_continuation_ends_the_scan() {
         "videos-page-2",
     );
     assert!(matches!(f.scan(&mut replay), Err(Error::Response { .. })));
-    assert_eq!(replay.sent.len(), 3);
+    assert_eq!(replay.sent.len(), 4);
 }
 
 #[test]
@@ -576,7 +592,7 @@ fn private_leading_video_keeps_its_following_neighbor_across_restart() {
         }
         if restart {
             let mut scan = Scan::new(f.owner, &source);
-            for _ in 0..2 {
+            for _ in 0..3 {
                 scan.step(&mut replay, &mut f.archive, &mut f.workspace)
                     .unwrap();
             }
@@ -627,6 +643,7 @@ fn recent_fetches_until_first_overlap_or_one_page_for_an_empty_tab() {
         }
         let counts = replay.categories();
         assert_eq!(counts["rss"], 1);
+        assert_eq!(counts["rss_members"], 1);
         assert_eq!(counts["browse-first"], 3);
         assert_eq!(
             counts.get("browse-next").copied().unwrap_or_default(),
@@ -646,6 +663,12 @@ fn failed_browse_fetch_ends_split_scan() {
         .unwrap()
         .unwrap();
     assert!(page.feed_error.is_some());
+    let members = scan
+        .step(&mut replay, &mut f.archive, &mut f.workspace)
+        .unwrap()
+        .unwrap();
+    // A channel without a membership program has no members feed, which is no failure.
+    assert_eq!(members.feed_error, None);
     let prepared = scan.prepare(&f.archive).unwrap().unwrap();
     assert!(prepared.fetch(&mut replay).is_err());
 }

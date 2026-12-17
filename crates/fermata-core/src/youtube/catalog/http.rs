@@ -1,7 +1,7 @@
 use serde_json::json;
 use ureq::Agent;
 
-use super::{Request, Tab, Throttled, Transport, TransportError};
+use super::{Feed, NotFound, Request, Tab, Throttled, Transport, TransportError};
 use crate::youtube::account::check;
 use crate::youtube::http::{CLIENT, CLIENT_VERSION, agent};
 
@@ -34,7 +34,20 @@ fn params(tab: Tab) -> &'static str {
 impl Transport for Http {
     fn send(&mut self, request: &Request) -> Result<String, TransportError> {
         let response = match request {
-            Request::Rss { channel } => self.agent.get(FEED).query("channel_id", channel).call(),
+            Request::Rss {
+                channel,
+                feed: Feed::Uploads,
+            } => self.agent.get(FEED).query("channel_id", channel).call(),
+            Request::Rss {
+                channel,
+                feed: Feed::Members,
+            } => {
+                let id = channel
+                    .strip_prefix("UC")
+                    .ok_or("not a YouTube channel ID")?;
+                let playlist = format!("UUMO{id}");
+                self.agent.get(FEED).query("playlist_id", &playlist).call()
+            }
             Request::BrowseFirst { channel, tab } => self.post(
                 BROWSE,
                 json!({
@@ -50,6 +63,7 @@ impl Transport for Http {
         };
         let response = match response {
             Err(ureq::Error::StatusCode(code @ (403 | 429))) => return Err(Throttled(code).into()),
+            Err(ureq::Error::StatusCode(404)) => return Err(NotFound.into()),
             response => response?,
         };
         Ok(response.into_body().read_to_string()?)

@@ -438,7 +438,7 @@ mod tests {
                 .map(|e| e["state"].as_str().unwrap())
                 .collect::<Vec<_>>(),
             [
-                "started", "progress", "progress", "progress", "progress", "finished"
+                "started", "progress", "progress", "progress", "progress", "progress", "finished"
             ]
         );
         assert!(
@@ -447,7 +447,7 @@ mod tests {
                 .unwrap()
         );
         assert!(runtime.status(false, 0).active.is_empty());
-        assert_eq!(runtime.status(false, 3).discovery_requests, 7);
+        assert_eq!(runtime.status(false, 3).discovery_requests, 8);
     }
 
     #[test]
@@ -471,7 +471,10 @@ mod tests {
             let started = events.try_recv().unwrap();
             assert_eq!(started["state"], "started");
             assert_eq!(started["full"], true);
-            assert!(events.try_recv().unwrap()["feedError"].is_string());
+            // Both feeds fail without ending the scan.
+            for _ in 0..2 {
+                assert!(events.try_recv().unwrap()["feedError"].is_string());
+            }
             assert_eq!(events.try_recv().unwrap()["state"], "failed");
             assert!(runtime.status(false, 0).active.is_empty());
         }
@@ -489,7 +492,7 @@ mod tests {
     struct OnFeed<F>(F);
     impl<F: FnMut(&str)> Transport for OnFeed<F> {
         fn send(&mut self, request: &Request) -> Result<String, TransportError> {
-            if let Request::Rss { channel } = request {
+            if let Request::Rss { channel, .. } = request {
                 (self.0)(channel);
                 return Ok(include_str!(
                     "../../../crates/fermata-core/src/youtube/catalog/fixtures/feed.xml"

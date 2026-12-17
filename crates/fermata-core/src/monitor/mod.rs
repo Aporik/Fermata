@@ -9,6 +9,7 @@
 mod schedule;
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::mem;
 use std::sync::{Mutex, MutexGuard};
 
@@ -19,7 +20,7 @@ use crate::index::Workspace;
 use crate::queue::Job;
 use crate::rules;
 use crate::youtube::Backoff;
-use crate::youtube::catalog::{Error, Page, Scan, ScanMode, Transport};
+use crate::youtube::catalog::{Error, Feed, Page, Scan, ScanMode, Transport};
 
 pub use schedule::{Mode, Next, Outcome, Poll, Schedule, Sweep, Task};
 
@@ -40,7 +41,7 @@ pub struct Stepped {
 pub struct Ran {
     pub channel: ChannelId,
     pub source: SourceId,
-    /// What the response added. `None` when it failed.
+    /// What the response added. `None` when it failed, or when the channel has no members feed.
     pub page: Option<Page>,
     /// Items that became new, to announce together: a poll's, or a whole sweep's once it ends.
     pub found: Vec<ItemId>,
@@ -51,9 +52,9 @@ pub struct Monitor {
     schedule: Schedule,
     /// The next page of the schedule's current sweep.
     sweep: Option<(SourceId, Sweep, Scan)>,
-    /// Feeds that showed a gap. Each becomes its source's checkpoint once a sweep covers it, so
-    /// quitting before then finds the gap again.
-    gaps: HashMap<SourceId, Vec<String>>,
+    /// Feeds that showed a gap. Each becomes its feed's checkpoint once a sweep of its source
+    /// covers it, so quitting before then finds the gap again.
+    gaps: HashMap<(SourceId, Feed), Vec<String>>,
     /// Items that sweeps made new since the last sweep ended. A sweep that stops without ending
     /// leaves its items for the next one to announce.
     found: Vec<ItemId>,
@@ -143,7 +144,8 @@ impl Monitor {
             }
             Err(_) => match task {
                 Task::Poll {
-                    poll: Poll::Feed, ..
+                    poll: Poll::Feed(_),
+                    ..
                 } => Outcome::Gap,
                 _ => Outcome::Failed,
             },
@@ -215,7 +217,7 @@ impl Monitor {
             }
         }
         self.schedule.retain(&watched);
-        self.gaps.retain(|source, _| watched.contains(&source));
+        self.gaps.retain(|(source, _), _| watched.contains(&source));
         Ok(())
     }
 
@@ -230,32 +232,50 @@ impl Monitor {
     ) -> Result<(Outcome, Option<Page>), Error> {
         match task {
             Task::Poll { source, poll } => {
-                let mode = match poll {
-                    Poll::Live => ScanMode::Live,
-                    Poll::Feed => ScanMode::Feed,
+                let feed = match poll {
+                    Poll::Live => {
+                        let scan = Scan::with_mode(channel, source, ScanMode::Live);
+                        let (page, _) = page(scan, now, transport, archive, workspace)?;
+                        return Ok((Outcome::Done, page));
+                    }
+                    Poll::Feed(feed) => *feed,
                 };
-                let scan = Scan::with_mode(channel, source, mode);
-                let (page, _) = page(scan, now, transport, archive, workspace)?;
-                let Some(page) = page else {
-                    return Ok((Outcome::Done, None));
+                let scan = Scan::with_mode(channel, source, ScanMode::Feed(feed));
+                let (page, missing) = match page(scan, now, transport, archive, workspace) {
+                    Ok((page, _)) => (page, false),
+                    Err(error) if error.is_missing_members_feed() => (None, true),
+                    Err(error) => return Err(error),
                 };
-                if *poll == Poll::Live {
-                    return Ok((Outcome::Done, Some(page)));
-                }
+                let videos = page
+                    .as_ref()
+                    .map(|page| page.videos.clone())
+                    .unwrap_or_default();
                 let mut workspace = lock(workspace);
-                let previous = workspace.feed_checkpoint(source)?;
-                let continuous = previous.is_some_and(|previous| {
-                    page.videos.is_empty() || page.videos.iter().any(|id| previous.contains(id))
-                });
-                if self.gaps.contains_key(source) {
+                let previous = workspace.feed_checkpoint(source, feed)?;
+                let continuous = match previous {
+                    // A channel without a membership program has no members feed.
+                    _ if missing => previous.is_none_or(|previous| previous.is_empty()),
+                    Some(previous) => {
+                        videos.is_empty() || videos.iter().any(|id| previous.contains(id))
+                    }
+                    None => false,
+                };
+                match self.gaps.entry((source.clone(), feed)) {
                     // The sweep for the first gap is queued or retries on its own.
-                    Ok((Outcome::Done, Some(page)))
-                } else if continuous {
-                    workspace.set_feed_checkpoint(source, &page.videos, now)?;
-                    Ok((Outcome::Done, Some(page)))
-                } else {
-                    self.gaps.insert(source.clone(), page.videos.clone());
-                    Ok((Outcome::Gap, Some(page)))
+                    Entry::Occupied(_) => Ok((Outcome::Done, page)),
+                    Entry::Vacant(gap) if !continuous => {
+                        gap.insert(videos);
+                        Ok((Outcome::Gap, page))
+                    }
+                    Entry::Vacant(_) => {
+                        workspace.set_feed_checkpoint(source, feed, &videos, now)?;
+                        let outcome = if missing {
+                            Outcome::Absent
+                        } else {
+                            Outcome::Done
+                        };
+                        Ok((outcome, page))
+                    }
                 }
             }
             Task::Sweep { source, sweep } => {
@@ -289,8 +309,10 @@ impl Monitor {
                     Sweep::Full => workspace.mark_source_scanned(source, now)?,
                     Sweep::Recent => workspace.mark_source_recent(source, now)?,
                 }
-                if let Some(videos) = self.gaps.remove(source) {
-                    workspace.set_feed_checkpoint(source, &videos, now)?;
+                for feed in [Feed::Uploads, Feed::Members] {
+                    if let Some(videos) = self.gaps.remove(&(source.clone(), feed)) {
+                        workspace.set_feed_checkpoint(source, feed, &videos, now)?;
+                    }
                 }
                 Ok((Outcome::Done, page))
             }

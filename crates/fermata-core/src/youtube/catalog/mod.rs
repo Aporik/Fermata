@@ -1,8 +1,8 @@
 //! Lists a YouTube channel's public items and keeps each one as a metadata-only Archive item.
 //!
-//! A scan reads the RSS feed, then pages through the Videos, Shorts, and Live tabs. Each page is
-//! saved before the next request, and nothing about the scan itself is stored. A later scan
-//! starts again from the feed.
+//! A scan reads the public and members RSS feeds, then pages through the Videos, Shorts, and Live
+//! tabs. Each page is saved before the next request, and nothing about the scan itself is stored.
+//! A later scan starts again from the feeds.
 
 mod browse;
 mod http;
@@ -28,7 +28,7 @@ pub type TransportError = Box<dyn std::error::Error + Send + Sync>;
 /// Every request a scan can make. None of them asks for one video's details or statistics.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Request {
-    Rss { channel: String },
+    Rss { channel: String, feed: Feed },
     BrowseFirst { channel: String, tab: Tab },
     BrowseNext { token: Token },
 }
@@ -36,7 +36,14 @@ pub enum Request {
 impl Request {
     pub fn category(&self) -> &'static str {
         match self {
-            Self::Rss { .. } => "rss",
+            Self::Rss {
+                feed: Feed::Uploads,
+                ..
+            } => "rss",
+            Self::Rss {
+                feed: Feed::Members,
+                ..
+            } => "rss_members",
             Self::BrowseFirst { .. } => "browse-first",
             Self::BrowseNext { .. } => "browse-next",
         }
@@ -44,6 +51,16 @@ impl Request {
 }
 
 pub use crate::archive::Tab;
+
+/// One of a channel's two RSS feeds. Both are read anonymously and list about 15 newest items.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Feed {
+    /// Public uploads, `channel_id=UC…`.
+    Uploads,
+    /// Members-only uploads, `playlist_id=UUMO…`. YouTube answers HTTP 404 for a channel without
+    /// a membership program.
+    Members,
+}
 
 /// Continues a tab listing.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -118,6 +135,11 @@ pub struct Page {
 #[error("YouTube limited requests (HTTP {0})")]
 pub struct Throttled(pub u16);
 
+/// YouTube answered HTTP 404.
+#[derive(Debug, thiserror::Error)]
+#[error("YouTube found nothing (HTTP 404)")]
+pub struct NotFound;
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("{} request failed: {source}", request.category())]
@@ -138,11 +160,22 @@ impl Error {
     pub fn is_throttled(&self) -> bool {
         matches!(self, Self::Transport { source, .. } if source.is::<Throttled>())
     }
+
+    /// Whether the channel has no members feed, which is normal without a membership program.
+    pub fn is_missing_members_feed(&self) -> bool {
+        matches!(
+            self,
+            Self::Transport {
+                request: Request::Rss { feed: Feed::Members, .. },
+                source,
+            } if source.is::<NotFound>()
+        )
+    }
 }
 
 #[derive(Clone, Debug)]
 enum State {
-    Rss,
+    Rss(Feed),
     BrowseFirst {
         tab: Tab,
     },
@@ -156,12 +189,12 @@ enum State {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScanMode {
-    /// The feed, then every tab to its end.
+    /// Both feeds, then every tab to its end.
     Full,
-    /// The feed, then each tab until a page lists a video it already listed.
+    /// Both feeds, then each tab until a page lists a video it already listed.
     Recent,
-    /// Only the feed. A failed feed fails the scan.
-    Feed,
+    /// Only one feed. A failed feed fails the scan.
+    Feed(Feed),
     /// Only the first page of the Live tab.
     Live,
 }
@@ -196,11 +229,12 @@ impl PreparedStep {
             // The feed fails often on its own, and the Videos tab lists recent uploads too. A
             // limit holds back the tabs as well.
             Err(error)
-                if matches!(self.state, State::Rss)
-                    && self.target.mode != ScanMode::Feed
+                if matches!(self.state, State::Rss(_))
+                    && !matches!(self.target.mode, ScanMode::Feed(_))
                     && !error.is_throttled() =>
             {
-                (Listing::default(), Some(error.to_string()))
+                let feed_error = (!error.is_missing_members_feed()).then(|| error.to_string());
+                (Listing::default(), feed_error)
             }
             Err(error) => return Err(error),
         };
@@ -242,7 +276,8 @@ impl Scan {
             },
             state: Some(match mode {
                 ScanMode::Live => State::BrowseFirst { tab: Tab::Live },
-                ScanMode::Full | ScanMode::Recent | ScanMode::Feed => State::Rss,
+                ScanMode::Full | ScanMode::Recent => State::Rss(Feed::Uploads),
+                ScanMode::Feed(feed) => State::Rss(feed),
             }),
         }
     }
@@ -277,8 +312,9 @@ impl Scan {
             return Ok(None);
         };
         let request = match &state {
-            State::Rss => Request::Rss {
+            State::Rss(feed) => Request::Rss {
                 channel: self.target.source.id.clone(),
+                feed: *feed,
             },
             State::BrowseFirst { tab } => Request::BrowseFirst {
                 channel: self.target.source.id.clone(),
@@ -315,11 +351,14 @@ impl FetchedStep {
         } = self;
         let channel = target.channel(archive)?;
         let (tab, mut prefix, mut seen_tokens) = match state {
-            State::Rss => {
+            State::Rss(feed) => {
                 let mut page = target.save(&listing.observations, false, archive, workspace)?;
                 page.feed_error = feed_error;
-                let state = (target.mode != ScanMode::Feed)
-                    .then_some(State::BrowseFirst { tab: Tab::Videos });
+                let state = match (target.mode, feed) {
+                    (ScanMode::Feed(_), _) => None,
+                    (_, Feed::Uploads) => Some(State::Rss(Feed::Members)),
+                    (_, Feed::Members) => Some(State::BrowseFirst { tab: Tab::Videos }),
+                };
                 return Ok((page, Scan { target, state }));
             }
             State::BrowseFirst { tab } => (
