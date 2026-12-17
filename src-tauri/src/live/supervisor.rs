@@ -245,10 +245,11 @@ impl Recorder {
             Ok(false) => {}
             Err(error) => eprintln!("live: {error}"),
         }
-        let now = Timestamp::now();
+        // A relaunch resumes the recording with the parts it had, so it started with them.
+        let started = live::part::began(&folder).unwrap_or_else(Timestamp::now);
         let delay = airing
             .start
-            .map(|start| start.duration_until(now).as_secs());
+            .map(|start| start.duration_until(started).as_secs());
         record(
             item,
             RecordingEvent::Start {
@@ -260,7 +261,7 @@ impl Recorder {
         self.emit(
             item,
             RecordingStateDto::Recording {
-                started: now.to_string(),
+                started: started.to_string(),
                 delay,
                 part: 0,
                 bytes: 0,

@@ -40,6 +40,8 @@ pub struct Probe {
     pub watch: Watch,
     /// The page lists the full chat replay.
     pub chat_replay: bool,
+    /// The shorter side of the largest video format the page lists, in pixels.
+    pub height: Option<u32>,
 }
 
 /// Reads a watch page. Fails when the page has no player response or playability status, or asks
@@ -79,7 +81,22 @@ pub fn read(html: &str) -> Result<Probe, String> {
     Ok(Probe {
         watch,
         chat_replay: chat::lists_replay(html),
+        height: height(&player),
     })
+}
+
+/// YouTube can list only low renditions for a while after processing, so a VOD's save waits
+/// for one as high as the representative.
+fn height(player: &Value) -> Option<u32> {
+    ["/streamingData/formats", "/streamingData/adaptiveFormats"]
+        .into_iter()
+        .filter_map(|pointer| player.pointer(pointer)?.as_array())
+        .flatten()
+        .filter_map(|format| {
+            let side = |name| format.get(name)?.as_u64();
+            u32::try_from(side("width")?.min(side("height")?)).ok()
+        })
+        .max()
 }
 
 fn processed(player: &Value) -> bool {
@@ -204,6 +221,20 @@ pub(crate) mod tests {
         });
         let probe = read(&page(&members, &serde_json::json!({}))).unwrap();
         assert_eq!(probe.watch, Watch::SignInRequired);
+    }
+
+    #[test]
+    fn the_height_is_the_shorter_side_of_the_largest_listed_video() {
+        let mut processed = player("OK", &serde_json::json!({"lengthSeconds": "612"}), true);
+        let probe = read(&page(&processed, &serde_json::json!({}))).unwrap();
+        assert_eq!(probe.height, None);
+        processed["streamingData"]["adaptiveFormats"] = serde_json::json!([
+            {"itag": 251, "approxDurationMs": "612000"},
+            {"itag": 134, "width": 640, "height": 360, "approxDurationMs": "612000"},
+            {"itag": 397, "width": 480, "height": 854, "approxDurationMs": "612000"},
+        ]);
+        let probe = read(&page(&processed, &serde_json::json!({}))).unwrap();
+        assert_eq!(probe.height, Some(480));
     }
 
     #[test]

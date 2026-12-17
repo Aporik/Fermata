@@ -74,16 +74,34 @@ impl Alignment {
         (self.compared > 0).then(|| self.matched as f64 / self.compared as f64)
     }
 
-    /// Spans of frames that share an offset, from broadcast time 0.
+    /// Candidate frames whose place the sound measured: in each segment, from its first matched
+    /// frame to its last. Elsewhere the path only carries an offset past the sound it matched,
+    /// as before the first match, after the last, and where the offset changes.
+    pub(super) fn confident(&self) -> Vec<bool> {
+        let mut confident = vec![false; self.offset.len()];
+        for segment in &self.segments {
+            let matched = |frame: &usize| self.status[*frame] == Status::Matched;
+            if let (Some(first), Some(last)) = (
+                (segment.first..segment.end).find(matched),
+                (segment.first..segment.end).rfind(matched),
+            ) {
+                confident[first..=last].fill(true);
+            }
+        }
+        confident
+    }
+
+    /// Spans of frames that share an offset and whether the sound placed them, from broadcast
+    /// time 0.
     pub(super) fn map(&self) -> Vec<Span> {
+        let confident = self.confident();
         let mut map: Vec<Span> = Vec::new();
         let mut first = 0;
         while first < self.offset.len() {
-            let offset = self.offset[first];
+            let (offset, sure) = (self.offset[first], confident[first]);
             let end = first
-                + self.offset[first..]
-                    .iter()
-                    .position(|&other| other != offset)
+                + (self.offset[first..].iter().zip(&confident[first..]))
+                    .position(|(&other, &placed)| other != offset || placed != sure)
                     .unwrap_or(self.offset.len() - first);
             // Sound before the broadcast started has no place on its clock.
             let at = time(first).max(-offset);
@@ -93,6 +111,7 @@ impl Alignment {
                     at,
                     broadcast: ((at + offset) * 1000.0).round() / 1000.0,
                     length,
+                    estimated: !sure,
                 });
             }
             first = end;

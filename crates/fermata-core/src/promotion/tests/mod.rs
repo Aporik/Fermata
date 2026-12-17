@@ -39,6 +39,7 @@ impl Piece {
 enum Why {
     LowMatch,
     NoAlignment,
+    Unaligned,
 }
 
 impl Why {
@@ -46,6 +47,7 @@ impl Why {
         match self {
             Why::LowMatch => matches!(reason, Reason::LowMatch { .. }),
             Why::NoAlignment => matches!(reason, Reason::NoAlignment),
+            Why::Unaligned => matches!(reason, Reason::Unaligned { .. }),
         }
     }
 }
@@ -104,6 +106,7 @@ fn assemble(pieces: &[Piece], broadcast: &[f32]) -> (Vec<f32>, Vec<Span>) {
                 at,
                 broadcast: from,
                 length: to - from,
+                estimated: false,
             });
         }
     }
@@ -137,7 +140,11 @@ fn write(case: &Case, broadcast: &[f32], folder: &Path) -> (Vec<(PathBuf, Vec<Sp
             })
             .collect();
     }
-    let extension = if case.encoding.video { "mkv" } else { "mka" };
+    let extension = if case.encoding.video.is_some() {
+        "mkv"
+    } else {
+        "mka"
+    };
     let path = folder.join(format!("candidate.{extension}"));
     encode(&ffmpeg, &candidate, case.encoding, &path);
     (parts, path)
@@ -204,6 +211,15 @@ fn check(name: &str, case: &Case) {
         comparison.map,
     );
     assert_eq!(comparison.verdict, case.verdict, "{name}");
+    // A candidate that holds the representative's sound leaves none unmatched, so a lower VOD
+    // may still go.
+    if comparison.verdict == Verdict::Equivalent {
+        assert!(
+            comparison.unmatched < 2.0,
+            "{name}: {} unmatched",
+            comparison.unmatched
+        );
+    }
     assert!(Span::is_valid_map(&comparison.map), "{name}: invalid map");
     if comparison.verdict == Verdict::Uncertain {
         let why = case.why.expect("an uncertain case says why");
@@ -401,6 +417,7 @@ fn a_part_without_sound_is_uncertain() {
         at: 0.0,
         broadcast: 0.0,
         length: 30.0,
+        estimated: false,
     }];
     let comparison = compare(&[(silent.clone(), map.to_vec())], &candidate);
     assert_eq!(comparison.verdict, Verdict::Uncertain);

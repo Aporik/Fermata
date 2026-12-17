@@ -308,21 +308,21 @@ fn tone(samples: &mut [f32], frequency: f32, loudness: f32, harmonics: usize) {
 pub(super) struct Encoding {
     pub(super) codec: &'static str,
     pub(super) bitrate: &'static str,
-    /// Adds a small video stream, which decoding must skip.
-    pub(super) video: bool,
+    /// Adds a small video stream of this height, which decoding must skip.
+    pub(super) video: Option<u32>,
 }
 
 /// What a live recording holds: AAC, as HLS serves it.
 pub(super) const RECORDING: Encoding = Encoding {
     codec: "aac",
     bitrate: "64k",
-    video: false,
+    video: None,
 };
 /// What a processed archive holds: Opus.
 pub(super) const VOD: Encoding = Encoding {
     codec: "libopus",
     bitrate: "96k",
-    video: false,
+    video: None,
 };
 
 /// Encodes `samples` into `path`, in stereo at 48 kHz.
@@ -332,8 +332,9 @@ pub(super) fn encode(ffmpeg: &Path, samples: &[f32], encoding: Encoding, path: &
         .args(["-v", "error", "-y", "-f", "f32le", "-ar"])
         .arg(RATE.to_string())
         .args(["-ac", "1", "-i", "pipe:0"]);
-    if encoding.video {
-        command.args(["-f", "lavfi", "-i", "color=c=gray:size=64x36:rate=2"]);
+    if let Some(height) = encoding.video {
+        let size = format!("color=c=gray:size={}x{height}:rate=2", height * 16 / 9);
+        command.args(["-f", "lavfi", "-i", &size]);
         command.args(["-map", "0:a", "-map", "1:v", "-c:v", "mpeg4", "-shortest"]);
     }
     command

@@ -66,6 +66,7 @@ pub(super) fn map(replay: &Track) -> Vec<Span> {
         at: 0.0,
         broadcast: 0.0,
         length: replay.length(),
+        estimated: false,
     }]
 }
 

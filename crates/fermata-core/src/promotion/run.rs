@@ -11,19 +11,21 @@
 //! interrupted job finishes the plan rather than deciding again. Nothing is discarded unless the
 //! comparison proved what holds it, and a failed or cancelled check discards nothing.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use jiff::Timestamp;
 
-use super::defects::{subtract, union};
+use super::decide::{Prefer, decide};
 use super::excerpt::{own_ranges, slice};
 use super::progress::{
-    Check, MAX_SAVE_FAILURES, Outcome, Pending, Plan, Progress, Seen, SettleReason, Settled, Stage,
+    Check, Height, Lack, MAX_SAVE_FAILURES, Outcome, Pending, Plan, Progress, Seen, SettleReason,
+    Settled, Stage,
 };
 use super::watch::{self, ARCHIVED_AT_MOST, Probe, WATCH_WINDOW, Watch};
-use super::{Comparator, Comparison, DefectKind, Method, Part, Range, Reason, Verdict, seconds};
+use super::{Comparator, DefectKind, Method, Part, Range, Reason, Verdict};
+use crate::MediaKind;
 use crate::archive::{
     self, Archive, ChatMode, ChatView, Item, ItemId, Live, Origin, Provider, Version, VersionId,
 };
@@ -139,6 +141,7 @@ pub fn observe(
             || (record.trash().iter()).any(|trashed| trashed.version.origin == origin)
             || checked.contains(&stage)
     };
+    let representative = record.representative().map(|version| version.id);
     if let Some(probe) = probe {
         progress.seen = Some(Seen {
             watch: probe.watch,
@@ -164,9 +167,23 @@ pub fn observe(
             {
                 progress.save.get_or_insert(Stage::PostLive);
             }
-            // Straight to the VOD, even when the replay was never saved.
+            // Straight to the VOD, even when the replay was never saved, unless the page lists
+            // only heights below the representative's and the window has not passed.
             Watch::Processed if !has(Stage::Vod) && progress.failures.vod < MAX_SAVE_FAILURES => {
-                progress.save = Some(Stage::Vod);
+                let held = (progress.height)
+                    .filter(|height| Some(height.version) == representative)
+                    .and_then(|height| height.pixels);
+                match (probe.height, held) {
+                    (Some(listed), Some(held))
+                        if listed < held && now < progress.ended + WATCH_WINDOW =>
+                    {
+                        progress.lower = Some(listed);
+                    }
+                    _ => {
+                        progress.lower = None;
+                        progress.save = Some(Stage::Vod);
+                    }
+                }
             }
             _ => {}
         }
@@ -175,11 +192,17 @@ pub fn observe(
             progress.chat = true;
         }
     }
-    // A VOD processed by the time of a late read is still saved.
+    // A VOD processed by the time of a late read is still saved, and so is a lower one that
+    // waited, for the ranges only it holds.
     let saving = progress.save == Some(Stage::Vod);
     if now >= progress.ended + WATCH_WINDOW && !has(Stage::Vod) && !saving {
-        progress.settle.get_or_insert(SettleReason::Unprocessed);
+        if progress.lower.is_some() && progress.failures.vod < MAX_SAVE_FAILURES {
+            progress.save = Some(Stage::Vod);
+        } else {
+            progress.settle.get_or_insert(SettleReason::Unprocessed);
+        }
     }
+    let saving = progress.save == Some(Stage::Vod);
     // A failed VOD save starts the reads again.
     let done = progress.settle.is_some() || has(Stage::Vod) || saving;
     progress.probe = if done {
@@ -308,7 +331,10 @@ impl Promoter<'_> {
                 return self.cancelled(item);
             }
             let Some(mut progress) = lock(self.workspace).promotion(item)? else {
-                return self.begin(item);
+                if !self.begin(item)? {
+                    return Ok(queue::Outcome::Done);
+                }
+                continue;
             };
             if let Some(pending) = progress.pending.take() {
                 if !self.apply(&mut progress, pending, cancel)? {
@@ -324,6 +350,7 @@ impl Promoter<'_> {
                 continue;
             }
             let record = self.record(item)?;
+            self.measure(&mut progress, &record)?;
             if let Some((candidate, stage)) = uncompared(&record, &progress) {
                 let candidate = candidate.clone();
                 if !self.check(&mut progress, &record, &candidate, stage, cancel)? {
@@ -346,8 +373,9 @@ impl Promoter<'_> {
     }
 
     /// Starts watching for the item's later versions, as the first run after its capture ended
-    /// does. An item without a mapped recording, as after a missed stream, has nothing to promote.
-    fn begin(&self, item: ItemId) -> Result<queue::Outcome> {
+    /// does. An item without a mapped recording, as after a missed stream, has nothing to promote,
+    /// and returns `false`.
+    fn begin(&self, item: ItemId) -> Result<bool> {
         let now = Timestamp::now();
         let begun = begin(
             &lock(self.archive),
@@ -359,10 +387,61 @@ impl Promoter<'_> {
         match begun {
             Ok(_) => {
                 (self.log)(diagnostics::Promotion::Begin { item, ended: now });
-                Ok(queue::Outcome::Done)
+                Ok(true)
             }
-            Err(Error::NotLive(_)) => Ok(queue::Outcome::Done),
+            Err(Error::NotLive(_)) => Ok(false),
             Err(error) => Err(error),
+        }
+    }
+
+    /// Measures the representative's picture once it changes, so [`observe`] can hold the save
+    /// of a VOD listed only at lower heights. One that cannot be read stays unmeasured, and the
+    /// VOD's save does not wait.
+    fn measure(&self, progress: &mut Progress, record: &Item) -> Result<()> {
+        let Some(representative) = record.representative() else {
+            return Ok(());
+        };
+        if (progress.height).is_some_and(|height| height.version == representative.id) {
+            return Ok(());
+        }
+        let pixels = if representative.kind == MediaKind::Audio {
+            None
+        } else {
+            let folder = lock(self.archive).item_folder(record.id())?;
+            match self
+                .comparator
+                .height(&folder.join(representative.file_name()))
+            {
+                Ok(pixels) => pixels,
+                Err(_) => return Ok(()),
+            }
+        };
+        let height = Height {
+            version: representative.id,
+            pixels,
+        };
+        self.update(progress, |latest| latest.height = Some(height))
+    }
+
+    /// Whether `candidate`, a VOD, holds a lower picture than `representative`, by the height
+    /// [`Self::measure`] stored for it. Sound alone compares by sound, and a height that cannot
+    /// be read lowers nothing.
+    fn lower(
+        &self,
+        progress: &Progress,
+        folder: &Path,
+        candidate: &Version,
+        representative: &Version,
+    ) -> bool {
+        let held = (progress.height)
+            .filter(|height| height.version == representative.id)
+            .and_then(|height| height.pixels);
+        let Some(held) = held else {
+            return false;
+        };
+        match self.comparator.height(&folder.join(candidate.file_name())) {
+            Ok(listed) => listed.is_none_or(|listed| listed < held),
+            Err(_) => false,
         }
     }
 
@@ -529,7 +608,22 @@ impl Promoter<'_> {
             decoding_ms: comparison.decoding.as_millis() as u64,
             elapsed_ms: comparison.elapsed.as_millis() as u64,
         });
-        let plan = decide(&comparison, candidate, &representative, &parts);
+        let prefer = match stage {
+            Stage::PostLive => Prefer::Wider,
+            Stage::Vod if self.lower(progress, &folder, candidate, &representative) => {
+                Prefer::Earlier
+            }
+            Stage::Vod => Prefer::Later,
+        };
+        let plan = if estimated_overlap(&parts) {
+            Plan::Keep {
+                candidate: candidate.id,
+                map: comparison.map.clone(),
+                why: Some("compared versions overlap where a map is estimated".into()),
+            }
+        } else {
+            decide(&comparison, candidate, &representative, &parts, prefer)
+        };
         let check = Check {
             candidate: candidate.id,
             against: representative.id,
@@ -598,7 +692,7 @@ impl Promoter<'_> {
                 reduce,
                 candidate,
                 map,
-                ranges,
+                lacks,
             } => {
                 {
                     let mut archive = lock(self.archive);
@@ -607,7 +701,7 @@ impl Promoter<'_> {
                             set_map(item, candidate, map);
                         })?;
                 }
-                match self.excerpt(id, &reduce, &ranges, cancel)? {
+                match self.excerpt(id, &reduce, &lacks, cancel)? {
                     Excerpts::Cancelled => return Ok(false),
                     Excerpts::Cut(excerpts) => {
                         let mut archive = lock(self.archive);
@@ -675,16 +769,23 @@ impl Promoter<'_> {
         Ok(true)
     }
 
-    /// Adds excerpts of each version in `reduce` that hold the broadcast `ranges`, skipping one
-    /// that an interrupted run already added. One that cannot be cut keeps every version whole.
+    /// Adds excerpts of each version in `reduce` that hold what the representative `lacks`, one
+    /// kind of lack at a time, skipping one that an interrupted run already added. One that
+    /// cannot be cut keeps every version whole.
     fn excerpt(
         &self,
         id: ItemId,
         reduce: &[VersionId],
-        ranges: &[Range],
+        lacks: &[Lack],
         cancel: &Cancel,
     ) -> Result<Excerpts> {
         let folder = lock(self.archive).item_folder(id)?;
+        let mut kinds: Vec<(DefectKind, bool)> = Vec::new();
+        for lack in lacks {
+            if !kinds.contains(&(lack.defect, lack.sound)) {
+                kinds.push((lack.defect, lack.sound));
+            }
+        }
         let mut excerpts = Vec::new();
         for &version in reduce {
             let record = self.record(id)?;
@@ -693,47 +794,58 @@ impl Promoter<'_> {
                 continue;
             };
             let path = folder.join(source.file_name());
-            for range in own_ranges(&source.map, ranges) {
-                if cancel.is_cancelled() {
-                    return Ok(Excerpts::Cancelled);
-                }
-                let cut = match self.comparator.cut_for(&path, source.kind, range) {
-                    Ok(cut) => cut,
-                    Err(why) => {
+            for &(defect, sound) in &kinds {
+                let kind = if sound { MediaKind::Audio } else { source.kind };
+                let ranges: Vec<Range> = (lacks.iter())
+                    .filter(|lack| (lack.defect, lack.sound) == (defect, sound))
+                    .map(|lack| lack.range())
+                    .collect();
+                for range in own_ranges(&source.map, &ranges) {
+                    if cancel.is_cancelled() {
+                        return Ok(Excerpts::Cancelled);
+                    }
+                    let cut = match self.comparator.cut_for(&path, source.kind, sound, range) {
+                        Ok(cut) => cut,
+                        Err(why) => {
+                            return Ok(Excerpts::Failed {
+                                why,
+                                made: excerpts,
+                            });
+                        }
+                    };
+                    let map = slice(&source.map, cut.start, cut.end);
+                    if map.is_empty() {
+                        continue;
+                    }
+                    let record = self.record(id)?;
+                    if let Some(done) = (record.versions().iter()).find(|v| {
+                        v.origin == Origin::Excerpt
+                            && (v.kind, v.defect) == (kind, Some(defect))
+                            && v.map == map
+                            && !reduce.contains(&v.id)
+                    }) {
+                        excerpts.push(done.id);
+                        continue;
+                    }
+                    let mut staged = lock(self.archive).stage_media(kind, Origin::Excerpt)?;
+                    if let Err(why) = self.comparator.excerpt(&path, &cut, kind, staged.path()) {
                         return Ok(Excerpts::Failed {
                             why,
                             made: excerpts,
                         });
                     }
-                };
-                let map = slice(&source.map, cut.start, cut.end);
-                if map.is_empty() {
-                    continue;
+                    staged.set_map(map);
+                    staged.set_defect(defect);
+                    let mut archive = lock(self.archive);
+                    let _: archive::Saved = archive.update_item(
+                        id,
+                        Some(&staged),
+                        &[],
+                        &mut lock(self.workspace),
+                        |_| {},
+                    )?;
+                    excerpts.push(staged.version().id);
                 }
-                let record = self.record(id)?;
-                if let Some(done) = (record.versions().iter()).find(|v| {
-                    v.origin == Origin::Excerpt && v.map == map && !reduce.contains(&v.id)
-                }) {
-                    excerpts.push(done.id);
-                    continue;
-                }
-                let mut staged = lock(self.archive).stage_media(source.kind, Origin::Excerpt)?;
-                if let Err(why) = self.comparator.excerpt(&path, &cut, staged.path()) {
-                    return Ok(Excerpts::Failed {
-                        why,
-                        made: excerpts,
-                    });
-                }
-                staged.set_map(map);
-                let mut archive = lock(self.archive);
-                let _: archive::Saved = archive.update_item(
-                    id,
-                    Some(&staged),
-                    &[],
-                    &mut lock(self.workspace),
-                    |_| {},
-                )?;
-                excerpts.push(staged.version().id);
             }
         }
         Ok(Excerpts::Cut(excerpts))
@@ -777,120 +889,45 @@ enum Excerpts {
     Cancelled,
 }
 
-/// The versions a candidate is compared with: every mapped version but the candidate and later
-/// versions not compared yet, representative first.
+/// The versions a candidate is compared with: every mapped version but the candidate, later
+/// versions not compared yet, and those a check kept whole, representative first. A
+/// version kept whole is never compared again, so no later check discards it.
 fn parts<'a>(record: &'a Item, candidate: VersionId, progress: &Progress) -> Vec<&'a Version> {
     let representative = record.representative().map(|version| version.id);
+    let kept_whole = |id: VersionId| {
+        (progress.checks.iter())
+            .filter(|check| check.candidate == id)
+            .any(|check| {
+                check.verdict == Verdict::Uncertain
+                    || matches!(check.outcome, Some(Outcome::KeptBoth { .. }))
+            })
+    };
     let mut parts: Vec<&Version> = (record.versions().iter())
         .filter(|version| version.id != candidate && !version.map.is_empty())
         .filter(|version| {
             Some(version.id) == representative
                 || Stage::of(version.origin).is_none()
-                || progress.checked(version.id)
+                || (progress.checked(version.id) && !kept_whole(version.id))
         })
         .collect();
     parts.sort_by_key(|version| Some(version.id) != representative);
     parts
 }
 
-/// What to do with a comparison's verdict.
-///
-/// Equivalent: the candidate holds everything, so the compared versions go to the trash as
-/// covered. Defects: whichever side covers more becomes the representative, and the other is cut
-/// to excerpts of what only it holds. Uncertain: both stay whole.
-fn decide(
-    comparison: &Comparison,
-    candidate: &Version,
-    representative: &Version,
-    parts: &[&Version],
-) -> Plan {
-    let keep = |why: &str| Plan::Keep {
-        candidate: candidate.id,
-        map: comparison.map.clone(),
-        why: Some(why.into()),
-    };
-    let others: Vec<VersionId> = parts.iter().map(|version| version.id).collect();
-    let protected = |versions: &[&Version]| versions.iter().any(|v| !v.origin.is_live());
-    match comparison.verdict {
-        Verdict::Uncertain => Plan::Keep {
-            candidate: candidate.id,
-            map: comparison.map.clone(),
-            why: None,
-        },
-        Verdict::Equivalent if protected(parts) => {
-            keep("a compared version is not from a live capture")
-        }
-        Verdict::Equivalent => Plan::Cover {
-            keep: candidate.id,
-            discard: others,
-            candidate: candidate.id,
-            map: comparison.map.clone(),
-        },
-        Verdict::Defects => {
-            let coverage = &comparison.coverage;
-            let candidate_wins = seconds(&coverage.candidate) > seconds(&coverage.representative);
-            if candidate_wins {
-                if protected(parts) {
-                    return keep("a compared version is not from a live capture");
-                }
-                // What the candidate lacks, where the compared versions hold it.
-                let lacking = union(
-                    (comparison.defects.iter())
-                        .filter(|defect| defect.kind != DefectKind::Reorder)
-                        .map(|defect| defect.range()),
-                );
-                let ranges = intersect(&lacking, &coverage.representative);
-                if ranges.is_empty() {
-                    return Plan::Cover {
-                        keep: candidate.id,
-                        discard: others,
-                        candidate: candidate.id,
-                        map: comparison.map.clone(),
-                    };
-                }
-                Plan::Excerpt {
-                    keep: candidate.id,
-                    reduce: others,
-                    candidate: candidate.id,
-                    map: comparison.map.clone(),
-                    ranges,
-                }
-            } else {
-                if !candidate.origin.is_live() {
-                    return keep("the candidate is not from a live capture");
-                }
-                // What only the candidate holds: where the others hold nothing, and where they
-                // hold other sound.
-                let beyond = subtract(&coverage.candidate, &coverage.representative);
-                let other = union(
-                    (comparison.defects.iter())
-                        .filter(|defect| defect.kind == DefectKind::Mismatch)
-                        .map(|defect| defect.range()),
-                );
-                let other = intersect(&other, &coverage.candidate);
-                let ranges = union(beyond.into_iter().chain(other));
-                if ranges.is_empty() {
-                    return Plan::Cover {
-                        keep: representative.id,
-                        discard: vec![candidate.id],
-                        candidate: candidate.id,
-                        map: comparison.map.clone(),
-                    };
-                }
-                Plan::Excerpt {
-                    keep: representative.id,
-                    reduce: vec![candidate.id],
-                    candidate: candidate.id,
-                    map: comparison.map.clone(),
-                    ranges,
-                }
-            }
-        }
-    }
-}
-
-fn intersect(ranges: &[Range], with: &[Range]) -> Vec<Range> {
-    subtract(ranges, &subtract(ranges, with))
+/// Whether two compared versions overlap in broadcast time where either map is estimated. One
+/// may then hide the other's sound, so no comparison proves what either holds.
+fn estimated_overlap(parts: &[&Version]) -> bool {
+    parts.iter().enumerate().any(|(index, version)| {
+        parts[index + 1..].iter().any(|other| {
+            version.map.iter().any(|span| {
+                other.map.iter().any(|theirs| {
+                    (span.estimated || theirs.estimated)
+                        && span.broadcast < theirs.broadcast + theirs.length
+                        && theirs.broadcast < span.broadcast + span.length
+                })
+            })
+        })
+    })
 }
 
 /// A check of a candidate that nothing could be compared with.

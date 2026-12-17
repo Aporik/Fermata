@@ -113,6 +113,7 @@ fn finalize_part(
             at: 0.0,
             broadcast,
             length,
+            estimated: part.record.wall_clock(),
         });
         staged.set_map(span.into_iter().collect());
         let mut archive = lock(store.archive());

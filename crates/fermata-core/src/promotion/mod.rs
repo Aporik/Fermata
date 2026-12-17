@@ -12,6 +12,7 @@
 mod align;
 mod anchors;
 mod audio;
+mod decide;
 mod defects;
 mod excerpt;
 mod progress;
@@ -28,13 +29,14 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::archive::DefectKind;
 use crate::archive::Span;
 use crate::import::Cancel;
 use crate::process::bundled;
 use audio::{DecodeError, FPS, Track};
 pub use progress::{
-    Check, Failures, MAX_SAVE_FAILURES, Method, Outcome, Pending, Plan, Progress, Seen,
-    SettleReason, Settled, Stage,
+    Check, Failures, Height, Lack, MAX_SAVE_FAILURES, Method, Outcome, Pending, Plan, Progress,
+    Seen, SettleReason, Settled, Stage,
 };
 use reference::Reference;
 pub use run::{Error, Observed, Promoter, SaveError, Saver, begin, observe, resume, settle_now};
@@ -78,6 +80,9 @@ pub struct Comparison {
     /// The candidate's map to broadcast time. Empty when it could not be aligned.
     pub map: Vec<Span>,
     pub coverage: Coverage,
+    /// Seconds of the candidate's audible sound that the comparison neither matched nor names,
+    /// so that only the candidate may hold it. A candidate with this much is never discarded.
+    pub unmatched: f64,
     /// The share of compared five-second blocks whose sound matched, when any were compared.
     pub match_rate: Option<f64>,
     /// Seconds the representative recorded, with overlap between parts counted once.
@@ -115,6 +120,11 @@ pub enum Reason {
     NoSound,
     /// No offset found agreement between enough anchors.
     NoAlignment,
+    /// The candidate holds this many seconds of audible sound in one stretch that the alignment
+    /// could not place, where it would fall among the representative's parts.
+    Unaligned {
+        seconds: f64,
+    },
     /// The representative's maps reach far past what its files and the candidate hold.
     Unplaced,
     Decode {
@@ -142,23 +152,6 @@ impl Defect {
             end: self.end,
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DefectKind {
-    /// The candidate starts after the representative's first audible sound.
-    MissingStart,
-    /// The candidate ends before the representative's last audible sound.
-    MissingEnd,
-    /// The candidate skips sound the representative holds.
-    Cut,
-    /// The candidate holds this range elsewhere in its time, out of broadcast order.
-    Reorder,
-    /// The candidate is silent here, or far quieter, while the representative is audible.
-    Silence,
-    /// The candidate holds different sound here.
-    Mismatch,
 }
 
 /// Broadcast ranges that each side holds, sorted and disjoint.
@@ -239,6 +232,7 @@ impl Comparator {
             defects: Vec::new(),
             map: Vec::new(),
             coverage: Coverage::default(),
+            unmatched: 0.0,
             match_rate: None,
             recorded: 0.0,
             candidate_length: 0.0,
@@ -347,6 +341,7 @@ fn judge(reference: &Reference, track: &Track, budget: &Budget, comparison: &mut
     let shorter = comparison.recorded - comparison.candidate_length;
     let too_short = shorter > SHORTER_TOLERANCE;
     let found = defects::find(reference, track, &alignment, &comparison.map, too_short);
+    comparison.unmatched = defects::unmatched(reference, track, &alignment, &found.defects);
     comparison.defects = found.defects;
     comparison.coverage.candidate = found.candidate;
     comparison.coverage.representative =
@@ -354,8 +349,14 @@ fn judge(reference: &Reference, track: &Track, budget: &Budget, comparison: &mut
     if too_short {
         comparison.reasons.push(Reason::Shorter { by: shorter });
     }
+    let unplaced = defects::unplaced(reference, track, &alignment);
     comparison.verdict = if rate < MIN_MATCH_RATE {
         comparison.reasons.push(Reason::LowMatch { rate });
+        Verdict::Uncertain
+    } else if unplaced >= defects::MIN_DEFECT {
+        comparison
+            .reasons
+            .push(Reason::Unaligned { seconds: unplaced });
         Verdict::Uncertain
     } else if !comparison.defects.is_empty() {
         Verdict::Defects

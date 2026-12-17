@@ -39,8 +39,8 @@ use crate::index::{self, Workspace};
 pub(crate) use record::upgrade_item;
 pub use record::{
     ArchiveId, Attachment, AttachmentKind, Channel, ChannelId, ChatMode, ChatSource, ChatView,
-    Download, Gap, ImportedFile, Item, ItemId, Live, Origin, Provider, Published, Reason,
-    RecordError, SourceId, Span, Tab, TabOrder, TimeUnit, Trashed, Version, VersionId,
+    DefectKind, Download, Gap, ImportedFile, Item, ItemId, Live, Origin, Provider, Published,
+    Reason, RecordError, SourceId, Span, Tab, TabOrder, TimeUnit, Trashed, Version, VersionId,
 };
 use record::{Marker, Record, parse, serialize};
 pub use scan::{Catalog, ChannelEntry, ItemEntry, Problem, ProblemKind};
@@ -122,6 +122,11 @@ impl StagedMedia {
     /// Sets where the version falls on its live item's broadcast clock, before the item is saved.
     pub fn set_map(&mut self, map: Vec<Span>) {
         self.version.map = map;
+    }
+
+    /// Sets what the representative lacks over an excerpt's range, before the item is saved.
+    pub fn set_defect(&mut self, defect: DefectKind) {
+        self.version.defect = Some(defect);
     }
 
     /// A folder beside the file for a program's working files, such as yt-dlp's. The caller
@@ -457,6 +462,7 @@ impl Archive {
             kind,
             origin,
             map: Vec::new(),
+            defect: None,
         };
         let path = staging.join(version.file_name());
         let hold = self

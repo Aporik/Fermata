@@ -19,6 +19,8 @@ The person should not have to think about versions. Fermata keeps the best copy 
 
 Every live item has a broadcast clock: seconds since the stream's actual start, `release_timestamp` in `info.json`. Each media version of a live item records a map from its own time to broadcast time, a list of spans `{at, broadcast, length}` in seconds. A recording gets its map from the HLS media sequence. A post-live replay shares the recording's sequence. A VOD gets its map from the audio alignment in P21. OshiArchive threw that alignment away, and timestamps on a replaced file were orphaned as a result.
 
+A span that nothing measured is stored with `estimated: true`: a VOD's time before its first matched sound, after its last, or where its offset changes between matched sound, and a recording part placed by the wall clock because it had no media sequence or ffmpeg `start:`. Inside one aligned stretch, time between matched sound at the same offset counts as measured, as over a muted range. Nothing is discarded because of where an estimated span falls.
+
 Clips and citations (R5, R8) anchor to broadcast time and name the version they were made on. A promotion never moves or breaks them. Where the new representative covers their range, the map translates them. Where it does not, the kept excerpt below still holds the range.
 
 ## Promotion
@@ -30,11 +32,14 @@ A live item moves through three versions. Each later version is compared with th
 | Recording | Post-live replay | Same stream and same sequence. Every recorded span lies inside the replay, the replay reaches the recording's end within 5 seconds, sparse audio clips match at the same broadcast times, and a full scan finds no range where the replay is silent and the recording is not. |
 | Recording or post-live replay | VOD | The audio alignment from P21 covers every audible recorded second, with no VOD-only silence, cut, or reorder. A longer VOD is never penalized. A shorter one fails only by more than 5 seconds against the audio actually recorded, with overlap between parts counted once. |
 
-- **Proven:** the later version becomes the representative, and the earlier one is discarded.
-- **Defects found** (a cut, a mute, a missing start):
-  - The later version becomes the representative when it covers more of the broadcast. Otherwise the earlier one stays the representative.
-  - The other version is reduced to excerpts of the ranges only it holds. An excerpt is a stream copy padded to keyframes, stored as its own version with its own map. The rest of it is discarded. A partial recording plus a VOD muted for copyright end as the VOD plus the recording's audio for the muted ranges.
-- **Uncertain** (low match rate, decode failure, over the time limit): keep both whole. Nothing waits on a choice.
+- **Proven:** the later version becomes the representative, and the earlier one is discarded as `covered`. A VOD lower than the representative is the exception below.
+- **Defects found** (a cut, a mute, a missing start or end, different sound):
+  - **VOD first.** The VOD becomes the representative, even when it covers less of the broadcast, as after a cut in Studio's editor. The earlier versions are reduced to excerpts of only the ranges the VOD lacks, and the rest of them is discarded as `excerpted`.
+  - **Post-live replay.** The version covering more of the broadcast is the representative, and the other is reduced to excerpts of the ranges only it holds.
+  - An excerpt is a stream copy stored as its own version with its own map and the `defect` it fills: `silence`, `cut`, `missing_start`, `missing_end`, or `mismatch`. Over VOD-only silence where the VOD's map runs on in one measured stretch across the range, give or take 1 second of drift, the excerpt is only the earlier version's sound, `<version-id>.mka`, from where a seek to the range lands to the end of the packet that holds its end, because the VOD holds the picture. Over anything else it keeps video and sound, `<version-id>.mkv` padded to keyframes. A partial recording plus a VOD muted for copyright end as the VOD plus the recording's sound for the muted ranges.
+- **Lower VOD.** Height is the shorter side of the video. YouTube often lists only low renditions right after processing, so while the watch page lists the processed VOD only below the representative's height, its save waits and the page is read again on the same cadence. Once the page lists a height at least as high, the VOD is saved and compared. If none appears by the last read, 7 days after the end, that read saves the lower VOD, the representative stays, and the VOD is reduced to excerpts of only the ranges the representative lacks, or discarded as `covered` when it lacks none. Those excerpts keep video and sound, since a recording's map does not show whether its picture ran on. The lower VOD stays whole when it holds 2 seconds or more of audible sound that the comparison neither matched nor names, such as talk before the broadcast clock. A saved VOD whose file is lower is decided the same way. Items saved as sound alone compare by sound and skip this. A representative whose height cannot be read holds nothing back.
+- **Unplaced sound.** The alignment places the VOD only where it matched sound. A comparison is uncertain when the VOD holds 2 seconds or more of audible sound in one stretch outside every measured stretch, where it would land among the representative's parts, since that sound may be the representative's and a defect near it proves nothing. A VOD with nothing in common with a partial recording, a near-silent stream, and a VOD of which only part aligns all end uncertain. A version that a check kept whole is never compared again, so no later check discards it, and compared versions that overlap where a map is estimated keep everything whole.
+- **Uncertain** (low match rate, unplaced sound, no alignment, decode failure, over the time limit): keep both whole and discard nothing. Nothing waits on a choice.
 - **Discarded:** a discarded file moves to `trash/` in the Archive root. Fermata deletes it 7 days later, and the person can restore it until then.
 - **Check failed or cancelled:** nothing is discarded.
 - **Never automatic:** a redownload the person started is never discarded without asking.
@@ -121,7 +126,7 @@ Waits for P18. Owns live UI. Follows the [design rules](design.md).
 Run once before tagging R3, on a packaged build with a fresh profile and a disposable Archive, except the alpha.
 
 - [ ] On the test channel, unlisted: record a scheduled stream from its start, a surprise stream started late, a stream with an encoder outage, and a stream that turns private at its end. Each recording settles with its replay or VOD and discards only what the later version proves it holds. The private one keeps its recording as the only copy.
-- [ ] Trim and cut one VOD in Studio. The cut range survives as an excerpt, and the rest of the recording is discarded.
+- [ ] Trim and cut one VOD in Studio. The VOD becomes the representative although it covers less, the cut range survives as a video excerpt of the recording, and the rest of the recording is discarded.
 - [ ] The P21 corpus shows zero automatic loss and a reason for every uncertain verdict.
 - [ ] From `alpha:report` on the person's Archive: the live detection delay and request budget per mode, every real broadcast's outcome, and no automatic loss. Revisit the `Monitoring` tray rate.
 - [ ] Review every R3 screen with the user.

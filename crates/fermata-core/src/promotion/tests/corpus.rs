@@ -60,7 +60,7 @@ corpus! {
     clean_pair: case(SHOW, WHOLE, &[Take(0.0, 320.0)]);
     archive_a_second_and_a_half_late: case(SHOW, WHOLE, ARCHIVE);
     archive_two_seconds_late_with_video: Case {
-        encoding: Encoding { video: true, ..VOD },
+        encoding: Encoding { video: Some(36), ..VOD },
         ..case(SHOW, WHOLE, &[Lead(2.0), Take(0.0, 320.0)])
     };
     repeated_song: case(
@@ -182,7 +182,7 @@ corpus! {
     );
     higher_quality_but_shorter: defects(
         Case {
-            encoding: Encoding { codec: "libopus", bitrate: "160k", video: true },
+            encoding: Encoding { codec: "libopus", bitrate: "160k", video: Some(36) },
             ..case(SHOW, WHOLE, &[Lead(1.5), Take(0.0, 290.0)])
         },
         &[(MissingEnd, 290.0, 320.0)],
@@ -312,6 +312,27 @@ corpus! {
         why: Some(Why::NoAlignment),
         ..case(SHOW, WHOLE, &[Take(100.0, 103.0)])
     };
+    // Ranges the alignment cannot place. Each keeps both whole.
+    vod_without_any_of_a_partial_recording: Case {
+        verdict: Uncertain,
+        why: Some(Why::NoAlignment),
+        ..case(SHOW, &[&[Take(200.0, 320.0)]], &[Lead(1.5), Take(0.0, 150.0)])
+    };
+    near_silent_with_two_hums: Case {
+        verdict: Uncertain,
+        why: Some(Why::NoAlignment),
+        ..case(NEAR_SILENT, &[&[Take(0.0, 240.0)]], &[Lead(1.5), Take(0.0, 240.0)])
+    };
+    vod_aligned_only_in_its_first_half: Case {
+        verdict: Uncertain,
+        why: Some(Why::LowMatch),
+        ..case(SHOW, WHOLE, &[Lead(1.5), Take(0.0, 160.0), Other(&[(Talk(9), 160.0)])])
+    };
+    other_sound_after_the_last_match: Case {
+        verdict: Uncertain,
+        why: Some(Why::Unaligned),
+        ..case(SHOW, WHOLE, &[Lead(1.5), Take(0.0, 280.0), Other(&[(Talk(9), 40.0)])])
+    };
 }
 
 /// The live study's generated stream for 320 seconds.
@@ -329,6 +350,14 @@ const HUMS: &[(Sound, f64)] = &[
 const DROPOUT: &[&[Piece]] = &[
     &[Take(0.0, 160.0), Mute(160.0, 170.0)],
     &[Take(160.0, 320.0)],
+];
+/// Digital silence but for two one-second hums.
+const NEAR_SILENT: &[(Sound, f64)] = &[
+    (Quiet, 60.0),
+    (Hum, 1.0),
+    (Quiet, 90.0),
+    (Hum, 1.0),
+    (Quiet, 88.0),
 ];
 /// Whispers around 5 seconds of silence.
 const WHISPERS: &[(Sound, f64)] = &[(Whisper(1), 120.0), (Quiet, 5.0), (Whisper(2), 120.0)];

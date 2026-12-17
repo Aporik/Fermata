@@ -1063,6 +1063,7 @@ fn an_ended_streams_watch_page_is_read_on_the_innertube_pacer_until_promotion_st
             at: 0.0,
             broadcast: 0.0,
             length: 600.0,
+            estimated: false,
         }]);
         let _ = archive
             .create_item(channel, &record, Some(&staged), &[], &mut workspace)

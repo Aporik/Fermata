@@ -591,6 +591,28 @@ pub struct Version {
     /// without overlap. Empty until something measures it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub map: Vec<Span>,
+    /// On an excerpt, what the representative lacks over the excerpt's broadcast range, which
+    /// says how a player splices it in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub defect: Option<DefectKind>,
+}
+
+/// What a version lacks against another over a broadcast range.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DefectKind {
+    /// It starts after the other's first audible sound.
+    MissingStart,
+    /// It ends before the other's last audible sound.
+    MissingEnd,
+    /// It skips sound the other holds.
+    Cut,
+    /// It holds this range elsewhere in its time, out of broadcast order.
+    Reorder,
+    /// It is silent here, or far quieter, while the other is audible.
+    Silence,
+    /// It holds different sound here.
+    Mismatch,
 }
 
 impl Version {
@@ -636,6 +658,10 @@ pub struct Span {
     pub at: f64,
     pub broadcast: f64,
     pub length: f64,
+    /// Nothing measured where this span falls, as when an alignment extrapolates past the sound
+    /// it matched or a recording falls back to the wall clock. A player splices nothing here.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub estimated: bool,
 }
 
 impl Span {
@@ -845,6 +871,13 @@ impl Record for Item {
             .all(|version| {
                 known.insert(version.id)
                     && Span::is_valid_map(&version.map)
+                    && match version.defect {
+                        None => true,
+                        // An excerpt never fills a reorder, which the representative holds.
+                        Some(defect) => {
+                            version.origin == Origin::Excerpt && defect != DefectKind::Reorder
+                        }
+                    }
                     && (self.live.is_some()
                         || (version.map.is_empty() && !version.origin.is_live()))
             });

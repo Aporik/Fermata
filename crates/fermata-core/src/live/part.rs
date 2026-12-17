@@ -64,6 +64,12 @@ impl Record {
             )
         })
     }
+
+    /// Its place on the broadcast clock comes from the wall clock, without a media sequence or
+    /// ffmpeg's `start:`.
+    pub fn wall_clock(&self) -> bool {
+        assume::measured_at(self.first_sequence, self.segment, self.start).is_none()
+    }
 }
 
 /// One part on disk.
@@ -139,6 +145,13 @@ pub fn list(folder: &Path) -> io::Result<Vec<Part>> {
     }
     parts.sort_by_key(|part| part.number);
     Ok(parts)
+}
+
+/// When the earliest part in `folder` began, which is when its recording started, even after a
+/// relaunch resumed it. `None` without a part that knows.
+pub fn began(folder: &Path) -> Option<Timestamp> {
+    let parts = list(folder).ok()?;
+    parts.iter().filter_map(|part| part.record.began).min()
 }
 
 /// Which part a file of the folder belongs to, and whether it is the part's record. `None` for
@@ -270,6 +283,7 @@ mod tests {
         assert_eq!(parts[0].size, 6);
         assert_eq!(parts[1].record, record);
         assert_eq!(parts[1].record.broadcast_at(), Some(6.0));
+        assert_eq!(began(folder.path()), Timestamp::from_second(0).ok());
         remove(folder.path(), &parts[1]).unwrap();
         assert_eq!(list(folder.path()).unwrap().len(), 1);
     }
