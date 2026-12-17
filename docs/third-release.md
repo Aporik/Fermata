@@ -1,0 +1,111 @@
+# R3 delivery checklist
+
+Draft. Ship live broadcasts: record scheduled and surprise streams with their chat, then promote each broadcast from the recording to the post-live replay to the processed VOD, discarding an earlier version on its own only when nothing is lost. The [feature map](roadmap.md) holds the intent and the product decisions. This plan orders the work and lists the checks. R3 work runs while the [R2 alpha](second-release.md#r2-acceptance) runs. The alpha install stays on its build and takes only fixes that block the alpha.
+
+Phases favor speed over finished intermediate states, as in R2. They run in parallel where their owned paths do not overlap. Only R3 must meet the [roadmap evidence](roadmap.md), checked once in [R3 acceptance](#r3-acceptance). Keep every check that protects Archive data. The person's Workspace now holds real data, so every Workspace schema change ships with its migration from schema 5.
+
+## Goal
+
+The person should not have to think about versions. Fermata keeps the best copy of each broadcast as its representative, discards an earlier copy only after proving that the later one holds all of its content, and keeps only the unique ranges when two copies each hold something the other lacks. A choice reaches the person only when a comparison is uncertain, and even then both copies stay and nothing waits on the answer.
+
+## Evidence
+
+- Live checks use unlisted broadcasts on a test channel of the person's second brand account. Never make a broadcast public. Stream only generated media: ffmpeg test patterns, generated tones, and speech the agent synthesizes. Never stream copyrighted audio, so Content ID never touches the account.
+- Copyright mutes, real music, and long broadcasts come from a generated fixture corpus and from the alpha's real broadcasts, read by `alpha:report`.
+- Never put channel names, video IDs of the test channel, cookies, or stream keys in fixtures, logs, or pull requests.
+- Read the private notes cards `live-capture`, `realtime-chat`, `recording-promotion`, `timebase-anchoring`, and `staging-and-live-recording` before building a phase they cover.
+
+## Broadcast timeline
+
+Every live item has a broadcast clock: seconds since the stream's actual start, `release_timestamp` in `info.json`. Each media version of a live item records a map from its own time to broadcast time, a list of spans `{at, broadcast, length}` in seconds. A recording gets its map from the HLS media sequence. A post-live replay shares the recording's sequence. A VOD gets its map from the audio alignment in P21. OshiArchive threw that alignment away, and timestamps on a replaced file were orphaned as a result.
+
+Clips and citations (R5, R8) anchor to broadcast time and name the version they were made on. A promotion never moves or breaks them. Where the new representative covers their range, the map translates them. Where it does not, the kept excerpt below still holds the range.
+
+## Promotion
+
+A live item moves through three versions. Each later version is compared with the representative it would replace.
+
+| From | To | Proof that nothing is lost |
+| --- | --- | --- |
+| Recording | Post-live replay | Same stream and same sequence. Every recorded span lies inside the replay, the replay reaches the recording's end within 5 seconds, sparse audio clips match at the same broadcast times, and a full scan finds no range where the replay is silent and the recording is not. |
+| Recording or post-live replay | VOD | The audio alignment from P21 covers every audible recorded second, with no VOD-only silence, cut, or reorder. A longer VOD is never penalized. A shorter one fails only by more than 5 seconds against the audio actually recorded, with overlap between parts counted once. |
+
+- **Proven:** the later version becomes the representative, and the earlier one is discarded.
+- **Defects found** (a cut, a mute, a missing start):
+  - The later version becomes the representative when it covers more of the broadcast. Otherwise the earlier one stays the representative.
+  - The other version is reduced to excerpts of the ranges only it holds. An excerpt is a stream copy padded to keyframes, stored as its own version with its own map. The rest of it is discarded. A partial recording plus a VOD muted for copyright end as the VOD plus the recording's audio for the muted ranges.
+- **Uncertain** (low match rate, decode failure, over the time limit): keep both whole. The item shows why, and the person may choose later. Nothing waits on the choice.
+- **Discarded:** a discarded file moves to `trash/` in the Archive root. Fermata deletes it 7 days later, and the person can restore it until then.
+- **Check failed or cancelled:** nothing is discarded.
+- **Never automatic:** a redownload the person started is never discarded without asking.
+
+A live item is `provisional` until it settles. It settles when the VOD comparison ends, or when no VOD can come: the video turns private or deleted, it is still unprocessed 7 days after the stream ended, or YouTube did not archive a stream over 12 hours. The person can settle it now. Clips may be made at any time. Automatic setlist, transcript, and summary work waits until the item settles, so it never runs twice. Because settling has a deadline, it never waits forever.
+
+## P17 · Live capture study
+
+Waits for nothing. Owns `tools/live-study/` and this document. Run on the test channel and report before P18 builds the recorder.
+
+- [ ] Stream three unlisted broadcasts of about 10 minutes from ffmpeg over RTMP: one clean, one with a 60-second encoder outage, and one with DVR off. Start one recording late.
+- [ ] For each, record with yt-dlp over HLS from sequence 0 and with `--live-from-start` over DASH. Also fetch the HLS playlist and segments directly from yt-dlp's manifest URL. Record the sequence numbers, segment length, DVR window, and any 403.
+- [ ] After each ends, save the post-live replay. After processing, save the VOD. Record whether replay segments are byte-identical to recorded ones, the VOD's offset against the sequence clock, and the processing time.
+- [ ] Trim the start and cut a middle range of one VOD in YouTube Studio's editor, then save it again as an edited VOD.
+- [ ] Decide and record: the recorder transport (yt-dlp with ffmpeg, or Fermata's own segment fetcher with yt-dlp only for the manifest), the start mode with DVR on and off, and whether the recording-to-replay proof can use segment hashes instead of audio clips.
+
+## P18 · Recorder
+
+Waits for P17. Owns a new `src-tauri/src/live/` and live jobs. Follows the `Monitoring` and `Retention` rows.
+
+- [ ] Probe a scheduled stream from its watch page every 30 seconds from 2 minutes before its scheduled start to 10 minutes after, then every 2 minutes to 60 minutes after, then leave it to the Live tab poll. Probes use the InnerTube pacer. Surprise streams start from the Live tab poll.
+- [ ] Never start a recording without a fresh probe that says live. A recording started against an ended stream must write nothing.
+- [ ] Record into the item folder as parts that stay readable after a kill. Reconnect after an outage with backfill that overlaps rather than leaves a hole. Keep each reconnect as a part with its own span in the map.
+- [ ] Treat a private or deleted probe as the end, keep what was received, and start the post-live work. Treat `LOGIN_REQUIRED` without a private message as a probe failure and reconnect.
+- [ ] Pass cookies to members-only recordings. Never update yt-dlp while a recording runs.
+- [ ] Finalize parts into `<version-id>.mkv` with the map in `item.json`. Report a part that cannot be finalized and keep its bytes.
+- [ ] Unit check with a local HLS server fed by ffmpeg: late start, outage, restart on the same ID, private ending, kill and relaunch mid-recording, and two concurrent recordings.
+
+## P19 · Realtime chat
+
+Waits for P17. Owns live chat collection during the stream. Follows the `Attachments` row.
+
+- [ ] Collect chat while the stream runs, with the signed-in transport for members-only and age-gated streams. Write it in the replay chat format, and record gaps with their broadcast-time ranges.
+- [ ] When the replay chat arrives, keep the replay as `live_chat.json` and discard the realtime chat only when every realtime message ID appears in the replay. Otherwise keep the realtime messages the replay lacks.
+- [ ] Unit check with recorded chat fixtures: an outage, a stream that ends private, and a replay missing messages.
+
+## P20 · Versions and trash
+
+Waits for P17. Owns the version records in `crates/fermata-core/src/archive/` and the Workspace schema change. Review with `thermos`. Follows the `Layout`, `Retention`, and `Playback` rows.
+
+- [ ] Record each version's kind (`recording`, `post_live`, `vod`, `excerpt`, `download`, `import`), its map for live items, the representative, and the item's `provisional` or `settled` state in `item.json`.
+- [ ] Move discarded versions to `trash/` with their origin, restore them, and delete them after 7 days. Scans list `trash/` with its size. A discard writes the new `item.json` before moving the file, and a crash between the two leaves the file listed and restorable.
+- [ ] Migrate the Workspace from schema 5. Existing items keep one version with kind `download` or `import`.
+- [ ] `mise run check:archive` covers a crash at each step of a discard, a restore, and the 7-day deletion.
+
+## P21 · Promotion
+
+Waits for P18 and P20. Owns the comparison and promotion. Review with `thermos`.
+
+- [ ] Build the fixture corpus first, from generated media: repeated music, the same phrase sung twice, VOD-only digital silence of 3, 10, and 45 seconds, a cut, a reorder, a missing start, overlapping parts, a near-silent stream, and a higher-quality but shorter VOD.
+- [ ] Watch an ended stream's watch page for the post-live replay and for processing, at most every 5 minutes for the first hour, every 15 minutes to 6 hours, then hourly, within 7 days.
+- [ ] Prove the recording-to-replay coverage as in [Promotion](#promotion), by the method P17 chose.
+- [ ] Align a VOD to the representative with ffmpeg-decoded low-rate mono audio and anchors that must agree, store the map, and find cuts, reorders, and VOD-only silence. Aim to detect VOD-only silence of 3 seconds or more. The corpus sets the final threshold. Treat a repeated song as matching unless the order really changed.
+- [ ] Apply the outcomes in [Promotion](#promotion), cut excerpts, and settle the item. Cap the comparison at 2% of the broadcast length, at least 60 seconds, and log its time and verdict as an alpha event.
+- [ ] Every corpus case ends with zero automatic loss: no discarded range that the kept versions lack.
+
+## P22 · Live screens
+
+Waits for P18. Owns live UI. Follows the [design rules](design.md).
+
+- [ ] Show upcoming, live, and recording states in the feed and the channel, with the recording's start delay and gaps.
+- [ ] Show an item's versions, which one is representative, the verdict, excerpts, and `provisional`, with "Settle now".
+- [ ] Show uncertain items as an optional review that lists the reason and both versions with an Open button each.
+- [ ] Settings list `trash/` with its size and let the person restore or empty it.
+
+## R3 acceptance
+
+Run once before tagging R3, on a packaged build with a fresh profile and a disposable Archive, except the alpha.
+
+- [ ] On the test channel, unlisted: record a scheduled stream from its start, a surprise stream started late, a stream with an encoder outage, and a stream that turns private at its end. Each recording settles with its replay or VOD and discards only what the later version proves it holds. The private one keeps its recording as the only copy.
+- [ ] Trim and cut one VOD in Studio. The cut range survives as an excerpt, and the rest of the recording is discarded.
+- [ ] The P21 corpus shows zero automatic loss and a reason for every uncertain verdict.
+- [ ] From `alpha:report` on the person's Archive: the live detection delay and request budget per mode, every real broadcast's outcome, and no automatic loss. Revisit the `Monitoring` tray rate.
+- [ ] Review every R3 screen with the user.
