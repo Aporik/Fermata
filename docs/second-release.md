@@ -106,7 +106,10 @@ Waits for nothing. Owns a new `src-tauri/src/diagnostics/` and `tools/alpha/`. F
 
 Run once before tagging R2, on a packaged build with a fresh profile, a disposable Archive, and the disposable account, except the alpha. Keep live channel checks to a minimum. Rules and polling are unit-checked, and the alpha supplies the real-use evidence.
 
-- [ ] Save one members-only video with in-app sign-in, and one with an imported cookie file.
+- [x] Save one members-only video with in-app sign-in, and one with an imported cookie file. On the packaged build from d936986, as the member channel of a real account, a 37-minute members-only replay saved at 360p both ways, with cookies passed and no `ip=` or `expire=` in `info.json`. Findings:
+  - Discovery needed [#43](https://github.com/Aporik/Fermata/pull/43), [#45](https://github.com/Aporik/Fermata/pull/45), and [#46](https://github.com/Aporik/Fermata/pull/46). The anonymous members feed answered 503 for the test channel all afternoon. The signed-in listing found the item at registration.
+  - The first cookie file, exported from a private window, stopped working about 70 minutes after import. A second export from `robots.txt` worked. Watch file sessions in the alpha.
+  - The members-only chat failed as `unavailable` because chat requests are sent signed out. A follow-up adds the signed-in chat transport.
 - [x] Update yt-dlp from the nightly channel, roll back, and fall back to the bundled copy. On the packaged build from fcdc1f9, launch updated the bundled 2026.12.12 to nightly 2026.12.14.235905. Stable installed 2026.12.12, nightly switched back, rollback returned to the stable download and skipped the nightly tag, and `bundled` showed the app's copy.
 - [ ] Run the alpha for 14 days with automation on, on the person's own Archive. From the `alpha:report`, every new item that matches a rule runs once under its first matching rule, no `baseline` or `seen` item is queued by a rule, and the session stays signed in. Review the report with the user and revisit the `Monitoring`, `Retries`, and `Account` timings.
 - [ ] Review every R2 screen with the user.
