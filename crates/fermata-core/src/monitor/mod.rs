@@ -4,7 +4,7 @@
 //! sweep, or one page of a signed-in members listing. Every listing goes through the catalog,
 //! which saves the items and records each one's
 //! [`Class`](crate::discovery::Class) in the Workspace. Each step first lets [`rules::apply`]
-//! queue the items that the last steps found new. [`Ran::found`] batches new items for one
+//! queue the items that the last steps found new, and record waiting saves that a Live tab lists. [`Ran::found`] batches new items for one
 //! notification per poll or sweep. The same pacer reads ended streams' watch pages for
 //! [`promotion`], which decides what each read calls for.
 

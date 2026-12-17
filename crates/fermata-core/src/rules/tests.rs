@@ -8,6 +8,7 @@ use crate::channels;
 use crate::discovery::{Listing, Sighting};
 use crate::queue::{Next, NoAccount, Outcome};
 use crate::youtube::Backoff;
+use crate::youtube::catalog::Broadcast;
 
 const SOURCE: &str = "UCfakefakefakefakefake00";
 
@@ -304,4 +305,78 @@ fn a_restart_mid_batch_runs_each_remaining_item_once() {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap()
+}
+
+#[test]
+fn a_waiting_save_becomes_a_recording_once_a_live_tab_lists_it_airing() {
+    let mut fixture = Fixture::new();
+    let rules = fixture.rules(vec![(Condition::default(), Action::Save(Quality::Audio))]);
+    // The feed lists the stream first, so nothing says it airs.
+    let stream = fixture.item("surprise stream", None);
+    let premiere = fixture.item("premiere", Some(Tab::Videos));
+    for item in [stream, premiere] {
+        fixture.discover(item);
+    }
+    fixture.apply();
+    assert_eq!(fixture.job(stream).unwrap().state, State::Waiting);
+    // A batch keeps its saves, so its progress and its stop button still find them.
+    let batched = fixture.item("batched stream", None);
+    queue::enqueue(
+        &mut fixture.workspace,
+        batched,
+        Purpose::Media,
+        Quality::Best,
+        Origin::Batch(BatchId(1)),
+        start(),
+    )
+    .unwrap();
+
+    // The Live tab then lists it as upcoming, and a Videos tab lists the premiere the same way.
+    let listing = Listing {
+        channel: fixture.channel,
+        subscribed: start(),
+        scanned: true,
+    };
+    let upcoming = Sighting {
+        published: None,
+        broadcast: Some(Some(Broadcast::Upcoming { scheduled: None })),
+        seen: start() + SignedDuration::from_mins(3),
+    };
+    // Automation was off when the batch's item was found, so no rule decides it.
+    fixture.workspace.set_automation(false).unwrap();
+    for item in [stream, premiere, batched] {
+        fixture
+            .workspace
+            .record_discovery(&listing, item, &upcoming)
+            .unwrap();
+    }
+    fixture.workspace.set_automation(true).unwrap();
+    let _saved = fixture
+        .archive
+        .update_channel(fixture.channel, &mut fixture.workspace, |channel| {
+            channel.set_order(
+                SourceId::youtube(SOURCE),
+                Tab::Live,
+                vec!["surprise-stream".to_owned(), "batched-stream".to_owned()],
+            );
+        })
+        .unwrap();
+    let queued = fixture.apply();
+    assert_eq!(fixture.job(stream), None);
+    let record = fixture
+        .workspace
+        .job(stream, Purpose::Record)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (record.state, record.quality, record.origin),
+        (State::Waiting, Quality::Audio, Origin::Rule(rules[0].id))
+    );
+    assert_eq!(queued, vec![record]);
+    assert_eq!(fixture.job(premiere).unwrap().state, State::Waiting);
+    assert_eq!(
+        fixture.workspace.job(premiere, Purpose::Record).unwrap(),
+        None
+    );
+    assert_eq!(fixture.job(batched).unwrap().state, State::Waiting);
 }

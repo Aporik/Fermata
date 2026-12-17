@@ -132,7 +132,9 @@ pub fn first_match<'a>(
 }
 
 /// Decides every new item that waits for its channel's rules, and queues the ones whose first
-/// matching rule saves them. Returns the jobs it queued. Call it only while automation is on.
+/// matching rule saves them. Also turns each waiting media save, of any origin, of an item that a
+/// Live tab now lists as airing into a recording. Returns the jobs it queued or turned. Call it
+/// only while automation is on.
 pub fn apply(archive: &Archive, workspace: &mut Workspace, now: Timestamp) -> Result<Vec<Job>> {
     workspace.atomically(|workspace| decide(archive, workspace, now))
 }
@@ -177,6 +179,34 @@ fn decide(archive: &Archive, workspace: &mut Workspace, now: Timestamp) -> Resul
             }
         }
         workspace.settle_discovery(item)?;
+    }
+    // A save that waits for an item a Live tab now lists as airing records it instead. A running
+    // save converts once it fails as not ready, and a Premiere, which no Live tab lists, stays.
+    let mut listings: HashMap<ChannelId, Listings> = HashMap::new();
+    for job in workspace.jobs_in(&[State::Waiting])? {
+        // A batch keeps its saves, which its progress and its stop button track.
+        if job.purpose != Purpose::Media || matches!(job.origin, Origin::Batch(_)) {
+            continue;
+        }
+        let Some(entry) = catalog.items.get(&job.item) else {
+            continue;
+        };
+        let Some(channel) = catalog.channels.get(&entry.owner) else {
+            continue;
+        };
+        let live_tab = (listings.entry(entry.owner))
+            .or_insert_with(|| Listings::index(&channel.record))
+            .get(&entry.record)
+            .iter()
+            .any(|(_, tab)| *tab == Tab::Live);
+        // Only an item on a Live tab costs a query.
+        if live_tab
+            && entry.record.versions().is_empty()
+            && Purpose::save(workspace, job.item, live_tab)? == Purpose::Record
+            && let Some(record) = queue::record_instead(workspace, &job, now)?
+        {
+            queued.push(record);
+        }
     }
     Ok(queued)
 }
