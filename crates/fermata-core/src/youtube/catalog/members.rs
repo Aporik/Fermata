@@ -52,7 +52,12 @@ impl SignedIn {
     /// Whether a listing may send a request at `now`: someone is signed in and the context is
     /// not backing off.
     pub fn ready(&self, now: Timestamp) -> bool {
-        self.account.signed_in() && lock(&self.backoff).until(now).is_none()
+        if !self.account.signed_in() {
+            // A next page belongs to the session that listed it.
+            lock(&self.listings).clear();
+            return false;
+        }
+        lock(&self.backoff).until(now).is_none()
     }
 
     /// The end of the context's backoff, if it has not ended by `now`.
@@ -75,8 +80,7 @@ impl SignedIn {
         if self.until(now).is_some() {
             return Ok(Listed::Stopped(None));
         }
-        if !self.account.signed_in() {
-            lock(&self.listings).remove(source);
+        if !self.ready(now) {
             return Ok(Listed::Done(None));
         }
         let scan = lock(&self.listings)
@@ -204,4 +208,69 @@ impl Transport for Account<'_> {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().expect("mutex poisoned")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Answers(Mutex<Vec<Answer>>);
+
+    impl Innertube for Answers {
+        fn signed_in(&self) -> bool {
+            true
+        }
+
+        fn browse(&self, _: Value) -> Answer {
+            lock(&self.0).remove(0)
+        }
+    }
+
+    #[test]
+    fn answers_skip_back_off_or_end_the_listing_and_count_what_was_sent() {
+        let ok = |body: Value| Answer::Http(200, body.to_string());
+        let logged_out =
+            json!({"responseContext": {"mainAppWebResponseContext": {"loggedOut": true}}});
+        let cases = [
+            (Answer::SignedOut, "skips", 0),
+            (Answer::Http(401, String::new()), "skips", 1),
+            (Answer::Http(404, String::new()), "skips", 1),
+            (ok(logged_out), "skips", 1),
+            (Answer::Http(429, String::new()), "waits", 1),
+            (Answer::Http(403, String::new()), "waits", 1),
+            (Answer::Http(200, "<html>".into()), "waits", 1),
+            (Answer::Unreachable, "waits", 1),
+            (Answer::Http(503, String::new()), "waits", 1),
+            (Answer::Http(400, String::new()), "ends", 1),
+            (ok(json!({"responseContext": {}})), "answers", 1),
+        ];
+        let request = Request::Members {
+            channel: "UC0000000000000000000001".into(),
+        };
+        for (answer, expected, count) in cases {
+            let session = Answers(Mutex::new(vec![answer]));
+            let mut sent = 0;
+            let mut account = Account {
+                session: &session,
+                sent: &mut sent,
+            };
+            let kind = match account.send(&request) {
+                Ok(_) => "answers",
+                Err(source) => {
+                    let error = Error::Transport {
+                        request: request.clone(),
+                        source,
+                    };
+                    if skips(&error) {
+                        "skips"
+                    } else if waits(&error) {
+                        "waits"
+                    } else {
+                        "ends"
+                    }
+                }
+            };
+            assert_eq!((kind, sent), (expected, count), "{expected} {count}");
+        }
+    }
 }

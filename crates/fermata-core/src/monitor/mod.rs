@@ -174,11 +174,12 @@ impl Monitor {
             signed,
         );
         let (took, requests) = (started.elapsed(), counted.sent);
-        let mut innertube = lock(backoff);
-        // A members listing backs off its own context.
+        // Only an InnerTube task takes the lock it shares with the job queue. A members listing
+        // backs off its own context.
+        let mut innertube = None;
         let mut context = match task.context() {
             Context::Rss => Some(&mut self.rss),
-            Context::Innertube => Some(&mut *innertube),
+            Context::Innertube => Some(&mut **innertube.insert(lock(backoff))),
             Context::SignedIn => None,
         };
         let outcome = match &result {
