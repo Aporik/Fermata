@@ -92,7 +92,8 @@ pub enum PollOutcome {
     Parse,
     /// The Archive or the Workspace failed to save what it listed.
     Storage,
-    /// The members feed answered HTTP 404, as it does for a channel without a membership program.
+    /// The members feed answered HTTP 404, as it does for a channel without a membership program,
+    /// or the members listing found no playlist that the account can see.
     Absent,
 }
 
@@ -108,7 +109,7 @@ pub struct Poll {
     pub start: Timestamp,
     pub duration_ms: u64,
     pub requests: u32,
-    /// `None` when no response arrived.
+    /// `None` when no response arrived, or for a members listing that found no playlist.
     pub status: Option<u16>,
     pub outcome: PollOutcome,
     /// Entries the response listed.

@@ -1,11 +1,14 @@
 //! Events built from what the monitor and the queue decided.
 
-use fermata_core::archive::Published;
+use std::time::Duration;
+
+use fermata_core::archive::{ChannelId, Published, SourceId};
 use fermata_core::diagnostics::{
     Event, Item, Job, JobEvent, Live, Mode, Poll, PollOutcome, Run, Source,
 };
 use fermata_core::monitor::{self, Ran, Sweep, Task};
 use fermata_core::queue;
+use fermata_core::youtube::catalog::members::Listed;
 use fermata_core::youtube::catalog::{Broadcast, Error, Feed};
 use jiff::Timestamp;
 
@@ -16,6 +19,40 @@ pub fn polled(ran: &Ran, error: Option<&Error>, mode: monitor::Mode, start: Time
     for event in poll_events(ran, error, mode, start) {
         emit(event);
     }
+}
+
+/// Logs one page of a members listing that a manual scan or a batch asked for. Both start from
+/// the window, so they log as foreground. A listing that sent nothing because no one is signed in
+/// is no attempt and logs nothing.
+pub fn listed(
+    channel: ChannelId,
+    source: &SourceId,
+    start: Timestamp,
+    took: Duration,
+    requests: u32,
+    listed: Result<&Listed, &Error>,
+    backoff_until: Option<Timestamp>,
+) {
+    let (page, error) = match listed {
+        Ok(Listed::Done(None)) if requests == 0 => return,
+        Ok(Listed::More(page)) => (Some(page.clone()), None),
+        Ok(Listed::Done(page)) => (page.clone(), None),
+        Ok(Listed::Stopped(error)) => (None, error.as_ref()),
+        Err(error) => (None, Some(error)),
+    };
+    let ran = Ran {
+        channel,
+        task: Task::Members {
+            source: source.clone(),
+        },
+        due: start,
+        took,
+        requests,
+        backoff_until,
+        page,
+        found: Vec::new(),
+    };
+    polled(&ran, error, monitor::Mode::Foreground, start);
 }
 
 pub(super) fn poll_events(
@@ -58,7 +95,11 @@ pub(super) fn poll_events(
         ),
         // A sweep goes on with the tabs after its feed failed.
         (None, Some(page)) if page.feed_error.is_some() => (PollOutcome::Network, None),
-        (None, Some(page)) if page.absent => (PollOutcome::Absent, Some(404)),
+        // A members listing is absent on HTTP 404 or on an error alert with HTTP 200.
+        (None, Some(page)) if page.absent => (
+            PollOutcome::Absent,
+            (source != Source::MembersScan).then_some(404),
+        ),
         // The poll took a missing members feed for its answer.
         (None, None) if source == Source::RssMembers && ran.requests > 0 => {
             (PollOutcome::Absent, Some(404))

@@ -27,7 +27,7 @@ impl Innertube for Member {
                 )
             } else {
                 include_str!(
-                    "../../../crates/fermata-core/src/youtube/catalog/fixtures/members.json"
+                    "../../../crates/fermata-core/src/youtube/catalog/fixtures/members-lockup.json"
                 )
             }
             .into(),

@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::time::Duration;
 
 use fermata_core::archive::{ChannelId, ItemId, Published, SourceId};
-use fermata_core::diagnostics::{Item, Live, PollOutcome, Source};
+use fermata_core::diagnostics::{Item, Live, Mode, PollOutcome, Source};
 use fermata_core::discovery::{Class, Recorded};
 use fermata_core::monitor::{self, Ran, Sweep, Task};
 use fermata_core::youtube::catalog::{Broadcast, Error, Feed, Page, Request, Sighted, Throttled};
@@ -391,5 +391,69 @@ fn a_members_listing_logs_as_members_scan_with_its_own_backoff_and_no_live_state
             Some(until),
             vec![]
         )
+    );
+}
+
+#[test]
+fn a_members_listing_from_a_scan_or_a_batch_logs_each_attempt_but_none_while_signed_out() {
+    use fermata_core::youtube::catalog::members::Listed;
+
+    let source = SourceId::youtube("UC0000000000000000000001");
+    let logged = |requests, listed: Result<&Listed, &Error>| {
+        capture(|| {
+            events::listed(
+                channel(),
+                &source,
+                at("2026-12-01T00:00:00Z"),
+                Duration::from_millis(250),
+                requests,
+                listed,
+                None,
+            );
+        })
+        .into_iter()
+        .map(|event| match event {
+            Event::Poll(poll) => (poll.source, poll.mode, poll.outcome, poll.status),
+            event => panic!("{event:?}"),
+        })
+        .collect::<Vec<_>>()
+    };
+    let foreground =
+        |outcome, status| vec![(Source::MembersScan, Mode::Foreground, outcome, status)];
+    assert_eq!(logged(0, Ok(&Listed::Done(None))), []);
+    let absent = Page {
+        absent: true,
+        ..Page::default()
+    };
+    assert_eq!(
+        logged(1, Ok(&Listed::Done(Some(absent)))),
+        foreground(PollOutcome::Absent, None)
+    );
+    let listed = Page {
+        observed: 2,
+        ..Page::default()
+    };
+    assert_eq!(
+        logged(1, Ok(&Listed::More(listed))),
+        foreground(PollOutcome::Ok, Some(200))
+    );
+    let request = Request::Members {
+        channel: "UC0000000000000000000001".into(),
+    };
+    let unreadable = Error::Response {
+        request: request.clone(),
+        reason: "no playlist".into(),
+    };
+    assert_eq!(
+        logged(1, Err(&unreadable)),
+        foreground(PollOutcome::Parse, None)
+    );
+    let unavailable = Error::Transport {
+        request,
+        source: Box::new(ureq::Error::StatusCode(503)),
+    };
+    assert_eq!(
+        logged(1, Ok(&Listed::Stopped(Some(unavailable)))),
+        foreground(PollOutcome::Network, Some(503))
     );
 }

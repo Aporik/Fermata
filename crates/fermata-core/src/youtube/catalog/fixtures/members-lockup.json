@@ -1,0 +1,67 @@
+{
+  "responseContext": {"mainAppWebResponseContext": {"loggedOut": false}},
+  "header": {"playlistHeaderRenderer": {
+    "title": {"simpleText": "Members-only videos"},
+    "numVideosText": {"runs": [{"text": "1,234"}, {"text": " videos"}]},
+    "stats": [{"runs": [{"text": "1,234"}, {"text": " videos"}]}, {"simpleText": "No views"}]
+  }},
+  "contents": {"twoColumnBrowseResultsRenderer": {"tabs": [{"tabRenderer": {
+    "selected": true,
+    "tabIdentifier": "FEplaylist",
+    "content": {"sectionListRenderer": {"contents": [{"itemSectionRenderer": {
+      "header": {"chipBarViewModel": {"chips": [
+        {"chipViewModel": {"text": "Latest", "selected": true}},
+        {"chipViewModel": {"text": "Popular", "selected": false}}
+      ]}},
+      "contents": [
+        {"lockupViewModel": {
+          "contentId": "mem-recent1",
+          "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+          "contentImage": {"thumbnailViewModel": {
+            "image": {"sources": [
+              {"url": "https://i.ytimg.com/vi/mem-recent1/hqdefault.jpg?sqp=abc", "width": 168, "height": 94},
+              {"url": "https://i9.ytimg.com/vi/mem-recent1/hqdefault.jpg?sqp=def", "width": 336, "height": 188}
+            ]},
+            "overlays": [
+              {"thumbnailBottomOverlayViewModel": {
+                "progressBar": {"thumbnailOverlayProgressBarViewModel": {"startPercent": 40}},
+                "badges": [{"thumbnailBadgeViewModel": {"text": "12:34", "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT"}}]
+              }},
+              {"thumbnailHoverOverlayToggleActionsViewModel": {"buttons": []}}
+            ]
+          }},
+          "metadata": {"lockupMetadataViewModel": {
+            "title": {"content": "Members & friends"},
+            "metadata": {"contentMetadataViewModel": {"metadataRows": [
+              {"metadataParts": [{"text": {"content": "Synthetic Channel", "commandRuns": [], "styleRuns": [], "attachmentRuns": []}}]},
+              {"metadataParts": [{"text": {"content": "1.2K views • 2 weeks ago"}}]},
+              {"badges": [{"badgeViewModel": {"badgeText": "Members only", "badgeStyle": "BADGE_MEMBERS_ONLY"}}]}
+            ]}}
+          }},
+          "rendererContext": {"accessibilityContext": {"label": "Members & friends 12 minutes"}}
+        }},
+        {"lockupViewModel": {
+          "contentId": "mem-older2",
+          "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+          "contentImage": {"thumbnailViewModel": {
+            "image": {"sources": []},
+            "overlays": [{"thumbnailBottomOverlayViewModel": {"badges": [
+              {"thumbnailBadgeViewModel": {"text": "1:02:03"}}
+            ]}}]
+          }},
+          "metadata": {"lockupMetadataViewModel": {
+            "title": {"content": "Older members stream"},
+            "metadata": {"contentMetadataViewModel": {"metadataRows": [
+              {"metadataParts": [{"text": {"content": "Synthetic Channel"}}]},
+              {"metadataParts": [{"text": {"content": "300 views"}}]},
+              {"badges": [{"badgeViewModel": {"badgeText": "Members only"}}]}
+            ]}}
+          }}
+        }},
+        {"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {
+          "token": "members-page-2", "request": "CONTINUATION_REQUEST_TYPE_BROWSE"
+        }}}}
+      ]
+    }}]}}
+  }}]}}
+}
