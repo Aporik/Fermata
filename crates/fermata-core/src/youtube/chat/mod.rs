@@ -34,6 +34,22 @@ use crate::import::Cancel;
 use crate::youtube::Backoff;
 use crate::youtube::account::Session;
 
+/// The JSON object that a page's script assigns to `name`, such as `ytInitialPlayerResponse`.
+pub(crate) fn assigned(html: &str, name: &str) -> Option<serde_json::Value> {
+    page::assigned(html, name)
+}
+
+/// Whether a player's `playabilityStatus` refuses this viewer a members-only or age-restricted
+/// video.
+pub(crate) fn needs_sign_in(status: &serde_json::Value) -> bool {
+    page::needs_sign_in(status)
+}
+
+/// Whether a watch page lists the full chat replay.
+pub(crate) fn lists_replay(html: &str) -> bool {
+    page::watch(html).is_ok_and(|watch| matches!(watch.chat, page::Chat::Replay(_)))
+}
+
 /// Every request that fetching a replay makes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {

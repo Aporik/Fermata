@@ -13,20 +13,32 @@ mod align;
 mod anchors;
 mod audio;
 mod defects;
+mod excerpt;
+mod progress;
 mod reference;
+mod replay;
+mod run;
 mod sound;
+pub mod watch;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::archive::Span;
+use crate::import::Cancel;
 use crate::process::bundled;
 use audio::{DecodeError, FPS, Track};
+pub use progress::{
+    Check, Failures, MAX_SAVE_FAILURES, Method, Outcome, Pending, Plan, Progress, Seen,
+    SettleReason, Settled, Stage,
+};
 use reference::Reference;
+pub use run::{Error, Observed, Promoter, SaveError, Saver, begin, observe, resume, settle_now};
+pub use watch::{Probe, Watch};
 
 /// A candidate may be this many seconds shorter than the recorded audio, with overlap between
 /// parts counted once. A longer candidate is never penalized.
@@ -39,10 +51,11 @@ pub const MIN_MATCH_RATE: f64 = 0.8;
 /// Maps may reach this many seconds past what the decoded files and the candidate can hold.
 const MAP_SLACK: f64 = 3600.0;
 
-/// Decodes and compares versions with the bundled ffmpeg.
+/// Decodes and compares versions with the bundled ffmpeg, and cuts excerpts with it and ffprobe.
 #[derive(Clone, Debug)]
 pub struct Comparator {
     ffmpeg: PathBuf,
+    ffprobe: PathBuf,
 }
 
 /// One file of the representative and where its time falls on the broadcast clock.
@@ -56,6 +69,8 @@ pub struct Part<'a> {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Comparison {
     pub verdict: Verdict,
+    /// How the verdict was reached.
+    pub method: Method,
     /// Why the verdict is not [`Verdict::Equivalent`], besides the defects.
     pub reasons: Vec<Reason>,
     /// What the candidate lacks or holds out of order, sorted by start.
@@ -74,7 +89,7 @@ pub struct Comparison {
     pub elapsed: Duration,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Verdict {
     /// The candidate holds every audible second of the representative, in order.
@@ -85,7 +100,7 @@ pub enum Verdict {
     Uncertain,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum Reason {
     /// The candidate is shorter than the recorded audio by more than [`SHORTER_TOLERANCE`].
@@ -113,7 +128,7 @@ pub enum Reason {
     Cancelled,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Defect {
     pub kind: DefectKind,
     pub start: f64,
@@ -129,7 +144,7 @@ impl Defect {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DefectKind {
     /// The candidate starts after the representative's first audible sound.
@@ -149,13 +164,15 @@ pub enum DefectKind {
 /// Broadcast ranges that each side holds, sorted and disjoint.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Coverage {
+    /// Where the representative's parts are, except where they are inaudible and the candidate
+    /// sounds.
     pub representative: Vec<Range>,
     /// Where the candidate's map places it, except where it is silent and the representative is
     /// not. Its mismatched sound counts, since only it holds that sound.
     pub candidate: Vec<Range>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Range {
     pub start: f64,
     pub end: f64,
@@ -173,10 +190,11 @@ pub fn seconds(ranges: &[Range]) -> f64 {
 }
 
 impl Comparator {
-    /// Finds the bundled `ffmpeg` in `folder`. Never looks in `PATH`.
+    /// Finds the bundled `ffmpeg` and `ffprobe` in `folder`. Never looks in `PATH`.
     pub fn in_folder(folder: &Path) -> Option<Self> {
         Some(Self {
             ffmpeg: bundled(folder, "ffmpeg")?,
+            ffprobe: bundled(folder, "ffprobe")?,
         })
     }
 
@@ -186,35 +204,37 @@ impl Comparator {
         &self,
         representative: &[Part],
         candidate: &Path,
-        cancel: &AtomicBool,
+        cancel: &Cancel,
     ) -> Comparison {
-        self.compare_within(representative, candidate, cancel, None)
+        self.compare_within(representative, candidate, cancel, false, None)
+    }
+
+    /// Compares the post-live replay with the recording's parts. Proves it by broadcast time
+    /// when it can, as [`Method::Broadcast`], and otherwise compares it as [`Self::compare`] does.
+    pub fn prove_replay(
+        &self,
+        representative: &[Part],
+        candidate: &Path,
+        cancel: &Cancel,
+    ) -> Comparison {
+        self.compare_within(representative, candidate, cancel, true, None)
     }
 
     fn compare_within(
         &self,
         representative: &[Part],
         candidate: &Path,
-        cancel: &AtomicBool,
+        cancel: &Cancel,
+        replay: bool,
         limit: Option<Duration>,
     ) -> Comparison {
-        let spans = || representative.iter().flat_map(|part| part.map);
-        let end = spans()
-            .map(|span| span.broadcast + span.length)
-            .fold(0.0, f64::max);
-        let recorded: f64 = spans().map(|span| span.length).sum();
-        let budget = Budget {
-            start: Instant::now(),
-            limit,
-            broadcast: end.min(2.0 * recorded + MAP_SLACK),
-            candidate: AtomicU64::new(0),
-            cancel,
-            stopped: AtomicBool::new(false),
-        };
+        let budget = Budget::new(limit, representative.len(), cancel);
+        let segments = replay && replay::segments_prove(representative, candidate);
         let decoded = self.decode_all(representative, candidate, &budget);
         let decoding = budget.start.elapsed();
         let mut comparison = Comparison {
             verdict: Verdict::Uncertain,
+            method: Method::Alignment,
             reasons: Vec::new(),
             defects: Vec::new(),
             map: Vec::new(),
@@ -236,7 +256,17 @@ impl Comparator {
                         drop(parts);
                         comparison.recorded = reference.recorded();
                         comparison.coverage.representative = reference.ranges();
-                        judge(&reference, &track, &budget, &mut comparison);
+                        if segments || (replay && replay::proves(&reference, &track)) {
+                            comparison.method = Method::Broadcast;
+                            comparison.verdict = Verdict::Equivalent;
+                            comparison.map = replay::map(&track);
+                            comparison.coverage.candidate = vec![Range {
+                                start: 0.0,
+                                end: track.length(),
+                            }];
+                        } else {
+                            judge(&reference, &track, &budget, &mut comparison);
+                        }
                     }
                 }
             }
@@ -261,13 +291,12 @@ impl Comparator {
             })
         };
         let (parts, candidate) = thread::scope(|scope| {
-            let parts: Vec<_> = representative
-                .iter()
-                .map(|part| scope.spawn(move || decode(part.path, &|_| {})))
+            let parts: Vec<_> = (representative.iter().zip(&budget.parts))
+                .map(|(part, decoded)| {
+                    scope.spawn(move || decode(part.path, &|seconds| store(decoded, seconds)))
+                })
                 .collect();
-            let candidate = decode(candidate, &|seconds| {
-                budget.candidate.store(seconds.to_bits(), Ordering::Relaxed);
-            });
+            let candidate = decode(candidate, &|seconds| store(&budget.candidate, seconds));
             let parts: Vec<_> = parts
                 .into_iter()
                 .map(|part| part.join().expect("a decode does not panic"))
@@ -285,7 +314,7 @@ impl Comparator {
                 Err((_, DecodeError::Stopped)) => {}
             }
         }
-        if budget.cancel.load(Ordering::Relaxed) {
+        if budget.cancel.is_cancelled() {
             return Err(Reason::Cancelled);
         }
         if let Some(reason) = failure {
@@ -320,6 +349,8 @@ fn judge(reference: &Reference, track: &Track, budget: &Budget, comparison: &mut
     let found = defects::find(reference, track, &alignment, &comparison.map, too_short);
     comparison.defects = found.defects;
     comparison.coverage.candidate = found.candidate;
+    comparison.coverage.representative =
+        defects::subtract(&comparison.coverage.representative, &found.louder);
     if too_short {
         comparison.reasons.push(Reason::Shorter { by: shorter });
     }
@@ -337,37 +368,60 @@ fn judge(reference: &Reference, track: &Track, budget: &Budget, comparison: &mut
 }
 
 /// When a comparison must stop.
+///
+/// The limit follows the sound decoded so far, never the maps, so a map that reaches far past
+/// its files cannot stretch it. Decoding below 50 times real time exceeds it either way.
 struct Budget<'a> {
     start: Instant,
     /// Replaces the share of the broadcast in tests.
     limit: Option<Duration>,
-    /// Seconds of broadcast that the representative's maps reach, bounded by what they record.
-    broadcast: f64,
-    /// Seconds of the candidate decoded so far, as `f64` bits.
+    /// Seconds of the candidate and of each part decoded so far, as `f64` bits.
     candidate: AtomicU64,
-    cancel: &'a AtomicBool,
+    parts: Vec<AtomicU64>,
+    cancel: &'a Cancel,
     /// A decode failed, and the others stop.
     stopped: AtomicBool,
 }
 
-impl Budget<'_> {
+fn store(decoded: &AtomicU64, seconds: f64) {
+    decoded.store(seconds.to_bits(), Ordering::Relaxed);
+}
+
+fn load(decoded: &AtomicU64) -> f64 {
+    f64::from_bits(decoded.load(Ordering::Relaxed))
+}
+
+impl<'a> Budget<'a> {
+    fn new(limit: Option<Duration>, parts: usize, cancel: &'a Cancel) -> Self {
+        Self {
+            start: Instant::now(),
+            limit,
+            candidate: AtomicU64::new(0),
+            parts: (0..parts).map(|_| AtomicU64::new(0)).collect(),
+            cancel,
+            stopped: AtomicBool::new(false),
+        }
+    }
+
+    /// [`TIME_SHARE`] of the longer of the candidate and the parts together, at least
+    /// [`MIN_TIME_LIMIT`].
     fn limit(&self) -> Duration {
         self.limit.unwrap_or_else(|| {
-            let candidate = f64::from_bits(self.candidate.load(Ordering::Relaxed));
-            let share = Duration::from_secs_f64(TIME_SHARE * self.broadcast.max(candidate));
+            let recorded: f64 = self.parts.iter().map(load).sum();
+            let share = Duration::from_secs_f64(TIME_SHARE * recorded.max(load(&self.candidate)));
             share.max(MIN_TIME_LIMIT)
         })
     }
 
     fn exhausted(&self) -> bool {
-        self.cancel.load(Ordering::Relaxed)
+        self.cancel.is_cancelled()
             || self.stopped.load(Ordering::Relaxed)
             || self.start.elapsed() > self.limit()
     }
 
     /// Why an exhausted budget stopped the comparison.
     fn reason(&self) -> Reason {
-        if self.cancel.load(Ordering::Relaxed) {
+        if self.cancel.is_cancelled() {
             Reason::Cancelled
         } else {
             Reason::TimeLimit {

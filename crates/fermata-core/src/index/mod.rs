@@ -1,10 +1,11 @@
 //! The local Workspace database. It belongs on a local disk, outside the Archive.
 //!
-//! Settings, subscriptions, scan completion, discoveries, watched sources, jobs, rules, and
-//! batches survive index rebuilds.
+//! Settings, subscriptions, scan completion, discoveries, watched sources, jobs, promotions,
+//! rules, and batches survive index rebuilds.
 
 mod jobs;
 mod monitor;
+mod promotions;
 mod rules;
 #[cfg(test)]
 mod tests;
@@ -21,7 +22,15 @@ use crate::archive::{
     SourceId,
 };
 
-const SCHEMA_VERSION: i64 = 6;
+const SCHEMA_VERSION: i64 = 7;
+/// Added by schema 7.
+const PROMOTIONS: &str = "
+    CREATE TABLE promotions (
+        item TEXT PRIMARY KEY,
+        record TEXT NOT NULL,
+        probe TEXT
+    ) STRICT;
+";
 const SCHEMA: &str = "
     CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
     CREATE TABLE subscriptions (channel TEXT PRIMARY KEY, subscribed_at TEXT NOT NULL) STRICT;
@@ -119,10 +128,16 @@ impl Workspace {
         match tx.pragma_query_value(None, "user_version", |row| row.get(0))? {
             0 => {
                 tx.execute_batch(SCHEMA)?;
+                tx.execute_batch(PROMOTIONS)?;
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             }
             5 => {
                 upgrade_items(&tx)?;
+                tx.execute_batch(PROMOTIONS)?;
+                tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            }
+            6 => {
+                tx.execute_batch(PROMOTIONS)?;
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             }
             SCHEMA_VERSION => {}

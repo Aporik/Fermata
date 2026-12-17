@@ -88,7 +88,7 @@ fn conversation(data: &Value) -> Result<Chat, String> {
 /// Whether the player refuses this viewer a members-only or age-restricted video. A members-only
 /// video offers its membership in place of the player in every language. An age gate is read
 /// from the English reason that a signed-out page gives.
-fn needs_sign_in(status: &Value) -> bool {
+pub(super) fn needs_sign_in(status: &Value) -> bool {
     if status.get("status").and_then(Value::as_str) == Some("OK") {
         return false;
     }

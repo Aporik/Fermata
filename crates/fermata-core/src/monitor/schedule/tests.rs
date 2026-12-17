@@ -599,3 +599,28 @@ fn the_tray_switches_rates_and_a_source_without_a_full_scan_sweeps_first() {
     );
     assert!(!next_live[&source].is_empty());
 }
+
+#[test]
+fn a_watch_page_probe_runs_even_while_live_polls_are_always_due() {
+    for (mode, count) in [(Mode::Foreground, 15), (Mode::Tray, 20)] {
+        let mut schedule = watched(count, mode);
+        let item: ItemId = "00000000-0000-4000-8000-000000000009".parse().unwrap();
+        let due = start() + SignedDuration::from_mins(60);
+        schedule.set_probes([(item, "v".to_owned(), due)]);
+        let ran = simulate(
+            &mut schedule,
+            &mut Backoffs::default(),
+            start(),
+            start() + SignedDuration::from_hours(3),
+            |_, _| Outcome::Done,
+        );
+        let at = (ran.iter())
+            .find(|(_, task)| matches!(task, Task::Probe { .. }))
+            .map(|(at, _)| *at)
+            .expect("the probe ran");
+        assert!(
+            at <= due + mode.spacing() * (SWEEP_SHARE + 1),
+            "{mode:?} with {count} channels probed at {at}"
+        );
+    }
+}

@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 
 use super::*;
+use crate::archive::VersionId;
 use crate::queue::Failure;
 
 /// Every field name an event may write. A new field fails the test until it is added here, after
@@ -79,6 +80,21 @@ const FIELDS: &[&str] = &[
     "parts",
     "versions",
     "unfinalized",
+    // promotion
+    "ended",
+    "watch",
+    "chat_replay",
+    "stage",
+    "method",
+    "verdict",
+    "reasons",
+    "defects",
+    "match_rate",
+    "decoding_ms",
+    "elapsed_ms",
+    "kept",
+    "discarded",
+    "excerpts",
 ];
 
 /// Parts of names that would hold a secret or name the account.
@@ -179,6 +195,11 @@ fn samples() -> Vec<Event> {
         }),
         Event::Job(Job {
             origin: Origin::Manual,
+            ..job.clone()
+        }),
+        Event::Job(Job {
+            origin: Origin::Promotion,
+            purpose: Purpose::Promote,
             ..job
         }),
         Event::Account(Account {
@@ -251,6 +272,58 @@ fn samples() -> Vec<Event> {
         }),
         recording(RecordingEvent::Missed),
         recording(RecordingEvent::HandOff { job: JobId(7) }),
+        Event::Promotion(Promotion::Begin {
+            item: id(2),
+            ended: at("01T02:00:00"),
+        }),
+        Event::Promotion(Promotion::Probe {
+            item: id(2),
+            due: at("01T02:05:00"),
+            start: at("01T02:05:01"),
+            duration_ms: 300,
+            status: Some(200),
+            outcome: PollOutcome::Ok,
+            watch: Some(Watch::PostLive),
+            chat_replay: false,
+            next: Some(at("01T02:10:01")),
+            backoff_until: None,
+        }),
+        Event::Promotion(Promotion::Save {
+            item: id(2),
+            stage: Stage::PostLive,
+            outcome: StepOutcome::Done,
+            reason: None,
+            duration_ms: 60_000,
+        }),
+        Event::Promotion(Promotion::Check {
+            item: id(2),
+            stage: Stage::PostLive,
+            method: Method::Broadcast,
+            verdict: Verdict::Equivalent,
+            reasons: vec!["shorter".into()],
+            defects: 0,
+            match_rate: Some(0.97),
+            decoding_ms: 5000,
+            elapsed_ms: 6000,
+        }),
+        Event::Promotion(Promotion::Applied {
+            item: id(2),
+            stage: Stage::PostLive,
+            outcome: Outcome::Excerpted {
+                kept: id::<VersionId>(5),
+                discarded: vec![id(6)],
+                excerpts: vec![id(7)],
+            },
+            duration_ms: 900,
+        }),
+        Event::Promotion(Promotion::Settle {
+            item: id(2),
+            reason: SettleReason::VodCompared,
+        }),
+        Event::Promotion(Promotion::Trash {
+            outcome: StepOutcome::Done,
+            items: 1,
+        }),
     ]
 }
 
@@ -277,6 +350,7 @@ fn shape(event: &Event) -> &'static str {
             Origin::Manual => "job.manual",
             Origin::Rule(_) => "job.rule",
             Origin::Batch(_) => "job.batch",
+            Origin::Promotion => "job.promotion",
         },
         Event::Account(_) => "account",
         Event::Tool(tool) => match tool {
@@ -296,6 +370,15 @@ fn shape(event: &Event) -> &'static str {
             RecordingEvent::Finalized { .. } => "recording.finalized",
             RecordingEvent::Missed => "recording.missed",
             RecordingEvent::HandOff { .. } => "recording.hand_off",
+        },
+        Event::Promotion(promotion) => match promotion {
+            Promotion::Begin { .. } => "promotion.begin",
+            Promotion::Probe { .. } => "promotion.probe",
+            Promotion::Save { .. } => "promotion.save",
+            Promotion::Check { .. } => "promotion.check",
+            Promotion::Applied { .. } => "promotion.applied",
+            Promotion::Settle { .. } => "promotion.settle",
+            Promotion::Trash { .. } => "promotion.trash",
         },
     }
 }

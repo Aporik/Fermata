@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use fermata_core::archive::{ChannelId, ItemId};
 use fermata_core::diagnostics::{
     AccountOutcome, Event, JobEvent, JobState, Line, Live, Mode, Origin, PollOutcome,
-    RecordingEvent, Source, Trigger,
+    Promotion as PromotionEvent, RecordingEvent, Source, Trigger,
 };
 use fermata_core::queue::{Failure, Purpose};
 use fermata_core::youtube::download::FailureReason;
@@ -49,6 +49,16 @@ pub struct Report {
     pub saves: Saves,
     pub session: Session,
     pub recordings: Recordings,
+    pub promotion: Promotion,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct Promotion {
+    /// Promotion steps by `event/detail`, such as `check/post_live/equivalent` or
+    /// `settle/vod_compared`.
+    pub steps: BTreeMap<String, u64>,
+    /// How long comparisons took.
+    pub check_ms: Stats,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -230,6 +240,7 @@ pub fn report(inputs: &Inputs) -> Report {
     let mut rounds: HashMap<(i64, u32), u64> = HashMap::new();
     let mut saved = Vec::new();
     let mut delays = Vec::new();
+    let mut check_ms = Vec::new();
     for line in &inputs.lines {
         match &line.event {
             Event::Poll(poll) => {
@@ -384,10 +395,42 @@ pub fn report(inputs: &Inputs) -> Report {
                     | RecordingEvent::HandOff { .. } => {}
                 }
             }
+            Event::Promotion(event) => {
+                let key = match event {
+                    PromotionEvent::Begin { .. } => "begin".to_owned(),
+                    PromotionEvent::Probe { watch, outcome, .. } => match watch {
+                        Some(watch) => format!("probe/{}", name(watch)),
+                        None => format!("probe/{}", name(outcome)),
+                    },
+                    PromotionEvent::Save { stage, outcome, .. } => {
+                        format!("save/{}/{}", name(stage), name(outcome))
+                    }
+                    PromotionEvent::Check {
+                        stage,
+                        verdict,
+                        elapsed_ms,
+                        ..
+                    } => {
+                        check_ms.push(*elapsed_ms as i64);
+                        format!("check/{}/{}", name(stage), name(verdict))
+                    }
+                    PromotionEvent::Applied { stage, outcome, .. } => {
+                        let kind = serde_json::to_value(outcome)
+                            .ok()
+                            .and_then(|value| value.get("kind")?.as_str().map(str::to_owned))
+                            .unwrap_or_default();
+                        format!("applied/{}/{kind}", name(stage))
+                    }
+                    PromotionEvent::Settle { reason, .. } => format!("settle/{}", name(reason)),
+                    PromotionEvent::Trash { outcome, .. } => format!("trash/{}", name(outcome)),
+                };
+                *report.promotion.steps.entry(key).or_default() += 1;
+            }
             Event::App(_) | Event::Tool(_) | Event::Notify(_) => {}
         }
     }
     report.recordings.start_delay = Stats::of(delays);
+    report.promotion.check_ms = Stats::of(check_ms);
 
     for ((mode, _), count) in &hours {
         let peak = report.requests.peak_hour.entry(mode.clone()).or_default();
@@ -740,5 +783,10 @@ pub fn text(report: &Report) -> String {
     };
     line(format!("ended: {}", counts(&recordings.ended)));
     line(format!("probe verdicts: {}", counts(&recordings.verdicts)));
+    line("\n## Promotion".into());
+    for (key, n) in &report.promotion.steps {
+        line(format!("{key}: {n}"));
+    }
+    line(format!("check: {}", stats(&report.promotion.check_ms)));
     out
 }

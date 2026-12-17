@@ -297,7 +297,7 @@ fn a_missing_members_feed_logs_as_absent_and_not_as_a_failure() {
     );
     let swept = Ran {
         task: Task::Sweep {
-            source: polled.task.source().clone(),
+            source: polled.source().clone(),
             sweep: Sweep::Recent,
         },
         page: Some(Page {

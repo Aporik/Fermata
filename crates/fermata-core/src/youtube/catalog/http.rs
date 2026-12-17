@@ -6,6 +6,7 @@ use crate::youtube::account::check;
 use crate::youtube::http::{BROWSE, CLIENT, CLIENT_VERSION, agent};
 
 const FEED: &str = "https://www.youtube.com/feeds/videos.xml";
+const WATCH: &str = "https://www.youtube.com/watch";
 
 /// Sends requests to YouTube without an API key. Only the account's own requests send cookies,
 /// which they add themselves, so the members listing never goes through here.
@@ -62,6 +63,13 @@ impl Transport for Http {
             Request::Members { .. } | Request::MembersNext { .. } => {
                 return Err(NotSignedIn.into());
             }
+            // English, and past the content warning, so the player response is the video's.
+            Request::Watch { video } => (self.agent.get(WATCH))
+                .query("v", video)
+                .query("hl", "en")
+                .query("has_verified", "1")
+                .query("bpctr", "9999999999")
+                .call(),
         };
         let response = match response {
             Err(ureq::Error::StatusCode(code @ (403 | 429))) => return Err(Throttled(code).into()),

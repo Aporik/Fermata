@@ -59,6 +59,13 @@ Assumed until measured. P18 built the recorder before the study ran. [`live/assu
 - Clock: the HLS media sequence is 0 at the stream's actual start, and broadcast time is sequence × the segment length that the watch page's `targetDurationSec` gives. Without a sequence a part falls back to ffmpeg's `start:`, then to the wall clock. A reconnect counts back by 1-second segments when the length is unknown, so parts overlap rather than leave holes.
 - Reconnects: one on the same video ID is a new part with its own span. A new video ID is a separate item.
 
+P21 assumes the following, each in one place, so the study replaces it there:
+
+- The post-live replay is not byte-identical to the recording, and its time 0 is the broadcast's start. The recording-to-replay proof decodes both, as [replay.rs](../crates/fermata-core/src/promotion/replay.rs) describes. `segments_prove` there is the hook for a segment-hash proof, and proves nothing yet.
+- yt-dlp saves the post-live replay with `--match-filters live_status=post_live --live-from-start --abort-on-unavailable-fragments`, as `POST_LIVE` in [ytdlp.rs](../crates/fermata-core/src/youtube/download/ytdlp.rs) says. A watch page that already shows a processed archive skips the replay and saves the VOD.
+- The watch page shows the replay with `videoDetails.isPostLiveDvr`, and a processed archive without it, with `lengthSeconds` above 0 and `approxDurationMs` on its formats, as [watch.rs](../crates/fermata-core/src/promotion/watch.rs) reads it.
+- The VOD starts 1 to 2 seconds off the sequence clock. The comparator aligns it either way.
+
 ## P18 · Recorder
 
 Built on the P17 assumptions above, before the study ran. Owns [`src-tauri/src/live/`](../src-tauri/src/live/mod.rs), [`crates/fermata-core/src/live/`](../crates/fermata-core/src/live/mod.rs), and live jobs. Follows the `Recording`, `Monitoring`, and `Retention` rows.
@@ -71,7 +78,7 @@ Built on the P17 assumptions above, before the study ran. Owns [`src-tauri/src/l
 - [x] [Finalize parts](../crates/fermata-core/src/live/finalize.rs) into `<version-id>.mkv` with the map in `item.json`. Report a part that cannot be finalized and keep its bytes.
 - [x] [Unit check with a local HLS server fed by ffmpeg](../crates/fermata-core/src/live/tests/mod.rs): late start, outage, restart on the same ID, private ending, kill and relaunch mid-recording, and two concurrent recordings.
 
-P21b takes over from the [hand-off](../crates/fermata-core/src/live/jobs.rs): once a capture ends, the item's `promote` job waits from that moment. The `record` job's `detail` says how the capture ended: `ended`, `post_live`, `private`, `deleted`, `finished`, or why it was missed. The item is `provisional` and lists one `recording` version per part, each with its map. The save runner never claims `promote` jobs.
+P21b takes over from the [hand-off](../crates/fermata-core/src/live/jobs.rs): once a capture ends, the item's `promote` job waits from that moment. The `record` job's `detail` says how the capture ended: `ended`, `post_live`, `private`, `deleted`, `finished`, or why it was missed. The item is `provisional` and lists one `recording` version per part, each with its map. The save runner runs `promote` jobs beside saves, since a promotion saves through the same yt-dlp at the same pace. Its first run [begins](../crates/fermata-core/src/promotion/run.rs) watching from that moment, and one for an item that has no mapped recording ends with nothing to do.
 
 ## P19 · Realtime chat
 
@@ -95,11 +102,11 @@ Waits for P17. Owns the version records in `crates/fermata-core/src/archive/` an
 Waits for P18 and P20. Owns the comparison and promotion. Review with `thermos`.
 
 - [x] [Build the fixture corpus](../crates/fermata-core/src/promotion/tests/corpus.rs) first, from generated media: repeated music, the same phrase sung twice, VOD-only digital silence of 3, 10, and 45 seconds, a cut, a reorder, a missing start, overlapping parts, a near-silent stream, and a higher-quality but shorter VOD.
-- [ ] Watch an ended stream's watch page for the post-live replay and for processing, at most every 5 minutes for the first hour, every 15 minutes to 6 hours, then hourly, within 7 days.
-- [ ] Prove the recording-to-replay coverage as in [Promotion](#promotion), by the method P17 chose.
-- [ ] Align a VOD to the representative with ffmpeg-decoded low-rate mono audio and anchors that must agree, store the map, and find cuts, reorders, and VOD-only silence. Aim to detect VOD-only silence of 3 seconds or more. The corpus sets the final threshold. Treat a repeated song as matching unless the order really changed.
-- [ ] Apply the outcomes in [Promotion](#promotion), cut excerpts, and settle the item. Cap the comparison at 2% of the broadcast length, at least 60 seconds, and log its time and verdict as an alpha event.
-- [ ] Every corpus case ends with zero automatic loss: no discarded range that the kept versions lack.
+- [x] [Watch an ended stream's watch page](../crates/fermata-core/src/promotion/watch.rs) for the post-live replay and for processing, at most every 5 minutes for the first hour, every 15 minutes to 6 hours, then hourly, within 7 days. P18 calls [`promotion::begin`](../crates/fermata-core/src/promotion/run.rs) when a stream ends, with a `provisional` item whose recording has a broadcast map.
+- [x] [Prove the recording-to-replay coverage](../crates/fermata-core/src/promotion/replay.rs) as in [Promotion](#promotion), by the method assumed under P17 until it chooses.
+- [x] Align a VOD to the representative with ffmpeg-decoded low-rate mono audio and anchors that must agree, store the map, and find cuts, reorders, and VOD-only silence. Aim to detect VOD-only silence of 3 seconds or more. The corpus sets the final threshold. Treat a repeated song as matching unless the order really changed.
+- [x] [Apply the outcomes](../crates/fermata-core/src/promotion/run.rs) in [Promotion](#promotion), [cut excerpts](../crates/fermata-core/src/promotion/excerpt.rs), and settle the item. Cap the comparison at 2% of the decoded length, at least 60 seconds, and log its time and verdict as an alpha event.
+- [x] Every corpus case ends with zero automatic loss: no discarded range that the kept versions lack. [The promotion cases](../crates/fermata-core/src/promotion/tests/flow.rs) check it on the files.
 
 ## P22 · Live screens
 

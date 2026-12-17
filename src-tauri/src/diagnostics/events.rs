@@ -4,9 +4,9 @@ use std::time::Duration;
 
 use fermata_core::archive::{ChannelId, Published, SourceId};
 use fermata_core::diagnostics::{
-    Event, Item, Job, JobEvent, Live, Mode, Poll, PollOutcome, Run, Source,
+    Event, Item, Job, JobEvent, Live, Mode, Poll, PollOutcome, Promotion, Run, Source,
 };
-use fermata_core::monitor::{self, Ran, Sweep, Task};
+use fermata_core::monitor::{self, Probed, Ran, Sweep, Task};
 use fermata_core::queue;
 use fermata_core::youtube::catalog::members::Listed;
 use fermata_core::youtube::catalog::{Broadcast, Error, Feed};
@@ -82,6 +82,7 @@ pub(super) fn poll_events(
             sweep: Sweep::Full, ..
         } => Source::FullScan,
         Task::Members { .. } => Source::MembersScan,
+        Task::Probe { .. } => unreachable!("a probe logs through `probed`"),
     };
     let (outcome, status) = match (error, &ran.page) {
         (Some(error), _) => (
@@ -111,7 +112,7 @@ pub(super) fn poll_events(
     let sightings = ran.page.iter().flat_map(|page| &page.sightings);
     let mut events = vec![Event::Poll(Poll {
         channel: ran.channel,
-        youtube: ran.task.source().id.clone(),
+        youtube: ran.source().id.clone(),
         source,
         mode: match mode {
             monitor::Mode::Foreground => Mode::Foreground,
@@ -164,6 +165,30 @@ pub(super) fn poll_events(
         })
     }));
     events
+}
+
+/// Logs one read of an ended stream's watch page that started at `start`.
+pub fn probed(probed: &Probed, error: Option<&Error>, start: Timestamp) {
+    let (outcome, status) = match (error, probed.probe) {
+        (_, Some(_)) => (PollOutcome::Ok, Some(200)),
+        (Some(error), None) if error.is_throttled() => (PollOutcome::Throttled, error.status()),
+        (Some(Error::Response { .. }), None) => (PollOutcome::Parse, Some(200)),
+        (Some(error), None) if error.status().is_some() => (PollOutcome::Network, error.status()),
+        (Some(Error::Transport { .. }), None) => (PollOutcome::Network, None),
+        _ => (PollOutcome::Storage, None),
+    };
+    emit(Event::Promotion(Promotion::Probe {
+        item: probed.item,
+        due: probed.due,
+        start,
+        duration_ms: u64::try_from(probed.took.as_millis()).unwrap_or(u64::MAX),
+        status,
+        outcome,
+        watch: probed.probe.map(|probe| probe.watch),
+        chat_replay: probed.probe.is_some_and(|probe| probe.chat_replay),
+        next: probed.next,
+        backoff_until: probed.backoff_until,
+    }));
 }
 
 /// Logs a job that was queued, or queued again.

@@ -8,6 +8,7 @@ mod ipc;
 mod library;
 mod live;
 mod media;
+mod promotion;
 mod rules;
 mod tools;
 #[cfg(not(test))]

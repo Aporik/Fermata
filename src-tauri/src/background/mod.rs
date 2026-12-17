@@ -15,8 +15,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use fermata_core::diagnostics::{App, Event, Run};
+use fermata_core::diagnostics::{App, Event, Promotion, Run, StepOutcome};
 use fermata_core::monitor::{Mode, Monitor};
+use fermata_core::promotion;
 use fermata_core::queue::{self, Outcome};
 use fermata_core::youtube::catalog::Http;
 use fermata_core::youtube::catalog::members::SignedIn;
@@ -41,6 +42,8 @@ const RETRY: SignedDuration = SignedDuration::from_mins(1);
 const RECONNECT: SignedDuration = SignedDuration::from_secs(30);
 /// The longest single wait, so time asleep, which a wait may not count, delays nothing long.
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
+/// How often the trash is swept for versions discarded 7 days ago, and stalled promotions resume.
+const TRASH_SWEEP: SignedDuration = SignedDuration::from_hours(1);
 
 #[derive(Default)]
 pub struct Background {
@@ -244,18 +247,21 @@ impl Background {
             if let Some(ran) = &stepped.ran {
                 diagnostics::polled(ran, stepped.error.as_ref(), mode, now);
             }
+            if let Some(probed) = &stepped.probed {
+                diagnostics::probed(probed, stepped.error.as_ref(), now);
+                self.requests.fetch_add(1, Ordering::Relaxed);
+            }
             if let Some(ran) = stepped.ran {
                 self.requests.fetch_add(1, Ordering::Relaxed);
                 if !ran.found.is_empty() {
                     notice::announce(app, &lock(&library.archive), &ran.found);
                 }
-                if ran
-                    .page
+                if (ran.page.as_ref())
                     .is_some_and(|page| page.created + page.updated > 0 || !page.new.is_empty())
                 {
                     runtime.emit(ScanEventDto::Discovered {
                         channel_id: ran.channel,
-                        source: ran.task.source().clone(),
+                        source: ran.source().clone(),
                     });
                 }
             }
@@ -291,6 +297,7 @@ impl Background {
         let resolved = || yt_dlp.resolve().map(|used| used.path.clone());
         let mut tool: Option<PathBuf> = resolved();
         let mut session = None;
+        let mut swept: Option<Timestamp> = None;
         while !self.is_stopping() {
             let (state, generation) = self.snapshot();
             let library = state.library.clone();
@@ -303,6 +310,15 @@ impl Background {
                 // Jobs wait and spend nothing.
                 self.wait(generation, Some(Timestamp::now() + RECONNECT));
                 continue;
+            }
+            if swept.is_none_or(|at| at + TRASH_SWEEP <= Timestamp::now()) {
+                swept = Some(Timestamp::now());
+                sweep_trash(&library);
+                // Work that reached a promotion just as its job finished.
+                let resumed = promotion::resume(&mut lock(&library.workspace), Timestamp::now());
+                if let Err(error) = resumed {
+                    eprintln!("promotion: {error}");
+                }
             }
             let current = resolved();
             if current != tool {
@@ -393,6 +409,35 @@ impl Background {
         diagnostics::emit(Event::App(App::Automation { on }));
         Ok(())
     }
+}
+
+/// Deletes every discarded version whose 7 days have passed.
+fn sweep_trash(library: &Library) {
+    let mut archive = lock(&library.archive);
+    let due = |archive: &fermata_core::archive::Archive| {
+        let now = Timestamp::now();
+        (archive.catalog().items.values())
+            .filter(|entry| {
+                entry.record.trash().iter().any(|trashed| {
+                    (trashed.at.checked_add(fermata_core::archive::TRASH_KEPT))
+                        .is_ok_and(|end| end <= now)
+                })
+            })
+            .count()
+    };
+    let items = due(&archive);
+    if items == 0 {
+        return;
+    }
+    let deleted = archive.delete_expired_trash(Timestamp::now(), &mut lock(&library.workspace));
+    let outcome = match deleted {
+        Ok(_) => StepOutcome::Done,
+        Err(error) => {
+            eprintln!("trash: {error}");
+            StepOutcome::Failed
+        }
+    };
+    diagnostics::emit(Event::Promotion(Promotion::Trash { outcome, items }));
 }
 
 /// Turns background polling on or off, and returns the new state. A fresh Workspace starts off.

@@ -31,6 +31,8 @@ struct FakeYoutube {
     throttle_after_videos: bool,
     /// Members feed requests to fail with HTTP 503.
     members_unavailable: usize,
+    /// Watch pages by video ID. Another video answers HTTP 404.
+    watch: std::collections::HashMap<String, String>,
     sent: Vec<Request>,
 }
 
@@ -104,6 +106,10 @@ impl Transport for FakeYoutube {
             Request::Members { .. } | Request::MembersNext { .. } => {
                 return Err("the members listing is signed in".into());
             }
+            Request::Watch { video } => match self.watch.get(video) {
+                Some(page) => page.clone(),
+                None => return Err(NotFound.into()),
+            },
         })
     }
 }
@@ -302,7 +308,7 @@ impl Harness {
             }
             if let Some(ran) = next.ran.filter(|ran| !ran.found.is_empty()) {
                 let recent = lock(&self.workspace)
-                    .source_recent_at(ran.task.source())
+                    .source_recent_at(ran.task.source().unwrap())
                     .unwrap();
                 self.found.push((ran.found, recent == Some(self.now)));
             }
@@ -1019,4 +1025,74 @@ fn a_page_that_youtube_rejects_ends_the_listing_without_backing_off_and_the_next
     assert_eq!(sent[2]["browseId"], "VLUUMOfakefakefakefakefake00");
     assert_eq!(harness.class("page2"), Some(Class::Seen));
     assert_eq!(harness.errors.len(), 1, "{:?}", harness.errors);
+}
+
+#[test]
+fn an_ended_streams_watch_page_is_read_on_the_innertube_pacer_until_promotion_stops_it() {
+    use crate::MediaKind;
+    use crate::archive::{Item, Live, Origin, Span};
+    use crate::promotion::watch::tests::{page, player};
+
+    let mut harness = Harness::new(FakeYoutube::default());
+    let item = {
+        let mut archive = lock(&harness.archive);
+        let mut workspace = lock(&harness.workspace);
+        let channel = *archive.catalog().channels.keys().next().unwrap();
+        let mut record = Item::new("Ended", Some(SourceId::youtube("ended000001")));
+        record.live = Some(Live::Provisional);
+        let mut staged = archive
+            .stage_media(MediaKind::Audio, Origin::Recording)
+            .unwrap();
+        std::fs::write(staged.path(), "recording").unwrap();
+        staged.set_map(vec![Span {
+            at: 0.0,
+            broadcast: 0.0,
+            length: 600.0,
+        }]);
+        let _ = archive
+            .create_item(channel, &record, Some(&staged), &[], &mut workspace)
+            .unwrap();
+        crate::promotion::begin(&archive, &mut workspace, record.id(), start(), start()).unwrap();
+        record.id()
+    };
+    let unprocessed = player("OK", &json!({"lengthSeconds": "0"}), false);
+    harness
+        .youtube
+        .watch
+        .insert("ended000001".into(), page(&unprocessed, &json!({})));
+    harness.run(start() + SignedDuration::from_mins(30));
+    let reads: Vec<_> = (harness.sent.iter())
+        .filter(|(_, category)| *category == "watch")
+        .map(|(at, _)| *at)
+        .collect();
+    // Every 5 minutes in the first hour, between the channel's own requests.
+    assert!((6..=7).contains(&reads.len()), "{reads:?}");
+    assert!(
+        reads
+            .windows(2)
+            .all(|pair| pair[1] - pair[0] >= SignedDuration::from_mins(5))
+    );
+    assert!(harness.errors.is_empty(), "{:?}", harness.errors);
+
+    let processed = player("OK", &json!({"lengthSeconds": "600"}), true);
+    harness
+        .youtube
+        .watch
+        .insert("ended000001".into(), page(&processed, &json!({})));
+    let before = harness.youtube.sent.len();
+    harness.run(start() + SignedDuration::from_mins(60));
+    assert_eq!(harness.sent(before, "watch"), 1);
+    let progress = lock(&harness.workspace).promotion(item).unwrap().unwrap();
+    assert_eq!(progress.save, Some(crate::promotion::Stage::Vod));
+    let job = lock(&harness.workspace)
+        .job(item, crate::queue::Purpose::Promote)
+        .unwrap()
+        .unwrap();
+    assert_eq!(job.state, crate::queue::State::Waiting);
+
+    // Settled, it is read no more.
+    crate::promotion::settle_now(&mut lock(&harness.workspace), item, harness.now).unwrap();
+    let before = harness.youtube.sent.len();
+    harness.run(start() + hours(3));
+    assert_eq!(harness.sent(before, "watch"), 0);
 }

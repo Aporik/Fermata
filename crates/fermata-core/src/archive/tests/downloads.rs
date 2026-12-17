@@ -132,3 +132,38 @@ fn a_download_must_name_its_media_and_hash() {
         );
     }
 }
+
+#[test]
+fn only_downloads_and_later_live_versions_are_recorded_as_downloads() {
+    let mut fixture = Fixture::new();
+    let id = fixture.add_item("listed", Some("video"));
+    let workspace = &mut fixture.workspace;
+    indexed(
+        fixture
+            .archive
+            .update_item(id, None, &[], workspace, |item| {
+                item.live = Some(Live::Provisional);
+            }),
+    );
+    for (origin, accepted) in [
+        (Origin::PostLive, true),
+        (Origin::Vod, true),
+        (Origin::Recording, false),
+        (Origin::Excerpt, false),
+        (Origin::Import, false),
+    ] {
+        let media = fixture.staged_from(origin, "payload");
+        let record = download(&media, "137");
+        let workspace = &mut fixture.workspace;
+        let result = fixture
+            .archive
+            .add_download(id, &media, &record, &[], workspace, |_| {});
+        match result {
+            Ok(_) => assert!(accepted, "{origin:?}"),
+            Err(error) => {
+                assert!(!accepted, "{origin:?}: {error:?}");
+                assert!(format!("{error:?}").starts_with("DownloadVersion"));
+            }
+        }
+    }
+}

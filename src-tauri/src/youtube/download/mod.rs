@@ -8,9 +8,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Instant;
 
+use fermata_core::MediaKind;
 use fermata_core::archive::ItemId;
+use fermata_core::diagnostics::Event;
 use fermata_core::import::Cancel;
 use fermata_core::index::Workspace;
+use fermata_core::promotion::{Promoter, SaveError, Saver, Stage};
 use fermata_core::queue::{self, Job, Origin, Outcome, Purpose, State as JobState};
 use fermata_core::youtube::Backoff;
 use fermata_core::youtube::account::{Account as SaveAccount, Session};
@@ -190,6 +193,8 @@ pub struct Downloads {
 #[derive(Default)]
 struct Slot {
     running: Option<Running>,
+    /// The item whose promotion job runs, which settling it now stops.
+    promoting: Option<(ItemId, Cancel)>,
     /// Items whose running job the person cancelled. The queue records the cancel once the
     /// attempt ends, even if it ended another way.
     cancelled: HashSet<ItemId>,
@@ -223,8 +228,11 @@ impl Downloads {
         job: &Job,
     ) -> Option<(Outcome, Attempt)> {
         let item = job.item;
-        let visible = job.purpose != Purpose::Attachments;
+        let visible = !matches!(job.purpose, Purpose::Attachments | Purpose::Promote);
         let cancel = Cancel::default();
+        if job.purpose == Purpose::Promote {
+            lock(&self.slot).promoting = Some((item, cancel.clone()));
+        }
         if visible {
             let mut slot = lock(&self.slot);
             if slot.cancelled.contains(&item) {
@@ -315,8 +323,28 @@ impl Downloads {
                 Purpose::Media => with_yt_dlp(&|yt_dlp| SaveJob::Media { yt_dlp, quality }),
                 Purpose::Attachments => with_yt_dlp(&|yt_dlp| SaveJob::Attachments { yt_dlp }),
                 Purpose::Chat => save(SaveJob::Chat),
-                Purpose::Record | Purpose::Promote => {
-                    unreachable!("the save runner claims only saves")
+                Purpose::Promote => {
+                    let saver = LiveSaver {
+                        save: &|stage, quality| {
+                            with_yt_dlp(&|yt_dlp| SaveJob::Live {
+                                yt_dlp,
+                                quality,
+                                stage,
+                            })
+                        },
+                        archive: &running.archive,
+                    };
+                    let outcome = promote(&running, &saver, item, &token);
+                    let attempt = Attempt {
+                        yt_dlp: used_tag.take(),
+                        cookies: noted.cookies.load(Ordering::Relaxed),
+                        bytes: received.borrow().iter().sum(),
+                    };
+                    let _ = send.send((Ended::Promoted(outcome), None, attempt));
+                    return;
+                }
+                Purpose::Record => {
+                    unreachable!("the save runner claims no recordings")
                 }
             };
             let attempt = Attempt {
@@ -324,13 +352,18 @@ impl Downloads {
                 cookies: noted.cookies.load(Ordering::Relaxed),
                 bytes: received.borrow().iter().sum(),
             };
-            let _ = send.send((status, media_saved.take(), attempt));
+            let _ = send.send((Ended::Saved(status), media_saved.take(), attempt));
         });
         let ended = started.then(|| ended.recv().ok()).flatten();
         if visible {
             lock(&self.slot).running = None;
         }
+        lock(&self.slot).promoting = None;
         let (status, media_saved, attempt) = ended?;
+        let status = match status {
+            Ended::Saved(status) => status,
+            Ended::Promoted(outcome) => return Some((outcome, attempt)),
+        };
         let retry = |purpose, outcome| {
             let job = queue::retry_alone(
                 &mut lock(&library.workspace),
@@ -407,7 +440,7 @@ impl Downloads {
     /// Reports the state that `job` reached after an attempt, after applying a cancel that
     /// arrived while it ran.
     pub fn ended(&self, workspace: &Mutex<Workspace>, job: Job) {
-        if job.purpose == Purpose::Attachments {
+        if matches!(job.purpose, Purpose::Attachments | Purpose::Promote) {
             return;
         }
         let cancelled = lock(&self.slot).cancelled.remove(&job.item);
@@ -427,6 +460,68 @@ impl Downloads {
             self.emit(job.item, status);
         }
     }
+}
+
+impl Downloads {
+    /// Stops `item`'s running promotion job, if one runs.
+    pub fn stop_promotion(&self, item: ItemId) {
+        if let Some((_, cancel)) =
+            (lock(&self.slot).promoting.as_ref()).filter(|(running, _)| *running == item)
+        {
+            cancel.cancel();
+        }
+    }
+}
+
+/// How an attempt's thread ended.
+enum Ended {
+    Saved(Status),
+    Promoted(Outcome),
+}
+
+/// Saves a live item's later versions through yt-dlp, at the representative's kind.
+struct LiveSaver<'a> {
+    save: &'a dyn Fn(Stage, Quality) -> Status,
+    archive: &'a Mutex<fermata_core::archive::Archive>,
+}
+
+impl Saver for LiveSaver<'_> {
+    fn save(&self, item: ItemId, stage: Stage, _: &Cancel) -> Result<bool, SaveError> {
+        let kind = (lock(self.archive).catalog().items.get(&item))
+            .and_then(|entry| entry.record.representative().map(|version| version.kind));
+        let quality = match kind {
+            Some(MediaKind::Audio) => Quality::Audio,
+            _ => Quality::Best,
+        };
+        match (self.save)(stage, quality) {
+            Status::Done { .. } => Ok(true),
+            Status::Cancelled => Ok(false),
+            Status::Failed(error) => Err(SaveError {
+                reason: error.reason(),
+                detail: error.to_string(),
+            }),
+            _ => unreachable!("a save ends done, cancelled, or failed"),
+        }
+    }
+}
+
+/// Runs a promotion job of `item`. Without the bundled ffmpeg it cannot compare, and fails.
+fn promote(library: &Library, saver: &dyn Saver, item: ItemId, cancel: &Cancel) -> Outcome {
+    let Some(comparator) = &library.comparator else {
+        return Outcome::Failed {
+            reason: FailureReason::MissingTool,
+            detail: "ffmpeg or ffprobe is missing".into(),
+        };
+    };
+    let log = |event| diagnostics::emit(Event::Promotion(event));
+    Promoter {
+        archive: &library.archive,
+        workspace: &library.workspace,
+        comparator,
+        saver,
+        log: &log,
+    }
+    .run(item, cancel)
 }
 
 /// The outcome of a failed save. A limit on signed-in chat waits for the signed-in backoff.

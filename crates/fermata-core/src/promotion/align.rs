@@ -18,8 +18,10 @@ pub(super) const BLOCK: usize = 5 * FPS;
 const SEARCH: i64 = 6;
 /// The path's cost of changing offset, of drifting to an offset at most `DRIFT_LIMIT` seconds
 /// away, and of a block whose offset leads outside the representative. Sound cannot come more
-/// than `EARLIEST` seconds before the broadcast starts.
-const JUMP: f32 = 3.0;
+/// than `EARLIEST` seconds before the broadcast starts. A change costs about one mismatched
+/// block, so a piece of two or three blocks between edits is placed, and more than one absent
+/// block, so a gap in the representative keeps the offset. The corpus passes from 0.6 to 1.1.
+const JUMP: f32 = 0.8;
 const DRIFT: f32 = 0.1;
 const DRIFT_LIMIT: f64 = 1.0;
 const ABSENT: f32 = 0.5;

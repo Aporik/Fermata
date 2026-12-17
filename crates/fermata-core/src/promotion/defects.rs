@@ -27,6 +27,9 @@ pub(super) struct Found {
     pub(super) defects: Vec<Defect>,
     /// Broadcast ranges the candidate holds.
     pub(super) candidate: Vec<Range>,
+    /// Broadcast ranges where the representative is inaudible and the candidate sounds, as over a
+    /// dropout in a recording. Only the candidate holds them.
+    pub(super) louder: Vec<Range>,
 }
 
 /// What each representative frame shows of the candidate.
@@ -36,6 +39,8 @@ enum Frame {
     Absent,
     /// The candidate holds it, or it is inaudible.
     Held,
+    /// It is inaudible, and the candidate sounds.
+    Louder,
     /// The candidate sounds here, but too sparsely to judge.
     Unclear,
     Missing,
@@ -103,7 +108,12 @@ pub(super) fn find(
         })),
         &silent,
     );
-    Found { defects, candidate }
+    let louder = louder(reference, &frames);
+    Found {
+        defects,
+        candidate,
+        louder,
+    }
 }
 
 fn classify(reference: &Reference, candidate: &Track, alignment: &Alignment) -> Vec<Frame> {
@@ -148,7 +158,11 @@ fn classify(reference: &Reference, candidate: &Track, alignment: &Alignment) -> 
                 .fold(f32::MIN, f32::max);
             let theirs = reference.track.level[at];
             if !reference.audible(at) {
-                Frame::Held
+                if ours - gain >= AUDIBLE.max(theirs + QUIETER) {
+                    Frame::Louder
+                } else {
+                    Frame::Held
+                }
             } else if ours < SILENT || ours - gain < theirs - QUIETER {
                 Frame::Silenced
             } else {
@@ -158,6 +172,30 @@ fn classify(reference: &Reference, candidate: &Track, alignment: &Alignment) -> 
                     Status::Unknown => Frame::Unclear,
                 }
             }
+        })
+        .collect()
+}
+
+/// In each stretch where the representative is inaudible, from the first frame where the
+/// candidate sounds to the last, when it sounds for at least [`MIN_DEFECT`]. Pauses in the
+/// candidate's sound do not split it.
+fn louder(reference: &Reference, frames: &[Frame]) -> Vec<Range> {
+    let least = (MIN_DEFECT * FPS as f64).round() as usize;
+    let quiet: Vec<bool> = (0..frames.len())
+        .map(|at| reference.present[at] && !reference.audible(at))
+        .collect();
+    runs(&quiet)
+        .filter_map(|(first, end)| {
+            let sounds = |at: &usize| frames[*at] == Frame::Louder;
+            if (first..end).filter(sounds).count() < least {
+                return None;
+            }
+            let start = (first..end).find(sounds)?;
+            let last = (first..end).rfind(sounds)?;
+            Some(Range {
+                start: time(start),
+                end: time(last + 1),
+            })
         })
         .collect()
 }
@@ -241,7 +279,7 @@ fn unheard(reference: &Reference, frames: &[Frame]) -> Vec<(usize, usize)> {
                     }
                 }
             }
-            Frame::Held | Frame::Unclear => {}
+            Frame::Held | Frame::Louder | Frame::Unclear => {}
         }
     }
     close(&mut current);
@@ -306,7 +344,7 @@ fn merge(mut defects: Vec<Defect>) -> Vec<Defect> {
 }
 
 /// Sorted, disjoint ranges that cover `ranges`.
-fn union(ranges: impl Iterator<Item = Range>) -> Vec<Range> {
+pub(super) fn union(ranges: impl Iterator<Item = Range>) -> Vec<Range> {
     let mut ranges: Vec<Range> = ranges.filter(|range| range.end > range.start).collect();
     ranges.sort_by(|a, b| a.start.total_cmp(&b.start));
     let mut joined: Vec<Range> = Vec::with_capacity(ranges.len());
@@ -320,7 +358,7 @@ fn union(ranges: impl Iterator<Item = Range>) -> Vec<Range> {
 }
 
 /// `ranges` without `holes`, both sorted and disjoint.
-fn subtract(ranges: &[Range], holes: &[Range]) -> Vec<Range> {
+pub(super) fn subtract(ranges: &[Range], holes: &[Range]) -> Vec<Range> {
     let mut left = Vec::new();
     for &range in ranges {
         let mut start = range.start;

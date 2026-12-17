@@ -38,6 +38,7 @@ use crate::import::metadata::{self, Fields, Sources};
 use crate::import::same;
 use crate::import::sidecar::{self, Names, Sidecar};
 use crate::index::Workspace;
+use crate::promotion::Stage;
 use crate::youtube::account::{Account, Session};
 use crate::youtube::chat;
 
@@ -117,6 +118,13 @@ pub enum Job {
     Attachments { yt_dlp: PathBuf },
     /// Only the chat replay, added beside every earlier chat file.
     Chat,
+    /// A live item's later version, saved with the stage's origin. Fetches no chat, which
+    /// promotion queues once the watch page lists the replay.
+    Live {
+        yt_dlp: PathBuf,
+        quality: Quality,
+        stage: Stage,
+    },
 }
 
 /// How saving a new version ended.
@@ -384,8 +392,24 @@ impl Downloader {
             .map(|source| source.id.clone())
             .ok_or(DownloadError::NotYoutube(id))?;
         let missed = match job {
+            Job::Live {
+                yt_dlp,
+                quality,
+                stage,
+            } => {
+                let live = Some(stage);
+                return Ok(
+                    match self.save_media(
+                        archive, workspace, account, id, &video, &yt_dlp, quality, live, cancel,
+                        report,
+                    )? {
+                        Media::Cancelled => None,
+                        Media::Saved { missed, .. } => Some(missed),
+                    },
+                );
+            }
             Job::Media { yt_dlp, quality } => match self.save_media(
-                archive, workspace, account, id, &video, &yt_dlp, quality, cancel, report,
+                archive, workspace, account, id, &video, &yt_dlp, quality, None, cancel, report,
             )? {
                 Media::Cancelled => return Ok(None),
                 Media::Saved {
@@ -422,11 +446,13 @@ impl Downloader {
         video: &str,
         yt_dlp: &Path,
         quality: Quality,
+        live: Option<Stage>,
         cancel: &Cancel,
         report: &mut impl FnMut(&Status),
     ) -> Result<Media, DownloadError> {
+        let origin = live.map_or(Origin::Download, Stage::origin);
         let media = lock(archive)
-            .stage_media(quality.kind(), Origin::Download)
+            .stage_media(quality.kind(), origin)
             .map_err(DownloadError::Archive)?;
         let mut staged = Staged::new(media, &self.temp)?;
 
@@ -434,7 +460,9 @@ impl Downloader {
         let reset = || staged.clear_work();
         let Some((formats, missed)) =
             self.signed_in_if_needed(reset, account, cancel, report, |session, report| {
-                self.download(yt_dlp, &url, quality, &staged, session, cancel, report)
+                self.download(
+                    yt_dlp, &url, quality, live, &staged, session, cancel, report,
+                )
             })?
         else {
             return Ok(Media::Cancelled);
@@ -707,12 +735,13 @@ impl Downloader {
         yt_dlp: &Path,
         url: &str,
         quality: Quality,
+        live: Option<Stage>,
         staged: &Staged,
         session: Option<&Session>,
         cancel: &Cancel,
         report: &mut impl FnMut(&Status),
     ) -> Result<Option<(String, Option<String>)>, DownloadError> {
-        let media = |hls| Fetch::Media { quality, hls };
+        let media = |hls| Fetch::Media { quality, hls, live };
         let fetched = match self.attempt(yt_dlp, url, media(true), staged, session, cancel, report)
         {
             Err(DownloadError::YtDlp {

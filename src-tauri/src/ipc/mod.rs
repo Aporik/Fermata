@@ -3,8 +3,8 @@ mod channel;
 use tauri_specta::{Builder, ErrorHandlingMode, collect_commands};
 
 use crate::{
-    account, background, channels, diagnostics, library, live, media, rules, tools, workspace,
-    youtube,
+    account, background, channels, diagnostics, library, live, media, promotion, rules, tools,
+    workspace, youtube,
 };
 
 pub fn builder() -> Builder<tauri::Wry> {
@@ -43,6 +43,12 @@ pub fn builder() -> Builder<tauri::Wry> {
             youtube::download::subscribe_download_events,
             live::live_recordings,
             live::subscribe_live_events,
+            promotion::list_promotions,
+            promotion::promotion_state,
+            promotion::settle_item,
+            promotion::list_trash,
+            promotion::restore_version,
+            promotion::delete_trash,
             rules::download_plans,
             rules::set_rules,
             rules::preview_condition,
