@@ -2,6 +2,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, DirEntry};
 use std::io::{self, ErrorKind};
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 
 use super::record::{Channel, ChannelId, Item, ItemId, Record, SourceId, VersionId, parse};
 use super::trash::{self, TrashEntry};
@@ -91,38 +93,77 @@ struct FoundItem {
     owner: Option<ChannelId>,
     folder: String,
     record: Item,
+    /// The item folder's file names, listed alongside the record.
+    files: io::Result<BTreeSet<String>>,
 }
+
+/// The most threads that read item folders. More gains little on one disk.
+const MAX_READERS: usize = 8;
+
+/// One finding of the walk over channel folders, replayed in walk order.
+enum Step {
+    Problem(Problem),
+    Channel(ChannelEntry),
+    /// An item folder, read by [`read_items`].
+    Item(Option<ChannelId>, String),
+}
+
+/// An item folder's record and file names, or why its record is unusable.
+type ReadItem = Result<(Item, io::Result<BTreeSet<String>>), ProblemKind>;
 
 /// Reads records and file attributes. Media payloads are never opened.
 pub(super) fn scan(root: &Path) -> io::Result<Catalog> {
+    let readers = thread::available_parallelism().map_or(1, |n| n.get().min(MAX_READERS));
+    scan_with(root, readers)
+}
+
+/// Lists channel folders in order, then reads item folders on `readers` threads. Findings keep
+/// the order of a walk that reads each item as it lists it.
+pub(super) fn scan_with(root: &Path, readers: usize) -> io::Result<Catalog> {
     let mut problems = Vec::new();
+    let mut steps = Vec::new();
+    for folder in folders(root, "channels", &mut problems)? {
+        let mut found = Vec::new();
+        let channel = read_record::<Channel>(root, &folder, &mut found);
+        let owner = channel.as_ref().map(Channel::id);
+        let items = match folders(root, &format!("{folder}/items"), &mut found) {
+            Ok(items) => items,
+            Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
+            Err(error) => {
+                let kind = ProblemKind::Unreadable(error.to_string());
+                found.push(Problem::new(kind, &folder));
+                Vec::new()
+            }
+        };
+        steps.extend(found.into_iter().map(Step::Problem));
+        steps.extend(items.into_iter().map(|item| Step::Item(owner, item)));
+        if let Some(record) = channel {
+            steps.push(Step::Channel(ChannelEntry { folder, record }));
+        }
+    }
+
+    let item_folders: Vec<&str> = (steps.iter())
+        .filter_map(|step| match step {
+            Step::Item(_, folder) => Some(folder.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut read = read_items(root, &item_folders, readers).into_iter();
     let mut channels: BTreeMap<_, Vec<ChannelEntry>> = BTreeMap::new();
     let mut items: BTreeMap<_, Vec<FoundItem>> = BTreeMap::new();
-
-    for folder in folders(root, "channels", &mut problems)? {
-        let channel = read_record::<Channel>(root, &folder, &mut problems);
-        let owner = channel.as_ref().map(Channel::id);
-        match folders(root, &format!("{folder}/items"), &mut problems) {
-            Ok(item_folders) => {
-                for folder in item_folders {
-                    if let Some(record) = read_record::<Item>(root, &folder, &mut problems) {
-                        items.entry(record.id()).or_default().push(FoundItem {
-                            owner,
-                            folder,
-                            record,
-                        });
-                    }
-                }
-            }
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(error) => problems.push(Problem::new(
-                ProblemKind::Unreadable(error.to_string()),
-                &folder,
-            )),
-        }
-        if let Some(record) = channel {
-            let entry = ChannelEntry { folder, record };
-            channels.entry(entry.record.id()).or_default().push(entry);
+    for step in steps {
+        match step {
+            Step::Problem(problem) => problems.push(problem),
+            Step::Channel(entry) => channels.entry(entry.record.id()).or_default().push(entry),
+            Step::Item(owner, folder) => match read.next().expect("one result per item folder") {
+                Ok((record, files)) => items.entry(record.id()).or_default().push(FoundItem {
+                    owner,
+                    folder,
+                    record,
+                    files,
+                }),
+                Err(kind) => problems.push(Problem::new(kind, &folder)),
+            },
         }
     }
 
@@ -131,13 +172,53 @@ pub(super) fn scan(root: &Path) -> io::Result<Catalog> {
         ..Catalog::default()
     };
     catalog.add_channels(channels);
-    catalog.add_items(root, items);
+    catalog.add_items(items);
     catalog.trash = trash::list(root, &catalog).unwrap_or_else(|error| {
         let kind = ProblemKind::Unreadable(error.to_string());
         catalog.problems.push(Problem::new(kind, trash::TRASH));
         Vec::new()
     });
     Ok(catalog)
+}
+
+/// Reads each folder's record and file names, handing folders out one at a time so a large
+/// channel spreads across threads. Returns results in the order of `folders`.
+fn read_items(root: &Path, folders: &[&str], readers: usize) -> Vec<ReadItem> {
+    let read = |folder: &str| -> ReadItem {
+        let record = read_record_kind::<Item>(root, folder)?;
+        Ok((record, file_names(&root.join(folder))))
+    };
+    let readers = readers.clamp(1, folders.len().max(1));
+    if readers == 1 {
+        return folders.iter().map(|folder| read(folder)).collect();
+    }
+    let next = AtomicUsize::new(0);
+    let mut read_items: Vec<(usize, ReadItem)> = thread::scope(|scope| {
+        let workers: Vec<_> = (0..readers)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut done = Vec::new();
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(folder) = folders.get(index) else {
+                            return done;
+                        };
+                        done.push((index, read(folder)));
+                    }
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| {
+                worker
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .collect()
+    });
+    read_items.sort_unstable_by_key(|(index, _)| *index);
+    read_items.into_iter().map(|(_, item)| item).collect()
 }
 
 impl Catalog {
@@ -185,7 +266,7 @@ impl Catalog {
         self.channel_sources = self.claim(sources, ProblemKind::DuplicateChannelSource);
     }
 
-    fn add_items(&mut self, root: &Path, found: BTreeMap<ItemId, Vec<FoundItem>>) {
+    fn add_items(&mut self, found: BTreeMap<ItemId, Vec<FoundItem>>) {
         let mut sources: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for (id, entries) in found {
             for entry in &entries {
@@ -208,7 +289,7 @@ impl Catalog {
             match <[FoundItem; 1]>::try_from(entries) {
                 Ok([entry]) => {
                     if let Some(owner) = entry.owner.filter(|_| resolved) {
-                        self.add_item(root, owner, entry);
+                        self.add_item(owner, entry);
                     }
                 }
                 Err(entries) => {
@@ -222,8 +303,8 @@ impl Catalog {
         self.item_sources = self.claim(sources, ProblemKind::DuplicateItemSource);
     }
 
-    fn add_item(&mut self, root: &Path, owner: ChannelId, found: FoundItem) {
-        let files = file_names(&root.join(&found.folder)).unwrap_or_else(|error| {
+    fn add_item(&mut self, owner: ChannelId, found: FoundItem) {
+        let files = found.files.unwrap_or_else(|error| {
             self.problems.push(Problem::new(
                 ProblemKind::Unreadable(error.to_string()),
                 &found.folder,
@@ -301,16 +382,17 @@ pub(super) fn missing_media(files: &BTreeSet<String>, item: &Item) -> Vec<Versio
 }
 
 fn read_record<R: Record>(root: &Path, folder: &str, problems: &mut Vec<Problem>) -> Option<R> {
-    let kind = match fs::read(root.join(folder).join(R::FILE)) {
-        Ok(bytes) => match parse(&bytes) {
-            Ok(record) => return Some(record),
-            Err(error) => ProblemKind::InvalidRecord(error.to_string()),
-        },
-        Err(error) if error.kind() == ErrorKind::NotFound => ProblemKind::MissingRecord,
-        Err(error) => ProblemKind::Unreadable(error.to_string()),
-    };
-    problems.push(Problem::new(kind, folder));
-    None
+    read_record_kind(root, folder)
+        .map_err(|kind| problems.push(Problem::new(kind, folder)))
+        .ok()
+}
+
+fn read_record_kind<R: Record>(root: &Path, folder: &str) -> Result<R, ProblemKind> {
+    match fs::read(root.join(folder).join(R::FILE)) {
+        Ok(bytes) => parse(&bytes).map_err(|error| ProblemKind::InvalidRecord(error.to_string())),
+        Err(error) if error.kind() == ErrorKind::NotFound => Err(ProblemKind::MissingRecord),
+        Err(error) => Err(ProblemKind::Unreadable(error.to_string())),
+    }
 }
 
 fn folders(root: &Path, parent: &str, problems: &mut Vec<Problem>) -> io::Result<Vec<String>> {

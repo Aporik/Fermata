@@ -1237,3 +1237,97 @@ fn a_file_already_in_the_item_folder_is_listed_once() {
         ));
     }
 }
+
+#[test]
+fn a_parallel_scan_matches_a_sequential_one() {
+    let mut fixture = Fixture::new();
+    let ids: Vec<_> = (0..40)
+        .map(|i| fixture.add_item(&format!("item {i}"), Some(&format!("video{i}"))))
+        .collect();
+    let media = fixture.staged("payload");
+    let version = media.version();
+    indexed(
+        fixture
+            .archive
+            .update_item(ids[0], Some(&media), &[], &mut fixture.workspace, |_| {}),
+    );
+    fs::remove_file(fixture.item_dir(ids[0]).join(version.file_name())).unwrap();
+    fs::write(fixture.item_dir(ids[1]).join("stray.mkv"), "x").unwrap();
+    fs::write(fixture.item_dir(ids[2]).join("item.json"), "{").unwrap();
+    fs::remove_file(fixture.item_dir(ids[3]).join("item.json")).unwrap();
+    let original = fixture.item_dir(ids[4]);
+    copy_tree(&original, &original.with_file_name("copy"));
+    let other = Channel::new("Other", vec![]);
+    indexed(
+        fixture
+            .archive
+            .create_channel(&other, &mut fixture.workspace),
+    );
+    let stray = Item::new("stray", None);
+    indexed(
+        fixture
+            .archive
+            .create_item(other.id(), &stray, None, &[], &mut fixture.workspace),
+    );
+    let root = fixture.archive.root().to_owned();
+    let other_dir = root.join(&fixture.archive.catalog().channels[&other.id()].folder);
+    fs::write(other_dir.join("channel.json"), "{").unwrap();
+    fs::create_dir_all(root.join("trash")).unwrap();
+    fs::write(root.join("trash").join("leftover.mkv"), "x").unwrap();
+
+    let sequential = scan::scan_with(&root, 1).unwrap();
+    assert!(sequential.problems.len() >= 6, "{:?}", sequential.problems);
+    assert!(!sequential.trash.is_empty());
+    for readers in [2, 8] {
+        let parallel = scan::scan_with(&root, readers).unwrap();
+        assert_eq!(parallel.channels, sequential.channels);
+        assert_eq!(parallel.items, sequential.items);
+        assert_eq!(parallel.problems, sequential.problems);
+        assert_eq!(parallel.trash, sequential.trash);
+        assert_eq!(parallel.unresolved_channels, sequential.unresolved_channels);
+        assert_eq!(parallel.unresolved_items, sequential.unresolved_items);
+        assert_eq!(parallel.unresolved_trash, sequential.unresolved_trash);
+        assert_eq!(parallel.channel_sources, sequential.channel_sources);
+        assert_eq!(parallel.item_sources, sequential.item_sources);
+    }
+}
+
+/// Times sequential and parallel scans of a large disposable Archive.
+/// `cargo test --release -p fermata-core --lib large_scan -- --ignored --nocapture`
+#[test]
+#[ignore = "benchmark"]
+fn large_scan() {
+    use std::time::Instant;
+    let dir = tempfile::tempdir().unwrap();
+    let mut archive = Archive::create(dir.path().join("archive")).unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.db")).unwrap();
+    for c in 0..30 {
+        let channel = Channel::new(format!("Generated channel {c}"), vec![]);
+        indexed(archive.create_channel(&channel, &mut workspace));
+        for i in 0..1000 {
+            let item = Item::new(format!("Sample stream {i}"), None);
+            let media = (i % 10 == 0).then(|| {
+                let staged = archive
+                    .stage_media(MediaKind::Video, Origin::Download)
+                    .unwrap();
+                fs::write(staged.path(), "x").unwrap();
+                staged
+            });
+            let _ = archive.create_item(channel.id(), &item, media.as_ref(), &[], &mut workspace);
+        }
+    }
+    let root = archive.root().to_owned();
+    drop(archive);
+    for readers in [1, 8, 1, 8] {
+        let mut times: Vec<_> = (0..5)
+            .map(|_| {
+                let start = Instant::now();
+                let catalog = scan::scan_with(&root, readers).unwrap();
+                assert_eq!(catalog.items.len(), 30_000);
+                start.elapsed()
+            })
+            .collect();
+        times.sort();
+        eprintln!("readers {readers}: median {:?} (runs {times:?})", times[2]);
+    }
+}
