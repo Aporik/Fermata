@@ -31,7 +31,7 @@ use jiff::Timestamp;
 use crate::MediaKind;
 use crate::archive::{
     self, Archive, Attachment, AttachmentKind, ChatMode, ChatSource, ChatView, Download, ItemId,
-    Provider, StagedAttachment, StagedMedia,
+    Origin, Provider, StagedAttachment, StagedMedia,
 };
 use crate::import::Cancel;
 use crate::import::metadata::{self, Fields, Sources};
@@ -429,7 +429,7 @@ impl Downloader {
         report: &mut impl FnMut(&Status),
     ) -> Result<Media, DownloadError> {
         let media = lock(archive)
-            .stage_media(quality.kind())
+            .stage_media(quality.kind(), Origin::Download)
             .map_err(DownloadError::Archive)?;
         let mut staged = Staged::new(media, &self.temp)?;
 
@@ -503,7 +503,7 @@ impl Downloader {
         // Staging hands out yt-dlp's folder with a media version, which stays unwritten and is
         // released when `staged` drops.
         let media = lock(archive)
-            .stage_media(MediaKind::Video)
+            .stage_media(MediaKind::Video, Origin::Download)
             .map_err(DownloadError::Archive)?;
         let mut staged = Staged::new(media, &self.temp)?;
         let url = self.url(video);

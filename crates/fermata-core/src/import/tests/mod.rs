@@ -189,7 +189,7 @@ impl Fixture {
     fn item(&self, id: ItemId) -> (Item, PathBuf) {
         let archive = self.archive.lock().unwrap();
         let entry = &archive.catalog().items[&id];
-        let version = entry.record.versions()[0];
+        let version = &entry.record.versions()[0];
         let file = archive.root().join(&entry.folder).join(version.file_name());
         (entry.record.clone(), file)
     }

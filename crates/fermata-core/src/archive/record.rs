@@ -167,7 +167,7 @@ impl Channel {
 }
 
 /// Contents of `item.json`. The owner is absent because only the containing channel defines it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Item {
     format: Format,
@@ -191,6 +191,12 @@ pub struct Item {
     versions: Vec<Version>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     representative: Option<VersionId>,
+    /// Present only on a live item, which settles once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<Live>,
+    /// Discarded versions, in `trash/` until they are restored or deleted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    trash: Vec<Trashed>,
     /// Files in the item folder other than media and records.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     attachments: Vec<Attachment>,
@@ -216,6 +222,8 @@ impl Item {
             source,
             versions: Vec::new(),
             representative: None,
+            live: None,
+            trash: Vec::new(),
             attachments: Vec::new(),
             imports: Vec::new(),
             downloads: Vec::new(),
@@ -235,12 +243,37 @@ impl Item {
         &self.versions
     }
 
-    pub fn representative(&self) -> Option<Version> {
+    pub fn representative(&self) -> Option<&Version> {
         let id = self.representative?;
-        self.versions
+        self.versions.iter().find(|version| version.id == id)
+    }
+
+    /// Makes a listed version other than an excerpt the representative. Returns whether it did.
+    pub fn set_representative(&mut self, id: VersionId) -> bool {
+        let eligible = self
+            .versions
             .iter()
-            .copied()
-            .find(|version| version.id == id)
+            .any(|version| version.id == id && version.origin != Origin::Excerpt);
+        if eligible {
+            self.representative = Some(id);
+        }
+        eligible
+    }
+
+    /// Replaces a listed version's map to broadcast time. Returns whether the version is listed.
+    pub fn set_map(&mut self, id: VersionId, map: Vec<Span>) -> bool {
+        match self.versions.iter_mut().find(|version| version.id == id) {
+            Some(version) => {
+                version.map = map;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Versions that a discard moved toward `trash/`, oldest first.
+    pub fn trash(&self) -> &[Trashed] {
+        &self.trash
     }
 
     pub fn attachments(&self) -> &[Attachment] {
@@ -252,11 +285,60 @@ impl Item {
     }
 
     /// The first version becomes the representative. Later ones never replace it.
-    pub(super) fn add_version(&mut self, version: Version) {
-        if !self.versions.contains(&version) {
-            self.versions.push(version);
+    pub(super) fn add_version(&mut self, version: &Version) {
+        if !self.versions.iter().any(|listed| listed.id == version.id) {
+            self.versions.push(version.clone());
         }
         self.representative.get_or_insert(version.id);
+    }
+
+    /// Moves a listed version to [`Self::trash`]. A version already there stays as it is.
+    pub(super) fn discard(
+        &mut self,
+        id: VersionId,
+        reason: Reason,
+        at: Timestamp,
+    ) -> Result<(), DiscardError> {
+        if self.trash.iter().any(|trashed| trashed.version.id == id) {
+            return Ok(());
+        }
+        let index = self
+            .versions
+            .iter()
+            .position(|version| version.id == id)
+            .ok_or(DiscardError::Unknown)?;
+        if self.representative == Some(id) {
+            return Err(DiscardError::Representative);
+        }
+        if reason != Reason::Requested && !self.versions[index].origin.is_live() {
+            return Err(DiscardError::Protected);
+        }
+        let version = self.versions.remove(index);
+        self.trash.push(Trashed {
+            version,
+            reason,
+            at,
+        });
+        Ok(())
+    }
+
+    /// Lists a trashed version again. The representative stays unless the item had none.
+    pub(super) fn restore(&mut self, id: VersionId) -> bool {
+        let Some(index) = self.trash.iter().position(|t| t.version.id == id) else {
+            return false;
+        };
+        let version = self.trash.remove(index).version;
+        self.add_version(&version);
+        true
+    }
+
+    /// Forgets a trashed version whose file is deleted, with the import or download it came from.
+    pub(super) fn forget(&mut self, id: VersionId) -> bool {
+        let before = self.trash.len();
+        self.trash.retain(|trashed| trashed.version.id != id);
+        self.imports.retain(|import| import.version != id);
+        self.downloads.retain(|download| download.version != id);
+        self.trash.len() != before
     }
 
     pub(super) fn add_attachment(&mut self, attachment: &Attachment) {
@@ -442,18 +524,117 @@ impl Download {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Version {
     pub id: VersionId,
     pub kind: MediaKind,
+    pub origin: Origin,
+    /// Where this version's time falls on the broadcast clock, on a live item. Ascending by `at`
+    /// without overlap. Empty until something measures it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub map: Vec<Span>,
 }
 
 impl Version {
     /// Media path relative to the item folder.
-    pub fn file_name(self) -> String {
+    pub fn file_name(&self) -> String {
         format!("{}.{}", self.id, self.kind.extension())
     }
+}
+
+/// How a version was made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Origin {
+    /// Recorded while the broadcast was live.
+    Recording,
+    /// Saved from the replay YouTube serves right after a broadcast ends.
+    PostLive,
+    /// Saved from a broadcast's processed archive.
+    Vod,
+    /// Ranges cut from another version of the same broadcast.
+    Excerpt,
+    /// Saved from YouTube by the person, or by a rule, as a whole file.
+    Download,
+    /// Copied from a local file.
+    Import,
+}
+
+impl Origin {
+    /// Only a live item has these, and only these can be discarded without the person asking.
+    pub fn is_live(self) -> bool {
+        matches!(
+            self,
+            Self::Recording | Self::PostLive | Self::Vod | Self::Excerpt
+        )
+    }
+}
+
+/// `length` seconds of a version starting at its second `at` hold the broadcast from its second
+/// `broadcast`, counted from the stream's actual start.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Span {
+    pub at: f64,
+    pub broadcast: f64,
+    pub length: f64,
+}
+
+impl Span {
+    fn is_valid_map(map: &[Self]) -> bool {
+        let mut end = 0.0;
+        map.iter().all(|span| {
+            let valid = span.broadcast.is_finite()
+                && span.at.is_finite()
+                && span.length.is_finite()
+                && span.at >= end
+                && span.length > 0.0;
+            end = span.at + span.length;
+            valid
+        })
+    }
+}
+
+/// Where a live item stands with its versions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Live {
+    /// A later version may still replace or discard a version.
+    Provisional,
+    /// Its versions are final, and work that waits on them may start.
+    Settled,
+}
+
+/// A discarded version. Its file is in `trash/` or, after an interrupted discard or restore,
+/// still in the item folder.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Trashed {
+    pub version: Version,
+    pub reason: Reason,
+    /// When the discard was saved, in UTC. The file is deleted 7 days later.
+    pub at: Timestamp,
+}
+
+/// Why a version was discarded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reason {
+    /// Another version proved to hold all of its content.
+    Covered,
+    /// Excerpts kept the ranges that only it held.
+    Excerpted,
+    /// The person discarded it.
+    Requested,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DiscardError {
+    Unknown,
+    Representative,
+    /// Only [`Reason::Requested`] discards a version that is not from a live capture.
+    Protected,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -487,7 +668,7 @@ pub enum RecordError {
     TabOrder,
     #[error(transparent)]
     Json(#[from] serde_json::Error),
-    #[error("media versions and the representative are inconsistent")]
+    #[error("media versions, their maps, the trash, or the representative are inconsistent")]
     Versions,
     #[error("attachment names are invalid or repeated, or chat details are on a non-chat file")]
     Attachments,
@@ -505,6 +686,9 @@ pub(super) trait Record: Serialize + DeserializeOwned {
     fn validate(&self) -> Result<(), RecordError> {
         Ok(())
     }
+
+    /// Fills fields that older records of the same format leave out.
+    fn upgrade(_record: &mut serde_json::Value) {}
 }
 
 impl Record for Marker {
@@ -555,6 +739,34 @@ impl Record for Item {
         self.id
     }
 
+    /// Records saved before versions had an origin list imported versions under `imports`, and
+    /// every other version came from a download.
+    fn upgrade(record: &mut serde_json::Value) {
+        use serde_json::Value;
+
+        let imported: Vec<Value> = record
+            .get("imports")
+            .and_then(Value::as_array)
+            .map(|imports| imports.iter().filter_map(|i| i.get("version")).cloned())
+            .into_iter()
+            .flatten()
+            .collect();
+        let Some(versions) = record.get_mut("versions").and_then(Value::as_array_mut) else {
+            return;
+        };
+        for version in versions.iter_mut().filter_map(Value::as_object_mut) {
+            if !version.contains_key("origin") {
+                let id = version.get("id");
+                let origin = if id.is_some_and(|id| imported.contains(id)) {
+                    "import"
+                } else {
+                    "download"
+                };
+                version.insert("origin".into(), origin.into());
+            }
+        }
+    }
+
     fn validate(&self) -> Result<(), RecordError> {
         if matches!(
             self.published,
@@ -567,17 +779,26 @@ impl Record for Item {
             return Err(RecordError::UnknownCount);
         }
         let ids: BTreeSet<_> = self.versions.iter().map(|version| version.id).collect();
-        let representative_exists = match self.representative {
-            Some(id) => ids.contains(&id),
-            None => ids.is_empty(),
+        let representative_valid = match self.representative() {
+            Some(version) => version.origin != Origin::Excerpt,
+            None => self.representative.is_none() && ids.is_empty(),
         };
-        if ids.len() != self.versions.len() || !representative_exists {
+        let all: Vec<_> = (self.versions.iter())
+            .chain(self.trash.iter().map(|trashed| &trashed.version))
+            .collect();
+        let mut known = BTreeSet::new();
+        let consistent = all.iter().all(|version| {
+            known.insert(version.id)
+                && Span::is_valid_map(&version.map)
+                && (self.live.is_some() || (version.map.is_empty() && !version.origin.is_live()))
+        });
+        if !consistent || !representative_valid {
             return Err(RecordError::Versions);
         }
         let mut downloaded = BTreeSet::new();
         if !self.downloads.iter().all(|download| {
             download.is_valid()
-                && ids.contains(&download.version)
+                && known.contains(&download.version)
                 && downloaded.insert(download.version)
         }) {
             return Err(RecordError::Downloads);
@@ -600,9 +821,20 @@ impl Record for Item {
 }
 
 pub(super) fn parse<R: Record>(bytes: &[u8]) -> Result<R, RecordError> {
-    let record: R = serde_json::from_slice(bytes)?;
+    let mut value = serde_json::from_slice(bytes)?;
+    R::upgrade(&mut value);
+    let record: R = serde_json::from_value(value)?;
     record.validate()?;
     Ok(record)
+}
+
+/// Rewrites an item record that an older version of Fermata serialized, as [`parse`] reads it.
+pub(crate) fn upgrade_item(json: &str) -> Result<String, RecordError> {
+    let mut value = serde_json::from_str(json)?;
+    Item::upgrade(&mut value);
+    Ok(serde_json::to_string(&serde_json::from_value::<Item>(
+        value,
+    )?)?)
 }
 
 pub(super) fn serialize<R: Record>(record: &R) -> Vec<u8> {

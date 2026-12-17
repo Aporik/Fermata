@@ -75,10 +75,10 @@ Waits for P17. Owns live chat collection during the stream. Follows the `Attachm
 
 Waits for P17. Owns the version records in `crates/fermata-core/src/archive/` and the Workspace schema change. Review with `thermos`. Follows the `Layout`, `Retention`, and `Playback` rows.
 
-- [ ] Record each version's kind (`recording`, `post_live`, `vod`, `excerpt`, `download`, `import`), its map for live items, the representative, and the item's `provisional` or `settled` state in `item.json`.
-- [ ] Move discarded versions to `trash/` with their origin, restore them, and delete them after 7 days. Scans list `trash/` with its size. A discard writes the new `item.json` before moving the file, and a crash between the two leaves the file listed and restorable.
-- [ ] Migrate the Workspace from schema 5. Existing items keep one version with kind `download` or `import`.
-- [ ] `mise run check:archive` covers a crash at each step of a discard, a restore, and the 7-day deletion.
+- [x] [Record](../crates/fermata-core/src/archive/record.rs) each version's kind (`recording`, `post_live`, `vod`, `excerpt`, `download`, `import`), its map for live items, the representative, and the item's `provisional` or `settled` state in `item.json`.
+- [x] [Move discarded versions to `trash/`](../crates/fermata-core/src/archive/trash.rs) with their origin, restore them, and delete them after 7 days. Scans list `trash/` with its size. A discard writes the new `item.json` before moving the file, and a crash between the two leaves the file listed and restorable.
+- [x] [Migrate the Workspace from schema 5](../crates/fermata-core/src/index/mod.rs). Existing items keep one version with kind `download` or `import`.
+- [x] `mise run check:archive` [covers a crash at each step](../tools/archive-check/main.rs) of a discard, a restore, and the 7-day deletion.
 
 ## P21 · Promotion
 

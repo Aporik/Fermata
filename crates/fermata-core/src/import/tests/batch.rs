@@ -83,7 +83,7 @@ fn a_metadata_only_item_receives_the_media_and_keeps_its_identity() {
     let (item, file) = fixture.item(id);
     assert_eq!(item.title, format!("{stem} from info"));
     assert_eq!(item.description.as_deref(), Some("Line one\nLine two"));
-    assert_eq!(item.representative(), Some(item.versions()[0]));
+    assert_eq!(item.representative(), item.versions().first());
     assert_eq!(item.imports[0].version, item.versions()[0].id);
     assert_eq!(fixture.packets(&file), fixture.packets(&source));
     assert_eq!(fs::read(dir.join("history/000001.json")).unwrap(), before);

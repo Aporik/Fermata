@@ -17,10 +17,11 @@ use std::time::Duration;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::archive::{
-    ArchiveId, Catalog, ChannelEntry, ChannelId, ItemEntry, ItemId, Provider, SourceId,
+    self, ArchiveId, Catalog, ChannelEntry, ChannelId, ItemEntry, ItemId, Provider, RecordError,
+    SourceId,
 };
 
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 const SCHEMA: &str = "
     CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
     CREATE TABLE subscriptions (channel TEXT PRIMARY KEY, subscribed_at TEXT NOT NULL) STRICT;
@@ -93,6 +94,8 @@ pub enum Error {
     InvalidId(#[from] uuid::Error),
     #[error("the index contains an unreadable row: {0}")]
     InvalidRow(#[from] serde_json::Error),
+    #[error("the index contains an unreadable row: {0}")]
+    InvalidRecord(#[from] RecordError),
     #[error("the Workspace contains an unreadable time: {0}")]
     InvalidTime(#[from] jiff::Error),
 }
@@ -116,6 +119,10 @@ impl Workspace {
         match tx.pragma_query_value(None, "user_version", |row| row.get(0))? {
             0 => {
                 tx.execute_batch(SCHEMA)?;
+                tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            }
+            5 => {
+                upgrade_items(&tx)?;
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             }
             SCHEMA_VERSION => {}
@@ -291,6 +298,22 @@ impl Workspace {
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?)
     }
+}
+
+/// Schema 6 reads item records whose versions name their origin. Rewrites older rows as the
+/// Archive reads its older records, so a disconnected Archive browses as before.
+fn upgrade_items(tx: &Transaction) -> Result<()> {
+    let rows = tx
+        .prepare("SELECT id, record FROM items")?
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (id, record) in rows {
+        let record = archive::upgrade_item(&record)?;
+        tx.execute("UPDATE items SET record = ?2 WHERE id = ?1", [id, record])?;
+    }
+    Ok(())
 }
 
 fn provider_key(provider: Provider) -> &'static str {
