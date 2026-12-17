@@ -95,9 +95,10 @@ fn fetch(url: &str) -> Option<(Vec<u8>, &'static str)> {
     }
     fetch_youtube_image(url)
         .inspect_err(|error| {
-            // An HTTP error names its status code, and a refused URL or image is not the network.
-            if !error.starts_with(|c: char| c.is_ascii_digit()) && !error.starts_with("Unsupported")
-            {
+            // Only these reached no server. A status code, a refused URL, or an image too large
+            // concerns that one image.
+            let transport = ["io:", "timeout:", "host not found", "connection failed"];
+            if transport.iter().any(|cause| error.starts_with(cause)) {
                 *lock(&UNREACHABLE) = Some(Instant::now());
             }
         })
