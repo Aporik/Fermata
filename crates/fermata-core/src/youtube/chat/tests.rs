@@ -14,6 +14,7 @@ pub(crate) struct Fake {
     /// Statuses that a key answers before its page, one per request.
     failures: Mutex<HashMap<String, Vec<u16>>>,
     sent: Mutex<Vec<(Request, Instant)>>,
+    signed_in: bool,
 }
 
 impl Fake {
@@ -27,7 +28,13 @@ impl Fake {
         self
     }
 
-    fn flaky(self, key: &str, statuses: &[u16]) -> Self {
+    /// Answers as a transport that carries the account's session.
+    pub(crate) fn signed(mut self) -> Self {
+        self.signed_in = true;
+        self
+    }
+
+    pub(crate) fn flaky(self, key: &str, statuses: &[u16]) -> Self {
         self.failures
             .lock()
             .unwrap()
@@ -50,6 +57,10 @@ fn key(request: &Request) -> String {
 }
 
 impl Transport for Fake {
+    fn signed_in(&self) -> bool {
+        self.signed_in
+    }
+
     fn send(&self, request: &Request) -> Result<String, TransportError> {
         self.sent
             .lock()
@@ -73,6 +84,44 @@ impl Transport for Fake {
 pub(crate) fn watch_page(chat: &Value) -> String {
     let data = json!({ "contents": { "twoColumnWatchNextResults": { "conversationBar": chat } } });
     format!("<html><script>var ytInitialData = {data};</script><script>var other = 1;</script>")
+}
+
+/// A watch page that YouTube served to no account, with the player's answer to that viewer.
+fn signed_out_page(chat: &Value, player: &Value) -> String {
+    served_page(chat, player, true)
+}
+
+fn served_page(chat: &Value, player: &Value, logged_out: bool) -> String {
+    let mut player = player.clone();
+    player["responseContext"] = json!({ "mainAppWebResponseContext": { "loggedOut": logged_out } });
+    format!(
+        "<html><script>var ytInitialPlayerResponse = {player};</script>{}",
+        watch_page(chat)
+    )
+}
+
+fn chat_off() -> Value {
+    json!({ "conversationBarRenderer": { "availabilityMessage": { "messageRenderer": {
+        "text": { "runs": [{ "text": "Live chat replay was turned off for this video." }] },
+    }}}})
+}
+
+/// A members-only video as a signed-out viewer sees it.
+pub(crate) fn members_only_page() -> String {
+    served_page(&chat_off(), &members_only(), true)
+}
+
+/// A members-only video as a signed-in account that is not a member sees it.
+pub(crate) fn not_a_member_page() -> String {
+    served_page(&chat_off(), &members_only(), false)
+}
+
+fn members_only() -> Value {
+    json!({ "playabilityStatus": {
+        "status": "UNPLAYABLE",
+        "reason": "Join this channel to get access to members-only content like this video.",
+        "errorScreen": { "playerLegacyDesktopYpcOfferRenderer": { "offerId": "sponsors_only_video" } },
+    }})
 }
 
 fn replay_chat() -> Value {
@@ -529,4 +578,86 @@ fn a_network_failure_retries_the_same_page_twice() {
     let fake = public_replay().flaky("full-2", &[400]);
     assert_eq!(failure(run(&fake).0), Failure::Rejected);
     assert_eq!(fake.sent().len(), 4);
+}
+
+#[test]
+fn a_page_that_will_not_play_needs_a_sign_in_even_when_chat_looks_off() {
+    let fake = public_replay().with("watch", members_only_page());
+    assert_eq!(failure(run(&fake).0), Failure::SignInRequired);
+    assert_eq!(fake.sent().len(), 1);
+
+    let age = json!({ "playabilityStatus": {
+        "status": "LOGIN_REQUIRED",
+        "reason": "Sign in to confirm your age",
+    }});
+    let fake = public_replay().with("watch", signed_out_page(&replay_chat(), &age));
+    assert_eq!(failure(run(&fake).0), Failure::SignInRequired);
+
+    let private = json!({ "playabilityStatus": {
+        "status": "LOGIN_REQUIRED",
+        "reason": "This video is private",
+    }});
+    for chat in [json!({}), chat_off()] {
+        let fake = public_replay().with("watch", signed_out_page(&chat, &private));
+        assert_eq!(failure(run(&fake).0), Failure::NoReplay);
+    }
+}
+
+#[test]
+fn chat_that_youtube_turned_off_is_not_a_missing_replay() {
+    let playable = json!({ "playabilityStatus": { "status": "OK" } });
+    let fake = public_replay().with("watch", signed_out_page(&chat_off(), &playable));
+    assert_eq!(failure(run(&fake).0), Failure::Off);
+    assert_eq!(fake.sent().len(), 1);
+}
+
+#[test]
+fn a_signed_in_request_answered_signed_out_means_the_session_expired() {
+    let playable = json!({ "playabilityStatus": { "status": "OK" } });
+    let page = signed_out_page(&replay_chat(), &playable);
+    let fake = public_replay().with("watch", page.clone());
+    assert_eq!(
+        run(&fake).0.unwrap().unwrap().pages,
+        3,
+        "signed out is normal"
+    );
+    let fake = public_replay().with("watch", page).signed();
+    assert_eq!(failure(run(&fake).0), Failure::Expired);
+    assert_eq!(fake.sent().len(), 1);
+
+    let fake = public_replay().status("full-2", 401).signed();
+    assert_eq!(failure(run(&fake).0), Failure::Expired);
+    let fake = public_replay().status("full-2", 401);
+    assert_eq!(failure(run(&fake).0), Failure::Rejected);
+}
+
+#[test]
+fn a_backed_off_context_sends_nothing_until_its_backoff_ends() {
+    let backoff = Mutex::new(Backoff::default());
+    let fake = public_replay().flaky("full-2", &[429]).signed();
+    let backed = Backed {
+        transport: &fake,
+        backoff: &backoff,
+    };
+    let fetch = || {
+        fetch(
+            &backed,
+            &no_pace(),
+            "aaaaaaaaaaa",
+            &Cancel::default(),
+            &mut Vec::new(),
+            |_| {},
+        )
+    };
+    assert_eq!(failure(fetch()), Failure::Limited);
+    let until = backoff.lock().unwrap().until(Timestamp::now());
+    assert!(until.is_some(), "the limit backs the context off");
+    let sent = fake.sent().len();
+    assert_eq!(failure(fetch()), Failure::Limited);
+    assert_eq!(fake.sent().len(), sent, "nothing is sent while it lasts");
+    assert_eq!(backoff.lock().unwrap().until(Timestamp::now()), until);
+
+    *backoff.lock().unwrap() = Backoff::default();
+    assert!(fetch().unwrap().is_some());
+    assert!(backed.signed_in());
 }

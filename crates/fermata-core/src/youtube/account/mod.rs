@@ -3,8 +3,12 @@
 pub mod check;
 mod cookies;
 
-pub use check::{Channel, Verdict, browse, channels, check};
+use std::sync::{LazyLock, Mutex};
+
+pub use check::{Channel, Verdict, browse, channels, check, headers};
 pub use cookies::{Cookie, CookieFileError, Jar, MAX_FILE};
+
+use crate::youtube::Backoff;
 
 /// The cookies of one session, stamped with that session's number.
 pub struct Session {
@@ -12,6 +16,9 @@ pub struct Session {
     pub jar: Jar,
     /// yt-dlp's `data_sync_id` of the channel the account acts as.
     pub data_sync_id: Option<String>,
+    /// The brand channel the account acts as, sent as `X-Goog-PageId`. `None` for the Google
+    /// account's own channel.
+    pub page_id: Option<String>,
 }
 
 /// The app's one account, as saves see it.
@@ -23,6 +30,10 @@ pub trait Account: Sync {
     /// yt-dlp said that session `id`'s cookies are no longer valid. Returns whether the account
     /// is still signed in afterwards, so a save may try once more with a fresh session.
     fn expired(&self, id: u64) -> bool;
+
+    /// The signed-in context's backoff, which the members listing shares. While it lasts, a save
+    /// sends no signed-in chat request.
+    fn backoff(&self) -> &Mutex<Backoff>;
 }
 
 /// What one signed-in InnerTube request got. Holds no cookies.
@@ -64,5 +75,11 @@ impl Account for SignedOut {
 
     fn expired(&self, _: u64) -> bool {
         false
+    }
+
+    fn backoff(&self) -> &Mutex<Backoff> {
+        // Never throttled, since nothing signed in is ever sent.
+        static UNUSED: LazyLock<Mutex<Backoff>> = LazyLock::new(Mutex::default);
+        &UNUSED
     }
 }

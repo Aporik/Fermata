@@ -26,6 +26,7 @@ const failures: Record<FailureReason, string> = {
   missingAttachments: "자막이나 썸네일을 받지 못했어요",
   // A chat failure can follow a saved version, so these point to saving chat alone.
   noChatReplay: "채팅 다시보기가 없어요",
+  chatOff: "YouTube에서 이 영상의 채팅을 꺼 두었어요",
   chatRejected: "YouTube가 채팅 요청을 거부했어요. 전체 채팅 저장으로 다시 받으세요",
   chatLimited: "YouTube가 채팅 요청을 제한했어요. 잠시 뒤 전체 채팅 저장으로 다시 받으세요",
   chatNetwork: "채팅을 받지 못했어요. 전체 채팅 저장으로 다시 받으세요",
