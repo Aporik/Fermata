@@ -13,10 +13,12 @@ use tauri::{Manager, State, UriSchemeContext, UriSchemeResponder, Wry};
 
 use super::{Library, Opened, library, lock};
 
+#[cfg_attr(test, expect(dead_code, reason = "only registered by the app"))]
 pub const SCHEME: &str = "media";
 /// Most bytes one reply carries, so a seek never waits on a whole file.
 const CAP: u64 = 4 * 1024 * 1024;
 
+#[cfg_attr(test, expect(dead_code, reason = "only registered by the app"))]
 pub fn handle(
     ctx: UriSchemeContext<'_, Wry>,
     request: Request<Vec<u8>>,
