@@ -4,16 +4,9 @@ Draft. Ship viewing and editing: play saved items in the app with their chat, ma
 
 Phases favor speed over finished intermediate states, as in earlier releases. Only R5 must meet the [roadmap evidence](roadmap.md), checked once in [R5 acceptance](#r5-acceptance). Keep every check that protects Archive data. Every Workspace schema change ships with its migration.
 
-## Proposed decisions
+## User work in the Archive
 
-These change the Archive format, what Fermata retains, or a default the user sees. Each moves to its roadmap row once the user approves it.
-
-1. **User work file.** Each item keeps notes, tags, the favorite mark, and clips in `user.json` beside `item.json`, with replaced records in `history/user/`. Collections are `collections/<collection-id>.json` in the Archive root. Copying these files backs up all user work. Viewing history and resume positions stay in the Workspace.
-2. **Clips are records.** A clip is a name and a range in `user.json`, not a media file. Exporting one writes a file outside the Archive.
-3. **One clock per item.** A live item's clips use broadcast time, as the `Analysis` row says. Any other item's clips use the time of the version they were made on. A later version of such an item is aligned by the [promotion comparator](../crates/fermata-core/src/promotion/align.rs) and stores a `map` to that clock, which today only live items have.
-4. **User work outlives media.** Discarding or deleting media never removes `user.json`.
-5. **Click to play.** Clicking a saved item opens the in-app player. The default external player moves to the item menu.
-6. **Export.** Stream copy by default, which can start up to one keyframe early. An exact cut is an option and encodes again. Fermata's LGPL ffmpeg has no x264, so it uses the Windows H.264 encoder.
+The `Layout`, `Retention`, `Search`, and `Analysis` rows hold the decisions. Copying `user.json` and `collections/` with the Archive backs up all user work. Viewing history and resume positions stay in the Workspace. Fermata's LGPL ffmpeg has no x264, so an exact cut uses the Windows H.264 encoder.
 
 ## Playback
 
@@ -48,7 +41,7 @@ Waits for nothing. Owns `src-tauri/src/media/` and a new `src/player/`.
 
 ## P29 · User work records
 
-Waits for approval of the proposed decisions. Owns `crates/fermata-core/src/archive/` and the Workspace schema. Review with `thermos`.
+Waits for nothing. Owns `crates/fermata-core/src/archive/` and the Workspace schema. Review with `thermos`.
 
 - [ ] Write, scan, and index `user.json` and `collections/`. An edit keeps the replaced record, with edits within 10 minutes of each other joined into one.
 - [ ] `mise run check:archive` covers a crash at each step of an edit.
