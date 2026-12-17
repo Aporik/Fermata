@@ -178,6 +178,31 @@ fn decide(archive: &Archive, workspace: &mut Workspace, now: Timestamp) -> Resul
         }
         workspace.settle_discovery(item)?;
     }
+    // A save that waits for an item a Live tab now lists as airing records it instead. A running
+    // save converts once it fails as not ready, and a Premiere, which no Live tab lists, stays.
+    let mut listings: HashMap<ChannelId, Listings> = HashMap::new();
+    for job in workspace.jobs_in(&[State::Waiting])? {
+        if job.purpose != Purpose::Media {
+            continue;
+        }
+        let Some(entry) = catalog.items.get(&job.item) else {
+            continue;
+        };
+        let Some(channel) = catalog.channels.get(&entry.owner) else {
+            continue;
+        };
+        let live_tab = (listings.entry(entry.owner))
+            .or_insert_with(|| Listings::index(&channel.record))
+            .get(&entry.record)
+            .iter()
+            .any(|(_, tab)| *tab == Tab::Live);
+        if entry.record.versions().is_empty()
+            && Purpose::save(workspace, job.item, live_tab)? == Purpose::Record
+            && let Some(record) = queue::record_instead(workspace, &job, now)?
+        {
+            queued.push(record);
+        }
+    }
     Ok(queued)
 }
 

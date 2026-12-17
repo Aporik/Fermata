@@ -43,6 +43,11 @@ impl Workspace {
         Ok(())
     }
 
+    pub(crate) fn delete_job(&mut self, id: JobId) -> Result<()> {
+        self.db.execute("DELETE FROM jobs WHERE id = ?1", [id.0])?;
+        Ok(())
+    }
+
     /// The waiting save that is due first at `now`. A batch's job runs only when nothing else
     /// is due, so a long batch never holds back a new item or a save by hand.
     pub(crate) fn due_job(&self, now: Timestamp) -> Result<Option<Job>> {

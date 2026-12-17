@@ -426,6 +426,20 @@ pub fn cancel(workspace: &mut Workspace, item: ItemId, purpose: Purpose) -> Resu
     Ok(Some(job))
 }
 
+/// Turns `job`, a waiting media save of an item that a Live tab now lists as live or upcoming,
+/// into a recording with the same quality and origin, due now. `None` when the item already has
+/// a recording job.
+pub fn record_instead(workspace: &mut Workspace, job: &Job, now: Timestamp) -> Result<Option<Job>> {
+    debug_assert!(job.purpose == Purpose::Media && job.state == State::Waiting);
+    if workspace.job(job.item, Purpose::Record)?.is_some() {
+        return Ok(None);
+    }
+    workspace.delete_job(job.id)?;
+    let mut record = fresh(job.item, Purpose::Record, job.quality, job.origin, now);
+    workspace.put_job(&mut record)?;
+    Ok(Some(record))
+}
+
 /// Puts back every job that a previous run left running. Its attempt stays spent.
 pub fn recover(workspace: &mut Workspace, now: Timestamp) -> Result<()> {
     for mut job in workspace.jobs_in(&[State::Running])? {
