@@ -27,6 +27,7 @@ Product decisions live in `docs/roadmap.md`. Read it before changing product beh
 ## Git
 
 - Start each task on its own branch from `origin/main` and deliver it as one PR.
+- Never add `Co-authored-by` or other attribution trailers or lines to commits or PRs. GitHub copies a branch commit's trailer into the squash commit.
 - Locally, run only the checks for what you changed. CI runs the full suite. When only `.agents/`, `docs/`, or root Markdown files change, it runs only `check:ui` and `check:ci`.
 - Run `mise run check:archive` after changing `crates/fermata-core/src/archive/`. CI does not run it.
 - Run `mise run bindings` and commit `src/desktop/bindings.ts` after changing `src-tauri/src/ipc/mod.rs`. `check:desktop` checks for drift.
