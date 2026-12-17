@@ -4,6 +4,7 @@ use std::io::{self, ErrorKind};
 use std::path::Path;
 
 use super::record::{Channel, ChannelId, Item, ItemId, Record, SourceId, VersionId, parse};
+use super::trash::{self, TrashEntry};
 
 /// Records whose identity and owner were unambiguous at the last scan, plus later writes.
 #[derive(Debug, Default)]
@@ -12,9 +13,13 @@ pub struct Catalog {
     pub items: BTreeMap<ItemId, ItemEntry>,
     /// Findings of the last scan. A later write does not remove them.
     pub problems: Vec<Problem>,
+    /// Discarded versions and the other files in `trash/`, sorted by path.
+    pub trash: Vec<TrashEntry>,
     /// Permanent IDs that exist on disk but are left out of the maps above.
     pub(super) unresolved_channels: BTreeSet<ChannelId>,
     pub(super) unresolved_items: BTreeSet<ItemId>,
+    /// Files of `trash/` that the records of unresolved items name, which are left unlisted.
+    pub(super) unresolved_trash: BTreeSet<String>,
     pub(super) channel_sources: HashMap<SourceId, ChannelId>,
     pub(super) item_sources: HashMap<SourceId, ItemId>,
 }
@@ -37,7 +42,7 @@ pub struct ChannelEntry {
     pub record: Channel,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ItemEntry {
     pub owner: ChannelId,
     /// Path relative to the Archive root, separated by `/`.
@@ -127,6 +132,11 @@ pub(super) fn scan(root: &Path) -> io::Result<Catalog> {
     };
     catalog.add_channels(channels);
     catalog.add_items(root, items);
+    catalog.trash = trash::list(root, &catalog).unwrap_or_else(|error| {
+        let kind = ProblemKind::Unreadable(error.to_string());
+        catalog.problems.push(Problem::new(kind, trash::TRASH));
+        Vec::new()
+    });
     Ok(catalog)
 }
 
@@ -184,15 +194,24 @@ impl Catalog {
                     claims.push((id, entry.folder.clone()));
                 }
             }
+            let resolved = entries.len() == 1
+                && entries[0]
+                    .owner
+                    .is_some_and(|id| self.channels.contains_key(&id));
+            if !resolved {
+                self.unresolved_items.insert(id);
+                for entry in &entries {
+                    let files = entry.record.trash().iter().map(|t| t.version.file_name());
+                    self.unresolved_trash.extend(files);
+                }
+            }
             match <[FoundItem; 1]>::try_from(entries) {
-                Ok([entry]) => match entry.owner.filter(|id| self.channels.contains_key(id)) {
-                    Some(owner) => self.add_item(root, owner, entry),
-                    None => {
-                        self.unresolved_items.insert(id);
+                Ok([entry]) => {
+                    if let Some(owner) = entry.owner.filter(|_| resolved) {
+                        self.add_item(root, owner, entry);
                     }
-                },
+                }
                 Err(entries) => {
-                    self.unresolved_items.insert(id);
                     self.problems.push(Problem {
                         kind: ProblemKind::DuplicateItem(id),
                         folders: entries.into_iter().map(|entry| entry.folder).collect(),
@@ -224,11 +243,10 @@ impl Catalog {
                 self.problems.push(Problem::new(kind, &found.folder));
             }
         }
-        let listed: BTreeSet<_> = found
-            .record
-            .versions()
-            .iter()
-            .map(|v| v.file_name())
+        let trashed = found.record.trash().iter().map(|t| &t.version);
+        let listed: BTreeSet<_> = (found.record.versions().iter())
+            .chain(trashed)
+            .map(super::record::Version::file_name)
             .collect();
         let is_media = |name: &&String| name.ends_with(".mkv") || name.ends_with(".mka");
         for name in files.difference(&listed).filter(is_media) {

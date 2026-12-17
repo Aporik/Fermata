@@ -27,7 +27,7 @@ use std::time::Duration;
 
 use crate::archive::{
     self, Archive, Attachment, AttachmentKind, Catalog, ChannelId, ImportedFile, Item, ItemId,
-    SourceId, StagedAttachment, StagedMedia,
+    Origin, SourceId, StagedAttachment, StagedMedia,
 };
 use crate::index::Workspace;
 
@@ -213,7 +213,9 @@ impl Importer {
                 );
             }
             let mut staged = Staged {
-                media: archive.stage_media(probe.kind).map_err(archive_error)?,
+                media: archive
+                    .stage_media(probe.kind, Origin::Import)
+                    .map_err(archive_error)?,
                 attachments: Vec::new(),
             };
             let mut pictures = Vec::new();

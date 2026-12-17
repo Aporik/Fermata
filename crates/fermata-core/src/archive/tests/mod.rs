@@ -7,6 +7,7 @@ use super::*;
 
 mod downloads;
 mod staging;
+mod trash;
 
 struct Fixture {
     archive: Archive,
@@ -41,7 +42,11 @@ impl Fixture {
     }
 
     fn staged(&self, payload: &str) -> StagedMedia {
-        let staged = self.archive.stage_media(MediaKind::Video).unwrap();
+        self.staged_from(Origin::Download, payload)
+    }
+
+    fn staged_from(&self, origin: Origin, payload: &str) -> StagedMedia {
+        let staged = self.archive.stage_media(MediaKind::Video, origin).unwrap();
         fs::write(staged.path(), payload).unwrap();
         staged
     }
@@ -176,7 +181,7 @@ fn an_interrupted_update_leaves_one_complete_record_and_can_be_retried() {
         let item = &fixture.archive.catalog().items[&id];
         assert_eq!(item.record.title, "new");
         assert_attachments(&dir, &item.record, &attachments);
-        assert_eq!(item.record.versions(), [media.version()]);
+        assert_eq!(item.record.versions(), [media.version().clone()]);
         assert_eq!(item.record.representative(), Some(media.version()));
         assert_eq!(fixture.archive.catalog().problems, []);
         assert_eq!(
@@ -232,7 +237,7 @@ fn an_interrupted_creation_keeps_other_items_and_can_be_retried() {
         assert_eq!(fixture.archive.catalog().items.len(), 2);
         assert_eq!(fixture.archive.catalog().problems, []);
         let saved = &fixture.archive.catalog().items[&item.id()].record;
-        assert_eq!(saved.versions(), [media.version()]);
+        assert_eq!(saved.versions(), [media.version().clone()]);
         assert_attachments(&fixture.item_dir(item.id()), saved, &attachments);
         assert_eq!(file_count(&fixture.archive.root().join("staging")), 0);
     }
@@ -540,7 +545,12 @@ fn an_absent_root_is_not_an_empty_archive() {
 
     fs::remove_file(root.join("archive.json")).unwrap();
     assert!(fixture.archive.rescan().is_err());
-    assert!(fixture.archive.stage_media(MediaKind::Video).is_err());
+    assert!(
+        fixture
+            .archive
+            .stage_media(MediaKind::Video, Origin::Download)
+            .is_err()
+    );
     assert!(!root.join("staging").exists());
     assert!(fixture.archive.catalog().items.contains_key(&id));
 

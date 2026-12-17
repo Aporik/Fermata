@@ -99,7 +99,7 @@ impl Archive {
 
 /// Reads sizes by path, because a directory entry can report 0 for a file that a program holds
 /// open. Never follows a link.
-fn size(path: &Path, file_type: FileType) -> io::Result<u64> {
+pub(super) fn size(path: &Path, file_type: FileType) -> io::Result<u64> {
     if !file_type.is_dir() {
         return Ok(fs::symlink_metadata(path)?.len());
     }

@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use fermata_core::MediaKind;
-use fermata_core::archive::{Archive, Channel, ChannelId, Item, ItemId, Saved, SourceId};
+use fermata_core::archive::{Archive, Channel, ChannelId, Item, ItemId, Origin, Saved, SourceId};
 use fermata_core::index::Workspace;
 use rusqlite::Connection;
 
@@ -70,7 +70,9 @@ fn an_archive_recovers_its_index_and_moves_between_workspaces() {
     // Save while another connection blocks SQLite writes.
     let blocker = Connection::open(&database).unwrap();
     blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
-    let media = archive.stage_media(MediaKind::Video).unwrap();
+    let media = archive
+        .stage_media(MediaKind::Video, Origin::Download)
+        .unwrap();
     fs::write(media.path(), PAYLOAD).unwrap();
     let item = Item::new("Saved", Some(SourceId::youtube("video")));
     let saved = archive.create_item(first.id(), &item, Some(&media), &[], &mut workspace);

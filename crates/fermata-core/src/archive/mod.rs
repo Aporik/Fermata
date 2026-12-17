@@ -11,11 +11,12 @@
 //! channels/<folder>/items/<folder>/<version-id>.mkv
 //! channels/<folder>/items/<folder>/<attachment>
 //! channels/<folder>/items/<folder>/history/000001.json
+//! trash/<version-id>.mkv
 //! ```
 //!
 //! Replacing `item.json` or `channel.json` commits a save. Everything before that step leaves the
-//! previous record readable. Only [`Archive::clear_leftovers`] deletes files, in `staging/` and
-//! when the person asks.
+//! previous record readable. Only [`Archive::clear_leftovers`] and the [`trash`] deletions delete
+//! files.
 
 pub mod order;
 mod record;
@@ -23,6 +24,7 @@ mod scan;
 mod staging;
 #[cfg(test)]
 mod tests;
+mod trash;
 
 use std::collections::HashSet;
 use std::fs::{self, File};
@@ -34,15 +36,17 @@ use uuid::Uuid;
 use crate::MediaKind;
 use crate::index::{self, Workspace};
 
+pub(crate) use record::upgrade_item;
 pub use record::{
     ArchiveId, Attachment, AttachmentKind, Channel, ChannelId, ChatMode, ChatSource, ChatView,
-    Download, ImportedFile, Item, ItemId, Provider, Published, RecordError, SourceId, Tab,
-    TabOrder, TimeUnit, Version, VersionId,
+    Download, ImportedFile, Item, ItemId, Live, Origin, Provider, Published, Reason, RecordError,
+    SourceId, Span, Tab, TabOrder, TimeUnit, Trashed, Version, VersionId,
 };
 use record::{Marker, Record, parse, serialize};
 pub use scan::{Catalog, ChannelEntry, ItemEntry, Problem, ProblemKind};
 use staging::{Hold, Holds, STAGING};
 pub use staging::{Leftover, LeftoverKind};
+pub use trash::{TRASH_KEPT, TrashEntry, TrashOrigin};
 
 const LOCK: &str = "fermata.lock";
 
@@ -73,8 +77,16 @@ pub enum Error {
     ItemExists(ItemId),
     #[error("{0:?} cannot name an attachment")]
     AttachmentName(String),
-    #[error("the download record does not name the staged media")]
+    #[error("the download record does not name the staged media, or the media is not a download")]
     DownloadVersion,
+    #[error("version {0} is not listed in its item")]
+    UnknownVersion(VersionId),
+    #[error("version {0} is the representative, which a discard never removes")]
+    Representative(VersionId),
+    #[error("version {0} is not from a live capture, so only the person can discard it")]
+    Protected(VersionId),
+    #[error("version {0} is not in the trash")]
+    NotInTrash(VersionId),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -103,8 +115,13 @@ impl StagedMedia {
         &self.path
     }
 
-    pub fn version(&self) -> Version {
-        self.version
+    pub fn version(&self) -> &Version {
+        &self.version
+    }
+
+    /// Sets where the version falls on its live item's broadcast clock, before the item is saved.
+    pub fn set_map(&mut self, map: Vec<Span>) {
+        self.version.map = map;
     }
 
     /// A folder beside the file for a program's working files, such as yt-dlp's. The caller
@@ -135,8 +152,9 @@ impl StagedAttachment {
 }
 
 /// The points at which an interruption leaves different files behind.
+#[doc(hidden)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Step {
+pub enum Step {
     Folder,
     Media,
     Attachment,
@@ -144,6 +162,10 @@ enum Step {
     RevisionPublished,
     RecordWritten,
     RecordPublished,
+    /// A file moved between its item folder and `trash/`.
+    Moved,
+    /// A file in the trash was deleted.
+    Deleted,
 }
 
 /// An open Archive. The process holds an exclusive OS lock until this value is dropped, or until
@@ -156,7 +178,7 @@ pub struct Archive {
     holds: Holds,
     /// `None` while the root is disconnected.
     lock: Option<File>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "interrupts"))]
     interrupt: Option<Step>,
 }
 
@@ -218,7 +240,7 @@ impl Archive {
             indexed: false,
             holds: Holds::default(),
             lock: Some(lock),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "interrupts"))]
             interrupt: None,
         };
         archive.rescan()?;
@@ -242,7 +264,7 @@ impl Archive {
             indexed: true,
             holds: Holds::default(),
             lock: None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "interrupts"))]
             interrupt: None,
         }))
     }
@@ -426,13 +448,15 @@ impl Archive {
     }
 
     /// Reserves a file on the Archive's volume. Scans ignore it until an item is saved with it.
-    pub fn stage_media(&self, kind: MediaKind) -> Result<StagedMedia> {
+    pub fn stage_media(&self, kind: MediaKind, origin: Origin) -> Result<StagedMedia> {
         self.verify_root()?;
         let staging = self.root.join(STAGING);
         ensure_dir(&staging)?;
         let version = Version {
             id: VersionId::generate(),
             kind,
+            origin,
+            map: Vec::new(),
         };
         let path = staging.join(version.file_name());
         let hold = self
@@ -508,13 +532,19 @@ impl Archive {
         workspace: &mut Workspace,
         edit: impl FnOnce(&mut Item),
     ) -> Result<Saved> {
+        let (owner, folder, _, mut item) = self.read_item(id)?;
+        edit(&mut item);
+        self.save_item(owner, folder, item, media, attachments, workspace)
+    }
+
+    /// The item as it is on disk, with its bytes.
+    fn read_item(&self, id: ItemId) -> Result<(ChannelId, String, Vec<u8>, Item)> {
         let entry = self.catalog.items.get(&id).ok_or(Error::UnknownItem(id))?;
         let (owner, folder) = (entry.owner, entry.folder.clone());
         self.verify_root()?;
         let dir = self.root.join(&folder);
-        let (_, mut item) = read_record::<Item>(&dir, id)?.ok_or(Error::Changed(dir))?;
-        edit(&mut item);
-        self.save_item(owner, folder, item, media, attachments, workspace)
+        let (bytes, record) = read_record::<Item>(&dir, id)?.ok_or(Error::Changed(dir))?;
+        Ok((owner, folder, bytes, record))
     }
 
     /// Adds a version that yt-dlp saved to an item and records it under `downloads`, with the same
@@ -528,7 +558,7 @@ impl Archive {
         workspace: &mut Workspace,
         edit: impl FnOnce(&mut Item),
     ) -> Result<Saved> {
-        if download.version != media.version.id {
+        if download.version != media.version.id || media.version.origin != Origin::Download {
             return Err(Error::DownloadVersion);
         }
         self.update_item(id, Some(media), attachments, workspace, |item| {
@@ -573,7 +603,7 @@ impl Archive {
             }
         }
         if let Some(staged) = media {
-            record.add_version(staged.version);
+            record.add_version(&staged.version);
         }
         for staged in attachments {
             record.add_attachment(&staged.attachment);
@@ -596,6 +626,19 @@ impl Archive {
         if let Some(source) = record.source() {
             self.catalog.item_sources.insert(source.clone(), id);
         }
+        Ok(self.saved_item(owner, folder, record, workspace))
+    }
+
+    /// Puts a record that is complete on disk into the catalog and the index.
+    fn saved_item(
+        &mut self,
+        owner: ChannelId,
+        folder: String,
+        record: Item,
+        workspace: &mut Workspace,
+    ) -> Saved {
+        let id = record.id();
+        let dir = self.root.join(&folder);
         let entry = ItemEntry {
             owner,
             folder,
@@ -603,9 +646,9 @@ impl Archive {
             record,
         };
         self.catalog.items.insert(id, entry);
-        Ok(self.index(workspace, |workspace, archive| {
+        self.index(workspace, |workspace, archive| {
             workspace.save_item(archive.id, &archive.catalog.items[&id])
-        }))
+        })
     }
 
     /// Writes one row, or every row when an earlier write did not reach the index.
@@ -691,7 +734,14 @@ impl Archive {
         }
     }
 
-    #[cfg(test)]
+    /// Makes the next write stop with [`ErrorKind::Interrupted`] once it reaches `step`, as a
+    /// crash there would, so a check can kill its process and reopen what is left.
+    #[cfg(feature = "interrupts")]
+    pub fn interrupt_at(&mut self, step: Option<Step>) {
+        self.interrupt = step;
+    }
+
+    #[cfg(any(test, feature = "interrupts"))]
     fn reached(&self, step: Step) -> Result<()> {
         if self.interrupt == Some(step) {
             Err(io::Error::from(ErrorKind::Interrupted)).at(&self.root)
@@ -700,7 +750,7 @@ impl Archive {
         }
     }
 
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "interrupts")))]
     fn reached(&self, _: Step) -> Result<()> {
         Ok(())
     }
