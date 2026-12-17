@@ -55,10 +55,11 @@ pub trait Account: Send + Sync {
     fn session(&self) -> u64;
 }
 
-/// Stands in for the account where a failure is recorded without a save, as for an attachment or
-/// chat replay that retries alone, and in tests.
+/// Stands in for the account in tests.
+#[cfg(test)]
 pub(crate) struct NoAccount;
 
+#[cfg(test)]
 impl Account for NoAccount {
     fn signed_in(&self) -> bool {
         false
@@ -298,15 +299,16 @@ fn fresh(item: ItemId, purpose: Purpose, quality: Quality, origin: Origin, now: 
     }
 }
 
-/// Queues `purpose` of `item` to retry alone after a save of the item finished without it,
-/// saying why in `reason` and `detail`. That save counts as the first failed attempt, so retries
-/// follow the limits of its failure. An open job of the item for `purpose` stays as it is.
+/// Queues `purpose` of `item` to retry alone after a save of the item finished without it, ending
+/// in `outcome` with `account`. That save counts as the first failed attempt, so retries follow
+/// the limits of its failure. An open job of the item for `purpose` stays as it is.
 pub fn retry_alone(
     workspace: &mut Workspace,
     item: ItemId,
     purpose: Purpose,
     origin: Origin,
-    failure: (FailureReason, String),
+    outcome: Outcome,
+    account: &dyn Account,
     now: Timestamp,
 ) -> Result<Job> {
     let fresh = || fresh(item, purpose, Quality::Best, origin, now);
@@ -321,14 +323,7 @@ pub fn retry_alone(
     };
     job.state = State::Running;
     job.attempts = 1;
-    let (reason, detail) = failure;
-    let mut job = finish(
-        job,
-        Outcome::Failed { reason, detail },
-        &NoAccount,
-        None,
-        now,
-    );
+    let mut job = finish(job, outcome, account, None, now);
     workspace.put_job(&mut job)?;
     Ok(job)
 }

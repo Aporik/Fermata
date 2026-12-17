@@ -30,8 +30,7 @@ pub(super) enum Chat {
     /// YouTube shows a message in place of chat, such as "Live chat replay was turned off for
     /// this video."
     Off,
-    /// The viewer cannot watch the video, because it is members-only or age-restricted. Its
-    /// page then says chat was turned off whether or not it was.
+    /// The viewer cannot watch the video, because it is members-only or age-restricted.
     SignInRequired,
 }
 
@@ -52,10 +51,14 @@ pub(super) fn watch(html: &str) -> Result<Watch, String> {
             value.pointer("/responseContext/mainAppWebResponseContext/loggedOut")
                 == Some(&Value::Bool(true))
         });
-    let chat = if player.as_ref().is_some_and(needs_sign_in) {
-        Chat::SignInRequired
-    } else {
-        conversation(&data)?
+    let status = player
+        .as_ref()
+        .and_then(|player| player.get("playabilityStatus"));
+    let chat = match status {
+        Some(status) if needs_sign_in(status) => Chat::SignInRequired,
+        // A page that will not play says chat was turned off whether or not it was.
+        Some(status) if status.get("status").and_then(Value::as_str) != Some("OK") => Chat::None,
+        _ => conversation(&data)?,
     };
     Ok(Watch { chat, logged_out })
 }
@@ -85,10 +88,7 @@ fn conversation(data: &Value) -> Result<Chat, String> {
 /// Whether the player refuses this viewer a members-only or age-restricted video. A members-only
 /// video offers its membership in place of the player in every language. An age gate is read
 /// from the English reason that a signed-out page gives.
-fn needs_sign_in(player: &Value) -> bool {
-    let Some(status) = player.get("playabilityStatus") else {
-        return false;
-    };
+fn needs_sign_in(status: &Value) -> bool {
     if status.get("status").and_then(Value::as_str) == Some("OK") {
         return false;
     }

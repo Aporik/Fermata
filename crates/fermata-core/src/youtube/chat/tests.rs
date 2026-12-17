@@ -597,8 +597,10 @@ fn a_page_that_will_not_play_needs_a_sign_in_even_when_chat_looks_off() {
         "status": "LOGIN_REQUIRED",
         "reason": "This video is private",
     }});
-    let fake = public_replay().with("watch", signed_out_page(&json!({}), &private));
-    assert_eq!(failure(run(&fake).0), Failure::NoReplay);
+    for chat in [json!({}), chat_off()] {
+        let fake = public_replay().with("watch", signed_out_page(&chat, &private));
+        assert_eq!(failure(run(&fake).0), Failure::NoReplay);
+    }
 }
 
 #[test]

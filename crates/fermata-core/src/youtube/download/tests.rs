@@ -1065,4 +1065,18 @@ fn expired_chat_cookies_refresh_once() {
     assert!(matches!(status, Status::Done { .. }), "{status:?}");
     assert_eq!(*lock(&account.expired), [1]);
     assert_eq!(signed.sent().len(), 6);
+
+    // A refresh after pages were written starts the file over.
+    let mut fixture = Fixture::new();
+    fixture.chat_as(
+        public_replay().with("watch", members_only_page()),
+        public_replay().flaky("full-3", &[401]),
+    );
+    let account = FakeAccount::new(&["stale", "fresh"], true);
+    let status = fixture.save_chat_as(&account);
+    assert!(matches!(status, Status::Done { .. }), "{status:?}");
+    assert_eq!(
+        chat_lines(&fixture.item_dir().join("live_chat.json")).len(),
+        4
+    );
 }

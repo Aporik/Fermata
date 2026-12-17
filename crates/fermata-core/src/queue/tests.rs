@@ -300,6 +300,47 @@ fn a_chat_limit_backs_off_its_own_context() {
 }
 
 #[test]
+fn chat_that_retries_alone_follows_the_account_and_the_signed_in_backoff() {
+    let queue = Queue::new();
+    queue.account.signed_in.store(true, Ordering::Relaxed);
+    let until = start() + SignedDuration::from_mins(30);
+    let limited = Outcome::SignedInLimited {
+        until,
+        reason: FailureReason::ChatLimited,
+        detail: "limited".into(),
+    };
+    let job = retry_alone(
+        &mut lock(&queue.workspace),
+        item(13),
+        Purpose::Chat,
+        Origin::User,
+        limited,
+        &queue.account,
+        queue.now,
+    )
+    .unwrap();
+    assert_eq!(
+        (job.state, job.at, job.attempts),
+        (State::Waiting, Some(until), 0)
+    );
+
+    let job = retry_alone(
+        &mut lock(&queue.workspace),
+        item(14),
+        Purpose::Chat,
+        Origin::User,
+        failed(FailureReason::SignInRequired),
+        &queue.account,
+        queue.now,
+    )
+    .unwrap();
+    assert_eq!(
+        (job.state, job.failure),
+        (State::Ended, Some(Failure::NotEntitled))
+    );
+}
+
+#[test]
 fn chat_that_youtube_turned_off_ends_at_once() {
     let mut queue = Queue::new();
     queue.enqueue(item(5), Origin::Rule(RuleId(1)));
@@ -461,7 +502,8 @@ fn a_missed_attachment_retries_alone_like_other_failures() {
         item(12),
         Purpose::Attachments,
         Origin::User,
-        (FailureReason::MissingAttachments, "no captions".into()),
+        failed(FailureReason::MissingAttachments),
+        &queue.account,
         queue.now,
     )
     .unwrap();

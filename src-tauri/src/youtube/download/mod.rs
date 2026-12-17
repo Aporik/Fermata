@@ -210,13 +210,15 @@ impl Downloads {
     /// quitting began first. A save that fails as outdated after a newer yt-dlp arrives tries
     /// once more with it. A media save counts as done once its version is saved: a caption or
     /// thumbnail that it left out, and a chat replay that failed after it, retry alone.
-    /// Attachments jobs report no states and take no person's cancel.
+    /// Attachments jobs report no states and take no person's cancel. A chat limit after the
+    /// media saved backs off `anonymous`, or waits for `signed_in`'s backoff.
     pub fn run(
         self: &Arc<Self>,
         library: &Arc<Library>,
         yt_dlp: &Arc<YtDlp>,
         account: &Arc<Account>,
         signed_in: &Arc<SignedIn>,
+        anonymous: &Mutex<Backoff>,
         job: &Job,
     ) -> Option<(Outcome, Attempt)> {
         let item = job.item;
@@ -241,7 +243,7 @@ impl Downloads {
         let (purpose, quality) = (job.purpose, job.quality);
         let token = cancel.clone();
         let tool = yt_dlp.clone();
-        let account = account.clone();
+        let owner = account.clone();
         let context = signed_in.clone();
         let started = library.jobs.spawn(cancel, move || {
             let started = Instant::now();
@@ -250,7 +252,7 @@ impl Downloads {
             let received = RefCell::new([0_u64; 4]);
             let used_tag = RefCell::new(None);
             let noted = Noted {
-                account: &account,
+                account: &owner,
                 signed_in: &context,
                 cookies: AtomicBool::new(false),
             };
@@ -325,13 +327,14 @@ impl Downloads {
             lock(&self.slot).running = None;
         }
         let (status, media_saved, attempt) = ended?;
-        let retry = |purpose, failure| {
+        let retry = |purpose, outcome| {
             let job = queue::retry_alone(
                 &mut lock(&library.workspace),
                 item,
                 purpose,
                 job.origin,
-                failure,
+                outcome,
+                account.as_ref(),
                 Timestamp::now(),
             );
             match job {
@@ -349,13 +352,27 @@ impl Downloads {
         if let Some(missed) = missed {
             retry(
                 Purpose::Attachments,
-                (FailureReason::MissingAttachments, missed),
+                Outcome::Failed {
+                    reason: FailureReason::MissingAttachments,
+                    detail: missed,
+                },
             );
         }
         let outcome = match status {
             Status::Done { .. } => Outcome::Done,
             Status::Failed(error) if media_saved.is_some() => {
-                retry(Purpose::Chat, (error.reason(), error.to_string()));
+                let outcome = failed(&error, signed_in);
+                // The media's success would otherwise end a backoff that the chat just began.
+                if matches!(
+                    outcome,
+                    Outcome::Failed {
+                        reason: FailureReason::ChatLimited,
+                        ..
+                    }
+                ) {
+                    lock(anonymous).throttled(Timestamp::now());
+                }
+                retry(Purpose::Chat, outcome);
                 Outcome::Done
             }
             Status::Cancelled if media_saved.is_some() => {
@@ -377,24 +394,7 @@ impl Downloads {
                 Outcome::Done
             }
             Status::Cancelled => Outcome::Cancelled,
-            Status::Failed(
-                error @ DownloadError::Chat {
-                    failure: chat::Failure::Limited,
-                    signed_in: true,
-                    ..
-                },
-            ) => {
-                let now = Timestamp::now();
-                Outcome::SignedInLimited {
-                    until: signed_in.until(now).unwrap_or(now),
-                    reason: error.reason(),
-                    detail: error.to_string(),
-                }
-            }
-            Status::Failed(error) => Outcome::Failed {
-                reason: error.reason(),
-                detail: error.to_string(),
-            },
+            Status::Failed(error) => failed(&error, signed_in),
             _ => unreachable!("a save ends done, cancelled, or failed"),
         };
         Some((outcome, attempt))
@@ -422,6 +422,26 @@ impl Downloads {
         if let Some(status) = job_status(&job) {
             self.emit(job.item, status);
         }
+    }
+}
+
+/// The outcome of a failed save. A limit on signed-in chat waits for the signed-in backoff.
+fn failed(error: &DownloadError, signed_in: &SignedIn) -> Outcome {
+    let (reason, detail) = (error.reason(), error.to_string());
+    match error {
+        DownloadError::Chat {
+            failure: chat::Failure::Limited,
+            signed_in: true,
+            ..
+        } => {
+            let now = Timestamp::now();
+            Outcome::SignedInLimited {
+                until: signed_in.until(now).unwrap_or(now),
+                reason,
+                detail,
+            }
+        }
+        _ => Outcome::Failed { reason, detail },
     }
 }
 
