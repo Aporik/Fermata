@@ -3,6 +3,8 @@ import type { ChannelDetail, ChannelId, ChannelItemView, ItemId } from "../deskt
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import type { Downloads } from "../downloads/downloads";
+import { DownloadDialog } from "../downloads/download-dialog";
+import type { PlansSource } from "../downloads/plans";
 import type { Live } from "../live/live";
 import { Empty } from "../ui/components/empty";
 import { Popover } from "../ui/components/popover";
@@ -18,6 +20,9 @@ import styles from "./channel-view.module.css";
 export function ChannelView(props: {
   source: ChannelsSource;
   downloads: Downloads;
+  plans: PlansSource;
+  /** Changes whenever a save ends. */
+  revision: number;
   live: Live;
   channel: ChannelDetail;
   scan?: Scan;
@@ -25,7 +30,7 @@ export function ChannelView(props: {
   onAutomation: () => void;
   onVisit: (id: ChannelId) => void;
 }) {
-  const [dialog, setDialog] = createSignal<"rename" | "link">();
+  const [dialog, setDialog] = createSignal<"rename" | "link" | "download">();
   const [problem, setProblem] = createSignal<string>();
   const saved = createMemo(() => props.channel.items.filter((item) => item.hasMedia).length);
   const linked = () => props.channel.sources.length > 0;
@@ -76,6 +81,9 @@ export function ChannelView(props: {
         actions={
           <>
             <Show when={linked()}>
+              <Button icon="download" onClick={() => setDialog("download")}>
+                다운로드
+              </Button>
               <Button
                 icon="refresh"
                 disabled={active()}
@@ -173,6 +181,16 @@ export function ChannelView(props: {
           id={props.channel.id}
           onClose={() => setDialog(undefined)}
           onVisit={visit}
+        />
+      </Show>
+      <Show when={dialog() === "download"}>
+        <DownloadDialog
+          channel={props.channel.id}
+          source={props.plans}
+          automation={props.automation}
+          onAutomation={props.onAutomation}
+          revision={props.revision}
+          onClose={() => setDialog(undefined)}
         />
       </Show>
     </div>

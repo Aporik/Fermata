@@ -14,7 +14,6 @@ import { AccountScreen } from "../account/account-screen";
 import type { AccountSource } from "../account/source";
 import type { ChannelId, ScanEventDto } from "../desktop/bindings";
 import { createDownloads } from "../downloads/downloads";
-import { DownloadsScreen } from "../downloads/downloads-screen";
 import type { PlansSource } from "../downloads/plans";
 import { FeedScreen } from "../feed/feed-screen";
 import type { DownloadsSource } from "../downloads/source";
@@ -45,7 +44,6 @@ type Route =
   | { kind: "feed" }
   | { kind: "import" }
   | { kind: "library" }
-  | { kind: "downloads" }
   | { kind: "settings" }
   | { kind: "account" };
 function routeFromHash(initial?: ChannelId): Route {
@@ -53,7 +51,6 @@ function routeFromHash(initial?: ChannelId): Route {
   if (hash === "#feed") return { kind: "feed" };
   if (hash === "#import") return { kind: "import" };
   if (hash === "#library") return { kind: "library" };
-  if (hash === "#downloads") return { kind: "downloads" };
   if (hash === "#settings") return { kind: "settings" };
   if (hash === "#account") return { kind: "account" };
   const id = hash ? hash.match(/^#channel\/([\w-]+)$/)?.[1] : initial;
@@ -272,12 +269,6 @@ export function ChannelsApp(props: {
               href="#library"
               current={route().kind === "library"}
             />
-            <NavItem
-              label="다운로드"
-              icon="download"
-              href="#downloads"
-              current={route().kind === "downloads"}
-            />
             <NavSection label="채널" href="#channels">
               <Errored fallback={() => null}>
                 <Loading fallback={null}>
@@ -313,14 +304,6 @@ export function ChannelsApp(props: {
         </Show>
         <Show when={route().kind === "library"}>
           <LibraryScreen source={props.library} />
-        </Show>
-        <Show when={route().kind === "downloads"}>
-          <DownloadsScreen
-            source={props.plans}
-            automation={automation()}
-            onAutomation={toggleAutomation}
-            revision={saves()}
-          />
         </Show>
         <Show when={route().kind === "settings"}>
           <SettingsScreen
@@ -372,6 +355,8 @@ export function ChannelsApp(props: {
                           <ChannelView
                             source={props.channels}
                             downloads={downloads}
+                            plans={props.plans}
+                            revision={saves()}
                             live={live}
                             channel={channel()}
                             scan={scans()[id]}
