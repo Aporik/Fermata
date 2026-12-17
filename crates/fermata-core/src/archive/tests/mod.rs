@@ -1129,6 +1129,15 @@ fn removing_an_attachment_saves_the_record_before_deleting_its_file() {
             &mut fixture.workspace,
         );
         assert!(removed.is_err(), "{step:?}");
+        if step == Step::Deleted {
+            // The catalog follows the saved record even when the file outlives it.
+            assert!(
+                fixture.archive.catalog().items[&id]
+                    .record
+                    .attachments()
+                    .is_empty()
+            );
+        }
         let fixture = fixture.reopen();
         let file = fixture.item_dir(id).join("live_chat.realtime.json");
         let listed = !fixture.archive.catalog().items[&id]
@@ -1173,4 +1182,58 @@ fn removing_an_attachment_saves_the_record_before_deleting_its_file() {
             .replace_attachment(id, &staged, &mut fixture.workspace),
         Err(Error::AttachmentName(_))
     ));
+}
+
+#[test]
+fn a_file_already_in_the_item_folder_is_listed_once() {
+    for step in [Step::RecordWritten, Step::RecordPublished] {
+        let mut fixture = Fixture::new();
+        let id = fixture.add_item("live", Some("video"));
+        let file = fixture.item_dir(id).join("live_chat.realtime.json");
+        // Nothing lists a file that is not there.
+        assert!(matches!(
+            fixture
+                .archive
+                .list_attachment(id, &realtime_chat(0), &mut fixture.workspace),
+            Err(Error::Changed(_))
+        ));
+        fs::write(&file, "first\n").unwrap();
+        fixture.archive.interrupt = Some(step);
+        assert!(
+            fixture
+                .archive
+                .list_attachment(id, &realtime_chat(0), &mut fixture.workspace)
+                .is_err()
+        );
+        let mut fixture = fixture.reopen();
+        let listed = fixture.archive.catalog().items[&id]
+            .record
+            .attachments()
+            .len();
+        assert_eq!(
+            listed,
+            usize::from(step == Step::RecordPublished),
+            "{step:?}"
+        );
+        // A retry lists it once, and keeps its bytes.
+        for _ in 0..2 {
+            indexed(
+                fixture
+                    .archive
+                    .list_attachment(id, &realtime_chat(0), &mut fixture.workspace),
+            );
+        }
+        assert_eq!(
+            fixture.archive.catalog().items[&id].record.attachments(),
+            [realtime_chat(0)]
+        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), "first\n");
+        // Another attachment of the same name is refused.
+        assert!(matches!(
+            fixture
+                .archive
+                .list_attachment(id, &realtime_chat(1), &mut fixture.workspace),
+            Err(Error::AttachmentName(_))
+        ));
+    }
 }

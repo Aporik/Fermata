@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 use serde_json::Value;
 
-use super::{inner_actions, lock};
+use super::{Claim, inner_actions, lock};
 use crate::archive::{self, Archive, ChatMode, ChatView, ItemId};
 use crate::index::Workspace;
 
@@ -21,20 +21,24 @@ pub enum ReduceError {
     },
     #[error(transparent)]
     Archive(#[from] archive::Error),
-    #[error("{0} changed while it was compared, so its collection may still run")]
+    #[error("{0} changed while it was compared")]
     Changed(String),
+    #[error("the item's realtime chat is being collected")]
+    Busy,
 }
 
 /// Reduces each realtime chat of `item` to what its full replays lack, once one is saved. A
 /// realtime chat whose every message ID a replay holds is removed. Another keeps only its lines
-/// that add or act on a message that no replay holds, and every line it cannot read. Run it only
-/// after the item's collection ended. A failure leaves the realtime chat that it was reducing as
-/// it was, so running it again is safe. Locks `archive` before `workspace`.
+/// that add or act on a message that no replay holds, and every line it cannot read. While the
+/// item's collection runs, it returns [`ReduceError::Busy`]. A failure leaves the realtime chat
+/// that it was reducing as it was, so running it again is safe. Locks `archive` before
+/// `workspace`.
 pub fn reduce(
     archive: &Mutex<Archive>,
     workspace: &Mutex<Workspace>,
     item: ItemId,
 ) -> Result<(), ReduceError> {
+    let _claim = Claim::take(item).ok_or(ReduceError::Busy)?;
     let (folder, replays, realtime) = {
         let archive = lock(archive);
         let folder = archive.item_folder(item)?;
@@ -72,7 +76,8 @@ pub fn reduce(
         }
         let mut archive = lock(archive);
         let size = fs::metadata(&path).map_err(io_error(&path))?.len();
-        if size != bytes.len() as u64 {
+        let listed = archive.catalog().items[&item].record.attachments();
+        if size != bytes.len() as u64 || !listed.contains(&attachment) {
             return Err(ReduceError::Changed(attachment.file));
         }
         let Some(kept) = kept else {
@@ -168,9 +173,7 @@ fn target_id(action: &Value) -> Option<&str> {
     action
         .as_object()?
         .values()
-        .next()?
-        .get("targetItemId")?
-        .as_str()
+        .find_map(|inner| inner.get("targetItemId")?.as_str())
 }
 
 /// A line's place on its clock.

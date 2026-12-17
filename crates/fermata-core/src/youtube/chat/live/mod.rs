@@ -13,33 +13,35 @@
 //! the same token after 5, 15, 30, then every 60 seconds. Another 4xx, a changed response, or a
 //! limit opens the chat again from its popout page, the last once the context's backoff ends.
 //! Signed-in requests share the signed-in context's backoff, as replay chat does. Signed-out ones
-//! keep their own, apart from the monitor's.
+//! keep their own, apart from the monitor's. A signed-in collection follows the account's session
+//! whenever it opens the chat and every 5 minutes.
+//!
+//! Times that this computer's clock gives move onto YouTube's by the least delay seen between a
+//! message's sending and its arrival. What the Archive could not save waits in memory, and the
+//! collection ends after 5 failed saves in a row.
 
 mod merge;
+mod store;
 #[cfg(test)]
 mod tests;
 
 use std::collections::HashSet;
-use std::fs::{self, File};
-use std::io::{self, Write};
-use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 
 pub use merge::{ReduceError, reduce};
+pub use store::{StartError, Store};
+
+pub(crate) use store::Sink;
+use store::{ArchiveSink, Claim};
 
 use super::{Http, Request, SignedChat, Transport, TransportError, page};
-use crate::archive::{
-    self, Archive, Attachment, AttachmentKind, ChannelId, ChatMode, ChatSource, ChatView, Gap,
-    ItemId,
-};
+use crate::archive::{ChannelId, Gap, ItemId};
 use crate::diagnostics::{Event, Mode, Poll, PollOutcome, Source};
-use crate::import::sidecar::Names;
-use crate::index::Workspace;
 use crate::youtube::Backoff;
 use crate::youtube::account::Account;
 
@@ -122,6 +124,10 @@ impl Polled {
 }
 
 /// A running collection. Dropping it stops it.
+///
+/// A request in flight is not interrupted, so stopping can wait for it. The collection locks the
+/// Archive while it lists the chat or records a gap, so never stop, finish, or drop it while
+/// holding the Archive's lock.
 pub struct Collector {
     control: Arc<Control>,
     thread: Option<JoinHandle<Report>>,
@@ -129,15 +135,14 @@ pub struct Collector {
 
 impl Collector {
     /// Starts collecting `target`'s chat into its item, and reports each request to `observe`.
-    /// Locks `archive` before `workspace`, briefly, when it lists the chat or records a gap.
+    /// Locks the Archive before the Workspace, briefly, when it lists the chat or records a gap.
     pub fn start(
         target: Target,
-        archive: Arc<Mutex<Archive>>,
-        workspace: Arc<Mutex<Workspace>>,
+        store: Arc<dyn Store>,
         account: Arc<dyn Account + Send>,
         observe: impl FnMut(&Polled) + Send + 'static,
-    ) -> archive::Result<Self> {
-        let sink = ArchiveSink::open(archive, workspace, target.item)?;
+    ) -> Result<Self, StartError> {
+        let sink = ArchiveSink::open(store, target.item)?;
         Ok(Self::spawn(
             target,
             Box::new(sink),
@@ -247,6 +252,11 @@ impl Default for Config {
 
 /// Looks that find no chat before a collection ends.
 const NO_CHAT_TRIES: u32 = 3;
+/// Saves that fail in a row before a collection ends. What did not reach the Archive waits in
+/// memory until then.
+const STORAGE_TRIES: u32 = 5;
+/// How often a signed-in collection asks the account for its session, which may have changed.
+const SESSION_CHECK: SignedDuration = SignedDuration::from_mins(5);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 enum Command {
@@ -293,162 +303,6 @@ impl Control {
     }
 }
 
-/// Where a collection keeps its lines and gaps.
-pub(crate) trait Sink: Send {
-    /// What earlier collections of the item wrote, and the gaps they saved.
-    fn existing(&mut self) -> Result<(Vec<u8>, Vec<Gap>), String>;
-
-    /// Appends complete lines durably, and lists the file with `gaps` when it is new.
-    fn append(&mut self, lines: &[u8], gaps: &[Gap], at: Timestamp) -> Result<(), String>;
-
-    /// Saves `gaps` once the file is listed.
-    fn save(&mut self, gaps: &[Gap], at: Timestamp) -> Result<(), String>;
-}
-
-/// The item's realtime chat in the Archive. It is written in the item folder, since it cannot be
-/// fetched again, and listed once its first line arrives.
-struct ArchiveSink {
-    archive: Arc<Mutex<Archive>>,
-    workspace: Arc<Mutex<Workspace>>,
-    item: ItemId,
-    file: String,
-    /// Set once the file is listed.
-    path: Option<PathBuf>,
-    gaps: Vec<Gap>,
-}
-
-impl ArchiveSink {
-    const NAME: &str = "live_chat.realtime";
-
-    fn open(
-        archive: Arc<Mutex<Archive>>,
-        workspace: Arc<Mutex<Workspace>>,
-        item: ItemId,
-    ) -> archive::Result<Self> {
-        let (file, path, gaps) = {
-            let archive = lock(&archive);
-            let folder = archive.item_folder(item)?;
-            let record = &archive.catalog().items[&item].record;
-            let listed = record.attachments().iter().find_map(|attachment| {
-                let chat = attachment.chat.as_ref()?;
-                (chat.mode == ChatMode::Realtime).then_some((attachment, chat))
-            });
-            match listed {
-                Some((attachment, chat)) => (
-                    attachment.file.clone(),
-                    Some(folder.join(&attachment.file)),
-                    chat.gaps.clone(),
-                ),
-                None => {
-                    let occupied = archive::folder_names(&folder)?;
-                    let taken = (occupied.iter().map(String::as_str))
-                        .chain(record.attachments().iter().map(|a| a.file.as_str()));
-                    let file = Names::taken(taken).next_named(Self::NAME, "json");
-                    (file, None, Vec::new())
-                }
-            }
-        };
-        Ok(Self {
-            archive,
-            workspace,
-            item,
-            file,
-            path,
-            gaps,
-        })
-    }
-
-    fn source(gaps: &[Gap], at: Timestamp) -> ChatSource {
-        ChatSource {
-            mode: ChatMode::Realtime,
-            view: ChatView::Full,
-            at,
-            gaps: gaps.to_vec(),
-        }
-    }
-
-    /// Lists the file with its first lines.
-    fn list(&mut self, lines: &[u8], gaps: &[Gap], at: Timestamp) -> Result<PathBuf, String> {
-        let mut archive = lock(&self.archive);
-        let staged = archive
-            .stage_attachment(Attachment {
-                file: self.file.clone(),
-                kind: AttachmentKind::LiveChat,
-                chat: Some(Self::source(gaps, at)),
-            })
-            .map_err(|error| error.to_string())?;
-        let path = staged.path();
-        write_synced(&mut File::create(path).map_err(at_path(path))?, lines)
-            .map_err(at_path(path))?;
-        let _: archive::Saved = archive
-            .update_item(
-                self.item,
-                None,
-                std::slice::from_ref(&staged),
-                &mut lock(&self.workspace),
-                |_| {},
-            )
-            .map_err(|error| error.to_string())?;
-        archive
-            .item_folder(self.item)
-            .map(|folder| folder.join(&self.file))
-            .map_err(|error| error.to_string())
-    }
-}
-
-impl Sink for ArchiveSink {
-    fn existing(&mut self) -> Result<(Vec<u8>, Vec<Gap>), String> {
-        let Some(path) = &self.path else {
-            return Ok((Vec::new(), Vec::new()));
-        };
-        match fs::read(path) {
-            Ok(bytes) => Ok((bytes, self.gaps.clone())),
-            Err(error) => Err(at_path(path)(error)),
-        }
-    }
-
-    fn append(&mut self, lines: &[u8], gaps: &[Gap], at: Timestamp) -> Result<(), String> {
-        match &self.path {
-            Some(path) => File::options()
-                .append(true)
-                .open(path)
-                .and_then(|mut file| write_synced(&mut file, lines))
-                .map_err(at_path(path)),
-            None => {
-                self.path = Some(self.list(lines, gaps, at)?);
-                self.gaps = gaps.to_vec();
-                Ok(())
-            }
-        }
-    }
-
-    fn save(&mut self, gaps: &[Gap], at: Timestamp) -> Result<(), String> {
-        if self.path.is_none() {
-            return Ok(());
-        }
-        let mut listed = false;
-        let _: archive::Saved = lock(&self.archive)
-            .update_item(self.item, None, &[], &mut lock(&self.workspace), |item| {
-                listed = item.set_chat(&self.file, Self::source(gaps, at));
-            })
-            .map_err(|error| error.to_string())?;
-        if !listed {
-            return Err(format!("the item no longer lists {}", self.file));
-        }
-        self.gaps = gaps.to_vec();
-        Ok(())
-    }
-}
-
-fn write_synced(file: &mut File, bytes: &[u8]) -> io::Result<()> {
-    file.write_all(bytes)?;
-    file.sync_data()
-}
-
-fn at_path(path: &std::path::Path) -> impl FnOnce(io::Error) -> String + '_ {
-    move |error| format!("{}: {error}", path.display())
-}
-
 /// Why a request got no usable response.
 #[derive(Debug)]
 enum Fail {
@@ -484,27 +338,35 @@ fn collect(
         observe,
         backoff: Mutex::default(),
         session: None,
+        session_checked: None,
         renewed: false,
         continuation: None,
         seen: HashSet::new(),
         gaps: Vec::new(),
         pending: None,
         last_success: None,
+        started: 0.0,
+        ahead: None,
+        unwritten: Vec::new(),
+        unsaved: false,
+        covered: Vec::new(),
         needs_newline: false,
         failures: 0,
         no_chat: 0,
+        storage_failures: 0,
         actions: 0,
         messages: 0,
     };
+    run.started = run.local((config.clock)());
     let ended = match run.resume(sink) {
         Ok(()) => run.run(sink, control),
         Err(ended) => ended,
     };
-    let now = run.seconds_at((config.clock)());
+    let now = run.local((config.clock)());
     if let Some(from) = run.pending {
-        add_gap(&mut run.gaps, from, now);
+        run.unsaved |= add_gap(&mut run.gaps, from, now);
     }
-    let ended = match (sink.save(&run.gaps, (config.clock)()), ended) {
+    let ended = match (run.write(sink), ended) {
         (Err(error), Ended::Finished | Ended::Stopped) => Ended::Storage(error),
         (_, ended) => ended,
     };
@@ -526,6 +388,8 @@ struct Run<'a> {
     /// The anonymous context's backoff, which this collection keeps for itself.
     backoff: Mutex<Backoff>,
     session: Option<(u64, Box<dyn Transport>)>,
+    /// When the account last said which session signs requests.
+    session_checked: Option<Timestamp>,
     /// Whether the account refreshed an expired session since the last response, so another
     /// expiry in a row ends the collection.
     renewed: bool,
@@ -534,14 +398,27 @@ struct Run<'a> {
     seen: HashSet<String>,
     gaps: Vec<Gap>,
     /// The start of a range that may be missing, from the last success before an outage or the
-    /// newest line of an earlier run, until a fresh view shows where chat continues.
+    /// newest line of an earlier run, until a response shows where chat continues.
     pending: Option<f64>,
     /// When the last response arrived, on the broadcast clock.
     last_success: Option<f64>,
+    /// When this run started, on the broadcast clock.
+    started: f64,
+    /// How far this computer's clock runs ahead of YouTube's, at most: the least time between
+    /// sending and receiving any message, which also holds the shortest delivery.
+    ahead: Option<f64>,
+    /// Lines that did not reach the Archive yet.
+    unwritten: Vec<u8>,
+    /// Whether `gaps` changed since the Archive last saved them. They are saved before
+    /// `unwritten`, since a later run finds gaps only from the newest line onward.
+    unsaved: bool,
+    /// Ranges that a fresh view served whole, taken out of `gaps` once its lines are written.
+    covered: Vec<Gap>,
     /// An earlier run's last line was cut short, so the next write starts a new line.
     needs_newline: bool,
     failures: u32,
     no_chat: u32,
+    storage_failures: u32,
     actions: u64,
     messages: u64,
 }
@@ -567,10 +444,23 @@ impl Run<'_> {
         let newest = newest.map(|ms| ms as f64 / 1000.0);
         self.pending = newest;
         self.needs_newline = existing.last().is_some_and(|byte| *byte != b'\n');
-        if self.target.signed_in {
-            let session = self.account.session().ok_or(Ended::SignedOut)?;
+        self.check_session()
+    }
+
+    /// Takes the account's current session, which may have changed since the last look.
+    fn check_session(&mut self) -> Result<(), Ended> {
+        if !self.target.signed_in {
+            return Ok(());
+        }
+        let session = self.account.session().ok_or(Ended::SignedOut)?;
+        if self
+            .session
+            .as_ref()
+            .is_none_or(|(id, _)| *id != session.id)
+        {
             self.session = Some((session.id, (self.signed)(&session)));
         }
+        self.session_checked = Some((self.config.clock)());
         Ok(())
     }
 
@@ -580,21 +470,35 @@ impl Run<'_> {
             if command == Command::Stop {
                 return Ended::Stopped;
             }
+            let now = (self.config.clock)();
+            let due = (self.session_checked)
+                .is_some_and(|checked| now.duration_since(checked) >= SESSION_CHECK);
+            if (self.continuation.is_none() || due)
+                && let Err(ended) = self.check_session()
+            {
+                return ended;
+            }
             let fresh = self.continuation.is_none();
             let fetched = match self.continuation.clone() {
-                None => self.open(),
-                Some(continuation) => self.fetch(Request::Live { continuation }),
+                None => self.open(control).transpose(),
+                Some(continuation) => Some(self.fetch(Request::Live { continuation })),
             };
             let wait = match fetched {
-                Ok((page, received)) => match self.accept(sink, page, received, fresh) {
-                    Ok(wait) => wait,
-                    Err(error) => return Ended::Storage(error),
-                },
-                Err(fail) => match self.failed(fail) {
+                None => return Ended::Stopped,
+                Some(Ok((page, received))) => self.accept(page, received, fresh),
+                Some(Err(fail)) => match self.failed(fail) {
                     Ok(wait) => wait,
                     Err(ended) => return ended,
                 },
             };
+            if let Err(error) = self.write(sink) {
+                self.storage_failures += 1;
+                if self.storage_failures >= STORAGE_TRIES {
+                    return Ended::Storage(error);
+                }
+            } else {
+                self.storage_failures = 0;
+            }
             if command == Command::Finish {
                 return Ended::Finished;
             }
@@ -604,12 +508,16 @@ impl Run<'_> {
         }
     }
 
-    /// Opens the full view from the popout page, and returns its first response.
-    fn open(&mut self) -> Result<(page::Live, f64), Fail> {
+    /// Opens the full view from the popout page, and returns its first response, or `None` when
+    /// told to stop in between.
+    fn open(&mut self, control: &Control) -> Result<Option<(page::Live, f64)>, Fail> {
         let (popout, _) = self.fetch(Request::LivePopout {
             video: self.target.video.clone(),
         })?;
         let full = page::other_view(&popout.views).ok_or(Fail::NoChat)?;
+        if control.command() == Command::Stop {
+            return Ok(None);
+        }
         let title = full.title.clone();
         let (first, received) = self.fetch(Request::Live {
             continuation: full.continuation.clone(),
@@ -618,10 +526,11 @@ impl Run<'_> {
         if !first.views.is_empty() && !page::shows(&first.views, &title) {
             return Err(Fail::Rejected);
         }
-        Ok((first, received))
+        Ok(Some((first, received)))
     }
 
-    /// Sends one request, reads its response, and reports both.
+    /// Sends one request, reads its response, and reports both. Returns when the response
+    /// arrived by this computer's clock.
     fn fetch(&mut self, request: Request) -> Result<(page::Live, f64), Fail> {
         let start = (self.config.clock)();
         let timer = Instant::now();
@@ -697,20 +606,19 @@ impl Run<'_> {
         result.map(|page| (page, self.seconds_at(received)))
     }
 
-    /// Writes a response's new actions and decides where chat continues. Returns the wait before
+    /// Takes a response's new actions and decides where chat continues. Returns the wait before
     /// the next poll.
-    fn accept(
-        &mut self,
-        sink: &mut dyn Sink,
-        page: page::Live,
-        received: f64,
-        fresh: bool,
-    ) -> Result<Duration, String> {
-        let oldest = (page.actions.iter())
+    fn accept(&mut self, page: page::Live, received: f64, fresh: bool) -> Duration {
+        let sent: Vec<f64> = (page.actions.iter())
             .filter_map(merge::timestamp_usec)
-            .min()
-            .map(|usec| self.seconds(usec));
-        let mut lines = Vec::new();
+            .map(|usec| self.seconds(usec))
+            .collect();
+        for sent in &sent {
+            let ahead = received - sent;
+            self.ahead = Some(self.ahead.map_or(ahead, |least| least.min(ahead)));
+        }
+        let received = received - self.ahead.unwrap_or(0.0);
+        let oldest = sent.iter().copied().reduce(f64::min);
         for action in &page.actions {
             if !self.seen.insert(key(action)) {
                 continue;
@@ -731,54 +639,77 @@ impl Run<'_> {
                 },
                 "isLive": true,
             });
-            serde_json::to_writer(&mut lines, &line).expect("a JSON value serializes");
-            lines.push(b'\n');
+            serde_json::to_writer(&mut self.unwritten, &line).expect("a JSON value serializes");
+            self.unwritten.push(b'\n');
             self.actions += 1;
             self.messages += u64::from(merge::message_id(action).is_some());
         }
-        let mut gaps_changed = false;
         let mut reopen = false;
-        if let Some(from) = self.pending {
-            if fresh {
-                // A fresh view starts at the oldest message it still serves.
-                gaps_changed = add_gap(&mut self.gaps, from, oldest.unwrap_or(received));
-                self.pending = None;
-            } else if oldest.is_some_and(|oldest| oldest <= from) {
-                // The token kept every message across the outage.
-                self.pending = None;
-            } else {
-                // The token may have skipped messages, so a fresh view shows the newest ones.
-                reopen = true;
-            }
+        // A fresh view starts at the oldest message it still serves. A token that answers after
+        // an outage may have skipped what came before its oldest message, and a fresh view may
+        // still serve some of that.
+        if let Some(from) = self.pending.take()
+            && (fresh || oldest.is_none_or(|oldest| oldest > from))
+        {
+            self.unsaved |= add_gap(&mut self.gaps, from, oldest.unwrap_or(received));
+            reopen = !fresh;
         }
-        let at = (self.config.clock)();
-        // A gap is saved before the lines after it, since a later run finds gaps only from the
-        // newest line onward.
-        if gaps_changed {
-            sink.save(&self.gaps, at)?;
-        }
-        if !lines.is_empty() {
-            if std::mem::take(&mut self.needs_newline) {
-                lines.insert(0, b'\n');
-            }
-            sink.append(&lines, &self.gaps, at)?;
+        if fresh && let Some(oldest) = oldest {
+            self.covered.push(Gap {
+                from: oldest,
+                to: received,
+            });
         }
         self.last_success = Some(received);
         self.failures = 0;
         self.no_chat = 0;
         self.renewed = false;
         self.continuation = if reopen { None } else { page.next };
+        if self.continuation.is_none() {
+            // Chat that arrives before a fresh view opens may be missed.
+            self.pending = Some(received);
+        }
         let asked = page
             .timeout_ms
             .map_or(self.config.usual, Duration::from_millis);
-        Ok(asked.clamp(self.config.shortest, self.config.longest))
+        asked.clamp(self.config.shortest, self.config.longest)
+    }
+
+    /// Saves changed gaps, then appends the unwritten lines, then takes out what a fresh view
+    /// covered. What fails stays to be saved by the next call.
+    fn write(&mut self, sink: &mut dyn Sink) -> Result<(), String> {
+        let at = (self.config.clock)();
+        if self.unsaved {
+            sink.save(&self.gaps, at)?;
+            self.unsaved = false;
+        }
+        if !self.unwritten.is_empty() {
+            if std::mem::take(&mut self.needs_newline) {
+                self.unwritten.insert(0, b'\n');
+            }
+            if let Err(error) = sink.append(&self.unwritten, &self.gaps, at) {
+                // Part of it may be written, so the retry starts a new line.
+                if self.unwritten.first() != Some(&b'\n') {
+                    self.unwritten.insert(0, b'\n');
+                }
+                return Err(error);
+            }
+            self.unwritten.clear();
+        }
+        for covered in std::mem::take(&mut self.covered) {
+            self.unsaved |= remove_gap(&mut self.gaps, covered);
+        }
+        if self.unsaved {
+            sink.save(&self.gaps, at)?;
+            self.unsaved = false;
+        }
+        Ok(())
     }
 
     /// Decides what follows a failed request. Returns the wait before trying again.
     fn failed(&mut self, fail: Fail) -> Result<Duration, Ended> {
-        if let Some(last) = self.last_success {
-            self.pending.get_or_insert(last);
-        }
+        self.pending
+            .get_or_insert(self.last_success.unwrap_or(self.started));
         let retry = |failures: &mut u32, retries: &[Duration; 4]| {
             *failures += 1;
             retries[(*failures as usize - 1).min(retries.len() - 1)]
@@ -819,8 +750,7 @@ impl Run<'_> {
                     return Err(Ended::SignedOut);
                 }
                 self.renewed = true;
-                let session = self.account.session().ok_or(Ended::SignedOut)?;
-                self.session = Some((session.id, (self.signed)(&session)));
+                self.check_session()?;
                 Ok(Duration::ZERO)
             }
         }
@@ -834,6 +764,11 @@ impl Run<'_> {
 
     fn seconds_at(&self, at: Timestamp) -> f64 {
         self.seconds(at.as_microsecond())
+    }
+
+    /// `at` by this computer's clock, moved onto YouTube's.
+    fn local(&self, at: Timestamp) -> f64 {
+        self.seconds_at(at) - self.ahead.unwrap_or(0.0)
     }
 }
 
@@ -857,11 +792,39 @@ fn add_gap(gaps: &mut Vec<Gap>, from: f64, to: f64) -> bool {
     *gaps != before
 }
 
+/// Takes `covered` out of the gaps. Returns whether the gaps changed.
+fn remove_gap(gaps: &mut Vec<Gap>, covered: Gap) -> bool {
+    let before = gaps.clone();
+    *gaps = (before.iter())
+        .flat_map(|gap| {
+            [
+                Gap {
+                    from: gap.from,
+                    to: gap.to.min(covered.from),
+                },
+                Gap {
+                    from: gap.from.max(covered.to),
+                    to: gap.to,
+                },
+            ]
+        })
+        .filter(|gap| gap.to > gap.from)
+        .collect();
+    *gaps != before
+}
+
 /// What identifies an action across responses: the ID of the message it adds, or else its
-/// whole text.
+/// whole text without the tracking that differs between responses.
 fn key(action: &Value) -> String {
-    match merge::message_id(action) {
-        Some(id) => format!("message {id}"),
+    if let Some(id) = merge::message_id(action) {
+        return format!("message {id}");
+    }
+    match action.as_object() {
+        Some(fields) => {
+            let mut fields = fields.clone();
+            fields.remove("clickTrackingParams");
+            Value::Object(fields).to_string()
+        }
         None => action.to_string(),
     }
 }

@@ -1,11 +1,17 @@
 use std::collections::VecDeque;
+use std::fs::{self, File};
+use std::io::Write;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use serde_json::json;
 use tempfile::TempDir;
 
 use super::*;
-use crate::archive::{Channel, Item, SourceId};
+use crate::archive::{
+    Archive, Attachment, AttachmentKind, Channel, ChatMode, ChatSource, ChatView, Item, SourceId,
+};
+use crate::index::Workspace;
 use crate::youtube::account::{Jar, Session};
 
 const START: &str = "2026-12-17T00:00:00Z";
@@ -97,6 +103,8 @@ struct Step {
     /// Seconds that pass before the answer.
     advance: i64,
     then: Option<Command>,
+    /// The account's sessions after the answer, the current one last.
+    sessions: Option<Vec<u64>>,
 }
 
 fn step(key: &'static str, answer: Answer, advance: i64) -> Step {
@@ -105,12 +113,18 @@ fn step(key: &'static str, answer: Answer, advance: i64) -> Step {
         answer,
         advance,
         then: None,
+        sessions: None,
     }
 }
 
 impl Step {
     fn then(mut self, command: Command) -> Self {
         self.then = Some(command);
+        self
+    }
+
+    fn sessions(mut self, sessions: &[u64]) -> Self {
+        self.sessions = Some(sessions.to_vec());
         self
     }
 }
@@ -128,6 +142,7 @@ struct Script {
     steps: Mutex<VecDeque<Step>>,
     clock: Arc<AtomicI64>,
     control: Arc<Control>,
+    sessions: Arc<Mutex<Vec<u64>>>,
     sent: Mutex<Vec<String>>,
 }
 
@@ -150,6 +165,9 @@ impl Transport for Script {
             .fetch_add(step.advance * 1_000_000, Ordering::SeqCst);
         if let Some(command) = step.then {
             self.control.set(command);
+        }
+        if let Some(sessions) = step.sessions {
+            *lock(&self.sessions) = sessions;
         }
         match step.answer {
             Answer::Body(body) => Ok(body),
@@ -176,8 +194,10 @@ impl Transport for Signed {
     }
 }
 
+/// An account whose session is the last of `sessions`. An expired one gives way to the one
+/// before it.
 struct FakeAccount {
-    sessions: Mutex<Vec<u64>>,
+    sessions: Arc<Mutex<Vec<u64>>>,
     expired: Mutex<Vec<u64>>,
     backoff: Mutex<Backoff>,
 }
@@ -185,7 +205,7 @@ struct FakeAccount {
 impl FakeAccount {
     fn with(sessions: &[u64]) -> Self {
         Self {
-            sessions: Mutex::new(sessions.iter().rev().copied().collect()),
+            sessions: Arc::new(Mutex::new(sessions.iter().rev().copied().collect())),
             expired: Mutex::default(),
             backoff: Mutex::default(),
         }
@@ -194,7 +214,7 @@ impl FakeAccount {
 
 impl Account for FakeAccount {
     fn session(&self) -> Option<Session> {
-        let id = lock(&self.sessions).pop()?;
+        let id = *lock(&self.sessions).last()?;
         let jar = ".youtube.com\tTRUE\t/\tTRUE\t0\tLOGIN_INFO\tsession\n\
                    .youtube.com\tTRUE\t/\tTRUE\t0\tSAPISID\tsecret\n";
         Some(Session {
@@ -207,7 +227,11 @@ impl Account for FakeAccount {
 
     fn expired(&self, id: u64) -> bool {
         lock(&self.expired).push(id);
-        !lock(&self.sessions).is_empty()
+        let mut sessions = lock(&self.sessions);
+        if sessions.last() == Some(&id) {
+            sessions.pop();
+        }
+        !sessions.is_empty()
     }
 
     fn backoff(&self) -> &Mutex<Backoff> {
@@ -220,6 +244,20 @@ struct Memory {
     bytes: Vec<u8>,
     gaps: Vec<Gap>,
     listed: bool,
+    /// Writes that fail before the rest succeed.
+    failing: u32,
+    /// Each write that succeeded: the gaps saved, or the message IDs appended.
+    log: Vec<String>,
+}
+
+impl Memory {
+    fn fails(&mut self) -> Result<(), String> {
+        if self.failing == 0 {
+            return Ok(());
+        }
+        self.failing -= 1;
+        Err("disk full".to_owned())
+    }
 }
 
 impl Sink for Memory {
@@ -228,7 +266,9 @@ impl Sink for Memory {
     }
 
     fn append(&mut self, lines: &[u8], gaps: &[Gap], _: Timestamp) -> Result<(), String> {
+        self.fails()?;
         self.bytes.extend_from_slice(lines);
+        self.log.push(format!("append {}", ids(lines).join(" ")));
         if !self.listed {
             self.listed = true;
             self.gaps = gaps.to_vec();
@@ -237,8 +277,10 @@ impl Sink for Memory {
     }
 
     fn save(&mut self, gaps: &[Gap], _: Timestamp) -> Result<(), String> {
+        self.fails()?;
         if self.listed {
             self.gaps = gaps.to_vec();
+            self.log.push(format!("save {gaps:?}"));
         }
         Ok(())
     }
@@ -249,6 +291,8 @@ struct Ran {
     polled: Vec<Polled>,
     anonymous: Vec<String>,
     signed: Vec<String>,
+    /// The sessions that signed-in transports were made for.
+    sessions: Vec<u64>,
 }
 
 /// Collects from the clock at 60 seconds into the broadcast until the steps stop it. Signed-in
@@ -267,13 +311,18 @@ fn collect_with(
             steps: Mutex::new(steps.into()),
             clock: Arc::clone(&clock),
             control: Arc::clone(&control),
+            sessions: Arc::clone(&account.sessions),
             sent: Mutex::default(),
         })
     };
     let (anonymous, signed) = (script(anonymous), script(signed));
+    let sessions = Arc::new(Mutex::new(Vec::new()));
     let signed_chat: SignedChat = {
-        let signed = Arc::clone(&signed);
-        Box::new(move |_| Box::new(Signed(Arc::clone(&signed))))
+        let (signed, sessions) = (Arc::clone(&signed), Arc::clone(&sessions));
+        Box::new(move |session| {
+            lock(&sessions).push(session.id);
+            Box::new(Signed(Arc::clone(&signed)))
+        })
     };
     let config = Config {
         shortest: Duration::ZERO,
@@ -307,11 +356,13 @@ fn collect_with(
     assert!(lock(&signed.steps).is_empty(), "signed-in steps left over");
     let anonymous = lock(&anonymous.sent).clone();
     let signed = lock(&signed.sent).clone();
+    let sessions = lock(&sessions).clone();
     Ran {
         report,
         polled,
         anonymous,
         signed,
+        sessions,
     }
 }
 
@@ -324,6 +375,7 @@ fn lines(bytes: &[u8]) -> Vec<(String, i64)> {
     String::from_utf8(bytes.to_vec())
         .unwrap()
         .lines()
+        .filter(|line| !line.is_empty())
         .map(|line| {
             let line: Value = serde_json::from_str(line).unwrap();
             assert_eq!(line["isLive"], true);
@@ -349,7 +401,7 @@ fn writes_the_full_view_in_the_replay_format_on_the_broadcast_clock() {
     let mut sink = Memory::default();
     let ran = collect_anonymously(
         [
-            open(&[message("a", 50.0), message("b", 55.5)], 0).into(),
+            open(&[message("a", 50.0), message("b", 60.0)], 0).into(),
             vec![
                 step("n1", Answer::Body(response("n2", &[])), 10),
                 step(
@@ -367,12 +419,12 @@ fn writes_the_full_view_in_the_replay_format_on_the_broadcast_clock() {
     assert_eq!((ran.report.actions, ran.report.messages), (4, 3));
     assert!(ran.report.gaps.is_empty());
     // Top chat from the popout page is never stored, and an action without a time takes the
-    // time it arrived.
+    // time it arrived. Message b arrived at once, so this computer's clock agrees with YouTube's.
     assert_eq!(
         lines(&sink.bytes),
         [
             ("a".to_owned(), 50_000),
-            ("b".to_owned(), 55_500),
+            ("b".to_owned(), 60_000),
             ("c".to_owned(), 75_000),
             (deletion("a").to_string(), 80_000),
         ]
@@ -409,7 +461,7 @@ fn an_outage_is_a_gap_from_the_last_success_to_where_a_fresh_view_resumes() {
             vec![
                 step(
                     "n1",
-                    Answer::Body(response("n2", &[message("b", 65.0)])),
+                    Answer::Body(response("n2", &[message("b", 70.0)])),
                     10,
                 ),
                 step("n2", Answer::Down, 10),
@@ -490,7 +542,7 @@ fn a_stream_that_ends_private_keeps_what_arrived_and_the_gap_to_its_end() {
             vec![
                 step(
                     "n1",
-                    Answer::Body(response("n2", &[message("b", 62.0)])),
+                    Answer::Body(response("n2", &[message("b", 70.0)])),
                     10,
                 ),
                 // The recorder's probe sees the video turn private and finishes the collection.
@@ -526,7 +578,7 @@ fn a_limit_backs_the_context_off_and_marks_the_gap() {
     let mut sink = Memory::default();
     let ran = collect_anonymously(
         [
-            open(&[message("a", 50.0)], 0).into(),
+            open(&[message("a", 60.0)], 0).into(),
             vec![step("n1", Answer::Status(429), 10).then(Command::Stop)],
         ]
         .concat(),
@@ -561,6 +613,7 @@ fn members_only_chat_goes_out_signed_in_and_renews_an_expired_session_once() {
     assert!(ran.anonymous.is_empty());
     assert_eq!(ran.signed, ["popout", "full", "n1", "popout", "full", "n1"]);
     assert_eq!(*lock(&account.expired), [1]);
+    assert_eq!(ran.sessions, [1, 2]);
     assert_eq!(ids(&sink.bytes), ["a", "b"]);
     assert_eq!(ran.report.ended, Ended::Stopped);
 
@@ -611,9 +664,23 @@ fn a_signed_in_response_that_came_back_signed_out_is_an_expiry() {
     assert_eq!(*lock(&account.expired), [1]);
 }
 
+struct Shared {
+    archive: Mutex<Archive>,
+    workspace: Mutex<Workspace>,
+}
+
+impl Store for Shared {
+    fn archive(&self) -> &Mutex<Archive> {
+        &self.archive
+    }
+
+    fn workspace(&self) -> &Mutex<Workspace> {
+        &self.workspace
+    }
+}
+
 struct Fixture {
-    archive: Arc<Mutex<Archive>>,
-    workspace: Arc<Mutex<Workspace>>,
+    shared: Arc<Shared>,
     item: ItemId,
     _dir: TempDir,
 }
@@ -630,32 +697,32 @@ impl Fixture {
             .create_item(channel.id(), &item, None, &[], &mut workspace)
             .unwrap();
         Self {
-            archive: Arc::new(Mutex::new(archive)),
-            workspace: Arc::new(Mutex::new(workspace)),
+            shared: Arc::new(Shared {
+                archive: Mutex::new(archive),
+                workspace: Mutex::new(workspace),
+            }),
             item: item.id(),
             _dir: dir,
         }
     }
 
     fn sink(&self) -> ArchiveSink {
-        ArchiveSink::open(
-            Arc::clone(&self.archive),
-            Arc::clone(&self.workspace),
-            self.item,
-        )
-        .unwrap()
+        ArchiveSink::open(Arc::clone(&self.shared) as Arc<dyn Store>, self.item).unwrap()
+    }
+
+    fn folder(&self) -> PathBuf {
+        lock(&self.shared.archive).item_folder(self.item).unwrap()
     }
 
     fn attachments(&self) -> Vec<Attachment> {
-        lock(&self.archive).catalog().items[&self.item]
+        lock(&self.shared.archive).catalog().items[&self.item]
             .record
             .attachments()
             .to_vec()
     }
 
     fn read(&self, file: &str) -> Vec<u8> {
-        let folder = lock(&self.archive).item_folder(self.item).unwrap();
-        fs::read(folder.join(file)).unwrap()
+        fs::read(self.folder().join(file)).unwrap()
     }
 
     /// Saves a full replay that adds these messages.
@@ -669,7 +736,7 @@ impl Fixture {
             serde_json::to_writer(&mut replay, &line).unwrap();
             replay.push(b'\n');
         }
-        let mut archive = lock(&self.archive);
+        let mut archive = lock(&self.shared.archive);
         let staged = archive
             .stage_attachment(Attachment {
                 file: "live_chat.json".to_owned(),
@@ -688,14 +755,14 @@ impl Fixture {
                 self.item,
                 None,
                 std::slice::from_ref(&staged),
-                &mut lock(&self.workspace),
+                &mut lock(&self.shared.workspace),
                 |_| {},
             )
             .unwrap();
     }
 
     fn reduce(&self) {
-        reduce(&self.archive, &self.workspace, self.item).unwrap();
+        reduce(&self.shared.archive, &self.shared.workspace, self.item).unwrap();
     }
 }
 
@@ -765,8 +832,7 @@ fn a_cut_line_from_a_killed_run_stays_apart_from_the_next_run() {
         .concat(),
         &mut fixture.sink(),
     );
-    let folder = lock(&fixture.archive).item_folder(fixture.item).unwrap();
-    let path = folder.join("live_chat.realtime.json");
+    let path = fixture.folder().join("live_chat.realtime.json");
     let mut file = File::options().append(true).open(&path).unwrap();
     file.write_all(br#"{"replayChatItemAction":{"act"#).unwrap();
     drop(file);
@@ -822,8 +888,7 @@ fn a_replay_with_every_message_removes_the_realtime_chat() {
         .map(|attachment| attachment.file)
         .collect();
     assert_eq!(files, ["live_chat.json"]);
-    let folder = lock(&fixture.archive).item_folder(fixture.item).unwrap();
-    assert!(!folder.join("live_chat.realtime.json").exists());
+    assert!(!fixture.folder().join("live_chat.realtime.json").exists());
 }
 
 #[test]
@@ -861,6 +926,7 @@ fn waiting_collector() -> Collector {
         steps: Mutex::new(open(&[message("a", 50.0)], 0).into()),
         clock: Arc::default(),
         control: Arc::default(),
+        sessions: Arc::default(),
         sent: Mutex::default(),
     };
     let account: Arc<dyn Account + Send> = Arc::new(FakeAccount::with(&[]));
@@ -901,4 +967,285 @@ fn stopping_a_waiting_collector_ends_it_at_once() {
     let dropped = Instant::now();
     drop(collector);
     assert!(dropped.elapsed() < Duration::from_secs(5));
+}
+
+/// A response that gives no token to poll next.
+fn without_next(actions: &[Value]) -> String {
+    json!({ "continuationContents": { "liveChatContinuation": { "actions": actions } } })
+        .to_string()
+}
+
+/// `action` with the tracking that each response sends anew.
+fn tracked(action: &Value, params: &str) -> Value {
+    let mut tracked = serde_json::Map::new();
+    tracked.insert("clickTrackingParams".to_owned(), params.into());
+    tracked.extend(action.as_object().unwrap().clone());
+    Value::Object(tracked)
+}
+
+/// Opens the full view with `actions`, and is told to stop once it answers.
+fn open_and_stop(actions: &[Value], advance: i64) -> Vec<Step> {
+    let [popout, full] = open(actions, advance);
+    vec![popout, full.then(Command::Stop)]
+}
+
+#[test]
+fn failures_before_the_first_response_are_a_gap_from_the_start() {
+    let mut sink = Memory::default();
+    let ran = collect_anonymously(
+        [
+            vec![step("popout", Answer::Down, 10)],
+            open_and_stop(&[message("a", 100.0)], 30),
+        ]
+        .concat(),
+        &mut sink,
+    );
+    assert_eq!(ran.report.gaps, [gap(60.0, 100.0)]);
+    assert_eq!(sink.gaps, ran.report.gaps);
+}
+
+#[test]
+fn a_response_without_a_next_token_is_a_gap_until_the_chat_opens_again() {
+    let ran = collect_anonymously(
+        [
+            open(&[message("a", 60.0)], 0).into(),
+            vec![step(
+                "n1",
+                Answer::Body(without_next(&[message("b", 70.0)])),
+                10,
+            )],
+            open_and_stop(&[message("c", 195.0), message("d", 200.0)], 130),
+        ]
+        .concat(),
+        &mut Memory::default(),
+    );
+    assert_eq!(ran.report.gaps, [gap(70.0, 195.0)]);
+}
+
+#[test]
+fn a_token_that_skipped_messages_saves_the_gap_before_its_lines() {
+    let mut sink = Memory::default();
+    let ran = collect_anonymously(
+        [
+            open(&[message("a", 60.0)], 0).into(),
+            vec![
+                step("n1", Answer::Down, 10),
+                step(
+                    "n1",
+                    Answer::Body(response("n2", &[message("c", 150.0)])),
+                    100,
+                ),
+            ],
+            // A fresh view still serves part of what the token skipped.
+            open_and_stop(
+                &[
+                    message("b", 100.0),
+                    message("c", 150.0),
+                    message("d", 170.0),
+                ],
+                0,
+            ),
+        ]
+        .concat(),
+        &mut sink,
+    );
+    assert_eq!(ran.report.gaps, [gap(60.0, 100.0)]);
+    assert_eq!(
+        sink.log,
+        [
+            "append a".to_owned(),
+            format!("save {:?}", [gap(60.0, 150.0)]),
+            "append c".to_owned(),
+            "append b d".to_owned(),
+            format!("save {:?}", [gap(60.0, 100.0)]),
+        ]
+    );
+}
+
+#[test]
+fn a_computer_clock_ahead_of_youtube_still_finds_skipped_messages() {
+    // This computer's clock runs 120 seconds ahead, so a message sent at 140 arrives at 260.
+    let ran = collect_anonymously(
+        [
+            open(&[message("a", 135.0), message("b", 140.0)], 200).into(),
+            vec![
+                step("n1", Answer::Down, 10),
+                step(
+                    "n1",
+                    Answer::Body(response("n2", &[message("c", 245.0)])),
+                    100,
+                ),
+            ],
+            open_and_stop(&[message("c", 245.0), message("d", 250.0)], 0),
+        ]
+        .concat(),
+        &mut Memory::default(),
+    );
+    assert_eq!(ran.report.gaps, [gap(140.0, 245.0)]);
+}
+
+#[test]
+fn lines_that_could_not_be_saved_wait_for_the_next_save() {
+    let mut sink = Memory {
+        failing: 2,
+        ..Memory::default()
+    };
+    let ran = collect_anonymously(
+        [
+            open(&[message("a", 60.0)], 0).into(),
+            vec![
+                step(
+                    "n1",
+                    Answer::Body(response("n2", &[message("b", 70.0)])),
+                    10,
+                ),
+                step(
+                    "n2",
+                    Answer::Body(response("n3", &[message("c", 80.0)])),
+                    10,
+                )
+                .then(Command::Stop),
+            ],
+        ]
+        .concat(),
+        &mut sink,
+    );
+    assert_eq!(ran.report.ended, Ended::Stopped);
+    assert_eq!(ids(&sink.bytes), ["a", "b", "c"]);
+
+    // Five failed saves in a row end the collection.
+    let mut sink = Memory {
+        failing: u32::MAX,
+        ..Memory::default()
+    };
+    let ran = collect_anonymously(
+        [
+            open(&[message("a", 60.0)], 0).into(),
+            (1..5)
+                .map(|n| {
+                    let token = ["n1", "n2", "n3", "n4"][n - 1];
+                    let next = format!("n{}", n + 1);
+                    step(token, Answer::Body(response(&next, &[])), 10)
+                })
+                .collect::<Vec<_>>(),
+        ]
+        .concat(),
+        &mut sink,
+    );
+    assert_eq!(ran.report.ended, Ended::Storage("disk full".to_owned()));
+}
+
+#[test]
+fn a_stop_between_the_popout_page_and_the_full_view_sends_nothing_more() {
+    let ran = collect_anonymously(
+        vec![step("popout", Answer::Body(popout()), 0).then(Command::Stop)],
+        &mut Memory::default(),
+    );
+    assert_eq!(ran.report.ended, Ended::Stopped);
+    assert_eq!(ran.anonymous, ["popout"]);
+}
+
+#[test]
+fn a_signed_in_collection_follows_the_account_to_a_new_session_and_out() {
+    let account = FakeAccount::with(&[1]);
+    let ran = collect_with(
+        Vec::new(),
+        [
+            open(&[message("a", 60.0)], 0).into(),
+            vec![
+                // The user switches accounts, which the next check finds.
+                step("n1", Answer::Body(response("n2", &[])), 300).sessions(&[7]),
+                // Then signs out.
+                step("n2", Answer::Body(response("n3", &[])), 300).sessions(&[]),
+            ],
+        ]
+        .concat(),
+        true,
+        &account,
+        &mut Memory::default(),
+    );
+    assert_eq!(ran.sessions, [1, 7]);
+    assert_eq!(ran.signed, ["popout", "full", "n1", "n2"]);
+    assert_eq!(ran.report.ended, Ended::SignedOut);
+}
+
+#[test]
+fn tracking_that_differs_between_responses_does_not_repeat_an_action() {
+    let mut sink = Memory::default();
+    collect_anonymously(
+        [
+            open(&[message("x", 60.0), tracked(&deletion("x"), "first")], 0).into(),
+            vec![
+                step(
+                    "n1",
+                    Answer::Body(response("n2", &[tracked(&deletion("x"), "second")])),
+                    10,
+                )
+                .then(Command::Stop),
+            ],
+        ]
+        .concat(),
+        &mut sink,
+    );
+    assert_eq!(ids(&sink.bytes).len(), 2);
+
+    // A tracked deletion stays with the message it deletes.
+    let replay: HashSet<String> = ["a".to_owned()].into();
+    let line = |action: Value| {
+        format!(
+            "{}\n",
+            json!({ "replayChatItemAction": { "actions": [action] } })
+        )
+    };
+    let lacking = [message("f", 2.0), tracked(&deletion("f"), "p")]
+        .map(line)
+        .concat();
+    let realtime = line(message("a", 1.0)) + &lacking;
+    assert_eq!(
+        merge::remainder(realtime.as_bytes(), &replay),
+        Some(lacking.into_bytes())
+    );
+}
+
+#[test]
+fn one_collection_or_reduction_at_a_time_uses_an_item() {
+    let fixture = Fixture::new();
+    let sink = fixture.sink();
+    let store = Arc::clone(&fixture.shared) as Arc<dyn Store>;
+    assert!(matches!(
+        ArchiveSink::open(Arc::clone(&store), fixture.item),
+        Err(StartError::Busy)
+    ));
+    assert!(matches!(
+        reduce(
+            &fixture.shared.archive,
+            &fixture.shared.workspace,
+            fixture.item
+        ),
+        Err(ReduceError::Busy)
+    ));
+    drop(sink);
+    fixture.reduce();
+    assert!(ArchiveSink::open(store, fixture.item).is_ok());
+}
+
+#[test]
+fn first_lines_go_straight_to_the_item_folder_and_a_crash_leaves_them_to_the_next_run() {
+    let fixture = Fixture::new();
+    // A run that crashed before it listed its first line.
+    let first = json!({ "replayChatItemAction": {
+        "actions": [message("a", 50.0)], "videoOffsetTimeMsec": "50000",
+    }, "isLive": true });
+    let path = fixture.folder().join("live_chat.realtime.json");
+    fs::write(&path, format!("{first}\n")).unwrap();
+    collect_anonymously(open_and_stop(&[message("b", 60.0)], 0), &mut fixture.sink());
+    let [attachment] = &fixture.attachments()[..] else {
+        panic!("{:?}", fixture.attachments())
+    };
+    assert_eq!(attachment.file, "live_chat.realtime.json");
+    assert_eq!(attachment.chat.as_ref().unwrap().gaps, [gap(50.0, 60.0)]);
+    assert_eq!(ids(&fs::read(&path).unwrap()), ["a", "b"]);
+    let staging = fixture._dir.path().join("archive").join("staging");
+    let staged = fs::read_dir(staging).map_or(0, Iterator::count);
+    assert_eq!(staged, 0);
 }

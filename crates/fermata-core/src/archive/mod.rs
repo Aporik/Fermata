@@ -573,7 +573,7 @@ impl Archive {
 
     /// Removes the listed attachment `file` and deletes it, so only realtime chat that a replay
     /// holds calls it. The record is saved first, so an interruption leaves the file listed or
-    /// unlisted, and nothing deletes an unlisted one.
+    /// unlisted, and nothing deletes an unlisted one. A file left unlisted stays.
     pub fn remove_attachment(
         &mut self,
         id: ItemId,
@@ -591,11 +591,47 @@ impl Archive {
             source,
         })?;
         self.publish_record(&dir, &record, Some(previous))?;
+        let saved = self.saved_item(owner, folder, record, workspace);
         let target = dir.join(file);
         match fs::remove_file(&target) {
-            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error).at(&target),
-            _ => self.reached(Step::Deleted)?,
+            Err(error) if error.kind() != ErrorKind::NotFound => Err(error).at(&target),
+            _ => self.reached(Step::Deleted).map(|()| saved),
         }
+    }
+
+    /// Lists `attachment`, whose file is already in the item folder, as realtime chat written
+    /// there as it arrives is. Listing it again unchanged does nothing, so a retry is safe.
+    pub fn list_attachment(
+        &mut self,
+        id: ItemId,
+        attachment: &Attachment,
+        workspace: &mut Workspace,
+    ) -> Result<Saved> {
+        let file = &attachment.file;
+        if !Attachment::is_valid_name(file) {
+            return Err(Error::AttachmentName(file.clone()));
+        }
+        let (owner, folder, previous, mut record) = self.read_item(id)?;
+        let dir = self.root.join(&folder);
+        if let Some(listed) =
+            (record.attachments().iter()).find(|listed| listed.file.eq_ignore_ascii_case(file))
+        {
+            return if listed == attachment {
+                Ok(self.saved_item(owner, folder, record, workspace))
+            } else {
+                Err(Error::AttachmentName(file.clone()))
+            };
+        }
+        let target = dir.join(file);
+        if !target.try_exists().at(&target)? {
+            return Err(Error::Changed(target));
+        }
+        record.add_attachment(attachment);
+        record.validate().map_err(|source| Error::InvalidRecord {
+            path: dir.join(Item::FILE),
+            source,
+        })?;
+        self.publish_record(&dir, &record, Some(previous))?;
         Ok(self.saved_item(owner, folder, record, workspace))
     }
 
