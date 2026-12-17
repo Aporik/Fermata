@@ -13,7 +13,7 @@
 
 mod http;
 pub mod live;
-mod page;
+pub(crate) mod page;
 #[cfg(test)]
 pub(crate) mod tests;
 

@@ -28,6 +28,7 @@ use tauri::ipc::Channel as Events;
 use crate::account::Account;
 use crate::background::Background;
 use crate::diagnostics;
+use crate::live::{self, Recorder};
 use crate::media::{Library, Opened, lock};
 use crate::tools::YtDlp;
 
@@ -314,6 +315,9 @@ impl Downloads {
                 Purpose::Media => with_yt_dlp(&|yt_dlp| SaveJob::Media { yt_dlp, quality }),
                 Purpose::Attachments => with_yt_dlp(&|yt_dlp| SaveJob::Attachments { yt_dlp }),
                 Purpose::Chat => save(SaveJob::Chat),
+                Purpose::Record | Purpose::Promote => {
+                    unreachable!("the save runner claims only saves")
+                }
             };
             let attempt = Attempt {
                 yt_dlp: used_tag.take(),
@@ -478,7 +482,8 @@ fn job_status(job: &Job) -> Option<DownloadStatusDto> {
 
 /// Queues a save of an item, then of its chat replay when it has one. Its states arrive on
 /// every subscriber, ending with `done`, `cancelled`, or `failed`, and `retrying` between
-/// attempts.
+/// attempts. An item that a Live tab lists as live or upcoming is recorded instead, with its
+/// states on the live subscribers.
 #[tauri::command]
 #[specta::specta]
 pub async fn save_item(
@@ -487,9 +492,30 @@ pub async fn save_item(
     opened: State<'_, Opened>,
     downloads: State<'_, Arc<Downloads>>,
     background: State<'_, Arc<Background>>,
+    recorder: State<'_, Arc<Recorder>>,
 ) -> Result<(), String> {
     let (library, downloads) = (opened.inner().clone()?, downloads.inner().clone());
     let background = background.inner().clone();
+    let recorder = recorder.inner().clone();
+    let records = {
+        let library = library.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let archive = lock(&library.archive);
+            let workspace = lock(&library.workspace);
+            fermata_core::rules::save_purpose(&archive, &workspace, item)
+                .map(|purpose| purpose == Purpose::Record)
+                .map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())??
+    };
+    if records {
+        return tauri::async_runtime::spawn_blocking(move || {
+            live::enqueue(&library, &recorder, item, quality.into())
+        })
+        .await
+        .map_err(|error| error.to_string())?;
+    }
     enqueue(
         library,
         downloads,
@@ -556,17 +582,21 @@ async fn enqueue(
 }
 
 /// Stops the queued or running saves of an item, of its media and of its chat replay. Their
-/// unpublished files are removed. A version that was already saved stays.
+/// unpublished files are removed. A version that was already saved stays. A recording ends,
+/// keeping what it received as versions.
 #[tauri::command]
 #[specta::specta]
 pub async fn cancel_save(
     item: ItemId,
     opened: State<'_, Opened>,
     downloads: State<'_, Arc<Downloads>>,
+    recorder: State<'_, Arc<Recorder>>,
 ) -> Result<(), String> {
     let library = opened.inner().clone()?;
     let downloads = downloads.inner().clone();
+    let recorder = recorder.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
+        live::cancel(&library, &recorder, item)?;
         for purpose in [Purpose::Media, Purpose::Chat] {
             let job = queue::cancel(&mut lock(&library.workspace), item, purpose)
                 .map_err(|error| error.to_string())?;
@@ -590,7 +620,8 @@ pub async fn cancel_save(
     .map_err(|error| error.to_string())?
 }
 
-/// The last state of every queued, waiting, and running save.
+/// The last state of every queued, waiting, and running save. Recordings are in
+/// `live_recordings`.
 #[tauri::command]
 #[specta::specta]
 pub async fn running_saves(
@@ -606,7 +637,7 @@ pub async fn running_saves(
         let running = slot.running.as_ref();
         Ok(jobs
             .iter()
-            .filter(|job| job.purpose != Purpose::Attachments)
+            .filter(|job| matches!(job.purpose, Purpose::Media | Purpose::Chat))
             .map(|job| DownloadEventDto {
                 item: job.item,
                 status: running.filter(|r| r.item == job.item).map_or_else(

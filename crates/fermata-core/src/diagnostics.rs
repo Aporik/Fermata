@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::archive::{ChannelId, ItemId};
 use crate::discovery;
+use crate::live;
 use crate::queue::{self, JobId, Purpose};
 use crate::rules::{BatchId, RuleId};
 use crate::youtube::download::FailureReason;
@@ -30,6 +31,7 @@ pub enum Event {
     Account(Account),
     Tool(Tool),
     Notify(Notify),
+    Recording(Recording),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,6 +74,8 @@ pub enum Source {
     /// The chat of a stream while it runs, polled at YouTube's pace apart from the InnerTube
     /// pacer.
     LiveChat,
+    /// The watch page of a stream to record, through the InnerTube pacer.
+    LiveProbe,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -121,7 +125,7 @@ pub struct Poll {
     pub new: Vec<ItemId>,
     /// The end of the backoff this request left.
     pub backoff_until: Option<Timestamp>,
-    /// The item whose chat a `live_chat` poll read.
+    /// The item whose chat a `live_chat` poll read, or whose stream a `live_probe` asked about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item: Option<ItemId>,
 }
@@ -398,6 +402,167 @@ pub enum Tool {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Notify {
     pub items: usize,
+}
+
+/// What a recording did. Parts and spans count seconds on the broadcast clock.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Recording {
+    pub item: ItemId,
+    #[serde(flatten)]
+    pub event: RecordingEvent,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum RecordingEvent {
+    /// The item became a live item whose versions may still change.
+    Provisional,
+    /// A probe of a stream to record said something else than the one before.
+    Probe {
+        verdict: LiveVerdict,
+    },
+    /// A probe found the stream live and the recording started, `seconds` after the stream's
+    /// actual start when known.
+    Start {
+        dvr: Option<bool>,
+        seconds: Option<i64>,
+        signed_in: bool,
+    },
+    /// A part started from playlist index `index`. A part after the first is a reconnect.
+    Part {
+        part: u32,
+        index: i64,
+    },
+    /// A part ended, starting at `broadcast` when known.
+    PartEnd {
+        part: u32,
+        bytes: u64,
+        how: PartStop,
+        broadcast: Option<f64>,
+    },
+    /// Broadcast seconds that no part holds.
+    Gap {
+        from: f64,
+        to: f64,
+    },
+    End {
+        ended: RecordingEnd,
+        parts: u32,
+    },
+    /// Parts became versions, and some could not.
+    Finalized {
+        versions: u32,
+        unfinalized: u32,
+    },
+    /// The stream ended, or its watch ran out, before a probe found it live.
+    Missed,
+    /// The `promote` job that compares the recording with the replay and the VOD was queued.
+    HandOff {
+        job: JobId,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "snake_case")]
+pub enum LiveVerdict {
+    Live,
+    Upcoming,
+    Ended,
+    PostLive,
+    Private,
+    Deleted,
+    SignIn,
+    Limited,
+    Network,
+    Unreadable,
+}
+
+impl From<&live::Status> for LiveVerdict {
+    fn from(status: &live::Status) -> Self {
+        match status {
+            live::Status::Live(_) => Self::Live,
+            live::Status::Upcoming { .. } => Self::Upcoming,
+            live::Status::Ended { post_live: false } => Self::Ended,
+            live::Status::Ended { post_live: true } => Self::PostLive,
+            live::Status::Gone { private: true } => Self::Private,
+            live::Status::Gone { private: false } => Self::Deleted,
+            live::Status::Unknown(live::Unknown::SignIn) => Self::SignIn,
+            live::Status::Unknown(live::Unknown::Limited) => Self::Limited,
+            live::Status::Unknown(live::Unknown::Network) => Self::Network,
+            live::Status::Unknown(live::Unknown::Unreadable) => Self::Unreadable,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PartStop {
+    Exited,
+    NoOutput,
+    Stalled,
+    Stopped,
+    Failed,
+}
+
+impl From<live::PartEnd> for PartStop {
+    fn from(end: live::PartEnd) -> Self {
+        match end {
+            live::PartEnd::Exited => Self::Exited,
+            live::PartEnd::NoOutput => Self::NoOutput,
+            live::PartEnd::Stalled => Self::Stalled,
+            live::PartEnd::Stopped => Self::Stopped,
+            live::PartEnd::Failed => Self::Failed,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "snake_case")]
+pub enum RecordingEnd {
+    Ended,
+    PostLive,
+    Private,
+    Deleted,
+    /// The person finished it.
+    Finished,
+    /// The app quit, and the next run resumes it.
+    Stopped,
+    /// The capture broke, as when yt-dlp is missing.
+    Failed,
+    /// Nothing new arrived for half an hour, and no probe said live.
+    Quiet,
+}
+
+impl From<live::Ended> for RecordingEnd {
+    fn from(ended: live::Ended) -> Self {
+        match ended {
+            live::Ended::Stream { post_live: false } => Self::Ended,
+            live::Ended::Stream { post_live: true } => Self::PostLive,
+            live::Ended::Gone { private: true } => Self::Private,
+            live::Ended::Gone { private: false } => Self::Deleted,
+            live::Ended::Finished => Self::Finished,
+            live::Ended::Stopped => Self::Stopped,
+            live::Ended::Quiet => Self::Quiet,
+        }
+    }
+}
+
+impl RecordingEnd {
+    /// The name that a `record` job's detail keeps.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Ended => "ended",
+            Self::PostLive => "post_live",
+            Self::Private => "private",
+            Self::Deleted => "deleted",
+            Self::Finished => "finished",
+            Self::Stopped => "stopped",
+            Self::Failed => "failed",
+            Self::Quiet => "quiet",
+        }
+    }
 }
 
 #[cfg(test)]

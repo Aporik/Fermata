@@ -67,6 +67,18 @@ const FIELDS: &[&str] = &[
     "to",
     // notify
     "items",
+    // recording
+    "verdict",
+    "dvr",
+    "signed_in",
+    "part",
+    "index",
+    "how",
+    "broadcast",
+    "ended",
+    "parts",
+    "versions",
+    "unfinalized",
 ];
 
 /// Parts of names that would hold a secret or name the account.
@@ -190,7 +202,60 @@ fn samples() -> Vec<Event> {
             channel: "stable".into(),
         }),
         Event::Notify(Notify { items: 3 }),
+        Event::Poll(Poll {
+            channel: id(1),
+            youtube: "UC0000000000000000000001".into(),
+            source: Source::LiveProbe,
+            mode: Mode::Tray,
+            due: at("01T00:00:03"),
+            start: at("01T00:00:03"),
+            duration_ms: 300,
+            requests: 1,
+            status: Some(200),
+            outcome: PollOutcome::Ok,
+            listed: 1,
+            new: Vec::new(),
+            backoff_until: None,
+            item: Some(id(2)),
+        }),
+        recording(RecordingEvent::Provisional),
+        recording(RecordingEvent::Probe {
+            verdict: LiveVerdict::Live,
+        }),
+        recording(RecordingEvent::Start {
+            dvr: Some(true),
+            seconds: Some(40),
+            signed_in: false,
+        }),
+        recording(RecordingEvent::Part {
+            part: 2,
+            index: -20,
+        }),
+        recording(RecordingEvent::PartEnd {
+            part: 2,
+            bytes: 4096,
+            how: PartStop::Stalled,
+            broadcast: Some(722.0),
+        }),
+        recording(RecordingEvent::Gap {
+            from: 700.0,
+            to: 722.0,
+        }),
+        recording(RecordingEvent::End {
+            ended: RecordingEnd::PostLive,
+            parts: 2,
+        }),
+        recording(RecordingEvent::Finalized {
+            versions: 2,
+            unfinalized: 0,
+        }),
+        recording(RecordingEvent::Missed),
+        recording(RecordingEvent::HandOff { job: JobId(7) }),
     ]
+}
+
+fn recording(event: RecordingEvent) -> Event {
+    Event::Recording(Recording { item: id(2), event })
 }
 
 /// Names each shape, so a new one fails to compile until [`samples`] covers it.
@@ -205,6 +270,7 @@ fn shape(event: &Event) -> &'static str {
             App::Automation { .. } => "app.automation",
         },
         Event::Poll(poll) if poll.source == Source::LiveChat => "poll.live_chat",
+        Event::Poll(poll) if poll.source == Source::LiveProbe => "poll.live_probe",
         Event::Poll(_) => "poll",
         Event::Item(_) => "item",
         Event::Job(job) => match job.origin {
@@ -219,6 +285,18 @@ fn shape(event: &Event) -> &'static str {
             Tool::Channel { .. } => "tool.channel",
         },
         Event::Notify(_) => "notify",
+        Event::Recording(recording) => match recording.event {
+            RecordingEvent::Provisional => "recording.provisional",
+            RecordingEvent::Probe { .. } => "recording.probe",
+            RecordingEvent::Start { .. } => "recording.start",
+            RecordingEvent::Part { .. } => "recording.part",
+            RecordingEvent::PartEnd { .. } => "recording.part_end",
+            RecordingEvent::Gap { .. } => "recording.gap",
+            RecordingEvent::End { .. } => "recording.end",
+            RecordingEvent::Finalized { .. } => "recording.finalized",
+            RecordingEvent::Missed => "recording.missed",
+            RecordingEvent::HandOff { .. } => "recording.hand_off",
+        },
     }
 }
 

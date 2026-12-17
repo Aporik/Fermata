@@ -2,7 +2,8 @@
 //!
 //! One thread steps the [`Monitor`] while automation is on, which also lets channel rules queue
 //! new items. Another runs queued jobs one at a time whether automation is on or not. Both share
-//! the anonymous InnerTube context's backoff. The monitor keeps the RSS context's, and
+//! the anonymous InnerTube context's backoff with the [`Recorder`]'s probes, and the monitor
+//! shares the InnerTube pacer with them. The monitor keeps the RSS context's backoff, and
 //! [`SignedIn`] holds the signed-in context's.
 
 mod notice;
@@ -17,16 +18,17 @@ use std::time::Duration;
 use fermata_core::diagnostics::{App, Event, Run};
 use fermata_core::monitor::{Mode, Monitor};
 use fermata_core::queue::{self, Outcome};
-use fermata_core::youtube::Backoff;
 use fermata_core::youtube::catalog::Http;
 use fermata_core::youtube::catalog::members::SignedIn;
 use fermata_core::youtube::download::FailureReason;
+use fermata_core::youtube::{Backoff, Pacer};
 use jiff::{SignedDuration, Timestamp};
 use tauri::{AppHandle, Manager, State};
 
 use crate::account::Account;
 use crate::channels::{ChannelRuntime, ScanEventDto};
 use crate::diagnostics;
+use crate::live::Recorder;
 use crate::media::{Library, lock};
 use crate::tools::YtDlp;
 use crate::youtube::download::Downloads;
@@ -44,7 +46,9 @@ const LONGEST_WAIT: Duration = Duration::from_secs(60);
 pub struct Background {
     state: Mutex<Shared>,
     changed: Condvar,
-    backoff: Mutex<Backoff>,
+    backoff: Arc<Mutex<Backoff>>,
+    /// The InnerTube pacer, which the monitor shares with live probes.
+    pacer: Arc<Pacer>,
     /// Background requests sent since launch.
     requests: AtomicU64,
     /// The app is quitting, so a cancelled job stays queued.
@@ -72,7 +76,7 @@ impl Background {
             eprintln!("queue: {error}");
         }
         background.change(|state| {
-            state.library = Some(library);
+            state.library = Some(library.clone());
             state.automation = automation;
         });
         let runtime = app.state::<Arc<ChannelRuntime>>().inner().clone();
@@ -89,6 +93,19 @@ impl Background {
         *lock(&background.jobs) = Some(thread::spawn(move || {
             jobs.run_jobs(&downloads, &yt_dlp, &account, &signed_in)
         }));
+        let recorder = app.state::<Arc<Recorder>>().inner().clone();
+        recorder.start(app, &background, library);
+    }
+
+    /// The InnerTube pacer and the anonymous InnerTube context's backoff, which live probes
+    /// share with the monitor.
+    pub fn innertube(&self) -> (Arc<Pacer>, Arc<Mutex<Backoff>>) {
+        (self.pacer.clone(), self.backoff.clone())
+    }
+
+    /// Whether the window is open or the app runs in the tray.
+    pub fn mode(&self) -> Mode {
+        lock(&self.state).mode
     }
 
     pub fn automation(&self) -> bool {
@@ -131,6 +148,7 @@ impl Background {
             }
             state.mode = mode;
         });
+        self.pacer.set_mode(mode);
     }
 
     /// Makes both threads look again, such as after a subscription or a new job.
@@ -180,6 +198,7 @@ impl Background {
         downloads: &Downloads,
         signed_in: &SignedIn,
     ) {
+        let recorder = app.state::<Arc<Recorder>>().inner().clone();
         let mut transport = Http::default();
         let mut monitor: Option<Monitor> = None;
         let mut planned: Option<Timestamp> = None;
@@ -202,7 +221,10 @@ impl Background {
                 self.wait(generation, Some(now + RECONNECT));
                 continue;
             }
-            let monitor = monitor.get_or_insert_with(|| Monitor::new(mode));
+            let monitor = monitor.get_or_insert_with(|| {
+                self.pacer.set_mode(mode);
+                Monitor::with_pacer(self.pacer.clone())
+            });
             if monitor.mode() != mode {
                 monitor.set_mode(mode, now);
             }
@@ -218,6 +240,7 @@ impl Background {
                 signed_in,
                 |id| runtime.claim(&library, id),
             );
+            let polled = stepped.ran.is_some();
             if let Some(ran) = &stepped.ran {
                 diagnostics::polled(ran, stepped.error.as_ref(), mode, now);
             }
@@ -238,6 +261,10 @@ impl Background {
             }
             if let Some(error) = stepped.error {
                 eprintln!("monitor: {error}");
+            }
+            // A poll can list a stream as live or upcoming, and a rule can queue its recording.
+            if polled || !stepped.queued.is_empty() {
+                recorder.wake();
             }
             if !stepped.queued.is_empty() {
                 for job in stepped.queued {

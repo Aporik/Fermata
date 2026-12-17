@@ -166,6 +166,7 @@ fn read(
         .filter_map(|line| match &line.event {
             Event::Item(item) => Some((item.item, ())),
             Event::Job(job) => Some((job.item, ())),
+            Event::Recording(recording) => Some((recording.item, ())),
             _ => None,
         })
         .collect();

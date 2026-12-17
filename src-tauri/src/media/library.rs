@@ -11,6 +11,7 @@ use fermata_core::archive::{self, Archive, ArchiveId, Connection};
 use fermata_core::diagnostics::{App, Event};
 use fermata_core::import::{Batch, Cancel, EntryId, ImportError, Importer, MediaTool};
 use fermata_core::index::Workspace;
+use fermata_core::youtube::chat::live::Store;
 use fermata_core::youtube::download::Downloader;
 
 /// Development builds open only this Archive, so they never touch a real one by accident.
@@ -22,6 +23,8 @@ pub struct Library {
     pub workspace: Mutex<Workspace>,
     pub importer: Result<Importer, ImportError>,
     pub downloader: Arc<Downloader>,
+    /// Scratch of this Workspace, never Archive data.
+    pub temp: PathBuf,
     /// Every save and import batch, so a normal exit can wait for each to remove its own files.
     pub jobs: Jobs,
     batches: Mutex<HashMap<u32, Cancels>>,
@@ -30,6 +33,16 @@ pub struct Library {
     connected: AtomicBool,
     /// How many times the Archive was found disconnected.
     drops: AtomicU64,
+}
+
+impl Store for Library {
+    fn archive(&self) -> &Mutex<Archive> {
+        &self.archive
+    }
+
+    fn workspace(&self) -> &Mutex<Workspace> {
+        &self.workspace
+    }
 }
 
 /// Stops a whole batch, or one entry of it.
@@ -108,6 +121,7 @@ impl Library {
             workspace: Mutex::new(workspace),
             importer: MediaTool::in_folder(&tools).map(Importer::new),
             downloader: Arc::new(Downloader::in_folder(&tools, &temp)),
+            temp,
             jobs: Jobs::default(),
             batches: Mutex::default(),
             next_batch: AtomicU32::new(1),

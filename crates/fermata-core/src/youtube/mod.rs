@@ -3,6 +3,8 @@ mod backoff;
 pub mod catalog;
 pub mod chat;
 pub mod download;
+mod pacer;
 
 pub use backoff::Backoff;
+pub use pacer::Pacer;
 mod http;

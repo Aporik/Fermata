@@ -1,0 +1,484 @@
+//! One recording: parts in a row until the stream ends or the caller stops it.
+//!
+//! Each part is one run of the capture program. A part that ends, whether its program exited,
+//! went quiet, or never wrote, is followed by a probe. Live, or a probe that cannot tell,
+//! reconnects with a backfill that overlaps what was received. A private or deleted video ends
+//! the recording at once. An ended stream ends it only after a second probe, at least
+//! [`Config::confirm`] later, agrees, since YouTube has served a live page well after an end.
+//! A stream that sends nothing for [`Config::give_up`] while no probe says live ends it too.
+
+use std::fs;
+use std::io;
+use std::path::PathBuf;
+use std::sync::{Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use jiff::Timestamp;
+
+use super::assume;
+use super::capture::Capture;
+use super::part::{self, Line, Record};
+use super::probe::{Airing, Probe, Probed, Status};
+use crate::archive::ItemId;
+
+/// The stream to record.
+#[derive(Clone, Debug)]
+pub struct Target {
+    pub item: ItemId,
+    pub video: String,
+    /// The item's `recording/` folder.
+    pub folder: PathBuf,
+    /// Whether probes sign in, as for a members-only stream.
+    pub signed_in: bool,
+    /// What the probe that started the recording said.
+    pub airing: Airing,
+}
+
+/// Timing that tests shorten.
+#[derive(Clone, Debug)]
+pub struct Config {
+    /// A part that writes nothing this long is stopped.
+    pub first_output: Duration,
+    /// A part whose file stops growing this long is stopped.
+    pub stall: Duration,
+    /// Waits before each reconnect after a part that wrote nothing. The last one repeats.
+    pub retries: [Duration; 5],
+    /// The least time between the two probes that confirm an end.
+    pub confirm: Duration,
+    /// How often a part's file size is read.
+    pub tick: Duration,
+    /// How long a recording goes on with nothing new received while no probe says live.
+    pub give_up: Duration,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            first_output: Duration::from_secs(120),
+            stall: Duration::from_secs(60),
+            retries: [1, 5, 15, 30, 60].map(Duration::from_secs),
+            confirm: Duration::from_secs(30),
+            tick: Duration::from_secs(1),
+            give_up: Duration::from_secs(30 * 60),
+        }
+    }
+}
+
+/// How a part's program stopped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PartEnd {
+    /// It exited by itself.
+    Exited,
+    /// It wrote nothing in time.
+    NoOutput,
+    /// Its file stopped growing.
+    Stalled,
+    /// The recording was told to stop or finish.
+    Stopped,
+    /// It could not start.
+    Failed,
+}
+
+/// What a recording reports as it runs.
+#[derive(Debug)]
+pub enum Event<'a> {
+    Started {
+        part: u32,
+        index: i64,
+    },
+    /// Where a part starts on the broadcast clock, once known.
+    Broadcast {
+        part: u32,
+        at: f64,
+    },
+    /// A part ended, starting at `broadcast` on the broadcast clock when known.
+    Ended {
+        part: u32,
+        bytes: u64,
+        end: PartEnd,
+        broadcast: Option<f64>,
+    },
+    /// Broadcast seconds that no part holds, between two parts.
+    Gap {
+        from: f64,
+        to: f64,
+    },
+    Probed(&'a Probed),
+}
+
+/// Why a recording ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ended {
+    /// Two probes agreed that the stream ended.
+    Stream { post_live: bool },
+    /// A probe found the video private or deleted.
+    Gone { private: bool },
+    /// Told to finish, as when the person cancels the recording.
+    Finished,
+    /// Told to stop, as when the app quits. The parts stay for the next run to resume.
+    Stopped,
+    /// Nothing new arrived for [`Config::give_up`], and no probe said live.
+    Quiet,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Command {
+    #[default]
+    Run,
+    Finish,
+    Stop,
+}
+
+/// Tells a running recording to end.
+#[derive(Default)]
+pub struct Control {
+    command: Mutex<Command>,
+    changed: Condvar,
+}
+
+impl Control {
+    /// Ends the recording, which the caller then finalizes.
+    pub fn finish(&self) {
+        self.set(Command::Finish);
+    }
+
+    /// Ends the recording and leaves its parts for the next run.
+    pub fn stop(&self) {
+        self.set(Command::Stop);
+    }
+
+    fn command(&self) -> Command {
+        *self.lock()
+    }
+
+    /// A stop is never lowered to a finish.
+    fn set(&self, command: Command) {
+        let mut current = self.lock();
+        *current = (*current).max(command);
+        self.changed.notify_all();
+    }
+
+    /// Waits `duration`, or less once told to end. Returns whether it waited the whole time.
+    fn wait(&self, duration: Duration) -> bool {
+        let until = Instant::now() + duration;
+        let mut command = self.lock();
+        while *command == Command::Run {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return true;
+            }
+            command = self
+                .changed
+                .wait_timeout(command, left)
+                .expect("mutex poisoned")
+                .0;
+        }
+        false
+    }
+
+    fn ended(&self) -> Option<Ended> {
+        match self.command() {
+            Command::Run => None,
+            Command::Finish => Some(Ended::Finished),
+            Command::Stop => Some(Ended::Stopped),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Command> {
+        self.command.lock().expect("mutex poisoned")
+    }
+}
+
+/// What the parts so far received.
+struct Received {
+    /// Broadcast seconds where the furthest part ended, when its clock is known.
+    until: Option<f64>,
+    /// When a part's file last grew.
+    growth: Timestamp,
+}
+
+/// One part that ended.
+struct Done {
+    record: Record,
+    bytes: u64,
+    /// When its file last grew.
+    growth: Option<Timestamp>,
+}
+
+/// Records `target` until it ends. Parts that an earlier run left in its folder count, so a
+/// relaunch reconnects after them.
+pub fn record(
+    target: &Target,
+    capture: &dyn Capture,
+    probe: &dyn Probe,
+    control: &Control,
+    config: &Config,
+    observe: &mut dyn FnMut(Event<'_>),
+) -> io::Result<Ended> {
+    let existing = part::list(&target.folder)?;
+    let mut number = existing.last().map_or(1, |last| last.number + 1);
+    let mut last = existing
+        .iter()
+        .rev()
+        .find(|part| part.size > 0)
+        .map(|part| {
+            let growth = part
+                .media
+                .as_ref()
+                .and_then(|media| fs::metadata(media).ok())
+                .and_then(|metadata| metadata.modified().ok())
+                .and_then(|modified| Timestamp::try_from(modified).ok())
+                .unwrap_or_else(Timestamp::now);
+            Received {
+                until: until(&part.record),
+                growth,
+            }
+        });
+    let mut airing = target.airing.clone();
+    // Reconnects in a row that brought nothing new, which space out the next ones.
+    let mut quiet = 0;
+    let mut news = Instant::now();
+    loop {
+        let index = match &last {
+            None => assume::first_index(airing.dvr),
+            Some(received) => {
+                let now = Timestamp::now();
+                let behind = assume::behind(received.until, airing.start, received.growth, now);
+                assume::backfill(behind, airing.segment)
+            }
+        };
+        let done = run_part(
+            target, &airing, number, index, capture, control, config, observe,
+        )?;
+        let mut advanced = false;
+        if done.bytes > 0 {
+            let before = last.as_ref().and_then(|received| received.until);
+            let after = until(&done.record);
+            if let (Some(from), Some(to)) = (before, done.record.broadcast_at())
+                && to > from + 0.5
+            {
+                observe(Event::Gap { from, to });
+            }
+            // A part that only repeats what an earlier one holds, as one cut short in an outage,
+            // brings nothing new. It stays, since parts are never thrown away.
+            advanced = match (before, after) {
+                (Some(before), Some(after)) => after > before + 1.0,
+                _ => true,
+            };
+            let growth = done.growth.unwrap_or_else(Timestamp::now);
+            last = Some(match last {
+                Some(received) if !advanced => Received {
+                    until: received.until,
+                    growth: received.growth.max(growth),
+                },
+                _ => Received {
+                    until: after,
+                    growth,
+                },
+            });
+            number += 1;
+        }
+        if let Some(ended) = control.ended() {
+            return Ok(ended);
+        }
+        if advanced {
+            quiet = 0;
+            news = Instant::now();
+        } else {
+            let wait = config.retries[quiet.min(config.retries.len() - 1)];
+            quiet += 1;
+            if !control.wait(wait) {
+                return Ok(control.ended().unwrap_or(Ended::Stopped));
+            }
+        }
+        match decide(target, probe, control, config, observe) {
+            Decision::Reconnect(Some(now)) => {
+                airing.start = now.start.or(airing.start);
+                airing.dvr = now.dvr.or(airing.dvr);
+                airing.segment = now.segment.or(airing.segment);
+            }
+            Decision::Reconnect(None) if news.elapsed() >= config.give_up => {
+                return Ok(Ended::Quiet);
+            }
+            Decision::Reconnect(None) => {}
+            Decision::End(ended) => return Ok(ended),
+        }
+    }
+}
+
+enum Decision {
+    /// With what the probe said, when it said live.
+    Reconnect(Option<Airing>),
+    End(Ended),
+}
+
+/// Probes after a part ended until the answer is clear.
+fn decide(
+    target: &Target,
+    probe: &dyn Probe,
+    control: &Control,
+    config: &Config,
+    observe: &mut dyn FnMut(Event<'_>),
+) -> Decision {
+    let mut ended_once = false;
+    loop {
+        let stopped = || control.command() != Command::Run;
+        let Some(probed) = probe.probe(&target.video, target.signed_in, &stopped) else {
+            return Decision::End(control.ended().unwrap_or(Ended::Stopped));
+        };
+        observe(Event::Probed(&probed));
+        match probed.status {
+            Status::Live(airing) => return Decision::Reconnect(Some(airing)),
+            Status::Gone { private } => return Decision::End(Ended::Gone { private }),
+            Status::Ended { post_live } if ended_once => {
+                return Decision::End(Ended::Stream { post_live });
+            }
+            Status::Ended { .. } => {
+                ended_once = true;
+                if !control.wait(config.confirm) {
+                    return Decision::End(control.ended().unwrap_or(Ended::Stopped));
+                }
+            }
+            Status::Upcoming { .. } | Status::Unknown(_) => return Decision::Reconnect(None),
+        }
+    }
+}
+
+/// Broadcast seconds where a part's received media ends.
+fn until(record: &Record) -> Option<f64> {
+    Some(record.broadcast_at()? + record.received?)
+}
+
+/// Runs one part to its end. A part that wrote nothing is removed, so its number is used again.
+/// Only a part that cannot begin its record fails: a later write of the record that fails
+/// leaves the last one, which the media outlives.
+#[expect(clippy::too_many_arguments, reason = "one part's whole context")]
+fn run_part(
+    target: &Target,
+    airing: &Airing,
+    number: u32,
+    index: i64,
+    capture: &dyn Capture,
+    control: &Control,
+    config: &Config,
+    observe: &mut dyn FnMut(Event<'_>),
+) -> io::Result<Done> {
+    let folder = &target.folder;
+    let stem = part::stem(number);
+    let mut record = Record {
+        video: target.video.clone(),
+        index,
+        began: Some(Timestamp::now()),
+        stream_start: airing.start,
+        segment: airing.segment,
+        ..Record::default()
+    };
+    // A part that wrote nothing took the folder with it when it was the only one.
+    fs::create_dir_all(folder)?;
+    part::write(folder, number, &record)?;
+    let finish = |record: Record,
+                  end: PartEnd,
+                  growth: Option<Timestamp>,
+                  observe: &mut dyn FnMut(Event<'_>)| {
+        let bytes = part::size(folder, number);
+        if bytes == 0 {
+            let empty = part::Part {
+                number,
+                record: record.clone(),
+                media: part::media(folder, number),
+                size: 0,
+            };
+            // One left behind is used again by the next part, or removed by finalizing.
+            let _ = part::remove(folder, &empty);
+        } else {
+            let _ = part::write(folder, number, &record);
+        }
+        observe(Event::Ended {
+            part: number,
+            bytes,
+            end,
+            broadcast: record.broadcast_at().filter(|_| bytes > 0),
+        });
+        Ok(Done {
+            record,
+            bytes,
+            growth,
+        })
+    };
+    let mut running = match capture.start(&target.video, index, folder, &stem) {
+        Ok(running) => running,
+        Err(_) => return finish(record, PartEnd::Failed, None, observe),
+    };
+    observe(Event::Started {
+        part: number,
+        index,
+    });
+    let started = Instant::now();
+    let mut checked = Instant::now();
+    let mut saved = Instant::now();
+    let (mut bytes, mut growth) = (0, Instant::now());
+    let mut grew = None;
+    let mut placed = false;
+    let end = loop {
+        if control.command() != Command::Run {
+            running.stop();
+            break PartEnd::Stopped;
+        }
+        let line = running.line(config.tick);
+        let Ok(line) = line else {
+            running.wait();
+            break PartEnd::Exited;
+        };
+        let learned = match line.as_deref().and_then(Line::parse) {
+            Some(Line::Opened(Some(sequence))) if record.first_sequence.is_none() => {
+                record.first_sequence = Some(sequence);
+                true
+            }
+            Some(Line::Start(start)) if record.start.is_none() => {
+                record.start = Some(start);
+                true
+            }
+            Some(Line::Time(time)) => {
+                record.received = Some(time);
+                false
+            }
+            _ => false,
+        };
+        if learned || saved.elapsed() >= Duration::from_secs(10) {
+            let _ = part::write(folder, number, &record);
+            saved = Instant::now();
+        }
+        if !placed
+            && record.first_sequence.is_some()
+            && let Some(at) = record.broadcast_at()
+        {
+            placed = true;
+            observe(Event::Broadcast { part: number, at });
+        }
+        if checked.elapsed() >= config.tick {
+            checked = Instant::now();
+            let now = part::size(folder, number);
+            if now > bytes {
+                bytes = now;
+                growth = Instant::now();
+                grew = Some(Timestamp::now());
+            }
+            if bytes == 0 && started.elapsed() >= config.first_output {
+                running.stop();
+                break PartEnd::NoOutput;
+            }
+            if bytes > 0 && growth.elapsed() >= config.stall {
+                running.stop();
+                break PartEnd::Stalled;
+            }
+        }
+    };
+    if !placed
+        && let Some(at) = record
+            .broadcast_at()
+            .filter(|_| part::size(folder, number) > 0)
+    {
+        observe(Event::Broadcast { part: number, at });
+    }
+    finish(record, end, grew, observe)
+}

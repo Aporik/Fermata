@@ -157,7 +157,8 @@ fn decide(archive: &Archive, workspace: &mut Workspace, now: Timestamp) -> Resul
             }
         };
         let (rules, listings) = &*cached;
-        let Some(decided) = first_match(rules, &entry.record, listings.get(&entry.record)) else {
+        let listed = listings.get(&entry.record);
+        let Some(decided) = first_match(rules, &entry.record, listed) else {
             continue;
         };
         if let Some(Rule {
@@ -168,7 +169,9 @@ fn decide(archive: &Archive, workspace: &mut Workspace, now: Timestamp) -> Resul
             && entry.record.versions().is_empty()
         {
             let origin = Origin::Rule(*id);
-            let job = queue::enqueue(workspace, item, Purpose::Media, *quality, origin, now)?;
+            let live_tab = listed.iter().any(|(_, tab)| *tab == Tab::Live);
+            let purpose = Purpose::save(workspace, item, live_tab)?;
+            let job = queue::enqueue(workspace, item, purpose, *quality, origin, now)?;
             if job.origin == Origin::Rule(*id) && job.state == State::Waiting {
                 queued.push(job);
             }
@@ -176,6 +179,21 @@ fn decide(archive: &Archive, workspace: &mut Workspace, now: Timestamp) -> Resul
         workspace.settle_discovery(item)?;
     }
     Ok(queued)
+}
+
+/// What saving `item` by hand queues: a recording while a Live tab lists it as live or upcoming,
+/// and a save of its media otherwise.
+pub fn save_purpose(archive: &Archive, workspace: &Workspace, item: ItemId) -> Result<Purpose> {
+    let catalog = archive.catalog();
+    let live_tab = catalog.items.get(&item).is_some_and(|entry| {
+        catalog.channels.get(&entry.owner).is_some_and(|channel| {
+            Listings::index(&channel.record)
+                .get(&entry.record)
+                .iter()
+                .any(|(_, tab)| *tab == Tab::Live)
+        })
+    });
+    Purpose::save(workspace, item, live_tab)
 }
 
 /// What [`preview`] found.
@@ -212,7 +230,12 @@ pub fn preview(
     let mut queueable = Vec::new();
     for entry in &entries {
         let id = entry.record.id();
-        if entry.record.versions().is_empty() && workspace.job(id, Purpose::Media)?.is_none() {
+        // A recording or its promotion already gets the item its media.
+        let mut queued = false;
+        for purpose in [Purpose::Media, Purpose::Record, Purpose::Promote] {
+            queued |= workspace.job(id, purpose)?.is_some();
+        }
+        if entry.record.versions().is_empty() && !queued {
             queueable.push(id);
         }
     }

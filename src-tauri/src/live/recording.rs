@@ -1,0 +1,449 @@
+//! One recording thread: records a stream and its chat, then concludes its job.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use fermata_core::MediaKind;
+use fermata_core::archive::{ChannelId, ItemId, Provider};
+use fermata_core::diagnostics::{
+    Event, Mode as LogMode, PartStop, Poll, PollOutcome, Recording, RecordingEnd, RecordingEvent,
+    Source,
+};
+use fermata_core::live::jobs as live_jobs;
+use fermata_core::live::{self, Capture, Control, Probe, Probed, Prober, Status, Unknown};
+use fermata_core::monitor::Mode;
+use fermata_core::queue::{self, Job};
+use fermata_core::youtube::Backoff;
+use fermata_core::youtube::account::{Account as SaveAccount, Session};
+use fermata_core::youtube::catalog::members::SignedIn;
+use fermata_core::youtube::chat::live::{Collector, Store, Target as ChatTarget};
+use fermata_core::youtube::download::Quality;
+use jiff::Timestamp;
+use tauri::{AppHandle, Manager};
+
+use super::dto::GapDto;
+use super::plan::{self, Outcome};
+use super::{Recorder, RecordingStateDto};
+use crate::account::Account;
+use crate::background::Background;
+use crate::diagnostics;
+use crate::media::{Library, lock};
+use crate::tools::YtDlp;
+
+/// What every recording uses.
+pub(super) struct Context {
+    background: Arc<Background>,
+    yt_dlp: Arc<YtDlp>,
+    account: Arc<dyn SaveAccount + Send>,
+    owner: Arc<Account>,
+    pub(super) prober: Prober,
+    tools: PathBuf,
+}
+
+impl Context {
+    pub(super) fn new(app: &AppHandle, background: &Arc<Background>) -> Self {
+        let owner = app.state::<Arc<Account>>().inner().clone();
+        let account: Arc<dyn SaveAccount + Send> = Arc::new(LiveAccount {
+            account: owner.clone(),
+            signed_in: app.state::<Arc<SignedIn>>().inner().clone(),
+        });
+        let (pacer, anonymous) = background.innertube();
+        Self {
+            background: background.clone(),
+            yt_dlp: app.state::<Arc<YtDlp>>().inner().clone(),
+            prober: Prober::new(pacer, anonymous, account.clone()),
+            account,
+            owner,
+            tools: crate::tools::bundled_folder(),
+        }
+    }
+
+    /// Whether someone is signed in.
+    pub(super) fn is_signed_in(&self) -> bool {
+        queue::Account::signed_in(&*self.owner)
+    }
+}
+
+/// The account, with the signed-in context's backoff.
+struct LiveAccount {
+    account: Arc<Account>,
+    signed_in: Arc<SignedIn>,
+}
+
+impl SaveAccount for LiveAccount {
+    fn session(&self) -> Option<Session> {
+        self.account.owner.session()
+    }
+
+    fn expired(&self, id: u64) -> bool {
+        self.account.owner.expired(id)
+    }
+
+    fn backoff(&self) -> &Mutex<Backoff> {
+        self.signed_in.backoff()
+    }
+}
+
+/// The YouTube names of a job's stream.
+pub(super) struct Stream {
+    pub video: String,
+    pub channel: ChannelId,
+    /// The YouTube channel ID, empty when the channel has none.
+    pub youtube: String,
+}
+
+impl Stream {
+    /// `None` when the item is gone or has no YouTube video.
+    pub(super) fn of(library: &Library, item: ItemId) -> Option<Self> {
+        let archive = lock(&library.archive);
+        let catalog = archive.catalog();
+        let entry = catalog.items.get(&item)?;
+        let video = entry
+            .record
+            .source()
+            .filter(|source| source.provider == Provider::Youtube)?
+            .id
+            .clone();
+        let youtube = catalog
+            .channels
+            .get(&entry.owner)
+            .and_then(|channel| {
+                channel
+                    .record
+                    .sources()
+                    .iter()
+                    .find(|source| source.provider == Provider::Youtube)
+            })
+            .map(|source| source.id.clone())
+            .unwrap_or_default();
+        Some(Self {
+            video,
+            channel: entry.owner,
+            youtube,
+        })
+    }
+}
+
+impl Recorder {
+    /// Records one stream until it ends, then concludes its job. A stop for quitting leaves the
+    /// parts and the job for the next launch.
+    pub(super) fn run(
+        &self,
+        library: &Arc<Library>,
+        context: &Context,
+        job: &Job,
+        stream: &Stream,
+        target: &live::Target,
+        control: &Control,
+    ) {
+        let item = target.item;
+        let hold = context.yt_dlp.hold();
+        let resolved = context.yt_dlp.resolve();
+        let account = target.signed_in.then(|| context.account.clone());
+        let temp = library.temp.join("live").join(item.to_string());
+        let capture = resolved.as_ref().and_then(|resolved| {
+            live::capture::YtDlp::new(
+                resolved.path.clone(),
+                &context.tools,
+                job.quality,
+                temp.clone(),
+                account,
+            )
+        });
+        let Some(capture) = capture else {
+            drop(hold);
+            let missing = Outcome::Failed("yt-dlp or ffmpeg is missing".into());
+            self.conclude(library, context, job, &missing);
+            return;
+        };
+        let chat = start_chat(library, context, stream, target);
+        let ended = {
+            let mut observe = |event: live::Event<'_>| self.observed(context, item, stream, &event);
+            live::record(
+                target,
+                &capture as &dyn Capture,
+                &context.prober as &dyn Probe,
+                control,
+                &live::Config::default(),
+                &mut observe,
+            )
+        };
+        drop(capture);
+        let _ = std::fs::remove_dir_all(&temp);
+        if let Some(chat) = chat {
+            let _report = match ended {
+                Ok(live::Ended::Stopped) => chat.stop(),
+                _ => chat.finish(),
+            };
+        }
+        drop(resolved);
+        drop(hold);
+        let outcome = match ended {
+            Ok(live::Ended::Stopped) => return,
+            Err(error) => {
+                self.interrupted(library, item, &error.to_string());
+                return;
+            }
+            Ok(ended) => {
+                let ended = RecordingEnd::from(ended);
+                let parts = live::part::list(&target.folder).map_or(0, |parts| parts.len());
+                record(
+                    item,
+                    RecordingEvent::End {
+                        ended,
+                        parts: u32::try_from(parts).unwrap_or(u32::MAX),
+                    },
+                );
+                Outcome::Ended(ended)
+            }
+        };
+        self.conclude(library, context, job, &outcome);
+    }
+
+    /// Reports what a running recording did.
+    fn observed(&self, context: &Context, item: ItemId, stream: &Stream, event: &live::Event<'_>) {
+        match event {
+            live::Event::Started { part, index } => {
+                record(
+                    item,
+                    RecordingEvent::Part {
+                        part: *part,
+                        index: *index,
+                    },
+                );
+                self.update(item, |state| {
+                    if let RecordingStateDto::Recording { part: current, .. } = state {
+                        *current = *part;
+                    }
+                });
+            }
+            live::Event::Broadcast { .. } => {}
+            live::Event::Ended {
+                part,
+                bytes,
+                end,
+                broadcast,
+            } => {
+                record(
+                    item,
+                    RecordingEvent::PartEnd {
+                        part: *part,
+                        bytes: *bytes,
+                        how: PartStop::from(*end),
+                        broadcast: *broadcast,
+                    },
+                );
+                self.update(item, |state| {
+                    if let RecordingStateDto::Recording { bytes: total, .. } = state {
+                        *total += bytes;
+                    }
+                });
+            }
+            live::Event::Gap { from, to } => {
+                record(
+                    item,
+                    RecordingEvent::Gap {
+                        from: *from,
+                        to: *to,
+                    },
+                );
+                self.update(item, |state| {
+                    if let RecordingStateDto::Recording { gaps, .. } = state {
+                        gaps.push(GapDto {
+                            from: *from,
+                            to: *to,
+                        });
+                    }
+                });
+            }
+            live::Event::Probed(probed) => log_probe(context, probed, item, stream, probed.start),
+        }
+    }
+
+    /// Puts a job whose storage failed back to waiting, keeping its parts, so the supervisor
+    /// probes its stream again and resumes or finalizes it.
+    fn interrupted(&self, library: &Library, item: ItemId, error: &str) {
+        eprintln!("live: {item}: {error}");
+        if let Err(error) = live_jobs::interrupted(&mut lock(&library.workspace), item) {
+            eprintln!("live: {error}");
+        }
+        {
+            let mut state = lock(&self.state);
+            state.finalizing.remove(&item);
+            if let Some(watch) = state.watches.get_mut(&item) {
+                // Parts found from now on open a window of probes again.
+                watch.found = None;
+            }
+        }
+        self.emit(
+            item,
+            RecordingStateDto::Waiting {
+                next: None,
+                said: None,
+            },
+        );
+        self.wake();
+    }
+
+    /// Finalizes whatever parts the item holds, ends its job, and, unless the person cancelled
+    /// a recording that received nothing, hands the item to its `promote` job. A storage error
+    /// leaves the job waiting instead.
+    pub(super) fn conclude(
+        &self,
+        library: &Arc<Library>,
+        context: &Context,
+        job: &Job,
+        outcome: &Outcome,
+    ) {
+        let item = job.item;
+        let (mut versions, mut unfinalized) = (0, 0);
+        if has_parts(library, item) {
+            lock(&self.state).finalizing.insert(item);
+            self.emit(item, RecordingStateDto::Finalizing);
+            let kind = match job.quality {
+                Quality::Audio => MediaKind::Audio,
+                _ => MediaKind::Video,
+            };
+            let finalized = match live::finalize(&**library, &context.tools, item, kind) {
+                Ok(finalized) => finalized,
+                Err(error) => return self.interrupted(library, item, &error.to_string()),
+            };
+            for part in finalized {
+                match part.outcome {
+                    Ok(_) => versions += 1,
+                    Err(error) => {
+                        eprintln!("live: part {} of {item}: {error}", part.part);
+                        unfinalized += 1;
+                    }
+                }
+            }
+            // A part that failed because the Archive went away is finalized once it returns.
+            if unfinalized > 0 && !library.refresh_connection() {
+                return self.interrupted(library, item, "the Archive is disconnected");
+            }
+            record(
+                item,
+                RecordingEvent::Finalized {
+                    versions,
+                    unfinalized,
+                },
+            );
+        }
+        let (ending, concluded) = plan::conclusion(outcome, versions, unfinalized);
+        let missed = matches!(concluded, plan::Concluded::Missed(_));
+        match live_jobs::end(
+            &mut lock(&library.workspace),
+            item,
+            ending,
+            Timestamp::now(),
+        ) {
+            Ok((_, promote)) => {
+                if let Some(promote) = promote {
+                    diagnostics::queued(&promote);
+                    record(item, RecordingEvent::HandOff { job: promote.id });
+                }
+            }
+            Err(error) => eprintln!("live: {error}"),
+        }
+        if missed {
+            record(item, RecordingEvent::Missed);
+        }
+        {
+            let mut state = lock(&self.state);
+            state.watches.remove(&item);
+            state.finish.remove(&item);
+            state.finalizing.remove(&item);
+        }
+        self.emit(
+            item,
+            RecordingStateDto::concluded(concluded, versions, unfinalized),
+        );
+        // A finished recording frees yt-dlp, so the queue's next save may run now.
+        context.background.wake();
+        self.wake();
+    }
+}
+
+/// Whether parts wait in the item's `recording/` folder.
+pub(super) fn has_parts(library: &Library, item: ItemId) -> bool {
+    let folder = lock(&library.archive).item_folder(item);
+    folder.is_ok_and(|folder| {
+        live::part::list(&folder.join(live::part::FOLDER)).is_ok_and(|parts| !parts.is_empty())
+    })
+}
+
+/// Starts collecting the stream's chat beside its recording.
+fn start_chat(
+    library: &Arc<Library>,
+    context: &Context,
+    stream: &Stream,
+    target: &live::Target,
+) -> Option<Collector> {
+    let background = context.background.clone();
+    let (channel, youtube) = (stream.channel, stream.youtube.clone());
+    let chat = ChatTarget {
+        item: target.item,
+        video: target.video.clone(),
+        start: target.airing.start.unwrap_or_else(Timestamp::now),
+        signed_in: target.signed_in,
+    };
+    let store: Arc<dyn Store> = library.clone();
+    let started = Collector::start(chat, store, context.account.clone(), move |polled| {
+        diagnostics::emit(polled.event(channel, youtube.clone(), log_mode(background.mode())));
+    });
+    match started {
+        Ok(collector) => Some(collector),
+        Err(error) => {
+            eprintln!("live: chat of {}: {error}", target.item);
+            None
+        }
+    }
+}
+
+fn log_mode(mode: Mode) -> LogMode {
+    match mode {
+        Mode::Foreground => LogMode::Foreground,
+        Mode::Tray => LogMode::Tray,
+    }
+}
+
+pub(super) fn record(item: ItemId, event: RecordingEvent) {
+    diagnostics::emit(Event::Recording(Recording { item, event }));
+}
+
+/// Logs a probe that sent a request as a `live_probe` poll, which counts in the InnerTube
+/// budget.
+pub(super) fn log_probe(
+    context: &Context,
+    probed: &Probed,
+    item: ItemId,
+    stream: &Stream,
+    due: Timestamp,
+) {
+    if !probed.sent {
+        return;
+    }
+    let outcome = match &probed.status {
+        Status::Unknown(Unknown::Limited) => PollOutcome::Throttled,
+        Status::Unknown(Unknown::Network) => PollOutcome::Network,
+        Status::Unknown(Unknown::Unreadable) => PollOutcome::Parse,
+        Status::Gone { .. } => PollOutcome::Absent,
+        _ => PollOutcome::Ok,
+    };
+    diagnostics::emit(Event::Poll(Poll {
+        channel: stream.channel,
+        youtube: stream.youtube.clone(),
+        source: Source::LiveProbe,
+        mode: log_mode(context.background.mode()),
+        due,
+        start: probed.start,
+        duration_ms: u64::try_from(probed.took.as_millis()).unwrap_or(u64::MAX),
+        requests: 1,
+        status: probed.http,
+        outcome,
+        listed: usize::from(outcome == PollOutcome::Ok),
+        new: Vec::new(),
+        backoff_until: probed.backoff_until,
+        item: Some(item),
+    }));
+}

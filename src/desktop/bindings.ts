@@ -68,7 +68,8 @@ export const commands = {
 	/**
 	 *  Queues a save of an item, then of its chat replay when it has one. Its states arrive on
 	 *  every subscriber, ending with `done`, `cancelled`, or `failed`, and `retrying` between
-	 *  attempts.
+	 *  attempts. An item that a Live tab lists as live or upcoming is recorded instead, with its
+	 *  states on the live subscribers.
 	 */
 	saveItem: (item: ItemId, quality: QualityDto) => __TAURI_INVOKE<null>("save_item", { item, quality }),
 	/**
@@ -78,12 +79,19 @@ export const commands = {
 	saveChat: (item: ItemId) => __TAURI_INVOKE<null>("save_chat", { item }),
 	/**
 	 *  Stops the queued or running saves of an item, of its media and of its chat replay. Their
-	 *  unpublished files are removed. A version that was already saved stays.
+	 *  unpublished files are removed. A version that was already saved stays. A recording ends,
+	 *  keeping what it received as versions.
 	 */
 	cancelSave: (item: ItemId) => __TAURI_INVOKE<null>("cancel_save", { item }),
-	/**  The last state of every queued, waiting, and running save. */
+	/**
+	 *  The last state of every queued, waiting, and running save. Recordings are in
+	 *  `live_recordings`.
+	 */
 	runningSaves: () => __TAURI_INVOKE<DownloadEventDto[]>("running_saves"),
 	subscribeDownloadEvents: (onEvent: Channel<DownloadEventDto>) => __TAURI_INVOKE<null>("subscribe_download_events", { onEvent }),
+	/**  The state of every open recording and of every stream that a recording waits for. */
+	liveRecordings: () => __TAURI_INVOKE<RecordingDto[]>("live_recordings"),
+	subscribeLiveEvents: (onEvent: Channel<RecordingDto>) => __TAURI_INVOKE<null>("subscribe_live_events", { onEvent }),
 	/**  Every channel with a linked YouTube channel, by name, with its rules and batches. */
 	downloadPlans: () => __TAURI_INVOKE<ChannelPlanDto[]>("download_plans"),
 	/**  Replaces the rules of a channel, in order. The first rule that matches a new item decides it. */
@@ -325,6 +333,11 @@ export type FeedItem = {
 /**  What planning found, reported as soon as it is known. */
 export type Found = { kind: "entry"; target: Target; entry: PlanEntry } | { kind: "orphan"; sidecar: Sidecar };
 
+export type GapDto = {
+	from: number | null,
+	to: number | null,
+};
+
 /**
  *  Records that claim one identity. Records that share a permanent ID stay out of the index
  *  until one is removed. Records that share a YouTube source stay indexed under their own IDs.
@@ -429,6 +442,8 @@ export type LibraryResults = {
 	counts: LibraryCounts,
 };
 
+export type LiveVerdict = "live" | "upcoming" | "ended" | "post_live" | "private" | "deleted" | "sign_in" | "limited" | "network" | "unreadable";
+
 export type Media = "video" | "audio";
 
 export type MediaState = "metadataOnly" | 
@@ -436,6 +451,11 @@ export type MediaState = "metadataOnly" |
 "saved" | 
 /**  The representative version was not in the item folder at the last scan. */
 "fileMissing";
+
+/**  Why a stream was never recorded. */
+export type Miss = 
+/**  Its wait ran out before it aired. */
+"never_aired" | "ended" | "post_live" | "private" | "deleted";
 
 export type PartDto = "video" | "audio" | "captions" | "chat";
 
@@ -478,6 +498,50 @@ export type Published =
 export type QualityDto = { kind: "best" } | 
 /**  The shorter side of the video is at most `height` pixels. */
 { kind: "height"; height: number } | { kind: "audio" };
+
+/**  One item's recording, as the window shows it. */
+export type RecordingDto = {
+	item: ItemId,
+	state: RecordingStateDto,
+};
+
+export type RecordingEnd = "ended" | "post_live" | "private" | "deleted" | 
+/**  The person finished it. */
+"finished" | 
+/**  The app quit, and the next run resumes it. */
+"stopped" | 
+/**  The capture broke, as when yt-dlp is missing. */
+"failed" | 
+/**  Nothing new arrived for half an hour, and no probe said live. */
+"quiet";
+
+export type RecordingStateDto = 
+/**
+ *  Waits for the stream to go live. `next` is the next probe (RFC 3339), or null while only
+ *  a Live tab can tell. `said` is what the last probe said.
+ */
+{ state: "waiting"; next: string | null; said: LiveVerdict | null } | { state: "recording"; 
+/**  When the recording started (RFC 3339). */
+started: string; 
+/**  Seconds after the stream's actual start, when known. */
+delay: number | null; 
+/**  The part receiving now. Each part after the first is a reconnect. */
+part: number; 
+/**  Bytes of the parts that ended. */
+bytes: number; 
+/**  Broadcast seconds that no part holds. */
+gaps: GapDto[]; signedIn: boolean } | 
+/**  The parts become versions. */
+{ state: "finalizing" } | 
+/**
+ *  The recording ended, and the item waits for its `promote` job. `ended` is `failed` when
+ *  the capture broke.
+ */
+{ state: "ended"; ended: RecordingEnd; versions: number; 
+/**  Parts that could not become versions, kept in the item's `recording/` folder. */
+unfinalized: number } | 
+/**  The stream was never recorded. */
+{ state: "missed"; reason: Miss } | { state: "cancelled" };
 
 export type RefreshStatusDto = {
 	/**  Background polling and automatic queueing are on. */

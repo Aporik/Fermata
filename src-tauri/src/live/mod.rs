@@ -1,0 +1,261 @@
+//! Records live streams for `record` jobs, whether automation is on or not.
+//!
+//! One [`supervisor`] thread watches each waiting job's stream on the cadence of [`plan`],
+//! through the InnerTube pacer that the monitor shares, and starts a [`recording`] thread once a
+//! probe says live. A recording thread holds yt-dlp's updates back, records the stream and its
+//! chat, finalizes the parts into versions, ends the job, and queues the item's `promote` job,
+//! which P21b runs. Quitting stops every recording and leaves its parts for the next launch,
+//! whose supervisor resumes them. A storage error puts the job back to waiting instead, and the
+//! supervisor resumes it once the stream is probed again.
+
+mod dto;
+mod plan;
+mod recording;
+mod supervisor;
+
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use fermata_core::archive::ItemId;
+use fermata_core::live::Control;
+use fermata_core::live::jobs as live_jobs;
+use fermata_core::queue::{self, Purpose};
+use fermata_core::youtube::download::Quality;
+use jiff::Timestamp;
+use tauri::ipc::Channel as Events;
+use tauri::{AppHandle, State};
+
+pub use dto::{RecordingDto, RecordingStateDto};
+
+use crate::background::Background;
+use crate::diagnostics;
+use crate::media::{Library, Opened, lock};
+use plan::Watch;
+use recording::Context;
+
+/// The longest single wait, so time asleep, which a wait may not count, delays nothing long.
+const LONGEST_WAIT: Duration = Duration::from_secs(60);
+
+/// The `record` jobs of the open Archive. Lives for the whole run.
+#[derive(Default)]
+pub struct Recorder {
+    state: Mutex<Shared>,
+    changed: Condvar,
+    stopping: AtomicBool,
+    listeners: Mutex<Vec<Events<RecordingDto>>>,
+    supervisor: Mutex<Option<JoinHandle<()>>>,
+}
+
+#[derive(Default)]
+struct Shared {
+    library: Option<Arc<Library>>,
+    /// Changes with every change, so the waiting supervisor looks again.
+    generation: u64,
+    watches: HashMap<ItemId, Watch>,
+    active: HashMap<ItemId, Active>,
+    /// Items whose recording the person asked to end.
+    finish: HashSet<ItemId>,
+    /// Items whose parts are being finalized, which quitting does not wait for.
+    finalizing: HashSet<ItemId>,
+    /// The last state of each open job.
+    states: HashMap<ItemId, RecordingStateDto>,
+}
+
+struct Active {
+    control: Arc<Control>,
+    thread: JoinHandle<()>,
+}
+
+impl Recorder {
+    /// Starts the supervisor for `library`, the Archive this run opened.
+    pub fn start(
+        self: &Arc<Self>,
+        app: &AppHandle,
+        background: &Arc<Background>,
+        library: Arc<Library>,
+    ) {
+        let context = Arc::new(Context::new(app, background));
+        self.change(|state| state.library = Some(library));
+        let recorder = self.clone();
+        *lock(&self.supervisor) = Some(thread::spawn(move || recorder.supervise(&context)));
+    }
+
+    /// Stops every recording and the supervisor, and waits for them. The parts stay for the
+    /// next launch, and so do the jobs. A finalizing thread is left to the exit, which the next
+    /// launch recovers from as from a crash.
+    #[cfg_attr(test, expect(dead_code, reason = "only the app calls it"))]
+    pub fn stop(&self) {
+        self.stopping.store(true, Ordering::Relaxed);
+        let active: Vec<(ItemId, Active)> = {
+            let mut state = lock(&self.state);
+            state.generation += 1;
+            self.changed.notify_all();
+            state.active.drain().collect()
+        };
+        for (_, active) in &active {
+            active.control.stop();
+        }
+        if let Some(supervisor) = lock(&self.supervisor).take() {
+            let _ = supervisor.join();
+        }
+        for (item, active) in active {
+            if !lock(&self.state).finalizing.contains(&item) {
+                let _ = active.thread.join();
+            }
+        }
+    }
+
+    /// Ends the item's recording, which keeps what it received, or its wait for the stream.
+    fn finish(&self, item: ItemId) {
+        self.change(|state| match state.active.get(&item) {
+            Some(active) => active.control.finish(),
+            None => {
+                state.finish.insert(item);
+            }
+        });
+    }
+
+    /// Makes the supervisor look again, as after a new job.
+    pub fn wake(&self) {
+        self.change(|_| {});
+    }
+
+    fn change(&self, update: impl FnOnce(&mut Shared)) {
+        let mut state = lock(&self.state);
+        update(&mut state);
+        state.generation += 1;
+        self.changed.notify_all();
+    }
+
+    fn is_stopping(&self) -> bool {
+        self.stopping.load(Ordering::Relaxed)
+    }
+
+    /// Waits until `until`, at most [`LONGEST_WAIT`], or until something changes after `seen`.
+    fn wait(&self, seen: u64, until: Option<Timestamp>) {
+        let wait = until.map_or(LONGEST_WAIT, |until| {
+            Duration::try_from(Timestamp::now().duration_until(until))
+                .unwrap_or_default()
+                .min(LONGEST_WAIT)
+        });
+        let deadline = Instant::now() + wait;
+        let mut state = lock(&self.state);
+        while state.generation == seen && !self.is_stopping() {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return;
+            }
+            state = self
+                .changed
+                .wait_timeout(state, left)
+                .expect("mutex poisoned")
+                .0;
+        }
+    }
+
+    /// Keeps the state of an open job and sends it to every listener.
+    fn emit(&self, item: ItemId, state: RecordingStateDto) {
+        {
+            let mut shared = lock(&self.state);
+            if state.is_open() {
+                shared.states.insert(item, state.clone());
+            } else {
+                shared.states.remove(&item);
+            }
+        }
+        let event = RecordingDto { item, state };
+        lock(&self.listeners).retain(|listener| listener.send(event.clone()).is_ok());
+    }
+
+    /// Updates the state of a running recording.
+    fn update(&self, item: ItemId, change: impl FnOnce(&mut RecordingStateDto)) {
+        let state = {
+            let mut shared = lock(&self.state);
+            let Some(state) = shared.states.get_mut(&item) else {
+                return;
+            };
+            change(state);
+            state.clone()
+        };
+        self.emit(item, state);
+    }
+}
+
+/// Queues a recording of an item that a Live tab lists as live or upcoming, keeping a waiting
+/// or running one. Its states arrive on every live subscriber.
+pub fn enqueue(
+    library: &Library,
+    recorder: &Recorder,
+    item: ItemId,
+    quality: Quality,
+) -> Result<(), String> {
+    let job = queue::enqueue(
+        &mut lock(&library.workspace),
+        item,
+        Purpose::Record,
+        quality,
+        queue::Origin::User,
+        Timestamp::now(),
+    )
+    .map_err(|error| error.to_string())?;
+    if job.state == queue::State::Waiting {
+        diagnostics::queued(&job);
+    }
+    recorder.wake();
+    Ok(())
+}
+
+/// Ends the item's recording, keeping what it received, or its wait for the stream.
+pub fn cancel(library: &Library, recorder: &Recorder, item: ItemId) -> Result<(), String> {
+    let job = lock(&library.workspace)
+        .job(item, Purpose::Record)
+        .map_err(|error| error.to_string())?;
+    if job.is_some_and(|job| job.state.is_open()) {
+        recorder.finish(item);
+    }
+    Ok(())
+}
+
+/// The state of every open recording and of every stream that a recording waits for.
+#[tauri::command]
+#[specta::specta]
+pub async fn live_recordings(
+    opened: State<'_, Opened>,
+    recorder: State<'_, Arc<Recorder>>,
+) -> Result<Vec<RecordingDto>, String> {
+    let library = opened.inner().clone()?;
+    let recorder = recorder.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let jobs = live_jobs::open(&lock(&library.workspace)).map_err(|error| error.to_string())?;
+        let state = lock(&recorder.state);
+        Ok(jobs
+            .iter()
+            .map(|job| RecordingDto {
+                item: job.item,
+                state: state
+                    .states
+                    .get(&job.item)
+                    .cloned()
+                    .unwrap_or(RecordingStateDto::Waiting {
+                        next: None,
+                        said: None,
+                    }),
+            })
+            .collect())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn subscribe_live_events(
+    on_event: Events<RecordingDto>,
+    recorder: State<'_, Arc<Recorder>>,
+) -> Result<(), String> {
+    lock(&recorder.listeners).push(on_event);
+    Ok(())
+}

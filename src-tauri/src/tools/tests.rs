@@ -323,6 +323,29 @@ fn a_running_save_keeps_its_yt_dlp_through_updates() {
 }
 
 #[test]
+fn a_recording_holds_updates_back_until_it_ends() {
+    let fixture = Fixture::new();
+    fixture.server.publish(NIGHTLY, "2026.12.1", "2026.12.1");
+    let first = fixture.tool.hold();
+    let second = fixture.tool.hold();
+    fixture.tool.check(false, Instant::now());
+    fixture.tool.check(true, Instant::now());
+    assert!(fixture.tool.status().last_check.is_none());
+    assert_eq!(fixture.running(), "2026.12.12");
+    drop(first);
+    assert_eq!(lock(&fixture.tool.holds).deferred, Some(true));
+    // The last recording to end runs the check it deferred.
+    drop(second);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while fixture.tool.status().last_check.is_none() {
+        assert!(Instant::now() < deadline, "the deferred check never ran");
+        thread::park_timeout(Duration::from_millis(20));
+    }
+    let _serial = lock(&fixture.tool.serial);
+    assert_eq!(fixture.running(), "2026.12.1");
+}
+
+#[test]
 fn a_rollback_holds_until_the_person_checks_or_a_newer_tag_arrives() {
     let fixture = Fixture::new();
     for tag in ["2026.12.1", "2026.12.2"] {
