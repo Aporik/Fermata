@@ -511,7 +511,9 @@ export type RecordingEnd = "ended" | "post_live" | "private" | "deleted" |
 /**  The app quit, and the next run resumes it. */
 "stopped" | 
 /**  The capture broke, as when yt-dlp is missing. */
-"failed";
+"failed" | 
+/**  Nothing new arrived for half an hour, and no probe said live. */
+"quiet";
 
 export type RecordingStateDto = 
 /**

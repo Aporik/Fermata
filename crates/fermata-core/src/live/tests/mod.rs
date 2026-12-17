@@ -12,7 +12,7 @@ use jiff::Timestamp;
 use tempfile::TempDir;
 
 use self::hls::{Mode, SEGMENT, Stream};
-use super::capture::Ffmpeg;
+use super::capture::{Capture, Ffmpeg, YtDlp};
 use super::probe::{Airing, Probe, Probed, Status, Unknown};
 use super::recorder::{Config, Control, Ended, Event, PartEnd, Target, record};
 use super::{Finalized, finalize, lock, part, provisional};
@@ -21,6 +21,7 @@ use crate::archive::{Archive, Channel, Item, ItemId, Live, Origin, SourceId, Spa
 use crate::index::Workspace;
 use crate::process::bundled;
 use crate::youtube::chat::live::Store;
+use crate::youtube::download::Quality;
 
 struct Shared {
     archive: Mutex<Archive>,
@@ -121,6 +122,7 @@ fn config() -> Config {
         retries: [Duration::from_millis(300); 5],
         confirm: Duration::from_millis(500),
         tick: Duration::from_millis(200),
+        give_up: Duration::from_secs(3),
     }
 }
 
@@ -219,17 +221,22 @@ struct Running {
 }
 
 impl Running {
+    /// Records with ffmpeg reading the playlist.
     fn start(fixture: &Fixture, item: ItemId, stream: &Arc<Stream>, page: Arc<Page>) -> Self {
+        let capture = Ffmpeg {
+            ffmpeg: ffmpeg(),
+            playlist: stream.url.clone(),
+        };
+        Self::with(fixture, item, page, Box::new(capture))
+    }
+
+    fn with(fixture: &Fixture, item: ItemId, page: Arc<Page>, capture: Box<dyn Capture>) -> Self {
         let target = Target {
             item,
             video: "local".into(),
             folder: fixture.folder(item),
             signed_in: false,
             airing: page.airing(),
-        };
-        let capture = Ffmpeg {
-            ffmpeg: ffmpeg(),
-            playlist: stream.url.clone(),
         };
         let control = Arc::new(Control::default());
         let log = Arc::new(Log::default());
@@ -247,7 +254,15 @@ impl Running {
                         Event::Probed(_) => Seen::Probed,
                     });
                 };
-                record(&target, &capture, &*page, &control, &config(), &mut observe).unwrap()
+                record(
+                    &target,
+                    &*capture,
+                    &*page,
+                    &control,
+                    &config(),
+                    &mut observe,
+                )
+                .unwrap()
             })
         };
         Self {
@@ -351,6 +366,40 @@ fn a_late_start_with_dvr_records_from_the_broadcast_start() {
     assert_eq!(spans[0].broadcast, 0.0);
     assert!(spans[0].length >= 9.0, "{spans:?}");
     assert!(!fixture.folder(item).exists(), "finalized parts leave");
+}
+
+/// The capture the app runs, with yt-dlp's generic extractor reading the local playlist.
+#[test]
+fn yt_dlp_writes_each_part_into_the_item_folder() {
+    let fixture = Fixture::new();
+    let item = fixture.item("yt-dlp");
+    let stream = fixture.stream("yt-dlp", 40, None);
+    stream.wait_for(5.0);
+    let tools = crate::test_tools();
+    let mut capture = YtDlp::new(
+        bundled(&tools, "yt-dlp").expect("bundled yt-dlp"),
+        &tools,
+        Quality::Best,
+        fixture.dir.path().join("temp"),
+        None,
+    )
+    .expect("bundled tools");
+    capture.page = format!("{}?v=", stream.url);
+    let page = Arc::new(Page::new(&stream, true));
+    let running = Running::with(&fixture, item, Arc::clone(&page), Box::new(capture));
+    running.wait_for_part(1);
+    stream.wait_more(5.0);
+    // A stop kills yt-dlp, which must have written into the item folder all along.
+    running.control.stop();
+    let (ended, seen) = running.join();
+    assert_eq!(ended, Ended::Stopped);
+    assert_eq!(starts(&seen), [0]);
+    assert!(seen.contains(&Seen::Broadcast(1, 0.0)), "{seen:?}");
+
+    assert_eq!(saved(&fixture.finalize(item)), 1);
+    let spans = fixture.spans(item);
+    assert_eq!(spans[0].broadcast, 0.0);
+    assert!(spans[0].length >= 5.0, "{spans:?}");
 }
 
 #[test]
@@ -461,6 +510,46 @@ fn a_private_ending_keeps_what_was_received() {
     assert_eq!(saved(&fixture.finalize(item)), 1);
     let spans = fixture.spans(item);
     assert!(spans[0].length >= 4.0, "{spans:?}");
+}
+
+#[test]
+fn a_stream_that_sends_nothing_while_no_probe_says_live_ends_quiet() {
+    let fixture = Fixture::new();
+    let item = fixture.item("quiet");
+    let stream = fixture.stream("quiet", 30, None);
+    let page = Arc::new(Page::new(&stream, true));
+    let running = Running::start(&fixture, item, &stream, Arc::clone(&page));
+    running.wait_for_part(1);
+    stream.wait_more(2.0);
+    // The page cannot tell, as when it asks for a sign-in, and the media refuses.
+    lock(&page.script).extend(std::iter::repeat_n(Status::Unknown(Unknown::SignIn), 1000));
+    stream.set(Mode::Outage);
+    let (ended, _) = running.join();
+    assert_eq!(ended, Ended::Quiet);
+    assert_eq!(saved(&fixture.finalize(item)), 1);
+}
+
+#[test]
+fn a_part_whose_remux_comes_up_short_keeps_its_bytes() {
+    let fixture = Fixture::new();
+    let item = fixture.item("short");
+    let stream = fixture.stream("short", 30, None);
+    let page = Arc::new(Page::new(&stream, true));
+    let running = Running::start(&fixture, item, &stream, Arc::clone(&page));
+    running.wait_for_part(1);
+    stream.wait_more(2.0);
+    running.control.finish();
+    let (ended, _) = running.join();
+    assert_eq!(ended, Ended::Finished);
+    // The capture said it received a minute more than the file holds.
+    let folder = fixture.folder(item);
+    let mut record = part::list(&folder).unwrap().remove(0).record;
+    record.received = Some(record.received.unwrap() + 60.0);
+    part::write(&folder, 1, &record).unwrap();
+    let finalized = fixture.finalize(item);
+    let error = finalized[0].outcome.as_ref().unwrap_err();
+    assert!(error.contains("seconds received"), "{error}");
+    assert!(part::list(&folder).unwrap()[0].size > 0);
 }
 
 #[test]

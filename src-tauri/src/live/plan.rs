@@ -18,6 +18,8 @@ pub struct Watch {
     pub verdict: Option<LiveVerdict>,
     /// When this run found parts that an earlier one left, which opens a window of probes.
     pub found: Option<Timestamp>,
+    /// When this run first saw the Live tab not list the stream, which opens a window too.
+    pub left: Option<Timestamp>,
     /// Probes sign in, after an anonymous one asked for a sign-in.
     pub signed_in: bool,
 }
@@ -138,10 +140,11 @@ pub fn plan(
             scheduled: Some(at),
         }) => watch::next(*at - watch::EARLY, watch.last).map_or(Plan::Wait, Plan::Probe),
         Some(Broadcast::Upcoming { scheduled: None }) => Plan::Wait,
-        // The Live tab stopped listing it as live or upcoming. One probe tells whether it airs.
-        None if watch.last.is_none() => Plan::Probe(now),
+        // The Live tab does not list it as live or upcoming. Probes tell whether it airs, until
+        // two say it ended or the window closes.
         None if watch.verdict == Some(LiveVerdict::Upcoming) => Plan::Wait,
-        None => Plan::Miss(Miss::Ended),
+        None => watch::next(watch.left.unwrap_or(now), watch.last)
+            .map_or(Plan::Miss(Miss::Ended), Plan::Probe),
     }
 }
 
@@ -284,19 +287,29 @@ mod tests {
     }
 
     #[test]
-    fn a_stream_that_left_the_live_tab_is_probed_once_then_missed() {
+    fn a_stream_that_left_the_live_tab_is_probed_until_its_window_closes() {
         let job = job(Some(at(0)));
-        assert_eq!(
-            plan(&job, None, false, &Watch::default(), at(5)),
-            Plan::Probe(at(5))
-        );
-        let ended = Watch {
-            last: Some(at(5)),
-            verdict: Some(LiveVerdict::Ended),
+        let left = Watch {
+            left: Some(at(5)),
             ..Watch::default()
         };
+        assert_eq!(plan(&job, None, false, &left, at(5)), Plan::Probe(at(5)));
+        // A probe that could not tell leaves the next one on the cadence.
+        let unknown = Watch {
+            last: Some(at(5)),
+            verdict: Some(LiveVerdict::Network),
+            ..left
+        };
         assert_eq!(
-            plan(&job, None, false, &ended, at(6)),
+            plan(&job, None, false, &unknown, at(5)),
+            Plan::Probe(at(5) + SignedDuration::from_secs(30))
+        );
+        let closed = Watch {
+            last: Some(at(66)),
+            ..unknown
+        };
+        assert_eq!(
+            plan(&job, None, false, &closed, at(66)),
             Plan::Miss(Miss::Ended)
         );
     }

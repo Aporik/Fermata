@@ -41,6 +41,18 @@ pub fn running(workspace: &mut Workspace, item: ItemId) -> Result<Option<Job>> {
     Ok(Some(job))
 }
 
+/// Puts the item's running recording job back to waiting, as when its storage failed, so the
+/// supervisor watches its stream again.
+pub fn interrupted(workspace: &mut Workspace, item: ItemId) -> Result<()> {
+    if let Some(mut job) = workspace.job(item, Purpose::Record)?
+        && job.state == State::Running
+    {
+        job.state = State::Waiting;
+        workspace.put_job(&mut job)?;
+    }
+    Ok(())
+}
+
 /// How a capture ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ending {

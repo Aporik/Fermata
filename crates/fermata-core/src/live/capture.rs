@@ -114,6 +114,8 @@ pub struct YtDlp {
     temp: PathBuf,
     /// Signs every part in, for a members-only or age-restricted stream.
     account: Option<Arc<dyn Account + Send>>,
+    /// The address the video ID completes. Tests point it at a local server.
+    pub(super) page: String,
 }
 
 impl YtDlp {
@@ -134,6 +136,7 @@ impl YtDlp {
             quality,
             temp,
             account,
+            page: "https://www.youtube.com/watch?v=".to_owned(),
         })
     }
 }
@@ -162,8 +165,6 @@ impl Capture for YtDlp {
         }
         let mut deno = OsString::from("deno:");
         deno.push(&self.deno);
-        let mut output = OsString::from("temp:");
-        output.push(&temp);
         command
             .args([
                 "--ignore-config",
@@ -182,15 +183,14 @@ impl Capture for YtDlp {
                 "--fixup",
                 "never",
             ])
-            .args(["--format", &self.quality.selector(true)])
+            .args(["--format", &assume::format(self.quality)])
             .args(assume::transport(index))
+            // No `temp:` path: yt-dlp would write there and move the file only on a clean exit.
             .arg("--paths")
             .arg(folder)
-            .arg("--paths")
-            .arg(output)
             .args(["--output", &format!("{stem}.%(ext)s")])
             .arg("--")
-            .arg(format!("https://www.youtube.com/watch?v={video}"))
+            .arg(format!("{}{video}", self.page))
             .current_dir(&temp)
             .env("TEMP", &temp)
             .env("TMP", &temp)

@@ -198,6 +198,7 @@ impl Background {
         downloads: &Downloads,
         signed_in: &SignedIn,
     ) {
+        let recorder = app.state::<Arc<Recorder>>().inner().clone();
         let mut transport = Http::default();
         let mut monitor: Option<Monitor> = None;
         let mut planned: Option<Timestamp> = None;
@@ -239,6 +240,7 @@ impl Background {
                 signed_in,
                 |id| runtime.claim(&library, id),
             );
+            let polled = stepped.ran.is_some();
             if let Some(ran) = &stepped.ran {
                 diagnostics::polled(ran, stepped.error.as_ref(), mode, now);
             }
@@ -259,6 +261,10 @@ impl Background {
             }
             if let Some(error) = stepped.error {
                 eprintln!("monitor: {error}");
+            }
+            // A poll can list a stream as live or upcoming, and a rule can queue its recording.
+            if polled || !stepped.queued.is_empty() {
+                recorder.wake();
             }
             if !stepped.queued.is_empty() {
                 for job in stepped.queued {

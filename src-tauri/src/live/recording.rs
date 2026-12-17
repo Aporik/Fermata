@@ -180,6 +180,10 @@ impl Recorder {
         drop(hold);
         let outcome = match ended {
             Ok(live::Ended::Stopped) => return,
+            Err(error) => {
+                self.interrupted(library, item, &error.to_string());
+                return;
+            }
             Ok(ended) => {
                 let ended = RecordingEnd::from(ended);
                 let parts = live::part::list(&target.folder).map_or(0, |parts| parts.len());
@@ -192,7 +196,6 @@ impl Recorder {
                 );
                 Outcome::Ended(ended)
             }
-            Err(error) => Outcome::Failed(error.to_string()),
         };
         self.conclude(library, context, job, &outcome);
     }
@@ -257,8 +260,34 @@ impl Recorder {
         }
     }
 
+    /// Puts a job whose storage failed back to waiting, keeping its parts, so the supervisor
+    /// probes its stream again and resumes or finalizes it.
+    fn interrupted(&self, library: &Library, item: ItemId, error: &str) {
+        eprintln!("live: {item}: {error}");
+        if let Err(error) = live_jobs::interrupted(&mut lock(&library.workspace), item) {
+            eprintln!("live: {error}");
+        }
+        {
+            let mut state = lock(&self.state);
+            state.finalizing.remove(&item);
+            if let Some(watch) = state.watches.get_mut(&item) {
+                // Parts found from now on open a window of probes again.
+                watch.found = None;
+            }
+        }
+        self.emit(
+            item,
+            RecordingStateDto::Waiting {
+                next: None,
+                said: None,
+            },
+        );
+        self.wake();
+    }
+
     /// Finalizes whatever parts the item holds, ends its job, and, unless the person cancelled
-    /// a recording that received nothing, hands the item to its `promote` job.
+    /// a recording that received nothing, hands the item to its `promote` job. A storage error
+    /// leaves the job waiting instead.
     pub(super) fn conclude(
         &self,
         library: &Arc<Library>,
@@ -269,27 +298,28 @@ impl Recorder {
         let item = job.item;
         let (mut versions, mut unfinalized) = (0, 0);
         if has_parts(library, item) {
+            lock(&self.state).finalizing.insert(item);
             self.emit(item, RecordingStateDto::Finalizing);
             let kind = match job.quality {
                 Quality::Audio => MediaKind::Audio,
                 _ => MediaKind::Video,
             };
-            match live::finalize(&**library, &context.tools, item, kind) {
-                Ok(finalized) => {
-                    for part in finalized {
-                        match part.outcome {
-                            Ok(_) => versions += 1,
-                            Err(error) => {
-                                eprintln!("live: part {} of {item}: {error}", part.part);
-                                unfinalized += 1;
-                            }
-                        }
+            let finalized = match live::finalize(&**library, &context.tools, item, kind) {
+                Ok(finalized) => finalized,
+                Err(error) => return self.interrupted(library, item, &error.to_string()),
+            };
+            for part in finalized {
+                match part.outcome {
+                    Ok(_) => versions += 1,
+                    Err(error) => {
+                        eprintln!("live: part {} of {item}: {error}", part.part);
+                        unfinalized += 1;
                     }
                 }
-                Err(error) => {
-                    eprintln!("live: {error}");
-                    unfinalized += 1;
-                }
+            }
+            // A part that failed because the Archive went away is finalized once it returns.
+            if unfinalized > 0 && !library.refresh_connection() {
+                return self.interrupted(library, item, "the Archive is disconnected");
             }
             record(
                 item,
@@ -318,13 +348,19 @@ impl Recorder {
         if missed {
             record(item, RecordingEvent::Missed);
         }
-        lock(&self.state).watches.remove(&item);
+        {
+            let mut state = lock(&self.state);
+            state.watches.remove(&item);
+            state.finish.remove(&item);
+            state.finalizing.remove(&item);
+        }
         self.emit(
             item,
             RecordingStateDto::concluded(concluded, versions, unfinalized),
         );
         // A finished recording frees yt-dlp, so the queue's next save may run now.
         context.background.wake();
+        self.wake();
     }
 }
 

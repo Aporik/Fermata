@@ -1,6 +1,7 @@
 //! The InnerTube pacer, which the monitor's polls and sweeps share with live probes. The
 //! `Monitoring` row of the roadmap holds the spacing. A probe that waits for a slot goes before
-//! the monitor's next task.
+//! the monitor's next task, except that after [`PROBES_IN_A_ROW`] probes the monitor may take
+//! the next slot.
 
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::Duration;
@@ -11,6 +12,9 @@ use crate::monitor::Mode;
 
 /// The longest single wait of a probe, so a stop or a mode change is seen soon.
 const LONGEST_WAIT: Duration = Duration::from_secs(1);
+/// Slots that probes take in a row before the monitor may take one, so many streams due at once
+/// do not stop the monitor.
+const PROBES_IN_A_ROW: u32 = 3;
 
 #[derive(Default)]
 pub struct Pacer {
@@ -24,19 +28,34 @@ pub(crate) struct State {
     ready: Option<Timestamp>,
     /// Probes waiting for a slot.
     probes: u32,
+    /// Slots that probes took since the monitor last took one.
+    streak: u32,
     mode: Mode,
 }
 
 impl State {
     /// When the monitor's InnerTube tasks may run. A waiting probe takes the next slot.
     pub(crate) fn for_monitor(&self, now: Timestamp) -> Option<Timestamp> {
-        let held = (self.probes > 0).then(|| now + self.mode.spacing());
+        let held =
+            (self.probes > 0 && self.streak < PROBES_IN_A_ROW).then(|| now + self.mode.spacing());
         self.ready.max(held)
     }
 
     /// The monitor sends a request now.
     pub(crate) fn claim(&mut self, now: Timestamp) {
         self.ready = Some(now + self.mode.spacing());
+        self.streak = 0;
+    }
+
+    /// When a probe may take a slot: one slot later once probes took enough in a row, which
+    /// leaves the monitor the slot in between.
+    fn for_probe(&self) -> Option<Timestamp> {
+        let ready = self.ready?;
+        Some(if self.streak >= PROBES_IN_A_ROW {
+            ready + self.mode.spacing()
+        } else {
+            ready
+        })
     }
 
     pub(crate) fn ready(&self) -> Option<Timestamp> {
@@ -79,7 +98,7 @@ impl Pacer {
                 break false;
             }
             let now = clock();
-            match state.ready {
+            match state.for_probe() {
                 Some(ready) if ready > now => {
                     let left = Duration::try_from(now.duration_until(ready)).unwrap_or_default();
                     state = self
@@ -89,7 +108,14 @@ impl Pacer {
                         .0;
                 }
                 _ => {
+                    // The monitor let its slot pass, so the count starts again.
+                    let streak = if state.streak >= PROBES_IN_A_ROW {
+                        0
+                    } else {
+                        state.streak
+                    };
                     state.claim(now);
+                    state.streak = streak + 1;
                     break true;
                 }
             }
@@ -126,6 +152,31 @@ mod tests {
         pacer.lock().set_ready(None);
         pacer.lock().probes = 1;
         assert_eq!(pacer.lock().for_monitor(at(40)), Some(at(70)));
+    }
+
+    #[test]
+    fn the_monitor_may_take_a_slot_after_three_probes_in_a_row() {
+        let pacer = Pacer::new(Mode::Foreground);
+        for slot in 0..3 {
+            assert!(pacer.take(&|| at(slot * 30), &|| false));
+        }
+        let mut state = pacer.lock();
+        state.probes = 1;
+        // The monitor is not held back for the waiting probe, which waits one slot more.
+        assert_eq!(state.for_monitor(at(70)), Some(at(90)));
+        assert_eq!(state.for_probe(), Some(at(120)));
+        state.claim(at(90));
+        assert_eq!(state.for_probe(), Some(at(120)));
+        assert_eq!(state.for_monitor(at(100)), Some(at(130)));
+        state.probes = 0;
+        drop(state);
+        // A monitor that lets its slot pass leaves the probes another three.
+        let pacer = Pacer::new(Mode::Foreground);
+        for slot in 0..3 {
+            assert!(pacer.take(&|| at(slot * 30), &|| false));
+        }
+        assert!(pacer.take(&|| at(120), &|| false));
+        assert_eq!(pacer.lock().streak, 1);
     }
 
     #[test]

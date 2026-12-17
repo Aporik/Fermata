@@ -4,6 +4,9 @@
 //! - Transport: yt-dlp over HLS with `--hls-use-mpegts`, refusing anything but a live stream, and
 //!   ffmpeg's `-live_start_index` to choose the first segment. DASH `--live-from-start` is never
 //!   used, since OshiArchive saw it lose fragments to 403s.
+//! - Format: one HLS format that carries video and audio together, as YouTube's live formats do,
+//!   so a part is one MPEG-TS file. Two formats would have yt-dlp merge them into a container
+//!   that a kill leaves unreadable.
 //! - Start: with DVR on, a recording starts at the playlist's first segment, the broadcast's
 //!   start. With DVR off, it starts at the live edge, and the missing start is left to the
 //!   post-live replay or the VOD.
@@ -13,6 +16,8 @@
 //!   separate item, which the catalog already makes it.
 
 use jiff::Timestamp;
+
+use crate::youtube::download::Quality;
 
 /// ffmpeg's own default, three segments back from the end of the playlist.
 const LIVE_EDGE: i64 = -3;
@@ -32,6 +37,19 @@ pub(super) fn transport(index: i64) -> Vec<String> {
         "--downloader-args".into(),
         format!("ffmpeg_i:-live_start_index {index}"),
     ]
+}
+
+/// The yt-dlp format of a part, one format with both streams. A height limit applies to the
+/// shorter side, as for a saved video, and the smallest format serves when none fits.
+pub(super) fn format(quality: Quality) -> String {
+    match quality {
+        Quality::Best => "b".into(),
+        Quality::Height(limit) => {
+            format!("b[aspect_ratio>=1][height<={limit}]/b[aspect_ratio<1][width<={limit}]/w")
+        }
+        // The audio is kept alone when the part is finalized.
+        Quality::Audio => "ba/w".into(),
+    }
 }
 
 /// The playlist index of a recording's first part. `dvr` is `None` when the probe did not say.

@@ -5,6 +5,7 @@
 //! reconnects with a backfill that overlaps what was received. A private or deleted video ends
 //! the recording at once. An ended stream ends it only after a second probe, at least
 //! [`Config::confirm`] later, agrees, since YouTube has served a live page well after an end.
+//! A stream that sends nothing for [`Config::give_up`] while no probe says live ends it too.
 
 use std::fs;
 use std::io;
@@ -46,6 +47,8 @@ pub struct Config {
     pub confirm: Duration,
     /// How often a part's file size is read.
     pub tick: Duration,
+    /// How long a recording goes on with nothing new received while no probe says live.
+    pub give_up: Duration,
 }
 
 impl Default for Config {
@@ -56,6 +59,7 @@ impl Default for Config {
             retries: [1, 5, 15, 30, 60].map(Duration::from_secs),
             confirm: Duration::from_secs(30),
             tick: Duration::from_secs(1),
+            give_up: Duration::from_secs(30 * 60),
         }
     }
 }
@@ -113,6 +117,8 @@ pub enum Ended {
     Finished,
     /// Told to stop, as when the app quits. The parts stay for the next run to resume.
     Stopped,
+    /// Nothing new arrived for [`Config::give_up`], and no probe said live.
+    Quiet,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -183,12 +189,20 @@ impl Control {
     }
 }
 
-/// What the last part with bytes received.
+/// What the parts so far received.
 struct Received {
-    /// Broadcast seconds where it ended, when its clock is known.
+    /// Broadcast seconds where the furthest part ended, when its clock is known.
     until: Option<f64>,
-    /// When its file last grew.
+    /// When a part's file last grew.
     growth: Timestamp,
+}
+
+/// One part that ended.
+struct Done {
+    record: Record,
+    bytes: u64,
+    /// When its file last grew.
+    growth: Option<Timestamp>,
 }
 
 /// Records `target` until it ends. Parts that an earlier run left in its folder count, so a
@@ -221,7 +235,9 @@ pub fn record(
             }
         });
     let mut airing = target.airing.clone();
+    // Reconnects in a row that brought nothing new, which space out the next ones.
     let mut quiet = 0;
+    let mut news = Instant::now();
     loop {
         let index = match &last {
             None => assume::first_index(airing.dvr),
@@ -231,27 +247,44 @@ pub fn record(
                 assume::backfill(behind, airing.segment)
             }
         };
-        let (record, bytes) = run_part(
+        let done = run_part(
             target, &airing, number, index, capture, control, config, observe,
         )?;
-        if bytes > 0 {
-            let at = record.broadcast_at();
-            if let (Some(from), Some(to)) = (last.as_ref().and_then(|r| r.until), at)
+        let mut advanced = false;
+        if done.bytes > 0 {
+            let before = last.as_ref().and_then(|received| received.until);
+            let after = until(&done.record);
+            if let (Some(from), Some(to)) = (before, done.record.broadcast_at())
                 && to > from + 0.5
             {
                 observe(Event::Gap { from, to });
             }
-            last = Some(Received {
-                until: until(&record),
-                growth: Timestamp::now(),
+            // A part that only repeats what an earlier one holds, as one cut short in an outage,
+            // brings nothing new. It stays, since parts are never thrown away.
+            advanced = match (before, after) {
+                (Some(before), Some(after)) => after > before + 1.0,
+                _ => true,
+            };
+            let growth = done.growth.unwrap_or_else(Timestamp::now);
+            last = Some(match last {
+                Some(received) if !advanced => Received {
+                    until: received.until,
+                    growth: received.growth.max(growth),
+                },
+                _ => Received {
+                    until: after,
+                    growth,
+                },
             });
             number += 1;
-            quiet = 0;
         }
         if let Some(ended) = control.ended() {
             return Ok(ended);
         }
-        if bytes == 0 {
+        if advanced {
+            quiet = 0;
+            news = Instant::now();
+        } else {
             let wait = config.retries[quiet.min(config.retries.len() - 1)];
             quiet += 1;
             if !control.wait(wait) {
@@ -263,6 +296,9 @@ pub fn record(
                 airing.start = now.start.or(airing.start);
                 airing.dvr = now.dvr.or(airing.dvr);
                 airing.segment = now.segment.or(airing.segment);
+            }
+            Decision::Reconnect(None) if news.elapsed() >= config.give_up => {
+                return Ok(Ended::Quiet);
             }
             Decision::Reconnect(None) => {}
             Decision::End(ended) => return Ok(ended),
@@ -313,8 +349,9 @@ fn until(record: &Record) -> Option<f64> {
     Some(record.broadcast_at()? + record.received?)
 }
 
-/// Runs one part to its end. Returns its record and its size. A part that wrote nothing is
-/// removed, so its number is used again.
+/// Runs one part to its end. A part that wrote nothing is removed, so its number is used again.
+/// Only a part that cannot begin its record fails: a later write of the record that fails
+/// leaves the last one, which the media outlives.
 #[expect(clippy::too_many_arguments, reason = "one part's whole context")]
 fn run_part(
     target: &Target,
@@ -325,7 +362,7 @@ fn run_part(
     control: &Control,
     config: &Config,
     observe: &mut dyn FnMut(Event<'_>),
-) -> io::Result<(Record, u64)> {
+) -> io::Result<Done> {
     let folder = &target.folder;
     let stem = part::stem(number);
     let mut record = Record {
@@ -339,7 +376,10 @@ fn run_part(
     // A part that wrote nothing took the folder with it when it was the only one.
     fs::create_dir_all(folder)?;
     part::write(folder, number, &record)?;
-    let finish = |record: &Record, end: PartEnd, observe: &mut dyn FnMut(Event<'_>)| {
+    let finish = |record: Record,
+                  end: PartEnd,
+                  growth: Option<Timestamp>,
+                  observe: &mut dyn FnMut(Event<'_>)| {
         let bytes = part::size(folder, number);
         if bytes == 0 {
             let empty = part::Part {
@@ -348,9 +388,10 @@ fn run_part(
                 media: part::media(folder, number),
                 size: 0,
             };
-            part::remove(folder, &empty)?;
+            // One left behind is used again by the next part, or removed by finalizing.
+            let _ = part::remove(folder, &empty);
         } else {
-            part::write(folder, number, record)?;
+            let _ = part::write(folder, number, &record);
         }
         observe(Event::Ended {
             part: number,
@@ -358,11 +399,15 @@ fn run_part(
             end,
             broadcast: record.broadcast_at().filter(|_| bytes > 0),
         });
-        Ok((record.clone(), bytes))
+        Ok(Done {
+            record,
+            bytes,
+            growth,
+        })
     };
     let mut running = match capture.start(&target.video, index, folder, &stem) {
         Ok(running) => running,
-        Err(_) => return finish(&record, PartEnd::Failed, observe),
+        Err(_) => return finish(record, PartEnd::Failed, None, observe),
     };
     observe(Event::Started {
         part: number,
@@ -372,6 +417,7 @@ fn run_part(
     let mut checked = Instant::now();
     let mut saved = Instant::now();
     let (mut bytes, mut growth) = (0, Instant::now());
+    let mut grew = None;
     let mut placed = false;
     let end = loop {
         if control.command() != Command::Run {
@@ -399,7 +445,7 @@ fn run_part(
             _ => false,
         };
         if learned || saved.elapsed() >= Duration::from_secs(10) {
-            part::write(folder, number, &record)?;
+            let _ = part::write(folder, number, &record);
             saved = Instant::now();
         }
         if !placed
@@ -415,6 +461,7 @@ fn run_part(
             if now > bytes {
                 bytes = now;
                 growth = Instant::now();
+                grew = Some(Timestamp::now());
             }
             if bytes == 0 && started.elapsed() >= config.first_output {
                 running.stop();
@@ -433,5 +480,5 @@ fn run_part(
     {
         observe(Event::Broadcast { part: number, at });
     }
-    finish(&record, end, observe)
+    finish(record, end, grew, observe)
 }

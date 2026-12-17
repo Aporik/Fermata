@@ -101,6 +101,14 @@ fn finalize_part(
         part::write(folder, part.number, &part.record).map_err(|error| error.to_string())?;
         remux(&ffmpeg, &media, staged.path(), kind)?;
         let length = duration(&ffprobe, staged.path())?;
+        // A read that failed partway, as on a drive that went away, can still exit cleanly.
+        if let Some(received) = part.record.received
+            && length + (received * 0.05).max(10.0) < received
+        {
+            return Err(format!(
+                "the remuxed part holds {length:.0} of the {received:.0} seconds received"
+            ));
+        }
         let span = part.record.broadcast_at().map(|broadcast| Span {
             at: 0.0,
             broadcast,
@@ -148,14 +156,18 @@ fn remux(ffmpeg: &Path, part: &Path, target: &Path, kind: MediaKind) -> Result<(
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
     let output = Process::output(command).map_err(|error| error.to_string())?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        let errors = String::from_utf8_lossy(&output.stderr);
-        Err(format!(
+    let errors = String::from_utf8_lossy(&output.stderr);
+    // ffmpeg exits cleanly after a read error, with what it read until then.
+    let broken = errors
+        .lines()
+        .find(|line| line.contains("Error during demuxing") || line.contains("I/O error"));
+    match (output.status.success(), broken) {
+        (true, None) => Ok(()),
+        (_, Some(line)) => Err(format!("ffmpeg could not read the whole part: {line}")),
+        (false, None) => Err(format!(
             "ffmpeg could not remux the part: {}",
             errors.lines().last().unwrap_or("no message")
-        ))
+        )),
     }
 }
 

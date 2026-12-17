@@ -170,7 +170,8 @@ impl Stream {
             while reader.read_line(&mut header).is_ok_and(|read| read > 2) {
                 header.clear();
             }
-            let path = request.split_whitespace().nth(1).unwrap_or("/").to_owned();
+            let target = request.split_whitespace().nth(1).unwrap_or("/");
+            let path = target.split('?').next().unwrap_or(target).to_owned();
             let mut state = self.lock();
             while state.mode == Mode::Hang {
                 state = self.changed.wait(state).unwrap();

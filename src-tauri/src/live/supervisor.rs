@@ -62,8 +62,8 @@ impl Recorder {
         }
     }
 
-    /// Looks at every open `record` job once, and probes the first one that is due. Returns
-    /// when to look again.
+    /// Looks at every open `record` job once, and probes the one that has been due longest.
+    /// Returns when to look again.
     fn step(
         self: &Arc<Self>,
         library: &Arc<Library>,
@@ -72,6 +72,7 @@ impl Recorder {
         let now = Timestamp::now();
         let jobs = live_jobs::open(&lock(&library.workspace))?;
         let mut wake: Option<Timestamp> = None;
+        let mut due: Option<(Timestamp, Job, Watch, bool)> = None;
         for job in jobs {
             let item = job.item;
             if self.is_stopping() {
@@ -85,7 +86,7 @@ impl Recorder {
                 continue;
             }
             if finish {
-                self.conclude(library, context, &job, &Outcome::Finished);
+                self.conclude_apart(library, context, &job, Outcome::Finished);
                 continue;
             }
             let parts = has_parts(library, item);
@@ -99,13 +100,19 @@ impl Recorder {
                 if parts && watch.found.is_none() {
                     watch.found = Some(now);
                 }
+                if broadcast.is_some() {
+                    watch.left = None;
+                } else if watch.left.is_none() {
+                    watch.left = Some(now);
+                }
                 watch.clone()
             };
             match plan::plan(&job, broadcast.as_ref(), parts, &watch, now) {
                 Plan::Probe(at) if at <= now => {
-                    self.probe(library, context, &job, &watch, parts);
-                    // Probing took a pacer slot, so everything is looked at again.
-                    return Ok(Some(Timestamp::now()));
+                    self.waiting(item, Some(at), watch.verdict);
+                    if due.as_ref().is_none_or(|(first, ..)| at < *first) {
+                        due = Some((at, job, watch, parts));
+                    }
                 }
                 Plan::Probe(at) => {
                     wake = Some(wake.map_or(at, |wake| wake.min(at)));
@@ -113,12 +120,40 @@ impl Recorder {
                 }
                 Plan::Wait => self.waiting(item, None, watch.verdict),
                 Plan::Finish => {
-                    self.conclude(library, context, &job, &Outcome::Ended(RecordingEnd::Ended))
+                    self.conclude_apart(library, context, &job, Outcome::Ended(RecordingEnd::Ended))
                 }
-                Plan::Miss(miss) => self.conclude(library, context, &job, &Outcome::Missed(miss)),
+                Plan::Miss(miss) => {
+                    self.conclude_apart(library, context, &job, Outcome::Missed(miss));
+                }
             }
         }
+        if let Some((_, job, watch, parts)) = due {
+            self.probe(library, context, &job, &watch, parts);
+            // Probing took a pacer slot, so everything is looked at again.
+            return Ok(Some(Timestamp::now()));
+        }
         Ok(wake)
+    }
+
+    /// Concludes a job that no recording holds on a thread of its own, since finalizing its
+    /// parts can take minutes.
+    fn conclude_apart(
+        self: &Arc<Self>,
+        library: &Arc<Library>,
+        context: &Arc<Context>,
+        job: &Job,
+        outcome: Outcome,
+    ) {
+        let (recorder, library, context, job) =
+            (self.clone(), library.clone(), context.clone(), job.clone());
+        let item = job.item;
+        let mut state = lock(&self.state);
+        if self.is_stopping() {
+            return;
+        }
+        let thread = thread::spawn(move || recorder.conclude(&library, &context, &job, &outcome));
+        let control = Arc::new(Control::default());
+        state.active.insert(item, Active { control, thread });
     }
 
     fn waiting(&self, item: ItemId, next: Option<Timestamp>, said: Option<LiveVerdict>) {
@@ -142,16 +177,13 @@ impl Recorder {
     ) {
         let item = job.item;
         let Some(stream) = Stream::of(library, item) else {
-            self.conclude(
-                library,
-                context,
-                job,
-                &Outcome::Failed("the item has no YouTube video".into()),
-            );
+            let failed = Outcome::Failed("the item has no YouTube video".into());
+            self.conclude_apart(library, context, job, failed);
             return;
         };
         let due = Timestamp::now();
-        let stopped = || self.is_stopping();
+        // A cancel while the probe waits for a slot ends the wait, and the next step the job.
+        let stopped = || self.is_stopping() || lock(&self.state).finish.contains(&item);
         let Some(probed) = context
             .prober
             .probe(&stream.video, watch.signed_in, &stopped)
@@ -172,9 +204,12 @@ impl Recorder {
         match plan::after(&probed.status, watch.verdict, parts) {
             After::Record(airing) => self.begin(library, context, job, stream, airing, signed_in),
             After::Finish => {
-                self.conclude(library, context, job, &Outcome::Ended(RecordingEnd::Ended))
+                let ended = Outcome::Ended(RecordingEnd::Ended);
+                self.conclude_apart(library, context, job, ended);
             }
-            After::Miss(miss) => self.conclude(library, context, job, &Outcome::Missed(miss)),
+            After::Miss(miss) => {
+                self.conclude_apart(library, context, job, Outcome::Missed(miss));
+            }
             After::Again => {}
         }
     }
@@ -260,6 +295,10 @@ impl Recorder {
             control.stop();
             let _ = thread.join();
             return;
+        }
+        // The person cancelled while the probe ran.
+        if state.finish.remove(&item) {
+            control.finish();
         }
         state.active.insert(item, Active { control, thread });
     }

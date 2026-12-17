@@ -5,7 +5,8 @@
 //! probe says live. A recording thread holds yt-dlp's updates back, records the stream and its
 //! chat, finalizes the parts into versions, ends the job, and queues the item's `promote` job,
 //! which P21b runs. Quitting stops every recording and leaves its parts for the next launch,
-//! whose supervisor resumes them.
+//! whose supervisor resumes them. A storage error puts the job back to waiting instead, and the
+//! supervisor resumes it once the stream is probed again.
 
 mod dto;
 mod plan;
@@ -16,7 +17,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fermata_core::archive::ItemId;
 use fermata_core::live::Control;
@@ -57,6 +58,8 @@ struct Shared {
     active: HashMap<ItemId, Active>,
     /// Items whose recording the person asked to end.
     finish: HashSet<ItemId>,
+    /// Items whose parts are being finalized, which quitting does not wait for.
+    finalizing: HashSet<ItemId>,
     /// The last state of each open job.
     states: HashMap<ItemId, RecordingStateDto>,
 }
@@ -81,24 +84,27 @@ impl Recorder {
     }
 
     /// Stops every recording and the supervisor, and waits for them. The parts stay for the
-    /// next launch, and so do the jobs.
+    /// next launch, and so do the jobs. A finalizing thread is left to the exit, which the next
+    /// launch recovers from as from a crash.
     #[cfg_attr(test, expect(dead_code, reason = "only the app calls it"))]
     pub fn stop(&self) {
         self.stopping.store(true, Ordering::Relaxed);
-        let active: Vec<Active> = {
+        let active: Vec<(ItemId, Active)> = {
             let mut state = lock(&self.state);
             state.generation += 1;
             self.changed.notify_all();
-            state.active.drain().map(|(_, active)| active).collect()
+            state.active.drain().collect()
         };
-        for active in &active {
+        for (_, active) in &active {
             active.control.stop();
         }
         if let Some(supervisor) = lock(&self.supervisor).take() {
             let _ = supervisor.join();
         }
-        for active in active {
-            let _ = active.thread.join();
+        for (item, active) in active {
+            if !lock(&self.state).finalizing.contains(&item) {
+                let _ = active.thread.join();
+            }
         }
     }
 
@@ -128,22 +134,23 @@ impl Recorder {
         self.stopping.load(Ordering::Relaxed)
     }
 
-    /// Waits until `until` or until something changes after `seen`.
+    /// Waits until `until`, at most [`LONGEST_WAIT`], or until something changes after `seen`.
     fn wait(&self, seen: u64, until: Option<Timestamp>) {
+        let wait = until.map_or(LONGEST_WAIT, |until| {
+            Duration::try_from(Timestamp::now().duration_until(until))
+                .unwrap_or_default()
+                .min(LONGEST_WAIT)
+        });
+        let deadline = Instant::now() + wait;
         let mut state = lock(&self.state);
         while state.generation == seen && !self.is_stopping() {
-            let timeout = match until {
-                None => LONGEST_WAIT,
-                Some(until) => match Timestamp::now().duration_until(until) {
-                    left if left.is_positive() => Duration::try_from(left)
-                        .unwrap_or_default()
-                        .min(LONGEST_WAIT),
-                    _ => return,
-                },
-            };
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return;
+            }
             state = self
                 .changed
-                .wait_timeout(state, timeout)
+                .wait_timeout(state, left)
                 .expect("mutex poisoned")
                 .0;
         }

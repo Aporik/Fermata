@@ -230,7 +230,12 @@ pub fn preview(
     let mut queueable = Vec::new();
     for entry in &entries {
         let id = entry.record.id();
-        if entry.record.versions().is_empty() && workspace.job(id, Purpose::Media)?.is_none() {
+        // A recording or its promotion already gets the item its media.
+        let mut queued = false;
+        for purpose in [Purpose::Media, Purpose::Record, Purpose::Promote] {
+            queued |= workspace.job(id, purpose)?.is_some();
+        }
+        if entry.record.versions().is_empty() && !queued {
             queueable.push(id);
         }
     }

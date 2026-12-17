@@ -54,6 +54,7 @@ Waits for nothing. Owns [`tools/live-study/`](../tools/live-study/README.md) and
 Assumed until measured. P18 built the recorder before the study ran. [`live/assume.rs`](../crates/fermata-core/src/live/assume.rs) holds each assumption, so a measurement that overturns one changes that file and its tests.
 
 - Transport: yt-dlp over HLS with `--hls-use-mpegts`, `--match-filters live_status=is_live`, `--no-wait-for-video`, and `--downloader-args "ffmpeg_i:-live_start_index <n>"`. Never DASH `--live-from-start`, which lost fragments to 403s in OshiArchive.
+- Format: one HLS format that carries video and audio together (`b`, or `b` within the height limit, falling back to `w`), so each part is one MPEG-TS file. Two formats would make yt-dlp merge them into a container that a kill leaves unreadable.
 - Start: with DVR on, index 0, the broadcast's start. With DVR off, the live edge (-3), and the post-live replay or the VOD supplies the missing start.
 - Clock: the HLS media sequence is 0 at the stream's actual start, and broadcast time is sequence × the segment length that the watch page's `targetDurationSec` gives. Without a sequence a part falls back to ffmpeg's `start:`, then to the wall clock. A reconnect counts back by 1-second segments when the length is unknown, so parts overlap rather than leave holes.
 - Reconnects: one on the same video ID is a new part with its own span. A new video ID is a separate item.

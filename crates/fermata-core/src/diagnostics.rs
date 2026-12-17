@@ -531,6 +531,8 @@ pub enum RecordingEnd {
     Stopped,
     /// The capture broke, as when yt-dlp is missing.
     Failed,
+    /// Nothing new arrived for half an hour, and no probe said live.
+    Quiet,
 }
 
 impl From<live::Ended> for RecordingEnd {
@@ -542,6 +544,7 @@ impl From<live::Ended> for RecordingEnd {
             live::Ended::Gone { private: false } => Self::Deleted,
             live::Ended::Finished => Self::Finished,
             live::Ended::Stopped => Self::Stopped,
+            live::Ended::Quiet => Self::Quiet,
         }
     }
 }
@@ -557,6 +560,7 @@ impl RecordingEnd {
             Self::Finished => "finished",
             Self::Stopped => "stopped",
             Self::Failed => "failed",
+            Self::Quiet => "quiet",
         }
     }
 }
