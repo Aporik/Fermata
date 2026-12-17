@@ -947,6 +947,28 @@ fn a_job_that_ended_without_ffmpeg_is_resumed() {
 }
 
 #[test]
+fn a_handed_off_job_that_ended_without_ffmpeg_is_resumed() {
+    let fixture = Fixture::handed_off(&[Take(0.0, 320.0)]);
+    let mut workspace = lock(&fixture.workspace);
+    let mut job = queue::hand_off(
+        &mut workspace,
+        fixture.item,
+        queue::Origin::Promotion,
+        fixture.ended,
+    )
+    .unwrap();
+    job.state = queue::State::Ended;
+    job.failure = Some(queue::Failure::Unsupported);
+    job.reason = Some(FailureReason::MissingTool);
+    workspace.put_job(&mut job).unwrap();
+    let resumed = crate::promotion::resume(&mut workspace, fixture.after(1)).unwrap();
+    assert_eq!(resumed.len(), 1);
+    drop(workspace);
+    assert_eq!(fixture.run(), queue::Outcome::Done);
+    assert!(fixture.progress().probe.is_some());
+}
+
+#[test]
 fn an_excerpt_map_says_where_its_sound_is() {
     let dir = tempfile::tempdir().unwrap();
     let broadcast = render(SHOW);

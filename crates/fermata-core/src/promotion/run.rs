@@ -242,10 +242,11 @@ pub fn settle_now(workspace: &mut Workspace, item: ItemId, now: Timestamp) -> Re
 }
 
 /// Queues each unsettled promotion with work left whose job is done, as when work arrived just as
-/// its job finished, or ended because ffmpeg was missing. Any other ended job stays ended, and a
-/// cancelled one too unless settling now asked for it.
+/// its job finished. An ended job stays ended, and a cancelled one too unless settling now asked
+/// for it, except a job that ended because ffmpeg was missing, whether or not its promotion began.
+/// No signal says ffmpeg came back, so those are queued at each call.
 pub fn resume(workspace: &mut Workspace, now: Timestamp) -> Result<Vec<Job>> {
-    let mut queued = Vec::new();
+    let mut items = Vec::new();
     for progress in workspace.promotions()? {
         let work =
             progress.pending.is_some() || progress.save.is_some() || progress.settle.is_some();
@@ -256,20 +257,26 @@ pub fn resume(workspace: &mut Workspace, now: Timestamp) -> Result<Vec<Job>> {
             None => true,
             Some(job) => match job.state {
                 queue::State::Done => true,
-                // Checked again at each sweep, as no signal says ffmpeg came back.
-                queue::State::Ended => job.reason == Some(FailureReason::MissingTool),
                 queue::State::Cancelled => progress.settle == Some(SettleReason::Requested),
                 _ => false,
             },
         };
         if finished {
-            queued.push(queue::promote(
-                workspace,
-                progress.item,
-                Purpose::Promote,
-                now,
-            )?);
+            items.push(progress.item);
         }
+    }
+    for job in workspace.jobs_in(&[queue::State::Ended])? {
+        let missing = job.purpose == Purpose::Promote
+            && job.reason == Some(FailureReason::MissingTool)
+            && !items.contains(&job.item);
+        let settled = (workspace.promotion(job.item)?).is_some_and(|p| p.settled.is_some());
+        if missing && !settled {
+            items.push(job.item);
+        }
+    }
+    let mut queued = Vec::new();
+    for item in items {
+        queued.push(queue::promote(workspace, item, Purpose::Promote, now)?);
     }
     Ok(queued)
 }
