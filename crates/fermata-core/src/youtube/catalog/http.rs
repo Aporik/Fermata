@@ -1,15 +1,14 @@
 use serde_json::json;
 use ureq::Agent;
 
-use super::{Feed, NotFound, Request, Tab, Throttled, Transport, TransportError};
+use super::{Feed, NotFound, NotSignedIn, Request, Tab, Throttled, Transport, TransportError};
 use crate::youtube::account::check;
-use crate::youtube::http::{CLIENT, CLIENT_VERSION, agent};
+use crate::youtube::http::{BROWSE, CLIENT, CLIENT_VERSION, agent};
 
 const FEED: &str = "https://www.youtube.com/feeds/videos.xml";
-const BROWSE: &str = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false";
 
-/// Sends requests to YouTube without an API key. Only the account check sends cookies, which it
-/// adds itself.
+/// Sends requests to YouTube without an API key. Only the account's own requests send cookies,
+/// which they add themselves, so the members listing never goes through here.
 ///
 /// Uses the operating system's TLS and certificate store, so a proxy that the system trusts works.
 pub struct Http {
@@ -60,6 +59,9 @@ impl Transport for Http {
                     "continuation": token.as_str()
                 }),
             ),
+            Request::Members { .. } | Request::MembersNext { .. } => {
+                return Err(NotSignedIn.into());
+            }
         };
         let response = match response {
             Err(ureq::Error::StatusCode(code @ (403 | 429))) => return Err(Throttled(code).into()),

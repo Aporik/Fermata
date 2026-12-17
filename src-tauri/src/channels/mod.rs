@@ -1,6 +1,6 @@
 mod refresh;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 pub mod thumbnail;
 
 use std::sync::Arc;

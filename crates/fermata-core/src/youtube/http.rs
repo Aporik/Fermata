@@ -8,6 +8,7 @@ use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 /// The InnerTube client that every request names.
 pub(crate) const CLIENT: &str = "WEB";
 pub(crate) const CLIENT_VERSION: &str = "2.20261210.10.00";
+pub(crate) const BROWSE: &str = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false";
 
 /// An agent that uses the operating system's TLS and certificate store, so a proxy that the
 /// system trusts works.

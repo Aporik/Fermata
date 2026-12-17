@@ -2,7 +2,8 @@
 //!
 //! One thread steps the [`Monitor`] while automation is on, which also lets channel rules queue
 //! new items. Another runs queued jobs one at a time whether automation is on or not. Both share
-//! one backoff, the anonymous context's.
+//! the anonymous InnerTube context's backoff. The monitor keeps the RSS context's, and
+//! [`SignedIn`] holds the signed-in context's.
 
 mod notice;
 
@@ -18,6 +19,7 @@ use fermata_core::monitor::{Mode, Monitor};
 use fermata_core::queue::{self, Outcome};
 use fermata_core::youtube::Backoff;
 use fermata_core::youtube::catalog::Http;
+use fermata_core::youtube::catalog::members::SignedIn;
 use fermata_core::youtube::download::FailureReason;
 use jiff::{SignedDuration, Timestamp};
 use tauri::{AppHandle, Manager, State};
@@ -75,10 +77,11 @@ impl Background {
         });
         let runtime = app.state::<Arc<ChannelRuntime>>().inner().clone();
         let downloads = app.state::<Arc<Downloads>>().inner().clone();
+        let signed_in = app.state::<Arc<SignedIn>>().inner().clone();
         let monitor = background.clone();
         let queued = downloads.clone();
         let handle = app.clone();
-        thread::spawn(move || monitor.poll(&handle, &runtime, &queued));
+        thread::spawn(move || monitor.poll(&handle, &runtime, &queued, &signed_in));
         let yt_dlp = app.state::<Arc<YtDlp>>().inner().clone();
         let account = app.state::<Arc<Account>>().inner().clone();
         let jobs = background.clone();
@@ -169,7 +172,13 @@ impl Background {
         (state, generation)
     }
 
-    fn poll(&self, app: &AppHandle, runtime: &Arc<ChannelRuntime>, downloads: &Downloads) {
+    fn poll(
+        &self,
+        app: &AppHandle,
+        runtime: &Arc<ChannelRuntime>,
+        downloads: &Downloads,
+        signed_in: &SignedIn,
+    ) {
         let mut transport = Http::default();
         let mut monitor: Option<Monitor> = None;
         let mut planned: Option<Timestamp> = None;
@@ -205,11 +214,11 @@ impl Background {
                 &library.archive,
                 &library.workspace,
                 &self.backoff,
+                signed_in,
                 |id| runtime.claim(&library, id),
             );
             if let Some(ran) = &stepped.ran {
-                let backoff = lock(&self.backoff).until(now);
-                diagnostics::polled(ran, stepped.error.as_ref(), mode, now, backoff);
+                diagnostics::polled(ran, stepped.error.as_ref(), mode, now);
             }
             if let Some(ran) = stepped.ran {
                 self.requests.fetch_add(1, Ordering::Relaxed);

@@ -1,0 +1,34 @@
+{
+  "responseContext": {"mainAppWebResponseContext": {"loggedOut": false}},
+  "header": {"playlistHeaderRenderer": {
+    "title": {"simpleText": "Members-only videos"},
+    "numVideosText": {"runs": [{"text": "1,234"}, {"text": " videos"}]}
+  }},
+  "alerts": [{"alertRenderer": {"type": "INFO", "text": {"runs": [{"text": "Unavailable videos are hidden"}]}}}],
+  "contents": {"twoColumnBrowseResultsRenderer": {"tabs": [{"tabRenderer": {
+    "selected": true,
+    "content": {"sectionListRenderer": {"contents": [{"itemSectionRenderer": {"contents": [
+      {"playlistVideoListRenderer": {"contents": [
+        {"playlistVideoRenderer": {
+          "videoId": "mem-recent1",
+          "title": {"runs": [{"text": "Members & friends"}]},
+          "lengthSeconds": "754",
+          "thumbnail": {"thumbnails": [
+            {"url": "https://i.ytimg.com/vi/mem-recent1/hqdefault.jpg?sqp=abc", "width": 168},
+            {"url": "https://i9.ytimg.com/vi/mem-recent1/hqdefault.jpg?sqp=def", "width": 336}
+          ]},
+          "videoInfo": {"runs": [{"text": "1.2K views"}, {"text": " • "}, {"text": "2 weeks ago"}]}
+        }},
+        {"playlistVideoRenderer": {
+          "videoId": "mem-older2",
+          "title": {"simpleText": "Older members stream"},
+          "videoInfo": {"runs": [{"text": "300 views"}]}
+        }},
+        {"continuationItemRenderer": {"continuationEndpoint": {"commandExecutorCommand": {"commands": [
+          {"playlistVotingRefreshPopupCommand": {}},
+          {"continuationCommand": {"token": "members-page-2", "request": "CONTINUATION_REQUEST_TYPE_BROWSE"}}
+        ]}}}}
+      ]}}
+    ]}}]}}
+  }}]}}
+}

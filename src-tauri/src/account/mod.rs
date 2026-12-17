@@ -17,7 +17,7 @@ use std::time::{Duration, SystemTime};
 
 use fermata_core::diagnostics::{App, Event};
 use fermata_core::queue;
-use fermata_core::youtube::account::{Jar, MAX_FILE};
+use fermata_core::youtube::account::{Answer, Innertube, Jar, MAX_FILE};
 use fermata_core::youtube::catalog::Http;
 use serde::Serialize;
 use specta::Type;
@@ -100,6 +100,17 @@ impl queue::Account for Account {
     }
 }
 
+/// Lets the members listing send requests as the chosen channel.
+impl Innertube for Account {
+    fn signed_in(&self) -> bool {
+        self.owner.signed_in()
+    }
+
+    fn browse(&self, body: serde_json::Value) -> Answer {
+        self.owner.browse(body)
+    }
+}
+
 impl Account {
     fn dto(&self) -> AccountDto {
         let (status, source) = self.owner.snapshot();
@@ -120,7 +131,7 @@ fn dto(status: Status, source: Option<SourceKind>) -> AccountDto {
 /// Starts the session owner and its worker, which refreshes a stored session at launch, then
 /// keeps it alive and refreshes it after the system resumes.
 #[cfg_attr(test, expect(dead_code, reason = "only the app starts the account"))]
-pub fn start(app: &AppHandle, folder: PathBuf) {
+pub fn start(app: &AppHandle, folder: PathBuf) -> Arc<Account> {
     let store = store::Folder::new(folder);
     let listeners: Arc<Mutex<Vec<Events<AccountDto>>>> = Arc::default();
     let notify = Arc::clone(&listeners);
@@ -144,8 +155,9 @@ pub fn start(app: &AppHandle, folder: PathBuf) {
     );
     let account = Arc::new(Account { owner, listeners });
     app.manage(Arc::clone(&account));
+    let worker = Arc::clone(&account);
     thread::spawn(move || {
-        account.owner.start();
+        worker.owner.start();
         loop {
             let since = SystemTime::now();
             #[expect(clippy::disallowed_methods, reason = "a periodic timer, not a wait")]
@@ -160,9 +172,10 @@ pub fn start(app: &AppHandle, folder: PathBuf) {
                     seconds: late.as_secs(),
                 }));
             }
-            account.owner.tick(since, TICK);
+            worker.owner.tick(since, TICK);
         }
     });
+    account
 }
 
 #[tauri::command]

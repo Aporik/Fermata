@@ -1,12 +1,15 @@
-//! Lists a YouTube channel's public items and keeps each one as a metadata-only Archive item.
+//! Lists a YouTube channel's items and keeps each one as a metadata-only Archive item.
 //!
 //! A scan reads the public and members RSS feeds, then pages through the Videos, Shorts, and Live
 //! tabs. Each page is saved before the next request, and nothing about the scan itself is stored.
-//! A later scan starts again from the feeds.
+//! A later scan starts again from the feeds. The signed-in [`members`] listing pages through every
+//! members-only upload.
 
 mod browse;
 mod http;
+pub mod members;
 mod merge;
+mod playlist;
 mod rss;
 #[cfg(test)]
 mod tests;
@@ -28,9 +31,25 @@ pub type TransportError = Box<dyn std::error::Error + Send + Sync>;
 /// Every request a scan can make. None of them asks for one video's details or statistics.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Request {
-    Rss { channel: String, feed: Feed },
-    BrowseFirst { channel: String, tab: Tab },
-    BrowseNext { token: Token },
+    Rss {
+        channel: String,
+        feed: Feed,
+    },
+    BrowseFirst {
+        channel: String,
+        tab: Tab,
+    },
+    BrowseNext {
+        token: Token,
+    },
+    /// The first page of the playlist `VLUUMO<id without UC>`, signed in.
+    Members {
+        channel: String,
+    },
+    /// The next page of that playlist, signed in.
+    MembersNext {
+        token: Token,
+    },
 }
 
 impl Request {
@@ -46,6 +65,7 @@ impl Request {
             } => "rss_members",
             Self::BrowseFirst { .. } => "browse-first",
             Self::BrowseNext { .. } => "browse-next",
+            Self::Members { .. } | Self::MembersNext { .. } => "members_scan",
         }
     }
 }
@@ -110,6 +130,8 @@ pub enum Broadcast {
 struct Listing {
     observations: Vec<Observation>,
     next: Option<Token>,
+    /// How many videos a playlist's first page says it holds.
+    total: Option<usize>,
 }
 
 /// What one response added to the Archive.
@@ -146,7 +168,8 @@ pub struct Sighted {
     pub recorded: Recorded,
 }
 
-/// YouTube refused a request with HTTP 429 or 403, which a bot check also answers.
+/// YouTube refused a request with HTTP 429 or 403, which a bot check also answers. A signed-in
+/// request whose bot check came with HTTP 200 holds 200.
 #[derive(Debug, thiserror::Error)]
 #[error("YouTube limited requests (HTTP {0})")]
 pub struct Throttled(pub u16);
@@ -155,6 +178,11 @@ pub struct Throttled(pub u16);
 #[derive(Debug, thiserror::Error)]
 #[error("YouTube found nothing (HTTP 404)")]
 pub struct NotFound;
+
+/// No session may sign the request, or YouTube did not accept the one that did.
+#[derive(Debug, thiserror::Error)]
+#[error("not signed in")]
+pub struct NotSignedIn;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -209,6 +237,7 @@ impl Error {
 #[derive(Clone, Debug)]
 enum State {
     Rss(Feed),
+    Members(Playlist),
     BrowseFirst {
         tab: Tab,
     },
@@ -230,6 +259,8 @@ pub enum ScanMode {
     Feed(Feed),
     /// Only the first page of the Live tab.
     Live,
+    /// Every page of the signed-in members listing.
+    Members,
 }
 
 #[derive(Debug)]
@@ -314,8 +345,17 @@ impl Scan {
                 ScanMode::Live => State::BrowseFirst { tab: Tab::Live },
                 ScanMode::Full | ScanMode::Recent => State::Rss(Feed::Uploads),
                 ScanMode::Feed(feed) => State::Rss(feed),
+                ScanMode::Members => State::Members(Playlist::default()),
             }),
         }
+    }
+
+    /// Skips the feeds of a full or recent scan, for the monitor, whose polls read them.
+    pub fn without_feeds(mut self) -> Self {
+        if matches!(self.target.mode, ScanMode::Full | ScanMode::Recent) {
+            self.state = Some(State::BrowseFirst { tab: Tab::Videos });
+        }
+        self
     }
 
     /// Sends the next request and saves what it listed. Returns `None` once the scan has ended.
@@ -359,6 +399,14 @@ impl Scan {
             State::BrowseNext { token, .. } => Request::BrowseNext {
                 token: token.clone(),
             },
+            State::Members(playlist) => match &playlist.token {
+                None => Request::Members {
+                    channel: self.target.source.id.clone(),
+                },
+                Some(token) => Request::MembersNext {
+                    token: token.clone(),
+                },
+            },
         };
         self.target.channel(archive)?;
         Ok(Some(PreparedStep {
@@ -398,6 +446,17 @@ impl FetchedStep {
                     (_, Feed::Uploads) => Some(State::Rss(Feed::Members)),
                     (_, Feed::Members) => Some(State::BrowseFirst { tab: Tab::Videos }),
                 };
+                return Ok((page, Scan { target, state }));
+            }
+            State::Members(playlist) => {
+                let page = target.save(&listing.observations, false, archive, workspace)?;
+                let state = playlist
+                    .after(listing)
+                    .map_err(|reason| Error::Response {
+                        request,
+                        reason: reason.into(),
+                    })?
+                    .map(State::Members);
                 return Ok((page, Scan { target, state }));
             }
             State::BrowseFirst { tab } => (
@@ -532,6 +591,46 @@ impl Target {
     }
 }
 
+/// How far the members listing got.
+#[derive(Clone, Default, Debug)]
+struct Playlist {
+    /// `None` before the first page.
+    token: Option<Token>,
+    /// Entries the first page listed.
+    first: usize,
+    listed: usize,
+    total: Option<usize>,
+    seen_tokens: HashSet<String>,
+}
+
+impl Playlist {
+    /// The state after a page that showed `listing`, or `None` once the playlist ended. A page
+    /// after the first that lists nothing ends it only when the first page was short or the
+    /// count reached the playlist's total, so a cut-off listing never looks complete.
+    fn after(mut self, listing: Listing) -> Result<Option<Self>, &'static str> {
+        let first = self.token.is_none();
+        if first {
+            self.first = listing.observations.len();
+            self.total = listing.total;
+        }
+        self.listed += listing.observations.len();
+        match listing.next {
+            Some(token) if !listing.observations.is_empty() => {
+                if !self.seen_tokens.insert(token.0.clone()) {
+                    return Err("repeated continuation token");
+                }
+                self.token = Some(token);
+                Ok(Some(self))
+            }
+            _ if first || !listing.observations.is_empty() => Ok(None),
+            _ if self.first < playlist::PAGE || self.total.is_some_and(|t| self.listed >= t) => {
+                Ok(None)
+            }
+            _ => Err("the playlist ended before its count"),
+        }
+    }
+}
+
 /// Recompute against the pre-scan list so page boundaries never change anchors.
 #[derive(Clone, Default, Debug)]
 struct Prefix {
@@ -596,6 +695,8 @@ fn fetch(
         Request::Rss { .. } => rss::parse(&body, seen),
         Request::BrowseFirst { tab, .. } => browse::first(&body, *tab, seen),
         Request::BrowseNext { .. } => browse::next(&body, seen),
+        Request::Members { .. } => playlist::first(&body, seen),
+        Request::MembersNext { .. } => playlist::next(&body, seen),
     };
     parsed.map_err(|reason| Error::Response {
         request: request.clone(),
