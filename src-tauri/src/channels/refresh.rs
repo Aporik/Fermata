@@ -367,9 +367,9 @@ impl Worker {
                 Ok(())
             });
         // A full scan, as at registration, lists members-only uploads even when a tab failed,
-        // and so does any scan whose members feed failed. A listing that fails leaves the scan
-        // as it ended.
-        if full || members_failed {
+        // and so does any scan whose members feed failed, unless the Archive went away. A
+        // listing that fails leaves the scan as it ended.
+        if (full || members_failed) && library.connected() {
             list_members(
                 &self.runtime.signed_in,
                 library,

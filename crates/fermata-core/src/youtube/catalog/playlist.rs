@@ -22,6 +22,14 @@ pub(super) fn first(body: &str, seen: Timestamp) -> Result<Listing, String> {
         Some(list) => listing(array(list.get("contents")), seen)?,
         None => Listing::default(),
     };
+    // The lockup layout may keep the continuation beside the item section.
+    if listing.next.is_none()
+        && let Some(token) = find("continuationItemRenderer", contents)
+            .and_then(|continuation| find("continuationCommand", continuation))
+            .and_then(|command| command["token"].as_str())
+    {
+        listing.next = Some(Token(token.to_owned()));
+    }
     if listing.observations.is_empty() && listing.next.is_none() {
         let refused = array(response.get("alerts")).iter().any(|alert| {
             ["alertRenderer", "alertWithButtonRenderer"]
@@ -264,6 +272,16 @@ mod tests {
             assert!(listing.absent, "{refused}");
             assert!(listing.observations.is_empty() && listing.next.is_none());
         }
+        let beside = section.replace(
+            r#"{"itemSectionRenderer""#,
+            r#"{"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand":
+                {"token": "members-page-2"}}}}, {"itemSectionRenderer""#,
+        );
+        let listing = first(&beside, seen()).unwrap();
+        assert_eq!(
+            listing.next.as_ref().map(Token::as_str),
+            Some("members-page-2")
+        );
         let empty = first(section, seen()).unwrap();
         assert!(!empty.absent && empty.observations.is_empty());
         for body in [
