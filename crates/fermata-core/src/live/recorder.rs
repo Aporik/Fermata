@@ -98,7 +98,8 @@ pub enum Event<'a> {
         end: PartEnd,
         broadcast: Option<f64>,
     },
-    /// Broadcast seconds that no part holds, between two parts.
+    /// Broadcast seconds that no part holds: between two parts, or before the first part when
+    /// its media sequence places it after the broadcast start.
     Gap {
         from: f64,
         to: f64,
@@ -217,23 +218,15 @@ pub fn record(
 ) -> io::Result<Ended> {
     let existing = part::list(&target.folder)?;
     let mut number = existing.last().map_or(1, |last| last.number + 1);
-    let mut last = existing
-        .iter()
-        .rev()
-        .find(|part| part.size > 0)
-        .map(|part| {
-            let growth = part
-                .media
-                .as_ref()
-                .and_then(|media| fs::metadata(media).ok())
-                .and_then(|metadata| metadata.modified().ok())
-                .and_then(|modified| Timestamp::try_from(modified).ok())
-                .unwrap_or_else(Timestamp::now);
-            Received {
-                until: until(&part.record),
-                growth,
-            }
-        });
+    let mut last = resumed(&existing);
+    // A relaunch reports again the start that the parts on disk miss.
+    if let Some(at) = (existing.iter())
+        .filter(|part| part.size > 0)
+        .filter_map(|part| missed_start(&part.record))
+        .reduce(f64::min)
+    {
+        observe(Event::Gap { from: 0.0, to: at });
+    }
     let mut airing = target.airing.clone();
     // Reconnects in a row that brought nothing new, which space out the next ones.
     let mut quiet = 0;
@@ -247,8 +240,9 @@ pub fn record(
                 assume::backfill(behind, airing.segment)
             }
         };
+        let first = last.is_none();
         let done = run_part(
-            target, &airing, number, index, capture, control, config, observe,
+            target, &airing, number, index, first, capture, control, config, observe,
         )?;
         let mut advanced = false;
         if done.bytes > 0 {
@@ -344,6 +338,41 @@ fn decide(
     }
 }
 
+/// What the parts that an earlier run left received: the furthest end among them, since the
+/// last part can be a repeat that a reconnect cut short.
+fn resumed(existing: &[part::Part]) -> Option<Received> {
+    let mut received: Option<Received> = None;
+    for part in existing.iter().filter(|part| part.size > 0) {
+        let growth = part
+            .media
+            .as_ref()
+            .and_then(|media| fs::metadata(media).ok())
+            .and_then(|metadata| metadata.modified().ok())
+            .and_then(|modified| Timestamp::try_from(modified).ok())
+            .unwrap_or_else(Timestamp::now);
+        let until = until(&part.record);
+        received = Some(match received {
+            Some(before) => Received {
+                until: match (before.until, until) {
+                    (Some(a), Some(b)) => Some(a.max(b)),
+                    (a, b) => a.or(b),
+                },
+                growth: before.growth.max(growth),
+            },
+            None => Received { until, growth },
+        });
+    }
+    received
+}
+
+/// Where a part starts after the broadcast did, when its media sequence says so. ffmpeg's
+/// `start:` and the wall clock are too rough to report a missed start.
+fn missed_start(record: &Record) -> Option<f64> {
+    let measured = record.first_sequence.is_some_and(|sequence| sequence > 0)
+        && record.segment.is_some_and(|segment| segment > 0.0);
+    record.broadcast_at().filter(|at| measured && *at > 0.5)
+}
+
 /// Broadcast seconds where a part's received media ends.
 fn until(record: &Record) -> Option<f64> {
     Some(record.broadcast_at()? + record.received?)
@@ -358,6 +387,7 @@ fn run_part(
     airing: &Airing,
     number: u32,
     index: i64,
+    first: bool,
     capture: &dyn Capture,
     control: &Control,
     config: &Config,
@@ -419,6 +449,14 @@ fn run_part(
     let (mut bytes, mut growth) = (0, Instant::now());
     let mut grew = None;
     let mut placed = false;
+    // The first part of a recording reports the start it misses as soon as it is placed, as one
+    // past a DVR window or at the live edge.
+    let place = |record: &Record, at: f64, observe: &mut dyn FnMut(Event<'_>)| {
+        observe(Event::Broadcast { part: number, at });
+        if first && let Some(to) = missed_start(record) {
+            observe(Event::Gap { from: 0.0, to });
+        }
+    };
     let end = loop {
         if control.command() != Command::Run {
             running.stop();
@@ -453,7 +491,7 @@ fn run_part(
             && let Some(at) = record.broadcast_at()
         {
             placed = true;
-            observe(Event::Broadcast { part: number, at });
+            place(&record, at, observe);
         }
         if checked.elapsed() >= config.tick {
             checked = Instant::now();
@@ -478,7 +516,53 @@ fn run_part(
             .broadcast_at()
             .filter(|_| part::size(folder, number) > 0)
     {
-        observe(Event::Broadcast { part: number, at });
+        place(&record, at, observe);
     }
     finish(record, end, grew, observe)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn part(dir: &std::path::Path, number: u32, sequence: u64, received: f64) -> part::Part {
+        let media = dir.join(format!("{number:03}.ts"));
+        fs::write(&media, b"ts").unwrap();
+        part::Part {
+            number,
+            record: Record {
+                video: "v".into(),
+                began: Some(Timestamp::now()),
+                segment: Some(2.0),
+                first_sequence: Some(sequence),
+                received: Some(received),
+                ..Record::default()
+            },
+            media: Some(media),
+            size: 2,
+        }
+    }
+
+    #[test]
+    fn a_relaunch_resumes_after_the_furthest_part_not_the_last() {
+        let dir = tempfile::tempdir().unwrap();
+        // Part 2 repeats the start of part 1, cut short by a second outage.
+        let mut parts = vec![part(dir.path(), 1, 0, 100.0), part(dir.path(), 2, 10, 20.0)];
+        assert_eq!(resumed(&parts).unwrap().until, Some(100.0));
+        // A part without a clock keeps the furthest end that one with a clock gave.
+        let mut unplaced = part(dir.path(), 3, 0, 5.0);
+        unplaced.record.began = None;
+        parts.push(unplaced);
+        assert_eq!(resumed(&parts).unwrap().until, Some(100.0));
+        assert!(resumed(&[]).is_none());
+        assert_eq!(missed_start(&parts[0].record), None);
+        assert_eq!(missed_start(&parts[1].record), Some(20.0));
+        // Without a segment length, ffmpeg's `start:` places it too roughly to report.
+        let rough = Record {
+            segment: None,
+            start: Some(1.6),
+            ..parts[1].record.clone()
+        };
+        assert_eq!(missed_start(&rough), None);
+    }
 }
