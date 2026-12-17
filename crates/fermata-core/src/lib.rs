@@ -9,6 +9,7 @@ pub mod index;
 pub mod library;
 pub mod monitor;
 mod process;
+pub mod promotion;
 pub mod queue;
 pub mod rules;
 pub mod youtube;

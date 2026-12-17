@@ -584,7 +584,7 @@ pub struct Span {
 }
 
 impl Span {
-    fn is_valid_map(map: &[Self]) -> bool {
+    pub(crate) fn is_valid_map(map: &[Self]) -> bool {
         let mut end = 0.0;
         map.iter().all(|span| {
             let valid = span.broadcast.is_finite()
