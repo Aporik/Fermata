@@ -291,14 +291,8 @@ impl Background {
                     let drops = library.drops();
                     let start = Timestamp::now();
                     let (outcome, used) = downloads.run(&library, yt_dlp, account, job)?;
-                    attempt = Some(Run {
-                        start,
-                        end: Timestamp::now(),
-                        yt_dlp: used.yt_dlp,
-                        cookies: used.cookies,
-                        bytes: used.bytes,
-                    });
-                    match outcome {
+                    let end = Timestamp::now();
+                    let outcome = match outcome {
                         Outcome::Cancelled if self.is_stopping() => None,
                         // yt-dlp or Fermata failing to write to a vanished Archive looks like
                         // any other failure, so a disconnection during the attempt explains it.
@@ -313,7 +307,16 @@ impl Background {
                             Some(Outcome::Interrupted)
                         }
                         outcome => Some(outcome),
-                    }
+                    }?;
+                    attempt = Some(Run {
+                        start,
+                        end,
+                        yt_dlp: used.yt_dlp,
+                        cookies: used.cookies,
+                        bytes: used.bytes,
+                        outcome: (&outcome).into(),
+                    });
+                    Some(outcome)
                 },
             );
             match next {

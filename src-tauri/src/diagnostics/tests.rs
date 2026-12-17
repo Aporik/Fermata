@@ -234,6 +234,7 @@ fn a_feed_poll_logs_publication_times_and_no_live_state() {
     let page = Page {
         observed: 15,
         sightings: vec![seen],
+        feed: true,
         ..Page::default()
     };
     let events = events::poll_events(

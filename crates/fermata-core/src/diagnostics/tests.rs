@@ -104,6 +104,7 @@ fn samples() -> Vec<Event> {
             yt_dlp: Some("2026.12.14".into()),
             cookies: true,
             bytes: 1024,
+            outcome: RunOutcome::Failed,
         }),
     };
     vec![
@@ -257,4 +258,44 @@ fn lines_read_back_as_written() {
         );
         assert_eq!(serde_json::from_str::<Line>(&text).unwrap(), line);
     }
+}
+
+#[test]
+fn only_a_failed_attempt_carries_the_jobs_failure() {
+    let job = queue::Job {
+        id: JobId(1),
+        item: id(2),
+        purpose: Purpose::Media,
+        quality: crate::youtube::download::Quality::Best,
+        origin: queue::Origin::User,
+        state: queue::State::Cancelled,
+        at: None,
+        round: 1,
+        attempts: 1,
+        first_failure: None,
+        ready_from: None,
+        failure: Some(Failure::Outdated),
+        reason: Some(FailureReason::Outdated),
+        detail: None,
+        session: None,
+        extra: false,
+    };
+    let event = |outcome| {
+        let run = Run {
+            start: at("01T00:00:00"),
+            end: at("01T00:01:00"),
+            yt_dlp: None,
+            cookies: false,
+            bytes: 0,
+            outcome,
+        };
+        let event = Job::new(JobEvent::Ran, &job, Some(run));
+        (event.failure, event.reason)
+    };
+    assert_eq!(event(RunOutcome::Cancelled), (None, None));
+    assert_eq!(event(RunOutcome::Interrupted), (None, None));
+    assert_eq!(
+        event(RunOutcome::Failed),
+        (Some(Failure::Outdated), Some(FailureReason::Outdated))
+    );
 }

@@ -87,8 +87,7 @@ pub(super) fn poll_events(
             .collect(),
         backoff_until,
     })];
-    // Only a tab listing shows broadcast state.
-    let tabs = source != Source::Rss;
+    let tabs = ran.page.as_ref().is_some_and(|page| !page.feed);
     events.extend(sightings.map(|seen| {
         let recorded = seen.recorded;
         let was_airing = recorded

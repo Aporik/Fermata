@@ -259,11 +259,38 @@ pub struct Run {
     pub cookies: bool,
     /// Bytes received, summed over the parts.
     pub bytes: u64,
+    pub outcome: RunOutcome,
+}
+
+/// How an attempt ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunOutcome {
+    Done,
+    Failed,
+    Cancelled,
+    /// Something outside the job stopped it, such as the Archive disconnecting.
+    Interrupted,
+}
+
+impl From<&queue::Outcome> for RunOutcome {
+    fn from(outcome: &queue::Outcome) -> Self {
+        match outcome {
+            queue::Outcome::Done => Self::Done,
+            queue::Outcome::Failed { .. } => Self::Failed,
+            queue::Outcome::Cancelled => Self::Cancelled,
+            queue::Outcome::Interrupted => Self::Interrupted,
+        }
+    }
 }
 
 impl Job {
-    /// The event for `job` as the queue holds it now.
+    /// The event for `job` as the queue holds it now. The failure of an earlier attempt stays on
+    /// a job that `run` cancelled or interrupted, so it is left out.
     pub fn new(event: JobEvent, job: &queue::Job, run: Option<Run>) -> Self {
+        let failed = run
+            .as_ref()
+            .is_none_or(|run| run.outcome == RunOutcome::Failed);
         let wait = match (job.state, job.failure) {
             (queue::State::Blocked, _) => Some(Wait::SignIn),
             (queue::State::Waiting, Some(queue::Failure::Limited)) => Some(Wait::Backoff),
@@ -281,8 +308,8 @@ impl Job {
             round: job.round,
             attempts: job.attempts,
             next: job.at,
-            failure: job.failure,
-            reason: job.reason,
+            failure: job.failure.filter(|_| failed),
+            reason: job.reason.filter(|_| failed),
             wait,
             run,
         }

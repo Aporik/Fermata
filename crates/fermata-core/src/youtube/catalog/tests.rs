@@ -168,10 +168,11 @@ impl Fixture {
     }
 }
 
-/// The counts of a page, without the video IDs it listed.
+/// The counts of a page, without the video IDs it listed or whether it was the feed.
 fn counts(page: Page) -> Page {
     Page {
         videos: Vec::new(),
+        feed: false,
         ..page
     }
 }

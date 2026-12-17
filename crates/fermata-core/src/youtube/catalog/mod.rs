@@ -131,6 +131,8 @@ pub struct Page {
     /// Items of a subscription that this response listed first, or whose class or broadcast
     /// state it changed, in listed order.
     pub sightings: Vec<Sighted>,
+    /// The response was the channel's feed, which shows no broadcast state.
+    pub feed: bool,
 }
 
 /// One item that a response listed for the first time, or whose class or broadcast state changed.
@@ -467,6 +469,7 @@ impl Target {
         let mut page = Page {
             observed: observations.len(),
             videos: observations.iter().map(|o| o.video.id.clone()).collect(),
+            feed: !tabs,
             ..Page::default()
         };
         let listing = workspace.listing(self.owner, &self.source)?;

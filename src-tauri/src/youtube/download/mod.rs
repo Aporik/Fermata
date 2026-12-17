@@ -498,7 +498,10 @@ async fn enqueue(
             Timestamp::now(),
         )
         .map_err(|error| error.to_string())?;
-        diagnostics::queued(&job);
+        // A running or blocked job comes back as it was.
+        if job.origin == Origin::User && job.state == JobState::Waiting {
+            diagnostics::queued(&job);
+        }
         downloads.ended(&library.workspace, job);
         background.wake();
         Ok(())
