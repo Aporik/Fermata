@@ -1,0 +1,178 @@
+//! What the P17 live capture study has not measured yet. Each assumption lives here alone, so a
+//! measurement that overturns one changes this file and its tests.
+//!
+//! - Transport: yt-dlp over HLS with `--hls-use-mpegts`, refusing anything but a live stream, and
+//!   ffmpeg's `-live_start_index` to choose the first segment. DASH `--live-from-start` is never
+//!   used, since OshiArchive saw it lose fragments to 403s.
+//! - Start: with DVR on, a recording starts at the playlist's first segment, the broadcast's
+//!   start. With DVR off, it starts at the live edge, and the missing start is left to the
+//!   post-live replay or the VOD.
+//! - Clock: the HLS media sequence is 0 at the stream's actual start, and each segment lasts the
+//!   playlist's target duration, so a segment starts at `sequence × target` broadcast seconds.
+//! - Reconnects: one on the same video ID is a new part with its own span. A new video ID is a
+//!   separate item, which the catalog already makes it.
+
+use jiff::Timestamp;
+
+/// ffmpeg's own default, three segments back from the end of the playlist.
+const LIVE_EDGE: i64 = -3;
+/// A reconnect starts this many seconds before the end of what was received.
+pub(super) const OVERLAP: f64 = 10.0;
+/// The segment length to count with when the probe did not give one. The shortest that YouTube
+/// serves, so a backfill reaches further back and overlaps rather than leaves a hole.
+pub(super) const SHORTEST_SEGMENT: f64 = 1.0;
+
+/// The yt-dlp arguments that choose the transport and the first segment of one part.
+pub(super) fn transport(index: i64) -> Vec<String> {
+    vec![
+        "--hls-use-mpegts".into(),
+        "--match-filters".into(),
+        "live_status=is_live".into(),
+        "--no-wait-for-video".into(),
+        "--downloader-args".into(),
+        format!("ffmpeg_i:-live_start_index {index}"),
+    ]
+}
+
+/// The playlist index of a recording's first part. `dvr` is `None` when the probe did not say.
+pub(super) fn first_index(dvr: Option<bool>) -> i64 {
+    if dvr == Some(false) { LIVE_EDGE } else { 0 }
+}
+
+/// The playlist index, counted back from its end, that a reconnect starts from when the stream
+/// is `behind` seconds past what was received.
+pub(super) fn backfill(behind: f64, segment: Option<f64>) -> i64 {
+    let segment = segment.filter(|s| *s > 0.0).unwrap_or(SHORTEST_SEGMENT);
+    let segments = ((behind.max(0.0) + OVERLAP) / segment).ceil();
+    #[expect(clippy::cast_possible_truncation, reason = "a playlist is far shorter")]
+    let segments = segments.min(1e9) as i64;
+    -segments.max(1)
+}
+
+/// How far the live edge is past the end of what a part received, in seconds. Takes the larger
+/// of the broadcast clock's answer and the time since the part last grew, so an error in either
+/// widens the overlap rather than leaves a hole.
+pub(super) fn behind(
+    received_until: Option<f64>,
+    stream_start: Option<Timestamp>,
+    last_growth: Timestamp,
+    now: Timestamp,
+) -> f64 {
+    let idle = seconds(last_growth, now);
+    match (received_until, stream_start) {
+        (Some(received), Some(start)) => idle.max(seconds(start, now) - received),
+        _ => idle,
+    }
+}
+
+/// Where a part's first segment falls on the broadcast clock, in seconds: its media sequence
+/// times the segment length, else ffmpeg's `start:` of the stream, else the wall clock since the
+/// stream's start.
+pub(super) fn broadcast_at(
+    first_sequence: Option<u64>,
+    segment: Option<f64>,
+    start: Option<f64>,
+    began: Timestamp,
+    stream_start: Option<Timestamp>,
+) -> Option<f64> {
+    #[expect(clippy::cast_precision_loss, reason = "sequences stay far below 2^52")]
+    let by_sequence = first_sequence
+        .zip(segment.filter(|s| *s > 0.0))
+        .map(|(sequence, segment)| sequence as f64 * segment);
+    by_sequence
+        .or(start.filter(|start| start.is_finite() && *start >= 0.0))
+        .or_else(|| stream_start.map(|stream| seconds(stream, began).max(0.0)))
+}
+
+/// The media sequence of a segment URL: YouTube's `/sq/<n>/`, or else the number that ends its
+/// file name. `None` for a playlist.
+pub(super) fn sequence(url: &str) -> Option<u64> {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    if let Some(at) = path.find("/sq/") {
+        let digits: String = path[at + 4..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        return digits.parse().ok();
+    }
+    if path.contains(".m3u8") {
+        return None;
+    }
+    let name = path.rsplit('/').next()?;
+    let stem = name.split('.').next()?;
+    let digits: String = stem
+        .chars()
+        .rev()
+        .take_while(char::is_ascii_digit)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    digits.parse().ok()
+}
+
+fn seconds(from: Timestamp, to: Timestamp) -> f64 {
+    from.duration_until(to).as_secs_f64()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(seconds: i64) -> Timestamp {
+        Timestamp::from_second(1_800_000_000 + seconds).unwrap()
+    }
+
+    #[test]
+    fn dvr_starts_at_the_broadcast_start_and_no_dvr_at_the_live_edge() {
+        assert_eq!(first_index(Some(true)), 0);
+        assert_eq!(first_index(None), 0);
+        assert_eq!(first_index(Some(false)), -3);
+        let args = transport(-12).join(" ");
+        assert!(args.contains("--hls-use-mpegts"));
+        assert!(args.contains("live_status=is_live"));
+        assert!(args.contains("ffmpeg_i:-live_start_index -12"));
+        assert!(!args.contains("live-from-start"));
+    }
+
+    #[test]
+    fn a_backfill_overlaps_what_was_received() {
+        // 30 seconds behind with 2-second segments: 20 segments back.
+        assert_eq!(backfill(30.0, Some(2.0)), -20);
+        // An unknown length counts 1-second segments, which reaches further back.
+        assert_eq!(backfill(30.0, None), -40);
+        assert_eq!(backfill(0.0, Some(5.0)), -2);
+        // A part that was catching up from the start is far behind the live edge.
+        let behind = behind(Some(100.0), Some(at(0)), at(595), at(600));
+        assert!((behind - 500.0).abs() < 1e-9);
+        // Without the clock, the time since the part last grew decides.
+        assert!((super::behind(None, None, at(570), at(600)) - 30.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_part_starts_at_its_sequence_on_the_broadcast_clock() {
+        assert_eq!(
+            broadcast_at(Some(361), Some(2.0), Some(723.9), at(900), Some(at(0))),
+            Some(722.0)
+        );
+        assert_eq!(
+            broadcast_at(None, Some(2.0), Some(723.9), at(900), None),
+            Some(723.9)
+        );
+        assert_eq!(
+            broadcast_at(None, None, None, at(900), Some(at(0))),
+            Some(900.0)
+        );
+        assert_eq!(broadcast_at(None, None, None, at(900), None), None);
+    }
+
+    #[test]
+    fn sequences_come_from_youtube_and_plain_segment_urls() {
+        let youtube = "https://rr1---sn-x.googlevideo.com/videoplayback/id/abc.1/itag/301/\
+            source/yt_live_broadcast/sq/12345/goap/clen%3D1/file/seg.ts";
+        assert_eq!(sequence(youtube), Some(12345));
+        assert_eq!(sequence("http://127.0.0.1:9/live/seg-0042.ts"), Some(42));
+        assert_eq!(sequence("http://127.0.0.1:9/live/index.m3u8"), None);
+        assert_eq!(sequence("http://127.0.0.1:9/live/init.mp4"), None);
+    }
+}

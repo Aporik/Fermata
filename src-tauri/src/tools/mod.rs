@@ -3,7 +3,8 @@
 //! Downloads live in `tools/yt-dlp/<tag>/yt-dlp.exe` beside the Workspaces, and `active.json`
 //! there records the channel, the active tag, and the previous one. Each save resolves its yt-dlp
 //! when it starts and holds it until it ends, so an update never touches a running save, and a
-//! tag's folder is deleted only once no save holds it.
+//! tag's folder is deleted only once no save holds it. While a recording runs, no check runs at
+//! all: one that comes due waits until the last recording ends.
 
 mod release;
 mod signature;
@@ -131,7 +132,37 @@ pub struct YtDlp {
     /// one at a time and cleanup never removes a folder one of them is using.
     serial: Mutex<()>,
     state: Mutex<ToolState>,
+    holds: Mutex<Holds>,
     listeners: Mutex<Vec<Events<YtDlpStatus>>>,
+}
+
+/// Recordings that hold updates back, and the check they deferred.
+#[derive(Default)]
+struct Holds {
+    count: usize,
+    /// A check came due while held. `true` when the person started one.
+    deferred: Option<bool>,
+}
+
+/// Holds updates back until dropped, while a recording runs.
+pub struct Hold(Arc<YtDlp>);
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        let deferred = {
+            let mut holds = lock(&self.0.holds);
+            holds.count -= 1;
+            if holds.count == 0 {
+                holds.deferred.take()
+            } else {
+                None
+            }
+        };
+        if let Some(manual) = deferred {
+            let tool = self.0.clone();
+            thread::spawn(move || tool.check(manual, Instant::now()));
+        }
+    }
 }
 
 struct ToolState {
@@ -244,6 +275,7 @@ impl YtDlp {
                 last: None,
                 bundled_version: None,
             }),
+            holds: Mutex::default(),
             listeners: Mutex::default(),
         }
     }
@@ -284,6 +316,13 @@ impl YtDlp {
         state.handed.retain(|handed| handed.strong_count() > 0);
         state.handed.push(Arc::downgrade(&resolved));
         Some(resolved)
+    }
+
+    /// Holds every check back until the returned guard drops, as while a recording runs. A check
+    /// that comes due meanwhile runs once the last guard drops.
+    pub fn hold(self: &Arc<Self>) -> Hold {
+        lock(&self.holds).count += 1;
+        Hold(self.clone())
     }
 
     /// The tag of `used`: its release, or the bundled copy's version once known.
@@ -338,11 +377,18 @@ impl YtDlp {
 
     /// Installs the newest release of the channel when it differs from the active one. An
     /// automatic check skips the tag that the person rolled back from. Does nothing when a
-    /// check started at or after `requested`.
+    /// check started at or after `requested`, and waits for the last [`Hold`] to drop.
     pub fn check(&self, manual: bool, requested: Instant) {
         let _serial = lock(&self.serial);
         if self.writer.is_none() {
             return;
+        }
+        {
+            let mut holds = lock(&self.holds);
+            if holds.count > 0 {
+                holds.deferred = Some(holds.deferred.unwrap_or(false) || manual);
+                return;
+            }
         }
         let repo = {
             let mut state = lock(&self.state);

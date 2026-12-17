@@ -6,6 +6,7 @@ mod channels;
 mod diagnostics;
 mod ipc;
 mod library;
+mod live;
 mod media;
 mod rules;
 mod tools;
@@ -44,6 +45,7 @@ fn main() {
             let account = account::start(app.handle(), home.account());
             let signed_in = Arc::new(SignedIn::new(account));
             app.manage(Arc::new(background::Background::default()));
+            app.manage(Arc::new(live::Recorder::default()));
             app.manage(Arc::new(channels::ChannelRuntime::new(Arc::clone(
                 &signed_in,
             ))));
@@ -70,6 +72,8 @@ fn main() {
             if let Some(Ok(library)) = app.try_state::<media::Opened>().as_deref() {
                 // A save that quitting cancels stays queued for the next launch.
                 let background = app.state::<Arc<background::Background>>();
+                // Each recording keeps its parts and its job for the next launch.
+                app.state::<Arc<live::Recorder>>().stop();
                 background.stop();
                 library.jobs.stop();
                 background.join();

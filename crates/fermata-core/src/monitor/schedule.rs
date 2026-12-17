@@ -208,6 +208,16 @@ impl Schedule {
         self.mode
     }
 
+    /// When the InnerTube pacer lets the next InnerTube or signed-in task run.
+    pub(crate) fn ready(&self) -> Option<Timestamp> {
+        self.ready
+    }
+
+    /// Takes the pacer's slot from the pacer it shares with live probes.
+    pub(crate) fn set_ready(&mut self, ready: Option<Timestamp>) {
+        self.ready = ready;
+    }
+
     /// Watches `source`, or updates what is known about it. A new source polls at once.
     /// `last_full` and `last_recent` are when its last full and recent sweeps completed.
     pub fn watch(

@@ -1,0 +1,532 @@
+//! Recordings of a local live HLS stream, received by ffmpeg as yt-dlp's downloader would.
+
+mod hls;
+
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use jiff::Timestamp;
+use tempfile::TempDir;
+
+use self::hls::{Mode, SEGMENT, Stream};
+use super::capture::Ffmpeg;
+use super::probe::{Airing, Probe, Probed, Status, Unknown};
+use super::recorder::{Config, Control, Ended, Event, PartEnd, Target, record};
+use super::{Finalized, finalize, lock, part, provisional};
+use crate::MediaKind;
+use crate::archive::{Archive, Channel, Item, ItemId, Live, Origin, SourceId, Span};
+use crate::index::Workspace;
+use crate::process::bundled;
+use crate::youtube::chat::live::Store;
+
+struct Shared {
+    archive: Mutex<Archive>,
+    workspace: Mutex<Workspace>,
+}
+
+impl Store for Shared {
+    fn archive(&self) -> &Mutex<Archive> {
+        &self.archive
+    }
+
+    fn workspace(&self) -> &Mutex<Workspace> {
+        &self.workspace
+    }
+}
+
+/// A disposable Archive and Workspace with one channel.
+struct Fixture {
+    shared: Arc<Shared>,
+    channel: crate::archive::ChannelId,
+    dir: TempDir,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let mut archive = Archive::create(dir.path().join("archive")).unwrap();
+        let mut workspace = Workspace::open(dir.path().join("workspace.db")).unwrap();
+        let channel = Channel::new("Creator", vec![SourceId::youtube("UC-creator")]);
+        let _ = archive.create_channel(&channel, &mut workspace).unwrap();
+        Self {
+            shared: Arc::new(Shared {
+                archive: Mutex::new(archive),
+                workspace: Mutex::new(workspace),
+            }),
+            channel: channel.id(),
+            dir,
+        }
+    }
+
+    fn item(&self, video: &str) -> ItemId {
+        let item = Item::new("Live", Some(SourceId::youtube(video)));
+        let mut archive = lock(&self.shared.archive);
+        let mut workspace = lock(&self.shared.workspace);
+        let _ = archive
+            .create_item(self.channel, &item, None, &[], &mut workspace)
+            .unwrap();
+        item.id()
+    }
+
+    fn folder(&self, item: ItemId) -> PathBuf {
+        lock(&self.shared.archive)
+            .item_folder(item)
+            .unwrap()
+            .join(part::FOLDER)
+    }
+
+    /// Makes a stream's segments in a folder of its own, and airs it until it has a few.
+    fn stream(&self, name: &str, seconds: u32, window: Option<usize>) -> Arc<Stream> {
+        let folder = self.dir.path().join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        let stream = Stream::start(&ffmpeg(), &folder, seconds, window);
+        stream.wait_for(3.0);
+        stream
+    }
+
+    fn finalize(&self, item: ItemId) -> Vec<Finalized> {
+        finalize(&*self.shared, &crate::test_tools(), item, MediaKind::Video).unwrap()
+    }
+
+    /// The item's recording versions, by their place on the broadcast clock.
+    fn spans(&self, item: ItemId) -> Vec<Span> {
+        let archive = lock(&self.shared.archive);
+        let record = &archive.catalog().items[&item].record;
+        assert_eq!(record.live, Some(Live::Provisional));
+        let mut spans: Vec<Span> = record
+            .versions()
+            .iter()
+            .map(|version| {
+                assert_eq!(version.origin, Origin::Recording);
+                assert_eq!(version.map.len(), 1, "one span per part");
+                version.map[0]
+            })
+            .collect();
+        spans.sort_by(|a, b| a.broadcast.total_cmp(&b.broadcast));
+        spans
+    }
+}
+
+fn ffmpeg() -> PathBuf {
+    bundled(&crate::test_tools(), "ffmpeg").expect("bundled ffmpeg")
+}
+
+fn config() -> Config {
+    Config {
+        first_output: Duration::from_secs(8),
+        stall: Duration::from_secs(3),
+        retries: [Duration::from_millis(300); 5],
+        confirm: Duration::from_millis(500),
+        tick: Duration::from_millis(200),
+    }
+}
+
+/// Answers as the watch page of a stream would: live while it airs, even while its media fails,
+/// ended once it ends, and gone once it turns private. `script` answers first.
+struct Page {
+    stream: Arc<Stream>,
+    dvr: bool,
+    script: Mutex<VecDeque<Status>>,
+    probes: Mutex<Vec<Status>>,
+}
+
+impl Page {
+    fn new(stream: &Arc<Stream>, dvr: bool) -> Self {
+        Self {
+            stream: Arc::clone(stream),
+            dvr,
+            script: Mutex::default(),
+            probes: Mutex::default(),
+        }
+    }
+
+    fn airing(&self) -> Airing {
+        Airing {
+            start: Some(self.stream.start),
+            dvr: Some(self.dvr),
+            segment: Some(SEGMENT),
+        }
+    }
+}
+
+impl Probe for Page {
+    fn probe(&self, _: &str, signed_in: bool, _: &dyn Fn() -> bool) -> Option<Probed> {
+        let status = lock(&self.script)
+            .pop_front()
+            .unwrap_or_else(|| match self.stream.mode() {
+                Mode::Live | Mode::Frozen | Mode::Outage | Mode::Hang => {
+                    Status::Live(self.airing())
+                }
+                Mode::Ended => Status::Ended { post_live: true },
+                Mode::Private => Status::Gone { private: true },
+            });
+        lock(&self.probes).push(status.clone());
+        Some(Probed {
+            status,
+            start: Timestamp::now(),
+            took: Duration::ZERO,
+            http: Some(200),
+            signed_in,
+        })
+    }
+}
+
+/// What a recording reported, without its borrowed probes.
+#[derive(Clone, Debug, PartialEq)]
+enum Seen {
+    Started(u32, i64),
+    Broadcast(u32, f64),
+    Ended(u32, u64, PartEnd),
+    Gap(f64, f64),
+    Probed,
+}
+
+/// What a recording reported so far.
+#[derive(Default)]
+struct Log {
+    seen: Mutex<Vec<Seen>>,
+    changed: Condvar,
+}
+
+impl Log {
+    fn push(&self, seen: Seen) {
+        lock(&self.seen).push(seen);
+        self.changed.notify_all();
+    }
+
+    /// Waits until `done` holds for what was reported.
+    fn wait(&self, what: &str, done: impl Fn(&[Seen]) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let mut seen = lock(&self.seen);
+        while !done(&seen) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(!left.is_zero(), "never {what}: {:?}", *seen);
+            seen = self.changed.wait_timeout(seen, left).unwrap().0;
+        }
+    }
+}
+
+/// A recording running on its own thread.
+struct Running {
+    control: Arc<Control>,
+    log: Arc<Log>,
+    thread: JoinHandle<Ended>,
+}
+
+impl Running {
+    fn start(fixture: &Fixture, item: ItemId, stream: &Arc<Stream>, page: Arc<Page>) -> Self {
+        let target = Target {
+            item,
+            video: "local".into(),
+            folder: fixture.folder(item),
+            signed_in: false,
+            airing: page.airing(),
+        };
+        let capture = Ffmpeg {
+            ffmpeg: ffmpeg(),
+            playlist: stream.url.clone(),
+        };
+        let control = Arc::new(Control::default());
+        let log = Arc::new(Log::default());
+        let thread = {
+            let (control, log) = (Arc::clone(&control), Arc::clone(&log));
+            thread::spawn(move || {
+                let mut observe = |event: Event<'_>| {
+                    log.push(match event {
+                        Event::Started { part, index } => Seen::Started(part, index),
+                        Event::Broadcast { part, at } => Seen::Broadcast(part, at),
+                        Event::Ended { part, bytes, end } => Seen::Ended(part, bytes, end),
+                        Event::Gap { from, to } => Seen::Gap(from, to),
+                        Event::Probed(_) => Seen::Probed,
+                    });
+                };
+                record(&target, &capture, &*page, &control, &config(), &mut observe).unwrap()
+            })
+        };
+        Self {
+            control,
+            log,
+            thread,
+        }
+    }
+
+    /// Waits until part `number` has found its place on the broadcast clock.
+    fn wait_for_part(&self, number: u32) {
+        self.log.wait(&format!("placed part {number}"), |seen| {
+            seen.iter()
+                .any(|seen| matches!(seen, Seen::Broadcast(part, _) if *part == number))
+        });
+    }
+
+    /// Waits until part `number` has ended.
+    fn wait_for_end(&self, number: u32) -> PartEnd {
+        let mut end = None;
+        self.log.wait(&format!("ended part {number}"), |seen| {
+            seen.iter()
+                .any(|seen| matches!(seen, Seen::Ended(part, ..) if *part == number))
+        });
+        for seen in lock(&self.log.seen).iter() {
+            if let Seen::Ended(part, _, how) = seen
+                && *part == number
+            {
+                end = Some(*how);
+            }
+        }
+        end.unwrap()
+    }
+
+    fn join(self) -> (Ended, Vec<Seen>) {
+        let ended = self.thread.join().unwrap();
+        (ended, lock(&self.log.seen).clone())
+    }
+}
+
+fn starts(seen: &[Seen]) -> Vec<i64> {
+    seen.iter()
+        .filter_map(|seen| match seen {
+            Seen::Started(_, index) => Some(*index),
+            _ => None,
+        })
+        .collect()
+}
+
+fn gaps(seen: &[Seen]) -> Vec<(f64, f64)> {
+    seen.iter()
+        .filter_map(|seen| match seen {
+            Seen::Gap(from, to) => Some((*from, *to)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Parts in a row overlap, or touch within a segment.
+fn assert_no_holes(spans: &[Span]) {
+    for pair in spans.windows(2) {
+        let end = pair[0].broadcast + pair[0].length;
+        assert!(
+            pair[1].broadcast <= end + SEGMENT,
+            "a hole between {:?} and {:?}",
+            pair[0],
+            pair[1]
+        );
+    }
+}
+
+fn saved(finalized: &[Finalized]) -> usize {
+    finalized
+        .iter()
+        .inspect(|finalized| assert!(finalized.outcome.is_ok(), "{finalized:?}"))
+        .count()
+}
+
+#[test]
+fn a_late_start_with_dvr_records_from_the_broadcast_start() {
+    let fixture = Fixture::new();
+    let item = fixture.item("late");
+    let stream = fixture.stream("late", 40, None);
+    assert!(provisional(&*fixture.shared, item).unwrap());
+    assert!(!provisional(&*fixture.shared, item).unwrap());
+    stream.wait_for(6.0);
+    let page = Arc::new(Page::new(&stream, true));
+    let running = Running::start(&fixture, item, &stream, Arc::clone(&page));
+    running.wait_for_part(1);
+    stream.wait_for(10.0);
+    stream.set(Mode::Ended);
+    let (ended, seen) = running.join();
+    assert_eq!(ended, Ended::Stream { post_live: true });
+    assert_eq!(starts(&seen), [0]);
+    assert!(seen.contains(&Seen::Broadcast(1, 0.0)), "{seen:?}");
+    // Two probes agreed before the end.
+    assert_eq!(lock(&page.probes).len(), 2);
+
+    assert_eq!(saved(&fixture.finalize(item)), 1);
+    let spans = fixture.spans(item);
+    assert_eq!(spans[0].broadcast, 0.0);
+    assert!(spans[0].length >= 9.0, "{spans:?}");
+    assert!(!fixture.folder(item).exists(), "finalized parts leave");
+}
+
+#[test]
+fn a_late_start_without_dvr_records_from_the_live_edge() {
+    let fixture = Fixture::new();
+    let item = fixture.item("edge");
+    let stream = fixture.stream("edge", 40, Some(4));
+    stream.wait_for(8.0);
+    let page = Arc::new(Page::new(&stream, false));
+    let running = Running::start(&fixture, item, &stream, Arc::clone(&page));
+    running.wait_for_part(1);
+    stream.wait_for(12.0);
+    stream.set(Mode::Ended);
+    let (ended, seen) = running.join();
+    assert_eq!(ended, Ended::Stream { post_live: true });
+    assert_eq!(starts(&seen), [-3]);
+
+    assert_eq!(saved(&fixture.finalize(item)), 1);
+    let spans = fixture.spans(item);
+    assert!(spans[0].broadcast >= 4.0, "{spans:?}");
+    // The span starts where its first segment's sequence says.
+    assert_eq!(spans[0].broadcast.fract(), 0.0);
+}
+
+#[test]
+fn an_outage_reconnects_with_an_overlapping_backfill() {
+    let fixture = Fixture::new();
+    let item = fixture.item("outage");
+    let stream = fixture.stream("outage", 60, None);
+    let page = Arc::new(Page::new(&stream, true));
+    // A probe that cannot tell, as a sign-in page without a private message, reconnects too.
+    lock(&page.script).push_back(Status::Unknown(Unknown::SignIn));
+    let running = Running::start(&fixture, item, &stream, Arc::clone(&page));
+    running.wait_for_part(1);
+    stream.wait_more(3.0);
+    // The network goes quiet, which only the watchdog notices, then refuses for a while.
+    stream.set(Mode::Hang);
+    assert_eq!(running.wait_for_end(1), PartEnd::Stalled);
+    stream.set(Mode::Outage);
+    stream.wait_more(3.0);
+    stream.set(Mode::Live);
+    running.wait_for_part(2);
+    stream.wait_more(4.0);
+    stream.set(Mode::Ended);
+    let (ended, seen) = running.join();
+    assert_eq!(ended, Ended::Stream { post_live: true });
+    let starts = starts(&seen);
+    assert_eq!(starts[0], 0);
+    assert!(starts[1..].iter().all(|index| *index < -10), "{starts:?}");
+    assert!(gaps(&seen).is_empty(), "{seen:?}");
+
+    let finalized = fixture.finalize(item);
+    assert_eq!(saved(&finalized), 2);
+    let spans = fixture.spans(item);
+    assert_no_holes(&spans);
+    assert!(
+        spans[1].broadcast < spans[0].broadcast + spans[0].length,
+        "{spans:?}"
+    );
+}
+
+#[test]
+fn a_restart_on_the_same_video_is_a_new_part_with_its_own_span() {
+    let fixture = Fixture::new();
+    let item = fixture.item("restart");
+    let stream = fixture.stream("restart", 60, None);
+    let page = Arc::new(Page::new(&stream, true));
+    let running = Running::start(&fixture, item, &stream, Arc::clone(&page));
+    running.wait_for_part(1);
+    stream.wait_more(3.0);
+    // The encoder stops: the playlist stays up and stops growing, and the page stays live.
+    // ffmpeg gives up on the playlist, or the watchdog stops it.
+    stream.set(Mode::Frozen);
+    let _ = running.wait_for_end(1);
+    stream.set(Mode::Live);
+    running.wait_for_part(2);
+    stream.wait_more(4.0);
+    stream.set(Mode::Ended);
+    let (ended, seen) = running.join();
+    assert_eq!(ended, Ended::Stream { post_live: true });
+    assert!(
+        seen.iter()
+            .any(|seen| matches!(seen, Seen::Ended(1, bytes, _) if *bytes > 0)),
+        "{seen:?}"
+    );
+    assert!(gaps(&seen).is_empty(), "{seen:?}");
+
+    assert!(saved(&fixture.finalize(item)) >= 2);
+    let spans = fixture.spans(item);
+    assert_no_holes(&spans);
+}
+
+#[test]
+fn a_private_ending_keeps_what_was_received() {
+    let fixture = Fixture::new();
+    let item = fixture.item("private");
+    let stream = fixture.stream("private", 40, None);
+    let page = Arc::new(Page::new(&stream, true));
+    let running = Running::start(&fixture, item, &stream, Arc::clone(&page));
+    running.wait_for_part(1);
+    stream.wait_more(4.0);
+    stream.set(Mode::Private);
+    let (ended, seen) = running.join();
+    assert_eq!(ended, Ended::Gone { private: true });
+    // A private page ends the recording at once, with no second probe.
+    assert_eq!(lock(&page.probes).len(), 1, "{seen:?}");
+
+    assert_eq!(saved(&fixture.finalize(item)), 1);
+    let spans = fixture.spans(item);
+    assert!(spans[0].length >= 4.0, "{spans:?}");
+}
+
+#[test]
+fn a_relaunch_after_a_kill_resumes_after_the_parts_on_disk() {
+    let fixture = Fixture::new();
+    let item = fixture.item("relaunch");
+    let stream = fixture.stream("relaunch", 60, None);
+    let page = Arc::new(Page::new(&stream, true));
+    let first = Running::start(&fixture, item, &stream, Arc::clone(&page));
+    first.wait_for_part(1);
+    stream.wait_more(4.0);
+    first.control.stop();
+    let (ended, _) = first.join();
+    assert_eq!(ended, Ended::Stopped);
+    // The part stays readable in the item folder, never in staging.
+    let parts = part::list(&fixture.folder(item)).unwrap();
+    assert_eq!(parts.len(), 1);
+    assert!(parts[0].size > 0 && parts[0].record.first_sequence == Some(0));
+
+    stream.wait_more(3.0);
+    let second = Running::start(&fixture, item, &stream, Arc::clone(&page));
+    second.wait_for_part(2);
+    stream.wait_more(3.0);
+    stream.set(Mode::Ended);
+    let (ended, seen) = second.join();
+    assert_eq!(ended, Ended::Stream { post_live: true });
+    let starts = starts(&seen);
+    assert_eq!(starts.len(), 1, "{seen:?}");
+    assert!(
+        starts[0] < -10,
+        "the backfill reaches past the time away: {starts:?}"
+    );
+    assert!(gaps(&seen).is_empty(), "{seen:?}");
+
+    assert_eq!(saved(&fixture.finalize(item)), 2);
+    let spans = fixture.spans(item);
+    assert_eq!(spans[0].broadcast, 0.0);
+    assert_no_holes(&spans);
+}
+
+#[test]
+fn two_recordings_run_at_once() {
+    let fixture = Fixture::new();
+    let items = [fixture.item("one"), fixture.item("two")];
+    let streams = [
+        fixture.stream("one", 40, None),
+        fixture.stream("two", 40, Some(5)),
+    ];
+    let running: Vec<Running> = items
+        .iter()
+        .zip(&streams)
+        .enumerate()
+        .map(|(at, (item, stream))| {
+            let page = Arc::new(Page::new(stream, at == 0));
+            Running::start(&fixture, *item, stream, page)
+        })
+        .collect();
+    for running in &running {
+        running.wait_for_part(1);
+    }
+    for stream in &streams {
+        stream.wait_for(8.0);
+        stream.set(Mode::Ended);
+    }
+    for running in running {
+        let (ended, _) = running.join();
+        assert_eq!(ended, Ended::Stream { post_live: true });
+    }
+    for item in items {
+        assert_eq!(saved(&fixture.finalize(item)), 1);
+        assert_eq!(fixture.spans(item).len(), 1);
+    }
+}

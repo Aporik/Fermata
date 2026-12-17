@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use fermata_core::archive::{ChannelId, ItemId};
 use fermata_core::diagnostics::{
-    AccountOutcome, Event, JobEvent, JobState, Line, Live, Mode, Origin, PollOutcome, Source,
-    Trigger,
+    AccountOutcome, Event, JobEvent, JobState, Line, Live, Mode, Origin, PollOutcome,
+    RecordingEvent, Source, Trigger,
 };
 use fermata_core::queue::{Failure, Purpose};
 use fermata_core::youtube::download::FailureReason;
@@ -48,6 +48,7 @@ pub struct Report {
     pub rules: Rules,
     pub saves: Saves,
     pub session: Session,
+    pub recordings: Recordings,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -165,6 +166,26 @@ pub struct Session {
     pub signed_out: u64,
 }
 
+#[derive(Debug, Default, Serialize)]
+pub struct Recordings {
+    pub started: u64,
+    /// From the stream's actual start to the start of its recording.
+    pub start_delay: Stats,
+    /// Parts after the first of each recording.
+    pub reconnects: u64,
+    pub gaps: u64,
+    /// Broadcast seconds that gaps left, rounded up.
+    pub gap_seconds: i64,
+    /// Recordings by how they ended.
+    pub ended: BTreeMap<String, u64>,
+    /// Parts that could not become versions.
+    pub unfinalized: u64,
+    /// Streams that ended before a probe found them live.
+    pub missed: u64,
+    /// Probe verdicts that changed an item's live state.
+    pub verdicts: BTreeMap<String, u64>,
+}
+
 /// The serialized name of a unit variant.
 fn name(value: impl Serialize) -> String {
     serde_json::to_value(value)
@@ -208,6 +229,7 @@ pub fn report(inputs: &Inputs) -> Report {
     let mut rule_sets: BTreeMap<String, BTreeSet<ItemId>> = BTreeMap::new();
     let mut rounds: HashMap<(i64, u32), u64> = HashMap::new();
     let mut saved = Vec::new();
+    let mut delays = Vec::new();
     for line in &inputs.lines {
         match &line.event {
             Event::Poll(poll) => {
@@ -332,9 +354,40 @@ pub fn report(inputs: &Inputs) -> Report {
                     report.session.signed_out += 1;
                 }
             }
+            Event::Recording(recording) => {
+                let recordings = &mut report.recordings;
+                match &recording.event {
+                    RecordingEvent::Start { seconds, .. } => {
+                        recordings.started += 1;
+                        delays.extend(*seconds);
+                    }
+                    RecordingEvent::Part { part, .. } if *part > 1 => recordings.reconnects += 1,
+                    RecordingEvent::Gap { from, to } => {
+                        recordings.gaps += 1;
+                        #[expect(clippy::cast_possible_truncation, reason = "seconds of a stream")]
+                        let seconds = (to - from).max(0.0).ceil() as i64;
+                        recordings.gap_seconds += seconds;
+                    }
+                    RecordingEvent::End { ended, .. } => {
+                        *recordings.ended.entry(name(ended)).or_default() += 1;
+                    }
+                    RecordingEvent::Finalized { unfinalized, .. } => {
+                        recordings.unfinalized += u64::from(*unfinalized);
+                    }
+                    RecordingEvent::Missed => recordings.missed += 1,
+                    RecordingEvent::Probe { verdict } => {
+                        *recordings.verdicts.entry(name(verdict)).or_default() += 1;
+                    }
+                    RecordingEvent::Provisional
+                    | RecordingEvent::Part { .. }
+                    | RecordingEvent::PartEnd { .. }
+                    | RecordingEvent::HandOff { .. } => {}
+                }
+            }
             Event::App(_) | Event::Tool(_) | Event::Notify(_) => {}
         }
     }
+    report.recordings.start_delay = Stats::of(delays);
 
     for ((mode, _), count) in &hours {
         let peak = report.requests.peak_hour.entry(mode.clone()).or_default();
@@ -662,5 +715,30 @@ pub fn text(report: &Report) -> String {
         "expiry signals: {}; signed out: {}",
         report.session.expiry_signals, report.session.signed_out
     ));
+
+    let recordings = &report.recordings;
+    line("\n## Recordings".into());
+    line(format!(
+        "started: {}; start delay: {}",
+        recordings.started,
+        stats(&recordings.start_delay)
+    ));
+    line(format!(
+        "reconnects: {}; gaps: {} ({} s); missed: {}; unfinalized parts: {}",
+        recordings.reconnects,
+        recordings.gaps,
+        recordings.gap_seconds,
+        recordings.missed,
+        recordings.unfinalized
+    ));
+    let counts = |counts: &BTreeMap<String, u64>| {
+        counts
+            .iter()
+            .map(|(key, n)| format!("{key}={n}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    line(format!("ended: {}", counts(&recordings.ended)));
+    line(format!("probe verdicts: {}", counts(&recordings.verdicts)));
     out
 }

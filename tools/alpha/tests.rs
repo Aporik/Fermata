@@ -244,3 +244,76 @@ fn options_take_the_days_and_reject_anything_else() {
     assert!(parse(&["--workspaces", "w"]).is_err());
     assert!(parse(&["--days", "3", "--verbose"]).is_err());
 }
+
+#[test]
+fn recordings_count_their_starts_reconnects_gaps_and_ends() {
+    use fermata_core::diagnostics::{LiveVerdict, Recording, RecordingEnd, RecordingEvent};
+    let line = |at: &str, event| Line {
+        at: at.parse().unwrap(),
+        event: Event::Recording(Recording {
+            item: item(1),
+            event,
+        }),
+    };
+    let lines = vec![
+        line(
+            "2026-12-10T00:00:00Z",
+            RecordingEvent::Probe {
+                verdict: LiveVerdict::Live,
+            },
+        ),
+        line(
+            "2026-12-10T00:00:00Z",
+            RecordingEvent::Start {
+                dvr: Some(true),
+                seconds: Some(45),
+                signed_in: false,
+            },
+        ),
+        line(
+            "2026-12-10T00:00:00Z",
+            RecordingEvent::Part { part: 1, index: 0 },
+        ),
+        line(
+            "2026-12-10T00:30:00Z",
+            RecordingEvent::Part {
+                part: 2,
+                index: -40,
+            },
+        ),
+        line(
+            "2026-12-10T00:30:00Z",
+            RecordingEvent::Gap {
+                from: 1790.0,
+                to: 1800.5,
+            },
+        ),
+        line(
+            "2026-12-10T01:00:00Z",
+            RecordingEvent::End {
+                ended: RecordingEnd::PostLive,
+                parts: 2,
+            },
+        ),
+        line(
+            "2026-12-10T01:00:00Z",
+            RecordingEvent::Finalized {
+                versions: 1,
+                unfinalized: 1,
+            },
+        ),
+        line("2026-12-11T00:00:00Z", RecordingEvent::Missed),
+    ];
+    let report = report::report(&Inputs {
+        lines,
+        ..Inputs::default()
+    });
+    let recordings = &report.recordings;
+    assert_eq!((recordings.started, recordings.reconnects), (1, 1));
+    assert_eq!((recordings.gaps, recordings.gap_seconds), (1, 11));
+    assert_eq!(recordings.ended["post_live"], 1);
+    assert_eq!((recordings.unfinalized, recordings.missed), (1, 1));
+    assert_eq!(recordings.verdicts["live"], 1);
+    assert_eq!(recordings.start_delay, stats(&[45]));
+    assert!(report::text(&report).contains("reconnects: 1; gaps: 1 (11 s)"));
+}

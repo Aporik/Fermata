@@ -1,0 +1,375 @@
+//! Asks a stream's watch page whether it is live, through the InnerTube pacer.
+//!
+//! A private or deleted video is the end of its stream. `LOGIN_REQUIRED` without a private
+//! message, as for a members-only or age-restricted stream or an expired session, tells nothing,
+//! like a network error.
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use jiff::Timestamp;
+use serde_json::Value;
+
+use crate::youtube::account::{Account, Session};
+use crate::youtube::chat::page::assigned;
+use crate::youtube::chat::{Http, Request, Transport, TransportError};
+use crate::youtube::{Backoff, Pacer};
+
+/// What a watch page said about its stream.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Status {
+    Live(Airing),
+    Upcoming {
+        scheduled: Option<Timestamp>,
+    },
+    /// The stream ended. `post_live` while YouTube still serves its replay from the live
+    /// playlist, before processing.
+    Ended {
+        post_live: bool,
+    },
+    /// The video turned private or was deleted, which ends its stream.
+    Gone {
+        private: bool,
+    },
+    /// The probe could not tell. Says why.
+    Unknown(Unknown),
+}
+
+/// Why a probe could not tell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unknown {
+    /// The page asks for a sign-in, as for a members-only or age-restricted stream.
+    SignIn,
+    /// The context backs off, so nothing was sent, or YouTube limited the request.
+    Limited,
+    Network,
+    /// YouTube answered with a page that this probe cannot read.
+    Unreadable,
+}
+
+/// What a live stream's watch page tells about its recording.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Airing {
+    /// The stream's actual start, from which the broadcast clock counts.
+    pub start: Option<Timestamp>,
+    pub dvr: Option<bool>,
+    /// The HLS segment length in seconds.
+    pub segment: Option<f64>,
+}
+
+/// One probe.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Probed {
+    pub status: Status,
+    pub start: Timestamp,
+    pub took: Duration,
+    /// `None` when nothing was sent or no response arrived.
+    pub http: Option<u16>,
+    pub signed_in: bool,
+}
+
+/// Asks watch pages. Tests stand in a fake.
+pub trait Probe: Send + Sync {
+    /// Waits for a pacer slot and asks once, signed in when `signed_in`. `None` once `stopped`
+    /// returns `true` before a slot came.
+    fn probe(&self, video: &str, signed_in: bool, stopped: &dyn Fn() -> bool) -> Option<Probed>;
+}
+
+/// Makes the transport that sends signed in as a session.
+type Signed = Box<dyn Fn(&Session) -> Box<dyn Transport> + Send + Sync>;
+
+/// Probes through the pacer that the monitor shares. Anonymous probes share the anonymous
+/// InnerTube context's backoff, and signed-in ones the account's.
+pub struct Prober {
+    pacer: Arc<Pacer>,
+    backoff: Arc<Mutex<Backoff>>,
+    account: Arc<dyn Account + Send>,
+    anonymous: Box<dyn Transport>,
+    signed: Signed,
+}
+
+impl Prober {
+    pub fn new(
+        pacer: Arc<Pacer>,
+        backoff: Arc<Mutex<Backoff>>,
+        account: Arc<dyn Account + Send>,
+    ) -> Self {
+        Self {
+            pacer,
+            backoff,
+            account,
+            anonymous: Box::new(Http::default()),
+            signed: Box::new(|session| Box::new(Http::signed_in(session))),
+        }
+    }
+}
+
+impl Probe for Prober {
+    fn probe(&self, video: &str, signed_in: bool, stopped: &dyn Fn() -> bool) -> Option<Probed> {
+        let backoff = if signed_in {
+            self.account.backoff()
+        } else {
+            &*self.backoff
+        };
+        let start = Timestamp::now();
+        let unsent = |status| Probed {
+            status: Status::Unknown(status),
+            start,
+            took: Duration::ZERO,
+            http: None,
+            signed_in,
+        };
+        if lock(backoff).until(start).is_some() {
+            return Some(unsent(Unknown::Limited));
+        }
+        let session = if signed_in {
+            match self.account.session() {
+                Some(session) => Some(session),
+                None => return Some(unsent(Unknown::SignIn)),
+            }
+        } else {
+            None
+        };
+        if !self.pacer.take(&Timestamp::now, stopped) {
+            return None;
+        }
+        let start = Timestamp::now();
+        let began = Instant::now();
+        let signed;
+        let transport = match &session {
+            Some(session) => {
+                signed = (self.signed)(session);
+                signed.as_ref()
+            }
+            None => self.anonymous.as_ref(),
+        };
+        let response = transport.send(&Request::Watch {
+            video: video.to_owned(),
+        });
+        let took = began.elapsed();
+        let (status, http) = match response {
+            Ok(html) => {
+                lock(backoff).succeeded(start);
+                (status(&html), Some(200))
+            }
+            Err(TransportError::Status(code @ (403 | 429))) => {
+                lock(backoff).throttled(Timestamp::now());
+                (Status::Unknown(Unknown::Limited), Some(code))
+            }
+            Err(TransportError::Status(code)) => (Status::Unknown(Unknown::Network), Some(code)),
+            Err(TransportError::Unsigned) => (Status::Unknown(Unknown::SignIn), None),
+            Err(TransportError::HeldBack) => (Status::Unknown(Unknown::Limited), None),
+            Err(TransportError::Network(_)) => (Status::Unknown(Unknown::Network), None),
+        };
+        Some(Probed {
+            status,
+            start,
+            took,
+            http,
+            signed_in,
+        })
+    }
+}
+
+/// Reads a watch page.
+pub fn status(html: &str) -> Status {
+    let Some(player) = assigned(html, "ytInitialPlayerResponse") else {
+        return Status::Unknown(Unknown::Unreadable);
+    };
+    let playability = player.get("playabilityStatus");
+    let code = playability
+        .and_then(|status| status.get("status"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let details = player.get("videoDetails");
+    let flag = |name| {
+        details
+            .and_then(|details| details.get(name))
+            .and_then(Value::as_bool)
+    };
+    let said = playability.map(messages).unwrap_or_default().to_lowercase();
+    match code {
+        "LOGIN_REQUIRED" if said.contains("private") => return Status::Gone { private: true },
+        "LOGIN_REQUIRED" | "AGE_CHECK_REQUIRED" | "CONTENT_CHECK_REQUIRED" => {
+            return Status::Unknown(Unknown::SignIn);
+        }
+        "ERROR" if details.is_none() => {
+            return Status::Gone {
+                private: said.contains("private"),
+            };
+        }
+        "UNPLAYABLE" if said.contains("member") => return Status::Unknown(Unknown::SignIn),
+        "OK" | "LIVE_STREAM_OFFLINE" | "UNPLAYABLE" | "ERROR" => {}
+        _ => return Status::Unknown(Unknown::Unreadable),
+    }
+    let broadcast = player.pointer("/microformat/playerMicroformatRenderer/liveBroadcastDetails");
+    let time = |pointer: &str| {
+        broadcast
+            .and_then(|details| details.get(pointer))
+            .and_then(Value::as_str)
+            .and_then(|text| text.parse::<Timestamp>().ok())
+    };
+    if flag("isLive") == Some(true) && code == "OK" {
+        let segment = player
+            .pointer("/streamingData/adaptiveFormats")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .find_map(|format| format.get("targetDurationSec").and_then(Value::as_f64))
+            .filter(|segment| *segment > 0.0);
+        return Status::Live(Airing {
+            start: time("startTimestamp"),
+            dvr: flag("isLiveDvrEnabled"),
+            segment,
+        });
+    }
+    if flag("isUpcoming") == Some(true) || code == "LIVE_STREAM_OFFLINE" {
+        let slate = playability.and_then(|status| {
+            status.pointer(
+                "/liveStreamability/liveStreamabilityRenderer/offlineSlate/\
+                 liveStreamOfflineSlateRenderer/scheduledStartTime",
+            )
+        });
+        let scheduled = slate
+            .and_then(Value::as_str)
+            .and_then(|seconds| seconds.parse::<i64>().ok())
+            .and_then(|seconds| Timestamp::from_second(seconds).ok())
+            .or_else(|| time("startTimestamp"));
+        return Status::Upcoming { scheduled };
+    }
+    if code != "OK" {
+        return Status::Unknown(Unknown::Unreadable);
+    }
+    Status::Ended {
+        post_live: flag("isPostLiveDvr") == Some(true),
+    }
+}
+
+/// The reason and messages a refusal shows, in one string.
+fn messages(status: &Value) -> String {
+    let mut text = String::new();
+    let mut add = |value: Option<&Value>| {
+        if let Some(value) = value.and_then(Value::as_str) {
+            text.push_str(value);
+            text.push('\n');
+        }
+    };
+    add(status.get("reason"));
+    for message in status
+        .get("messages")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        add(Some(message));
+    }
+    let subreason = status.pointer("/errorScreen/playerErrorMessageRenderer/subreason");
+    for run in subreason
+        .and_then(|subreason| subreason.get("runs"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        add(run.get("text"));
+    }
+    add(subreason.and_then(|subreason| subreason.get("simpleText")));
+    text
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().expect("mutex poisoned")
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// A watch page whose player response is `player`.
+    pub(crate) fn page(player: &Value) -> String {
+        format!("<script>var ytInitialPlayerResponse = {player};</script>")
+    }
+
+    pub(crate) fn live(start: &str, dvr: bool, segment: f64) -> Value {
+        json!({
+            "playabilityStatus": { "status": "OK" },
+            "videoDetails": { "isLive": true, "isLiveContent": true, "isLiveDvrEnabled": dvr },
+            "streamingData": { "adaptiveFormats": [
+                { "itag": 301, "targetDurationSec": segment },
+            ]},
+            "microformat": { "playerMicroformatRenderer": { "liveBroadcastDetails": {
+                "isLiveNow": true, "startTimestamp": start,
+            }}},
+        })
+    }
+
+    #[test]
+    fn a_live_page_gives_its_start_dvr_and_segment_length() {
+        let status = status(&page(&live("2026-12-17T10:00:00+00:00", true, 2.0)));
+        assert_eq!(
+            status,
+            Status::Live(Airing {
+                start: Some("2026-12-17T10:00:00Z".parse().unwrap()),
+                dvr: Some(true),
+                segment: Some(2.0),
+            })
+        );
+    }
+
+    #[test]
+    fn upcoming_ended_and_post_live_pages() {
+        let upcoming = json!({
+            "playabilityStatus": {
+                "status": "LIVE_STREAM_OFFLINE",
+                "liveStreamability": { "liveStreamabilityRenderer": { "offlineSlate": {
+                    "liveStreamOfflineSlateRenderer": { "scheduledStartTime": "1800000000" },
+                }}},
+            },
+            "videoDetails": { "isUpcoming": true, "isLiveContent": true },
+        });
+        assert_eq!(
+            status(&page(&upcoming)),
+            Status::Upcoming {
+                scheduled: Some(Timestamp::from_second(1_800_000_000).unwrap())
+            }
+        );
+        let post_live = json!({
+            "playabilityStatus": { "status": "OK" },
+            "videoDetails": { "isLiveContent": true, "isPostLiveDvr": true },
+        });
+        assert_eq!(status(&page(&post_live)), Status::Ended { post_live: true });
+        let processed = json!({
+            "playabilityStatus": { "status": "OK" },
+            "videoDetails": { "isLiveContent": true },
+        });
+        assert_eq!(
+            status(&page(&processed)),
+            Status::Ended { post_live: false }
+        );
+    }
+
+    #[test]
+    fn private_and_deleted_end_the_stream_and_a_sign_in_tells_nothing() {
+        let private = json!({ "playabilityStatus": {
+            "status": "LOGIN_REQUIRED",
+            "messages": ["This is a private video. Please sign in to verify that you may see it."],
+        }});
+        assert_eq!(status(&page(&private)), Status::Gone { private: true });
+        let deleted = json!({ "playabilityStatus": {
+            "status": "ERROR", "reason": "This video has been removed by the uploader",
+        }});
+        assert_eq!(status(&page(&deleted)), Status::Gone { private: false });
+        let members = json!({ "playabilityStatus": {
+            "status": "LOGIN_REQUIRED", "reason": "Sign in to confirm your age",
+        }});
+        assert_eq!(status(&page(&members)), Status::Unknown(Unknown::SignIn));
+        let join = json!({ "playabilityStatus": {
+            "status": "UNPLAYABLE", "reason": "Join this channel to get access to members-only content",
+        }, "videoDetails": { "isLive": true }});
+        assert_eq!(status(&page(&join)), Status::Unknown(Unknown::SignIn));
+        assert_eq!(
+            status("<html>no player</html>"),
+            Status::Unknown(Unknown::Unreadable)
+        );
+    }
+}

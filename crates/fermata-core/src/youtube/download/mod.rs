@@ -76,7 +76,7 @@ impl Quality {
     ///
     /// yt-dlp cannot compare two fields, so a height limit applies to the height of landscape
     /// and square video, and to the width of portrait video.
-    fn selector(self, hls: bool) -> String {
+    pub(crate) fn selector(self, hls: bool) -> String {
         let alternatives = match self {
             Self::Best => vec![
                 vec!["bv*".to_owned(), "ba".to_owned()],

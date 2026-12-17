@@ -88,6 +88,11 @@ pub enum Purpose {
     Attachments,
     /// Only the full chat replay, added beside the item's earlier chat files.
     Chat,
+    /// A recording of a live or upcoming stream while it airs, which [`crate::live`] runs.
+    Record,
+    /// What follows a live capture: the post-live replay, the VOD, their comparison, and
+    /// settling. Queued by [`hand_off`] once a capture ends.
+    Promote,
 }
 
 impl Purpose {
@@ -96,7 +101,27 @@ impl Purpose {
             Self::Media => "media",
             Self::Attachments => "attachments",
             Self::Chat => "chat",
+            Self::Record => "record",
+            Self::Promote => "promote",
         }
+    }
+
+    /// Whether the save runner of [`run_next`] runs it. Live jobs have runners of their own.
+    pub fn is_save(self) -> bool {
+        matches!(self, Self::Media | Self::Attachments | Self::Chat)
+    }
+
+    /// What saving `item` means: recording it when a channel's Live tab lists it as live or
+    /// upcoming, and saving its media otherwise, as for a Premiere.
+    pub fn save(workspace: &Workspace, item: ItemId, live_tab: bool) -> Result<Self> {
+        let airing = workspace
+            .discovery(item)?
+            .is_some_and(|discovery| discovery.broadcast.is_some());
+        Ok(if airing && live_tab {
+            Self::Record
+        } else {
+            Self::Media
+        })
     }
 }
 
@@ -328,6 +353,29 @@ pub fn retry_alone(
     Ok(job)
 }
 
+/// Queues what follows `item`'s live capture, once the capture ended, for the runner of
+/// [`Purpose::Promote`]. An open promotion stays as it is. An ended one starts a new round, since
+/// a later capture of the same item, as after the stream came back, may hold more.
+pub fn hand_off(
+    workspace: &mut Workspace,
+    item: ItemId,
+    origin: Origin,
+    now: Timestamp,
+) -> Result<Job> {
+    let fresh = || fresh(item, Purpose::Promote, Quality::Best, origin, now);
+    let mut job = match workspace.job(item, Purpose::Promote)? {
+        Some(job) if job.state.is_open() => return Ok(job),
+        Some(job) => Job {
+            id: job.id,
+            round: job.round + 1,
+            ..fresh()
+        },
+        None => fresh(),
+    };
+    workspace.put_job(&mut job)?;
+    Ok(job)
+}
+
 /// Cancels the open job of `item` for `purpose`. A running job is returned unchanged, so the
 /// runner can stop it and report [`Outcome::Cancelled`].
 pub fn cancel(workspace: &mut Workspace, item: ItemId, purpose: Purpose) -> Result<Option<Job>> {
@@ -427,6 +475,7 @@ pub fn run_next(
             let waiting = workspace.jobs_in(&[State::Waiting])?;
             return Ok(waiting
                 .iter()
+                .filter(|job| job.purpose.is_save())
                 .filter_map(|job| job.at)
                 .min()
                 .map_or(Next::Idle, Next::At));

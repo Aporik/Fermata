@@ -12,7 +12,7 @@ mod schedule;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::mem;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
@@ -21,11 +21,11 @@ use crate::archive::{Archive, ChannelId, ItemId, SourceId, Tab};
 use crate::index::Workspace;
 use crate::queue::Job;
 use crate::rules;
-use crate::youtube::Backoff;
 use crate::youtube::catalog::members::{Listed, SignedIn};
 use crate::youtube::catalog::{
     Error, Feed, Page, Request, Scan, ScanMode, Transport, TransportError,
 };
+use crate::youtube::{Backoff, Pacer};
 
 pub use schedule::{Blocked, Context, Mode, Next, Outcome, Poll, Schedule, Sweep, Task};
 
@@ -75,16 +75,24 @@ pub struct Monitor {
     found: Vec<ItemId>,
     /// The RSS context's backoff. Only polls read feeds in the background.
     rss: Backoff,
+    /// The InnerTube pacer, which live probes share.
+    pacer: Arc<Pacer>,
 }
 
 impl Monitor {
     pub fn new(mode: Mode) -> Self {
+        Self::with_pacer(Arc::new(Pacer::new(mode)))
+    }
+
+    /// A monitor whose InnerTube requests share `pacer` with live probes.
+    pub fn with_pacer(pacer: Arc<Pacer>) -> Self {
         Self {
-            schedule: Schedule::new(mode),
+            schedule: Schedule::new(pacer.mode()),
             sweep: None,
             gaps: HashMap::new(),
             found: Vec::new(),
             rss: Backoff::default(),
+            pacer,
         }
     }
 
@@ -94,6 +102,7 @@ impl Monitor {
 
     pub fn set_mode(&mut self, mode: Mode, now: Timestamp) {
         self.schedule.set_mode(mode, now);
+        self.pacer.set_mode(mode);
     }
 
     /// Polls every source once more, such as after waking from sleep.
@@ -145,7 +154,19 @@ impl Monitor {
             innertube: lock(backoff).until(now),
             signed_in: !signed.ready(now),
         };
-        let task = match self.schedule.next(now, blocked) {
+        let next = {
+            let mut pacer = self.pacer.lock();
+            self.schedule.set_ready(pacer.for_monitor(now));
+            let next = self.schedule.next(now, blocked);
+            // A probe that asks meanwhile waits for the slot this task takes.
+            if let Next::Run(task) = &next
+                && task.context() != Context::Rss
+            {
+                pacer.claim(now);
+            }
+            next
+        };
+        let task = match next {
             Next::Idle => return waited(None, queued),
             Next::At(at) => return waited(Some(at), queued),
             Next::Run(task) => task,
@@ -251,6 +272,12 @@ impl Monitor {
     /// Records the outcome, and keeps the next page only while its sweep stays current.
     fn finished(&mut self, task: &Task, outcome: Outcome, now: Timestamp) {
         self.schedule.finished(task, outcome, now);
+        // A probe may have taken a later slot while the request ran.
+        if task.context() != Context::Rss {
+            let mut pacer = self.pacer.lock();
+            let ready = self.schedule.ready().max(pacer.ready());
+            pacer.set_ready(ready);
+        }
         if self
             .sweep
             .as_ref()

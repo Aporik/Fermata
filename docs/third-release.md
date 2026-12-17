@@ -51,17 +51,26 @@ Waits for nothing. Owns [`tools/live-study/`](../tools/live-study/README.md) and
 - [ ] Trim the start and cut a middle range of one VOD in YouTube Studio's editor, then save it again as an edited VOD.
 - [ ] Decide and record: the recorder transport (yt-dlp with ffmpeg, or Fermata's own segment fetcher with yt-dlp only for the manifest), the start mode with DVR on and off, and whether the recording-to-replay proof can use segment hashes instead of audio clips.
 
+Assumed until measured. P18 built the recorder before the study ran. [`live/assume.rs`](../crates/fermata-core/src/live/assume.rs) holds each assumption, so a measurement that overturns one changes that file and its tests.
+
+- Transport: yt-dlp over HLS with `--hls-use-mpegts`, `--match-filters live_status=is_live`, `--no-wait-for-video`, and `--downloader-args "ffmpeg_i:-live_start_index <n>"`. Never DASH `--live-from-start`, which lost fragments to 403s in OshiArchive.
+- Start: with DVR on, index 0, the broadcast's start. With DVR off, the live edge (-3), and the post-live replay or the VOD supplies the missing start.
+- Clock: the HLS media sequence is 0 at the stream's actual start, and broadcast time is sequence × the segment length that the watch page's `targetDurationSec` gives. Without a sequence a part falls back to ffmpeg's `start:`, then to the wall clock. A reconnect counts back by 1-second segments when the length is unknown, so parts overlap rather than leave holes.
+- Reconnects: one on the same video ID is a new part with its own span. A new video ID is a separate item.
+
 ## P18 · Recorder
 
-Waits for P17. Owns a new `src-tauri/src/live/` and live jobs. Follows the `Monitoring` and `Retention` rows.
+Built on the P17 assumptions above, before the study ran. Owns [`src-tauri/src/live/`](../src-tauri/src/live/mod.rs), [`crates/fermata-core/src/live/`](../crates/fermata-core/src/live/mod.rs), and live jobs. Follows the `Recording`, `Monitoring`, and `Retention` rows.
 
-- [ ] Probe a scheduled stream from its watch page every 30 seconds from 2 minutes before its scheduled start to 10 minutes after, then every 2 minutes to 60 minutes after, then leave it to the Live tab poll. Probes use the InnerTube pacer. Surprise streams start from the Live tab poll.
-- [ ] Never start a recording without a fresh probe that says live. A recording started against an ended stream must write nothing.
-- [ ] Record into the item folder as parts that stay readable after a kill. Reconnect after an outage with backfill that overlaps rather than leaves a hole. Keep each reconnect as a part with its own span in the map.
-- [ ] Treat a private or deleted probe as the end, keep what was received, and start the post-live work. Treat `LOGIN_REQUIRED` without a private message as a probe failure and reconnect.
-- [ ] Pass cookies to members-only recordings. Never update yt-dlp while a recording runs.
-- [ ] Finalize parts into `<version-id>.mkv` with the map in `item.json`. Report a part that cannot be finalized and keep its bytes.
-- [ ] Unit check with a local HLS server fed by ffmpeg: late start, outage, restart on the same ID, private ending, kill and relaunch mid-recording, and two concurrent recordings.
+- [x] [Probe a scheduled stream](../crates/fermata-core/src/live/watch.rs) from its watch page every 30 seconds from 2 minutes before its scheduled start to 10 minutes after, then every 2 minutes to 60 minutes after, then leave it to the Live tab poll. Probes use the [InnerTube pacer](../crates/fermata-core/src/youtube/pacer.rs). Surprise streams start from the Live tab poll.
+- [x] Never start a recording without a fresh probe that says live. A recording started against an ended stream must write nothing.
+- [x] [Record into the item folder](../crates/fermata-core/src/live/recorder.rs) as parts that stay readable after a kill. Reconnect after an outage with backfill that overlaps rather than leaves a hole. Keep each reconnect as a part with its own span in the map.
+- [x] Treat a private or deleted probe as the end, keep what was received, and start the post-live work. Treat `LOGIN_REQUIRED` without a private message as a probe failure and reconnect.
+- [x] Pass cookies to members-only recordings. Never update yt-dlp while a recording runs.
+- [x] [Finalize parts](../crates/fermata-core/src/live/finalize.rs) into `<version-id>.mkv` with the map in `item.json`. Report a part that cannot be finalized and keep its bytes.
+- [x] [Unit check with a local HLS server fed by ffmpeg](../crates/fermata-core/src/live/tests/mod.rs): late start, outage, restart on the same ID, private ending, kill and relaunch mid-recording, and two concurrent recordings.
+
+P21b takes over from the [hand-off](../crates/fermata-core/src/live/jobs.rs): once a capture ends, the item's `promote` job waits from that moment. The `record` job's `detail` says how the capture ended: `ended`, `post_live`, `private`, `deleted`, `finished`, or why it was missed. The item is `provisional` and lists one `recording` version per part, each with its map. The save runner never claims `promote` jobs.
 
 ## P19 · Realtime chat
 

@@ -7,6 +7,7 @@ pub mod discovery;
 pub mod import;
 pub mod index;
 pub mod library;
+pub mod live;
 pub mod monitor;
 mod process;
 pub mod promotion;
