@@ -66,9 +66,9 @@ Owns a new `crates/fermata-core/src/monitor/`, the job queue, the tray, and the 
 
 ## P14 · Rules and batches
 
-Waits for P13's queue. Owns the Downloads screen. Follows the `Downloads` row.
+Waits for P13's queue. Owns the channel download dialog. Follows the `Downloads` row.
 
-- [x] One entry per channel shows its rules and batches. A shared condition editor previews matching items. [Downloads screen](../src/downloads/downloads-screen.tsx) and [`ConditionDialog`](../src/downloads/condition-dialog.tsx), done in [#41](https://github.com/Aporik/Fermata/pull/41).
+- [x] One entry per channel shows its rules and batches. A shared condition editor previews matching items. [`DownloadDialog`](../src/downloads/download-dialog.tsx), done in [#41](https://github.com/Aporik/Fermata/pull/41).
 - [x] Rules are ordered. Only the highest-priority matching rule runs an item. Rules cover new items, and one-time batches cover old ones. [`rules::apply` and `rules::start_batch`](../crates/fermata-core/src/rules/mod.rs), done in [#41](https://github.com/Aporik/Fermata/pull/41).
 - [x] Unit check: a rule registered during the initial scan, rule order, and restarting mid-batch. [Monitor test](../crates/fermata-core/src/monitor/tests.rs) and [rule tests](../crates/fermata-core/src/rules/tests.rs), done in [#41](https://github.com/Aporik/Fermata/pull/41).
 
