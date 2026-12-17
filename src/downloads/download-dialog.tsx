@@ -413,15 +413,17 @@ function ConditionEditor(props: {
       {/* R4 adds posts to these kinds and chosen playlists as a scope. */}
       <fieldset class={styles.group}>
         <legend>종류</legend>
-        <For each={kinds}>
-          {(kind) => (
-            <Switch
-              label={kind.label}
-              checked={chosenKinds().includes(kind.value)}
-              onChange={(on) => setKinds((list) => toggle(list, kind.value, on))}
-            />
-          )}
-        </For>
+        <div class={styles.kinds}>
+          <For each={kinds}>
+            {(kind) => (
+              <Switch
+                label={kind.label}
+                checked={chosenKinds().includes(kind.value)}
+                onChange={(on) => setKinds((list) => toggle(list, kind.value, on))}
+              />
+            )}
+          </For>
+        </div>
       </fieldset>
       <Field
         label="제목에 들어 있는 말"
