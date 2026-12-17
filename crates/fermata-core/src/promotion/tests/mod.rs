@@ -248,15 +248,12 @@ fn check(name: &str, case: &Case) {
 /// except what the documented thresholds allow. Every second that only the candidate holds is in
 /// its coverage.
 fn no_loss(name: &str, case: &Case, broadcast: &[f32], comparison: &Comparison) {
-    let (chunks, _) = broadcast.as_chunks::<{ RATE / 10 }>();
-    let frames = chunks.len();
-    let audible: Vec<bool> = chunks
-        .iter()
-        .map(|frame| {
-            let power = frame.iter().map(|s| s * s).sum::<f32>() / frame.len() as f32;
-            10.0 * power.max(1e-14).log10() >= -60.0
-        })
+    // Codecs move levels near the threshold by a few dB.
+    let audible: Vec<bool> = levels(broadcast)
+        .into_iter()
+        .map(|level| level >= -57.0)
         .collect();
+    let frames = audible.len();
     let recorded = taken(case.parts.iter().copied().flatten());
     let held = taken(case.vod);
     let lost: Vec<bool> = (0..frames)
@@ -320,6 +317,38 @@ fn no_loss(name: &str, case: &Case, broadcast: &[f32], comparison: &Comparison) 
             at += 0.5;
         }
     }
+    // Sound the broadcast never had, where the map places it on the broadcast clock.
+    let mut start = 0.0;
+    for &piece in case.vod {
+        if let Piece::Other(script) = piece {
+            let levels = levels(&render(script));
+            for frame in 2..levels.len().saturating_sub(2) {
+                let at = start + (frame as f64 + 0.5) / 10.0;
+                let clear = levels[frame - 2..=frame + 2]
+                    .iter()
+                    .all(|&level| level >= -60.0);
+                if let Some(broadcast) = mapped(&comparison.map, at).filter(|_| clear) {
+                    assert!(
+                        within(&covered, broadcast),
+                        "{name}: other sound at {at} not covered"
+                    );
+                }
+            }
+        }
+        start += piece.length();
+    }
+}
+
+/// Each tenth of a second's level in dBFS.
+fn levels(samples: &[f32]) -> Vec<f32> {
+    let (chunks, _) = samples.as_chunks::<{ RATE / 10 }>();
+    chunks
+        .iter()
+        .map(|frame| {
+            let power = frame.iter().map(|s| s * s).sum::<f32>() / frame.len() as f32;
+            10.0 * power.max(1e-14).log10()
+        })
+        .collect()
 }
 
 /// Short media for the checks that do not need the corpus.

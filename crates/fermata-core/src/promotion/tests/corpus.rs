@@ -155,7 +155,7 @@ corpus! {
         &[Lead(1.5), Take(0.0, 260.0)],
     );
     near_silent_stream: case(
-        &[(Whisper(1), 120.0), (Quiet, 5.0), (Whisper(2), 120.0)],
+        WHISPERS,
         &[&[Take(0.0, 245.0)]],
         &[Lead(1.5), Take(0.0, 245.0)],
     );
@@ -248,6 +248,35 @@ corpus! {
         &[&[Lead(3.0), Take(0.0, 150.0), Take(155.0, 320.0)]],
         ARCHIVE,
     );
+    mute_broken_by_short_sounds: defects(
+        case(SHOW, WHOLE, &[Lead(1.5), Take(0.0, 80.0), Other(BLIPS), Take(100.4, 320.0)]),
+        &[(Silence, 80.0, 100.4)],
+    );
+    mute_of_talk_broken_by_short_talk: defects(
+        case(
+            SHOW,
+            WHOLE,
+            &[Lead(1.5), Take(0.0, 240.0), Other(TALK_BLIPS), Take(257.1, 320.0)],
+        ),
+        &[(Silence, 240.0, 257.1)],
+    );
+    whisper_replaced_by_another: defects(
+        case(
+            WHISPERS,
+            &[&[Take(0.0, 245.0)]],
+            &[Lead(1.5), Take(0.0, 50.0), Other(&[(Whisper(9), 20.0)]), Take(70.0, 245.0)],
+        ),
+        &[(Mismatch, 50.0, 70.0)],
+    );
+    // Where pauses outnumber the different whisper, the defect reads as silence.
+    whisper_replaced_by_another_later: defects(
+        case(
+            WHISPERS,
+            &[&[Take(0.0, 245.0)]],
+            &[Lead(1.5), Take(0.0, 150.0), Other(&[(Whisper(19), 20.0)]), Take(170.0, 245.0)],
+        ),
+        &[(Silence, 150.0, 170.0)],
+    );
     mostly_other_sound: Case {
         verdict: Uncertain,
         why: Some(Why::LowMatch),
@@ -277,4 +306,54 @@ const HUMS: &[(Sound, f64)] = &[
 const DROPOUT: &[&[Piece]] = &[
     &[Take(0.0, 160.0), Mute(160.0, 170.0)],
     &[Take(160.0, 320.0)],
+];
+/// Whispers around 5 seconds of silence.
+const WHISPERS: &[(Sound, f64)] = &[(Whisper(1), 120.0), (Quiet, 5.0), (Whisper(2), 120.0)];
+/// Silence broken by a short hum every 1.7 seconds.
+const BLIPS: &[(Sound, f64)] = &[
+    (Quiet, 1.5),
+    (Hum, 0.2),
+    (Quiet, 1.5),
+    (Hum, 0.2),
+    (Quiet, 1.5),
+    (Hum, 0.2),
+    (Quiet, 1.5),
+    (Hum, 0.2),
+    (Quiet, 1.5),
+    (Hum, 0.2),
+    (Quiet, 1.5),
+    (Hum, 0.2),
+    (Quiet, 1.5),
+    (Hum, 0.2),
+    (Quiet, 1.5),
+    (Hum, 0.2),
+    (Quiet, 1.5),
+    (Hum, 0.2),
+    (Quiet, 1.5),
+    (Hum, 0.2),
+    (Quiet, 1.5),
+    (Hum, 0.2),
+    (Quiet, 1.5),
+    (Hum, 0.2),
+];
+/// Silence broken by a short burst of talk every 1.9 seconds.
+const TALK_BLIPS: &[(Sound, f64)] = &[
+    (Quiet, 1.6),
+    (Talk(60), 0.3),
+    (Quiet, 1.6),
+    (Talk(61), 0.3),
+    (Quiet, 1.6),
+    (Talk(62), 0.3),
+    (Quiet, 1.6),
+    (Talk(63), 0.3),
+    (Quiet, 1.6),
+    (Talk(64), 0.3),
+    (Quiet, 1.6),
+    (Talk(65), 0.3),
+    (Quiet, 1.6),
+    (Talk(66), 0.3),
+    (Quiet, 1.6),
+    (Talk(67), 0.3),
+    (Quiet, 1.6),
+    (Talk(68), 0.3),
 ];
