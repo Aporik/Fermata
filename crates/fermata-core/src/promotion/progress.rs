@@ -139,6 +139,17 @@ pub enum Plan {
     },
 }
 
+impl Plan {
+    /// The versions this plan moves to the trash.
+    pub(super) fn discards(&self) -> &[VersionId] {
+        match self {
+            Self::Cover { discard, .. } => discard,
+            Self::Excerpt { reduce, .. } => reduce,
+            Self::Keep { .. } => &[],
+        }
+    }
+}
+
 /// A broadcast range that the kept representative lacks, cut from the versions it reduces.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Lack {
@@ -256,5 +267,16 @@ impl Progress {
 
     pub fn checked(&self, version: VersionId) -> bool {
         self.checks.iter().any(|check| check.candidate == version)
+    }
+
+    /// Whether a check moved `version` to the trash. Listed again, the person restored it, and no
+    /// later check discards it.
+    pub(super) fn discarded(&self, version: VersionId) -> bool {
+        self.checks.iter().any(|check| match &check.outcome {
+            Some(Outcome::Covered { discarded, .. } | Outcome::Excerpted { discarded, .. }) => {
+                discarded.contains(&version)
+            }
+            _ => false,
+        })
     }
 }

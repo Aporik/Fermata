@@ -927,7 +927,8 @@ fn a_job_that_ended_without_ffmpeg_is_resumed() {
         .unwrap()
         .unwrap();
     job.state = queue::State::Ended;
-    job.failure = Some(queue::Failure::Other);
+    job.failure = Some(queue::Failure::Unsupported);
+    job.reason = Some(FailureReason::NotYoutube);
     workspace.put_job(&mut job).unwrap();
     // A job that failed for good stays ended.
     assert!(
@@ -935,7 +936,7 @@ fn a_job_that_ended_without_ffmpeg_is_resumed() {
             .unwrap()
             .is_empty()
     );
-    job.failure = Some(queue::Failure::Unsupported);
+    job.reason = Some(FailureReason::MissingTool);
     workspace.put_job(&mut job).unwrap();
     let resumed = crate::promotion::resume(&mut workspace, fixture.after(7)).unwrap();
     assert_eq!(resumed.len(), 1);

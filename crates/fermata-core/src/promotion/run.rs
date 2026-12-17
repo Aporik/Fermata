@@ -256,9 +256,8 @@ pub fn resume(workspace: &mut Workspace, now: Timestamp) -> Result<Vec<Job>> {
             None => true,
             Some(job) => match job.state {
                 queue::State::Done => true,
-                // A promotion fails only this way without the bundled ffmpeg, which the person
-                // may have restored since.
-                queue::State::Ended => job.failure == Some(queue::Failure::Unsupported),
+                // Checked again at each sweep, as no signal says ffmpeg came back.
+                queue::State::Ended => job.reason == Some(FailureReason::MissingTool),
                 queue::State::Cancelled => progress.settle == Some(SettleReason::Requested),
                 _ => false,
             },
@@ -618,26 +617,21 @@ impl Promoter<'_> {
             }
             Stage::Vod => Prefer::Later,
         };
-        let plan = if estimated_overlap(&parts) {
-            Plan::Keep {
+        let plan = decide(&comparison, candidate, &representative, &parts, prefer);
+        let veto = if estimated_overlap(&parts) {
+            Some("compared versions overlap where a map is estimated")
+        } else if plan.discards().iter().any(|id| progress.discarded(*id)) {
+            Some("the person restored a version it would discard")
+        } else {
+            None
+        };
+        let plan = match veto {
+            Some(why) => Plan::Keep {
                 candidate: candidate.id,
                 map: comparison.map.clone(),
-                why: Some("compared versions overlap where a map is estimated".into()),
-            }
-        } else {
-            let plan = decide(&comparison, candidate, &representative, &parts, prefer);
-            if discards(&plan)
-                .iter()
-                .any(|id| restored(record, progress, *id))
-            {
-                Plan::Keep {
-                    candidate: candidate.id,
-                    map: comparison.map.clone(),
-                    why: Some("the person restored a version it would discard".into()),
-                }
-            } else {
-                plan
-            }
+                why: Some(why.into()),
+            },
+            None => plan,
         };
         let check = Check {
             candidate: candidate.id,
@@ -906,7 +900,8 @@ enum Excerpts {
 
 /// The versions a candidate is compared with: every mapped version but the candidate, later
 /// versions not compared yet, and those a check kept whole, representative first. A
-/// version kept whole is never compared again, so no later check discards it.
+/// version kept whole is never compared again, so no later check discards it, and
+/// [`Promoter::check`] keeps both whole rather than discard a version the person restored.
 fn parts<'a>(record: &'a Item, candidate: VersionId, progress: &Progress) -> Vec<&'a Version> {
     let representative = record.representative().map(|version| version.id);
     let kept_whole = |id: VersionId| {
@@ -927,27 +922,6 @@ fn parts<'a>(record: &'a Item, candidate: VersionId, progress: &Progress) -> Vec
         .collect();
     parts.sort_by_key(|version| Some(version.id) != representative);
     parts
-}
-
-/// The versions `plan` moves to the trash.
-fn discards(plan: &Plan) -> &[VersionId] {
-    match plan {
-        Plan::Cover { discard, .. } => discard,
-        Plan::Excerpt { reduce, .. } => reduce,
-        Plan::Keep { .. } => &[],
-    }
-}
-
-/// Whether `version` is listed although an earlier check discarded it, as after the person
-/// restored it from the trash. No check discards it again.
-fn restored(record: &Item, progress: &Progress, version: VersionId) -> bool {
-    let discarded = (progress.checks.iter()).any(|check| match &check.outcome {
-        Some(Outcome::Covered { discarded, .. } | Outcome::Excerpted { discarded, .. }) => {
-            discarded.contains(&version)
-        }
-        _ => false,
-    });
-    discarded && record.versions().iter().any(|listed| listed.id == version)
 }
 
 /// Whether two compared versions overlap in broadcast time where either map is estimated. One
