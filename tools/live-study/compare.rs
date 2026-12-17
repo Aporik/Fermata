@@ -4,12 +4,12 @@
 //! `<request.json>` holds `{"parts": [{"path", "map": [Span]}], "candidates": {"<name>": path}}`.
 //! Prints `{"<name>": Comparison}` as JSON.
 
+use fermata_core::import::Cancel;
 use std::collections::BTreeMap;
 use std::env::{self, args};
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
 
 use fermata_core::archive::Span;
 use fermata_core::promotion::{Comparator, Comparison, Part};
@@ -48,7 +48,7 @@ fn main() -> Result {
             map: &part.map,
         })
         .collect();
-    let cancel = AtomicBool::new(false);
+    let cancel = Cancel::default();
     let results: BTreeMap<&str, Comparison> = request
         .candidates
         .iter()

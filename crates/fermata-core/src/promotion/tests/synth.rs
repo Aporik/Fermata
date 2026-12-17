@@ -21,6 +21,9 @@ pub(super) enum Sound {
     Silence,
     /// A steady 440 Hz sine 20 dB under full scale, which is the same at every offset.
     Hum,
+    /// The live study's stream: a tone that changes every second, picked by a hash of the
+    /// second, and the same six-second melody at 20 s in every 30 s.
+    Tones,
     /// A song 16 dB under a voice.
     Over {
         song: u64,
@@ -41,6 +44,7 @@ pub(super) fn render(script: &[(Sound, f64)]) -> Vec<f32> {
             Sound::Hum => (0..length)
                 .map(|index| 0.1 * (TAU * 440.0 * index as f32 / RATE as f32).sin())
                 .collect(),
+            Sound::Tones => tones(samples.len(), length),
             Sound::Over { song: tune, voice } => {
                 let mut mixed = talk(voice, length, false);
                 for (sample, other) in mixed.iter_mut().zip(song(tune, length)) {
@@ -201,6 +205,33 @@ fn envelope(index: usize, length: usize, attack: f32, release: f32) -> f32 {
     let time = index as f32 / RATE as f32;
     let left = (length - index) as f32 / RATE as f32;
     (time / attack).min(left / release).min(1.0)
+}
+
+/// `length` samples of [`Sound::Tones`] from sample `from` of the script, so the sound follows the
+/// stream clock wherever it plays.
+fn tones(from: usize, length: usize) -> Vec<f32> {
+    (from..from + length)
+        .map(|index| {
+            let time = index as f64 / RATE as f64;
+            let second = time.floor();
+            let within = time % 30.0;
+            if (20.0..26.0).contains(&within) {
+                let note = ((within - 20.0) * 2.0).floor();
+                let step = (note * 5.0) % 12.0 - 5.0;
+                let frequency = 440.0 * 2f64.powf(step / 12.0);
+                return (0.5
+                    * (TAU as f64 * frequency * time).sin()
+                    * (std::f64::consts::PI * (within * 2.0).fract()).sin())
+                    as f32;
+            }
+            let hash = ((second * 12.9898).sin().abs() * 43_758.545_3).fract();
+            let frequency = 220.0 * 2f64.powf((25.0 * hash).floor() / 12.0);
+            let envelope = (std::f64::consts::PI * (time - second)).sin();
+            (0.4 * envelope
+                * ((TAU as f64 * frequency * time).sin()
+                    + 0.5 * (1.5 * TAU as f64 * frequency * time).sin())) as f32
+        })
+        .collect()
 }
 
 /// Sections of eight-beat bars, as verse, chorus, verse, chorus, bridge, chorus.

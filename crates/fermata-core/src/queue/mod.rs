@@ -106,9 +106,13 @@ impl Purpose {
         }
     }
 
-    /// Whether the save runner of [`run_next`] runs it. Live jobs have runners of their own.
+    /// Whether the save runner of [`run_next`] runs it. A promotion runs there too, since it
+    /// saves through the same tools at the same pace. Recordings have a runner of their own.
     pub fn is_save(self) -> bool {
-        matches!(self, Self::Media | Self::Attachments | Self::Chat)
+        matches!(
+            self,
+            Self::Media | Self::Attachments | Self::Chat | Self::Promote
+        )
     }
 
     /// What saving `item` means: recording it when a channel's Live tab lists it as live or
@@ -134,6 +138,8 @@ pub enum Origin {
     Rule(RuleId),
     /// A batch queued an old item. It runs only when no other job is due.
     Batch(BatchId),
+    /// A live item's promotion queued it.
+    Promotion,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -297,6 +303,36 @@ pub fn enqueue(
             id: job.id,
             round: job.round + 1,
             ..fresh(item, purpose, quality, origin, now)
+        },
+    };
+    workspace.put_job(&mut job)?;
+    Ok(job)
+}
+
+/// Queues `purpose` of `item` for its promotion to run now. A waiting job runs now, a running or
+/// blocked one stays as it is, and one that ended starts a new round, since promotion itself
+/// decides when its work is over.
+pub fn promote(
+    workspace: &mut Workspace,
+    item: ItemId,
+    purpose: Purpose,
+    now: Timestamp,
+) -> Result<Job> {
+    let fresh = || fresh(item, purpose, Quality::Best, Origin::Promotion, now);
+    let mut job = match workspace.job(item, purpose)? {
+        None => fresh(),
+        Some(job) if matches!(job.state, State::Running | State::Blocked) => return Ok(job),
+        Some(mut job) if job.state == State::Waiting => {
+            if job.at.is_some_and(|at| at <= now) {
+                return Ok(job);
+            }
+            job.at = Some(now);
+            job
+        }
+        Some(job) => Job {
+            id: job.id,
+            round: job.round + 1,
+            ..fresh()
         },
     };
     workspace.put_job(&mut job)?;

@@ -16,6 +16,7 @@ use crate::MediaKind;
 use crate::archive::AttachmentKind;
 use crate::import::sidecar;
 use crate::process::{Process, bundled, command};
+use crate::promotion::Stage;
 
 /// The media file's name in the working folder, before its extension.
 pub(super) const STEM: &str = "media";
@@ -37,13 +38,26 @@ const VERSION_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Skips a stream that is live, scheduled, or still being processed after it ended.
 const NOT_READY: &str = "live_status!=is_live & live_status!=is_upcoming & live_status!=post_live";
+/// Saves only the replay YouTube serves right after a stream ends, from its first fragment, and
+/// fails rather than leave a fragment out. Assumed until the P17 study measures it.
+const POST_LIVE: [&str; 4] = [
+    "--match-filters",
+    "live_status=post_live",
+    "--live-from-start",
+    "--abort-on-unavailable-fragments",
+];
 
 /// What one run of yt-dlp saves besides captions and the thumbnail.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Fetch {
     /// The media at `quality` and info.json. Without `hls`, formats that come over HLS are
     /// left out.
-    Media { quality: Quality, hls: bool },
+    Media {
+        quality: Quality,
+        hls: bool,
+        /// A live item's later version. The post-live replay replaces the not-ready filter.
+        live: Option<Stage>,
+    },
     /// Nothing else.
     Attachments,
 }
@@ -139,10 +153,16 @@ impl Programs {
             .arg("--ignore-errors")
             .args(["--newline", "--progress"])
             .args(["--progress-template", PROGRESS])
-            .args(["--progress-template", POSTPROCESS])
-            .args(["--match-filters", NOT_READY]);
+            .args(["--progress-template", POSTPROCESS]);
         match fetch {
-            Fetch::Media { quality, hls } => {
+            Fetch::Media {
+                live: Some(Stage::PostLive),
+                ..
+            } => command.args(POST_LIVE),
+            _ => command.args(["--match-filters", NOT_READY]),
+        };
+        match fetch {
+            Fetch::Media { quality, hls, .. } => {
                 let container = quality.kind().extension();
                 // Video merges into Matroska. yt-dlp refuses `mka` as a merge format, and audio
                 // alone needs no merge, so it is only remuxed.

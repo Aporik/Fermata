@@ -1,12 +1,13 @@
 mod corpus;
+mod flow;
 mod synth;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use super::{Comparator, Comparison, DefectKind, Part, Reason, TIME_SHARE, Verdict, seconds};
 use crate::archive::Span;
+use crate::import::Cancel;
 use synth::{Encoding, RATE, RECORDING, Sound, VOD, encode, render};
 
 /// A piece of a recorded part or the candidate, in order.
@@ -144,7 +145,7 @@ fn write(case: &Case, broadcast: &[f32], folder: &Path) -> (Vec<(PathBuf, Vec<Sp
 
 fn compare(parts: &[(PathBuf, Vec<Span>)], candidate: &Path) -> Comparison {
     let parts: Vec<Part> = parts.iter().map(|(path, map)| Part { path, map }).collect();
-    comparator().compare(&parts, candidate, &AtomicBool::new(false))
+    comparator().compare(&parts, candidate, &Cancel::default())
 }
 
 /// The candidate's broadcast second at its own second `at`, from the case.
@@ -419,14 +420,20 @@ fn cancelling_stops_a_stalled_decode() {
     let (parts, _) = short_pair(folder.path(), &[(Sound::Talk(1), 30.0)]);
     let parts: Vec<Part> = parts.iter().map(|(path, map)| Part { path, map }).collect();
     let (listener, candidate) = stalled();
-    let cancel = AtomicBool::new(false);
+    let cancel = Cancel::default();
     let comparison = std::thread::scope(|scope| {
         scope.spawn(|| {
             // ffmpeg has connected, and waits for sound that never comes.
             let _connection = listener.accept().unwrap();
-            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            cancel.cancel();
         });
-        comparator().compare_within(&parts, &candidate, &cancel, Some(Duration::from_secs(600)))
+        comparator().compare_within(
+            &parts,
+            &candidate,
+            &cancel,
+            false,
+            Some(Duration::from_secs(600)),
+        )
     });
     assert_eq!(comparison.verdict, Verdict::Uncertain);
     assert_eq!(comparison.reasons, [Reason::Cancelled]);
@@ -442,7 +449,8 @@ fn the_time_limit_stops_a_stalled_decode() {
     let comparison = comparator().compare_within(
         &parts,
         &candidate,
-        &AtomicBool::new(false),
+        &Cancel::default(),
+        false,
         Some(Duration::from_secs(1)),
     );
     assert_eq!(comparison.verdict, Verdict::Uncertain);
@@ -458,7 +466,8 @@ fn the_time_limit_stops_a_comparison() {
     let comparison = comparator().compare_within(
         &parts,
         &candidate,
-        &AtomicBool::new(false),
+        &Cancel::default(),
+        false,
         Some(Duration::ZERO),
     );
     assert_eq!(comparison.verdict, Verdict::Uncertain);
@@ -470,7 +479,9 @@ fn a_cancelled_comparison_is_uncertain() {
     let folder = tempfile::tempdir().unwrap();
     let (parts, candidate) = short_pair(folder.path(), &[(Sound::Talk(1), 30.0)]);
     let parts: Vec<Part> = parts.iter().map(|(path, map)| Part { path, map }).collect();
-    let comparison = comparator().compare(&parts, &candidate, &AtomicBool::new(true));
+    let cancel = Cancel::default();
+    cancel.cancel();
+    let comparison = comparator().compare(&parts, &candidate, &cancel);
     assert_eq!(comparison.verdict, Verdict::Uncertain);
     assert_eq!(comparison.reasons, [Reason::Cancelled]);
 }

@@ -50,6 +50,10 @@ pub enum Request {
     MembersNext {
         token: Token,
     },
+    /// A video's watch page, read for promotion after its stream ended.
+    Watch {
+        video: String,
+    },
 }
 
 impl Request {
@@ -66,6 +70,7 @@ impl Request {
             Self::BrowseFirst { .. } => "browse-first",
             Self::BrowseNext { .. } => "browse-next",
             Self::Members { .. } | Self::MembersNext { .. } => "members_scan",
+            Self::Watch { .. } => "watch",
         }
     }
 }
@@ -704,6 +709,7 @@ fn fetch(
         Request::BrowseNext { .. } => browse::next(&body, seen),
         Request::Members { .. } => playlist::first(&body, seen),
         Request::MembersNext { .. } => playlist::next(&body, seen),
+        Request::Watch { .. } => Err("a watch page lists no items".to_owned()),
     };
     parsed.map_err(|reason| Error::Response {
         request: request.clone(),

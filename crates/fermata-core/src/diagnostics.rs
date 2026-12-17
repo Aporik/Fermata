@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::archive::{ChannelId, ItemId};
 use crate::discovery;
 use crate::live;
+use crate::promotion::{Method, Outcome, SettleReason, Stage, Verdict, Watch};
 use crate::queue::{self, JobId, Purpose};
 use crate::rules::{BatchId, RuleId};
 use crate::youtube::download::FailureReason;
@@ -32,6 +33,7 @@ pub enum Event {
     Tool(Tool),
     Notify(Notify),
     Recording(Recording),
+    Promotion(Promotion),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -183,6 +185,7 @@ pub enum Origin {
     Manual,
     Rule(RuleId),
     Batch(BatchId),
+    Promotion,
 }
 
 impl From<queue::Origin> for Origin {
@@ -191,6 +194,7 @@ impl From<queue::Origin> for Origin {
             queue::Origin::User => Self::Manual,
             queue::Origin::Rule(id) => Self::Rule(id),
             queue::Origin::Batch(id) => Self::Batch(id),
+            queue::Origin::Promotion => Self::Promotion,
         }
     }
 }
@@ -567,3 +571,75 @@ impl RecordingEnd {
 
 #[cfg(test)]
 mod tests;
+
+/// How a step of promotion ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepOutcome {
+    Done,
+    Cancelled,
+    Failed,
+}
+
+/// One step of a live item's promotion, from the end of its broadcast until it settles.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum Promotion {
+    /// The item started watching for its later versions.
+    Begin {
+        item: ItemId,
+        ended: Timestamp,
+    },
+    /// One read of the watch page.
+    Probe {
+        item: ItemId,
+        due: Timestamp,
+        start: Timestamp,
+        duration_ms: u64,
+        status: Option<u16>,
+        outcome: PollOutcome,
+        /// What the page said, when it was read.
+        watch: Option<Watch>,
+        chat_replay: bool,
+        /// When the page is read next.
+        next: Option<Timestamp>,
+        backoff_until: Option<Timestamp>,
+    },
+    /// A save of a later version.
+    Save {
+        item: ItemId,
+        stage: Stage,
+        outcome: StepOutcome,
+        reason: Option<FailureReason>,
+        duration_ms: u64,
+    },
+    /// A comparison with the representative.
+    Check {
+        item: ItemId,
+        stage: Stage,
+        method: Method,
+        verdict: Verdict,
+        /// The kinds of the reasons, without paths or messages.
+        reasons: Vec<String>,
+        defects: usize,
+        match_rate: Option<f64>,
+        decoding_ms: u64,
+        elapsed_ms: u64,
+    },
+    /// The outcome of a check, once the Archive holds it: what was discarded and excerpted.
+    Applied {
+        item: ItemId,
+        stage: Stage,
+        outcome: Outcome,
+        duration_ms: u64,
+    },
+    Settle {
+        item: ItemId,
+        reason: SettleReason,
+    },
+    /// A sweep of the trash for versions discarded 7 days ago.
+    Trash {
+        outcome: StepOutcome,
+        items: usize,
+    },
+}

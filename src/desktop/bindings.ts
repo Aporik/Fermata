@@ -92,6 +92,45 @@ export const commands = {
 	/**  The state of every open recording and of every stream that a recording waits for. */
 	liveRecordings: () => __TAURI_INVOKE<RecordingDto[]>("live_recordings"),
 	subscribeLiveEvents: (onEvent: Channel<RecordingDto>) => __TAURI_INVOKE<null>("subscribe_live_events", { onEvent }),
+	/**  Every live item's promotion, settled or not, newest broadcast first. */
+	listPromotions: () => __TAURI_INVOKE<PromotionDto[]>("list_promotions"),
+	/**  One live item's promotion. `None` for an item that never had one. */
+	promotionState: (item: ItemId) => __TAURI_INVOKE<{
+	item: ItemId,
+	title: string,
+	/**  The broadcast's end, RFC 3339. */
+	ended: string,
+	/**  The next read of the watch page. */
+	nextProbe: string | null,
+	/**  What the watch page said last. */
+	seen: Watch | null,
+	/**  The later version the next promotion job saves. */
+	saving: Stage | null,
+	/**  Save failures of the post-live replay and of the VOD. */
+	failures: [number, number],
+	checks: CheckDto[],
+	/**  A check's outcome is being applied. */
+	applying: boolean,
+	settled: SettledDto | null,
+	/**  A check could not tell, so both versions stay whole until the person decides. */
+	uncertain: boolean,
+	versions: VersionDto[],
+	trash: TrashedDto[],
+} | null>("promotion_state", { item }),
+	/**
+	 *  Settles a live item now and stops watching for later versions. Nothing more is saved or
+	 *  compared, though a comparison already decided finishes its plan.
+	 */
+	settleItem: (item: ItemId) => __TAURI_INVOKE<null>("settle_item", { item }),
+	/**
+	 *  The Archive's trash: discarded versions, which Fermata deletes 7 days after their discard,
+	 *  and other entries of `trash/`, which only the person deletes.
+	 */
+	listTrash: () => __TAURI_INVOKE<TrashDto>("list_trash"),
+	/**  Lists a discarded version under its item again. */
+	restoreVersion: (item: ItemId, version: VersionId) => __TAURI_INVOKE<null>("restore_version", { item, version }),
+	/**  Deletes the trash entries at `paths` now, as the person asks. */
+	deleteTrash: (paths: string[]) => __TAURI_INVOKE<null>("delete_trash", { paths }),
 	/**  Every channel with a linked YouTube channel, by name, with its rules and batches. */
 	downloadPlans: () => __TAURI_INVOKE<ChannelPlanDto[]>("download_plans"),
 	/**  Replaces the rules of a channel, in order. The first rule that matches a new item decides it. */
@@ -260,6 +299,31 @@ export type ChannelSummary = {
 	savedCount: number,
 };
 
+export type CheckDto = {
+	candidate: VersionId,
+	against: VersionId,
+	stage: Stage,
+	method: Method,
+	verdict: ComparisonVerdictDto,
+	/**  The kinds of the reasons the verdict is not equivalent, such as `low_match`. */
+	reasons: string[],
+	defects: DefectDto[],
+	matchRate: number | null,
+	elapsedMs: number,
+	/**  `covered`, `excerpted`, or `kept_both`. `None` while it is applied. */
+	outcome: string | null,
+	/**  What kept both whole although the verdict allowed a reduction. */
+	why: string | null,
+	at: string,
+};
+
+/**  What a comparison found. */
+export type ComparisonVerdictDto = 
+/**  The later version holds everything the compared versions did. */
+"equivalent" | "defects" | 
+/**  It could not tell, so both stay whole. */
+"uncertain";
+
 export type ConditionDto = {
 	/**  `null` takes every linked YouTube channel, including ones linked later. */
 	sources: SourceId[] | null,
@@ -274,6 +338,13 @@ export type ConflictKind = "channel" | "item" |
 "channelSource" | 
 /**  Two items claim one YouTube video. */
 "itemSource";
+
+export type DefectDto = {
+	/**  `missing_start`, `missing_end`, `cut`, `reorder`, `silence`, or `mismatch`. */
+	kind: string,
+	start: number | null,
+	end: number | null,
+};
 
 export type DownloadEventDto = {
 	item: ItemId,
@@ -452,10 +523,20 @@ export type MediaState = "metadataOnly" |
 /**  The representative version was not in the item folder at the last scan. */
 "fileMissing";
 
+/**  How a comparison proved or judged a candidate. */
+export type Method = 
+/**  By broadcast time, as the post-live replay shares the recording's clock. */
+"broadcast" | 
+/**  By aligning the sound. */
+"alignment";
+
 /**  Why a stream was never recorded. */
 export type Miss = 
 /**  Its wait ran out before it aired. */
 "never_aired" | "ended" | "post_live" | "private" | "deleted";
+
+/**  How a version was made, as the Archive names it. */
+export type OriginDto = "recording" | "postLive" | "vod" | "excerpt" | "download" | "import";
 
 export type PartDto = "video" | "audio" | "captions" | "chat";
 
@@ -484,6 +565,30 @@ export type PreviewDto = {
 	items: ChannelItemView[],
 };
 
+/**  One live item's promotion and its versions. */
+export type PromotionDto = {
+	item: ItemId,
+	title: string,
+	/**  The broadcast's end, RFC 3339. */
+	ended: string,
+	/**  The next read of the watch page. */
+	nextProbe: string | null,
+	/**  What the watch page said last. */
+	seen: Watch | null,
+	/**  The later version the next promotion job saves. */
+	saving: Stage | null,
+	/**  Save failures of the post-live replay and of the VOD. */
+	failures: [number, number],
+	checks: CheckDto[],
+	/**  A check's outcome is being applied. */
+	applying: boolean,
+	settled: SettledDto | null,
+	/**  A check could not tell, so both versions stay whole until the person decides. */
+	uncertain: boolean,
+	versions: VersionDto[],
+	trash: TrashedDto[],
+};
+
 export type Provider = "youtube";
 
 /**  When the provider published an item, only as precisely as a source stated it. */
@@ -498,6 +603,12 @@ export type Published =
 export type QualityDto = { kind: "best" } | 
 /**  The shorter side of the video is at most `height` pixels. */
 { kind: "height"; height: number } | { kind: "audio" };
+
+/**  Broadcast seconds. */
+export type RangeDto = {
+	start: number | null,
+	end: number | null,
+};
 
 /**  One item's recording, as the window shows it. */
 export type RecordingDto = {
@@ -577,6 +688,24 @@ export type ScanEventDto = { state: "started"; channelId: ChannelId; source: Sou
 /**  A background poll added or changed items of the channel. */
 { state: "discovered"; channelId: ChannelId; source: SourceId };
 
+/**  Why a live item settled. */
+export type SettleReason = 
+/**  The VOD comparison ended, whatever its verdict. */
+"vod_compared" | 
+/**  The video turned private or was deleted. */
+"unavailable" | 
+/**  No VOD was saved within 7 days of the end. */
+"unprocessed" | 
+/**  YouTube did not archive a broadcast over 12 hours. */
+"unarchived" | 
+/**  The person settled it. */
+"requested";
+
+export type SettledDto = {
+	reason: SettleReason,
+	at: string,
+};
+
 /**  A file that belongs to a media file because it shares the media file's stem. */
 export type Sidecar = {
 	path: string,
@@ -588,6 +717,13 @@ export type SourceId = {
 	provider: Provider,
 	id: string,
 };
+
+/**  A version that promotion saves after the broadcast ends. */
+export type Stage = 
+/**  The replay YouTube serves right after the end. */
+"post_live" | 
+/**  The processed archive. */
+"vod";
 
 /**
  *  What a crash left in the Archive's `staging/`, without the files of running saves and
@@ -604,6 +740,32 @@ export type Target = { kind: "existing"; channel: ChannelId } |
 
 /**  Ordered from finest to coarsest. */
 export type TimeUnit = "second" | "minute" | "hour" | "day" | "week" | "month" | "year" | "unknown";
+
+export type TrashDto = {
+	size: number | null,
+	entries: TrashEntryDto[],
+};
+
+/**  A discarded version's file, or another entry of the Archive's `trash/`. */
+export type TrashEntryDto = {
+	/**  Relative to the Archive root. */
+	path: string,
+	size: number | null,
+	item: ItemId | null,
+	version: TrashedDto | null,
+};
+
+export type TrashReasonDto = "covered" | "excerpted" | "requested";
+
+export type TrashedDto = {
+	version: VersionId,
+	origin: OriginDto,
+	reason: TrashReasonDto,
+	/**  RFC 3339. */
+	at: string,
+	/**  When Fermata deletes it, RFC 3339. */
+	expires: string | null,
+};
 
 export type Unsupported = 
 /**  ffprobe found no audio or video. */
@@ -639,6 +801,31 @@ export type Verdict = { kind: "ready" } |
 { kind: "duplicateInBatch"; first: EntryId } | 
 /**  An item records a source file with the same name, size, and SHA-256. */
 { kind: "alreadyImported"; item: ItemId } | { kind: "unsupported"; reason: Unsupported };
+
+export type VersionDto = {
+	id: VersionId,
+	origin: OriginDto,
+	representative: boolean,
+	/**  Where it falls on the broadcast clock. Empty until something measured it. */
+	ranges: RangeDto[],
+};
+
+export type VersionId = string;
+
+/**  What the watch page says about the broadcast. */
+export type Watch = 
+/**  Still live. */
+"live" | 
+/**  YouTube serves the post-live replay. */
+"post_live" | 
+/**  The archive is processed. */
+"processed" | 
+/**  Ended, and neither a replay nor processed yet. */
+"unprocessed" | 
+/**  Private, deleted, or not playable. */
+"unavailable" | 
+/**  Members-only or age-restricted, so a signed-out page says nothing about processing. */
+"sign_in_required";
 
 /**  A channel the account can act as. Its name is shown only in the account screen. */
 export type YoutubeChannelDto = {

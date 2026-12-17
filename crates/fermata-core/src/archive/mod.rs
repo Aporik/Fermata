@@ -77,7 +77,7 @@ pub enum Error {
     ItemExists(ItemId),
     #[error("{0:?} cannot name an attachment")]
     AttachmentName(String),
-    #[error("the download record does not name the staged media, or the media is not a download")]
+    #[error("the download record does not name the staged media, or the media was not downloaded")]
     DownloadVersion,
     #[error("version {0} is not listed in its item")]
     UnknownVersion(VersionId),
@@ -652,7 +652,8 @@ impl Archive {
     }
 
     /// Adds a version that yt-dlp saved to an item and records it under `downloads`, with the same
-    /// guarantees as [`Self::update_item`]. A retry with the same arguments adds it once.
+    /// guarantees as [`Self::update_item`]. A retry with the same arguments adds it once. Its
+    /// origin is a download, or a live item's post-live replay or VOD.
     pub fn add_download(
         &mut self,
         id: ItemId,
@@ -662,7 +663,10 @@ impl Archive {
         workspace: &mut Workspace,
         edit: impl FnOnce(&mut Item),
     ) -> Result<Saved> {
-        if download.version != media.version.id || media.version.origin != Origin::Download {
+        let origin = media.version.origin;
+        if download.version != media.version.id
+            || !matches!(origin, Origin::Download | Origin::PostLive | Origin::Vod)
+        {
             return Err(Error::DownloadVersion);
         }
         self.update_item(id, Some(media), attachments, workspace, |item| {
@@ -840,7 +844,7 @@ impl Archive {
 
     /// Makes the next write stop with [`ErrorKind::Interrupted`] once it reaches `step`, as a
     /// crash there would, so a check can kill its process and reopen what is left.
-    #[cfg(feature = "interrupts")]
+    #[cfg(any(test, feature = "interrupts"))]
     pub fn interrupt_at(&mut self, step: Option<Step>) {
         self.interrupt = step;
     }

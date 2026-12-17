@@ -127,6 +127,27 @@ corpus! {
         ),
         &[(Reorder, 40.0, 80.0)],
     );
+    // The live study's edited archive: a trimmed start leaves 16 seconds before a cut.
+    fragment_before_a_cut: defects(
+        case(TONES, WHOLE, &[Take(4.0, 20.0), Take(30.0, 320.0)]),
+        &[(MissingStart, 0.0, 4.0), (Cut, 20.0, 30.0)],
+    );
+    fragment_of_talk_before_a_cut: defects(
+        case(SHOW, WHOLE, &[Take(4.0, 20.0), Take(30.0, 320.0)]),
+        &[(MissingStart, 0.0, 4.0), (Cut, 20.0, 30.0)],
+    );
+    fragment_of_12_seconds_before_a_cut: defects(
+        case(SHOW, WHOLE, &[Lead(1.5), Take(0.0, 12.0), Take(25.0, 320.0)]),
+        &[(Cut, 12.0, 25.0)],
+    );
+    fragment_between_two_cuts: defects(
+        case(
+            SHOW,
+            WHOLE,
+            &[Lead(1.5), Take(0.0, 100.0), Take(120.0, 136.0), Take(150.0, 320.0)],
+        ),
+        &[(Cut, 100.0, 120.0), (Cut, 136.0, 150.0)],
+    );
     missing_start: defects(
         case(SHOW, WHOLE, &[Take(60.0, 320.0)]),
         &[(MissingStart, 0.0, 60.0)],
@@ -293,6 +314,8 @@ corpus! {
     };
 }
 
+/// The live study's generated stream for 320 seconds.
+const TONES: &[(Sound, f64)] = &[(Sound::Tones, 320.0)];
 /// Talk, a hum, talk, the same hum, and a song, over 240 seconds.
 const HUMS: &[(Sound, f64)] = &[
     (Talk(1), 60.0),

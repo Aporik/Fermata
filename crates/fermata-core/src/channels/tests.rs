@@ -114,7 +114,7 @@ impl Transport for Listings {
                 include_str!("../youtube/catalog/fixtures/videos-2.json")
             }
             Request::BrowseNext { .. } => include_str!("../youtube/catalog/fixtures/videos-3.json"),
-            Request::Members { .. } | Request::MembersNext { .. } => {
+            Request::Members { .. } | Request::MembersNext { .. } | Request::Watch { .. } => {
                 return Err("the members listing is signed in".into());
             }
         };

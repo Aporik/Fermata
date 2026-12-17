@@ -5,7 +5,8 @@
 //! which saves the items and records each one's
 //! [`Class`](crate::discovery::Class) in the Workspace. Each step first lets [`rules::apply`]
 //! queue the items that the last steps found new. [`Ran::found`] batches new items for one
-//! notification per poll or sweep.
+//! notification per poll or sweep. The same pacer reads ended streams' watch pages for
+//! [`promotion`], which decides what each read calls for.
 
 mod schedule;
 
@@ -19,6 +20,7 @@ use jiff::Timestamp;
 
 use crate::archive::{Archive, ChannelId, ItemId, SourceId, Tab};
 use crate::index::Workspace;
+use crate::promotion::{self, Probe};
 use crate::queue::Job;
 use crate::rules;
 use crate::youtube::catalog::members::{Listed, SignedIn};
@@ -38,8 +40,23 @@ pub struct Stepped {
     pub ran: Option<Ran>,
     /// Why the request or the Workspace failed. The schedule has already recorded it.
     pub error: Option<Error>,
-    /// The jobs that rules queued in this step.
+    /// The jobs that rules and promotion queued in this step.
     pub queued: Vec<Job>,
+    /// The watch page this step read.
+    pub probed: Option<Probed>,
+}
+
+/// One read of an ended stream's watch page.
+#[derive(Debug)]
+pub struct Probed {
+    pub item: ItemId,
+    pub due: Timestamp,
+    pub took: Duration,
+    /// What the page said. `None` when it could not be read.
+    pub probe: Option<Probe>,
+    /// When promotion reads it next.
+    pub next: Option<Timestamp>,
+    pub backoff_until: Option<Timestamp>,
 }
 
 #[derive(Debug)]
@@ -60,6 +77,15 @@ pub struct Ran {
     pub page: Option<Page>,
     /// Items that became new, to announce together: a poll's, or a whole sweep's once it ends.
     pub found: Vec<ItemId>,
+}
+
+impl Ran {
+    /// The channel source the task read.
+    pub fn source(&self) -> &SourceId {
+        self.task
+            .source()
+            .expect("only a probe reads no channel, and a probe is no run")
+    }
 }
 
 /// Polls subscribed sources on the [`Schedule`] and runs their sweeps one page at a time.
@@ -140,6 +166,7 @@ impl Monitor {
                     ran: None,
                     error: Some(error),
                     queued: Vec::new(),
+                    probed: None,
                 };
             }
         };
@@ -148,6 +175,7 @@ impl Monitor {
             ran: None,
             error: None,
             queued,
+            probed: None,
         };
         let blocked = Blocked {
             rss: self.rss.until(now),
@@ -171,9 +199,12 @@ impl Monitor {
             Next::At(at) => return waited(Some(at), queued),
             Next::Run(task) => task,
         };
+        let Some(source) = task.source() else {
+            return self.probe(task, now, transport, archive, workspace, backoff, queued);
+        };
         let channel = self
             .schedule
-            .channel(task.source())
+            .channel(source)
             .expect("the schedule runs only watched sources");
         let Some(_claim) = claim(channel) else {
             self.finished(&task, Outcome::Busy, now);
@@ -239,7 +270,7 @@ impl Monitor {
             .map(|page| page.new.as_slice())
             .unwrap_or_default();
         let found = match task {
-            Task::Poll { .. } => new.to_vec(),
+            Task::Poll { .. } | Task::Probe { .. } => new.to_vec(),
             Task::Sweep { .. } | Task::Members { .. } => {
                 self.found.extend_from_slice(new);
                 // A limited sweep resumes after the backoff, like one with more pages. A limited
@@ -254,6 +285,7 @@ impl Monitor {
         };
         Stepped {
             queued,
+            probed: None,
             wake: Some(now),
             ran: Some(Ran {
                 channel,
@@ -266,6 +298,88 @@ impl Monitor {
                 found,
             }),
             error,
+        }
+    }
+
+    /// Reads the watch page of `task`, a probe, and lets promotion decide what it calls for.
+    #[expect(clippy::too_many_arguments, reason = "one per context and lock")]
+    fn probe(
+        &mut self,
+        task: Task,
+        now: Timestamp,
+        transport: &mut impl Transport,
+        archive: &Mutex<Archive>,
+        workspace: &Mutex<Workspace>,
+        backoff: &Mutex<Backoff>,
+        mut queued: Vec<Job>,
+    ) -> Stepped {
+        let Task::Probe { item, video } = &task else {
+            unreachable!("only a probe has no source");
+        };
+        let item = *item;
+        let due = self.schedule.due(&task, now);
+        let started = Instant::now();
+        let request = Request::Watch {
+            video: video.clone(),
+        };
+        let read = match transport.send(&request) {
+            Ok(html) => {
+                promotion::watch::read(&html).map_err(|reason| Error::Response { request, reason })
+            }
+            Err(source) => Err(Error::Transport { request, source }),
+        };
+        let took = started.elapsed();
+        let backoff_until = {
+            let mut backoff = lock(backoff);
+            match &read {
+                Err(error) if error.is_throttled() => {
+                    backoff.throttled(now);
+                }
+                Err(_) => {}
+                Ok(_) => backoff.succeeded(now),
+            }
+            backoff.until(now)
+        };
+        let outcome = match &read {
+            Ok(_) => Outcome::Done,
+            Err(error) if error.is_throttled() => Outcome::Throttled,
+            Err(_) => Outcome::Failed,
+        };
+        self.finished(&task, outcome, now);
+        let probe = read.as_ref().ok().copied();
+        let mut error = read.err();
+        let observed = {
+            let archive = lock(archive);
+            promotion::observe(&archive, &mut lock(workspace), item, probe, now)
+        };
+        let next = match observed {
+            Ok(Some(observed)) => {
+                queued.extend(observed.queued);
+                observed.progress.probe
+            }
+            Ok(None) => None,
+            Err(failed) => {
+                error.get_or_insert(match failed {
+                    promotion::Error::Archive(error) => Error::Archive(error),
+                    promotion::Error::Index(error) => Error::Workspace(error),
+                    promotion::Error::NotLive(_) => unreachable!("observe never checks this"),
+                });
+                None
+            }
+        };
+        Stepped {
+            wake: Some(now),
+            ran: None,
+            error,
+            queued,
+            probed: Some(Probed {
+                item,
+                due,
+                took,
+                probe,
+                next,
+                backoff_until,
+            }),
         }
     }
 
@@ -309,6 +423,7 @@ impl Monitor {
         }
         self.schedule.retain(&watched);
         self.gaps.retain(|(source, _), _| watched.contains(&source));
+        self.schedule.set_probes(workspace.probes()?);
         Ok(())
     }
 
@@ -382,6 +497,7 @@ impl Monitor {
                     }
                 }
             }
+            Task::Probe { .. } => unreachable!("a probe reads no channel"),
             Task::Sweep { source, sweep } => {
                 let scan = match self.sweep.take() {
                     Some((current, kind, scan)) if &current == source && kind == *sweep => scan,

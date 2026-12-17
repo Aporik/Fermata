@@ -41,7 +41,9 @@ pub(super) fn informative(track: &Track, start: usize, length: usize) -> bool {
     spread >= MIN_SPREAD * MIN_SPREAD
 }
 
-/// Pairs of a sounding candidate frame and the representative frame `shift` after it.
+/// Pairs of a sounding candidate frame and the sounding representative frame `shift` after it.
+/// A silent representative frame holds nothing to compare, like one no part holds, so a dropout
+/// in the representative does not push the candidate to another offset.
 fn pairs(
     reference: &Reference,
     candidate: &Track,
@@ -52,6 +54,7 @@ fn pairs(
     (start..start + length)
         .filter(|&frame| candidate.level[frame] >= SILENT)
         .filter_map(|frame| Some((frame, reference.at(frame, shift)?)))
+        .filter(|&(_, at)| reference.track.level[at] >= SILENT)
         .collect()
 }
 

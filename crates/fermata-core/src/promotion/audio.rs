@@ -31,7 +31,7 @@ const POLL: Duration = Duration::from_millis(100);
 pub(super) const ZERO_LEVEL: f32 = -120.0;
 
 /// Frames of one decoded file, in order from its time 0.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Track {
     /// Power of each frame's samples in dB under full scale.
     pub(super) level: Vec<f32>,
@@ -87,10 +87,11 @@ pub(super) fn decode(
         Process::spawn(decode).map_err(|error| DecodeError::Failed(error.to_string()))?;
     let mut stdout = process.stdout().expect("stdout is piped");
     let mut stderr = process.stderr().expect("stderr is piped");
-    let errors = thread::spawn(move || {
+    let (sender, errors) = mpsc::channel();
+    thread::spawn(move || {
         let mut text = String::new();
         let _ = stderr.read_to_string(&mut text);
-        text
+        let _ = sender.send(text);
     });
     // Reads on its own thread, so a stalled ffmpeg cannot outlast the budget.
     let (sender, chunks) = mpsc::sync_channel(4);
@@ -148,10 +149,22 @@ pub(super) fn decode(
         features.push(&samples, &mut track);
         progress(track.length());
     }
+    // ffmpeg can close its output and go on running, so it has until its error output closes,
+    // which it does as it exits, within the budget.
+    let errors = loop {
+        match errors.recv_timeout(POLL) {
+            Ok(text) => break text,
+            Err(RecvTimeoutError::Timeout) if budget.exhausted() => {
+                process.stop();
+                return Err(DecodeError::Stopped);
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break String::new(),
+        }
+    };
     let status = process
         .wait()
         .map_err(|error| DecodeError::Failed(error.to_string()))?;
-    let errors = errors.join().unwrap_or_default();
     if !status.success() {
         let message = errors.trim();
         return Err(DecodeError::Failed(if message.is_empty() {

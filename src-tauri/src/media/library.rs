@@ -11,6 +11,7 @@ use fermata_core::archive::{self, Archive, ArchiveId, Connection};
 use fermata_core::diagnostics::{App, Event};
 use fermata_core::import::{Batch, Cancel, EntryId, ImportError, Importer, MediaTool};
 use fermata_core::index::Workspace;
+use fermata_core::promotion::Comparator;
 use fermata_core::youtube::chat::live::Store;
 use fermata_core::youtube::download::Downloader;
 
@@ -25,6 +26,8 @@ pub struct Library {
     pub downloader: Arc<Downloader>,
     /// Scratch of this Workspace, never Archive data.
     pub temp: PathBuf,
+    /// Compares a live item's later versions. `None` without the bundled ffmpeg and ffprobe.
+    pub comparator: Option<Comparator>,
     /// Every save and import batch, so a normal exit can wait for each to remove its own files.
     pub jobs: Jobs,
     batches: Mutex<HashMap<u32, Cancels>>,
@@ -122,6 +125,7 @@ impl Library {
             importer: MediaTool::in_folder(&tools).map(Importer::new),
             downloader: Arc::new(Downloader::in_folder(&tools, &temp)),
             temp,
+            comparator: Comparator::in_folder(&tools),
             jobs: Jobs::default(),
             batches: Mutex::default(),
             next_batch: AtomicU32::new(1),
