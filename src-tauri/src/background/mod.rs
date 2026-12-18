@@ -18,7 +18,7 @@ use std::time::Duration;
 use fermata_core::diagnostics::{App, Event, Promotion, Run, StepOutcome};
 use fermata_core::monitor::{Mode, Monitor};
 use fermata_core::promotion;
-use fermata_core::queue::{self, Outcome};
+use fermata_core::queue::{self, Outcome, Purpose};
 use fermata_core::youtube::catalog::Http;
 use fermata_core::youtube::catalog::members::SignedIn;
 use fermata_core::youtube::download::FailureReason;
@@ -286,7 +286,8 @@ impl Background {
 
     /// Runs due jobs one at a time. When the yt-dlp that saves run changes, every job that last
     /// failed as outdated gets its extra attempt. When the account's session changes, jobs that
-    /// waited for a sign-in run again. Signed-in chat shares `signed_in`'s backoff.
+    /// waited for a sign-in run again. Promotions wait while the Archive was opened without
+    /// ffmpeg. Signed-in chat shares `signed_in`'s backoff.
     fn run_jobs(
         &self,
         downloads: &Arc<Downloads>,
@@ -340,11 +341,18 @@ impl Background {
                     eprintln!("queue: {error}");
                 }
             }
+            // A promotion cannot compare without ffmpeg, so it waits for an Archive opened with it.
+            let held: &[Purpose] = if library.comparator.is_none() {
+                &[Purpose::Promote]
+            } else {
+                &[]
+            };
             let mut attempt = None;
             let next = queue::run_next(
                 &library.workspace,
                 &self.backoff,
                 &**account,
+                held,
                 Timestamp::now,
                 |job| {
                     let drops = library.drops();

@@ -184,10 +184,11 @@ impl SaveAccount for Noted<'_> {
 }
 
 /// Queued saves, the one that runs, and the windows that follow them.
-#[derive(Default)]
 pub struct Downloads {
     slot: Mutex<Slot>,
     listeners: Mutex<Vec<Events<DownloadEventDto>>>,
+    /// Ends the recording that a cancelled media save turned into.
+    recorder: Arc<Recorder>,
 }
 
 #[derive(Default)]
@@ -205,6 +206,15 @@ struct Running {
 }
 
 impl Downloads {
+    #[cfg_attr(test, expect(dead_code, reason = "only the app calls it"))]
+    pub fn new(recorder: Arc<Recorder>) -> Self {
+        Self {
+            slot: Mutex::default(),
+            listeners: Mutex::default(),
+            recorder,
+        }
+    }
+
     fn emit(&self, item: ItemId, status: DownloadStatusDto) {
         let event = DownloadEventDto { item, status };
         lock(&self.listeners).retain(|listener| listener.send(event.clone()).is_ok());
@@ -432,14 +442,28 @@ impl Downloads {
     }
 
     /// Reports the state that `job` reached after an attempt, after applying a cancel that
-    /// arrived while it ran.
+    /// arrived while it ran. A save that the monitor turned into a recording since then ends
+    /// that recording. Recordings report on the live subscribers instead.
     pub fn ended(&self, workspace: &Mutex<Workspace>, job: Job) {
-        if matches!(job.purpose, Purpose::Attachments | Purpose::Promote) {
+        if matches!(
+            job.purpose,
+            Purpose::Attachments | Purpose::Promote | Purpose::Record
+        ) {
             return;
         }
         let cancelled = lock(&self.slot).cancelled.remove(&job.item);
         let job = if cancelled && job.state.is_open() {
-            match queue::cancel(&mut lock(workspace), job.item, job.purpose) {
+            let mut workspace = lock(workspace);
+            match queue::cancel_save(&mut workspace, job.item, job.purpose) {
+                Ok(Some(record)) if record.purpose == Purpose::Record => {
+                    // Under the lock, so the recording is still open when told to end.
+                    self.recorder.finish(record.item);
+                    drop(workspace);
+                    if record.state == JobState::Waiting {
+                        self.emit(record.item, DownloadStatusDto::Cancelled);
+                    }
+                    return;
+                }
                 Ok(Some(job)) => job,
                 Ok(None) => return,
                 Err(error) => {
@@ -488,7 +512,8 @@ impl Saver for LiveSaver<'_> {
     }
 }
 
-/// Runs a promotion job of `item`. Without the bundled ffmpeg it cannot compare, and fails.
+/// Runs a promotion job of `item`. The runner holds promotions while the Archive was opened
+/// without the bundled ffmpeg, so the failure here only guards that hold.
 fn promote(library: &Library, saver: &dyn Saver, item: ItemId, cancel: &Cancel) -> Outcome {
     let Some(comparator) = &library.comparator else {
         return Outcome::Failed {
@@ -674,23 +699,36 @@ pub async fn cancel_save(
     let downloads = downloads.inner().clone();
     let recorder = recorder.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        live::cancel(&library, &recorder, item)?;
-        for purpose in [Purpose::Media, Purpose::Chat] {
-            let job = queue::cancel(&mut lock(&library.workspace), item, purpose)
-                .map_err(|error| error.to_string())?;
-            match job {
-                Some(job) if job.state == JobState::Running => {
-                    let mut slot = lock(&downloads.slot);
-                    slot.cancelled.insert(item);
-                    if let Some(running) = slot.running.as_ref().filter(|r| r.item == item) {
-                        running.cancel.cancel();
+        let mut cancelled = false;
+        {
+            // One lock, so a running save cannot end and be reported before its cancel is noted.
+            let mut workspace = lock(&library.workspace);
+            for purpose in [Purpose::Media, Purpose::Chat] {
+                let job = queue::cancel_save(&mut workspace, item, purpose)
+                    .map_err(|error| error.to_string())?;
+                match job {
+                    // The media save became this recording, which `live::cancel` ends below. One
+                    // that has begun reports its end on the live subscribers.
+                    Some(job) if job.purpose == Purpose::Record => {
+                        cancelled |= job.state == JobState::Waiting;
                     }
+                    Some(job) if job.state == JobState::Running => {
+                        let mut slot = lock(&downloads.slot);
+                        slot.cancelled.insert(item);
+                        if let Some(running) = slot.running.as_ref().filter(|r| r.item == item) {
+                            running.cancel.cancel();
+                        }
+                    }
+                    Some(job) if job.state == JobState::Cancelled => cancelled = true,
+                    _ => {}
                 }
-                Some(job) if job.state == JobState::Cancelled => {
-                    downloads.ended(&library.workspace, job);
-                }
-                _ => {}
             }
+        }
+        // Also ends a recording queued apart from the media save.
+        live::cancel(&library, &recorder, item)?;
+        // Not through `ended`, which would take the cancel noted for a running save.
+        if cancelled {
+            downloads.emit(item, DownloadStatusDto::Cancelled);
         }
         Ok(())
     })

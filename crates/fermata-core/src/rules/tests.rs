@@ -244,7 +244,7 @@ fn a_restart_mid_batch_runs_each_remaining_item_once() {
     let backoff = Mutex::new(Backoff::default());
     let mut ran = Vec::new();
     let mut run = |workspace: &Mutex<Workspace>, finish: bool| {
-        let next = queue::run_next(workspace, &backoff, &NoAccount, start, |job| {
+        let next = queue::run_next(workspace, &backoff, &NoAccount, &[], start, |job| {
             ran.push(job.item);
             finish.then_some(Outcome::Done)
         });
@@ -379,4 +379,65 @@ fn a_waiting_save_becomes_a_recording_once_a_live_tab_lists_it_airing() {
         None
     );
     assert_eq!(fixture.job(batched).unwrap().state, State::Waiting);
+}
+
+#[test]
+fn a_cancel_finds_the_save_whichever_side_of_its_turn_into_a_recording() {
+    let mut fixture = Fixture::new();
+    fixture.rules(vec![(Condition::default(), Action::Save(Quality::Best))]);
+    let early = fixture.item("cancelled early", None);
+    let late = fixture.item("cancelled late", None);
+    for item in [early, late] {
+        fixture.discover(item);
+    }
+    fixture.apply();
+    let listing = Listing {
+        channel: fixture.channel,
+        subscribed: start(),
+        scanned: true,
+    };
+    let live = Sighting {
+        published: None,
+        broadcast: Some(Some(Broadcast::Live)),
+        seen: start() + SignedDuration::from_mins(3),
+    };
+    for item in [early, late] {
+        fixture
+            .workspace
+            .record_discovery(&listing, item, &live)
+            .unwrap();
+    }
+    let _saved = fixture
+        .archive
+        .update_channel(fixture.channel, &mut fixture.workspace, |channel| {
+            channel.set_order(
+                SourceId::youtube(SOURCE),
+                Tab::Live,
+                vec!["cancelled-early".to_owned(), "cancelled-late".to_owned()],
+            );
+        })
+        .unwrap();
+
+    // A cancel before the turn leaves no waiting save to turn.
+    let cancelled = queue::cancel_save(&mut fixture.workspace, early, Purpose::Media).unwrap();
+    assert_eq!(cancelled.map(|job| job.state), Some(State::Cancelled));
+    let queued = fixture.apply();
+    assert_eq!(
+        queued.iter().map(|job| job.item).collect::<Vec<_>>(),
+        [late]
+    );
+    assert_eq!(fixture.workspace.job(early, Purpose::Record).unwrap(), None);
+
+    // A cancel after it finds the open recording, for the recorder to end.
+    let found = queue::cancel_save(&mut fixture.workspace, late, Purpose::Media)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (found.purpose, found.state),
+        (Purpose::Record, State::Waiting)
+    );
+    assert_eq!(
+        queue::cancel_save(&mut fixture.workspace, late, Purpose::Chat).unwrap(),
+        None
+    );
 }
