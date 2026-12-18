@@ -74,9 +74,7 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
   }
 
   function toggleFullscreen() {
-    void (document.fullscreenElement
-      ? document.exitFullscreen()
-      : player?.requestFullscreen());
+    void (document.fullscreenElement ? document.exitFullscreen() : player?.requestFullscreen());
   }
 
   // Keys count by their place, so they also work while the keyboard writes Korean.
@@ -104,25 +102,13 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
       },
     );
     const press = (event: KeyboardEvent) => {
-      if (
-        event.defaultPrevented ||
-        event.ctrlKey ||
-        event.altKey ||
-        event.metaKey
-      )
-        return;
+      if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return;
       const target = event.target as Element;
-      if (
-        target.closest(
-          "input, textarea, dialog, [role='dialog'], [role='menu'], [popover]",
-        )
-      )
+      if (target.closest("input, textarea, dialog, [role='dialog'], [role='menu'], [popover]"))
         return;
       // A focused control keeps the keys that work it.
-      if (event.code === "Space" && target.closest("button, a, [role='tab']"))
-        return;
-      if (event.code.startsWith("Arrow") && target.closest("[role='slider']"))
-        return;
+      if (event.code === "Space" && target.closest("button, a, [role='tab']")) return;
+      if (event.code.startsWith("Arrow") && target.closest("[role='slider']")) return;
       const run = shortcuts[(event.shiftKey ? "Shift+" : "") + event.code];
       if (!run) return;
       event.preventDefault();
@@ -139,18 +125,10 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
   return (
     <div class={styles.screen}>
       <header class={styles.header}>
-        <IconButton
-          icon="chevronLeft"
-          label="뒤로"
-          onClick={() => history.back()}
-        />
-        <Show when={playable()}>
-          {(found) => <h1 class={styles.title}>{found().title}</h1>}
-        </Show>
+        <IconButton icon="chevronLeft" label="뒤로" onClick={() => history.back()} />
+        <Show when={playable()}>{(found) => <h1 class={styles.title}>{found().title}</h1>}</Show>
       </header>
-      <Show when={problem()}>
-        {(text) => <Alert tone="danger" title={text()} />}
-      </Show>
+      <Show when={problem()}>{(text) => <Alert tone="danger" title={text()} />}</Show>
       <Show when={playable()}>
         {(found) => (
           <>
@@ -172,9 +150,7 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
                   src={props.source.mediaUrl(props.item, found().version)}
                   preload="metadata"
                   autoplay
-                  onTimeUpdate={(event) =>
-                    setPosition(event.currentTarget.currentTime)
-                  }
+                  onTimeUpdate={(event) => setPosition(event.currentTarget.currentTime)}
                   onDurationChange={(event) => {
                     const seconds = event.currentTarget.duration;
                     setDuration(Number.isFinite(seconds) ? seconds : 0);
@@ -185,16 +161,10 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
                     setVolume(Math.round(event.currentTarget.volume * 100));
                     setMuted(event.currentTarget.muted);
                   }}
-                  onError={() =>
-                    setProblem("이 파일을 앱에서 재생할 수 없어요.")
-                  }
+                  onError={() => setProblem("이 파일을 앱에서 재생할 수 없어요.")}
                 />
                 {/* The play button does the same for the keyboard. */}
-                <div
-                  class={styles.surface}
-                  onClick={togglePlaying}
-                  onDblClick={toggleFullscreen}
-                />
+                <div class={styles.surface} onClick={togglePlaying} onDblClick={toggleFullscreen} />
                 <Show when={feedback()} keyed>
                   {(shown) => (
                     <p class={styles.feedback} role="status">
@@ -210,9 +180,7 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
                       label="재생 위치"
                       value={position()}
                       max={duration()}
-                      format={(value) =>
-                        `${formatClock(value)} / ${formatClock(duration())}`
-                      }
+                      format={(value) => `${formatClock(value)} / ${formatClock(duration())}`}
                       onChange={(seconds) => {
                         if (duration()) seek(seconds);
                       }}
@@ -248,8 +216,7 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
                       </div>
                     </div>
                     <p class={[styles.group, styles.time]}>
-                      {formatClock(position())}{" "}
-                      <span>/ {formatClock(duration())}</span>
+                      {formatClock(position())} <span>/ {formatClock(duration())}</span>
                     </p>
                     <div class={[styles.group, styles.end]}>
                       <IconButton
