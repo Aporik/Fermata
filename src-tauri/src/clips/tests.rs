@@ -5,7 +5,7 @@ use std::path::Path;
 use std::process::Command;
 
 use fermata_core::MediaKind;
-use fermata_core::archive::{DefectKind, Live, Origin, Reason, Span};
+use fermata_core::archive::{DefectKind, Download, Live, Origin, Placement, Reason, Span};
 use jiff::Timestamp;
 
 use super::*;
@@ -115,6 +115,49 @@ fn add(library: &Library, item: &Item, made: Made) -> VersionId {
             .create_item(channel, item, Some(&media), &[], workspace)
             .unwrap();
     }
+    version
+}
+
+/// Saves a `seconds`-long redownload of `item` placed on the clock of `against`, whose sound
+/// lasts `length` seconds, by `map`. Returns the version.
+fn redownload(
+    library: &Library,
+    item: ItemId,
+    against: VersionId,
+    length: f64,
+    seconds: u32,
+    map: Vec<Span>,
+) -> VersionId {
+    let mut archive = lock(&library.archive);
+    let media = archive
+        .stage_media(MediaKind::Video, Origin::Download)
+        .unwrap();
+    scene(media.path(), seconds, "T");
+    let version = media.version().id;
+    let download = Download {
+        version,
+        formats: "18".into(),
+        size: 1,
+        sha256: "0".repeat(64),
+        at: Timestamp::UNIX_EPOCH,
+    };
+    let placement = Placement {
+        against,
+        length,
+        map,
+        equivalent: false,
+    };
+    let _saved = archive
+        .add_download(
+            item,
+            &media,
+            &download,
+            Some(&placement),
+            &[],
+            &mut lock(&library.workspace),
+            |_| {},
+        )
+        .unwrap();
     version
 }
 
@@ -292,7 +335,7 @@ fn a_clip_over_a_studio_cut_plays_the_excerpt_that_holds_the_cut() {
 }
 
 #[test]
-fn a_clip_the_representative_lacks_opens_the_version_that_holds_it() {
+fn a_clip_on_an_unplaced_version_plays_there() {
     let dir = tempfile::tempdir().unwrap();
     let library = open(&dir);
     registered(&library);
@@ -311,9 +354,37 @@ fn a_clip_the_representative_lacks_opens_the_version_that_holds_it() {
     );
     let file = exported(&library, item.id(), clip, &dir.path().join("out"));
     assert_eq!(second_at(&file, 0.0), 15);
-    // On the representative, it plays there.
+    // Nothing places the two on one clock, even where both have the seconds.
     let early = mark(&library, item.id(), Clip::new("Intro", old, 2.5, 4.5));
-    assert_eq!(place(&library, item.id(), early), Ok(on_clock(2.5, 4.5)));
+    assert_eq!(
+        place(&library, item.id(), early),
+        Ok(ClipPlace {
+            version: Some(old),
+            start: 2.5,
+            end: 4.5,
+        })
+    );
+}
+
+#[test]
+fn a_clip_of_a_placed_redownload_plays_on_the_bar() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = open(&dir);
+    registered(&library);
+    let item = Item::new("Upload", None);
+    let old = add(&library, &item, made(Origin::Download, 20, "T", vec![]));
+    let _new = redownload(
+        &library,
+        item.id(),
+        old,
+        20.0,
+        10,
+        vec![span(0.0, 0.0, 10.0)],
+    );
+    let clip = mark(&library, item.id(), Clip::new("Song", old, 15.5, 18.5));
+    assert_eq!(place(&library, item.id(), clip), Ok(on_clock(15.5, 18.5)));
+    let file = exported(&library, item.id(), clip, &dir.path().join("out"));
+    assert_eq!(second_at(&file, 0.0), 15);
 }
 
 #[test]
