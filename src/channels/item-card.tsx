@@ -13,6 +13,7 @@ import { BroadcastBar } from "../live/broadcast-bar";
 import { recordingDetail, describeRecording, recordingStatus } from "../live/describe";
 import type { Live } from "../live/live";
 import { FavoriteMark, OrganizeMenuItems } from "../organize/menu-items";
+import { MultiviewMenuItem } from "../player/multiview/menu-item";
 import { useOrganizer } from "../organize/organizer";
 import { MenuItem, MenuSeparator } from "../ui/components/menu";
 import type { Status } from "../ui/components/status";
@@ -64,6 +65,9 @@ export function ItemCard(props: {
         organizer || saveable() || playable()
           ? () => (
               <>
+                <Show when={playable()}>
+                  <MultiviewMenuItem item={props.item.id} title={props.item.title} />
+                </Show>
                 <OrganizeMenuItems item={props.item.id} alone={!saveable() && !playable()} />
                 <Show when={saveable()}>
                   <Show
