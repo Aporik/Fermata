@@ -1,5 +1,7 @@
 //! Media that tests make with ffmpeg's generated sources, and what they read back from it.
 
+pub(crate) mod synth;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;

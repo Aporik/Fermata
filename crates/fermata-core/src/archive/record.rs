@@ -8,6 +8,11 @@ use uuid::Uuid;
 
 use crate::MediaKind;
 
+mod clock;
+
+use clock::ItemFormat;
+pub use clock::{Clock, Placement};
+
 macro_rules! permanent_ids {
     ($($name:ident)*) => {$(
         #[derive(
@@ -170,7 +175,7 @@ impl Channel {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Item {
-    format: Format,
+    format: ItemFormat,
     id: ItemId,
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -211,7 +216,7 @@ pub struct Item {
 impl Item {
     pub fn new(title: impl Into<String>, source: Option<SourceId>) -> Self {
         Self {
-            format: Format,
+            format: ItemFormat::FIRST,
             id: ItemId::generate(),
             title: title.into(),
             description: None,
@@ -593,8 +598,8 @@ pub struct Version {
     pub id: VersionId,
     pub kind: MediaKind,
     pub origin: Origin,
-    /// Where this version's time falls on the broadcast clock, on a live item. Ascending by `at`
-    /// without overlap. Empty until something measures it.
+    /// Where this version's time falls on its item's clock, as [`Item::clock_map`] reads it.
+    /// Ascending by `at` without overlap. Empty until something measures it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub map: Vec<Span>,
     /// On an excerpt, what the representative lacks over the excerpt's broadcast range, which
@@ -656,8 +661,9 @@ impl Origin {
     }
 }
 
-/// `length` seconds of a version starting at its second `at` hold the broadcast from its second
-/// `broadcast`, counted from the stream's actual start.
+/// `length` seconds of a version starting at its second `at` hold its item's clock from second
+/// `broadcast`: on a live item counted from the stream's actual start, and on any other item in
+/// the first representative's own time.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Span {
@@ -749,6 +755,8 @@ impl From<Format> for u32 {
 
 #[derive(Debug, thiserror::Error)]
 pub enum RecordError {
+    #[error("written by a newer version of Fermata, in record format {0}")]
+    Newer(u64),
     #[error("unknown publication unit requires zero count")]
     UnknownCount,
     #[error("duplicate channel source")]
@@ -772,6 +780,8 @@ pub enum RecordError {
 /// A JSON file that holds a permanent ID.
 pub(super) trait Record: Serialize + DeserializeOwned {
     type Id: Copy + Eq + Ord;
+    /// The newest `format` this build reads.
+    const FORMAT: u64 = 1;
 
     fn id(&self) -> Self::Id;
 
@@ -842,6 +852,7 @@ impl Record for Channel {
 
 impl Record for Item {
     type Id = ItemId;
+    const FORMAT: u64 = ItemFormat::CLOCK.0 as u64;
 
     fn id(&self) -> ItemId {
         self.id
@@ -904,7 +915,8 @@ impl Record for Item {
                         }
                     }
                     && (self.live.is_some()
-                        || (version.map.is_empty() && !version.origin.is_live()))
+                        || (!version.origin.is_live()
+                            && (version.map.is_empty() || self.format >= ItemFormat::CLOCK)))
             });
         let asked = self
             .trash
@@ -941,7 +953,12 @@ impl Record for Item {
 }
 
 pub(super) fn parse<R: Record>(bytes: &[u8]) -> Result<R, RecordError> {
-    let mut value = serde_json::from_slice(bytes)?;
+    let mut value: serde_json::Value = serde_json::from_slice(bytes)?;
+    if let Some(format) = value.get("format").and_then(serde_json::Value::as_u64)
+        && format > R::FORMAT
+    {
+        return Err(RecordError::Newer(format));
+    }
     R::upgrade(&mut value);
     let record: R = serde_json::from_value(value)?;
     record.validate()?;

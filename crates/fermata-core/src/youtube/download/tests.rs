@@ -78,6 +78,11 @@ switch (scenario) {
   case "broadcast":
     save();
     break;
+  case "copy":
+    // A real file, which the test puts beside this one.
+    save();
+    Deno.copyFileSync(new URL("source.mkv", import.meta.url), `${work}/media.${value("--remux-video")}`);
+    break;
   case "late":
     // A real file that starts 100 seconds into its clock, which the test puts beside this one.
     save();
@@ -143,19 +148,19 @@ switch (scenario) {
 }
 "#;
 
-struct Fixture {
+pub(super) struct Fixture {
     downloader: Downloader,
     /// The fake replaces it, so it only needs to exist.
     yt_dlp: PathBuf,
-    archive: Mutex<Archive>,
+    pub(super) archive: Mutex<Archive>,
     workspace: Mutex<Workspace>,
     item: ItemId,
     /// Last, because Windows cannot delete files that the fields above hold open.
-    dir: TempDir,
+    pub(super) dir: TempDir,
 }
 
 impl Fixture {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let mut archive = Archive::create(dir.path().join("archive")).unwrap();
         let mut workspace = Workspace::open(dir.path().join("workspace.db")).unwrap();
@@ -179,7 +184,7 @@ impl Fixture {
         }
     }
 
-    fn save(&mut self, scenario: &str, job: Job, cancel: &Cancel) -> Vec<String> {
+    pub(super) fn save(&mut self, scenario: &str, job: Job, cancel: &Cancel) -> Vec<String> {
         self.downloader.url = Some(scenario.to_owned());
         let mut states = Vec::new();
         self.downloader.run(
@@ -199,7 +204,7 @@ impl Fixture {
         states
     }
 
-    fn media(&self, quality: Quality) -> Job {
+    pub(super) fn media(&self, quality: Quality) -> Job {
         Job::Media {
             yt_dlp: self.yt_dlp.clone(),
             quality,
@@ -214,13 +219,13 @@ impl Fixture {
         fake
     }
 
-    fn record(&self) -> Item {
+    pub(super) fn record(&self) -> Item {
         lock(&self.archive).catalog().items[&self.item]
             .record
             .clone()
     }
 
-    fn item_dir(&self) -> PathBuf {
+    pub(super) fn item_dir(&self) -> PathBuf {
         let archive = lock(&self.archive);
         archive
             .root()

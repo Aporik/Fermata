@@ -43,9 +43,9 @@ use crate::index::{self, Workspace};
 pub(crate) use record::upgrade_item;
 pub use record::{
     ArchiveId, Attachment, AttachmentKind, Channel, ChannelId, ChatMode, ChatSource, ChatView,
-    ClipId, CollectionId, DefectKind, Download, Gap, ImportedFile, Item, ItemId, Live, Origin,
-    Provider, Published, Reason, RecordError, SourceId, Span, Tab, TabOrder, TimeUnit, Trashed,
-    Version, VersionId,
+    ClipId, Clock, CollectionId, DefectKind, Download, Gap, ImportedFile, Item, ItemId, Live,
+    Origin, Placement, Provider, Published, Reason, RecordError, SourceId, Span, Tab, TabOrder,
+    TimeUnit, Trashed, Version, VersionId,
 };
 use record::{FolderRecord, Marker, Record, parse, serialize};
 pub use scan::{Catalog, ChannelEntry, ItemEntry, Problem, ProblemKind};
@@ -674,12 +674,15 @@ impl Archive {
 
     /// Adds a version that yt-dlp saved to an item and records it under `downloads`, with the same
     /// guarantees as [`Self::update_item`]. A retry with the same arguments adds it once. Its
-    /// origin is a download, or a live item's post-live replay or VOD.
+    /// origin is a download, or a live item's post-live replay or VOD. `placement` places a
+    /// download on the item's clock in the same save, unless the representative changed since.
+    #[expect(clippy::too_many_arguments, reason = "one save's whole context")]
     pub fn add_download(
         &mut self,
         id: ItemId,
         media: &StagedMedia,
         download: &Download,
+        placement: Option<&Placement>,
         attachments: &[StagedAttachment],
         workspace: &mut Workspace,
         edit: impl FnOnce(&mut Item),
@@ -692,6 +695,10 @@ impl Archive {
         }
         self.update_item(id, Some(media), attachments, workspace, |item| {
             edit(item);
+            item.add_version(&media.version);
+            if let Some(placement) = placement {
+                item.place(media.version.id, placement);
+            }
             item.add_download(download.clone());
         })
     }

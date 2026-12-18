@@ -295,7 +295,7 @@ fn discards_never_remove_the_representative_or_unasked_downloads() {
         indexed(
             fixture
                 .archive
-                .add_download(id, &media, &download, &[], workspace, |_| {}),
+                .add_download(id, &media, &download, None, &[], workspace, |_| {}),
         );
     }
     let second = fixture.archive.catalog().items[&id].record.versions()[1].id;

@@ -9,7 +9,6 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use jiff::{SignedDuration, Timestamp};
 use tempfile::TempDir;
 
-use super::synth::{Encoding, Sound, encode, render};
 use super::{Piece, assemble, comparator, ffmpeg};
 use crate::MediaKind;
 use crate::archive::{
@@ -26,6 +25,7 @@ use crate::promotion::{
     observe, settle_now, time,
 };
 use crate::queue::{self, Purpose};
+use crate::test_media::synth::{Encoding, Sound, encode, render};
 use crate::youtube::download::FailureReason;
 use Piece::{Mute, Other, Take};
 use Sound::{Song, Talk};
@@ -104,7 +104,7 @@ impl Saver for FakeSaver<'_> {
         };
         let workspace = &mut lock(&fixture.workspace);
         let _ = archive
-            .add_download(item, &staged, &download, &[], workspace, |_| {})
+            .add_download(item, &staged, &download, None, &[], workspace, |_| {})
             .unwrap();
         Ok(true)
     }

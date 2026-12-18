@@ -4,7 +4,7 @@ mod timeline;
 
 use std::path::Path;
 
-use fermata_core::archive::{self, Item, ItemId, Origin, Version, VersionId};
+use fermata_core::archive::{self, Clock, Item, ItemId, Origin, Version, VersionId};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::State;
@@ -146,11 +146,26 @@ pub async fn live_timelines(opened: State<'_, Opened>) -> Result<Vec<TimelineDto
     .await
 }
 
-/// What the player plays of a live item, or `None` for an item that never was live or whose
-/// representative has no place on the broadcast clock. `folder` holds the item's files.
+/// What the player plays of an item's clock across its versions, or `None` while the
+/// representative's own time is the clock. An item that never was live plays only where its
+/// clock places versions by measure, and nothing after the clock's end. `folder` holds the
+/// item's files.
 pub(crate) fn program(library: &Library, record: &Item, folder: &Path) -> Option<ProgramDto> {
-    let representative = (record.representative())
-        .filter(|version| record.live.is_some() && !version.map.is_empty())?;
+    let representative = record.representative()?;
+    if !matches!(record.clock_map(representative), Clock::Mapped(_)) {
+        return None;
+    }
+    let listed: Vec<Version> = if record.live.is_some() {
+        record.versions().to_vec()
+    } else {
+        (record.versions().iter())
+            .filter_map(|version| {
+                let mut measured = version.clone();
+                measured.map.retain(|span| !span.estimated);
+                (!measured.map.is_empty()).then_some(measured)
+            })
+            .collect()
+    };
     // A Workspace that cannot be read plays as one without comparisons.
     let progress = lock(&library.workspace)
         .promotion(record.id())
@@ -158,7 +173,7 @@ pub(crate) fn program(library: &Library, record: &Item, folder: &Path) -> Option
         .flatten();
     let (checks, pending) = progress.map_or_else(Default::default, |p| (p.checks, p.pending));
     let versions = Versions {
-        listed: record.versions(),
+        listed: &listed,
         representative: Some(representative.id),
         trash: record.trash(),
     };

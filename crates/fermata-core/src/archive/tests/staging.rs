@@ -103,6 +103,7 @@ fn clearing_deletes_only_named_leftovers_that_no_save_or_import_holds() {
             sha256: "0".repeat(64),
             at: jiff::Timestamp::UNIX_EPOCH,
         },
+        None,
         &attachments,
         &mut fixture.workspace,
         |_| {},

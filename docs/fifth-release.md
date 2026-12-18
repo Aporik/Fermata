@@ -13,6 +13,7 @@ The `Layout`, `Retention`, `Search`, and `Analysis` rows hold the decisions. Cop
 - **Player:** the WebView's own `<video>`. OshiArchive measured it playing H.264, VP9, and AV1 with AAC and Opus in MP4 and MKV, over 4 GB and 3 hours, with exact seeks. No player library is bundled.
 - **Files:** a custom URI scheme serves a version by its ID with capped range replies. The page never sees a path.
 - **Timestamps:** a file whose first timestamp is not 0, or a fragmented MP4, seeks to the wrong place. Saves, imports, and finalized recordings are checked, and one that fails is remuxed by stream copy before it joins its item. Files already saved are checked when first played, and a bad one plays in the external player.
+- **Clock:** every item has one, as the `Playback` row describes: broadcast time on a live item, and on any other item the first representative's own time. A redownload the comparison places joins the clock. `Item::clock_map` converts between a version's seconds and the clock for clips, and the player, resume, and note links count seconds on the program built from the same maps.
 - **Live items:** one bar of broadcast time, as the `Playback` row describes. Where the bar changes version, the player switches files. A `silence` excerpt plays its sound over the representative's picture.
 - **Chat:** beside the video from `live_chat.json` or `live_chat.realtime.json`, mapped from broadcast time. It shows only when the item has chat.
 - **Resume:** for items of 10 minutes or longer, in the item's clock, so a promotion keeps the position. An item is finished at 95% or within 2 minutes of its end.
@@ -45,7 +46,7 @@ Waits for nothing. Owns `crates/fermata-core/src/archive/` and the Workspace sch
 
 - [x] Write, scan, and index `user.json` and `collections/`. An edit keeps the replaced record, with edits within 10 minutes of each other joined into one.
 - [x] `mise run check:archive` covers a crash at each step of an edit.
-- [ ] Align a redownloaded version of an item to its clock, and keep the old map when the comparison is uncertain.
+- [x] [Align a redownloaded version](../crates/fermata-core/src/youtube/download/clock.rs) of an item to its clock, and keep the old map when the comparison is uncertain. `mise run check:archive` kills the save at each step.
 
 ## P30 · Chat beside the video
 

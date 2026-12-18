@@ -55,8 +55,8 @@ pub struct Playable {
     channel: Option<PlayableChannel>,
     published: Option<Published>,
     description: Option<String>,
-    /// A live item's bar of broadcast time, played version by version. Without one, `version`
-    /// plays alone on its own clock.
+    /// The item's clock across its versions, as a live item's bar of broadcast time, played
+    /// version by version. Without one, `version` plays alone on its own clock.
     program: Option<ProgramDto>,
     /// Where playback starts, in the item's clock, from where the last play was. `None` starts it
     /// from its start.
@@ -70,8 +70,8 @@ pub struct PlayableChannel {
     name: String,
 }
 
-/// The representative version of an item, or a live item's bar, for the in-app player. Checks
-/// the timestamps of each file it plays when this run first plays it.
+/// The representative version of an item, or its clock across versions, for the in-app player.
+/// Checks the timestamps of each file it plays when this run first plays it.
 #[tauri::command]
 #[specta::specta]
 pub async fn playable_item(item: ItemId, opened: State<'_, Opened>) -> Result<Playable, String> {
@@ -586,6 +586,97 @@ mod tests {
         }
         .unwrap();
         media.version().id
+    }
+
+    #[test]
+    fn a_redownload_placed_on_the_clock_plays_the_old_file_where_it_lacks_the_start() {
+        use fermata_core::archive::{Download, Placement};
+
+        let dir = tempfile::tempdir().unwrap();
+        let library = open_library(&dir);
+        let channel = registered(&library).id;
+        let item = Item::new("Uploaded", None);
+        let first = add_version(
+            &library,
+            channel,
+            &item,
+            (Origin::Download, MediaKind::Video, 20),
+            None,
+        );
+        // Unplaced before anything is placed, then left out of the clock's program.
+        let _unplaced = add_version(
+            &library,
+            channel,
+            &item,
+            (Origin::Download, MediaKind::Video, 5),
+            None,
+        );
+        assert!(playable(&library, item.id()).unwrap().program.is_none());
+
+        let later = {
+            let mut archive = lock(&library.archive);
+            let media = archive
+                .stage_media(MediaKind::Video, Origin::Download)
+                .unwrap();
+            generated(media.path(), 18, true, 0);
+            let download = Download {
+                version: media.version().id,
+                formats: "18".into(),
+                size: 1,
+                sha256: "0".repeat(64),
+                at: jiff::Timestamp::UNIX_EPOCH,
+            };
+            // The redownload lacks the first 2 seconds, and its last 2 matched no sound.
+            let placement = Placement {
+                against: first,
+                length: 20.0,
+                map: vec![
+                    Span {
+                        at: 0.0,
+                        broadcast: 2.0,
+                        length: 16.0,
+                        estimated: false,
+                    },
+                    Span {
+                        at: 16.0,
+                        broadcast: 18.0,
+                        length: 2.0,
+                        estimated: true,
+                    },
+                ],
+                equivalent: true,
+            };
+            let workspace = &mut lock(&library.workspace);
+            let _saved = archive
+                .add_download(
+                    item.id(),
+                    &media,
+                    &download,
+                    Some(&placement),
+                    &[],
+                    workspace,
+                    |_| {},
+                )
+                .unwrap();
+            media.version().id
+        };
+
+        let found = playable(&library, item.id()).unwrap();
+        assert_eq!(found.version, later);
+        let program = found.program.unwrap();
+        let shown: Vec<_> = (program.pieces.iter())
+            .map(|piece| (piece.start, piece.end, piece.version, piece.at))
+            .collect();
+        // Nothing plays twice after the clock's end.
+        assert_eq!(
+            shown,
+            [
+                (0.0, 2.0, first, 0.0),
+                (2.0, 18.0, later, 0.0),
+                (18.0, 20.0, first, 18.0)
+            ]
+        );
+        assert_eq!(program.length, 20.0);
     }
 
     #[test]

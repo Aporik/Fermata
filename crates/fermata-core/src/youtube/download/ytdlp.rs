@@ -16,7 +16,7 @@ use crate::MediaKind;
 use crate::archive::AttachmentKind;
 use crate::import::sidecar;
 use crate::process::{Process, bundled, command};
-use crate::promotion::Stage;
+use crate::promotion::{Comparator, Stage};
 use crate::timestamps;
 
 /// The media file's name in the working folder, before its extension.
@@ -101,6 +101,10 @@ impl Programs {
             #[cfg(test)]
             fake: None,
         })
+    }
+
+    pub(super) fn comparator(&self) -> Comparator {
+        Comparator::new(self.ffmpeg.clone(), self.ffprobe.clone())
     }
 
     /// Moves yt-dlp's file to `target`, or copies its streams there when the in-app player would
