@@ -219,6 +219,11 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource; organi
                     start={alone()?.start ?? back() ?? playable().resume ?? undefined}
                     gain={gain()}
                     onError={() => setProblem("이 파일을 앱에서 재생할 수 없어요.")}
+                    onScreenshot={
+                      playable().video
+                        ? (png, seconds) => props.source.saveScreenshot(props.item, seconds, png)
+                        : undefined
+                    }
                     onPosition={moved}
                     onControls={setControls}
                   />
@@ -242,19 +247,6 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource; organi
                       )}
                     </Show>
                     <div class={styles.tools} role="toolbar" aria-label="영상 도구">
-                      <Show when={playable().video && seekable()}>
-                        <IconButton
-                          icon="capture"
-                          label="스크린샷"
-                          shape="tool"
-                          disabled={!controls()}
-                          onClick={() =>
-                            void controls()?.screenshot((png, seconds) =>
-                              props.source.saveScreenshot(props.item, seconds, png),
-                            )
-                          }
-                        />
-                      </Show>
                       <ClipButton work={work} version={versionAt(position())} />
                       <IconButton
                         icon={props.organizer.isFavorite(props.item) ? "favorited" : "favorite"}

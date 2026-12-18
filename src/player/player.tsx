@@ -26,8 +26,6 @@ export interface Program {
 export interface PlayerControls {
   /** Seeks, for links such as note timestamps. `play` also starts playback. */
   seek: (seconds: number, play?: boolean) => void;
-  /** Copies the shown frame to the clipboard and hands it to `save`, as a base64 PNG. */
-  screenshot: (save: (png: string, seconds: number) => Promise<void>) => Promise<void>;
 }
 
 /**
@@ -42,6 +40,8 @@ export function Player(props: {
   /** The factor that turns a loud item down, at most 1. Every file of a program shares it. */
   gain?: number;
   onError: () => void;
+  /** Keeps a PNG of the picture, given as base64, at `seconds`. Shows the screenshot button. */
+  onScreenshot?: (png: string, seconds: number) => Promise<void>;
   /** Seconds into the file, or on the program's bar, as playback moves. */
   onPosition?: (seconds: number) => void;
   onControls?: (controls: PlayerControls) => void;
@@ -200,7 +200,7 @@ export function Player(props: {
       onError: () => props.onError(),
     });
     setDeck(created);
-    props.onControls?.({ seek, screenshot });
+    props.onControls?.({ seek });
     return () => created.dispose();
   });
 
@@ -324,6 +324,16 @@ export function Player(props: {
               </Show>
             </p>
             <div class={[styles.group, styles.end]}>
+              <Show when={props.onScreenshot}>
+                {(save) => (
+                  <IconButton
+                    icon="capture"
+                    label="스크린샷"
+                    shape="player"
+                    onClick={() => void screenshot(save())}
+                  />
+                )}
+              </Show>
               <SpeedButton anchor={row()} speed={speed()} onChange={setSpeed} />
               <IconButton
                 icon="fullscreen"
