@@ -148,9 +148,75 @@ fn keeps_an_unknown_attachment_without_tracking() {
         page.posts[0].attachment,
         Some(Attachment::Unknown {
             kind: "quizRenderer".into(),
-            content: json!({"question": "q", "options": [{"text": "a"}]}),
+            content: json!({"quizRenderer": {"question": "q", "options": [{"text": "a"}]}}),
         })
     );
+}
+
+#[test]
+fn an_unknown_attachment_is_named_past_a_leading_tracking_key() {
+    let items = json!([renderer(
+        "p1",
+        json!({"trackingParams": "t", "quizRenderer": {"question": "q"}, "extra": 1})
+    )]);
+    let page = first(&tab("/@c/posts", items), seen()).unwrap();
+    assert_eq!(
+        page.posts[0].attachment,
+        Some(Attachment::Unknown {
+            kind: "quizRenderer".into(),
+            content: json!({"quizRenderer": {"question": "q"}, "extra": 1}),
+        })
+    );
+}
+
+#[test]
+fn an_unreadable_attachment_keeps_its_post_and_the_page() {
+    let video = json!({"videoRenderer": {"title": {"simpleText": "x"}}});
+    let shared = json!({"sharedPostRenderer": {
+        "postId": "p3",
+        "content": {"runs": [{"text": "look"}]},
+        "originalPost": {"backstagePostRenderer": {"contentText": {"runs": []}}}
+    }});
+    let items = json!([
+        renderer("p1", video.clone()),
+        shared,
+        renderer("p2", json!(null))
+    ]);
+    let page = first(&tab("/@c/posts", items), seen()).unwrap();
+    let ids: Vec<_> = page.posts.iter().map(|post| post.id.as_str()).collect();
+    assert_eq!(ids, ["p1", "p3", "p2"]);
+    assert_eq!(
+        page.posts[0].attachment,
+        Some(Attachment::Unknown {
+            kind: "videoRenderer".into(),
+            content: video
+        })
+    );
+    assert!(matches!(
+        &page.posts[1].attachment,
+        Some(Attachment::Unknown { kind, .. }) if kind == "originalPost"
+    ));
+}
+
+#[test]
+fn an_edited_post_keeps_its_published_time() {
+    let mut item = renderer("p1", json!(null));
+    item["backstagePostRenderer"]["publishedTimeText"] =
+        json!({"simpleText": "3 days ago (edited)"});
+    let page = first(&tab("/@c/posts", json!([item])), seen()).unwrap();
+    assert!(matches!(
+        page.posts[0].published,
+        Some(Published::Approximate { ago: 3, .. })
+    ));
+}
+
+#[test]
+fn a_selected_tab_without_a_url_is_an_error() {
+    let body = json!({"contents": {"twoColumnBrowseResultsRenderer": {"tabs": [
+        {"tabRenderer": {"selected": true}}
+    ]}}})
+    .to_string();
+    assert!(first(&body, seen()).is_err());
 }
 
 #[test]
@@ -235,4 +301,23 @@ fn poll_counts_alone_are_no_edit() {
     };
     assert!(!edited(&poll("10%", "A"), &poll("90%", "A")));
     assert!(edited(&poll("10%", "A"), &poll("10%", "B")));
+}
+
+#[test]
+fn unknown_content_alone_is_no_edit() {
+    let quiz = |kind: &str, votes: &str| Post {
+        attachment: Some(Attachment::Unknown {
+            kind: kind.into(),
+            content: json!({kind: {"voteCount": votes}}),
+        }),
+        ..with_images(&[])
+    };
+    assert!(!edited(
+        &quiz("quizRenderer", "10 votes"),
+        &quiz("quizRenderer", "11 votes")
+    ));
+    assert!(edited(
+        &quiz("quizRenderer", "10 votes"),
+        &quiz("otherRenderer", "10 votes")
+    ));
 }

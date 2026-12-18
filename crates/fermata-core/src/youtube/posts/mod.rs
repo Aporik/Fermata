@@ -3,7 +3,7 @@
 //! Renderer shapes come from the old app and still need confirming against YouTube (P23).
 
 use jiff::Timestamp;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::catalog::browse::ago;
 use crate::archive::{Published, TimeUnit};
@@ -53,7 +53,8 @@ pub enum Attachment {
     },
     /// A repost of another channel's post.
     Repost(Box<Post>),
-    /// An attachment this reader does not know, without tracking fields.
+    /// An attachment this reader does not know or cannot read: the whole attachment object without
+    /// tracking fields, named by its first key.
     Unknown {
         kind: String,
         content: Value,
@@ -109,7 +110,7 @@ pub fn first(body: &str, seen: Timestamp) -> Result<Page, String> {
     let url = selected
         .pointer("/endpoint/commandMetadata/webCommandMetadata/url")
         .and_then(Value::as_str)
-        .unwrap_or_default();
+        .ok_or("the selected tab has no URL")?;
     if !(url.ends_with("/posts") || url.ends_with("/community")) {
         return Ok(Page::default());
     }
@@ -156,11 +157,13 @@ fn page<'a>(items: impl Iterator<Item = &'a Value>, seen: Timestamp) -> Result<P
 
 fn post(item: &Value, seen: Timestamp) -> Result<Post, String> {
     if let Some(shared) = item.get("sharedPostRenderer") {
-        let original = shared
-            .get("originalPost")
-            .ok_or("a repost has no original")?;
         let mut post = renderer(shared, "/content", seen)?;
-        post.attachment = Some(Attachment::Repost(Box::new(self::post(original, seen)?)));
+        // An original that cannot be read keeps its raw content so the repost still saves.
+        let original = shared.get("originalPost").unwrap_or(&Value::Null);
+        post.attachment = Some(match self::post(original, seen) {
+            Ok(original) => Attachment::Repost(Box::new(original)),
+            Err(_) => unknown(&json!({ "originalPost": original })),
+        });
         return Ok(post);
     }
     let renderer_value = item
@@ -171,8 +174,7 @@ fn post(item: &Value, seen: Timestamp) -> Result<Post, String> {
     post.attachment = renderer_value
         .get("backstageAttachment")
         .filter(|value| !value.is_null())
-        .map(attachment)
-        .transpose()?;
+        .map(attachment);
     Ok(post)
 }
 
@@ -196,8 +198,9 @@ fn renderer(value: &Value, body: &str, seen: Timestamp) -> Result<Post, String> 
         attachment: None,
         members_only: value.get("sponsorsOnlyBadge").is_some(),
         published: value.get("publishedTimeText").map(text).and_then(|time| {
+            let time = time.strip_suffix(" (edited)").unwrap_or(&time);
             let (ago, unit) =
-                ago(&time).or_else(|| time.ends_with(" ago").then_some((0, TimeUnit::Unknown)))?;
+                ago(time).or_else(|| time.ends_with(" ago").then_some((0, TimeUnit::Unknown)))?;
             Some(Published::Approximate {
                 ago,
                 unit,
@@ -264,55 +267,60 @@ fn percent_decode(text: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-fn attachment(value: &Value) -> Result<Attachment, String> {
+/// Reads an attachment. One that cannot be read keeps its raw content, so its post still saves.
+fn attachment(value: &Value) -> Attachment {
+    known(value).unwrap_or_else(|| unknown(value))
+}
+
+fn known(value: &Value) -> Option<Attachment> {
     if let Some(image) = value.get("backstageImageRenderer") {
-        return Ok(Attachment::Images(vec![image_of(image)?]));
+        return Some(Attachment::Images(vec![image_of(image)?]));
     }
     if let Some(multi) = value.get("postMultiImageRenderer") {
         let images = array(multi.get("images"))
             .iter()
-            .map(|image| image_of(&image["backstageImageRenderer"]))
-            .collect::<Result<_, _>>()?;
-        return Ok(Attachment::Images(images));
+            .map(|image| image_of(image.get("backstageImageRenderer")?))
+            .collect::<Option<_>>()?;
+        return Some(Attachment::Images(images));
     }
     if let Some(video) = value.get("videoRenderer") {
-        return Ok(Attachment::Video {
-            id: video["videoId"]
-                .as_str()
-                .ok_or("a video attachment has no videoId")?
-                .to_owned(),
+        return Some(Attachment::Video {
+            id: video["videoId"].as_str()?.to_owned(),
             title: text(&video["title"]),
         });
     }
-    if let Some(poll) = value.get("pollRenderer") {
-        return Ok(Attachment::Poll {
-            choices: array(poll.get("choices"))
-                .iter()
-                .map(|choice| Choice {
-                    text: text(&choice["text"]),
-                    percentage: choice.get("votePercentage").map(text),
-                })
-                .collect(),
-            total_votes: poll.get("totalVotes").map(text),
-        });
-    }
-    let (kind, content) = value
-        .as_object()
-        .and_then(|object| object.iter().next())
-        .ok_or("an empty attachment")?;
-    Ok(Attachment::Unknown {
-        kind: kind.clone(),
-        content: untracked(content),
+    let poll = value.get("pollRenderer")?;
+    Some(Attachment::Poll {
+        choices: array(poll.get("choices"))
+            .iter()
+            .map(|choice| Choice {
+                text: text(&choice["text"]),
+                percentage: choice.get("votePercentage").map(text),
+            })
+            .collect(),
+        total_votes: poll.get("totalVotes").map(text),
     })
 }
 
-fn image_of(renderer: &Value) -> Result<Image, String> {
+/// Keeps the whole attachment without tracking fields, named by its first other key.
+fn unknown(value: &Value) -> Attachment {
+    let content = untracked(value);
+    Attachment::Unknown {
+        kind: content
+            .as_object()
+            .and_then(|object| object.keys().next())
+            .cloned()
+            .unwrap_or_default(),
+        content,
+    }
+}
+
+fn image_of(renderer: &Value) -> Option<Image> {
     array(renderer.pointer("/image/thumbnails"))
         .iter()
         .filter_map(|thumbnail| thumbnail["url"].as_str())
         .next_back()
         .map(Image::new)
-        .ok_or_else(|| "an image has no URL".into())
 }
 
 fn untracked(value: &Value) -> Value {
@@ -383,6 +391,10 @@ fn attachment_edited(saved: &Attachment, observed: &Attachment) -> bool {
             .eq(observed.iter().map(|c| &c.text)),
         (Attachment::Repost(saved), Attachment::Repost(observed)) => {
             saved.id != observed.id || edited(saved, observed)
+        }
+        // Raw content holds counts and per-request tokens, so only a changed kind is an edit.
+        (Attachment::Unknown { kind: saved, .. }, Attachment::Unknown { kind: observed, .. }) => {
+            saved != observed
         }
         (saved, observed) => saved != observed,
     }
