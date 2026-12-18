@@ -25,8 +25,8 @@ export const commands = {
 	/**  Opens the representative version of an item in the default player. */
 	openItem: (item: ItemId) => __TAURI_INVOKE<null>("open_item", { item }),
 	/**
-	 *  The representative version of an item, or a live item's bar, for the in-app player. Checks
-	 *  the timestamps of each file it plays when this run first plays it.
+	 *  The representative version of an item, or its clock across versions, for the in-app player.
+	 *  Checks the timestamps of each file it plays when this run first plays it.
 	 */
 	playableItem: (item: ItemId) => __TAURI_INVOKE<Playable>("playable_item", { item }),
 	/**  Keeps where playback of an item is, in the item's clock, for its next play. */
@@ -430,8 +430,8 @@ export type Clip = {
 	/**  The version the clip was made on. */
 	version: VersionId,
 	/**
-	 *  Seconds on the item's clock: broadcast time on a live item, otherwise the time of the
-	 *  version the clip was made on.
+	 *  Seconds on the item's bar where the player plays one, otherwise the time of the version
+	 *  the clip was made on.
 	 */
 	start: number | null,
 	end: number | null,
@@ -740,8 +740,8 @@ export type Playable = {
 	published: Published | null,
 	description: string | null,
 	/**
-	 *  A live item's bar of broadcast time, played version by version. Without one, `version`
-	 *  plays alone on its own clock.
+	 *  The item's clock across its versions, as a live item's bar of broadcast time, played
+	 *  version by version. Without one, `version` plays alone on its own clock.
 	 */
 	program: ProgramDto | null,
 	/**
@@ -764,7 +764,7 @@ export type PreviewDto = {
 	items: ChannelItemView[],
 };
 
-/**  A live item's whole bar as the player plays it. */
+/**  An item's whole bar as the player plays it. */
 export type ProgramDto = {
 	/**  Seconds of the whole bar, past the broadcast's end included. */
 	length: number | null,

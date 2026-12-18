@@ -74,7 +74,7 @@ pub struct SoundDto {
     pub at: f64,
 }
 
-/// A live item's whole bar as the player plays it.
+/// An item's whole bar as the player plays it.
 #[derive(Clone, Debug, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ProgramDto {

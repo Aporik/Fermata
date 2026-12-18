@@ -27,11 +27,17 @@ fn a_download_keeps_one_item_through_interruptions_versions_and_moves() {
         let saved = download(&first, "137+251");
         let add = |fixture: &mut Fixture| {
             let workspace = &mut fixture.workspace;
-            fixture
-                .archive
-                .add_download(id, &first, &saved, &attachments, workspace, |item| {
+            fixture.archive.add_download(
+                id,
+                &first,
+                &saved,
+                None,
+                &attachments,
+                workspace,
+                |item| {
                     item.title = "saved".into();
-                })
+                },
+            )
         };
 
         fixture.archive.interrupt = Some(step);
@@ -48,6 +54,7 @@ fn a_download_keeps_one_item_through_interruptions_versions_and_moves() {
             id,
             &second,
             &download(&second, "251"),
+            None,
             &[],
             workspace,
             |_| {},
@@ -120,7 +127,7 @@ fn a_download_must_name_its_media_and_hash() {
         let workspace = &mut fixture.workspace;
         let error = fixture
             .archive
-            .add_download(id, &media, &record, &[], workspace, |_| {})
+            .add_download(id, &media, &record, None, &[], workspace, |_| {})
             .unwrap_err();
         assert!(format!("{error:?}").starts_with(expected), "{error:?}");
         assert!(media.path().is_file());
@@ -155,9 +162,10 @@ fn only_downloads_and_later_live_versions_are_recorded_as_downloads() {
         let media = fixture.staged_from(origin, "payload");
         let record = download(&media, "137");
         let workspace = &mut fixture.workspace;
-        let result = fixture
-            .archive
-            .add_download(id, &media, &record, &[], workspace, |_| {});
+        let result =
+            fixture
+                .archive
+                .add_download(id, &media, &record, None, &[], workspace, |_| {});
         match result {
             Ok(_) => assert!(accepted, "{origin:?}"),
             Err(error) => {

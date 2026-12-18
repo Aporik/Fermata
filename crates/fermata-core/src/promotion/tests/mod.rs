@@ -1,6 +1,5 @@
 mod corpus;
 mod flow;
-mod synth;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -8,7 +7,7 @@ use std::time::Duration;
 use super::{Comparator, Comparison, DefectKind, Part, Reason, TIME_SHARE, Verdict, seconds};
 use crate::archive::Span;
 use crate::import::Cancel;
-use synth::{Encoding, RATE, RECORDING, Sound, VOD, encode, render};
+use crate::test_media::synth::{Encoding, RATE, RECORDING, Sound, VOD, encode, render};
 
 /// A piece of a recorded part or the candidate, in order.
 #[derive(Clone, Copy, Debug)]

@@ -8,6 +8,8 @@
 //! - `user` kills a writer at each step of a `user.json` edit, with and without keeping the
 //!   replaced record, and of a collection's creation, edit, and deletion, and checks that one
 //!   complete record stays and that a retry finishes.
+//! - `place` kills a writer at each step of a redownload placed on its item's clock, and checks
+//!   that the item keeps its old record or holds the whole placement, and that a retry finishes.
 
 use std::env::{args, current_exe};
 use std::error::Error;
@@ -19,8 +21,8 @@ use std::time::{Duration, Instant};
 
 use fermata_core::MediaKind;
 use fermata_core::archive::{
-    self, Archive, Channel, Collection, CollectionId, Item, ItemId, Live, Origin, ProblemKind,
-    Reason, Saved, SourceId, Step, TRASH_KEPT, VersionId,
+    self, Archive, Channel, Collection, CollectionId, Download, Item, ItemId, Live, Origin,
+    Placement, ProblemKind, Reason, Saved, SourceId, Span, Step, TRASH_KEPT, VersionId,
 };
 use fermata_core::index::Workspace;
 use jiff::Timestamp;
@@ -44,6 +46,10 @@ fn main() -> Result {
         ["user-write", root, database, operation, step] => {
             user_until_killed(Path::new(root), Path::new(database), operation, step)
         }
+        ["place"] => place(),
+        ["place-write", root, database, _, step] => {
+            place_until_killed(Path::new(root), Path::new(database), step)
+        }
         ["kill"] => kill(20),
         ["kill", rounds] => kill(rounds.parse()?),
         ["scan"] => scan(&[100, 1_000, 10_000]),
@@ -51,9 +57,10 @@ fn main() -> Result {
             let counts: std::result::Result<Vec<_>, _> = counts.iter().map(|n| n.parse()).collect();
             scan(&counts?)
         }
-        _ => {
-            Err("usage: archive-check kill [rounds] | scan [item counts...] | trash | user".into())
-        }
+        _ => Err(
+            "usage: archive-check kill [rounds] | scan [item counts...] | trash | user | place"
+                .into(),
+        ),
     }
 }
 
@@ -621,6 +628,162 @@ fn user() -> Result {
         "{kills} kills at every step of a user.json edit and of a collection's creation, edit, \
          and deletion: one complete record stayed, a replaced record was kept once or joined, \
          and every retry finished"
+    );
+    Ok(())
+}
+
+const PLACE_STEPS: [Step; 5] = [
+    Step::Media,
+    Step::RevisionWritten,
+    Step::RevisionPublished,
+    Step::RecordWritten,
+    Step::RecordPublished,
+];
+
+/// The clock of a 60-second upload, and a redownload that lacks its first 2 seconds.
+const UPLOAD: Span = Span {
+    at: 0.0,
+    broadcast: 0.0,
+    length: 60.0,
+    estimated: false,
+};
+const LATE: Span = Span {
+    at: 0.0,
+    broadcast: 2.0,
+    length: 58.0,
+    estimated: false,
+};
+
+/// Saves a redownload of `item` that a comparison with `against` placed and found equivalent.
+fn redownload(
+    archive: &mut Archive,
+    workspace: &mut Workspace,
+    item: ItemId,
+    against: VersionId,
+) -> Result {
+    let media = archive.stage_media(MediaKind::Video, Origin::Download)?;
+    fs::write(media.path(), b"redownload")?;
+    let download = Download {
+        version: media.version().id,
+        formats: "18".into(),
+        size: 10,
+        sha256: "0".repeat(64),
+        at: Timestamp::now(),
+    };
+    let placement = Placement {
+        against,
+        length: UPLOAD.length,
+        map: vec![LATE],
+        equivalent: true,
+    };
+    let saved = archive.add_download(
+        item,
+        &media,
+        &download,
+        Some(&placement),
+        &[],
+        workspace,
+        |_| {},
+    )?;
+    indexed(saved)
+}
+
+/// The only item and its representative.
+fn upload(archive: &Archive) -> Result<(ItemId, VersionId)> {
+    let entry = archive.catalog().items.values().next().ok_or("no item")?;
+    let representative = entry.record.representative().ok_or("no representative")?;
+    Ok((entry.record.id(), representative.id))
+}
+
+/// Places one redownload, stopping at `step`, and waits for the parent to kill this process.
+fn place_until_killed(root: &Path, database: &Path, step: &str) -> Result {
+    let mut archive = Archive::open(root)?;
+    let mut workspace = Workspace::open(database)?;
+    let (item, against) = upload(&archive)?;
+    let step = (PLACE_STEPS.iter())
+        .find(|s| format!("{s:?}") == step)
+        .ok_or("unknown step")?;
+    archive.interrupt_at(Some(*step));
+    stop_and_wait(redownload(&mut archive, &mut workspace, item, against))
+}
+
+/// Whether the item holds the whole placement. Fails unless it holds that or its old record
+/// alone, with at most the redownload's file unlisted.
+fn placed(archive: &Archive, item: ItemId, upload: VersionId) -> Result<bool> {
+    let catalog = archive.catalog();
+    let entry = &catalog.items[&item];
+    let record = &entry.record;
+    let bytes = fs::read(archive.root().join(&entry.folder).join("item.json"))?;
+    let format = String::from_utf8(bytes)?
+        .lines()
+        .nth(1)
+        .map(str::trim)
+        .map(str::to_owned);
+    let maps: Vec<_> = (record.versions().iter())
+        .map(|version| (version.id == upload, version.map.as_slice()))
+        .collect();
+    let representative = record.representative().map(|version| version.id);
+    // A file moved before its record was published stays unlisted.
+    let unlisted =
+        (catalog.problems.iter()).all(|p| matches!(p.kind, ProblemKind::UnlistedMedia(_)));
+    let whole = maps == [(true, &[UPLOAD][..]), (false, &[LATE][..])]
+        && representative == record.versions().get(1).map(|version| version.id)
+        && format.as_deref() == Some("\"format\": 2,");
+    let old = maps == [(true, &[][..])]
+        && representative == Some(upload)
+        && format.as_deref() == Some("\"format\": 1,");
+    if unlisted && (whole || old) {
+        Ok(whole)
+    } else {
+        Err(format!(
+            "left {maps:?}, {representative:?}, {format:?}, {:?}",
+            catalog.problems
+        )
+        .into())
+    }
+}
+
+fn place() -> Result {
+    for step in PLACE_STEPS {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().join("archive");
+        let database = dir.path().join("workspace.db");
+        let mut archive = Archive::create(&root)?;
+        let mut workspace = Workspace::open(&database)?;
+        let channel = Channel::new("Creator", vec![]);
+        indexed(archive.create_channel(&channel, &mut workspace)?)?;
+        let item = Item::new("Uploaded", Some(SourceId::youtube("upload")));
+        let media = archive.stage_media(MediaKind::Video, Origin::Download)?;
+        fs::write(media.path(), b"upload")?;
+        indexed(archive.create_item(channel.id(), &item, Some(&media), &[], &mut workspace)?)?;
+        let upload = media.version().id;
+        drop((media, archive, workspace));
+
+        kill_at("place-write", &root, &database, "place", step)?;
+
+        let context = |error| format!("placement killed at {step:?}: {error}");
+        let mut archive = Archive::open(&root)?;
+        let mut workspace = Workspace::open(&database)?;
+        archive.reindex(&mut workspace)?;
+        let whole = placed(&archive, item.id(), upload).map_err(context)?;
+        if whole != (step == Step::RecordPublished) {
+            return Err(context("the save showed before its record was published".into()).into());
+        }
+        if !whole {
+            redownload(&mut archive, &mut workspace, item.id(), upload)?;
+            if !placed(&archive, item.id(), upload).map_err(context)? {
+                return Err(context("a retry did not finish".into()).into());
+            }
+        }
+        if workspace.items()? != archive.catalog().items {
+            return Err(context("the index did not follow".into()).into());
+        }
+    }
+    println!(
+        "{} kills at every step of a placed redownload: the item kept its old record or held \
+         the new version, its map, the upload's map, and the new format together, and every \
+         retry finished",
+        PLACE_STEPS.len()
     );
     Ok(())
 }

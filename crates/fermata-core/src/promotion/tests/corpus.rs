@@ -1,10 +1,10 @@
 //! The comparison corpus: each case's broadcast, recorded parts, candidate, expected verdict, and
 //! expected defect ranges in broadcast seconds. Media is generated at test time.
 
-use super::synth::{Encoding, Sound, VOD};
 use super::{Case, Piece, Why, check};
 use crate::promotion::DefectKind::{Cut, Mismatch, MissingEnd, MissingStart, Reorder, Silence};
 use crate::promotion::Verdict::{Defects, Equivalent, Uncertain};
+use crate::test_media::synth::{Encoding, Sound, VOD};
 use Piece::{Lead, Mute, Other, Take};
 use Sound::{Hum, Over, Silence as Quiet, Song, Talk, Whisper};
 

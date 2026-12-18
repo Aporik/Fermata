@@ -102,7 +102,10 @@ fn a_clip_follows_the_maps_to_a_new_representative() {
     let (old, new) = (new_id::<VersionId>(), new_id::<VersionId>());
     // The new version starts 2 seconds later.
     let item = item(
-        &[(old, vec![]), (new, vec![span(0.0, 2.0, 100.0)])],
+        &[
+            (old, vec![span(0.0, 0.0, 100.0)]),
+            (new, vec![span(0.0, 2.0, 100.0)]),
+        ],
         new,
         &[],
     );
@@ -114,14 +117,18 @@ fn a_clip_follows_the_maps_to_a_new_representative() {
 fn where_the_representative_lacks_the_range_the_clip_plays_on_its_own_version() {
     let (old, new) = (new_id::<VersionId>(), new_id::<VersionId>());
     let item = item(
-        &[(old, vec![]), (new, vec![span(0.0, 0.0, 10.0)])],
+        &[
+            (old, vec![span(0.0, 0.0, 100.0)]),
+            (new, vec![span(0.0, 0.0, 10.0)]),
+        ],
         new,
         &[],
     );
     let clip = Clip::new("Song", old, 15.0, 18.0);
     assert_eq!(place(&item, &clip, |_| None), placed(old, 15.0, 18.0));
     // Nor does a representative play past its end.
-    let item = super::tests::item(&[(old, vec![]), (new, vec![])], new, &[]);
+    let whole = || vec![span(0.0, 0.0, 100.0)];
+    let item = super::tests::item(&[(old, whole()), (new, whole())], new, &[]);
     let length = |version: &Version| (version.id == new).then_some(16.0);
     assert_eq!(place(&item, &clip, length), placed(old, 15.0, 18.0));
 }

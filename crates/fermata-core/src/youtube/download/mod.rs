@@ -13,6 +13,7 @@
 //! requested. Chat starts signed out, and only a replay that needs a sign-in is fetched again as
 //! the account, paced apart from signed-out chat and held back by the signed-in backoff.
 
+mod clock;
 mod info;
 #[cfg(test)]
 mod tests;
@@ -492,6 +493,14 @@ impl Downloader {
         };
         let (info, chat) = keep_private(&staged.work.join(INFO))?;
         stage_sidecars(archive, id, &mut staged, cancel)?;
+        // A live item's later versions are promotion's to compare.
+        let placement = live
+            .is_none()
+            .then(|| {
+                let file = staged.media.path();
+                clock::place(&programs.comparator(), archive, id, file, cancel)
+            })
+            .flatten();
 
         if cancel.is_cancelled() {
             return Ok(Media::Cancelled);
@@ -512,6 +521,7 @@ impl Downloader {
                 id,
                 &staged.media,
                 &download,
+                placement.as_ref(),
                 &staged.attachments,
                 workspace,
                 |item| apply(&info, item),

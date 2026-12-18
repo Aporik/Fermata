@@ -191,6 +191,10 @@ impl Comparator {
         })
     }
 
+    pub(crate) fn new(ffmpeg: PathBuf, ffprobe: PathBuf) -> Self {
+        Self { ffmpeg, ffprobe }
+    }
+
     /// Compares `candidate` with the representative's parts. Stops at the time limit or when
     /// `cancel` is set, with [`Verdict::Uncertain`].
     pub fn compare(

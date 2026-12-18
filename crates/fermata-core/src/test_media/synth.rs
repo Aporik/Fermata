@@ -1,5 +1,6 @@
-//! Generated sound for the corpus. Every sound comes from a seed, so the same seed renders the
-//! same samples wherever it plays. Nothing is downloaded or copied.
+//! Generated sound for the promotion corpus and other checks by sound. Every sound comes from a
+//! seed, so the same seed renders the same samples wherever it plays. Nothing is downloaded or
+//! copied.
 
 use std::f32::consts::TAU;
 use std::io::Write;
@@ -8,10 +9,10 @@ use std::process::{Command, Stdio};
 use std::thread;
 
 /// Samples per second of generated sound. ffmpeg resamples it when it encodes.
-pub(super) const RATE: usize = 8000;
+pub(crate) const RATE: usize = 8000;
 
 #[derive(Clone, Copy, Debug)]
-pub(super) enum Sound {
+pub(crate) enum Sound {
     /// Voiced syllables in phrases, unique to the seed.
     Talk(u64),
     /// A melody with bass and drums. Its sections repeat inside it, as a chorus does.
@@ -32,7 +33,7 @@ pub(super) enum Sound {
 }
 
 /// Renders sounds one after another, each for its seconds.
-pub(super) fn render(script: &[(Sound, f64)]) -> Vec<f32> {
+pub(crate) fn render(script: &[(Sound, f64)]) -> Vec<f32> {
     let mut samples = Vec::new();
     for &(sound, seconds) in script {
         let length = (seconds * RATE as f64).round() as usize;
@@ -305,28 +306,28 @@ fn tone(samples: &mut [f32], frequency: f32, loudness: f32, harmonics: usize) {
 
 /// How a corpus file is encoded.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Encoding {
-    pub(super) codec: &'static str,
-    pub(super) bitrate: &'static str,
+pub(crate) struct Encoding {
+    pub(crate) codec: &'static str,
+    pub(crate) bitrate: &'static str,
     /// Adds a small video stream of this height, which decoding must skip.
-    pub(super) video: Option<u32>,
+    pub(crate) video: Option<u32>,
 }
 
 /// What a live recording holds: AAC, as HLS serves it.
-pub(super) const RECORDING: Encoding = Encoding {
+pub(crate) const RECORDING: Encoding = Encoding {
     codec: "aac",
     bitrate: "64k",
     video: None,
 };
 /// What a processed archive holds: Opus.
-pub(super) const VOD: Encoding = Encoding {
+pub(crate) const VOD: Encoding = Encoding {
     codec: "libopus",
     bitrate: "96k",
     video: None,
 };
 
 /// Encodes `samples` into `path`, in stereo at 48 kHz.
-pub(super) fn encode(ffmpeg: &Path, samples: &[f32], encoding: Encoding, path: &Path) {
+pub(crate) fn encode(ffmpeg: &Path, samples: &[f32], encoding: Encoding, path: &Path) {
     let mut command = Command::new(ffmpeg);
     command
         .args(["-v", "error", "-y", "-f", "f32le", "-ar"])

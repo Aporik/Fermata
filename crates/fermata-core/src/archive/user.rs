@@ -59,8 +59,8 @@ pub struct Clip {
     pub name: String,
     /// The version the clip was made on.
     pub version: VersionId,
-    /// Seconds on the item's clock: broadcast time on a live item, otherwise the time of the
-    /// version the clip was made on.
+    /// Seconds on the item's bar where the player plays one, otherwise the time of the version
+    /// the clip was made on.
     pub start: f64,
     pub end: f64,
 }

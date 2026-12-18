@@ -1,11 +1,12 @@
 //! Clips follow their item across media changes, and export to files outside the Archive.
 //!
-//! A clip keeps seconds on its item's clock. On a live item whose representative has a map, that
-//! clock is the player's bar of broadcast time, which already plays each second from the version
-//! that holds it, so [`on_bar`] only reads the clip's range off the bar. Elsewhere the clock is
-//! the time of the version the clip was made on. [`place`] carries that range through the
-//! versions' maps to the representative. Where the representative lacks it, the clip plays the
-//! version that holds it.
+//! A clip keeps seconds on its item's clock: broadcast time on a live item, otherwise the first
+//! representative's own time, as [`Item::clock_map`] places each version. Where the
+//! representative has a map, the player's bar already plays each second of that clock from the
+//! version that holds it, so [`on_bar`] only reads the clip's range off the bar. Elsewhere
+//! [`place`] carries the range from the version the clip was made on through the versions' maps
+//! to the representative. Where the representative lacks it, the clip plays the version that
+//! holds it.
 
 mod export;
 #[cfg(test)]
@@ -13,7 +14,7 @@ mod tests;
 
 pub use export::{Export, ExportError, Mode, Source, Stretch, export};
 
-use crate::archive::{Clip, Item, Span, Version, VersionId};
+use crate::archive::{Clip, Clock, Item, Span, Version, VersionId};
 
 /// How far apart two seconds may be and still count as one, against rounding in stored maps.
 const SLACK: f64 = 0.001;
@@ -105,14 +106,18 @@ pub fn place(item: &Item, clip: &Clip, length: impl Fn(&Version) -> Option<f64>)
         return Some(own);
     }
     // A version that left the item, maps and all, keeps its seconds as the item's.
-    let clock = made.map_or(Some((clip.start, clip.end)), |version| {
-        to_clock(&version.map, clip.start, clip.end)
-    });
+    let clock = match made {
+        None => Some((clip.start, clip.end)),
+        Some(version) if listed.iter().any(|listed| listed.id == version.id) => {
+            spans(item, version).and_then(|map| to_clock(map, clip.start, clip.end))
+        }
+        Some(version) => to_clock(&version.map, clip.start, clip.end),
+    };
     let fits = |version: &Version, (start, end): (f64, f64)| {
         start >= -SLACK && length(version).is_none_or(|length| end <= length + SLACK)
     };
     let on = |version: &Version| {
-        let range = from_clock(&version.map, clock?)?;
+        let range = from_clock(spans(item, version)?, clock?)?;
         fits(version, range).then_some(Placed {
             version: version.id,
             start: range.0,
@@ -127,6 +132,16 @@ pub fn place(item: &Item, clip: &Clip, length: impl Fn(&Version) -> Option<f64>)
             version: representative.id,
             ..own
         }))
+}
+
+/// The spans that place a listed version on the item's clock, empty where its own seconds are
+/// the clock, and `None` where nothing places it.
+fn spans<'a>(item: &Item, version: &'a Version) -> Option<&'a [Span]> {
+    match item.clock_map(version) {
+        Clock::Own => Some(&[]),
+        Clock::Mapped(map) => Some(map),
+        Clock::Unplaced => None,
+    }
 }
 
 /// A version's seconds on the item's clock. A version without a map counts its own seconds.
