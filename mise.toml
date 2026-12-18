@@ -68,12 +68,18 @@ run = [
 ]
 
 [tasks."check:core"]
+depends = ["check:core:lint", "check:core:test"]
+
+[tasks."check:core:lint"]
 run = [
   "node tools/dev/run.mjs core fmt -p fermata-core --check",
   "node tools/dev/run.mjs core clippy --locked -p fermata-core --all-targets --all-features -- -D warnings",
-  "node tools/dev/run.mjs core nextest run --locked -p fermata-core",
   "node tools/dev/run.mjs core test --locked -p fermata-core --doc",
 ]
+
+# CI appends `--partition` to split the tests across runners.
+[tasks."check:core:test"]
+run = "node tools/dev/run.mjs core nextest run --locked -p fermata-core"
 
 [tasks."check:archive"]
 description = "Kill Archive writers, including at each trash and user work step, and time scans in disposable folders"
