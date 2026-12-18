@@ -33,6 +33,12 @@ struct FakeYoutube {
     members_unavailable: usize,
     /// Watch pages by video ID. Another video answers HTTP 404.
     watch: std::collections::HashMap<String, String>,
+    /// Anonymous Posts tab pages: page 0 is first page, page 1.. are continuations.
+    posts_pages: Vec<Vec<(&'static str, &'static str)>>,
+    /// Optional image URL attached to anonymous fake posts.
+    posts_image_url: Option<&'static str>,
+    /// Post image fetches to refuse with HTTP 429.
+    throttle_images: usize,
     sent: Vec<Request>,
 }
 
@@ -110,7 +116,26 @@ impl Transport for FakeYoutube {
                 Some(page) => page.clone(),
                 None => return Err(NotFound.into()),
             },
+            Request::PostsFirst { .. } => {
+                posts_page_json(&self.posts_pages, 0, false, self.posts_image_url)
+            }
+            Request::PostsNext { token } => {
+                let page: usize = token
+                    .strip_prefix("posts-")
+                    .expect("fake posts token")
+                    .parse()
+                    .unwrap();
+                posts_page_json(&self.posts_pages, page, false, self.posts_image_url)
+            }
         })
+    }
+
+    fn fetch_image(&mut self, _url: &str) -> Result<Vec<u8>, ImageError> {
+        if self.throttle_images > 0 {
+            self.throttle_images -= 1;
+            return Err(ImageError::Limited(429));
+        }
+        Ok(b"\xff\xd8\xff\xe0fake-jpeg".to_vec())
     }
 }
 
@@ -122,8 +147,14 @@ struct FakeSession {
     refused: bool,
     /// Pages of video IDs with relative dates, newest first.
     pages: Vec<Vec<(&'static str, &'static str)>>,
+    /// Signed-in Posts tab pages: `(post_id, body, members_only)`.
+    posts_pages: Vec<Vec<(&'static str, &'static str, bool)>>,
     /// The page whose next request to refuse, and the HTTP status to refuse it with.
     refuse_page: Option<(usize, u16)>,
+    /// Signed-in Posts requests to refuse with HTTP 429.
+    throttle_posts: usize,
+    /// Specific signed-in Posts page index to refuse once with HTTP 429.
+    throttle_posts_page: Option<usize>,
     /// Each request's body.
     sent: Vec<Value>,
 }
@@ -139,6 +170,25 @@ impl Innertube for Mutex<FakeSession> {
             return Answer::SignedOut;
         }
         session.sent.push(body.clone());
+        let is_posts_first =
+            body.get("params").and_then(Value::as_str) == Some(crate::youtube::posts::PARAMS);
+        let posts_next = body
+            .get("continuation")
+            .and_then(Value::as_str)
+            .and_then(|t| t.strip_prefix("sposts-"))
+            .and_then(|n| n.parse::<usize>().ok());
+        if is_posts_first || posts_next.is_some() {
+            let page = posts_next.unwrap_or(0);
+            if session.throttle_posts_page == Some(page) {
+                session.throttle_posts_page = None;
+                return Answer::Http(429, String::new());
+            }
+            if session.throttle_posts > 0 {
+                session.throttle_posts -= 1;
+                return Answer::Http(429, String::new());
+            }
+            return Answer::Http(200, signed_posts_page_json(&session.posts_pages, page));
+        }
         if session.refused {
             let alert = json!({"alerts": [{"alertRenderer": {"type": "ERROR",
                 "text": {"runs": [{"text": "This playlist does not exist."}]}}}]});
@@ -293,8 +343,21 @@ impl Harness {
             for request in &self.youtube.sent[before..] {
                 self.sent.push((self.now, request.category()));
             }
-            for _ in signed..lock(&self.session).sent.len() {
-                self.sent.push((self.now, "members_scan"));
+            for req in &lock(&self.session).sent[signed..] {
+                let is_posts = req.get("params").and_then(Value::as_str)
+                    == Some(crate::youtube::posts::PARAMS)
+                    || req
+                        .get("continuation")
+                        .and_then(Value::as_str)
+                        .is_some_and(|t| t.starts_with("sposts-"));
+                self.sent.push((
+                    self.now,
+                    if is_posts {
+                        "posts_members"
+                    } else {
+                        "members_scan"
+                    },
+                ));
             }
             if let Some(error) = next.error {
                 self.errors.push(error.to_string());
@@ -1129,4 +1192,457 @@ fn an_ended_streams_watch_page_is_read_on_the_innertube_pacer_until_promotion_st
     let before = harness.youtube.sent.len();
     harness.run(start() + hours(3));
     assert_eq!(harness.sent(before, "watch"), 0);
+}
+
+fn render_posts_page(
+    entries: &[(&str, &str, bool)],
+    index: usize,
+    next_token: Option<String>,
+    image_url: Option<&str>,
+) -> String {
+    let mut items: Vec<Value> = entries
+        .iter()
+        .map(|(id, body, members_only)| {
+            let mut post = json!({
+                "postId": id,
+                "contentText": {"runs": [{"text": body}]},
+                "publishedTimeText": {"runs": [{"text": "1 hour ago"}]}
+            });
+            if *members_only {
+                post["sponsorsOnlyBadge"] = json!({});
+            }
+            if let Some(url) = image_url {
+                post["backstageAttachment"] =
+                    json!({"backstageImageRenderer": {"image": {"thumbnails": [{"url": url}]}}});
+            }
+            json!({"backstagePostThreadRenderer": {"post": {"backstagePostRenderer": post}}})
+        })
+        .collect();
+    if let Some(token) = next_token {
+        items.push(
+            json!({"continuationItemRenderer": {"continuationEndpoint": {
+                "continuationCommand": {"token": token}
+            }}}),
+        );
+    }
+    if index == 0 {
+        json!({"contents": {"twoColumnBrowseResultsRenderer": {"tabs": [{"tabRenderer": {
+            "selected": true,
+            "endpoint": {"commandMetadata": {"webCommandMetadata": {"url": "/@fake/posts"}}},
+            "content": {"sectionListRenderer": {"contents": [{"itemSectionRenderer": {"contents": items}}]}}
+        }}]}}})
+        .to_string()
+    } else {
+        json!({"onResponseReceivedEndpoints": [{"appendContinuationItemsAction": {
+            "continuationItems": items
+        }}]})
+        .to_string()
+    }
+}
+
+fn posts_page_json(
+    pages: &[Vec<(&str, &str)>],
+    index: usize,
+    signed: bool,
+    image_url: Option<&str>,
+) -> String {
+    let entries: Vec<(&str, &str, bool)> = pages
+        .get(index)
+        .map(|page| page.iter().map(|(id, body)| (*id, *body, false)).collect())
+        .unwrap_or_default();
+    let next = (index + 1 < pages.len()).then(|| {
+        let prefix = if signed { "sposts" } else { "posts" };
+        format!("{prefix}-{}", index + 1)
+    });
+    render_posts_page(&entries, index, next, image_url)
+}
+
+fn signed_posts_page_json(pages: &[Vec<(&str, &str, bool)>], index: usize) -> String {
+    let entries = pages.get(index).map(Vec::as_slice).unwrap_or(&[]);
+    let next = (index + 1 < pages.len()).then(|| format!("sposts-{}", index + 1));
+    render_posts_page(entries, index, next, None)
+}
+
+#[test]
+fn automatic_post_condition_runs_initial_full_read_6h_polls_and_30d_full_read() {
+    use crate::rules::{Action, Condition, Kind, Rule, RuleId};
+    use crate::youtube::download::Quality;
+
+    let mut harness = Harness::new(FakeYoutube {
+        posts_pages: vec![vec![("p1", "newest")], vec![("p2", "older")]],
+        ..subscribed_channel()
+    });
+    let channel = *lock(&harness.workspace)
+        .subscribed_channels()
+        .unwrap()
+        .first()
+        .unwrap();
+    lock(&harness.workspace).set_automation(true).unwrap();
+
+    // Without a post condition, no Posts requests are sent.
+    harness.run(start() + hours(7));
+    assert_eq!(harness.sent(0, "posts-first"), 0);
+    assert_eq!(harness.sent(0, "posts-next"), 0);
+
+    // Add an automatic Posts rule: initial full read collects both pages right away.
+    let mut rules = vec![Rule {
+        id: RuleId(0),
+        condition: Condition {
+            kinds: vec![Kind::Posts],
+            ..Condition::default()
+        },
+        action: Action::Save(Quality::Best),
+    }];
+    lock(&harness.workspace)
+        .set_rules(channel, &mut rules)
+        .unwrap();
+
+    let before = harness.youtube.sent.len();
+    harness.run(start() + hours(8));
+    assert_eq!(harness.sent(before, "posts-first"), 1);
+    assert_eq!(harness.sent(before, "posts-next"), 1);
+    {
+        let archive = lock(&harness.archive);
+        assert!(
+            archive
+                .catalog()
+                .post_by_source(&SourceId::youtube("p1"))
+                .is_some()
+        );
+        assert!(
+            archive
+                .catalog()
+                .post_by_source(&SourceId::youtube("p2"))
+                .is_some()
+        );
+    }
+    // No members feed -> zero signed-in Posts requests.
+    assert!(harness.sent.iter().all(|(_, cat)| *cat != "posts_members"));
+
+    // Over the next 24 hours: ~4 anonymous page-1 polls (every 6 hours), zero continuations.
+    let before = harness.youtube.sent.len();
+    harness.run(start() + hours(32));
+    let polls = harness.sent(before, "posts-first");
+    assert!(
+        (3..=5).contains(&polls),
+        "expected ~4 polls in 24h, got {polls}"
+    );
+    assert_eq!(harness.sent(before, "posts-next"), 0);
+
+    // Jump to 31 days after the initial full read: a 30-day full sweep runs both pages again.
+    harness.now = start() + hours(31 * 24);
+    let before = harness.youtube.sent.len();
+    harness.run(harness.now + hours(1));
+    assert_eq!(harness.sent(before, "posts-first"), 1);
+    assert_eq!(harness.sent(before, "posts-next"), 1);
+
+    // Turning the Posts condition off stops Posts reads completely.
+    lock(&harness.workspace)
+        .set_rules(channel, &mut [])
+        .unwrap();
+    let before = harness.youtube.sent.len();
+    harness.run(harness.now + hours(12));
+    assert_eq!(harness.sent(before, "posts-first"), 0);
+    assert_eq!(harness.sent(before, "posts-next"), 0);
+}
+
+#[test]
+fn channel_with_members_feed_polls_posts_signed_in_every_6h_and_backs_off_alone() {
+    use crate::archive::post::Audience;
+    use crate::rules::{Action, Condition, Kind, Rule, RuleId};
+    use crate::youtube::download::Quality;
+
+    let mut harness = Harness::new(FakeYoutube {
+        members: Some(vec![("member1", "2029-12-01T00:00:00Z")]),
+        posts_pages: vec![vec![("p-pub", "public post")]],
+        ..subscribed_channel()
+    });
+    {
+        let mut session = lock(&harness.session);
+        session.signed_in = true;
+        session.pages = vec![vec![("member1", "1 month ago")]];
+        session.posts_pages = vec![vec![
+            ("p-mem", "members post", true),
+            ("p-pub", "public post", false),
+        ]];
+    }
+    let channel = *lock(&harness.workspace)
+        .subscribed_channels()
+        .unwrap()
+        .first()
+        .unwrap();
+    lock(&harness.workspace).set_automation(true).unwrap();
+    let mut rules = vec![Rule {
+        id: RuleId(0),
+        condition: Condition {
+            kinds: vec![Kind::Posts],
+            ..Condition::default()
+        },
+        action: Action::Save(Quality::Best),
+    }];
+    lock(&harness.workspace)
+        .set_rules(channel, &mut rules)
+        .unwrap();
+
+    harness.run(start() + hours(1));
+    {
+        let archive = lock(&harness.archive);
+        let mem_id = archive
+            .catalog()
+            .post_by_source(&SourceId::youtube("p-mem"))
+            .unwrap();
+        assert_eq!(
+            archive.catalog().posts[&mem_id].record.audience,
+            Audience::Members
+        );
+        assert!(
+            archive
+                .catalog()
+                .post_by_source(&SourceId::youtube("p-pub"))
+                .is_some()
+        );
+    }
+
+    // Over 24 hours, both anonymous and signed-in Posts poll every 6 hours (~4 each).
+    let before_sent = harness.sent.len();
+    harness.run(start() + hours(25));
+    let anon = harness.sent[before_sent..]
+        .iter()
+        .filter(|(_, cat)| *cat == "posts-first")
+        .count();
+    let signed = harness.sent[before_sent..]
+        .iter()
+        .filter(|(_, cat)| *cat == "posts_members")
+        .count();
+    assert!((3..=5).contains(&anon), "anon={anon}");
+    assert!((3..=5).contains(&signed), "signed={signed}");
+
+    // Signed-in 429 backs off only signed-in Posts; anonymous Posts keep running on schedule.
+    lock(&harness.session).throttle_posts = 1;
+    let before_sent = harness.sent.len();
+    harness.run(start() + hours(32));
+    let anon_during = harness.sent[before_sent..]
+        .iter()
+        .filter(|(_, cat)| *cat == "posts-first")
+        .count();
+    let signed_during = harness.sent[before_sent..]
+        .iter()
+        .filter(|(_, cat)| *cat == "posts_members")
+        .count();
+    assert!(anon_during >= 1, "anon={anon_during}");
+    assert!(signed_during >= 2, "signed={signed_during}");
+
+    // Signing out stops signed-in Posts reads and never removes saved members-only posts.
+    lock(&harness.session).signed_in = false;
+    let before_sent = harness.sent.len();
+    harness.run(start() + hours(45));
+    let signed_after = harness.sent[before_sent..]
+        .iter()
+        .filter(|(_, cat)| *cat == "posts_members")
+        .count();
+    assert_eq!(signed_after, 0);
+    assert!(
+        lock(&harness.archive)
+            .catalog()
+            .post_by_source(&SourceId::youtube("p-mem"))
+            .is_some()
+    );
+}
+
+#[test]
+fn image_429_during_posts_poll_preserves_anonymous_backoff() {
+    use crate::rules::{Action, Condition, Kind, Rule, RuleId};
+    use crate::youtube::download::Quality;
+
+    let mut harness = Harness::new(FakeYoutube {
+        posts_pages: vec![vec![("p-img", "photo")]],
+        posts_image_url: Some("https://yt3.ggpht.com/img-429=s288"),
+        throttle_images: 1,
+        ..subscribed_channel()
+    });
+    let channel = *lock(&harness.workspace)
+        .subscribed_channels()
+        .unwrap()
+        .first()
+        .unwrap();
+    lock(&harness.workspace).set_automation(true).unwrap();
+    let mut rules = vec![Rule {
+        id: RuleId(0),
+        condition: Condition {
+            kinds: vec![Kind::Posts],
+            ..Condition::default()
+        },
+        action: Action::Save(Quality::Best),
+    }];
+    lock(&harness.workspace)
+        .set_rules(channel, &mut rules)
+        .unwrap();
+
+    // Step until the initial Posts sweep runs and hits 429 on the post's image.
+    let mut posts_ran_at = None;
+    let limit = start() + hours(1);
+    while harness.now < limit {
+        let stepped = harness.monitor.step(
+            harness.now,
+            &mut harness.youtube,
+            &harness.archive,
+            &harness.workspace,
+            &harness.backoff,
+            &harness.signed,
+            |_| Some(()),
+        );
+        if let Some(ran) = &stepped.ran
+            && matches!(
+                ran.task,
+                Task::Sweep {
+                    sweep: Sweep::Posts,
+                    ..
+                }
+            )
+        {
+            posts_ran_at = Some((harness.now, ran.backoff_until));
+            break;
+        }
+        harness.now = harness.now.max(stepped.wake.expect("watched"));
+    }
+    let (ran_at, backoff_until) = posts_ran_at.expect("posts sweep ran");
+    assert_eq!(backoff_until, Some(ran_at + SignedDuration::from_mins(15)));
+    assert_eq!(
+        lock(&harness.backoff).until(ran_at),
+        Some(ran_at + SignedDuration::from_mins(15))
+    );
+}
+
+#[test]
+fn signed_posts_sweep_resumes_at_page_two_after_429_backoff() {
+    use crate::rules::{Action, Condition, Kind, Rule, RuleId};
+    use crate::youtube::download::Quality;
+
+    let mut harness = Harness::new(FakeYoutube {
+        members: Some(vec![("member1", "2029-12-01T00:00:00Z")]),
+        posts_pages: vec![vec![("p-pub", "public")]],
+        ..subscribed_channel()
+    });
+    {
+        let mut session = lock(&harness.session);
+        session.signed_in = true;
+        session.pages = vec![vec![("member1", "1 month ago")]];
+        session.posts_pages = vec![
+            vec![("p-m1", "members page 1", true)],
+            vec![("p-m2", "members page 2", true)],
+        ];
+        session.throttle_posts_page = Some(1);
+    }
+    let channel = *lock(&harness.workspace)
+        .subscribed_channels()
+        .unwrap()
+        .first()
+        .unwrap();
+    lock(&harness.workspace).set_automation(true).unwrap();
+    let mut rules = vec![Rule {
+        id: RuleId(0),
+        condition: Condition {
+            kinds: vec![Kind::Posts],
+            ..Condition::default()
+        },
+        action: Action::Save(Quality::Best),
+    }];
+    lock(&harness.workspace)
+        .set_rules(channel, &mut rules)
+        .unwrap();
+
+    harness.run(start() + hours(1));
+    // Signed-in Posts sent page 1 once, hit 429 on page 2, then resumed at page 2 without
+    // restarting page 1.
+    let posts_bodies: Vec<Value> = lock(&harness.session)
+        .sent
+        .iter()
+        .filter(|b| {
+            b.get("params").and_then(Value::as_str) == Some(crate::youtube::posts::PARAMS)
+                || b.get("continuation")
+                    .and_then(Value::as_str)
+                    .is_some_and(|t| t.starts_with("sposts-"))
+        })
+        .cloned()
+        .collect();
+    assert_eq!(posts_bodies.len(), 3, "{posts_bodies:?}");
+    assert!(posts_bodies[0].get("continuation").is_none());
+    assert_eq!(posts_bodies[1]["continuation"], "sposts-1");
+    assert_eq!(posts_bodies[2]["continuation"], "sposts-1");
+    let archive = lock(&harness.archive);
+    assert!(
+        archive
+            .catalog()
+            .post_by_source(&SourceId::youtube("p-m1"))
+            .is_some()
+    );
+    assert!(
+        archive
+            .catalog()
+            .post_by_source(&SourceId::youtube("p-m2"))
+            .is_some()
+    );
+}
+
+#[test]
+fn disabling_posts_condition_mid_sweep_stops_pagination() {
+    use crate::rules::{Action, Condition, Kind, Rule, RuleId};
+    use crate::youtube::download::Quality;
+
+    let mut harness = Harness::new(FakeYoutube {
+        posts_pages: vec![vec![("p1", "page 1")], vec![("p2", "page 2")]],
+        ..subscribed_channel()
+    });
+    let channel = *lock(&harness.workspace)
+        .subscribed_channels()
+        .unwrap()
+        .first()
+        .unwrap();
+    lock(&harness.workspace).set_automation(true).unwrap();
+    let mut rules = vec![Rule {
+        id: RuleId(0),
+        condition: Condition {
+            kinds: vec![Kind::Posts],
+            ..Condition::default()
+        },
+        action: Action::Save(Quality::Best),
+    }];
+    lock(&harness.workspace)
+        .set_rules(channel, &mut rules)
+        .unwrap();
+
+    // Run until page 1 of the Posts sweep completes.
+    let limit = start() + hours(1);
+    while harness.now < limit {
+        let stepped = harness.monitor.step(
+            harness.now,
+            &mut harness.youtube,
+            &harness.archive,
+            &harness.workspace,
+            &harness.backoff,
+            &harness.signed,
+            |_| Some(()),
+        );
+        harness.now = harness.now.max(stepped.wake.expect("watched"));
+        if let Some(ran) = &stepped.ran
+            && matches!(
+                ran.task,
+                Task::Sweep {
+                    sweep: Sweep::Posts,
+                    ..
+                }
+            )
+        {
+            break;
+        }
+    }
+    assert_eq!(harness.sent(0, "posts-first"), 1);
+    assert_eq!(harness.sent(0, "posts-next"), 0);
+
+    // Disable Posts rule before page 2 runs: page 2 must never be sent.
+    lock(&harness.workspace)
+        .set_rules(channel, &mut [])
+        .unwrap();
+    harness.run(harness.now + hours(2));
+    assert_eq!(harness.sent(0, "posts-next"), 0);
 }

@@ -23,10 +23,12 @@ use crate::index::Workspace;
 use crate::promotion::{self, Probe};
 use crate::queue::Job;
 use crate::rules;
-use crate::youtube::catalog::members::{Listed, SignedIn};
+use crate::youtube::catalog::members::{Listed, SignedBrowse, SignedIn};
 use crate::youtube::catalog::{
     Error, Feed, Page, Request, Scan, ScanMode, Transport, TransportError,
 };
+use crate::youtube::posts::collect::{CollectError, PageOutcome, PageScan};
+use crate::youtube::posts::http::{ImageError, ImageFetcher};
 use crate::youtube::{Backoff, Pacer};
 
 pub use schedule::{Blocked, Context, Mode, Next, Outcome, Poll, Schedule, Sweep, Task};
@@ -93,6 +95,10 @@ pub struct Monitor {
     schedule: Schedule,
     /// The next page of the schedule's current sweep.
     sweep: Option<(SourceId, Sweep, Scan)>,
+    /// The next page of an anonymous full Posts sweep.
+    posts_sweep: Option<(SourceId, PageScan)>,
+    /// The next page of a signed-in full Posts sweep.
+    posts_members_sweep: Option<(SourceId, PageScan)>,
     /// Feeds that showed a gap. Each becomes its feed's checkpoint once a sweep of its source
     /// covers it, so quitting before then finds the gap again.
     gaps: HashMap<(SourceId, Feed), Vec<String>>,
@@ -115,6 +121,8 @@ impl Monitor {
         Self {
             schedule: Schedule::new(pacer.mode()),
             sweep: None,
+            posts_sweep: None,
+            posts_members_sweep: None,
             gaps: HashMap::new(),
             found: Vec::new(),
             rss: Backoff::default(),
@@ -154,7 +162,7 @@ impl Monitor {
         let archive_guard = lock(archive);
         let mut workspace_guard = lock(workspace);
         let synced = self
-            .sync(&archive_guard, &workspace_guard, now)
+            .sync(&archive_guard, &workspace_guard, signed.is_signed_in(), now)
             .and_then(|()| Ok(rules::apply(&archive_guard, &mut workspace_guard, now)?));
         drop(workspace_guard);
         drop(archive_guard);
@@ -195,8 +203,14 @@ impl Monitor {
             next
         };
         let task = match next {
-            Next::Idle => return waited(None, queued),
-            Next::At(at) => return waited(Some(at), queued),
+            Next::Idle => return waited(signed.until(now), queued),
+            Next::At(at) => {
+                let wake = match signed.until(now) {
+                    Some(until) => at.min(until),
+                    None => at,
+                };
+                return waited(Some(wake), queued);
+            }
             Next::Run(task) => task,
         };
         let Some(source) = task.source() else {
@@ -223,11 +237,12 @@ impl Monitor {
             &mut counted,
             archive,
             workspace,
+            backoff,
             signed,
         );
         let (took, requests) = (started.elapsed(), counted.sent);
         // Only an InnerTube task takes the lock it shares with the job queue. A members listing
-        // backs off its own context.
+        // or signed-in Posts read backs off its own context.
         let mut innertube = None;
         let mut context = match task.context() {
             Context::Rss => Some(&mut self.rss),
@@ -236,7 +251,19 @@ impl Monitor {
         };
         let outcome = match &result {
             Ok((outcome, _)) => {
-                if let Some(backoff) = context.as_deref_mut() {
+                // Anonymous Posts tasks already record browse success before fetching images, so a
+                // 429 on an image fetch inside apply_page keeps its backoff intact.
+                let posts_anon = matches!(
+                    task,
+                    Task::Poll {
+                        poll: Poll::Posts,
+                        ..
+                    } | Task::Sweep {
+                        sweep: Sweep::Posts,
+                        ..
+                    }
+                );
+                if !posts_anon && let Some(backoff) = context.as_deref_mut() {
                     backoff.succeeded(now);
                 }
                 *outcome
@@ -245,6 +272,9 @@ impl Monitor {
                 if let Some(backoff) = context.as_deref_mut() {
                     backoff.throttled(now);
                 }
+                Outcome::Throttled
+            }
+            Err(_) if task.context() == Context::SignedIn && signed.until(now).is_some() => {
                 Outcome::Throttled
             }
             Err(_) => match task {
@@ -392,6 +422,10 @@ impl Monitor {
             let ready = self.schedule.ready().max(pacer.ready());
             pacer.set_ready(ready);
         }
+        self.prune_sweeps();
+    }
+
+    fn prune_sweeps(&mut self) {
         if self
             .sweep
             .as_ref()
@@ -399,12 +433,27 @@ impl Monitor {
         {
             self.sweep = None;
         }
+        if self
+            .posts_sweep
+            .as_ref()
+            .is_some_and(|(source, _)| self.schedule.sweep() != Some((source, Sweep::Posts)))
+        {
+            self.posts_sweep = None;
+        }
+        if self
+            .posts_members_sweep
+            .as_ref()
+            .is_some_and(|(source, _)| self.schedule.signed_posts_sweep() != Some(source))
+        {
+            self.posts_members_sweep = None;
+        }
     }
 
     fn sync(
         &mut self,
         archive: &Archive,
         workspace: &Workspace,
+        signed_in: bool,
         now: Timestamp,
     ) -> Result<(), Error> {
         let mut watched = Vec::new();
@@ -412,17 +461,32 @@ impl Monitor {
             let Some(entry) = archive.catalog().channels.get(&id) else {
                 continue;
             };
+            let channel_rules = workspace.rules(id)?;
             for source in entry.record.sources() {
                 let live_tab = !entry.record.order(source, Tab::Live).is_empty();
                 let last_full = workspace.source_scanned_at(source)?;
                 let last_recent = workspace.source_recent_at(source)?;
                 self.schedule
                     .watch(id, source, live_tab, last_full, last_recent, now);
+                let collects_posts = rules::collects_posts(&channel_rules, source);
+                let has_members_feed = workspace.source_has_members_feed(source)?;
+                let posts_state = workspace.posts_schedule(source)?;
+                self.schedule.watch_posts(
+                    source,
+                    collects_posts,
+                    has_members_feed,
+                    posts_state,
+                    now,
+                );
                 watched.push(source);
             }
         }
         self.schedule.retain(&watched);
         self.gaps.retain(|(source, _), _| watched.contains(&source));
+        if !signed_in {
+            self.schedule.clear_signed_posts_sweeps();
+        }
+        self.prune_sweeps();
         self.schedule.set_probes(workspace.probes()?);
         Ok(())
     }
@@ -436,6 +500,7 @@ impl Monitor {
         transport: &mut Counted<'_, impl Transport + ?Sized>,
         archive: &Mutex<Archive>,
         workspace: &Mutex<Workspace>,
+        backoff: &Mutex<Backoff>,
         signed: &SignedIn,
     ) -> Result<(Outcome, Option<Page>), Error> {
         match task {
@@ -455,88 +520,172 @@ impl Monitor {
                     Listed::Stopped(None) => (Outcome::Throttled, None),
                 })
             }
-            Task::Poll { source, poll } => {
-                let feed = match poll {
-                    Poll::Live => {
-                        let scan = Scan::with_mode(channel, source, ScanMode::Live);
-                        let (page, _) = page(scan, now, transport, archive, workspace)?;
-                        return Ok((Outcome::Done, page));
-                    }
-                    Poll::Feed(feed) => *feed,
-                };
-                let scan = Scan::with_mode(channel, source, ScanMode::Feed(feed));
-                let (page, missing) = match page(scan, now, transport, archive, workspace) {
-                    Ok((page, _)) => (page, false),
-                    Err(error) if error.is_missing_members_feed() => (None, true),
-                    Err(error) => return Err(error),
-                };
-                let videos = page
-                    .as_ref()
-                    .map(|page| page.videos.clone())
-                    .unwrap_or_default();
-                let mut workspace = lock(workspace);
-                let previous = workspace.feed_checkpoint(source, feed)?;
-                let continuous = match previous {
-                    // A channel without a membership program has no members feed.
-                    _ if missing => previous.is_none_or(|previous| previous.is_empty()),
-                    Some(previous) => {
-                        videos.is_empty() || videos.iter().any(|id| previous.contains(id))
-                    }
-                    None => false,
-                };
-                match self.gaps.entry((source.clone(), feed)) {
-                    // The sweep for the first gap is queued or retries on its own.
-                    Entry::Occupied(_) => Ok((Outcome::Done, page)),
-                    Entry::Vacant(gap) if !continuous => {
-                        gap.insert(videos);
-                        Ok((Outcome::Gap, page))
-                    }
-                    Entry::Vacant(_) => {
-                        workspace.set_feed_checkpoint(source, feed, &videos, now)?;
-                        Ok((Outcome::Done, page))
-                    }
+            Task::Poll { source, poll } => match poll {
+                Poll::Posts => {
+                    let mut scan = PageScan::first_page(channel, source.clone());
+                    let page = run_posts_page_anonymous(
+                        &mut scan, now, transport, archive, workspace, backoff,
+                    )?;
+                    lock(workspace).mark_posts_poll(source, false, now)?;
+                    Ok((Outcome::Done, Some(posts_page_summary(page))))
                 }
-            }
-            Task::Probe { .. } => unreachable!("a probe reads no channel"),
-            Task::Sweep { source, sweep } => {
-                let scan = match self.sweep.take() {
-                    Some((current, kind, scan)) if &current == source && kind == *sweep => scan,
-                    _ => Scan::with_mode(
-                        channel,
-                        source,
-                        match sweep {
-                            Sweep::Recent => ScanMode::Recent,
-                            Sweep::Full => ScanMode::Full,
-                        },
-                    )
-                    .without_feeds(),
-                };
-                let resume = scan.clone();
-                let (page, next) = match page(scan, now, transport, archive, workspace) {
-                    Ok(paged) => paged,
-                    Err(error) => {
-                        if error.is_throttled() {
-                            self.sweep = Some((source.clone(), *sweep, resume));
+                Poll::PostsMembers => {
+                    let mut scan = PageScan::first_page(channel, source.clone());
+                    match run_posts_page_signed(
+                        &mut scan, now, transport, archive, workspace, backoff, signed,
+                    )? {
+                        SignedPosts::Saved(page) => {
+                            lock(workspace).mark_posts_poll(source, true, now)?;
+                            Ok((Outcome::Done, Some(posts_page_summary(page))))
                         }
-                        return Err(error);
-                    }
-                };
-                if let Some(scan) = next {
-                    self.sweep = Some((source.clone(), *sweep, scan));
-                    return Ok((Outcome::More, page));
-                }
-                let mut workspace = lock(workspace);
-                match sweep {
-                    Sweep::Full => workspace.mark_source_scanned(source, now)?,
-                    Sweep::Recent => workspace.mark_source_recent(source, now)?,
-                }
-                for feed in [Feed::Uploads, Feed::Members] {
-                    if let Some(videos) = self.gaps.remove(&(source.clone(), feed)) {
-                        workspace.set_feed_checkpoint(source, feed, &videos, now)?;
+                        SignedPosts::NotFound => Ok((Outcome::Done, None)),
+                        SignedPosts::SignedOut => Ok((Outcome::Failed, None)),
+                        SignedPosts::Stopped(Some(error)) => Err(error),
+                        SignedPosts::Stopped(None) => Ok((Outcome::Throttled, None)),
                     }
                 }
-                Ok((Outcome::Done, page))
-            }
+                Poll::Live => {
+                    let scan = Scan::with_mode(channel, source, ScanMode::Live);
+                    let (page, _) = page(scan, now, transport, archive, workspace)?;
+                    Ok((Outcome::Done, page))
+                }
+                Poll::Feed(feed) => {
+                    let feed = *feed;
+                    let scan = Scan::with_mode(channel, source, ScanMode::Feed(feed));
+                    let (page, missing) = match page(scan, now, transport, archive, workspace) {
+                        Ok((page, _)) => (page, false),
+                        Err(error) if error.is_missing_members_feed() => (None, true),
+                        Err(error) => return Err(error),
+                    };
+                    let videos = page
+                        .as_ref()
+                        .map(|page| page.videos.clone())
+                        .unwrap_or_default();
+                    let mut workspace = lock(workspace);
+                    if feed == Feed::Members {
+                        workspace.set_source_members_feed(source, !missing)?;
+                    }
+                    let previous = workspace.feed_checkpoint(source, feed)?;
+                    let continuous = match previous {
+                        // A channel without a membership program has no members feed.
+                        _ if missing => previous.is_none_or(|previous| previous.is_empty()),
+                        Some(previous) => {
+                            videos.is_empty() || videos.iter().any(|id| previous.contains(id))
+                        }
+                        None => false,
+                    };
+                    match self.gaps.entry((source.clone(), feed)) {
+                        // The sweep for the first gap is queued or retries on its own.
+                        Entry::Occupied(_) => Ok((Outcome::Done, page)),
+                        Entry::Vacant(gap) if !continuous => {
+                            gap.insert(videos);
+                            Ok((Outcome::Gap, page))
+                        }
+                        Entry::Vacant(_) => {
+                            workspace.set_feed_checkpoint(source, feed, &videos, now)?;
+                            Ok((Outcome::Done, page))
+                        }
+                    }
+                }
+            },
+            Task::Probe { .. } => unreachable!("a probe reads no channel"),
+            Task::Sweep { source, sweep } => match sweep {
+                Sweep::Posts => {
+                    let mut scan = match self.posts_sweep.take() {
+                        Some((current, scan)) if &current == source => scan,
+                        _ => PageScan::all_pages(channel, source.clone()),
+                    };
+                    let resume = scan.clone();
+                    let outcome = match run_posts_page_anonymous(
+                        &mut scan, now, transport, archive, workspace, backoff,
+                    ) {
+                        Ok(outcome) => outcome,
+                        Err(error) => {
+                            if error.is_throttled() {
+                                self.posts_sweep = Some((source.clone(), resume));
+                            }
+                            return Err(error);
+                        }
+                    };
+                    let summary = posts_page_summary(outcome);
+                    if outcome.has_more {
+                        self.posts_sweep = Some((source.clone(), scan));
+                        return Ok((Outcome::More, Some(summary)));
+                    }
+                    lock(workspace).mark_posts_full(source, false, now)?;
+                    Ok((Outcome::Done, Some(summary)))
+                }
+                Sweep::PostsMembers => {
+                    let mut scan = match self.posts_members_sweep.take() {
+                        Some((current, scan)) if &current == source => scan,
+                        _ => PageScan::all_pages(channel, source.clone()),
+                    };
+                    let resume = scan.clone();
+                    match run_posts_page_signed(
+                        &mut scan, now, transport, archive, workspace, backoff, signed,
+                    )? {
+                        SignedPosts::Saved(outcome) => {
+                            let summary = posts_page_summary(outcome);
+                            if outcome.has_more {
+                                self.posts_members_sweep = Some((source.clone(), scan));
+                                Ok((Outcome::More, Some(summary)))
+                            } else {
+                                lock(workspace).mark_posts_full(source, true, now)?;
+                                Ok((Outcome::Done, Some(summary)))
+                            }
+                        }
+                        SignedPosts::NotFound => {
+                            lock(workspace).mark_posts_full(source, true, now)?;
+                            Ok((Outcome::Done, None))
+                        }
+                        SignedPosts::SignedOut => Ok((Outcome::Failed, None)),
+                        SignedPosts::Stopped(error) => {
+                            self.posts_members_sweep = Some((source.clone(), resume));
+                            match error {
+                                Some(error) => Err(error),
+                                None => Ok((Outcome::Throttled, None)),
+                            }
+                        }
+                    }
+                }
+                Sweep::Full | Sweep::Recent => {
+                    let mode = if *sweep == Sweep::Recent {
+                        ScanMode::Recent
+                    } else {
+                        ScanMode::Full
+                    };
+                    let scan = match self.sweep.take() {
+                        Some((current, kind, scan)) if &current == source && kind == *sweep => scan,
+                        _ => Scan::with_mode(channel, source, mode).without_feeds(),
+                    };
+                    let resume = scan.clone();
+                    let (page, next) = match page(scan, now, transport, archive, workspace) {
+                        Ok(paged) => paged,
+                        Err(error) => {
+                            if error.is_throttled() {
+                                self.sweep = Some((source.clone(), *sweep, resume));
+                            }
+                            return Err(error);
+                        }
+                    };
+                    if let Some(scan) = next {
+                        self.sweep = Some((source.clone(), *sweep, scan));
+                        return Ok((Outcome::More, page));
+                    }
+                    let mut workspace = lock(workspace);
+                    match sweep {
+                        Sweep::Full => workspace.mark_source_scanned(source, now)?,
+                        Sweep::Recent => workspace.mark_source_recent(source, now)?,
+                        Sweep::Posts | Sweep::PostsMembers => {}
+                    }
+                    for feed in [Feed::Uploads, Feed::Members] {
+                        if let Some(videos) = self.gaps.remove(&(source.clone(), feed)) {
+                            workspace.set_feed_checkpoint(source, feed, &videos, now)?;
+                        }
+                    }
+                    Ok((Outcome::Done, page))
+                }
+            },
         }
     }
 }
@@ -570,6 +719,114 @@ impl<T: Transport + ?Sized> Transport for Counted<'_, T> {
         self.sent += 1;
         self.inner.send(request)
     }
+
+    fn fetch_image(&mut self, url: &str) -> Result<Vec<u8>, ImageError> {
+        self.inner.fetch_image(url)
+    }
+}
+
+struct TransportImages<'a, T: Transport + ?Sized>(&'a mut T);
+
+impl<T: Transport + ?Sized> ImageFetcher for TransportImages<'_, T> {
+    fn fetch(&mut self, url: &str) -> Result<Vec<u8>, ImageError> {
+        self.0.fetch_image(url)
+    }
+}
+
+fn collect_error(request: Request, error: CollectError) -> Error {
+    match error {
+        CollectError::Response(reason) => Error::Response { request, reason },
+        CollectError::Archive(error) => Error::Archive(error),
+        CollectError::Workspace(error) => Error::Workspace(error),
+    }
+}
+
+fn posts_page_summary(page: PageOutcome) -> Page {
+    Page {
+        observed: page.observed,
+        created: page.created,
+        updated: page.updated,
+        skipped: page.skipped,
+        ..Page::default()
+    }
+}
+
+fn run_posts_page_anonymous(
+    scan: &mut PageScan,
+    now: Timestamp,
+    transport: &mut impl Transport,
+    archive: &Mutex<Archive>,
+    workspace: &Mutex<Workspace>,
+    backoff: &Mutex<Backoff>,
+) -> Result<PageOutcome, Error> {
+    let Some(next_req) = scan.next_request() else {
+        return Ok(PageOutcome::default());
+    };
+    let request = next_req.to_catalog_request();
+    let body = transport
+        .send(&request)
+        .map_err(|source| Error::Transport {
+            request: request.clone(),
+            source,
+        })?;
+    lock(backoff).succeeded(now);
+    let mut images = TransportImages(transport);
+    scan.apply_page(
+        &body,
+        now,
+        &mut images,
+        archive,
+        workspace,
+        backoff,
+        &|| false,
+    )
+    .map_err(|error| collect_error(request, error))
+}
+
+enum SignedPosts {
+    Saved(PageOutcome),
+    NotFound,
+    SignedOut,
+    Stopped(Option<Error>),
+}
+
+fn run_posts_page_signed(
+    scan: &mut PageScan,
+    now: Timestamp,
+    transport: &mut Counted<'_, impl Transport + ?Sized>,
+    archive: &Mutex<Archive>,
+    workspace: &Mutex<Workspace>,
+    backoff: &Mutex<Backoff>,
+    signed: &SignedIn,
+) -> Result<SignedPosts, Error> {
+    let Some(next_req) = scan.next_request() else {
+        return Ok(SignedPosts::Saved(PageOutcome::default()));
+    };
+    let request = next_req.to_catalog_request();
+    let body = match signed.send_browse(next_req.body(), now, &mut transport.sent) {
+        SignedBrowse::Ok(body) => body,
+        SignedBrowse::NotFound => return Ok(SignedPosts::NotFound),
+        SignedBrowse::SignedOut => return Ok(SignedPosts::SignedOut),
+        SignedBrowse::Stopped(source) => {
+            return Ok(SignedPosts::Stopped(
+                source.map(|source| Error::Transport { request, source }),
+            ));
+        }
+        SignedBrowse::Failed(source) => return Err(Error::Transport { request, source }),
+    };
+    let mut images = TransportImages(transport);
+    let outcome = scan
+        .apply_page(
+            &body,
+            now,
+            &mut images,
+            archive,
+            workspace,
+            backoff,
+            &|| false,
+        )
+        .map_err(|error| collect_error(request, error))?;
+    Ok(SignedPosts::Saved(outcome))
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

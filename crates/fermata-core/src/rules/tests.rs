@@ -111,7 +111,7 @@ impl Fixture {
 
 fn kinds(kinds: &[Tab]) -> Condition {
     Condition {
-        kinds: kinds.to_vec(),
+        kinds: kinds.iter().copied().map(Kind::from).collect(),
         ..Condition::default()
     }
 }
@@ -447,5 +447,85 @@ fn a_cancel_finds_the_save_whichever_side_of_its_turn_into_a_recording() {
     assert_eq!(
         queue::cancel_save(&mut fixture.workspace, late, Purpose::Chat).unwrap(),
         None
+    );
+}
+
+#[test]
+fn posts_condition_opts_in_without_matching_or_delaying_video_items() {
+    let mut fixture = Fixture::new();
+    let source = SourceId::youtube(SOURCE);
+    let other = SourceId::youtube("UCother00000000000000000");
+
+    // Empty kinds takes all video tabs, never posts.
+    let rules = fixture.rules(vec![(Condition::default(), Action::Save(Quality::Best))]);
+    assert!(!collects_posts(&rules, &source));
+
+    // A posts-only rule turns on post collection, never matches videos, and never delays
+    // unlisted items from reaching later video rules.
+    let rules = fixture.rules(vec![
+        (
+            Condition {
+                kinds: vec![Kind::Posts],
+                ..Condition::default()
+            },
+            Action::Save(Quality::Best),
+        ),
+        (Condition::default(), Action::Save(Quality::Audio)),
+    ]);
+    assert!(collects_posts(&rules, &source));
+    let unlisted = fixture.item("unlisted", None);
+    let video = fixture.item("video", Some(Tab::Videos));
+    fixture.discover(unlisted);
+    fixture.discover(video);
+    let queued = fixture.apply();
+    assert_eq!(queued.len(), 2);
+    assert_eq!(
+        fixture.job(unlisted).unwrap().origin,
+        Origin::Rule(rules[1].id)
+    );
+    assert_eq!(
+        fixture.job(video).unwrap().origin,
+        Origin::Rule(rules[1].id)
+    );
+
+    // A higher-priority skip rule for Posts suppresses a lower-priority save rule for that source.
+    let rules = fixture.rules(vec![
+        (
+            Condition {
+                sources: Some(vec![source.clone()]),
+                kinds: vec![Kind::Posts],
+                ..Condition::default()
+            },
+            Action::Skip,
+        ),
+        (
+            Condition {
+                kinds: vec![Kind::Posts],
+                ..Condition::default()
+            },
+            Action::Save(Quality::Best),
+        ),
+    ]);
+    assert!(!collects_posts(&rules, &source));
+    assert!(collects_posts(&rules, &other));
+
+    // One-time batch with Kind::Posts queues a one-time full posts sweep and queues no videos.
+    let (batch, jobs) = start_batch(
+        &fixture.archive,
+        &mut fixture.workspace,
+        fixture.channel,
+        Condition {
+            kinds: vec![Kind::Posts],
+            ..Condition::default()
+        },
+        Quality::Best,
+        start(),
+    )
+    .unwrap();
+    assert!(batch.items.is_empty());
+    assert!(jobs.is_empty());
+    assert_eq!(
+        fixture.workspace.pending_posts_one_time().unwrap(),
+        vec![source]
     );
 }

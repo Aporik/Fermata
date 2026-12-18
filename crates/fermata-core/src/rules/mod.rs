@@ -31,7 +31,34 @@ pub struct RuleId(#[cfg_attr(feature = "specta", specta(type = u32))] pub i64);
 #[serde(transparent)]
 pub struct BatchId(#[cfg_attr(feature = "specta", specta(type = u32))] pub i64);
 
-/// Which items of a channel a rule or a batch takes.
+/// Which kind of channel content a condition takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Videos,
+    Shorts,
+    Live,
+    Posts,
+}
+
+impl From<Tab> for Kind {
+    fn from(tab: Tab) -> Self {
+        match tab {
+            Tab::Videos => Self::Videos,
+            Tab::Shorts => Self::Shorts,
+            Tab::Live => Self::Live,
+        }
+    }
+}
+
+impl Kind {
+    /// Whether this kind names a video/Short/live tab rather than community posts.
+    pub fn is_item(self) -> bool {
+        matches!(self, Self::Videos | Self::Shorts | Self::Live)
+    }
+}
+
+/// Which items or posts of a channel a rule or a batch takes.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Condition {
     /// Nonempty selects playlist membership instead of channel tab listings.
@@ -40,8 +67,8 @@ pub struct Condition {
     /// The linked YouTube channels whose listings count. `None` takes every linked channel,
     /// including ones linked later.
     pub sources: Option<Vec<SourceId>>,
-    /// The tabs that list the item. Empty takes every tab.
-    pub kinds: Vec<Tab>,
+    /// The kinds taken. Empty takes every video, Short, and live tab (never posts).
+    pub kinds: Vec<Kind>,
     /// The title contains at least one of these, folded as search folds. Empty takes every title.
     pub words: Vec<String>,
 }
@@ -62,10 +89,28 @@ impl Condition {
         self.words.is_empty() || self.words.iter().any(|word| title.contains(&fold(word)))
     }
 
+    /// Whether this condition explicitly asks to collect community posts.
+    pub fn takes_posts(&self) -> bool {
+        self.playlists.is_empty() && self.kinds.contains(&Kind::Posts)
+    }
+
+    /// Whether this condition can match any video, Short, or live item on a channel.
+    pub fn takes_items(&self) -> bool {
+        self.playlists.is_empty()
+            && (self.kinds.is_empty() || self.kinds.iter().any(|kind| kind.is_item()))
+    }
+
+    /// Whether this condition covers `source`.
+    pub fn takes_source(&self, source: &SourceId) -> bool {
+        self.sources
+            .as_ref()
+            .is_none_or(|sources| sources.contains(source))
+    }
+
     /// Whether `item` meets this condition. `listed` holds each linked source and tab whose
     /// listing contains it.
     pub fn check(&self, item: &Item, listed: &[(&SourceId, Tab)]) -> Match {
-        if !self.playlists.is_empty() || !self.takes_title(&item.title) {
+        if !self.takes_items() || !self.takes_title(&item.title) {
             return Match::No;
         }
         if self.sources.as_ref().is_some_and(Vec::is_empty) {
@@ -78,10 +123,8 @@ impl Condition {
             return Match::Unknown;
         }
         let takes = |(source, tab): &(&SourceId, Tab)| {
-            self.sources
-                .as_ref()
-                .is_none_or(|sources| sources.contains(source))
-                && (self.kinds.is_empty() || self.kinds.contains(tab))
+            self.takes_source(source)
+                && (self.kinds.is_empty() || self.kinds.contains(&Kind::from(*tab)))
         };
         if listed.iter().any(takes) {
             Match::Yes
@@ -89,6 +132,15 @@ impl Condition {
             Match::No
         }
     }
+}
+
+/// Whether `rules` turn on automatic post collection for `source`: the first rule naming `Posts`
+/// for `source` must save rather than skip.
+pub fn collects_posts(rules: &[Rule], source: &SourceId) -> bool {
+    rules
+        .iter()
+        .find(|rule| rule.condition.takes_posts() && rule.condition.takes_source(source))
+        .is_some_and(|rule| matches!(rule.action, Action::Save(_)))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -298,6 +350,35 @@ pub fn start_batch(
     now: Timestamp,
 ) -> Result<(Batch, Vec<Job>)> {
     let items = preview(archive, workspace, channel, &condition)?.queueable;
+    let post_sources: Vec<SourceId> = if condition.takes_posts() {
+        archive
+            .catalog()
+            .channels
+            .get(&channel)
+            .map(|entry| {
+                entry
+                    .record
+                    .sources()
+                    .iter()
+                    .filter(|source| condition.takes_source(source))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let post_ids: Vec<_> = if !post_sources.is_empty() {
+        archive
+            .catalog()
+            .posts
+            .iter()
+            .filter(|(_, entry)| entry.owner == channel)
+            .map(|(id, _)| *id)
+            .collect()
+    } else {
+        Vec::new()
+    };
     workspace.atomically(|workspace| {
         let mut batch = Batch {
             id: BatchId(0),
@@ -314,6 +395,12 @@ pub fn start_batch(
             .iter()
             .map(|item| queue::enqueue(workspace, *item, Purpose::Media, quality, origin, now))
             .collect::<Result<_>>()?;
+        for source in &post_sources {
+            workspace.queue_posts_one_time(source)?;
+        }
+        for post in &post_ids {
+            workspace.reopen_post_image_jobs(*post, now)?;
+        }
         Ok((batch, jobs))
     })
 }

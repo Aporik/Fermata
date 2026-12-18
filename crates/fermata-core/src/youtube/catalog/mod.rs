@@ -5,7 +5,7 @@
 //! A later scan starts again from the feeds. The signed-in [`members`] listing pages through every
 //! members-only upload.
 
-mod browse;
+pub(crate) mod browse;
 mod http;
 pub mod members;
 mod merge;
@@ -58,6 +58,14 @@ pub enum Request {
     Watch {
         video: String,
     },
+    /// The first page of a channel's Posts tab, anonymous.
+    PostsFirst {
+        channel: String,
+    },
+    /// A continuation page of a channel's Posts tab, anonymous.
+    PostsNext {
+        token: String,
+    },
 }
 
 impl Request {
@@ -76,6 +84,8 @@ impl Request {
             Self::BrowseNext { .. } => "browse-next",
             Self::Members { .. } | Self::MembersNext { .. } => "members_scan",
             Self::Watch { .. } => "watch",
+            Self::PostsFirst { .. } => "posts-first",
+            Self::PostsNext { .. } => "posts-next",
         }
     }
 }
@@ -105,11 +115,28 @@ impl Token {
 /// Sends a request and returns the response body.
 pub trait Transport {
     fn send(&mut self, request: &Request) -> Result<String, TransportError>;
+
+    /// Fetches raw bytes of a post image URL at original size (`=s0`).
+    fn fetch_image(
+        &mut self,
+        url: &str,
+    ) -> Result<Vec<u8>, crate::youtube::posts::http::ImageError> {
+        Err(crate::youtube::posts::http::ImageError::Unsupported(
+            url.to_owned(),
+        ))
+    }
 }
 
 impl<T: Transport + ?Sized> Transport for Box<T> {
     fn send(&mut self, request: &Request) -> Result<String, TransportError> {
         (**self).send(request)
+    }
+
+    fn fetch_image(
+        &mut self,
+        url: &str,
+    ) -> Result<Vec<u8>, crate::youtube::posts::http::ImageError> {
+        (**self).fetch_image(url)
     }
 }
 
@@ -457,6 +484,9 @@ impl FetchedStep {
         let (tab, mut prefix, mut seen_tokens) = match state {
             State::Rss(feed) => {
                 let mut page = target.save(&listing.observations, false, archive, workspace)?;
+                if feed == Feed::Members && feed_error.is_none() {
+                    workspace.set_source_members_feed(&target.source, !absent)?;
+                }
                 page.feed_error = feed_error;
                 page.feed = Some(feed);
                 page.absent = absent;
@@ -720,6 +750,9 @@ fn fetch(
         Request::MembersNext { .. } => playlist::next(&body, seen),
         Request::Playlist { .. } | Request::Watch { .. } => {
             Err("a watch page lists no items".to_owned())
+        }
+        Request::PostsFirst { .. } | Request::PostsNext { .. } => {
+            Err("a posts tab lists no video items".to_owned())
         }
     };
     parsed.map_err(|reason| Error::Response {

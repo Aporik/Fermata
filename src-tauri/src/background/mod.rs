@@ -8,6 +8,7 @@
 
 mod notice;
 mod playlists;
+mod posts;
 
 use std::mem;
 use std::path::PathBuf;
@@ -61,6 +62,16 @@ pub struct Background {
     recorder: std::sync::OnceLock<std::sync::Weak<Recorder>>,
 }
 
+fn combine_wake(first: Option<Timestamp>, post: posts::Work) -> Option<Option<Timestamp>> {
+    match post {
+        posts::Work::Ran => None,
+        posts::Work::Wait(second) => Some(match (first, second) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }),
+    }
+}
+
 #[derive(Default)]
 struct Shared {
     library: Option<Arc<Library>>,
@@ -80,6 +91,9 @@ impl Background {
         if let Err(error) = queue::recover(&mut lock(&library.workspace), Timestamp::now()) {
             eprintln!("queue: {error}");
         }
+        if let Err(error) = lock(&library.workspace).recover_post_image_jobs(Timestamp::now()) {
+            eprintln!("post_images: {error}");
+        }
         background.change(|state| {
             state.library = Some(library.clone());
             state.automation = automation;
@@ -95,15 +109,16 @@ impl Background {
         let saves = downloads.clone();
         thread::spawn(move || followers.follow(&active, &saves));
         let monitor = background.clone();
+        let monitor_runtime = runtime.clone();
         let queued = downloads.clone();
         let handle = app.clone();
-        thread::spawn(move || monitor.poll(&handle, &runtime, &queued, &signed_in));
+        thread::spawn(move || monitor.poll(&handle, &monitor_runtime, &queued, &signed_in));
         let yt_dlp = app.state::<Arc<YtDlp>>().inner().clone();
         let account = app.state::<Arc<Account>>().inner().clone();
         let signed_in = app.state::<Arc<SignedIn>>().inner().clone();
         let jobs = background.clone();
         *lock(&background.jobs) = Some(thread::spawn(move || {
-            jobs.run_jobs(&downloads, &yt_dlp, &account, &signed_in)
+            jobs.run_jobs(&runtime, &downloads, &yt_dlp, &account, &signed_in)
         }));
         let recorder = app.state::<Arc<Recorder>>().inner().clone();
         recorder.start(app, &background, library);
@@ -262,6 +277,21 @@ impl Background {
             }
             if let Some(ran) = stepped.ran {
                 self.requests.fetch_add(1, Ordering::Relaxed);
+                if matches!(
+                    ran.task,
+                    fermata_core::monitor::Task::Poll {
+                        poll: fermata_core::monitor::Poll::Posts
+                            | fermata_core::monitor::Poll::PostsMembers,
+                        ..
+                    } | fermata_core::monitor::Task::Sweep {
+                        sweep: fermata_core::monitor::Sweep::Posts
+                            | fermata_core::monitor::Sweep::PostsMembers,
+                        ..
+                    }
+                ) {
+                    // Wake the job runner in case a post left a pending image to retry.
+                    self.wake();
+                }
                 if !ran.found.is_empty() {
                     notice::announce(app, &lock(&library.archive), &ran.found);
                 }
@@ -299,6 +329,7 @@ impl Background {
     /// ffmpeg. Saves sent with the account's cookies share `signed_in`'s backoff.
     fn run_jobs(
         &self,
+        runtime: &Arc<ChannelRuntime>,
         downloads: &Arc<Downloads>,
         yt_dlp: &Arc<YtDlp>,
         account: &Arc<Account>,
@@ -308,6 +339,7 @@ impl Background {
         let mut tool: Option<PathBuf> = resolved();
         let mut session = None;
         let mut swept: Option<Timestamp> = None;
+        let mut posts = posts::Runner::default();
         while !self.is_stopping() {
             let (state, generation) = self.snapshot();
             let library = state.library.clone();
@@ -405,8 +437,16 @@ impl Background {
                     downloads.ended(&library.workspace, job);
                 }
                 Ok(queue::Next::Abandoned(_)) => {}
-                Ok(queue::Next::At(at)) => self.wait(generation, Some(at)),
-                Ok(queue::Next::Idle) => self.wait(generation, None),
+                Ok(next @ (queue::Next::At(_) | queue::Next::Idle)) => {
+                    let at = match next {
+                        queue::Next::At(at) => Some(at),
+                        _ => None,
+                    };
+                    let post_work = posts.step(self, &library, runtime, signed_in);
+                    if let Some(wake) = combine_wake(at, post_work) {
+                        self.wait(generation, wake);
+                    }
+                }
                 Err(error) => {
                     eprintln!("queue: {error}");
                     self.wait(generation, Some(Timestamp::now() + RETRY));

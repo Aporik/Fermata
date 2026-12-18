@@ -107,8 +107,8 @@ Waits for nothing. Owns `crates/fermata-core/src/archive/` and the Workspace sch
 
 Waits for P24. Owns a new `crates/fermata-core/src/youtube/posts/`.
 
-- [ ] Collect, compare, and save posts as [Posts](#posts) describes, on the [cadence](#request-budget).
-- [ ] Unit check with generated pages: a replaced image with the same count, a removed image, a poll count change, a suffix change, an unknown attachment, a repost, a deleted post, a signed-out read after a signed-in one, and an exit between two images.
+- [x] Collect, compare, and save posts as [Posts](#posts) describes, on the [cadence](#request-budget).
+- [x] Unit check with generated pages: a replaced image with the same count, a removed image, a poll count change, a suffix change, an unknown attachment, a repost, a deleted post, a signed-out read after a signed-in one, and an exit between two images.
 
 ## P26 · Playlist following
 

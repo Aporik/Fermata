@@ -40,6 +40,21 @@ pub struct SignedIn {
     listings: Mutex<HashMap<SourceId, Scan>>,
 }
 
+/// What one signed-in InnerTube `browse` request got (for signed-in Posts tab reads).
+#[derive(Debug)]
+pub enum SignedBrowse {
+    /// HTTP 200 JSON body, not logged out. Backoff reset.
+    Ok(String),
+    /// Signed out, HTTP 401, or `loggedOut: true`. Skipped without backing off.
+    SignedOut,
+    /// HTTP 404.
+    NotFound,
+    /// Rate-limited, bot-checked, unreachable, or 5xx. Signed-in context is now backed off.
+    Stopped(Option<TransportError>),
+    /// Another 4xx refusal that does not back off.
+    Failed(TransportError),
+}
+
 impl SignedIn {
     pub fn new(account: Arc<dyn Innertube>) -> Self {
         Self {
@@ -47,6 +62,11 @@ impl SignedIn {
             backoff: Mutex::default(),
             listings: Mutex::default(),
         }
+    }
+
+    /// Whether an account is currently signed in (ignoring backoff).
+    pub fn is_signed_in(&self) -> bool {
+        self.account.signed_in()
     }
 
     /// Whether a listing may send a request at `now`: someone is signed in and the context is
@@ -68,6 +88,30 @@ impl SignedIn {
     /// The context's backoff, which signed-in chat shares.
     pub fn backoff(&self) -> &Mutex<Backoff> {
         &self.backoff
+    }
+
+    /// Sends one signed-in InnerTube `browse` request (such as the Posts tab), sharing this
+    /// context's session check and backoff. Holds no lock during the request.
+    pub fn send_browse(&self, body: Value, now: Timestamp, sent: &mut u32) -> SignedBrowse {
+        if self.until(now).is_some() {
+            return SignedBrowse::Stopped(None);
+        }
+        if !self.ready(now) {
+            return SignedBrowse::SignedOut;
+        }
+        match classify_answer(self.account.browse(body), sent) {
+            Ok(body) => {
+                lock(&self.backoff).succeeded(now);
+                SignedBrowse::Ok(body)
+            }
+            Err(error) if error.is::<NotSignedIn>() => SignedBrowse::SignedOut,
+            Err(error) if error.is::<NotFound>() => SignedBrowse::NotFound,
+            Err(error) if should_wait(&error) => {
+                lock(&self.backoff).throttled(now);
+                SignedBrowse::Stopped(Some(error))
+            }
+            Err(error) => SignedBrowse::Failed(error),
+        }
     }
 
     /// Lists the next page of `source`'s members-only uploads into the channel `owner`, resuming
@@ -142,9 +186,38 @@ fn waits(error: &Error) -> bool {
     let Error::Transport { source, .. } = error else {
         return false;
     };
+    should_wait(source)
+}
+
+fn should_wait(source: &TransportError) -> bool {
     source.is::<Throttled>()
         || source.is::<Unreachable>()
         || matches!(source.downcast_ref(), Some(ureq::Error::StatusCode(500..)))
+}
+
+fn classify_answer(answer: Answer, sent: &mut u32) -> Result<String, TransportError> {
+    if !matches!(answer, Answer::SignedOut) {
+        *sent += 1;
+    }
+    match answer {
+        Answer::SignedOut | Answer::Http(401, _) => Err(NotSignedIn.into()),
+        Answer::Unreachable => Err(Unreachable.into()),
+        Answer::Http(code @ (403 | 429), _) => Err(Throttled(code).into()),
+        Answer::Http(404, _) => Err(NotFound.into()),
+        Answer::Http(200, body) => match serde_json::from_str::<Value>(&body) {
+            Err(_) => Err(Throttled(200).into()),
+            Ok(response)
+                if response
+                    .pointer("/responseContext/mainAppWebResponseContext/loggedOut")
+                    .and_then(Value::as_bool)
+                    == Some(true) =>
+            {
+                Err(NotSignedIn.into())
+            }
+            Ok(_) => Ok(body),
+        },
+        Answer::Http(code, _) => Err(ureq::Error::StatusCode(code).into()),
+    }
 }
 
 /// Sends the listing's requests through the account and counts those it sent. A bot check is the
@@ -170,29 +243,7 @@ impl Transport for Account<'_> {
             Request::MembersNext { token } => json!({ "continuation": token.as_str() }),
             _ => return Err("only the members listing is signed in".into()),
         };
-        let answer = self.session.browse(body);
-        if !matches!(answer, Answer::SignedOut) {
-            *self.sent += 1;
-        }
-        match answer {
-            Answer::SignedOut | Answer::Http(401, _) => Err(NotSignedIn.into()),
-            Answer::Unreachable => Err(Unreachable.into()),
-            Answer::Http(code @ (403 | 429), _) => Err(Throttled(code).into()),
-            Answer::Http(404, _) => Err(NotFound.into()),
-            Answer::Http(200, body) => match serde_json::from_str::<Value>(&body) {
-                Err(_) => Err(Throttled(200).into()),
-                Ok(response)
-                    if response
-                        .pointer("/responseContext/mainAppWebResponseContext/loggedOut")
-                        .and_then(Value::as_bool)
-                        == Some(true) =>
-                {
-                    Err(NotSignedIn.into())
-                }
-                Ok(_) => Ok(body),
-            },
-            Answer::Http(code, _) => Err(ureq::Error::StatusCode(code).into()),
-        }
+        classify_answer(self.session.browse(body), self.sent)
     }
 }
 

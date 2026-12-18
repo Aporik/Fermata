@@ -7,6 +7,7 @@
 mod jobs;
 mod monitor;
 mod playback;
+pub mod posts;
 mod promotions;
 mod records;
 mod rules;
@@ -25,7 +26,7 @@ use crate::archive::{
     Provider, RecordError, SourceId, UserWork,
 };
 
-const SCHEMA_VERSION: i64 = 11;
+const SCHEMA_VERSION: i64 = 12;
 /// Added by schema 10.
 const PLAYBACK: &str = "
     CREATE TABLE positions (item TEXT PRIMARY KEY, seconds REAL NOT NULL) STRICT;
@@ -159,6 +160,9 @@ impl Workspace {
         }
         if version < 11 {
             tx.execute_batch(records::SCHEMA)?;
+        }
+        if version < 12 {
+            tx.execute_batch(posts::SCHEMA)?;
         }
         if version != SCHEMA_VERSION {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;

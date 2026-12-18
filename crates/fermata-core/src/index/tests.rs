@@ -166,6 +166,7 @@ fn a_schema_7_workspace_reads_its_jobs_as_starting_anonymous() {
     let old = Connection::open(&path).unwrap();
     old.execute_batch(
         "UPDATE jobs SET record = json_remove(record, '$.context', '$.sign_in');
+         DROP TABLE post_sources; DROP TABLE post_image_jobs;
          DROP TABLE posts; DROP TABLE playlists; DROP TABLE user_work;
          DROP TABLE collections;
          DROP TABLE positions;
@@ -209,7 +210,8 @@ fn a_schema_8_workspace_gains_user_work_and_collections_at_the_next_rebuild() {
     drop(workspace);
     let old = Connection::open(&path).unwrap();
     old.execute_batch(
-        "DROP TABLE posts; DROP TABLE playlists; DROP TABLE user_work; DROP TABLE collections; DROP TABLE positions;
+        "DROP TABLE post_sources; DROP TABLE post_image_jobs;
+         DROP TABLE posts; DROP TABLE playlists; DROP TABLE user_work; DROP TABLE collections; DROP TABLE positions;
          DROP TABLE loudness; PRAGMA user_version = 8;",
     )
     .unwrap();
@@ -250,8 +252,10 @@ fn schema_10_adds_records_on_rebuild_without_reopening_the_archive() {
     let _ = a.save_post(c.id(), &post, &[], &mut w).unwrap();
     let _ = a.save_playlist(&list, &mut w).unwrap();
     w.set_setting("theme", "dark").unwrap();
-    w.db.execute_batch("DROP TABLE posts; DROP TABLE playlists; PRAGMA user_version=10;")
-        .unwrap();
+    w.db.execute_batch(
+        "DROP TABLE post_sources; DROP TABLE post_image_jobs; DROP TABLE posts; DROP TABLE playlists; PRAGMA user_version=10;",
+    )
+    .unwrap();
     drop(w);
     let mut w = Workspace::open(&path).unwrap();
     assert!(w.posts().unwrap().is_empty() && w.playlists().unwrap().is_empty());
@@ -267,5 +271,47 @@ fn schema_10_adds_records_on_rebuild_without_reopening_the_archive() {
     assert_eq!(
         offline.catalog().playlist_by_source(list.source()),
         Some(list.id())
+    );
+}
+
+#[test]
+fn schema_11_migrates_to_schema_12_and_post_state_survives_rebuild() {
+    use crate::archive::PostId;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.db");
+    let mut w = Workspace::open(&path).unwrap();
+    let mut a = Archive::create(dir.path().join("archive")).unwrap();
+    let source = SourceId::youtube("UCpostsmigrate0000000001");
+    let c = Channel::new("Channel", vec![source.clone()]);
+    let _ = a.create_channel(&c, &mut w).unwrap();
+    w.set_setting("theme", "dark").unwrap();
+    w.db.execute_batch(
+        "DROP TABLE post_sources; DROP TABLE post_image_jobs; PRAGMA user_version=11;",
+    )
+    .unwrap();
+    drop(w);
+
+    let mut w = Workspace::open(&path).unwrap();
+    assert_eq!(w.setting("theme").unwrap().as_deref(), Some("dark"));
+    let now: Timestamp = "2026-12-18T00:00:00Z".parse().unwrap();
+    w.mark_posts_full(&source, false, now).unwrap();
+    w.set_source_members_feed(&source, true).unwrap();
+    let post_id: PostId = "00000000-0000-4000-8000-000000000099".parse().unwrap();
+    w.ensure_post_image_job(
+        post_id,
+        "https://yt3.ggpht.com/a",
+        "https://yt3.ggpht.com/a=s0",
+        now,
+    )
+    .unwrap();
+    a.reindex(&mut w).unwrap();
+
+    assert_eq!(w.posts_schedule(&source).unwrap().full_at, Some(now));
+    assert!(w.source_has_members_feed(&source).unwrap());
+    assert!(
+        w.post_image_job(post_id, "https://yt3.ggpht.com/a")
+            .unwrap()
+            .is_some()
     );
 }
