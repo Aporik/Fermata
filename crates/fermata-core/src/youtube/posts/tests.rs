@@ -32,7 +32,12 @@ fn renderer(id: &str, attachment: Value) -> Value {
             {"text": "example.org/a...", "navigationEndpoint": {"urlEndpoint": {
                 "url": "https://www.youtube.com/redirect?event=post&redir_token=SECRET&q=https%3A%2F%2Fexample.org%2Fa%3Fb%3D1"}}},
             {"text": "@c", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCother"}}},
-            {"text": "v", "navigationEndpoint": {"watchEndpoint": {"videoId": "vid1"}}}
+            {"text": "v", "navigationEndpoint": {"watchEndpoint": {"videoId": "vid1", "startTimeSeconds": 5}}},
+            {"text": "#tag", "navigationEndpoint": {
+                "commandMetadata": {"webCommandMetadata": {"url": "/hashtag/t%C3%A4g"}},
+                "browseEndpoint": {"browseId": "FEhashtag", "params": "p"}}},
+            {"text": "list", "navigationEndpoint": {"browseEndpoint": {"browseId": "VLPLlist"}}},
+            {"text": "short", "navigationEndpoint": {"reelWatchEndpoint": {"videoId": "short1"}}}
         ]},
         "publishedTimeText": {"runs": [{"text": "3 days ago"}]},
         "backstageAttachment": attachment,
@@ -50,9 +55,11 @@ fn reads_a_first_page_with_every_renderer() {
     let mut post_renderer = renderer(
         "p3",
         json!({"pollRenderer": {
-        "choices": [{"text": {"runs": [{"text": "A"}]}, "votePercentage": {"simpleText": "60%"}},
-                    {"text": {"runs": [{"text": "B"}]}, "votePercentage": {"simpleText": "40%"}}],
-        "totalVotes": {"simpleText": "10 votes"}}}),
+        "choices": [{"text": {"runs": [{"text": "A"}]}, "image": {"thumbnails": [{"url": "https://yt3.ggpht.com/a=s288"}]},
+                     "votePercentageIfSelected": {"simpleText": "61%"},
+                     "votePercentageIfNotSelected": {"simpleText": "60%"}, "voteRatioIfNotSelected": 0.6},
+                    {"text": {"runs": [{"text": "B"}]}}],
+        "totalVotes": {"simpleText": "1.2K votes"}, "type": "POLL_TYPE_IMAGE"}}),
     );
     post_renderer = json!({"postRenderer": post_renderer["backstagePostRenderer"].clone()});
     let items = json!([
@@ -60,7 +67,9 @@ fn reads_a_first_page_with_every_renderer() {
         members,
         post_renderer,
         {"sharedPostRenderer": {"postId": "p4", "content": {"runs": [{"text": "look"}]},
-            "endpoint": {"browseEndpoint": {"browseId": "UCauthor"}},
+            "displayName": {"runs": [{"text": "Reposter", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCreposter"}}}]},
+            "endpoint": {"browseEndpoint": {"browseId": "UCreposter"}},
+            "publishedTimeText": {"runs": [{"text": "shared 2 weeks ago"}]},
             "originalPost": renderer("p0", json!({"postMultiImageRenderer": {"images": [image("//yt3.ggpht.com/one"), image("//yt3.ggpht.com/two")]}}))}},
         {"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {"token": "next1"}}}}
     ]);
@@ -93,6 +102,23 @@ fn reads_a_first_page_with_every_renderer() {
     assert_eq!(p1.body[3].channel.as_deref(), Some("UCother"));
     assert_eq!(p1.body[4].video.as_deref(), Some("vid1"));
     assert_eq!(
+        p1.body[5],
+        Run {
+            text: "#tag".into(),
+            hashtag: Some("täg".into()),
+            ..Run::default()
+        }
+    );
+    assert_eq!(
+        p1.body[6],
+        Run {
+            text: "list".into(),
+            playlist: Some("PLlist".into()),
+            ..Run::default()
+        }
+    );
+    assert_eq!(p1.body[7].video.as_deref(), Some("short1"));
+    assert_eq!(
         p1.attachment,
         Some(Attachment::Images(vec![Image {
             url: "https://yt3.ggpht.com/abc=s0".into()
@@ -103,31 +129,53 @@ fn reads_a_first_page_with_every_renderer() {
     assert_eq!(
         p2.attachment,
         Some(Attachment::Video {
-            id: "vid2".into(),
+            id: Some("vid2".into()),
             title: "T".into()
         })
     );
 
     let Some(Attachment::Poll {
+        kind,
         choices,
         total_votes,
     }) = &p3.attachment
     else {
         panic!()
     };
+    assert_eq!(*kind, PollKind::Image);
     assert_eq!(
-        choices[0],
-        Choice {
-            text: "A".into(),
-            percentage: Some("60%".into())
-        }
+        choices[..],
+        [
+            Choice {
+                text: "A".into(),
+                image: Some(Image {
+                    url: "https://yt3.ggpht.com/a=s0".into()
+                }),
+                percentage: Some("60%".into())
+            },
+            Choice {
+                text: "B".into(),
+                image: None,
+                percentage: None
+            }
+        ]
     );
-    assert_eq!(total_votes.as_deref(), Some("10 votes"));
+    assert_eq!(total_votes.as_deref(), Some("1.2K votes"));
 
     let Some(Attachment::Repost(original)) = &p4.attachment else {
         panic!()
     };
     assert_eq!(p4.body[0].text, "look");
+    assert_eq!(p4.author.as_deref(), Some("UCreposter"));
+    assert_eq!(
+        p4.published,
+        Some(Published::Approximate {
+            ago: 2,
+            unit: TimeUnit::Week,
+            observed: seen()
+        })
+    );
+    assert_eq!(original.author.as_deref(), Some("UCauthor"));
     assert_eq!(original.id, "p0");
     let Some(Attachment::Images(images)) = &original.attachment else {
         panic!()
@@ -140,15 +188,15 @@ fn reads_a_first_page_with_every_renderer() {
 fn keeps_an_unknown_attachment_without_tracking() {
     let items = json!([renderer(
         "p1",
-        json!({"quizRenderer": {"question": "q", "trackingParams": "t",
+        json!({"futureRenderer": {"question": "q", "trackingParams": "t",
         "options": [{"text": "a", "clickTrackingParams": "c"}]}})
     )]);
     let page = first(&tab("/@c/posts", items), seen()).unwrap();
     assert_eq!(
         page.posts[0].attachment,
         Some(Attachment::Unknown {
-            kind: "quizRenderer".into(),
-            content: json!({"quizRenderer": {"question": "q", "options": [{"text": "a"}]}}),
+            kind: "futureRenderer".into(),
+            content: json!({"futureRenderer": {"question": "q", "options": [{"text": "a"}]}}),
         })
     );
 }
@@ -157,28 +205,28 @@ fn keeps_an_unknown_attachment_without_tracking() {
 fn an_unknown_attachment_is_named_past_a_leading_tracking_key() {
     let items = json!([renderer(
         "p1",
-        json!({"trackingParams": "t", "quizRenderer": {"question": "q"}, "extra": 1})
+        json!({"trackingParams": "t", "futureRenderer": {"question": "q"}, "extra": 1})
     )]);
     let page = first(&tab("/@c/posts", items), seen()).unwrap();
     assert_eq!(
         page.posts[0].attachment,
         Some(Attachment::Unknown {
-            kind: "quizRenderer".into(),
-            content: json!({"quizRenderer": {"question": "q"}, "extra": 1}),
+            kind: "futureRenderer".into(),
+            content: json!({"futureRenderer": {"question": "q"}, "extra": 1}),
         })
     );
 }
 
 #[test]
 fn an_unreadable_attachment_keeps_its_post_and_the_page() {
-    let video = json!({"videoRenderer": {"title": {"simpleText": "x"}}});
+    let playlist = json!({"playlistRenderer": {"title": {"simpleText": "x"}}});
     let shared = json!({"sharedPostRenderer": {
         "postId": "p3",
         "content": {"runs": [{"text": "look"}]},
         "originalPost": {"backstagePostRenderer": {"contentText": {"runs": []}}}
     }});
     let items = json!([
-        renderer("p1", video.clone()),
+        renderer("p1", playlist.clone()),
         shared,
         renderer("p2", json!(null))
     ]);
@@ -188,14 +236,84 @@ fn an_unreadable_attachment_keeps_its_post_and_the_page() {
     assert_eq!(
         page.posts[0].attachment,
         Some(Attachment::Unknown {
-            kind: "videoRenderer".into(),
-            content: video
+            kind: "playlistRenderer".into(),
+            content: playlist
         })
     );
     assert!(matches!(
         &page.posts[1].attachment,
         Some(Attachment::Unknown { kind, .. }) if kind == "originalPost"
     ));
+}
+
+#[test]
+fn reads_an_unavailable_video_a_quiz_and_a_playlist() {
+    let items = json!([
+        renderer(
+            "p1",
+            json!({"videoRenderer": {
+            "title": {"simpleText": "This video isn't publicly available"},
+            "thumbnail": {"thumbnails": [{"url": "https://i.ytimg.com/img/no_thumbnail.jpg"}]}}})
+        ),
+        renderer(
+            "p2",
+            json!({"quizRenderer": {
+            "choices": [
+                {"text": {"runs": [{"text": "A"}]}, "explanation": {"runs": [{"text": "why"}]}, "isCorrect": true},
+                {"text": {"runs": [{"text": "B"}]}, "isCorrect": false}],
+            "totalVotes": {"simpleText": "3K answered"}, "type": "POLL_TYPE_TEXT"}})
+        ),
+        renderer(
+            "p3",
+            json!({"playlistRenderer": {
+            "playlistId": "PLlist", "title": {"simpleText": "L"}, "videoCount": "12",
+            "videos": [{"childVideoRenderer": {"videoId": "vid3", "title": {"simpleText": "V"}}}]}})
+        )
+    ]);
+    let page = first(&tab("/@c/posts", items), seen()).unwrap();
+    let attachments: Vec<_> = page.posts.into_iter().map(|post| post.attachment).collect();
+    assert_eq!(
+        attachments,
+        [
+            Some(Attachment::Video {
+                id: None,
+                title: "This video isn't publicly available".into()
+            }),
+            Some(Attachment::Quiz {
+                choices: vec![
+                    QuizChoice {
+                        text: "A".into(),
+                        explanation: Some("why".into()),
+                        correct: true
+                    },
+                    QuizChoice {
+                        text: "B".into(),
+                        explanation: None,
+                        correct: false
+                    }
+                ],
+                total_answers: Some("3K answered".into())
+            }),
+            Some(Attachment::Playlist {
+                id: "PLlist".into(),
+                title: "L".into()
+            })
+        ]
+    );
+}
+
+#[test]
+fn only_a_uc_browse_id_is_a_channel() {
+    let runs = [
+        json!({"text": "#a", "navigationEndpoint": {"browseEndpoint": {"browseId": "FEhashtag"}}}),
+        json!({"text": "x", "navigationEndpoint": {"browseEndpoint": {"browseId": "FEother"}}}),
+        json!({"text": "y", "navigationEndpoint": {"browseEndpoint": {"browseId": "VL"}}}),
+    ];
+    let [hashtag, other, empty] = runs.map(|value| run(&value));
+    assert_eq!(hashtag.hashtag.as_deref(), Some("a"));
+    for run in [hashtag, other, empty] {
+        assert_eq!((run.channel, run.playlist), (None, None));
+    }
 }
 
 #[test]
@@ -235,6 +353,29 @@ fn reads_a_continuation() {
     assert_eq!(page.posts[0].id, "p9");
     assert_eq!(page.next, None);
     assert!(next("{}", seen()).is_err());
+
+    let actions = json!({"onResponseReceivedActions": [{"appendContinuationItemsAction": {"continuationItems": [
+        {"backstagePostThreadRenderer": {"post": renderer("p10", json!(null))}}
+    ]}}]})
+    .to_string();
+    assert_eq!(next(&actions, seen()).unwrap().posts[0].id, "p10");
+}
+
+#[test]
+fn an_empty_page_with_a_continuation_is_not_the_end() {
+    let more = json!({"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {"token": "t2"}}}});
+    let page = first(&tab("/@c/posts", json!([more.clone()])), seen()).unwrap();
+    assert_eq!(
+        page,
+        Page {
+            posts: vec![],
+            next: Some("t2".into())
+        }
+    );
+    let body = json!({"onResponseReceivedEndpoints": [{"appendContinuationItemsAction": {
+        "continuationItems": [more], "targetId": "backstage-item-section"}}]})
+    .to_string();
+    assert_eq!(next(&body, seen()).unwrap().next.as_deref(), Some("t2"));
 }
 
 #[test]
@@ -287,20 +428,102 @@ fn edits_are_body_attachment_or_image_changes() {
     assert!(edited(&saved, &removed));
 }
 
+fn with(attachment: Attachment) -> Post {
+    Post {
+        attachment: Some(attachment),
+        ..with_images(&[])
+    }
+}
+
 #[test]
 fn poll_counts_alone_are_no_edit() {
-    let poll = |percentage: &str, text: &str| Post {
-        attachment: Some(Attachment::Poll {
+    let poll = |kind: PollKind, percentage: Option<&str>, text: &str, image: &str| {
+        with(Attachment::Poll {
+            kind,
             choices: vec![Choice {
                 text: text.into(),
-                percentage: Some(percentage.into()),
+                image: Some(Image::new(image)),
+                percentage: percentage.map(Into::into),
             }],
-            total_votes: Some(percentage.into()),
-        }),
-        ..with_images(&[])
+            total_votes: percentage.map(Into::into),
+        })
     };
-    assert!(!edited(&poll("10%", "A"), &poll("90%", "A")));
-    assert!(edited(&poll("10%", "A"), &poll("10%", "B")));
+    let saved = poll(
+        PollKind::Image,
+        Some("10%"),
+        "A",
+        "https://yt3.ggpht.com/a=s288",
+    );
+    let same = [
+        poll(
+            PollKind::Image,
+            Some("90%"),
+            "A",
+            "https://yt3.ggpht.com/a=s800-c",
+        ),
+        poll(PollKind::Image, None, "A", "https://yt3.ggpht.com/a"),
+    ];
+    for observed in &same {
+        assert!(!edited(&saved, observed));
+    }
+    let changed = [
+        poll(PollKind::Image, Some("10%"), "B", "https://yt3.ggpht.com/a"),
+        poll(PollKind::Image, Some("10%"), "A", "https://yt3.ggpht.com/b"),
+        poll(PollKind::Text, Some("10%"), "A", "https://yt3.ggpht.com/a"),
+    ];
+    for observed in &changed {
+        assert!(edited(&saved, observed));
+    }
+}
+
+#[test]
+fn a_linked_video_going_unavailable_is_no_edit() {
+    let video = |id: Option<&str>, title: &str| {
+        with(Attachment::Video {
+            id: id.map(Into::into),
+            title: title.into(),
+        })
+    };
+    let saved = video(Some("vid1"), "T");
+    assert!(!edited(
+        &saved,
+        &video(None, "This video isn't publicly available")
+    ));
+    assert!(!edited(&saved, &video(Some("vid1"), "Renamed")));
+    assert!(!edited(&video(None, "gone"), &saved));
+    assert!(edited(&saved, &video(Some("vid2"), "T")));
+    assert!(edited(&saved, &with_images(&[])));
+}
+
+#[test]
+fn quiz_and_playlist_edits() {
+    let quiz = |correct: bool, total: &str| {
+        with(Attachment::Quiz {
+            choices: vec![QuizChoice {
+                text: "A".into(),
+                explanation: None,
+                correct,
+            }],
+            total_answers: Some(total.into()),
+        })
+    };
+    assert!(!edited(
+        &quiz(true, "1K answered"),
+        &quiz(true, "2K answered")
+    ));
+    assert!(edited(
+        &quiz(true, "1K answered"),
+        &quiz(false, "1K answered")
+    ));
+
+    let playlist = |id: &str, title: &str| {
+        with(Attachment::Playlist {
+            id: id.into(),
+            title: title.into(),
+        })
+    };
+    assert!(!edited(&playlist("PL1", "A"), &playlist("PL1", "B")));
+    assert!(edited(&playlist("PL1", "A"), &playlist("PL2", "A")));
 }
 
 #[test]

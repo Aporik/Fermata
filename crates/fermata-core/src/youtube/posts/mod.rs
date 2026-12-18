@@ -1,6 +1,6 @@
 //! Reads a channel's Posts tab from InnerTube browse responses. Sends nothing.
 //!
-//! Renderer shapes come from the old app and still need confirming against YouTube (P23).
+//! Shapes follow the P23 reads recorded in `docs/fourth-release.md`.
 
 use jiff::Timestamp;
 use serde_json::{Map, Value, json};
@@ -21,7 +21,8 @@ pub struct Page {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Post {
     pub id: String,
-    /// The author's channel ID, when the renderer names it.
+    /// The author's channel ID (`UC…`), when the renderer names it. A repost names the reposting
+    /// channel.
     pub author: Option<String>,
     pub body: Vec<Run>,
     pub attachment: Option<Attachment>,
@@ -36,20 +37,38 @@ pub struct Run {
     pub italics: bool,
     /// An http or https destination, never a redirect with its token.
     pub url: Option<String>,
+    /// A channel ID (`UC…`).
     pub channel: Option<String>,
+    /// A video or Short ID.
     pub video: Option<String>,
+    /// A hashtag without its `#`.
+    pub hashtag: Option<String>,
+    /// A playlist ID, without the `VL` of its browse ID.
+    pub playlist: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Attachment {
     Images(Vec<Image>),
     Video {
-        id: String,
+        /// None when the video is unavailable: private and deleted look the same.
+        id: Option<String>,
         title: String,
     },
     Poll {
+        kind: PollKind,
         choices: Vec<Choice>,
+        /// The rounded total as served, such as `1.2K votes`. No per-choice count is served.
         total_votes: Option<String>,
+    },
+    Quiz {
+        choices: Vec<QuizChoice>,
+        /// The rounded total as served, such as `1.2K answered`.
+        total_answers: Option<String>,
+    },
+    Playlist {
+        id: String,
+        title: String,
     },
     /// A repost of another channel's post.
     Repost(Box<Post>),
@@ -64,7 +83,30 @@ pub enum Attachment {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Choice {
     pub text: String,
+    /// The choice's picture in an image poll.
+    pub image: Option<Image>,
+    /// The share served to a signed-in account that has not voted, such as `22%`.
     pub percentage: Option<String>,
+}
+
+impl Choice {
+    /// What the author wrote: the text and the image identity, without the served share.
+    fn identity(&self) -> (&str, Option<&str>) {
+        (&self.text, self.image.as_ref().map(Image::identity))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PollKind {
+    Text,
+    Image,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QuizChoice {
+    pub text: String,
+    pub explanation: Option<String>,
+    pub correct: bool,
 }
 
 /// An image at its original size: the URL ends in `=s0`.
@@ -186,17 +228,19 @@ fn renderer(value: &Value, body: &str, seen: Timestamp) -> Result<Post, String> 
         .ok_or("a post has no postId")?;
     Ok(Post {
         id: id.to_owned(),
+        // A repost has no `authorEndpoint`; its `endpoint` names the reposting channel.
         author: value
             .pointer("/authorEndpoint/browseEndpoint/browseId")
             .or_else(|| value.pointer("/endpoint/browseEndpoint/browseId"))
             .and_then(Value::as_str)
-            .map(str::to_owned),
+            .and_then(channel),
         body: array(value.pointer(&format!("{body}/runs")))
             .iter()
             .map(run)
             .collect(),
         attachment: None,
         members_only: value.get("sponsorsOnlyBadge").is_some(),
+        // `N days ago`, `N days ago (edited)`, or `shared N days ago` on a repost.
         published: value.get("publishedTimeText").map(text).and_then(|time| {
             let time = time.strip_suffix(" (edited)").unwrap_or(&time);
             let (ago, unit) =
@@ -212,23 +256,38 @@ fn renderer(value: &Value, body: &str, seen: Timestamp) -> Result<Post, String> 
 
 fn run(value: &Value) -> Run {
     let endpoint = &value["navigationEndpoint"];
-    let string = |pointer: &str| {
-        endpoint
-            .pointer(pointer)
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-    };
+    let string = |pointer: &str| endpoint.pointer(pointer).and_then(Value::as_str);
+    let text = value["text"].as_str().unwrap_or_default();
+    let browse = string("/browseEndpoint/browseId").unwrap_or_default();
     Run {
-        text: value["text"].as_str().unwrap_or_default().to_owned(),
+        text: text.to_owned(),
         bold: value["bold"] == true,
         italics: value["italics"] == true,
-        url: endpoint
-            .pointer("/urlEndpoint/url")
-            .and_then(Value::as_str)
-            .and_then(destination),
-        channel: string("/browseEndpoint/browseId"),
-        video: string("/watchEndpoint/videoId"),
+        url: string("/urlEndpoint/url").and_then(destination),
+        channel: channel(browse),
+        video: string("/watchEndpoint/videoId")
+            .or_else(|| string("/reelWatchEndpoint/videoId"))
+            .map(str::to_owned),
+        // The tag comes from `/hashtag/<tag>`, percent-encoded, or else from the shown `#tag`.
+        hashtag: (browse == "FEhashtag")
+            .then(|| {
+                string("/commandMetadata/webCommandMetadata/url")
+                    .and_then(|url| url.strip_prefix("/hashtag/"))
+                    .and_then(|tag| percent_decode(&tag.replace('+', "%2B")))
+                    .or_else(|| text.strip_prefix('#').map(str::to_owned))
+            })
+            .flatten()
+            .filter(|tag| !tag.is_empty()),
+        playlist: browse
+            .strip_prefix("VL")
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned),
     }
+}
+
+/// A browse ID that names a channel. Hashtags (`FEhashtag`) and playlists (`VL…`) do not.
+fn channel(browse_id: &str) -> Option<String> {
+    browse_id.starts_with("UC").then(|| browse_id.to_owned())
 }
 
 /// Reduces a `youtube.com/redirect` link to its `q` destination and drops anything not http or https.
@@ -274,31 +333,56 @@ fn attachment(value: &Value) -> Attachment {
 
 fn known(value: &Value) -> Option<Attachment> {
     if let Some(image) = value.get("backstageImageRenderer") {
-        return Some(Attachment::Images(vec![image_of(image)?]));
+        return Some(Attachment::Images(vec![image_of(&image["image"])?]));
     }
     if let Some(multi) = value.get("postMultiImageRenderer") {
         let images = array(multi.get("images"))
             .iter()
-            .map(|image| image_of(image.get("backstageImageRenderer")?))
+            .map(|image| image_of(image.pointer("/backstageImageRenderer/image")?))
             .collect::<Option<_>>()?;
         return Some(Attachment::Images(images));
     }
     if let Some(video) = value.get("videoRenderer") {
         return Some(Attachment::Video {
-            id: video["videoId"].as_str()?.to_owned(),
+            id: video["videoId"].as_str().map(str::to_owned),
             title: text(&video["title"]),
         });
     }
-    let poll = value.get("pollRenderer")?;
-    Some(Attachment::Poll {
-        choices: array(poll.get("choices"))
-            .iter()
-            .map(|choice| Choice {
-                text: text(&choice["text"]),
-                percentage: choice.get("votePercentage").map(text),
-            })
-            .collect(),
-        total_votes: poll.get("totalVotes").map(text),
+    if let Some(poll) = value.get("pollRenderer") {
+        return Some(Attachment::Poll {
+            kind: if poll["type"] == "POLL_TYPE_IMAGE" {
+                PollKind::Image
+            } else {
+                PollKind::Text
+            },
+            choices: array(poll.get("choices"))
+                .iter()
+                .map(|choice| Choice {
+                    text: text(&choice["text"]),
+                    image: choice.get("image").and_then(image_of),
+                    percentage: choice.get("votePercentageIfNotSelected").map(text),
+                })
+                .collect(),
+            total_votes: poll.get("totalVotes").map(text),
+        });
+    }
+    if let Some(quiz) = value.get("quizRenderer") {
+        return Some(Attachment::Quiz {
+            choices: array(quiz.get("choices"))
+                .iter()
+                .map(|choice| QuizChoice {
+                    text: text(&choice["text"]),
+                    explanation: choice.get("explanation").map(text),
+                    correct: choice["isCorrect"] == true,
+                })
+                .collect(),
+            total_answers: quiz.get("totalVotes").map(text),
+        });
+    }
+    let playlist = value.get("playlistRenderer")?;
+    Some(Attachment::Playlist {
+        id: playlist["playlistId"].as_str()?.to_owned(),
+        title: text(&playlist["title"]),
     })
 }
 
@@ -315,8 +399,9 @@ fn unknown(value: &Value) -> Attachment {
     }
 }
 
-fn image_of(renderer: &Value) -> Option<Image> {
-    array(renderer.pointer("/image/thumbnails"))
+/// Reads an `image` object's largest thumbnail.
+fn image_of(image: &Value) -> Option<Image> {
+    array(image.get("thumbnails"))
         .iter()
         .filter_map(|thumbnail| thumbnail["url"].as_str())
         .next_back()
@@ -364,8 +449,10 @@ fn keys(value: &Value) -> Vec<&String> {
 
 /// Whether an observed post is an edit of a saved one: a changed body or attachment.
 ///
-/// Poll counts and an image's size suffix are ignored. A different image identity counts here;
-/// the caller still compares the fetched bytes before writing a revision.
+/// Counts, percentages, an image's size suffix, and a linked video's or playlist's own title are
+/// ignored. A linked video turning unavailable is no edit: YouTube hid it, the author did not change
+/// the post. A different image identity counts here; the caller still compares the fetched bytes
+/// before writing a revision.
 pub fn edited(saved: &Post, observed: &Post) -> bool {
     saved.body != observed.body
         || match (&saved.attachment, &observed.attachment) {
@@ -381,14 +468,41 @@ fn attachment_edited(saved: &Attachment, observed: &Attachment) -> bool {
             .map(Image::identity)
             .eq(observed.iter().map(Image::identity)),
         (
-            Attachment::Poll { choices: saved, .. },
+            Attachment::Video {
+                id: Some(saved), ..
+            },
+            Attachment::Video {
+                id: Some(observed), ..
+            },
+        ) => saved != observed,
+        (Attachment::Video { .. }, Attachment::Video { .. }) => false,
+        (
             Attachment::Poll {
+                kind: saved_kind,
+                choices: saved,
+                ..
+            },
+            Attachment::Poll {
+                kind: observed_kind,
+                choices: observed,
+                ..
+            },
+        ) => {
+            saved_kind != observed_kind
+                || !saved
+                    .iter()
+                    .map(Choice::identity)
+                    .eq(observed.iter().map(Choice::identity))
+        }
+        (
+            Attachment::Quiz { choices: saved, .. },
+            Attachment::Quiz {
                 choices: observed, ..
             },
-        ) => !saved
-            .iter()
-            .map(|c| &c.text)
-            .eq(observed.iter().map(|c| &c.text)),
+        ) => saved != observed,
+        (Attachment::Playlist { id: saved, .. }, Attachment::Playlist { id: observed, .. }) => {
+            saved != observed
+        }
         (Attachment::Repost(saved), Attachment::Repost(observed)) => {
             saved.id != observed.id || edited(saved, observed)
         }
