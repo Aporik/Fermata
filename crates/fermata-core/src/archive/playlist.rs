@@ -62,62 +62,85 @@ impl Playlist {
     /// Takes the order of a complete read that finished at `observed`, each entry with its
     /// 0-based position in the read. An occurrence the read lacks moves to `removed`, last seen at
     /// the previous complete read, and one it lists leaves `removed`. An entry the read shows
-    /// without a title or uploader keeps the one last seen for its video. Repeated positions
-    /// change nothing.
+    /// without a title or uploader keeps the one last seen for its video. A read whose positions
+    /// are not exactly 0 to its length, that has an empty video ID, or that finished before the
+    /// last one changes nothing.
     pub fn complete_read(
         &mut self,
         mut read: Vec<(u32, Entry)>,
         observed: Timestamp,
-    ) -> Result<(), RecordError> {
+    ) -> Result<(), InvalidRead> {
         read.sort_by_key(|(position, _)| *position);
-        if read.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-            return Err(RecordError::Playlist);
+        let whole = u32::try_from(read.len())
+            .is_ok_and(|len| (read.iter().map(|(position, _)| *position)).eq(0..len));
+        if !whole
+            || read.iter().any(|(_, entry)| entry.video.is_empty())
+            || self.observed.is_some_and(|last| observed < last)
+        {
+            return Err(InvalidRead);
         }
         let mut entries: Vec<Entry> = read.into_iter().map(|(_, entry)| entry).collect();
-        for entry in &mut entries {
-            let known = (self
-                .entries
-                .iter()
-                .map(|e| (&e.video, &e.title, &e.uploader)))
-            .chain(
-                self.removed
-                    .iter()
-                    .map(|r| (&r.video, &r.title, &r.uploader)),
-            )
-            .filter(|(video, ..)| **video == entry.video);
-            for (_, title, uploader) in known {
-                if entry.title.is_none() {
-                    entry.title.clone_from(title);
-                }
-                if entry.uploader.is_none() {
-                    entry.uploader.clone_from(uploader);
-                }
-            }
-        }
-        let listed: BTreeSet<_> = occurrences(&entries)
-            .map(|(video, occurrence)| (video.to_owned(), occurrence))
-            .collect();
+        self.fill_last_seen(&mut entries);
+        let listed: BTreeSet<(&str, u32)> = occurrences(&entries).collect();
         let seen = self.observed.unwrap_or(observed);
         self.removed
-            .retain(|removed| !listed.contains(&(removed.video.clone(), removed.occurrence)));
-        let old = std::mem::take(&mut self.entries);
-        let occurrence: Vec<u32> = occurrences(&old).map(|(_, n)| n).collect();
-        for (old, occurrence) in old.into_iter().zip(occurrence) {
-            if !listed.contains(&(old.video.clone(), occurrence)) {
-                self.removed.push(Removed {
-                    video: old.video,
+            .retain(|removed| !listed.contains(&(removed.video.as_str(), removed.occurrence)));
+        let mut left = Vec::new();
+        for ((video, occurrence), old) in occurrences(&self.entries).zip(&self.entries) {
+            if !listed.contains(&(video, occurrence)) {
+                left.push(Removed {
+                    video: old.video.clone(),
                     occurrence,
-                    title: old.title,
-                    uploader: old.uploader,
+                    title: old.title.clone(),
+                    uploader: old.uploader.clone(),
                     seen,
                 });
             }
         }
+        self.removed.extend(left);
         self.entries = entries;
         self.observed = Some(observed);
         Ok(())
     }
+
+    /// Fills a missing title or uploader with the one last seen for the same video: the current
+    /// order first, then the entry removed most recently.
+    fn fill_last_seen(&self, entries: &mut [Entry]) {
+        let mut removed: Vec<&Removed> = self.removed.iter().collect();
+        removed.sort_by_key(|removed| removed.seen);
+        let mut last = BTreeMap::<&str, (Option<&String>, Option<&String>)>::new();
+        let seen = (removed
+            .into_iter()
+            .map(|r| (&r.video, &r.title, &r.uploader)))
+        .chain(
+            self.entries
+                .iter()
+                .map(|e| (&e.video, &e.title, &e.uploader)),
+        );
+        for (video, title, uploader) in seen {
+            let (last_title, last_uploader) = last.entry(video).or_default();
+            *last_title = title.as_ref().or(*last_title);
+            *last_uploader = uploader.as_ref().or(*last_uploader);
+        }
+        for entry in entries {
+            if let Some((title, uploader)) = last.get(entry.video.as_str()) {
+                if entry.title.is_none() {
+                    entry.title = title.cloned();
+                }
+                if entry.uploader.is_none() {
+                    entry.uploader = uploader.cloned();
+                }
+            }
+        }
+    }
 }
+
+/// A read that [`Playlist::complete_read`] refuses.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "a playlist read has missing or repeated positions, an empty video ID, or an earlier time than the last read"
+)]
+pub struct InvalidRead;
 
 /// Each entry's video with which occurrence of that video it is in the order, counted from 1.
 fn occurrences(entries: &[Entry]) -> impl Iterator<Item = (&str, u32)> {
@@ -138,6 +161,7 @@ pub struct Entry {
     /// The title last seen, kept while the video is unavailable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// The uploader's channel ID last seen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uploader: Option<String>,
     pub availability: Availability,
@@ -160,6 +184,7 @@ pub struct Removed {
     pub occurrence: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// The uploader's channel ID.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uploader: Option<String>,
     /// The last complete read that listed the entry.
@@ -382,16 +407,65 @@ mod tests {
     }
 
     #[test]
-    fn a_read_with_repeated_positions_changes_nothing() {
+    fn a_title_comes_from_the_entry_removed_last() {
+        let mut playlist = Playlist::new(SourceId::youtube("list-1"), "Songs");
+        let titled = |title: &str| Entry {
+            title: Some(title.into()),
+            ..entry("v1")
+        };
+        playlist
+            .complete_read(read(vec![titled("Old")]), at("2026-01-01T00:00:00Z"))
+            .unwrap();
+        playlist
+            .complete_read(read(vec![entry("v2")]), at("2026-01-02T00:00:00Z"))
+            .unwrap();
+        playlist
+            .complete_read(read(vec![titled("New")]), at("2026-01-03T00:00:00Z"))
+            .unwrap();
+        playlist
+            .complete_read(read(vec![entry("v2")]), at("2026-01-04T00:00:00Z"))
+            .unwrap();
+        // An older removal listed first must not win.
+        playlist.removed.insert(
+            0,
+            Removed {
+                video: "v1".into(),
+                occurrence: 2,
+                title: Some("Oldest".into()),
+                uploader: None,
+                seen: at("2026-01-01T00:00:00Z"),
+            },
+        );
+        let untitled = Entry {
+            title: None,
+            ..entry("v1")
+        };
+        playlist
+            .complete_read(read(vec![untitled]), at("2026-01-05T00:00:00Z"))
+            .unwrap();
+        assert_eq!(playlist.entries()[0].title.as_deref(), Some("New"));
+    }
+
+    #[test]
+    fn an_invalid_read_changes_nothing() {
         let mut playlist = sample();
         let before = playlist.clone();
-        let read = vec![(0, entry("v1")), (0, entry("v2"))];
-        assert!(
-            playlist
-                .complete_read(read, at("2026-01-04T00:00:00Z"))
-                .is_err()
-        );
-        assert_eq!(playlist, before);
+        let later = at("2026-01-04T00:00:00Z");
+        for (read, observed) in [
+            (vec![(0, entry("v1")), (0, entry("v2"))], later),
+            (vec![(0, entry("v1")), (2, entry("v2"))], later),
+            (vec![(1, entry("v1"))], later),
+            (vec![(0, entry(""))], later),
+            (vec![(0, entry("v1"))], at("2026-01-02T00:00:00Z")),
+        ] {
+            assert!(playlist.complete_read(read, observed).is_err());
+            assert_eq!(playlist, before);
+        }
+        let same = at("2026-01-03T00:00:00Z");
+        playlist
+            .complete_read(read(vec![entry("v1")]), same)
+            .unwrap();
+        assert!(playlist.validate().is_ok());
     }
 
     fn reject(edit: impl FnOnce(&mut serde_json::Value)) {

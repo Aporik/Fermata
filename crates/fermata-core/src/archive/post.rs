@@ -149,6 +149,7 @@ pub struct Original {
     /// channel.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author: Option<String>,
+    /// The original author's name as the read shows it, which outlives a deleted channel.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -188,7 +189,7 @@ pub enum PollKind {
 #[serde(deny_unknown_fields)]
 pub struct Choice {
     pub text: String,
-    /// The choice's picture in an image poll.
+    /// The choice's picture, served in an image poll.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<Image>,
     /// The share as served to a signed-in account, such as `22%`.
@@ -216,11 +217,8 @@ pub fn image_name(bytes: &[u8]) -> String {
     } else {
         "bin"
     };
-    let digest = Sha256::digest(bytes);
-    let hash: String = (digest.iter().take(IMAGE_HASH_LEN / 2))
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    format!("{hash}.{extension}")
+    let hash = format!("{:x}", Sha256::digest(bytes));
+    format!("{}.{extension}", &hash[..IMAGE_HASH_LEN])
 }
 
 fn is_valid_image_name(name: &str) -> bool {
@@ -287,30 +285,19 @@ fn validate_content(
     }
     let links =
         (body.iter().filter_map(|run| run.link.as_ref())).all(|link| !link.target().is_empty());
+    let present = |text: &Option<String>| text.as_deref().is_none_or(|text| !text.is_empty());
     let attachments = attachments.iter().all(|attachment| match attachment {
         PostAttachment::Image(image) => image.is_valid(),
-        PostAttachment::Poll {
-            kind,
-            choices,
-            total,
-        } => {
+        PostAttachment::Poll { choices, total, .. } => {
             !choices.is_empty()
-                && total.as_deref().is_none_or(|total| !total.is_empty())
+                && present(total)
                 && choices.iter().all(|choice| {
-                    choice
-                        .image
-                        .as_ref()
-                        .is_none_or(|image| *kind == PollKind::Image && image.is_valid())
-                        && choice
-                            .percentage
-                            .as_deref()
-                            .is_none_or(|share| !share.is_empty())
+                    choice.image.as_ref().is_none_or(Image::is_valid) && present(&choice.percentage)
                 })
         }
-        PostAttachment::Video { video, title } => match (video, title) {
-            (None, None) => false,
-            (video, _) => video.as_deref().is_none_or(|video| !video.is_empty()),
-        },
+        PostAttachment::Video { video, title } => {
+            (video.is_some() || title.is_some()) && present(video)
+        }
         PostAttachment::Repost(_) => true,
         PostAttachment::Unknown { kind, .. } => !kind.is_empty(),
     });
@@ -502,7 +489,8 @@ mod tests {
         reject(|v| v["attachments"][2]["choices"][0]["votes"] = 3.into());
         reject(|v| v["attachments"][2]["choices"][0]["image"]["file"] = "x.jpg".into());
         reject(|v| v["attachments"][2]["choices"][0]["percentage"] = "".into());
-        reject(|v| v["attachments"][2]["type"] = "text".into());
+        reject(|v| v["attachments"][3]["type"] = "".into());
+        reject(|v| v["body"][1]["link"] = serde_json::json!({"kind": "site", "url": ""}));
         reject(|v| v["attachments"][2]["type"] = "quiz".into());
         reject(|v| v["attachments"][2]["total"] = "".into());
         reject(|v| {

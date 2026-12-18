@@ -22,8 +22,8 @@
 //! [`trash`] deletions, and [`Archive::delete_collection`] delete files.
 
 pub mod order;
-mod playlist;
-mod post;
+pub mod playlist;
+pub mod post;
 mod record;
 mod scan;
 mod staging;
@@ -42,10 +42,8 @@ use uuid::Uuid;
 use crate::MediaKind;
 use crate::index::{self, Workspace};
 
-pub use playlist::{Availability, Entry, Playlist, Removed};
-pub use post::{
-    Audience, Choice, Image, Link, Original, PollKind, Post, PostAttachment, Run, image_name,
-};
+pub use playlist::Playlist;
+pub use post::{Post, image_name};
 pub(crate) use record::upgrade_item;
 pub use record::{
     ArchiveId, Attachment, AttachmentKind, Channel, ChannelId, ChatMode, ChatSource, ChatView,
