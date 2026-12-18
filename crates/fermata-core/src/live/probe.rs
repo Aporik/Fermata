@@ -51,11 +51,15 @@ pub enum Unknown {
 /// What a live stream's watch page tells about its recording.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Airing {
-    /// The stream's actual start, from which the broadcast clock counts.
+    /// The stream's start time: `startTimestamp` from the watch page until [`super::broadcast_start`]
+    /// replaces it with HLS sequence 0's `EXT-X-PROGRAM-DATE-TIME`.
     pub start: Option<Timestamp>,
     pub dvr: Option<bool>,
     /// The HLS segment length in seconds.
     pub segment: Option<f64>,
+    /// The live HLS manifest URL from the watch page, used to measure sequence 0's
+    /// `EXT-X-PROGRAM-DATE-TIME`.
+    pub hls_manifest: Option<String>,
 }
 
 /// One probe.
@@ -227,10 +231,16 @@ pub fn status(html: &str) -> Status {
             .flatten()
             .find_map(|format| format.get("targetDurationSec").and_then(Value::as_f64))
             .filter(|segment| *segment > 0.0);
+        let hls_manifest = player
+            .pointer("/streamingData/hlsManifestUrl")
+            .and_then(Value::as_str)
+            .filter(|url| !url.is_empty())
+            .map(str::to_owned);
         return Status::Live(Airing {
             start: time("startTimestamp"),
             dvr: flag("isLiveDvrEnabled"),
             segment,
+            hls_manifest,
         });
     }
     if flag("isUpcoming") == Some(true) || code == "LIVE_STREAM_OFFLINE" {
@@ -300,9 +310,12 @@ pub(crate) mod tests {
         json!({
             "playabilityStatus": { "status": "OK" },
             "videoDetails": { "isLive": true, "isLiveContent": true, "isLiveDvrEnabled": dvr },
-            "streamingData": { "adaptiveFormats": [
-                { "itag": 301, "targetDurationSec": segment },
-            ]},
+            "streamingData": {
+                "hlsManifestUrl": "https://manifest.googlevideo.com/api/manifest/hls_variant/index.m3u8",
+                "adaptiveFormats": [
+                    { "itag": 301, "targetDurationSec": segment },
+                ],
+            },
             "microformat": { "playerMicroformatRenderer": { "liveBroadcastDetails": {
                 "isLiveNow": true, "startTimestamp": start,
             }}},
@@ -318,6 +331,9 @@ pub(crate) mod tests {
                 start: Some("2026-12-17T10:00:00Z".parse().unwrap()),
                 dvr: Some(true),
                 segment: Some(2.0),
+                hls_manifest: Some(
+                    "https://manifest.googlevideo.com/api/manifest/hls_variant/index.m3u8".into()
+                ),
             })
         );
     }

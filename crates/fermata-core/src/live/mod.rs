@@ -11,6 +11,7 @@
 mod assume;
 pub mod capture;
 mod finalize;
+pub mod hls;
 pub mod jobs;
 pub mod part;
 pub mod probe;
@@ -23,6 +24,7 @@ use std::sync::{Mutex, MutexGuard};
 
 pub use capture::{Capture, Running};
 pub use finalize::{Finalized, Saved, finalize};
+pub use hls::broadcast_start;
 pub use probe::{Airing, Probe, Probed, Prober, Status, Unknown};
 pub use recorder::{Config, Control, Ended, Event, PartEnd, Target, record};
 

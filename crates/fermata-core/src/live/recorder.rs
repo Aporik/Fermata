@@ -158,6 +158,11 @@ impl Control {
         self.set(Command::Stop);
     }
 
+    /// Whether the recording has already been told to finish or stop.
+    pub fn is_ended(&self) -> bool {
+        self.command() != Command::Run
+    }
+
     fn command(&self) -> Command {
         *self.lock()
     }
@@ -314,9 +319,12 @@ pub fn record(
         }
         match decide(target, probe, control, config, observe) {
             Decision::Reconnect(Some(now)) => {
-                airing.start = now.start.or(airing.start);
+                // Keep a measured HLS sequence-0 origin rather than overwriting it with a later
+                // probe's `startTimestamp`.
+                airing.start = airing.start.or(now.start);
                 airing.dvr = now.dvr.or(airing.dvr);
                 airing.segment = now.segment.or(airing.segment);
+                airing.hls_manifest = now.hls_manifest.or(airing.hls_manifest);
             }
             Decision::Reconnect(None) if news.elapsed() >= config.give_up => {
                 return Ok(Ended::Quiet);

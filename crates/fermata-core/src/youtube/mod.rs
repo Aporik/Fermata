@@ -8,4 +8,4 @@ pub mod playlists;
 
 pub use backoff::Backoff;
 pub use pacer::Pacer;
-mod http;
+pub(crate) mod http;
