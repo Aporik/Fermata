@@ -4,6 +4,7 @@ mod hls;
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -229,6 +230,8 @@ struct Running {
     control: Arc<Control>,
     log: Arc<Log>,
     thread: Option<JoinHandle<Ended>>,
+    /// Disconnects once the recording's thread ends, by return or panic.
+    alive: Receiver<()>,
 }
 
 impl Running {
@@ -251,9 +254,11 @@ impl Running {
         };
         let control = Arc::new(Control::default());
         let log = Arc::new(Log::default());
+        let (running, alive) = mpsc::channel();
         let thread = {
             let (control, log) = (Arc::clone(&control), Arc::clone(&log));
             thread::spawn(move || {
+                let _running: Sender<()> = running;
                 let mut observe = |event: Event<'_>| {
                     log.push(match event {
                         Event::Started { part, index } => Seen::Started(part, index),
@@ -281,6 +286,7 @@ impl Running {
             control,
             log,
             thread: Some(thread),
+            alive,
         }
     }
 
@@ -321,39 +327,33 @@ impl Running {
     /// Waits until the recording ends by itself.
     fn join(mut self) -> (Ended, Vec<Seen>) {
         let thread = self.thread.take().unwrap();
-        if !ended_within(&thread, PATIENCE) {
+        if !self.ended_within(PATIENCE) {
             self.control.stop();
-            let stopped = ended_within(&thread, PATIENCE);
-            panic!(
-                "the recording never ended{}: {:?}",
-                if stopped { "" } else { ", even when stopped" },
-                lock(&self.log.seen)
-            );
+            let stopped = self.ended_within(PATIENCE);
+            let seen = lock(&self.log.seen).clone();
+            let how = if stopped { "" } else { ", even when stopped" };
+            panic!("the recording never ended{how}: {seen:?}");
         }
         let ended = thread.join().unwrap();
         (ended, lock(&self.log.seen).clone())
+    }
+
+    /// Whether the recording's thread ends within `wait`.
+    fn ended_within(&self, wait: Duration) -> bool {
+        !matches!(
+            self.alive.recv_timeout(wait),
+            Err(RecvTimeoutError::Timeout)
+        )
     }
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
-        if let Some(thread) = self.thread.take() {
+        if self.thread.take().is_some() {
             self.control.stop();
-            let _ = ended_within(&thread, PATIENCE);
+            let _ = self.ended_within(PATIENCE);
         }
     }
-}
-
-/// Whether `thread` ends within `wait`.
-fn ended_within<T>(thread: &JoinHandle<T>, wait: Duration) -> bool {
-    let deadline = Instant::now() + wait;
-    while !thread.is_finished() {
-        if Instant::now() >= deadline {
-            return false;
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
-    true
 }
 
 fn starts(seen: &[Seen]) -> Vec<i64> {
