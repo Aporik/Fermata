@@ -17,7 +17,7 @@ The person should not have to think about versions. Fermata keeps the best copy 
 
 ## Broadcast timeline
 
-Every live item has a broadcast clock: seconds since the stream's actual start, `release_timestamp` in `info.json`. Each media version of a live item records a map from its own time to broadcast time, a list of spans `{at, broadcast, length}` in seconds. A recording gets its map from the HLS media sequence. A post-live replay shares the recording's sequence. A VOD gets its map from the audio alignment in P21. OshiArchive threw that alignment away, and timestamps on a replaced file were orphaned as a result.
+Every live item has a broadcast clock: seconds since the stream's first segment, HLS media sequence 0. `release_timestamp` in `info.json` came 6 to 8 seconds later in P17, so a clock counted from it, as realtime chat's is, runs that far behind. Each media version of a live item records a map from its own time to broadcast time, a list of spans `{at, broadcast, length}` in seconds. A recording gets its map from the HLS media sequence. A post-live replay shares the recording's sequence. A VOD gets its map from the audio alignment in P21. OshiArchive threw that alignment away, and timestamps on a replaced file were orphaned as a result.
 
 A span that nothing measured is stored with `estimated: true`: a VOD's time before its first matched sound, after its last, or where its offset changes between matched sound, and a recording part placed by the wall clock because it had no media sequence or ffmpeg `start:`, or because they put it where it cannot have aired, as after the sequence restarted on the same video ID. Inside one aligned stretch, time between matched sound at the same offset counts as measured, as over a muted range. Nothing is discarded because of where an estimated span falls.
 
@@ -48,28 +48,62 @@ A live item is `provisional` until it settles. It settles when the VOD compariso
 
 ## P17 · Live capture study
 
-Waits for nothing. Owns [`tools/live-study/`](../tools/live-study/README.md) and this document. Run on the test channel and report before P18 builds the recorder.
+Waits for nothing. Owns [`tools/live-study/`](../tools/live-study/README.md) and this document. Ran on the test channel on 2026-12-18, after P18 had built the recorder on assumptions that the results below replace. The post-live replays are measured. The VODs and the Studio edit wait for YouTube's processing.
 
-- [ ] Stream three unlisted broadcasts of about 10 minutes from ffmpeg over RTMP: one clean, one with a 60-second encoder outage, and one with DVR off. Start one recording late.
-- [ ] For each, record with yt-dlp over HLS from sequence 0 and with `--live-from-start` over DASH. Also fetch the HLS playlist and segments directly from yt-dlp's manifest URL. Record the sequence numbers, segment length, DVR window, and any 403.
+- [x] Stream three unlisted broadcasts of about 10 minutes from ffmpeg over RTMP: one clean, one with a 60-second encoder outage, and one with DVR off. Start one recording late.
+- [x] For each, record with yt-dlp over HLS from sequence 0 and with `--live-from-start` over DASH. Also fetch the HLS playlist and segments directly from yt-dlp's manifest URL. Record the sequence numbers, segment length, DVR window, and any 403.
 - [ ] After each ends, save the post-live replay. After processing, save the VOD. Record whether replay segments are byte-identical to recorded ones, the VOD's offset against the sequence clock, and the processing time.
 - [ ] Trim the start and cut a middle range of one VOD in YouTube Studio's editor, then save it again as an edited VOD.
-- [ ] Decide and record: the recorder transport (yt-dlp with ffmpeg, or Fermata's own segment fetcher with yt-dlp only for the manifest), the start mode with DVR on and off, and whether the recording-to-replay proof can use segment hashes instead of audio clips.
+- [x] Decide and record: the recorder transport (yt-dlp with ffmpeg, or Fermata's own segment fetcher with yt-dlp only for the manifest), the start mode with DVR on and off, and whether the recording-to-replay proof can use segment hashes instead of audio clips.
 
-Assumed until measured. P18 built the recorder before the study ran. [`live/assume.rs`](../crates/fermata-core/src/live/assume.rs) holds each assumption, so a measurement that overturns one changes that file and its tests.
+### Results
 
-- Transport: yt-dlp over HLS with `--hls-use-mpegts`, `--match-filters live_status=is_live`, `--no-wait-for-video`, and `--downloader-args "ffmpeg_i:-live_start_index <n>"`. Never DASH `--live-from-start`, which lost fragments to 403s in OshiArchive.
+Each broadcast streamed 600 seconds of 720p test pattern and generated tones over RTMPS, signed out, with the bundled yt-dlp 2026.12.12. The sequence clock is the HLS media sequence, as the recorder places parts.
+
+| | clean | outage | dvr-off |
+| --- | --- | --- | --- |
+| Setup | DVR on, low latency, recording started 183 s in | DVR on, normal latency, auto-stop off, encoder away for 60 s at 211 s of broadcast | DVR off, low latency, recording from the start |
+| Segments | 2 s target, all 2 s | 5 s target, 2.6 to 5.1 s | 2 s target, first 0.57 s, others 2 to 2.1 s |
+| Live playlist | 15 segments, 30 s | 4 to 7 segments, 20 to 33 s | 13 to 15 segments, 25 to 30 s |
+| HLS from index 0 | began at sequence 76, 152 s in | began at sequence 0 | began at sequence 0 |
+| Direct fetch | 76 to 298, no gaps | 0 to 102, no gaps | 0 to 298, no gaps |
+| DASH `--live-from-start` | fragments 1 to 299, then exit 1 at missing fragment 300 | fragments 1 to 42, then exit 1 at missing fragment 43, 15 s into the outage | fragments 1 to 299, then exit 1 at 300 |
+| HTTP errors | one 503, for DASH's fragment after the end | none | none |
+| Replay on the watch page | 1.2 min after the end | 0.2 min after the end | 1.1 min after the end |
+| Replay save | 2.0 min, 299 DASH fragments, exit 0 | 1.5 min, 103 fragments, exit 0 | 1.9 min, 299 fragments, exit 0 |
+| Replay against live DASH | 598 of 598 fragments byte-identical | 42 of 42 shared audio fragments | 299 of 299 shared audio fragments |
+| Replay against the sequence clock | +1.08 s | 0 s | 0 s |
+| VOD | not processed 4 h after the end | not processed | not processed |
+
+- No HLS run saw an HTTP error, and ffmpeg kept polling through the outage, so one yt-dlp run held the whole outage broadcast. No DASH run saw a 403. `--abort-on-unavailable-fragments` ended every live DASH run at its first missing fragment, at an outage or at the end, without merging its fragments.
+- The live playlist lists about the last 30 seconds with DVR on and off alike. With DVR on, DASH reached fragment 1 from 3 minutes late. With DVR off, a DASH audio run started 4.8 minutes late still reached fragment 1, and its 168 fragments matched the live ones, while HLS segments fetched by sequence outside the playlist lasted about 3 minutes: 4.7 minutes in, a segment 2.7 minutes behind the live edge was served and matched, one 3.7 minutes behind was 404, and older ones came back empty.
+- Sequence 0 starts at the first segment YouTube airs, which is when Studio goes live, not when the encoder connects. `release_timestamp` and the watch page's `startTimestamp` came 6.3 to 7.9 s after sequence 0's `EXT-X-PROGRAM-DATE-TIME`, and `endTimestamp` 6.5 s after the encoder stopped with low latency and 23.5 s with normal latency.
+- An encoder outage stays out of the sequence clock: sequences continued from 42 to 43 across it, `EXT-X-PROGRAM-DATE-TIME` jumped by 57 s, and the replay held 513 s of media. The watch page's `lengthSeconds`, 587, counted from `startTimestamp` to `endTimestamp`, so it includes the outage.
+- `sequence × target` ran up to 1.4 s from the summed segment lengths with DVR off and 2.4 s around the outage, where segments were shorter. A recording started at sequence 76 sat 1.08 s off the replay for the same reason.
+- Live HLS offers muxed formats 91 to 95 up to the 720p source, besides video-only and audio-only ones. The post-live replay offers no HLS format, only DASH.
+- The post-live watch page showed `isPostLiveDvr` with `lengthSeconds` above 0 and no `approxDurationMs`. Up to 50 s after the end it still showed `isLive`.
+- Four hours after each end the watch page still served the post-live replay, and Studio said processing would begin within 24 hours. The VOD's offset against the sequence clock, its processing time, and the edited VOD wait for processing, which the study's pollers keep reading.
+
+### Decisions
+
+- **Transport:** yt-dlp with ffmpeg over HLS, one muxed format per part, as P18 built it. It recorded every broadcast without an error and held the outage in one run. Fermata's own segment fetcher would reach a late recording's start, by DASH fragment or by HLS sequence while YouTube still serves it, but the post-live replay brought that start within 2 minutes of every end.
+- **Start:** index 0 with DVR on and off. The playlist holds about 30 seconds either way, so the live edge only lost what index 0 keeps, and the replay or the VOD supplies the earlier start.
+- **Segment hashes:** the recording-to-replay proof keeps decoding sound. The replay is served only over DASH, so no HLS segment of the recording can match it, though every DASH fragment the live and post-live captures shared was byte-identical. The `segments_prove` hook is gone.
+
+[`live/assume.rs`](../crates/fermata-core/src/live/assume.rs) holds each measured choice, so a later measurement that overturns one changes that file and its tests:
+
+- Transport: yt-dlp over HLS with `--hls-use-mpegts`, `--match-filters live_status=is_live`, `--no-wait-for-video`, and `--downloader-args "ffmpeg_i:-live_start_index <n>"`. Never DASH `--live-from-start`, which ends at the first missing fragment.
 - Format: one HLS format that carries video and audio together (`b`, or `b` within the height limit, falling back to `w`), so each part is one MPEG-TS file. Two formats would make yt-dlp merge them into a container that a kill leaves unreadable.
-- Start: with DVR on, index 0, the broadcast's start. With DVR off, the live edge (-3), and the post-live replay or the VOD supplies the missing start.
-- Clock: the HLS media sequence is 0 at the stream's actual start, and broadcast time is sequence × the segment length that the watch page's `targetDurationSec` gives. Without a sequence a part falls back to ffmpeg's `start:`, then to the wall clock. A measured place more than 60 seconds past the wall clock's time since the start falls back to the wall clock too. So does one more than 60 seconds before what was received less the reconnect's reach, along with the later parts of that run, since the sequence restarted. A reconnect counts back by 1-second segments when the length is unknown, so parts overlap rather than leave holes.
+- Start: index 0, with DVR on or off. The post-live replay or the VOD supplies the start before the playlist's 30 seconds.
+- Clock: the HLS media sequence is 0 at the first segment YouTube airs, and broadcast time is sequence × the segment length that the watch page's `targetDurationSec` gives, within 2.5 seconds of the replay's time, with encoder outages left out as the replay leaves them out. Without a sequence a part falls back to ffmpeg's `start:`, then to the wall clock. A measured place more than 60 seconds past the wall clock's time since the start falls back to the wall clock too. So does one more than 60 seconds before what was received less the reconnect's reach, along with the later parts of that run, since the sequence restarted. A reconnect counts back by 1-second segments when the length is unknown, so parts overlap rather than leave holes, though no further than the playlist's 30 seconds.
 - Reconnects: one on the same video ID is a new part with its own span. A new video ID is a separate item.
 
-P21 assumes the following, each in one place, so the study replaces it there:
+P21 relies on the following, each in one place:
 
-- The post-live replay is not byte-identical to the recording, and its time 0 is the broadcast's start. The recording-to-replay proof decodes both, as [replay.rs](../crates/fermata-core/src/promotion/replay.rs) describes. `segments_prove` there is the hook for a segment-hash proof, and proves nothing yet.
+- The post-live replay is not byte-identical to the recording, and its time 0 is sequence 0. The recording-to-replay proof decodes both, as [replay.rs](../crates/fermata-core/src/promotion/replay.rs) describes. A late recording sits a second or two off the replay, which fails the proof's clips and leaves the replay to the alignment.
 - yt-dlp saves the post-live replay with `--match-filters live_status=post_live --live-from-start --abort-on-unavailable-fragments`, as `POST_LIVE` in [ytdlp.rs](../crates/fermata-core/src/youtube/download/ytdlp.rs) says. A watch page that already shows a processed archive skips the replay and saves the VOD.
 - The watch page shows the replay with `videoDetails.isPostLiveDvr`, and a processed archive without it, with `lengthSeconds` above 0 and `approxDurationMs` on its formats, as [watch.rs](../crates/fermata-core/src/promotion/watch.rs) reads it.
-- The VOD starts 1 to 2 seconds off the sequence clock. The comparator aligns it either way.
+- The VOD starts 1 to 2 seconds off the sequence clock. Not yet measured, since no VOD had been processed. The comparator aligns it either way.
 
 ## P18 · Recorder
 
@@ -108,7 +142,7 @@ Waits for P18 and P20. Owns the comparison and promotion. Review with `thermos`.
 
 - [x] [Build the fixture corpus](../crates/fermata-core/src/promotion/tests/corpus.rs) first, from generated media: repeated music, the same phrase sung twice, VOD-only digital silence of 3, 10, and 45 seconds, a cut, a reorder, a missing start, overlapping parts, a near-silent stream, and a higher-quality but shorter VOD.
 - [x] [Watch an ended stream's watch page](../crates/fermata-core/src/promotion/watch.rs) for the post-live replay and for processing, at most every 5 minutes for the first hour, every 15 minutes to 6 hours, then hourly, within 7 days. P18 calls [`promotion::begin`](../crates/fermata-core/src/promotion/run.rs) when a stream ends, with a `provisional` item whose recording has a broadcast map.
-- [x] [Prove the recording-to-replay coverage](../crates/fermata-core/src/promotion/replay.rs) as in [Promotion](#promotion), by the method assumed under P17 until it chooses.
+- [x] [Prove the recording-to-replay coverage](../crates/fermata-core/src/promotion/replay.rs) as in [Promotion](#promotion), by decoded sound, as P17 chose.
 - [x] Align a VOD to the representative with ffmpeg-decoded low-rate mono audio and anchors that must agree, store the map, and find cuts, reorders, and VOD-only silence. Aim to detect VOD-only silence of 3 seconds or more. The corpus sets the final threshold. Treat a repeated song as matching unless the order really changed.
 - [x] [Apply the outcomes](../crates/fermata-core/src/promotion/run.rs) in [Promotion](#promotion), [cut excerpts](../crates/fermata-core/src/promotion/excerpt.rs), and settle the item. Cap the comparison at 2% of the decoded length, at least 60 seconds, and log its time and verdict as an alpha event.
 - [x] Every corpus case ends with zero automatic loss: no discarded range that the kept versions lack. [The promotion cases](../crates/fermata-core/src/promotion/tests/flow.rs) check it on the files.

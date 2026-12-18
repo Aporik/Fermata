@@ -246,7 +246,7 @@ pub fn record(
     let mut news = Instant::now();
     loop {
         let index = match &last {
-            None => assume::first_index(airing.dvr),
+            None => assume::FIRST_INDEX,
             Some(received) => {
                 let now = Timestamp::now();
                 let behind = assume::behind(received.until, airing.start, received.growth, now);
@@ -499,8 +499,8 @@ fn run_part(
     // Its measured place cannot be where it aired, so the wall clock places it, and its span is
     // estimated.
     let mut unplaced = false;
-    // The first part of a recording reports the start it misses as soon as it is placed, as one
-    // past a DVR window or at the live edge.
+    // The first part of a recording reports the start it misses as soon as it is placed, as
+    // a late one does, since the playlist lists only about its last 30 seconds.
     let place = |record: &Record, at: f64, observe: &mut dyn FnMut(Event<'_>)| {
         observe(Event::Broadcast { part: number, at });
         if first && let Some(to) = missed_start(record) {

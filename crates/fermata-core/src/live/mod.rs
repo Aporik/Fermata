@@ -1,5 +1,5 @@
 //! Records live streams into their item folders while they air. The `Recording` row of the
-//! roadmap holds the decisions, and [`assume`] what the P17 study has yet to measure.
+//! roadmap holds the decisions, and [`assume`] how the P17 study measured YouTube's live stream.
 //!
 //! A `record` job of the queue asks for a recording. Its runner probes the stream's watch page
 //! through the InnerTube pacer on the [`watch`] cadence, and starts [`record`] only after a probe

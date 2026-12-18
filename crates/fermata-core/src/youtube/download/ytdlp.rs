@@ -40,7 +40,7 @@ const VERSION_TIMEOUT: Duration = Duration::from_secs(60);
 /// Skips a stream that is live, scheduled, or still being processed after it ended.
 const NOT_READY: &str = "live_status!=is_live & live_status!=is_upcoming & live_status!=post_live";
 /// Saves only the replay YouTube serves right after a stream ends, from its first fragment, and
-/// fails rather than leave a fragment out. Assumed until the P17 study measures it.
+/// fails rather than leave a fragment out. The P17 study saved each replay this way in 2 minutes.
 const POST_LIVE: [&str; 4] = [
     "--match-filters",
     "live_status=post_live",

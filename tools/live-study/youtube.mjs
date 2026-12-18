@@ -1,16 +1,17 @@
 // yt-dlp probes and saves, and the watch page's processing state.
 
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { capture, cookieCopy, jsonLog, run, videoId, ytDlpArgs, ytDlpEnv } from "./common.mjs";
+import {
+  capture,
+  cookieCopy,
+  jsonLog,
+  removeTemp,
+  run,
+  videoId,
+  ytDlpArgs,
+  ytDlpEnv,
+} from "./common.mjs";
 
 /** HLS tracks of the selected formats, as `bv*+ba/b` would pick among HLS formats. */
 export const HLS_SELECTOR = "bv*[protocol^=m3u8]+ba[protocol^=m3u8]/b[protocol^=m3u8]";
@@ -98,7 +99,7 @@ export function save({ url, folder, ytDlp, temp, cookies, args, label }) {
     };
     writeFileSync(join(folder, "result.json"), `${JSON.stringify(result, null, 2)}\n`);
     console.log(`${label}: exit ${exit.code}${exit.stopped ? " (stopped)" : ""}`);
-    rmSync(work, { recursive: true, force: true });
+    removeTemp(work);
     return result;
   });
   return { done, stop: () => child.stop() };

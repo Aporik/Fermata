@@ -8,6 +8,7 @@ import {
   mkdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -102,6 +103,11 @@ export function cookieCopy(source, temp, name) {
   const copy = join(temp, `${name}.cookies.txt`);
   copyFileSync(source, copy);
   return copy;
+}
+
+/** Removes a temporary folder, retrying while Windows still holds a program that just exited. */
+export function removeTemp(path) {
+  rmSync(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
 }
 
 /** Reads a secret from a file, or from stdin when `source` is `-`. */

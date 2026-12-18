@@ -392,7 +392,7 @@ fn saved(finalized: &[Finalized]) -> usize {
 }
 
 #[test]
-fn a_late_start_with_dvr_records_from_the_broadcast_start() {
+fn a_late_start_records_from_the_playlist_start() {
     let fixture = Fixture::new();
     let item = fixture.item("late");
     let stream = fixture.stream("late", 40, None);
@@ -452,8 +452,10 @@ fn yt_dlp_writes_each_part_into_the_item_folder() {
     assert!(spans[0].length >= 5.0, "{spans:?}");
 }
 
+/// YouTube's playlist lists about the last 30 seconds with DVR off as with it on, so a recording
+/// starts at its first segment either way.
 #[test]
-fn a_late_start_without_dvr_records_from_the_live_edge() {
+fn a_late_start_without_dvr_records_from_the_window_start() {
     let fixture = Fixture::new();
     let item = fixture.item("edge");
     let stream = fixture.stream("edge", 40, Some(4));
@@ -465,7 +467,7 @@ fn a_late_start_without_dvr_records_from_the_live_edge() {
     stream.set(Mode::Ended);
     let (ended, seen) = running.join();
     assert_eq!(ended, Ended::Stream { post_live: true });
-    assert_eq!(starts(&seen), [-3]);
+    assert_eq!(starts(&seen), [0]);
 
     assert_eq!(saved(&fixture.finalize(item)), 1);
     let spans = fixture.spans(item);
