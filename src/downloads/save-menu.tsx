@@ -27,8 +27,8 @@ const chatFailures = new Set<FailureReason>([
 ]);
 
 /**
- * Whether a video menu offers its full chat, which only a broadcast has. Also true while a chat
- * failure shows, since its message can point to this menu item.
+ * Whether a video menu offers its full chat, which only a broadcast has. A chat failure also marks
+ * one that no listing does, such as a premiere, and some of its messages point to this menu item.
  */
 export function offersChat(broadcast: boolean, status: DownloadStatusDto | undefined) {
   if (broadcast) return true;

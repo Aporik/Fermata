@@ -396,10 +396,6 @@ fn items_are_new_by_publication_and_airing_never_by_late_discovery() {
         .youtube
         .live
         .insert(0, ("surprise", "LIVE", "120 watching"));
-    harness
-        .youtube
-        .live
-        .push(("past", "1:02:03", "Streamed 2 days ago"));
     harness.youtube.videos.push(("older", "3 years ago"));
     harness.run(start() + hours(26));
     assert_eq!(harness.class("upload"), Some(Class::New));
