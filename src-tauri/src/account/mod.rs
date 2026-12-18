@@ -99,7 +99,7 @@ impl queue::Account for Account {
         self.owner.generation()
     }
 
-    fn sign_in(&self) -> u64 {
+    fn sign_in(&self) -> Option<u64> {
         self.owner.sign_in()
     }
 }

@@ -54,9 +54,10 @@ pub trait Account: Send + Sync {
     /// Changes whenever the signed-in session changes, a refresh that renewed its cookies
     /// included.
     fn session(&self) -> u64;
-    /// Changes only when the person signs in, imports cookies, picks another channel, or signs
-    /// out, never on a refresh. Changes with [`Account::session`].
-    fn sign_in(&self) -> u64;
+    /// The current sign-in, or `None` while [`Account::signed_in`] is false. Changes only when
+    /// the person signs in, imports cookies, picks another channel, or signs out, never on a
+    /// refresh, and changes with [`Account::session`].
+    fn sign_in(&self) -> Option<u64>;
 }
 
 /// Stands in for the account in tests.
@@ -73,17 +74,16 @@ impl Account for NoAccount {
         0
     }
 
-    fn sign_in(&self) -> u64 {
-        0
+    fn sign_in(&self) -> Option<u64> {
+        None
     }
 }
 
 /// One of the request contexts of the `Monitoring` row, each with its own backoff. A save's
 /// request belongs to the signed-in context when it carries the account's cookies.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Context {
-    #[default]
     Anonymous,
     SignedIn,
 }
@@ -284,8 +284,8 @@ pub struct Job {
     pub detail: Option<String>,
     /// The session that a blocked job waits to change from.
     pub session: Option<u64>,
-    /// The context the next attempt starts in: signed in once an attempt ended signed in, as one
-    /// that needed a sign-in does, and anonymous again once one starts with no one signed in.
+    /// The context the running attempt started in, and once it ended, the one it ended in. The
+    /// next attempt starts in it while someone is signed in, and anonymous otherwise.
     pub context: Context,
     /// The [`Account::sign_in`] that the last attempt started under. `None` when no one was
     /// signed in.
@@ -548,9 +548,10 @@ pub enum Next {
 }
 
 /// Claims the job that is due first and runs `work` on it without holding a lock. A job starts
-/// in its [`Job::context`] while someone is signed in, and anonymous otherwise, and waits only
-/// for the backoff of the context it starts in: `anonymous` or `signed_in`. A rate limit backs
-/// off the context that `work` says the attempt ended in. `clock` gives the time before the
+/// in its [`Job::context`] while someone is signed in, and anonymous otherwise. It waits for the
+/// backoff of the context it starts in, `anonymous` or `signed_in`, and for `signed_in` also
+/// while its last attempt ended signed in, since it may need the account again. A rate limit
+/// backs off the context that `work` says the attempt ended in. `clock` gives the time before the
 /// attempt and again after it, since an attempt can take hours.
 ///
 /// Jobs of a `held` purpose wait without spending an attempt and without waking the runner, until
@@ -574,17 +575,15 @@ pub fn run_next(
     let started = clock();
     let anonymous_until = lock(anonymous).until(started);
     let signed_in_until = lock(signed_in).until(started);
-    // Read before whether someone is signed in, so a sign-in between the two reads at worst
-    // runs a sign-in-required failure once more.
     let sign_in = account.sign_in();
-    let sign_in = account.signed_in().then_some(sign_in);
     let start = |job: &Job| match job.context {
         Context::SignedIn if sign_in.is_some() => Context::SignedIn,
         _ => Context::Anonymous,
     };
-    let backed_off = |job: &Job| match start(job) {
-        Context::Anonymous => anonymous_until,
-        Context::SignedIn => signed_in_until,
+    let backed_off = |job: &Job| match (start(job), job.context) {
+        (Context::SignedIn, _) => signed_in_until,
+        (Context::Anonymous, Context::SignedIn) => anonymous_until.max(signed_in_until),
+        (Context::Anonymous, Context::Anonymous) => anonymous_until,
     };
     let job = {
         let mut workspace = lock(workspace);
@@ -678,6 +677,8 @@ fn finish(
             job.reason = Some(reason);
             job.failure = Some(Failure::Limited);
             job.detail = Some(detail);
+            // A run held back from taking the account's cookies sent nothing signed in, yet
+            // needs the account.
             job.context = Context::SignedIn;
             job.state = State::Waiting;
             job.at = Some(until.max(now));
@@ -709,8 +710,9 @@ fn finish(
             // Read first, so a sign-in after this read unblocks the job in `account_changed`, and
             // one before it shows in the reads below.
             let session = account.session();
-            let signed_in = account.signed_in();
-            if signed_in && job.sign_in != Some(account.sign_in()) {
+            let sign_in = account.sign_in();
+            let signed_in = sign_in.is_some();
+            if signed_in && job.sign_in != sign_in {
                 // The person signed in during the attempt, or signed in again after its cookies
                 // expired, so the sign-in found no blocked job to run.
                 refund(&mut job);

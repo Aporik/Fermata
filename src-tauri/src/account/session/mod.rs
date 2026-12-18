@@ -220,10 +220,12 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
         self.lock().generation
     }
 
-    /// Grows only when the person changes the account, so the queue can tell a save that ran
-    /// under an earlier sign-in from one that ran under this one.
-    pub fn sign_in(&self) -> u64 {
-        self.lock().sign_in
+    /// The current sign-in while the session is confirmed signed in. It grows only when the
+    /// person changes the account, so the queue can tell a save that ran under an earlier
+    /// sign-in from one that ran under this one.
+    pub fn sign_in(&self) -> Option<u64> {
+        let state = self.lock();
+        (state.status == Status::SignedIn).then_some(state.sign_in)
     }
 
     /// Refreshes a stored session at launch, unless a save already did. Saves wait for it.

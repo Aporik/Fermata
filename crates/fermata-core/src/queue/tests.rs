@@ -38,8 +38,9 @@ impl Account for Fake {
         self.session.load(Ordering::Relaxed)
     }
 
-    fn sign_in(&self) -> u64 {
-        self.sign_in.load(Ordering::Relaxed)
+    fn sign_in(&self) -> Option<u64> {
+        self.signed_in()
+            .then(|| self.sign_in.load(Ordering::Relaxed))
     }
 }
 
@@ -778,6 +779,27 @@ fn a_signed_in_limit_holds_back_only_saves_that_start_signed_in() {
 }
 
 #[test]
+fn a_signed_in_limit_holds_back_its_save_while_the_account_is_unconfirmed() {
+    let mut queue = Queue::new();
+    // A stored session hands out cookies before its first check confirms it.
+    queue.enqueue(item(21), Origin::User);
+    let mut limits = 1;
+    queue.run_in(start() + hours(1), |_| {
+        if limits > 0 {
+            limits -= 1;
+            (failed(FailureReason::Limited), Context::SignedIn)
+        } else {
+            (Outcome::Done, Context::SignedIn)
+        }
+    });
+    assert_eq!(
+        queue.ran,
+        [start(), start() + SignedDuration::from_mins(15)]
+    );
+    assert_eq!(*lock(&queue.anonymous), Backoff::default());
+}
+
+#[test]
 fn a_save_that_needed_a_sign_in_starts_anonymous_once_no_one_is_signed_in() {
     let mut queue = Queue::new();
     queue.account.sign_in_again();
@@ -788,13 +810,15 @@ fn a_save_that_needed_a_sign_in_starts_anonymous_once_no_one_is_signed_in() {
     assert_eq!(queue.job(item(19)).context, Context::SignedIn);
 
     queue.account.signed_in.store(false, Ordering::Relaxed);
-    lock(&queue.signed_in).throttled(queue.now);
+    lock(&queue.anonymous).throttled(queue.now);
+    let until = lock(&queue.anonymous).until(queue.now).unwrap();
     let mut started = None;
     queue.run(start() + hours(1), |job| {
         started = Some(job.context);
         Outcome::Done
     });
     assert_eq!(started, Some(Context::Anonymous));
+    assert_eq!(queue.ran.last(), Some(&until));
     assert_eq!(queue.job(item(19)).state, State::Done);
 }
 

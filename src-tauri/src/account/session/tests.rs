@@ -491,15 +491,18 @@ fn sign_in_takes_the_channel_the_page_acts_as() {
 #[test]
 fn an_expired_session_can_be_replaced() {
     let harness = Harness::signed_in_profile();
-    let sign_in = harness.owner.sign_in();
+    harness.owner.check_now();
+    let sign_in = harness.owner.sign_in().unwrap();
+    // Only the person's change, never a refresh, counts as a new sign-in.
+    harness.owner.check_now();
+    assert_eq!(harness.owner.sign_in(), Some(sign_in));
     harness.youtube.accepts(false);
     harness.owner.check_now();
     assert_eq!(harness.status(), Status::Expired);
-    // Only the person's change, never a refresh, counts as a new sign-in.
-    assert_eq!(harness.owner.sign_in(), sign_in);
+    assert_eq!(harness.owner.sign_in(), None);
     harness.youtube.accepts(true);
     harness.owner.import(jar("file")).unwrap();
-    assert_eq!(harness.owner.sign_in(), sign_in + 1);
+    assert_eq!(harness.owner.sign_in(), Some(sign_in + 1));
     assert_eq!(harness.owner.snapshot().1, Some(SourceKind::File));
     assert!(!harness.browser.0.lock().unwrap().signed_in);
     assert_eq!(harness.changes(), [Status::Expired, Status::SignedIn]);

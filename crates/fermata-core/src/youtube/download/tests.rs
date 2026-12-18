@@ -898,6 +898,20 @@ fn a_save_known_to_need_a_sign_in_sends_nothing_anonymous() {
 }
 
 #[test]
+fn a_save_sends_nothing_signed_in_while_that_context_backs_off() {
+    let mut fixture = Fixture::new();
+    let account = FakeAccount::new(&["fresh"], true);
+    lock(&account.backoff).throttled(Timestamp::now());
+    let (status, runs) = fixture.save_as("members", &account);
+    assert!(
+        matches!(status, Status::Failed(DownloadError::HeldBack(_))),
+        "{status:?}"
+    );
+    assert_eq!(runs, ["anonymous"]);
+    assert_eq!(lock(&account.sessions).len(), 1, "the session was taken");
+}
+
+#[test]
 fn signed_out_members_only_fails_without_cookies() {
     let mut fixture = Fixture::new();
     let (status, runs) = fixture.save_as("members", &FakeAccount::new(&[], true));
@@ -1134,10 +1148,14 @@ fn a_limit_on_signed_in_chat_backs_off_only_the_signed_in_context() {
     assert!(lock(&account.backoff).until(Timestamp::now()).is_some());
     let sent = signed.sent().len();
 
-    // While it backs off, the next save sends nothing signed in.
+    // While it backs off, the next save sends nothing signed in, nor takes the session.
     let status = fixture.save_chat_as(&account);
-    assert_eq!(chat_failure(&status), Some((chat::Failure::Limited, true)));
+    assert!(
+        matches!(status, Status::Failed(DownloadError::HeldBack(_))),
+        "{status:?}"
+    );
     assert_eq!(signed.sent().len(), sent);
+    assert_eq!(lock(&account.sessions).len(), 1);
     assert_eq!(anonymous.sent().len(), 2);
     assert!(fetched(&fixture.record()).is_empty());
 }

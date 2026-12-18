@@ -558,10 +558,16 @@ fn promote(library: &Library, saver: &dyn Saver, item: ItemId, cancel: &Cancel) 
     .run(item, cancel)
 }
 
-/// The outcome of a failed save. A limit on signed-in chat waits for the signed-in backoff.
+/// The outcome of a failed save. A limit on signed-in chat, and a run held back from taking the
+/// account's cookies, wait for the signed-in backoff.
 fn failed(error: &DownloadError, signed_in: &SignedIn) -> Outcome {
     let (reason, detail) = (error.reason(), error.to_string());
     match error {
+        DownloadError::HeldBack(until) => Outcome::SignedInLimited {
+            until: *until,
+            reason,
+            detail,
+        },
         DownloadError::Chat {
             failure: chat::Failure::Limited,
             signed_in: true,
