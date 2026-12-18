@@ -41,8 +41,8 @@ export class Deck {
   #ended = false;
   #volume = 1;
   #muted = false;
-  /** Per file, what turns a loud file down. */
-  #gains = new Map<string, number>();
+  /** What turns a loud item down, on top of the person's volume. */
+  #gain = 1;
   #rate = 1;
   #frame = 0;
 
@@ -115,9 +115,8 @@ export class Deck {
     this.#level();
   }
 
-  /** Turns each file in `gains` down by its factor, on top of the person's volume. */
-  setGains(gains: Map<string, number>) {
-    this.#gains = gains;
+  setGain(gain: number) {
+    this.#gain = gain;
     this.#level();
   }
 
@@ -264,7 +263,7 @@ export class Deck {
     const sounding = piece?.sound?.src ?? piece?.picture;
     for (const [src, element] of this.#elements) {
       // A volume above 1 throws, so a gain never turns a file up.
-      element.volume = this.#volume * Math.min(this.#gains.get(src) ?? 1, 1);
+      element.volume = this.#volume * Math.min(this.#gain, 1);
       element.muted = this.#muted || src !== sounding;
     }
   }

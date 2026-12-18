@@ -58,8 +58,6 @@ pub struct Playable {
     /// A live item's bar of broadcast time, played version by version. Without one, `version`
     /// plays alone on its own clock.
     program: Option<ProgramDto>,
-    /// Every version the player plays, `version` first.
-    versions: Vec<VersionId>,
     /// Where playback starts, in the item's clock, from where the last play was. `None` starts it
     /// from its start.
     resume: Option<f64>,
@@ -107,23 +105,23 @@ fn playable(library: &Library, item: ItemId) -> Result<Playable, String> {
             published: record.published.clone(),
             description: record.description.clone(),
             program: None,
-            versions: vec![version.id],
             resume: None,
         };
         (playable, record.clone(), archive.root().join(&entry.folder))
     };
     playable.program = crate::promotion::program(library, &record, &folder);
     let pieces = playable.program.iter().flat_map(|program| &program.pieces);
-    for piece in pieces {
-        let sound = piece.sound.as_ref().map(|sound| sound.version);
-        for version in [Some(piece.version), sound].into_iter().flatten() {
-            if !playable.versions.contains(&version) {
-                playable.versions.push(version);
-            }
-        }
-    }
+    let played: Vec<VersionId> = (pieces.flat_map(|piece| {
+        [
+            Some(piece.version),
+            piece.sound.as_ref().map(|sound| sound.version),
+        ]
+    }))
+    .flatten()
+    .chain([playable.version])
+    .collect();
     playable.seekable = (record.versions().iter())
-        .filter(|version| playable.versions.contains(&version.id))
+        .filter(|version| played.contains(&version.id))
         .all(|version| seekable(library, version.id, &folder.join(version.file_name())));
     let length = match &playable.program {
         Some(program) => Some(program.length),
@@ -160,6 +158,17 @@ fn served(webview: &str) -> bool {
 }
 
 fn serve(library: &Library, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+    let mut response = answer(library, request);
+    // The player reads frames for screenshots, so every reply must be readable, an error or a
+    // range past the end included. Only the main window is served at all.
+    response.headers_mut().insert(
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        header::HeaderValue::from_static("*"),
+    );
+    response
+}
+
+fn answer(library: &Library, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let Some((item, version)) = request
         .uri()
         .path()
@@ -316,9 +325,7 @@ fn reply<F: Read + Seek>(
     let builder = Response::builder()
         .header(header::CONTENT_TYPE, mime)
         .header(header::ACCEPT_RANGES, "bytes")
-        .header(header::CACHE_CONTROL, "no-store")
-        // The player reads frames for screenshots. Only the main window is served at all.
-        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
+        .header(header::CACHE_CONTROL, "no-store");
     let builder = if partial {
         builder.status(StatusCode::PARTIAL_CONTENT).header(
             header::CONTENT_RANGE,
@@ -379,12 +386,6 @@ mod tests {
             range(&response),
             Some(format!("bytes 0-{}/{length}", CAP - 1).as_str())
         );
-    }
-
-    #[test]
-    fn the_player_may_read_frames_of_what_it_is_served() {
-        let response = reply(Cursor::new(bytes(1000)), 1000, Some("bytes=0-9"), MIME);
-        assert_eq!(response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
     }
 
     #[test]
@@ -636,7 +637,6 @@ mod tests {
         assert!((end - 80.0).abs() < 0.1, "{end}");
         assert_eq!(shown.len(), 5);
         assert_eq!(program.length, end);
-        assert_eq!(found.versions, [recording, start, silence, vod]);
     }
 
     fn item_of(id: &str) -> ItemId {
@@ -707,6 +707,18 @@ mod tests {
         fs::remove_file(path).unwrap();
         let response = serve(&library, &request(&id));
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn the_player_may_read_every_reply() {
+        let dir = tempfile::tempdir().unwrap();
+        let (library, id, path) = saved(&dir);
+        let allowed = |response: Response<Vec<u8>>| {
+            response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN] == "*"
+        };
+        assert!(allowed(serve(&library, &request(&id))));
+        fs::remove_file(path).unwrap();
+        assert!(allowed(serve(&library, &request(&id))));
     }
 
     #[test]

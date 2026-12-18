@@ -702,8 +702,6 @@ export type Playable = {
 	 *  plays alone on its own clock.
 	 */
 	program: ProgramDto | null,
-	/**  Every version the player plays, `version` first. */
-	versions: VersionId[],
 	/**
 	 *  Where playback starts, in the item's clock, from where the last play was. `None` starts it
 	 *  from its start.

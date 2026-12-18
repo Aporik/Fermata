@@ -31,8 +31,8 @@ export function Player(props: {
   program?: Program;
   /** Seconds where playback starts, as a saved position. */
   start?: number;
-  /** Per file, the factor that turns a loud file down. Missing files play as they are. */
-  gains?: Map<string, number>;
+  /** The factor that turns a loud item down, at most 1. Every file of a program shares it. */
+  gain?: number;
   onError: () => void;
   /** Keeps a PNG of the picture, given as base64, at `seconds`. Shows the screenshot button. */
   onScreenshot?: (png: string, seconds: number) => Promise<void>;
@@ -85,8 +85,8 @@ export function Player(props: {
     },
   );
   createEffect(
-    () => ({ played: deck(), gains: props.gains }),
-    ({ played, gains }) => played?.setGains(gains ?? new Map()),
+    () => ({ played: deck(), gain: props.gain ?? 1 }),
+    ({ played, gain }) => played?.setGain(gain),
   );
 
   function show(icon: IconName, text?: string) {

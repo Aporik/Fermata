@@ -205,7 +205,6 @@ function fixture(mode: "inline" | "scanning" | "empty") {
         published: null,
         description: null,
         program: null,
-        versions: ["preview"],
         resume: null,
       }),
       mediaUrl: () => "",

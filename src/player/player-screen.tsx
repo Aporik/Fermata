@@ -38,13 +38,16 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
     const live = program();
     return live ? chatMap(live) : undefined;
   });
-  const [gains, setGains] = createSignal(new Map<string, number>());
+  const [gain, setGain] = createSignal(1);
   let seek: (seconds: number) => void = () => {};
-  // Saved every few seconds of playback, and when the page closes.
+  // Saved at most every few seconds, the last position always, and when the page closes.
   let reported: number | undefined;
-  let savedAt = 0;
+  let savedAt = Date.now();
+  let pending: ReturnType<typeof setTimeout> | undefined;
 
   function save() {
+    clearTimeout(pending);
+    pending = undefined;
     if (reported === undefined) return;
     savedAt = Date.now();
     props.source.savePosition(props.item, reported).catch(() => undefined);
@@ -53,24 +56,25 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
   function moved(seconds: number) {
     setPosition(seconds);
     reported = seconds;
-    if (Date.now() - savedAt >= SAVE_EVERY_MS) save();
+    const wait = savedAt + SAVE_EVERY_MS - Date.now();
+    if (wait <= 0) save();
+    else pending ??= setTimeout(save, wait);
   }
 
   onSettled(() => () => save());
 
-  // Each file the item plays, measured one at a time. Until then a file plays as it is.
+  // The representative's loudness sets the whole item's, so a program keeps one level across its
+  // files. Until it is measured the item plays as it is.
   createEffect(
-    () => playable().versions,
-    (versions) => {
+    () => playable().version,
+    (version) => {
       let current = true;
-      void (async () => {
-        for (const version of versions) {
-          const gain = await props.source.gain(props.item, version).catch(() => null);
-          if (!current) return;
-          const src = props.source.mediaUrl(props.item, version);
-          setGains((known) => new Map(known).set(src, gain ?? 1));
-        }
-      })();
+      void props.source
+        .gain(props.item, version)
+        .catch(() => null)
+        .then((found) => {
+          if (current) setGain(found ?? 1);
+        });
       return () => {
         current = false;
       };
@@ -122,12 +126,14 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
                   src={props.source.mediaUrl(props.item, playable().version)}
                   program={program()}
                   start={playable().resume ?? undefined}
-                  gains={gains()}
+                  gain={gain()}
                   onError={() => setProblem("이 파일을 앱에서 재생할 수 없어요.")}
                   onPosition={moved}
-                  onScreenshot={async (png, seconds) => {
-                    await props.source.saveScreenshot(props.item, seconds, png);
-                  }}
+                  onScreenshot={
+                    playable().video
+                      ? (png, seconds) => props.source.saveScreenshot(props.item, seconds, png)
+                      : undefined
+                  }
                   onSeeker={(found) => (seek = found)}
                 />
               </Show>
