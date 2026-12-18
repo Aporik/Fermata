@@ -430,8 +430,8 @@ export type Clip = {
 	/**  The version the clip was made on. */
 	version: VersionId,
 	/**
-	 *  Seconds on the item's clock: broadcast time on a live item, otherwise the time of the
-	 *  version the clip was made on.
+	 *  Seconds on the item's bar where the player plays one, otherwise the time of the version
+	 *  the clip was made on.
 	 */
 	start: number | null,
 	end: number | null,
