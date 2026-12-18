@@ -110,8 +110,9 @@ fn opens_the_full_replay_first_and_reads_windows_around_a_time() {
     drop(archive);
 
     let index = index_of(&library, item).unwrap();
-    assert!(index.path().ends_with("live_chat-2.json"));
+    assert!(index.index.path().ends_with("live_chat-2.json"));
     let around = window(&index, 3, 6).unwrap();
+    assert_eq!(around.index, index.id);
     assert_eq!(ids(&around), ["r3", "r4", "r5"]);
     assert_eq!((around.total, around.from, around.to), (10, 3, 6));
     assert_eq!((around.first, around.last), (Some(3_000), Some(5_000)));
@@ -121,6 +122,16 @@ fn opens_the_full_replay_first_and_reads_windows_around_a_time() {
     assert_eq!((none.from, none.to, none.first), (10, 10, None));
     // The same file is indexed once while it is unchanged.
     assert!(Arc::ptr_eq(&index, &index_of(&library, item).unwrap()));
+    // A changed file is indexed again under another number, so the page reads it afresh.
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .open(index.index.path())
+        .unwrap();
+    std::io::Write::write_all(&mut file, (say("r10", 10_000) + "\n").as_bytes()).unwrap();
+    drop(file);
+    let changed = index_of(&library, item).unwrap();
+    assert_ne!(changed.id, index.id);
+    assert_eq!(window(&changed, 0, 20).unwrap().total, 11);
 }
 
 #[test]

@@ -370,6 +370,11 @@ export type ChatRun =
 
 /**  A run of the chat's lines, ordered by the broadcast clock. */
 export type ChatWindow = {
+	/**
+	 *  The index these line numbers belong to. Another means the chat file changed, and lines
+	 *  read before no longer continue.
+	 */
+	index: number,
 	/**  Lines in the whole chat. */
 	total: number,
 	/**  The lines read, `from` up to but not including `to`. */

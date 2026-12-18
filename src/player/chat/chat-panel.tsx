@@ -25,8 +25,8 @@ const KEEP = 300;
 const MOST_HELD = 3_000;
 /** Reads on once the read lines end this close after the position. */
 const SOON_MS = 20_000;
-/** A step forward larger than this, or back more than a second, is a seek. */
-const SEEK_MS = 5_000;
+/** A step forward in the file larger than this, or back more than a second, is a seek. */
+const SEEK_SECONDS = 5;
 /** Reads older lines once the person scrolls this close to the top. */
 const TOP_PX = 400;
 /** Waits this long after a failed read before reading on. */
@@ -34,6 +34,8 @@ const RETRY_MS = 5_000;
 
 /** The lines read so far, `from` up to but not including `to`, and what they add. */
 interface Held {
+  /** The index the line numbers belong to. */
+  index: number;
   total: number;
   from: number;
   to: number;
@@ -159,6 +161,10 @@ function ChatPanel(props: {
         busy = false;
         // A jump or a trim replaced what this read continues.
         if (held !== current) return;
+        if (answer.index !== current.index) {
+          jump(item, now());
+          return;
+        }
         hold(
           trimmed({
             ...current,
@@ -184,6 +190,10 @@ function ChatPanel(props: {
         busy = false;
         // A jump or a trim replaced what this read continues.
         if (held !== current) return;
+        if (answer.index !== current.index) {
+          jump(item, now());
+          return;
+        }
         const height = scroller?.scrollHeight ?? 0;
         hold({
           ...current,
@@ -209,7 +219,8 @@ function ChatPanel(props: {
     return { ...next, from: line, first: messages[0].at, messages };
   }
 
-  function tick(item: ItemId, at: number) {
+  /** `seconds` is the position in the version's file, where a seek shows even across a cut. */
+  function tick(item: ItemId, at: number, seconds: number) {
     if (item !== heldItem) {
       heldItem = item;
       generation++;
@@ -219,8 +230,9 @@ function ChatPanel(props: {
       setMessages([]);
       setReady(false);
     }
-    const seeked = previous !== undefined && (at < previous - 1_000 || at > previous + SEEK_MS);
-    previous = at;
+    const seeked =
+      previous !== undefined && (seconds < previous - 1 || seconds > previous + SEEK_SECONDS);
+    previous = seconds;
     if (seeked) follow(true);
     const current = held;
     if (!current) {
@@ -230,7 +242,7 @@ function ChatPanel(props: {
     const outside =
       (current.from > 0 && at < (current.first ?? at)) ||
       (current.to < current.total && at > (current.last ?? at));
-    if (outside && (seeked || (follows && !busy))) {
+    if (outside && (seeked || (follows && !busy && Date.now() >= retryAt))) {
       jump(item, at);
       return;
     }
@@ -257,8 +269,8 @@ function ChatPanel(props: {
   }
 
   createEffect(
-    () => ({ item: props.item, at: now() }),
-    ({ item, at }) => tick(item, at),
+    () => ({ item: props.item, at: now(), seconds: props.position }),
+    ({ item, at, seconds }) => tick(item, at, seconds),
   );
   createEffect(
     () => ({ on: following(), list: shown() }),

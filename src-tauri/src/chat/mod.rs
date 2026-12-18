@@ -5,6 +5,7 @@
 mod tests;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use fermata_core::archive::{
@@ -22,7 +23,16 @@ const KEPT: usize = 2;
 /// Most lines one window reads.
 const MOST_LINES: u32 = 1_000;
 
-static INDEXES: Mutex<Vec<Arc<ChatIndex>>> = Mutex::new(Vec::new());
+static INDEXES: Mutex<Vec<Arc<Kept>>> = Mutex::new(Vec::new());
+/// Held while a file is indexed, so requests that miss the kept indexes together scan once.
+static OPENING: Mutex<()> = Mutex::new(());
+static NEXT_INDEX: AtomicU32 = AtomicU32::new(1);
+
+/// One file's index, with a number that tells it apart from every other index of this run.
+struct Kept {
+    id: u32,
+    index: ChatIndex,
+}
 
 /// An item's chat, and how a version's time falls on the chat's broadcast clock.
 #[derive(Debug, PartialEq, Serialize, Type)]
@@ -46,6 +56,9 @@ pub struct ClockSpan {
 #[derive(Debug, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatWindow {
+    /// The index these line numbers belong to. Another means the chat file changed, and lines
+    /// read before no longer continue.
+    index: u32,
     /// Lines in the whole chat.
     total: u32,
     /// The lines read, `from` up to but not including `to`.
@@ -83,11 +96,11 @@ pub async fn item_chat_window(
     opened: State<'_, Opened>,
 ) -> Result<ChatWindow, String> {
     blocking(opened, move |library| {
-        let index = index_of(&library, item)?;
-        let position = u32::try_from(index.position(at)).unwrap_or(u32::MAX);
+        let kept = index_of(&library, item)?;
+        let position = u32::try_from(kept.index.position(at)).unwrap_or(u32::MAX);
         let from = position.saturating_sub(before.min(MOST_LINES / 2));
         window(
-            &index,
+            &kept,
             from,
             position.saturating_add(after.min(MOST_LINES / 2)),
         )
@@ -105,13 +118,14 @@ pub async fn item_chat_lines(
     opened: State<'_, Opened>,
 ) -> Result<ChatWindow, String> {
     blocking(opened, move |library| {
-        let index = index_of(&library, item)?;
-        window(&index, from, to.min(from.saturating_add(MOST_LINES)))
+        let kept = index_of(&library, item)?;
+        window(&kept, from, to.min(from.saturating_add(MOST_LINES)))
     })
     .await
 }
 
-fn window(index: &ChatIndex, from: u32, to: u32) -> Result<ChatWindow, String> {
+fn window(kept: &Kept, from: u32, to: u32) -> Result<ChatWindow, String> {
+    let index = &kept.index;
     let total = u32::try_from(index.len()).unwrap_or(u32::MAX);
     let to = to.min(total);
     let from = from.min(to);
@@ -124,6 +138,7 @@ fn window(index: &ChatIndex, from: u32, to: u32) -> Result<ChatWindow, String> {
         (None, None)
     };
     Ok(ChatWindow {
+        index: kept.id,
         total,
         from,
         to,
@@ -134,7 +149,7 @@ fn window(index: &ChatIndex, from: u32, to: u32) -> Result<ChatWindow, String> {
 }
 
 /// The index of the item's chat, from the last ones kept while its file is unchanged.
-fn index_of(library: &Library, item: ItemId) -> Result<Arc<ChatIndex>, String> {
+fn index_of(library: &Library, item: ItemId) -> Result<Arc<Kept>, String> {
     if !library.connected() {
         return Err("the Archive is disconnected".to_owned());
     }
@@ -144,19 +159,22 @@ fn index_of(library: &Library, item: ItemId) -> Result<Arc<ChatIndex>, String> {
     };
     let mut failure = "the item has no chat".to_owned();
     for path in files {
-        let kept = lock(&INDEXES)
-            .iter()
-            .find(|index| index.path() == path)
-            .cloned();
-        if let Some(index) = kept.filter(|index| index.is_current()) {
-            keep(&index);
-            return Ok(index);
+        if let Some(kept) = current(&path) {
+            return Ok(kept);
+        }
+        let _opening = lock(&OPENING);
+        // Another request may have indexed it while this one waited.
+        if let Some(kept) = current(&path) {
+            return Ok(kept);
         }
         match open(&root, &path) {
             Ok(index) => {
-                let index = Arc::new(index);
-                keep(&index);
-                return Ok(index);
+                let kept = Arc::new(Kept {
+                    id: NEXT_INDEX.fetch_add(1, Ordering::Relaxed),
+                    index,
+                });
+                keep(&kept);
+                return Ok(kept);
             }
             Err(error) => failure = error,
         }
@@ -164,12 +182,23 @@ fn index_of(library: &Library, item: ItemId) -> Result<Arc<ChatIndex>, String> {
     Err(failure)
 }
 
-/// Puts `index` first among the kept indexes, in place of an older one of the same file.
-fn keep(index: &Arc<ChatIndex>) {
-    let mut kept = lock(&INDEXES);
-    kept.retain(|other| other.path() != index.path());
-    kept.insert(0, Arc::clone(index));
-    kept.truncate(KEPT);
+/// The kept index of `path` while the file is unchanged, now put first.
+fn current(path: &Path) -> Option<Arc<Kept>> {
+    let kept = lock(&INDEXES)
+        .iter()
+        .find(|kept| kept.index.path() == path)
+        .cloned()
+        .filter(|kept| kept.index.is_current())?;
+    keep(&kept);
+    Some(kept)
+}
+
+/// Puts `kept` first among the kept indexes, in place of an older one of the same file.
+fn keep(kept: &Arc<Kept>) {
+    let mut indexes = lock(&INDEXES);
+    indexes.retain(|other| other.index.path() != kept.index.path());
+    indexes.insert(0, Arc::clone(kept));
+    indexes.truncate(KEPT);
 }
 
 /// Indexes the chat file at `path` if it is a regular file that resolves inside `root`.
