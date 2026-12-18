@@ -13,6 +13,7 @@ pub(super) const PAGE: usize = 100;
 /// Reads the first page, in the classic layout that nests `playlistVideoListRenderer` in the
 /// item section or the lockup layout that lists videos in the section itself. A playlist that
 /// YouTube shows only with an error alert, as to an account that is not a member, is absent.
+/// The `continuationItemViewModel` beside the item section loads recommendations, not entries.
 pub(super) fn first(body: &str, seen: Timestamp) -> Result<Listing, String> {
     let response = json(body)?;
     let contents = &response["contents"];
@@ -30,7 +31,7 @@ pub(super) fn first(body: &str, seen: Timestamp) -> Result<Listing, String> {
     {
         listing.next = Some(Token(token.to_owned()));
     }
-    if listing.observations.is_empty() && listing.next.is_none() {
+    if listing.observations.is_empty() && listing.unavailable == 0 && listing.next.is_none() {
         let refused = array(response.get("alerts")).iter().any(|alert| {
             ["alertRenderer", "alertWithButtonRenderer"]
                 .iter()
@@ -95,10 +96,28 @@ fn listing<'a>(
                 .and_then(|command| command["token"].as_str())
                 .ok_or("a continuation has no token")?;
             listing.next = Some(Token(token.to_owned()));
+        } else if let Some(continuation) = item.get("continuationItemViewModel") {
+            let token = continuation
+                .pointer("/continuationCommand/innertubeCommand/continuationCommand/token")
+                .and_then(Value::as_str)
+                .ok_or("a continuation has no token")?;
+            listing.next = Some(Token(token.to_owned()));
         } else if let Some(video) = item.get("playlistVideoRenderer") {
-            listing.observations.push(observation(video, seen)?);
+            if untitled(video, "/videoId", "/title")? {
+                listing.unavailable += 1;
+            } else {
+                listing.observations.push(observation(video, seen)?);
+            }
         } else if let Some(lockup) = item.get("lockupViewModel") {
-            listing.observations.extend(video(lockup, seen)?);
+            if untitled(
+                lockup,
+                "/contentId",
+                "/metadata/lockupMetadataViewModel/title",
+            )? {
+                listing.unavailable += 1;
+            } else {
+                listing.observations.extend(video(lockup, seen)?);
+            }
         } else {
             let kinds: Vec<_> = item
                 .as_object()
@@ -109,6 +128,16 @@ fn listing<'a>(
         }
     }
     Ok(listing)
+}
+
+/// Whether `entry` has no title, as YouTube lists a private or deleted video. Its ID must still be
+/// there.
+fn untitled(entry: &Value, id: &str, title: &str) -> Result<bool, String> {
+    if entry.pointer(title).is_some() {
+        return Ok(false);
+    }
+    non_empty_string(entry, id)?;
+    Ok(true)
 }
 
 fn observation(video: &Value, seen: Timestamp) -> Result<Observation, String> {
@@ -210,13 +239,15 @@ mod tests {
     }
 
     #[test]
-    fn reads_a_members_playlist_in_either_layout_and_its_continuation() {
-        for body in [
-            include_str!("fixtures/members.json"),
-            include_str!("fixtures/members-lockup.json"),
+    fn reads_a_members_playlist_in_any_layout_and_its_continuation() {
+        for (body, unavailable) in [
+            (include_str!("fixtures/members.json"), 0),
+            (include_str!("fixtures/members-lockup.json"), 0),
+            (include_str!("fixtures/members-viewmodel.json"), 1),
         ] {
             let listing = first(body, seen()).unwrap();
             assert_eq!(ids(&listing), ["mem-recent1", "mem-older2"]);
+            assert_eq!(listing.unavailable, unavailable);
             assert_eq!(listing.total, Some(1234));
             assert!(!listing.absent);
             assert_eq!(
@@ -245,6 +276,79 @@ mod tests {
         let page = next(include_str!("fixtures/members-2.json"), seen()).unwrap();
         assert_eq!(ids(&page), ["mem-oldest3"]);
         assert!(page.next.is_none());
+
+        let page = next(include_str!("fixtures/members-viewmodel-2.json"), seen()).unwrap();
+        assert_eq!(ids(&page), ["mem-oldest3"]);
+        assert_eq!(page.unavailable, 1);
+        assert_eq!(
+            page.next.as_ref().map(Token::as_str),
+            Some("members-page-3")
+        );
+        assert_eq!(page.observations[0].title, "The first members video");
+    }
+
+    #[test]
+    fn an_entry_without_a_title_is_unavailable_and_still_needs_its_id() {
+        let classic = include_str!("fixtures/members-2.json").replace(
+            r#""title": {"runs": [{"text": "The first members video"}]},"#,
+            "",
+        );
+        let page = next(&classic, seen()).unwrap();
+        assert!(page.observations.is_empty());
+        assert_eq!(page.unavailable, 1);
+        for body in [
+            classic.replace("mem-oldest3", ""),
+            include_str!("fixtures/members-viewmodel-2.json").replace("mem-gone2", ""),
+        ] {
+            assert!(next(&body, seen()).is_err(), "{body}");
+        }
+    }
+
+    #[test]
+    fn the_continuation_beside_a_view_model_list_loads_recommendations_and_is_not_followed() {
+        let body = include_str!("fixtures/members-viewmodel.json");
+        let mut short: Value = serde_json::from_str(body).unwrap();
+        let sections = "/contents/twoColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents";
+        let items = short
+            .pointer_mut(&format!("{sections}/0/itemSectionRenderer/contents"))
+            .and_then(Value::as_array_mut)
+            .unwrap();
+        assert!(
+            items
+                .pop()
+                .unwrap()
+                .get("continuationItemViewModel")
+                .is_some()
+        );
+        let listing = first(&short.to_string(), seen()).unwrap();
+        assert_eq!(ids(&listing), ["mem-recent1", "mem-older2"]);
+        assert!(listing.next.is_none());
+        assert!(
+            short
+                .pointer(&format!("{sections}/1/continuationItemViewModel"))
+                .is_some()
+        );
+
+        let mut gone: Value = serde_json::from_str(body).unwrap();
+        let items = gone
+            .pointer_mut(&format!("{sections}/0/itemSectionRenderer/contents"))
+            .and_then(Value::as_array_mut)
+            .unwrap();
+        items.retain(|item| item.to_string().contains("mem-gone1"));
+        let refused = gone.to_string().replacen(
+            '{',
+            r#"{"alerts": [{"alertRenderer": {"type": "ERROR"}}], "#,
+            1,
+        );
+        let listing = first(&refused, seen()).unwrap();
+        assert!(!listing.absent && listing.observations.is_empty());
+        assert_eq!(listing.unavailable, 1);
+
+        let tokenless = body.replace(r#""token": "members-page-2", "#, "");
+        assert_eq!(
+            first(&tokenless, seen()).unwrap_err(),
+            "a continuation has no token"
+        );
     }
 
     #[test]
@@ -298,6 +402,10 @@ mod tests {
                 "\"playlistVideoRenderer\"",
             ),
             (lockup, "\"lockupViewModel\""),
+            (
+                include_str!("fixtures/members-viewmodel.json"),
+                "\"lockupViewModel\"",
+            ),
         ] {
             let unknown = body.replace(kind, "\"gridVideoRenderer\"");
             assert!(

@@ -1,0 +1,41 @@
+{
+  "responseContext": {"mainAppWebResponseContext": {"loggedOut": false}},
+  "alerts": [{"alertWithButtonRenderer": {"type": "INFO", "text": {"simpleText": "Unavailable videos are hidden"}}}],
+  "onResponseReceivedActions": [{"appendContinuationItemsAction": {"continuationItems": [
+    {"lockupViewModel": {
+      "contentId": "mem-oldest3",
+      "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+      "contentImage": {"thumbnailViewModel": {"image": {"sources": [
+        {"url": "https://i.ytimg.com/vi/mem-oldest3/hqdefault.jpg?sqp=ghi", "width": 168, "height": 94}
+      ]}}},
+      "metadata": {"lockupMetadataViewModel": {
+        "title": {"content": "The first members video"},
+        "metadata": {"contentMetadataViewModel": {"metadataRows": [
+          {"metadataParts": [{"text": {"content": "Synthetic Channel"}}]},
+          {"metadataParts": [{"text": {"content": "50 views"}}, {"text": {"content": "3 years ago"}}]}
+        ]}}
+      }},
+      "rendererContext": {"commandContext": {"onTap": {"innertubeCommand": {"watchEndpoint": {
+        "videoId": "mem-oldest3", "playlistId": "UUMOsynthetic", "index": 100
+      }}}}}
+    }},
+    {"lockupViewModel": {
+      "contentId": "mem-gone2",
+      "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+      "metadata": {"lockupMetadataViewModel": {
+        "metadata": {"contentMetadataViewModel": {"metadataRows": [
+          {"metadataParts": [{"text": {"content": "No views"}}]}
+        ]}}
+      }},
+      "rendererContext": {"commandContext": {"onTap": {"innertubeCommand": {"watchEndpoint": {
+        "videoId": "mem-gone2", "playlistId": "UUMOsynthetic", "index": 101
+      }}}}}
+    }},
+    {"continuationItemViewModel": {
+      "trigger": "CONTINUATION_TRIGGER_ON_ITEM_SHOWN",
+      "continuationCommand": {"innertubeCommand": {
+        "continuationCommand": {"token": "members-page-3", "request": "CONTINUATION_REQUEST_TYPE_BROWSE"}
+      }}
+    }}
+  ]}}]
+}

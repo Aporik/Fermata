@@ -1,0 +1,98 @@
+{
+  "responseContext": {"mainAppWebResponseContext": {"loggedOut": false}},
+  "header": {"pageHeaderRenderer": {
+    "pageTitle": "Members-only videos",
+    "content": {"pageHeaderViewModel": {"metadata": {"contentMetadataViewModel": {"metadataRows": [
+      {"metadataParts": [{"text": {"content": "Synthetic Channel"}}]},
+      {"metadataParts": [
+        {"text": {"content": "Playlist"}},
+        {"text": {"content": "1,234 videos"}},
+        {"text": {"content": "5,678 views"}}
+      ]}
+    ]}}}}
+  }},
+  "alerts": [{"alertWithButtonRenderer": {"type": "INFO", "text": {"simpleText": "Unavailable videos are hidden"}}}],
+  "contents": {"twoColumnBrowseResultsRenderer": {"tabs": [{"tabRenderer": {
+    "selected": true,
+    "content": {"sectionListRenderer": {"contents": [
+      {"itemSectionRenderer": {"contents": [
+        {"lockupViewModel": {
+          "contentId": "mem-recent1",
+          "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+          "contentImage": {"thumbnailViewModel": {
+            "image": {"sources": [
+              {"url": "https://i.ytimg.com/vi/mem-recent1/hqdefault.jpg?sqp=abc", "width": 168, "height": 94},
+              {"url": "https://i9.ytimg.com/vi/mem-recent1/hqdefault.jpg?sqp=def", "width": 336, "height": 188}
+            ]},
+            "overlays": [{"thumbnailBottomOverlayViewModel": {"badges": [
+              {"thumbnailBadgeViewModel": {"text": "12:34", "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT"}}
+            ]}}]
+          }},
+          "metadata": {"lockupMetadataViewModel": {
+            "title": {"content": "Members & friends"},
+            "image": {"decoratedAvatarViewModel": {"avatar": {"avatarViewModel": {"image": {"sources": [
+              {"url": "https://yt3.ggpht.com/synthetic-avatar=s68", "width": 68, "height": 68}
+            ]}}}}},
+            "metadata": {"contentMetadataViewModel": {"metadataRows": [
+              {"metadataParts": [{"text": {"content": "Synthetic Channel"}}]},
+              {"metadataParts": [{"text": {"content": "1.2K views"}}, {"text": {"content": "2 weeks ago"}}]}
+            ], "delimiter": " • "}}
+          }},
+          "rendererContext": {"commandContext": {"onTap": {"innertubeCommand": {"watchEndpoint": {
+            "videoId": "mem-recent1", "playlistId": "UUMOsynthetic", "index": 0
+          }}}}}
+        }},
+        {"lockupViewModel": {
+          "contentId": "mem-gone1",
+          "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+          "contentImage": {"thumbnailViewModel": {"image": {"sources": [
+            {"url": "https://i.ytimg.com/img/no_thumbnail.jpg", "width": 168, "height": 94}
+          ]}}},
+          "metadata": {"lockupMetadataViewModel": {
+            "image": {"decoratedAvatarViewModel": {"avatar": {"avatarViewModel": {"image": {}}}}},
+            "metadata": {"contentMetadataViewModel": {"metadataRows": [
+              {"metadataParts": [{"text": {"content": "No views"}}]}
+            ], "delimiter": " • "}}
+          }},
+          "rendererContext": {"commandContext": {"onTap": {"innertubeCommand": {"watchEndpoint": {
+            "videoId": "mem-gone1", "playlistId": "UUMOsynthetic", "index": 1
+          }}}}}
+        }},
+        {"lockupViewModel": {
+          "contentId": "mem-older2",
+          "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+          "contentImage": {"thumbnailViewModel": {
+            "image": {"sources": []},
+            "overlays": [{"thumbnailBottomOverlayViewModel": {"badges": [
+              {"thumbnailBadgeViewModel": {"text": "1:02:03"}}
+            ]}}]
+          }},
+          "metadata": {"lockupMetadataViewModel": {
+            "title": {"content": "Older members stream"},
+            "metadata": {"contentMetadataViewModel": {"metadataRows": [
+              {"metadataParts": [{"text": {"content": "Synthetic Channel"}}]},
+              {"metadataParts": [{"text": {"content": "300 views"}}]}
+            ]}}
+          }},
+          "rendererContext": {"commandContext": {"onTap": {"innertubeCommand": {"watchEndpoint": {
+            "videoId": "mem-older2", "playlistId": "UUMOsynthetic", "index": 2
+          }}}}}
+        }},
+        {"continuationItemViewModel": {
+          "trigger": "CONTINUATION_TRIGGER_ON_ITEM_SHOWN",
+          "continuationCommand": {"innertubeCommand": {
+            "commandMetadata": {"webCommandMetadata": {"sendPost": true, "apiUrl": "/youtubei/v1/browse"}},
+            "continuationCommand": {"token": "members-page-2", "request": "CONTINUATION_REQUEST_TYPE_BROWSE"}
+          }}
+        }}
+      ]}},
+      {"continuationItemViewModel": {
+        "trigger": "CONTINUATION_TRIGGER_ON_ITEM_SHOWN",
+        "continuationCommand": {"innertubeCommand": {
+          "commandMetadata": {"webCommandMetadata": {"sendPost": true, "apiUrl": "/youtubei/v1/browse"}},
+          "continuationCommand": {"token": "recommendations", "request": "CONTINUATION_REQUEST_TYPE_BROWSE"}
+        }}
+      }}
+    ]}}
+  }}]}}
+}

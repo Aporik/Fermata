@@ -679,38 +679,55 @@ fn failed_browse_fetch_ends_split_scan() {
 
 #[test]
 fn an_empty_page_ends_a_playlist_only_after_a_short_first_page_or_at_its_count() {
-    let listing = |count: usize, next: Option<&str>, total: Option<usize>| Listing {
-        observations: vec![
-            Observation {
-                video: SourceId::youtube("video"),
-                title: String::new(),
-                description: None,
-                published: None,
-                duration: None,
-                thumbnails: Vec::new(),
-                broadcast: None,
-                seen: Timestamp::UNIX_EPOCH,
-            };
-            count
-        ],
-        next: next.map(|token| Token(token.to_owned())),
-        total,
-        absent: false,
-    };
+    // `count` entries, the last `unavailable` of them without a title.
+    let listing =
+        |count: usize, unavailable: usize, next: Option<&str>, total: Option<usize>| Listing {
+            observations: vec![
+                Observation {
+                    video: SourceId::youtube("video"),
+                    title: String::new(),
+                    description: None,
+                    published: None,
+                    duration: None,
+                    thumbnails: Vec::new(),
+                    broadcast: None,
+                    seen: Timestamp::UNIX_EPOCH,
+                };
+                count - unavailable
+            ],
+            unavailable,
+            next: next.map(|token| Token(token.to_owned())),
+            total,
+            absent: false,
+        };
     // A first page of `first`, then a full page, then an empty one.
-    let ended = |first: usize, total: Option<usize>| {
+    let ended = |first: usize, unavailable: usize, total: Option<usize>| {
         let playlist = Playlist::default()
-            .after(listing(first, Some("2"), total))
+            .after(listing(first, unavailable, Some("2"), total))
             .unwrap()
             .unwrap()
-            .after(listing(playlist::PAGE, Some("3"), None))
+            .after(listing(playlist::PAGE, 0, Some("3"), None))
             .unwrap()
             .unwrap();
-        playlist.after(listing(0, None, None))
+        playlist.after(listing(0, 0, None, None))
     };
     // A short first page, as when some uploads are hidden, means a small playlist.
-    assert!(matches!(ended(98, None), Ok(None)));
-    assert!(matches!(ended(playlist::PAGE, Some(200)), Ok(None)));
-    assert!(ended(playlist::PAGE, None).is_err());
-    assert!(ended(playlist::PAGE, Some(1234)).is_err());
+    assert!(matches!(ended(98, 0, None), Ok(None)));
+    assert!(matches!(ended(playlist::PAGE, 0, Some(200)), Ok(None)));
+    assert!(ended(playlist::PAGE, 0, None).is_err());
+    assert!(ended(playlist::PAGE, 0, Some(1234)).is_err());
+    // Unavailable entries fill the page and count toward the total.
+    assert!(ended(playlist::PAGE, 3, None).is_err());
+    assert!(matches!(ended(playlist::PAGE, 3, Some(200)), Ok(None)));
+
+    // A page of only unavailable entries goes on to the next.
+    let gone = Playlist::default()
+        .after(listing(playlist::PAGE, 0, Some("2"), None))
+        .unwrap()
+        .unwrap()
+        .after(listing(playlist::PAGE, playlist::PAGE, Some("3"), None))
+        .unwrap()
+        .unwrap();
+    assert_eq!(gone.token.as_ref().map(Token::as_str), Some("3"));
+    assert_eq!(gone.listed, 2 * playlist::PAGE);
 }

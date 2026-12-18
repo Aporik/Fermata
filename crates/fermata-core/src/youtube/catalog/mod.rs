@@ -134,6 +134,9 @@ pub enum Broadcast {
 #[derive(Debug, Default)]
 struct Listing {
     observations: Vec<Observation>,
+    /// Playlist entries listed without a title, as private and deleted videos are. Nothing can
+    /// save them, but they count toward the page and the playlist's total.
+    unavailable: usize,
     next: Option<Token>,
     /// How many videos a playlist's first page says it holds.
     total: Option<usize>,
@@ -621,20 +624,21 @@ impl Playlist {
     /// count reached the playlist's total, so a cut-off listing never looks complete.
     fn after(mut self, listing: Listing) -> Result<Option<Self>, &'static str> {
         let first = self.token.is_none();
+        let entries = listing.observations.len() + listing.unavailable;
         if first {
-            self.first = listing.observations.len();
+            self.first = entries;
             self.total = listing.total;
         }
-        self.listed += listing.observations.len();
+        self.listed += entries;
         match listing.next {
-            Some(token) if !listing.observations.is_empty() => {
+            Some(token) if entries > 0 => {
                 if !self.seen_tokens.insert(token.0.clone()) {
                     return Err("repeated continuation token");
                 }
                 self.token = Some(token);
                 Ok(Some(self))
             }
-            _ if first || !listing.observations.is_empty() => Ok(None),
+            _ if first || entries > 0 => Ok(None),
             _ if self.first < playlist::PAGE || self.total.is_some_and(|t| self.listed >= t) => {
                 Ok(None)
             }
