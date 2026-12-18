@@ -18,7 +18,6 @@ pub fn builder() -> Builder<tauri::Wry> {
             media::cancel_import,
             media::open_item,
             media::stream::playable_item,
-            media::playback::resume_position,
             media::playback::save_position,
             media::playback::version_gain,
             media::playback::save_screenshot,

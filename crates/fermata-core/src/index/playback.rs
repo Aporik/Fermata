@@ -1,14 +1,14 @@
 //! Where the person stopped each item, and how loud each version is. Neither is Archive data, so
 //! a copied Archive starts without them.
 
-use jiff::Timestamp;
 use rusqlite::{OptionalExtension, params};
 
 use super::{Result, Workspace};
 use crate::archive::{ItemId, VersionId};
+use crate::loudness::Loudness;
 
 impl Workspace {
-    /// Seconds in the item's clock where playback stopped, if it should resume there.
+    /// Seconds in the item's clock where playback last was.
     pub fn position(&self, item: ItemId) -> Result<Option<f64>> {
         Ok(self
             .db
@@ -20,36 +20,34 @@ impl Workspace {
             .optional()?)
     }
 
-    pub fn set_position(&mut self, item: ItemId, seconds: f64, at: Timestamp) -> Result<()> {
+    pub fn set_position(&mut self, item: ItemId, seconds: f64) -> Result<()> {
         self.db.execute(
-            "INSERT INTO positions (item, seconds, at) VALUES (?1, ?2, ?3)
-             ON CONFLICT (item) DO UPDATE SET seconds = excluded.seconds, at = excluded.at",
-            params![item.to_string(), seconds, at.to_string()],
+            "INSERT INTO positions (item, seconds) VALUES (?1, ?2)
+             ON CONFLICT (item) DO UPDATE SET seconds = excluded.seconds",
+            params![item.to_string(), seconds],
         )?;
         Ok(())
     }
 
-    /// Forgets where playback stopped, so the item plays from its start.
-    pub fn clear_position(&mut self, item: ItemId) -> Result<()> {
-        self.db
-            .execute("DELETE FROM positions WHERE item = ?1", [item.to_string()])?;
-        Ok(())
-    }
-
-    /// The integrated loudness of a version in LUFS. `Some(None)` once a measurement found no
-    /// value, which is never retried. `None` until measured.
-    pub fn loudness(&self, version: VersionId) -> Result<Option<Option<f64>>> {
-        Ok(self
+    /// A version's loudness, or `None` until it is measured. A version without sound is stored
+    /// with no value and never measured again.
+    pub fn loudness(&self, version: VersionId) -> Result<Option<Loudness>> {
+        let lufs: Option<Option<f64>> = self
             .db
             .query_row(
                 "SELECT lufs FROM loudness WHERE version = ?1",
                 [version.to_string()],
                 |row| row.get(0),
             )
-            .optional()?)
+            .optional()?;
+        Ok(lufs.map(|lufs| lufs.map_or(Loudness::Silent, Loudness::Lufs)))
     }
 
-    pub fn set_loudness(&mut self, version: VersionId, lufs: Option<f64>) -> Result<()> {
+    pub fn set_loudness(&mut self, version: VersionId, loudness: Loudness) -> Result<()> {
+        let lufs = match loudness {
+            Loudness::Lufs(lufs) => Some(lufs),
+            Loudness::Silent => None,
+        };
         self.db.execute(
             "INSERT INTO loudness (version, lufs) VALUES (?1, ?2)
              ON CONFLICT (version) DO UPDATE SET lufs = excluded.lufs",
@@ -84,24 +82,21 @@ mod tests {
             .unwrap();
         let (loud, silent) = (version(1), version(2));
 
-        workspace
-            .set_position(item.id(), 700.0, Timestamp::now())
-            .unwrap();
-        workspace
-            .set_position(item.id(), 812.5, Timestamp::now())
-            .unwrap();
-        workspace.set_loudness(loud, Some(-9.5)).unwrap();
-        workspace.set_loudness(silent, None).unwrap();
+        workspace.set_position(item.id(), 700.0).unwrap();
+        workspace.set_position(item.id(), 812.5).unwrap();
+        workspace.set_loudness(loud, Loudness::Lufs(-9.5)).unwrap();
+        workspace.set_loudness(silent, Loudness::Silent).unwrap();
         archive.reindex(&mut workspace).unwrap();
         drop(workspace);
 
-        let mut workspace = Workspace::open(&path).unwrap();
+        let workspace = Workspace::open(&path).unwrap();
         assert_eq!(workspace.position(item.id()).unwrap(), Some(812.5));
-        assert_eq!(workspace.loudness(loud).unwrap(), Some(Some(-9.5)));
-        assert_eq!(workspace.loudness(silent).unwrap(), Some(None));
+        assert_eq!(
+            workspace.loudness(loud).unwrap(),
+            Some(Loudness::Lufs(-9.5))
+        );
+        assert_eq!(workspace.loudness(silent).unwrap(), Some(Loudness::Silent));
         assert_eq!(workspace.loudness(version(3)).unwrap(), None);
-        workspace.clear_position(item.id()).unwrap();
-        assert_eq!(workspace.position(item.id()).unwrap(), None);
     }
 
     #[test]
@@ -120,9 +115,7 @@ mod tests {
         assert_eq!(workspace.setting("theme").unwrap().as_deref(), Some("dark"));
         let item = Item::new("Video", None).id();
         assert_eq!(workspace.position(item).unwrap(), None);
-        workspace
-            .set_position(item, 900.0, Timestamp::now())
-            .unwrap();
+        workspace.set_position(item, 900.0).unwrap();
         assert_eq!(workspace.position(item).unwrap(), Some(900.0));
         let version: i64 = workspace
             .db

@@ -1,16 +1,14 @@
 //! What the in-app player keeps across plays: where each item stopped, how loud each version is,
 //! and screenshots of the picture.
 
-use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use fermata_core::archive::{ItemId, VersionId};
-use fermata_core::loudness;
+use fermata_core::loudness::Loudness;
 use tauri::{AppHandle, Manager, State};
 
 use super::{Library, Opened, blocking, lock};
@@ -25,59 +23,12 @@ const SCREENSHOTS: &str = "Fermata";
 /// Most characters of an item's title in a screenshot's name.
 const MOST_TITLE: usize = 80;
 
-/// What a position at `seconds` of an item `length` seconds long means for its next play.
-#[derive(Debug, PartialEq)]
-enum Stop {
-    /// Too short to resume.
-    Short,
-    /// The next play starts from the start.
-    Finished,
-    /// The next play starts here.
-    At(f64),
-}
-
-fn stop(seconds: f64, length: f64) -> Stop {
-    if length.is_nan() || length < RESUMED || !seconds.is_finite() {
-        Stop::Short
-    } else if seconds >= length * FINISHED_PART || length - seconds <= FINISHED_LEFT {
-        Stop::Finished
-    } else {
-        Stop::At(seconds.max(0.0))
-    }
-}
-
-/// Seconds of an item in its clock: a live item's whole bar, else its representative's file.
-fn item_length(library: &Library, item: ItemId) -> Result<Option<f64>, String> {
-    let (record, folder) = {
-        let archive = lock(&library.archive);
-        let entry = archive
-            .catalog()
-            .items
-            .get(&item)
-            .ok_or("the item is not in the Archive")?;
-        (entry.record.clone(), archive.root().join(&entry.folder))
-    };
-    if let Some(program) = crate::promotion::program(library, &record, &folder) {
-        return Ok(Some(program.length));
-    }
-    Ok(record
-        .representative()
-        .and_then(|version| crate::promotion::length(library, &folder, version)))
-}
-
-/// Where the watch page starts an item, in the item's clock. `None` starts it from its start.
-#[tauri::command]
-#[specta::specta]
-pub async fn resume_position(
-    item: ItemId,
-    opened: State<'_, Opened>,
-) -> Result<Option<f64>, String> {
-    blocking(opened, move |library| {
-        lock(&library.workspace)
-            .position(item)
-            .map_err(|error| error.to_string())
-    })
-    .await
+/// Where the next play of an item `length` seconds long starts, given where the last one was.
+/// `None` starts it from its start: a short item, a finished one, or no position.
+pub(super) fn resume_at(seconds: Option<f64>, length: Option<f64>) -> Option<f64> {
+    let (seconds, length) = (seconds?, length?);
+    let unfinished = seconds < length * FINISHED_PART && length - seconds > FINISHED_LEFT;
+    (length >= RESUMED && seconds > 0.0 && unfinished).then_some(seconds)
 }
 
 /// Keeps where playback of an item is, in the item's clock, for its next play.
@@ -88,24 +39,20 @@ pub async fn save_position(
     seconds: f64,
     opened: State<'_, Opened>,
 ) -> Result<(), String> {
-    blocking(opened, move |library| save(&library, item, seconds)).await
-}
-
-fn save(library: &Library, item: ItemId, seconds: f64) -> Result<(), String> {
-    // A length that cannot be read now, as while the Archive is away, keeps what was saved.
-    let Some(length) = item_length(library, item)? else {
-        return Ok(());
-    };
-    let mut workspace = lock(&library.workspace);
-    match stop(seconds, length) {
-        Stop::Short | Stop::Finished => workspace.clear_position(item),
-        Stop::At(seconds) => workspace.set_position(item, seconds, jiff::Timestamp::now()),
+    if !seconds.is_finite() || seconds < 0.0 {
+        return Err("a position is seconds from the start".to_owned());
     }
-    .map_err(|error| error.to_string())
+    blocking(opened, move |library| {
+        lock(&library.workspace)
+            .set_position(item, seconds)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 /// The factor on the person's volume that turns a loud version down to the target loudness.
-/// Measures the version the first time any run asks, which reads its whole sound.
+/// Measures the version the first time any run asks, one version at a time, which reads its
+/// whole sound.
 #[tauri::command]
 #[specta::specta]
 pub async fn version_gain(
@@ -116,69 +63,55 @@ pub async fn version_gain(
     blocking(opened, move |library| Ok(gain(&library, item, version))).await
 }
 
-/// Versions being measured, so two asks for one version measure it once.
-#[derive(Default)]
-pub struct Measuring(Mutex<HashMap<VersionId, Arc<Mutex<()>>>>);
-
 fn gain(library: &Library, item: ItemId, version: VersionId) -> f64 {
     let measured = || lock(&library.workspace).loudness(version).ok().flatten();
-    if let Some(lufs) = measured() {
-        return lufs.map_or(1.0, loudness::gain);
-    }
-    let turn = Arc::clone(lock(&library.measuring.0).entry(version).or_default());
-    let _turn = lock(&turn);
-    if let Some(lufs) = measured() {
-        return lufs.map_or(1.0, loudness::gain);
-    }
-    let lufs = measure(library, item, version);
-    lock(&library.measuring.0).remove(&version);
-    lufs.flatten().map_or(1.0, loudness::gain)
+    let loudness = measured().or_else(|| {
+        let _one = lock(&library.measuring);
+        measured().or_else(|| measure(library, item, version))
+    });
+    loudness.map_or(1.0, Loudness::gain)
 }
 
 /// Measures and keeps a version's loudness. `None` when it could not be read this time, which
 /// keeps nothing, so a later play measures again.
-fn measure(library: &Library, item: ItemId, version: VersionId) -> Option<Option<f64>> {
-    let file = {
-        let archive = lock(&library.archive);
-        let entry = archive.catalog().items.get(&item)?;
-        let found = (entry.record.versions().iter()).find(|found| found.id == version)?;
-        archive.root().join(&entry.folder).join(found.file_name())
-    };
+fn measure(library: &Library, item: ItemId, version: VersionId) -> Option<Loudness> {
+    let (file, _) = super::stream::locate(&lock(&library.archive), item, version)?;
     let tool = library.importer.as_ref().ok()?.tool();
-    let lufs = tool.loudness(&file).ok()?;
-    lock(&library.workspace).set_loudness(version, lufs).ok()?;
-    Some(lufs)
+    let loudness = tool.loudness(&file).ok()?;
+    lock(&library.workspace)
+        .set_loudness(version, loudness)
+        .ok()?;
+    Some(loudness)
 }
 
 /// Saves a PNG of the picture, given as base64, to `Pictures\Fermata`, named by the item's title
-/// and the time in its clock. Returns the file's name.
+/// and `seconds` in its clock.
 #[tauri::command]
 #[specta::specta]
 pub async fn save_screenshot(
-    title: String,
+    item: ItemId,
     seconds: f64,
     png: String,
+    opened: State<'_, Opened>,
     app: AppHandle,
-) -> Result<String, String> {
+) -> Result<(), String> {
     let pictures = app
         .path()
         .picture_dir()
         .map_err(|error| error.to_string())?;
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(opened, move |library| {
+        let title = (lock(&library.archive).catalog().items.get(&item))
+            .map(|entry| entry.record.title.clone())
+            .unwrap_or_default();
         let bytes = STANDARD.decode(png).map_err(|error| error.to_string())?;
         if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
             return Err("the screenshot is not a PNG".to_owned());
         }
         let folder = pictures.join(SCREENSHOTS);
         fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
-        let path = write_new(&folder, &screenshot_name(&title, seconds), &bytes)?;
-        Ok(path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default())
+        write_new(&folder, &screenshot_name(&title, seconds), &bytes).map(drop)
     })
     .await
-    .map_err(|error| error.to_string())?
 }
 
 /// `<title> <h-mm-ss>`, with what Windows refuses in a file name taken out.
@@ -289,27 +222,6 @@ mod tests {
     }
 
     #[test]
-    fn a_position_is_kept_until_the_item_is_finished() {
-        let dir = tempfile::tempdir().unwrap();
-        let library = open(&dir);
-        let (item, _, _) = tone(&library, 601, "0dB");
-        let position = || lock(&library.workspace).position(item).unwrap();
-        save(&library, item, 300.0).unwrap();
-        assert_eq!(position(), Some(300.0));
-        save(&library, item, 590.0).unwrap();
-        assert_eq!(position(), None);
-    }
-
-    #[test]
-    fn a_short_item_keeps_no_position() {
-        let dir = tempfile::tempdir().unwrap();
-        let library = open(&dir);
-        let (item, _, _) = tone(&library, 30, "0dB");
-        save(&library, item, 10.0).unwrap();
-        assert_eq!(lock(&library.workspace).position(item).unwrap(), None);
-    }
-
-    #[test]
     fn a_loud_version_is_measured_once_and_turned_down() {
         let dir = tempfile::tempdir().unwrap();
         let library = open(&dir);
@@ -322,34 +234,43 @@ mod tests {
     }
 
     #[test]
-    fn a_quiet_version_is_never_turned_up_and_a_missing_one_is_asked_again() {
+    fn a_quiet_version_is_never_turned_up() {
         let dir = tempfile::tempdir().unwrap();
         let library = open(&dir);
-        let (item, version, file) = tone(&library, 4, "-30dB");
-        let (_, missing, gone) = tone(&library, 4, "12dB");
+        let (item, version, _) = tone(&library, 4, "-30dB");
         assert_eq!(gain(&library, item, version), 1.0);
-        drop(file);
-        fs::remove_file(gone).unwrap();
-        assert_eq!(gain(&library, item, missing), 1.0);
-        assert_eq!(lock(&library.workspace).loudness(missing).unwrap(), None);
     }
 
     #[test]
-    fn only_items_of_ten_minutes_or_longer_resume() {
-        assert_eq!(stop(300.0, 599.0), Stop::Short);
-        assert_eq!(stop(300.0, 600.0), Stop::At(300.0));
-        assert_eq!(stop(300.0, f64::NAN), Stop::Short);
+    fn a_version_that_cannot_be_read_is_measured_again_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = open(&dir);
+        let (item, version, file) = tone(&library, 4, "12dB");
+        let moved = file.with_extension("away");
+        fs::rename(&file, &moved).unwrap();
+        assert_eq!(gain(&library, item, version), 1.0);
+        assert_eq!(lock(&library.workspace).loudness(version).unwrap(), None);
+        fs::rename(&moved, &file).unwrap();
+        assert!(gain(&library, item, version) < 1.0);
+    }
+
+    #[test]
+    fn only_unfinished_items_of_ten_minutes_or_longer_resume() {
+        assert_eq!(resume_at(Some(300.0), Some(599.0)), None);
+        assert_eq!(resume_at(Some(300.0), Some(600.0)), Some(300.0));
+        assert_eq!(resume_at(Some(300.0), Some(f64::NAN)), None);
+        assert_eq!(resume_at(Some(300.0), None), None);
+        assert_eq!(resume_at(None, Some(600.0)), None);
     }
 
     #[test]
     fn an_item_is_finished_at_95_percent_or_two_minutes_before_its_end() {
         // 95% comes first on a long item.
-        assert_eq!(stop(9_499.0, 10_000.0), Stop::At(9_499.0));
-        assert_eq!(stop(9_500.0, 10_000.0), Stop::Finished);
+        assert_eq!(resume_at(Some(9_499.0), Some(10_000.0)), Some(9_499.0));
+        assert_eq!(resume_at(Some(9_500.0), Some(10_000.0)), None);
         // Two minutes before the end come first on a short one.
-        assert_eq!(stop(1_079.0, 1_200.0), Stop::At(1_079.0));
-        assert_eq!(stop(1_080.0, 1_200.0), Stop::Finished);
-        assert_eq!(stop(1_200.0, 1_200.0), Stop::Finished);
+        assert_eq!(resume_at(Some(1_079.0), Some(1_200.0)), Some(1_079.0));
+        assert_eq!(resume_at(Some(1_080.0), Some(1_200.0)), None);
     }
 
     #[test]

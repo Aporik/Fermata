@@ -1,6 +1,5 @@
 //! Serves one saved version's file to the app's own webview by version ID, in capped ranges.
 
-use std::collections::HashSet;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -59,6 +58,11 @@ pub struct Playable {
     /// A live item's bar of broadcast time, played version by version. Without one, `version`
     /// plays alone on its own clock.
     program: Option<ProgramDto>,
+    /// Every version the player plays, `version` first.
+    versions: Vec<VersionId>,
+    /// Where playback starts, in the item's clock, from where the last play was. `None` starts it
+    /// from its start.
+    resume: Option<f64>,
 }
 
 #[derive(Serialize, Type)]
@@ -103,23 +107,31 @@ fn playable(library: &Library, item: ItemId) -> Result<Playable, String> {
             published: record.published.clone(),
             description: record.description.clone(),
             program: None,
+            versions: vec![version.id],
+            resume: None,
         };
         (playable, record.clone(), archive.root().join(&entry.folder))
     };
     playable.program = crate::promotion::program(library, &record, &folder);
     let pieces = playable.program.iter().flat_map(|program| &program.pieces);
-    let played: HashSet<VersionId> = (pieces.flat_map(|piece| {
-        [
-            Some(piece.version),
-            piece.sound.as_ref().map(|sound| sound.version),
-        ]
-    }))
-    .flatten()
-    .chain([playable.version])
-    .collect();
+    for piece in pieces {
+        let sound = piece.sound.as_ref().map(|sound| sound.version);
+        for version in [Some(piece.version), sound].into_iter().flatten() {
+            if !playable.versions.contains(&version) {
+                playable.versions.push(version);
+            }
+        }
+    }
     playable.seekable = (record.versions().iter())
-        .filter(|version| played.contains(&version.id))
+        .filter(|version| playable.versions.contains(&version.id))
         .all(|version| seekable(library, version.id, &folder.join(version.file_name())));
+    let length = match &playable.program {
+        Some(program) => Some(program.length),
+        None => (record.representative())
+            .and_then(|version| crate::promotion::length(library, &folder, version)),
+    };
+    let position = lock(&library.workspace).position(item).ok().flatten();
+    playable.resume = super::playback::resume_at(position, length);
     Ok(playable)
 }
 
@@ -181,7 +193,11 @@ fn serve(library: &Library, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
 }
 
 /// The file of version `id` of `item` and its kind, through the Archive's records only.
-fn locate(archive: &Archive, item: ItemId, id: VersionId) -> Option<(PathBuf, MediaKind)> {
+pub(super) fn locate(
+    archive: &Archive,
+    item: ItemId,
+    id: VersionId,
+) -> Option<(PathBuf, MediaKind)> {
     let entry = archive.catalog().items.get(&item)?;
     let version = entry
         .record
@@ -615,11 +631,12 @@ mod tests {
             ]
         );
         // The VOD's length is the file's, as ffprobe reads it.
-        let (start, end, version, at, sound) = shown[4];
-        assert_eq!((start, version, at, sound), (60.0, vod, 0.0, None));
+        let (from, end, version, at, sound) = shown[4];
+        assert_eq!((from, version, at, sound), (60.0, vod, 0.0, None));
         assert!((end - 80.0).abs() < 0.1, "{end}");
         assert_eq!(shown.len(), 5);
         assert_eq!(program.length, end);
+        assert_eq!(found.versions, [recording, start, silence, vod]);
     }
 
     fn item_of(id: &str) -> ItemId {
@@ -635,6 +652,25 @@ mod tests {
         assert!(found.video);
         assert_eq!(found.title, "Video");
         assert!(found.channel.is_some());
+    }
+
+    #[test]
+    fn playback_resumes_where_it_was_until_the_item_is_finished() {
+        let dir = tempfile::tempdir().unwrap();
+        let (library, id, _) = saved_with(&dir, |path| clip(path, 0));
+        let (item, version) = id.split_once('/').unwrap();
+        let item: ItemId = item.parse().unwrap();
+        // Read as twenty minutes long, without encoding them.
+        lock(&library.lengths).insert(version.parse().unwrap(), 1200.0);
+        let resume = |seconds| {
+            lock(&library.workspace)
+                .set_position(item, seconds)
+                .unwrap();
+            playable(&library, item).unwrap().resume
+        };
+        assert_eq!(playable(&library, item).unwrap().resume, None);
+        assert_eq!(resume(300.0), Some(300.0));
+        assert_eq!(resume(1100.0), None);
     }
 
     #[test]

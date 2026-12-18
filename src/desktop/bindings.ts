@@ -29,20 +29,19 @@ export const commands = {
 	 *  the timestamps of each file it plays when this run first plays it.
 	 */
 	playableItem: (item: ItemId) => __TAURI_INVOKE<Playable>("playable_item", { item }),
-	/**  Where the watch page starts an item, in the item's clock. `None` starts it from its start. */
-	resumePosition: (item: ItemId) => __TAURI_INVOKE<number | null>("resume_position", { item }),
 	/**  Keeps where playback of an item is, in the item's clock, for its next play. */
 	savePosition: (item: ItemId, seconds: number | null) => __TAURI_INVOKE<null>("save_position", { item, seconds }),
 	/**
 	 *  The factor on the person's volume that turns a loud version down to the target loudness.
-	 *  Measures the version the first time any run asks, which reads its whole sound.
+	 *  Measures the version the first time any run asks, one version at a time, which reads its
+	 *  whole sound.
 	 */
 	versionGain: (item: ItemId, version: VersionId) => __TAURI_INVOKE<number | null>("version_gain", { item, version }),
 	/**
 	 *  Saves a PNG of the picture, given as base64, to `Pictures\Fermata`, named by the item's title
-	 *  and the time in its clock. Returns the file's name.
+	 *  and `seconds` in its clock.
 	 */
-	saveScreenshot: (title: string, seconds: number | null, png: string) => __TAURI_INVOKE<string>("save_screenshot", { title, seconds, png }),
+	saveScreenshot: (item: ItemId, seconds: number | null, png: string) => __TAURI_INVOKE<null>("save_screenshot", { item, seconds, png }),
 	/**  Whether the item has chat, and the clock of `version`. Answers from the catalog only. */
 	openItemChat: (item: ItemId, version: VersionId) => __TAURI_INVOKE<{
 	/**
@@ -703,6 +702,13 @@ export type Playable = {
 	 *  plays alone on its own clock.
 	 */
 	program: ProgramDto | null,
+	/**  Every version the player plays, `version` first. */
+	versions: VersionId[],
+	/**
+	 *  Where playback starts, in the item's clock, from where the last play was. `None` starts it
+	 *  from its start.
+	 */
+	resume: number | null,
 };
 
 export type PlayableChannel = {

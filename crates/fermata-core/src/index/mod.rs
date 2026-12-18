@@ -1,8 +1,8 @@
 //! The local Workspace database. It belongs on a local disk, outside the Archive.
 //!
 //! Settings, subscriptions, scan completion, discoveries, watched sources, jobs, promotions,
-//! rules, batches, resume positions, and loudness survive index rebuilds. Channels, items, user work, and collections are
-//! copies of Archive records that a rebuild replaces.
+//! rules, batches, resume positions, and loudness survive index rebuilds. Channels, items, user
+//! work, and collections are copies of Archive records that a rebuild replaces.
 
 mod jobs;
 mod monitor;
@@ -27,7 +27,7 @@ use crate::archive::{
 const SCHEMA_VERSION: i64 = 10;
 /// Added by schema 10.
 const PLAYBACK: &str = "
-    CREATE TABLE positions (item TEXT PRIMARY KEY, seconds REAL NOT NULL, at TEXT NOT NULL) STRICT;
+    CREATE TABLE positions (item TEXT PRIMARY KEY, seconds REAL NOT NULL) STRICT;
     CREATE TABLE loudness (version TEXT PRIMARY KEY, lufs REAL) STRICT;
 ";
 /// Added by schema 9. The next rebuild fills them.

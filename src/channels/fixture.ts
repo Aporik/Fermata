@@ -205,6 +205,8 @@ function fixture(mode: "inline" | "scanning" | "empty") {
         published: null,
         description: null,
         program: null,
+        versions: ["preview"],
+        resume: null,
       }),
       mediaUrl: () => "",
       chat: {
@@ -217,7 +219,6 @@ function fixture(mode: "inline" | "scanning" | "empty") {
         },
       },
       open: async () => {},
-      resume: async () => null,
       savePosition: async () => {},
       gain: async () => 1,
       saveScreenshot: async () => {

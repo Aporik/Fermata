@@ -1,8 +1,8 @@
 //! How loud a media file is, so the player can turn loud files down.
 //!
 //! [`measure`] reads the integrated loudness of the first audio stream with ffmpeg's `ebur128`,
-//! once per version. [`gain`] turns a file louder than [`TARGET`] down to it and never turns a
-//! quiet one up.
+//! once per version. [`Loudness::gain`] turns a file louder than [`TARGET`] down to it and never
+//! turns a quiet one up.
 
 use std::io::{self, ErrorKind};
 use std::path::Path;
@@ -13,47 +13,33 @@ use crate::process::{Process, command};
 /// Integrated loudness that playback turns loud files down to, in LUFS.
 pub const TARGET: f64 = -16.0;
 
-/// The factor on the person's volume that brings a file measured at `lufs` down to [`TARGET`].
-/// At most 1.
-pub fn gain(lufs: f64) -> f64 {
-    10_f64.powf((TARGET - lufs) / 20.0).min(1.0)
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Loudness {
+    /// Integrated loudness in LUFS.
+    Lufs(f64),
+    /// No sound to measure, or none that ffmpeg could give a value for.
+    Silent,
 }
 
-/// The integrated loudness of `file`'s first audio stream in LUFS. `None` when the file has no
-/// audio or ffmpeg reports no value. `Err` when the file or a program could not be read, which
-/// may pass, as while the Archive is away.
-pub(crate) fn measure(ffmpeg: &Path, ffprobe: &Path, file: &Path) -> io::Result<Option<f64>> {
-    let mut streams = command(ffprobe);
-    streams
-        .args(["-v", "error", "-select_streams", "a", "-show_entries"])
-        .args(["stream=index", "-of", "csv=p=0", "-i"])
-        .arg(file)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let output = Process::output(streams)?;
-    if !output.status.success() {
-        return Err(io::Error::new(
-            ErrorKind::InvalidData,
-            "ffprobe could not read the file",
-        ));
+impl Loudness {
+    /// The factor on the person's volume that brings the file down to [`TARGET`]. At most 1.
+    pub fn gain(self) -> f64 {
+        match self {
+            Self::Lufs(lufs) => 10_f64.powf((TARGET - lufs) / 20.0).min(1.0),
+            Self::Silent => 1.0,
+        }
     }
-    if output.stdout.iter().all(u8::is_ascii_whitespace) {
-        return Ok(None);
-    }
+}
+
+/// The integrated loudness of `file`'s first audio stream, which the caller knows it has. `Err`
+/// when the file could not be read, which may pass, as while the Archive is away.
+pub(crate) fn measure(ffmpeg: &Path, file: &Path) -> io::Result<Loudness> {
     let mut ebur128 = command(ffmpeg);
     ebur128
         .args(["-nostdin", "-hide_banner", "-nostats", "-i"])
         .arg(file)
-        .args([
-            "-map",
-            "0:a:0",
-            "-af",
-            "ebur128=framelog=quiet",
-            "-f",
-            "null",
-            "-",
-        ])
+        .args(["-map", "0:a:0", "-af", "ebur128=framelog=quiet"])
+        .args(["-f", "null", "-"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
@@ -64,7 +50,8 @@ pub(crate) fn measure(ffmpeg: &Path, ffprobe: &Path, file: &Path) -> io::Result<
             "ffmpeg could not read the file",
         ));
     }
-    Ok(integrated(&String::from_utf8_lossy(&output.stderr)))
+    let report = String::from_utf8_lossy(&output.stderr);
+    Ok(integrated(&report).map_or(Loudness::Silent, Loudness::Lufs))
 }
 
 /// The `I:` value under `Integrated loudness:` in the summary that `ebur128` prints last.
@@ -85,13 +72,20 @@ fn integrated(report: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_media::{clip, ffmpeg, ffprobe, run};
+    use crate::import::MediaTool;
+    use crate::test_media::{clip, run};
+
+    fn tool() -> MediaTool {
+        MediaTool::in_folder(&crate::test_tools()).unwrap()
+    }
 
     #[test]
     fn loud_files_are_turned_down_and_quiet_ones_are_left() {
+        let gain = |lufs| Loudness::Lufs(lufs).gain();
         assert!((gain(-10.0) - 10_f64.powf(-6.0 / 20.0)).abs() < 1e-12);
         assert_eq!(gain(-16.0), 1.0);
         assert_eq!(gain(-30.0), 1.0);
+        assert_eq!(Loudness::Silent.gain(), 1.0);
     }
 
     #[test]
@@ -116,8 +110,12 @@ mod tests {
             "-f lavfi -i sine=duration=4:frequency=440 -af volume=8dB -c:a libopus",
             &loud,
         );
-        let quiet = measure(&ffmpeg(), &ffprobe(), &quiet).unwrap().unwrap();
-        let loud = measure(&ffmpeg(), &ffprobe(), &loud).unwrap().unwrap();
+        let (Loudness::Lufs(quiet), Loudness::Lufs(loud)) = (
+            tool().loudness(&quiet).unwrap(),
+            tool().loudness(&loud).unwrap(),
+        ) else {
+            panic!("a tone has a value");
+        };
         assert!((loud - quiet - 28.0).abs() < 1.0, "{quiet} {loud}");
         assert!(loud > TARGET, "{loud}");
     }
@@ -127,18 +125,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let with = dir.path().join("with.mkv");
         clip(&with, 0);
-        assert!(measure(&ffmpeg(), &ffprobe(), &with).unwrap().is_some());
+        assert!(matches!(tool().loudness(&with).unwrap(), Loudness::Lufs(_)));
         let without = dir.path().join("without.mkv");
         run(
             "-f lavfi -i testsrc=duration=2:size=64x48:rate=10 -c:v mpeg4",
             &without,
         );
-        assert_eq!(measure(&ffmpeg(), &ffprobe(), &without).unwrap(), None);
+        assert_eq!(tool().loudness(&without).unwrap(), Loudness::Silent);
     }
 
     #[test]
     fn a_missing_file_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(measure(&ffmpeg(), &ffprobe(), &dir.path().join("gone.mkv")).is_err());
+        assert!(tool().loudness(&dir.path().join("gone.mkv")).is_err());
     }
 }

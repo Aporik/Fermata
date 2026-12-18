@@ -263,6 +263,7 @@ export class Deck {
     const piece = this.#pieces[this.#index];
     const sounding = piece?.sound?.src ?? piece?.picture;
     for (const [src, element] of this.#elements) {
+      // A volume above 1 throws, so a gain never turns a file up.
       element.volume = this.#volume * Math.min(this.#gains.get(src) ?? 1, 1);
       element.muted = this.#muted || src !== sounding;
     }
