@@ -41,26 +41,31 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
             }
           >
             <Show when={problem()}>{(text) => <Alert tone="danger" title={text()} />}</Show>
-            <ChatBeside item={props.item} version={playable().version} position={position()} source={props.source.chat}>
-            <Show
-              when={seekable()}
-              fallback={
-                <Show when={!problem()}>
-                  <div class={styles.frame}>
-                    <Empty icon="play" title="기본 플레이어에서 열었어요">
-                      이 파일은 시간 정보가 어긋나 앱에서 정확히 이동할 수 없어요.
-                    </Empty>
-                  </div>
-                </Show>
-              }
+            <ChatBeside
+              item={props.item}
+              version={playable().version}
+              position={position()}
+              source={props.source.chat}
             >
-              <Player
-                src={props.source.mediaUrl(props.item, playable().version)}
-                onError={() => setProblem("이 파일을 앱에서 재생할 수 없어요.")}
-                onPosition={setPosition}
-                onSeeker={(found) => (seek = found)}
-              />
-            </Show>
+              <Show
+                when={seekable()}
+                fallback={
+                  <Show when={!problem()}>
+                    <div class={styles.frame}>
+                      <Empty icon="play" title="기본 플레이어에서 열었어요">
+                        이 파일은 시간 정보가 어긋나 앱에서 정확히 이동할 수 없어요.
+                      </Empty>
+                    </div>
+                  </Show>
+                }
+              >
+                <Player
+                  src={props.source.mediaUrl(props.item, playable().version)}
+                  onError={() => setProblem("이 파일을 앱에서 재생할 수 없어요.")}
+                  onPosition={setPosition}
+                  onSeeker={(found) => (seek = found)}
+                />
+              </Show>
             </ChatBeside>
             <div class={styles.details}>
               <h1 class={styles.title}>{playable().title}</h1>
