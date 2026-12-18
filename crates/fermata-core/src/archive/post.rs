@@ -2,7 +2,9 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::record::{Format, PostId, Published, Record, RecordError, SourceId, TimeUnit};
+use super::record::{
+    FolderRecord, Format, PostId, Published, Record, RecordError, SourceId, TimeUnit,
+};
 
 /// Contents of `post.json`: the latest revision of a community post. An edit keeps the replaced
 /// `post.json` verbatim in `history/`, while a change that is no edit replaces it in place.
@@ -73,25 +75,57 @@ pub struct Run {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Link {
-    Video { video: String },
-    Channel { channel: String },
-    Site { url: String },
+    /// A video or Short ID.
+    Video {
+        video: String,
+    },
+    /// A channel ID (`UC…`).
+    Channel {
+        channel: String,
+    },
+    /// A hashtag without its `#`.
+    Hashtag {
+        hashtag: String,
+    },
+    /// A playlist ID, without the `VL` of its browse ID.
+    Playlist {
+        playlist: String,
+    },
+    Site {
+        url: String,
+    },
+}
+
+impl Link {
+    fn target(&self) -> &str {
+        match self {
+            Self::Video { video } => video,
+            Self::Channel { channel } => channel,
+            Self::Hashtag { hashtag } => hashtag,
+            Self::Playlist { playlist } => playlist,
+            Self::Site { url } => url,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum PostAttachment {
-    /// `file` is absent until the image is saved. Attachments with the same bytes, in this post,
-    /// its repost's original, or a revision in `history/`, share one file.
-    Image {
-        url: String,
+    Image(Image),
+    /// What a read shows. No count per choice is served, and the shares and the total change
+    /// without an edit.
+    Poll {
+        #[serde(rename = "type")]
+        kind: PollKind,
+        choices: Vec<Choice>,
+        /// The rounded total as served, such as `1.2K votes`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        file: Option<String>,
+        total: Option<String>,
     },
-    /// Tentative until the P23 study records what a poll shows.
-    Poll { choices: Vec<Choice> },
+    /// `video` is absent when the video is gone, which a read shows only by its title.
     Video {
-        video: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        video: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
     },
@@ -126,13 +160,40 @@ pub struct Original {
     pub published: Option<Published>,
 }
 
+/// A post image at its original size. `file` is absent until the image is saved. Images with the
+/// same bytes, in this post, its repost's original, its poll, or a revision in `history/`, share
+/// one file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Image {
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+}
+
+impl Image {
+    fn is_valid(&self) -> bool {
+        !self.url.is_empty() && self.file.as_deref().is_none_or(is_valid_image_name)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PollKind {
+    Text,
+    Image,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Choice {
     pub text: String,
-    /// The count seen with this revision.
+    /// The choice's picture in an image poll.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub votes: Option<u64>,
+    pub image: Option<Image>,
+    /// The share as served to a signed-in account, such as `22%`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub percentage: Option<String>,
 }
 
 /// Hex digits of the SHA-256 that name an image file.
@@ -171,16 +232,19 @@ fn is_valid_image_name(name: &str) -> bool {
         && IMAGE_EXTENSIONS.contains(&extension)
 }
 
+impl FolderRecord for Post {
+    const FILE: &str = "post.json";
+}
+
 impl Record for Post {
     type Id = PostId;
-    const FILE: &str = "post.json";
 
     fn id(&self) -> PostId {
         self.id
     }
 
     fn validate(&self) -> Result<(), RecordError> {
-        validate_content(self.published.as_ref(), &self.attachments)?;
+        validate_content(self.published.as_ref(), &self.body, &self.attachments)?;
         for attachment in &self.attachments {
             if let PostAttachment::Repost(original) = attachment {
                 let nested = (original.attachments.iter())
@@ -191,7 +255,11 @@ impl Record for Post {
                 {
                     return Err(RecordError::Post);
                 }
-                validate_content(original.published.as_ref(), &original.attachments)?;
+                validate_content(
+                    original.published.as_ref(),
+                    &original.body,
+                    &original.attachments,
+                )?;
             }
         }
         if self.source.id.is_empty() || self.observed < self.discovered {
@@ -204,6 +272,7 @@ impl Record for Post {
 /// Checks what a post and the original of a repost share.
 fn validate_content(
     published: Option<&Published>,
+    body: &[Run],
     attachments: &[PostAttachment],
 ) -> Result<(), RecordError> {
     if matches!(
@@ -216,15 +285,36 @@ fn validate_content(
     ) {
         return Err(RecordError::UnknownCount);
     }
-    let valid = attachments.iter().all(|attachment| match attachment {
-        PostAttachment::Image { url, file } => {
-            !url.is_empty() && file.as_deref().is_none_or(is_valid_image_name)
+    let links =
+        (body.iter().filter_map(|run| run.link.as_ref())).all(|link| !link.target().is_empty());
+    let attachments = attachments.iter().all(|attachment| match attachment {
+        PostAttachment::Image(image) => image.is_valid(),
+        PostAttachment::Poll {
+            kind,
+            choices,
+            total,
+        } => {
+            !choices.is_empty()
+                && total.as_deref().is_none_or(|total| !total.is_empty())
+                && choices.iter().all(|choice| {
+                    choice
+                        .image
+                        .as_ref()
+                        .is_none_or(|image| *kind == PollKind::Image && image.is_valid())
+                        && choice
+                            .percentage
+                            .as_deref()
+                            .is_none_or(|share| !share.is_empty())
+                })
         }
-        PostAttachment::Poll { choices } => !choices.is_empty(),
-        PostAttachment::Video { video, .. } => !video.is_empty(),
+        PostAttachment::Video { video, title } => match (video, title) {
+            (None, None) => false,
+            (video, _) => video.as_deref().is_none_or(|video| !video.is_empty()),
+        },
         PostAttachment::Repost(_) => true,
         PostAttachment::Unknown { kind, .. } => !kind.is_empty(),
     });
+    let valid = links && attachments;
     if valid {
         Ok(())
     } else {
@@ -239,6 +329,13 @@ mod tests {
 
     fn at(s: &str) -> Timestamp {
         s.parse().unwrap()
+    }
+
+    fn image(url: &str, file: Option<&str>) -> PostAttachment {
+        PostAttachment::Image(Image {
+            url: url.into(),
+            file: file.map(Into::into),
+        })
     }
 
     fn sample() -> Post {
@@ -262,21 +359,44 @@ mod tests {
                     video: "video-1".into(),
                 }),
             },
+            Run {
+                text: "#tag".into(),
+                bold: false,
+                italic: false,
+                link: Some(Link::Hashtag {
+                    hashtag: "tag".into(),
+                }),
+            },
+            Run {
+                text: "list".into(),
+                bold: false,
+                italic: false,
+                link: Some(Link::Playlist {
+                    playlist: "list-1".into(),
+                }),
+            },
         ];
         post.attachments = vec![
-            PostAttachment::Image {
-                url: "https://example.com/a=s0".into(),
-                file: Some("0123456789abcdef.jpg".into()),
-            },
-            PostAttachment::Image {
-                url: "https://example.com/b=s0".into(),
-                file: None,
-            },
+            image("https://example.com/a=s0", Some("0123456789abcdef.jpg")),
+            image("https://example.com/b=s0", None),
             PostAttachment::Poll {
-                choices: vec![Choice {
-                    text: "yes".into(),
-                    votes: Some(3),
-                }],
+                kind: PollKind::Image,
+                choices: vec![
+                    Choice {
+                        text: "yes".into(),
+                        image: Some(Image {
+                            url: "https://example.com/d=s0".into(),
+                            file: Some("0123456789abcdef.jpg".into()),
+                        }),
+                        percentage: Some("60%".into()),
+                    },
+                    Choice {
+                        text: "no".into(),
+                        image: None,
+                        percentage: None,
+                    },
+                ],
+                total: Some("1.2K votes".into()),
             },
             PostAttachment::Unknown {
                 kind: "futureThing".into(),
@@ -293,13 +413,11 @@ mod tests {
                     link: None,
                 }],
                 attachments: vec![
-                    PostAttachment::Image {
-                        url: "https://example.com/c=s0".into(),
-                        file: Some("fedcba9876543210.jpg".into()),
-                    },
-                    PostAttachment::Image {
-                        url: "https://example.com/a2=s0".into(),
-                        file: Some("0123456789abcdef.jpg".into()),
+                    image("https://example.com/c=s0", Some("fedcba9876543210.jpg")),
+                    image("https://example.com/a2=s0", Some("0123456789abcdef.jpg")),
+                    PostAttachment::Video {
+                        video: None,
+                        title: Some("Gone".into()),
                     },
                     PostAttachment::Unknown {
                         kind: "sharedPostRenderer".into(),
@@ -381,6 +499,21 @@ mod tests {
         reject(|v| v["attachments"][0]["file"] = "../x.jpg".into());
         reject(|v| v["attachments"][0]["file"] = "0123456789abcdef.jpeg".into());
         reject(|v| v["attachments"][2]["choices"] = serde_json::json!([]));
+        reject(|v| v["attachments"][2]["choices"][0]["votes"] = 3.into());
+        reject(|v| v["attachments"][2]["choices"][0]["image"]["file"] = "x.jpg".into());
+        reject(|v| v["attachments"][2]["choices"][0]["percentage"] = "".into());
+        reject(|v| v["attachments"][2]["type"] = "text".into());
+        reject(|v| v["attachments"][2]["type"] = "quiz".into());
+        reject(|v| v["attachments"][2]["total"] = "".into());
+        reject(|v| {
+            v["attachments"][4]["attachments"][2]
+                .as_object_mut()
+                .unwrap()
+                .remove("title");
+        });
+        reject(|v| v["attachments"][4]["attachments"][2]["video"] = "".into());
+        reject(|v| v["body"][2]["link"]["hashtag"] = "".into());
+        reject(|v| v["body"][3]["link"]["kind"] = "album".into());
         reject(|v| v["attachments"][0]["kind"] = "gif".into());
         reject(|v| v["attachments"][4]["post"] = "".into());
         reject(|v| v["attachments"][4]["extra"] = 1.into());

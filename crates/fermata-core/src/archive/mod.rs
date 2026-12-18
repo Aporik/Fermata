@@ -43,7 +43,9 @@ use crate::MediaKind;
 use crate::index::{self, Workspace};
 
 pub use playlist::{Availability, Entry, Playlist, Removed};
-pub use post::{Audience, Choice, Link, Original, Post, PostAttachment, Run, image_name};
+pub use post::{
+    Audience, Choice, Image, Link, Original, PollKind, Post, PostAttachment, Run, image_name,
+};
 pub(crate) use record::upgrade_item;
 pub use record::{
     ArchiveId, Attachment, AttachmentKind, Channel, ChannelId, ChatMode, ChatSource, ChatView,
