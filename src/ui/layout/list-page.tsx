@@ -1,4 +1,5 @@
 import type { JSX } from "@solidjs/web";
+import { Show } from "solid-js";
 import { Thumbnail } from "../components/thumbnail";
 import styles from "./list-page.module.css";
 
@@ -10,7 +11,9 @@ export function ListPage(props: {
   kind: { label: string; href: string };
   name: string;
   count: string;
-  actions: JSX.Element;
+  /** Optional facts below the count, such as publisher or last observation. */
+  meta?: JSX.Element;
+  actions?: JSX.Element;
   children: JSX.Element;
 }) {
   return (
@@ -22,7 +25,10 @@ export function ListPage(props: {
         </a>
         <h1 class={styles.name}>{props.name}</h1>
         <p class={styles.count}>{props.count}</p>
-        <div class={styles.actions}>{props.actions}</div>
+        <Show when={props.meta}>{(meta) => <div class={styles.meta}>{meta()}</div>}</Show>
+        <Show when={props.actions}>
+          {(actions) => <div class={styles.actions}>{actions()}</div>}
+        </Show>
       </aside>
       <div class={styles.list}>{props.children}</div>
     </div>

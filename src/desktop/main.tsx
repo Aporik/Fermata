@@ -107,6 +107,8 @@ const channels: ChannelsSource = {
 
 const library: LibrarySource = {
   search: commands.searchLibrary,
+  playlists: commands.listPlaylists,
+  playlist: commands.getPlaylist,
   open: (item) => source.open(item),
   reveal: async (item) => {
     await commands.revealItem(item);

@@ -28,6 +28,8 @@ pub fn builder() -> Builder<tauri::Wry> {
             library::library_items,
             library::favorite_items,
             library::library_tags,
+            library::list_playlists,
+            library::get_playlist,
             library::reveal_item,
             user::item_user_work,
             user::set_item_notes,

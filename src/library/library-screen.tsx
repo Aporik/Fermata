@@ -1,5 +1,13 @@
+import { Tabs, TabsPanel } from "@ui-sdk/solid/tabs";
 import { createMemo, createSignal, Errored, For, Loading, onSettled, Show } from "solid-js";
-import type { ItemId, LibraryFilter, LibraryItem, LibraryResults } from "../desktop/bindings";
+import type {
+  ItemId,
+  LibraryFilter,
+  LibraryItem,
+  LibraryPlaylist,
+  LibraryPost,
+  LibraryResults,
+} from "../desktop/bindings";
 import { formatPublished } from "../channels/date";
 import { FavoriteMark, OrganizeMenuItems } from "../organize/menu-items";
 import { MultiviewMenuItem } from "../player/multiview/menu-item";
@@ -9,6 +17,8 @@ import { Button } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
 import { SearchField } from "../ui/components/field";
 import { PageTitle } from "../ui/components/heading";
+import { Icon } from "../ui/components/icon";
+import { LineTabs } from "../ui/components/line-tabs";
 import { MenuItem } from "../ui/components/menu";
 import { Segmented } from "../ui/components/segmented";
 import { formatClock } from "../ui/format";
@@ -16,6 +26,8 @@ import { Page, Panel } from "../ui/layout/panel";
 import { ResultRow, ResultRowsSkeleton } from "../ui/layout/result-row";
 import type { LibrarySource } from "./source";
 import styles from "./library-screen.module.css";
+
+type SearchTab = "items" | "posts" | "playlists";
 
 const filters: { value: LibraryFilter; label: string }[] = [
   { value: "all", label: "전체" },
@@ -25,9 +37,20 @@ const filters: { value: LibraryFilter; label: string }[] = [
 /** Typing waits this long before it searches. Enter searches at once. */
 const pause = 150;
 
+function formatDay(iso: string) {
+  const date = new Date(iso);
+  return `${date.getFullYear()}. ${date.getMonth() + 1}. ${date.getDate()}.`;
+}
+
+function pollShare(percentage: string | null) {
+  if (!percentage) return "0%";
+  return /^\d+(?:\.\d+)?%$/.test(percentage.trim()) ? percentage.trim() : "0%";
+}
+
 export function LibraryScreen(props: { source: LibrarySource }) {
   const [draft, setDraft] = createSignal("");
   const [text, setText] = createSignal("");
+  const [tab, setTab] = createSignal<SearchTab>("items");
   const [filter, setFilter] = createSignal<LibraryFilter>("all");
   const [problem, setProblem] = createSignal<string>();
   const results = createMemo(() => props.source.search({ text: text(), filter: filter() }));
@@ -50,7 +73,7 @@ export function LibraryScreen(props: { source: LibrarySource }) {
         <div class={styles.bar}>
           <div class={styles.field}>
             <SearchField
-              label="제목, 채널 이름, 태그로 찾기"
+              label="영상, 게시글, 재생목록 찾기"
               value={draft()}
               onInput={(value) => {
                 setDraft(value);
@@ -59,7 +82,6 @@ export function LibraryScreen(props: { source: LibrarySource }) {
               onSubmit={() => search(draft(), 0)}
             />
           </div>
-          <Segmented label="보존 상태" value={filter()} options={filters} onChange={setFilter} />
         </div>
         <Show when={problem()}>
           {(message) => (
@@ -92,12 +114,13 @@ export function LibraryScreen(props: { source: LibrarySource }) {
               </div>
             }
           >
-            <Results
+            <SearchResults
               results={results()}
+              tab={tab()}
+              onTabChange={setTab}
               filter={filter()}
-              searched={text() !== ""}
-              source={props.source}
-              onShowAll={() => setFilter("all")}
+              onFilterChange={setFilter}
+              query={text()}
               onOpen={open}
               onReveal={reveal}
             />
@@ -108,11 +131,79 @@ export function LibraryScreen(props: { source: LibrarySource }) {
   );
 }
 
-function Results(props: {
+function SearchResults(props: {
+  results: LibraryResults;
+  tab: SearchTab;
+  onTabChange: (tab: SearchTab) => void;
+  filter: LibraryFilter;
+  onFilterChange: (filter: LibraryFilter) => void;
+  query: string;
+  onOpen: (id: ItemId) => void;
+  onReveal: (id: ItemId) => void;
+}) {
+  const searched = () => props.query !== "";
+  const itemTotal = () => props.results.counts[props.filter];
+  return (
+    <Tabs
+      value={props.tab}
+      onValueChange={(next) => {
+        if (next === "items" || next === "posts" || next === "playlists") props.onTabChange(next);
+      }}
+    >
+      <div class={styles.tabs}>
+        <LineTabs
+          label="결과 종류"
+          tabs={[
+            { value: "items", label: "영상", count: itemTotal() },
+            { value: "posts", label: "게시글", count: props.results.postCount },
+            { value: "playlists", label: "재생목록", count: props.results.playlistCount },
+          ]}
+        />
+      </div>
+      <TabsPanel value="items">
+        <div class={styles.filters}>
+          <Segmented
+            label="보존 상태"
+            value={props.filter}
+            options={filters}
+            onChange={props.onFilterChange}
+          />
+        </div>
+        <ItemResults
+          results={props.results}
+          filter={props.filter}
+          query={props.query}
+          searched={searched()}
+          onShowAll={() => props.onFilterChange("all")}
+          onOpen={props.onOpen}
+          onReveal={props.onReveal}
+        />
+      </TabsPanel>
+      <TabsPanel value="posts">
+        <PostResults
+          posts={props.results.posts}
+          total={props.results.postCount}
+          query={props.query}
+          searched={searched()}
+        />
+      </TabsPanel>
+      <TabsPanel value="playlists">
+        <PlaylistResults
+          playlists={props.results.playlists}
+          total={props.results.playlistCount}
+          query={props.query}
+          searched={searched()}
+        />
+      </TabsPanel>
+    </Tabs>
+  );
+}
+
+function ItemResults(props: {
   results: LibraryResults;
   filter: LibraryFilter;
+  query: string;
   searched: boolean;
-  source: LibrarySource;
   onShowAll: () => void;
   onOpen: (id: ItemId) => void;
   onReveal: (id: ItemId) => void;
@@ -155,9 +246,9 @@ function Results(props: {
       <ul class={styles.rows}>
         <For each={props.results.items} keyed={(item) => item.id}>
           {(item) => (
-            <Row
+            <ItemRow
               item={item()}
-              source={props.source}
+              query={props.query}
               onOpen={props.onOpen}
               onReveal={props.onReveal}
             />
@@ -168,9 +259,9 @@ function Results(props: {
   );
 }
 
-function Row(props: {
+function ItemRow(props: {
   item: LibraryItem;
-  source: LibrarySource;
+  query: string;
   onOpen: (id: ItemId) => void;
   onReveal: (id: ItemId) => void;
 }) {
@@ -197,9 +288,8 @@ function Row(props: {
   );
   return (
     <ResultRow
-      title={props.item.title}
+      title={<Marked text={props.item.title} needle={props.query} />}
       onOpen={playable() ? () => props.onOpen(props.item.id) : undefined}
-      image={props.source.thumbnailUrl(props.item)}
       status={status()}
       badge={
         props.item.durationSeconds === null ? undefined : formatClock(props.item.durationSeconds)
@@ -208,7 +298,9 @@ function Row(props: {
     >
       <p class={styles.channel}>
         <Avatar name={props.item.channelName} size="sm" />
-        <span>{props.item.channelName}</span>
+        <span>
+          <Marked text={props.item.channelName} needle={props.query} />
+        </span>
         <FavoriteMark item={props.item.id} />
       </p>
       <p class={styles.meta}>
@@ -216,5 +308,280 @@ function Row(props: {
         {formatPublished(props.item.published).label}
       </p>
     </ResultRow>
+  );
+}
+
+function PostResults(props: {
+  posts: LibraryPost[];
+  total: number;
+  query: string;
+  searched: boolean;
+}) {
+  const empty = () => !props.searched && props.total === 0;
+  return (
+    <Show
+      when={props.posts.length > 0}
+      fallback={
+        <Show
+          when={!empty()}
+          fallback={
+            <Empty icon="comment" title="보존된 게시글이 없어요">
+              채널 다운로드 조건에서 게시글을 수집하면 여기서 찾을 수 있어요.
+            </Empty>
+          }
+        >
+          <Empty icon="search" title="찾은 게시글이 없어요">
+            다른 말로 찾거나 글자를 줄여 보세요.
+          </Empty>
+        </Show>
+      }
+    >
+      <p class={styles.summary}>
+        게시글 {props.total}개
+        <Show when={props.total > props.posts.length}>
+          {" "}
+          · 앞의 {props.posts.length}개만 보여요. 검색어를 더 입력해 보세요.
+        </Show>
+      </p>
+      <ul class={styles.posts}>
+        <For each={props.posts} keyed={(post) => post.id}>
+          {(post) => <PostRow post={post()} query={props.query} />}
+        </For>
+      </ul>
+    </Show>
+  );
+}
+
+function PostRow(props: { post: LibraryPost; query: string }) {
+  const videoHref = () => {
+    const video = props.post.video;
+    return video?.item && video.playable ? `#play/${video.item}` : undefined;
+  };
+  return (
+    <li class={styles.post}>
+      <Avatar name={props.post.channelName} size="md" />
+      <div class={styles.postBody}>
+        <p class={styles.postHead}>
+          <a class={styles.postAuthor} href={`#channel/${props.post.channel}`}>
+            <Marked text={props.post.channelName} needle={props.query} />
+          </a>
+          <Show when={props.post.audience === "members"}>
+            <span class={styles.postTag}>
+              <Icon name="members" size={14} />
+              회원 전용
+            </span>
+          </Show>
+          <span class={styles.postDate}>{formatPublished(props.post.published).label}</span>
+          <Show when={props.post.edited}>
+            <span class={styles.postTag}>
+              <Icon name="history" size={13} />
+              수정됨
+            </span>
+          </Show>
+        </p>
+        <Show when={props.post.body}>
+          <p class={styles.postText}>
+            <Marked text={props.post.body} needle={props.query} />
+          </p>
+        </Show>
+        <Show when={props.post.imageCount > 0 || props.post.video}>
+          <div class={styles.postFacts}>
+            <Show when={props.post.imageCount > 0}>
+              <span class={styles.postChip}>
+                <Icon name="capture" size={14} />
+                이미지 {props.post.imageCount}장
+              </span>
+            </Show>
+            <Show when={props.post.video}>
+              {(video) => (
+                <Show
+                  when={videoHref()}
+                  fallback={
+                    <span class={styles.postVideo}>
+                      <Icon name="film" size={14} />
+                      <span>
+                        <Marked
+                          text={video().title ?? video().video ?? "영상"}
+                          needle={props.query}
+                        />
+                      </span>
+                    </span>
+                  }
+                >
+                  {(href) => (
+                    <a class={styles.postVideo} href={href()}>
+                      <Icon name="film" size={14} />
+                      <span>
+                        <Marked
+                          text={video().title ?? video().video ?? "영상"}
+                          needle={props.query}
+                        />
+                      </span>
+                    </a>
+                  )}
+                </Show>
+              )}
+            </Show>
+          </div>
+        </Show>
+        <Show when={props.post.poll}>
+          {(poll) => (
+            <>
+              <ul class={styles.poll}>
+                <For each={poll().choices} keyed={false}>
+                  {(choice) => (
+                    <li style={{ "--part": pollShare(choice().percentage) }}>
+                      <span>
+                        <Marked text={choice().text} needle={props.query} />
+                      </span>
+                      <Show when={choice().percentage}>{(share) => <span>{share()}</span>}</Show>
+                    </li>
+                  )}
+                </For>
+              </ul>
+              <Show when={poll().total}>
+                {(total) => <p class={styles.pollTotal}>{total()}</p>}
+              </Show>
+            </>
+          )}
+        </Show>
+        <Show when={props.post.repost}>
+          {(repost) => (
+            <div class={styles.repost}>
+              <Show when={repost().authorName}>
+                {(author) => (
+                  <p class={styles.repostAuthor}>
+                    <Marked text={author()} needle={props.query} />
+                  </p>
+                )}
+              </Show>
+              <Show when={repost().body}>
+                <p class={styles.repostText}>
+                  <Marked text={repost().body} needle={props.query} />
+                </p>
+              </Show>
+              <Show when={repost().imageCount > 0}>
+                <div class={styles.postFacts}>
+                  <span class={styles.postChip}>
+                    <Icon name="capture" size={14} />
+                    이미지 {repost().imageCount}장
+                  </span>
+                </div>
+              </Show>
+            </div>
+          )}
+        </Show>
+      </div>
+    </li>
+  );
+}
+
+function PlaylistResults(props: {
+  playlists: LibraryPlaylist[];
+  total: number;
+  query: string;
+  searched: boolean;
+}) {
+  const empty = () => !props.searched && props.total === 0;
+  return (
+    <Show
+      when={props.playlists.length > 0}
+      fallback={
+        <Show
+          when={!empty()}
+          fallback={
+            <Empty icon="playlist" title="팔로우한 재생목록이 없어요">
+              채널 다운로드 조건에서 재생목록을 고르면 여기서 찾을 수 있어요.
+            </Empty>
+          }
+        >
+          <Empty icon="search" title="찾은 재생목록이 없어요">
+            다른 말로 찾거나 글자를 줄여 보세요.
+          </Empty>
+        </Show>
+      }
+    >
+      <p class={styles.summary}>
+        재생목록 {props.total}개
+        <Show when={props.total > props.playlists.length}>
+          {" "}
+          · 앞의 {props.playlists.length}개만 보여요. 검색어를 더 입력해 보세요.
+        </Show>
+      </p>
+      <ul class={styles.rows}>
+        <For each={props.playlists} keyed={(playlist) => playlist.id}>
+          {(playlist) => <PlaylistRow playlist={playlist()} query={props.query} />}
+        </For>
+      </ul>
+    </Show>
+  );
+}
+
+function PlaylistRow(props: { playlist: LibraryPlaylist; query: string }) {
+  const facts = () => {
+    const parts = [`영상 ${props.playlist.entryCount}개`];
+    if (props.playlist.unavailableCount > 0)
+      parts.push(`볼 수 없음 ${props.playlist.unavailableCount}개`);
+    if (props.playlist.removedCount > 0) parts.push(`빠짐 ${props.playlist.removedCount}개`);
+    if (props.playlist.observed) parts.push(`확인 ${formatDay(props.playlist.observed)}`);
+    return parts.join(" · ");
+  };
+  return (
+    <ResultRow
+      title={<Marked text={props.playlist.name} needle={props.query} />}
+      href={`#playlist/${props.playlist.id}`}
+      badge={
+        <>
+          <Icon name="playlist" size={13} />
+          {props.playlist.entryCount}개
+        </>
+      }
+    >
+      <Show when={props.playlist.publisherName}>
+        {(name) => (
+          <p class={styles.channel}>
+            <Avatar name={name()} size="sm" />
+            <span>
+              <Marked text={name()} needle={props.query} />
+            </span>
+          </p>
+        )}
+      </Show>
+      <p class={styles.meta}>{facts()}</p>
+      <Show when={props.playlist.matchedEntry}>
+        {(matched) => (
+          <p class={styles.matched}>
+            <Icon name="film" size={14} />
+            <span>
+              <Marked text={matched()} needle={props.query} />
+            </span>
+          </p>
+        )}
+      </Show>
+    </ResultRow>
+  );
+}
+
+/** Marks the parts of a text that match any query word, without regard to case. */
+function Marked(props: { text: string; needle: string }) {
+  const parts = () => {
+    const words = [...new Set(props.needle.trim().split(/\s+/).filter(Boolean))].slice(0, 8);
+    if (words.length === 0) return [{ text: props.text, match: false }];
+    const escaped = words
+      .sort((a, b) => b.length - a.length)
+      .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    return props.text
+      .split(new RegExp(`(${escaped.join("|")})`, "gi"))
+      .map((text, index) => ({ text, match: index % 2 === 1 }))
+      .filter((part) => part.text.length > 0);
+  };
+  return (
+    <For each={parts()} keyed={false}>
+      {(part) => (
+        <Show when={part().match} fallback={part().text}>
+          <mark class={styles.match}>{part().text}</mark>
+        </Show>
+      )}
+    </For>
   );
 }

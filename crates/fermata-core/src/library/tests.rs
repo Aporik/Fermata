@@ -374,3 +374,483 @@ fn lists_every_tag_once_ignoring_case_width_and_kana_script() {
     let folded: Vec<_> = found.iter().map(|tag| fold(tag)).collect();
     assert_eq!(folded, ["live", "piano", "から", "からおけ"]);
 }
+
+#[test]
+fn searches_posts_from_workspace_index_even_with_archive_gone() {
+    use crate::archive::{
+        Post,
+        post::{Audience, Choice, Image, Original, PollKind, PostAttachment, Run},
+    };
+
+    let mut fixture = library();
+    let moon = fixture
+        .archive
+        .catalog()
+        .channels
+        .values()
+        .find(|c| c.record.name == "달빛 작업실")
+        .unwrap()
+        .record
+        .id();
+    let local = fixture
+        .archive
+        .catalog()
+        .channels
+        .values()
+        .find(|c| c.record.name == "Local Files")
+        .unwrap()
+        .record
+        .id();
+    let t1: jiff::Timestamp = "2026-12-10T10:00:00Z".parse().unwrap();
+    let t2: jiff::Timestamp = "2026-12-12T10:00:00Z".parse().unwrap();
+
+    let mut older = Post::new(SourceId::youtube("UgpostOlder"), Audience::Public, t1);
+    older.published = Some(Published::Day {
+        on: date(2026, 12, 10),
+    });
+    older.body = vec![Run {
+        text: "오늘 밤 카라오케 방송 공지".into(),
+        bold: false,
+        italic: false,
+        link: None,
+    }];
+    older.attachments = vec![
+        PostAttachment::Image(Image {
+            url: "https://example.invalid/img1=s0".into(),
+            file: None,
+        }),
+        PostAttachment::Poll {
+            kind: PollKind::Text,
+            choices: vec![
+                Choice {
+                    text: "ショパン".into(),
+                    image: None,
+                    percentage: Some("60%".into()),
+                },
+                Choice {
+                    text: "ドビュッシー".into(),
+                    image: None,
+                    percentage: Some("40%".into()),
+                },
+            ],
+            total: Some("120 votes".into()),
+        },
+    ];
+    let _saved = fixture
+        .archive
+        .save_post(moon, &older, &[], &mut fixture.workspace)
+        .unwrap();
+    // Edit the post so it gets a history revision.
+    older.body[0].text = "오늘 밤 カラオケ 방송 공지 (시간 변경)".into();
+    older.observed = t2;
+    let _saved = fixture
+        .archive
+        .save_post(moon, &older, &[], &mut fixture.workspace)
+        .unwrap();
+
+    let mut members = Post::new(SourceId::youtube("UgpostMembers"), Audience::Members, t2);
+    members.published = Some(Published::Exact { at: t2 });
+    members.body = vec![Run {
+        text: "회원 전용 연습 노트".into(),
+        bold: false,
+        italic: false,
+        link: None,
+    }];
+    members.attachments = vec![
+        PostAttachment::Video {
+            video: Some("aaaaaaaaaaa".into()),
+            title: None,
+        },
+        PostAttachment::Repost(Original {
+            post: "Ugorig1".into(),
+            author: Some("UC0123456789abcdefghij_-".into()),
+            name: Some("Guest Studio".into()),
+            body: vec![Run {
+                text: "합동 공연 안내".into(),
+                bold: false,
+                italic: false,
+                link: None,
+            }],
+            attachments: vec![PostAttachment::Image(Image {
+                url: "https://example.invalid/repost=s0".into(),
+                file: None,
+            })],
+            published: None,
+        }),
+    ];
+    let _saved = fixture
+        .archive
+        .save_post(local, &members, &[], &mut fixture.workspace)
+        .unwrap();
+
+    // Remove the Archive root completely to prove search only uses Workspace SQLite.
+    let Fixture {
+        _dir,
+        root,
+        archive,
+        workspace,
+    } = fixture;
+    drop(archive);
+    fs::remove_dir_all(&root).unwrap();
+
+    let all = search(
+        &workspace,
+        &LibraryQuery {
+            text: String::new(),
+            filter: LibraryFilter::All,
+        },
+    )
+    .unwrap();
+    assert_eq!(all.post_count, 2);
+    // Newest first.
+    assert_eq!(all.posts[0].source.id, "UgpostMembers");
+    assert_eq!(all.posts[0].audience, PostAudience::Members);
+    assert!(!all.posts[0].edited);
+    assert_eq!(all.posts[0].video.as_ref().map(|v| v.playable), Some(true));
+    assert_eq!(all.posts[0].repost.as_ref().map(|r| r.image_count), Some(1));
+    assert_eq!(all.posts[1].source.id, "UgpostOlder");
+    assert!(all.posts[1].edited);
+    assert_eq!(all.posts[1].revision_count, 1);
+    assert_eq!(all.posts[1].image_count, 1);
+    assert_eq!(all.posts[1].poll.as_ref().map(|p| p.choices.len()), Some(2));
+
+    // Kana-folded body and poll search.
+    let by_kana = search(
+        &workspace,
+        &LibraryQuery {
+            text: "からおけ しょぱん".into(),
+            filter: LibraryFilter::All,
+        },
+    )
+    .unwrap();
+    assert_eq!(by_kana.post_count, 1);
+    assert_eq!(by_kana.posts[0].source.id, "UgpostOlder");
+
+    // Repost body and author match.
+    let by_repost = search(
+        &workspace,
+        &LibraryQuery {
+            text: "합동 guest".into(),
+            filter: LibraryFilter::All,
+        },
+    )
+    .unwrap();
+    assert_eq!(by_repost.post_count, 1);
+    assert_eq!(by_repost.posts[0].source.id, "UgpostMembers");
+
+    let by_video = search(
+        &workspace,
+        &LibraryQuery {
+            text: "겨울밤".into(),
+            filter: LibraryFilter::All,
+        },
+    )
+    .unwrap();
+    assert_eq!(by_video.posts[0].source.id, "UgpostMembers");
+
+    // Exact YouTube post ID match.
+    let by_id = search(
+        &workspace,
+        &LibraryQuery {
+            text: "UgpostOlder".into(),
+            filter: LibraryFilter::All,
+        },
+    )
+    .unwrap();
+    assert_eq!(by_id.post_count, 1);
+    assert_eq!(by_id.posts[0].source.id, "UgpostOlder");
+}
+
+#[test]
+fn reads_and_searches_followed_playlists_from_workspace_index_offline() {
+    use crate::archive::{
+        Playlist,
+        playlist::{Availability, Entry},
+    };
+
+    let mut fixture = library();
+    let t1: jiff::Timestamp = "2026-12-10T00:00:00Z".parse().unwrap();
+    let t2: jiff::Timestamp = "2026-12-12T00:00:00Z".parse().unwrap();
+    let t3: jiff::Timestamp = "2026-12-14T00:00:00Z".parse().unwrap();
+
+    let mut winter = Playlist::new(SourceId::youtube("PLwinter0001"), "겨울 선곡 모음");
+    winter.publisher = Some("UC0123456789abcdefghij_-".into());
+    winter
+        .complete_read(
+            vec![
+                (
+                    0,
+                    Entry {
+                        video: "aaaaaaaaaaa".into(),
+                        title: Some("겨울밤 라이브".into()),
+                        uploader: Some("UC0123456789abcdefghij_-".into()),
+                        availability: Availability::Available,
+                    },
+                ),
+                (
+                    1,
+                    Entry {
+                        video: "gonevideo01".into(),
+                        title: Some("비공개 전환된 연습곡".into()),
+                        uploader: Some("UCotherchannel0000000001".into()),
+                        availability: Availability::Available,
+                    },
+                ),
+                (
+                    2,
+                    Entry {
+                        video: "removed0001".into(),
+                        title: Some("초기 목록에서 빠진 곡".into()),
+                        uploader: None,
+                        availability: Availability::Available,
+                    },
+                ),
+                (
+                    3,
+                    Entry {
+                        video: "bbbbbbbbbbb".into(),
+                        title: Some("Piano Practice".into()),
+                        uploader: Some("UC0123456789abcdefghij_-".into()),
+                        availability: Availability::Available,
+                    },
+                ),
+            ],
+            t1,
+        )
+        .unwrap();
+    // Second read: removed0001 leaves, gonevideo01 becomes unavailable (keeps title), aaaaaaaaaaa appears twice.
+    winter
+        .complete_read(
+            vec![
+                (
+                    0,
+                    Entry {
+                        video: "bbbbbbbbbbb".into(),
+                        title: Some("Piano Practice".into()),
+                        uploader: Some("UC0123456789abcdefghij_-".into()),
+                        availability: Availability::Available,
+                    },
+                ),
+                (
+                    1,
+                    Entry {
+                        video: "gonevideo01".into(),
+                        title: None,
+                        uploader: None,
+                        availability: Availability::Unavailable,
+                    },
+                ),
+                (
+                    2,
+                    Entry {
+                        video: "aaaaaaaaaaa".into(),
+                        title: Some("겨울밤 라이브".into()),
+                        uploader: Some("UC0123456789abcdefghij_-".into()),
+                        availability: Availability::Available,
+                    },
+                ),
+                (
+                    3,
+                    Entry {
+                        video: "aaaaaaaaaaa".into(),
+                        title: Some("겨울밤 라이브".into()),
+                        uploader: Some("UC0123456789abcdefghij_-".into()),
+                        availability: Availability::Available,
+                    },
+                ),
+            ],
+            t2,
+        )
+        .unwrap();
+    // Third read: second occurrence of aaaaaaaaaaa leaves (more recent removal than removed0001).
+    winter
+        .complete_read(
+            vec![
+                (
+                    0,
+                    Entry {
+                        video: "bbbbbbbbbbb".into(),
+                        title: Some("Piano Practice".into()),
+                        uploader: Some("UC0123456789abcdefghij_-".into()),
+                        availability: Availability::Available,
+                    },
+                ),
+                (
+                    1,
+                    Entry {
+                        video: "gonevideo01".into(),
+                        title: None,
+                        uploader: None,
+                        availability: Availability::Unavailable,
+                    },
+                ),
+                (
+                    2,
+                    Entry {
+                        video: "aaaaaaaaaaa".into(),
+                        title: Some("겨울밤 라이브".into()),
+                        uploader: Some("UC0123456789abcdefghij_-".into()),
+                        availability: Availability::Available,
+                    },
+                ),
+            ],
+            t3,
+        )
+        .unwrap();
+    let winter_id = winter.id();
+    let _saved = fixture
+        .archive
+        .save_playlist(&winter, &mut fixture.workspace)
+        .unwrap();
+
+    let mut acoustic = Playlist::new(SourceId::youtube("PLacoustic01"), "Acoustic Sessions");
+    acoustic
+        .complete_read(
+            vec![(
+                0,
+                Entry {
+                    video: "untracked01".into(),
+                    title: Some("カラオケ 練習".into()),
+                    uploader: None,
+                    availability: Availability::Available,
+                },
+            )],
+            t3,
+        )
+        .unwrap();
+    let _saved = fixture
+        .archive
+        .save_playlist(&acoustic, &mut fixture.workspace)
+        .unwrap();
+
+    // Delete Archive directory to verify Workspace-index-only reads.
+    let Fixture {
+        _dir,
+        root,
+        archive,
+        workspace,
+    } = fixture;
+    drop(archive);
+    fs::remove_dir_all(&root).unwrap();
+
+    // List playlists sorted by name.
+    let listed = playlists(&workspace).unwrap();
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0].name, "Acoustic Sessions");
+    assert_eq!(listed[1].name, "겨울 선곡 모음");
+    assert_eq!(listed[1].publisher_name.as_deref(), Some("달빛 작업실"));
+    assert_eq!(listed[1].entry_count, 3);
+    assert_eq!(listed[1].available_count, 2);
+    assert_eq!(listed[1].unavailable_count, 1);
+    assert_eq!(listed[1].removed_count, 2);
+    // Cover picks first entry with saved media or thumbnail (bbbbbbbbbbb is metadataOnly without thumbnail, so aaaaaaaaaaa wins).
+    assert_eq!(
+        listed[1].cover_item.as_ref().map(|i| i.title.as_str()),
+        Some("겨울밤 라이브")
+    );
+
+    // Detail preserves saved order, last seen unavailable title, and removed entries newest-seen first.
+    let detail = playlist(&workspace, winter_id).unwrap().unwrap();
+    assert_eq!(
+        detail
+            .entries
+            .iter()
+            .map(|e| (
+                e.video.as_str(),
+                e.availability,
+                e.title.as_deref(),
+                e.item.is_some()
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (
+                "bbbbbbbbbbb",
+                PlaylistAvailability::Available,
+                Some("Piano Practice"),
+                true
+            ),
+            (
+                "gonevideo01",
+                PlaylistAvailability::Unavailable,
+                Some("비공개 전환된 연습곡"),
+                false
+            ),
+            (
+                "aaaaaaaaaaa",
+                PlaylistAvailability::Available,
+                Some("겨울밤 라이브"),
+                true
+            ),
+        ]
+    );
+    assert_eq!(
+        detail
+            .removed
+            .iter()
+            .map(|r| (r.video.as_str(), r.occurrence, r.seen, r.item.is_some()))
+            .collect::<Vec<_>>(),
+        [("aaaaaaaaaaa", 2, t2, true), ("removed0001", 1, t1, false),]
+    );
+    assert!(
+        playlist(
+            &workspace,
+            Playlist::new(SourceId::youtube("PLmissing"), "x").id()
+        )
+        .unwrap()
+        .is_none()
+    );
+
+    // Search playlists by name, entry title (with kana folding), removed entry, and playlist ID.
+    let by_name = search(
+        &workspace,
+        &LibraryQuery {
+            text: "겨울".into(),
+            filter: LibraryFilter::All,
+        },
+    )
+    .unwrap();
+    assert_eq!(by_name.playlist_count, 1);
+    assert_eq!(by_name.playlists[0].id, winter_id);
+    assert_eq!(by_name.playlists[0].matched_entry, None);
+
+    let by_entry = search(
+        &workspace,
+        &LibraryQuery {
+            text: "からおけ".into(),
+            filter: LibraryFilter::All,
+        },
+    )
+    .unwrap();
+    assert_eq!(by_entry.playlist_count, 1);
+    assert_eq!(by_entry.playlists[0].name, "Acoustic Sessions");
+    assert_eq!(
+        by_entry.playlists[0].matched_entry.as_deref(),
+        Some("カラオケ 練習")
+    );
+
+    let by_removed = search(
+        &workspace,
+        &LibraryQuery {
+            text: "초기".into(),
+            filter: LibraryFilter::All,
+        },
+    )
+    .unwrap();
+    assert_eq!(by_removed.playlist_count, 1);
+    assert_eq!(by_removed.playlists[0].id, winter_id);
+    assert_eq!(
+        by_removed.playlists[0].matched_entry.as_deref(),
+        Some("초기 목록에서 빠진 곡")
+    );
+
+    let by_id = search(
+        &workspace,
+        &LibraryQuery {
+            text: "PLwinter0001".into(),
+            filter: LibraryFilter::All,
+        },
+    )
+    .unwrap();
+    assert_eq!(by_id.playlist_count, 1);
+    assert_eq!(by_id.playlists[0].id, winter_id);
+}

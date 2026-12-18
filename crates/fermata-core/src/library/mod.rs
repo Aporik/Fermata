@@ -1,5 +1,8 @@
-//! Finds items across every channel. Reads only the Workspace, so it works offline.
+//! Finds items, posts, and followed playlists across every channel. Reads only the Workspace, so
+//! it works offline.
 
+mod playlists;
+mod posts;
 #[cfg(test)]
 mod tests;
 
@@ -8,9 +11,20 @@ use std::collections::{BTreeMap, HashMap};
 use icu_normalizer::ComposingNormalizerBorrowed;
 use serde::{Deserialize, Serialize};
 
-use crate::archive::{ChannelEntry, ChannelId, ItemEntry, ItemId, Published, SourceId, order};
+use crate::archive::{
+    ChannelEntry, ChannelId, ItemEntry, ItemId, Provider, Published, SourceId, order,
+};
 use crate::channels::local_thumbnail_file;
 use crate::index::{self, Workspace};
+
+pub use playlists::{
+    LibraryPlaylist, PlaylistAvailability, PlaylistDetail, PlaylistItemEntry, PlaylistRemovedEntry,
+    playlist, playlists,
+};
+pub use posts::{
+    LibraryPost, LibraryPostPoll, LibraryPostPollChoice, LibraryPostRepost, LibraryPostVideo,
+    PostAudience,
+};
 
 /// The most items one search returns. The counts still cover every match.
 pub const LIMIT: usize = 200;
@@ -47,6 +61,16 @@ pub struct LibraryResults {
     pub items: Vec<LibraryItem>,
     /// Matches of the text under each filter, before the limit.
     pub counts: LibraryCounts,
+    /// Posts whose body or attachments match come first, then channel-name matches, newest first.
+    /// At most [`LIMIT`].
+    pub posts: Vec<LibraryPost>,
+    /// Total matching posts, before the limit.
+    pub post_count: u32,
+    /// Followed playlists whose names match come first, then publisher and entry matches.
+    /// At most [`LIMIT`].
+    pub playlists: Vec<LibraryPlaylist>,
+    /// Total matching followed playlists, before the limit.
+    pub playlist_count: u32,
 }
 
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
@@ -86,11 +110,19 @@ pub enum MediaState {
 }
 
 impl MediaState {
-    fn of(entry: &ItemEntry) -> Self {
+    pub(super) fn of(entry: &ItemEntry) -> Self {
         match entry.record.representative() {
             None => Self::MetadataOnly,
             Some(version) if entry.missing.contains(&version.id) => Self::FileMissing,
             Some(_) => Self::Saved,
+        }
+    }
+
+    fn rank(self) -> u8 {
+        match self {
+            Self::Saved => 2,
+            Self::FileMissing => 1,
+            Self::MetadataOnly => 0,
         }
     }
 }
@@ -117,6 +149,8 @@ struct Group<'a> {
 pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<LibraryResults> {
     let channels = workspace.channels()?;
     let items = workspace.items()?;
+    let posts_index = workspace.posts()?;
+    let playlists_index = workspace.playlists()?;
     let tags: HashMap<ItemId, Vec<String>> = (workspace.tags()?.into_iter())
         .map(|(item, tags)| (item, tags.iter().map(|tag| fold(tag)).collect()))
         .collect();
@@ -135,6 +169,8 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
         .iter()
         .map(|(&id, entry)| (id, fold(&entry.record.name)))
         .collect();
+    let by_channel = youtube_channels(&channels);
+    let by_video = youtube_items(&channels, &items);
     let mut counts = LibraryCounts::default();
     let mut matches: BTreeMap<Group, Vec<&ItemEntry>> = BTreeMap::new();
     for entry in items.values() {
@@ -186,9 +222,30 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
             break;
         }
     }
+    let (found_posts, post_count) = posts::search_posts(
+        &channels,
+        &names,
+        &by_channel,
+        &by_video,
+        &posts_index,
+        &words,
+        video,
+    );
+    let (found_playlists, playlist_count) = playlists::search_playlists(
+        &channels,
+        &by_channel,
+        &by_video,
+        &playlists_index,
+        &words,
+        video,
+    );
     Ok(LibraryResults {
         items: found,
         counts,
+        posts: found_posts,
+        post_count,
+        playlists: found_playlists,
+        playlist_count,
     })
 }
 
@@ -239,7 +296,51 @@ pub fn tags(workspace: &Workspace) -> index::Result<Vec<String>> {
     Ok(found.into_values().collect())
 }
 
-fn library_item(entry: &ItemEntry, owner: ChannelId, channel_name: &str) -> LibraryItem {
+pub(super) fn youtube_channels(
+    channels: &BTreeMap<ChannelId, ChannelEntry>,
+) -> HashMap<&str, (ChannelId, &str)> {
+    let mut found = HashMap::new();
+    for (&id, entry) in channels {
+        for source in entry.record.sources() {
+            if source.provider == Provider::Youtube {
+                found
+                    .entry(source.id.as_str())
+                    .or_insert((id, entry.record.name.as_str()));
+            }
+        }
+    }
+    found
+}
+
+/// Maps each YouTube video ID to the best indexed item (preferring saved media, then lowest ID).
+pub(super) fn youtube_items<'a>(
+    channels: &BTreeMap<ChannelId, ChannelEntry>,
+    items: &'a BTreeMap<ItemId, ItemEntry>,
+) -> HashMap<&'a str, &'a ItemEntry> {
+    let mut found: HashMap<&'a str, &'a ItemEntry> = HashMap::new();
+    for entry in items.values() {
+        if !channels.contains_key(&entry.owner) {
+            continue;
+        }
+        let Some(source) = entry.record.source() else {
+            continue;
+        };
+        if source.provider != Provider::Youtube {
+            continue;
+        }
+        found
+            .entry(source.id.as_str())
+            .and_modify(|current| {
+                if MediaState::of(entry).rank() > MediaState::of(current).rank() {
+                    *current = entry;
+                }
+            })
+            .or_insert(entry);
+    }
+    found
+}
+
+pub(super) fn library_item(entry: &ItemEntry, owner: ChannelId, channel_name: &str) -> LibraryItem {
     LibraryItem {
         id: entry.record.id(),
         title: entry.record.title.clone(),
