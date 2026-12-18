@@ -45,7 +45,7 @@ macro_rules! permanent_ids {
     )*};
 }
 
-permanent_ids! { ArchiveId ChannelId ItemId VersionId ClipId CollectionId }
+permanent_ids! { ArchiveId ChannelId ItemId PlaylistId PostId VersionId ClipId CollectionId }
 
 /// Identity assigned by a provider. Used for deduplication, never as a Fermata ID.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -769,6 +769,12 @@ pub enum RecordError {
     Versions,
     #[error("attachment names are invalid or repeated, or chat details are on a non-chat file")]
     Attachments,
+    #[error("a post has an empty ID, an invalid image name, an invalid poll, or a nested repost")]
+    Post,
+    #[error(
+        "a playlist has an empty ID, a repeated or empty entry, or a removal after its last read"
+    )]
+    Playlist,
     #[error("a download is invalid, repeated, or names no version")]
     Downloads,
     #[error("a tag is blank, padded, or repeated, or a clip is repeated or has no length")]

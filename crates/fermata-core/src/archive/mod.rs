@@ -22,6 +22,8 @@
 //! [`trash`] deletions, and [`Archive::delete_collection`] delete files.
 
 pub mod order;
+mod playlist;
+mod post;
 mod record;
 mod scan;
 mod staging;
@@ -40,11 +42,13 @@ use uuid::Uuid;
 use crate::MediaKind;
 use crate::index::{self, Workspace};
 
+pub use playlist::{Availability, Entry, Playlist, Removed};
+pub use post::{Audience, Choice, Link, Original, Post, PostAttachment, Run, image_name};
 pub(crate) use record::upgrade_item;
 pub use record::{
     ArchiveId, Attachment, AttachmentKind, Channel, ChannelId, ChatMode, ChatSource, ChatView,
     ClipId, Clock, CollectionId, DefectKind, Download, Gap, ImportedFile, Item, ItemId, Live,
-    Origin, Placement, Provider, Published, Reason, RecordError, SourceId, Span, Tab, TabOrder,
+    Origin, Placement, PlaylistId, PostId, Provider, Published, Reason, RecordError, SourceId, Span, Tab, TabOrder,
     TimeUnit, Trashed, Version, VersionId,
 };
 use record::{FolderRecord, Marker, Record, parse, serialize};
