@@ -1,5 +1,5 @@
 name: Checkout paths
-description: Keeps development data on the runner's temporary drive and outputs this checkout's Cargo targets.
+description: Keeps development data on the workspace drive and outputs this checkout's Cargo targets relative to the workspace, as rust-cache expects.
 outputs:
   target:
     description: The target that `run.mjs cargo` builds into.
@@ -16,6 +16,11 @@ runs:
       run: |
         echo "FERMATA_DEV_HOME=$RUNNER_TEMP" >> "$GITHUB_ENV"
         FERMATA_DEV_HOME=$RUNNER_TEMP node tools/dev/run.mjs paths | node -e '
+          const { isAbsolute, relative } = require("node:path");
           const paths = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
-          console.log(`target=${paths.CARGO_TARGET_DIR}\ncore-target=${paths.coreTarget}`);
+          for (const [name, path] of [["target", paths.CARGO_TARGET_DIR], ["core-target", paths.coreTarget]]) {
+            const inside = relative(".", path);
+            if (isAbsolute(inside)) throw new Error(`${path} is on another drive than the workspace`);
+            console.log(`${name}=${inside}`);
+          }
         ' >> "$GITHUB_OUTPUT"
