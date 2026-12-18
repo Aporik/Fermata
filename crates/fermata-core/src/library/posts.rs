@@ -1,12 +1,11 @@
 //! Searches community posts from the Workspace index only.
 
-use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
 
 use serde::Serialize;
 
 use crate::archive::{
-    ChannelEntry, ChannelId, ItemEntry, ItemId, PostEntry, PostId, Published, SourceId, TimeUnit,
+    ChannelEntry, ChannelId, ItemEntry, ItemId, PostEntry, PostId, Published, SourceId,
     post::{Audience, Link, Original, PostAttachment, Run},
 };
 
@@ -88,12 +87,12 @@ pub(super) fn search_posts(
     channel_names: &HashMap<ChannelId, String>,
     youtube_channels: &HashMap<&str, (ChannelId, &str)>,
     youtube_items: &HashMap<&str, &ItemEntry>,
-    posts: &BTreeMap<PostId, PostEntry>,
+    posts: &[PostEntry],
     words: &[&str],
     raw_id: &str,
 ) -> (Vec<LibraryPost>, u32) {
     let mut matched = Vec::new();
-    for entry in posts.values() {
+    for entry in posts {
         let (Some(channel), Some(folded_channel)) =
             (channels.get(&entry.owner), channel_names.get(&entry.owner))
         else {
@@ -113,19 +112,9 @@ pub(super) fn search_posts(
         {
             continue;
         }
-        let published = published_estimate(entry.record.published.as_ref());
-        matched.push((
-            (
-                !by_content,
-                Reverse(published),
-                folded_channel.as_str(),
-                channel.record.name.as_str(),
-                entry.record.id(),
-            ),
-            entry,
-            channel.record.name.as_str(),
-        ));
+        matched.push((!by_content, entry, channel.record.name.as_str()));
     }
+    // Stable grouping preserves the Workspace chronology within each match class.
     let total = u32::try_from(matched.len()).unwrap_or(u32::MAX);
     matched.sort_by_key(|(a, _, _)| *a);
     let found = matched
@@ -320,38 +309,4 @@ fn post_has_id(entry: &PostEntry, raw_id: &str) -> bool {
     entry.record.source().id == raw_id
         || runs_have_id(&entry.record.body, raw_id)
         || attachments_have_id(&entry.record.attachments, raw_id)
-}
-
-fn published_estimate(published: Option<&Published>) -> Option<i128> {
-    const SECOND: i128 = 1_000_000_000;
-    const DAY: i128 = 86_400 * SECOND;
-    match published? {
-        Published::Exact { at } => Some(at.as_nanosecond()),
-        Published::Day { on } => {
-            let epoch = jiff::civil::date(1970, 1, 1);
-            let low = i128::from(epoch.until((jiff::Unit::Day, *on)).ok()?.get_days()) * DAY;
-            Some(low + (DAY - 1) / 2)
-        }
-        Published::Approximate {
-            ago,
-            unit,
-            observed,
-        } => {
-            let end = observed.as_nanosecond();
-            let n = i128::from(*ago);
-            let (short, long) = match unit {
-                TimeUnit::Second => (SECOND, SECOND),
-                TimeUnit::Minute => (60 * SECOND, 60 * SECOND),
-                TimeUnit::Hour => (3600 * SECOND, 3600 * SECOND),
-                TimeUnit::Day => (DAY, DAY),
-                TimeUnit::Week => (7 * DAY, 7 * DAY),
-                TimeUnit::Month => (28 * DAY, 31 * DAY),
-                TimeUnit::Year => (365 * DAY, 366 * DAY),
-                TimeUnit::Unknown => return None,
-            };
-            let low = end - (n + 1) * long;
-            let high = end - n * short;
-            Some((low + high) / 2)
-        }
-    }
 }

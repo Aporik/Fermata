@@ -18,12 +18,27 @@ pub(super) fn rebuild(tx: &Transaction, catalog: &Catalog) -> Result<()> {
 }
 
 impl Workspace {
-    pub fn posts(&self) -> Result<BTreeMap<PostId, PostEntry>> {
+    pub(crate) fn post_map(&self) -> Result<BTreeMap<PostId, PostEntry>> {
+        Ok(self
+            .load_posts()?
+            .into_iter()
+            .map(|entry| (entry.record.id(), entry))
+            .collect())
+    }
+
+    /// All indexed posts in the same order as the channel tab.
+    pub fn posts(&self) -> Result<Vec<PostEntry>> {
+        let mut entries = self.load_posts()?;
+        crate::archive::order::sort_posts_newest_first(&mut entries);
+        Ok(entries)
+    }
+
+    fn load_posts(&self) -> Result<Vec<PostEntry>> {
         let mut statement = self
             .db
             .prepare("SELECT owner, folder, record, history, missing FROM posts")?;
         let mut rows = statement.query([])?;
-        let mut entries = BTreeMap::new();
+        let mut entries = Vec::new();
         while let Some(row) = rows.next()? {
             let entry = PostEntry {
                 owner: row.get::<_, String>(0)?.parse()?,
@@ -32,7 +47,7 @@ impl Workspace {
                 history: serde_json::from_str(&row.get::<_, String>(3)?)?,
                 missing: serde_json::from_str(&row.get::<_, String>(4)?)?,
             };
-            entries.insert(entry.record.id(), entry);
+            entries.push(entry);
         }
         Ok(entries)
     }

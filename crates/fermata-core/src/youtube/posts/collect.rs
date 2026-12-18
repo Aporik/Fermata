@@ -18,7 +18,7 @@ use super::convert::{
 use super::http::{ImageError, ImageFetcher};
 use super::images::record_initial_image_failure;
 use crate::archive::post::{
-    Audience, Post as ArchivePost, PostAttachment, Run as ArchiveRun, image_name,
+    Audience, FirstRead, Post as ArchivePost, PostAttachment, Run as ArchiveRun, image_name,
 };
 use crate::archive::{self, Archive, ChannelId, SourceId};
 use crate::index::Workspace;
@@ -89,10 +89,21 @@ pub struct PageOutcome {
 pub struct PageScan {
     owner: ChannelId,
     source: SourceId,
+    read: Option<Listing>,
     all_pages: bool,
     token: Option<String>,
     seen_tokens: HashSet<String>,
     done: bool,
+}
+
+/// The read's identity and where its next page starts. It advances only once a page is saved
+/// whole, so a page retried after an error keeps its positions and neighbors.
+#[derive(Clone, Debug)]
+struct Listing {
+    started: Timestamp,
+    id: uuid::Uuid,
+    next: u64,
+    last: Option<String>,
 }
 
 impl PageScan {
@@ -100,6 +111,7 @@ impl PageScan {
         Self {
             owner,
             source,
+            read: None,
             all_pages: false,
             token: None,
             seen_tokens: HashSet::new(),
@@ -109,12 +121,8 @@ impl PageScan {
 
     pub fn all_pages(owner: ChannelId, source: SourceId) -> Self {
         Self {
-            owner,
-            source,
             all_pages: true,
-            token: None,
-            seen_tokens: HashSet::new(),
-            done: false,
+            ..Self::first_page(owner, source)
         }
     }
 
@@ -156,18 +164,36 @@ impl PageScan {
         }
         .map_err(CollectError::Response)?;
 
+        let listing = self.read.get_or_insert_with(|| Listing {
+            started: seen,
+            id: uuid::Uuid::new_v4(),
+            next: 0,
+            last: None,
+        });
         let mut outcome = PageOutcome {
             observed: page.posts.len(),
             ..PageOutcome::default()
         };
         let mut stopped_early = false;
-        for post in &page.posts {
+        for (index, post) in page.posts.iter().enumerate() {
             if stop() {
                 stopped_early = true;
                 break;
             }
+            let above = match index.checked_sub(1) {
+                Some(previous) => Some(&page.posts[previous].id),
+                None => listing.last.as_ref(),
+            };
+            let read = FirstRead {
+                started: listing.started,
+                id: listing.id,
+                position: listing.next + index as u64,
+                after: above
+                    .filter(|above| !above.is_empty() && **above != post.id)
+                    .cloned(),
+            };
             let saved = save_observed_post(
-                self.owner, post, seen, images, archive, workspace, backoff, stop,
+                self.owner, post, seen, read, images, archive, workspace, backoff, stop,
             )?;
             match saved.kind {
                 PostChange::Created => outcome.created += 1,
@@ -183,7 +209,6 @@ impl PageScan {
             outcome.has_more = true;
             return Ok(outcome);
         }
-
         if !self.all_pages {
             self.done = true;
         } else if let Some(next_token) = page.next {
@@ -193,6 +218,10 @@ impl PageScan {
             self.token = Some(next_token);
         } else {
             self.done = true;
+        }
+        listing.next += page.posts.len() as u64;
+        if let Some(post) = page.posts.last() {
+            listing.last = Some(post.id.clone());
         }
         outcome.has_more = !self.done;
         Ok(outcome)
@@ -217,10 +246,11 @@ pub struct SavedPost {
 /// Compares `observed` with any saved record, saves it via [`Archive::save_post`], fetches any
 /// new images outside locks, and records pending image retry jobs under the `Retries` row.
 #[expect(clippy::too_many_arguments, reason = "one per lock and collaborator")]
-pub fn save_observed_post(
+fn save_observed_post(
     owner: ChannelId,
     observed: &Post,
     seen: Timestamp,
+    read: FirstRead,
     images: &mut impl ImageFetcher,
     archive: &Mutex<Archive>,
     workspace: &Mutex<Workspace>,
@@ -238,6 +268,7 @@ pub fn save_observed_post(
             &source,
             observed,
             seen,
+            read,
         )?;
         match plan {
             Plan::Skip => {
@@ -259,7 +290,7 @@ pub fn save_observed_post(
                 old_attachments,
                 to_fetch,
             } => PlannedWork::UrlOnlyImageChange {
-                candidate,
+                candidate: Box::new(candidate),
                 old_attachments,
                 to_fetch,
             },
@@ -298,7 +329,7 @@ pub fn save_observed_post(
             to_fetch,
         } => save_url_only_image_change(
             owner,
-            candidate,
+            *candidate,
             &old_attachments,
             &to_fetch,
             seen,
@@ -528,7 +559,7 @@ enum Plan {
 
 enum PlannedWork {
     UrlOnlyImageChange {
-        candidate: ArchivePost,
+        candidate: Box<ArchivePost>,
         old_attachments: Vec<PostAttachment>,
         to_fetch: Vec<(String, String)>,
     },
@@ -547,6 +578,7 @@ fn plan_save(
     source: &SourceId,
     observed: &Post,
     seen: Timestamp,
+    read: FirstRead,
 ) -> Result<Plan, CollectError> {
     let catalog = archive.catalog();
     let existing = match catalog.post_by_source(source) {
@@ -568,7 +600,7 @@ fn plan_save(
 
     let (candidate, is_new, changed, url_only_image_change) = match existing {
         None => {
-            let mut post = ArchivePost::new(source.clone(), audience, seen);
+            let mut post = ArchivePost::from_read(source.clone(), audience, seen, read);
             post.body = body;
             post.attachments = attachments;
             post.published.clone_from(&observed.published);

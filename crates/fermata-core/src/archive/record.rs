@@ -769,7 +769,9 @@ pub enum RecordError {
     Versions,
     #[error("attachment names are invalid or repeated, or chat details are on a non-chat file")]
     Attachments,
-    #[error("a post has an empty ID, an invalid image name, an invalid poll, or a nested repost")]
+    #[error(
+        "a post has an inconsistent format, an empty ID, an invalid image name, an invalid poll, or a nested repost"
+    )]
     Post,
     #[error(
         "a playlist has an empty ID, a repeated or empty entry, or a removal after its last read"

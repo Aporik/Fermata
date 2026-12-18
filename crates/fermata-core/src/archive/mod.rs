@@ -292,7 +292,7 @@ impl Archive {
             catalog: Catalog::indexed(
                 workspace.channels()?,
                 workspace.items()?,
-                workspace.posts()?,
+                workspace.post_map()?,
                 workspace.playlists()?,
                 workspace.user_work()?,
                 workspace.collections()?,

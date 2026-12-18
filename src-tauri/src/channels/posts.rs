@@ -3,9 +3,8 @@
 use std::fs;
 
 use fermata_core::archive::post::{Audience, Link, PollKind, PostAttachment, Run};
-use fermata_core::archive::{ChannelId, Post, PostEntry, PostId, Published, TimeUnit};
+use fermata_core::archive::{ChannelId, Post, PostEntry, PostId, Published};
 use fermata_core::channels::detect_image_mime;
-use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::State;
@@ -187,46 +186,6 @@ fn post(entry: &PostEntry) -> PostDto {
     }
 }
 
-/// When the post appeared, as well as its date says, else when Fermata first saw it. A relative
-/// date counts down to its unit, so posts that one read found in the same unit tie even when
-/// later pages of the read came a minute later.
-fn appeared(post: &Post) -> Timestamp {
-    let estimate = match &post.published {
-        Some(Published::Exact { at }) => Some(*at),
-        Some(Published::Day { on }) => jiff::tz::TimeZone::UTC
-            .to_timestamp(on.to_datetime(jiff::civil::Time::midnight()))
-            .ok(),
-        Some(Published::Approximate {
-            ago,
-            unit,
-            observed,
-        }) => {
-            let seconds = match unit {
-                TimeUnit::Second => 1,
-                TimeUnit::Minute => 60,
-                TimeUnit::Hour => 3_600,
-                TimeUnit::Day => 86_400,
-                TimeUnit::Week => 604_800,
-                TimeUnit::Month => 2_629_746,
-                TimeUnit::Year => 31_556_952,
-                TimeUnit::Unknown => 0,
-            };
-            observed
-                .checked_sub(SignedDuration::from_secs(i64::from(*ago) * seconds))
-                .ok()
-                .and_then(|estimate| {
-                    let second = estimate.as_second();
-                    Timestamp::from_second(second - second.rem_euclid(seconds.max(1))).ok()
-                })
-        }
-        None => None,
-    };
-    estimate.unwrap_or(post.discovered)
-}
-
-/// The channel's saved posts, newest first. Posts at the same estimated time follow the order
-/// Fermata first saw them, so a later page of one read comes after an earlier one. Posts on one
-/// page share that time, and their order among themselves is arbitrary.
 fn channel_posts_of(library: &Library, channel: ChannelId) -> Vec<PostDto> {
     let archive = lock(&library.archive);
     let mut entries: Vec<&PostEntry> = archive
@@ -235,11 +194,7 @@ fn channel_posts_of(library: &Library, channel: ChannelId) -> Vec<PostDto> {
         .values()
         .filter(|entry| entry.owner == channel)
         .collect();
-    entries.sort_by(|a, b| {
-        appeared(&b.record)
-            .cmp(&appeared(&a.record))
-            .then(a.record.discovered.cmp(&b.record.discovered))
-    });
+    fermata_core::archive::order::sort_posts_newest_first(&mut entries);
     entries.into_iter().map(post).collect()
 }
 
@@ -332,7 +287,8 @@ pub(super) fn image(library: &Library, path: &str) -> Option<(Vec<u8>, &'static 
 #[cfg(test)]
 mod tests {
     use fermata_core::archive::post::Image;
-    use fermata_core::archive::{SourceId, image_name};
+    use fermata_core::archive::{SourceId, TimeUnit, image_name};
+    use jiff::{SignedDuration, Timestamp};
 
     use super::*;
     use crate::channels::tests::{open, registered};
@@ -402,32 +358,6 @@ mod tests {
         ] {
             assert!(image(&library, &invalid).is_none(), "{invalid}");
         }
-    }
-
-    #[test]
-    fn a_later_page_in_the_same_relative_unit_comes_after() {
-        let dir = tempfile::tempdir().unwrap();
-        let library = open(&dir);
-        let channel = registered(&library).id;
-        let first: Timestamp = "2026-12-01T00:00:00Z".parse().unwrap();
-        let second = first + SignedDuration::from_secs(45);
-        let mut ids = Vec::new();
-        {
-            let mut archive = lock(&library.archive);
-            let mut workspace = lock(&library.workspace);
-            for (source, read) in [("later-page", second), ("first-page", first)] {
-                let mut post = Post::new(SourceId::youtube(source), Audience::Public, read);
-                post.published = approximate(1, TimeUnit::Month, read);
-                ids.push(post.id());
-                let _saved = archive
-                    .save_post(channel, &post, &[], &mut workspace)
-                    .unwrap();
-            }
-        }
-        ids.reverse();
-
-        let posts = channel_posts_of(&library, channel);
-        assert_eq!(posts.iter().map(|post| post.id).collect::<Vec<_>>(), ids);
     }
 
     #[test]

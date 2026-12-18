@@ -3,16 +3,30 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::record::{
-    FolderRecord, Format, PostId, Published, Record, RecordError, SourceId, TimeUnit,
-};
+use super::record::{FolderRecord, PostId, Published, Record, RecordError, SourceId, TimeUnit};
+
+const LEGACY: u32 = 1;
+const WITH_FIRST_READ: u32 = 2;
+
+/// Where the Posts tab read that discovered this post listed it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FirstRead {
+    pub started: Timestamp,
+    pub id: uuid::Uuid,
+    /// Zero-based index in the read's listing across all its pages.
+    pub position: u64,
+    /// The YouTube post ID listed directly above, absent for the read's first post.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+}
 
 /// Contents of `post.json`: the latest revision of a community post. An edit keeps the replaced
 /// `post.json` verbatim in `history/`, while a change that is no edit replaces it in place.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Post {
-    format: Format,
+    format: u32,
     id: PostId,
     source: SourceId,
     pub audience: Audience,
@@ -22,6 +36,8 @@ pub struct Post {
     pub attachments: Vec<PostAttachment>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub published: Option<Published>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) first_read: Option<FirstRead>,
     /// The first observation of the post.
     pub discovered: Timestamp,
     /// When this revision was read.
@@ -31,7 +47,8 @@ pub struct Post {
 impl Post {
     pub fn new(source: SourceId, audience: Audience, observed: Timestamp) -> Self {
         Self {
-            format: Format,
+            format: LEGACY,
+            first_read: None,
             id: PostId::generate(),
             source,
             audience,
@@ -40,6 +57,19 @@ impl Post {
             published: None,
             discovered: observed,
             observed,
+        }
+    }
+
+    pub(crate) fn from_read(
+        source: SourceId,
+        audience: Audience,
+        observed: Timestamp,
+        read: FirstRead,
+    ) -> Self {
+        Self {
+            format: WITH_FIRST_READ,
+            first_read: Some(read),
+            ..Self::new(source, audience, observed)
         }
     }
 
@@ -257,6 +287,8 @@ impl Post {
     /// Carry forward saved observations and report whether this is an edit.
     pub(crate) fn merge(&mut self, old: &Self) -> bool {
         self.discovered = old.discovered;
+        self.format = old.format;
+        self.first_read.clone_from(&old.first_read);
         let saved = images(&old.attachments)
             .into_iter()
             .filter_map(|i| Some((base(&i.url), i.file.as_deref()?)))
@@ -413,6 +445,7 @@ impl FolderRecord for Post {
 }
 
 impl Record for Post {
+    const FORMAT: u64 = WITH_FIRST_READ as u64;
     type Id = PostId;
 
     fn id(&self) -> PostId {
@@ -438,7 +471,17 @@ impl Record for Post {
                 )?;
             }
         }
-        if self.source.id.is_empty() || self.observed < self.discovered {
+        let expected = if self.first_read.is_some() {
+            WITH_FIRST_READ
+        } else {
+            LEGACY
+        };
+        let after = self.first_read.as_ref().and_then(|r| r.after.as_deref());
+        if self.format != expected
+            || self.source.id.is_empty()
+            || after.is_some_and(|after| after.is_empty() || after == self.source.id)
+            || self.observed < self.discovered
+        {
             return Err(RecordError::Post);
         }
         Ok(())
@@ -652,6 +695,34 @@ mod tests {
             assert!(name.ends_with(&format!(".{extension}")), "{name}");
             assert!(is_valid_image_name(&name), "{name}");
         }
+    }
+
+    #[test]
+    fn first_read_round_trips_and_rejects_an_invalid_neighbor() {
+        let mut post = sample();
+        post.format = WITH_FIRST_READ;
+        post.first_read = Some(FirstRead {
+            started: at("2026-01-02T03:04:05Z"),
+            id: uuid::Uuid::new_v4(),
+            position: 3,
+            after: Some("post-0".into()),
+        });
+        let value = serde_json::to_value(&post).unwrap();
+        assert_eq!(value["first_read"]["after"], "post-0");
+        assert_eq!(parse::<Post>(&serialize(&post)).unwrap(), post);
+        let parsed = |edit: &dyn Fn(&mut serde_json::Value)| {
+            let mut value = value.clone();
+            edit(&mut value);
+            parse::<Post>(&serde_json::to_vec(&value).unwrap())
+        };
+        let first = parsed(&|v| {
+            v["first_read"].as_object_mut().unwrap().remove("after");
+        })
+        .unwrap();
+        assert_eq!(first.first_read.unwrap().after, None);
+        assert!(parsed(&|v| v["first_read"]["after"] = "".into()).is_err());
+        assert!(parsed(&|v| v["first_read"]["after"] = "post-1".into()).is_err());
+        assert!(parsed(&|v| v["format"] = 1.into()).is_err());
     }
 
     #[test]
