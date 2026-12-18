@@ -5,8 +5,9 @@ use fermata_core::archive::{Channel, Item, Origin};
 
 use super::*;
 
-/// A Library over a disposable Archive with one saved item. The folder goes last.
-fn library() -> (Library, ItemId, VersionId, tempfile::TempDir) {
+/// A Library over a disposable Archive with one saved item. The folder comes first, so a
+/// destructuring `let` drops it last, after the Library closes its files.
+fn library() -> (tempfile::TempDir, Library, ItemId, VersionId) {
     let dir = tempfile::tempdir().unwrap();
     let mut archive = Archive::create(dir.path().join("archive")).unwrap();
     let library = {
@@ -30,12 +31,12 @@ fn library() -> (Library, ItemId, VersionId, tempfile::TempDir) {
         )
     };
     let (library, (item, version)) = library;
-    (library, item, version, dir)
+    (dir, library, item, version)
 }
 
 #[test]
 fn edits_return_the_saved_user_work() {
-    let (library, item, version, _dir) = library();
+    let (_dir, library, item, version) = library();
     assert_eq!(
         user_work_of(&lock(&library.archive), item),
         Ok(UserWorkDto::default())
@@ -66,7 +67,7 @@ fn edits_return_the_saved_user_work() {
 
 #[test]
 fn collections_list_by_name_and_follow_edits() {
-    let (library, item, _, _dir) = library();
+    let (_dir, library, item, _) = library();
     let second = create_collection_in(&library, "beta".into(), vec![]).unwrap();
     let first = create_collection_in(&library, "Alpha".into(), vec![item]).unwrap();
     assert_eq!(
