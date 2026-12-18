@@ -247,7 +247,7 @@ export function ChannelsApp(props: {
     <Organize value={organizer}>
       <Shell
         homeHref="#channels"
-        compact={false}
+        compact={route().kind === "play" || route().kind === "multiview"}
         search={null}
         sidebarFooter={
           <>
@@ -314,7 +314,12 @@ export function ChannelsApp(props: {
               href="#favorites"
               current={route().kind === "favorites"}
             />
-            <NavSection label="컬렉션" href="#collections">
+            <NavSection
+              label="컬렉션"
+              href="#collections"
+              compactIcon="collection"
+              current={route().kind === "collections" || route().kind === "collection"}
+            >
               <For each={organizer.collections()} keyed={(collection) => collection.id}>
                 {(collection) => (
                   <NavItem
@@ -362,7 +367,9 @@ export function ChannelsApp(props: {
           />
         </Show>
         <Show when={playing()} keyed>
-          {(item) => <PlayerScreen item={item} source={props.channels.player} />}
+          {(item) => (
+            <PlayerScreen item={item} source={props.channels.player} organizer={organizer} />
+          )}
         </Show>
         <Show when={route().kind === "multiview"}>
           <MultiviewScreen source={props.channels.player} library={props.library} />

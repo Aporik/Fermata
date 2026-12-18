@@ -22,6 +22,14 @@ export interface Program {
   pieces: (Piece & { tone: Tone })[];
 }
 
+/** What the page around the player works it with. */
+export interface PlayerControls {
+  /** Seeks, for links such as note timestamps. `play` also starts playback. */
+  seek: (seconds: number, play?: boolean) => void;
+  /** Copies the shown frame to the clipboard and hands it to `save`, as a base64 PNG. */
+  screenshot: (save: (png: string, seconds: number) => Promise<void>) => Promise<void>;
+}
+
 /**
  * Plays one file, or a program of several, in the webview's own `<video>`, with its controls
  * and shortcuts. A `program` plays in place of `src`.
@@ -34,12 +42,9 @@ export function Player(props: {
   /** The factor that turns a loud item down, at most 1. Every file of a program shares it. */
   gain?: number;
   onError: () => void;
-  /** Keeps a PNG of the picture, given as base64, at `seconds`. Shows the screenshot button. */
-  onScreenshot?: (png: string, seconds: number) => Promise<void>;
   /** Seconds into the file, or on the program's bar, as playback moves. */
   onPosition?: (seconds: number) => void;
-  /** Hands out the seek, for links such as note timestamps. `play` also starts playback. */
-  onSeeker?: (seek: (seconds: number, play?: boolean) => void) => void;
+  onControls?: (controls: PlayerControls) => void;
 }) {
   const [position, setPosition] = createSignal(0);
   const [fileLength, setFileLength] = createSignal(0);
@@ -112,7 +117,6 @@ export function Player(props: {
     deck()?.seek(Math.max(seconds, 0));
     if (play) deck()?.play();
   }
-  props.onSeeker?.(seek);
 
   function skip(seconds: number) {
     // The deck's own position, since the shown one lags behind keys pressed in a row.
@@ -196,6 +200,7 @@ export function Player(props: {
       onError: () => props.onError(),
     });
     setDeck(created);
+    props.onControls?.({ seek, screenshot });
     return () => created.dispose();
   });
 
@@ -319,16 +324,6 @@ export function Player(props: {
               </Show>
             </p>
             <div class={[styles.group, styles.end]}>
-              <Show when={props.onScreenshot}>
-                {(save) => (
-                  <IconButton
-                    icon="capture"
-                    label="스크린샷"
-                    shape="player"
-                    onClick={() => void screenshot(save())}
-                  />
-                )}
-              </Show>
               <SpeedButton anchor={row()} speed={speed()} onChange={setSpeed} />
               <IconButton
                 icon="fullscreen"

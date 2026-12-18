@@ -1,4 +1,3 @@
-import type { JSX } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, flush, For, Repeat, Show } from "solid-js";
 import type {
   ChatBadge,
@@ -12,6 +11,7 @@ import type {
 } from "../../desktop/bindings";
 import { Button } from "../../ui/components/button";
 import { Icon } from "../../ui/components/icon";
+import { SidePanelTab } from "../../ui/layout/side-panel";
 import { broadcastMs, countUntil } from "./clock";
 import type { ChatSource } from "./source";
 import styles from "./chat.module.css";
@@ -45,55 +45,30 @@ interface Held {
   messages: ChatMessage[];
 }
 
-/** Puts the item's chat beside `children`, the player, when the item has chat. */
-export function ChatBeside(props: {
-  item: ItemId;
-  version: VersionId;
-  /** Seconds into the version's file, or on the clock that `map` maps from. */
-  position: number;
-  /** Where `position` falls on the broadcast clock, in place of the version's own map. */
-  map?: ClockSpan[];
-  source: ChatSource;
-  children: JSX.Element;
-}) {
+/** The item's chat, or `null` while it has none or none has opened yet. */
+export function createChat(of: () => { item: ItemId; version: VersionId; source: ChatSource }) {
   const [chat, setChat] = createSignal<ChatOpened | null>(null);
-  createEffect(
-    () => ({ item: props.item, version: props.version, source: props.source }),
-    ({ item, version, source }) => {
-      let current = true;
-      source.open(item, version).then(
-        (found) => {
-          if (current) setChat(found);
-        },
-        () => {
-          if (current) setChat(null);
-        },
-      );
-      return () => {
-        current = false;
-      };
-    },
-  );
-  return (
-    <div class={styles.beside}>
-      {props.children}
-      <Show when={chat()}>
-        {(found) => (
-          <ChatPanel
-            item={props.item}
-            map={props.map ?? found().map}
-            position={props.position}
-            source={props.source}
-            onEmpty={() => setChat(null)}
-          />
-        )}
-      </Show>
-    </div>
-  );
+  createEffect(of, ({ item, version, source }) => {
+    let current = true;
+    source.open(item, version).then(
+      (found) => {
+        if (current) setChat(found);
+      },
+      () => {
+        if (current) setChat(null);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  });
+  return { chat, close: () => setChat(null) };
 }
 
 /** Follows playback, jumps on a seek, and stops following while the person scrolls back. */
-function ChatPanel(props: {
+export function ChatTab(props: {
+  /** The tab's value in its `SidePanel`. */
+  value: string;
   item: ItemId;
   map: ClockSpan[];
   position: number;
@@ -282,23 +257,21 @@ function ChatPanel(props: {
   );
 
   return (
-    <aside class={styles.panel} aria-label="채팅">
-      <div ref={(element) => (scroller = element)} class={styles.scroll} onScroll={look}>
-        <Show
-          when={ready()}
-          fallback={
-            <div class={styles.skeletons} role="status" aria-label="채팅 불러오는 중">
-              <Repeat count={8}>{() => <span />}</Repeat>
-            </div>
-          }
-        >
-          <ul class={styles.chat}>
-            <For each={shown()} keyed={(message) => `${message.line}/${message.id}`}>
-              {(message) => <Message message={message()} />}
-            </For>
-          </ul>
-        </Show>
-      </div>
+    <SidePanelTab value={props.value} ref={(element) => (scroller = element)} onScroll={look}>
+      <Show
+        when={ready()}
+        fallback={
+          <div class={styles.skeletons} role="status" aria-label="채팅 불러오는 중">
+            <Repeat count={8}>{() => <span />}</Repeat>
+          </div>
+        }
+      >
+        <ul class={styles.chat}>
+          <For each={shown()} keyed={(message) => `${message.line}/${message.id}`}>
+            {(message) => <Message message={message()} />}
+          </For>
+        </ul>
+      </Show>
       <Show when={!following()}>
         <div class={styles.back}>
           <Button variant="glass" size="sm" icon="arrowDown" onClick={showLatest}>
@@ -306,7 +279,7 @@ function ChatPanel(props: {
           </Button>
         </div>
       </Show>
-    </aside>
+    </SidePanelTab>
   );
 }
 

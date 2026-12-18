@@ -1,5 +1,8 @@
 import type {
   ChannelDetail,
+  ChatBadge,
+  ChatMessage,
+  ChatWindow,
   ChannelItemView,
   ChannelSummary,
   FeedItem,
@@ -22,6 +25,45 @@ const examples: [string, Published | null][] = [
   ["30초 만에 듣는 앙코르 #Shorts", null],
   ["마이크 테스트 #Shorts", { precision: "approximate", ago: 0, unit: "unknown", observed }],
 ];
+const description =
+  "오늘도 찾아와 주셔서 고마워요.\n앞부분은 신청곡, 뒷부분은 느긋한 이야기로 채웠어요.";
+const chatLines: [string, ChatBadge | null, string][] = [
+  ["창가자리", null, "안녕하세요!"],
+  ["mokuren", null, "こんばんは！"],
+  ["따뜻한우유", "member", "오늘도 기다렸어요"],
+  ["달빛 작업실", "owner", "다들 어서 오세요. 소리 괜찮나요?"],
+  ["느린걸음", null, "소리 딱 좋아요"],
+  ["녹음실지기", "moderator", "신청곡은 게시글 댓글로 부탁드려요"],
+  ["밤산책", null, "첫 곡부터 벌써 눈물이 나요"],
+  ["tsukimi", null, "声がきれい"],
+];
+const chatMessages: ChatMessage[] = chatLines.map(([author, badge, text], line) => ({
+  line,
+  id: String(line),
+  at: (line - chatLines.length) * 5000,
+  author,
+  badge,
+  runs: [{ kind: "text", text }],
+  kind: { kind: "text" },
+}));
+chatMessages.splice(4, 0, {
+  line: 3,
+  id: "paid",
+  at: chatMessages[3].at,
+  author: "종이배",
+  badge: null,
+  runs: [{ kind: "text", text: "겨울마다 이 방송이 생각나요" }],
+  kind: { kind: "paid", amount: "₩10,000" },
+});
+const chatWindow: ChatWindow = {
+  index: 0,
+  total: chatLines.length,
+  from: 0,
+  to: chatLines.length,
+  first: chatMessages[0].at,
+  last: chatMessages.at(-1)?.at ?? null,
+  messages: chatMessages,
+};
 function artwork(index: number) {
   const hue = (208 + index * 43) % 360;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 270">
@@ -196,26 +238,27 @@ function fixture(mode: "inline" | "scanning" | "empty") {
     },
     player: {
       // The preview has no file, so the video reports that it cannot play.
-      playable: async (item) => ({
-        title: channels[0]?.items.find((found) => found.id === item)?.title ?? "",
-        version: "preview",
-        video: true,
-        seekable: true,
-        channel: null,
-        published: null,
-        description: null,
-        program: null,
-        resume: null,
-      }),
+      playable: async (item) => {
+        const channel = channels[0];
+        const found = channel?.items.find((candidate) => candidate.id === item);
+        return {
+          title: found?.title ?? "",
+          version: "preview",
+          video: true,
+          seekable: true,
+          channel: channel ? { id: channel.id, name: channel.name } : null,
+          published: found?.published ?? null,
+          description: item === "0" || item === "5" ? description : null,
+          program: null,
+          resume: null,
+        };
+      },
       mediaUrl: () => "",
       chat: {
-        open: async () => null,
-        window: async () => {
-          throw new Error("미리보기에는 채팅이 없어요.");
-        },
-        lines: async () => {
-          throw new Error("미리보기에는 채팅이 없어요.");
-        },
+        // Only the live item has chat, all of it before the start, where the preview stays.
+        open: async (item) => (item === "0" ? { map: [] } : null),
+        window: async () => chatWindow,
+        lines: async () => ({ ...chatWindow, from: chatWindow.to, messages: [] }),
       },
       open: async () => {},
       savePosition: async () => {},

@@ -1,12 +1,59 @@
-/* The scrollbar sits in the right padding, so the player keeps the full width of the column. */
 .watch {
+  height: 100%;
+  container-type: size;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(400px, 30cqi + 114px, 680px);
+  gap: 20px;
+  height: 100%;
+  padding-inline: 20px 16px;
+}
+
+/* Its scrollbar sits in the gap, so the player keeps the full width of the column. */
+.main {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  height: 100%;
+  min-width: 0;
   overflow: auto;
   scrollbar-gutter: stable;
-  padding: 16px 8px 16px 20px;
+  margin-right: -16px;
+  padding-block: 16px;
+  padding-right: 4px;
+}
+
+.side {
+  display: grid;
+  min-height: 0;
+  padding-block: 16px;
+}
+
+/* Too little width for two columns. The panel moves between the player and the details. */
+@container (aspect-ratio < 16 / 15) or (width < 880px) {
+  .layout {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    overflow: auto;
+    scrollbar-gutter: stable;
+    padding: 16px 8px 16px 20px;
+  }
+
+  .main {
+    display: contents;
+  }
+
+  .side {
+    flex: none;
+    height: 350px;
+    padding-block: 0;
+  }
+
+  .details {
+    order: 1;
+  }
 }
 
 /* Where the player goes, while it loads or when the file plays elsewhere. */
@@ -20,8 +67,6 @@
 }
 
 .skeleton {
-  display: grid;
-  gap: 14px;
   animation: breathe 1.6s ease-in-out infinite alternate;
 
   > .frame {
@@ -29,6 +74,7 @@
   }
 
   > span {
+    flex: none;
     width: 40%;
     height: 14px;
     border-radius: var(--radius-full);
@@ -38,6 +84,12 @@
   > span:last-child {
     width: 20%;
   }
+}
+
+.placeholder {
+  border-radius: var(--radius-panel);
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--border);
 }
 
 @keyframes breathe {
@@ -56,6 +108,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 14px;
+  container-type: inline-size;
 }
 
 .title {
@@ -66,12 +119,18 @@
   user-select: text;
 }
 
-.channel {
+.row {
   display: flex;
   align-items: center;
+  gap: 8px;
+}
+
+.channel {
+  display: flex;
+  flex: 1;
+  align-items: center;
   gap: 10px;
-  justify-self: start;
-  max-width: 100%;
+  min-width: 0;
   border-radius: var(--radius-full);
   font-size: var(--text-section);
   font-weight: 600;
@@ -81,10 +140,26 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+}
 
-  &:hover {
-    color: var(--fg-2);
+/* Even without its name the channel leaves no room for the tools, so it gets its own line. */
+@container (width < 400px) {
+  .row {
+    flex-wrap: wrap;
   }
+
+  .channel {
+    flex-basis: 100%;
+  }
+}
+
+.tools {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-full);
+  background: var(--active);
 }
 
 .description {
@@ -92,13 +167,20 @@
   border-radius: var(--radius-panel);
   font-size: 13.5px;
   line-height: 1.65;
-  white-space: pre-line;
-  overflow-wrap: anywhere;
   background: var(--hover);
   user-select: text;
 }
 
 .facts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
   margin-bottom: 4px;
   font-weight: 600;
+}
+
+.text {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
 }

@@ -5,8 +5,8 @@ import { Alert } from "../ui/components/alert";
 import { Button, IconButton } from "../ui/components/button";
 import { DragHandle } from "../ui/components/drag-handle";
 import { Empty } from "../ui/components/empty";
-import { PageTitle } from "../ui/components/heading";
 import { Menu, MenuItem, MenuSeparator } from "../ui/components/menu";
+import { ListPage } from "../ui/layout/list-page";
 import { Page, Panel } from "../ui/layout/panel";
 import { ResultRowsSkeleton } from "../ui/layout/result-row";
 import { VideoRow } from "../ui/layout/video-row";
@@ -23,10 +23,10 @@ export function CollectionScreen(props: {
   const collection = () => props.organizer.find(props.id);
   return (
     <Panel>
-      <Page>
-        <Show
-          when={collection()}
-          fallback={
+      <Show
+        when={collection()}
+        fallback={
+          <Page>
             <Show
               when={props.organizer.loaded()}
               fallback={<ResultRowsSkeleton label="컬렉션 불러오는 중" />}
@@ -41,13 +41,13 @@ export function CollectionScreen(props: {
                 삭제된 컬렉션이에요.
               </Empty>
             </Show>
-          }
-        >
-          {(found) => (
-            <Collection organizer={props.organizer} library={props.library} collection={found()} />
-          )}
-        </Show>
-      </Page>
+          </Page>
+        }
+      >
+        {(found) => (
+          <Collection organizer={props.organizer} library={props.library} collection={found()} />
+        )}
+      </Show>
     </Panel>
   );
 }
@@ -85,38 +85,41 @@ function Collection(props: {
     },
   );
   const id = () => props.collection.id;
+  const cover = () => {
+    const first = details()?.get(props.collection.items[0] ?? "");
+    return first ? props.library.thumbnailUrl(first) : undefined;
+  };
   return (
-    <>
-      <PageTitle
-        parent={{ label: "컬렉션", href: "#collections" }}
-        count={props.collection.items.length}
-        action={
-          <Menu
-            align="end"
-            trigger={(trigger) => (
-              <IconButton {...trigger} icon="more" label="컬렉션 메뉴" variant="secondary" />
-            )}
+    <ListPage
+      image={cover()}
+      kind={{ label: "컬렉션", href: "#collections" }}
+      name={props.collection.name}
+      count={`항목 ${props.collection.items.length}개`}
+      actions={
+        <Menu
+          align="end"
+          trigger={(trigger) => (
+            <IconButton {...trigger} icon="more" label="컬렉션 메뉴" variant="secondary" />
+          )}
+        >
+          <MenuItem icon="edit" onSelect={() => setRenaming(true)}>
+            이름 변경
+          </MenuItem>
+          <MenuSeparator />
+          <MenuItem
+            icon="trash"
+            danger
+            onSelect={() =>
+              void props.organizer.remove(id()).then((gone) => {
+                if (gone) location.hash = "collections";
+              })
+            }
           >
-            <MenuItem icon="edit" onSelect={() => setRenaming(true)}>
-              이름 변경
-            </MenuItem>
-            <MenuSeparator />
-            <MenuItem
-              icon="trash"
-              danger
-              onSelect={() =>
-                void props.organizer.remove(id()).then((gone) => {
-                  if (gone) location.hash = "collections";
-                })
-              }
-            >
-              삭제
-            </MenuItem>
-          </Menu>
-        }
-      >
-        {props.collection.name}
-      </PageTitle>
+            삭제
+          </MenuItem>
+        </Menu>
+      }
+    >
       <Show
         when={props.collection.items.length > 0}
         fallback={
@@ -205,6 +208,6 @@ function Collection(props: {
         onClose={() => setRenaming(false)}
         onSave={(name) => props.organizer.rename(id(), name)}
       />
-    </>
+    </ListPage>
   );
 }

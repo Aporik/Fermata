@@ -1,14 +1,12 @@
 .notes {
-  display: grid;
-  gap: 4px;
+  min-height: 100%;
 }
 
 .text,
 .input {
   width: 100%;
-  min-height: 96px;
-  padding: 8px 10px;
-  border-radius: var(--radius-sm);
+  min-height: 260px;
+  padding: 8px 6px;
   font-size: var(--text-control);
   line-height: 1.75;
   user-select: text;
@@ -16,10 +14,6 @@
 
 .text {
   cursor: text;
-
-  &:hover {
-    background: var(--hover);
-  }
 
   > p {
     min-height: 1.75em;
@@ -32,16 +26,8 @@
   display: block;
   resize: none;
   outline: none;
-  background: var(--active);
 
   &::placeholder {
     color: var(--fg-3);
   }
-}
-
-.actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
 }
