@@ -4,6 +4,7 @@ mod hls;
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -202,21 +203,32 @@ impl Log {
 
     /// Waits until `done` holds for what was reported.
     fn wait(&self, what: &str, done: impl Fn(&[Seen]) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(60);
+        let deadline = Instant::now() + PATIENCE;
         let mut seen = lock(&self.seen);
         while !done(&seen) {
             let left = deadline.saturating_duration_since(Instant::now());
-            assert!(!left.is_zero(), "never {what}: {:?}", *seen);
+            if left.is_zero() {
+                // Panics without the lock, so the recording can still report while it stops.
+                let report = format!("never {what}: {:?}", *seen);
+                drop(seen);
+                panic!("{report}");
+            }
             seen = self.changed.wait_timeout(seen, left).unwrap().0;
         }
     }
 }
 
-/// A recording running on its own thread.
+/// How long a test waits for a recording to report something or to end.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+/// A recording running on its own thread. Dropping it stops the recording, so a failed test
+/// leaves no capture running.
 struct Running {
     control: Arc<Control>,
     log: Arc<Log>,
-    thread: JoinHandle<Ended>,
+    thread: Option<JoinHandle<Ended>>,
+    /// Disconnects once the recording's thread ends, by return or panic.
+    alive: Receiver<()>,
 }
 
 impl Running {
@@ -239,9 +251,11 @@ impl Running {
         };
         let control = Arc::new(Control::default());
         let log = Arc::new(Log::default());
+        let (running, alive) = mpsc::channel();
         let thread = {
             let (control, log) = (Arc::clone(&control), Arc::clone(&log));
             thread::spawn(move || {
+                let _running: Sender<()> = running;
                 let mut observe = |event: Event<'_>| {
                     log.push(match event {
                         Event::Started { part, index } => Seen::Started(part, index),
@@ -268,7 +282,8 @@ impl Running {
         Self {
             control,
             log,
-            thread,
+            thread: Some(thread),
+            alive,
         }
     }
 
@@ -297,9 +312,44 @@ impl Running {
         end.unwrap()
     }
 
-    fn join(self) -> (Ended, Vec<Seen>) {
-        let ended = self.thread.join().unwrap();
+    /// Waits until part `number` has started and its place comes from the wall clock, which an
+    /// unplaced part reports only once it ends.
+    fn wait_for_unplaced(&self, number: u32) {
+        self.log.wait(&format!("unplaced part {number}"), |seen| {
+            seen.iter()
+                .any(|seen| matches!(seen, Seen::Unplaced(part) if *part == number))
+        });
+    }
+
+    /// Waits until the recording ends by itself.
+    fn join(mut self) -> (Ended, Vec<Seen>) {
+        let thread = self.thread.take().unwrap();
+        if !self.ended_within(PATIENCE) {
+            self.control.stop();
+            let stopped = self.ended_within(PATIENCE);
+            let seen = lock(&self.log.seen).clone();
+            let how = if stopped { "" } else { ", even when stopped" };
+            panic!("the recording never ended{how}: {seen:?}");
+        }
+        let ended = thread.join().unwrap();
         (ended, lock(&self.log.seen).clone())
+    }
+
+    /// Whether the recording's thread ends within `wait`.
+    fn ended_within(&self, wait: Duration) -> bool {
+        !matches!(
+            self.alive.recv_timeout(wait),
+            Err(RecvTimeoutError::Timeout)
+        )
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if self.thread.take().is_some() {
+            self.control.stop();
+            let _ = self.ended_within(PATIENCE);
+        }
     }
 }
 
@@ -594,7 +644,7 @@ fn a_sequence_that_restarts_places_the_part_by_the_wall_clock_as_estimated() {
     let _ = running.wait_for_end(1);
     stream.renumber();
     stream.set(Mode::Live);
-    running.wait_for_part(2);
+    running.wait_for_unplaced(2);
     stream.wait_more(4.0);
     stream.set(Mode::Ended);
     let (ended, seen) = running.join();
