@@ -1,0 +1,70 @@
+import { toast } from "@ui-sdk/solid/toast";
+import type { Clip, ExportMode, Exported, ItemId } from "../../desktop/bindings";
+import type { PlayerSource } from "../source";
+
+/** Where the last export went. The next one starts there until Fermata quits. */
+let lastFolder: string | null = null;
+
+/** Asks for a folder and writes the clip there, with its progress and a cancel in a toast. */
+export async function exportClip(options: {
+  source: Pick<PlayerSource, "pickExportFolder" | "exportClip" | "cancelExport">;
+  item: ItemId;
+  clip: Clip;
+  mode: ExportMode;
+}) {
+  const { source, item, clip, mode } = options;
+  let toastId: string | undefined;
+  try {
+    const folder = await source.pickExportFolder(lastFolder);
+    if (folder === null) return;
+    lastFolder = folder;
+    const id = toast.loading("내보내는 중", {
+      description: clip.name,
+      action: {
+        label: "취소",
+        onAction: () => void source.cancelExport(clip.id).catch(() => undefined),
+      },
+    });
+    toastId = id;
+    let shown = 0;
+    const result = await source.exportClip(item, clip.id, mode, folder, (share) => {
+      const percent = Math.min(Math.floor(share * 100), 99);
+      if (percent <= shown) return;
+      shown = percent;
+      toast.update(id, { title: `내보내는 중 ${percent}%` });
+    });
+    toast.dismiss(id);
+    tell(result);
+  } catch (error) {
+    if (toastId !== undefined) toast.dismiss(toastId);
+    toast.error("내보내지 못했어요.", { description: String(error) });
+  }
+}
+
+function tell(result: Exported) {
+  switch (result.kind) {
+    case "saved":
+      toast.success("내보냈어요.", { description: result.file });
+      break;
+    case "cancelled":
+      break;
+    case "insideArchive":
+      toast.error("아카이브 안에는 내보낼 수 없어요.");
+      break;
+    case "mixed":
+      toast.error("원본 그대로 내보낼 수 없어요.", {
+        description: "형식이 다른 파일이 이어져 있어요. 정확하게 잘라 내보내 주세요.",
+      });
+      break;
+    case "empty":
+      toast.error("내보낼 장면이 없어요.");
+      break;
+    case "failed":
+      toast.error("내보내지 못했어요.", { description: result.detail });
+      break;
+    default: {
+      const _exhaustive: never = result;
+      return _exhaustive;
+    }
+  }
+}

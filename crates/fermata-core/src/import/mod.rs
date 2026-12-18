@@ -29,6 +29,7 @@ use crate::archive::{
     self, Archive, Attachment, AttachmentKind, Catalog, ChannelId, ImportedFile, Item, ItemId,
     Origin, SourceId, StagedAttachment, StagedMedia,
 };
+use crate::files;
 use crate::index::Workspace;
 
 pub use batch::Batch;
@@ -408,13 +409,13 @@ fn destination(
     request: &Request,
     youtube: Option<&SourceId>,
 ) -> Result<Destination, ImportError> {
-    let root = fs::canonicalize(archive.root()).map_err(|source| {
+    let inside = files::inside(canonical, archive.root()).map_err(|source| {
         archive_error(archive::Error::Io {
             path: archive.root().to_owned(),
             source,
         })
     })?;
-    if canonical.starts_with(root) {
+    if inside {
         return Err(ImportError::InsideArchive(request.source.clone()));
     }
     let catalog = archive.catalog();

@@ -58,9 +58,10 @@ Waits for P28. Owns `src/player/chat/`.
 
 Waits for P28 and P29. Owns a new `crates/fermata-core/src/clips/`.
 
-- [ ] Mark, name, reopen, and delete clips in the player.
-- [ ] Export by stream copy, exactly, or as sound alone, to a folder the person picks. Refuse a folder inside the Archive. A cancelled export leaves no file.
-- [ ] Check a clip across a promotion, a Studio cut, a reconnect between two recording parts, and a redownload.
+- [x] Mark, name, reopen, and delete clips in the player.
+- [x] Export by stream copy, exactly, or as sound alone, to a folder the person picks. Refuse a folder inside the Archive. A cancelled export leaves no file.
+- [x] Check a clip across a promotion, a Studio cut, and a reconnect between two recording parts.
+- [ ] Check a clip across a redownload, once P29 aligns a redownloaded version to its clock.
 
 ## P32 · Organizing
 

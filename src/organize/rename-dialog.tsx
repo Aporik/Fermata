@@ -8,6 +8,8 @@ import styles from "./organize.module.css";
 export function RenameDialog(props: {
   /** The name to change, while the dialog is open. */
   name: string | undefined;
+  /** What is named. */
+  label?: string;
   onClose: () => void;
   onSave: (name: string) => void;
 }) {
@@ -38,7 +40,7 @@ export function RenameDialog(props: {
     >
       <div class={styles.form}>
         <Field
-          label="컬렉션 이름"
+          label={props.label ?? "컬렉션 이름"}
           value={draft() ?? props.name ?? ""}
           onValueChange={setDraft}
           onKeyDown={(event: KeyboardEvent) => {

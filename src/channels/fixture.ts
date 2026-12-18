@@ -223,6 +223,12 @@ function fixture(mode: "inline" | "scanning" | "empty") {
       saveScreenshot: async () => {
         throw new Error("미리보기에서는 스크린샷을 저장하지 않아요.");
       },
+      placeClip: async () => {
+        throw new Error("미리보기에는 클립이 없어요.");
+      },
+      pickExportFolder: async () => null,
+      exportClip: async () => ({ kind: "cancelled" }),
+      cancelExport: async () => {},
     },
   };
   return {

@@ -7,15 +7,18 @@ import {
   onSettled,
   Show,
 } from "solid-js";
+import { toast } from "@ui-sdk/solid/toast";
 import { formatPublished } from "../channels/date";
-import type { ItemId } from "../desktop/bindings";
+import type { Clip, ItemId, VersionId } from "../desktop/bindings";
 import { Alert } from "../ui/components/alert";
 import { Avatar } from "../ui/components/avatar";
+import { Button } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
 import { Panel } from "../ui/layout/panel";
 import { Player } from "./player";
 import { ItemWork } from "../organize/item-work";
 import { ChatBeside } from "./chat/chat-panel";
+import { exportClip } from "./clips/export";
 import { chatMap, liveProgram } from "./program";
 import type { PlayerSource } from "./source";
 import styles from "./player-screen.module.css";
@@ -39,7 +42,17 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
     return live ? chatMap(live) : undefined;
   });
   const [gain, setGain] = createSignal(1);
-  let seek: (seconds: number) => void = () => {};
+  /** Another version that plays alone, in its own seconds, where a clip lies outside the page's. */
+  const [alone, setAlone] = createSignal<{ version: VersionId; start: number }>();
+  /** The same, for playback events, which arrive outside any tracking scope. */
+  let playingAlone = false;
+  function showAlone(shown: { version: VersionId; start: number } | undefined) {
+    playingAlone = shown !== undefined;
+    setAlone(shown);
+  }
+  /** Where the page's own playback starts again after a version played alone. */
+  const [back, setBack] = createSignal<number>();
+  let seek: (seconds: number, play?: boolean) => void = () => {};
   // Saved at most every few seconds, the last position always, and when the page closes.
   let reported: number | undefined;
   let savedAt = Date.now();
@@ -54,6 +67,8 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
   }
 
   function moved(seconds: number) {
+    // A version played alone counts its own seconds, not the item's.
+    if (playingAlone) return;
     setPosition(seconds);
     reported = seconds;
     const wait = savedAt + SAVE_EVERY_MS - Date.now();
@@ -62,6 +77,36 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
   }
 
   onSettled(() => () => save());
+
+  /** The version shown at `seconds`, which a clip marked there is made on. */
+  function versionAt(seconds: number): VersionId | undefined {
+    if (alone()) return undefined;
+    const piece = playable().program?.pieces.find(
+      (found) => (found.start ?? 0) <= seconds && seconds < (found.end ?? 0),
+    );
+    return piece ? (piece.sound?.version ?? piece.version) : playable().version;
+  }
+
+  /** Plays a clip from its start, on the version that holds it when the page's own lacks it. */
+  async function openClip(clip: Clip) {
+    try {
+      const place = await props.source.placeClip(props.item, clip.id);
+      const start = place.start ?? 0;
+      const shown = alone();
+      if (place.version === null) {
+        if (!shown) return seek(start, true);
+        setBack(start);
+        showAlone(undefined);
+      } else if (shown?.version === place.version) {
+        seek(start, true);
+      } else {
+        if (!shown) setBack(position());
+        showAlone({ version: place.version, start });
+      }
+    } catch (error) {
+      toast.error("클립을 열지 못했어요.", { description: String(error) });
+    }
+  }
 
   // The representative's loudness sets the whole item's, so a program keeps one level across its
   // files. Until it is measured the item plays as it is.
@@ -123,9 +168,9 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
                 }
               >
                 <Player
-                  src={props.source.mediaUrl(props.item, playable().version)}
-                  program={program()}
-                  start={playable().resume ?? undefined}
+                  src={props.source.mediaUrl(props.item, alone()?.version ?? playable().version)}
+                  program={alone() ? undefined : program()}
+                  start={alone()?.start ?? back() ?? playable().resume ?? undefined}
                   gain={gain()}
                   onError={() => setProblem("이 파일을 앱에서 재생할 수 없어요.")}
                   onPosition={moved}
@@ -139,6 +184,13 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
               </Show>
             </ChatBeside>
             <div class={styles.details}>
+              <Show when={alone()}>
+                <div>
+                  <Button size="sm" icon="reset" onClick={() => showAlone(undefined)}>
+                    원래 영상으로
+                  </Button>
+                </div>
+              </Show>
               <h1 class={styles.title}>{playable().title}</h1>
               <Show when={playable().channel}>
                 {(channel) => (
@@ -159,7 +211,22 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
                 </section>
               </Show>
             </div>
-            <ItemWork item={props.item} position={position()} onSeek={(seconds) => seek(seconds)} />
+            <ItemWork
+              item={props.item}
+              position={position()}
+              onSeek={(seconds) => {
+                if (!playingAlone) return seek(seconds);
+                setBack(seconds);
+                showAlone(undefined);
+              }}
+              clips={{
+                version: versionAt(position()),
+                video: playable().video,
+                onOpen: (clip) => void openClip(clip),
+                onExport: (clip, mode) =>
+                  void exportClip({ source: props.source, item: props.item, clip, mode }),
+              }}
+            />
           </Loading>
         </Errored>
       </div>

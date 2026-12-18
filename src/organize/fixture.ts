@@ -68,6 +68,15 @@ export function organizeFixture(): OrganizeSource {
           .filter((tag) => tag && !seen.has(fold(tag)) && seen.add(fold(tag)));
       }),
     setFavorite: (item, favorite) => edit(item, (draft) => void (draft.favorite = favorite)),
+    saveClip: (item, clip) =>
+      edit(item, (draft) => {
+        const saved = { ...clip, id: clip.id ?? `clip${next++}` };
+        const index = draft.clips.findIndex((found) => found.id === saved.id);
+        if (index < 0) draft.clips.push(saved);
+        else draft.clips[index] = saved;
+      }),
+    deleteClip: (item, clip) =>
+      edit(item, (draft) => void (draft.clips = draft.clips.filter((found) => found.id !== clip))),
     tags: async () =>
       [...new Set([...work.values()].flatMap((found) => found.tags))].sort((a, b) =>
         fold(a).localeCompare(fold(b)),
