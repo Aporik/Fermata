@@ -64,7 +64,13 @@ fn user_work_is_saved_beside_the_item_scanned_and_indexed() {
     let clip_id = clip.id();
     fixture.edit_user(id, start(), |work| {
         work.notes = "12:34 the best part\n".into();
-        work.set_tags([" 歌枠 ".into(), "うた".into(), "ウタ".into(), String::new()]);
+        work.set_tags([
+            " 歌枠 ".into(),
+            "うた".into(),
+            "ウタ".into(),
+            String::new(),
+            "a\tb".into(),
+        ]);
         work.favorite = true;
         work.add_clip(clip.clone());
     });
@@ -75,7 +81,7 @@ fn user_work_is_saved_beside_the_item_scanned_and_indexed() {
     let fixture = fixture.reopen();
     let work = &fixture.archive.catalog().user_work[&id];
     assert_eq!(work.notes, "12:34 the best part\n");
-    assert_eq!(work.tags(), ["歌枠", "うた"]);
+    assert_eq!(work.tags(), ["歌枠", "うた", "a b"]);
     assert!(work.favorite);
     assert_eq!(work.clips(), [clip]);
     assert_eq!(work.clips()[0].id(), clip_id);
@@ -335,9 +341,13 @@ fn collections_are_saved_edited_and_deleted_in_the_archive_root() {
     fs::write(&misnamed, serialize(&other)).unwrap();
     fs::write(fixture.collection_file(other.id()), "{").unwrap();
     fs::write(misnamed.with_file_name("notes.txt"), "kept").unwrap();
+    // Only the name Fermata writes counts, so a delete never leaves the record behind.
+    let third = Collection::new("Third", vec![]);
+    let upper = format!("{}.json", third.id().to_string().to_uppercase());
+    fs::write(misnamed.with_file_name(upper), serialize(&third)).unwrap();
     fixture.archive.rescan().unwrap();
     let problems = &fixture.archive.catalog().problems;
-    assert_eq!(problems.len(), 2, "{problems:?}");
+    assert_eq!(problems.len(), 3, "{problems:?}");
     assert!(
         problems
             .iter()

@@ -106,13 +106,14 @@ impl UserWork {
         &self.tags
     }
 
-    /// Keeps each tag once, trimmed, in the given order. Drops blank tags and tags that differ
-    /// from an earlier one only in case, width, or kana script.
+    /// Keeps each tag once, trimmed, in the given order, with control characters as spaces.
+    /// Drops blank tags and tags that differ from an earlier one only in case, width, or kana
+    /// script.
     pub fn set_tags(&mut self, tags: impl IntoIterator<Item = String>) {
         let mut seen = BTreeSet::new();
         self.tags = tags
             .into_iter()
-            .map(|tag| tag.trim().to_owned())
+            .map(|tag| tag.replace(char::is_control, " ").trim().to_owned())
             .filter(|tag| !tag.is_empty() && seen.insert(fold(tag)))
             .collect();
     }
@@ -261,7 +262,7 @@ pub(super) fn scan_collections(
             .and_then(|bytes| {
                 let collection = parse::<Collection>(&bytes)
                     .map_err(|error| ProblemKind::InvalidRecord(error.to_string()))?;
-                if stem.parse() == Ok(collection.id) {
+                if stem == collection.id.to_string() {
                     Ok(collection)
                 } else {
                     let error = format!("its file is not named after its ID {}", collection.id);
@@ -376,6 +377,9 @@ impl Archive {
         let (previous, mut record) = read_record_at::<Collection>(path.clone(), id)?
             .ok_or_else(|| Error::Changed(path.clone()))?;
         edit(&mut record);
+        if record.id != id {
+            return Err(Error::Changed(path));
+        }
         record
             .validate()
             .map_err(|source| Error::InvalidRecord { path, source })?;
