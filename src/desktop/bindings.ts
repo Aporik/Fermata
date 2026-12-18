@@ -41,8 +41,14 @@ export const commands = {
 	itemChatWindow: (item: ItemId, at: number, before: number, after: number) => __TAURI_INVOKE<ChatWindow>("item_chat_window", { item, at, before, after }),
 	/**  Lines `from` up to but not including `to`, at most [`MOST_LINES`] of them. */
 	itemChatLines: (item: ItemId, from: number, to: number) => __TAURI_INVOKE<ChatWindow>("item_chat_lines", { item, from, to }),
-	/**  Searches the Workspace, so it answers while the Archive is disconnected. */
+	/**  Searches the Workspace. */
 	searchLibrary: (query: LibraryQuery) => __TAURI_INVOKE<LibraryResults>("search_library", { query }),
+	/**  The items with these IDs, in this order. An ID the Workspace does not hold is left out. */
+	libraryItems: (items: ItemId[]) => __TAURI_INVOKE<LibraryItem[]>("library_items", { items }),
+	/**  The items marked as favorites. Channels go by name, and each lists its items newest first. */
+	favoriteItems: () => __TAURI_INVOKE<LibraryItem[]>("favorite_items"),
+	/**  Every tag on an item, once ignoring case, width, and kana script, sorted that way. */
+	libraryTags: () => __TAURI_INVOKE<string[]>("library_tags"),
 	/**  Opens the item folder in the file manager. */
 	revealItem: (item: ItemId) => __TAURI_INVOKE<null>("reveal_item", { item }),
 	/**  The item's notes, tags, favorite mark, and clips. */

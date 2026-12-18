@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use icu_normalizer::ComposingNormalizerBorrowed;
 use serde::{Deserialize, Serialize};
 
-use crate::archive::{ChannelId, ItemEntry, ItemId, Published, SourceId, order};
+use crate::archive::{ChannelEntry, ChannelId, ItemEntry, ItemId, Published, SourceId, order};
 use crate::channels::local_thumbnail_file;
 use crate::index::{self, Workspace};
 
@@ -176,18 +176,11 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
     let mut found = Vec::new();
     for (Group { name, owner, .. }, mut entries) in matches {
         order::sort_newest_first(&channels[&owner].record, &mut entries, |e| &e.record);
-        found.extend(entries.into_iter().map(|entry| LibraryItem {
-            id: entry.record.id(),
-            title: entry.record.title.clone(),
-            channel: owner,
-            channel_name: name.to_owned(),
-            source: entry.record.source().cloned(),
-            published: entry.record.published.clone(),
-            duration_seconds: entry.record.duration,
-            media: MediaState::of(entry),
-            has_thumbnail: local_thumbnail_file(&entry.record).is_some()
-                || !entry.record.thumbnails.is_empty(),
-        }));
+        found.extend(
+            entries
+                .into_iter()
+                .map(|entry| library_item(entry, owner, name)),
+        );
         if found.len() >= LIMIT {
             found.truncate(LIMIT);
             break;
@@ -197,6 +190,68 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
         items: found,
         counts,
     })
+}
+
+/// The items with these IDs, in this order. An ID the Workspace does not hold is left out.
+pub fn items(workspace: &Workspace, ids: &[ItemId]) -> index::Result<Vec<LibraryItem>> {
+    let channels = workspace.channels()?;
+    let items = workspace.items()?;
+    Ok(ids
+        .iter()
+        .filter_map(|id| {
+            let entry = items.get(id)?;
+            let channel = channels.get(&entry.owner)?;
+            Some(library_item(entry, entry.owner, &channel.record.name))
+        })
+        .collect())
+}
+
+/// The items the person marked as favorites. Channels go by name, and each lists its items newest
+/// first.
+pub fn favorites(workspace: &Workspace) -> index::Result<Vec<LibraryItem>> {
+    let channels = workspace.channels()?;
+    let items = workspace.items()?;
+    let mut groups: BTreeMap<(String, ChannelId), Vec<&ItemEntry>> = BTreeMap::new();
+    for entry in workspace.favorites()?.iter().filter_map(|id| items.get(id)) {
+        if let Some(channel) = channels.get(&entry.owner) {
+            (groups.entry((fold(&channel.record.name), entry.owner)))
+                .or_default()
+                .push(entry);
+        }
+    }
+    let mut found = Vec::new();
+    for ((_, owner), mut entries) in groups {
+        let ChannelEntry { record, .. } = &channels[&owner];
+        order::sort_newest_first(record, &mut entries, |e| &e.record);
+        found.extend((entries.into_iter()).map(|entry| library_item(entry, owner, &record.name)));
+    }
+    Ok(found)
+}
+
+/// Every tag on an item, once ignoring case, width, and kana script, sorted that way. Of tags
+/// that fold alike, the one on the item with the lowest ID is kept.
+pub fn tags(workspace: &Workspace) -> index::Result<Vec<String>> {
+    let by_item: BTreeMap<ItemId, Vec<String>> = workspace.tags()?.into_iter().collect();
+    let mut found = BTreeMap::new();
+    for tag in by_item.into_values().flatten() {
+        found.entry(fold(&tag)).or_insert(tag);
+    }
+    Ok(found.into_values().collect())
+}
+
+fn library_item(entry: &ItemEntry, owner: ChannelId, channel_name: &str) -> LibraryItem {
+    LibraryItem {
+        id: entry.record.id(),
+        title: entry.record.title.clone(),
+        channel: owner,
+        channel_name: channel_name.to_owned(),
+        source: entry.record.source().cloned(),
+        published: entry.record.published.clone(),
+        duration_seconds: entry.record.duration,
+        media: MediaState::of(entry),
+        has_thumbnail: local_thumbnail_file(&entry.record).is_some()
+            || !entry.record.thumbnails.is_empty(),
+    }
 }
 
 /// NFKC, lowercase, then katakana as hiragana, so width, case, and kana script do not matter.

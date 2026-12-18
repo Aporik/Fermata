@@ -1,0 +1,9 @@
+.time {
+  border-radius: var(--radius-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--link);
+
+  &:hover {
+    color: var(--fg);
+  }
+}

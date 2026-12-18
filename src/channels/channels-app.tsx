@@ -12,7 +12,7 @@ import {
 } from "solid-js";
 import { AccountScreen } from "../account/account-screen";
 import type { AccountSource } from "../account/source";
-import type { ChannelId, ItemId, ScanEventDto } from "../desktop/bindings";
+import type { ChannelId, CollectionId, ItemId, ScanEventDto } from "../desktop/bindings";
 import { createDownloads } from "../downloads/downloads";
 import type { PlansSource } from "../downloads/plans";
 import { FeedScreen } from "../feed/feed-screen";
@@ -27,6 +27,12 @@ import type { LibrarySource } from "../library/source";
 import { SettingsScreen } from "../settings/settings-screen";
 import type { YtDlpSource } from "../settings/source";
 import { createYtDlp } from "../settings/yt-dlp";
+import { CollectionScreen } from "../organize/collection-screen";
+import { CollectionsScreen } from "../organize/collections-screen";
+import { FavoritesScreen } from "../organize/favorites-screen";
+import { NewCollectionDialog } from "../organize/new-collection";
+import { createOrganizer, Organize } from "../organize/organizer";
+import type { OrganizeSource } from "../organize/source";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import { Page, Panel } from "../ui/layout/panel";
@@ -45,6 +51,9 @@ type Route =
   | { kind: "feed" }
   | { kind: "import" }
   | { kind: "library" }
+  | { kind: "favorites" }
+  | { kind: "collections" }
+  | { kind: "collection"; id: CollectionId }
   | { kind: "settings" }
   | { kind: "account" }
   | { kind: "play"; item: ItemId };
@@ -53,6 +62,10 @@ function routeFromHash(initial?: ChannelId): Route {
   if (hash === "#feed") return { kind: "feed" };
   if (hash === "#import") return { kind: "import" };
   if (hash === "#library") return { kind: "library" };
+  if (hash === "#favorites") return { kind: "favorites" };
+  if (hash === "#collections") return { kind: "collections" };
+  const collection = hash.match(/^#collection\/([\w-]+)$/)?.[1];
+  if (collection) return { kind: "collection", id: collection };
   if (hash === "#settings") return { kind: "settings" };
   if (hash === "#account") return { kind: "account" };
   const play = hash.match(/^#play\/([\w-]+)$/)?.[1];
@@ -97,6 +110,7 @@ export function ChannelsApp(props: {
   ytDlpSource: YtDlpSource;
   live: LiveSource;
   account: AccountSource;
+  organize: OrganizeSource;
   /** Opens the folder of the diagnostic log. */
   openLogs: () => Promise<void>;
   initialChannel?: ChannelId;
@@ -143,6 +157,11 @@ export function ChannelsApp(props: {
     onError: fail,
   });
   const ytDlp = createYtDlp({ source: () => props.ytDlpSource });
+  const organizer = createOrganizer({ source: () => props.organize });
+  const shownCollection = createMemo(() => {
+    const page = route();
+    return page.kind === "collection" ? page.id : undefined;
+  });
   function reload(id?: ChannelId) {
     void refresh(list);
     if (route().kind === "feed") void refresh(feed);
@@ -210,6 +229,7 @@ export function ChannelsApp(props: {
     }
     window.addEventListener("hashchange", navigate);
     void launch().catch(fail);
+    void organizer.load().catch(fail);
     return () => {
       disposed = true;
       window.removeEventListener("hashchange", navigate);
@@ -220,7 +240,7 @@ export function ChannelsApp(props: {
     void props.channels.setAutomation(!automation()).then(setAutomation).catch(fail);
   };
   return (
-    <>
+    <Organize value={organizer}>
       <Shell
         homeHref="#channels"
         compact={false}
@@ -277,6 +297,26 @@ export function ChannelsApp(props: {
               href="#library"
               current={route().kind === "library"}
             />
+            <NavItem
+              label="즐겨찾기"
+              icon="favorite"
+              href="#favorites"
+              current={route().kind === "favorites"}
+            />
+            <NavSection label="컬렉션" href="#collections">
+              <For each={organizer.collections()} keyed={(collection) => collection.id}>
+                {(collection) => (
+                  <NavItem
+                    label={collection().name}
+                    icon="collection"
+                    count={collection().items.length}
+                    href={`#collection/${collection().id}`}
+                    current={shownCollection() === collection().id}
+                  />
+                )}
+              </For>
+              <NavItem label="새 컬렉션" icon="add" onClick={() => organizer.askForName([])} />
+            </NavSection>
             <NavSection label="채널" href="#channels">
               <Errored fallback={() => null}>
                 <Loading fallback={null}>
@@ -315,6 +355,15 @@ export function ChannelsApp(props: {
         </Show>
         <Show when={route().kind === "library"}>
           <LibraryScreen source={props.library} />
+        </Show>
+        <Show when={route().kind === "favorites"}>
+          <FavoritesScreen organizer={organizer} library={props.library} />
+        </Show>
+        <Show when={route().kind === "collections"}>
+          <CollectionsScreen organizer={organizer} library={props.library} />
+        </Show>
+        <Show when={shownCollection()} keyed>
+          {(id) => <CollectionScreen organizer={organizer} library={props.library} id={id} />}
         </Show>
         <Show when={route().kind === "settings"}>
           <SettingsScreen
@@ -402,6 +451,7 @@ export function ChannelsApp(props: {
           onVisit={visit}
         />
       </Show>
-    </>
+      <NewCollectionDialog organizer={organizer} />
+    </Organize>
   );
 }

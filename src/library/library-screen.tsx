@@ -1,6 +1,7 @@
 import { createMemo, createSignal, Errored, For, Loading, onSettled, Show } from "solid-js";
 import type { ItemId, LibraryFilter, LibraryItem, LibraryResults } from "../desktop/bindings";
 import { formatPublished } from "../channels/date";
+import { FavoriteMark, OrganizeMenuItems } from "../organize/menu-items";
 import { Alert } from "../ui/components/alert";
 import { Avatar } from "../ui/components/avatar";
 import { Button } from "../ui/components/button";
@@ -48,7 +49,7 @@ export function LibraryScreen(props: { source: LibrarySource }) {
         <div class={styles.bar}>
           <div class={styles.field}>
             <SearchField
-              label="제목이나 채널 이름으로 찾기"
+              label="제목, 채널 이름, 태그로 찾기"
               value={draft()}
               onInput={(value) => {
                 setDraft(value);
@@ -176,6 +177,7 @@ function Row(props: {
   const status = () => (props.item.media === "metadataOnly" ? undefined : props.item.media);
   const menu = () => (
     <>
+      <OrganizeMenuItems item={props.item.id} />
       <Show when={playable()}>
         <MenuItem icon="play" onSelect={() => props.onOpen(props.item.id)}>
           기본 플레이어로 열기
@@ -203,6 +205,7 @@ function Row(props: {
       <p class={styles.channel}>
         <Avatar name={props.item.channelName} size="sm" />
         <span>{props.item.channelName}</span>
+        <FavoriteMark item={props.item.id} />
       </p>
       <p class={styles.meta}>
         {props.item.source ? "YouTube" : "로컬 파일"} ·{" "}

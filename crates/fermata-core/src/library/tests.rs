@@ -6,7 +6,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::MediaKind;
-use crate::archive::{Archive, Channel, Item, Origin};
+use crate::archive::{Archive, Channel, Item, Origin, UserWork};
 
 /// Fields drop in order, so the folder goes last, after the files that hold it open.
 struct Fixture {
@@ -300,4 +300,77 @@ fn tags_match_like_channel_names_and_notes_never_match() {
         Vec::<String>::new()
     );
     assert_eq!(fixture.search("duet", LibraryFilter::All).counts.all, 1);
+}
+
+fn id_of(fixture: &Fixture, title: &str) -> ItemId {
+    (fixture.archive.catalog().items.values())
+        .find(|entry| entry.record.title == title)
+        .unwrap()
+        .record
+        .id()
+}
+
+fn edit(fixture: &mut Fixture, title: &str, edit: impl FnOnce(&mut UserWork)) {
+    let item = id_of(fixture, title);
+    let _saved = fixture
+        .archive
+        .edit_user_work(item, jiff::Timestamp::now(), &mut fixture.workspace, edit)
+        .unwrap();
+}
+
+#[test]
+fn looks_items_up_in_the_order_asked_and_leaves_out_unknown_ids() {
+    let fixture = library();
+    let ids = [
+        id_of(&fixture, "piano take 2"),
+        Item::new("gone", None).id(),
+        id_of(&fixture, "Rehearsal"),
+    ];
+    let found = items(&fixture.workspace, &ids).unwrap();
+    let titles: Vec<_> = found.iter().map(|item| item.title.as_str()).collect();
+    assert_eq!(titles, ["piano take 2", "Rehearsal"]);
+    assert_eq!(found[0].channel_name, "Local Files");
+    assert_eq!(found[1].media, MediaState::FileMissing);
+}
+
+#[test]
+fn lists_favorites_by_channel_name_and_newest_first() {
+    let mut fixture = library();
+    for title in [
+        "Rehearsal",
+        "piano take 2",
+        "Piano Practice",
+        "달빛 아래 산책",
+    ] {
+        edit(&mut fixture, title, |work| work.favorite = true);
+    }
+    edit(&mut fixture, "달빛 아래 산책", |work| {
+        work.favorite = false
+    });
+    // A record without the mark is not a favorite.
+    edit(&mut fixture, "겨울밤 라이브", |work| {
+        work.notes = "first".into()
+    });
+    let titles: Vec<_> = (favorites(&fixture.workspace).unwrap().into_iter())
+        .map(|item| item.title)
+        .collect();
+    assert_eq!(titles, ["piano take 2", "Piano Practice", "Rehearsal"]);
+}
+
+#[test]
+fn lists_every_tag_once_ignoring_case_width_and_kana_script() {
+    let mut fixture = library();
+    edit(&mut fixture, "Rehearsal", |work| {
+        work.set_tags(["Piano".to_owned(), "カラオケ".to_owned()]);
+    });
+    edit(&mut fixture, "piano take 2", |work| {
+        work.set_tags([
+            "ｐｉａｎｏ".to_owned(),
+            "から".to_owned(),
+            "Live".to_owned(),
+        ]);
+    });
+    let found = tags(&fixture.workspace).unwrap();
+    let folded: Vec<_> = found.iter().map(|tag| fold(tag)).collect();
+    assert_eq!(folded, ["live", "piano", "から", "からおけ"]);
 }

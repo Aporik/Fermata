@@ -1,0 +1,24 @@
+import type {
+  CollectionDto,
+  CollectionId,
+  ItemId,
+  LibraryItem,
+  UserWorkDto,
+} from "../desktop/bindings";
+
+/** What the organizing screens ask of the desktop app, or of a preview fixture. */
+export interface OrganizeSource {
+  userWork(item: ItemId): Promise<UserWorkDto>;
+  setNotes(item: ItemId, notes: string): Promise<UserWorkDto>;
+  setTags(item: ItemId, tags: string[]): Promise<UserWorkDto>;
+  setFavorite(item: ItemId, favorite: boolean): Promise<UserWorkDto>;
+  /** Every tag on an item, once each. */
+  tags(): Promise<string[]>;
+  favorites(): Promise<LibraryItem[]>;
+  /** In the order asked. An item the Archive no longer holds is left out. */
+  items(ids: ItemId[]): Promise<LibraryItem[]>;
+  collections(): Promise<CollectionDto[]>;
+  createCollection(name: string, items: ItemId[]): Promise<CollectionDto>;
+  updateCollection(id: CollectionId, name: string, items: ItemId[]): Promise<CollectionDto>;
+  deleteCollection(id: CollectionId): Promise<void>;
+}

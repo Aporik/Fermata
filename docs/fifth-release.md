@@ -66,8 +66,8 @@ Waits for P28 and P29. Owns a new `crates/fermata-core/src/clips/`.
 
 Waits for P29. Owns the notes, tags, favorites, and collections screens.
 
-- [ ] Edit notes and tags beside the player, and mark favorites from any card.
-- [ ] Create, fill, and reorder collections.
+- [x] Edit notes and tags beside the player, and mark favorites from any card.
+- [x] Create, fill, and reorder collections.
 
 ## P33 · Multiview
 

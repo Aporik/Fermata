@@ -10,11 +10,13 @@ import { libraryFixtures } from "../library/fixture";
 import { liveFixture } from "../live/fixture";
 import { LibraryScreen } from "../library/library-screen";
 import { onboardingFixtures } from "../onboarding/fixture";
+import { organizeFixture } from "../organize/fixture";
 import { ytDlpFixture } from "../settings/fixture";
 import { FirstRun } from "../onboarding/first-run";
 import { ChannelScreen } from "../ui/channel-screen";
 import type { ChannelSource } from "../ui/channel-source";
 import { ConfirmDialog } from "../ui/components/dialog";
+import { ToastHost } from "../ui/components/toast";
 import { mount } from "../ui/mount";
 import { Drafts } from "./drafts/app";
 import { Gallery } from "./gallery";
@@ -46,6 +48,7 @@ mount(() => {
   const ytDlpSource = ytDlpFixture();
   const account = accountFixture();
   const live = liveFixture();
+  const organize = organizeFixture();
   // The preview has no log folder.
   const openLogs = () => Promise.resolve();
   if (fixture)
@@ -59,9 +62,11 @@ mount(() => {
           ytDlpSource={ytDlpSource}
           live={live}
           account={account}
+          organize={organize}
           openLogs={openLogs}
         />
         <ConfirmDialog />
+        <ToastHost />
       </>
     );
   const onboarding = variant ? onboardingFixtures[variant]?.() : undefined;
@@ -77,10 +82,12 @@ mount(() => {
             ytDlpSource={ytDlpSource}
             live={live}
             account={account}
+            organize={organize}
             openLogs={openLogs}
           />
         </FirstRun>
         <ConfirmDialog />
+        <ToastHost />
       </>
     );
   const library = variant ? libraryFixtures[variant]?.() : undefined;
