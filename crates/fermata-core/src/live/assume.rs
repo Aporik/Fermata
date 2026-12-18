@@ -1,18 +1,22 @@
-//! What the P17 live capture study has not measured yet. Each assumption lives here alone, so a
-//! measurement that overturns one changes this file and its tests.
+//! How a recording reaches YouTube's live stream, as the P17 live capture study measured it. Each
+//! choice lives here alone, so a later measurement that overturns one changes this file and its
+//! tests.
 //!
 //! - Transport: yt-dlp over HLS with `--hls-use-mpegts`, refusing anything but a live stream, and
-//!   ffmpeg's `-live_start_index` to choose the first segment. DASH `--live-from-start` is never
-//!   used, since OshiArchive saw it lose fragments to 403s.
+//!   ffmpeg's `-live_start_index` to choose the first segment. It kept recording through a
+//!   60-second encoder outage. DASH `--live-from-start` reached the start but ended with an error
+//!   at the first missing fragment, at an outage and at every end, and left its fragments unmerged.
 //! - Format: one HLS format that carries video and audio together, as YouTube's live formats do,
 //!   so a part is one MPEG-TS file. Two formats would have yt-dlp merge them into a container
 //!   that a kill leaves unreadable.
-//! - Start: with DVR on, a recording starts at the playlist's first segment, the broadcast's
-//!   start. With DVR off, it starts at the live edge, and the missing start is left to the
-//!   post-live replay or the VOD.
-//! - Clock: the HLS media sequence is 0 at the stream's actual start, and each segment lasts the
+//! - Start: the playlist's [first segment](FIRST_INDEX), whether DVR is on or off. The live
+//!   playlist holds only about the last 30 seconds either way, so a late recording misses the
+//!   start, which the post-live replay or the VOD supplies.
+//! - Clock: the HLS media sequence is 0 at the stream's first segment, and each segment lasts the
 //!   playlist's target duration, so a segment starts at `sequence × target` broadcast seconds.
-//!   A place that had [not aired yet](not_yet_aired), or that shows the sequence
+//!   That runs up to 2.5 seconds off the replay's time, since the first segment and those around
+//!   an outage are shorter, and it leaves an encoder outage out of broadcast time, as the replay
+//!   does. A place that had [not aired yet](not_yet_aired), or that shows the sequence
 //!   [restarted](renumbered) on the same video ID, is dropped for the wall clock's estimate.
 //! - Reconnects: one on the same video ID is a new part with its own span. A new video ID is a
 //!   separate item, which the catalog already makes it.
@@ -21,8 +25,8 @@ use jiff::Timestamp;
 
 use crate::youtube::download::Quality;
 
-/// ffmpeg's own default, three segments back from the end of the playlist.
-const LIVE_EDGE: i64 = -3;
+/// The playlist index of a recording's first part: the oldest segment the live playlist lists.
+pub(super) const FIRST_INDEX: i64 = 0;
 /// A reconnect starts this many seconds before the end of what was received.
 pub(super) const OVERLAP: f64 = 10.0;
 /// The segment length to count with when the probe did not give one. The shortest that YouTube
@@ -52,11 +56,6 @@ pub(super) fn format(quality: Quality) -> String {
         // The audio is kept alone when the part is finalized.
         Quality::Audio => "ba/w".into(),
     }
-}
-
-/// The playlist index of a recording's first part. `dvr` is `None` when the probe did not say.
-pub(super) fn first_index(dvr: Option<bool>) -> i64 {
-    if dvr == Some(false) { LIVE_EDGE } else { 0 }
 }
 
 /// The playlist index, counted back from its end, that a reconnect starts from when the stream
@@ -184,10 +183,7 @@ mod tests {
     }
 
     #[test]
-    fn dvr_starts_at_the_broadcast_start_and_no_dvr_at_the_live_edge() {
-        assert_eq!(first_index(Some(true)), 0);
-        assert_eq!(first_index(None), 0);
-        assert_eq!(first_index(Some(false)), -3);
+    fn a_part_chooses_its_first_segment_over_hls() {
         let args = transport(-12).join(" ");
         assert!(args.contains("--hls-use-mpegts"));
         assert!(args.contains("live_status=is_live"));

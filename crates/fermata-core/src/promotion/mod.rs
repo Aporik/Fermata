@@ -226,7 +226,6 @@ impl Comparator {
         limit: Option<Duration>,
     ) -> Comparison {
         let budget = Budget::new(limit, representative.len(), cancel);
-        let segments = replay && replay::segments_prove(representative, candidate);
         let decoded = self.decode_all(representative, candidate, &budget);
         let decoding = budget.start.elapsed();
         let mut comparison = Comparison {
@@ -254,7 +253,7 @@ impl Comparator {
                         drop(parts);
                         comparison.recorded = reference.recorded();
                         comparison.coverage.representative = reference.ranges();
-                        if segments || (replay && replay::proves(&reference, &track)) {
+                        if replay && replay::proves(&reference, &track) {
                             comparison.method = Method::Broadcast;
                             comparison.verdict = Verdict::Equivalent;
                             comparison.map = replay::map(&track);

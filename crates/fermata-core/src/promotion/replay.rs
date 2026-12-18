@@ -1,22 +1,22 @@
 //! Proves that the post-live replay holds the recording by broadcast time, without aligning.
 //!
-//! Assumed until the P17 study measures it: the replay is not byte-identical to the recording,
-//! but its time 0 is the broadcast's start, so its own time is broadcast time. The proof then
-//! asks four things of the decoded sound:
+//! As the P17 study measured, the replay's time 0 is the recording's sequence 0, so its own time
+//! is broadcast time. Its bytes cannot prove it: YouTube serves the replay only over DASH, while
+//! the recording is HLS MPEG-TS. The proof asks four things of the decoded sound:
 //!
 //! - every recorded span lies inside the replay;
 //! - the replay reaches the recording's end within [`END_TOLERANCE`];
 //! - sparse clips of the replay match the recording at the same broadcast times;
 //! - no range of [`MIN_SILENCE`] or more is silent in the replay while the recording sounds.
 //!
-//! A replay that fails any of them is aligned as any other candidate is.
-
-use std::path::Path;
+//! A replay that fails any of them is aligned as any other candidate is. A late recording placed
+//! by `sequence × target` can sit a second or two off the replay, which fails the clips and leaves
+//! it to the alignment.
 
 use super::audio::Track;
 use super::reference::{Reference, SILENT, runs};
 use super::sound::{MATCH, best, informative};
-use super::{FPS, Part, Range, frames, time};
+use super::{FPS, Range, frames, time};
 use crate::archive::Span;
 
 /// How far a recorded span's start may fall outside the replay, in seconds.
@@ -36,13 +36,6 @@ const QUIETER: f32 = 20.0;
 const MIN_SILENCE: f64 = 2.0;
 /// Silenced ranges closer than this merge, in seconds.
 const SILENCE_GAP: f64 = 1.0;
-
-/// HOOK(P17): proves the replay from the media segments both files share, before any decoding,
-/// once the study shows whether YouTube serves the recording's segments unchanged after the end.
-/// Until then it proves nothing.
-pub(super) fn segments_prove(_representative: &[Part], _candidate: &Path) -> bool {
-    false
-}
 
 /// Whether `replay` holds everything `reference` recorded at the same broadcast times.
 pub(super) fn proves(reference: &Reference, replay: &Track) -> bool {

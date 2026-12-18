@@ -1,10 +1,10 @@
 // `record`, `postlive`, and `vod`: the captures of one broadcast, each in its own folder of the
 // study folder with a JSON lines log.
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { jsonLog, resolveYtDlp, sleep } from "./common.mjs";
+import { jsonLog, removeTemp, resolveYtDlp, sleep } from "./common.mjs";
 import { fetchPlaylist } from "./hls.mjs";
 import { HLS_SELECTOR, fetchWatchState, probe, save } from "./youtube.mjs";
 
@@ -119,7 +119,7 @@ export async function record({
     clearTimeout(timer);
     signal?.removeEventListener("abort", stopAll);
   } finally {
-    rmSync(temp, { recursive: true, force: true });
+    removeTemp(temp);
   }
 }
 
@@ -203,7 +203,7 @@ export async function postlive({ folder, url, cookies, manifest, every = 30, wai
     await replay.done;
     signal?.removeEventListener("abort", stop);
   } finally {
-    rmSync(temp, { recursive: true, force: true });
+    removeTemp(temp);
   }
 }
 
@@ -272,6 +272,6 @@ export async function vod({
     await child.done;
     signal?.removeEventListener("abort", stop);
   } finally {
-    rmSync(temp, { recursive: true, force: true });
+    removeTemp(temp);
   }
 }
