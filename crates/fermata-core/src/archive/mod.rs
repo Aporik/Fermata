@@ -20,16 +20,15 @@
 //! trash/<version-id>.mkv
 //! ```
 //!
-//! Replacing `item.json`, `channel.json`, `user.json`, or a collection commits a save. Everything
+//! Replacing the current JSON record commits a save. Everything
 //! before that step leaves the previous record readable. Only [`Archive::clear_leftovers`], the
 //! [`trash`] deletions, and [`Archive::delete_collection`] delete files.
 
 pub mod order;
 pub mod playlist;
 pub mod post;
-mod records;
-pub use records::{PlaylistEntry, PostEntry};
 mod record;
+mod save_records;
 mod scan;
 mod staging;
 #[cfg(test)]
@@ -57,7 +56,7 @@ pub use record::{
     Span, Tab, TabOrder, TimeUnit, Trashed, Version, VersionId,
 };
 use record::{FolderRecord, Marker, Record, parse, serialize};
-pub use scan::{Catalog, ChannelEntry, ItemEntry, Problem, ProblemKind};
+pub use scan::{Catalog, ChannelEntry, ItemEntry, PlaylistEntry, PostEntry, Problem, ProblemKind};
 use staging::{Hold, Holds, STAGING};
 pub use staging::{Leftover, LeftoverKind};
 pub use trash::{TRASH_KEPT, TrashEntry, TrashOrigin};

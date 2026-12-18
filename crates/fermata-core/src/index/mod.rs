@@ -2,7 +2,7 @@
 //!
 //! Settings, subscriptions, scan completion, discoveries, watched sources, jobs, promotions,
 //! rules, batches, resume positions, and loudness survive index rebuilds. Channels, items, user
-//! work, and collections are copies of Archive records that a rebuild replaces.
+//! work, collections, posts, and playlists are copies of Archive records that a rebuild replaces.
 
 mod jobs;
 mod monitor;

@@ -1,6 +1,7 @@
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::record::{
     FolderRecord, Format, PostId, Published, Record, RecordError, SourceId, TimeUnit,
@@ -228,6 +229,120 @@ pub(super) fn is_valid_image_name(name: &str) -> bool {
     stem.len() == IMAGE_HASH_LEN
         && stem.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
         && IMAGE_EXTENSIONS.contains(&extension)
+}
+
+fn images(attachments: &[PostAttachment]) -> Vec<&Image> {
+    let mut found = Vec::new();
+    for attachment in attachments {
+        match attachment {
+            PostAttachment::Image(image) => found.push(image),
+            PostAttachment::Poll { choices, .. } => {
+                found.extend(choices.iter().filter_map(|c| c.image.as_ref()))
+            }
+            PostAttachment::Repost(original) => found.extend(images(&original.attachments)),
+            _ => {}
+        }
+    }
+    found
+}
+
+impl Post {
+    pub(super) fn files(&self) -> BTreeSet<&str> {
+        images(&self.attachments)
+            .into_iter()
+            .filter_map(|i| i.file.as_deref())
+            .collect()
+    }
+
+    /// Carry forward saved observations and report whether this is an edit.
+    pub(super) fn merge(&mut self, old: &Self) -> bool {
+        self.discovered = old.discovered;
+        let saved = images(&old.attachments)
+            .into_iter()
+            .filter_map(|i| Some((base(&i.url), i.file.as_deref()?)))
+            .collect();
+        retain_images(&mut self.attachments, &saved);
+        if let Some(date) = old.published.as_ref()
+            && self.published.as_ref().is_none_or(|d| {
+                !matches!(d, Published::Exact { .. }) && d.precision() <= date.precision()
+            })
+        {
+            self.published = old.published.clone();
+        }
+        old.body != self.body || !same_attachments(&old.attachments, &self.attachments)
+    }
+}
+fn base(url: &str) -> &str {
+    let start = url.rfind('/').map_or(0, |n| n + 1);
+    url[start..].find('=').map_or(url, |n| &url[..start + n])
+}
+
+fn retain_images(attachments: &mut [PostAttachment], saved: &BTreeMap<&str, &str>) {
+    let retain = |image: &mut Image| {
+        if image.file.is_none()
+            && let Some(file) = saved.get(base(&image.url))
+        {
+            image.file = Some((*file).to_owned());
+        }
+    };
+    for attachment in attachments {
+        match attachment {
+            PostAttachment::Image(image) => retain(image),
+            PostAttachment::Poll { choices, .. } => choices
+                .iter_mut()
+                .filter_map(|c| c.image.as_mut())
+                .for_each(retain),
+            PostAttachment::Repost(original) => retain_images(&mut original.attachments, saved),
+            _ => {}
+        }
+    }
+}
+
+fn same_image(a: &Image, b: &Image) -> bool {
+    match (&a.file, &b.file) {
+        (Some(x), Some(y)) => x == y,
+        _ => base(&a.url) == base(&b.url),
+    }
+}
+
+fn same_attachments(old: &[PostAttachment], new: &[PostAttachment]) -> bool {
+    use PostAttachment::*;
+    old.len() == new.len()
+        && old.iter().zip(new).all(|(a, b)| match (a, b) {
+            (Image(a), Image(b)) => same_image(a, b),
+            (
+                Poll {
+                    kind: x,
+                    choices: a,
+                    ..
+                },
+                Poll {
+                    kind: y,
+                    choices: b,
+                    ..
+                },
+            ) => {
+                x == y
+                    && a.len() == b.len()
+                    && a.iter().zip(b).all(|(a, b)| {
+                        a.text == b.text
+                            && match (&a.image, &b.image) {
+                                (Some(x), Some(y)) => same_image(x, y),
+                                (None, None) => true,
+                                _ => false,
+                            }
+                    })
+            }
+            (Repost(a), Repost(b)) => {
+                a.post == b.post
+                    && a.body == b.body
+                    && same_attachments(&a.attachments, &b.attachments)
+            }
+            (Video { video: a, .. }, Video { video: b, .. }) => {
+                a.is_none() || b.is_none() || a == b
+            }
+            _ => a == b,
+        })
 }
 
 impl FolderRecord for Post {

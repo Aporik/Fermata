@@ -108,3 +108,79 @@ fn ambiguous_records_cannot_be_republished() {
     );
     assert!(f.archive.save_playlist(&list, &mut f.workspace).is_err());
 }
+
+#[test]
+fn distinct_ids_claiming_one_source_are_reported_but_remain_indexed() {
+    let mut f = Fixture::new();
+    let original = post();
+    let list = Playlist::new(SourceId::youtube("list"), "Mix");
+    indexed(
+        f.archive
+            .save_post(f.channel, &original, &[], &mut f.workspace),
+    );
+    indexed(f.archive.save_playlist(&list, &mut f.workspace));
+    let second = post();
+    let other = Playlist::new(list.source().clone(), "Other");
+    assert!(
+        f.archive
+            .save_post(f.channel, &second, &[], &mut f.workspace)
+            .is_err()
+    );
+    assert!(f.archive.save_playlist(&other, &mut f.workspace).is_err());
+    for (folder, file, bytes) in [
+        (
+            f.channel_dir().join("posts/other"),
+            Post::FILE,
+            serialize(&second),
+        ),
+        (
+            f.archive.root().join("playlists/other"),
+            Playlist::FILE,
+            serialize(&other),
+        ),
+    ] {
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join(file), bytes).unwrap();
+    }
+    f.archive.rescan().unwrap();
+    let c = f.archive.catalog();
+    assert_eq!((c.posts.len(), c.playlists.len()), (2, 2));
+    assert!(
+        c.problems
+            .iter()
+            .any(|p| matches!(p.kind, ProblemKind::DuplicatePostSource(_)))
+    );
+    assert!(
+        c.problems
+            .iter()
+            .any(|p| matches!(p.kind, ProblemKind::DuplicatePlaylistSource(_)))
+    );
+}
+
+#[test]
+fn an_existing_image_with_different_bytes_blocks_the_entire_edit() {
+    let mut f = Fixture::new();
+    let mut p = post();
+    indexed(f.archive.save_post(f.channel, &p, &[], &mut f.workspace));
+    let dir = f
+        .archive
+        .root()
+        .join(&f.archive.catalog().posts[&p.id()].folder);
+    let path = dir.join(image_name(b"new"));
+    fs::write(&path, b"existing").unwrap();
+    p.attachments = vec![PostAttachment::Image(image("new", b"new"))];
+    assert!(
+        f.archive
+            .save_post(f.channel, &p, &[b"new"], &mut f.workspace)
+            .is_err()
+    );
+    assert_eq!(fs::read(path).unwrap(), b"existing");
+    assert!(!dir.join("history").exists());
+    f.archive.rescan().unwrap();
+    assert!(
+        f.archive.catalog().posts[&p.id()]
+            .record
+            .attachments
+            .is_empty()
+    );
+}
