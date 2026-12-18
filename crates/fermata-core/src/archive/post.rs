@@ -689,6 +689,45 @@ mod tests {
     }
 
     #[test]
+    fn a_read_that_resumes_late_dates_its_later_pages_by_their_own_time() {
+        use crate::archive::order::post_key;
+        let read = |started: &str, position| FirstRead {
+            started: at(started),
+            id: uuid::Uuid::new_v4(),
+            position,
+        };
+        let days_ago = |source: &str, ago, observed: &str, first: FirstRead| {
+            let mut post = Post::from_read(
+                SourceId::youtube(source),
+                Audience::Public,
+                at(observed),
+                first,
+            );
+            post.published = Some(Published::Approximate {
+                ago,
+                unit: TimeUnit::Day,
+                observed: at(observed),
+            });
+            post
+        };
+        // A read that paused for three days between pages. A pause shorter than the unit can
+        // still move a later page by one unit, as any two reads either side of a boundary do.
+        let x = days_ago(
+            "x",
+            10,
+            "2026-01-04T12:00:00Z",
+            read("2026-01-01T12:00:00Z", 30),
+        );
+        let y = days_ago(
+            "y",
+            12,
+            "2026-01-04T13:00:00Z",
+            read("2026-01-04T13:00:00Z", 0),
+        );
+        assert!(post_key(&x) < post_key(&y), "a newer post stays first");
+    }
+
+    #[test]
     fn legacy_posts_sort_by_discovery_then_id_without_a_read() {
         let bytes = serde_json::to_vec(&sample()).unwrap();
         let older = parse::<Post>(&bytes).unwrap();

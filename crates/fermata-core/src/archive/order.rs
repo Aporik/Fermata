@@ -75,8 +75,9 @@ impl Bounds {
     }
 }
 
-/// Initial relative dates use a common clock across pages. Floor to the displayed
-/// unit so nearby reads can tie, leaving YouTube's order to resolve the tie.
+/// Initial relative dates read within one unit of a read's start use that start as a common clock
+/// across pages. Floor to the displayed unit so nearby reads can tie, leaving YouTube's order to
+/// resolve the tie.
 fn post_time(post: &Post, started: jiff::Timestamp) -> i128 {
     let Some(Published::Approximate {
         ago,
@@ -98,7 +99,10 @@ fn post_time(post: &Post, started: jiff::Timestamp) -> i128 {
         TimeUnit::Year => 31_556_952 * SECOND,
         TimeUnit::Unknown => return started.as_nanosecond(),
     };
-    let anchor = if *observed == post.discovered {
+    // A read that paused for a backoff, a reconnect, or sleep would drift its later pages, so
+    // only a page read within one unit of the read's start shares its clock.
+    let drift = observed.as_nanosecond() - started.as_nanosecond();
+    let anchor = if *observed == post.discovered && (0..width).contains(&drift) {
         started
     } else {
         *observed
