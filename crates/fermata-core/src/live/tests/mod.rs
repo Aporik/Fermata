@@ -20,6 +20,7 @@ use crate::MediaKind;
 use crate::archive::{Archive, Channel, Item, ItemId, Live, Origin, SourceId, Span};
 use crate::index::Workspace;
 use crate::process::bundled;
+use crate::test_media::ffmpeg;
 use crate::youtube::chat::live::Store;
 use crate::youtube::download::Quality;
 
@@ -109,10 +110,6 @@ impl Fixture {
         spans.sort_by(|a, b| a.broadcast.total_cmp(&b.broadcast));
         spans
     }
-}
-
-fn ffmpeg() -> PathBuf {
-    bundled(&crate::test_tools(), "ffmpeg").expect("bundled ffmpeg")
 }
 
 fn config() -> Config {
@@ -689,5 +686,34 @@ fn two_recordings_run_at_once() {
     for item in items {
         assert_eq!(saved(&fixture.finalize(item)), 1);
         assert_eq!(fixture.spans(item).len(), 1);
+    }
+}
+
+#[test]
+fn the_copy_of_a_part_that_starts_late_or_was_cut_is_seekable() {
+    use crate::{test_media as media, timestamps};
+    let fixture = Fixture::new();
+    let item = fixture.item("late");
+    let folder = fixture.folder(item);
+    std::fs::create_dir_all(&folder).unwrap();
+    let record = part::Record {
+        video: "late".into(),
+        began: Some(Timestamp::from_second(1_700_000_000).unwrap()),
+        ..part::Record::default()
+    };
+    // MPEG-TS as it arrives, 100 seconds into the stream's clock, then one cut mid-packet.
+    media::clip(&folder.join("001.ts"), 100);
+    media::truncated(&folder.join("002.mkv"));
+    for number in [1, 2] {
+        part::write(&folder, number, &record).unwrap();
+    }
+    let finalized = fixture.finalize(item);
+    assert_eq!(saved(&finalized), 2, "{finalized:?}");
+    let archive = lock(&fixture.shared.archive);
+    let entry = &archive.catalog().items[&item];
+    for version in entry.record.versions() {
+        let file = archive.root().join(&entry.folder).join(version.file_name());
+        assert_eq!(timestamps::check(&media::ffprobe(), &file).unwrap(), None);
+        assert!(media::duration(&file) > 2.0);
     }
 }

@@ -200,6 +200,10 @@ function fixture(mode: "inline" | "scanning" | "empty") {
         title: channels[0]?.items.find((found) => found.id === item)?.title ?? "",
         version: "preview",
         video: true,
+        seekable: true,
+        channel: null,
+        published: null,
+        description: null,
       }),
       mediaUrl: () => "",
       chat: {
@@ -211,6 +215,7 @@ function fixture(mode: "inline" | "scanning" | "empty") {
           throw new Error("미리보기에는 채팅이 없어요.");
         },
       },
+      open: async () => {},
     },
   };
   return {
