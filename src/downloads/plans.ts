@@ -7,7 +7,6 @@ import type {
   KindDto,
   PreviewDto,
   QualityDto,
-  RuleDto,
   RuleInputDto,
   SourceId,
 } from "../desktop/bindings";
@@ -46,25 +45,21 @@ export function takesPosts(condition: ConditionDto) {
   return !condition.playlists?.length && condition.kinds.includes("posts");
 }
 
-/** Whether the rules already save the posts of some linked channel. */
-export function collectsPosts(rules: RuleDto[]) {
-  return rules.some((rule) => takesPosts(rule.condition) && rule.action.kind === "save");
-}
-
-/** The playlist ID in a YouTube playlist URL, or an ID as it is. */
+/** The playlist ID in a YouTube playlist URL, or a bare ID with a YouTube playlist prefix. */
 export function playlistId(input: string) {
   const text = input.trim();
-  let id = text;
-  if (/^https?:\/\//i.test(text)) {
-    let url: URL;
-    try {
-      url = new URL(text);
-    } catch {
-      return undefined;
-    }
-    if (!/^((www|m)\.)?youtube\.com$|^youtu\.be$/i.test(url.hostname)) return undefined;
-    id = url.searchParams.get("list") ?? "";
+  if (!/^https?:\/\//i.test(text)) {
+    // A bare word is a title filter unless it looks like a playlist ID.
+    return /^(PL|UU|LL|FL|RD|OL)[\w-]{10,}$/.test(text) ? text : undefined;
   }
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    return undefined;
+  }
+  if (!/^((www|m)\.)?youtube\.com$|^youtu\.be$/i.test(url.hostname)) return undefined;
+  const id = url.searchParams.get("list") ?? "";
   return /^[\w-]+$/.test(id) ? id : undefined;
 }
 

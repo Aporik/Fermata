@@ -187,7 +187,9 @@ fn post(entry: &PostEntry) -> PostDto {
     }
 }
 
-/// When the post appeared, as well as its date says, else when Fermata first saw it.
+/// When the post appeared, as well as its date says, else when Fermata first saw it. A relative
+/// date counts down to its unit, so posts that one read found in the same unit tie even when
+/// later pages of the read came a minute later.
 fn appeared(post: &Post) -> Timestamp {
     let estimate = match &post.published {
         Some(Published::Exact { at }) => Some(*at),
@@ -212,14 +214,19 @@ fn appeared(post: &Post) -> Timestamp {
             observed
                 .checked_sub(SignedDuration::from_secs(i64::from(*ago) * seconds))
                 .ok()
+                .and_then(|estimate| {
+                    let second = estimate.as_second();
+                    Timestamp::from_second(second - second.rem_euclid(seconds.max(1))).ok()
+                })
         }
         None => None,
     };
     estimate.unwrap_or(post.discovered)
 }
 
-/// The channel's saved posts, newest first. Posts that one read found at the same estimated
-/// time keep the order the Posts tab listed them in, which is the order they were first saved.
+/// The channel's saved posts, newest first. Posts at the same estimated time follow the order
+/// Fermata first saw them, so a later page of one read comes after an earlier one. Posts on one
+/// page share that time, and their order among themselves is arbitrary.
 fn channel_posts_of(library: &Library, channel: ChannelId) -> Vec<PostDto> {
     let archive = lock(&library.archive);
     let mut entries: Vec<&PostEntry> = archive
@@ -395,6 +402,32 @@ mod tests {
         ] {
             assert!(image(&library, &invalid).is_none(), "{invalid}");
         }
+    }
+
+    #[test]
+    fn a_later_page_in_the_same_relative_unit_comes_after() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = open(&dir);
+        let channel = registered(&library).id;
+        let first: Timestamp = "2026-12-01T00:00:00Z".parse().unwrap();
+        let second = first + SignedDuration::from_secs(45);
+        let mut ids = Vec::new();
+        {
+            let mut archive = lock(&library.archive);
+            let mut workspace = lock(&library.workspace);
+            for (source, read) in [("later-page", second), ("first-page", first)] {
+                let mut post = Post::new(SourceId::youtube(source), Audience::Public, read);
+                post.published = approximate(1, TimeUnit::Month, read);
+                ids.push(post.id());
+                let _saved = archive
+                    .save_post(channel, &post, &[], &mut workspace)
+                    .unwrap();
+            }
+        }
+        ids.reverse();
+
+        let posts = channel_posts_of(&library, channel);
+        assert_eq!(posts.iter().map(|post| post.id).collect::<Vec<_>>(), ids);
     }
 
     #[test]

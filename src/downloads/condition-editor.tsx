@@ -377,7 +377,7 @@ function PlaylistState(props: { id: string; name?: string; preview: PreviewDto |
 }
 
 function Preview(props: { found: PreviewDto; batch: boolean; onlyPosts: boolean }) {
-  // Nothing counts before every chosen playlist was read once.
+  // Nothing counts before at least one chosen playlist was read.
   const pending = () =>
     props.found.playlists.length > 0 && props.found.playlists.every((playlist) => !playlist.read);
   return (

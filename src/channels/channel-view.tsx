@@ -187,7 +187,6 @@ export function ChannelView(props: {
             <PostsTab
               channel={props.channel}
               source={props.source.posts}
-              plans={props.plans}
               revision={props.revision + closed()}
               onCollect={() => {
                 setPreset({ sources: null, kinds: ["posts"], words: [] });
