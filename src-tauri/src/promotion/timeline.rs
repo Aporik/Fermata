@@ -110,22 +110,17 @@ impl Track<'_> {
     fn holds(&self, at: f64) -> bool {
         self.span_at(at).is_some()
     }
-
-    /// Seconds into the file at broadcast second `at` of a span that holds it.
-    fn file_at(&self, at: f64) -> f64 {
-        self.span_at(at)
-            .map_or(at, |span| span.at + (at - span.broadcast))
-    }
 }
 
 /// Where one version shows between two cuts of the bar.
 struct Stretch {
     start: f64,
     end: f64,
-    /// The track the bar shows.
-    shown: usize,
-    /// The track whose picture plays. Another than `shown` under a sound-only excerpt.
-    picture: usize,
+    /// The track the bar shows, and seconds into its file at `start`.
+    shown: (usize, f64),
+    /// The track whose picture plays, and seconds into its file at `start`. Another than
+    /// `shown` under a sound-only excerpt.
+    picture: (usize, f64),
 }
 
 /// The tracks of an item's versions, the broadcast's end, and which track each placed stretch
@@ -151,7 +146,7 @@ fn layout<'a>(versions: &Versions<'a>, checks: &[Check], pending: Option<&Pendin
             sound_only: version.origin == Origin::Excerpt
                 && (version.defect == Some(DefectKind::Silence)
                     || version.kind == MediaKind::Audio),
-            spans: placed(version, &checks),
+            spans: placed(version, versions.representative, &checks),
         })
         .collect();
     let ranges = |track: &Track<'_>| -> Vec<(f64, f64)> {
@@ -195,6 +190,13 @@ fn layout<'a>(versions: &Versions<'a>, checks: &[Check], pending: Option<&Pendin
                 .unwrap_or(shown)
         } else {
             shown
+        };
+        // Every span's edges are cuts, so the span that holds the middle holds all of it.
+        let file_at = |n: usize| {
+            (tracks[n].span_at(middle)).map(|span| (n, span.at + start - span.broadcast))
+        };
+        let (Some(shown), Some(picture)) = (file_at(shown), file_at(picture)) else {
+            continue;
         };
         stretches.push(Stretch {
             start,
@@ -240,7 +242,7 @@ pub fn bar(
     let layout = layout(versions, checks, pending);
     let mut placed: Vec<SegmentDto> = Vec::new();
     for stretch in &layout.stretches {
-        let source = layout.tracks[stretch.shown].source;
+        let source = layout.tracks[stretch.shown.0].source;
         match placed.last_mut() {
             Some(last) if last.source == source && last.end == stretch.start => {
                 last.end = stretch.end;
@@ -289,23 +291,20 @@ pub fn program(
     let tracks = &layout.tracks;
     let mut pieces: Vec<PieceDto> = Vec::new();
     for stretch in &layout.stretches {
-        let picture = &tracks[stretch.picture];
-        let sound = (stretch.shown != stretch.picture).then(|| {
-            let shown = &tracks[stretch.shown];
-            SoundDto {
-                version: shown.version.id,
-                at: shown.file_at(stretch.start),
-            }
+        let ((shown, shown_at), (picture, at)) = (stretch.shown, stretch.picture);
+        let sound = (shown != picture).then(|| SoundDto {
+            version: tracks[shown].version.id,
+            at: shown_at,
         });
         push(
             &mut pieces,
             PieceDto {
                 start: stretch.start,
                 end: stretch.end,
-                version: picture.version.id,
-                at: picture.file_at(stretch.start),
+                version: tracks[picture].version.id,
+                at,
                 sound,
-                source: tracks[stretch.shown].source,
+                source: tracks[shown].source,
                 broadcast: stretch.start,
             },
         );
@@ -370,15 +369,20 @@ fn broadcast_at(map: &[Span], at: f64) -> f64 {
 
 /// Where `version` sits confidently: its measured spans, unless the latest comparison that
 /// placed it could not tell. Only a comparison places a VOD. Other versions keep the clock they
-/// were captured on, or a slice of one.
-fn placed(version: &Version, checks: &[&Check]) -> Vec<Span> {
+/// were captured on, or a slice of one. A Workspace without comparisons, as a fresh one for a
+/// copied Archive, keeps a representative VOD where its map says, since only a confident
+/// comparison makes a VOD representative over a recording.
+fn placed(version: &Version, representative: Option<VersionId>, checks: &[&Check]) -> Vec<Span> {
     let confident = match checks
         .iter()
         .rev()
         .find(|check| check.candidate == version.id)
     {
         Some(check) => check.verdict != Verdict::Uncertain,
-        None => version.origin != Origin::Vod,
+        None => {
+            version.origin != Origin::Vod
+                || (checks.is_empty() && representative == Some(version.id))
+        }
     };
     if !confident {
         return Vec::new();
@@ -907,6 +911,22 @@ mod tests {
             ]
         );
         assert_eq!(program.length, 2300.0);
+    }
+
+    #[test]
+    fn a_fresh_workspace_keeps_a_representative_vod_where_its_map_says() {
+        let (listed, _) = crossing();
+        let program = program_of(&listed, 2, &[], &[]);
+        assert_eq!(program.length, 1900.0);
+        assert_eq!(program.pieces[0], piece(0.0, 998.0, 2, 0.0, Vod));
+        assert_eq!(program.pieces[2], piece(1202.0, 1500.0, 2, 1002.0, Vod));
+        // Another VOD still needs a comparison to place it.
+        let listed = [
+            version(1, Origin::Recording, &[(0.0, 100.0)]),
+            version(2, Origin::Vod, &[(0.0, 100.0)]),
+        ];
+        let program = program_of(&listed, 1, &[], &[]);
+        assert_eq!(program.length, 200.0);
     }
 
     #[test]

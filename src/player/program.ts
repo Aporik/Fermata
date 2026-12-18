@@ -1,4 +1,4 @@
-import type { ItemId, ProgramDto, SourceDto } from "../desktop/bindings";
+import type { ClockSpan, ItemId, ProgramDto, SourceDto } from "../desktop/bindings";
 import type { Tone } from "../ui/components/status";
 import type { Piece } from "./deck";
 import type { Program } from "./player";
@@ -36,12 +36,10 @@ export function liveProgram(
   };
 }
 
-/** Broadcast seconds at `seconds` on the bar: in the piece that holds it, or the last before. */
-export function broadcastAt(program: LiveProgram, seconds: number): number {
-  let found = program.pieces[0];
-  for (const piece of program.pieces) {
-    if (piece.start > seconds) break;
-    found = piece;
-  }
-  return found ? found.broadcast + seconds - found.start : seconds;
+/** Where seconds on the bar fall on the broadcast clock, as chat reads it. */
+export function chatMap(program: LiveProgram): ClockSpan[] {
+  return program.pieces.map((piece) => ({
+    at: Math.round(piece.start * 1000),
+    broadcast: Math.round(piece.broadcast * 1000),
+  }));
 }

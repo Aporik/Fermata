@@ -23,7 +23,7 @@ export interface Program {
 
 /**
  * Plays one file, or a program of several, in the webview's own `<video>`, with its controls
- * and shortcuts. Give it `src` or `program`.
+ * and shortcuts. A `program` plays in place of `src`.
  */
 export function Player(props: {
   src?: string;

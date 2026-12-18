@@ -1,5 +1,6 @@
 //! Serves one saved version's file to the app's own webview by version ID, in capped ranges.
 
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -105,14 +106,17 @@ fn playable(library: &Library, item: ItemId) -> Result<Playable, String> {
         };
         (playable, record.clone(), archive.root().join(&entry.folder))
     };
-    playable.program = crate::promotion::program(library, &record, &folder)?;
-    let mut played = vec![playable.version];
-    for piece in playable.program.iter().flat_map(|program| &program.pieces) {
-        played.extend([piece.version]);
-        played.extend(piece.sound.as_ref().map(|sound| sound.version));
-    }
-    played.sort_unstable();
-    played.dedup();
+    playable.program = crate::promotion::program(library, &record, &folder);
+    let pieces = playable.program.iter().flat_map(|program| &program.pieces);
+    let played: HashSet<VersionId> = (pieces.flat_map(|piece| {
+        [
+            Some(piece.version),
+            piece.sound.as_ref().map(|sound| sound.version),
+        ]
+    }))
+    .flatten()
+    .chain([playable.version])
+    .collect();
     playable.seekable = (record.versions().iter())
         .filter(|version| played.contains(&version.id))
         .all(|version| seekable(library, version.id, &folder.join(version.file_name())));
@@ -501,30 +505,12 @@ mod tests {
 
     /// Two seconds of generated video with sound that starts `start` seconds into its clock.
     fn clip(path: &Path, start: u32) {
-        let ffmpeg =
-            crate::tools::bundled_folder().join(format!("ffmpeg{}", std::env::consts::EXE_SUFFIX));
-        let status = std::process::Command::new(ffmpeg)
-            .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
-            .arg("testsrc=duration=2:size=64x48:rate=10")
-            .args([
-                "-f",
-                "lavfi",
-                "-i",
-                "sine=duration=2",
-                "-c:v",
-                "mpeg4",
-                "-c:a",
-                "aac",
-            ])
-            .args(["-output_ts_offset", &start.to_string(), "-f", "matroska"])
-            .arg(path)
-            .status()
-            .unwrap();
-        assert!(status.success());
+        generated(path, 2, true, start);
     }
 
-    /// Generated media of `seconds`: video with sound, or sound alone.
-    fn generated(path: &Path, seconds: u32, video: bool) {
+    /// Generated media of `seconds` starting `start` seconds into its clock: video with sound,
+    /// or sound alone.
+    fn generated(path: &Path, seconds: u32, video: bool, start: u32) {
         let ffmpeg =
             crate::tools::bundled_folder().join(format!("ffmpeg{}", std::env::consts::EXE_SUFFIX));
         let mut command = std::process::Command::new(ffmpeg);
@@ -539,7 +525,8 @@ mod tests {
             command.args(["-c:v", "mpeg4"]);
         }
         let status = command
-            .args(["-c:a", "aac", "-f", "matroska"])
+            .args(["-c:a", "aac", "-output_ts_offset", &start.to_string()])
+            .args(["-f", "matroska"])
             .arg(path)
             .status()
             .unwrap();
@@ -557,7 +544,7 @@ mod tests {
         let (origin, kind, seconds) = version;
         let mut archive = lock(&library.archive);
         let mut media = archive.stage_media(kind, origin).unwrap();
-        generated(media.path(), seconds, kind == MediaKind::Video);
+        generated(media.path(), seconds, kind == MediaKind::Video, 0);
         if let Some((broadcast, defect)) = placed {
             media.set_map(vec![Span {
                 at: 0.0,

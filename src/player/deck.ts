@@ -65,14 +65,10 @@ export class Deck {
     const piece = this.#pieces[this.#index];
     const element = piece && this.#elements.get(piece.picture);
     if (!piece || !element) return 0;
-    if (this.#ended) return piece.end;
-    return Math.min(Math.max(piece.start + element.currentTime - piece.at, piece.start), piece.end);
-  }
-
-  /** The element that shows the picture now. */
-  get picture(): HTMLVideoElement | undefined {
-    const piece = this.#pieces[this.#index];
-    return piece && this.#elements.get(piece.picture);
+    const playing = piece.start + element.currentTime - piece.at;
+    // A lone file's piece ends where its element does.
+    const end = Number.isFinite(piece.end) ? piece.end : playing;
+    return this.#ended ? end : Math.min(Math.max(playing, piece.start), end);
   }
 
   play() {
@@ -92,12 +88,12 @@ export class Deck {
   /** Moves to `seconds` on the bar, or the next piece after it when nothing plays there. */
   seek(seconds: number) {
     const last = this.#pieces.at(-1);
-    if (!last) return;
+    if (!last || !Number.isFinite(seconds)) return;
     let index = this.#pieces.findIndex((piece) => piece.end > seconds);
     if (index < 0) {
       // Past the end: show the last frame, ended.
       index = this.#pieces.length - 1;
-      seconds = last.end;
+      seconds = Math.min(seconds, last.end);
     }
     this.#ended = false;
     this.#enter(index, Math.max(seconds, this.#pieces[index].start));
@@ -135,12 +131,14 @@ export class Deck {
   #run() {
     const piece = this.#pieces[this.#index];
     if (!piece) return;
-    const active = new Set([piece.picture, piece.sound?.src]);
+    const active = files(piece);
     for (const [src, element] of this.#elements) {
       if (this.#playing && !this.#ended && active.has(src)) {
-        element.play().catch(() => {
-          // The webview refused, as autoplay can. The picture's own `pause` reports it.
-          if (src === piece.picture && element.paused) this.#want(false);
+        element.play().catch((error: unknown) => {
+          // The webview refused, as autoplay can. A pause or a new source also rejects a play
+          // still starting, which the person did not ask to stop.
+          const refused = error instanceof DOMException && error.name === "NotAllowedError";
+          if (refused && this.#isPicture(element)) this.#want(false);
         });
       } else if (!element.paused) {
         element.pause();
@@ -177,9 +175,10 @@ export class Deck {
     const next = this.#pieces[this.#index + 1];
     if (!piece) return;
     if (!next) {
+      const end = this.position;
       this.#ended = true;
       this.#want(false);
-      this.#events.onTime(piece.end);
+      this.#events.onTime(end);
       return;
     }
     const flows =
@@ -223,11 +222,7 @@ export class Deck {
     const piece = this.#pieces[this.#index];
     const next = this.#pieces[this.#index + 1];
     if (!piece) return;
-    const wanted = new Set(
-      [piece.picture, piece.sound?.src, next?.picture, next?.sound?.src].filter(
-        (src): src is string => src !== undefined,
-      ),
-    );
+    const wanted = new Set([...files(piece), ...(next ? files(next) : [])]);
     for (const src of this.#elements.keys()) if (!wanted.has(src)) this.#drop(src);
     for (const src of wanted) {
       const element = this.#elements.get(src) ?? this.#create(src);
@@ -242,7 +237,7 @@ export class Deck {
     const piece = this.#pieces[this.#index];
     const next = this.#pieces[this.#index + 1];
     if (!piece || !next) return;
-    const playing = new Set([piece.picture, piece.sound?.src]);
+    const playing = files(piece);
     if (!playing.has(next.picture)) this.#cue(next.picture, next.at);
     if (next.sound && !playing.has(next.sound.src)) this.#cue(next.sound.src, next.sound.at);
   }
@@ -264,7 +259,7 @@ export class Deck {
     element.defaultPlaybackRate = this.#rate;
     element.playbackRate = this.#rate;
     element.src = src;
-    const isPicture = () => this.#pieces[this.#index]?.picture === src;
+    const isPicture = () => this.#isPicture(element);
     element.addEventListener("timeupdate", () => {
       if (!isPicture()) return;
       this.#follow();
@@ -274,8 +269,9 @@ export class Deck {
       const seconds = element.duration;
       if (isPicture() && Number.isFinite(seconds)) this.#events.onLength(seconds);
     });
+    // Not once a switch at the piece's end already moved the element elsewhere.
     element.addEventListener("ended", () => {
-      if (isPicture()) this.#advance();
+      if (isPicture() && element.ended) this.#advance();
     });
     // Media keys and the system can pause or play the picture without the player.
     element.addEventListener("pause", () => {
@@ -292,6 +288,11 @@ export class Deck {
     return element;
   }
 
+  #isPicture(element: HTMLVideoElement): boolean {
+    const piece = this.#pieces[this.#index];
+    return piece !== undefined && this.#elements.get(piece.picture) === element;
+  }
+
   #drop(src: string) {
     const element = this.#elements.get(src);
     if (!element) return;
@@ -302,4 +303,9 @@ export class Deck {
     element.load();
     element.remove();
   }
+}
+
+/** The files a piece plays. */
+function files(piece: Piece): Set<string> {
+  return new Set(piece.sound ? [piece.picture, piece.sound.src] : [piece.picture]);
 }
