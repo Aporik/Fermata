@@ -48,6 +48,9 @@ impl Transport for Http {
                 let playlist = format!("UUMO{id}");
                 self.agent.get(FEED).query("playlist_id", &playlist).call()
             }
+            Request::Playlist { browse_id, params } => {
+                self.post(BROWSE, json!({"browseId": browse_id, "params": params}))
+            }
             Request::BrowseFirst { channel, tab } => self.post(
                 BROWSE,
                 json!({

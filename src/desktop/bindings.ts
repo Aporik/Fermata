@@ -180,20 +180,21 @@ export const commands = {
 	/**  Deletes the trash entries at `paths` now, as the person asks. */
 	deleteTrash: (paths: string[]) => __TAURI_INVOKE<null>("delete_trash", { paths }),
 	/**  Every channel with a linked YouTube channel, by name, with its rules and batches. */
-	downloadPlans: () => __TAURI_INVOKE<ChannelPlanDto[]>("download_plans"),
+	downloadPlans: () => __TAURI_INVOKE<ChannelPlanDto_Serialize[]>("download_plans"),
+	channelPlaylists: (source: SourceId) => __TAURI_INVOKE<([string, string])[]>("channel_playlists", { source }),
 	/**  Replaces the rules of a channel, in order. The first rule that matches a new item decides it. */
-	setRules: (channel: ChannelId, rules: RuleInputDto[]) => __TAURI_INVOKE<ChannelPlanDto>("set_rules", { channel, rules }),
+	setRules: (channel: ChannelId, rules: RuleInputDto_Deserialize[]) => __TAURI_INVOKE<ChannelPlanDto_Serialize>("set_rules", { channel, rules }),
 	/**  The items of a channel that meet `condition` now. */
-	previewCondition: (channel: ChannelId, condition: ConditionDto) => __TAURI_INVOKE<PreviewDto>("preview_condition", { channel, condition }),
+	previewCondition: (channel: ChannelId, condition: ConditionDto_Deserialize) => __TAURI_INVOKE<PreviewDto>("preview_condition", { channel, condition }),
 	/**
 	 *  Queues every item of a channel that meets `condition`, has no media, and was never queued.
 	 *  While signed in, first lists the members-only uploads that the account can see.
 	 */
-	startBatch: (channel: ChannelId, condition: ConditionDto, quality: QualityDto) => __TAURI_INVOKE<ChannelPlanDto>("start_batch", { channel, condition, quality }),
+	startBatch: (channel: ChannelId, condition: ConditionDto_Deserialize, quality: QualityDto) => __TAURI_INVOKE<ChannelPlanDto_Serialize>("start_batch", { channel, condition, quality }),
 	/**  Cancels the jobs of a batch that have not started. */
-	stopBatch: (batch: BatchId) => __TAURI_INVOKE<ChannelPlanDto>("stop_batch", { batch }),
+	stopBatch: (batch: BatchId) => __TAURI_INVOKE<ChannelPlanDto_Serialize>("stop_batch", { batch }),
 	/**  Takes a batch off the list. Its saves stay. */
-	removeBatch: (batch: BatchId) => __TAURI_INVOKE<ChannelPlanDto>("remove_batch", { batch }),
+	removeBatch: (batch: BatchId) => __TAURI_INVOKE<ChannelPlanDto_Serialize>("remove_batch", { batch }),
 	ytDlpStatus: () => __TAURI_INVOKE<YtDlpStatus>("yt_dlp_status"),
 	/**  Checks for a newer release now and installs it, even one that the person rolled back from. */
 	checkYtDlp: () => __TAURI_INVOKE<YtDlpStatus>("check_yt_dlp"),
@@ -279,9 +280,24 @@ export type BarDto = {
 	unplaced: UnplacedDto[],
 };
 
-export type BatchDto = {
+export type BatchDto = BatchDto_Serialize | BatchDto_Deserialize;
+
+export type BatchDto_Deserialize = {
 	id: BatchId,
-	condition: ConditionDto,
+	condition: ConditionDto_Deserialize,
+	quality: QualityDto,
+	created: string,
+	total: number,
+	done: number,
+	/**  Ended or cancelled. */
+	failed: number,
+	/**  Waiting, running, or blocked. */
+	open: number,
+};
+
+export type BatchDto_Serialize = {
+	id: BatchId,
+	condition: ConditionDto_Serialize,
 	quality: QualityDto,
 	created: string,
 	total: number,
@@ -345,13 +361,26 @@ export type ChannelLookupDto = {
 };
 
 /**  One entry of the Downloads screen. */
-export type ChannelPlanDto = {
+export type ChannelPlanDto = ChannelPlanDto_Serialize | ChannelPlanDto_Deserialize;
+
+/**  One entry of the Downloads screen. */
+export type ChannelPlanDto_Deserialize = {
 	id: ChannelId,
 	name: string,
 	sources: SourceId[],
-	rules: RuleDto[],
+	rules: RuleDto_Deserialize[],
 	/**  Newest first. */
-	batches: BatchDto[],
+	batches: BatchDto_Deserialize[],
+};
+
+/**  One entry of the Downloads screen. */
+export type ChannelPlanDto_Serialize = {
+	id: ChannelId,
+	name: string,
+	sources: SourceId[],
+	rules: RuleDto_Serialize[],
+	/**  Newest first. */
+	batches: BatchDto_Serialize[],
 };
 
 export type ChannelSummary = {
@@ -475,7 +504,20 @@ export type CollectionDto = {
 
 export type CollectionId = string;
 
-export type ConditionDto = {
+export type ConditionDto = ConditionDto_Serialize | ConditionDto_Deserialize;
+
+export type ConditionDto_Deserialize = {
+	playlists?: string[],
+	/**  `null` takes every linked YouTube channel, including ones linked later. */
+	sources: SourceId[] | null,
+	/**  Empty takes every kind. */
+	kinds: KindDto[],
+	/**  The title contains at least one of these. Empty takes every title. */
+	words: string[],
+};
+
+export type ConditionDto_Serialize = {
+	playlists?: string[],
 	/**  `null` takes every linked YouTube channel, including ones linked later. */
 	sources: SourceId[] | null,
 	/**  Empty takes every kind. */
@@ -846,18 +888,36 @@ export type Refusal = {
 	detail: string,
 };
 
-export type RuleDto = {
+export type RuleDto = RuleDto_Serialize | RuleDto_Deserialize;
+
+export type RuleDto_Deserialize = {
 	id: RuleId,
-	condition: ConditionDto,
+	condition: ConditionDto_Deserialize,
+	action: ActionDto,
+};
+
+export type RuleDto_Serialize = {
+	id: RuleId,
+	condition: ConditionDto_Serialize,
 	action: ActionDto,
 };
 
 export type RuleId = number;
 
 /**  A rule to keep. `id` is `null` for a new rule. */
-export type RuleInputDto = {
+export type RuleInputDto = RuleInputDto_Serialize | RuleInputDto_Deserialize;
+
+/**  A rule to keep. `id` is `null` for a new rule. */
+export type RuleInputDto_Deserialize = {
 	id: RuleId | null,
-	condition: ConditionDto,
+	condition: ConditionDto_Deserialize,
+	action: ActionDto,
+};
+
+/**  A rule to keep. `id` is `null` for a new rule. */
+export type RuleInputDto_Serialize = {
+	id: RuleId | null,
+	condition: ConditionDto_Serialize,
 	action: ActionDto,
 };
 

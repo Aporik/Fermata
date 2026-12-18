@@ -13,6 +13,28 @@ use tauri::State;
 use fermata_core::youtube::catalog::members::SignedIn;
 
 use crate::background::Background;
+use fermata_core::youtube::playlists;
+
+#[tauri::command]
+#[specta::specta]
+pub async fn channel_playlists(
+    source: SourceId,
+    background: State<'_, Arc<Background>>,
+) -> Result<Vec<(String, String)>, String> {
+    let background = background.inner().clone();
+    blocking(move || playlists::choices(&mut background.playlist_transport(None), &source.id)).await
+}
+
+fn normalize(condition: &mut Condition) -> Result<(), String> {
+    condition.playlists = condition
+        .playlists
+        .iter()
+        .map(|p| playlists::id(p))
+        .collect::<Result<_, _>>()?;
+    condition.playlists.sort();
+    condition.playlists.dedup();
+    Ok(())
+}
 use crate::media::{Library, Opened, lock};
 use crate::youtube::download::{Downloads, QualityDto};
 
@@ -50,6 +72,8 @@ impl From<Tab> for KindDto {
 #[derive(Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ConditionDto {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    playlists: Vec<String>,
     /// `null` takes every linked YouTube channel, including ones linked later.
     sources: Option<Vec<SourceId>>,
     /// Empty takes every kind.
@@ -64,6 +88,7 @@ impl From<ConditionDto> for Condition {
         kinds.sort();
         kinds.dedup();
         Self {
+            playlists: condition.playlists,
             sources: condition.sources,
             kinds,
             words: condition
@@ -79,6 +104,7 @@ impl From<ConditionDto> for Condition {
 impl From<&Condition> for ConditionDto {
     fn from(condition: &Condition) -> Self {
         Self {
+            playlists: condition.playlists.clone(),
             sources: condition.sources.clone(),
             kinds: condition.kinds.iter().copied().map(KindDto::from).collect(),
             words: condition.words.clone(),
@@ -266,6 +292,9 @@ pub async fn set_rules(
                 action: rule.action.into(),
             })
             .collect();
+        for rule in &mut rules {
+            normalize(&mut rule.condition)?;
+        }
         lock(&library.workspace)
             .set_rules(channel, &mut rules)
             .map_err(error)?;
@@ -287,16 +316,17 @@ pub async fn preview_condition(
     blocking(move || {
         let archive = lock(&library.archive);
         let workspace = lock(&library.workspace);
-        let preview =
-            rules::preview(&archive, &workspace, channel, &condition.into()).map_err(error)?;
+        let mut condition = Condition::from(condition);
+        normalize(&mut condition)?;
+        let preview = rules::preview(&archive, &workspace, channel, &condition).map_err(error)?;
         let catalog = archive.catalog();
         let airings = channels::airings(&workspace).map_err(error)?;
         let live_tab = (catalog.channels.get(&channel))
             .map(|entry| channels::LiveTab::index(&entry.record))
             .unwrap_or_default();
         Ok(PreviewDto {
-            matched: count(preview.matched.len()),
-            queueable: count(preview.queueable.len()),
+            matched: count(preview.matched.len() + preview.unregistered),
+            queueable: count(preview.queueable.len() + preview.unregistered),
             items: preview
                 .matched
                 .iter()
@@ -329,8 +359,15 @@ pub async fn start_batch(
     let (downloads, background) = (downloads.inner().clone(), background.inner().clone());
     let signed_in = signed_in.inner().clone();
     blocking(move || {
-        let condition: Condition = condition.into();
-        list_members(&library, &signed_in, channel, &condition);
+        let mut condition: Condition = condition.into();
+        normalize(&mut condition)?;
+        if condition.playlists.is_empty() {
+            list_members(&library, &signed_in, channel, &condition);
+        } else {
+            for id in &condition.playlists {
+                background.read_playlist(&library, &downloads, id, Some(&condition))?;
+            }
+        }
         let (_, jobs) = {
             let archive = lock(&library.archive);
             let mut workspace = lock(&library.workspace);

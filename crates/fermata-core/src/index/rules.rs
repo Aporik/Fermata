@@ -47,6 +47,13 @@ impl Workspace {
         Ok(())
     }
 
+    pub(crate) fn playlist_rules(&self) -> Result<Vec<Rule>> {
+        let mut statement=self.db.prepare("SELECT record FROM rules WHERE json_array_length(record, '$.condition.playlists') > 0 ORDER BY position, id")?;
+        let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+        rows.map(|record| Ok(serde_json::from_str(&record?)?))
+            .collect()
+    }
+
     /// The rules of `channel`, first first.
     pub fn rules(&self, channel: ChannelId) -> Result<Vec<Rule>> {
         let mut statement = self

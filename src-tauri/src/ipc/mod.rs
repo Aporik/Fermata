@@ -72,6 +72,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             promotion::restore_version,
             promotion::delete_trash,
             rules::download_plans,
+            rules::channel_playlists,
             rules::set_rules,
             rules::preview_condition,
             rules::start_batch,

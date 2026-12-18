@@ -114,9 +114,9 @@ Waits for P24. Owns a new `crates/fermata-core/src/youtube/posts/`.
 
 Waits for P24. Owns a new `crates/fermata-core/src/youtube/playlists/`. Reuses the playlist reader in [playlist.rs](../crates/fermata-core/src/youtube/catalog/playlist.rs).
 
-- [ ] Let a condition name playlists of the channel, or one by URL, and record each as [Playlists](#playlists) describes.
-- [ ] Save the entries an automatic condition finds added, or all that a one-time one matches, through the job queue and its retries. Turning the condition off stops the reads and keeps the record. A video that another playlist or a rule already queued is saved once.
-- [ ] Unit check with generated pages: a reorder, a removed entry that returns, a suddenly empty list, a duplicate video, one of two duplicates removed, a failed second page, a recommendation continuation, a private entry that returns, and an uploader that is registered later.
+- [x] Let a condition name playlists of the channel, or one by URL, and record each as [Playlists](#playlists) describes.
+- [x] Save the entries an automatic condition finds added, or all that a one-time one matches, through the job queue and its retries. Turning the condition off stops the reads and keeps the record. A video that another playlist or a rule already queued is saved once.
+- [x] Unit check with generated pages: a reorder, a removed entry that returns, a suddenly empty list, a duplicate video, one of two duplicates removed, a failed second page, a recommendation continuation, a private entry that returns, and an uploader that is registered later.
 
 ## P27 · Screens
 

@@ -1,0 +1,138 @@
+use super::*;
+use fermata_core::archive::SourceId;
+use fermata_core::rules::Condition;
+use fermata_core::youtube::{
+    catalog::{Request, Throttled, Transport, TransportError},
+    playlists,
+};
+use std::collections::HashMap;
+
+struct Paced<'a> {
+    background: &'a Background,
+    automatic: Option<(&'a Library, &'a str)>,
+    http: Http,
+}
+
+impl Transport for Paced<'_> {
+    fn send(&mut self, request: &Request) -> Result<String, TransportError> {
+        let bg = self.background;
+        let stopped = || {
+            bg.is_stopping()
+                || self.automatic.is_some_and(|(library, id)| {
+                    !bg.automation()
+                        || !playlists::following(&lock(&library.workspace), id).unwrap_or(false)
+                })
+        };
+        if lock(&bg.backoff).until(Timestamp::now()).is_some()
+            || !bg.pacer.take(&Timestamp::now, &stopped)
+        {
+            return Err("playlist read paused".into());
+        }
+        let now = Timestamp::now();
+        if lock(&bg.backoff).until(now).is_some() {
+            return Err("playlist read paused".into());
+        }
+        bg.requests.fetch_add(1, Ordering::Relaxed);
+        let result = self.http.send(request);
+        match &result {
+            Ok(_) => lock(&bg.backoff).succeeded(now),
+            Err(e) if e.is::<Throttled>() => {
+                lock(&bg.backoff).throttled(now);
+            }
+            Err(_) => {}
+        }
+        result
+    }
+}
+
+impl Background {
+    pub(crate) fn playlist_transport<'a>(
+        &'a self,
+        automatic: Option<(&'a Library, &'a str)>,
+    ) -> impl Transport + 'a {
+        Paced {
+            background: self,
+            automatic,
+            http: Http::default(),
+        }
+    }
+
+    pub(crate) fn read_playlist(
+        &self,
+        library: &Library,
+        downloads: &Downloads,
+        id: &str,
+        batch: Option<&Condition>,
+    ) -> Result<(), String> {
+        let source = SourceId::youtube(id);
+        let old = playlists::current(&lock(&library.archive), &source).cloned();
+        let mut transport = self.playlist_transport(batch.is_none().then_some((library, id)));
+        let playlist = playlists::confirmed(&mut transport, &source, old.as_ref())?;
+        let jobs = {
+            let mut archive = lock(&library.archive);
+            let mut workspace = lock(&library.workspace);
+            if batch.is_none()
+                && !playlists::following(&workspace, id).map_err(|e| e.to_string())?
+            {
+                return Ok(());
+            }
+            if playlists::current(&archive, &source) != old.as_ref() {
+                return Err("playlist changed during read".into());
+            }
+            playlists::commit(&mut archive, &mut workspace, &playlist, batch)
+        };
+        // The queue transaction can succeed even if writing the playlist then fails.
+        self.wake();
+        let jobs = jobs.map_err(|e| e.to_string())?;
+        if jobs.iter().any(|j| j.purpose == Purpose::Record)
+            && let Some(recorder) = self.recorder.get().and_then(std::sync::Weak::upgrade)
+        {
+            recorder.wake();
+        }
+        for job in jobs {
+            diagnostics::queued(&job);
+            downloads.ended(&library.workspace, job);
+        }
+        Ok(())
+    }
+
+    pub(super) fn follow(&self, library: &Library, downloads: &Downloads) {
+        let mut retries = HashMap::new();
+        while !self.is_stopping() {
+            let (state, generation) = self.snapshot();
+            let on = state.automation;
+            drop(state);
+            if !on {
+                self.wait(generation, None);
+                continue;
+            }
+            let now = Timestamp::now();
+            let until = lock(&self.backoff).until(now);
+            if until.is_some() {
+                self.wait(generation, until);
+                continue;
+            }
+            let next = {
+                let archive = lock(&library.archive);
+                let workspace = lock(&library.workspace);
+                playlists::next(&archive, &workspace, &retries)
+            };
+            match next {
+                Ok(Some((at, id))) if at <= now => {
+                    if !library.refresh_connection() {
+                        self.wait(generation, Some(now + RECONNECT));
+                        continue;
+                    }
+                    if let Err(e) = self.read_playlist(library, downloads, &id, None) {
+                        eprintln!("playlist: {e}");
+                        retries.insert(id, Timestamp::now() + SignedDuration::from_hours(1));
+                    } else {
+                        retries.remove(&id);
+                    }
+                }
+                Ok(next) => self.wait(generation, next.map(|(at, _)| at)),
+                Err(_) => self.wait(generation, Some(now + RETRY)),
+            }
+        }
+    }
+}
