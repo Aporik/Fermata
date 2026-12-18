@@ -84,6 +84,10 @@ run = [
   "node tools/dev/run.mjs core run --locked --release -p fermata-core --features interrupts --example archive-check -- scan",
 ]
 
+[tasks."check:chat-scale"]
+description = "Open a generated 12-hour chat of 500,000 messages in a release build and check the index's memory and window times"
+run = "node tools/dev/run.mjs core nextest run --locked --release -p fermata-core --run-ignored only --no-capture --test chat_scale"
+
 [tasks."check:promotion"]
 description = "Run the comparison corpus in a release build and time one media hour"
 run = "node tools/dev/run.mjs core nextest run --locked --release -p fermata-core --run-ignored all --no-capture promotion::"

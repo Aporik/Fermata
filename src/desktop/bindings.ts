@@ -26,6 +26,21 @@ export const commands = {
 	openItem: (item: ItemId) => __TAURI_INVOKE<null>("open_item", { item }),
 	/**  The representative version of an item, for the in-app player. */
 	playableItem: (item: ItemId) => __TAURI_INVOKE<Playable>("playable_item", { item }),
+	/**  Whether the item has chat, and the clock of `version`. Answers from the catalog only. */
+	openItemChat: (item: ItemId, version: VersionId) => __TAURI_INVOKE<{
+	/**
+	 *  Where the version's seconds fall on the broadcast clock, ascending. Empty when the
+	 *  version's time is the chat's own, as for a video that was never live.
+	 */
+	map: ClockSpan[],
+} | null>("open_item_chat", { item, version }),
+	/**
+	 *  Lines around broadcast millisecond `at`: `before` lines at or before it and `after` lines
+	 *  after it.
+	 */
+	itemChatWindow: (item: ItemId, at: number, before: number, after: number) => __TAURI_INVOKE<ChatWindow>("item_chat_window", { item, at, before, after }),
+	/**  Lines `from` up to but not including `to`, at most [`MOST_LINES`] of them. */
+	itemChatLines: (item: ItemId, from: number, to: number) => __TAURI_INVOKE<ChatWindow>("item_chat_lines", { item, from, to }),
 	/**  Searches the Workspace, so it answers while the Archive is disconnected. */
 	searchLibrary: (query: LibraryQuery) => __TAURI_INVOKE<LibraryResults>("search_library", { query }),
 	/**  Opens the item folder in the file manager. */
@@ -312,6 +327,66 @@ export type ChannelSummary = {
 	savedCount: number,
 };
 
+/**
+ *  The one badge shown beside an author, the highest they hold.
+ *  Ordered from the highest.
+ */
+export type ChatBadge = "owner" | "moderator" | "member" | "verified";
+
+export type ChatKind = { kind: "text" } | 
+/**  A paid message or sticker, with its amount as YouTube wrote it, such as `¥1,000`. */
+{ kind: "paid"; amount: string } | 
+/**  A new or continuing membership, or memberships gifted, with YouTube's headline. */
+{ kind: "membership"; headline: string };
+
+/**  One chat message as the player shows it. */
+export type ChatMessage = {
+	/**  The line's place in the index. Messages of one line share it. */
+	line: number,
+	id: string,
+	/**  Milliseconds on the broadcast clock. */
+	at: number,
+	author: string,
+	badge: ChatBadge | null,
+	/**  Empty for a paid sticker or a membership without a message. */
+	runs: ChatRun[],
+	kind: ChatKind,
+};
+
+/**  An item's chat, and how a version's time falls on the chat's broadcast clock. */
+export type ChatOpened = {
+	/**
+	 *  Where the version's seconds fall on the broadcast clock, ascending. Empty when the
+	 *  version's time is the chat's own, as for a video that was never live.
+	 */
+	map: ClockSpan[],
+};
+
+export type ChatRun = 
+/**  Text, with standard emoji as their characters. */
+{ kind: "text"; text: string } | 
+/**  A channel's own emoji, by its shortcut such as `:_wave:`. Its picture is never fetched. */
+{ kind: "emoji"; name: string };
+
+/**  A run of the chat's lines, ordered by the broadcast clock. */
+export type ChatWindow = {
+	/**
+	 *  The index these line numbers belong to. Another means the chat file changed, and lines
+	 *  read before no longer continue.
+	 */
+	index: number,
+	/**  Lines in the whole chat. */
+	total: number,
+	/**  The lines read, `from` up to but not including `to`. */
+	from: number,
+	to: number,
+	/**  Broadcast milliseconds of line `from` and of line `to - 1`. `None` when no line was read. */
+	first: number | null,
+	last: number | null,
+	/**  What those lines add. A line can add several messages or none. */
+	messages: ChatMessage[],
+};
+
 /**  A named range of an item, which is a record and never a media file. */
 export type Clip = {
 	id: ClipId,
@@ -335,6 +410,13 @@ export type ClipInput = {
 	version: VersionId,
 	start: number | null,
 	end: number | null,
+};
+
+export type ClockSpan = {
+	/**  Milliseconds into the version's file. */
+	at: number,
+	/**  Milliseconds on the broadcast clock. */
+	broadcast: number,
 };
 
 export type CollectionDto = {

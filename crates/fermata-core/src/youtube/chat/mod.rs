@@ -10,10 +10,12 @@
 //! [`Backed`] holds those requests back while the signed-in context backs off.
 //!
 //! [`live`] collects the chat of a stream while it runs, and reduces it to what a replay lacks.
+//! [`playback`] reads a saved chat for the player, a window at a time.
 
 mod http;
 pub mod live;
 pub(crate) mod page;
+pub mod playback;
 #[cfg(test)]
 pub(crate) mod tests;
 

@@ -70,6 +70,11 @@ const channels: ChannelsSource = {
   player: {
     playable: commands.playableItem,
     mediaUrl: (item, version) => `${convertFileSrc(item, "media")}/${version}`,
+    chat: {
+      open: commands.openItemChat,
+      window: commands.itemChatWindow,
+      lines: commands.itemChatLines,
+    },
   },
 };
 

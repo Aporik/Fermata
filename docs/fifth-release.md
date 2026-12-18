@@ -51,8 +51,8 @@ Waits for nothing. Owns `crates/fermata-core/src/archive/` and the Workspace sch
 
 Waits for P28. Owns `src/player/chat/`.
 
-- [ ] Show chat that follows playback, jumps on a seek, and stops following while the person scrolls.
-- [ ] Open a 12-hour chat of 500,000 messages without reading it whole into the page.
+- [x] Show chat that follows playback, jumps on a seek, and stops following while the person scrolls.
+- [x] Open a 12-hour chat of 500,000 messages without reading it whole into the page. `mise run check:chat-scale` times it.
 
 ## P31 · Clips and export
 

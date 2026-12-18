@@ -5,6 +5,7 @@ import { IconButton } from "../ui/components/button";
 import { Icon, type IconName } from "../ui/components/icon";
 import { Slider } from "../ui/components/slider";
 import { formatClock } from "../ui/format";
+import { ChatBeside } from "./chat/chat-panel";
 import type { PlayerSource } from "./source";
 import styles from "./player.module.css";
 
@@ -126,7 +127,12 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
       <Show when={problem()}>{(text) => <Alert tone="danger" title={text()} />}</Show>
       <Show when={playable()}>
         {(found) => (
-          <>
+          <ChatBeside
+            item={props.item}
+            version={found().version}
+            position={position()}
+            source={props.source.chat}
+          >
             <section
               ref={(element) => (player = element)}
               class={styles.player}
@@ -219,7 +225,7 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
                 </div>
               </div>
             </section>
-          </>
+          </ChatBeside>
         )}
       </Show>
     </div>
