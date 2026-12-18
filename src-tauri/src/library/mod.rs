@@ -1,24 +1,55 @@
 //! Finding items across every channel, and showing their folders.
 
 use fermata_core::archive::ItemId;
-use fermata_core::library::{self, LibraryQuery, LibraryResults};
+use fermata_core::index::{self, Workspace};
+use fermata_core::library::{self, LibraryItem, LibraryQuery, LibraryResults};
 use tauri::State;
 
-use crate::media::{Opened, lock};
+use crate::media::{Opened, blocking, lock};
 
-/// Searches the Workspace, so it answers while the Archive is disconnected.
+/// Searches the Workspace.
 #[tauri::command]
 #[specta::specta]
 pub async fn search_library(
     query: LibraryQuery,
     opened: State<'_, Opened>,
 ) -> Result<LibraryResults, String> {
-    let library = opened.inner().clone()?;
-    tauri::async_runtime::spawn_blocking(move || {
-        library::search(&lock(&library.workspace), &query).map_err(|error| error.to_string())
+    read(opened, move |workspace| library::search(workspace, &query)).await
+}
+
+/// Reads the Workspace, so it answers while the Archive is disconnected.
+async fn read<T: Send + 'static>(
+    opened: State<'_, Opened>,
+    read: impl FnOnce(&Workspace) -> index::Result<T> + Send + 'static,
+) -> Result<T, String> {
+    blocking(opened, move |library| {
+        read(&lock(&library.workspace)).map_err(|error| error.to_string())
     })
     .await
-    .map_err(|error| error.to_string())?
+}
+
+/// The items with these IDs, in this order. An ID the Workspace does not hold is left out.
+#[tauri::command]
+#[specta::specta]
+pub async fn library_items(
+    items: Vec<ItemId>,
+    opened: State<'_, Opened>,
+) -> Result<Vec<LibraryItem>, String> {
+    read(opened, move |workspace| library::items(workspace, &items)).await
+}
+
+/// The items marked as favorites. Channels go by name, and each lists its items newest first.
+#[tauri::command]
+#[specta::specta]
+pub async fn favorite_items(opened: State<'_, Opened>) -> Result<Vec<LibraryItem>, String> {
+    read(opened, library::favorites).await
+}
+
+/// Every tag on an item, once ignoring case, width, and kana script, sorted that way.
+#[tauri::command]
+#[specta::specta]
+pub async fn library_tags(opened: State<'_, Opened>) -> Result<Vec<String>, String> {
+    read(opened, library::tags).await
 }
 
 /// Opens the item folder in the file manager.

@@ -289,6 +289,19 @@ impl Workspace {
         Ok(found)
     }
 
+    /// Items marked as favorites, without reading notes or clips.
+    pub(crate) fn favorites(&self) -> Result<Vec<ItemId>> {
+        let mut statement = self.db.prepare(
+            "SELECT item FROM user_work WHERE json_extract(record, '$.favorite') IS TRUE",
+        )?;
+        let mut rows = statement.query([])?;
+        let mut found = Vec::new();
+        while let Some(row) = rows.next()? {
+            found.push(row.get::<_, String>(0)?.parse()?);
+        }
+        Ok(found)
+    }
+
     pub fn collections(&self) -> Result<BTreeMap<CollectionId, Collection>> {
         let mut statement = self.db.prepare("SELECT record FROM collections")?;
         let mut rows = statement.query([])?;

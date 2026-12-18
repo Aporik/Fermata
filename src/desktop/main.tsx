@@ -9,8 +9,10 @@ import type { LibrarySource } from "../library/source";
 import type { LiveSource } from "../live/source";
 import { FirstRun } from "../onboarding/first-run";
 import type { ArchiveSource } from "../onboarding/source";
+import type { OrganizeSource } from "../organize/source";
 import type { YtDlpSource } from "../settings/source";
 import { ConfirmDialog } from "../ui/components/dialog";
+import { ToastHost } from "../ui/components/toast";
 import { mount } from "../ui/mount";
 import {
   type AccountDto,
@@ -86,6 +88,22 @@ const library: LibrarySource = {
   },
   thumbnailUrl: (item) =>
     item.hasThumbnail || item.media === "saved" ? convertFileSrc(item.id, "thumb") : undefined,
+};
+
+const organize: OrganizeSource = {
+  userWork: commands.itemUserWork,
+  setNotes: commands.setItemNotes,
+  setTags: commands.setItemTags,
+  setFavorite: commands.setItemFavorite,
+  tags: commands.libraryTags,
+  favorites: commands.favoriteItems,
+  items: commands.libraryItems,
+  collections: commands.listCollections,
+  createCollection: commands.createCollection,
+  updateCollection: commands.updateCollection,
+  deleteCollection: async (id) => {
+    await commands.deleteCollection(id);
+  },
 };
 
 const archive: ArchiveSource = {
@@ -215,8 +233,10 @@ mount(() => (
           await commands.openLogFolder();
         }}
         account={account}
+        organize={organize}
       />
     </FirstRun>
     <ConfirmDialog />
+    <ToastHost />
   </>
 ));

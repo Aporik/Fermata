@@ -12,6 +12,8 @@ import { isRunning, offersChat, SaveMenuItems } from "../downloads/save-menu";
 import { BroadcastBar } from "../live/broadcast-bar";
 import { recordingDetail, describeRecording, recordingStatus } from "../live/describe";
 import type { Live } from "../live/live";
+import { FavoriteMark, OrganizeMenuItems } from "../organize/menu-items";
+import { useOrganizer } from "../organize/organizer";
 import { MenuItem, MenuSeparator } from "../ui/components/menu";
 import type { Status } from "../ui/components/status";
 import { Tooltip } from "../ui/components/tooltip";
@@ -30,6 +32,7 @@ export function ItemCard(props: {
   /** Names the owner, for lists that mix channels. */
   channel?: { id: ChannelId; name: string };
 }) {
+  const organizer = useOrganizer();
   const download = () => props.downloads.status(props.item.id);
   const recording = () => props.live.recording(props.item.id);
   const capturing = () => {
@@ -58,9 +61,10 @@ export function ItemCard(props: {
       status={status()}
       onOpen={playable() ? () => props.onOpen(props.item.id) : undefined}
       menu={
-        saveable() || playable()
+        organizer || saveable() || playable()
           ? () => (
               <>
+                <OrganizeMenuItems item={props.item.id} alone={!saveable() && !playable()} />
                 <Show when={saveable()}>
                   <Show
                     when={capturing() && recording()}
@@ -99,6 +103,7 @@ export function ItemCard(props: {
       }
       meta={
         <>
+          <FavoriteMark item={props.item.id} />
           <Show when={props.channel}>
             {(channel) => (
               <a class={styles.channel} href={`#channel/${channel().id}`}>

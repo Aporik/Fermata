@@ -195,9 +195,12 @@ function fixture(mode: "inline" | "scanning" | "empty") {
       throw new Error("미리보기에서는 실제 파일을 열 수 없어요.");
     },
     player: {
-      playable: async () => {
-        throw new Error("미리보기에서는 실제 파일을 재생할 수 없어요.");
-      },
+      // The preview has no file, so the video reports that it cannot play.
+      playable: async (item) => ({
+        title: channels[0]?.items.find((found) => found.id === item)?.title ?? "",
+        version: "preview",
+        video: true,
+      }),
       mediaUrl: () => "",
       chat: {
         open: async () => null,
