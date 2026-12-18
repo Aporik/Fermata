@@ -7,16 +7,31 @@ import { Empty } from "../ui/components/empty";
 import { Panel } from "../ui/layout/panel";
 import { Player } from "./player";
 import { ItemWork } from "../organize/item-work";
-import { ChatBeside } from "./chat/chat-panel";
+import { ChatBeside, type ChatClock } from "./chat/chat-panel";
+import { broadcastAt, liveProgram } from "./program";
 import type { PlayerSource } from "./source";
 import styles from "./player-screen.module.css";
 
-/** The watch page of one item, which plays its representative version. */
+/**
+ * The watch page of one item, which plays its representative version, or a live item's bar of
+ * broadcast time across its versions.
+ */
 export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
   const playable = createMemo(() => props.source.playable(props.item));
   const seekable = createMemo(() => playable().seekable);
+  const program = createMemo(() => {
+    const found = playable().program;
+    return found ? liveProgram(props.item, found, props.source) : undefined;
+  });
   const [problem, setProblem] = createSignal<string>();
+  /** In the item's clock: seconds on a live item's bar, else the file's seconds. */
   const [position, setPosition] = createSignal(0);
+  const chatClock = createMemo((): ChatClock => {
+    const live = program();
+    return live
+      ? { kind: "broadcast", seconds: broadcastAt(live, position()) }
+      : { kind: "file", seconds: position() };
+  });
   let seek: (seconds: number) => void = () => {};
 
   // The webview would seek it to the wrong place.
@@ -44,7 +59,7 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
             <ChatBeside
               item={props.item}
               version={playable().version}
-              position={position()}
+              clock={chatClock()}
               source={props.source.chat}
             >
               <Show
@@ -60,7 +75,10 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
                 }
               >
                 <Player
-                  src={props.source.mediaUrl(props.item, playable().version)}
+                  src={
+                    program() ? undefined : props.source.mediaUrl(props.item, playable().version)
+                  }
+                  program={program()}
                   onError={() => setProblem("이 파일을 앱에서 재생할 수 없어요.")}
                   onPosition={setPosition}
                   onSeeker={(found) => (seek = found)}

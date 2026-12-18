@@ -12,6 +12,7 @@ use tauri::http::{Request, Response, StatusCode, header};
 use tauri::{Manager, State, UriSchemeContext, UriSchemeResponder, Wry};
 
 use super::{Library, Opened, blocking, lock};
+use crate::promotion::ProgramDto;
 
 #[cfg_attr(test, expect(dead_code, reason = "only registered by the app"))]
 pub const SCHEME: &str = "media";
@@ -54,6 +55,9 @@ pub struct Playable {
     channel: Option<PlayableChannel>,
     published: Option<Published>,
     description: Option<String>,
+    /// A live item's bar of broadcast time, played version by version. Without one, `version`
+    /// plays alone on its own clock.
+    program: Option<ProgramDto>,
 }
 
 #[derive(Serialize, Type)]
@@ -63,8 +67,8 @@ pub struct PlayableChannel {
     name: String,
 }
 
-/// The representative version of an item, for the in-app player. Checks the file's timestamps
-/// when this run first plays the version.
+/// The representative version of an item, or a live item's bar, for the in-app player. Checks
+/// the timestamps of each file it plays when this run first plays it.
 #[tauri::command]
 #[specta::specta]
 pub async fn playable_item(item: ItemId, opened: State<'_, Opened>) -> Result<Playable, String> {
@@ -72,7 +76,7 @@ pub async fn playable_item(item: ItemId, opened: State<'_, Opened>) -> Result<Pl
 }
 
 fn playable(library: &Library, item: ItemId) -> Result<Playable, String> {
-    let (mut playable, file) = {
+    let (mut playable, record, folder) = {
         let archive = lock(&library.archive);
         let catalog = archive.catalog();
         let entry = catalog
@@ -88,7 +92,6 @@ fn playable(library: &Library, item: ItemId) -> Result<Playable, String> {
                 id: entry.owner,
                 name: channel.record.name.clone(),
             });
-        let file = archive.root().join(&entry.folder).join(version.file_name());
         let playable = Playable {
             title: record.title.clone(),
             version: version.id,
@@ -98,10 +101,21 @@ fn playable(library: &Library, item: ItemId) -> Result<Playable, String> {
             channel,
             published: record.published.clone(),
             description: record.description.clone(),
+            program: None,
         };
-        (playable, file)
+        (playable, record.clone(), archive.root().join(&entry.folder))
     };
-    playable.seekable = seekable(library, playable.version, &file);
+    playable.program = crate::promotion::program(library, &record, &folder)?;
+    let mut played = vec![playable.version];
+    for piece in playable.program.iter().flat_map(|program| &program.pieces) {
+        played.extend([piece.version]);
+        played.extend(piece.sound.as_ref().map(|sound| sound.version));
+    }
+    played.sort_unstable();
+    played.dedup();
+    playable.seekable = (record.versions().iter())
+        .filter(|version| played.contains(&version.id))
+        .all(|version| seekable(library, version.id, &folder.join(version.file_name())));
     Ok(playable)
 }
 
@@ -306,7 +320,7 @@ mod tests {
     use std::fs;
     use std::io::Cursor;
 
-    use fermata_core::archive::{Item, Origin};
+    use fermata_core::archive::{DefectKind, Item, Live, Origin, Span};
 
     use super::*;
     use crate::channels::tests::{open as open_library, registered};
@@ -507,6 +521,110 @@ mod tests {
             .status()
             .unwrap();
         assert!(status.success());
+    }
+
+    /// Generated media of `seconds`: video with sound, or sound alone.
+    fn generated(path: &Path, seconds: u32, video: bool) {
+        let ffmpeg =
+            crate::tools::bundled_folder().join(format!("ffmpeg{}", std::env::consts::EXE_SUFFIX));
+        let mut command = std::process::Command::new(ffmpeg);
+        command.args(["-v", "error", "-y"]);
+        if video {
+            command.args(["-f", "lavfi", "-i"]);
+            command.arg(format!("testsrc=duration={seconds}:size=64x48:rate=10"));
+        }
+        command.args(["-f", "lavfi", "-i"]);
+        command.arg(format!("sine=duration={seconds}"));
+        if video {
+            command.args(["-c:v", "mpeg4"]);
+        }
+        let status = command
+            .args(["-c:a", "aac", "-f", "matroska"])
+            .arg(path)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    /// Adds a generated version of `seconds` placed at broadcast `placed` to `item`, creating it.
+    fn add_version(
+        library: &Library,
+        channel: ChannelId,
+        item: &Item,
+        version: (Origin, MediaKind, u32),
+        placed: Option<(f64, Option<DefectKind>)>,
+    ) -> VersionId {
+        let (origin, kind, seconds) = version;
+        let mut archive = lock(&library.archive);
+        let mut media = archive.stage_media(kind, origin).unwrap();
+        generated(media.path(), seconds, kind == MediaKind::Video);
+        if let Some((broadcast, defect)) = placed {
+            media.set_map(vec![Span {
+                at: 0.0,
+                broadcast,
+                length: f64::from(seconds),
+                estimated: false,
+            }]);
+            if let Some(defect) = defect {
+                media.set_defect(defect);
+            }
+        }
+        let workspace = &mut lock(&library.workspace);
+        let _saved = if archive.catalog().items.contains_key(&item.id()) {
+            archive.update_item(item.id(), Some(&media), &[], workspace, |_| {})
+        } else {
+            archive.create_item(channel, item, Some(&media), &[], workspace)
+        }
+        .unwrap();
+        media.version().id
+    }
+
+    #[test]
+    fn a_live_bar_across_a_recording_excerpts_and_a_vod_plays_each_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = open_library(&dir);
+        let channel = registered(&library).id;
+        let mut item = Item::new("Live", None);
+        item.live = Some(Live::Provisional);
+        let add = |version, placed| add_version(&library, channel, &item, version, placed);
+        // The recording started 10 seconds into the broadcast, which the VOD's excerpt fills.
+        let recording = add(
+            (Origin::Recording, MediaKind::Video, 50),
+            Some((10.0, None)),
+        );
+        let start = add((Origin::Excerpt, MediaKind::Video, 12), Some((0.0, None)));
+        let silence = add(
+            (Origin::Excerpt, MediaKind::Audio, 6),
+            Some((30.0, Some(DefectKind::Silence))),
+        );
+        // No comparison placed the VOD, so it follows the broadcast's end.
+        let vod = add((Origin::Vod, MediaKind::Video, 20), None);
+
+        let found = playable(&library, item.id()).unwrap();
+        assert!(found.seekable);
+        assert_eq!(found.version, recording);
+        let program = found.program.unwrap();
+        let shown: Vec<_> = (program.pieces.iter())
+            .map(|piece| {
+                let sound = piece.sound.as_ref().map(|sound| (sound.version, sound.at));
+                (piece.start, piece.end, piece.version, piece.at, sound)
+            })
+            .collect();
+        assert_eq!(
+            shown[..4],
+            [
+                (0.0, 12.0, start, 0.0, None),
+                (12.0, 30.0, recording, 2.0, None),
+                (30.0, 36.0, recording, 20.0, Some((silence, 0.0))),
+                (36.0, 60.0, recording, 26.0, None),
+            ]
+        );
+        // The VOD's length is the file's, as ffprobe reads it.
+        let (start, end, version, at, sound) = shown[4];
+        assert_eq!((start, version, at, sound), (60.0, vod, 0.0, None));
+        assert!((end - 80.0).abs() < 0.1, "{end}");
+        assert_eq!(shown.len(), 5);
+        assert_eq!(program.length, end);
     }
 
     fn item_of(id: &str) -> ItemId {

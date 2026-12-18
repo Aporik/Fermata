@@ -45,12 +45,14 @@ interface Held {
   messages: ChatMessage[];
 }
 
+/** Where playback is: seconds into the version's file, or already on the broadcast clock. */
+export type ChatClock = { kind: "file"; seconds: number } | { kind: "broadcast"; seconds: number };
+
 /** Puts the item's chat beside `children`, the player, when the item has chat. */
 export function ChatBeside(props: {
   item: ItemId;
   version: VersionId;
-  /** Seconds into the version's file. */
-  position: number;
+  clock: ChatClock;
   source: ChatSource;
   children: JSX.Element;
 }) {
@@ -79,8 +81,8 @@ export function ChatBeside(props: {
         {(found) => (
           <ChatPanel
             item={props.item}
-            map={found().map}
-            position={props.position}
+            map={props.clock.kind === "file" ? found().map : []}
+            position={props.clock.seconds}
             source={props.source}
             onEmpty={() => setChat(null)}
           />
@@ -93,7 +95,9 @@ export function ChatBeside(props: {
 /** Follows playback, jumps on a seek, and stops following while the person scrolls back. */
 function ChatPanel(props: {
   item: ItemId;
+  /** Empty when `position` is already on the broadcast clock. */
   map: ClockSpan[];
+  /** Seconds where playback is, the same clock as a seek moves. */
   position: number;
   source: ChatSource;
   /** The chat turned out to hold nothing it can show. */
@@ -219,7 +223,7 @@ function ChatPanel(props: {
     return { ...next, from: line, first: messages[0].at, messages };
   }
 
-  /** `seconds` is the position in the version's file, where a seek shows even across a cut. */
+  /** `seconds` is the position that a seek moves, which shows a seek even across a cut. */
   function tick(item: ItemId, at: number, seconds: number) {
     if (item !== heldItem) {
       heldItem = item;

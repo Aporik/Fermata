@@ -4,12 +4,13 @@ mod timeline;
 
 use std::path::Path;
 
-use fermata_core::archive::{self, ItemId, Origin, Version, VersionId};
+use fermata_core::archive::{self, Item, ItemId, Origin, Version, VersionId};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::State;
 
 use crate::media::{Library, Opened, blocking, lock};
+pub use timeline::ProgramDto;
 use timeline::{BarDto, Versions};
 
 /// How a version was made, as the Archive names it.
@@ -143,6 +144,32 @@ pub async fn live_timelines(opened: State<'_, Opened>) -> Result<Vec<TimelineDto
             .collect())
     })
     .await
+}
+
+/// What the player plays of an item, or `None` when its representative has no place on a
+/// broadcast clock. `folder` holds the item's files.
+pub(crate) fn program(
+    library: &Library,
+    record: &Item,
+    folder: &Path,
+) -> Result<Option<ProgramDto>, String> {
+    let Some(representative) = record.representative().filter(|v| !v.map.is_empty()) else {
+        return Ok(None);
+    };
+    let progress =
+        (lock(&library.workspace).promotion(record.id())).map_err(|error| error.to_string())?;
+    let (checks, pending) = progress.map_or_else(Default::default, |p| (p.checks, p.pending));
+    let versions = Versions {
+        listed: record.versions(),
+        representative: Some(representative.id),
+        trash: record.trash(),
+    };
+    Ok(Some(timeline::program(
+        &versions,
+        &checks,
+        pending.as_ref(),
+        |version| length(library, folder, version),
+    )))
 }
 
 /// Seconds of a version's file, read once per run.
