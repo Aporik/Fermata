@@ -254,3 +254,50 @@ fn finds_an_item_by_its_video_id_and_applies_eight_distinct_words() {
     assert_eq!(titles("p i a n o t k e missing"), ["piano take 2"]);
     assert!(titles("p p p p p p p p missing").is_empty());
 }
+
+#[test]
+fn tags_match_like_channel_names_and_notes_never_match() {
+    let mut fixture = library();
+    let id = |fixture: &Fixture, title: &str| {
+        (fixture.archive.catalog().items.values())
+            .find(|entry| entry.record.title == title)
+            .unwrap()
+            .record
+            .id()
+    };
+    let practice = id(&fixture, "Piano Practice");
+    let walk = id(&fixture, "달빛 아래 산책");
+    let rehearsal = id(&fixture, "Rehearsal");
+    let at = jiff::Timestamp::now();
+    for (item, tag) in [
+        (practice, "カラオケ"),
+        (walk, "Morning Walk"),
+        (rehearsal, "Piano duet"),
+    ] {
+        let _saved = fixture
+            .archive
+            .edit_user_work(item, at, &mut fixture.workspace, |work| {
+                work.set_tags([tag.to_owned()]);
+                work.notes = "secret rehearsal".into();
+            })
+            .unwrap();
+    }
+    assert_eq!(
+        fixture.titles("からおけ", LibraryFilter::All),
+        ["Piano Practice"]
+    );
+    // Title matches come first.
+    assert_eq!(
+        fixture.titles("piano", LibraryFilter::All),
+        ["piano take 2", "Piano Practice", "Rehearsal"]
+    );
+    assert_eq!(
+        fixture.titles("morning 달빛", LibraryFilter::All),
+        ["달빛 아래 산책"]
+    );
+    assert_eq!(
+        fixture.titles("secret", LibraryFilter::All),
+        Vec::<String>::new()
+    );
+    assert_eq!(fixture.search("duet", LibraryFilter::All).counts.all, 1);
+}

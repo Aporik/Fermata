@@ -13,6 +13,7 @@ mod rules;
 mod tools;
 #[cfg(not(test))]
 mod tray;
+mod user;
 mod workspace;
 mod youtube;
 

@@ -1,7 +1,8 @@
 //! The local Workspace database. It belongs on a local disk, outside the Archive.
 //!
 //! Settings, subscriptions, scan completion, discoveries, watched sources, jobs, promotions,
-//! rules, and batches survive index rebuilds.
+//! rules, and batches survive index rebuilds. Channels, items, user work, and collections are
+//! copies of Archive records that a rebuild replaces.
 
 mod jobs;
 mod monitor;
@@ -11,18 +12,23 @@ mod rules;
 mod tests;
 
 use jiff::Timestamp;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::archive::{
-    self, ArchiveId, Catalog, ChannelEntry, ChannelId, ItemEntry, ItemId, Provider, RecordError,
-    SourceId,
+    self, ArchiveId, Catalog, ChannelEntry, ChannelId, Collection, CollectionId, ItemEntry, ItemId,
+    Provider, RecordError, SourceId, UserWork,
 };
 
-const SCHEMA_VERSION: i64 = 8;
+const SCHEMA_VERSION: i64 = 9;
+/// Added by schema 9. The next rebuild fills them.
+const USER_WORK: &str = "
+    CREATE TABLE user_work (item TEXT PRIMARY KEY, record TEXT NOT NULL) STRICT;
+    CREATE TABLE collections (id TEXT PRIMARY KEY, record TEXT NOT NULL) STRICT;
+";
 /// Added by schema 7.
 const PROMOTIONS: &str = "
     CREATE TABLE promotions (
@@ -125,29 +131,24 @@ impl Workspace {
         // A save that gives up here is repaired by the next one, so a long wait gains nothing.
         db.busy_timeout(Duration::from_secs(1))?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        match tx.pragma_query_value(None, "user_version", |row| row.get(0))? {
-            0 => {
-                tx.execute_batch(SCHEMA)?;
-                tx.execute_batch(PROMOTIONS)?;
-                tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-            }
-            5 => {
-                upgrade_items(&tx)?;
-                tx.execute_batch(PROMOTIONS)?;
-                upgrade_jobs(&tx)?;
-                tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-            }
-            6 => {
-                tx.execute_batch(PROMOTIONS)?;
-                upgrade_jobs(&tx)?;
-                tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-            }
-            7 => {
-                upgrade_jobs(&tx)?;
-                tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-            }
-            SCHEMA_VERSION => {}
+        let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        match version {
+            0 => tx.execute_batch(SCHEMA)?,
+            5 => upgrade_items(&tx)?,
+            6..=SCHEMA_VERSION => {}
             other => return Err(Error::UnsupportedSchema(other)),
+        }
+        if version < 7 {
+            tx.execute_batch(PROMOTIONS)?;
+        }
+        if matches!(version, 5..=7) {
+            upgrade_jobs(&tx)?;
+        }
+        if version < 9 {
+            tx.execute_batch(USER_WORK)?;
+        }
+        if version != SCHEMA_VERSION {
+            tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
         tx.commit()?;
         Ok(Self { db })
@@ -261,6 +262,44 @@ impl Workspace {
         Ok(items)
     }
 
+    /// The `user.json` of each indexed item that has one.
+    pub fn user_work(&self) -> Result<BTreeMap<ItemId, UserWork>> {
+        let mut statement = self.db.prepare("SELECT record FROM user_work")?;
+        let mut rows = statement.query([])?;
+        let mut found = BTreeMap::new();
+        while let Some(row) = rows.next()? {
+            let work: UserWork = serde_json::from_str(&row.get::<_, String>(0)?)?;
+            found.insert(work.item(), work);
+        }
+        Ok(found)
+    }
+
+    /// The tags of each item that has any, without reading notes or clips.
+    pub(crate) fn tags(&self) -> Result<HashMap<ItemId, Vec<String>>> {
+        let mut statement = self.db.prepare(
+            "SELECT item, json_extract(record, '$.tags') FROM user_work
+             WHERE json_extract(record, '$.tags') IS NOT NULL",
+        )?;
+        let mut rows = statement.query([])?;
+        let mut found = HashMap::new();
+        while let Some(row) = rows.next()? {
+            let item = row.get::<_, String>(0)?.parse()?;
+            found.insert(item, serde_json::from_str(&row.get::<_, String>(1)?)?);
+        }
+        Ok(found)
+    }
+
+    pub fn collections(&self) -> Result<BTreeMap<CollectionId, Collection>> {
+        let mut statement = self.db.prepare("SELECT record FROM collections")?;
+        let mut rows = statement.query([])?;
+        let mut found = BTreeMap::new();
+        while let Some(row) = rows.next()? {
+            let collection: Collection = serde_json::from_str(&row.get::<_, String>(0)?)?;
+            found.insert(collection.id(), collection);
+        }
+        Ok(found)
+    }
+
     pub(crate) fn rebuild(&mut self, archive: ArchiveId, catalog: &Catalog) -> Result<()> {
         let tx = self.write()?;
         match indexed_archive(&tx)? {
@@ -273,12 +312,52 @@ impl Workspace {
         }
         tx.execute("DELETE FROM items", [])?;
         tx.execute("DELETE FROM channels", [])?;
+        tx.execute("DELETE FROM user_work", [])?;
+        tx.execute("DELETE FROM collections", [])?;
         for entry in catalog.channels.values() {
             put_channel(&tx, entry)?;
         }
         for entry in catalog.items.values() {
             put_item(&tx, entry)?;
         }
+        for work in catalog.user_work.values() {
+            put_user_work(&tx, work)?;
+        }
+        for collection in catalog.collections.values() {
+            put_collection(&tx, collection)?;
+        }
+        Ok(tx.commit()?)
+    }
+
+    pub(crate) fn save_user_work(&mut self, archive: ArchiveId, work: &UserWork) -> Result<()> {
+        let tx = self.write()?;
+        require_archive(&tx, archive)?;
+        put_user_work(&tx, work)?;
+        Ok(tx.commit()?)
+    }
+
+    pub(crate) fn remove_user_work(&mut self, archive: ArchiveId, item: ItemId) -> Result<()> {
+        let tx = self.write()?;
+        require_archive(&tx, archive)?;
+        tx.execute("DELETE FROM user_work WHERE item = ?1", [item.to_string()])?;
+        Ok(tx.commit()?)
+    }
+
+    pub(crate) fn save_collection(
+        &mut self,
+        archive: ArchiveId,
+        collection: &Collection,
+    ) -> Result<()> {
+        let tx = self.write()?;
+        require_archive(&tx, archive)?;
+        put_collection(&tx, collection)?;
+        Ok(tx.commit()?)
+    }
+
+    pub(crate) fn remove_collection(&mut self, archive: ArchiveId, id: CollectionId) -> Result<()> {
+        let tx = self.write()?;
+        require_archive(&tx, archive)?;
+        tx.execute("DELETE FROM collections WHERE id = ?1", [id.to_string()])?;
         Ok(tx.commit()?)
     }
 
@@ -403,6 +482,27 @@ fn put_item(tx: &Transaction, entry: &ItemEntry) -> Result<()> {
         entry.folder,
         serde_json::to_string(&entry.record)?,
         serde_json::to_string(&entry.missing)?,
+    ])?;
+    Ok(())
+}
+
+fn put_user_work(tx: &Transaction, work: &UserWork) -> Result<()> {
+    tx.prepare_cached(
+        "INSERT INTO user_work (item, record) VALUES (?1, ?2)
+         ON CONFLICT (item) DO UPDATE SET record = excluded.record",
+    )?
+    .execute([work.item().to_string(), serde_json::to_string(work)?])?;
+    Ok(())
+}
+
+fn put_collection(tx: &Transaction, collection: &Collection) -> Result<()> {
+    tx.prepare_cached(
+        "INSERT INTO collections (id, record) VALUES (?1, ?2)
+         ON CONFLICT (id) DO UPDATE SET record = excluded.record",
+    )?
+    .execute([
+        collection.id().to_string(),
+        serde_json::to_string(collection)?,
     ])?;
     Ok(())
 }

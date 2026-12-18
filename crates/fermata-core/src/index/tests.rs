@@ -166,6 +166,8 @@ fn a_schema_7_workspace_reads_its_jobs_as_starting_anonymous() {
     let old = Connection::open(&path).unwrap();
     old.execute_batch(
         "UPDATE jobs SET record = json_remove(record, '$.context', '$.sign_in');
+         DROP TABLE user_work;
+         DROP TABLE collections;
          PRAGMA user_version = 7;",
     )
     .unwrap();
@@ -180,4 +182,47 @@ fn a_schema_7_workspace_reads_its_jobs_as_starting_anonymous() {
         (job.state, job.context, job.sign_in),
         (State::Waiting, Context::Anonymous, None)
     );
+}
+
+#[test]
+fn a_schema_8_workspace_gains_user_work_and_collections_at_the_next_rebuild() {
+    use crate::archive::Collection;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.db");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let mut archive = Archive::create(dir.path().join("archive")).unwrap();
+    let channel = Channel::new("Creator", vec![]);
+    let item = Item::new("Video", None);
+    let _saved = archive.create_channel(&channel, &mut workspace).unwrap();
+    let _saved = (archive.create_item(channel.id(), &item, None, &[], &mut workspace)).unwrap();
+    let _saved = (archive.edit_user_work(item.id(), Timestamp::now(), &mut workspace, |work| {
+        work.favorite = true;
+    }))
+    .unwrap();
+    let collection = Collection::new("Mix", vec![item.id()]);
+    let _saved = archive
+        .create_collection(&collection, &mut workspace)
+        .unwrap();
+    drop(workspace);
+    let old = Connection::open(&path).unwrap();
+    old.execute_batch("DROP TABLE user_work; DROP TABLE collections; PRAGMA user_version = 8;")
+        .unwrap();
+    drop(old);
+
+    let mut workspace = Workspace::open(&path).unwrap();
+    assert!(workspace.user_work().unwrap().is_empty());
+    assert!(workspace.collections().unwrap().is_empty());
+    assert_eq!(workspace.items().unwrap().len(), 1);
+    archive.reindex(&mut workspace).unwrap();
+    assert!(workspace.user_work().unwrap()[&item.id()].favorite);
+    assert_eq!(
+        workspace.collections().unwrap()[&collection.id()],
+        collection
+    );
+    let version: i64 = workspace
+        .db
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, SCHEMA_VERSION);
 }

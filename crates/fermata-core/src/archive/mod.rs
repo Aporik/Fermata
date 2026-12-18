@@ -11,12 +11,15 @@
 //! channels/<folder>/items/<folder>/<version-id>.mkv
 //! channels/<folder>/items/<folder>/<attachment>
 //! channels/<folder>/items/<folder>/history/000001.json
+//! channels/<folder>/items/<folder>/user.json
+//! channels/<folder>/items/<folder>/history/user/000001.json
+//! collections/<collection-id>.json
 //! trash/<version-id>.mkv
 //! ```
 //!
-//! Replacing `item.json` or `channel.json` commits a save. Everything before that step leaves the
-//! previous record readable. Only [`Archive::clear_leftovers`] and the [`trash`] deletions delete
-//! files.
+//! Replacing `item.json`, `channel.json`, `user.json`, or a collection commits a save. Everything
+//! before that step leaves the previous record readable. Only [`Archive::clear_leftovers`], the
+//! [`trash`] deletions, and [`Archive::delete_collection`] delete files.
 
 pub mod order;
 mod record;
@@ -25,6 +28,7 @@ mod staging;
 #[cfg(test)]
 mod tests;
 mod trash;
+mod user;
 
 use std::collections::HashSet;
 use std::fs::{self, File};
@@ -39,14 +43,16 @@ use crate::index::{self, Workspace};
 pub(crate) use record::upgrade_item;
 pub use record::{
     ArchiveId, Attachment, AttachmentKind, Channel, ChannelId, ChatMode, ChatSource, ChatView,
-    DefectKind, Download, Gap, ImportedFile, Item, ItemId, Live, Origin, Provider, Published,
-    Reason, RecordError, SourceId, Span, Tab, TabOrder, TimeUnit, Trashed, Version, VersionId,
+    ClipId, CollectionId, DefectKind, Download, Gap, ImportedFile, Item, ItemId, Live, Origin,
+    Provider, Published, Reason, RecordError, SourceId, Span, Tab, TabOrder, TimeUnit, Trashed,
+    Version, VersionId,
 };
-use record::{Marker, Record, parse, serialize};
+use record::{FolderRecord, Marker, Record, parse, serialize};
 pub use scan::{Catalog, ChannelEntry, ItemEntry, Problem, ProblemKind};
 use staging::{Hold, Holds, STAGING};
 pub use staging::{Leftover, LeftoverKind};
 pub use trash::{TRASH_KEPT, TrashEntry, TrashOrigin};
+pub use user::{Clip, Collection, JOINED_EDITS, UserWork};
 
 const LOCK: &str = "fermata.lock";
 
@@ -87,6 +93,10 @@ pub enum Error {
     Protected(VersionId),
     #[error("version {0} is not in the trash")]
     NotInTrash(VersionId),
+    #[error("collection {0} is not in the Archive")]
+    UnknownCollection(CollectionId),
+    #[error("collection {0} already exists")]
+    CollectionExists(CollectionId),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -265,7 +275,12 @@ impl Archive {
         Ok(Some(Self {
             root: std::path::absolute(root.as_ref()).unwrap_or_else(|_| root.as_ref().to_owned()),
             id,
-            catalog: Catalog::indexed(workspace.channels()?, workspace.items()?),
+            catalog: Catalog::indexed(
+                workspace.channels()?,
+                workspace.items()?,
+                workspace.user_work()?,
+                workspace.collections()?,
+            ),
             indexed: true,
             holds: Holds::default(),
             lock: None,
@@ -783,7 +798,8 @@ impl Archive {
         }
     }
 
-    fn publish_record<R: Record>(
+    /// Replaces the record in `dir`, keeping `previous` under [`FolderRecord::HISTORY`] first.
+    fn publish_record<R: FolderRecord>(
         &self,
         dir: &Path,
         record: &R,
@@ -794,7 +810,12 @@ impl Archive {
             if previous == bytes {
                 return Ok(());
             }
-            self.keep_revision(&dir.join("history"), &previous)?;
+            let mut history = dir.to_owned();
+            for part in R::HISTORY.split('/') {
+                history.push(part);
+                ensure_dir(&history)?;
+            }
+            self.keep_revision(&history, &previous)?;
         }
         self.replace_record(dir, R::FILE, &bytes)
     }
@@ -888,8 +909,11 @@ fn read_marker(root: &Path) -> Result<ArchiveId> {
 }
 
 /// Reads the record to replace. Refuses one that is damaged or belongs to another ID.
-fn read_record<R: Record>(dir: &Path, id: R::Id) -> Result<Option<(Vec<u8>, R)>> {
-    let path = dir.join(R::FILE);
+fn read_record<R: FolderRecord>(dir: &Path, id: R::Id) -> Result<Option<(Vec<u8>, R)>> {
+    read_record_at(dir.join(R::FILE), id)
+}
+
+fn read_record_at<R: Record>(path: PathBuf, id: R::Id) -> Result<Option<(Vec<u8>, R)>> {
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),

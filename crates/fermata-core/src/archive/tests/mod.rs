@@ -8,6 +8,7 @@ use super::*;
 mod downloads;
 mod staging;
 mod trash;
+mod user;
 
 struct Fixture {
     archive: Archive,

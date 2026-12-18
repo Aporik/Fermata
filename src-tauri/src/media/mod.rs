@@ -148,6 +148,17 @@ fn failed(error: &ImportError) -> ImportStatus {
     }
 }
 
+/// Runs `work` on the open Library away from the async runtime.
+pub async fn blocking<T: Send + 'static>(
+    opened: State<'_, Opened>,
+    work: impl FnOnce(Arc<Library>) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let library = opened.inner().clone()?;
+    tauri::async_runtime::spawn_blocking(move || work(library))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
 fn library(opened: &Opened) -> Result<Arc<Library>, String> {
     opened.clone()
 }

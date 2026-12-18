@@ -21,9 +21,9 @@ pub const MAX_WORDS: usize = 8;
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryQuery {
-    /// Words that must each appear in the title or the channel name, ignoring case, width, and
-    /// kana script. Text equal to a YouTube video ID also finds that item. Blank matches every
-    /// item.
+    /// Words that must each appear in the title, the channel name, or one of the item's tags,
+    /// ignoring case, width, and kana script. Text equal to a YouTube video ID also finds that
+    /// item. Blank matches every item.
     pub text: String,
     pub filter: LibraryFilter,
 }
@@ -42,8 +42,8 @@ pub enum LibraryFilter {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryResults {
-    /// Items whose titles match come first, then items matched through their channel name. Each
-    /// group lists channels by name and items newest first. At most [`LIMIT`].
+    /// Items whose titles match come first, then items matched through their channel name or
+    /// tags. Each group lists channels by name and items newest first. At most [`LIMIT`].
     pub items: Vec<LibraryItem>,
     /// Matches of the text under each filter, before the limit.
     pub counts: LibraryCounts,
@@ -105,10 +105,10 @@ impl LibraryFilter {
     }
 }
 
-/// Lists matches by title before matches by channel name, then channels by name.
+/// Lists matches by title before the rest, then channels by name.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct Group<'a> {
-    by_channel_name: bool,
+    beyond_title: bool,
     folded_name: String,
     name: &'a str,
     owner: ChannelId,
@@ -117,6 +117,9 @@ struct Group<'a> {
 pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<LibraryResults> {
     let channels = workspace.channels()?;
     let items = workspace.items()?;
+    let tags: HashMap<ItemId, Vec<String>> = (workspace.tags()?.into_iter())
+        .map(|(item, tags)| (item, tags.iter().map(|tag| fold(tag)).collect()))
+        .collect();
     let folded = fold(&query.text);
     let mut words: Vec<&str> = Vec::new();
     for word in folded.split_whitespace() {
@@ -146,10 +149,13 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
                 .record
                 .source()
                 .is_some_and(|source| source.id == video);
+        let tags = tags.get(&entry.record.id()).map_or(&[][..], Vec::as_slice);
         if !by_title
-            && !words
-                .iter()
-                .all(|word| title.contains(word) || folded_name.contains(word))
+            && !words.iter().all(|word| {
+                title.contains(word)
+                    || folded_name.contains(word)
+                    || tags.iter().any(|tag| tag.contains(word))
+            })
         {
             continue;
         }
@@ -159,7 +165,7 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
         counts.metadata_only += u32::from(LibraryFilter::MetadataOnly.admits(media));
         if query.filter.admits(media) {
             let group = Group {
-                by_channel_name: !by_title,
+                beyond_title: !by_title,
                 folded_name: folded_name.clone(),
                 name: &channel.record.name,
                 owner: entry.owner,
@@ -194,7 +200,7 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
 }
 
 /// NFKC, lowercase, then katakana as hiragana, so width, case, and kana script do not matter.
-pub(crate) fn fold(text: &str) -> String {
+pub fn fold(text: &str) -> String {
     ComposingNormalizerBorrowed::new_nfkc()
         .normalize(text)
         .chars()

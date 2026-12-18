@@ -5,14 +5,20 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
-use super::record::{Channel, ChannelId, Item, ItemId, Record, SourceId, VersionId, parse};
+use super::record::{
+    Channel, ChannelId, CollectionId, FolderRecord, Item, ItemId, SourceId, VersionId, parse,
+};
 use super::trash::{self, TrashEntry};
+use super::user::{self, Collection, UserWork};
 
 /// Records whose identity and owner were unambiguous at the last scan, plus later writes.
 #[derive(Debug, Default)]
 pub struct Catalog {
     pub channels: BTreeMap<ChannelId, ChannelEntry>,
     pub items: BTreeMap<ItemId, ItemEntry>,
+    /// The `user.json` of each item in [`Self::items`] that has one.
+    pub user_work: BTreeMap<ItemId, UserWork>,
+    pub collections: BTreeMap<CollectionId, Collection>,
     /// Findings of the last scan. A later write does not remove them.
     pub problems: Vec<Problem>,
     /// Discarded versions and the other files in `trash/`, sorted by path.
@@ -57,7 +63,8 @@ pub struct ItemEntry {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Problem {
     pub kind: ProblemKind,
-    /// Every affected folder, relative to the Archive root.
+    /// Every affected folder, relative to the Archive root. The file itself when the folder's
+    /// other records are fine, as with `user.json` or a collection.
     pub folders: Vec<String>,
 }
 
@@ -95,6 +102,15 @@ struct FoundItem {
     record: Item,
     /// The item folder's file names, listed alongside the record.
     files: io::Result<BTreeSet<String>>,
+    user: Result<Option<UserWork>, ProblemKind>,
+}
+
+/// What [`read_items`] reads from an item folder whose record is usable.
+struct ItemFolder {
+    record: Item,
+    files: io::Result<BTreeSet<String>>,
+    /// `None` without a `user.json`.
+    user: Result<Option<UserWork>, ProblemKind>,
 }
 
 /// The most threads that read item folders. More gains little on one disk.
@@ -108,8 +124,8 @@ enum Step {
     Item(Option<ChannelId>, String),
 }
 
-/// An item folder's record and file names, or why its record is unusable.
-type ReadItem = Result<(Item, io::Result<BTreeSet<String>>), ProblemKind>;
+/// An item folder, or why its record is unusable.
+type ReadItem = Result<ItemFolder, ProblemKind>;
 
 /// Reads records and file attributes. Media payloads are never opened.
 pub(super) fn scan(root: &Path) -> io::Result<Catalog> {
@@ -156,11 +172,16 @@ pub(super) fn scan_with(root: &Path, readers: usize) -> io::Result<Catalog> {
             Step::Problem(problem) => problems.push(problem),
             Step::Channel(entry) => channels.entry(entry.record.id()).or_default().push(entry),
             Step::Item(owner, folder) => match read.next().expect("one result per item folder") {
-                Ok((record, files)) => items.entry(record.id()).or_default().push(FoundItem {
+                Ok(ItemFolder {
+                    record,
+                    files,
+                    user,
+                }) => items.entry(record.id()).or_default().push(FoundItem {
                     owner,
                     folder,
                     record,
                     files,
+                    user,
                 }),
                 Err(kind) => problems.push(Problem::new(kind, &folder)),
             },
@@ -173,6 +194,12 @@ pub(super) fn scan_with(root: &Path, readers: usize) -> io::Result<Catalog> {
     };
     catalog.add_channels(channels);
     catalog.add_items(items);
+    catalog.collections =
+        user::scan_collections(root, &mut catalog.problems).unwrap_or_else(|error| {
+            let kind = ProblemKind::Unreadable(error.to_string());
+            catalog.problems.push(Problem::new(kind, user::COLLECTIONS));
+            BTreeMap::new()
+        });
     catalog.trash = trash::list(root, &catalog).unwrap_or_else(|error| {
         let kind = ProblemKind::Unreadable(error.to_string());
         catalog.problems.push(Problem::new(kind, trash::TRASH));
@@ -186,7 +213,25 @@ pub(super) fn scan_with(root: &Path, readers: usize) -> io::Result<Catalog> {
 fn read_items(root: &Path, folders: &[&str], readers: usize) -> Vec<ReadItem> {
     let read = |folder: &str| -> ReadItem {
         let record = read_record_kind::<Item>(root, folder)?;
-        Ok((record, file_names(&root.join(folder))))
+        let files = file_names(&root.join(folder));
+        let user = match &files {
+            Ok(names) if names.contains(UserWork::FILE) => {
+                read_record_kind::<UserWork>(root, folder).and_then(|work| {
+                    if work.item() == record.id() {
+                        Ok(Some(work))
+                    } else {
+                        let error = format!("it belongs to item {}", work.item());
+                        Err(ProblemKind::InvalidRecord(error))
+                    }
+                })
+            }
+            _ => Ok(None),
+        };
+        Ok(ItemFolder {
+            record,
+            files,
+            user,
+        })
     };
     let readers = readers.clamp(1, folders.len().max(1));
     if readers == 1 {
@@ -226,6 +271,8 @@ impl Catalog {
     pub(super) fn indexed(
         channels: BTreeMap<ChannelId, ChannelEntry>,
         items: BTreeMap<ItemId, ItemEntry>,
+        user_work: BTreeMap<ItemId, UserWork>,
+        collections: BTreeMap<CollectionId, Collection>,
     ) -> Self {
         let channel_sources = channels
             .iter()
@@ -238,6 +285,8 @@ impl Catalog {
         Self {
             channels,
             items,
+            user_work,
+            collections,
             channel_sources,
             item_sources,
             ..Self::default()
@@ -311,6 +360,16 @@ impl Catalog {
             ));
             BTreeSet::new()
         });
+        match found.user {
+            Ok(Some(work)) => {
+                self.user_work.insert(found.record.id(), work);
+            }
+            Ok(None) => {}
+            Err(kind) => {
+                let file = format!("{}/{}", found.folder, UserWork::FILE);
+                self.problems.push(Problem::new(kind, &file));
+            }
+        }
         let missing = missing_media(&files, &found.record);
         for version in &missing {
             self.problems.push(Problem::new(
@@ -381,13 +440,17 @@ pub(super) fn missing_media(files: &BTreeSet<String>, item: &Item) -> Vec<Versio
         .collect()
 }
 
-fn read_record<R: Record>(root: &Path, folder: &str, problems: &mut Vec<Problem>) -> Option<R> {
+fn read_record<R: FolderRecord>(
+    root: &Path,
+    folder: &str,
+    problems: &mut Vec<Problem>,
+) -> Option<R> {
     read_record_kind(root, folder)
         .map_err(|kind| problems.push(Problem::new(kind, folder)))
         .ok()
 }
 
-fn read_record_kind<R: Record>(root: &Path, folder: &str) -> Result<R, ProblemKind> {
+fn read_record_kind<R: FolderRecord>(root: &Path, folder: &str) -> Result<R, ProblemKind> {
     match fs::read(root.join(folder).join(R::FILE)) {
         Ok(bytes) => parse(&bytes).map_err(|error| ProblemKind::InvalidRecord(error.to_string())),
         Err(error) if error.kind() == ErrorKind::NotFound => Err(ProblemKind::MissingRecord),
