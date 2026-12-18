@@ -50,6 +50,8 @@ function sample(index: number): ChannelItemView {
     hasThumbnail: true,
     // 0 records, 2 waits to record, and 3 is live without a recording.
     airing: index === 0 || index === 3 ? "live" : index === 2 ? "upcoming" : null,
+    // 5 is a past stream.
+    broadcast: index === 0 || index === 2 || index === 3 || index === 5,
   };
 }
 function summary(channel: ChannelDetail): ChannelSummary {

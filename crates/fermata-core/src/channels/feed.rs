@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use jiff::Timestamp;
 
-use super::{ChannelError, ChannelItemView, item_view};
+use super::{ChannelError, ChannelItemView, LiveTab, item_view};
 use crate::archive::{Archive, ChannelId, ItemId, order};
 use crate::discovery::Class;
 use crate::index::Workspace;
@@ -48,6 +48,7 @@ pub fn airings(workspace: &Workspace) -> Result<HashMap<ItemId, Airing>, Channel
 /// published, or, when its date is unknown, the time Fermata first listed it.
 pub fn feed(archive: &Archive, workspace: &Workspace) -> Result<Vec<FeedItem>, ChannelError> {
     let catalog = archive.catalog();
+    let mut live_tabs = HashMap::new();
     let mut rows: Vec<(Timestamp, FeedItem)> = workspace
         .discoveries()?
         .into_iter()
@@ -66,7 +67,12 @@ pub fn feed(archive: &Archive, workspace: &Workspace) -> Result<Vec<FeedItem>, C
                 FeedItem {
                     channel: entry.owner,
                     channel_name: channel.record.name.clone(),
-                    item: item_view(entry, discovery.broadcast.map(Airing::from)),
+                    item: item_view(
+                        entry,
+                        (live_tabs.entry(entry.owner))
+                            .or_insert_with(|| LiveTab::index(&channel.record)),
+                        discovery.broadcast.map(Airing::from),
+                    ),
                 },
             ))
         })

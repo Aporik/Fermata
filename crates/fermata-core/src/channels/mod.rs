@@ -14,11 +14,11 @@ pub use url::{ChannelInput, parse_channel_input};
 
 use crate::archive::{
     self, Archive, AttachmentKind, Channel, ChannelId, Item, ItemEntry, ItemId, Provider,
-    Published, SourceId,
+    Published, SourceId, Tab,
 };
 use crate::index::{self, Workspace};
 use jiff::Timestamp;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 
 pub fn now() -> Timestamp {
@@ -113,6 +113,9 @@ pub struct ChannelItemView {
     pub has_thumbnail: bool,
     /// The stream's state as the last tab listing showed it.
     pub airing: Option<Airing>,
+    /// The item is or was a live broadcast, which can have a chat replay: a Live tab lists it,
+    /// Fermata recorded it, a listing showed it airing, or it holds chat.
+    pub broadcast: bool,
 }
 
 fn name(display_name: &str) -> Result<&str, ChannelError> {
@@ -267,8 +270,9 @@ pub fn channel_detail(
         .collect();
     archive::order::sort_newest_first(record, &mut entries, |e| &e.record);
     let airings = airings(workspace)?;
+    let live_tab = LiveTab::index(record);
     let items = (entries.into_iter())
-        .map(|entry| item_view(entry, airings.get(&entry.record.id()).copied()))
+        .map(|entry| item_view(entry, &live_tab, airings.get(&entry.record.id()).copied()))
         .collect();
     Ok(ChannelDetail {
         id,
@@ -279,8 +283,34 @@ pub fn channel_detail(
     })
 }
 
-pub fn item_view(entry: &ItemEntry, airing: Option<Airing>) -> ChannelItemView {
+/// The videos that a channel's Live tabs list: its upcoming, live, and past broadcasts.
+#[derive(Default)]
+pub struct LiveTab<'a>(HashSet<&'a str>);
+
+impl<'a> LiveTab<'a> {
+    pub fn index(channel: &'a Channel) -> Self {
+        Self(
+            (channel.orders().iter())
+                .filter(|order| order.tab == Tab::Live)
+                .flat_map(|order| order.videos.iter().map(String::as_str))
+                .collect(),
+        )
+    }
+
+    fn lists(&self, item: &Item) -> bool {
+        item.source()
+            .is_some_and(|video| self.0.contains(video.id.as_str()))
+    }
+}
+
+/// `live_tab` indexes the channel that owns `entry`.
+pub fn item_view(entry: &ItemEntry, live_tab: &LiveTab, airing: Option<Airing>) -> ChannelItemView {
     let item = &entry.record;
+    let broadcast = airing.is_some()
+        || item.live.is_some()
+        || live_tab.lists(item)
+        || (item.attachments().iter())
+            .any(|attachment| attachment.kind == AttachmentKind::LiveChat);
     ChannelItemView {
         id: item.id(),
         title: item.title.clone(),
@@ -292,6 +322,7 @@ pub fn item_view(entry: &ItemEntry, airing: Option<Airing>) -> ChannelItemView {
         missing_media: !entry.missing.is_empty(),
         has_thumbnail: local_thumbnail_file(item).is_some() || !item.thumbnails.is_empty(),
         airing,
+        broadcast,
     }
 }
 

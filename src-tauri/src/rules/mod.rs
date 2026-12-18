@@ -291,6 +291,9 @@ pub async fn preview_condition(
             rules::preview(&archive, &workspace, channel, &condition.into()).map_err(error)?;
         let catalog = archive.catalog();
         let airings = channels::airings(&workspace).map_err(error)?;
+        let live_tab = (catalog.channels.get(&channel))
+            .map(|entry| channels::LiveTab::index(&entry.record))
+            .unwrap_or_default();
         Ok(PreviewDto {
             matched: count(preview.matched.len()),
             queueable: count(preview.queueable.len()),
@@ -299,7 +302,10 @@ pub async fn preview_condition(
                 .iter()
                 .take(PREVIEW_LIMIT)
                 .filter_map(|id| catalog.items.get(id))
-                .map(|entry| channels::item_view(entry, airings.get(&entry.record.id()).copied()))
+                .map(|entry| {
+                    let airing = airings.get(&entry.record.id()).copied();
+                    channels::item_view(entry, &live_tab, airing)
+                })
                 .collect(),
         })
     })
