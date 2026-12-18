@@ -199,6 +199,15 @@ function fixture(mode: "inline" | "scanning" | "empty") {
         throw new Error("미리보기에서는 실제 파일을 재생할 수 없어요.");
       },
       mediaUrl: () => "",
+      chat: {
+        open: async () => null,
+        window: async () => {
+          throw new Error("미리보기에는 채팅이 없어요.");
+        },
+        lines: async () => {
+          throw new Error("미리보기에는 채팅이 없어요.");
+        },
+      },
     },
   };
   return {

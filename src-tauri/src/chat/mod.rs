@@ -1,0 +1,257 @@
+//! Chat beside the player. An item's chat file is indexed once in Rust, and the page asks for
+//! windows of it, so a 12-hour chat never crosses into the page whole.
+
+#[cfg(test)]
+mod tests;
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use fermata_core::archive::{
+    Archive, Attachment, AttachmentKind, ChatMode, ChatView, ItemId, VersionId,
+};
+use fermata_core::youtube::chat::playback::{ChatIndex, ChatMessage};
+use serde::Serialize;
+use specta::Type;
+use tauri::State;
+
+use crate::media::{Library, Opened, blocking, lock};
+
+/// Indexes kept for the items played last, so going back to one opens at once.
+const KEPT: usize = 2;
+/// Most lines one window reads.
+const MOST_LINES: u32 = 1_000;
+
+static INDEXES: Mutex<Vec<Arc<ChatIndex>>> = Mutex::new(Vec::new());
+
+/// An item's chat, and how a version's time falls on the chat's broadcast clock.
+#[derive(Debug, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatOpened {
+    /// Where the version's seconds fall on the broadcast clock, ascending. Empty when the
+    /// version's time is the chat's own, as for a video that was never live.
+    map: Vec<ClockSpan>,
+}
+
+#[derive(Debug, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ClockSpan {
+    /// Milliseconds into the version's file.
+    at: i32,
+    /// Milliseconds on the broadcast clock.
+    broadcast: i32,
+}
+
+/// A run of the chat's lines, ordered by the broadcast clock.
+#[derive(Debug, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatWindow {
+    /// Lines in the whole chat.
+    total: u32,
+    /// The lines read, `from` up to but not including `to`.
+    from: u32,
+    to: u32,
+    /// Broadcast milliseconds of line `from` and of line `to - 1`. `None` when no line was read.
+    first: Option<i32>,
+    last: Option<i32>,
+    /// What those lines add. A line can add several messages or none.
+    messages: Vec<ChatMessage>,
+}
+
+/// Whether the item has chat, and the clock of `version`. Answers from the catalog only.
+#[tauri::command]
+#[specta::specta]
+pub fn open_item_chat(
+    item: ItemId,
+    version: VersionId,
+    opened: State<'_, Opened>,
+) -> Result<Option<ChatOpened>, String> {
+    let library = opened.inner().clone()?;
+    let archive = lock(&library.archive);
+    Ok((!chat_files(&archive, item)?.is_empty()).then(|| clock(&archive, item, version)))
+}
+
+/// Lines around broadcast millisecond `at`: `before` lines at or before it and `after` lines
+/// after it.
+#[tauri::command]
+#[specta::specta]
+pub async fn item_chat_window(
+    item: ItemId,
+    at: i32,
+    before: u32,
+    after: u32,
+    opened: State<'_, Opened>,
+) -> Result<ChatWindow, String> {
+    blocking(opened, move |library| {
+        let index = index_of(&library, item)?;
+        let position = u32::try_from(index.position(at)).unwrap_or(u32::MAX);
+        let from = position.saturating_sub(before.min(MOST_LINES / 2));
+        window(
+            &index,
+            from,
+            position.saturating_add(after.min(MOST_LINES / 2)),
+        )
+    })
+    .await
+}
+
+/// Lines `from` up to but not including `to`, at most [`MOST_LINES`] of them.
+#[tauri::command]
+#[specta::specta]
+pub async fn item_chat_lines(
+    item: ItemId,
+    from: u32,
+    to: u32,
+    opened: State<'_, Opened>,
+) -> Result<ChatWindow, String> {
+    blocking(opened, move |library| {
+        let index = index_of(&library, item)?;
+        window(&index, from, to.min(from.saturating_add(MOST_LINES)))
+    })
+    .await
+}
+
+fn window(index: &ChatIndex, from: u32, to: u32) -> Result<ChatWindow, String> {
+    let total = u32::try_from(index.len()).unwrap_or(u32::MAX);
+    let to = to.min(total);
+    let from = from.min(to);
+    let messages = index
+        .read(from as usize..to as usize)
+        .map_err(|error| error.to_string())?;
+    let (first, last) = if from < to {
+        (index.time(from as usize), index.time(to as usize - 1))
+    } else {
+        (None, None)
+    };
+    Ok(ChatWindow {
+        total,
+        from,
+        to,
+        first,
+        last,
+        messages,
+    })
+}
+
+/// The index of the item's chat, from the last ones kept while its file is unchanged.
+fn index_of(library: &Library, item: ItemId) -> Result<Arc<ChatIndex>, String> {
+    if !library.connected() {
+        return Err("the Archive is disconnected".to_owned());
+    }
+    let (root, files) = {
+        let archive = lock(&library.archive);
+        (archive.root().to_owned(), chat_files(&archive, item)?)
+    };
+    let mut failure = "the item has no chat".to_owned();
+    for path in files {
+        let kept = lock(&INDEXES)
+            .iter()
+            .find(|index| index.path() == path)
+            .cloned();
+        if let Some(index) = kept.filter(|index| index.is_current()) {
+            keep(&index);
+            return Ok(index);
+        }
+        match open(&root, &path) {
+            Ok(index) => {
+                let index = Arc::new(index);
+                keep(&index);
+                return Ok(index);
+            }
+            Err(error) => failure = error,
+        }
+    }
+    Err(failure)
+}
+
+/// Puts `index` first among the kept indexes, in place of an older one of the same file.
+fn keep(index: &Arc<ChatIndex>) {
+    let mut kept = lock(&INDEXES);
+    kept.retain(|other| other.path() != index.path());
+    kept.insert(0, Arc::clone(index));
+    kept.truncate(KEPT);
+}
+
+/// Indexes the chat file at `path` if it is a regular file that resolves inside `root`.
+fn open(root: &Path, path: &Path) -> Result<ChatIndex, String> {
+    let regular = path
+        .symlink_metadata()
+        .is_ok_and(|metadata| metadata.file_type().is_file());
+    let inside = match (root.canonicalize(), path.canonicalize()) {
+        (Ok(root), Ok(path)) => path.starts_with(root),
+        _ => false,
+    };
+    if !regular || !inside {
+        return Err(format!("{} is not a chat file", path.display()));
+    }
+    let index = ChatIndex::open(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    if index.is_empty() {
+        return Err(format!("{} holds no messages", path.display()));
+    }
+    Ok(index)
+}
+
+/// The item's chat files, the one to show first: the newest full replay, then chat from yt-dlp
+/// or an import, which covers the whole broadcast, then chat collected while it ran.
+fn chat_files(archive: &Archive, item: ItemId) -> Result<Vec<PathBuf>, String> {
+    let entry = archive
+        .catalog()
+        .items
+        .get(&item)
+        .ok_or("the item is not in the Archive")?;
+    let folder = archive.root().join(&entry.folder);
+    let mut chats: Vec<&Attachment> = entry
+        .record
+        .attachments()
+        .iter()
+        .filter(|attachment| attachment.kind == AttachmentKind::LiveChat)
+        .collect();
+    // Later files of one rank first, as `live_chat-2.json` is saved after `live_chat.json`.
+    chats.reverse();
+    chats.sort_by_key(|attachment| match &attachment.chat {
+        Some(source) if source.mode == ChatMode::Replay && source.view == ChatView::Full => 0,
+        None => 1,
+        Some(source) if source.mode == ChatMode::Realtime => 2,
+        Some(_) => 3,
+    });
+    Ok(chats
+        .into_iter()
+        .map(|attachment| folder.join(&attachment.file))
+        .collect())
+}
+
+/// `seconds` in whole milliseconds. A map's seconds are finite.
+fn millis(seconds: f64) -> i32 {
+    #[expect(clippy::cast_possible_truncation, reason = "clamped to i32")]
+    let ms = (seconds * 1_000.0)
+        .round()
+        .clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32;
+    ms
+}
+
+/// Where `version` of `item` falls on the broadcast clock.
+fn clock(archive: &Archive, item: ItemId, version: VersionId) -> ChatOpened {
+    let map = archive
+        .catalog()
+        .items
+        .get(&item)
+        .and_then(|entry| {
+            entry
+                .record
+                .versions()
+                .iter()
+                .find(|found| found.id == version)
+        })
+        .map(|version| {
+            version
+                .map
+                .iter()
+                .map(|span| ClockSpan {
+                    at: millis(span.at),
+                    broadcast: millis(span.broadcast),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    ChatOpened { map }
+}

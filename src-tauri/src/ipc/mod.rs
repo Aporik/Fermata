@@ -3,8 +3,8 @@ mod channel;
 use tauri_specta::{Builder, ErrorHandlingMode, collect_commands};
 
 use crate::{
-    account, background, channels, diagnostics, library, live, media, promotion, rules, tools,
-    user, workspace, youtube,
+    account, background, channels, chat, diagnostics, library, live, media, promotion, rules,
+    tools, user, workspace, youtube,
 };
 
 pub fn builder() -> Builder<tauri::Wry> {
@@ -18,6 +18,9 @@ pub fn builder() -> Builder<tauri::Wry> {
             media::cancel_import,
             media::open_item,
             media::stream::playable_item,
+            chat::open_item_chat,
+            chat::item_chat_window,
+            chat::item_chat_lines,
             library::search_library,
             library::reveal_item,
             user::item_user_work,

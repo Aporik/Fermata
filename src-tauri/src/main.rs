@@ -3,6 +3,7 @@
 mod account;
 mod background;
 mod channels;
+mod chat;
 mod diagnostics;
 mod ipc;
 mod library;
