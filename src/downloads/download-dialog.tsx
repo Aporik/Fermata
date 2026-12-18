@@ -13,39 +13,22 @@ import type {
   ChannelId,
   ChannelPlanDto,
   ConditionDto,
-  KindDto,
   RuleInputDto,
 } from "../desktop/bindings";
-import { formatPublished } from "../channels/date";
 import { Alert } from "../ui/components/alert";
 import { Button, IconButton } from "../ui/components/button";
 import { Dialog } from "../ui/components/dialog";
-import { Field } from "../ui/components/field";
 import { Menu, MenuItem, MenuSeparator } from "../ui/components/menu";
 import { Progress } from "../ui/components/progress";
-import { Segmented } from "../ui/components/segmented";
-import { Select } from "../ui/components/select";
-import { StatusChip } from "../ui/components/status";
-import { Switch } from "../ui/components/switch";
+import { ConditionEditor, type Editing } from "./condition-editor";
 import {
-  actionChoice,
   actionLabel,
-  actionOf,
-  actions,
   describeCondition,
-  kinds,
-  qualities,
   qualityLabel,
-  qualityOf,
-  type ActionChoice,
+  takesOnlyPosts,
   type PlansSource,
-  type QualityChoice,
 } from "./plans";
 import styles from "./download-dialog.module.css";
-
-type Mode = "rule" | "batch";
-/** A new rule or batch (`index` is `null`), or the rule at `index`. */
-type Editing = { index: number | null };
 
 /** One channel's automatic rules and one-time batches, with the condition editor as a second view. */
 export function DownloadDialog(props: {
@@ -55,11 +38,15 @@ export function DownloadDialog(props: {
   onAutomation: () => void;
   /** Changes whenever a save ends, so batch progress follows. */
   revision: number;
+  /** Opens the editor for a new rule or batch that starts from this condition. */
+  preset?: ConditionDto;
   onClose: () => void;
 }) {
   const plans = createMemo(() => props.source.list());
   const plan = () => plans().find((plan) => plan.id === props.channel);
-  const [editing, setEditing] = createSignal<Editing>();
+  const [editing, setEditing] = createSignal<Editing | undefined>(() =>
+    props.preset ? { condition: props.preset } : undefined,
+  );
   const [problem, setProblem] = createSignal<string>();
   createEffect(
     () => props.revision,
@@ -98,7 +85,7 @@ export function DownloadDialog(props: {
   const title = () => {
     const open = editing();
     if (!open) return "다운로드";
-    return open.index === null ? "추가" : "편집";
+    return open.rule ? "편집" : "추가";
   };
 
   return (
@@ -167,7 +154,7 @@ export function DownloadDialog(props: {
                                   class={styles.action}
                                   data-skip={rule().action.kind === "skip" ? "" : undefined}
                                 >
-                                  {actionLabel(rule().action)}
+                                  {actionLabel(rule().action, rule().condition)}
                                 </span>
                                 <Menu
                                   align="end"
@@ -177,7 +164,12 @@ export function DownloadDialog(props: {
                                 >
                                   <MenuItem
                                     icon="edit"
-                                    onSelect={() => setEditing({ index: index() })}
+                                    onSelect={() =>
+                                      setEditing({
+                                        rule: { index: index(), rule: rule() },
+                                        condition: rule().condition,
+                                      })
+                                    }
                                   >
                                     편집
                                   </MenuItem>
@@ -229,7 +221,12 @@ export function DownloadDialog(props: {
                       </section>
                     </Show>
                     <div class={styles.footer}>
-                      <Button icon="add" onClick={() => setEditing({ index: null })}>
+                      <Button
+                        icon="add"
+                        onClick={() =>
+                          setEditing({ condition: { sources: null, kinds: [], words: [] } })
+                        }
+                      >
                         추가
                       </Button>
                     </div>
@@ -269,7 +266,11 @@ function BatchRow(props: { batch: BatchDto; onStop: () => void; onRemove: () => 
     <li class={styles.row}>
       <div class={styles.batch}>
         <span class={styles.summary}>
-          {describeCondition(props.batch.condition)} · {qualityLabel(props.batch.quality)}
+          {describeCondition(props.batch.condition)}
+          <Show when={!takesOnlyPosts(props.batch.condition)}>
+            {" · "}
+            {qualityLabel(props.batch.quality)}
+          </Show>
         </span>
         <Show when={!finished()} fallback={<span class={styles.meta}>{status()}</span>}>
           <Progress
@@ -293,214 +294,5 @@ function BatchRow(props: { batch: BatchDto; onStop: () => void; onRemove: () => 
         <IconButton icon="trash" label="목록에서 지우기" onClick={() => props.onRemove()} />
       </Show>
     </li>
-  );
-}
-
-/** The editor that automatic rules and one-time batches share, with the items it matches now. */
-function ConditionEditor(props: {
-  plan: ChannelPlanDto;
-  editing: Editing;
-  source: PlansSource;
-  onBack: () => void;
-  onSaved: () => void;
-}) {
-  const rule = props.editing.index === null ? undefined : props.plan.rules[props.editing.index];
-  const initial: ConditionDto = rule?.condition ?? { sources: null, kinds: [], words: [] };
-  const [mode, setMode] = createSignal<Mode>("rule");
-  const [everySource, setEverySource] = createSignal(initial.sources === null);
-  const [picked, setPicked] = createSignal<string[]>(
-    (initial.sources ?? props.plan.sources).map((source) => source.id),
-  );
-  const [chosenKinds, setKinds] = createSignal<KindDto[]>(
-    initial.kinds.length ? initial.kinds : kinds.map((kind) => kind.value),
-  );
-  const [words, setWords] = createSignal(initial.words.join(", "));
-  const [action, setAction] = createSignal<ActionChoice>(rule ? actionChoice(rule.action) : "best");
-  const [saving, setSaving] = createSignal(false);
-  const [problem, setProblem] = createSignal<string>();
-
-  const condition = createMemo<ConditionDto>(() => ({
-    sources: everySource()
-      ? null
-      : props.plan.sources.filter((source) => picked().includes(source.id)),
-    kinds: chosenKinds().length === kinds.length ? [] : chosenKinds(),
-    words: words()
-      .split(",")
-      .map((word) => word.trim())
-      .filter(Boolean),
-  }));
-  const valid = () => chosenKinds().length > 0 && (everySource() || picked().length > 0);
-  const preview = createMemo(() =>
-    valid() ? props.source.preview(props.plan.id, condition()) : null,
-  );
-  const batch = () => mode() === "batch";
-  const quality = (): QualityChoice => {
-    const choice = action();
-    return choice === "skip" ? "best" : choice;
-  };
-
-  function toggle<T>(list: T[], value: T, on: boolean) {
-    const rest = list.filter((other) => other !== value);
-    return on ? [...rest, value] : rest;
-  }
-
-  async function save() {
-    setSaving(true);
-    setProblem(undefined);
-    try {
-      if (batch()) {
-        await props.source.startBatch(props.plan.id, condition(), qualityOf(quality()));
-      } else {
-        const list: RuleInputDto[] = props.plan.rules.map(({ id, condition, action }) => ({
-          id,
-          condition,
-          action,
-        }));
-        const changed: RuleInputDto = {
-          id: rule?.id ?? null,
-          condition: condition(),
-          action: actionOf(action()),
-        };
-        if (props.editing.index === null) list.push(changed);
-        else list[props.editing.index] = changed;
-        await props.source.setRules(props.plan.id, list);
-      }
-      props.onSaved();
-    } catch (error) {
-      setProblem(String(error));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <div class={styles.editor}>
-      <Show when={!rule}>
-        <Segmented<Mode>
-          label="다운로드 방식"
-          value={mode()}
-          options={[
-            { value: "rule", label: "자동" },
-            { value: "batch", label: "한 번" },
-          ]}
-          onChange={setMode}
-        />
-      </Show>
-      <Show when={props.plan.sources.length > 1}>
-        <div class={styles.group}>
-          <Segmented
-            label="YouTube 채널"
-            value={everySource() ? "every" : "some"}
-            options={[
-              { value: "every", label: "연결된 모든 채널" },
-              { value: "some", label: "고르기" },
-            ]}
-            onChange={(value) => setEverySource(value === "every")}
-          />
-          <Show when={!everySource()}>
-            <For each={props.plan.sources}>
-              {(source) => (
-                <Switch
-                  label={source.id}
-                  checked={picked().includes(source.id)}
-                  onChange={(on) => setPicked((list) => toggle(list, source.id, on))}
-                />
-              )}
-            </For>
-          </Show>
-        </div>
-      </Show>
-      {/* R4 adds posts to these kinds and chosen playlists as a scope. */}
-      <fieldset class={styles.group}>
-        <legend>종류</legend>
-        <div class={styles.kinds}>
-          <For each={kinds}>
-            {(kind) => (
-              <Switch
-                label={kind.label}
-                checked={chosenKinds().includes(kind.value)}
-                onChange={(on) => setKinds((list) => toggle(list, kind.value, on))}
-              />
-            )}
-          </For>
-        </div>
-      </fieldset>
-      <Field
-        label="제목에 들어 있는 말"
-        description="쉼표로 나눠요"
-        value={words()}
-        onValueChange={(value: string) => setWords(value)}
-      />
-      <Show
-        when={batch()}
-        fallback={
-          <Select
-            label="화질"
-            value={action()}
-            options={actions}
-            onChange={(value) => setAction(value)}
-          />
-        }
-      >
-        <Select<QualityChoice>
-          label="화질"
-          value={quality()}
-          options={qualities}
-          onChange={(value) => setAction(value)}
-        />
-      </Show>
-      <Show when={problem()}>
-        {(message) => (
-          <Alert tone="danger" title="저장하지 못했어요">
-            {message()}
-          </Alert>
-        )}
-      </Show>
-      <section class={styles.preview} aria-label="맞는 항목">
-        <Errored fallback={(error) => <p class={styles.meta}>{String(error())}</p>}>
-          <Loading fallback={<p class={styles.meta}>찾는 중</p>}>
-            <Show when={preview()} fallback={<p class={styles.meta}>맞는 항목 없음</p>}>
-              {(found) => (
-                <>
-                  <p class={styles.count}>
-                    {batch() ? `${found().queueable}개 저장` : `지금 ${found().matched}개 맞음`}
-                    <Show when={batch() && found().matched > found().queueable}>
-                      <span class={styles.meta}>
-                        {" "}
-                        · 이미 저장 {found().matched - found().queueable}개
-                      </span>
-                    </Show>
-                  </p>
-                  <ul class={styles.matches}>
-                    <For each={found().items} keyed={(item) => item.id}>
-                      {(item) => (
-                        <li>
-                          <span class={styles.title}>{item().title}</span>
-                          <Show when={item().hasMedia}>
-                            <StatusChip status="saved" />
-                          </Show>
-                          <span class={styles.meta}>{formatPublished(item().published).label}</span>
-                        </li>
-                      )}
-                    </For>
-                  </ul>
-                  <Show when={found().matched > found().items.length}>
-                    <p class={styles.meta}>외 {found().matched - found().items.length}개</p>
-                  </Show>
-                </>
-              )}
-            </Show>
-          </Loading>
-        </Errored>
-      </section>
-      <div class={styles.footer}>
-        <Button icon="chevronLeft" onClick={() => props.onBack()}>
-          뒤로
-        </Button>
-        <Button variant="primary" disabled={!valid() || saving()} onClick={() => void save()}>
-          {batch() ? "지금 저장" : rule ? "저장" : "추가"}
-        </Button>
-      </div>
-    </div>
   );
 }

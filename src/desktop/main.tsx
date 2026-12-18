@@ -96,6 +96,13 @@ const channels: ChannelsSource = {
       await commands.cancelExport(clip);
     },
   },
+  posts: {
+    list: commands.channelPosts,
+    imageUrl: (post, file) => `${convertFileSrc("post", "thumb")}/${post}/${file}`,
+    open: async (link) => {
+      await commands.openLink(link);
+    },
+  },
 };
 
 const library: LibrarySource = {
@@ -176,6 +183,7 @@ const plans: PlansSource = {
   list: commands.downloadPlans,
   setRules: commands.setRules,
   preview: commands.previewCondition,
+  channelPlaylists: commands.channelPlaylists,
   startBatch: commands.startBatch,
   stopBatch: commands.stopBatch,
   removeBatch: commands.removeBatch,

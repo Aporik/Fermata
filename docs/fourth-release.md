@@ -122,8 +122,8 @@ Waits for P24. Owns a new `crates/fermata-core/src/youtube/playlists/`. Reuses t
 
 Waits for P25 and P26. Follows the [design rules](design.md). Keep text on screen to a minimum.
 
-- [ ] A Posts tab on the channel, with images, the members mark, and earlier revisions of an edited post.
-- [ ] Posts and playlists in the download dialog's condition editor, and the empty Posts tab's button.
+- [x] A Posts tab on the channel, with images, the members mark, and earlier revisions of an edited post.
+- [x] Posts and playlists in the download dialog's condition editor, and the empty Posts tab's button.
 - [ ] A playlist screen in the saved order, with unavailable entries dimmed and removed ones after the list.
 - [ ] Posts and playlists in search, read from the Workspace index only.
 

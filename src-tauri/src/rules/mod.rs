@@ -194,6 +194,20 @@ pub struct PreviewDto {
     queueable: u32,
     /// The first matched items, newest first.
     items: Vec<ChannelItemView>,
+    /// The saved posts of the channel when the condition takes posts.
+    posts: Option<u32>,
+    /// Each playlist that the condition names, by ID.
+    playlists: Vec<PlaylistStateDto>,
+}
+
+#[derive(Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistStateDto {
+    id: String,
+    /// The name as last read, `null` before the first read.
+    name: Option<String>,
+    /// Whether a complete read was recorded. The preview counts only what reads found.
+    read: bool,
 }
 
 fn error(e: impl ToString) -> String {
@@ -327,7 +341,26 @@ pub async fn preview_condition(
         let live_tab = (catalog.channels.get(&channel))
             .map(|entry| channels::LiveTab::index(&entry.record))
             .unwrap_or_default();
+        let posts = condition.takes_posts().then(|| {
+            count(
+                (catalog.posts.values())
+                    .filter(|entry| entry.owner == channel)
+                    .count(),
+            )
+        });
+        let playlists = (condition.playlists.iter())
+            .map(|id| {
+                let record = playlists::current(&archive, &SourceId::youtube(id));
+                PlaylistStateDto {
+                    id: id.clone(),
+                    name: record.map(|playlist| playlist.name.clone()),
+                    read: record.is_some_and(|playlist| playlist.observed().is_some()),
+                }
+            })
+            .collect();
         Ok(PreviewDto {
+            posts,
+            playlists,
             matched: count(preview.matched.len() + preview.unregistered),
             queueable: count(preview.queueable.len() + preview.unregistered),
             items: preview

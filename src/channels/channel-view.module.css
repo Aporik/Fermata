@@ -25,3 +25,14 @@
   user-select: text;
   line-height: 2;
 }
+
+/* The line runs across the page's padding. */
+.tabs {
+  margin-inline: -24px;
+  padding-inline: 24px;
+  border-bottom: 1px solid var(--border);
+}
+
+.panel {
+  margin-top: 20px;
+}

@@ -1,4 +1,5 @@
 import type { PlayerSource } from "../player/source";
+import type { PostsSource } from "../posts/source";
 import type {
   ChannelDetail,
   ChannelId,
@@ -29,6 +30,7 @@ export interface ChannelsSource {
   thumbnailUrl(item: ChannelItemView): string | undefined;
   openItem(item: ItemId): Promise<void>;
   player: PlayerSource;
+  posts: PostsSource;
 }
 
 export interface Scan {

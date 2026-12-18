@@ -8,6 +8,7 @@ import type {
   PreviewDto,
   QualityDto,
   RuleInputDto,
+  SourceId,
 } from "../desktop/bindings";
 
 /** Each channel's ordered rules for new items and one-time batches for old ones. */
@@ -17,6 +18,8 @@ export interface PlansSource {
   /** Replaces a channel's rules, in order. */
   setRules(channel: ChannelId, rules: RuleInputDto[]): Promise<ChannelPlanDto>;
   preview(channel: ChannelId, condition: ConditionDto): Promise<PreviewDto>;
+  /** The public playlists of a linked YouTube channel as `[id, name]`. Reads YouTube. */
+  channelPlaylists(source: SourceId): Promise<[string, string][]>;
   startBatch(
     channel: ChannelId,
     condition: ConditionDto,
@@ -32,7 +35,33 @@ export const kinds: { value: KindDto; label: string }[] = [
   { value: "videos", label: "영상" },
   { value: "shorts", label: "Shorts" },
   { value: "live", label: "라이브" },
+  { value: "posts", label: "게시글" },
 ];
+
+/** The kinds that empty `kinds` takes. Posts are taken only by name. */
+export const itemKinds: KindDto[] = ["videos", "shorts", "live"];
+
+export function takesPosts(condition: ConditionDto) {
+  return !condition.playlists?.length && condition.kinds.includes("posts");
+}
+
+/** The playlist ID in a YouTube playlist URL, or a bare ID with a YouTube playlist prefix. */
+export function playlistId(input: string) {
+  const text = input.trim();
+  if (!/^https?:\/\//i.test(text)) {
+    // A bare word is a title filter unless it looks like a playlist ID.
+    return /^(PL|UU|LL|FL|RD|OL)[\w-]{10,}$/.test(text) ? text : undefined;
+  }
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    return undefined;
+  }
+  if (!/^((www|m)\.)?youtube\.com$|^youtu\.be$/i.test(url.hostname)) return undefined;
+  const id = url.searchParams.get("list") ?? "";
+  return /^[\w-]+$/.test(id) ? id : undefined;
+}
 
 export type QualityChoice = "best" | "1080" | "720" | "480" | "360" | "audio";
 export type ActionChoice = QualityChoice | "skip";
@@ -85,8 +114,19 @@ export function actionChoice(action: ActionDto): ActionChoice {
   return action.kind === "skip" ? "skip" : choiceOf(action.quality);
 }
 
-export function actionLabel(action: ActionDto) {
+/** What a rule that takes only posts can do, since posts have no quality. */
+export const postActions: { value: ActionChoice; label: string }[] = [
+  { value: "best", label: "저장" },
+  { value: "skip", label: "저장 안 함" },
+];
+
+export function takesOnlyPosts(condition: ConditionDto) {
+  return takesPosts(condition) && condition.kinds.length === 1;
+}
+
+export function actionLabel(action: ActionDto, condition: ConditionDto) {
   const choice = actionChoice(action);
+  if (takesOnlyPosts(condition)) return choice === "skip" ? "저장 안 함" : "저장";
   return actions.find((option) => option.value === choice)?.label ?? "";
 }
 
@@ -98,17 +138,19 @@ export function qualityLabel(quality: QualityDto) {
 /** One line that says which items a condition takes. */
 export function describeCondition(condition: ConditionDto) {
   const parts: string[] = [];
+  const playlists = condition.playlists?.length ?? 0;
+  const taken = condition.kinds.length ? condition.kinds : itemKinds;
   parts.push(
-    condition.kinds.length
-      ? kinds
-          .filter((kind) => condition.kinds.includes(kind.value))
+    playlists
+      ? `재생목록 ${playlists}개`
+      : kinds
+          .filter((kind) => taken.includes(kind.value))
           .map((kind) => kind.label)
-          .join(", ")
-      : "모든 항목",
+          .join(", "),
   );
   if (condition.words.length)
     parts.push(`제목에 ${condition.words.map((word) => `“${word}”`).join(" 또는 ")}`);
-  if (condition.sources)
+  if (condition.sources && !playlists)
     parts.push(
       condition.sources.length === 1
         ? condition.sources[0].id

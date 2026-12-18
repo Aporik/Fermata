@@ -20,6 +20,7 @@ export function Field(
       class={styles.field}
       data-inline={props.inline ? "" : undefined}
       invalid={props.error ? true : undefined}
+      disabled={!!props.disabled}
     >
       <FieldLabel class={styles.label}>{props.label}</FieldLabel>
       <Input {...input} class={styles.input} />
