@@ -2,6 +2,7 @@ import { createMemo, createSignal, Errored, For, Loading, onSettled, Show } from
 import type { ItemId, LibraryFilter, LibraryItem, LibraryResults } from "../desktop/bindings";
 import { formatPublished } from "../channels/date";
 import { FavoriteMark, OrganizeMenuItems } from "../organize/menu-items";
+import { MultiviewMenuItem } from "../player/multiview/menu-item";
 import { Alert } from "../ui/components/alert";
 import { Avatar } from "../ui/components/avatar";
 import { Button } from "../ui/components/button";
@@ -177,6 +178,9 @@ function Row(props: {
   const status = () => (props.item.media === "metadataOnly" ? undefined : props.item.media);
   const menu = () => (
     <>
+      <Show when={playable()}>
+        <MultiviewMenuItem item={props.item.id} title={props.item.title} />
+      </Show>
       <OrganizeMenuItems item={props.item.id} />
       <Show when={playable()}>
         <MenuItem icon="play" onSelect={() => props.onOpen(props.item.id)}>

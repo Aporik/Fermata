@@ -5,6 +5,7 @@ import { formatPublished } from "../channels/date";
 import type { LibrarySource } from "../library/source";
 import { MenuItem, MenuSeparator } from "../ui/components/menu";
 import { formatClock } from "../ui/format";
+import { MultiviewMenuItem } from "../player/multiview/menu-item";
 import { VideoRow } from "../ui/layout/video-row";
 import { FavoriteMark, OrganizeMenuItems } from "./menu-items";
 
@@ -37,6 +38,9 @@ export function ItemRow(props: {
       }
       menu={() => (
         <>
+          <Show when={playable()}>
+            <MultiviewMenuItem item={props.item.id} title={props.item.title} />
+          </Show>
           <OrganizeMenuItems item={props.item.id} />
           <Show when={playable()}>
             <MenuItem

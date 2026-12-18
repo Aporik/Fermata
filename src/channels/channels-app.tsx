@@ -38,6 +38,8 @@ import { Button } from "../ui/components/button";
 import { Page, Panel } from "../ui/layout/panel";
 import { NavItem, NavSection, Shell } from "../ui/layout/shell";
 import { VideoGridSkeleton } from "../ui/layout/video-grid";
+import { MultiviewScreen } from "../player/multiview/multiview-screen";
+import { multiview } from "../player/multiview/multiview";
 import { PlayerScreen } from "../player/player-screen";
 import { ChannelsList } from "./channels-list";
 import { ChannelView } from "./channel-view";
@@ -56,7 +58,8 @@ type Route =
   | { kind: "collection"; id: CollectionId }
   | { kind: "settings" }
   | { kind: "account" }
-  | { kind: "play"; item: ItemId };
+  | { kind: "play"; item: ItemId }
+  | { kind: "multiview" };
 function routeFromHash(initial?: ChannelId): Route {
   const hash = location.hash;
   if (hash === "#feed") return { kind: "feed" };
@@ -68,6 +71,7 @@ function routeFromHash(initial?: ChannelId): Route {
   if (collection) return { kind: "collection", id: collection };
   if (hash === "#settings") return { kind: "settings" };
   if (hash === "#account") return { kind: "account" };
+  if (hash === "#multiview") return { kind: "multiview" };
   const play = hash.match(/^#play\/([\w-]+)$/)?.[1];
   if (play) return { kind: "play", item: play as ItemId };
   const id = hash ? hash.match(/^#channel\/([\w-]+)$/)?.[1] : initial;
@@ -292,6 +296,13 @@ export function ChannelsApp(props: {
           <>
             <NavItem label="새 항목" icon="feed" href="#feed" current={route().kind === "feed"} />
             <NavItem
+              label="멀티뷰"
+              icon="multiview"
+              href="#multiview"
+              count={multiview.entries().length}
+              current={route().kind === "multiview"}
+            />
+            <NavItem
               label="검색"
               icon="search"
               href="#library"
@@ -352,6 +363,9 @@ export function ChannelsApp(props: {
         </Show>
         <Show when={playing()} keyed>
           {(item) => <PlayerScreen item={item} source={props.channels.player} />}
+        </Show>
+        <Show when={route().kind === "multiview"}>
+          <MultiviewScreen source={props.channels.player} library={props.library} />
         </Show>
         <Show when={route().kind === "library"}>
           <LibraryScreen source={props.library} />

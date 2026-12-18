@@ -73,7 +73,7 @@ Waits for P29. Owns the notes, tags, favorites, and collections screens.
 
 Waits for P28. Follows the [draft](../src/preview/drafts/multiview-page.tsx).
 
-- [ ] Play several items at once, with one or all of them sounding.
+- [x] Play several items at once, with one or all of them sounding.
 
 ## R5 acceptance
 
