@@ -38,17 +38,19 @@ impl Archive {
         let dir = self.root.join(&folder);
         let mut record = post.clone();
         let previous = read_record::<Post>(&dir, id)?;
-        if previous.as_ref().map(|(_, p)| p) != current.map(|e| &e.record) {
-            return Err(Error::Changed(dir));
-        }
-        let mut revision = None;
-        if let Some((bytes, old)) = previous {
+        let edited = if let Some(entry) = current {
+            let old = &entry.record;
             if old.source() != post.source() || old.observed > post.observed {
                 return Err(Error::PostConflict(id));
             }
-            if record.merge(&old) {
-                revision = Some(bytes);
-            }
+            record.merge(old)
+        } else {
+            false
+        };
+        let disk = previous.as_ref().map(|(_, p)| p);
+        let published = disk == Some(&record);
+        if !published && disk != current.map(|e| &e.record) {
+            return Err(Error::Changed(dir));
         }
         record.validate().map_err(|source| Error::InvalidRecord {
             path: dir.join(Post::FILE),
@@ -57,9 +59,9 @@ impl Archive {
         ensure_dir(&parent.join("posts"))?;
         ensure_dir(&dir)?;
         self.reached(Step::Folder)?;
-        self.save_images(&dir, &record, payloads)?;
-        let edited = revision.is_some();
-        if current.is_none_or(|e| e.record != record) {
+        self.save_images(&dir, &record, payloads, current)?;
+        if !published {
+            let revision = previous.filter(|_| edited).map(|(bytes, _)| bytes);
             self.publish_record(&dir, &record, revision)?;
         }
         let mut history = current
@@ -86,7 +88,13 @@ impl Archive {
         Ok(self.index(workspace, |w, a| w.save_post(a.id, &a.catalog.posts[&id])))
     }
 
-    fn save_images(&self, dir: &Path, post: &Post, payloads: &[&[u8]]) -> Result<()> {
+    fn save_images(
+        &self,
+        dir: &Path,
+        post: &Post,
+        payloads: &[&[u8]],
+        current: Option<&PostEntry>,
+    ) -> Result<()> {
         let listed = post.files();
         let mut pending = BTreeMap::new();
         for &bytes in payloads {
@@ -107,19 +115,26 @@ impl Archive {
                 {
                     return Err(Error::Changed(target));
                 }
-            } else if !pending.contains_key(name) {
+            } else if !pending.contains_key(name)
+                && !current.is_some_and(|e| e.missing.iter().any(|file| file == name))
+            {
                 return Err(Error::Changed(target));
             }
         }
         for (i, (name, bytes)) in pending.into_iter().enumerate() {
             let staging = self.root.join(STAGING);
             ensure_dir(&staging)?;
-            let tmp = Uuid::new_v4().to_string();
+            let tmp = format!("{}-{name}", Uuid::new_v4());
             let _hold = self.holds.hold(vec![tmp.clone()]);
             let path = staging.join(tmp);
-            write_synced(&path, bytes)?;
-            self.reached(Step::ImageStaged(i))?;
-            publish_staged(&path, &dir.join(name))?;
+            let result = write_synced(&path, bytes).and_then(|()| {
+                self.reached(Step::ImageStaged(i))?;
+                publish_staged(&path, &dir.join(name))
+            });
+            if let Err(error) = result {
+                let _ = fs::remove_file(&path);
+                return Err(error);
+            }
             self.reached(Step::Image(i))?;
         }
         Ok(())
@@ -147,7 +162,8 @@ impl Archive {
             source,
         })?;
         let old = read_record::<Playlist>(&dir, id)?;
-        if old.as_ref().map(|(_, r)| r) != current.map(|e| &e.record) {
+        let disk = old.as_ref().map(|(_, r)| r);
+        if disk != Some(record) && disk != current.map(|e| &e.record) {
             return Err(Error::Changed(dir));
         }
         if current.is_some_and(|e| {
@@ -158,7 +174,7 @@ impl Archive {
         ensure_dir(&self.root.join("playlists"))?;
         ensure_dir(&dir)?;
         self.reached(Step::Folder)?;
-        if current.is_none_or(|e| e.record != *record) {
+        if disk != Some(record) {
             self.publish_record(&dir, record, None)?;
         }
         self.catalog

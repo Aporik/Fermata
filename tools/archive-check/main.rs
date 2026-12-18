@@ -47,8 +47,10 @@ fn main() -> Result {
         ["user-write", root, database, operation, step] => {
             user_until_killed(Path::new(root), Path::new(database), operation, step)
         }
-["records"]=>records::check(),
-["records-write",root,database,op,step]=>records::writer(Path::new(root),Path::new(database),op,step),
+        ["records"] => records::check(),
+        ["records-write", root, database, op, step] => {
+            records::writer(Path::new(root), Path::new(database), op, step)
+        }
         ["place"] => place(),
         ["place-write", root, database, _, step] => {
             place_until_killed(Path::new(root), Path::new(database), step)

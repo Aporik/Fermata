@@ -184,3 +184,130 @@ fn an_existing_image_with_different_bytes_blocks_the_entire_edit() {
             .is_empty()
     );
 }
+
+#[test]
+fn partial_reads_keep_last_known_details_and_detect_a_later_video_change() {
+    use PostAttachment::*;
+    use post::Original;
+    let mut p = post();
+    let date = Published::Exact { at: p.observed };
+    p.attachments = vec![Repost(Original {
+        post: "original".into(),
+        author: Some("author".into()),
+        name: Some("Author".into()),
+        body: vec![],
+        published: Some(date),
+        attachments: vec![
+            Video {
+                video: Some("a".into()),
+                title: Some("First".into()),
+            },
+            Poll {
+                kind: PollKind::Text,
+                choices: vec![Choice {
+                    text: "choice".into(),
+                    image: None,
+                    percentage: Some("40%".into()),
+                }],
+                total: Some("5".into()),
+            },
+        ],
+    })];
+    let mut next = p.clone();
+    let Repost(original) = &mut next.attachments[0] else {
+        unreachable!()
+    };
+    original.author = None;
+    original.name = None;
+    original.published = None;
+    original.attachments[0] = Video {
+        video: None,
+        title: Some("Unavailable".into()),
+    };
+    let Poll { choices, total, .. } = &mut original.attachments[1] else {
+        unreachable!()
+    };
+    choices[0].percentage = None;
+    *total = None;
+    assert!(!next.merge(&p));
+    assert_eq!(next, p);
+    let Repost(original) = &mut next.attachments[0] else {
+        unreachable!()
+    };
+    original.attachments[0] = Video {
+        video: Some("b".into()),
+        title: None,
+    };
+    assert!(next.merge(&p));
+}
+
+#[test]
+fn a_missing_image_does_not_block_a_body_edit() {
+    let mut f = Fixture::new();
+    let mut p = post();
+    p.attachments
+        .push(PostAttachment::Image(image("url", b"bytes")));
+    indexed(
+        f.archive
+            .save_post(f.channel, &p, &[b"bytes"], &mut f.workspace),
+    );
+    let name = image_name(b"bytes");
+    let dir = f
+        .archive
+        .root()
+        .join(&f.archive.catalog().posts[&p.id()].folder);
+    fs::remove_file(dir.join(&name)).unwrap();
+    f.archive.rescan().unwrap();
+    p.body.push(post::Run {
+        text: "edited".into(),
+        bold: false,
+        italic: false,
+        link: None,
+    });
+    p.attachments = vec![PostAttachment::Image(Image {
+        url: "url".into(),
+        file: None,
+    })];
+    indexed(f.archive.save_post(f.channel, &p, &[], &mut f.workspace));
+    let entry = &f.archive.catalog().posts[&p.id()];
+    assert_eq!(entry.missing, [name]);
+    assert_eq!(entry.history.len(), 1);
+    indexed(
+        f.archive
+            .save_post(f.channel, &p, &[b"bytes"], &mut f.workspace),
+    );
+    f.archive.rescan().unwrap();
+    assert!(f.archive.catalog().posts[&p.id()].missing.is_empty());
+    assert_eq!(f.archive.catalog().posts, f.workspace.posts().unwrap());
+}
+
+#[test]
+fn retry_after_publish_needs_no_rescan() {
+    let mut f = Fixture::new();
+    let mut p = post();
+    let mut list = Playlist::new(SourceId::youtube("list"), "Mix");
+    for _ in 0..2 {
+        f.archive.interrupt_at(Some(Step::RecordPublished));
+        assert!(
+            f.archive
+                .save_post(f.channel, &p, &[], &mut f.workspace)
+                .is_err()
+        );
+        assert!(f.archive.save_playlist(&list, &mut f.workspace).is_err());
+        f.archive.interrupt_at(None);
+        indexed(f.archive.save_post(f.channel, &p, &[], &mut f.workspace));
+        indexed(f.archive.save_playlist(&list, &mut f.workspace));
+        p.attachments.push(PostAttachment::Video {
+            video: Some("new".into()),
+            title: None,
+        });
+        list.name.push('!');
+    }
+    assert_eq!(f.archive.catalog().posts[&p.id()].history.len(), 1);
+    f.archive.rescan().unwrap();
+    assert_eq!(f.archive.catalog().posts, f.workspace.posts().unwrap());
+    assert_eq!(
+        f.archive.catalog().playlists,
+        f.workspace.playlists().unwrap()
+    );
+}

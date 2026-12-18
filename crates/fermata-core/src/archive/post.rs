@@ -262,16 +262,78 @@ impl Post {
             .filter_map(|i| Some((base(&i.url), i.file.as_deref()?)))
             .collect();
         retain_images(&mut self.attachments, &saved);
-        if let Some(date) = old.published.as_ref()
-            && self.published.as_ref().is_none_or(|d| {
-                !matches!(d, Published::Exact { .. }) && d.precision() <= date.precision()
-            })
-        {
-            self.published = old.published.clone();
-        }
+        retain_date(&mut self.published, &old.published);
+        retain_details(&mut self.attachments, &old.attachments);
         old.body != self.body || !same_attachments(&old.attachments, &self.attachments)
     }
 }
+
+fn retain_date(new: &mut Option<Published>, old: &Option<Published>) {
+    if let Some(date) = old
+        && new.as_ref().is_none_or(|d| {
+            !matches!(d, Published::Exact { .. }) && d.precision() <= date.precision()
+        })
+    {
+        new.clone_from(old);
+    }
+}
+
+fn retain_details(new: &mut [PostAttachment], old: &[PostAttachment]) {
+    use PostAttachment::*;
+    for (new, old) in new.iter_mut().zip(old) {
+        match (new, old) {
+            (
+                Video { video, title },
+                Video {
+                    video: id,
+                    title: last,
+                },
+            ) if video.is_none() || video == id => {
+                if video.is_none() && id.is_some() {
+                    video.clone_from(id);
+                    if last.is_some() {
+                        title.clone_from(last);
+                    }
+                } else if title.is_none() {
+                    title.clone_from(last);
+                }
+            }
+            (Repost(new), Repost(old)) if new.post == old.post => {
+                if new.author.is_none() {
+                    new.author.clone_from(&old.author);
+                }
+                if new.name.is_none() {
+                    new.name.clone_from(&old.name);
+                }
+                retain_date(&mut new.published, &old.published);
+                retain_details(&mut new.attachments, &old.attachments);
+            }
+            (
+                Poll {
+                    kind,
+                    choices,
+                    total,
+                },
+                Poll {
+                    kind: previous,
+                    choices: last,
+                    total: count,
+                },
+            ) if kind == previous && same_choices(choices, last) => {
+                if total.is_none() {
+                    total.clone_from(count);
+                }
+                for (choice, old) in choices.iter_mut().zip(last) {
+                    if choice.percentage.is_none() {
+                        choice.percentage.clone_from(&old.percentage);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 fn base(url: &str) -> &str {
     let start = url.rfind('/').map_or(0, |n| n + 1);
     url[start..].find('=').map_or(url, |n| &url[..start + n])
@@ -305,6 +367,18 @@ fn same_image(a: &Image, b: &Image) -> bool {
     }
 }
 
+fn same_choices(a: &[Choice], b: &[Choice]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(a, b)| {
+            a.text == b.text
+                && match (&a.image, &b.image) {
+                    (Some(x), Some(y)) => same_image(x, y),
+                    (None, None) => true,
+                    _ => false,
+                }
+        })
+}
+
 fn same_attachments(old: &[PostAttachment], new: &[PostAttachment]) -> bool {
     use PostAttachment::*;
     old.len() == new.len()
@@ -321,18 +395,7 @@ fn same_attachments(old: &[PostAttachment], new: &[PostAttachment]) -> bool {
                     choices: b,
                     ..
                 },
-            ) => {
-                x == y
-                    && a.len() == b.len()
-                    && a.iter().zip(b).all(|(a, b)| {
-                        a.text == b.text
-                            && match (&a.image, &b.image) {
-                                (Some(x), Some(y)) => same_image(x, y),
-                                (None, None) => true,
-                                _ => false,
-                            }
-                    })
-            }
+            ) => x == y && same_choices(a, b),
             (Repost(a), Repost(b)) => {
                 a.post == b.post
                     && a.body == b.body
