@@ -257,7 +257,12 @@ export function ChatTab(props: {
   );
 
   return (
-    <SidePanelTab value={props.value} ref={(element) => (scroller = element)} onScroll={look}>
+    <SidePanelTab
+      value={props.value}
+      keepMounted
+      ref={(element) => (scroller = element)}
+      onScroll={look}
+    >
       <Show
         when={ready()}
         fallback={

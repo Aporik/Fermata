@@ -22,6 +22,8 @@
 .scroll {
   height: 100%;
   overflow: auto;
+  /* Content that comes in above, such as older chat, keeps its place by code, not by the anchor. */
+  overflow-anchor: none;
   scrollbar-gutter: stable;
   padding: 49px 9px 9px;
 
