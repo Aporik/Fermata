@@ -3,6 +3,7 @@ import type { CollectionDto, ItemId } from "../desktop/bindings";
 import type { LibrarySource } from "../library/source";
 import { Button } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
+import { Icon } from "../ui/components/icon";
 import { PageTitle } from "../ui/components/heading";
 import { MenuItem, MenuSeparator } from "../ui/components/menu";
 import { Page, Panel } from "../ui/layout/panel";
@@ -50,7 +51,7 @@ export function CollectionsScreen(props: { organizer: Organizer; library: Librar
         <PageTitle
           count={props.organizer.collections().length}
           action={
-            <Button icon="add" onClick={add}>
+            <Button variant="primary" size="sm" icon="add" onClick={add}>
               새 컬렉션
             </Button>
           }
@@ -78,7 +79,15 @@ export function CollectionsScreen(props: { organizer: Organizer; library: Librar
                     title={collection().name}
                     href={`#collection/${collection().id}`}
                     image={covers().get(collection().items[0] ?? "")}
+                    badge={
+                      <>
+                        <Icon name="collection" size={13} />
+                        {collection().items.length}개
+                      </>
+                    }
                     meta={<span>항목 {collection().items.length}개</span>}
+                    stack
+                    menuLabel="컬렉션 메뉴"
                     menu={() => (
                       <>
                         <MenuItem icon="edit" onSelect={() => setRenaming(collection())}>

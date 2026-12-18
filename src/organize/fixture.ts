@@ -36,7 +36,10 @@ export function organizeFixture(): OrganizeSource {
         notes: "0:42 오프닝\n12:34 첫 사연\n1:02:10 마지막 곡, 다시 듣기",
         tags: ["라디오", "사연"],
         favorite: true,
-        clips: [],
+        clips: [
+          { id: "clip1", name: "오프닝", version: "preview", start: 42, end: 95 },
+          { id: "clip2", name: "첫 사연", version: "preview", start: 754, end: 1012 },
+        ],
       },
     ],
     ["1", { notes: "", tags: ["피아노"], favorite: true, clips: [] }],

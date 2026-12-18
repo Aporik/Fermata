@@ -10,24 +10,39 @@ import {
 import { toast } from "@ui-sdk/solid/toast";
 import { formatPublished } from "../channels/date";
 import type { Clip, ItemId, VersionId } from "../desktop/bindings";
+import { createItemWork, type ItemWork } from "../organize/item-work";
+import { SaveToCollection } from "../organize/new-collection";
+import { Notes } from "../organize/notes";
+import type { Organizer } from "../organize/organizer";
+import { RenameDialog } from "../organize/rename-dialog";
+import { TagsButton } from "../organize/tags-button";
 import { Alert } from "../ui/components/alert";
 import { Avatar } from "../ui/components/avatar";
-import { Button } from "../ui/components/button";
+import { Button, IconButton } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
+import { Menu, MenuItem, MenuSeparator } from "../ui/components/menu";
+import { formatClock } from "../ui/format";
 import { Panel } from "../ui/layout/panel";
-import { Player } from "./player";
-import { ItemWork } from "../organize/item-work";
-import { ChatBeside } from "./chat/chat-panel";
+import { SidePanel, SidePanelTab } from "../ui/layout/side-panel";
+import { ChatTab, createChat } from "./chat/chat-panel";
+import { ClipList } from "./clips/clip-list";
 import { exportClip } from "./clips/export";
+import { MultiviewMenuItem } from "./multiview/menu-item";
+import { Player, type PlayerControls } from "./player";
 import { chatMap, liveProgram } from "./program";
 import type { PlayerSource } from "./source";
 import styles from "./player-screen.module.css";
+
+type PanelTab = "chat" | "clips" | "notes";
+
+/** The panel tab last chosen, kept from one item to the next while the item has it. */
+const [chosenTab, setChosenTab] = createSignal<PanelTab>();
 
 /**
  * The watch page of one item, which plays its representative version, or a live item's bar of
  * broadcast time across its versions.
  */
-export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
+export function PlayerScreen(props: { item: ItemId; source: PlayerSource; organizer: Organizer }) {
   const playable = createMemo(() => props.source.playable(props.item));
   const seekable = createMemo(() => playable().seekable);
   const program = createMemo(() => {
@@ -52,7 +67,12 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
   }
   /** Where the page's own playback starts again after a version played alone. */
   const [back, setBack] = createSignal<number>();
-  let seek: (seconds: number, play?: boolean) => void = () => {};
+  const [controls, setControls] = createSignal<PlayerControls>();
+  const work = createItemWork({
+    organizer: props.organizer,
+    item: () => props.item,
+    position,
+  });
   // Saved at most every few seconds, the last position always, and when the page closes.
   let reported: number | undefined;
   let savedAt = Date.now();
@@ -77,6 +97,17 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
   }
 
   onSettled(() => () => save());
+
+  function seek(seconds: number, play?: boolean) {
+    controls()?.seek(seconds, play);
+  }
+
+  /** Seeks in the item's clock, returning from a version that plays alone. */
+  function seekItem(seconds: number) {
+    if (!playingAlone) return seek(seconds);
+    setBack(seconds);
+    showAlone(undefined);
+  }
 
   /** The version shown at `seconds`, which a clip marked there is made on. */
   function versionAt(seconds: number): VersionId | undefined {
@@ -134,103 +165,238 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
     },
   );
 
+  const { chat, close: closeChat } = createChat(() => ({
+    item: props.item,
+    version: playable().version,
+    source: props.source.chat,
+  }));
+  const clips = () => work.work()?.clips ?? [];
+  const tabs = createMemo(() => [
+    ...(chat() ? [{ value: "chat", label: "채팅" } as const] : []),
+    { value: "clips", label: "클립" } as const,
+    { value: "notes", label: "메모" } as const,
+  ]);
+  const tab = createMemo(
+    () => tabs().find(({ value }) => value === chosenTab())?.value ?? (chat() ? "chat" : "notes"),
+  );
+
   return (
     <Panel fixed>
       <div class={styles.watch}>
         <Errored fallback={(error) => <Alert tone="danger" title={String(error())} />}>
           <Loading
             fallback={
-              <div class={styles.skeleton} role="status" aria-label="불러오는 중">
-                <div class={styles.frame} />
-                <span />
-                <span />
+              <div class={styles.layout} role="status" aria-label="불러오는 중">
+                <div class={[styles.main, styles.skeleton]}>
+                  <div class={styles.frame} />
+                  <span />
+                  <span />
+                </div>
+                <div class={styles.side}>
+                  <div class={styles.placeholder} />
+                </div>
               </div>
             }
           >
-            <Show when={problem()}>{(text) => <Alert tone="danger" title={text()} />}</Show>
-            <ChatBeside
-              item={props.item}
-              version={playable().version}
-              position={position()}
-              map={clock()}
-              source={props.source.chat}
-            >
-              <Show
-                when={seekable()}
-                fallback={
-                  <Show when={!problem()}>
-                    <div class={styles.frame}>
-                      <Empty icon="play" title="기본 플레이어에서 열었어요">
-                        이 파일은 시간 정보가 어긋나 앱에서 정확히 이동할 수 없어요.
-                      </Empty>
+            <div class={styles.layout}>
+              <div class={styles.main}>
+                <Show when={problem()}>{(text) => <Alert tone="danger" title={text()} />}</Show>
+                <Show
+                  when={seekable()}
+                  fallback={
+                    <Show when={!problem()}>
+                      <div class={styles.frame}>
+                        <Empty icon="play" title="기본 플레이어에서 열었어요">
+                          이 파일은 시간 정보가 어긋나 앱에서 정확히 이동할 수 없어요.
+                        </Empty>
+                      </div>
+                    </Show>
+                  }
+                >
+                  <Player
+                    src={props.source.mediaUrl(props.item, alone()?.version ?? playable().version)}
+                    program={alone() ? undefined : program()}
+                    start={alone()?.start ?? back() ?? playable().resume ?? undefined}
+                    gain={gain()}
+                    onError={() => setProblem("이 파일을 앱에서 재생할 수 없어요.")}
+                    onScreenshot={
+                      playable().video
+                        ? (png, seconds) => props.source.saveScreenshot(props.item, seconds, png)
+                        : undefined
+                    }
+                    onPosition={moved}
+                    onControls={setControls}
+                  />
+                </Show>
+                <div class={styles.details}>
+                  <Show when={alone()}>
+                    <div>
+                      <Button size="sm" icon="reset" onClick={() => showAlone(undefined)}>
+                        원래 영상으로
+                      </Button>
                     </div>
                   </Show>
-                }
-              >
-                <Player
-                  src={props.source.mediaUrl(props.item, alone()?.version ?? playable().version)}
-                  program={alone() ? undefined : program()}
-                  start={alone()?.start ?? back() ?? playable().resume ?? undefined}
-                  gain={gain()}
-                  onError={() => setProblem("이 파일을 앱에서 재생할 수 없어요.")}
-                  onPosition={moved}
-                  onScreenshot={
-                    playable().video
-                      ? (png, seconds) => props.source.saveScreenshot(props.item, seconds, png)
-                      : undefined
-                  }
-                  onSeeker={(found) => (seek = found)}
-                />
-              </Show>
-            </ChatBeside>
-            <div class={styles.details}>
-              <Show when={alone()}>
-                <div>
-                  <Button size="sm" icon="reset" onClick={() => showAlone(undefined)}>
-                    원래 영상으로
-                  </Button>
+                  <h1 class={styles.title}>{playable().title}</h1>
+                  <div class={styles.row}>
+                    <Show when={playable().channel} fallback={<span class={styles.channel} />}>
+                      {(channel) => (
+                        <a class={styles.channel} href={`#channel/${channel().id}`}>
+                          <Avatar name={channel().name} size="md" />
+                          <span>{channel().name}</span>
+                        </a>
+                      )}
+                    </Show>
+                    <div class={styles.tools} role="toolbar" aria-label="영상 도구">
+                      <ClipButton work={work} version={versionAt(position())} />
+                      <IconButton
+                        icon={props.organizer.isFavorite(props.item) ? "favorited" : "favorite"}
+                        label={
+                          props.organizer.isFavorite(props.item)
+                            ? "즐겨찾기에서 빼기"
+                            : "즐겨찾기에 추가"
+                        }
+                        shape="tool"
+                        onClick={() =>
+                          props.organizer.setFavorite(
+                            props.item,
+                            !props.organizer.isFavorite(props.item),
+                          )
+                        }
+                      />
+                      <SaveToCollection organizer={props.organizer} item={props.item} />
+                      <Menu
+                        align="end"
+                        trigger={(trigger) => (
+                          <IconButton {...trigger} icon="more" label="영상 메뉴" shape="tool" />
+                        )}
+                      >
+                        <MultiviewMenuItem item={props.item} title={playable().title} />
+                        <MenuSeparator />
+                        <MenuItem
+                          icon="play"
+                          onSelect={() =>
+                            void props.source
+                              .open(props.item)
+                              .catch((error) => setProblem(String(error)))
+                          }
+                        >
+                          기본 플레이어로 열기
+                        </MenuItem>
+                      </Menu>
+                    </div>
+                  </div>
+                  <section class={styles.description} aria-label="설명">
+                    <div class={styles.facts}>
+                      <Show when={playable().published}>
+                        {(published) => <span>{formatPublished(published()).label}</span>}
+                      </Show>
+                      <Show when={work.work()}>
+                        {(found) => (
+                          <TagsButton
+                            tags={found().tags}
+                            known={() => props.organizer.source().tags()}
+                            onChange={work.setTags}
+                          />
+                        )}
+                      </Show>
+                    </div>
+                    <Show when={playable().description}>
+                      {(text) => <p class={styles.text}>{text()}</p>}
+                    </Show>
+                  </section>
                 </div>
-              </Show>
-              <h1 class={styles.title}>{playable().title}</h1>
-              <Show when={playable().channel}>
-                {(channel) => (
-                  <a class={styles.channel} href={`#channel/${channel().id}`}>
-                    <Avatar name={channel().name} size="md" />
-                    <span>{channel().name}</span>
-                  </a>
-                )}
-              </Show>
-              <Show when={playable().published || playable().description}>
-                <section class={styles.description} aria-label="설명">
-                  <Show when={playable().published}>
-                    {(published) => (
-                      <p class={styles.facts}>{formatPublished(published()).label}</p>
+              </div>
+              <div class={styles.side}>
+                <SidePanel
+                  label="보조 패널"
+                  tabs={tabs()}
+                  value={tab()}
+                  onChange={(value) => {
+                    const found = tabs().find((option) => option.value === value);
+                    if (found) setChosenTab(found.value);
+                  }}
+                >
+                  <Show when={chat()}>
+                    {(found) => (
+                      <ChatTab
+                        value="chat"
+                        item={props.item}
+                        map={clock() ?? found().map}
+                        position={position()}
+                        source={props.source.chat}
+                        onEmpty={closeChat}
+                      />
                     )}
                   </Show>
-                  <Show when={playable().description}>{(text) => <p>{text()}</p>}</Show>
-                </section>
-              </Show>
+                  <SidePanelTab value="clips">
+                    <Show
+                      when={clips().length > 0}
+                      fallback={
+                        <Empty icon="clip" title="클립이 없어요">
+                          가위 버튼으로 시작과 끝을 표시해요.
+                        </Empty>
+                      }
+                    >
+                      <ClipList
+                        clips={clips()}
+                        video={playable().video}
+                        onOpen={(clip) => void openClip(clip)}
+                        onRename={work.setRenaming}
+                        onExport={(clip, mode) =>
+                          void exportClip({ source: props.source, item: props.item, clip, mode })
+                        }
+                        onDelete={(clip) => void work.remove(clip)}
+                      />
+                    </Show>
+                  </SidePanelTab>
+                  <SidePanelTab value="notes" keepMounted>
+                    <Show when={work.work()}>
+                      <Notes
+                        text={work.notes()}
+                        position={position()}
+                        onChange={work.writeNotes}
+                        onDone={work.saveNotes}
+                        onSeek={seekItem}
+                        onReveal={() => setChosenTab("notes")}
+                      />
+                    </Show>
+                  </SidePanelTab>
+                </SidePanel>
+              </div>
             </div>
-            <ItemWork
-              item={props.item}
-              position={position()}
-              onSeek={(seconds) => {
-                if (!playingAlone) return seek(seconds);
-                setBack(seconds);
-                showAlone(undefined);
-              }}
-              clips={{
-                version: versionAt(position()),
-                video: playable().video,
-                onOpen: (clip) => void openClip(clip),
-                onExport: (clip, mode) =>
-                  void exportClip({ source: props.source, item: props.item, clip, mode }),
-              }}
-            />
           </Loading>
         </Errored>
       </div>
+      <RenameDialog
+        label="클립 이름"
+        name={work.renaming()?.name}
+        onClose={() => work.setRenaming(undefined)}
+        onSave={(name) => {
+          const clip = work.renaming();
+          if (clip) work.rename(clip, name);
+        }}
+      />
     </Panel>
+  );
+}
+
+/** Marks a clip's start, then its end, on the version that plays now. */
+function ClipButton(props: { work: ItemWork; version: VersionId | undefined }) {
+  return (
+    <IconButton
+      icon="clip"
+      label={
+        props.work.marking()
+          ? `클립 끝 표시 · ${formatClock(props.work.marking()?.start ?? 0)}부터`
+          : "클립 시작 표시"
+      }
+      shape="tool"
+      active={props.work.marking() !== undefined}
+      disabled={props.version === undefined || !props.work.work()}
+      onClick={() => {
+        if (props.version) props.work.mark(props.version);
+      }}
+    />
   );
 }
 

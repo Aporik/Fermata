@@ -19,6 +19,10 @@ export function VideoCard(
     /** Opens from a button and on a right click. A short card has no room for the button. */
     menu?: () => JSX.Element;
     dim?: boolean;
+    /** Shows layers behind the thumbnail, for a card of a list of videos. */
+    stack?: boolean;
+    /** Names the menu button. */
+    menuLabel?: string;
     /** Set while the grid selects. A click then selects the card instead of opening it. */
     selection?: { selected: boolean; onToggle: () => void };
   },
@@ -33,6 +37,7 @@ export function VideoCard(
           class={styles.card}
           data-selected={props.selection?.selected ? "" : undefined}
           data-dim={props.dim ? "" : undefined}
+          data-stack={props.stack ? "" : undefined}
         >
           <div class={styles.thumbnail}>
             <Thumbnail
@@ -92,7 +97,12 @@ export function VideoCard(
               <Menu
                 align="end"
                 trigger={(button) => (
-                  <IconButton {...button} icon="moreVertical" label="영상 메뉴" shape="tall" />
+                  <IconButton
+                    {...button}
+                    icon="moreVertical"
+                    label={props.menuLabel ?? "영상 메뉴"}
+                    shape="tall"
+                  />
                 )}
               >
                 {props.menu?.()}

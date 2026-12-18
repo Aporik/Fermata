@@ -1,12 +1,13 @@
 import { createMemo, createSignal, For, Show, Switch, Match } from "solid-js";
 import type { ChannelDetail, ChannelId, ChannelItemView, ItemId } from "../desktop/bindings";
 import { Alert } from "../ui/components/alert";
-import { Button } from "../ui/components/button";
+import { Button, IconButton } from "../ui/components/button";
 import type { Downloads } from "../downloads/downloads";
 import { DownloadDialog } from "../downloads/download-dialog";
 import type { PlansSource } from "../downloads/plans";
 import type { Live } from "../live/live";
 import { Empty } from "../ui/components/empty";
+import { Menu, MenuItem, MenuSeparator } from "../ui/components/menu";
 import { Popover } from "../ui/components/popover";
 import { StatusChip } from "../ui/components/status";
 import { ChannelHeader } from "../ui/layout/channel-header";
@@ -50,40 +51,34 @@ export function ChannelView(props: {
       <ChannelHeader
         name={props.channel.name}
         meta={
-          <div class={styles.meta}>
+          <>
             <span>항목 {props.channel.items.length}개</span>
             <Show when={saved()}>
+              <span>·</span>
               <span>보존 {saved()}개</span>
             </Show>
+            <span>·</span>
             <Show when={linked()} fallback={<span>로컬 채널</span>}>
               <Popover
                 title="연결된 YouTube 소스"
                 trigger={(trigger) => (
-                  <Button
-                    {...trigger}
-                    size="sm"
-                    variant="ghost"
-                    icon="youtube"
-                    trailingIcon="chevronDown"
-                  >
+                  <button {...trigger} type="button" class={styles.sourcesButton}>
                     YouTube 소스 {props.channel.sources.length}개
-                  </Button>
+                  </button>
                 )}
               >
                 <ul class={styles.sources}>
                   <For each={props.channel.sources}>{(source) => <li>{source.id}</li>}</For>
                 </ul>
               </Popover>
+              <span>·</span>
               <span>{props.channel.subscribed ? "구독 중" : "미구독"}</span>
             </Show>
-          </div>
+          </>
         }
         actions={
           <>
             <Show when={linked()}>
-              <Button icon="download" onClick={() => setDialog("download")}>
-                다운로드
-              </Button>
               <Button
                 icon="refresh"
                 disabled={active()}
@@ -92,20 +87,29 @@ export function ChannelView(props: {
               >
                 {active() ? "갱신 중" : "갱신"}
               </Button>
+              <Button icon="download" onClick={() => setDialog("download")}>
+                다운로드
+              </Button>
             </Show>
-            <Button icon="edit" onClick={() => setDialog("rename")}>
-              이름 변경
-            </Button>
-            <Button icon="link" onClick={() => setDialog("link")}>
-              YouTube 소스 연결
-            </Button>
-            <Button
-              variant="ghost"
-              icon={props.automation ? "pause" : "play"}
-              onClick={() => props.onAutomation()}
+            <Menu
+              trigger={(trigger) => (
+                <IconButton {...trigger} icon="more" label="채널 메뉴" variant="secondary" />
+              )}
             >
-              {props.automation ? "자동 갱신 끄기" : "자동 갱신 켜기"}
-            </Button>
+              <MenuItem icon="edit" onSelect={() => setDialog("rename")}>
+                이름 변경
+              </MenuItem>
+              <MenuItem icon="link" onSelect={() => setDialog("link")}>
+                YouTube 소스 연결
+              </MenuItem>
+              <MenuSeparator />
+              <MenuItem
+                icon={props.automation ? "pause" : "play"}
+                onSelect={() => props.onAutomation()}
+              >
+                {props.automation ? "자동 갱신 끄기" : "자동 갱신 켜기"}
+              </MenuItem>
+            </Menu>
           </>
         }
       />

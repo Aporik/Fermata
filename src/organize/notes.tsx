@@ -3,6 +3,7 @@ import { createSignal, flush, For, onSettled, Show } from "solid-js";
 import { Button, IconButton } from "../ui/components/button";
 import { Tooltip } from "../ui/components/tooltip";
 import { formatClock } from "../ui/format";
+import { SidePanelActions } from "../ui/layout/side-panel";
 import styles from "./notes.module.css";
 import { TimedText } from "./timed-text";
 
@@ -15,6 +16,8 @@ export function Notes(props: {
   /** Writing paused, so what was written can be saved now. */
   onDone: () => void;
   onSeek: (seconds: number) => void;
+  /** Shows the notes, which the shortcut also writes into while they are out of sight. */
+  onReveal: () => void;
 }) {
   const [writing, setWriting] = createSignal(false);
   let input: HTMLTextAreaElement | undefined;
@@ -28,6 +31,7 @@ export function Notes(props: {
 
   /** Goes where the caret is, apart from a word before it, or on a line of its own at the end. */
   function insertTime() {
+    props.onReveal();
     const time = `${formatClock(props.position)} `;
     const at = writing() ? (input?.selectionStart ?? props.text.length) : props.text.length;
     const before = props.text.slice(0, at);
@@ -58,7 +62,7 @@ export function Notes(props: {
       <Show
         when={writing() || !props.text}
         fallback={
-          // Writing also starts from the keyboard, with the edit button below.
+          // Writing also starts from the keyboard, with the edit button.
           <div
             class={styles.text}
             onClick={(event) => {
@@ -91,12 +95,12 @@ export function Notes(props: {
           }}
         />
       </Show>
-      <div class={styles.actions}>
+      <SidePanelActions>
         <Show when={!writing() && props.text}>
           <IconButton
             icon="edit"
             label="메모 편집"
-            size="sm"
+            variant="glass"
             onClick={() => write(props.text.length)}
           />
         </Show>
@@ -106,8 +110,7 @@ export function Notes(props: {
           render={(trigger) => (
             <Button
               {...trigger}
-              variant="ghost"
-              size="sm"
+              variant="glass"
               icon="waiting"
               aria-label="재생 위치 넣기"
               // Keeps the caret where the time should go.
@@ -118,7 +121,7 @@ export function Notes(props: {
             </Button>
           )}
         />
-      </div>
+      </SidePanelActions>
     </div>
   );
 }

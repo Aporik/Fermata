@@ -16,7 +16,6 @@ import {
 import type { EntryId, ImportLibrary, ImportPlan, ImportStatus, Target } from "../desktop/bindings";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
-import { BrandMark } from "../ui/components/brand";
 import { Kbd } from "../ui/components/kbd";
 import { Popover } from "../ui/components/popover";
 import { SectionHead } from "../ui/components/heading";
@@ -344,10 +343,7 @@ function Importer(props: ImportProps) {
 function Steps(props: { step: number }) {
   return (
     <header class={styles.steps}>
-      <h1>
-        <BrandMark size={24} />
-        파일 가져오기
-      </h1>
+      <h1>파일 가져오기</h1>
       <ol>
         <For each={["파일 선택", "항목 검토", "가져오기", "결과"]}>
           {(name, i) => (

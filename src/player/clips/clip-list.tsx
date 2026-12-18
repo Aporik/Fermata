@@ -1,22 +1,9 @@
 import { For } from "solid-js";
-import type { Clip, ExportMode, VersionId } from "../../desktop/bindings";
+import type { Clip, ExportMode } from "../../desktop/bindings";
 import { IconButton } from "../../ui/components/button";
 import { Menu, MenuItem, MenuSeparator, MenuSub } from "../../ui/components/menu";
 import { formatClock } from "../../ui/format";
 import styles from "./clips.module.css";
-
-/** What a watch page lends the item's clips. */
-export interface ClipTools {
-  /**
-   * The version that plays now, which a clip marked now is made on. `undefined` while a version
-   * plays alone, whose seconds are not the item's clock, so no clip is marked there.
-   */
-  version: VersionId | undefined;
-  /** The item has a picture, so its clips export with one. */
-  video: boolean;
-  onOpen: (clip: Clip) => void;
-  onExport: (clip: Clip, mode: ExportMode) => void;
-}
 
 /** An item's clips in the order they were made. A clip plays from its start when chosen. */
 export function ClipList(props: {

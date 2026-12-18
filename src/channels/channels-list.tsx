@@ -13,8 +13,8 @@ export function ChannelsList(props: {
   scans: Record<string, Scan | undefined>;
   onAdd: () => void;
 }) {
-  const add = () => (
-    <Button variant="primary" icon="add" onClick={() => props.onAdd()}>
+  const add = (size?: "sm") => (
+    <Button variant="primary" size={size} icon="add" onClick={() => props.onAdd()}>
       채널 추가
     </Button>
   );
@@ -27,7 +27,7 @@ export function ChannelsList(props: {
         </Empty>
       }
     >
-      <PageTitle count={props.channels.length} action={add()}>
+      <PageTitle count={props.channels.length} action={add("sm")}>
         채널
       </PageTitle>
       <ul class={styles.grid}>

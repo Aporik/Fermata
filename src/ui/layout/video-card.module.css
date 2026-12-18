@@ -22,6 +22,32 @@
   &[data-dim] > :is(.thumbnail, .text) {
     opacity: 0.45;
   }
+
+  &[data-stack] {
+    padding-top: 9px;
+  }
+}
+
+/* Two layers peek out above the cover of a list. */
+[data-stack] > .thumbnail {
+  &::before,
+  &::after {
+    content: "";
+    position: absolute;
+    bottom: 100%;
+    border-radius: var(--radius-md) var(--radius-md) 0 0;
+    background: var(--active);
+  }
+
+  &::before {
+    inset-inline: 6%;
+    height: 5px;
+  }
+
+  &::after {
+    inset-inline: 12%;
+    height: 9px;
+  }
 }
 
 .thumbnail {

@@ -3,17 +3,22 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 24px;
 }
-.meta,
 .progress {
   display: flex;
-  align-items: center;
-  gap: 10px;
   flex-wrap: wrap;
-}
-.progress {
+  align-items: center;
+  gap: 6px;
   font-size: var(--text-control);
   color: var(--fg-3);
-  gap: 6px;
+}
+.sourcesButton {
+  border-radius: var(--radius-sm);
+  color: inherit;
+
+  &:hover,
+  &[aria-expanded="true"] {
+    color: var(--fg);
+  }
 }
 .sources {
   padding: 4px 8px;
