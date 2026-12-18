@@ -107,7 +107,7 @@ mod tests {
         workspace.set_setting("theme", "dark").unwrap();
         drop(workspace);
         let old = Connection::open(&path).unwrap();
-        old.execute_batch("DROP TABLE positions; DROP TABLE loudness; PRAGMA user_version = 9;")
+        old.execute_batch("DROP TABLE posts; DROP TABLE playlists; DROP TABLE positions; DROP TABLE loudness; PRAGMA user_version = 9;")
             .unwrap();
         drop(old);
 
@@ -121,6 +121,6 @@ mod tests {
             .db
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 10);
+        assert_eq!(version, crate::index::SCHEMA_VERSION);
     }
 }

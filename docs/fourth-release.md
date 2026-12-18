@@ -15,23 +15,24 @@ The `Layout`, `Retention`, and `Attachments` rows hold the decisions on where po
 
 ## Posts
 
-`post.json` keeps YouTube's post ID, the body, the attachments, the audience (`public` or `members`), the relative time as an approximate `published` value with its observation time, and the first observation. Its publication time follows the item rules, so a later and coarser reading never replaces a tighter one.
+A post's folder name is a permanent Fermata ID, UUIDv4 like an item's, and `post.json` keeps YouTube's post ID in `source`, the body, the attachments, the audience (`public` or `members`), the relative time as an approximate `published` value with its observation time, and the first observation. Its publication time follows the item rules, so a later and coarser reading never replaces a tighter one.
 
-- **Body:** runs of text with bold, italics, and links to videos, channels, and sites. A link wrapped in `youtube.com/redirect` keeps only its destination, never the token.
-- **Images:** fetched at original size by replacing the URL's size suffix with `=s0`, and named by the start of their SHA-256, so an image that two revisions share is stored once and no revision ever overwrites another's file.
-- **Other attachments:** a poll keeps its choices and the counts seen with that revision. A video keeps its ID and title. A repost keeps the original author and post ID. An unknown attachment keeps its type and raw content without tracking fields, and the post still saves.
-- **Edit:** a changed body, attachment, or image. An image counts as changed when its URL without the size suffix changes and its bytes then differ. Changed poll counts or a changed size suffix alone are no edit. The OshiArchive check compared only the number of images, so a replaced one went unnoticed.
+- **Body:** runs of text with bold, italics, and links to videos or Shorts, channels, hashtags, playlists, and sites. A link wrapped in `youtube.com/redirect` keeps only its destination, never the token.
+- **Images:** fetched at original size by replacing the URL's size suffix with `=s0`, and saved flat in the post folder as `<first 16 lowercase hex digits of SHA-256>.<ext>`, with `ext` read from the leading bytes: `jpg`, `png`, `gif`, `webp`, or `bin` for any other format. The same bytes always get the same name, so an image that two attachments or two revisions share is stored once, and no revision ever overwrites another's file. Attachments of the post, its repost's original, and its revisions may name the same `file`. An image without `file` is not saved yet.
+- **Other attachments:** a poll keeps what the read shows as `{type: "text" | "image", choices: [{text, image?, percentage?}], total?}`. `percentage` and `total` are the served text, and `percentage` appears only signed in, since YouTube serves no count per choice. A choice image is saved like any post image. A video keeps its ID and its title when the read shows them. A read of a gone video supplies no ID. A repost keeps the original's post ID, author channel ID and name, body, attachments and published time as read with it, since the original may be deleted. The author is absent when the read shows no channel ID, as for a deleted channel. The original's images are saved in the repost's folder. A repost inside the original is kept as an unknown attachment, so the outer post still saves. An unknown attachment keeps its type and raw content without tracking fields, and the post still saves.
+- **Edit:** a changed body, attachment, or image. An image counts as changed when its URL without the size suffix changes and its bytes then differ. A changed poll share or total, a changed size suffix, a saved pending image, or a tighter `published` alone are no edit. The OshiArchive check compared only the number of images, so a replaced one went unnoticed.
+- **History:** as for items, an edit keeps the replaced `post.json` verbatim as `history/000001.json`, then `000002.json`, and so on, and then replaces `post.json`. A change that is no edit replaces `post.json` in place and adds nothing to `history/`. Images stay flat in the post folder, and an image that `post.json` or any revision names is never deleted.
 - **Disappearance:** nothing is deleted and nothing is marked. A signed-out read never sees members-only posts, so absence there says nothing.
 - **Incomplete:** a post saves with its body even when an image fails. The image retries alone under the `Retries` row.
 
 ## Playlists
 
-`playlist.json` keeps YouTube's playlist ID, its name, its publisher, and the current order as `{entry, video}`, where `entry` is YouTube's `setVideoId`, so one video can appear twice. It keeps the title, uploader, and availability last seen for each video.
+A playlist's folder name holds a permanent Fermata ID, UUIDv4 like an item's, and `playlist.json` keeps YouTube's playlist ID in `source`, its name, its publisher, `observed` as the time the last complete read finished, and the current order as `entries`, sorted by each entry's position in the read (`watchEndpoint.index`). YouTube serves no `setVideoId` or other ID per entry, so an entry is its video and which occurrence of that video it is in the order, and one video can appear twice. It keeps the title and uploader last seen for each video, and availability `available` or `unavailable`, since a read cannot tell a private entry from a deleted or otherwise hidden one.
 
-- An entry that leaves the playlist moves to `removed` with the title, the uploader, and the time last seen. One that returns leaves `removed`.
+- An occurrence that leaves the playlist moves to `removed` with its `occurrence`, counted from 1, the title and the uploader, and `seen` set to the previous `observed`, the last complete read that listed it. One that returns leaves `removed`.
 - Only a complete read changes the order or removes an entry. A read that fails partway changes nothing. One that lists no entries, or under half of those the last one listed, counts only once the next read agrees, so a broken answer never empties a playlist.
 - Follow only the continuation inside the entry list. The one after the list loads recommendations.
-- A private or deleted entry stays in the order with the title last seen. One that becomes available counts as added.
+- An unavailable entry stays in the order with the title last seen. One that becomes available counts as added.
 
 ## Request budget
 
@@ -98,9 +99,9 @@ On a channel where the account holds a membership, the 72 newest posts were the 
 
 Waits for nothing. Owns `crates/fermata-core/src/archive/` and the Workspace schema. Review with `thermos`.
 
-- [ ] Write, scan, and index `post.json` with its history, and `playlist.json`. Report damage and duplicates as for items.
-- [ ] Migrate the Workspace from schema 7 without reading the Archive twice.
-- [ ] `mise run check:archive` covers a crash at each step of saving a post with images, an edited post, and a changed playlist.
+- [x] Write, scan, and index `post.json` with its history, and `playlist.json`. Report damage and duplicates as for items.
+- [x] Migrate the Workspace from schema 7 without reading the Archive twice.
+- [x] `mise run check:archive` covers a crash at each step of saving a post with images, an edited post, and a changed playlist.
 
 ## P25 · Post collection
 

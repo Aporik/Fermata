@@ -1,0 +1,102 @@
+use super::*;
+use crate::archive::{PlaylistEntry, PlaylistId, PostEntry, PostId};
+
+pub(super) const SCHEMA: &str = "
+CREATE TABLE posts(id TEXT PRIMARY KEY, owner TEXT NOT NULL, folder TEXT NOT NULL, record TEXT NOT NULL, history TEXT NOT NULL, missing TEXT NOT NULL) STRICT;
+CREATE TABLE playlists(id TEXT PRIMARY KEY, folder TEXT NOT NULL, record TEXT NOT NULL) STRICT;
+";
+
+pub(super) fn rebuild(tx: &Transaction, catalog: &Catalog) -> Result<()> {
+    tx.execute_batch("DELETE FROM posts; DELETE FROM playlists;")?;
+    for entry in catalog.posts.values() {
+        put_post(tx, entry)?;
+    }
+    for entry in catalog.playlists.values() {
+        put_playlist(tx, entry)?;
+    }
+    Ok(())
+}
+
+impl Workspace {
+    pub fn posts(&self) -> Result<BTreeMap<PostId, PostEntry>> {
+        let mut statement = self
+            .db
+            .prepare("SELECT owner, folder, record, history, missing FROM posts")?;
+        let mut rows = statement.query([])?;
+        let mut entries = BTreeMap::new();
+        while let Some(row) = rows.next()? {
+            let entry = PostEntry {
+                owner: row.get::<_, String>(0)?.parse()?,
+                folder: row.get(1)?,
+                record: serde_json::from_str(&row.get::<_, String>(2)?)?,
+                history: serde_json::from_str(&row.get::<_, String>(3)?)?,
+                missing: serde_json::from_str(&row.get::<_, String>(4)?)?,
+            };
+            entries.insert(entry.record.id(), entry);
+        }
+        Ok(entries)
+    }
+
+    pub(crate) fn save_post(&mut self, archive: ArchiveId, entry: &PostEntry) -> Result<()> {
+        let tx = self.write()?;
+        require_archive(&tx, archive)?;
+        put_post(&tx, entry)?;
+        Ok(tx.commit()?)
+    }
+
+    pub fn playlists(&self) -> Result<BTreeMap<PlaylistId, PlaylistEntry>> {
+        let mut statement = self.db.prepare("SELECT folder, record FROM playlists")?;
+        let mut rows = statement.query([])?;
+        let mut entries = BTreeMap::new();
+        while let Some(row) = rows.next()? {
+            let entry = PlaylistEntry {
+                folder: row.get(0)?,
+                record: serde_json::from_str(&row.get::<_, String>(1)?)?,
+            };
+            entries.insert(entry.record.id(), entry);
+        }
+        Ok(entries)
+    }
+
+    pub(crate) fn save_playlist(
+        &mut self,
+        archive: ArchiveId,
+        entry: &PlaylistEntry,
+    ) -> Result<()> {
+        let tx = self.write()?;
+        require_archive(&tx, archive)?;
+        put_playlist(&tx, entry)?;
+        Ok(tx.commit()?)
+    }
+}
+
+fn put_post(tx: &Transaction, entry: &PostEntry) -> Result<()> {
+    tx.prepare_cached(
+        "INSERT INTO posts (id, owner, folder, record, history, missing)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+ON CONFLICT(id) DO UPDATE SET owner=excluded.owner, folder=excluded.folder,
+record=excluded.record, history=excluded.history, missing=excluded.missing",
+    )?
+    .execute(params![
+        entry.record.id().to_string(),
+        entry.owner.to_string(),
+        entry.folder,
+        serde_json::to_string(&entry.record)?,
+        serde_json::to_string(&entry.history)?,
+        serde_json::to_string(&entry.missing)?
+    ])?;
+    Ok(())
+}
+
+fn put_playlist(tx: &Transaction, entry: &PlaylistEntry) -> Result<()> {
+    tx.prepare_cached(
+        "INSERT INTO playlists (id, folder, record) VALUES (?1, ?2, ?3)
+ON CONFLICT(id) DO UPDATE SET folder=excluded.folder, record=excluded.record",
+    )?
+    .execute(params![
+        entry.record.id().to_string(),
+        entry.folder,
+        serde_json::to_string(&entry.record)?
+    ])?;
+    Ok(())
+}

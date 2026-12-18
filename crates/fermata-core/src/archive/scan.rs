@@ -1,3 +1,4 @@
+use super::{Playlist, PlaylistId, Post, PostId, post};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, DirEntry};
 use std::io::{self, ErrorKind};
@@ -15,6 +16,8 @@ use super::user::{self, Collection, UserWork};
 #[derive(Debug, Default)]
 pub struct Catalog {
     pub channels: BTreeMap<ChannelId, ChannelEntry>,
+    pub posts: BTreeMap<PostId, PostEntry>,
+    pub playlists: BTreeMap<PlaylistId, PlaylistEntry>,
     pub items: BTreeMap<ItemId, ItemEntry>,
     /// The `user.json` of each item in [`Self::items`] that has one.
     pub user_work: BTreeMap<ItemId, UserWork>,
@@ -28,11 +31,21 @@ pub struct Catalog {
     pub(super) unresolved_items: BTreeSet<ItemId>,
     /// Files of `trash/` that the records of unresolved items name, which are left unlisted.
     pub(super) unresolved_trash: BTreeSet<String>,
+    pub(super) post_sources: HashMap<SourceId, PostId>,
+    pub(super) playlist_sources: HashMap<SourceId, PlaylistId>,
+    pub(super) unresolved_posts: BTreeSet<PostId>,
+    pub(super) unresolved_playlists: BTreeSet<PlaylistId>,
     pub(super) channel_sources: HashMap<SourceId, ChannelId>,
     pub(super) item_sources: HashMap<SourceId, ItemId>,
 }
 
 impl Catalog {
+    pub fn post_by_source(&self, source: &SourceId) -> Option<PostId> {
+        self.post_sources.get(source).copied()
+    }
+    pub fn playlist_by_source(&self, source: &SourceId) -> Option<PlaylistId> {
+        self.playlist_sources.get(source).copied()
+    }
     pub fn channel_by_source(&self, source: &SourceId) -> Option<ChannelId> {
         self.channel_sources.get(source).copied()
     }
@@ -70,7 +83,7 @@ pub struct Problem {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProblemKind {
-    /// The folder has no `channel.json` or `item.json`.
+    /// The expected record is absent.
     MissingRecord,
     InvalidRecord(String),
     Unreadable(String),
@@ -82,6 +95,10 @@ pub enum ProblemKind {
     /// Neither folder is indexed until one of them is removed or restored.
     DuplicateChannel(ChannelId),
     DuplicateItem(ItemId),
+    DuplicatePost(PostId),
+    DuplicatePlaylist(PlaylistId),
+    DuplicatePostSource(SourceId),
+    DuplicatePlaylistSource(SourceId),
     /// The records stay indexed under their own permanent IDs.
     DuplicateChannelSource(SourceId),
     DuplicateItemSource(SourceId),
@@ -94,6 +111,30 @@ impl Problem {
             folders: vec![folder.to_owned()],
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PostEntry {
+    pub owner: ChannelId,
+    pub folder: String,
+    pub record: Post,
+    /// Oldest first, excluding the current record.
+    pub history: Vec<Post>,
+    pub missing: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlaylistEntry {
+    pub folder: String,
+    pub record: Playlist,
+}
+
+struct FoundPost {
+    entry: Option<PostEntry>,
+    problems: Vec<Problem>,
+    folder: String,
+    id: PostId,
+    source: SourceId,
 }
 
 struct FoundItem {
@@ -138,10 +179,14 @@ pub(super) fn scan(root: &Path) -> io::Result<Catalog> {
 pub(super) fn scan_with(root: &Path, readers: usize) -> io::Result<Catalog> {
     let mut problems = Vec::new();
     let mut steps = Vec::new();
+    let mut post_folders = Vec::new();
     for folder in folders(root, "channels", &mut problems)? {
         let mut found = Vec::new();
         let channel = read_record::<Channel>(root, &folder, &mut found);
         let owner = channel.as_ref().map(Channel::id);
+        for path in optional_folders(root, &format!("{folder}/posts"), &mut found) {
+            post_folders.push((owner, path));
+        }
         let items = match folders(root, &format!("{folder}/items"), &mut found) {
             Ok(items) => items,
             Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
@@ -194,6 +239,30 @@ pub(super) fn scan_with(root: &Path, readers: usize) -> io::Result<Catalog> {
     };
     catalog.add_channels(channels);
     catalog.add_items(items);
+    let posts = read_folders(&post_folders, readers, |(owner, folder)| {
+        let record = read_record_kind::<Post>(root, folder)?;
+        let mut problems = Vec::new();
+        let id = record.id();
+        let source = record.source().clone();
+        let entry =
+            owner.map(|id| PostEntry::scan(root, id, folder.clone(), record, &mut problems));
+        Ok(FoundPost {
+            folder: folder.clone(),
+            id,
+            source,
+            entry,
+            problems,
+        })
+    });
+    let mut found = BTreeMap::new();
+    for ((_, folder), result) in post_folders.into_iter().zip(posts) {
+        match result {
+            Ok(post) => found.entry(post.id).or_insert_with(Vec::new).push(post),
+            Err(kind) => catalog.problems.push(Problem::new(kind, &folder)),
+        }
+    }
+    catalog.add_posts(found);
+    catalog.add_playlists(root);
     catalog.collections =
         user::scan_collections(root, &mut catalog.problems).unwrap_or_else(|error| {
             let kind = ProblemKind::Unreadable(error.to_string());
@@ -233,12 +302,19 @@ fn read_items(root: &Path, folders: &[&str], readers: usize) -> Vec<ReadItem> {
             user,
         })
     };
+    read_folders(folders, readers, |f| read(f))
+}
+fn read_folders<F: Sync, T: Send>(
+    folders: &[F],
+    readers: usize,
+    read: impl Fn(&F) -> T + Sync,
+) -> Vec<T> {
     let readers = readers.clamp(1, folders.len().max(1));
     if readers == 1 {
-        return folders.iter().map(|folder| read(folder)).collect();
+        return folders.iter().map(&read).collect();
     }
     let next = AtomicUsize::new(0);
-    let mut read_items: Vec<(usize, ReadItem)> = thread::scope(|scope| {
+    let mut results: Vec<(usize, T)> = thread::scope(|scope| {
         let workers: Vec<_> = (0..readers)
             .map(|_| {
                 scope.spawn(|| {
@@ -262,8 +338,8 @@ fn read_items(root: &Path, folders: &[&str], readers: usize) -> Vec<ReadItem> {
             })
             .collect()
     });
-    read_items.sort_unstable_by_key(|(index, _)| *index);
-    read_items.into_iter().map(|(_, item)| item).collect()
+    results.sort_unstable_by_key(|(index, _)| *index);
+    results.into_iter().map(|(_, item)| item).collect()
 }
 
 impl Catalog {
@@ -271,6 +347,8 @@ impl Catalog {
     pub(super) fn indexed(
         channels: BTreeMap<ChannelId, ChannelEntry>,
         items: BTreeMap<ItemId, ItemEntry>,
+        posts: BTreeMap<PostId, PostEntry>,
+        playlists: BTreeMap<PlaylistId, PlaylistEntry>,
         user_work: BTreeMap<ItemId, UserWork>,
         collections: BTreeMap<CollectionId, Collection>,
     ) -> Self {
@@ -287,6 +365,16 @@ impl Catalog {
             items,
             user_work,
             collections,
+            post_sources: posts
+                .iter()
+                .map(|(id, e)| (e.record.source().clone(), *id))
+                .collect(),
+            playlist_sources: playlists
+                .iter()
+                .map(|(id, e)| (e.record.source().clone(), *id))
+                .collect(),
+            posts,
+            playlists,
             channel_sources,
             item_sources,
             ..Self::default()
@@ -313,6 +401,65 @@ impl Catalog {
             }
         }
         self.channel_sources = self.claim(sources, ProblemKind::DuplicateChannelSource);
+    }
+
+    fn add_posts(&mut self, posts: BTreeMap<PostId, Vec<FoundPost>>) {
+        let mut sources = BTreeMap::new();
+        for (id, mut group) in posts {
+            for FoundPost { folder, source, .. } in &group {
+                sources
+                    .entry(source.clone())
+                    .or_insert_with(Vec::new)
+                    .push((id, folder.clone()));
+            }
+            if group.len() != 1 {
+                self.problems.push(Problem {
+                    kind: ProblemKind::DuplicatePost(id),
+                    folders: group.into_iter().map(|e| e.folder).collect(),
+                });
+                self.unresolved_posts.insert(id);
+                continue;
+            }
+            if let Some(found) = group.pop() {
+                if let Some(entry) = found.entry.filter(|e| self.channels.contains_key(&e.owner)) {
+                    self.problems.extend(found.problems);
+                    self.posts.insert(id, entry);
+                } else {
+                    self.unresolved_posts.insert(id);
+                }
+            }
+        }
+        self.post_sources = self.claim(sources, ProblemKind::DuplicatePostSource);
+    }
+
+    fn add_playlists(&mut self, root: &Path) {
+        let mut playlists = BTreeMap::new();
+        let mut sources = BTreeMap::new();
+        for folder in optional_folders(root, "playlists", &mut self.problems) {
+            if let Some(record) = read_record::<Playlist>(root, &folder, &mut self.problems) {
+                let id = record.id();
+                sources
+                    .entry(record.source().clone())
+                    .or_insert_with(Vec::new)
+                    .push((id, folder.clone()));
+                playlists
+                    .entry(id)
+                    .or_insert_with(Vec::new)
+                    .push(PlaylistEntry { folder, record });
+            }
+        }
+        for (id, mut group) in playlists {
+            if group.len() == 1 {
+                self.playlists.insert(id, group.remove(0));
+            } else {
+                self.unresolved_playlists.insert(id);
+                self.problems.push(Problem {
+                    kind: ProblemKind::DuplicatePlaylist(id),
+                    folders: group.into_iter().map(|e| e.folder).collect(),
+                });
+            }
+        }
+        self.playlist_sources = self.claim(sources, ProblemKind::DuplicatePlaylistSource);
     }
 
     fn add_items(&mut self, found: BTreeMap<ItemId, Vec<FoundItem>>) {
@@ -451,7 +598,10 @@ fn read_record<R: FolderRecord>(
 }
 
 fn read_record_kind<R: FolderRecord>(root: &Path, folder: &str) -> Result<R, ProblemKind> {
-    match fs::read(root.join(folder).join(R::FILE)) {
+    read_path(&root.join(folder).join(R::FILE))
+}
+fn read_path<R: FolderRecord>(path: &Path) -> Result<R, ProblemKind> {
+    match fs::read(path) {
         Ok(bytes) => parse(&bytes).map_err(|error| ProblemKind::InvalidRecord(error.to_string())),
         Err(error) if error.kind() == ErrorKind::NotFound => Err(ProblemKind::MissingRecord),
         Err(error) => Err(ProblemKind::Unreadable(error.to_string())),
@@ -486,5 +636,100 @@ fn is_folder(entry: &DirEntry) -> io::Result<bool> {
         Ok(fs::metadata(entry.path())?.is_dir())
     } else {
         Ok(file_type.is_dir())
+    }
+}
+
+fn optional_folders(root: &Path, parent: &str, problems: &mut Vec<Problem>) -> Vec<String> {
+    folders(root, parent, problems).unwrap_or_else(|error| {
+        if error.kind() != ErrorKind::NotFound {
+            problems.push(Problem::new(
+                ProblemKind::Unreadable(error.to_string()),
+                parent,
+            ));
+        }
+        Vec::new()
+    })
+}
+
+impl PostEntry {
+    fn scan(
+        root: &Path,
+        owner: ChannelId,
+        folder: String,
+        record: Post,
+        problems: &mut Vec<Problem>,
+    ) -> Self {
+        let dir = root.join(&folder);
+        let mut history = Vec::new();
+        let revisions = dir.join(Post::HISTORY);
+        let names = match file_names(&revisions) {
+            Ok(names) => names,
+            Err(error) => {
+                if error.kind() != ErrorKind::NotFound {
+                    problems.push(Problem::new(
+                        ProblemKind::Unreadable(error.to_string()),
+                        &format!("{folder}/history"),
+                    ));
+                }
+                BTreeSet::new()
+            }
+        };
+        let mut numbered: Vec<_> = names
+            .iter()
+            .filter_map(|name| Some((name.strip_suffix(".json")?.parse::<u32>().ok()?, name)))
+            .collect();
+        numbered.sort_unstable();
+        for (_, name) in numbered {
+            let path = format!("{folder}/history/{name}");
+            match read_path::<Post>(&root.join(&path)) {
+                Ok(old) if old.id() == record.id() && old.source() == record.source() => {
+                    history.push(old)
+                }
+                Ok(_) => problems.push(Problem::new(
+                    ProblemKind::InvalidRecord("wrong post identity".into()),
+                    &path,
+                )),
+                Err(kind) => problems.push(Problem::new(kind, &path)),
+            }
+        }
+        // An interrupted edit may already have published the current record in history.
+        if history.last() == Some(&record) {
+            history.pop();
+        }
+        let mut missing = Vec::new();
+        match file_names(&dir) {
+            Ok(names) => {
+                let listed: BTreeSet<_> = history
+                    .iter()
+                    .chain([&record])
+                    .flat_map(Post::files)
+                    .collect();
+                for file in &listed {
+                    if !names.contains(*file) {
+                        missing.push((*file).to_owned());
+                        problems.push(Problem::new(
+                            ProblemKind::MissingAttachment((*file).to_owned()),
+                            &folder,
+                        ));
+                    }
+                }
+                for name in names {
+                    if post::is_valid_image_name(&name) && !listed.contains(name.as_str()) {
+                        problems.push(Problem::new(ProblemKind::UnlistedMedia(name), &folder));
+                    }
+                }
+            }
+            Err(error) => problems.push(Problem::new(
+                ProblemKind::Unreadable(error.to_string()),
+                &folder,
+            )),
+        }
+        Self {
+            owner,
+            folder,
+            record,
+            history,
+            missing,
+        }
     }
 }
