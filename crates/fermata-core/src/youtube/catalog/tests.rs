@@ -719,15 +719,4 @@ fn an_empty_page_ends_a_playlist_only_after_a_short_first_page_or_at_its_count()
     // Unavailable entries fill the page and count toward the total.
     assert!(ended(playlist::PAGE, 3, None).is_err());
     assert!(matches!(ended(playlist::PAGE, 3, Some(200)), Ok(None)));
-
-    // A page of only unavailable entries goes on to the next.
-    let gone = Playlist::default()
-        .after(listing(playlist::PAGE, 0, Some("2"), None))
-        .unwrap()
-        .unwrap()
-        .after(listing(playlist::PAGE, playlist::PAGE, Some("3"), None))
-        .unwrap()
-        .unwrap();
-    assert_eq!(gone.token.as_ref().map(Token::as_str), Some("3"));
-    assert_eq!(gone.listed, 2 * playlist::PAGE);
 }

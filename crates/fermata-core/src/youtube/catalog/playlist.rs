@@ -7,7 +7,7 @@ use super::browse::{ago, array, json, non_empty_string, video};
 use super::{Listing, Observation, Token, canonical_thumbnail};
 use crate::archive::{Published, SourceId, TimeUnit};
 
-/// The most videos one playlist page lists.
+/// How many entries a full first page lists. A later page may list a few more.
 pub(super) const PAGE: usize = 100;
 
 /// Reads the first page, in the classic layout that nests `playlistVideoListRenderer` in the
@@ -31,7 +31,7 @@ pub(super) fn first(body: &str, seen: Timestamp) -> Result<Listing, String> {
     {
         listing.next = Some(Token(token.to_owned()));
     }
-    if listing.observations.is_empty() && listing.unavailable == 0 && listing.next.is_none() {
+    if listing.observations.is_empty() && listing.next.is_none() {
         let refused = array(response.get("alerts")).iter().any(|alert| {
             ["alertRenderer", "alertWithButtonRenderer"]
                 .iter()
@@ -109,11 +109,13 @@ fn listing<'a>(
                 listing.observations.push(observation(video, seen)?);
             }
         } else if let Some(lockup) = item.get("lockupViewModel") {
-            if untitled(
-                lockup,
-                "/contentId",
-                "/metadata/lockupMetadataViewModel/title",
-            )? {
+            if lockup["contentType"] == "LOCKUP_CONTENT_TYPE_VIDEO"
+                && untitled(
+                    lockup,
+                    "/contentId",
+                    "/metadata/lockupMetadataViewModel/title",
+                )?
+            {
                 listing.unavailable += 1;
             } else {
                 listing.observations.extend(video(lockup, seen)?);
@@ -126,6 +128,11 @@ fn listing<'a>(
                 .collect();
             return Err(format!("unsupported item {kinds:?}"));
         }
+    }
+    // A title that moved would otherwise make every entry unavailable and the listing silently
+    // empty. Hidden by default, unavailable entries never fill a page alone.
+    if listing.observations.is_empty() && listing.unavailable > 0 {
+        return Err("no entry has a title".into());
     }
     Ok(listing)
 }
@@ -289,19 +296,17 @@ mod tests {
 
     #[test]
     fn an_entry_without_a_title_is_unavailable_and_still_needs_its_id() {
-        let classic = include_str!("fixtures/members-2.json").replace(
-            r#""title": {"runs": [{"text": "The first members video"}]},"#,
-            "",
-        );
-        let page = next(&classic, seen()).unwrap();
-        assert!(page.observations.is_empty());
-        assert_eq!(page.unavailable, 1);
-        for body in [
-            classic.replace("mem-oldest3", ""),
-            include_str!("fixtures/members-viewmodel-2.json").replace("mem-gone2", ""),
-        ] {
-            assert!(next(&body, seen()).is_err(), "{body}");
-        }
+        let classic = include_str!("fixtures/members.json")
+            .replace(r#""title": {"simpleText": "Older members stream"},"#, "");
+        let listing = first(&classic, seen()).unwrap();
+        assert_eq!(ids(&listing), ["mem-recent1"]);
+        assert_eq!(listing.unavailable, 1);
+        assert!(first(&classic.replace("mem-older2", ""), seen()).is_err());
+        let lockup = include_str!("fixtures/members-viewmodel-2.json");
+        assert!(next(&lockup.replace("mem-gone2", ""), seen()).is_err());
+        // A page where no entry has a title means the title moved.
+        let moved = lockup.replace(r#""title": {"content""#, r#""headline": {"content""#);
+        assert_eq!(next(&moved, seen()).unwrap_err(), "no entry has a title");
     }
 
     #[test]
@@ -340,9 +345,7 @@ mod tests {
             r#"{"alerts": [{"alertRenderer": {"type": "ERROR"}}], "#,
             1,
         );
-        let listing = first(&refused, seen()).unwrap();
-        assert!(!listing.absent && listing.observations.is_empty());
-        assert_eq!(listing.unavailable, 1);
+        assert_eq!(first(&refused, seen()).unwrap_err(), "no entry has a title");
 
         let tokenless = body.replace(r#""token": "members-page-2", "#, "");
         assert_eq!(
