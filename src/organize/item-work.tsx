@@ -49,10 +49,10 @@ export function ItemWork(props: {
         }
 
         /** Marks the start, then the end, of a new clip, and asks for its name. */
-        function mark(tools: ClipTools) {
+        function mark(version: VersionId) {
           const started = marking();
           if (!started) {
-            setMarking({ start: props.position, version: tools.version });
+            setMarking({ start: props.position, version });
             return;
           }
           setMarking(undefined);
@@ -168,7 +168,11 @@ export function ItemWork(props: {
                             }
                             shape="tool"
                             active={marking() !== undefined}
-                            onClick={() => mark(tools())}
+                            disabled={tools().version === undefined}
+                            onClick={() => {
+                              const version = tools().version;
+                              if (version) mark(version);
+                            }}
                           />
                         )}
                       </Show>

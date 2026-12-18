@@ -67,9 +67,9 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
   }
 
   function moved(seconds: number) {
-    setPosition(seconds);
     // A version played alone counts its own seconds, not the item's.
     if (playingAlone) return;
+    setPosition(seconds);
     reported = seconds;
     const wait = savedAt + SAVE_EVERY_MS - Date.now();
     if (wait <= 0) save();
@@ -79,9 +79,8 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
   onSettled(() => () => save());
 
   /** The version shown at `seconds`, which a clip marked there is made on. */
-  function versionAt(seconds: number): VersionId {
-    const shown = alone();
-    if (shown) return shown.version;
+  function versionAt(seconds: number): VersionId | undefined {
+    if (alone()) return undefined;
     const piece = playable().program?.pieces.find(
       (found) => (found.start ?? 0) <= seconds && seconds < (found.end ?? 0),
     );
@@ -215,7 +214,11 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
             <ItemWork
               item={props.item}
               position={position()}
-              onSeek={(seconds) => seek(seconds)}
+              onSeek={(seconds) => {
+                if (!playingAlone) return seek(seconds);
+                setBack(seconds);
+                showAlone(undefined);
+              }}
               clips={{
                 version: versionAt(position()),
                 video: playable().video,

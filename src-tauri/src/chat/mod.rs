@@ -206,10 +206,7 @@ fn open(root: &Path, path: &Path) -> Result<ChatIndex, String> {
     let regular = path
         .symlink_metadata()
         .is_ok_and(|metadata| metadata.file_type().is_file());
-    let inside = match (root.canonicalize(), path.canonicalize()) {
-        (Ok(root), Ok(path)) => path.starts_with(root),
-        _ => false,
-    };
+    let inside = fermata_core::files::inside(path, root).unwrap_or(false);
     if !regular || !inside {
         return Err(format!("{} is not a chat file", path.display()));
     }

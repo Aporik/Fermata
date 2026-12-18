@@ -5,6 +5,7 @@ pub mod channels;
 pub mod clips;
 pub mod diagnostics;
 pub mod discovery;
+pub mod files;
 pub mod import;
 pub mod index;
 pub mod library;

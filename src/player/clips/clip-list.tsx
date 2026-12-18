@@ -7,8 +7,11 @@ import styles from "./clips.module.css";
 
 /** What a watch page lends the item's clips. */
 export interface ClipTools {
-  /** The version that plays now, which a clip marked now is made on. */
-  version: VersionId;
+  /**
+   * The version that plays now, which a clip marked now is made on. `undefined` while a version
+   * plays alone, whose seconds are not the item's clock, so no clip is marked there.
+   */
+  version: VersionId | undefined;
   /** The item has a picture, so its clips export with one. */
   video: boolean;
   onOpen: (clip: Clip) => void;

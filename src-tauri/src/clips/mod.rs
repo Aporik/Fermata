@@ -5,10 +5,11 @@
 mod tests;
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 
 use fermata_core::archive::{Clip, ClipId, Item, ItemId, VersionId};
 use fermata_core::clips::{self, Cut, Export, ExportError, Part, Piece, Placed, Source, Stretch};
+use fermata_core::files;
 use fermata_core::import::Cancel;
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -185,7 +186,7 @@ fn export(
     };
     let stretches = stretches(&found, &parts)?;
     let root = lock(&library.archive).root().to_owned();
-    let name = clips::file_stem(
+    let name = files::stem(
         &format!("{} {}", found.record.title, found.clip.name),
         MOST_NAME,
     );
@@ -264,17 +265,12 @@ pub async fn export_clip(
 ) -> Result<Exported, String> {
     let library = opened.inner().clone()?;
     let cancel = Cancel::default();
-    {
-        let mut exports = lock(&library.exports);
-        if exports.contains_key(&clip) {
-            return Err("the clip is already exporting".to_owned());
-        }
-        exports.insert(clip, cancel.clone());
-    }
+    let exporting = Exporting::start(&library, clip, &cancel)?;
     let (send, receive) = mpsc::channel();
     let running = library.clone();
     let token = cancel.clone();
     let started = library.jobs.spawn(cancel, move || {
+        let _exporting = exporting;
         let result = export(
             &running,
             item,
@@ -286,16 +282,46 @@ pub async fn export_clip(
                 let _ = on_progress.send(share);
             },
         );
-        lock(&running.exports).remove(&clip);
         let _ = send.send(result);
     });
     if !started {
-        lock(&library.exports).remove(&clip);
         return Err("Fermata is quitting".to_owned());
     }
-    tauri::async_runtime::spawn_blocking(move || receive.recv().unwrap_or(Ok(Exported::Cancelled)))
-        .await
-        .map_err(|error| error.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        receive.recv().unwrap_or_else(|_| {
+            Ok(Exported::Failed {
+                detail: "the export stopped".to_owned(),
+            })
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// A clip's place in [`Library::exports`], held until its export ends however it ends.
+struct Exporting {
+    library: Arc<Library>,
+    clip: ClipId,
+}
+
+impl Exporting {
+    fn start(library: &Arc<Library>, clip: ClipId, cancel: &Cancel) -> Result<Self, String> {
+        let mut exports = lock(&library.exports);
+        if exports.contains_key(&clip) {
+            return Err("the clip is already exporting".to_owned());
+        }
+        exports.insert(clip, cancel.clone());
+        Ok(Self {
+            library: Arc::clone(library),
+            clip,
+        })
+    }
+}
+
+impl Drop for Exporting {
+    fn drop(&mut self) {
+        lock(&self.library.exports).remove(&self.clip);
+    }
 }
 
 /// Stops the clip's export, which then removes what it wrote.

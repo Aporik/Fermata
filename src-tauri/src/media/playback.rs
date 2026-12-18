@@ -1,13 +1,14 @@
 //! What the in-app player keeps across plays: where each item stopped, how loud each version is,
 //! and screenshots of the picture.
 
-use std::fs::{self, OpenOptions};
-use std::io::{ErrorKind, Write};
+use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use fermata_core::archive::{ItemId, VersionId};
+use fermata_core::files;
 use fermata_core::loudness::Loudness;
 use tauri::{AppHandle, Manager, State};
 
@@ -116,7 +117,7 @@ pub async fn save_screenshot(
 
 /// `<title> <h-mm-ss>`, with what Windows refuses in a file name taken out.
 fn screenshot_name(title: &str, seconds: f64) -> String {
-    let title = fermata_core::clips::file_stem(title, MOST_TITLE);
+    let title = files::stem(title, MOST_TITLE);
     let whole = if seconds.is_finite() {
         seconds.max(0.0) as u64
     } else {
@@ -129,25 +130,14 @@ fn screenshot_name(title: &str, seconds: f64) -> String {
 /// Writes `bytes` to `<name>.png` in `folder`, or `<name> (2).png` and on when that exists.
 /// Never replaces a file.
 fn write_new(folder: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
-    for n in 1..1000 {
-        let path = match n {
-            1 => folder.join(format!("{name}.png")),
-            n => folder.join(format!("{name} ({n}).png")),
-        };
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(mut file) => {
-                if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {
-                    drop(file);
-                    let _ = fs::remove_file(&path);
-                    return Err(error.to_string());
-                }
-                return Ok(path);
-            }
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error.to_string()),
-        }
+    let (mut file, path) =
+        files::claim_new(folder, name, "png").map_err(|error| error.to_string())?;
+    if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(&path);
+        return Err(error.to_string());
     }
-    Err("too many screenshots share this name".to_owned())
+    Ok(path)
 }
 
 #[cfg(test)]

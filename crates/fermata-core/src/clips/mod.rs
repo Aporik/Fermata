@@ -11,7 +11,7 @@ mod export;
 #[cfg(test)]
 mod tests;
 
-pub use export::{Export, ExportError, Mode, Source, Stretch, export, file_stem, is_inside};
+pub use export::{Export, ExportError, Mode, Source, Stretch, export};
 
 use crate::archive::{Clip, Item, Span, Version, VersionId};
 

@@ -229,10 +229,7 @@ fn open(path: &Path) -> Option<(File, u64)> {
 
 /// Checks that `path` resolves inside `root`.
 fn inside(root: &Path, path: &Path) -> bool {
-    match (root.canonicalize(), path.canonicalize()) {
-        (Ok(root), Ok(path)) => path.starts_with(root),
-        _ => false,
-    }
+    fermata_core::files::inside(path, root).unwrap_or(false)
 }
 
 fn mime(kind: MediaKind) -> &'static str {

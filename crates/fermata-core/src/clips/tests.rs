@@ -456,10 +456,3 @@ fn an_export_never_replaces_a_file() {
     assert_eq!(file, setup.folder.join("Song (2).mkv"));
     assert_eq!(fs::read(setup.folder.join("Song.mkv")).unwrap(), b"mine");
 }
-
-#[test]
-fn a_file_name_keeps_only_what_windows_takes() {
-    assert_eq!(file_stem("A: <B>  \"C\"?. ", 80), "A B C");
-    assert_eq!(file_stem("...", 80), "Fermata");
-    assert_eq!(file_stem(&"가".repeat(200), 120).chars().count(), 120);
-}

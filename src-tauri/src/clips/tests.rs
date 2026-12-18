@@ -338,4 +338,3 @@ fn an_export_of_a_clip_no_longer_in_the_item_fails() {
     );
     assert_eq!(result, Err("the clip is no longer in the item".to_owned()));
 }
-

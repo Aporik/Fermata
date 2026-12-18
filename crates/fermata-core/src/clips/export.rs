@@ -6,8 +6,8 @@
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
-use std::fs::{self, OpenOptions};
-use std::io::{self, BufRead, BufReader, ErrorKind, Read};
+use std::fs;
+use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use uuid::Uuid;
 
+use crate::files;
 use crate::import::{Cancel, MediaTool, Probe, Stream, StreamKind};
 use crate::process::{Process, command};
 
@@ -82,7 +83,7 @@ pub struct Export<'a> {
     /// The Archive's root, which never receives an export.
     pub archive: &'a Path,
     pub folder: &'a Path,
-    /// The file name without its extension, as [`file_stem`] makes it.
+    /// The file name without its extension, as [`files::stem`] makes it.
     pub name: &'a str,
 }
 
@@ -107,7 +108,7 @@ pub fn export(
     if stretches.is_empty() {
         return Err(ExportError::Empty);
     }
-    if is_inside(folder, archive).map_err(|source| io_error(folder, source))? {
+    if files::inside(folder, archive).map_err(|source| io_error(folder, source))? {
         return Err(ExportError::InsideArchive);
     }
     let parts = read(tool, stretches)?;
@@ -127,36 +128,6 @@ pub fn export(
         return Err(ExportError::Cancelled);
     }
     publish(&file, folder, name, extension)
-}
-
-/// Whether `folder` resolves inside `root`.
-pub fn is_inside(folder: &Path, root: &Path) -> io::Result<bool> {
-    let folder = folder.canonicalize()?;
-    // A disconnected root holds no folder.
-    Ok(root
-        .canonicalize()
-        .is_ok_and(|root| folder.starts_with(root)))
-}
-
-/// `text` as a file name Windows takes: without the characters it refuses, at most `most`
-/// characters, and `Fermata` when nothing is left.
-pub fn file_stem(text: &str, most: usize) -> String {
-    let cleaned: String = text
-        .chars()
-        .map(|c| match c {
-            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => ' ',
-            c if c.is_control() => ' ',
-            c => c,
-        })
-        .collect();
-    let words: Vec<&str> = cleaned.split_whitespace().collect();
-    let stem: String = words.join(" ").chars().take(most).collect();
-    let stem = stem.trim_end_matches(['.', ' ']);
-    if stem.is_empty() {
-        "Fermata".to_owned()
-    } else {
-        stem.to_owned()
-    }
 }
 
 /// A stretch with the streams ffprobe found in its files.
@@ -203,6 +174,16 @@ fn read<'a>(tool: &MediaTool, stretches: &'a [Stretch]) -> Result<Vec<Part<'a>>,
         .collect()
 }
 
+/// What a stream copy keeps from each file and a join cannot change: every field but the
+/// stream's place in its file and its frame rate.
+fn shape(stream: &Stream) -> Stream {
+    Stream {
+        index: 0,
+        rate: None,
+        ..stream.clone()
+    }
+}
+
 /// The stream copy of every part into one Matroska file.
 fn copy(
     tool: &MediaTool,
@@ -215,10 +196,9 @@ fn copy(
         return Err(ExportError::NoPicture);
     }
     let format = |part: &Part<'_>| {
-        let video = part.video.as_ref();
         (
-            video.map(|v| (v.codec.clone(), v.width, v.height)),
-            part.audio.as_ref().map(|a| a.codec.clone()),
+            part.video.as_ref().map(shape),
+            part.audio.as_ref().map(shape),
         )
     };
     if parts.iter().any(|part| format(part) != format(&parts[0])) {
@@ -256,9 +236,14 @@ fn sound(
     if parts.iter().all(|part| part.audio.is_none()) {
         return Err(ExportError::NoSound);
     }
-    let codec = |part: &Part<'_>| part.audio.as_ref().map(|audio| audio.codec.clone());
-    let shared = (parts.iter().all(|part| codec(part) == codec(&parts[0])))
-        .then(|| codec(&parts[0]).flatten())
+    let format = |part: &Part<'_>| part.audio.as_ref().map(shape);
+    let shared = (parts.iter().all(|part| format(part) == format(&parts[0])))
+        .then(|| {
+            parts[0]
+                .audio
+                .as_ref()
+                .and_then(|audio| audio.codec.clone())
+        })
         .flatten();
     let Some(codec) = shared else {
         let total: f64 = parts.iter().map(|part| part.length).sum();
@@ -560,31 +545,15 @@ fn publish(
     name: &str,
     extension: &str,
 ) -> Result<PathBuf, ExportError> {
-    for n in 1..1000 {
-        let path = match n {
-            1 => folder.join(format!("{name}.{extension}")),
-            n => folder.join(format!("{name} ({n}).{extension}")),
-        };
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(taken) => {
-                // Windows renames over a file only once it is closed.
-                drop(taken);
-                return match fs::rename(file, &path) {
-                    Ok(()) => Ok(path),
-                    Err(source) => {
-                        let _ = fs::remove_file(&path);
-                        Err(io_error(&path, source))
-                    }
-                };
-            }
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-            Err(source) => return Err(io_error(&path, source)),
-        }
-    }
-    Err(io_error(
-        folder,
-        io::Error::other("too many exports share this name"),
-    ))
+    let (taken, path) =
+        files::claim_new(folder, name, extension).map_err(|source| io_error(folder, source))?;
+    // Windows renames over a file only once it is closed.
+    drop(taken);
+    fs::rename(file, &path).map_err(|source| {
+        let _ = fs::remove_file(&path);
+        io_error(&path, source)
+    })?;
+    Ok(path)
 }
 
 fn io_error(path: &Path, source: io::Error) -> ExportError {
