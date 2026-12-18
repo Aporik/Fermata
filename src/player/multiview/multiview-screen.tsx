@@ -275,7 +275,10 @@ function LayoutPicker(props: {
   );
 }
 
-/** Two cells trade places by dragging one onto the other, or by pressing one after the other. */
+/**
+ * Two cells trade places by pressing one after the other. WebView2 in Tauri keeps HTML drag and drop
+ * for files, so cells do not drag.
+ */
 function SwapCells(props: { disabled: boolean; layout: Layout }) {
   const [picked, setPicked] = createSignal<number>();
 
@@ -287,7 +290,7 @@ function SwapCells(props: { disabled: boolean; layout: Layout }) {
   return (
     <Dialog
       title="자리 바꾸기"
-      description="칸을 끌어 옮기거나 두 칸을 차례로 눌러 자리를 바꿔 보세요."
+      description="두 칸을 차례로 눌러 자리를 바꿔 보세요."
       onOpenChange={() => setPicked(undefined)}
       trigger={(trigger) => (
         <Button {...trigger} variant="ghost" size="sm" icon="swap" disabled={props.disabled}>
@@ -300,7 +303,6 @@ function SwapCells(props: { disabled: boolean; layout: Layout }) {
           {(entry: Entry, index) => (
             <button
               type="button"
-              draggable="true"
               style={place(props.layout[index()])}
               aria-pressed={picked() === index() ? "true" : "false"}
               onClick={() => {
@@ -308,13 +310,6 @@ function SwapCells(props: { disabled: boolean; layout: Layout }) {
                 if (from === undefined) setPicked(index());
                 else swap(from, index());
               }}
-              onDragStart={() => setPicked(index())}
-              onDragOver={(event) => event.preventDefault()}
-              onDrop={(event) => {
-                event.preventDefault();
-                swap(picked() ?? index(), index());
-              }}
-              onDragEnd={() => setPicked(undefined)}
             >
               <span>{entry.title}</span>
             </button>

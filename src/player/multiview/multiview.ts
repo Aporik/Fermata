@@ -20,10 +20,15 @@ export const multiview = {
   has: (id: ItemId) => entries().some((entry) => entry.id === id),
   toggle(entry: Entry) {
     if (multiview.has(entry.id)) multiview.remove(entry.id);
-    else setEntries([...entries(), entry]);
+    else {
+      setEntries([...entries(), entry]);
+      setLayoutIndex(0);
+    }
   },
   remove(id: ItemId) {
     setEntries(entries().filter((entry) => entry.id !== id));
+    // Each count has its own layouts, so a new count starts from its first.
+    setLayoutIndex(0);
     const chosen = chosenLoud();
     if (chosen) setChosenLoud(chosen.filter((other) => other !== id));
   },

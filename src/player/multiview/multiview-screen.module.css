@@ -196,8 +196,6 @@
   }
 
   > button {
-    cursor: grab;
-
     &:hover {
       background-color: color-mix(in srgb, var(--fg) 18%, transparent);
     }
