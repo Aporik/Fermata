@@ -103,7 +103,7 @@ impl Transport for FakeYoutube {
                 .to_string()
             }
             Request::BrowseNext { .. } => return Err("the fake lists one page".into()),
-            Request::Members { .. } | Request::MembersNext { .. } => {
+            Request::Playlist { .. } | Request::Members { .. } | Request::MembersNext { .. } => {
                 return Err("the members listing is signed in".into());
             }
             Request::Watch { video } => match self.watch.get(video) {

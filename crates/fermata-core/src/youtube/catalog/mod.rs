@@ -9,7 +9,7 @@ mod browse;
 mod http;
 pub mod members;
 mod merge;
-mod playlist;
+pub(super) mod playlist;
 mod rss;
 #[cfg(test)]
 mod tests;
@@ -34,6 +34,10 @@ pub enum Request {
     Rss {
         channel: String,
         feed: Feed,
+    },
+    Playlist {
+        browse_id: String,
+        params: String,
     },
     BrowseFirst {
         channel: String,
@@ -67,6 +71,7 @@ impl Request {
                 feed: Feed::Members,
                 ..
             } => "rss_members",
+            Self::Playlist { .. } => "playlist",
             Self::BrowseFirst { .. } => "browse-first",
             Self::BrowseNext { .. } => "browse-next",
             Self::Members { .. } | Self::MembersNext { .. } => "members_scan",
@@ -713,7 +718,9 @@ fn fetch(
         Request::BrowseNext { .. } => browse::next(&body, seen),
         Request::Members { .. } => playlist::first(&body, seen),
         Request::MembersNext { .. } => playlist::next(&body, seen),
-        Request::Watch { .. } => Err("a watch page lists no items".to_owned()),
+        Request::Playlist { .. } | Request::Watch { .. } => {
+            Err("a watch page lists no items".to_owned())
+        }
     };
     parsed.map_err(|reason| Error::Response {
         request: request.clone(),

@@ -34,6 +34,9 @@ pub struct BatchId(#[cfg_attr(feature = "specta", specta(type = u32))] pub i64);
 /// Which items of a channel a rule or a batch takes.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Condition {
+    /// Nonempty selects playlist membership instead of channel tab listings.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub playlists: Vec<String>,
     /// The linked YouTube channels whose listings count. `None` takes every linked channel,
     /// including ones linked later.
     pub sources: Option<Vec<SourceId>>,
@@ -54,14 +57,16 @@ pub enum Match {
 }
 
 impl Condition {
+    pub(crate) fn takes_title(&self, title: &str) -> bool {
+        let title = fold(title);
+        self.words.is_empty() || self.words.iter().any(|word| title.contains(&fold(word)))
+    }
+
     /// Whether `item` meets this condition. `listed` holds each linked source and tab whose
     /// listing contains it.
     pub fn check(&self, item: &Item, listed: &[(&SourceId, Tab)]) -> Match {
-        if !self.words.is_empty() {
-            let title = fold(&item.title);
-            if !self.words.iter().any(|word| title.contains(&fold(word))) {
-                return Match::No;
-            }
+        if !self.playlists.is_empty() || !self.takes_title(&item.title) {
+            return Match::No;
         }
         if self.sources.as_ref().is_some_and(Vec::is_empty) {
             return Match::No;
@@ -229,6 +234,8 @@ pub fn save_purpose(archive: &Archive, workspace: &Workspace, item: ItemId) -> R
 /// What [`preview`] found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Preview {
+    /// Matched playlist videos whose item will be created when the batch starts.
+    pub unregistered: usize,
     /// Every item that matches, newest first.
     pub matched: Vec<ItemId>,
     /// The matched items that a batch would queue: without media and never queued.
@@ -245,10 +252,14 @@ pub fn preview(
     let catalog = archive.catalog();
     let Some(record) = catalog.channels.get(&channel).map(|entry| &entry.record) else {
         return Ok(Preview {
+            unregistered: 0,
             matched: Vec::new(),
             queueable: Vec::new(),
         });
     };
+    if !condition.playlists.is_empty() {
+        return crate::youtube::playlists::preview(archive, workspace, condition);
+    }
     let listings = Listings::index(record);
     let mut entries: Vec<&ItemEntry> = catalog
         .items
@@ -270,6 +281,7 @@ pub fn preview(
         }
     }
     Ok(Preview {
+        unregistered: 0,
         matched: entries.iter().map(|entry| entry.record.id()).collect(),
         queueable,
     })

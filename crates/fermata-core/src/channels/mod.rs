@@ -153,6 +153,13 @@ fn check_source(archive: &Archive, source: &SourceId) -> Result<(), ChannelError
     Ok(())
 }
 
+/// Only a channel created under its raw uploader ID can be named during registration.
+pub fn unnamed_uploader(archive: &Archive, source: &SourceId, owner: ChannelId) -> bool {
+    archive.catalog().channels.get(&owner).is_some_and(|entry| {
+        entry.record.name == source.id && entry.record.sources() == std::slice::from_ref(source)
+    })
+}
+
 pub fn register_youtube_channel(
     archive: &mut Archive,
     workspace: &mut Workspace,
@@ -161,6 +168,15 @@ pub fn register_youtube_channel(
     now: Timestamp,
 ) -> Result<ChannelId, ChannelError> {
     let name = name(display_name)?;
+    if let Some(owner) = archive.catalog().channel_by_source(&source)
+        && unnamed_uploader(archive, &source, owner)
+        && !workspace.is_subscribed(owner)?
+    {
+        workspace.watch_source(&source, now)?;
+        rename_channel(archive, workspace, owner, name)?;
+        workspace.subscribe(owner, now)?;
+        return Ok(owner);
+    }
     check_source(archive, &source)?;
     workspace.watch_source(&source, now)?;
     let record = Channel::new(name, vec![source]);

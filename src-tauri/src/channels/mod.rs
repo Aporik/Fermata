@@ -124,16 +124,19 @@ pub async fn lookup_youtube_channel(
             .map(|(bytes, mime)| avatar_data_url(&bytes, mime));
         let archive = lock(&library.archive);
         let catalog = archive.catalog();
-        let already_registered =
-            catalog
-                .channel_by_source(&resolved.source)
-                .map(|id| ExistingOwnerDto {
-                    id,
-                    name: catalog
-                        .channels
-                        .get(&id)
-                        .map_or_else(|| id.to_string(), |entry| entry.record.name.clone()),
-                });
+        let already_registered = catalog
+            .channel_by_source(&resolved.source)
+            .filter(|id| {
+                !channels::unnamed_uploader(&archive, &resolved.source, *id)
+                    || lock(&library.workspace).is_subscribed(*id).unwrap_or(true)
+            })
+            .map(|id| ExistingOwnerDto {
+                id,
+                name: catalog
+                    .channels
+                    .get(&id)
+                    .map_or_else(|| id.to_string(), |entry| entry.record.name.clone()),
+            });
         Ok(ChannelLookupDto {
             name: resolved.name,
             source: resolved.source,

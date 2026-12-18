@@ -85,23 +85,32 @@ pub(super) fn next(body: &str, seen: Timestamp) -> Result<Listing, String> {
     listing(items, seen)
 }
 
+pub(in crate::youtube) fn continuation(item: &Value) -> Result<Option<Token>, String> {
+    let token = if let Some(renderer) = item.get("continuationItemRenderer") {
+        find("continuationCommand", renderer).and_then(|command| command["token"].as_str())
+    } else if let Some(model) = item.get("continuationItemViewModel") {
+        model
+            .pointer("/continuationCommand/innertubeCommand/continuationCommand/token")
+            .and_then(Value::as_str)
+    } else {
+        return Ok(None);
+    };
+    Ok(Some(Token(
+        token
+            .filter(|s| !s.is_empty())
+            .ok_or("a continuation has no token")?
+            .to_owned(),
+    )))
+}
+
 fn listing<'a>(
     items: impl IntoIterator<Item = &'a Value>,
     seen: Timestamp,
 ) -> Result<Listing, String> {
     let mut listing = Listing::default();
     for item in items {
-        if let Some(continuation) = item.get("continuationItemRenderer") {
-            let token = find("continuationCommand", continuation)
-                .and_then(|command| command["token"].as_str())
-                .ok_or("a continuation has no token")?;
-            listing.next = Some(Token(token.to_owned()));
-        } else if let Some(continuation) = item.get("continuationItemViewModel") {
-            let token = continuation
-                .pointer("/continuationCommand/innertubeCommand/continuationCommand/token")
-                .and_then(Value::as_str)
-                .ok_or("a continuation has no token")?;
-            listing.next = Some(Token(token.to_owned()));
+        if let Some(token) = continuation(item)? {
+            listing.next = Some(token);
         } else if let Some(video) = item.get("playlistVideoRenderer") {
             if untitled(video, "/videoId", "/title")? {
                 listing.unavailable += 1;
@@ -187,7 +196,7 @@ fn observation(video: &Value, seen: Timestamp) -> Result<Observation, String> {
 }
 
 /// The first value under `key`, at any depth.
-fn find<'a>(key: &str, value: &'a Value) -> Option<&'a Value> {
+pub(in crate::youtube) fn find<'a>(key: &str, value: &'a Value) -> Option<&'a Value> {
     match value {
         Value::Object(fields) => fields
             .get(key)
@@ -198,7 +207,7 @@ fn find<'a>(key: &str, value: &'a Value) -> Option<&'a Value> {
 }
 
 /// Every text under `value`, a text's runs joined, in document order.
-fn texts(value: &Value) -> Vec<String> {
+pub(in crate::youtube) fn texts(value: &Value) -> Vec<String> {
     let mut found = Vec::new();
     collect(value, &mut found);
     found
@@ -222,7 +231,7 @@ fn collect(value: &Value, found: &mut Vec<String>) {
 }
 
 /// Reads `1,234 videos`.
-fn count(text: &str) -> Option<usize> {
+pub(in crate::youtube) fn count(text: &str) -> Option<usize> {
     let number = text
         .strip_suffix(" videos")
         .or_else(|| text.strip_suffix(" video"))?;

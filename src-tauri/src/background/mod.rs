@@ -7,6 +7,7 @@
 //! [`SignedIn`] holds the signed-in context's.
 
 mod notice;
+mod playlists;
 
 use std::mem;
 use std::path::PathBuf;
@@ -57,6 +58,7 @@ pub struct Background {
     /// The app is quitting, so a cancelled job stays queued.
     stopping: AtomicBool,
     jobs: Mutex<Option<JoinHandle<()>>>,
+    recorder: std::sync::OnceLock<std::sync::Weak<Recorder>>,
 }
 
 #[derive(Default)]
@@ -85,6 +87,13 @@ impl Background {
         let runtime = app.state::<Arc<ChannelRuntime>>().inner().clone();
         let downloads = app.state::<Arc<Downloads>>().inner().clone();
         let signed_in = app.state::<Arc<SignedIn>>().inner().clone();
+        let _ = background
+            .recorder
+            .set(Arc::downgrade(&app.state::<Arc<Recorder>>()));
+        let followers = background.clone();
+        let active = library.clone();
+        let saves = downloads.clone();
+        thread::spawn(move || followers.follow(&active, &saves));
         let monitor = background.clone();
         let queued = downloads.clone();
         let handle = app.clone();

@@ -4,6 +4,7 @@ pub mod catalog;
 pub mod chat;
 pub mod download;
 mod pacer;
+pub mod playlists;
 
 pub use backoff::Backoff;
 pub use pacer::Pacer;
