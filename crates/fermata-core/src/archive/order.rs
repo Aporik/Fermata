@@ -124,17 +124,17 @@ fn replay(posts: &[&Post]) -> Vec<usize> {
             .expect("partitioned on first_read");
         (posts[i].discovered, read.id, read.position, posts[i].id())
     });
-    let mut by_source: HashMap<&str, Vec<usize>> = HashMap::new();
-    for (i, post) in posts.iter().enumerate() {
-        by_source
-            .entry(post.source().id.as_str())
-            .or_default()
-            .push(i);
+    // The placed post of each YouTube ID, the lowest post ID among duplicates.
+    let mut anchors: HashMap<&str, usize> = HashMap::new();
+    let anchor = |anchors: &mut HashMap<_, _>, i: usize| {
+        let lowest = anchors.entry(posts[i].source().id.as_str()).or_insert(i);
+        if posts[i].id() < posts[*lowest].id() {
+            *lowest = i;
+        }
+    };
+    for &i in &order {
+        anchor(&mut anchors, i);
     }
-    for duplicates in by_source.values_mut() {
-        duplicates.sort_by_key(|&i| posts[i].id());
-    }
-    let mut placed: Vec<_> = posts.iter().map(|post| post.first_read.is_none()).collect();
     let mut previous = HashMap::new();
     let mut contradicted = Vec::new();
     for i in reads {
@@ -145,24 +145,20 @@ fn replay(posts: &[&Post]) -> Vec<usize> {
         let (top, bottom) = window(&order, i);
         let neighbor = match &read.after {
             None => Some(top),
-            Some(after) => {
-                match (by_source.get(after.as_str()))
-                    .and_then(|found| found.iter().copied().find(|&x| placed[x]))
-                {
-                    Some(above) if newer(bounds[i], bounds[above]) => {
-                        contradicted.push(above);
-                        None
-                    }
-                    Some(above) => slot(&order, above),
-                    None => None,
+            Some(after) => match anchors.get(after.as_str()).copied() {
+                Some(above) if newer(bounds[i], bounds[above]) => {
+                    contradicted.push(above);
+                    None
                 }
-            }
+                Some(above) => slot(&order, above),
+                None => None,
+            },
         };
         let target = neighbor
             .or_else(|| previous.get(&read.id).and_then(|&p| slot(&order, p)))
             .unwrap_or_else(|| by_date(&order, i, (top, bottom)));
         order.insert(target.clamp(top, bottom), i);
-        placed[i] = true;
+        anchor(&mut anchors, i);
         previous.insert(read.id, i);
     }
     // A post listed above a strictly newer one, such as a pinned post, takes its date's place.
@@ -190,14 +186,11 @@ pub fn sort_posts_newest_first<T: Borrow<PostEntry>>(entries: &mut [T]) {
             .map(|&i| Bounds::from_date(posts[i].published.as_ref()))
             .collect();
         tighten(&mut chain);
-        let mut floor = None;
-        for (rank, (&i, mut time)) in order.iter().zip(estimates(&chain)).enumerate() {
+        let mut floor = i128::MAX;
+        for (rank, (&i, time)) in order.iter().zip(estimates(&chain)).enumerate() {
             // Never above an earlier post, so sorting by time keeps the replayed order.
-            if let Some(cap) = floor {
-                time = Some(time.map_or(cap, |time: i128| time.min(cap)));
-            }
-            floor = time;
-            keys.insert(posts[i].id(), (Reverse(time), rank));
+            floor = floor.min(time.unwrap_or(posts[i].discovered.as_nanosecond()));
+            keys.insert(posts[i].id(), (Reverse(floor), rank));
         }
     }
     entries.sort_by_cached_key(|entry| {

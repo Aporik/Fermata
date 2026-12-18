@@ -68,7 +68,8 @@ struct Read {
     pauses: HashMap<usize, i64>,
     /// Pages read before the app quits.
     pages: Option<usize>,
-    /// A page whose first posts are saved, then the whole page again after an error.
+    /// A page that saves half its posts, fails, and is read again 30 minutes later with the
+    /// same positions and neighbors.
     retried: Option<usize>,
 }
 
@@ -153,7 +154,10 @@ impl World {
             } else {
                 &[PAGE]
             };
-            for &saved in attempts {
+            for (attempt, &saved) in attempts.iter().enumerate() {
+                if attempt > 0 {
+                    at += 30 * MINUTE;
+                }
                 for (index, yt) in page.iter().enumerate().take(saved) {
                     let above = index.checked_sub(1).map(|i| &page[i]).or(last);
                     self.save(yt, at, now, id, n * PAGE + index, above);
@@ -211,7 +215,7 @@ enum Scenario {
     Restart,
     /// A sweep waits 20 hours, then 6 hours, between pages.
     Pause,
-    /// A page saves half its posts, fails, and is read again.
+    /// A page saves half its posts, fails, and is read again later.
     Retry,
     /// Saved posts are deleted on YouTube.
     Deletions,
@@ -467,29 +471,44 @@ fn channels_interleave_by_date_and_keep_their_own_order() {
     assert_eq!(owners.len(), 2, "recent posts of both channels lead");
 }
 
-fn days_ago(yt: &str, ago: u32, observed: i64) -> Post {
-    let mut post = Post::new(SourceId::youtube(yt), Audience::Public, time(observed));
-    post.published = Some(Published::Approximate {
+fn days_ago(ago: u32, observed: i64) -> Published {
+    Published::Approximate {
         ago,
         unit: TimeUnit::Day,
         observed: time(observed),
-    });
+    }
+}
+
+fn exact(at: i64) -> Published {
+    Published::Exact { at: time(at) }
+}
+
+fn legacy(yt: &str, published: Published) -> Post {
+    let mut post = Post::new(SourceId::youtube(yt), Audience::Public, time(0));
+    post.published = Some(published);
     post
 }
 
-fn read_post(yt: &str, ago: u32, observed: i64, position: u64, after: Option<&str>) -> Post {
+/// A post that read `read` saved at `observed`, `position` in its listing below `after`.
+fn listed(
+    yt: &str,
+    published: Option<Published>,
+    observed: i64,
+    (read, position): (u64, u64),
+    after: Option<&str>,
+) -> Post {
     let mut post = Post::from_read(
         SourceId::youtube(yt),
         Audience::Public,
         time(observed),
         FirstRead {
             started: time(observed),
-            id: uuid::Uuid::from_u64_pair(0, 1),
+            id: uuid::Uuid::from_u64_pair(0, read),
             position,
             after: after.map(Into::into),
         },
     );
-    post.published = days_ago(yt, ago, observed).published;
+    post.published = published;
     post
 }
 
@@ -497,16 +516,16 @@ fn read_post(yt: &str, ago: u32, observed: i64, position: u64, after: Option<&st
 fn legacy_posts_order_by_date_then_id_and_anchor_later_reads() {
     let owner = ChannelId::generate();
     let legacy = [
-        days_ago("old", 5, 0),
-        days_ago("tie-1", 3, 0),
-        days_ago("tie-2", 3, 0),
-        days_ago("new", 1, 0),
+        legacy("old", days_ago(5, 0)),
+        legacy("tie-1", days_ago(3, 0)),
+        legacy("tie-2", days_ago(3, 0)),
+        legacy("new", days_ago(1, 0)),
     ];
     let mut tied: Vec<_> = legacy[1..3].iter().collect();
     tied.sort_by_key(|post| post.id());
     let tied: Vec<_> = tied.iter().map(|post| post.source().id.as_str()).collect();
     // A later read lists a post below one of the ties, on the same day.
-    let below = read_post("below", 3, 60, 0, Some(tied[0]));
+    let below = listed("below", Some(days_ago(3, 60)), 60, (1, 0), Some(tied[0]));
     let mut posts = entries(owner, legacy.iter().cloned().chain([below]));
     assert_eq!(order(&mut posts), ["new", tied[0], "below", tied[1], "old"]);
 }
@@ -515,16 +534,90 @@ fn legacy_posts_order_by_date_then_id_and_anchor_later_reads() {
 fn a_read_without_a_saved_neighbor_falls_back_to_its_own_chain_then_its_date() {
     let owner = ChannelId::generate();
     let posts = [
-        read_post("top", 1, 0, 0, None),
-        read_post("dated", 4, 0, 1, Some("top")),
-        // A later read whose neighbor was never saved.
-        read_post("orphan", 2, 50, 5, Some("missing")),
-        read_post("chained", 2, 50, 6, Some("orphan")),
+        listed("top", Some(days_ago(1, 0)), 0, (1, 0), None),
+        listed("dated", Some(days_ago(4, 0)), 0, (1, 1), Some("top")),
+        // A later read whose neighbors were never saved. By date alone `chained` would lead.
+        listed("orphan", Some(days_ago(2, 50)), 50, (2, 5), Some("missing")),
+        listed(
+            "chained",
+            Some(days_ago(1, 50)),
+            50,
+            (2, 6),
+            Some("unsaved"),
+        ),
     ];
-    let mut posts = entries(owner, posts);
-    for post in &mut posts[2..] {
-        let read = post.record.first_read.as_mut().unwrap();
-        read.id = uuid::Uuid::from_u64_pair(0, 2);
-    }
-    assert_eq!(order(&mut posts), ["top", "orphan", "chained", "dated"]);
+    assert_eq!(
+        order(&mut entries(owner, posts)),
+        ["top", "orphan", "chained", "dated"]
+    );
+}
+
+#[test]
+fn a_pinned_post_moves_to_its_date() {
+    let owner = ChannelId::generate();
+    let months = Published::Approximate {
+        ago: 6,
+        unit: TimeUnit::Month,
+        observed: time(0),
+    };
+    let years = |ago| Published::Approximate {
+        ago,
+        unit: TimeUnit::Year,
+        observed: time(0),
+    };
+    let posts = [
+        listed("pin", Some(years(1)), 0, (1, 0), None),
+        listed("a", Some(days_ago(1, 0)), 0, (1, 1), Some("pin")),
+        listed("b", Some(days_ago(3, 0)), 0, (1, 2), Some("a")),
+        listed("c", Some(months), 0, (1, 3), Some("b")),
+        listed("d", Some(years(2)), 0, (1, 4), Some("c")),
+    ];
+    assert_eq!(
+        order(&mut entries(owner, posts)),
+        ["a", "b", "c", "pin", "d"]
+    );
+}
+
+#[test]
+fn a_date_overrides_the_listing_only_beyond_five_minutes() {
+    let owner = ChannelId::generate();
+    let read = |newer: i64| {
+        [
+            listed("listed-first", Some(exact(0)), 0, (1, 0), None),
+            listed("newer", Some(exact(newer)), 0, (1, 1), Some("listed-first")),
+        ]
+    };
+    assert_eq!(
+        order(&mut entries(owner, read(4 * MINUTE))),
+        ["listed-first", "newer"]
+    );
+    assert_eq!(
+        order(&mut entries(owner, read(6 * MINUTE))),
+        ["newer", "listed-first"]
+    );
+}
+
+#[test]
+fn channels_interleave_by_time_and_undated_posts_by_discovery() {
+    let (a, b, c) = (
+        ChannelId::generate(),
+        ChannelId::generate(),
+        ChannelId::generate(),
+    );
+    let mut posts = entries(
+        a,
+        [
+            listed("a1", Some(exact(-HOUR)), 0, (1, 0), None),
+            listed("a2", Some(exact(-3 * HOUR)), 0, (1, 1), Some("a1")),
+        ],
+    );
+    posts.extend(entries(
+        b,
+        [
+            listed("b1", Some(exact(-2 * HOUR)), 0, (2, 0), None),
+            listed("b2", Some(exact(-4 * HOUR)), 0, (2, 1), Some("b1")),
+        ],
+    ));
+    posts.extend(entries(c, [listed("c1", None, 0, (3, 0), None)]));
+    assert_eq!(order(&mut posts), ["c1", "a1", "b1", "a2", "b2"]);
 }

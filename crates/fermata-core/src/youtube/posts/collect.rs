@@ -209,11 +209,6 @@ impl PageScan {
             outcome.has_more = true;
             return Ok(outcome);
         }
-        listing.next += page.posts.len() as u64;
-        if let Some(post) = page.posts.last() {
-            listing.last = Some(post.id.clone());
-        }
-
         if !self.all_pages {
             self.done = true;
         } else if let Some(next_token) = page.next {
@@ -223,6 +218,10 @@ impl PageScan {
             self.token = Some(next_token);
         } else {
             self.done = true;
+        }
+        listing.next += page.posts.len() as u64;
+        if let Some(post) = page.posts.last() {
+            listing.last = Some(post.id.clone());
         }
         outcome.has_more = !self.done;
         Ok(outcome)
