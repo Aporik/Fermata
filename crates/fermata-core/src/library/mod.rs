@@ -22,8 +22,8 @@ pub const MAX_WORDS: usize = 8;
 #[serde(rename_all = "camelCase")]
 pub struct LibraryQuery {
     /// Words that must each appear in the title, the channel name, or one of the item's tags,
-    /// ignoring case, width, and kana script. Text equal to a YouTube video ID also finds that item. Blank matches every
-    /// item.
+    /// ignoring case, width, and kana script. Text equal to a YouTube video ID also finds that
+    /// item. Blank matches every item.
     pub text: String,
     pub filter: LibraryFilter,
 }

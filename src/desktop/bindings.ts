@@ -312,14 +312,15 @@ export type ChannelSummary = {
 	savedCount: number,
 };
 
-export type ClipDto = {
+/**  A named range of an item, which is a record and never a media file. */
+export type Clip = {
 	id: ClipId,
 	name: string,
 	/**  The version the clip was made on. */
 	version: VersionId,
 	/**
-	 *  Seconds on the item's clock: broadcast time on a live item, otherwise the time of
-	 *  `version`.
+	 *  Seconds on the item's clock: broadcast time on a live item, otherwise the time of the
+	 *  version the clip was made on.
 	 */
 	start: number | null,
 	end: number | null,
@@ -508,8 +509,8 @@ export type LibraryItem = {
 export type LibraryQuery = {
 	/**
 	 *  Words that must each appear in the title, the channel name, or one of the item's tags,
-	 *  ignoring case, width, and kana script. Text equal to a YouTube video ID also finds that item. Blank matches every
-	 *  item.
+	 *  ignoring case, width, and kana script. Text equal to a YouTube video ID also finds that
+	 *  item. Blank matches every item.
 	 */
 	text: string,
 	filter: LibraryFilter,
@@ -782,7 +783,7 @@ export type UserWorkDto = {
 	tags: string[],
 	favorite: boolean,
 	/**  In the order they were made. */
-	clips: ClipDto[],
+	clips: Clip[],
 };
 
 /**  Whether a batch imports an entry. It imports `Ready` and `Attach` entries only. */

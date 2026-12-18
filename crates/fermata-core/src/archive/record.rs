@@ -769,10 +769,9 @@ pub enum RecordError {
     Collection,
 }
 
-/// A JSON file that holds the permanent ID of its folder.
+/// A JSON file that holds a permanent ID.
 pub(super) trait Record: Serialize + DeserializeOwned {
     type Id: Copy + Eq + Ord;
-    const FILE: &str;
 
     fn id(&self) -> Self::Id;
 
@@ -784,9 +783,27 @@ pub(super) trait Record: Serialize + DeserializeOwned {
     fn upgrade(_record: &mut serde_json::Value) {}
 }
 
+/// A record with a fixed name in the folder whose permanent ID it holds.
+pub(super) trait FolderRecord: Record {
+    const FILE: &str;
+    /// Where replaced records go, relative to the folder.
+    const HISTORY: &str = "history";
+}
+
+impl FolderRecord for Marker {
+    const FILE: &str = "archive.json";
+}
+
+impl FolderRecord for Channel {
+    const FILE: &str = "channel.json";
+}
+
+impl FolderRecord for Item {
+    const FILE: &str = "item.json";
+}
+
 impl Record for Marker {
     type Id = ArchiveId;
-    const FILE: &str = "archive.json";
 
     fn id(&self) -> ArchiveId {
         self.id
@@ -795,7 +812,6 @@ impl Record for Marker {
 
 impl Record for Channel {
     type Id = ChannelId;
-    const FILE: &str = "channel.json";
 
     fn validate(&self) -> Result<(), RecordError> {
         let mut sources = BTreeSet::new();
@@ -826,7 +842,6 @@ impl Record for Channel {
 
 impl Record for Item {
     type Id = ItemId;
-    const FILE: &str = "item.json";
 
     fn id(&self) -> ItemId {
         self.id
@@ -938,7 +953,7 @@ pub(crate) fn upgrade_item(json: &str) -> Result<String, RecordError> {
     Ok(serde_json::to_string(&parse::<Item>(json.as_bytes())?)?)
 }
 
-pub(super) fn serialize(record: &impl Serialize) -> Vec<u8> {
+pub(super) fn serialize<R: Record>(record: &R) -> Vec<u8> {
     let mut bytes = serde_json::to_vec_pretty(record).expect("records have string keys");
     bytes.push(b'\n');
     bytes

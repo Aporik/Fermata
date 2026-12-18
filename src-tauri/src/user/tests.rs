@@ -53,7 +53,7 @@ fn edits_return_the_saved_user_work() {
         end: 2.0,
     };
     let saved = save_clip(&library, item, input(None, "Intro")).unwrap();
-    let clip = saved.clips[0].id;
+    let clip = saved.clips[0].id();
     let saved = save_clip(&library, item, input(Some(clip), "Opening")).unwrap();
     assert_eq!(saved.notes, "12:34 chorus");
     assert_eq!(saved.tags, ["live"]);

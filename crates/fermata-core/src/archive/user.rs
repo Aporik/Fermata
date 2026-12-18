@@ -10,16 +10,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, ErrorKind};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use super::record::{
-    ClipId, CollectionId, Format, ItemId, Record, RecordError, VersionId, serialize,
+    ClipId, CollectionId, FolderRecord, Format, Item, ItemId, Record, RecordError, VersionId,
+    parse, serialize,
 };
 use super::scan::{Problem, ProblemKind};
-use super::{Archive, At, Error, Result, Saved, Step, ensure_dir, read_record};
+use super::{Archive, At, Error, Result, Saved, Step, ensure_dir, read_record, read_record_at};
 use crate::index::Workspace;
 use crate::library::fold;
 
@@ -51,6 +52,7 @@ pub struct UserWork {
 
 /// A named range of an item, which is a record and never a media file.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(deny_unknown_fields)]
 pub struct Clip {
     id: ClipId,
@@ -124,9 +126,7 @@ impl UserWork {
     }
 
     pub fn add_clip(&mut self, clip: Clip) {
-        if !self.clips.iter().any(|listed| listed.id == clip.id) {
-            self.clips.push(clip);
-        }
+        self.clips.push(clip);
     }
 
     /// Returns whether the clip was there.
@@ -150,9 +150,13 @@ impl UserWork {
     }
 }
 
+impl FolderRecord for UserWork {
+    const FILE: &str = "user.json";
+    const HISTORY: &str = "history/user";
+}
+
 impl Record for UserWork {
     type Id = ItemId;
-    const FILE: &str = "user.json";
 
     fn id(&self) -> ItemId {
         self.item
@@ -206,6 +210,18 @@ impl Collection {
         self.id
     }
 
+    fn file_name(id: CollectionId) -> String {
+        format!("{id}.json")
+    }
+}
+
+impl Record for Collection {
+    type Id = CollectionId;
+
+    fn id(&self) -> CollectionId {
+        self.id
+    }
+
     fn validate(&self) -> std::result::Result<(), RecordError> {
         let mut items = BTreeSet::new();
         if self.items.iter().all(|item| items.insert(item)) {
@@ -214,38 +230,6 @@ impl Collection {
             Err(RecordError::Collection)
         }
     }
-
-    fn file_name(id: CollectionId) -> String {
-        format!("{id}.json")
-    }
-
-    fn parse(bytes: &[u8]) -> std::result::Result<Self, RecordError> {
-        let collection: Self = serde_json::from_slice(bytes)?;
-        collection.validate()?;
-        Ok(collection)
-    }
-}
-
-/// Reads `user.json` from an item folder whose file names are `files`. `None` without one.
-pub(super) fn scan_user_work(
-    dir: &Path,
-    item: ItemId,
-    files: &BTreeSet<String>,
-) -> Option<std::result::Result<UserWork, ProblemKind>> {
-    if !files.contains(UserWork::FILE) {
-        return None;
-    }
-    Some(match fs::read(dir.join(UserWork::FILE)) {
-        Ok(bytes) => match super::record::parse::<UserWork>(&bytes) {
-            Ok(work) if work.item == item => Ok(work),
-            Ok(work) => Err(ProblemKind::InvalidRecord(format!(
-                "it belongs to item {}",
-                work.item
-            ))),
-            Err(error) => Err(ProblemKind::InvalidRecord(error.to_string())),
-        },
-        Err(error) => Err(ProblemKind::Unreadable(error.to_string())),
-    })
 }
 
 /// Reads every collection in `collections/`, reporting files that hold none.
@@ -275,7 +259,7 @@ pub(super) fn scan_collections(
         let read = fs::read(dir.join(&name))
             .map_err(|error| ProblemKind::Unreadable(error.to_string()))
             .and_then(|bytes| {
-                let collection = Collection::parse(&bytes)
+                let collection = parse::<Collection>(&bytes)
                     .map_err(|error| ProblemKind::InvalidRecord(error.to_string()))?;
                 if stem.parse() == Ok(collection.id) {
                     Ok(collection)
@@ -300,8 +284,8 @@ pub(super) fn scan_collections(
 impl Archive {
     /// Edits the item's `user.json` as it is on disk, at `at`, and keeps the replaced record in
     /// `history/user/` unless it was saved within [`JOINED_EDITS`] of `at`. A clip that is new or
-    /// moves to another version must name a version the item lists. An edit that changes nothing writes nothing. After an error,
-    /// retry with the same arguments.
+    /// moves to another version must name a version the item lists. An edit that changes nothing
+    /// writes nothing. After an error, retry with the same arguments.
     pub fn edit_user_work(
         &mut self,
         id: ItemId,
@@ -316,20 +300,8 @@ impl Archive {
             .as_ref()
             .map_or_else(|| UserWork::new(id, at), |(_, work)| work.clone());
         edit(&mut record);
-        // A clip keeps its version after the version leaves the item.
-        let kept = |clip: &Clip| {
-            (previous.as_ref()).is_some_and(|(_, before)| {
-                (before.clips.iter()).any(|old| old.id == clip.id && old.version == clip.version)
-            })
-        };
-        if let Some(clip) = record.clips.iter().find(|clip| {
-            !kept(clip)
-                && !item
-                    .versions()
-                    .iter()
-                    .any(|version| version.id == clip.version)
-        }) {
-            return Err(Error::UnknownVersion(clip.version));
+        if let Some(version) = unknown_clip_version(&item, previous.as_ref(), &record) {
+            return Err(Error::UnknownVersion(version));
         }
         record.validate().map_err(|source| Error::InvalidRecord {
             path: dir.join(UserWork::FILE),
@@ -340,14 +312,10 @@ impl Archive {
             None if record.is_empty() => None,
             previous => {
                 record.edited = at;
-                if let Some((bytes, before)) = previous
-                    && at.duration_since(before.edited).abs() >= JOINED_EDITS
-                {
-                    let history = dir.join("history");
-                    ensure_dir(&history)?;
-                    self.keep_revision(&history.join("user"), &bytes)?;
-                }
-                self.replace_record(&dir, UserWork::FILE, &serialize(&record))?;
+                let kept = previous
+                    .filter(|(_, before)| at.duration_since(before.edited).abs() >= JOINED_EDITS)
+                    .map(|(bytes, _)| bytes);
+                self.publish_record(&dir, &record, kept)?;
                 Some(record)
             }
         };
@@ -356,7 +324,10 @@ impl Archive {
             None => self.catalog.user_work.remove(&id),
         };
         Ok(self.index(workspace, |workspace, archive| {
-            workspace.save_user_work(archive.id, id, archive.catalog.user_work.get(&id))
+            match archive.catalog.user_work.get(&id) {
+                Some(work) => workspace.save_user_work(archive.id, work),
+                None => workspace.remove_user_work(archive.id, id),
+            }
         }))
     }
 
@@ -379,7 +350,7 @@ impl Archive {
             })?;
         ensure_dir(&dir)?;
         let bytes = serialize(collection);
-        match read_collection(&dir, id)? {
+        match read_record_at::<Collection>(dir.join(&file), id)? {
             // Published before an interruption.
             Some((previous, _)) if previous == bytes => {}
             Some(_) => return Err(Error::CollectionExists(id)),
@@ -400,16 +371,17 @@ impl Archive {
         }
         self.verify_root()?;
         let dir = self.root.join(COLLECTIONS);
-        let path = dir.join(Collection::file_name(id));
-        let (previous, mut record) =
-            read_collection(&dir, id)?.ok_or_else(|| Error::Changed(path.clone()))?;
+        let file = Collection::file_name(id);
+        let path = dir.join(&file);
+        let (previous, mut record) = read_record_at::<Collection>(path.clone(), id)?
+            .ok_or_else(|| Error::Changed(path.clone()))?;
         edit(&mut record);
         record
             .validate()
             .map_err(|source| Error::InvalidRecord { path, source })?;
         let bytes = serialize(&record);
         if bytes != previous {
-            self.replace_record(&dir, &Collection::file_name(id), &bytes)?;
+            self.replace_record(&dir, &file, &bytes)?;
         }
         self.saved_collection(record, workspace)
     }
@@ -444,17 +416,18 @@ impl Archive {
     }
 }
 
-/// Reads the collection to replace. Refuses one that is damaged or holds another ID.
-fn read_collection(dir: &Path, id: CollectionId) -> Result<Option<(Vec<u8>, Collection)>> {
-    let path: PathBuf = dir.join(Collection::file_name(id));
-    let bytes = match fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error).at(&path),
-    };
-    match Collection::parse(&bytes) {
-        Ok(record) if record.id == id => Ok(Some((bytes, record))),
-        Ok(_) => Err(Error::Changed(path)),
-        Err(source) => Err(Error::InvalidRecord { path, source }),
-    }
+/// A clip's version that the item does not list, when the clip is new or moved to it. A clip
+/// keeps its version after the version leaves the item.
+fn unknown_clip_version(
+    item: &Item,
+    previous: Option<&(Vec<u8>, UserWork)>,
+    record: &UserWork,
+) -> Option<VersionId> {
+    let kept: BTreeSet<_> = (previous.into_iter())
+        .flat_map(|(_, before)| before.clips.iter().map(|clip| (clip.id, clip.version)))
+        .collect();
+    let listed: BTreeSet<_> = item.versions().iter().map(|version| version.id).collect();
+    (record.clips.iter())
+        .find(|clip| !kept.contains(&(clip.id, clip.version)) && !listed.contains(&clip.version))
+        .map(|clip| clip.version)
 }

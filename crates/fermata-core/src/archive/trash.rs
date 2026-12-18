@@ -13,7 +13,7 @@ use std::path::Path;
 
 use jiff::{SignedDuration, Timestamp};
 
-use super::record::{DiscardError, Item, ItemId, Reason, Record, Trashed, VersionId};
+use super::record::{DiscardError, FolderRecord, Item, ItemId, Reason, Record, Trashed, VersionId};
 use super::scan::Catalog;
 use super::staging::size;
 use super::{Archive, At, Error, Result, Saved, Step, ensure_dir, publish};

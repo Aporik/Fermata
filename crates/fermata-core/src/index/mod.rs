@@ -138,7 +138,7 @@ impl Workspace {
             6..=SCHEMA_VERSION => {}
             other => return Err(Error::UnsupportedSchema(other)),
         }
-        if matches!(version, 0 | 5 | 6) {
+        if version < 7 {
             tx.execute_batch(PROMOTIONS)?;
         }
         if matches!(version, 5..=7) {
@@ -320,8 +320,8 @@ impl Workspace {
         for entry in catalog.items.values() {
             put_item(&tx, entry)?;
         }
-        for (&item, work) in &catalog.user_work {
-            put_user_work(&tx, item, Some(work))?;
+        for work in catalog.user_work.values() {
+            put_user_work(&tx, work)?;
         }
         for collection in catalog.collections.values() {
             put_collection(&tx, collection)?;
@@ -329,16 +329,17 @@ impl Workspace {
         Ok(tx.commit()?)
     }
 
-    /// Writes an item's user work, or removes it when `work` is `None`.
-    pub(crate) fn save_user_work(
-        &mut self,
-        archive: ArchiveId,
-        item: ItemId,
-        work: Option<&UserWork>,
-    ) -> Result<()> {
+    pub(crate) fn save_user_work(&mut self, archive: ArchiveId, work: &UserWork) -> Result<()> {
         let tx = self.write()?;
         require_archive(&tx, archive)?;
-        put_user_work(&tx, item, work)?;
+        put_user_work(&tx, work)?;
+        Ok(tx.commit()?)
+    }
+
+    pub(crate) fn remove_user_work(&mut self, archive: ArchiveId, item: ItemId) -> Result<()> {
+        let tx = self.write()?;
+        require_archive(&tx, archive)?;
+        tx.execute("DELETE FROM user_work WHERE item = ?1", [item.to_string()])?;
         Ok(tx.commit()?)
     }
 
@@ -485,17 +486,12 @@ fn put_item(tx: &Transaction, entry: &ItemEntry) -> Result<()> {
     Ok(())
 }
 
-fn put_user_work(tx: &Transaction, item: ItemId, work: Option<&UserWork>) -> Result<()> {
-    let Some(work) = work else {
-        tx.prepare_cached("DELETE FROM user_work WHERE item = ?1")?
-            .execute([item.to_string()])?;
-        return Ok(());
-    };
+fn put_user_work(tx: &Transaction, work: &UserWork) -> Result<()> {
     tx.prepare_cached(
         "INSERT INTO user_work (item, record) VALUES (?1, ?2)
          ON CONFLICT (item) DO UPDATE SET record = excluded.record",
     )?
-    .execute([item.to_string(), serde_json::to_string(work)?])?;
+    .execute([work.item().to_string(), serde_json::to_string(work)?])?;
     Ok(())
 }
 

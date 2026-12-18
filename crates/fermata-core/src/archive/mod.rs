@@ -47,7 +47,7 @@ pub use record::{
     Provider, Published, Reason, RecordError, SourceId, Span, Tab, TabOrder, TimeUnit, Trashed,
     Version, VersionId,
 };
-use record::{Marker, Record, parse, serialize};
+use record::{FolderRecord, Marker, Record, parse, serialize};
 pub use scan::{Catalog, ChannelEntry, ItemEntry, Problem, ProblemKind};
 use staging::{Hold, Holds, STAGING};
 pub use staging::{Leftover, LeftoverKind};
@@ -798,7 +798,8 @@ impl Archive {
         }
     }
 
-    fn publish_record<R: Record>(
+    /// Replaces the record in `dir`, keeping `previous` under [`FolderRecord::HISTORY`] first.
+    fn publish_record<R: FolderRecord>(
         &self,
         dir: &Path,
         record: &R,
@@ -809,7 +810,12 @@ impl Archive {
             if previous == bytes {
                 return Ok(());
             }
-            self.keep_revision(&dir.join("history"), &previous)?;
+            let mut history = dir.to_owned();
+            for part in R::HISTORY.split('/') {
+                history.push(part);
+                ensure_dir(&history)?;
+            }
+            self.keep_revision(&history, &previous)?;
         }
         self.replace_record(dir, R::FILE, &bytes)
     }
@@ -903,8 +909,11 @@ fn read_marker(root: &Path) -> Result<ArchiveId> {
 }
 
 /// Reads the record to replace. Refuses one that is damaged or belongs to another ID.
-fn read_record<R: Record>(dir: &Path, id: R::Id) -> Result<Option<(Vec<u8>, R)>> {
-    let path = dir.join(R::FILE);
+fn read_record<R: FolderRecord>(dir: &Path, id: R::Id) -> Result<Option<(Vec<u8>, R)>> {
+    read_record_at(dir.join(R::FILE), id)
+}
+
+fn read_record_at<R: Record>(path: PathBuf, id: R::Id) -> Result<Option<(Vec<u8>, R)>> {
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),

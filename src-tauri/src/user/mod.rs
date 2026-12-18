@@ -4,8 +4,6 @@
 #[cfg(test)]
 mod tests;
 
-use std::sync::Arc;
-
 use fermata_core::archive::{
     self, Archive, Clip, ClipId, Collection, CollectionId, ItemId, UserWork, VersionId,
 };
@@ -15,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::State;
 
-use crate::media::{Library, Opened, lock};
+use crate::media::{Library, Opened, blocking, lock};
 
 /// An item's notes, tags, favorite mark, and clips. Empty before the person's first edit.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Type)]
@@ -27,20 +25,7 @@ pub struct UserWorkDto {
     tags: Vec<String>,
     favorite: bool,
     /// In the order they were made.
-    clips: Vec<ClipDto>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct ClipDto {
-    id: ClipId,
-    name: String,
-    /// The version the clip was made on.
-    version: VersionId,
-    /// Seconds on the item's clock: broadcast time on a live item, otherwise the time of
-    /// `version`.
-    start: f64,
-    end: f64,
+    clips: Vec<Clip>,
 }
 
 /// A clip to save. Without `id`, a new clip.
@@ -69,15 +54,7 @@ impl From<&UserWork> for UserWorkDto {
             notes: work.notes.clone(),
             tags: work.tags().to_vec(),
             favorite: work.favorite,
-            clips: (work.clips().iter())
-                .map(|clip| ClipDto {
-                    id: clip.id(),
-                    name: clip.name.clone(),
-                    version: clip.version,
-                    start: clip.start,
-                    end: clip.end,
-                })
-                .collect(),
+            clips: work.clips().to_vec(),
         }
     }
 }
@@ -179,16 +156,6 @@ fn delete_collection_in(library: &Library, id: CollectionId) -> Result<(), Strin
         .delete_collection(id, &mut lock(&library.workspace))
         .map_err(|error| error.to_string())?;
     Ok(())
-}
-
-async fn blocking<T: Send + 'static>(
-    opened: State<'_, Opened>,
-    work: impl FnOnce(Arc<Library>) -> Result<T, String> + Send + 'static,
-) -> Result<T, String> {
-    let library = opened.inner().clone()?;
-    tauri::async_runtime::spawn_blocking(move || work(library))
-        .await
-        .map_err(|error| error.to_string())?
 }
 
 /// The item's notes, tags, favorite mark, and clips.

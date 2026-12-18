@@ -3,14 +3,13 @@
 mod timeline;
 
 use std::path::Path;
-use std::sync::Arc;
 
 use fermata_core::archive::{self, ItemId, Origin, Version, VersionId};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::State;
 
-use crate::media::{Library, Opened, lock};
+use crate::media::{Library, Opened, blocking, lock};
 use timeline::{BarDto, Versions};
 
 /// How a version was made, as the Archive names it.
@@ -98,16 +97,6 @@ fn trashed(trashed: &archive::Trashed) -> TrashedDto {
         at: trashed.at.to_string(),
         expires: (trashed.at.checked_add(archive::TRASH_KEPT).ok()).map(|at| at.to_string()),
     }
-}
-
-async fn blocking<T: Send + 'static>(
-    opened: State<'_, Opened>,
-    work: impl FnOnce(Arc<Library>) -> Result<T, String> + Send + 'static,
-) -> Result<T, String> {
-    let library = opened.inner().clone()?;
-    tauri::async_runtime::spawn_blocking(move || work(library))
-        .await
-        .map_err(|error| error.to_string())?
 }
 
 /// One live item's bar of broadcast time.

@@ -320,7 +320,12 @@ fn trash_until_killed(root: &Path, database: &Path, operation: &str, step: &str)
         .find(|s| format!("{s:?}") == step)
         .ok_or("unknown step")?;
     archive.interrupt_at(Some(*step));
-    match broadcast.run(operation, &mut archive, &mut workspace) {
+    stop_and_wait(broadcast.run(operation, &mut archive, &mut workspace))
+}
+
+/// Reports an operation that stopped at its interrupt, and waits for the parent's kill.
+fn stop_and_wait(result: Result) -> Result {
+    match result {
         Err(error)
             if matches!(
                 error.downcast_ref(),
@@ -334,6 +339,25 @@ fn trash_until_killed(root: &Path, database: &Path, operation: &str, step: &str)
     #[expect(clippy::disallowed_methods, reason = "waits for the parent's kill")]
     std::thread::sleep(Duration::from_secs(60));
     Err("not killed".into())
+}
+
+/// Runs `subcommand` on the Archive until it stops `operation` at `step`, then kills it.
+fn kill_at(subcommand: &str, root: &Path, database: &Path, operation: &str, step: Step) -> Result {
+    let mut writer = Command::new(current_exe()?)
+        .arg(subcommand)
+        .args([root, database])
+        .args([operation, &format!("{step:?}")])
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let mut stopped = String::new();
+    BufReader::new(writer.stdout.take().ok_or("no output")?).read_line(&mut stopped)?;
+    writer.kill()?;
+    writer.wait()?;
+    if stopped.trim() == "stopped" {
+        Ok(())
+    } else {
+        Err(format!("{operation} did not reach {step:?}").into())
+    }
 }
 
 fn trash() -> Result {
@@ -351,19 +375,7 @@ fn trash() -> Result {
             }
             drop((archive, workspace));
 
-            let mut writer = Command::new(current_exe()?)
-                .arg("trash-write")
-                .args([&root, &database])
-                .args([operation, &format!("{step:?}")])
-                .stdout(Stdio::piped())
-                .spawn()?;
-            let mut stopped = String::new();
-            BufReader::new(writer.stdout.take().ok_or("no output")?).read_line(&mut stopped)?;
-            writer.kill()?;
-            writer.wait()?;
-            if stopped.trim() != "stopped" {
-                return Err(format!("{operation} did not reach {step:?}").into());
-            }
+            kill_at("trash-write", &root, &database, operation, step)?;
             kills += 1;
 
             let mut archive = Archive::open(&root)?;
@@ -546,20 +558,7 @@ fn user_until_killed(root: &Path, database: &Path, operation: &str, step: &str) 
         .find(|s| format!("{s:?}") == step)
         .ok_or("unknown step")?;
     archive.interrupt_at(Some(*step));
-    match work.run(operation, &mut archive, &mut workspace) {
-        Err(error)
-            if matches!(
-                error.downcast_ref(),
-                Some(archive::Error::Io { source, .. }) if source.kind() == ErrorKind::Interrupted
-            ) =>
-        {
-            println!("stopped");
-        }
-        result => return result.and(Err("the operation did not stop".into())),
-    }
-    #[expect(clippy::disallowed_methods, reason = "waits for the parent's kill")]
-    std::thread::sleep(Duration::from_secs(60));
-    Err("not killed".into())
+    stop_and_wait(work.run(operation, &mut archive, &mut workspace))
 }
 
 fn user() -> Result {
@@ -571,19 +570,7 @@ fn user() -> Result {
             let database = dir.path().join("workspace.db");
             let work = Work::create(&root, &database, operation)?;
 
-            let mut writer = Command::new(current_exe()?)
-                .arg("user-write")
-                .args([&root, &database])
-                .args([operation, &format!("{step:?}")])
-                .stdout(Stdio::piped())
-                .spawn()?;
-            let mut stopped = String::new();
-            BufReader::new(writer.stdout.take().ok_or("no output")?).read_line(&mut stopped)?;
-            writer.kill()?;
-            writer.wait()?;
-            if stopped.trim() != "stopped" {
-                return Err(format!("{operation} did not reach {step:?}").into());
-            }
+            kill_at("user-write", &root, &database, operation, *step)?;
             kills += 1;
 
             let context = |error| format!("{operation} killed at {step:?}: {error}");
