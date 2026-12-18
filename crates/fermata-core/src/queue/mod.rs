@@ -426,9 +426,9 @@ pub fn cancel(workspace: &mut Workspace, item: ItemId, purpose: Purpose) -> Resu
     Ok(Some(job))
 }
 
-/// Cancels the open save of `item` for `purpose`, as [`cancel`] does. A waiting media save that
-/// [`record_instead`] turned into a recording since the caller last saw it is gone, so its
-/// recording job comes back unchanged while it is open, for the recorder to end.
+/// Cancels the open save of `item` for `purpose`, as [`cancel`] does. When the item has no media
+/// save, as after [`record_instead`] turned it into a recording, its open recording job comes back
+/// unchanged instead, for the recorder to end.
 pub fn cancel_save(
     workspace: &mut Workspace,
     item: ItemId,
@@ -522,8 +522,8 @@ pub enum Next {
 /// backs off `backoff`, which also holds back the job while it lasts. `clock` gives the time
 /// before the attempt and again after it, since an attempt can take hours.
 ///
-/// Jobs of a `held` purpose, whose runner lacks a tool, wait without spending an attempt and
-/// without waking the runner, until a call that holds nothing back.
+/// Jobs of a `held` purpose wait without spending an attempt and without waking the runner, until
+/// a call that does not hold them.
 ///
 /// `work` returns `None` to leave the job running for [`recover`] at the next launch, such as
 /// when the app quits during the attempt.

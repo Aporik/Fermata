@@ -341,8 +341,7 @@ impl Background {
                     eprintln!("queue: {error}");
                 }
             }
-            // Without ffmpeg a promotion cannot compare, so it waits for an Archive opened with
-            // ffmpeg rather than fail at every read and every resume.
+            // A promotion cannot compare without ffmpeg, so it waits for an Archive opened with it.
             let held: &[Purpose] = if library.comparator.is_none() {
                 &[Purpose::Promote]
             } else {

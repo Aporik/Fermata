@@ -443,19 +443,25 @@ impl Downloads {
 
     /// Reports the state that `job` reached after an attempt, after applying a cancel that
     /// arrived while it ran. A save that the monitor turned into a recording since then ends
-    /// that recording. A recording itself, which the monitor reports after a turn, leaves the
-    /// cancel to its media save's report.
+    /// that recording. Recordings report on the live subscribers instead.
     pub fn ended(&self, workspace: &Mutex<Workspace>, job: Job) {
-        if matches!(job.purpose, Purpose::Attachments | Purpose::Promote) {
+        if matches!(
+            job.purpose,
+            Purpose::Attachments | Purpose::Promote | Purpose::Record
+        ) {
             return;
         }
-        let cancelled =
-            job.purpose != Purpose::Record && lock(&self.slot).cancelled.remove(&job.item);
+        let cancelled = lock(&self.slot).cancelled.remove(&job.item);
         let job = if cancelled && job.state.is_open() {
-            match queue::cancel_save(&mut lock(workspace), job.item, job.purpose) {
-                Ok(Some(job)) if job.purpose == Purpose::Record => {
-                    self.recorder.finish(job.item);
-                    self.emit(job.item, DownloadStatusDto::Cancelled);
+            let mut workspace = lock(workspace);
+            match queue::cancel_save(&mut workspace, job.item, job.purpose) {
+                Ok(Some(record)) if record.purpose == Purpose::Record => {
+                    // Under the lock, so the recording is still open when told to end.
+                    self.recorder.finish(record.item);
+                    drop(workspace);
+                    if record.state == JobState::Waiting {
+                        self.emit(record.item, DownloadStatusDto::Cancelled);
+                    }
                     return;
                 }
                 Ok(Some(job)) => job,
@@ -506,7 +512,8 @@ impl Saver for LiveSaver<'_> {
     }
 }
 
-/// Runs a promotion job of `item`. Without the bundled ffmpeg it cannot compare, and fails.
+/// Runs a promotion job of `item`. The runner holds promotions while the Archive was opened
+/// without the bundled ffmpeg, so the failure here only guards that hold.
 fn promote(library: &Library, saver: &dyn Saver, item: ItemId, cancel: &Cancel) -> Outcome {
     let Some(comparator) = &library.comparator else {
         return Outcome::Failed {
@@ -697,9 +704,14 @@ pub async fn cancel_save(
             // One lock, so a running save cannot end and be reported before its cancel is noted.
             let mut workspace = lock(&library.workspace);
             for purpose in [Purpose::Media, Purpose::Chat] {
-                let job = queue::cancel(&mut workspace, item, purpose)
+                let job = queue::cancel_save(&mut workspace, item, purpose)
                     .map_err(|error| error.to_string())?;
                 match job {
+                    // The media save became this recording, which `live::cancel` ends below. One
+                    // that has begun reports its end on the live subscribers.
+                    Some(job) if job.purpose == Purpose::Record => {
+                        cancelled |= job.state == JobState::Waiting;
+                    }
                     Some(job) if job.state == JobState::Running => {
                         let mut slot = lock(&downloads.slot);
                         slot.cancelled.insert(item);
@@ -712,8 +724,7 @@ pub async fn cancel_save(
                 }
             }
         }
-        // After the media save's cancel, so a waiting save the monitor turned into a recording
-        // meanwhile is found as that recording.
+        // Also ends a recording queued apart from the media save.
         live::cancel(&library, &recorder, item)?;
         // Not through `ended`, which would take the cancel noted for a running save.
         if cancelled {

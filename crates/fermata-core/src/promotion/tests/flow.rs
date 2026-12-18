@@ -1273,18 +1273,18 @@ fn a_vod_aligned_only_in_its_first_half_keeps_both_whole() {
     );
 }
 
-#[test]
-fn a_pending_plan_overrides_a_representative_named_outside_the_app() {
-    let whole = [Take(0.0, 320.0)];
-    let mut fixture = Fixture::new(&whole);
-    fixture.later(Stage::Vod, &[LEAD, Take(0.0, 320.0)], VOD);
+/// Saves a VOD of `vod` beside the whole recording and an imported copy that no comparison
+/// reads, runs the check until the first record write stops it, then names the import the
+/// representative in `item.json` outside the app.
+fn named_outside_the_app_after_the_check(vod: &[Piece]) -> Fixture {
+    let mut fixture = Fixture::new(&[Take(0.0, 320.0)]);
+    fixture.later(Stage::Vod, vod, VOD);
     let _ = fixture.see(Watch::Processed, false, fixture.after(5));
     let saver = FakeSaver(&fixture);
     assert_eq!(
         saver.save(fixture.item, Stage::Vod, &Cancel::default()),
         Ok(true)
     );
-    // An imported copy that no comparison reads.
     let imported = {
         let mut archive = lock(&fixture.archive);
         let staged = archive
@@ -1302,14 +1302,11 @@ fn a_pending_plan_overrides_a_representative_named_outside_the_app() {
             .unwrap();
         staged.version().id
     };
-    // The check decides to cover the recording, and the run stops before the record changes.
     lock(&fixture.archive).interrupt_at(Some(Step::RecordWritten));
     assert!(matches!(fixture.run(), queue::Outcome::Failed { .. }));
     lock(&fixture.archive).interrupt_at(None);
-    assert!(fixture.progress().pending.is_some());
     assert!(fixture.trashed().is_empty());
-
-    // The person names the import the representative in `item.json` outside the app.
+    assert_eq!(fixture.representative(), Origin::Recording);
     let path = lock(&fixture.archive)
         .item_folder(fixture.item)
         .unwrap()
@@ -1317,8 +1314,13 @@ fn a_pending_plan_overrides_a_representative_named_outside_the_app() {
     let mut record: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     record["representative"] = serde_json::Value::String(imported.to_string());
     fs::write(&path, serde_json::to_vec_pretty(&record).unwrap()).unwrap();
+    fixture
+}
 
-    // The plan wins: the VOD it proved becomes the representative.
+#[test]
+fn a_plan_that_discards_overrides_a_representative_named_outside_the_app() {
+    let fixture = named_outside_the_app_after_the_check(&[LEAD, Take(0.0, 320.0)]);
+    assert!(fixture.progress().pending.is_some());
     assert_eq!(fixture.run(), queue::Outcome::Done);
     assert_eq!(fixture.representative(), Origin::Vod);
     assert_eq!(fixture.origins(), [Origin::Import, Origin::Vod]);
@@ -1328,4 +1330,18 @@ fn a_pending_plan_overrides_a_representative_named_outside_the_app() {
     );
     assert_eq!(fixture.settled(), SettleReason::VodCompared);
     fixture.assert_nothing_lost();
+}
+
+#[test]
+fn a_plan_that_keeps_both_whole_leaves_a_representative_named_outside_the_app() {
+    let fixture = named_outside_the_app_after_the_check(&[Other(&[(Talk(9), 320.0)])]);
+    assert_eq!(fixture.run(), queue::Outcome::Done);
+    assert_eq!(fixture.progress().checks[0].verdict, Verdict::Uncertain);
+    assert_eq!(fixture.representative(), Origin::Import);
+    assert_eq!(
+        fixture.origins(),
+        [Origin::Import, Origin::Recording, Origin::Vod]
+    );
+    assert!(fixture.trashed().is_empty());
+    assert_eq!(fixture.settled(), SettleReason::VodCompared);
 }
