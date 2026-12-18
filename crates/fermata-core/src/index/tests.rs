@@ -166,6 +166,8 @@ fn a_schema_7_workspace_reads_its_jobs_as_starting_anonymous() {
     let old = Connection::open(&path).unwrap();
     old.execute_batch(
         "UPDATE jobs SET record = json_remove(record, '$.context', '$.sign_in');
+         DROP TABLE user_work;
+         DROP TABLE collections;
          PRAGMA user_version = 7;",
     )
     .unwrap();
