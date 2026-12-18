@@ -123,6 +123,7 @@ export function LibraryScreen(props: { source: LibrarySource }) {
               query={text()}
               onOpen={open}
               onReveal={reveal}
+              thumbnailUrl={(item) => props.source.thumbnailUrl(item)}
             />
           </Loading>
         </Errored>
@@ -140,6 +141,7 @@ function SearchResults(props: {
   query: string;
   onOpen: (id: ItemId) => void;
   onReveal: (id: ItemId) => void;
+  thumbnailUrl: (item: LibraryItem) => string | undefined;
 }) {
   const searched = () => props.query !== "";
   const itemTotal = () => props.results.counts[props.filter];
@@ -177,6 +179,7 @@ function SearchResults(props: {
           onShowAll={() => props.onFilterChange("all")}
           onOpen={props.onOpen}
           onReveal={props.onReveal}
+          thumbnailUrl={props.thumbnailUrl}
         />
       </TabsPanel>
       <TabsPanel value="posts">
@@ -207,6 +210,7 @@ function ItemResults(props: {
   onShowAll: () => void;
   onOpen: (id: ItemId) => void;
   onReveal: (id: ItemId) => void;
+  thumbnailUrl: (item: LibraryItem) => string | undefined;
 }) {
   const total = () => props.results.counts[props.filter];
   const empty = () => !props.searched && props.results.counts.all === 0;
@@ -251,6 +255,7 @@ function ItemResults(props: {
               query={props.query}
               onOpen={props.onOpen}
               onReveal={props.onReveal}
+              thumbnailUrl={props.thumbnailUrl}
             />
           )}
         </For>
@@ -264,6 +269,7 @@ function ItemRow(props: {
   query: string;
   onOpen: (id: ItemId) => void;
   onReveal: (id: ItemId) => void;
+  thumbnailUrl: (item: LibraryItem) => string | undefined;
 }) {
   const playable = () => props.item.media === "saved";
   const status = () => (props.item.media === "metadataOnly" ? undefined : props.item.media);
@@ -290,6 +296,7 @@ function ItemRow(props: {
     <ResultRow
       title={<Marked text={props.item.title} needle={props.query} />}
       onOpen={playable() ? () => props.onOpen(props.item.id) : undefined}
+      image={props.thumbnailUrl(props.item)}
       status={status()}
       badge={
         props.item.durationSeconds === null ? undefined : formatClock(props.item.durationSeconds)
