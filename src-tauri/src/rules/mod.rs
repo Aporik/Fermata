@@ -364,7 +364,7 @@ pub async fn start_batch(
     blocking(move || {
         let mut condition: Condition = condition.into();
         normalize(&mut condition)?;
-        if condition.playlists.is_empty() {
+        if condition.takes_items() {
             list_members(&library, &signed_in, channel, &condition);
         } else {
             for id in &condition.playlists {

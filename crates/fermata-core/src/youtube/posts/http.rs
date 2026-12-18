@@ -1,9 +1,8 @@
 //! Fetches post images at original size (`=s0`).
 
-use std::time::Duration;
-
 use ureq::Agent;
-use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+
+use crate::youtube::http::no_redirect_agent;
 
 /// Maximum size of one post image (32 MiB).
 const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
@@ -51,17 +50,10 @@ impl Default for HttpImages {
 
 impl HttpImages {
     pub fn with_allowed_prefixes(allowed: Vec<String>) -> Self {
-        let tls = TlsConfig::builder()
-            .provider(TlsProvider::NativeTls)
-            .root_certs(RootCerts::PlatformVerifier)
-            .build();
-        let agent = Agent::config_builder()
-            .tls_config(tls)
-            .timeout_global(Some(Duration::from_secs(30)))
-            .max_redirects(0)
-            .build()
-            .into();
-        Self { agent, allowed }
+        Self {
+            agent: no_redirect_agent(),
+            allowed,
+        }
     }
 
     pub fn fetch_bytes(&self, url: &str) -> Result<Vec<u8>, ImageError> {

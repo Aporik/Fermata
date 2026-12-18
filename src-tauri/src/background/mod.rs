@@ -8,6 +8,7 @@
 
 mod notice;
 mod playlists;
+mod posts;
 
 use std::mem;
 use std::path::PathBuf;
@@ -16,18 +17,13 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use fermata_core::archive::SourceId;
 use fermata_core::diagnostics::{App, Event, Promotion, Run, StepOutcome};
 use fermata_core::monitor::{Mode, Monitor};
 use fermata_core::promotion;
 use fermata_core::queue::{self, Outcome, Purpose};
-use fermata_core::youtube::catalog::members::{SignedBrowse, SignedIn};
-use fermata_core::youtube::catalog::{Http, Request, Transport};
+use fermata_core::youtube::catalog::Http;
+use fermata_core::youtube::catalog::members::SignedIn;
 use fermata_core::youtube::download::FailureReason;
-use fermata_core::youtube::posts::collect::{
-    BrowseRequest, ImageJobNext, PageScan, run_next_image_job,
-};
-use fermata_core::youtube::posts::http::HttpImages;
 use fermata_core::youtube::{Backoff, Pacer};
 use jiff::{SignedDuration, Timestamp};
 use tauri::{AppHandle, Manager, State};
@@ -66,18 +62,13 @@ pub struct Background {
     recorder: std::sync::OnceLock<std::sync::Weak<Recorder>>,
 }
 
-enum PostWork {
-    Ran,
-    Wait(Option<Timestamp>),
-}
-
-fn combine_wake(first: Option<Timestamp>, post: PostWork) -> Option<Timestamp> {
+fn combine_wake(first: Option<Timestamp>, post: posts::Work) -> Option<Option<Timestamp>> {
     match post {
-        PostWork::Ran => None,
-        PostWork::Wait(second) => match (first, second) {
+        posts::Work::Ran => None,
+        posts::Work::Wait(second) => Some(match (first, second) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
-        },
+        }),
     }
 }
 
@@ -118,15 +109,16 @@ impl Background {
         let saves = downloads.clone();
         thread::spawn(move || followers.follow(&active, &saves));
         let monitor = background.clone();
+        let monitor_runtime = runtime.clone();
         let queued = downloads.clone();
         let handle = app.clone();
-        thread::spawn(move || monitor.poll(&handle, &runtime, &queued, &signed_in));
+        thread::spawn(move || monitor.poll(&handle, &monitor_runtime, &queued, &signed_in));
         let yt_dlp = app.state::<Arc<YtDlp>>().inner().clone();
         let account = app.state::<Arc<Account>>().inner().clone();
         let signed_in = app.state::<Arc<SignedIn>>().inner().clone();
         let jobs = background.clone();
         *lock(&background.jobs) = Some(thread::spawn(move || {
-            jobs.run_jobs(&downloads, &yt_dlp, &account, &signed_in)
+            jobs.run_jobs(&runtime, &downloads, &yt_dlp, &account, &signed_in)
         }));
         let recorder = app.state::<Arc<Recorder>>().inner().clone();
         recorder.start(app, &background, library);
@@ -337,6 +329,7 @@ impl Background {
     /// ffmpeg. Saves sent with the account's cookies share `signed_in`'s backoff.
     fn run_jobs(
         &self,
+        runtime: &Arc<ChannelRuntime>,
         downloads: &Arc<Downloads>,
         yt_dlp: &Arc<YtDlp>,
         account: &Arc<Account>,
@@ -346,9 +339,7 @@ impl Background {
         let mut tool: Option<PathBuf> = resolved();
         let mut session = None;
         let mut swept: Option<Timestamp> = None;
-        let mut post_images = HttpImages::default();
-        let mut posts_http = Http::default();
-        let mut one_time_posts: Option<(SourceId, bool, PageScan)> = None;
+        let mut posts = posts::Runner::default();
         while !self.is_stopping() {
             let (state, generation) = self.snapshot();
             let library = state.library.clone();
@@ -446,29 +437,14 @@ impl Background {
                     downloads.ended(&library.workspace, job);
                 }
                 Ok(queue::Next::Abandoned(_)) => {}
-                Ok(queue::Next::At(at)) => {
-                    let post_wake = self.step_post_work(
-                        &library,
-                        signed_in,
-                        &mut post_images,
-                        &mut posts_http,
-                        &mut one_time_posts,
-                    );
-                    if let Some(wake) = combine_wake(Some(at), post_wake) {
-                        self.wait(generation, Some(wake));
-                    }
-                }
-                Ok(queue::Next::Idle) => {
-                    let post_wake = self.step_post_work(
-                        &library,
-                        signed_in,
-                        &mut post_images,
-                        &mut posts_http,
-                        &mut one_time_posts,
-                    );
-                    match post_wake {
-                        PostWork::Ran => {}
-                        PostWork::Wait(until) => self.wait(generation, until),
+                Ok(next @ (queue::Next::At(_) | queue::Next::Idle)) => {
+                    let at = match next {
+                        queue::Next::At(at) => Some(at),
+                        _ => None,
+                    };
+                    let post_work = posts.step(self, &library, runtime, signed_in);
+                    if let Some(wake) = combine_wake(at, post_work) {
+                        self.wait(generation, wake);
                     }
                 }
                 Err(error) => {
@@ -477,175 +453,6 @@ impl Background {
                 }
             }
         }
-    }
-
-    /// Runs one pending post-image retry or one page of a one-time Posts batch (from `start_batch`
-    /// with `Kind::Posts`), respecting the InnerTube pacer and anonymous/signed-in backoffs.
-    fn step_post_work(
-        &self,
-        library: &Library,
-        signed_in: &SignedIn,
-        images: &mut HttpImages,
-        http: &mut Http,
-        one_time: &mut Option<(SourceId, bool, PageScan)>,
-    ) -> PostWork {
-        match run_next_image_job(
-            &library.archive,
-            &library.workspace,
-            &self.backoff,
-            images,
-            Timestamp::now,
-        ) {
-            Ok(ImageJobNext::Ran(_)) => return PostWork::Ran,
-            Ok(ImageJobNext::At(at)) => {
-                return match self.step_one_time_posts(library, signed_in, images, http, one_time) {
-                    PostWork::Ran => PostWork::Ran,
-                    PostWork::Wait(other) => PostWork::Wait(Some(other.map_or(at, |o| o.min(at)))),
-                };
-            }
-            Ok(ImageJobNext::Idle) => {}
-            Err(error) => eprintln!("post_images: {error}"),
-        }
-        self.step_one_time_posts(library, signed_in, images, http, one_time)
-    }
-
-    fn step_one_time_posts(
-        &self,
-        library: &Library,
-        signed_in: &SignedIn,
-        images: &mut HttpImages,
-        http: &mut Http,
-        active: &mut Option<(SourceId, bool, PageScan)>,
-    ) -> PostWork {
-        let now = Timestamp::now();
-        if active.is_none() {
-            let pending = match lock(&library.workspace).pending_posts_one_time() {
-                Ok(pending) => pending,
-                Err(error) => {
-                    eprintln!("posts_batch: {error}");
-                    return PostWork::Wait(Some(now + RETRY));
-                }
-            };
-            for source in pending {
-                let owner = lock(&library.archive).catalog().channel_by_source(&source);
-                if let Some(owner) = owner {
-                    *active = Some((source.clone(), false, PageScan::all_pages(owner, source)));
-                    break;
-                }
-                let _ = lock(&library.workspace).clear_posts_one_time(&source);
-            }
-        }
-        let Some((source, is_signed, mut scan)) = active.take() else {
-            return PostWork::Wait(None);
-        };
-        if !is_signed && let Some(until) = lock(&self.backoff).until(now) {
-            *active = Some((source, is_signed, scan));
-            return PostWork::Wait(Some(until));
-        }
-        if is_signed && !signed_in.ready(now) {
-            // Signed out or backed off: finish this one-time batch cleanly if signed out, or wait.
-            if let Some(until) = signed_in.until(now) {
-                *active = Some((source, is_signed, scan));
-                return PostWork::Wait(Some(until));
-            }
-            let _ = lock(&library.workspace).clear_posts_one_time(&source);
-            return PostWork::Ran;
-        }
-        let Some(next_req) = scan.next_request() else {
-            let _ = lock(&library.workspace).clear_posts_one_time(&source);
-            return PostWork::Ran;
-        };
-        if !self.pacer.take(&Timestamp::now, &|| self.is_stopping()) {
-            *active = Some((source, is_signed, scan));
-            return PostWork::Wait(None);
-        }
-        let now = Timestamp::now();
-        let body = if is_signed {
-            let mut sent = 0;
-            match signed_in.send_browse(next_req.body(), now, &mut sent) {
-                SignedBrowse::Ok(body) => body,
-                SignedBrowse::SignedOut | SignedBrowse::NotFound => {
-                    let _ = lock(&library.workspace).clear_posts_one_time(&source);
-                    return PostWork::Ran;
-                }
-                SignedBrowse::Stopped(_) => {
-                    *active = Some((source, is_signed, scan));
-                    return PostWork::Wait(signed_in.until(Timestamp::now()));
-                }
-                SignedBrowse::Failed(error) => {
-                    eprintln!("posts_batch: {error}");
-                    let _ = lock(&library.workspace).clear_posts_one_time(&source);
-                    return PostWork::Ran;
-                }
-            }
-        } else {
-            let request = match &next_req {
-                BrowseRequest::First { channel } => Request::PostsFirst {
-                    channel: channel.clone(),
-                },
-                BrowseRequest::Next { token } => Request::PostsNext {
-                    token: token.clone(),
-                },
-            };
-            match http.send(&request) {
-                Ok(body) => {
-                    lock(&self.backoff).succeeded(now);
-                    body
-                }
-                Err(error) if error.is::<fermata_core::youtube::catalog::Throttled>() => {
-                    let until = lock(&self.backoff).throttled(Timestamp::now());
-                    *active = Some((source, is_signed, scan));
-                    return PostWork::Wait(Some(until));
-                }
-                Err(error) => {
-                    eprintln!("posts_batch: {error}");
-                    let _ = lock(&library.workspace).clear_posts_one_time(&source);
-                    return PostWork::Ran;
-                }
-            }
-        };
-        self.requests.fetch_add(1, Ordering::Relaxed);
-        let outcome = scan.apply_page(
-            &body,
-            now,
-            images,
-            &library.archive,
-            &library.workspace,
-            &self.backoff,
-            &|| self.is_stopping(),
-        );
-        match outcome {
-            Ok(outcome) if outcome.has_more && !self.is_stopping() => {
-                *active = Some((source, is_signed, scan));
-            }
-            Ok(_) => {
-                if !is_signed {
-                    let has_members = lock(&library.workspace)
-                        .source_has_members_feed(&source)
-                        .unwrap_or(false);
-                    if has_members
-                        && signed_in.ready(Timestamp::now())
-                        && let Some(owner) =
-                            lock(&library.archive).catalog().channel_by_source(&source)
-                    {
-                        *active = Some((source.clone(), true, PageScan::all_pages(owner, source)));
-                        return PostWork::Ran;
-                    }
-                }
-                let _ = lock(&library.workspace).clear_posts_one_time(&source);
-            }
-            Err(fermata_core::youtube::posts::collect::CollectError::Archive(
-                fermata_core::archive::Error::Disconnected(_),
-            )) => {
-                *active = Some((source, is_signed, scan));
-                return PostWork::Wait(Some(Timestamp::now() + RECONNECT));
-            }
-            Err(error) => {
-                eprintln!("posts_batch: {error}");
-                let _ = lock(&library.workspace).clear_posts_one_time(&source);
-            }
-        }
-        PostWork::Ran
     }
 
     fn set_automation(&self, on: bool) -> Result<(), String> {

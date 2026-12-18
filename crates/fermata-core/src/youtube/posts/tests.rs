@@ -544,3 +544,17 @@ fn unknown_content_alone_is_no_edit() {
         &quiz("otherRenderer", "10 votes")
     ));
 }
+
+#[test]
+fn external_url_with_redirect_in_query_is_not_unwrapped() {
+    let url = "https://example.org/page?ref=youtube.com/redirect?q=https%3A%2F%2Fevil.example";
+    let post = json!({"backstagePostRenderer": {
+        "postId": "p-redir",
+        "contentText": {"runs": [{
+            "text": "link",
+            "navigationEndpoint": {"urlEndpoint": {"url": url}}
+        }]}
+    }});
+    let page = first(&tab("/@c/posts", json!([post])), seen()).unwrap();
+    assert_eq!(page.posts[0].body[0].url.as_deref(), Some(url));
+}

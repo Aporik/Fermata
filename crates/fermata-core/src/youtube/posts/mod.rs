@@ -11,7 +11,9 @@ use crate::archive::{Published, TimeUnit};
 pub mod collect;
 #[cfg(test)]
 mod collect_tests;
+mod convert;
 pub mod http;
+pub mod images;
 #[cfg(test)]
 mod tests;
 
@@ -322,7 +324,15 @@ fn channel(browse_id: &str) -> Option<String> {
 
 /// Reduces a `youtube.com/redirect` link to its `q` destination and drops anything not http or https.
 fn destination(url: &str) -> Option<String> {
-    let url = if url.contains("youtube.com/redirect?") {
+    let is_redirect = [
+        "https://www.youtube.com/redirect?",
+        "https://youtube.com/redirect?",
+        "http://www.youtube.com/redirect?",
+        "http://youtube.com/redirect?",
+    ]
+    .iter()
+    .any(|prefix| url.starts_with(prefix));
+    let url = if is_redirect {
         let query = url.split_once('?')?.1;
         let q = query.split('&').find_map(|pair| pair.strip_prefix("q="))?;
         percent_decode(q)?

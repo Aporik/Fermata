@@ -94,6 +94,12 @@ impl Condition {
         self.playlists.is_empty() && self.kinds.contains(&Kind::Posts)
     }
 
+    /// Whether this condition can match any video, Short, or live item on a channel.
+    pub fn takes_items(&self) -> bool {
+        self.playlists.is_empty()
+            && (self.kinds.is_empty() || self.kinds.iter().any(|kind| kind.is_item()))
+    }
+
     /// Whether this condition covers `source`.
     pub fn takes_source(&self, source: &SourceId) -> bool {
         self.sources
@@ -104,24 +110,21 @@ impl Condition {
     /// Whether `item` meets this condition. `listed` holds each linked source and tab whose
     /// listing contains it.
     pub fn check(&self, item: &Item, listed: &[(&SourceId, Tab)]) -> Match {
-        let has_item_kinds = self.kinds.iter().any(|kind| kind.is_item());
-        if !self.playlists.is_empty()
-            || (!self.kinds.is_empty() && !has_item_kinds)
-            || !self.takes_title(&item.title)
-        {
+        if !self.takes_items() || !self.takes_title(&item.title) {
             return Match::No;
         }
         if self.sources.as_ref().is_some_and(Vec::is_empty) {
             return Match::No;
         }
-        if self.sources.is_none() && !has_item_kinds {
+        if self.sources.is_none() && self.kinds.is_empty() {
             return Match::Yes;
         }
         if listed.is_empty() {
             return Match::Unknown;
         }
         let takes = |(source, tab): &(&SourceId, Tab)| {
-            self.takes_source(source) && (!has_item_kinds || self.kinds.contains(&Kind::from(*tab)))
+            self.takes_source(source)
+                && (self.kinds.is_empty() || self.kinds.contains(&Kind::from(*tab)))
         };
         if listed.iter().any(takes) {
             Match::Yes

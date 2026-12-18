@@ -197,16 +197,73 @@ pub enum Outcome {
 }
 
 #[derive(Clone, Debug)]
-struct PostsWatch {
-    has_members_feed: bool,
+struct PostsCadence {
     last_full: Option<Timestamp>,
     last_poll: Option<Timestamp>,
-    last_members_full: Option<Timestamp>,
-    last_members_poll: Option<Timestamp>,
-    poll: Timestamp,
     full: Timestamp,
-    members_poll: Timestamp,
-    members_full: Timestamp,
+    poll: Timestamp,
+}
+
+impl PostsCadence {
+    fn new(
+        source: &SourceId,
+        full_at: Option<Timestamp>,
+        poll_at: Option<Timestamp>,
+        now: Timestamp,
+    ) -> Self {
+        let full = full_at.map_or(now, |at| at + POSTS_FULL_EVERY);
+        let poll = match (full_at, poll_at.max(full_at)) {
+            (None, _) => slot_after(source, POSTS_EVERY, now),
+            (Some(_), Some(at)) => slot_after(source, POSTS_EVERY, at),
+            (Some(_), None) => now,
+        };
+        Self {
+            last_full: full_at,
+            last_poll: poll_at,
+            full,
+            poll,
+        }
+    }
+
+    fn sync(
+        &mut self,
+        source: &SourceId,
+        full_at: Option<Timestamp>,
+        poll_at: Option<Timestamp>,
+        now: Timestamp,
+    ) {
+        if self.last_full != full_at {
+            self.last_full = full_at;
+            self.full = full_at.map_or(now, |at| at + POSTS_FULL_EVERY);
+        }
+        if self.last_poll != poll_at {
+            self.last_poll = poll_at;
+            if let Some(at) = poll_at.max(full_at) {
+                self.poll = slot_after(source, POSTS_EVERY, at);
+            }
+        }
+    }
+
+    fn finished_poll(&mut self, source: &SourceId, now: Timestamp) {
+        self.poll = slot_after(source, POSTS_EVERY, now);
+    }
+
+    fn finished_sweep(&mut self, source: &SourceId, outcome: Outcome, now: Timestamp) {
+        match outcome {
+            Outcome::Done => {
+                self.full = now + POSTS_FULL_EVERY;
+                self.poll = slot_after(source, POSTS_EVERY, now);
+            }
+            _ => self.full = now + SWEEP_RETRY,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct PostsWatch {
+    has_members_feed: bool,
+    anonymous: PostsCadence,
+    members: PostsCadence,
 }
 
 #[derive(Clone, Debug)]
@@ -340,60 +397,29 @@ impl Schedule {
             self.signed_sweeps.retain(|queued| queued != source);
             return;
         }
-        let full = state.full_at.map_or(now, |at| at + POSTS_FULL_EVERY);
-        let poll_base = state.poll_at.max(state.full_at);
-        let members_full = state
-            .members_full_at
-            .map_or(now, |at| at + POSTS_FULL_EVERY);
-        let members_poll_base = state.members_poll_at.max(state.members_full_at);
         if let Some(posts) = &mut watch.posts {
             if posts.has_members_feed && !has_members_feed {
                 self.signed_sweeps.retain(|queued| queued != source);
             }
             posts.has_members_feed = has_members_feed;
-            if posts.last_full != state.full_at {
-                posts.last_full = state.full_at;
-                posts.full = full;
-            }
-            if posts.last_poll != state.poll_at {
-                posts.last_poll = state.poll_at;
-                if let Some(at) = poll_base {
-                    posts.poll = at + POSTS_EVERY;
-                }
-            }
-            if posts.last_members_full != state.members_full_at {
-                posts.last_members_full = state.members_full_at;
-                posts.members_full = members_full;
-            }
-            if posts.last_members_poll != state.members_poll_at {
-                posts.last_members_poll = state.members_poll_at;
-                if let Some(at) = members_poll_base {
-                    posts.members_poll = at + POSTS_EVERY;
-                }
-            }
+            posts
+                .anonymous
+                .sync(source, state.full_at, state.poll_at, now);
+            posts
+                .members
+                .sync(source, state.members_full_at, state.members_poll_at, now);
             return;
         }
-        let poll = if state.full_at.is_none() {
-            slot_after(source, POSTS_EVERY, now)
-        } else {
-            poll_base.map_or(now, |at| at + POSTS_EVERY)
-        };
-        let members_poll = if state.members_full_at.is_none() {
-            slot_after(source, POSTS_EVERY, now)
-        } else {
-            members_poll_base.map_or(now, |at| at + POSTS_EVERY)
-        };
         watch.posts = Some(PostsWatch {
             has_members_feed,
-            last_full: state.full_at,
-            last_poll: state.poll_at,
-            last_members_full: state.members_full_at,
-            last_members_poll: state.members_poll_at,
-            poll,
-            full,
-            members_poll,
-            members_full,
+            anonymous: PostsCadence::new(source, state.full_at, state.poll_at, now),
+            members: PostsCadence::new(source, state.members_full_at, state.members_poll_at, now),
         });
+    }
+
+    /// Drops queued signed-in Posts sweeps when no account is signed in.
+    pub fn clear_signed_posts_sweeps(&mut self) {
+        self.signed_sweeps.clear();
     }
 
     /// Stops watching every source not in `sources`.
@@ -450,7 +476,6 @@ impl Schedule {
         }
         if blocked.signed_in {
             self.listings.clear();
-            self.signed_sweeps.clear();
         }
         self.start_due_sweeps(now, !blocked.signed_in);
         let feeds_at = self.feed_ready.max(blocked.rss);
@@ -501,10 +526,13 @@ impl Schedule {
                     })
                 })
                 .or_else(|| {
-                    self.signed_sweeps.front().map(|source| Task::Sweep {
-                        source: source.clone(),
-                        sweep: Sweep::PostsMembers,
-                    })
+                    (!blocked.signed_in)
+                        .then(|| self.signed_sweeps.front())
+                        .flatten()
+                        .map(|source| Task::Sweep {
+                            source: source.clone(),
+                            sweep: Sweep::PostsMembers,
+                        })
                 })
                 .or_else(|| {
                     (!blocked.signed_in)
@@ -538,8 +566,8 @@ impl Schedule {
             .values()
             .flat_map(|watch| {
                 let live = watch.live_tab.then_some(watch.live);
-                let posts_poll = watch.posts.as_ref().map(|p| p.poll);
-                let posts_full = watch.posts.as_ref().map(|p| p.full);
+                let posts_poll = watch.posts.as_ref().map(|p| p.anonymous.poll);
+                let posts_full = watch.posts.as_ref().map(|p| p.anonymous.full);
                 [
                     live,
                     Some(watch.recent),
@@ -558,7 +586,7 @@ impl Schedule {
                 self.watches
                     .values()
                     .filter_map(|watch| watch.posts.as_ref().filter(|p| p.has_members_feed))
-                    .flat_map(|p| [p.members_poll, p.members_full])
+                    .flat_map(|p| [p.members.poll, p.members.full])
                     .chain((!self.listings.is_empty()).then_some(now))
                     .chain((!self.signed_sweeps.is_empty()).then_some(now))
                     .min()
@@ -616,12 +644,12 @@ impl Schedule {
             .iter()
             .filter_map(|(source, watch)| {
                 let posts = watch.posts.as_ref()?;
-                (posts.poll <= now
+                (posts.anonymous.poll <= now
                     && !self
                         .sweeps
                         .iter()
                         .any(|(queued, sweep)| queued == source && *sweep == Sweep::Posts))
-                .then_some((posts.poll, source))
+                .then_some((posts.anonymous.poll, source))
             })
             .min_by_key(|(at, _)| *at)
             .map(|(_, source)| source.clone())
@@ -634,9 +662,9 @@ impl Schedule {
             .filter_map(|(source, watch)| {
                 let posts = watch.posts.as_ref()?;
                 (posts.has_members_feed
-                    && posts.members_poll <= now
+                    && posts.members.poll <= now
                     && !self.signed_sweeps.contains(source))
-                .then_some((posts.members_poll, source))
+                .then_some((posts.members.poll, source))
             })
             .min_by_key(|(at, _)| *at)
             .map(|(_, source)| source.clone())
@@ -660,7 +688,7 @@ impl Schedule {
                 }
             }
             if let Some(posts) = &mut watch.posts {
-                if posts.full <= now
+                if posts.anonymous.full <= now
                     && !self
                         .sweeps
                         .iter()
@@ -670,7 +698,7 @@ impl Schedule {
                 }
                 if signed_in
                     && posts.has_members_feed
-                    && posts.members_full <= now
+                    && posts.members.full <= now
                     && !self.signed_sweeps.contains(source)
                 {
                     self.signed_sweeps.push_back(source.clone());
@@ -688,8 +716,8 @@ impl Schedule {
                     Poll::Live => watch.live,
                     Poll::Feed(Feed::Uploads) => watch.feed,
                     Poll::Feed(Feed::Members) => watch.members,
-                    Poll::Posts => watch.posts.as_ref().map_or(now, |p| p.poll),
-                    Poll::PostsMembers => watch.posts.as_ref().map_or(now, |p| p.members_poll),
+                    Poll::Posts => watch.posts.as_ref().map_or(now, |p| p.anonymous.poll),
+                    Poll::PostsMembers => watch.posts.as_ref().map_or(now, |p| p.members.poll),
                 })
             }
             Task::Sweep { .. } | Task::Members { .. } => self.sweep_waits.unwrap_or(now),
@@ -728,7 +756,7 @@ impl Schedule {
                         } else if outcome != Outcome::Throttled
                             && let Some(posts) = &mut watch.posts
                         {
-                            posts.poll = slot_after(source, POSTS_EVERY, now);
+                            posts.anonymous.finished_poll(source, now);
                         }
                     }
                     Poll::PostsMembers => {
@@ -737,7 +765,7 @@ impl Schedule {
                         } else if outcome != Outcome::Throttled
                             && let Some(posts) = &mut watch.posts
                         {
-                            posts.members_poll = slot_after(source, POSTS_EVERY, now);
+                            posts.members.finished_poll(source, now);
                         }
                     }
                 }
@@ -754,13 +782,10 @@ impl Schedule {
             }
             Task::Sweep { source, sweep } => {
                 self.sweep_waits = None;
-                if *sweep == Sweep::PostsMembers {
-                    match outcome {
+                match sweep {
+                    Sweep::PostsMembers => match outcome {
                         Outcome::Busy => self.ready = Some(now + self.mode.spacing()),
-                        Outcome::More => {}
-                        Outcome::Throttled => {
-                            self.signed_sweeps.retain(|queued| queued != source);
-                        }
+                        Outcome::More | Outcome::Throttled => {}
                         _ => {
                             self.signed_sweeps.retain(|queued| queued != source);
                             if let Some(posts) = self
@@ -768,45 +793,44 @@ impl Schedule {
                                 .get_mut(source)
                                 .and_then(|watch| watch.posts.as_mut())
                             {
-                                match outcome {
-                                    Outcome::Done => {
-                                        posts.members_full = now + POSTS_FULL_EVERY;
-                                        posts.members_poll = slot_after(source, POSTS_EVERY, now);
-                                    }
-                                    _ => posts.members_full = now + SWEEP_RETRY,
-                                }
+                                posts.members.finished_sweep(source, outcome, now);
                             }
                         }
-                    }
-                    return;
-                }
-                if matches!(outcome, Outcome::More | Outcome::Throttled) {
-                    return;
-                }
-                self.sweeps
-                    .retain(|queued| queued != &(source.clone(), *sweep));
-                if (outcome, *sweep) == (Outcome::Done, Sweep::Full) {
-                    self.list_members(source);
-                }
-                let Some(watch) = self.watches.get_mut(source) else {
-                    return;
-                };
-                match (outcome, sweep) {
-                    (Outcome::Done, Sweep::Posts) => {
-                        if let Some(posts) = &mut watch.posts {
-                            posts.full = now + POSTS_FULL_EVERY;
-                            posts.poll = slot_after(source, POSTS_EVERY, now);
+                    },
+                    Sweep::Posts => match outcome {
+                        Outcome::Busy => self.ready = Some(now + self.mode.spacing()),
+                        Outcome::More | Outcome::Throttled => {}
+                        _ => {
+                            self.sweeps
+                                .retain(|queued| queued != &(source.clone(), Sweep::Posts));
+                            if let Some(posts) = self
+                                .watches
+                                .get_mut(source)
+                                .and_then(|watch| watch.posts.as_mut())
+                            {
+                                posts.anonymous.finished_sweep(source, outcome, now);
+                            }
+                        }
+                    },
+                    Sweep::Full | Sweep::Recent => {
+                        if matches!(outcome, Outcome::More | Outcome::Throttled) {
+                            return;
+                        }
+                        self.sweeps
+                            .retain(|queued| queued != &(source.clone(), *sweep));
+                        if (outcome, *sweep) == (Outcome::Done, Sweep::Full) {
+                            self.list_members(source);
+                        }
+                        let Some(watch) = self.watches.get_mut(source) else {
+                            return;
+                        };
+                        match (outcome, sweep) {
+                            (Outcome::Done, _) => watch.recent = now + RECENT_EVERY,
+                            (_, Sweep::Full) => watch.full = now + SWEEP_RETRY,
+                            (_, Sweep::Recent) => watch.recent = now + SWEEP_RETRY,
+                            (_, Sweep::Posts | Sweep::PostsMembers) => {}
                         }
                     }
-                    (_, Sweep::Posts) => {
-                        if let Some(posts) = &mut watch.posts {
-                            posts.full = now + SWEEP_RETRY;
-                        }
-                    }
-                    (Outcome::Done, _) => watch.recent = now + RECENT_EVERY,
-                    (_, Sweep::Full) => watch.full = now + SWEEP_RETRY,
-                    (_, Sweep::Recent) => watch.recent = now + SWEEP_RETRY,
-                    (_, Sweep::PostsMembers) => unreachable!("handled above"),
                 }
             }
             // Promotion decides when to read it again.

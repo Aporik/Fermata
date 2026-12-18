@@ -484,6 +484,9 @@ impl FetchedStep {
         let (tab, mut prefix, mut seen_tokens) = match state {
             State::Rss(feed) => {
                 let mut page = target.save(&listing.observations, false, archive, workspace)?;
+                if feed == Feed::Members && feed_error.is_none() {
+                    workspace.set_source_members_feed(&target.source, !absent)?;
+                }
                 page.feed_error = feed_error;
                 page.feed = Some(feed);
                 page.absent = absent;

@@ -229,8 +229,8 @@ impl Workspace {
         rows.map(|row| row?).collect()
     }
 
-    /// Inserts a fresh waiting image job if none exists for `(post, url_base)`, never resetting an
-    /// existing job's budget.
+    /// Inserts a fresh waiting image job if none exists (or re-opens a previously `Done` row
+    /// when a removed image URL is re-added), never resetting an active or ended budget.
     pub fn ensure_post_image_job(
         &mut self,
         post: PostId,
@@ -241,12 +241,63 @@ impl Workspace {
         self.db.execute(
             "INSERT INTO post_image_jobs (post, url_base, url, state, at, round, attempts)
              VALUES (?1, ?2, ?3, 'waiting', ?4, 1, 0)
-             ON CONFLICT (post, url_base) DO NOTHING",
+             ON CONFLICT (post, url_base) DO UPDATE SET
+                 url = excluded.url,
+                 state = 'waiting',
+                 at = excluded.at,
+                 round = round + 1,
+                 attempts = 0,
+                 first_failure = NULL,
+                 failure = NULL,
+                 detail = NULL
+             WHERE post_image_jobs.state = 'done'",
             params![post.to_string(), url_base, url, now.to_string()],
         )?;
         Ok(self
             .post_image_job(post, url_base)?
             .expect("row was just inserted or already existed"))
+    }
+
+    /// Marks `(post, url_base)` as `running` while [`save_observed_post`] fetches it inline,
+    /// preventing [`run_next_image_job`] from claiming it concurrently. Never resets an active or
+    /// ended retry budget.
+    pub fn claim_inline_post_image_job(
+        &mut self,
+        post: PostId,
+        url_base: &str,
+        url: &str,
+    ) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO post_image_jobs (post, url_base, url, state, at, round, attempts)
+             VALUES (?1, ?2, ?3, 'running', NULL, 1, 0)
+             ON CONFLICT (post, url_base) DO UPDATE SET
+                 url = excluded.url,
+                 state = 'running',
+                 at = NULL,
+                 round = round + 1,
+                 attempts = 0,
+                 first_failure = NULL,
+                 failure = NULL,
+                 detail = NULL
+             WHERE post_image_jobs.state = 'done'",
+            params![post.to_string(), url_base, url],
+        )?;
+        Ok(())
+    }
+
+    /// Releases an inline-claimed image job (stopped or backed off before fetching) into `waiting`.
+    pub fn release_inline_post_image_job(
+        &mut self,
+        post: PostId,
+        url_base: &str,
+        now: Timestamp,
+    ) -> Result<()> {
+        self.db.execute(
+            "UPDATE post_image_jobs SET state = 'waiting', at = ?3
+             WHERE post = ?1 AND url_base = ?2 AND state = 'running'",
+            params![post.to_string(), url_base, now.to_string()],
+        )?;
+        Ok(())
     }
 
     pub fn put_post_image_job(&mut self, job: &PostImageJob) -> Result<()> {
@@ -285,13 +336,14 @@ impl Workspace {
     pub fn reopen_post_image_jobs(&mut self, post: PostId, now: Timestamp) -> Result<()> {
         self.db.execute(
             "UPDATE post_image_jobs
-             SET state = 'waiting', at = ?2, round = round + 1, attempts = 0,
-                 first_failure = NULL, failure = NULL, detail = NULL
-             WHERE post = ?1 AND state = 'ended'",
-            params![post.to_string(), now.to_string()],
-        )?;
-        self.db.execute(
-            "UPDATE post_image_jobs SET at = ?2 WHERE post = ?1 AND state = 'waiting'",
+             SET state = 'waiting',
+                 at = ?2,
+                 round = CASE WHEN state = 'ended' THEN round + 1 ELSE round END,
+                 attempts = CASE WHEN state = 'ended' THEN 0 ELSE attempts END,
+                 first_failure = CASE WHEN state = 'ended' THEN NULL ELSE first_failure END,
+                 failure = CASE WHEN state = 'ended' THEN NULL ELSE failure END,
+                 detail = CASE WHEN state = 'ended' THEN NULL ELSE detail END
+             WHERE post = ?1 AND state IN ('ended', 'waiting')",
             params![post.to_string(), now.to_string()],
         )?;
         Ok(())
@@ -308,32 +360,32 @@ impl Workspace {
 
     /// The waiting post-image job due earliest at `now`.
     pub fn due_post_image_job(&self, now: Timestamp) -> Result<Option<PostImageJob>> {
-        let mut stmt = self.db.prepare(
-            "SELECT post, url_base, url, state, at, round, attempts, first_failure, failure, detail
-             FROM post_image_jobs WHERE state = 'waiting' ORDER BY at, post, url_base",
-        )?;
-        let rows = stmt.query_map([], read_image_job)?;
-        for row in rows {
-            let job = row??;
-            if job.at.is_some_and(|at| at <= now) {
-                return Ok(Some(job));
-            }
-        }
-        Ok(None)
+        self.db
+            .query_row(
+                "SELECT post, url_base, url, state, at, round, attempts, first_failure, failure, detail
+                 FROM post_image_jobs
+                 WHERE state = 'waiting' AND at IS NOT NULL AND at <= ?1
+                 ORDER BY at, post, url_base
+                 LIMIT 1",
+                [now.to_string()],
+                read_image_job,
+            )
+            .optional()?
+            .transpose()
     }
 
     /// The earliest scheduled time among waiting post-image jobs.
     pub fn next_post_image_job_at(&self) -> Result<Option<Timestamp>> {
-        let mut stmt = self
+        let earliest: Option<String> = self
             .db
-            .prepare("SELECT at FROM post_image_jobs WHERE state = 'waiting' AND at IS NOT NULL")?;
-        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
-        let mut earliest: Option<Timestamp> = None;
-        for row in rows {
-            let at: Timestamp = row?.parse()?;
-            earliest = Some(earliest.map_or(at, |prev| prev.min(at)));
-        }
-        Ok(earliest)
+            .query_row(
+                "SELECT MIN(at) FROM post_image_jobs WHERE state = 'waiting' AND at IS NOT NULL",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        Ok(earliest.map(|at| at.parse()).transpose()?)
     }
 }
 

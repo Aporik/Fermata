@@ -875,6 +875,7 @@ fn collects_multiple_pages_including_empty_page_from_local_http_server() {
 
     let served = Arc::new(AtomicUsize::new(0));
     let served_clone = Arc::clone(&served);
+    let page1_server = page1.clone();
     let server = thread::spawn(move || {
         // Expect 3 browse POSTs + 2 image GETs = 5 requests.
         for _ in 0..5 {
@@ -904,7 +905,7 @@ fn collects_multiple_pages_including_empty_page_from_local_http_server() {
             let (status, content_type, payload): (&str, &str, &[u8]) = if path == "/browse" {
                 let req: Value = serde_json::from_slice(&body).unwrap();
                 match req.get("continuation").and_then(Value::as_str) {
-                    None => ("200 OK", "application/json", page1.as_bytes()),
+                    None => ("200 OK", "application/json", page1_server.as_bytes()),
                     Some("tok-empty") => ("200 OK", "application/json", page2.as_bytes()),
                     Some("tok-last") => ("200 OK", "application/json", page3.as_bytes()),
                     other => panic!("unexpected continuation: {other:?}"),
@@ -963,6 +964,188 @@ fn collects_multiple_pages_including_empty_page_from_local_http_server() {
     assert!(f.post_dir("p-1").join(image_name(JPEG_A)).is_file());
     assert!(f.post_dir("p-2").join(image_name(PNG_C)).is_file());
     f.assert_rescan_clean();
-    // Verify PostChange::Unchanged path is exercised too.
-    assert_ne!(PostChange::Created, PostChange::Unchanged);
+
+    // Re-reading an unchanged post reports PostChange::Unchanged and fetches nothing.
+    let parsed = super::first(&page1, at(120)).unwrap();
+    let mut no_images = FakeImages::new([]);
+    let unchanged = super::collect::save_observed_post(
+        f.channel,
+        &parsed.posts[0],
+        at(120),
+        &mut no_images,
+        &f.archive,
+        &f.workspace,
+        &f.backoff,
+        &|| false,
+    )
+    .unwrap();
+    assert_eq!(unchanged.kind, PostChange::Unchanged);
+    assert!(no_images.fetched.is_empty());
+}
+
+#[test]
+fn replaced_image_failure_and_429_defer_save_and_back_off_once() {
+    let f = Fixture::new();
+    let mut images = FakeImages::new([
+        ("https://yt3.ggpht.com/img1=s0", JPEG_A),
+        ("https://yt3.ggpht.com/img2=s0", JPEG_B),
+        ("https://yt3.ggpht.com/img2-same=s0", JPEG_B),
+    ]);
+    images.set_err(
+        "https://yt3.ggpht.com/img1-err=s0",
+        ImageError::Transient("HTTP 503".into()),
+    );
+    images.set_err(
+        "https://yt3.ggpht.com/img1-lim=s0",
+        ImageError::Limited(429),
+    );
+    images.set_err(
+        "https://yt3.ggpht.com/img2-lim=s0",
+        ImageError::Limited(429),
+    );
+    let multi = |u1: &str, u2: &str| json!({"postMultiImageRenderer": {"images": [image_renderer(u1), image_renderer(u2)]}});
+    f.apply_first(
+        json!([post_item(
+            "p-rep",
+            "two photos",
+            multi(
+                "https://yt3.ggpht.com/img1=s288",
+                "https://yt3.ggpht.com/img2=s288"
+            )
+        )]),
+        at(0),
+        &mut images,
+        &|| false,
+    );
+    assert!(f.post_entry("p-rep").history.is_empty());
+
+    // One replaced image fails transiently and the other matches old bytes: no speculative history.
+    images.fetched.clear();
+    f.apply_first(
+        json!([post_item(
+            "p-rep",
+            "two photos",
+            multi(
+                "https://yt3.ggpht.com/img1-err=s288",
+                "https://yt3.ggpht.com/img2-same=s288"
+            )
+        )]),
+        at(60),
+        &mut images,
+        &|| false,
+    );
+    assert!(f.post_entry("p-rep").history.is_empty());
+
+    // First replaced image returns 429: backs off once (15m) and stops before the second image.
+    images.fetched.clear();
+    f.apply_first(
+        json!([post_item(
+            "p-rep",
+            "two photos",
+            multi(
+                "https://yt3.ggpht.com/img1-lim=s288",
+                "https://yt3.ggpht.com/img2-lim=s288"
+            )
+        )]),
+        at(120),
+        &mut images,
+        &|| false,
+    );
+    assert_eq!(images.fetched, ["https://yt3.ggpht.com/img1-lim=s0"]);
+    assert_eq!(
+        f.backoff.lock().unwrap().until(at(120)),
+        Some(at(120) + SignedDuration::from_mins(15))
+    );
+    assert!(f.post_entry("p-rep").history.is_empty());
+    f.assert_rescan_clean();
+}
+
+#[test]
+fn readded_image_url_reuses_history_file_without_refetching() {
+    let f = Fixture::new();
+    let mut images = FakeImages::new([
+        ("https://yt3.ggpht.com/img1=s0", JPEG_A),
+        ("https://yt3.ggpht.com/img2=s0", JPEG_B),
+    ]);
+    f.apply_first(
+        json!([post_item(
+            "p-readd",
+            "photo",
+            image_renderer("https://yt3.ggpht.com/img1=s288")
+        )]),
+        at(0),
+        &mut images,
+        &|| false,
+    );
+    f.apply_first(
+        json!([post_item(
+            "p-readd",
+            "photo",
+            image_renderer("https://yt3.ggpht.com/img2=s288")
+        )]),
+        at(60),
+        &mut images,
+        &|| false,
+    );
+    assert_eq!(f.post_entry("p-readd").history.len(), 1);
+
+    // Edit back to img1: reuses the on-disk file from history without fetching again.
+    images.fetched.clear();
+    f.apply_first(
+        json!([post_item(
+            "p-readd",
+            "photo",
+            image_renderer("https://yt3.ggpht.com/img1=s800")
+        )]),
+        at(120),
+        &mut images,
+        &|| false,
+    );
+    assert!(images.fetched.is_empty());
+    let entry = f.post_entry("p-readd");
+    assert_eq!(entry.history.len(), 2);
+    assert!(matches!(
+        &entry.record.attachments[0],
+        PostAttachment::Image(img) if img.file.as_deref() == Some(image_name(JPEG_A).as_str())
+    ));
+    f.assert_rescan_clean();
+}
+
+#[test]
+fn apply_page_stopped_early_preserves_continuation_token() {
+    let f = Fixture::new();
+    let mut images = FakeImages::new([]);
+    let page = tab(json!([
+        post_item("p-s1", "first", Value::Null),
+        post_item("p-s2", "second", Value::Null),
+        {"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {"token": "tok-2"}}}}
+    ]));
+    let stop_flag = AtomicBool::new(false);
+    let calls = AtomicUsize::new(0);
+    let mut scan = PageScan::all_pages(f.channel, f.source.clone());
+    let outcome = scan
+        .apply_page(
+            &page,
+            at(0),
+            &mut images,
+            &f.archive,
+            &f.workspace,
+            &f.backoff,
+            &|| {
+                // Allow first post, then stop before second post.
+                let n = calls.fetch_add(1, Ordering::Relaxed);
+                if n >= 1 {
+                    stop_flag.store(true, Ordering::Relaxed);
+                }
+                stop_flag.load(Ordering::Relaxed)
+            },
+        )
+        .unwrap();
+    assert_eq!(outcome.created, 1);
+    assert!(outcome.has_more);
+    assert!(!scan.is_done());
+    assert!(matches!(
+        scan.next_request(),
+        Some(super::collect::BrowseRequest::First { .. })
+    ));
 }

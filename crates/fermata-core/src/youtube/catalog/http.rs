@@ -6,7 +6,7 @@ use crate::youtube::account::check;
 use crate::youtube::http::{BROWSE, CLIENT, CLIENT_VERSION, agent};
 use crate::youtube::posts::{
     self,
-    http::{HttpImages, ImageError},
+    http::{HttpImages, ImageError, ImageFetcher},
 };
 
 const FEED: &str = "https://www.youtube.com/feeds/videos.xml";
@@ -104,6 +104,12 @@ impl Transport for Http {
     }
 
     fn fetch_image(&mut self, url: &str) -> Result<Vec<u8>, ImageError> {
+        self.images.fetch_bytes(url)
+    }
+}
+
+impl ImageFetcher for Http {
+    fn fetch(&mut self, url: &str) -> Result<Vec<u8>, ImageError> {
         self.images.fetch_bytes(url)
     }
 }

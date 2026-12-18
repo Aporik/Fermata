@@ -18,6 +18,18 @@ pub(crate) fn agent() -> Agent {
 
 /// Like [`agent`], with a caller-chosen global request timeout.
 pub(crate) fn agent_with_timeout(timeout: Duration) -> Agent {
+    config(timeout).build().into()
+}
+
+/// Like [`agent`], refusing HTTP redirects (used for image fetches with a host allowlist).
+pub(crate) fn no_redirect_agent() -> Agent {
+    config(Duration::from_secs(30))
+        .max_redirects(0)
+        .build()
+        .into()
+}
+
+fn config(timeout: Duration) -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
     let tls = TlsConfig::builder()
         .provider(TlsProvider::NativeTls)
         .root_certs(RootCerts::PlatformVerifier)
@@ -25,6 +37,4 @@ pub(crate) fn agent_with_timeout(timeout: Duration) -> Agent {
     Agent::config_builder()
         .tls_config(tls)
         .timeout_global(Some(timeout))
-        .build()
-        .into()
 }

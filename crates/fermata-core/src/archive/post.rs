@@ -255,7 +255,7 @@ impl Post {
     }
 
     /// Carry forward saved observations and report whether this is an edit.
-    pub(super) fn merge(&mut self, old: &Self) -> bool {
+    pub(crate) fn merge(&mut self, old: &Self) -> bool {
         self.discovered = old.discovered;
         let saved = images(&old.attachments)
             .into_iter()
