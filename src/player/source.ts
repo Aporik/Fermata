@@ -6,4 +6,6 @@ export interface PlayerSource {
   /** Where the webview reads a saved version's file. */
   mediaUrl(item: ItemId, version: VersionId): string;
   chat: ChatSource;
+  /** Opens the item's representative version in the default player. */
+  open(item: ItemId): Promise<void>;
 }

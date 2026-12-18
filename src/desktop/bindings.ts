@@ -24,7 +24,10 @@ export const commands = {
 	cancelImport: (batch: number, entry: number | null) => __TAURI_INVOKE<null>("cancel_import", { batch, entry }),
 	/**  Opens the representative version of an item in the default player. */
 	openItem: (item: ItemId) => __TAURI_INVOKE<null>("open_item", { item }),
-	/**  The representative version of an item, for the in-app player. */
+	/**
+	 *  The representative version of an item, for the in-app player. Checks the file's timestamps
+	 *  when this run first plays the version.
+	 */
 	playableItem: (item: ItemId) => __TAURI_INVOKE<Playable>("playable_item", { item }),
 	/**  Whether the item has chat, and the clock of `version`. Answers from the catalog only. */
 	openItemChat: (item: ItemId, version: VersionId) => __TAURI_INVOKE<{
@@ -651,12 +654,22 @@ export type PlanGroup = {
 	entries: PlanEntry[],
 };
 
-/**  What the in-app player plays for an item. */
+/**  What the in-app player plays for an item, and what the watch page shows beside it. */
 export type Playable = {
 	title: string,
 	/**  The representative version, served under [`SCHEME`]. */
 	version: VersionId,
 	video: boolean,
+	/**  The player can seek the file exactly. Otherwise it opens in the default player. */
+	seekable: boolean,
+	channel: PlayableChannel | null,
+	published: Published | null,
+	description: string | null,
+};
+
+export type PlayableChannel = {
+	id: ChannelId,
+	name: string,
 };
 
 export type PreviewDto = {

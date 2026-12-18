@@ -30,6 +30,8 @@ pub struct Library {
     pub comparator: Option<Comparator>,
     /// Seconds of version files that ffprobe read. A version's file never changes.
     pub lengths: Mutex<HashMap<VersionId, f64>>,
+    /// Whether the in-app player can seek each version's file, as checked when first played.
+    pub seekable: Mutex<HashMap<VersionId, bool>>,
     /// Every save and import batch, so a normal exit can wait for each to remove its own files.
     pub jobs: Jobs,
     batches: Mutex<HashMap<u32, Cancels>>,
@@ -129,6 +131,7 @@ impl Library {
             temp,
             comparator: Comparator::in_folder(&tools),
             lengths: Mutex::default(),
+            seekable: Mutex::default(),
             jobs: Jobs::default(),
             batches: Mutex::default(),
             next_batch: AtomicU32::new(1),

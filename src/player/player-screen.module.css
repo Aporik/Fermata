@@ -1,0 +1,104 @@
+/* The scrollbar sits in the right padding, so the player keeps the full width of the column. */
+.watch {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  height: 100%;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  padding: 16px 8px 16px 20px;
+}
+
+/* Where the player goes, while it loads or when the file plays elsewhere. */
+.frame {
+  display: grid;
+  flex: none;
+  place-content: center;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-panel);
+  background: var(--hover);
+}
+
+.skeleton {
+  display: grid;
+  gap: 14px;
+  animation: breathe 1.6s ease-in-out infinite alternate;
+
+  > .frame {
+    background: var(--active);
+  }
+
+  > span {
+    width: 40%;
+    height: 14px;
+    border-radius: var(--radius-full);
+    background: var(--active);
+  }
+
+  > span:last-child {
+    width: 20%;
+  }
+}
+
+@keyframes breathe {
+  to {
+    opacity: 0.5;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
+  }
+}
+
+.details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+.title {
+  font-size: var(--text-xl);
+  font-weight: 650;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  user-select: text;
+}
+
+.channel {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-self: start;
+  max-width: 100%;
+  border-radius: var(--radius-full);
+  font-size: var(--text-section);
+  font-weight: 600;
+
+  > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &:hover {
+    color: var(--fg-2);
+  }
+}
+
+.description {
+  padding: 14px 16px 16px;
+  border-radius: var(--radius-panel);
+  font-size: 13.5px;
+  line-height: 1.65;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  background: var(--hover);
+  user-select: text;
+}
+
+.facts {
+  margin-bottom: 4px;
+  font-weight: 600;
+}

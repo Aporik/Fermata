@@ -33,8 +33,8 @@ A clip stores its range, the version it was made on, and a name. When the repres
 
 Waits for nothing. Owns `src-tauri/src/media/` and a new `src/player/`.
 
-- [ ] Serve saved versions by range, and play, seek, and control them in the app.
-- [ ] Check and remux files with bad timestamps at save, import, and finalize. Review with `thermos`.
+- [x] Serve saved versions by range, and play, seek, and control them in the app.
+- [x] Check and remux files with bad timestamps at save, import, and finalize. Review with `thermos`.
 - [ ] Play a live item's combined bar, including excerpts.
 - [ ] Resume, loudness, and screenshots.
 - [ ] Check with generated files: 4 GB and larger, 3 hours, a start at 100 seconds, a fragmented MP4, a truncated MKV, and a bar that crosses a recording, a VOD, and an excerpt.

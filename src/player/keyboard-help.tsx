@@ -1,0 +1,58 @@
+import { For } from "solid-js";
+import { Dialog } from "../ui/components/dialog";
+import { Kbd } from "../ui/components/kbd";
+import styles from "./keyboard-help.module.css";
+
+const groups = [
+  {
+    name: "재생",
+    rows: [
+      { label: "재생 · 일시정지", keys: ["Space", "K"] },
+      { label: "5초 뒤로 · 앞으로", keys: ["←", "→"] },
+      { label: "10초 뒤로 · 앞으로", keys: ["J", "L"] },
+      { label: "재생 속도 느리게 · 빠르게", keys: ["<", ">"] },
+    ],
+  },
+  {
+    name: "소리",
+    rows: [
+      { label: "음량 높이기 · 낮추기", keys: ["↑", "↓"] },
+      { label: "음소거", keys: ["M"] },
+    ],
+  },
+  {
+    name: "화면",
+    rows: [
+      { label: "전체 화면", keys: ["F"] },
+      { label: "전체 화면 나가기", keys: ["Esc"] },
+      { label: "단축키 보기", keys: ["?"] },
+    ],
+  },
+];
+
+/** The player's shortcuts. */
+export function KeyboardHelp(props: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  return (
+    <Dialog title="단축키" open={props.open} onOpenChange={props.onOpenChange}>
+      <For each={groups}>
+        {(group) => (
+          <section class={styles.group}>
+            <h3>{group.name}</h3>
+            <dl>
+              <For each={group.rows}>
+                {(row) => (
+                  <div>
+                    <dt>{row.label}</dt>
+                    <dd>
+                      <For each={row.keys}>{(key) => <Kbd>{key}</Kbd>}</For>
+                    </dd>
+                  </div>
+                )}
+              </For>
+            </dl>
+          </section>
+        )}
+      </For>
+    </Dialog>
+  );
+}

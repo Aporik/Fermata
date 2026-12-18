@@ -1,31 +1,8 @@
-.screen {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  height: 100%;
-  padding: 16px;
-}
-
-.header {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  min-width: 0;
-}
-
-.title {
-  overflow: hidden;
-  font-size: var(--text-base);
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .player {
   position: relative;
-  flex: 1;
-  min-height: 0;
+  flex: none;
   overflow: hidden;
+  aspect-ratio: 16 / 9;
   border-radius: var(--radius-panel);
   /* What opens over the picture stays dark too. */
   color-scheme: dark;
@@ -111,6 +88,34 @@
 .seek {
   position: relative;
   margin: 0 6px 6px;
+}
+
+.hover {
+  position: absolute;
+  z-index: 1;
+  bottom: 24px;
+  left: clamp(40px, calc(var(--at) * 100%), calc(100% - 40px));
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  width: max-content;
+  translate: -50%;
+  font-size: var(--text-xs);
+  text-align: center;
+  pointer-events: none;
+
+  > span {
+    border-radius: var(--radius-lg);
+    background: var(--media-badge);
+    backdrop-filter: var(--media-badge-blur);
+    box-shadow: var(--shadow-media-badge);
+  }
+}
+
+.hoverTime {
+  padding: 2px 9px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .row {

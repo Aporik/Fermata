@@ -78,6 +78,11 @@ switch (scenario) {
   case "broadcast":
     save();
     break;
+  case "late":
+    // A real file that starts 100 seconds into its clock, which the test puts beside this one.
+    save();
+    Deno.copyFileSync(new URL("late.mkv", import.meta.url), `${work}/media.${value("--remux-video")}`);
+    break;
   case "hold": {
     // Stands in for the copy that yt-dlp's Windows build unpacks, and tells the test where.
     const temp = Deno.env.get("TMP") ?? Deno.env.get("TMPDIR");
@@ -1186,4 +1191,24 @@ fn expired_chat_cookies_refresh_once() {
         chat_lines(&fixture.item_dir().join("live_chat.json")).len(),
         4
     );
+}
+
+#[test]
+fn a_save_that_starts_late_joins_its_item_copied_to_start_at_zero() {
+    use crate::{test_media as media, timestamps};
+    let mut fixture = Fixture::new();
+    media::clip(&fixture.dir.path().join("late.mkv"), 100);
+    let states = fixture.save("late", fixture.media(Quality::Best), &Cancel::default());
+    assert!(
+        states.last().is_some_and(|state| state.starts_with("Done")),
+        "{states:?}"
+    );
+    let item = fixture.record();
+    let file = fixture.item_dir().join(item.versions()[0].file_name());
+    assert_eq!(timestamps::check(&media::ffprobe(), &file).unwrap(), None);
+    assert!((media::duration(&file) - 4.0).abs() < 0.2);
+    let download = &item.downloads()[0];
+    assert_eq!(download.size, fs::metadata(&file).unwrap().len());
+    assert_eq!(download.sha256, same::sha256(&file, None).unwrap().unwrap());
+    assert_eq!(fixture.staging(), Vec::<String>::new());
 }

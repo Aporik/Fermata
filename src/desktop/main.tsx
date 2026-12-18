@@ -77,6 +77,7 @@ const channels: ChannelsSource = {
       window: commands.itemChatWindow,
       lines: commands.itemChatLines,
     },
+    open: (item) => source.open(item),
   },
 };
 

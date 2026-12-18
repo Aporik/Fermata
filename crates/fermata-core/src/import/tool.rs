@@ -13,6 +13,7 @@ use serde::Deserialize;
 use super::ImportError;
 use crate::MediaKind;
 use crate::process::{Process, bundled, command};
+use crate::timestamps::{self, Defect};
 
 /// The ffmpeg programs that every import runs.
 #[derive(Clone, Debug)]
@@ -55,6 +56,11 @@ impl MediaTool {
         }
         let raw: RawProbe = serde_json::from_slice(&output.stdout).map_err(|_| unsupported())?;
         Probe::new(raw).ok_or_else(unsupported)
+    }
+
+    /// What the timestamps of `file` need before the in-app player can seek it.
+    pub fn timestamps(&self, file: &Path) -> io::Result<Option<Defect>> {
+        timestamps::check(&self.ffprobe, file)
     }
 
     /// Starts copying `source` into a new Matroska file, and each attached picture into its own

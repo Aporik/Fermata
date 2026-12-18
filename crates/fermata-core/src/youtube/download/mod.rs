@@ -456,6 +456,10 @@ impl Downloader {
         cancel: &Cancel,
         report: &mut impl FnMut(&Status),
     ) -> Result<Media, DownloadError> {
+        let programs = self
+            .programs
+            .as_ref()
+            .map_err(|name| DownloadError::MissingTool(name))?;
         let origin = live.map_or(Origin::Download, Stage::origin);
         let media = lock(archive)
             .stage_media(quality.kind(), origin)
@@ -481,7 +485,7 @@ impl Downloader {
             return Err(DownloadError::NoMedia);
         }
         let path = staged.media.path();
-        fs::rename(&file, path).map_err(io_error(&file))?;
+        programs.place(&file, path)?;
         let size = fs::metadata(path).map_err(io_error(path))?.len();
         let Some(sha256) = same::sha256(path, Some(cancel)).map_err(io_error(path))? else {
             return Ok(Media::Cancelled);

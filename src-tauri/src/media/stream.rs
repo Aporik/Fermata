@@ -5,13 +5,13 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use fermata_core::MediaKind;
-use fermata_core::archive::{Archive, ItemId, VersionId};
+use fermata_core::archive::{Archive, ChannelId, ItemId, Published, VersionId};
 use serde::Serialize;
 use specta::Type;
 use tauri::http::{Request, Response, StatusCode, header};
 use tauri::{Manager, State, UriSchemeContext, UriSchemeResponder, Wry};
 
-use super::{Library, Opened, library, lock};
+use super::{Library, Opened, blocking, lock};
 
 #[cfg_attr(test, expect(dead_code, reason = "only registered by the app"))]
 pub const SCHEME: &str = "media";
@@ -41,7 +41,7 @@ pub fn handle(
     });
 }
 
-/// What the in-app player plays for an item.
+/// What the in-app player plays for an item, and what the watch page shows beside it.
 #[derive(Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Playable {
@@ -49,28 +49,79 @@ pub struct Playable {
     /// The representative version, served under [`SCHEME`].
     version: VersionId,
     video: bool,
+    /// The player can seek the file exactly. Otherwise it opens in the default player.
+    seekable: bool,
+    channel: Option<PlayableChannel>,
+    published: Option<Published>,
+    description: Option<String>,
 }
 
-/// The representative version of an item, for the in-app player.
+#[derive(Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayableChannel {
+    id: ChannelId,
+    name: String,
+}
+
+/// The representative version of an item, for the in-app player. Checks the file's timestamps
+/// when this run first plays the version.
 #[tauri::command]
 #[specta::specta]
-pub fn playable_item(item: ItemId, opened: State<'_, Opened>) -> Result<Playable, String> {
-    let library = library(&opened)?;
-    let archive = lock(&library.archive);
-    let entry = archive
-        .catalog()
-        .items
-        .get(&item)
-        .ok_or("the item is not in the Archive")?;
-    let version = entry
-        .record
-        .representative()
-        .ok_or("the item has no media")?;
-    Ok(Playable {
-        title: entry.record.title.clone(),
-        version: version.id,
-        video: version.kind == MediaKind::Video,
-    })
+pub async fn playable_item(item: ItemId, opened: State<'_, Opened>) -> Result<Playable, String> {
+    blocking(opened, move |library| playable(&library, item)).await
+}
+
+fn playable(library: &Library, item: ItemId) -> Result<Playable, String> {
+    let (mut playable, file) = {
+        let archive = lock(&library.archive);
+        let catalog = archive.catalog();
+        let entry = catalog
+            .items
+            .get(&item)
+            .ok_or("the item is not in the Archive")?;
+        let record = &entry.record;
+        let version = record.representative().ok_or("the item has no media")?;
+        let channel = catalog
+            .channels
+            .get(&entry.owner)
+            .map(|channel| PlayableChannel {
+                id: entry.owner,
+                name: channel.record.name.clone(),
+            });
+        let file = archive.root().join(&entry.folder).join(version.file_name());
+        let playable = Playable {
+            title: record.title.clone(),
+            version: version.id,
+            video: version.kind == MediaKind::Video,
+            // Checked below, once the Archive is unlocked.
+            seekable: false,
+            channel,
+            published: record.published.clone(),
+            description: record.description.clone(),
+        };
+        (playable, file)
+    };
+    playable.seekable = seekable(library, playable.version, &file);
+    Ok(playable)
+}
+
+/// Whether the in-app player can seek a version's file, checked once per run. A file that
+/// cannot be checked, as while ffprobe is missing or the Archive is away, is tried in the app.
+fn seekable(library: &Library, version: VersionId, file: &Path) -> bool {
+    if let Some(&known) = lock(&library.seekable).get(&version) {
+        return known;
+    }
+    let Ok(importer) = &library.importer else {
+        return true;
+    };
+    match importer.tool().timestamps(file) {
+        Ok(defect) => {
+            let seekable = defect.is_none();
+            lock(&library.seekable).insert(version, seekable);
+            seekable
+        }
+        Err(_) => true,
+    }
 }
 
 /// Only the main window loads Fermata's own pages. The sign-in window loads YouTube's.
@@ -368,6 +419,14 @@ mod tests {
 
     /// An Archive with one saved video, and that version's ID and file.
     fn saved(dir: &tempfile::TempDir) -> (std::sync::Arc<Library>, String, PathBuf) {
+        saved_with(dir, |path| fs::write(path, bytes(1000)).unwrap())
+    }
+
+    /// An Archive with one video that `write` saved, and that version's ID and file.
+    fn saved_with(
+        dir: &tempfile::TempDir,
+        write: impl FnOnce(&Path),
+    ) -> (std::sync::Arc<Library>, String, PathBuf) {
         let library = open_library(dir);
         let channel = registered(&library);
         let item = Item::new("Video", None);
@@ -375,7 +434,7 @@ mod tests {
         let media = archive
             .stage_media(MediaKind::Video, Origin::Import)
             .unwrap();
-        fs::write(media.path(), bytes(1000)).unwrap();
+        write(media.path());
         let id = media.version().id;
         let _saved = archive
             .create_item(
@@ -424,6 +483,64 @@ mod tests {
             assert_eq!(response.status(), StatusCode::NOT_FOUND, "{id}");
             assert!(response.body().is_empty());
         }
+    }
+
+    /// Two seconds of generated video with sound that starts `start` seconds into its clock.
+    fn clip(path: &Path, start: u32) {
+        let ffmpeg =
+            crate::tools::bundled_folder().join(format!("ffmpeg{}", std::env::consts::EXE_SUFFIX));
+        let status = std::process::Command::new(ffmpeg)
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+            .arg("testsrc=duration=2:size=64x48:rate=10")
+            .args([
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=duration=2",
+                "-c:v",
+                "mpeg4",
+                "-c:a",
+                "aac",
+            ])
+            .args(["-output_ts_offset", &start.to_string(), "-f", "matroska"])
+            .arg(path)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    fn item_of(id: &str) -> ItemId {
+        id.split_once('/').unwrap().0.parse().unwrap()
+    }
+
+    #[test]
+    fn a_version_that_starts_at_zero_plays_in_the_app_with_its_channel() {
+        let dir = tempfile::tempdir().unwrap();
+        let (library, id, _) = saved_with(&dir, |path| clip(path, 0));
+        let found = playable(&library, item_of(&id)).unwrap();
+        assert!(found.seekable);
+        assert!(found.video);
+        assert_eq!(found.title, "Video");
+        assert!(found.channel.is_some());
+    }
+
+    #[test]
+    fn a_version_that_starts_late_opens_elsewhere_and_is_checked_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let (library, id, path) = saved_with(&dir, |path| clip(path, 100));
+        let item = item_of(&id);
+        assert!(!playable(&library, item).unwrap().seekable);
+        // The answer holds for the run, since a version's file never changes.
+        fs::remove_file(&path).unwrap();
+        assert!(!playable(&library, item).unwrap().seekable);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_checked_is_tried_in_the_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let (library, id, _) = saved(&dir);
+        assert!(playable(&library, item_of(&id)).unwrap().seekable);
+        assert!(lock(&library.seekable).is_empty());
     }
 
     #[test]

@@ -17,6 +17,7 @@ use crate::archive::AttachmentKind;
 use crate::import::sidecar;
 use crate::process::{Process, bundled, command};
 use crate::promotion::Stage;
+use crate::timestamps;
 
 /// The media file's name in the working folder, before its extension.
 pub(super) const STEM: &str = "media";
@@ -76,6 +77,8 @@ pub(super) struct SignedIn<'a> {
 pub(super) struct Programs {
     deno: PathBuf,
     folder: PathBuf,
+    ffmpeg: PathBuf,
+    ffprobe: PathBuf,
     /// A script that Deno runs in place of yt-dlp.
     #[cfg(test)]
     pub(super) fake: Option<PathBuf>,
@@ -85,7 +88,7 @@ impl Programs {
     /// Fails with the name of the first program missing.
     pub(super) fn in_folder(folder: &Path) -> Result<Self, &'static str> {
         let locate = |name| bundled(folder, name).ok_or(name);
-        locate("ffprobe")?;
+        let ffprobe = locate("ffprobe")?;
         let ffmpeg = locate("ffmpeg")?;
         Ok(Self {
             folder: ffmpeg
@@ -93,9 +96,25 @@ impl Programs {
                 .expect("a bundled file has a folder")
                 .to_owned(),
             deno: locate("deno")?,
+            ffmpeg,
+            ffprobe,
             #[cfg(test)]
             fake: None,
         })
+    }
+
+    /// Moves yt-dlp's file to `target`, or copies its streams there when the in-app player would
+    /// seek it wrong. A file that ffprobe cannot read, or that ffmpeg fails to copy, moves as it
+    /// is, so a save never loses what it fetched; the player checks it again when first played.
+    pub(super) fn place(&self, file: &Path, target: &Path) -> Result<(), DownloadError> {
+        if let Ok(Some(_)) = timestamps::check(&self.ffprobe, file) {
+            if timestamps::remux(&self.ffmpeg, file, target).is_ok() {
+                return Ok(());
+            }
+            // A partial copy may be left behind.
+            let _ = fs::remove_file(target);
+        }
+        fs::rename(file, target).map_err(super::io_error(file))
     }
 
     /// Starts saving what `fetch` names from `url` into `work`. yt-dlp reads no configuration,

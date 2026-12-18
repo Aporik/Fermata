@@ -211,6 +211,7 @@ function fixture(mode: "inline" | "scanning" | "empty") {
           throw new Error("미리보기에는 채팅이 없어요.");
         },
       },
+      open: async () => {},
     },
   };
   return {

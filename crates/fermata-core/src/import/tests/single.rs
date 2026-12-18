@@ -237,3 +237,33 @@ fn a_missing_media_tool_is_an_error() {
         "{error:?}"
     );
 }
+
+#[test]
+fn the_copy_of_a_late_start_a_fragmented_mp4_or_a_truncated_matroska_file_is_seekable() {
+    use crate::{test_media as media, timestamps};
+    let fixture = Fixture::new();
+    let sources = fixture.sources();
+    let late = sources.join("late.mp4");
+    media::clip(&late, 100);
+    let fragmented = sources.join("fragmented.mp4");
+    media::fragmented(&fragmented);
+    let truncated = sources.join("truncated.mkv");
+    media::truncated(&truncated);
+
+    for (source, shortest) in [(late, 3.8), (fragmented, 3.8), (truncated, 1.0)] {
+        assert!(
+            timestamps::check(&media::ffprobe(), &source)
+                .unwrap()
+                .is_some()
+        );
+        let (_, file) = fixture.item(done(fixture.import(&source, None)));
+        assert_eq!(timestamps::check(&media::ffprobe(), &file).unwrap(), None);
+        let length = media::duration(&file);
+        assert!(
+            length >= shortest && length < 4.2,
+            "{}: {length}",
+            source.display()
+        );
+    }
+    assert_eq!(fixture.staged_files(), 0);
+}
