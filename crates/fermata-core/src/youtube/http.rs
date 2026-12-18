@@ -13,13 +13,18 @@ pub(crate) const BROWSE: &str = "https://www.youtube.com/youtubei/v1/browse?pret
 /// An agent that uses the operating system's TLS and certificate store, so a proxy that the
 /// system trusts works.
 pub(crate) fn agent() -> Agent {
+    agent_with_timeout(Duration::from_secs(30))
+}
+
+/// Like [`agent`], with a caller-chosen global request timeout.
+pub(crate) fn agent_with_timeout(timeout: Duration) -> Agent {
     let tls = TlsConfig::builder()
         .provider(TlsProvider::NativeTls)
         .root_certs(RootCerts::PlatformVerifier)
         .build();
     Agent::config_builder()
         .tls_config(tls)
-        .timeout_global(Some(Duration::from_secs(30)))
+        .timeout_global(Some(timeout))
         .build()
         .into()
 }

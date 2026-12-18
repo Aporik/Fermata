@@ -149,6 +149,7 @@ impl Page {
             start: Some(self.stream.start),
             dvr: Some(self.dvr),
             segment: Some(SEGMENT),
+            hls_manifest: Some(self.stream.url.clone()),
         }
     }
 }

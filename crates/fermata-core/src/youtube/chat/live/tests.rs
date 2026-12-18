@@ -1249,3 +1249,147 @@ fn first_lines_go_straight_to_the_item_folder_and_a_crash_leaves_them_to_the_nex
     let staged = fs::read_dir(staging).map_or(0, Iterator::count);
     assert_eq!(staged, 0);
 }
+
+#[test]
+fn chat_lines_up_with_sequence_zero_even_when_start_timestamp_lags() {
+    use std::io::{BufRead, BufReader};
+    use std::net::TcpListener;
+
+    // Sequence 0 airs at START (00:00:00Z), while the watch page's `startTimestamp` lags by 7.2 s,
+    // matching the 6.3-7.9 s lag P17 measured. The late recording starts at sequence 30 (60 s in).
+    let master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=500000\nmedia.m3u8\n";
+    let media = "\
+#EXTM3U
+#EXT-X-VERSION:3
+#EXT-X-TARGETDURATION:2
+#EXT-X-MEDIA-SEQUENCE:30
+#EXT-X-PROGRAM-DATE-TIME:2026-12-17T00:01:00.000+00:00
+#EXTINF:2.000,
+seg-30.ts
+";
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut request_line = String::new();
+            reader.read_line(&mut request_line).unwrap();
+            let mut header = String::new();
+            while reader.read_line(&mut header).is_ok_and(|n| n > 2) {
+                header.clear();
+            }
+            let body = match request_line.split_whitespace().nth(1) {
+                Some("/master.m3u8") => master,
+                Some("/media.m3u8") => media,
+                other => panic!("unexpected path {other:?}"),
+            };
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+        }
+    });
+
+    let player = json!({
+        "playabilityStatus": { "status": "OK" },
+        "videoDetails": { "isLive": true, "isLiveContent": true, "isLiveDvrEnabled": true },
+        "streamingData": {
+            "hlsManifestUrl": format!("{base}/master.m3u8"),
+            "adaptiveFormats": [{ "itag": 301, "targetDurationSec": 2.0 }],
+        },
+        "microformat": { "playerMicroformatRenderer": { "liveBroadcastDetails": {
+            "isLiveNow": true,
+            "startTimestamp": "2026-12-17T00:00:07.200+00:00",
+        }}},
+    });
+    let html = format!("<script>var ytInitialPlayerResponse = {player};</script>");
+    let crate::live::Status::Live(airing) = crate::live::probe::status(&html) else {
+        panic!("expected live status");
+    };
+    let origin = crate::live::broadcast_start(&airing).unwrap();
+    server.join().unwrap();
+    assert_eq!(origin, start());
+
+    let fixture = Fixture::new();
+    let control = Arc::new(Control::default());
+    // Clock starts at broadcast second 60 (sequence 30).
+    let clock = Arc::new(AtomicI64::new(start().as_microsecond() + 60_000_000));
+    let account = FakeAccount::with(&[]);
+    let script = Arc::new(Script {
+        steps: Mutex::new(
+            [
+                open(&[message("at-60", 60.0)], 0).into(),
+                vec![
+                    step(
+                        "n1",
+                        Answer::Body(response("n2", &[message("at-75", 75.0), deletion("at-60")])),
+                        15,
+                    )
+                    .then(Command::Stop),
+                ],
+            ]
+            .concat()
+            .into(),
+        ),
+        clock: Arc::clone(&clock),
+        control: Arc::clone(&control),
+        sessions: Arc::clone(&account.sessions),
+        sent: Mutex::default(),
+    });
+    let signed_chat: SignedChat = Box::new(|_| panic!("signed out"));
+    let config = Config {
+        shortest: Duration::ZERO,
+        longest: Duration::ZERO,
+        usual: Duration::ZERO,
+        retries: [Duration::ZERO; 4],
+        no_chat: Duration::ZERO,
+        clock: {
+            let clock = Arc::clone(&clock);
+            Arc::new(move || Timestamp::from_microsecond(clock.load(Ordering::SeqCst)).unwrap())
+        },
+    };
+    let target = Target {
+        item: fixture.item,
+        video: "live-video".to_owned(),
+        start: origin,
+        signed_in: false,
+    };
+    let mut sink = fixture.sink();
+    let report = collect(
+        &target,
+        &mut sink,
+        &account,
+        &*script,
+        &signed_chat,
+        &config,
+        &control,
+        &mut |_| {},
+    );
+    assert_eq!(report.ended, Ended::Stopped);
+
+    let path = fixture.folder().join("live_chat.realtime.json");
+    let raw = fs::read(&path).unwrap();
+    // Both messages and the undated deletion land on the sequence-0 broadcast clock, not 7.2 s off.
+    assert_eq!(
+        lines(&raw),
+        [
+            ("at-60".to_owned(), 60_000),
+            ("at-75".to_owned(), 75_000),
+            (deletion("at-60").to_string(), 75_000),
+        ]
+    );
+    // Raw message `timestampUsec` stays intact, and ChatIndex reads the exact broadcast ms.
+    let first_line: Value =
+        serde_json::from_str(std::str::from_utf8(&raw).unwrap().lines().next().unwrap()).unwrap();
+    assert_eq!(
+        merge::timestamp_usec(&inner_actions(&first_line)[0]),
+        Some(start().as_microsecond() + 60_000_000)
+    );
+    let index = crate::youtube::chat::playback::ChatIndex::open(&path).unwrap();
+    let read = index.read(0..index.len()).unwrap();
+    assert_eq!(read.len(), 2);
+    assert_eq!((read[0].id.as_str(), read[0].at), ("at-60", 60_000));
+    assert_eq!((read[1].id.as_str(), read[1].at), ("at-75", 75_000));
+}
