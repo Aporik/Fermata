@@ -116,20 +116,7 @@ pub async fn save_screenshot(
 
 /// `<title> <h-mm-ss>`, with what Windows refuses in a file name taken out.
 fn screenshot_name(title: &str, seconds: f64) -> String {
-    let cleaned: String = title
-        .chars()
-        .map(|c| match c {
-            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => ' ',
-            c if c.is_control() => ' ',
-            c => c,
-        })
-        .collect();
-    let words: Vec<&str> = cleaned.split_whitespace().collect();
-    let mut title: String = words.join(" ").chars().take(MOST_TITLE).collect();
-    title = title.trim_end_matches(['.', ' ']).to_owned();
-    if title.is_empty() {
-        title = "Fermata".to_owned();
-    }
+    let title = fermata_core::clips::file_stem(title, MOST_TITLE);
     let whole = if seconds.is_finite() {
         seconds.max(0.0) as u64
     } else {

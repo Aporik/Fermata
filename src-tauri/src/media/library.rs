@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 
-use fermata_core::archive::{self, Archive, ArchiveId, Connection, VersionId};
+use fermata_core::archive::{self, Archive, ArchiveId, ClipId, Connection, VersionId};
 use fermata_core::diagnostics::{App, Event};
 use fermata_core::import::{Batch, Cancel, EntryId, ImportError, Importer, MediaTool};
 use fermata_core::index::Workspace;
@@ -36,6 +36,8 @@ pub struct Library {
     pub measuring: Mutex<()>,
     /// Every save and import batch, so a normal exit can wait for each to remove its own files.
     pub jobs: Jobs,
+    /// The clip exports running, one at most for each clip.
+    pub exports: Mutex<HashMap<ClipId, Cancel>>,
     batches: Mutex<HashMap<u32, Cancels>>,
     next_batch: AtomicU32,
     /// What the last [`Self::refresh_connection`] found.
@@ -136,6 +138,7 @@ impl Library {
             seekable: Mutex::default(),
             measuring: Mutex::default(),
             jobs: Jobs::default(),
+            exports: Mutex::default(),
             batches: Mutex::default(),
             next_batch: AtomicU32::new(1),
         }

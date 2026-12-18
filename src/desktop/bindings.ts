@@ -82,6 +82,20 @@ export const commands = {
 	saveItemClip: (item: ItemId, clip: ClipInput) => __TAURI_INVOKE<UserWorkDto>("save_item_clip", { item, clip }),
 	/**  Deletes a clip. One already gone is not an error. */
 	deleteItemClip: (item: ItemId, clip: ClipId) => __TAURI_INVOKE<UserWorkDto>("delete_item_clip", { item, clip }),
+	/**
+	 *  Where a clip plays now: on the watch page's own clock, or on another version alone where the
+	 *  watch page lacks it.
+	 */
+	placeClip: (item: ItemId, clip: ClipId) => __TAURI_INVOKE<ClipPlace>("place_clip", { item, clip }),
+	/**  Asks for a folder to export into. `None` when the person closes the dialog. */
+	pickExportFolder: (from: string | null) => __TAURI_INVOKE<string | null>("pick_export_folder", { from }),
+	/**
+	 *  Writes a clip to a new file in `folder`, which may not be inside the Archive. The share
+	 *  written so far, from 0 to 1, arrives on `on_progress`. One export of a clip runs at a time.
+	 */
+	exportClip: (item: ItemId, clip: ClipId, mode: ExportMode, folder: string, onProgress: Channel<number | null>) => __TAURI_INVOKE<Exported>("export_clip", { item, clip, mode, folder, onProgress }),
+	/**  Stops the clip's export, which then removes what it wrote. */
+	cancelExport: (clip: ClipId) => __TAURI_INVOKE<null>("cancel_export", { clip }),
 	/**  Every collection, sorted by name. */
 	listCollections: () => __TAURI_INVOKE<CollectionDto[]>("list_collections"),
 	/**  Saves a new collection. Each item may appear once. */
@@ -434,6 +448,17 @@ export type ClipInput = {
 	end: number | null,
 };
 
+/**  Where a clip plays now. */
+export type ClipPlace = {
+	/**
+	 *  A version that plays alone, in its own seconds, because what the watch page plays lacks
+	 *  the clip. `None` plays it on the watch page's own clock.
+	 */
+	version: VersionId | null,
+	start: number | null,
+	end: number | null,
+};
+
 export type ClockSpan = {
 	/**  Milliseconds into the version's file. */
 	at: number,
@@ -491,6 +516,23 @@ export type ExistingOwnerDto = {
 	id: ChannelId,
 	name: string,
 };
+
+export type ExportMode = 
+/**  The picture and sound as they are, in Matroska. */
+"copy" | 
+/**  Cut at the frame and encoded as H.264 and AAC in MP4. */
+"exact" | 
+/**  The sound alone. */
+"sound";
+
+/**  How an export ended. */
+export type Exported = 
+/**  The file's name in the picked folder. */
+{ kind: "saved"; file: string } | { kind: "cancelled" } | { kind: "insideArchive" } | 
+/**  Its files differ in format, so only an exact export joins them. */
+{ kind: "mixed" } | 
+/**  No saved version holds any of it. */
+{ kind: "empty" } | { kind: "failed"; detail: string };
 
 /**
  *  Why a save failed, precisely enough to tell the person. The queue's retry limits group these

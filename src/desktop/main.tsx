@@ -85,6 +85,16 @@ const channels: ChannelsSource = {
     saveScreenshot: async (item, seconds, png) => {
       await commands.saveScreenshot(item, seconds, png);
     },
+    placeClip: commands.placeClip,
+    pickExportFolder: commands.pickExportFolder,
+    exportClip: async (item, clip, mode, folder, onProgress) => {
+      const progress = new Channel<number | null>();
+      progress.onmessage = (share) => onProgress(share ?? 0);
+      return commands.exportClip(item, clip, mode, folder, progress);
+    },
+    cancelExport: async (clip) => {
+      await commands.cancelExport(clip);
+    },
   },
 };
 
@@ -103,6 +113,8 @@ const organize: OrganizeSource = {
   setNotes: commands.setItemNotes,
   setTags: commands.setItemTags,
   setFavorite: commands.setItemFavorite,
+  saveClip: commands.saveItemClip,
+  deleteClip: commands.deleteItemClip,
   tags: commands.libraryTags,
   favorites: commands.favoriteItems,
   items: commands.libraryItems,

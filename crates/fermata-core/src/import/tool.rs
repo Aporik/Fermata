@@ -19,7 +19,7 @@ use crate::timestamps::{self, Defect};
 /// The ffmpeg programs that every import runs.
 #[derive(Clone, Debug)]
 pub struct MediaTool {
-    pub(super) ffmpeg: PathBuf,
+    pub(crate) ffmpeg: PathBuf,
     ffprobe: PathBuf,
 }
 
@@ -315,6 +315,11 @@ pub struct Stream {
     pub index: u32,
     pub kind: StreamKind,
     pub codec: Option<String>,
+    /// Pixels of a video stream.
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    /// Frames per second of a video stream, as `<numerator>/<denominator>`.
+    pub rate: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -343,6 +348,9 @@ impl From<RawStream> for Stream {
             index: raw.index,
             kind,
             codec: raw.codec_name,
+            width: raw.width,
+            height: raw.height,
+            rate: raw.avg_frame_rate.filter(|rate| rate != "0/0"),
         }
     }
 }
@@ -359,6 +367,9 @@ struct RawStream {
     index: u32,
     codec_type: Option<String>,
     codec_name: Option<String>,
+    width: Option<u32>,
+    height: Option<u32>,
+    avg_frame_rate: Option<String>,
     #[serde(default)]
     disposition: Disposition,
     #[serde(default)]

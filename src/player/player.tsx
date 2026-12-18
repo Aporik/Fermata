@@ -38,8 +38,8 @@ export function Player(props: {
   onScreenshot?: (png: string, seconds: number) => Promise<void>;
   /** Seconds into the file, or on the program's bar, as playback moves. */
   onPosition?: (seconds: number) => void;
-  /** Hands out the seek, for links such as note timestamps. */
-  onSeeker?: (seek: (seconds: number) => void) => void;
+  /** Hands out the seek, for links such as note timestamps. `play` also starts playback. */
+  onSeeker?: (seek: (seconds: number, play?: boolean) => void) => void;
 }) {
   const [position, setPosition] = createSignal(0);
   const [fileLength, setFileLength] = createSignal(0);
@@ -107,9 +107,10 @@ export function Player(props: {
     toggle();
   }
 
-  function seek(seconds: number) {
+  function seek(seconds: number, play = false) {
     // A lone file's element stops at its end, which a file without a duration does not tell.
     deck()?.seek(Math.max(seconds, 0));
+    if (play) deck()?.play();
   }
   props.onSeeker?.(seek);
 

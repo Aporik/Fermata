@@ -1,4 +1,6 @@
 import type {
+  ClipId,
+  ClipInput,
   CollectionDto,
   CollectionId,
   ItemId,
@@ -12,6 +14,9 @@ export interface OrganizeSource {
   setNotes(item: ItemId, notes: string): Promise<UserWorkDto>;
   setTags(item: ItemId, tags: string[]): Promise<UserWorkDto>;
   setFavorite(item: ItemId, favorite: boolean): Promise<UserWorkDto>;
+  /** Adds a clip, or renames or moves the one with the same ID. */
+  saveClip(item: ItemId, clip: ClipInput): Promise<UserWorkDto>;
+  deleteClip(item: ItemId, clip: ClipId): Promise<UserWorkDto>;
   /** Every tag on an item, once each. */
   tags(): Promise<string[]>;
   favorites(): Promise<LibraryItem[]>;

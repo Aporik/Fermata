@@ -1,4 +1,12 @@
-import type { ItemId, Playable, VersionId } from "../desktop/bindings";
+import type {
+  ClipId,
+  ClipPlace,
+  ExportMode,
+  Exported,
+  ItemId,
+  Playable,
+  VersionId,
+} from "../desktop/bindings";
 import type { ChatSource } from "./chat/source";
 
 export interface PlayerSource {
@@ -14,4 +22,18 @@ export interface PlayerSource {
   gain(item: ItemId, version: VersionId): Promise<number | null>;
   /** Saves a PNG of the item at `seconds`, given as base64, to the person's pictures. */
   saveScreenshot(item: ItemId, seconds: number, png: string): Promise<void>;
+  /** Where a clip plays now. */
+  placeClip(item: ItemId, clip: ClipId): Promise<ClipPlace>;
+  /** Asks for a folder to export into, opening at `from`. `null` when the person closes it. */
+  pickExportFolder(from: string | null): Promise<string | null>;
+  /** Writes a clip to a new file in `folder`. `onProgress` hears the share written, 0 to 1. */
+  exportClip(
+    item: ItemId,
+    clip: ClipId,
+    mode: ExportMode,
+    folder: string,
+    onProgress: (share: number) => void,
+  ): Promise<Exported>;
+  /** Stops the clip's export, which then leaves no file. */
+  cancelExport(clip: ClipId): Promise<void>;
 }
