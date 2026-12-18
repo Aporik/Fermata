@@ -1,5 +1,5 @@
 import { For, Show } from "solid-js";
-import type { DownloadStatusDto, QualityDto } from "../desktop/bindings";
+import type { DownloadStatusDto, FailureReason, QualityDto } from "../desktop/bindings";
 import type { IconName } from "../ui/components/icon";
 import { MenuItem, MenuSub } from "../ui/components/menu";
 
@@ -16,9 +16,31 @@ export function isRunning(status: DownloadStatusDto | undefined) {
   return !!status && status.state !== "failed";
 }
 
+/** A save fetches chat only when info.json lists a replay, so these failures mark a broadcast. */
+const chatFailures = new Set<FailureReason>([
+  "noChatReplay",
+  "chatOff",
+  "chatRejected",
+  "chatLimited",
+  "chatNetwork",
+  "chatChanged",
+]);
+
+/**
+ * Whether a video menu offers its full chat, which only a broadcast has. Also true while a chat
+ * failure shows, since its message can point to this menu item.
+ */
+export function offersChat(broadcast: boolean, status: DownloadStatusDto | undefined) {
+  if (broadcast) return true;
+  if (status?.state !== "failed" && status?.state !== "retrying") return false;
+  return chatFailures.has(status.reason);
+}
+
 /** The first group of a video menu: saving it or its chat, or cancelling the save that runs. */
 export function SaveMenuItems(props: {
   status: DownloadStatusDto | undefined;
+  /** Offers saving the full chat. See {@link offersChat}. */
+  chat: boolean;
   onSave: (quality: QualityDto) => void;
   onSaveChat: () => void;
   onCancel: () => void;
@@ -34,10 +56,12 @@ export function SaveMenuItems(props: {
           )}
         </For>
       </MenuSub>
-      {/* Keeps every earlier chat file, including the Top chat that R1 saved. */}
-      <MenuItem icon="comment" onSelect={() => props.onSaveChat()}>
-        전체 채팅 저장
-      </MenuItem>
+      <Show when={props.chat}>
+        {/* Keeps every earlier chat file, including the Top chat that R1 saved. */}
+        <MenuItem icon="comment" onSelect={() => props.onSaveChat()}>
+          전체 채팅 저장
+        </MenuItem>
+      </Show>
     </>
   );
   return (

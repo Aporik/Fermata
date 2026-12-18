@@ -255,6 +255,11 @@ export type ChannelItemView = {
 	hasThumbnail: boolean,
 	/**  The stream's state as the last tab listing showed it. */
 	airing: Airing | null,
+	/**
+	 *  The item is or was a live broadcast, which can have a chat replay: a Live tab lists it,
+	 *  Fermata recorded it, a listing showed it airing, or it holds chat.
+	 */
+	broadcast: boolean,
 };
 
 export type ChannelLookupDto = {

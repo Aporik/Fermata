@@ -396,6 +396,10 @@ fn items_are_new_by_publication_and_airing_never_by_late_discovery() {
         .youtube
         .live
         .insert(0, ("surprise", "LIVE", "120 watching"));
+    harness
+        .youtube
+        .live
+        .push(("past", "1:02:03", "Streamed 2 days ago"));
     harness.youtube.videos.push(("older", "3 years ago"));
     harness.run(start() + hours(26));
     assert_eq!(harness.class("upload"), Some(Class::New));
@@ -666,6 +670,10 @@ fn the_feed_lists_new_items_newest_first_across_their_dates() {
         .youtube
         .live
         .insert(0, ("surprise", "LIVE", "120 watching"));
+    harness
+        .youtube
+        .live
+        .push(("past", "1:02:03", "Streamed 2 days ago"));
     harness.youtube.videos.push(("older", "3 years ago"));
     harness.run(start() + hours(26));
 
@@ -699,6 +707,18 @@ fn the_feed_lists_new_items_newest_first_across_their_dates() {
     };
     assert_eq!(airing("surprise"), Some(Some(channels::Airing::Live)));
     assert_eq!(airing("older"), Some(None));
+
+    // Only a stream, live or past, can have a chat replay to save.
+    let broadcast = |title: &str| {
+        (detail.items.iter())
+            .find(|item| item.title == title)
+            .map(|item| item.broadcast)
+    };
+    assert_eq!(broadcast("surprise"), Some(true));
+    assert_eq!(broadcast("past"), Some(true));
+    assert_eq!(broadcast("older"), Some(false));
+    let upload = feed.iter().find(|row| row.item.title == "upload").unwrap();
+    assert!(!upload.item.broadcast);
 }
 
 #[test]

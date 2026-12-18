@@ -8,7 +8,7 @@ import type {
 } from "../desktop/bindings";
 import { describe } from "../downloads/describe";
 import type { Downloads } from "../downloads/downloads";
-import { isRunning, SaveMenuItems } from "../downloads/save-menu";
+import { isRunning, offersChat, SaveMenuItems } from "../downloads/save-menu";
 import { BroadcastBar } from "../live/broadcast-bar";
 import { recordingDetail, describeRecording, recordingStatus } from "../live/describe";
 import type { Live } from "../live/live";
@@ -67,6 +67,7 @@ export function ItemCard(props: {
                     fallback={
                       <SaveMenuItems
                         status={download()}
+                        chat={offersChat(props.item.broadcast, download())}
                         onSave={(quality) => props.downloads.save(props.item.id, quality)}
                         onSaveChat={() => props.downloads.saveChat(props.item.id)}
                         onCancel={() => props.downloads.cancel(props.item.id)}
