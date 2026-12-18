@@ -49,8 +49,10 @@ interface Held {
 export function ChatBeside(props: {
   item: ItemId;
   version: VersionId;
-  /** Seconds into the version's file. */
+  /** Seconds into the version's file, or on the clock that `map` maps from. */
   position: number;
+  /** Where `position` falls on the broadcast clock, in place of the version's own map. */
+  map?: ClockSpan[];
   source: ChatSource;
   children: JSX.Element;
 }) {
@@ -79,7 +81,7 @@ export function ChatBeside(props: {
         {(found) => (
           <ChatPanel
             item={props.item}
-            map={found().map}
+            map={props.map ?? found().map}
             position={props.position}
             source={props.source}
             onEmpty={() => setChat(null)}
@@ -219,7 +221,7 @@ function ChatPanel(props: {
     return { ...next, from: line, first: messages[0].at, messages };
   }
 
-  /** `seconds` is the position in the version's file, where a seek shows even across a cut. */
+  /** `seconds` is the position that a seek moves, so a seek shows even across a cut. */
   function tick(item: ItemId, at: number, seconds: number) {
     if (item !== heldItem) {
       heldItem = item;

@@ -25,8 +25,8 @@ export const commands = {
 	/**  Opens the representative version of an item in the default player. */
 	openItem: (item: ItemId) => __TAURI_INVOKE<null>("open_item", { item }),
 	/**
-	 *  The representative version of an item, for the in-app player. Checks the file's timestamps
-	 *  when this run first plays the version.
+	 *  The representative version of an item, or a live item's bar, for the in-app player. Checks
+	 *  the timestamps of each file it plays when this run first plays it.
 	 */
 	playableItem: (item: ItemId) => __TAURI_INVOKE<Playable>("playable_item", { item }),
 	/**  Whether the item has chat, and the clock of `version`. Answers from the catalog only. */
@@ -637,6 +637,25 @@ export type OriginDto = "recording" | "postLive" | "vod" | "excerpt" | "download
 
 export type PartDto = "video" | "audio" | "captions" | "chat";
 
+/**  What the player plays over one stretch of the bar. */
+export type PieceDto = {
+	/**  Seconds on the bar: broadcast seconds up to the broadcast's end, then what follows it. */
+	start: number | null,
+	end: number | null,
+	/**  The version whose picture plays, and sound too unless `sound` names another. */
+	version: VersionId,
+	/**  Seconds into the version's file at `start`. */
+	at: number | null,
+	/**  A `silence` excerpt whose sound plays over the picture. */
+	sound: SoundDto | null,
+	source: SourceDto,
+	/**
+	 *  Broadcast seconds at `start`. Past the broadcast's end, only as the version's map
+	 *  estimates it.
+	 */
+	broadcast: number | null,
+};
+
 export type PlanEntry = {
 	id: EntryId,
 	media: string,
@@ -665,6 +684,11 @@ export type Playable = {
 	channel: PlayableChannel | null,
 	published: Published | null,
 	description: string | null,
+	/**
+	 *  A live item's bar of broadcast time, played version by version. Without one, `version`
+	 *  plays alone on its own clock.
+	 */
+	program: ProgramDto | null,
 };
 
 export type PlayableChannel = {
@@ -678,6 +702,14 @@ export type PreviewDto = {
 	queueable: number,
 	/**  The first matched items, newest first. */
 	items: ChannelItemView[],
+};
+
+/**  A live item's whole bar as the player plays it. */
+export type ProgramDto = {
+	/**  Seconds of the whole bar, past the broadcast's end included. */
+	length: number | null,
+	/**  Sorted, with gaps where no version is placed. */
+	pieces: PieceDto[],
 };
 
 export type Provider = "youtube";
@@ -784,6 +816,12 @@ export type SegmentDto = {
 export type Sidecar = {
 	path: string,
 	kind: AttachmentKind,
+};
+
+export type SoundDto = {
+	version: VersionId,
+	/**  Seconds into the version's file at the piece's `start`. */
+	at: number | null,
 };
 
 /**  Where a stretch of the bar comes from. */

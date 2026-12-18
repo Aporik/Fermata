@@ -204,6 +204,7 @@ function fixture(mode: "inline" | "scanning" | "empty") {
         channel: null,
         published: null,
         description: null,
+        program: null,
       }),
       mediaUrl: () => "",
       chat: {

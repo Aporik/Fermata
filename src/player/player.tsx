@@ -1,8 +1,10 @@
-import { createEffect, createSignal, onSettled, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import { IconButton } from "../ui/components/button";
 import { Icon, type IconName } from "../ui/components/icon";
 import { Slider } from "../ui/components/slider";
+import type { Tone } from "../ui/components/status";
 import { formatClock } from "../ui/format";
+import { Deck, type Piece } from "./deck";
 import { KeyboardHelp } from "./keyboard-help";
 import { clampSpeed, formatSpeed, SpeedButton } from "./speed";
 import styles from "./player.module.css";
@@ -11,17 +13,30 @@ import styles from "./player.module.css";
 const [volume, setVolume] = createSignal(100);
 const [muted, setMuted] = createSignal(false);
 
-/** Plays one file in the webview's own `<video>`, with its controls and shortcuts. */
+/** One bar played across files, such as a live item's broadcast. */
+export interface Program {
+  /** Seconds of the whole bar. */
+  length: number;
+  /** Sorted, with gaps where nothing plays. */
+  pieces: (Piece & { tone: Tone })[];
+}
+
+/**
+ * Plays one file, or a program of several, in the webview's own `<video>`, with its controls
+ * and shortcuts. A `program` plays in place of `src`.
+ */
 export function Player(props: {
-  src: string;
+  src?: string;
+  program?: Program;
   onError: () => void;
-  /** Seconds into the file, as playback moves. */
+  /** Seconds into the file, or on the program's bar, as playback moves. */
   onPosition?: (seconds: number) => void;
   /** Hands out the seek, for links such as note timestamps. */
   onSeeker?: (seek: (seconds: number) => void) => void;
 }) {
   const [position, setPosition] = createSignal(0);
-  const [duration, setDuration] = createSignal(0);
+  const [fileLength, setFileLength] = createSignal(0);
+  const duration = createMemo(() => props.program?.length ?? fileLength());
   const [playing, setPlaying] = createSignal(false);
   /** In percent. */
   const [speed, setSpeed] = createSignal(100);
@@ -30,25 +45,36 @@ export function Player(props: {
   // What a click on the picture or a shortcut just did. The controls show their own changes.
   const [feedback, setFeedback] = createSignal<{ icon: IconName; text?: string }>();
   const [row, setRow] = createSignal<HTMLElement>();
-  const [video, setVideo] = createSignal<HTMLVideoElement>();
+  const [deck, setDeck] = createSignal<Deck>();
+  // A lone file runs to wherever its element ends.
+  const pieces = createMemo<Piece[]>(
+    () =>
+      props.program?.pieces ??
+      (props.src ? [{ start: 0, end: Infinity, picture: props.src, at: 0 }] : []),
+  );
+  // Colored by source only when more than one plays.
+  const sources = createMemo(() => {
+    const shown = props.program?.pieces ?? [];
+    return shown.some((piece) => piece.tone !== shown[0].tone) ? shown : [];
+  });
   let player: HTMLElement | undefined;
+  let host: HTMLElement | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   createEffect(
-    () => ({ element: video(), level: volume(), mute: muted() }),
-    ({ element, level, mute }) => {
-      if (!element) return;
-      element.volume = level / 100;
-      element.muted = mute;
-    },
+    () => ({ played: deck(), level: volume(), mute: muted() }),
+    ({ played, level, mute }) => played?.setVolume(level / 100, mute),
   );
   createEffect(
-    () => ({ element: video(), rate: speed() / 100 }),
-    ({ element, rate }) => {
-      if (!element) return;
-      // A new source starts at the default rate.
-      element.defaultPlaybackRate = rate;
-      element.playbackRate = rate;
+    () => ({ played: deck(), rate: speed() / 100 }),
+    ({ played, rate }) => played?.setRate(rate),
+  );
+  // After the volume and the rate, which the new files start with.
+  createEffect(
+    () => ({ played: deck(), list: pieces() }),
+    ({ played, list }) => {
+      setFileLength(0);
+      played?.load(list);
     },
   );
 
@@ -59,10 +85,10 @@ export function Player(props: {
   }
 
   function toggle() {
-    const element = video();
-    if (!element) return;
-    if (element.paused) void element.play().catch(() => undefined);
-    else element.pause();
+    const played = deck();
+    if (!played) return;
+    if (playing()) played.pause();
+    else played.play();
   }
 
   function togglePlaying() {
@@ -71,14 +97,14 @@ export function Player(props: {
   }
 
   function seek(seconds: number) {
-    // The element itself stops at its end, which a file without a duration does not tell.
-    const element = video();
-    if (element) element.currentTime = Math.max(seconds, 0);
+    // A lone file's element stops at its end, which a file without a duration does not tell.
+    deck()?.seek(Math.max(seconds, 0));
   }
   props.onSeeker?.(seek);
 
   function skip(seconds: number) {
-    seek(position() + seconds);
+    // The deck's own position, since the shown one lags behind keys pressed in a row.
+    seek((deck()?.position ?? position()) + seconds);
     show(seconds < 0 ? "backward" : "forward", `${Math.abs(seconds)}초`);
   }
 
@@ -126,6 +152,21 @@ export function Player(props: {
   };
 
   onSettled(() => {
+    if (!host) return;
+    const created = new Deck(host, styles.video, {
+      onTime: (seconds) => {
+        setPosition(seconds);
+        props.onPosition?.(seconds);
+      },
+      onLength: setFileLength,
+      onPlaying: setPlaying,
+      onError: () => props.onError(),
+    });
+    setDeck(created);
+    return () => created.dispose();
+  });
+
+  onSettled(() => {
     const press = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return;
       if (!(event.target instanceof Element)) return;
@@ -155,24 +196,7 @@ export function Player(props: {
         data-playing={playing() ? "" : undefined}
         aria-label="플레이어"
       >
-        <video
-          ref={setVideo}
-          class={styles.video}
-          src={props.src}
-          preload="metadata"
-          autoplay
-          onTimeUpdate={(event) => {
-            setPosition(event.currentTarget.currentTime);
-            props.onPosition?.(event.currentTarget.currentTime);
-          }}
-          onDurationChange={(event) => {
-            const seconds = event.currentTarget.duration;
-            setDuration(Number.isFinite(seconds) ? seconds : 0);
-          }}
-          onPlay={() => setPlaying(true)}
-          onPause={() => setPlaying(false)}
-          onError={() => props.onError()}
-        />
+        <div ref={(element) => (host = element)} class={styles.deck} />
         {/* The play button does the same for the keyboard. */}
         <div class={styles.surface} onClick={togglePlaying} onDblClick={toggleFullscreen} />
         <Show when={feedback()} keyed>
@@ -199,6 +223,21 @@ export function Player(props: {
                   <span class={styles.hoverTime}>{formatClock(part() * duration())}</span>
                 </div>
               )}
+            </Show>
+            <Show when={sources().length > 0}>
+              <div class={styles.sources} aria-hidden="true">
+                <For each={sources()}>
+                  {(piece) => (
+                    <span
+                      data-tone={piece.tone}
+                      style={{
+                        left: `${(piece.start / duration()) * 100}%`,
+                        width: `${((piece.end - piece.start) / duration()) * 100}%`,
+                      }}
+                    />
+                  )}
+                </For>
+              </div>
             </Show>
             <Slider
               kind="seek"

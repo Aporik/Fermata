@@ -15,6 +15,7 @@
   }
 }
 
+.deck,
 .video,
 .surface {
   position: absolute;
@@ -23,8 +24,13 @@
   height: 100%;
 }
 
+/* Every file of the current and the next piece is here, cued. Only the picture shows. */
 .video {
   object-fit: contain;
+
+  &:not([data-shown]) {
+    visibility: hidden;
+  }
 }
 
 /* Grows a little while it fades, so it reads as an answer and not as a control. */
@@ -88,6 +94,22 @@
 .seek {
   position: relative;
   margin: 0 6px 6px;
+}
+
+/* Where each stretch of the bar comes from, under the seek track. */
+.sources {
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 2px;
+  pointer-events: none;
+
+  > span {
+    position: absolute;
+    inset-block: 0;
+    min-width: 2px;
+    border-radius: var(--radius-xs);
+    background: var(--tone);
+  }
 }
 
 .hover {
