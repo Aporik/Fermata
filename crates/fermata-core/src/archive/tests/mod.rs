@@ -7,6 +7,7 @@ use super::*;
 
 mod clock;
 mod downloads;
+mod records;
 mod staging;
 mod trash;
 mod user;

@@ -11,6 +11,7 @@
 //! - `place` kills a writer at each step of a redownload placed on its item's clock, and checks
 //!   that the item keeps its old record or holds the whole placement, and that a retry finishes.
 
+mod records;
 use std::env::{args, current_exe};
 use std::error::Error;
 use std::fs::{self, File};
@@ -46,6 +47,8 @@ fn main() -> Result {
         ["user-write", root, database, operation, step] => {
             user_until_killed(Path::new(root), Path::new(database), operation, step)
         }
+["records"]=>records::check(),
+["records-write",root,database,op,step]=>records::writer(Path::new(root),Path::new(database),op,step),
         ["place"] => place(),
         ["place-write", root, database, _, step] => {
             place_until_killed(Path::new(root), Path::new(database), step)
@@ -58,7 +61,7 @@ fn main() -> Result {
             scan(&counts?)
         }
         _ => Err(
-            "usage: archive-check kill [rounds] | scan [item counts...] | trash | user | place"
+            "usage: archive-check kill [rounds] | scan [item counts...] | trash | user | place | records"
                 .into(),
         ),
     }

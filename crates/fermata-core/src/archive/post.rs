@@ -221,7 +221,7 @@ pub fn image_name(bytes: &[u8]) -> String {
     format!("{}.{extension}", &hash[..IMAGE_HASH_LEN])
 }
 
-fn is_valid_image_name(name: &str) -> bool {
+pub(super) fn is_valid_image_name(name: &str) -> bool {
     let Some((stem, extension)) = name.split_once('.') else {
         return false;
     };

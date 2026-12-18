@@ -8,6 +8,7 @@ mod jobs;
 mod monitor;
 mod playback;
 mod promotions;
+mod records;
 mod rules;
 #[cfg(test)]
 mod tests;
@@ -24,7 +25,7 @@ use crate::archive::{
     Provider, RecordError, SourceId, UserWork,
 };
 
-const SCHEMA_VERSION: i64 = 10;
+const SCHEMA_VERSION: i64 = 11;
 /// Added by schema 10.
 const PLAYBACK: &str = "
     CREATE TABLE positions (item TEXT PRIMARY KEY, seconds REAL NOT NULL) STRICT;
@@ -155,6 +156,9 @@ impl Workspace {
         }
         if version < 10 {
             tx.execute_batch(PLAYBACK)?;
+        }
+        if version < 11 {
+            tx.execute_batch(records::SCHEMA)?;
         }
         if version != SCHEMA_VERSION {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -332,6 +336,7 @@ impl Workspace {
                 tx.execute("INSERT INTO indexed_archive (id) VALUES (?1)", [id])?;
             }
         }
+        records::rebuild(&tx, catalog)?;
         tx.execute("DELETE FROM items", [])?;
         tx.execute("DELETE FROM channels", [])?;
         tx.execute("DELETE FROM user_work", [])?;

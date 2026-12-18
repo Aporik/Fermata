@@ -88,6 +88,7 @@ run = [
   "node tools/dev/run.mjs core run --locked --release -p fermata-core --features interrupts --example archive-check -- trash",
   "node tools/dev/run.mjs core run --locked --release -p fermata-core --features interrupts --example archive-check -- user",
   "node tools/dev/run.mjs core run --locked --release -p fermata-core --features interrupts --example archive-check -- place",
+  "node tools/dev/run.mjs core run --locked --release -p fermata-core --features interrupts --example archive-check -- records",
   "node tools/dev/run.mjs core run --locked --release -p fermata-core --features interrupts --example archive-check -- scan",
 ]
 

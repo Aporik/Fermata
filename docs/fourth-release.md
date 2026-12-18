@@ -99,9 +99,9 @@ On a channel where the account holds a membership, the 72 newest posts were the 
 
 Waits for nothing. Owns `crates/fermata-core/src/archive/` and the Workspace schema. Review with `thermos`.
 
-- [ ] Write, scan, and index `post.json` with its history, and `playlist.json`. Report damage and duplicates as for items.
-- [ ] Migrate the Workspace from schema 7 without reading the Archive twice.
-- [ ] `mise run check:archive` covers a crash at each step of saving a post with images, an edited post, and a changed playlist.
+- [x] Write, scan, and index `post.json` with its history, and `playlist.json`. Report damage and duplicates as for items.
+- [x] Migrate the Workspace from schema 7 without reading the Archive twice.
+- [x] `mise run check:archive` covers a crash at each step of saving a post with images, an edited post, and a changed playlist.
 
 ## P25 · Post collection
 

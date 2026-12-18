@@ -166,7 +166,7 @@ fn a_schema_7_workspace_reads_its_jobs_as_starting_anonymous() {
     let old = Connection::open(&path).unwrap();
     old.execute_batch(
         "UPDATE jobs SET record = json_remove(record, '$.context', '$.sign_in');
-         DROP TABLE user_work;
+         DROP TABLE posts; DROP TABLE playlists; DROP TABLE user_work;
          DROP TABLE collections;
          DROP TABLE positions;
          DROP TABLE loudness;
@@ -209,7 +209,7 @@ fn a_schema_8_workspace_gains_user_work_and_collections_at_the_next_rebuild() {
     drop(workspace);
     let old = Connection::open(&path).unwrap();
     old.execute_batch(
-        "DROP TABLE user_work; DROP TABLE collections; DROP TABLE positions;
+        "DROP TABLE posts; DROP TABLE playlists; DROP TABLE user_work; DROP TABLE collections; DROP TABLE positions;
          DROP TABLE loudness; PRAGMA user_version = 8;",
     )
     .unwrap();
@@ -230,4 +230,42 @@ fn a_schema_8_workspace_gains_user_work_and_collections_at_the_next_rebuild() {
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
     assert_eq!(version, SCHEMA_VERSION);
+}
+
+#[test]
+fn schema_10_adds_records_on_rebuild_without_reopening_the_archive() {
+    use crate::archive::{Playlist, Post, post::Audience};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.db");
+    let mut w = Workspace::open(&path).unwrap();
+    let mut a = Archive::create(dir.path().join("archive")).unwrap();
+    let c = Channel::new("Channel", vec![]);
+    let _ = a.create_channel(&c, &mut w).unwrap();
+    let post = Post::new(
+        SourceId::youtube("post"),
+        Audience::Public,
+        Timestamp::UNIX_EPOCH,
+    );
+    let list = Playlist::new(SourceId::youtube("playlist"), "Mix");
+    let _ = a.save_post(c.id(), &post, &[], &mut w).unwrap();
+    let _ = a.save_playlist(&list, &mut w).unwrap();
+    w.set_setting("theme", "dark").unwrap();
+    w.db.execute_batch("DROP TABLE posts; DROP TABLE playlists; PRAGMA user_version=10;")
+        .unwrap();
+    drop(w);
+    let mut w = Workspace::open(&path).unwrap();
+    assert!(w.posts().unwrap().is_empty() && w.playlists().unwrap().is_empty());
+    assert_eq!(w.setting("theme").unwrap().as_deref(), Some("dark"));
+    a.reindex(&mut w).unwrap();
+    let offline = Archive::disconnected(a.root(), &w).unwrap().unwrap();
+    assert_eq!(offline.catalog().posts, a.catalog().posts);
+    assert_eq!(offline.catalog().playlists, a.catalog().playlists);
+    assert_eq!(
+        offline.catalog().post_by_source(post.source()),
+        Some(post.id())
+    );
+    assert_eq!(
+        offline.catalog().playlist_by_source(list.source()),
+        Some(list.id())
+    );
 }

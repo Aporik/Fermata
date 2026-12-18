@@ -13,6 +13,9 @@
 //! channels/<folder>/items/<folder>/history/000001.json
 //! channels/<folder>/items/<folder>/user.json
 //! channels/<folder>/items/<folder>/history/user/000001.json
+//! channels/<folder>/posts/<post-id>/post.json
+//! channels/<folder>/posts/<post-id>/history/000001.json
+//! playlists/<folder>/playlist.json
 //! collections/<collection-id>.json
 //! trash/<version-id>.mkv
 //! ```
@@ -24,6 +27,8 @@
 pub mod order;
 pub mod playlist;
 pub mod post;
+mod records;
+pub use records::{PlaylistEntry, PostEntry};
 mod record;
 mod scan;
 mod staging;
@@ -48,8 +53,8 @@ pub(crate) use record::upgrade_item;
 pub use record::{
     ArchiveId, Attachment, AttachmentKind, Channel, ChannelId, ChatMode, ChatSource, ChatView,
     ClipId, Clock, CollectionId, DefectKind, Download, Gap, ImportedFile, Item, ItemId, Live,
-    Origin, Placement, PlaylistId, PostId, Provider, Published, Reason, RecordError, SourceId, Span, Tab, TabOrder,
-    TimeUnit, Trashed, Version, VersionId,
+    Origin, Placement, PlaylistId, PostId, Provider, Published, Reason, RecordError, SourceId,
+    Span, Tab, TabOrder, TimeUnit, Trashed, Version, VersionId,
 };
 use record::{FolderRecord, Marker, Record, parse, serialize};
 pub use scan::{Catalog, ChannelEntry, ItemEntry, Problem, ProblemKind};
@@ -83,6 +88,10 @@ pub enum Error {
     UnknownItem(ItemId),
     #[error("channel {0} already exists")]
     ChannelExists(ChannelId),
+    #[error("post {0} is already claimed or ambiguous")]
+    PostConflict(PostId),
+    #[error("playlist {0} is already claimed or ambiguous")]
+    PlaylistConflict(PlaylistId),
     #[error("item {0} already exists")]
     ItemExists(ItemId),
     #[error("{0:?} cannot name an attachment")]
@@ -175,6 +184,8 @@ impl StagedAttachment {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
     Folder,
+    Image(usize),
+    ImageStaged(usize),
     Media,
     Attachment,
     RevisionWritten,
@@ -282,6 +293,8 @@ impl Archive {
             catalog: Catalog::indexed(
                 workspace.channels()?,
                 workspace.items()?,
+                workspace.posts()?,
+                workspace.playlists()?,
                 workspace.user_work()?,
                 workspace.collections()?,
             ),
@@ -1010,11 +1023,13 @@ fn publish_staged(staged: &Path, target: &Path) -> Result<()> {
 
 /// Names a new folder for people browsing the Archive. Nothing parses it or renames it later.
 fn channel_folder(channel: &Channel) -> String {
+    named_folder(&channel.name, channel.id())
+}
+fn named_folder(name: &str, id: impl std::fmt::Display) -> String {
     // Leaves room for an item path within the 260 characters that some Windows programs accept.
     const NAME_CHARS: usize = 40;
 
-    let name: String = channel
-        .name
+    let name: String = name
         .trim()
         .chars()
         .take(NAME_CHARS)
@@ -1026,7 +1041,7 @@ fn channel_folder(channel: &Channel) -> String {
             }
         })
         .collect();
-    format!("{} [{}]", name.trim_end(), channel.id())
+    format!("{} [{}]", name.trim_end(), id)
         .trim_start()
         .to_owned()
 }
