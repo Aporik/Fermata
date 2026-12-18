@@ -18,7 +18,7 @@ use super::convert::{
 use super::http::{ImageError, ImageFetcher};
 use super::images::record_initial_image_failure;
 use crate::archive::post::{
-    Audience, Post as ArchivePost, PostAttachment, Run as ArchiveRun, image_name,
+    Audience, FirstRead, Post as ArchivePost, PostAttachment, Run as ArchiveRun, image_name,
 };
 use crate::archive::{self, Archive, ChannelId, SourceId};
 use crate::index::Workspace;
@@ -89,6 +89,7 @@ pub struct PageOutcome {
 pub struct PageScan {
     owner: ChannelId,
     source: SourceId,
+    read: Option<FirstRead>,
     all_pages: bool,
     token: Option<String>,
     seen_tokens: HashSet<String>,
@@ -100,6 +101,7 @@ impl PageScan {
         Self {
             owner,
             source,
+            read: None,
             all_pages: false,
             token: None,
             seen_tokens: HashSet::new(),
@@ -109,12 +111,8 @@ impl PageScan {
 
     pub fn all_pages(owner: ChannelId, source: SourceId) -> Self {
         Self {
-            owner,
-            source,
             all_pages: true,
-            token: None,
-            seen_tokens: HashSet::new(),
-            done: false,
+            ..Self::first_page(owner, source)
         }
     }
 
@@ -156,6 +154,11 @@ impl PageScan {
         }
         .map_err(CollectError::Response)?;
 
+        let read = self.read.get_or_insert_with(|| FirstRead {
+            started: seen,
+            id: uuid::Uuid::new_v4(),
+            position: 0,
+        });
         let mut outcome = PageOutcome {
             observed: page.posts.len(),
             ..PageOutcome::default()
@@ -167,8 +170,9 @@ impl PageScan {
                 break;
             }
             let saved = save_observed_post(
-                self.owner, post, seen, images, archive, workspace, backoff, stop,
+                self.owner, post, seen, *read, images, archive, workspace, backoff, stop,
             )?;
+            read.position += 1;
             match saved.kind {
                 PostChange::Created => outcome.created += 1,
                 PostChange::Updated => outcome.updated += 1,
@@ -217,10 +221,11 @@ pub struct SavedPost {
 /// Compares `observed` with any saved record, saves it via [`Archive::save_post`], fetches any
 /// new images outside locks, and records pending image retry jobs under the `Retries` row.
 #[expect(clippy::too_many_arguments, reason = "one per lock and collaborator")]
-pub fn save_observed_post(
+fn save_observed_post(
     owner: ChannelId,
     observed: &Post,
     seen: Timestamp,
+    read: FirstRead,
     images: &mut impl ImageFetcher,
     archive: &Mutex<Archive>,
     workspace: &Mutex<Workspace>,
@@ -238,6 +243,7 @@ pub fn save_observed_post(
             &source,
             observed,
             seen,
+            read,
         )?;
         match plan {
             Plan::Skip => {
@@ -259,7 +265,7 @@ pub fn save_observed_post(
                 old_attachments,
                 to_fetch,
             } => PlannedWork::UrlOnlyImageChange {
-                candidate,
+                candidate: Box::new(candidate),
                 old_attachments,
                 to_fetch,
             },
@@ -298,7 +304,7 @@ pub fn save_observed_post(
             to_fetch,
         } => save_url_only_image_change(
             owner,
-            candidate,
+            *candidate,
             &old_attachments,
             &to_fetch,
             seen,
@@ -528,7 +534,7 @@ enum Plan {
 
 enum PlannedWork {
     UrlOnlyImageChange {
-        candidate: ArchivePost,
+        candidate: Box<ArchivePost>,
         old_attachments: Vec<PostAttachment>,
         to_fetch: Vec<(String, String)>,
     },
@@ -547,6 +553,7 @@ fn plan_save(
     source: &SourceId,
     observed: &Post,
     seen: Timestamp,
+    read: FirstRead,
 ) -> Result<Plan, CollectError> {
     let catalog = archive.catalog();
     let existing = match catalog.post_by_source(source) {
@@ -568,7 +575,7 @@ fn plan_save(
 
     let (candidate, is_new, changed, url_only_image_change) = match existing {
         None => {
-            let mut post = ArchivePost::new(source.clone(), audience, seen);
+            let mut post = ArchivePost::from_read(source.clone(), audience, seen, read);
             post.body = body;
             post.attachments = attachments;
             post.published.clone_from(&observed.published);

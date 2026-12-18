@@ -3,16 +3,26 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::record::{
-    FolderRecord, Format, PostId, Published, Record, RecordError, SourceId, TimeUnit,
-};
+use super::record::{FolderRecord, PostId, Published, Record, RecordError, SourceId, TimeUnit};
+
+const LEGACY: u32 = 1;
+const WITH_FIRST_READ: u32 = 2;
+
+/// Position across all pages of the read that discovered this post.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FirstRead {
+    pub started: Timestamp,
+    pub id: uuid::Uuid,
+    pub position: u64,
+}
 
 /// Contents of `post.json`: the latest revision of a community post. An edit keeps the replaced
 /// `post.json` verbatim in `history/`, while a change that is no edit replaces it in place.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Post {
-    format: Format,
+    format: u32,
     id: PostId,
     source: SourceId,
     pub audience: Audience,
@@ -22,6 +32,8 @@ pub struct Post {
     pub attachments: Vec<PostAttachment>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub published: Option<Published>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) first_read: Option<FirstRead>,
     /// The first observation of the post.
     pub discovered: Timestamp,
     /// When this revision was read.
@@ -31,7 +43,8 @@ pub struct Post {
 impl Post {
     pub fn new(source: SourceId, audience: Audience, observed: Timestamp) -> Self {
         Self {
-            format: Format,
+            format: LEGACY,
+            first_read: None,
             id: PostId::generate(),
             source,
             audience,
@@ -40,6 +53,19 @@ impl Post {
             published: None,
             discovered: observed,
             observed,
+        }
+    }
+
+    pub(crate) fn from_read(
+        source: SourceId,
+        audience: Audience,
+        observed: Timestamp,
+        read: FirstRead,
+    ) -> Self {
+        Self {
+            format: WITH_FIRST_READ,
+            first_read: Some(read),
+            ..Self::new(source, audience, observed)
         }
     }
 
@@ -257,6 +283,8 @@ impl Post {
     /// Carry forward saved observations and report whether this is an edit.
     pub(crate) fn merge(&mut self, old: &Self) -> bool {
         self.discovered = old.discovered;
+        self.format = old.format;
+        self.first_read = old.first_read;
         let saved = images(&old.attachments)
             .into_iter()
             .filter_map(|i| Some((base(&i.url), i.file.as_deref()?)))
@@ -413,6 +441,7 @@ impl FolderRecord for Post {
 }
 
 impl Record for Post {
+    const FORMAT: u64 = WITH_FIRST_READ as u64;
     type Id = PostId;
 
     fn id(&self) -> PostId {
@@ -438,7 +467,12 @@ impl Record for Post {
                 )?;
             }
         }
-        if self.source.id.is_empty() || self.observed < self.discovered {
+        let expected = if self.first_read.is_some() {
+            WITH_FIRST_READ
+        } else {
+            LEGACY
+        };
+        if self.format != expected || self.source.id.is_empty() || self.observed < self.discovered {
             return Err(RecordError::Post);
         }
         Ok(())
@@ -652,6 +686,23 @@ mod tests {
             assert!(name.ends_with(&format!(".{extension}")), "{name}");
             assert!(is_valid_image_name(&name), "{name}");
         }
+    }
+
+    #[test]
+    fn legacy_posts_sort_by_discovery_then_id_without_a_read() {
+        let bytes = serde_json::to_vec(&sample()).unwrap();
+        let older = parse::<Post>(&bytes).unwrap();
+        assert_eq!(older.first_read, None);
+        let mut later = sample();
+        later.discovered += jiff::SignedDuration::from_secs(1);
+        later.observed = later.discovered;
+        use crate::archive::order::post_key;
+        assert!(post_key(&older) < post_key(&later));
+        let tied = sample();
+        assert_eq!(
+            post_key(&tied).cmp(&post_key(&older)),
+            tied.id.cmp(&older.id)
+        );
     }
 
     #[test]

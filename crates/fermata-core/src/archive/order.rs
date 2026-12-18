@@ -3,7 +3,7 @@
 use std::cmp::Reverse;
 use std::collections::HashMap;
 
-use crate::archive::{Channel, Item, Published, TimeUnit};
+use crate::archive::{Channel, Item, Post, Published, TimeUnit};
 
 const SECOND: i128 = 1_000_000_000;
 const DAY: i128 = 86400 * SECOND;
@@ -73,6 +73,54 @@ impl Bounds {
         let low = self.low?;
         Some(self.high.map_or(low, |high| (low + high) / 2))
     }
+}
+
+/// Initial relative dates use a common clock across pages. Floor to the displayed
+/// unit so nearby reads can tie, leaving YouTube's order to resolve the tie.
+fn post_time(post: &Post, started: jiff::Timestamp) -> i128 {
+    let Some(Published::Approximate {
+        ago,
+        unit,
+        observed,
+    }) = &post.published
+    else {
+        return Bounds::from_date(post.published.as_ref())
+            .low
+            .unwrap_or(started.as_nanosecond());
+    };
+    let width = match unit {
+        TimeUnit::Second => SECOND,
+        TimeUnit::Minute => 60 * SECOND,
+        TimeUnit::Hour => 3600 * SECOND,
+        TimeUnit::Day => DAY,
+        TimeUnit::Week => 7 * DAY,
+        TimeUnit::Month => 2_629_746 * SECOND,
+        TimeUnit::Year => 31_556_952 * SECOND,
+        TimeUnit::Unknown => return started.as_nanosecond(),
+    };
+    let anchor = if *observed == post.discovered {
+        started
+    } else {
+        *observed
+    };
+    (anchor.as_nanosecond().div_euclid(width) - i128::from(*ago)) * width
+}
+
+pub(super) fn post_key(post: &Post) -> impl Ord + use<> {
+    let read = post.first_read;
+    let started = read.map_or(post.discovered, |r| r.started);
+    (
+        Reverse(post_time(post, started)),
+        Reverse(read.map(|r| r.started)),
+        read.map(|r| (r.id, r.position)),
+        post.discovered,
+        post.id(),
+    )
+}
+
+/// Compare positions only within the read that discovered each post.
+pub fn sort_posts_newest_first<T>(items: &mut [T], post: impl Fn(&T) -> &Post) {
+    items.sort_by_cached_key(|item| post_key(post(item)));
 }
 
 /// The earliest time an item with this date can have been published. `None` when unknown.

@@ -59,7 +59,7 @@ fn poll_updates_reuse_images_and_edits_keep_the_exact_old_bytes() {
     assert_eq!(fs::read(dir.join("history/000001.json")).unwrap(), old);
     assert_eq!(file_count(&dir.join("history")), 1);
     f.archive.rescan().unwrap();
-    assert_eq!(f.archive.catalog().posts, f.workspace.posts().unwrap());
+    assert_eq!(f.archive.catalog().posts, f.workspace.post_map().unwrap());
     fs::remove_file(dir.join(image_name(b"first"))).unwrap();
     f.archive.rescan().unwrap();
     assert_eq!(
@@ -278,7 +278,7 @@ fn a_missing_image_does_not_block_a_body_edit() {
     );
     f.archive.rescan().unwrap();
     assert!(f.archive.catalog().posts[&p.id()].missing.is_empty());
-    assert_eq!(f.archive.catalog().posts, f.workspace.posts().unwrap());
+    assert_eq!(f.archive.catalog().posts, f.workspace.post_map().unwrap());
 }
 
 #[test]
@@ -305,7 +305,7 @@ fn retry_after_publish_needs_no_rescan() {
     }
     assert_eq!(f.archive.catalog().posts[&p.id()].history.len(), 1);
     f.archive.rescan().unwrap();
-    assert_eq!(f.archive.catalog().posts, f.workspace.posts().unwrap());
+    assert_eq!(f.archive.catalog().posts, f.workspace.post_map().unwrap());
     assert_eq!(
         f.archive.catalog().playlists,
         f.workspace.playlists().unwrap()

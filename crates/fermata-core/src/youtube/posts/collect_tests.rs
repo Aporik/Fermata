@@ -10,7 +10,7 @@ use std::thread;
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 
-use super::collect::{ImageJobNext, PageScan, PostChange, run_next_image_job};
+use super::collect::{ImageJobNext, PageScan, run_next_image_job};
 use super::http::{HttpImages, ImageError, ImageFetcher};
 use crate::archive::post::{Audience, PollKind, PostAttachment, image_name};
 use crate::archive::{Archive, Channel, ChannelId, SourceId};
@@ -183,9 +183,120 @@ impl Fixture {
         assert_eq!(archive.catalog().problems, []);
         assert_eq!(
             archive.catalog().posts,
-            self.workspace.lock().unwrap().posts().unwrap()
+            self.workspace.lock().unwrap().post_map().unwrap()
         );
     }
+}
+
+#[test]
+fn simultaneous_scans_keep_separate_positions() {
+    let f = Fixture::new();
+    for ids in [["a", "b"], ["c", "d"]] {
+        let items = ids.map(|id| post_item(id, "body", Value::Null));
+        f.apply_first(json!(items), at(0), &mut FakeImages::new([]), &|| false);
+    }
+    let entries = f.workspace.lock().unwrap().posts().unwrap();
+    let ids: Vec<_> = entries
+        .iter()
+        .map(|e| e.record.source().id.as_str())
+        .collect();
+    assert!(ids == ["a", "b", "c", "d"] || ids == ["c", "d", "a", "b"]);
+}
+
+#[test]
+fn first_read_order_survives_pages_edits_and_reindexing() {
+    let f = Fixture::new();
+    let mut images = FakeImages::new([]);
+    let mut scan = PageScan::all_pages(f.channel, f.source.clone());
+    let mut expected = Vec::new();
+    for page in 0..8 {
+        let mut items = Vec::new();
+        for n in (0..10).rev() {
+            let id = format!("page-{page}-{n}");
+            items.push(post_item(&id, "body", Value::Null));
+            expected.push(id);
+        }
+        if page < 7 {
+            items.push(
+                json!({"continuationItemRenderer": {"continuationEndpoint": {
+                    "continuationCommand": {"token": format!("next-{page}")}
+                }}}),
+            );
+        }
+        let body = if page == 0 {
+            tab(items.into())
+        } else {
+            continuation(items.into())
+        };
+        scan.apply_page(
+            &body,
+            at(page - 3), // Cross an hour boundary during the scan.
+            &mut images,
+            &f.archive,
+            &f.workspace,
+            &f.backoff,
+            &|| false,
+        )
+        .unwrap();
+    }
+    assert!(scan.is_done());
+    let indexed = || {
+        f.workspace
+            .lock()
+            .unwrap()
+            .posts()
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.record.source().id.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(indexed(), expected);
+    // The next two reads share an hour. The newest post is second on its page.
+    f.apply_first(
+        json!([post_item("later", "body", Value::Null)]),
+        at(10),
+        &mut images,
+        &|| false,
+    );
+    expected.insert(0, "later".into());
+    assert_eq!(indexed(), expected);
+    let before = f.post_entry(&expected[0]);
+    f.apply_first(
+        json!([
+            post_item(&expected[1], "edited", Value::Null),
+            post_item("latest", "body", Value::Null),
+            post_item(&expected[0], "body", Value::Null)
+        ]),
+        at(60),
+        &mut images,
+        &|| false,
+    );
+    assert_eq!(f.post_entry(&expected[0]), before);
+    expected.insert(0, "latest".into());
+    f.assert_rescan_clean();
+    f.archive
+        .lock()
+        .unwrap()
+        .reindex(&mut f.workspace.lock().unwrap())
+        .unwrap();
+    assert_eq!(indexed(), expected);
+    use crate::library::{LibraryFilter, LibraryQuery, search};
+    let results = search(
+        &f.workspace.lock().unwrap(),
+        &LibraryQuery {
+            text: String::new(),
+            filter: LibraryFilter::All,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        results
+            .posts
+            .into_iter()
+            .map(|post| post.source.id)
+            .collect::<Vec<_>>(),
+        expected
+    );
 }
 
 #[test]
@@ -965,21 +1076,27 @@ fn collects_multiple_pages_including_empty_page_from_local_http_server() {
     assert!(f.post_dir("p-2").join(image_name(PNG_C)).is_file());
     f.assert_rescan_clean();
 
-    // Re-reading an unchanged post reports PostChange::Unchanged and fetches nothing.
-    let parsed = super::first(&page1, at(120)).unwrap();
     let mut no_images = FakeImages::new([]);
-    let unchanged = super::collect::save_observed_post(
-        f.channel,
-        &parsed.posts[0],
-        at(120),
-        &mut no_images,
-        &f.archive,
-        &f.workspace,
-        &f.backoff,
-        &|| false,
-    )
-    .unwrap();
-    assert_eq!(unchanged.kind, PostChange::Unchanged);
+    let outcome = PageScan::first_page(f.channel, f.source.clone())
+        .apply_page(
+            &page1,
+            at(120),
+            &mut no_images,
+            &f.archive,
+            &f.workspace,
+            &f.backoff,
+            &|| false,
+        )
+        .unwrap();
+    assert_eq!(
+        (
+            outcome.observed,
+            outcome.created,
+            outcome.updated,
+            outcome.skipped
+        ),
+        (1, 0, 0, 0)
+    );
     assert!(no_images.fetched.is_empty());
 }
 
