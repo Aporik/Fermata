@@ -1,12 +1,21 @@
+import { Tabs, TabsPanel } from "@ui-sdk/solid/tabs";
 import { createMemo, createSignal, For, Show, Switch, Match } from "solid-js";
-import type { ChannelDetail, ChannelId, ChannelItemView, ItemId } from "../desktop/bindings";
+import type {
+  ChannelDetail,
+  ChannelId,
+  ChannelItemView,
+  ConditionDto,
+  ItemId,
+} from "../desktop/bindings";
 import { Alert } from "../ui/components/alert";
 import { Button, IconButton } from "../ui/components/button";
 import type { Downloads } from "../downloads/downloads";
 import { DownloadDialog } from "../downloads/download-dialog";
 import type { PlansSource } from "../downloads/plans";
 import type { Live } from "../live/live";
+import { PostsTab } from "../posts/posts-tab";
 import { Empty } from "../ui/components/empty";
+import { LineTabs } from "../ui/components/line-tabs";
 import { Menu, MenuItem, MenuSeparator } from "../ui/components/menu";
 import { Popover } from "../ui/components/popover";
 import { StatusChip } from "../ui/components/status";
@@ -32,6 +41,11 @@ export function ChannelView(props: {
   onVisit: (id: ChannelId) => void;
 }) {
   const [dialog, setDialog] = createSignal<"rename" | "link" | "download">();
+  const [tab, setTab] = createSignal<"items" | "posts">("items");
+  /** What a new condition starts from when the download dialog opens. */
+  const [preset, setPreset] = createSignal<ConditionDto>();
+  /** Counts closed download dialogs, which may have started saving posts. */
+  const [closed, setClosed] = createSignal(0);
   const [problem, setProblem] = createSignal<string>();
   const saved = createMemo(() => props.channel.items.filter((item) => item.hasMedia).length);
   const linked = () => props.channel.sources.length > 0;
@@ -87,7 +101,13 @@ export function ChannelView(props: {
               >
                 {active() ? "갱신 중" : "갱신"}
               </Button>
-              <Button icon="download" onClick={() => setDialog("download")}>
+              <Button
+                icon="download"
+                onClick={() => {
+                  setPreset(undefined);
+                  setDialog("download");
+                }}
+              >
                 다운로드
               </Button>
             </Show>
@@ -140,37 +160,43 @@ export function ChannelView(props: {
           </Alert>
         )}
       </Show>
-      <Switch>
-        <Match when={!props.channel.items.length && active()}>
-          <VideoGridSkeleton label="항목 수집 중" />
-        </Match>
-        <Match when={!props.channel.items.length}>
-          <Empty
-            icon="film"
-            title="아직 항목이 없어요"
-            action={
-              <Show when={linked()}>
-                <Button icon="refresh" onClick={refresh}>
-                  갱신
-                </Button>
-              </Show>
-            }
-          >
-            {linked()
-              ? "채널을 갱신해 새 항목을 확인해 보세요."
-              : "파일을 가져오면 여기에 표시돼요."}
-          </Empty>
-        </Match>
-        <Match when={true}>
-          <ChannelItemsGrid
-            items={props.channel.items}
+      <Tabs value={tab()} onValueChange={(value) => setTab(value === "posts" ? "posts" : "items")}>
+        <div class={styles.tabs}>
+          <LineTabs
+            label="채널 내용"
+            tabs={[
+              { value: "items", label: "항목" },
+              { value: "posts", label: "게시글" },
+            ]}
+          />
+        </div>
+        <TabsPanel value="items" class={styles.panel}>
+          <ChannelItems
+            channel={props.channel}
             source={props.source}
             downloads={props.downloads}
             live={props.live}
+            active={active()}
+            linked={linked()}
+            onRefresh={refresh}
             onOpen={open}
           />
-        </Match>
-      </Switch>
+        </TabsPanel>
+        <TabsPanel value="posts" class={styles.panel}>
+          <Show when={tab() === "posts"}>
+            <PostsTab
+              channel={props.channel}
+              source={props.source.posts}
+              plans={props.plans}
+              revision={props.revision + closed()}
+              onCollect={() => {
+                setPreset({ sources: null, kinds: ["posts"], words: [] });
+                setDialog("download");
+              }}
+            />
+          </Show>
+        </TabsPanel>
+      </Tabs>
       <Show when={dialog() === "rename"}>
         <RenameDialog
           source={props.source}
@@ -194,7 +220,11 @@ export function ChannelView(props: {
           automation={props.automation}
           onAutomation={props.onAutomation}
           revision={props.revision}
-          onClose={() => setDialog(undefined)}
+          preset={preset()}
+          onClose={() => {
+            setDialog(undefined);
+            setClosed((count) => count + 1);
+          }}
         />
       </Show>
     </div>
@@ -222,5 +252,50 @@ function ChannelItemsGrid(props: {
         )}
       </For>
     </VideoGrid>
+  );
+}
+
+function ChannelItems(props: {
+  channel: ChannelDetail;
+  source: ChannelsSource;
+  downloads: Downloads;
+  live: Live;
+  active: boolean;
+  linked: boolean;
+  onRefresh: () => void;
+  onOpen: (id: ItemId) => void;
+}) {
+  return (
+    <Switch>
+      <Match when={!props.channel.items.length && props.active}>
+        <VideoGridSkeleton label="항목 수집 중" />
+      </Match>
+      <Match when={!props.channel.items.length}>
+        <Empty
+          icon="film"
+          title="아직 항목이 없어요"
+          action={
+            <Show when={props.linked}>
+              <Button icon="refresh" onClick={() => props.onRefresh()}>
+                갱신
+              </Button>
+            </Show>
+          }
+        >
+          {props.linked
+            ? "채널을 갱신해 새 항목을 확인해 보세요."
+            : "파일을 가져오면 여기에 표시돼요."}
+        </Empty>
+      </Match>
+      <Match when={true}>
+        <ChannelItemsGrid
+          items={props.channel.items}
+          source={props.source}
+          downloads={props.downloads}
+          live={props.live}
+          onOpen={props.onOpen}
+        />
+      </Match>
+    </Switch>
   );
 }

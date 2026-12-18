@@ -108,6 +108,10 @@ export const commands = {
 	getChannel: (id: ChannelId) => __TAURI_INVOKE<ChannelDetail>("get_channel", { id }),
 	/**  New items across channels, newest first. */
 	listFeed: () => __TAURI_INVOKE<FeedItem[]>("list_feed"),
+	/**  The channel's saved posts, newest first, each with its earlier revisions. */
+	channelPosts: (channel: ChannelId) => __TAURI_INVOKE<PostDto[]>("channel_posts", { channel }),
+	/**  Opens a link of a post in the browser. */
+	openLink: (link: LinkDto) => __TAURI_INVOKE<null>("open_link", { link }),
 	lookupYoutubeChannel: (input: string) => __TAURI_INVOKE<ChannelLookupDto>("lookup_youtube_channel", { input }),
 	registerChannel: (name: string, source: {
 	provider: Provider,
@@ -261,6 +265,18 @@ disconnected: boolean; problem: Refusal | null } | { kind: "open"; root: string;
  *  and writes wait.
  */
 connected: boolean; conflicts: IdentityConflict[]; staging: Staging };
+
+export type AttachmentDto = 
+/**  `file` is `null` until the image is saved. */
+{ kind: "image"; file: string | null } | { kind: "poll"; images: boolean; choices: ChoiceDto[]; 
+/**  As served, such as `1.2K votes`. */
+total: string | null } | 
+/**  `video` is `null` for a video that was already gone. */
+{ kind: "video"; video: string | null; title: string | null } | { kind: "repost"; 
+/**  YouTube's ID of the original. */
+post: string; name: string | null; body: RunDto[]; attachments: AttachmentDto[]; published: Published | null } | 
+/**  An attachment Fermata keeps without reading, by YouTube's renderer name. */
+{ kind: "unknown"; renderer: string };
 
 /**  What an attachment holds. Named after yt-dlp's output files. */
 export type AttachmentKind = 
@@ -452,6 +468,14 @@ export type ChatWindow = {
 	messages: ChatMessage[],
 };
 
+export type ChoiceDto = {
+	text: string,
+	/**  The image of an image poll, `null` until saved. */
+	image: string | null,
+	/**  As served to a signed-in account, such as `22%`. */
+	percentage: string | null,
+};
+
 /**  A named range of an item, which is a record and never a media file. */
 export type Clip = {
 	id: ClipId,
@@ -531,6 +555,14 @@ export type ConflictKind = "channel" | "item" |
 "channelSource" | 
 /**  Two items claim one YouTube video. */
 "itemSource";
+
+/**  One revision of a post as it was read at `observed`. */
+export type ContentDto = {
+	body: RunDto[],
+	attachments: AttachmentDto[],
+	published: Published | null,
+	observed: string,
+};
 
 export type DownloadEventDto = {
 	item: ItemId,
@@ -714,6 +746,9 @@ export type LibraryResults = {
 	counts: LibraryCounts,
 };
 
+/**  Where a link of a post leads. Opening it builds the YouTube address. */
+export type LinkDto = { kind: "video"; video: string } | { kind: "channel"; channel: string } | { kind: "hashtag"; hashtag: string } | { kind: "playlist"; playlist: string } | { kind: "post"; post: string } | { kind: "site"; url: string };
+
 export type LiveVerdict = "live" | "upcoming" | "ended" | "post_live" | "private" | "deleted" | "sign_in" | "limited" | "network" | "unreadable";
 
 export type Media = "video" | "audio";
@@ -798,12 +833,37 @@ export type PlayableChannel = {
 	name: string,
 };
 
+export type PlaylistStateDto = {
+	id: string,
+	/**  The name as last read, `null` before the first read. */
+	name: string | null,
+	/**  Whether a complete read was recorded. The preview counts only what reads found. */
+	read: boolean,
+};
+
+export type PostDto = {
+	id: PostId,
+	/**  YouTube's post ID. */
+	source: string,
+	members: boolean,
+	/**  Images that the post names but its folder lacks. */
+	missing: string[],
+	/**  The current revision first, then each earlier one, newest first. */
+	revisions: ContentDto[],
+};
+
+export type PostId = string;
+
 export type PreviewDto = {
 	matched: number,
 	/**  Matched items without media that were never queued, which a batch would queue. */
 	queueable: number,
 	/**  The first matched items, newest first. */
 	items: ChannelItemView[],
+	/**  The saved posts of the channel when the condition takes posts. */
+	posts: number | null,
+	/**  Each playlist that the condition names, by ID. */
+	playlists: PlaylistStateDto[],
 };
 
 /**  An item's whole bar as the player plays it. */
@@ -919,6 +979,13 @@ export type RuleInputDto_Serialize = {
 	id: RuleId | null,
 	condition: ConditionDto_Serialize,
 	action: ActionDto,
+};
+
+export type RunDto = {
+	text: string,
+	bold: boolean,
+	italic: boolean,
+	link: LinkDto | null,
 };
 
 export type ScanEventDto = { state: "started"; channelId: ChannelId; source: SourceId; full: boolean } | { state: "progress"; channelId: ChannelId; source: SourceId; pages: number; observed: number; created: number; updated: number; skipped: number; feedError: string | null; indexStale: boolean } | { state: "finished"; continuing: boolean; channelId: ChannelId; source: SourceId } | { state: "failed"; continuing: boolean; channelId: ChannelId; source: SourceId; error: string } | 

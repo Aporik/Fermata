@@ -11,6 +11,10 @@
 .meta {
   font-size: var(--text-meta);
   color: var(--fg-3);
+
+  &[data-tone] {
+    color: var(--tone-fg);
+  }
 }
 
 .rows {
@@ -138,4 +142,32 @@
   font-size: var(--text-control);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.chosen {
+  display: grid;
+  gap: 2px;
+
+  > .row {
+    min-height: 40px;
+    padding-inline-start: 12px;
+    color: var(--fg-2);
+  }
+
+  .title {
+    color: var(--fg);
+  }
+}
+
+.posts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
 }

@@ -11,6 +11,7 @@ import type {
   SourceId,
 } from "../desktop/bindings";
 import { plansFixture } from "../downloads/plans-fixture";
+import { fixturePosts, postsFixture } from "../posts/fixture";
 import type { ChannelsSource } from "./source";
 
 const observed = "2026-12-16T12:15:00Z";
@@ -273,10 +274,11 @@ function fixture(mode: "inline" | "scanning" | "empty") {
       exportClip: async () => ({ kind: "cancelled" }),
       cancelExport: async () => {},
     },
+    posts: postsFixture(artwork),
   };
   return {
     channels: source,
-    plans: plansFixture(() => channels),
+    plans: plansFixture(() => channels, fixturePosts),
     initialChannel: channels[0]?.id,
   };
 }

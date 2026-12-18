@@ -1,3 +1,4 @@
+pub mod posts;
 mod refresh;
 #[cfg(test)]
 pub(crate) mod tests;

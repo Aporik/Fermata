@@ -43,9 +43,12 @@ fn read_image(path: &Path) -> Option<(Vec<u8>, &'static str)> {
     Some((bytes, mime))
 }
 
-/// An item's own thumbnail, else its cached or fetched YouTube one, else a frame of its
-/// representative video, which only the Workspace cache keeps.
+/// A post image under `/post/`. Else an item's own thumbnail, else its cached or fetched YouTube
+/// one, else a frame of its representative video, which only the Workspace cache keeps.
 fn resolve(library: &Library, path: &str) -> Option<(Vec<u8>, &'static str)> {
+    if let Some(post) = path.strip_prefix("/post/") {
+        return super::posts::image(library, post);
+    }
     let id = path.strip_prefix('/')?.parse::<ItemId>().ok()?;
     let (local, url, video) = {
         let archive = lock(&library.archive);
