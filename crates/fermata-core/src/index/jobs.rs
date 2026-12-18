@@ -48,15 +48,19 @@ impl Workspace {
         Ok(())
     }
 
-    /// The waiting save that is due first at `now`, other than a job of a `held` purpose. A
-    /// batch's job runs only when nothing else is due, so a long batch never holds back a new item
-    /// or a save by hand.
-    pub(crate) fn due_job(&self, now: Timestamp, held: &[Purpose]) -> Result<Option<Job>> {
+    /// The waiting save that is due first at `now` among those that `runnable` lets run. A
+    /// batch's job runs only when nothing else is due, so a long batch never holds back a new
+    /// item or a save by hand.
+    pub(crate) fn due_job(
+        &self,
+        now: Timestamp,
+        runnable: impl Fn(&Job) -> bool,
+    ) -> Result<Option<Job>> {
         let waiting = self.jobs_in(&[State::Waiting])?;
         Ok(waiting
             .into_iter()
-            .filter(|job| job.purpose.is_save() && !held.contains(&job.purpose))
-            .filter(|job| job.at.is_some_and(|at| at <= now))
+            .filter(|job| job.purpose.is_save() && job.at.is_some_and(|at| at <= now))
+            .filter(|job| runnable(job))
             .min_by_key(|job| (matches!(job.origin, Origin::Batch(_)), job.at, job.id)))
     }
 

@@ -98,6 +98,10 @@ impl queue::Account for Account {
     fn session(&self) -> u64 {
         self.owner.generation()
     }
+
+    fn sign_in(&self) -> Option<u64> {
+        self.owner.sign_in()
+    }
 }
 
 /// Lets the members listing send requests as the chosen channel.

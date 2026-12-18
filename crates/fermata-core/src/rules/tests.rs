@@ -244,10 +244,18 @@ fn a_restart_mid_batch_runs_each_remaining_item_once() {
     let backoff = Mutex::new(Backoff::default());
     let mut ran = Vec::new();
     let mut run = |workspace: &Mutex<Workspace>, finish: bool| {
-        let next = queue::run_next(workspace, &backoff, &NoAccount, &[], start, |job| {
-            ran.push(job.item);
-            finish.then_some(Outcome::Done)
-        });
+        let next = queue::run_next(
+            workspace,
+            &backoff,
+            &backoff,
+            &NoAccount,
+            &[],
+            start,
+            |job| {
+                ran.push(job.item);
+                finish.then_some((Outcome::Done, queue::Context::Anonymous))
+            },
+        );
         match next.unwrap() {
             Next::Ran(job) | Next::Abandoned(job) => Some(job),
             Next::At(_) | Next::Idle => None,

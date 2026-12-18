@@ -141,3 +141,43 @@ fn a_schema_5_workspace_keeps_its_rows_and_names_each_version_origin() {
         .unwrap();
     assert!(rewritten.contains(r#""origin":"import""#), "{rewritten}");
 }
+
+#[test]
+fn a_schema_7_workspace_reads_its_jobs_as_starting_anonymous() {
+    use crate::queue::{self, Context, Origin, Purpose, State};
+    use crate::youtube::download::Quality;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.db");
+    let item: ItemId = "00000000-0000-4000-8000-000000000001".parse().unwrap();
+    let now = "2026-12-17T00:00:00Z".parse().unwrap();
+    let mut workspace = Workspace::open(&path).unwrap();
+    queue::enqueue(
+        &mut workspace,
+        item,
+        Purpose::Media,
+        Quality::Best,
+        Origin::User,
+        now,
+    )
+    .unwrap();
+    drop(workspace);
+    // A job as schema 7 wrote it.
+    let old = Connection::open(&path).unwrap();
+    old.execute_batch(
+        "UPDATE jobs SET record = json_remove(record, '$.context', '$.sign_in');
+         PRAGMA user_version = 7;",
+    )
+    .unwrap();
+    drop(old);
+
+    let job = Workspace::open(&path)
+        .unwrap()
+        .job(item, Purpose::Media)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (job.state, job.context, job.sign_in),
+        (State::Waiting, Context::Anonymous, None)
+    );
+}

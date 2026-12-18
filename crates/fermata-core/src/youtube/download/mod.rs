@@ -236,6 +236,10 @@ pub enum DownloadError {
     AlreadySaving(ItemId),
     #[error("{failure}: {message}")]
     YtDlp { failure: Failure, message: String },
+    /// A run needed the account's cookies while the signed-in context backs off, so it sent
+    /// nothing signed in.
+    #[error("YouTube is limiting signed-in requests until {0}")]
+    HeldBack(Timestamp),
     #[error("{failure}: {message}")]
     Chat {
         failure: chat::Failure,
@@ -259,6 +263,7 @@ impl DownloadError {
             Self::MissingTool(_) => FailureReason::MissingTool,
             Self::NotYoutube(_) => FailureReason::NotYoutube,
             Self::AlreadySaving(_) => FailureReason::AlreadySaving,
+            Self::HeldBack(_) => FailureReason::Limited,
             Self::YtDlp { failure, .. } => match failure {
                 Failure::NotReady => FailureReason::NotReady,
                 Failure::RateLimited => FailureReason::Limited,
@@ -350,7 +355,8 @@ impl Downloader {
     }
 
     /// Reports every state, ending with the one it returns. Locks `archive` before `workspace`.
-    /// Only a yt-dlp run or chat fetch that fails as sign-in required gets the account's cookies.
+    /// Only a yt-dlp run or chat fetch that fails as sign-in required gets the account's cookies,
+    /// unless [`Account::starts_signed_in`].
     #[expect(clippy::too_many_arguments, reason = "one save's whole context")]
     pub fn run(
         &self,
@@ -680,9 +686,11 @@ impl Downloader {
         Ok(Some(summary))
     }
 
-    /// Runs `run` without cookies first. After a sign-in-required failure, `reset`s and starts
-    /// over with the account's session. When those cookies stopped working, the account
-    /// refreshes them, and the run starts over once more if it is still signed in.
+    /// Runs `run` without cookies first, unless [`Account::starts_signed_in`]. After a
+    /// sign-in-required failure, `reset`s and starts over with the account's session. When those
+    /// cookies stopped working, the account refreshes them, and the run starts over once more if
+    /// it is still signed in. While the signed-in context backs off, a run that would take the
+    /// session fails as [`DownloadError::HeldBack`] instead.
     fn signed_in_if_needed<T, R: FnMut(&Status)>(
         &self,
         reset: impl Fn() -> Result<(), DownloadError>,
@@ -691,13 +699,24 @@ impl Downloader {
         report: &mut R,
         mut run: impl FnMut(Option<&Session>, &mut R) -> Result<Option<T>, DownloadError>,
     ) -> Result<Option<T>, DownloadError> {
+        let signed = || match lock(account.backoff()).until(Timestamp::now()) {
+            Some(until) => Err(DownloadError::HeldBack(until)),
+            None => Ok(account.session()),
+        };
         let mut session: Option<Session> = None;
+        if account.starts_signed_in() {
+            session = signed()?;
+            // Getting a session can wait for a refresh, and the save may have been cancelled.
+            if cancel.is_cancelled() {
+                return Ok(None);
+            }
+        }
         let mut renewed = false;
         loop {
             let result = run(session.as_ref(), report);
             let reason = result.as_ref().err().map(DownloadError::reason);
             let next = match (reason, &session) {
-                (Some(FailureReason::SignInRequired), None) => account.session(),
+                (Some(FailureReason::SignInRequired), None) => signed()?,
                 (Some(FailureReason::Expired), Some(current)) => {
                     let still_signed_in = account.expired(current.id);
                     if cancel.is_cancelled() {
@@ -707,7 +726,7 @@ impl Downloader {
                         return result;
                     }
                     renewed = true;
-                    account.session()
+                    signed()?
                 }
                 _ => return result,
             };

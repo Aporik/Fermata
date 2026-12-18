@@ -14,7 +14,7 @@ use fermata_core::diagnostics::Event;
 use fermata_core::import::Cancel;
 use fermata_core::index::Workspace;
 use fermata_core::promotion::{Promoter, SaveError, Saver, Stage};
-use fermata_core::queue::{self, Job, Origin, Outcome, Purpose, State as JobState};
+use fermata_core::queue::{self, Context, Job, Origin, Outcome, Purpose, State as JobState};
 use fermata_core::youtube::Backoff;
 use fermata_core::youtube::account::{Account as SaveAccount, Session};
 use fermata_core::youtube::catalog::members::SignedIn;
@@ -156,13 +156,29 @@ pub struct Attempt {
     pub cookies: bool,
     /// The most each part received, summed, which approximates the bytes it wrote.
     pub bytes: u64,
+    /// The context it ended in.
+    pub context: Context,
 }
 
-/// The account and the signed-in context's backoff, noting whether a save took its cookies.
+/// The account and the signed-in context's backoff, noting whether a save took its cookies and
+/// whether its last run did.
 struct Noted<'a> {
     account: &'a Account,
     signed_in: &'a SignedIn,
     cookies: AtomicBool,
+    /// Whether the last run took the cookies, or, before any took them, whether the job starts
+    /// signed in. Once one run needed a sign-in, the save's later runs start signed in.
+    signed: AtomicBool,
+}
+
+impl Noted<'_> {
+    fn context(&self) -> Context {
+        if self.signed.load(Ordering::Relaxed) {
+            Context::SignedIn
+        } else {
+            Context::Anonymous
+        }
+    }
 }
 
 impl SaveAccount for Noted<'_> {
@@ -171,6 +187,7 @@ impl SaveAccount for Noted<'_> {
         if session.is_some() {
             self.cookies.store(true, Ordering::Relaxed);
         }
+        self.signed.store(session.is_some(), Ordering::Relaxed);
         session
     }
 
@@ -180,6 +197,10 @@ impl SaveAccount for Noted<'_> {
 
     fn backoff(&self) -> &Mutex<Backoff> {
         self.signed_in.backoff()
+    }
+
+    fn starts_signed_in(&self) -> bool {
+        self.signed.load(Ordering::Relaxed)
     }
 }
 
@@ -225,7 +246,8 @@ impl Downloads {
     /// once more with it. A media save counts as done once its version is saved: a caption or
     /// thumbnail that it left out, and a chat replay that failed after it, retry alone.
     /// Attachments jobs report no states and take no person's cancel. A chat limit after the
-    /// media saved backs off `anonymous`, or waits for `signed_in`'s backoff.
+    /// media saved backs off `anonymous`, or waits for `signed_in`'s backoff. Each run starts
+    /// signed in when the job's context is.
     pub fn run(
         self: &Arc<Self>,
         library: &Arc<Library>,
@@ -255,6 +277,7 @@ impl Downloads {
         let downloads = self.clone();
         let running = library.clone();
         let (purpose, quality) = (job.purpose, job.quality);
+        let starts_signed_in = job.context == Context::SignedIn;
         let token = cancel.clone();
         let tool = yt_dlp.clone();
         let owner = account.clone();
@@ -269,6 +292,7 @@ impl Downloads {
                 account: &owner,
                 signed_in: &context,
                 cookies: AtomicBool::new(false),
+                signed: AtomicBool::new(starts_signed_in),
             };
             let save = |job: SaveJob| {
                 running.downloader.run(
@@ -344,6 +368,7 @@ impl Downloads {
                         yt_dlp: used_tag.take(),
                         cookies: noted.cookies.load(Ordering::Relaxed),
                         bytes: received.borrow().iter().sum(),
+                        context: noted.context(),
                     };
                     let _ = send.send((Ended::Promoted(outcome), None, attempt));
                     return;
@@ -356,6 +381,7 @@ impl Downloads {
                 yt_dlp: used_tag.take(),
                 cookies: noted.cookies.load(Ordering::Relaxed),
                 bytes: received.borrow().iter().sum(),
+                context: noted.context(),
             };
             let _ = send.send((Ended::Saved(status), media_saved.take(), attempt));
         });
@@ -371,10 +397,10 @@ impl Downloads {
         let retry = |purpose, outcome| {
             let job = queue::retry_alone(
                 &mut lock(&library.workspace),
-                item,
+                job,
                 purpose,
-                job.origin,
                 outcome,
+                attempt.context,
                 account.as_ref(),
                 Timestamp::now(),
             );
@@ -532,10 +558,16 @@ fn promote(library: &Library, saver: &dyn Saver, item: ItemId, cancel: &Cancel) 
     .run(item, cancel)
 }
 
-/// The outcome of a failed save. A limit on signed-in chat waits for the signed-in backoff.
+/// The outcome of a failed save. A limit on signed-in chat, and a run held back from taking the
+/// account's cookies, wait for the signed-in backoff.
 fn failed(error: &DownloadError, signed_in: &SignedIn) -> Outcome {
     let (reason, detail) = (error.reason(), error.to_string());
     match error {
+        DownloadError::HeldBack(until) => Outcome::SignedInLimited {
+            until: *until,
+            reason,
+            detail,
+        },
         DownloadError::Chat {
             failure: chat::Failure::Limited,
             signed_in: true,

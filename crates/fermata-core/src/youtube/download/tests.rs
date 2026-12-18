@@ -798,6 +798,7 @@ struct FakeAccount {
     still_signed_in: bool,
     expired: Mutex<Vec<u64>>,
     backoff: Mutex<Backoff>,
+    starts_signed_in: bool,
 }
 
 impl FakeAccount {
@@ -807,6 +808,7 @@ impl FakeAccount {
             still_signed_in,
             expired: Mutex::default(),
             backoff: Mutex::default(),
+            starts_signed_in: false,
         }
     }
 }
@@ -833,6 +835,10 @@ impl Account for FakeAccount {
 
     fn backoff(&self) -> &Mutex<Backoff> {
         &self.backoff
+    }
+
+    fn starts_signed_in(&self) -> bool {
+        self.starts_signed_in
     }
 }
 
@@ -876,6 +882,33 @@ fn only_a_sign_in_failure_gets_the_account() {
     assert_eq!(runs[1..], ["anonymous", "fresh as brand"]);
     assert!(lock(&account.expired).is_empty());
     assert!(fixture.no_cookie_file_left());
+}
+
+#[test]
+fn a_save_known_to_need_a_sign_in_sends_nothing_anonymous() {
+    let mut fixture = Fixture::new();
+    let account = FakeAccount {
+        starts_signed_in: true,
+        ..FakeAccount::new(&["fresh"], true)
+    };
+    let (status, runs) = fixture.save_as("members", &account);
+    assert!(matches!(status, Status::Done { .. }), "{status:?}");
+    assert_eq!(runs, ["fresh as brand"]);
+    assert!(fixture.no_cookie_file_left());
+}
+
+#[test]
+fn a_save_sends_nothing_signed_in_while_that_context_backs_off() {
+    let mut fixture = Fixture::new();
+    let account = FakeAccount::new(&["fresh"], true);
+    lock(&account.backoff).throttled(Timestamp::now());
+    let (status, runs) = fixture.save_as("members", &account);
+    assert!(
+        matches!(status, Status::Failed(DownloadError::HeldBack(_))),
+        "{status:?}"
+    );
+    assert_eq!(runs, ["anonymous"]);
+    assert_eq!(lock(&account.sessions).len(), 1, "the session was taken");
 }
 
 #[test]
@@ -1115,10 +1148,14 @@ fn a_limit_on_signed_in_chat_backs_off_only_the_signed_in_context() {
     assert!(lock(&account.backoff).until(Timestamp::now()).is_some());
     let sent = signed.sent().len();
 
-    // While it backs off, the next save sends nothing signed in.
+    // While it backs off, the next save sends nothing signed in, nor takes the session.
     let status = fixture.save_chat_as(&account);
-    assert_eq!(chat_failure(&status), Some((chat::Failure::Limited, true)));
+    assert!(
+        matches!(status, Status::Failed(DownloadError::HeldBack(_))),
+        "{status:?}"
+    );
     assert_eq!(signed.sent().len(), sent);
+    assert_eq!(lock(&account.sessions).len(), 1);
     assert_eq!(anonymous.sent().len(), 2);
     assert!(fetched(&fixture.record()).is_empty());
 }

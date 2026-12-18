@@ -465,6 +465,8 @@ fn only_a_failed_attempt_carries_the_jobs_failure() {
         reason: Some(FailureReason::Outdated),
         detail: None,
         session: None,
+        context: queue::Context::Anonymous,
+        sign_in: None,
         extra: false,
     };
     let event = |outcome| {

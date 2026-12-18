@@ -17,6 +17,16 @@ fn item(n: u8) -> ItemId {
 struct Fake {
     signed_in: AtomicBool,
     session: AtomicU64,
+    sign_in: AtomicU64,
+}
+
+impl Fake {
+    /// The person signs in, or signs in again.
+    fn sign_in_again(&self) {
+        self.signed_in.store(true, Ordering::Relaxed);
+        self.session.fetch_add(1, Ordering::Relaxed);
+        self.sign_in.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 impl Account for Fake {
@@ -27,12 +37,18 @@ impl Account for Fake {
     fn session(&self) -> u64 {
         self.session.load(Ordering::Relaxed)
     }
+
+    fn sign_in(&self) -> Option<u64> {
+        self.signed_in()
+            .then(|| self.sign_in.load(Ordering::Relaxed))
+    }
 }
 
 /// A queue with a fake clock that answers every attempt with whatever `youtube` says.
 struct Queue {
     workspace: Mutex<Workspace>,
-    backoff: Mutex<Backoff>,
+    anonymous: Mutex<Backoff>,
+    signed_in: Mutex<Backoff>,
     account: Fake,
     now: Timestamp,
     /// How long each attempt takes.
@@ -50,10 +66,12 @@ impl Queue {
         Self {
             _dir: dir,
             workspace: Mutex::new(workspace),
-            backoff: Mutex::default(),
+            anonymous: Mutex::default(),
+            signed_in: Mutex::default(),
             account: Fake {
                 signed_in: AtomicBool::new(false),
                 session: AtomicU64::new(0),
+                sign_in: AtomicU64::new(0),
             },
             now: start(),
             took: SignedDuration::ZERO,
@@ -81,13 +99,20 @@ impl Queue {
             .unwrap()
     }
 
-    /// Runs the queue until `until` or until nothing waits for a time.
+    /// Runs the queue until `until` or until nothing waits for a time. Each attempt ends in the
+    /// context it started in.
     fn run(&mut self, until: Timestamp, mut youtube: impl FnMut(&Job) -> Outcome) {
+        self.run_in(until, |job| (youtube(job), job.context));
+    }
+
+    /// Runs the queue like [`Queue::run`], with each attempt ending in the context it names.
+    fn run_in(&mut self, until: Timestamp, mut youtube: impl FnMut(&Job) -> (Outcome, Context)) {
         while self.now <= until {
             let now = Cell::new(self.now);
             let next = run_next(
                 &self.workspace,
-                &self.backoff,
+                &self.anonymous,
+                &self.signed_in,
                 &self.account,
                 &[],
                 || now.get(),
@@ -117,6 +142,11 @@ fn failed(reason: FailureReason) -> Outcome {
 
 fn hours(n: i64) -> SignedDuration {
     SignedDuration::from_hours(n)
+}
+
+/// A media save of `item` whose attempt has not been stored.
+fn media(item: ItemId) -> Job {
+    fresh(item, Purpose::Media, Quality::Best, Origin::User, start())
 }
 
 #[test]
@@ -198,7 +228,7 @@ fn rate_limits_spend_no_attempt_and_back_off_the_whole_context() {
         let job = queue.job(item(n));
         assert_eq!((job.state, job.attempts), (State::Done, 1));
     }
-    assert_eq!(*lock(&queue.backoff), Backoff::default());
+    assert_eq!(*lock(&queue.anonymous), Backoff::default());
 }
 
 #[test]
@@ -295,7 +325,7 @@ fn a_chat_limit_backs_off_its_own_context() {
         }
     });
     assert_eq!(queue.ran, [start(), until]);
-    assert_eq!(*lock(&queue.backoff), Backoff::default());
+    assert_eq!(*lock(&queue.anonymous), Backoff::default());
     let job = queue.job(item(4));
     assert_eq!((job.state, job.attempts), (State::Done, 1));
 }
@@ -312,25 +342,28 @@ fn chat_that_retries_alone_follows_the_account_and_the_signed_in_backoff() {
     };
     let job = retry_alone(
         &mut lock(&queue.workspace),
-        item(13),
+        &media(item(13)),
         Purpose::Chat,
-        Origin::User,
         limited,
+        Context::SignedIn,
         &queue.account,
         queue.now,
     )
     .unwrap();
     assert_eq!(
-        (job.state, job.at, job.attempts),
-        (State::Waiting, Some(until), 0)
+        (job.state, job.at, job.attempts, job.context),
+        (State::Waiting, Some(until), 0, Context::SignedIn)
     );
 
     let job = retry_alone(
         &mut lock(&queue.workspace),
-        item(14),
+        &Job {
+            sign_in: Some(0),
+            ..media(item(14))
+        },
         Purpose::Chat,
-        Origin::User,
         failed(FailureReason::SignInRequired),
+        Context::SignedIn,
         &queue.account,
         queue.now,
     )
@@ -402,7 +435,8 @@ fn a_restart_resumes_running_jobs_and_an_update_retries_outdated_ones_once() {
     // The app quits during the first attempt.
     let next = run_next(
         &queue.workspace,
-        &queue.backoff,
+        &queue.anonymous,
+        &queue.signed_in,
         &queue.account,
         &[],
         || queue.now,
@@ -501,10 +535,10 @@ fn a_missed_attachment_retries_alone_like_other_failures() {
     let mut queue = Queue::new();
     let job = retry_alone(
         &mut lock(&queue.workspace),
-        item(12),
+        &media(item(12)),
         Purpose::Attachments,
-        Origin::User,
         failed(FailureReason::MissingAttachments),
+        Context::Anonymous,
         &queue.account,
         queue.now,
     )
@@ -562,17 +596,17 @@ fn signing_in_during_an_attempt_runs_it_again_with_the_new_account() {
         .unwrap();
         let next = run_next(
             workspace,
-            &queue.backoff,
+            &queue.anonymous,
+            &queue.signed_in,
             &queue.account,
             &[],
             || queue.now,
             |_| {
                 // The person signs in while the signed-out attempt runs, and the account's
                 // change runs before the attempt ends, when the job is not yet blocked.
-                queue.account.signed_in.store(true, Ordering::Relaxed);
-                queue.account.session.store(1, Ordering::Relaxed);
+                queue.account.sign_in_again();
                 account_changed(&mut lock(workspace), &queue.account, queue.now).unwrap();
-                Some(failed(reason))
+                Some((failed(reason), Context::Anonymous))
             },
         )
         .unwrap();
@@ -603,14 +637,15 @@ fn a_session_refresh_during_an_attempt_still_ends_a_non_member_save() {
     .unwrap();
     let next = run_next(
         workspace,
-        &queue.backoff,
+        &queue.anonymous,
+        &queue.signed_in,
         &queue.account,
         &[],
         || queue.now,
         |_| {
             // Refreshing the profile during the attempt renews the session's cookies.
             queue.account.session.store(1, Ordering::Relaxed);
-            Some(failed(FailureReason::SignInRequired))
+            Some((failed(FailureReason::SignInRequired), Context::SignedIn))
         },
     )
     .unwrap();
@@ -643,7 +678,8 @@ fn a_held_purpose_waits_without_spending_or_waking_until_nothing_is_held() {
     for _ in 0..3 {
         let next = run_next(
             workspace,
-            &queue.backoff,
+            &queue.anonymous,
+            &queue.signed_in,
             &queue.account,
             &held,
             || queue.now,
@@ -660,13 +696,14 @@ fn a_held_purpose_waits_without_spending_or_waking_until_nothing_is_held() {
     assert_eq!(waiting, promotion);
     let next = run_next(
         workspace,
-        &queue.backoff,
+        &queue.anonymous,
+        &queue.signed_in,
         &queue.account,
         &[],
         || queue.now,
         |job| {
             assert_eq!(job.item, item(1));
-            Some(Outcome::Done)
+            Some((Outcome::Done, Context::Anonymous))
         },
     )
     .unwrap();
@@ -677,4 +714,151 @@ fn a_held_purpose_waits_without_spending_or_waking_until_nothing_is_held() {
             ..
         })
     ));
+}
+
+#[test]
+fn an_anonymous_limit_holds_back_only_saves_that_start_anonymous() {
+    let mut queue = Queue::new();
+    queue.account.sign_in_again();
+    queue.enqueue(item(15), Origin::User);
+    queue.enqueue(item(16), Origin::User);
+    let minutes = SignedDuration::from_mins;
+    let mut contexts = Vec::new();
+    queue.run_in(start() + hours(1), |job| {
+        contexts.push((job.item, job.context));
+        match contexts.len() {
+            // A members-only save needs the account, then fails for another reason.
+            1 => (failed(FailureReason::Transient), Context::SignedIn),
+            2 => (failed(FailureReason::Limited), Context::Anonymous),
+            _ => (Outcome::Done, job.context),
+        }
+    });
+    assert_eq!(
+        contexts,
+        [
+            (item(15), Context::Anonymous),
+            (item(16), Context::Anonymous),
+            (item(15), Context::SignedIn),
+            (item(16), Context::Anonymous),
+        ]
+    );
+    // The signed-in save retries 5 minutes later, give or take 20%, inside the backoff.
+    assert!(queue.ran[2] < start() + minutes(15), "{:?}", queue.ran);
+    assert_eq!(queue.ran[3], start() + minutes(15));
+    assert_eq!(*lock(&queue.signed_in), Backoff::default());
+    assert_eq!(*lock(&queue.anonymous), Backoff::default());
+}
+
+#[test]
+fn a_signed_in_limit_holds_back_only_saves_that_start_signed_in() {
+    let mut queue = Queue::new();
+    queue.account.sign_in_again();
+    queue.enqueue(item(17), Origin::User);
+    queue.enqueue(item(18), Origin::User);
+    let mut limits = 1;
+    let mut ran = Vec::new();
+    queue.run_in(start() + hours(1), |job| {
+        ran.push(job.item);
+        if job.item == item(17) && limits > 0 {
+            limits -= 1;
+            (failed(FailureReason::Limited), Context::SignedIn)
+        } else {
+            (Outcome::Done, job.context)
+        }
+    });
+    let minutes = SignedDuration::from_mins;
+    assert_eq!(ran, [item(17), item(18), item(17)]);
+    assert_eq!(queue.ran, [start(), start(), start() + minutes(15)]);
+    let job = queue.job(item(17));
+    assert_eq!(
+        (job.state, job.attempts, job.context),
+        (State::Done, 1, Context::SignedIn)
+    );
+    assert_eq!(*lock(&queue.signed_in), Backoff::default());
+    assert_eq!(*lock(&queue.anonymous), Backoff::default());
+}
+
+#[test]
+fn a_signed_in_limit_holds_back_its_save_while_the_account_is_unconfirmed() {
+    let mut queue = Queue::new();
+    // A stored session hands out cookies before its first check confirms it.
+    queue.enqueue(item(21), Origin::User);
+    let mut limits = 1;
+    queue.run_in(start() + hours(1), |_| {
+        if limits > 0 {
+            limits -= 1;
+            (failed(FailureReason::Limited), Context::SignedIn)
+        } else {
+            (Outcome::Done, Context::SignedIn)
+        }
+    });
+    assert_eq!(
+        queue.ran,
+        [start(), start() + SignedDuration::from_mins(15)]
+    );
+    assert_eq!(*lock(&queue.anonymous), Backoff::default());
+}
+
+#[test]
+fn a_save_that_needed_a_sign_in_starts_anonymous_once_no_one_is_signed_in() {
+    let mut queue = Queue::new();
+    queue.account.sign_in_again();
+    queue.enqueue(item(19), Origin::User);
+    queue.run_in(start(), |_| {
+        (failed(FailureReason::Transient), Context::SignedIn)
+    });
+    assert_eq!(queue.job(item(19)).context, Context::SignedIn);
+
+    queue.account.signed_in.store(false, Ordering::Relaxed);
+    lock(&queue.anonymous).throttled(queue.now);
+    let until = lock(&queue.anonymous).until(queue.now).unwrap();
+    let mut started = None;
+    queue.run(start() + hours(1), |job| {
+        started = Some(job.context);
+        Outcome::Done
+    });
+    assert_eq!(started, Some(Context::Anonymous));
+    assert_eq!(queue.ran.last(), Some(&until));
+    assert_eq!(queue.job(item(19)).state, State::Done);
+}
+
+#[test]
+fn signing_in_again_during_an_attempt_whose_cookies_expired_runs_it_under_the_new_sign_in() {
+    for again in [true, false] {
+        let mut queue = Queue::new();
+        queue.account.sign_in_again();
+        queue.enqueue(item(20), Origin::User);
+        let next = run_next(
+            &queue.workspace,
+            &queue.anonymous,
+            &queue.signed_in,
+            &queue.account,
+            &[],
+            || queue.now,
+            |_| {
+                if again {
+                    // The cookies expire, and the person signs in again before the attempt ends.
+                    queue.account.sign_in_again();
+                } else {
+                    // Only a refresh renews the cookies, which still look signed in.
+                    queue.account.session.fetch_add(1, Ordering::Relaxed);
+                }
+                Some((failed(FailureReason::Expired), Context::SignedIn))
+            },
+        )
+        .unwrap();
+        let Next::Ran(job) = next else {
+            panic!("the job ran");
+        };
+        // The runner sees the account's change only after the attempt.
+        account_changed(&mut lock(&queue.workspace), &queue.account, queue.now).unwrap();
+        queue.run(queue.now, |_| Outcome::Done);
+        let state = queue.job(item(20)).state;
+        if again {
+            assert_eq!((job.state, job.attempts), (State::Waiting, 0));
+            assert_eq!(state, State::Done);
+        } else {
+            assert_eq!((job.state, state), (State::Blocked, State::Blocked));
+        }
+    }
 }
