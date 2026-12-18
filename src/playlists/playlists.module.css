@@ -1,0 +1,54 @@
+.grid {
+  margin-top: 16px;
+}
+
+.list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  margin: 0 -8px;
+}
+
+.number {
+  min-width: 1.5em;
+  text-align: center;
+}
+
+.removedLead {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fg-3);
+}
+
+.unavailable {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.publisher {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  color: var(--fg-2);
+
+  &:hover {
+    color: var(--fg);
+  }
+}
+
+.section {
+  margin-top: 28px;
+
+  > .list {
+    margin-top: 10px;
+  }
+}
+
+.emptyNote {
+  padding: 12px 0;
+  font-size: var(--text-control);
+  color: var(--fg-3);
+}

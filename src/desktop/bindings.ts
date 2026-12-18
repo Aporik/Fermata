@@ -65,6 +65,14 @@ export const commands = {
 	favoriteItems: () => __TAURI_INVOKE<LibraryItem[]>("favorite_items"),
 	/**  Every tag on an item, once ignoring case, width, and kana script, sorted that way. */
 	libraryTags: () => __TAURI_INVOKE<string[]>("library_tags"),
+	/**  Every followed playlist in the Workspace, sorted by name. */
+	listPlaylists: () => __TAURI_INVOKE<LibraryPlaylist[]>("list_playlists"),
+	/**  One followed playlist in saved order, with removed entries most recently seen first. */
+	getPlaylist: (playlist: PlaylistId) => __TAURI_INVOKE<{
+	playlist: LibraryPlaylist,
+	entries: PlaylistItemEntry[],
+	removed: PlaylistRemovedEntry[],
+} | null>("get_playlist", { playlist }),
 	/**  Opens the item folder in the file manager. */
 	revealItem: (item: ItemId) => __TAURI_INVOKE<null>("reveal_item", { item }),
 	/**  The item's notes, tags, favorite mark, and clips. */
@@ -726,6 +734,63 @@ export type LibraryItem = {
 	hasThumbnail: boolean,
 };
 
+export type LibraryPlaylist = {
+	id: PlaylistId,
+	name: string,
+	source: SourceId,
+	publisher: string | null,
+	publisherChannel: ChannelId | null,
+	publisherName: string | null,
+	observed: string | null,
+	entryCount: number,
+	availableCount: number,
+	unavailableCount: number,
+	removedCount: number,
+	/**  First entry in the saved order that Fermata holds with a thumbnail or saved media. */
+	coverItem: LibraryItem | null,
+	/**  First matching entry title when the playlist name and publisher did not match. */
+	matchedEntry: string | null,
+};
+
+export type LibraryPost = {
+	id: PostId,
+	channel: ChannelId,
+	channelName: string,
+	source: SourceId,
+	audience: PostAudience,
+	body: string,
+	published: Published | null,
+	imageCount: number,
+	poll: LibraryPostPoll | null,
+	video: LibraryPostVideo | null,
+	repost: LibraryPostRepost | null,
+	edited: boolean,
+	revisionCount: number,
+};
+
+export type LibraryPostPoll = {
+	choices: LibraryPostPollChoice[],
+	total: string | null,
+};
+
+export type LibraryPostPollChoice = {
+	text: string,
+	percentage: string | null,
+};
+
+export type LibraryPostRepost = {
+	authorName: string | null,
+	body: string,
+	imageCount: number,
+};
+
+export type LibraryPostVideo = {
+	video: string | null,
+	title: string | null,
+	item: ItemId | null,
+	playable: boolean,
+};
+
 export type LibraryQuery = {
 	/**
 	 *  Words that must each appear in the title, the channel name, or one of the item's tags,
@@ -744,6 +809,20 @@ export type LibraryResults = {
 	items: LibraryItem[],
 	/**  Matches of the text under each filter, before the limit. */
 	counts: LibraryCounts,
+	/**
+	 *  Posts whose body or attachments match come first, then channel-name matches, newest first.
+	 *  At most [`LIMIT`].
+	 */
+	posts: LibraryPost[],
+	/**  Total matching posts, before the limit. */
+	postCount: number,
+	/**
+	 *  Followed playlists whose names match come first, then publisher and entry matches.
+	 *  At most [`LIMIT`].
+	 */
+	playlists: LibraryPlaylist[],
+	/**  Total matching followed playlists, before the limit. */
+	playlistCount: number,
 };
 
 /**  Where a link of a post leads. Opening it builds the YouTube address. */
@@ -833,6 +912,37 @@ export type PlayableChannel = {
 	name: string,
 };
 
+export type PlaylistAvailability = "available" | "unavailable";
+
+export type PlaylistDetail = {
+	playlist: LibraryPlaylist,
+	entries: PlaylistItemEntry[],
+	removed: PlaylistRemovedEntry[],
+};
+
+export type PlaylistId = string;
+
+export type PlaylistItemEntry = {
+	video: string,
+	title: string | null,
+	uploader: string | null,
+	uploaderChannel: ChannelId | null,
+	uploaderName: string | null,
+	availability: PlaylistAvailability,
+	item: LibraryItem | null,
+};
+
+export type PlaylistRemovedEntry = {
+	video: string,
+	occurrence: number,
+	title: string | null,
+	uploader: string | null,
+	uploaderChannel: ChannelId | null,
+	uploaderName: string | null,
+	seen: string,
+	item: LibraryItem | null,
+};
+
 export type PlaylistStateDto = {
 	id: string,
 	/**  The name as last read, `null` before the first read. */
@@ -840,6 +950,8 @@ export type PlaylistStateDto = {
 	/**  Whether a complete read was recorded. The preview counts only what reads found. */
 	read: boolean,
 };
+
+export type PostAudience = "public" | "members";
 
 export type PostDto = {
 	id: PostId,

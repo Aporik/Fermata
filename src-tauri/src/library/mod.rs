@@ -1,8 +1,10 @@
 //! Finding items across every channel, and showing their folders.
 
-use fermata_core::archive::ItemId;
+use fermata_core::archive::{ItemId, PlaylistId};
 use fermata_core::index::{self, Workspace};
-use fermata_core::library::{self, LibraryItem, LibraryQuery, LibraryResults};
+use fermata_core::library::{
+    self, LibraryItem, LibraryPlaylist, LibraryQuery, LibraryResults, PlaylistDetail,
+};
 use tauri::State;
 
 use crate::media::{Opened, blocking, lock};
@@ -50,6 +52,26 @@ pub async fn favorite_items(opened: State<'_, Opened>) -> Result<Vec<LibraryItem
 #[specta::specta]
 pub async fn library_tags(opened: State<'_, Opened>) -> Result<Vec<String>, String> {
     read(opened, library::tags).await
+}
+
+/// Every followed playlist in the Workspace, sorted by name.
+#[tauri::command]
+#[specta::specta]
+pub async fn list_playlists(opened: State<'_, Opened>) -> Result<Vec<LibraryPlaylist>, String> {
+    read(opened, library::playlists).await
+}
+
+/// One followed playlist in saved order, with removed entries most recently seen first.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_playlist(
+    playlist: PlaylistId,
+    opened: State<'_, Opened>,
+) -> Result<Option<PlaylistDetail>, String> {
+    read(opened, move |workspace| {
+        library::playlist(workspace, playlist)
+    })
+    .await
 }
 
 /// Opens the item folder in the file manager.

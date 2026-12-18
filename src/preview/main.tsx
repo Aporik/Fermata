@@ -10,7 +10,10 @@ import { libraryFixtures } from "../library/fixture";
 import { liveFixture } from "../live/fixture";
 import { LibraryScreen } from "../library/library-screen";
 import { onboardingFixtures } from "../onboarding/fixture";
+import { createOrganizer, Organize } from "../organize/organizer";
 import { organizeFixture } from "../organize/fixture";
+import { PlaylistScreen } from "../playlists/playlist-screen";
+import { PlaylistsScreen } from "../playlists/playlists-screen";
 import { ytDlpFixture } from "../settings/fixture";
 import { FirstRun } from "../onboarding/first-run";
 import { ChannelScreen } from "../ui/channel-screen";
@@ -91,7 +94,28 @@ mount(() => {
       </>
     );
   const library = variant ? libraryFixtures[variant]?.() : undefined;
-  if (library) return <LibraryScreen source={library} />;
+  if (library || variant === "playlist") {
+    const organizer = createOrganizer({ source: () => organize });
+    const source = library ?? libraryFixtures.library();
+    return (
+      <Organize value={organizer}>
+        {library ? (
+          <LibraryScreen source={source} />
+        ) : (
+          <PlaylistScreen library={source} id="pl-winter" />
+        )}
+      </Organize>
+    );
+  }
+  if (variant === "playlists") return <PlaylistsScreen library={libraryFixtures.library()} />;
+  if (variant === "playlists-empty")
+    return <PlaylistsScreen library={libraryFixtures["library-empty"]()} />;
+  if (variant === "playlists-loading")
+    return <PlaylistsScreen library={libraryFixtures["library-loading"]()} />;
+  if (variant === "playlist-loading")
+    return <PlaylistScreen library={libraryFixtures["library-loading"]()} id="pl-winter" />;
+  if (variant === "playlist-missing")
+    return <PlaylistScreen library={libraryFixtures.library()} id="missing" />;
   const imports = variant ? importFixtures[variant]?.() : undefined;
   if (imports) return <ImportScreen source={imports} />;
   if (variant) return <ChannelScreen source={channels[variant]} />;

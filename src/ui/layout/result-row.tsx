@@ -1,5 +1,5 @@
 import type { JSX } from "@solidjs/web";
-import { For, Match, Switch, type ComponentProps } from "solid-js";
+import { For, Match, Show, Switch, type ComponentProps } from "solid-js";
 import { IconButton } from "../components/button";
 import { ContextMenu, Menu } from "../components/menu";
 import { Thumbnail } from "../components/thumbnail";
@@ -12,14 +12,15 @@ export function ResultRow(
     href?: string;
     onOpen?: () => void;
     /** Opens from a button and on a right click. */
-    menu: () => JSX.Element;
+    menu?: () => JSX.Element;
     dim?: boolean;
     children: JSX.Element;
   },
 ) {
   return (
     <ContextMenu
-      menu={props.menu()}
+      disabled={!props.menu}
+      menu={props.menu?.()}
       render={(trigger, content) => (
         <li {...trigger} class={styles.row} data-dim={props.dim ? "" : undefined}>
           <div class={styles.thumbnail}>
@@ -49,16 +50,20 @@ export function ResultRow(
             </h2>
             {props.children}
           </div>
-          <div class={styles.menu}>
-            <Menu
-              align="end"
-              trigger={(button) => (
-                <IconButton {...button} icon="moreVertical" label="영상 메뉴" shape="tall" />
-              )}
-            >
-              {props.menu()}
-            </Menu>
-          </div>
+          <Show when={props.menu}>
+            {(menu) => (
+              <div class={styles.menu}>
+                <Menu
+                  align="end"
+                  trigger={(button) => (
+                    <IconButton {...button} icon="moreVertical" label="영상 메뉴" shape="tall" />
+                  )}
+                >
+                  {menu()()}
+                </Menu>
+              </div>
+            )}
+          </Show>
           {content}
         </li>
       )}

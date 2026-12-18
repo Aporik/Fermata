@@ -124,8 +124,8 @@ Waits for P25 and P26. Follows the [design rules](design.md). Keep text on scree
 
 - [x] A Posts tab on the channel, with images, the members mark, and earlier revisions of an edited post.
 - [x] Posts and playlists in the download dialog's condition editor, and the empty Posts tab's button.
-- [ ] A playlist screen in the saved order, with unavailable entries dimmed and removed ones after the list.
-- [ ] Posts and playlists in search, read from the Workspace index only.
+- [x] A playlist screen in the saved order, with unavailable entries dimmed and removed ones after the list.
+- [x] Posts and playlists in search, read from the Workspace index only.
 
 ## R4 acceptance
 

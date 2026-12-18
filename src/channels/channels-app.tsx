@@ -12,7 +12,13 @@ import {
 } from "solid-js";
 import { AccountScreen } from "../account/account-screen";
 import type { AccountSource } from "../account/source";
-import type { ChannelId, CollectionId, ItemId, ScanEventDto } from "../desktop/bindings";
+import type {
+  ChannelId,
+  CollectionId,
+  ItemId,
+  PlaylistId,
+  ScanEventDto,
+} from "../desktop/bindings";
 import { createDownloads } from "../downloads/downloads";
 import type { PlansSource } from "../downloads/plans";
 import { FeedScreen } from "../feed/feed-screen";
@@ -41,6 +47,8 @@ import { VideoGridSkeleton } from "../ui/layout/video-grid";
 import { MultiviewScreen } from "../player/multiview/multiview-screen";
 import { multiview } from "../player/multiview/multiview";
 import { PlayerScreen } from "../player/player-screen";
+import { PlaylistScreen } from "../playlists/playlist-screen";
+import { PlaylistsScreen } from "../playlists/playlists-screen";
 import { ChannelsList } from "./channels-list";
 import { ChannelView } from "./channel-view";
 import { RegisterChannelDialog } from "./register-dialog";
@@ -56,6 +64,8 @@ type Route =
   | { kind: "favorites" }
   | { kind: "collections" }
   | { kind: "collection"; id: CollectionId }
+  | { kind: "playlists" }
+  | { kind: "playlist"; id: PlaylistId }
   | { kind: "settings" }
   | { kind: "account" }
   | { kind: "play"; item: ItemId }
@@ -69,6 +79,9 @@ function routeFromHash(initial?: ChannelId): Route {
   if (hash === "#collections") return { kind: "collections" };
   const collection = hash.match(/^#collection\/([\w-]+)$/)?.[1];
   if (collection) return { kind: "collection", id: collection };
+  if (hash === "#playlists") return { kind: "playlists" };
+  const playlist = hash.match(/^#playlist\/([\w-]+)$/)?.[1];
+  if (playlist) return { kind: "playlist", id: playlist };
   if (hash === "#settings") return { kind: "settings" };
   if (hash === "#account") return { kind: "account" };
   if (hash === "#multiview") return { kind: "multiview" };
@@ -166,6 +179,10 @@ export function ChannelsApp(props: {
     const page = route();
     return page.kind === "collection" ? page.id : undefined;
   });
+  const shownPlaylist = createMemo(() => {
+    const page = route();
+    return page.kind === "playlist" ? page.id : undefined;
+  });
   function reload(id?: ChannelId) {
     void refresh(list);
     if (route().kind === "feed") void refresh(feed);
@@ -216,7 +233,8 @@ export function ChannelsApp(props: {
   onSettled(() => {
     let disposed = false;
     function navigate() {
-      setRoute(routeFromHash(props.initialChannel));
+      const next = routeFromHash(props.initialChannel);
+      setRoute(next);
       setRegistering(false);
       live.reload();
     }
@@ -314,6 +332,12 @@ export function ChannelsApp(props: {
               href="#favorites"
               current={route().kind === "favorites"}
             />
+            <NavItem
+              label="재생목록"
+              icon="playlist"
+              href="#playlists"
+              current={route().kind === "playlists" || route().kind === "playlist"}
+            />
             <NavSection
               label="컬렉션"
               href="#collections"
@@ -385,6 +409,12 @@ export function ChannelsApp(props: {
         </Show>
         <Show when={shownCollection()} keyed>
           {(id) => <CollectionScreen organizer={organizer} library={props.library} id={id} />}
+        </Show>
+        <Show when={route().kind === "playlists"}>
+          <PlaylistsScreen library={props.library} />
+        </Show>
+        <Show when={shownPlaylist()} keyed>
+          {(id) => <PlaylistScreen library={props.library} id={id} />}
         </Show>
         <Show when={route().kind === "settings"}>
           <SettingsScreen
