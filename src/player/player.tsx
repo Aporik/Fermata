@@ -1,3 +1,4 @@
+import { toast } from "@ui-sdk/solid/toast";
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import { IconButton } from "../ui/components/button";
 import { Icon, type IconName } from "../ui/components/icon";
@@ -28,7 +29,13 @@ export interface Program {
 export function Player(props: {
   src?: string;
   program?: Program;
+  /** Seconds where playback starts, as a saved position. */
+  start?: number;
+  /** Per file, the factor that turns a loud file down. Missing files play as they are. */
+  gains?: Map<string, number>;
   onError: () => void;
+  /** Keeps a PNG of the picture, given as base64, at `seconds`. Shows the screenshot button. */
+  onScreenshot?: (png: string, seconds: number) => Promise<void>;
   /** Seconds into the file, or on the program's bar, as playback moves. */
   onPosition?: (seconds: number) => void;
   /** Hands out the seek, for links such as note timestamps. */
@@ -71,11 +78,15 @@ export function Player(props: {
   );
   // After the volume and the rate, which the new files start with.
   createEffect(
-    () => ({ played: deck(), list: pieces() }),
-    ({ played, list }) => {
+    () => ({ played: deck(), list: pieces(), start: props.start }),
+    ({ played, list, start }) => {
       setFileLength(0);
-      played?.load(list);
+      played?.load(list, start);
     },
+  );
+  createEffect(
+    () => ({ played: deck(), gains: props.gains }),
+    ({ played, gains }) => played?.setGains(gains ?? new Map()),
   );
 
   function show(icon: IconName, text?: string) {
@@ -128,6 +139,27 @@ export function Player(props: {
     const next = clampSpeed(speed() + step);
     setSpeed(next);
     show("speed", formatSpeed(next));
+  }
+
+  async function screenshot(save: (png: string, seconds: number) => Promise<void>) {
+    const element = deck()?.picture;
+    if (!element?.videoWidth) return;
+    // At the source's size, whatever size the player shows it at.
+    const canvas = document.createElement("canvas");
+    canvas.width = element.videoWidth;
+    canvas.height = element.videoHeight;
+    canvas.getContext("2d")?.drawImage(element, 0, 0);
+    const seconds = deck()?.position ?? position();
+    const png = new Promise<Blob>((resolve, reject) =>
+      canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("no frame"))), "image/png"),
+    );
+    // Handed over before any wait, while the click still counts for the clipboard.
+    const copied = navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+    const saved = png.then(base64).then((data) => save(data, seconds));
+    const [copy, file] = await Promise.allSettled([copied, saved]);
+    if (file.status === "rejected") toast.error("스크린샷을 저장하지 못했어요.");
+    else if (copy.status === "rejected") toast.error("스크린샷을 클립보드에 복사하지 못했어요.");
+    else show("capture");
   }
 
   function toggleFullscreen() {
@@ -286,6 +318,16 @@ export function Player(props: {
               </Show>
             </p>
             <div class={[styles.group, styles.end]}>
+              <Show when={props.onScreenshot}>
+                {(save) => (
+                  <IconButton
+                    icon="capture"
+                    label="스크린샷"
+                    shape="player"
+                    onClick={() => void screenshot(save())}
+                  />
+                )}
+              </Show>
               <SpeedButton anchor={row()} speed={speed()} onChange={setSpeed} />
               <IconButton
                 icon="fullscreen"
@@ -302,4 +344,17 @@ export function Player(props: {
       <KeyboardHelp open={helpOpen()} onOpenChange={setHelpOpen} />
     </>
   );
+}
+
+/** The bytes of `blob` as base64. */
+function base64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const url = typeof reader.result === "string" ? reader.result : "";
+      resolve(url.slice(url.indexOf(",") + 1));
+    };
+    reader.onerror = () => reject(reader.error ?? new Error("unreadable"));
+    reader.readAsDataURL(blob);
+  });
 }

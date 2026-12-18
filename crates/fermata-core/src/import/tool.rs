@@ -63,6 +63,11 @@ impl MediaTool {
         timestamps::check(&self.ffprobe, file)
     }
 
+    /// The integrated loudness of `file`'s first audio stream, as [`crate::loudness`] measures it.
+    pub fn loudness(&self, file: &Path) -> io::Result<Option<f64>> {
+        crate::loudness::measure(&self.ffmpeg, &self.ffprobe, file)
+    }
+
     /// Starts copying `source` into a new Matroska file, and each attached picture into its own
     /// file. Every output is a stream copy.
     pub(super) fn remux(

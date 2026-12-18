@@ -1,11 +1,12 @@
 //! The local Workspace database. It belongs on a local disk, outside the Archive.
 //!
 //! Settings, subscriptions, scan completion, discoveries, watched sources, jobs, promotions,
-//! rules, and batches survive index rebuilds. Channels, items, user work, and collections are
+//! rules, batches, resume positions, and loudness survive index rebuilds. Channels, items, user work, and collections are
 //! copies of Archive records that a rebuild replaces.
 
 mod jobs;
 mod monitor;
+mod playback;
 mod promotions;
 mod rules;
 #[cfg(test)]
@@ -23,7 +24,12 @@ use crate::archive::{
     Provider, RecordError, SourceId, UserWork,
 };
 
-const SCHEMA_VERSION: i64 = 9;
+const SCHEMA_VERSION: i64 = 10;
+/// Added by schema 10.
+const PLAYBACK: &str = "
+    CREATE TABLE positions (item TEXT PRIMARY KEY, seconds REAL NOT NULL, at TEXT NOT NULL) STRICT;
+    CREATE TABLE loudness (version TEXT PRIMARY KEY, lufs REAL) STRICT;
+";
 /// Added by schema 9. The next rebuild fills them.
 const USER_WORK: &str = "
     CREATE TABLE user_work (item TEXT PRIMARY KEY, record TEXT NOT NULL) STRICT;
@@ -146,6 +152,9 @@ impl Workspace {
         }
         if version < 9 {
             tx.execute_batch(USER_WORK)?;
+        }
+        if version < 10 {
+            tx.execute_batch(PLAYBACK)?;
         }
         if version != SCHEMA_VERSION {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;

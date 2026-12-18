@@ -1,6 +1,14 @@
-import { createEffect, createMemo, createSignal, Errored, Loading, Show } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  Errored,
+  Loading,
+  onSettled,
+  Show,
+} from "solid-js";
 import { formatPublished } from "../channels/date";
-import type { ItemId } from "../desktop/bindings";
+import type { ItemId, Playable, VersionId } from "../desktop/bindings";
 import { Alert } from "../ui/components/alert";
 import { Avatar } from "../ui/components/avatar";
 import { Empty } from "../ui/components/empty";
@@ -30,7 +38,47 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
     const live = program();
     return live ? chatMap(live) : undefined;
   });
+  // A Workspace that cannot answer starts the item from its start.
+  const resume = createMemo(() => props.source.resume(props.item).catch(() => null));
+  const [gains, setGains] = createSignal(new Map<string, number>());
   let seek: (seconds: number) => void = () => {};
+  // Saved every few seconds of playback, and when the page closes.
+  let reported: number | undefined;
+  let savedAt = 0;
+
+  function save() {
+    if (reported === undefined) return;
+    savedAt = Date.now();
+    props.source.savePosition(props.item, reported).catch(() => undefined);
+  }
+
+  function moved(seconds: number) {
+    setPosition(seconds);
+    reported = seconds;
+    if (Date.now() - savedAt >= SAVE_EVERY_MS) save();
+  }
+
+  onSettled(() => save);
+
+  // Each file the item plays, measured one at a time. Until then a file plays as it is.
+  createEffect(
+    () => ({ item: props.item, versions: played(playable()) }),
+    ({ item, versions }) => {
+      let current = true;
+      setGains(new Map());
+      void (async () => {
+        for (const version of versions) {
+          const gain = await props.source.gain(item, version).catch(() => null);
+          if (!current) return;
+          const src = props.source.mediaUrl(item, version);
+          setGains((known) => new Map(known).set(src, gain ?? 1));
+        }
+      })();
+      return () => {
+        current = false;
+      };
+    },
+  );
 
   // The webview would seek it to the wrong place.
   createEffect(
@@ -76,8 +124,13 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
                 <Player
                   src={props.source.mediaUrl(props.item, playable().version)}
                   program={program()}
+                  start={resume() ?? undefined}
+                  gains={gains()}
                   onError={() => setProblem("이 파일을 앱에서 재생할 수 없어요.")}
-                  onPosition={setPosition}
+                  onPosition={moved}
+                  onScreenshot={async (png, seconds) => {
+                    await props.source.saveScreenshot(playable().title, seconds, png);
+                  }}
                   onSeeker={(found) => (seek = found)}
                 />
               </Show>
@@ -109,4 +162,14 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
       </div>
     </Panel>
   );
+}
+
+/** Seconds between saves of where playback is. */
+const SAVE_EVERY_MS = 5_000;
+
+/** The versions an item plays, the representative first. */
+function played(playable: Playable): VersionId[] {
+  const pieces = playable.program?.pieces ?? [];
+  const sounds = pieces.flatMap((piece) => (piece.sound ? [piece.sound.version] : []));
+  return [...new Set([playable.version, ...pieces.map((piece) => piece.version), ...sounds])];
 }

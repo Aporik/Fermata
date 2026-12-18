@@ -300,7 +300,9 @@ fn reply<F: Read + Seek>(
     let builder = Response::builder()
         .header(header::CONTENT_TYPE, mime)
         .header(header::ACCEPT_RANGES, "bytes")
-        .header(header::CACHE_CONTROL, "no-store");
+        .header(header::CACHE_CONTROL, "no-store")
+        // The player reads frames for screenshots. Only the main window is served at all.
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
     let builder = if partial {
         builder.status(StatusCode::PARTIAL_CONTENT).header(
             header::CONTENT_RANGE,
@@ -361,6 +363,12 @@ mod tests {
             range(&response),
             Some(format!("bytes 0-{}/{length}", CAP - 1).as_str())
         );
+    }
+
+    #[test]
+    fn the_player_may_read_frames_of_what_it_is_served() {
+        let response = reply(Cursor::new(bytes(1000)), 1000, Some("bytes=0-9"), MIME);
+        assert_eq!(response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
     }
 
     #[test]

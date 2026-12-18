@@ -78,6 +78,12 @@ const channels: ChannelsSource = {
       lines: commands.itemChatLines,
     },
     open: (item) => source.open(item),
+    resume: commands.resumePosition,
+    savePosition: async (item, seconds) => {
+      await commands.savePosition(item, seconds);
+    },
+    gain: commands.versionGain,
+    saveScreenshot: commands.saveScreenshot,
   },
 };
 

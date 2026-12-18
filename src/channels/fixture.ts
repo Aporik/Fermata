@@ -217,6 +217,12 @@ function fixture(mode: "inline" | "scanning" | "empty") {
         },
       },
       open: async () => {},
+      resume: async () => null,
+      savePosition: async () => {},
+      gain: async () => 1,
+      saveScreenshot: async () => {
+        throw new Error("미리보기에서는 스크린샷을 저장하지 않아요.");
+      },
     },
   };
   return {

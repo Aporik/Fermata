@@ -32,6 +32,8 @@ pub struct Library {
     pub lengths: Mutex<HashMap<VersionId, f64>>,
     /// Whether the in-app player can seek each version's file, as checked when first played.
     pub seekable: Mutex<HashMap<VersionId, bool>>,
+    /// Versions whose loudness is being measured.
+    pub measuring: super::playback::Measuring,
     /// Every save and import batch, so a normal exit can wait for each to remove its own files.
     pub jobs: Jobs,
     batches: Mutex<HashMap<u32, Cancels>>,
@@ -132,6 +134,7 @@ impl Library {
             comparator: Comparator::in_folder(&tools),
             lengths: Mutex::default(),
             seekable: Mutex::default(),
+            measuring: super::playback::Measuring::default(),
             jobs: Jobs::default(),
             batches: Mutex::default(),
             next_batch: AtomicU32::new(1),
