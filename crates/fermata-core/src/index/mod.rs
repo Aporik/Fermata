@@ -22,7 +22,7 @@ use crate::archive::{
     SourceId,
 };
 
-const SCHEMA_VERSION: i64 = 7;
+const SCHEMA_VERSION: i64 = 8;
 /// Added by schema 7.
 const PROMOTIONS: &str = "
     CREATE TABLE promotions (
@@ -134,10 +134,16 @@ impl Workspace {
             5 => {
                 upgrade_items(&tx)?;
                 tx.execute_batch(PROMOTIONS)?;
+                upgrade_jobs(&tx)?;
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             }
             6 => {
                 tx.execute_batch(PROMOTIONS)?;
+                upgrade_jobs(&tx)?;
+                tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            }
+            7 => {
+                upgrade_jobs(&tx)?;
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             }
             SCHEMA_VERSION => {}
@@ -327,6 +333,27 @@ fn upgrade_items(tx: &Transaction) -> Result<()> {
     for (id, record) in rows {
         let record = archive::upgrade_item(&record)?;
         tx.execute("UPDATE items SET record = ?2 WHERE id = ?1", [id, record])?;
+    }
+    Ok(())
+}
+
+/// Schema 8 reads job records that name the context of their next attempt and the sign-in of
+/// their last one. Older jobs start anonymous, as each of their attempts did.
+fn upgrade_jobs(tx: &Transaction) -> Result<()> {
+    let rows = tx
+        .prepare("SELECT id, record FROM jobs")?
+        .query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (id, record) in rows {
+        let mut record: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&record)?;
+        record.insert("context".into(), "anonymous".into());
+        record.insert("sign_in".into(), serde_json::Value::Null);
+        tx.execute(
+            "UPDATE jobs SET record = ?2 WHERE id = ?1",
+            params![id, serde_json::to_string(&record)?],
+        )?;
     }
     Ok(())
 }

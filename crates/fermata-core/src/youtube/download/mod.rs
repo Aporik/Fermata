@@ -350,7 +350,8 @@ impl Downloader {
     }
 
     /// Reports every state, ending with the one it returns. Locks `archive` before `workspace`.
-    /// Only a yt-dlp run or chat fetch that fails as sign-in required gets the account's cookies.
+    /// Only a yt-dlp run or chat fetch that fails as sign-in required gets the account's cookies,
+    /// unless [`Account::starts_signed_in`].
     #[expect(clippy::too_many_arguments, reason = "one save's whole context")]
     pub fn run(
         &self,
@@ -680,9 +681,10 @@ impl Downloader {
         Ok(Some(summary))
     }
 
-    /// Runs `run` without cookies first. After a sign-in-required failure, `reset`s and starts
-    /// over with the account's session. When those cookies stopped working, the account
-    /// refreshes them, and the run starts over once more if it is still signed in.
+    /// Runs `run` without cookies first, unless [`Account::starts_signed_in`]. After a
+    /// sign-in-required failure, `reset`s and starts over with the account's session. When those
+    /// cookies stopped working, the account refreshes them, and the run starts over once more if
+    /// it is still signed in.
     fn signed_in_if_needed<T, R: FnMut(&Status)>(
         &self,
         reset: impl Fn() -> Result<(), DownloadError>,
@@ -692,6 +694,13 @@ impl Downloader {
         mut run: impl FnMut(Option<&Session>, &mut R) -> Result<Option<T>, DownloadError>,
     ) -> Result<Option<T>, DownloadError> {
         let mut session: Option<Session> = None;
+        if account.starts_signed_in() {
+            session = account.session();
+            // Getting a session can wait for a refresh, and the save may have been cancelled.
+            if cancel.is_cancelled() {
+                return Ok(None);
+            }
+        }
         let mut renewed = false;
         loop {
             let result = run(session.as_ref(), report);

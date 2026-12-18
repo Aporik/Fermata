@@ -287,7 +287,7 @@ impl Background {
     /// Runs due jobs one at a time. When the yt-dlp that saves run changes, every job that last
     /// failed as outdated gets its extra attempt. When the account's session changes, jobs that
     /// waited for a sign-in run again. Promotions wait while the Archive was opened without
-    /// ffmpeg. Signed-in chat shares `signed_in`'s backoff.
+    /// ffmpeg. Saves sent with the account's cookies share `signed_in`'s backoff.
     fn run_jobs(
         &self,
         downloads: &Arc<Downloads>,
@@ -351,6 +351,7 @@ impl Background {
             let next = queue::run_next(
                 &library.workspace,
                 &self.backoff,
+                signed_in.backoff(),
                 &**account,
                 held,
                 Timestamp::now,
@@ -384,7 +385,7 @@ impl Background {
                         bytes: used.bytes,
                         outcome: (&outcome).into(),
                     });
-                    Some(outcome)
+                    Some((outcome, used.context))
                 },
             );
             match next {

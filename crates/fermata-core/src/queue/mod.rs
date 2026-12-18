@@ -51,8 +51,12 @@ const NOT_READY_WINDOW: SignedDuration = SignedDuration::from_hours(7 * 24);
 /// [`Account::session`] changes and [`account_changed`] is called.
 pub trait Account: Send + Sync {
     fn signed_in(&self) -> bool;
-    /// Changes whenever the signed-in session changes.
+    /// Changes whenever the signed-in session changes, a refresh that renewed its cookies
+    /// included.
     fn session(&self) -> u64;
+    /// Changes only when the person signs in, imports cookies, picks another channel, or signs
+    /// out, never on a refresh. Changes with [`Account::session`].
+    fn sign_in(&self) -> u64;
 }
 
 /// Stands in for the account in tests.
@@ -68,6 +72,20 @@ impl Account for NoAccount {
     fn session(&self) -> u64 {
         0
     }
+
+    fn sign_in(&self) -> u64 {
+        0
+    }
+}
+
+/// One of the request contexts of the `Monitoring` row, each with its own backoff. A save's
+/// request belongs to the signed-in context when it carries the account's cookies.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Context {
+    #[default]
+    Anonymous,
+    SignedIn,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -232,8 +250,8 @@ pub enum Outcome {
         reason: FailureReason,
         detail: String,
     },
-    /// YouTube limited the signed-in context, which backs off until `until`. Spends no attempt,
-    /// waits for that backoff, and leaves the anonymous context's backoff alone.
+    /// YouTube limited the signed-in context, which already backs off until `until`. Spends no
+    /// attempt, waits for that backoff, and leaves the anonymous context's backoff alone.
     SignedInLimited {
         until: Timestamp,
         reason: FailureReason,
@@ -266,6 +284,12 @@ pub struct Job {
     pub detail: Option<String>,
     /// The session that a blocked job waits to change from.
     pub session: Option<u64>,
+    /// The context the next attempt starts in: signed in once an attempt ended signed in, as one
+    /// that needed a sign-in does, and anonymous again once one starts with no one signed in.
+    pub context: Context,
+    /// The [`Account::sign_in`] that the last attempt started under. `None` when no one was
+    /// signed in.
+    pub sign_in: Option<u64>,
     /// This round has used its extra attempt after a yt-dlp update.
     pub extra: bool,
 }
@@ -356,23 +380,27 @@ fn fresh(item: ItemId, purpose: Purpose, quality: Quality, origin: Origin, now: 
         reason: None,
         detail: None,
         session: None,
+        context: Context::Anonymous,
+        sign_in: None,
         extra: false,
     }
 }
 
-/// Queues `purpose` of `item` to retry alone after a save of the item finished without it, ending
-/// in `outcome` with `account`. That save counts as the first failed attempt, so retries follow
-/// the limits of its failure. An open job of the item for `purpose` stays as it is.
+/// Queues `purpose` of `after`'s item to retry alone after `after`'s attempt saved the item
+/// without it, ending in `outcome` in `context`. That attempt counts as the first failed one, so
+/// retries follow the limits of its failure. An open job of the item for `purpose` stays as it
+/// is.
 pub fn retry_alone(
     workspace: &mut Workspace,
-    item: ItemId,
+    after: &Job,
     purpose: Purpose,
-    origin: Origin,
     outcome: Outcome,
+    context: Context,
     account: &dyn Account,
     now: Timestamp,
 ) -> Result<Job> {
-    let fresh = || fresh(item, purpose, Quality::Best, origin, now);
+    let item = after.item;
+    let fresh = || fresh(item, purpose, Quality::Best, after.origin, now);
     let mut job = match workspace.job(item, purpose)? {
         Some(job) if job.state.is_open() => return Ok(job),
         Some(job) => Job {
@@ -384,7 +412,8 @@ pub fn retry_alone(
     };
     job.state = State::Running;
     job.attempts = 1;
-    let mut job = finish(job, outcome, account, account.signed_in(), None, now);
+    job.sign_in = after.sign_in;
+    let mut job = finish(job, outcome, context, account, None, now);
     workspace.put_job(&mut job)?;
     Ok(job)
 }
@@ -518,9 +547,11 @@ pub enum Next {
     Idle,
 }
 
-/// Claims the job that is due first and runs `work` on it without holding a lock. A rate limit
-/// backs off `backoff`, which also holds back the job while it lasts. `clock` gives the time
-/// before the attempt and again after it, since an attempt can take hours.
+/// Claims the job that is due first and runs `work` on it without holding a lock. A job starts
+/// in its [`Job::context`] while someone is signed in, and anonymous otherwise, and waits only
+/// for the backoff of the context it starts in: `anonymous` or `signed_in`. A rate limit backs
+/// off the context that `work` says the attempt ended in. `clock` gives the time before the
+/// attempt and again after it, since an attempt can take hours.
 ///
 /// Jobs of a `held` purpose wait without spending an attempt and without waking the runner, until
 /// a call that does not hold them.
@@ -529,34 +560,54 @@ pub enum Next {
 /// when the app quits during the attempt.
 pub fn run_next(
     workspace: &Mutex<Workspace>,
-    backoff: &Mutex<Backoff>,
+    anonymous: &Mutex<Backoff>,
+    signed_in: &Mutex<Backoff>,
     account: &dyn Account,
     held: &[Purpose],
     clock: impl Fn() -> Timestamp,
-    work: impl FnOnce(&Job) -> Option<Outcome>,
+    work: impl FnOnce(&Job) -> Option<(Outcome, Context)>,
 ) -> Result<Next> {
+    let backoff = |context| match context {
+        Context::Anonymous => anonymous,
+        Context::SignedIn => signed_in,
+    };
     let started = clock();
-    if let Some(until) = lock(backoff).until(started) {
-        return Ok(Next::At(until));
-    }
+    let anonymous_until = lock(anonymous).until(started);
+    let signed_in_until = lock(signed_in).until(started);
+    // Read before whether someone is signed in, so a sign-in between the two reads at worst
+    // runs a sign-in-required failure once more.
+    let sign_in = account.sign_in();
+    let sign_in = account.signed_in().then_some(sign_in);
+    let start = |job: &Job| match job.context {
+        Context::SignedIn if sign_in.is_some() => Context::SignedIn,
+        _ => Context::Anonymous,
+    };
+    let backed_off = |job: &Job| match start(job) {
+        Context::Anonymous => anonymous_until,
+        Context::SignedIn => signed_in_until,
+    };
     let job = {
         let mut workspace = lock(workspace);
-        let Some(mut job) = workspace.due_job(started, held)? else {
+        let Some(mut job) = workspace.due_job(started, |job| {
+            !held.contains(&job.purpose) && backed_off(job).is_none()
+        })?
+        else {
             let waiting = workspace.jobs_in(&[State::Waiting])?;
             return Ok(waiting
                 .iter()
                 .filter(|job| job.purpose.is_save() && !held.contains(&job.purpose))
-                .filter_map(|job| job.at)
+                .filter_map(|job| Some(job.at?.max(backed_off(job).unwrap_or(started))))
                 .min()
                 .map_or(Next::Idle, Next::At));
         };
         job.state = State::Running;
         job.attempts += 1;
+        job.context = start(&job);
+        job.sign_in = sign_in;
         workspace.put_job(&mut job)?;
         job
     };
-    let signed_in = account.signed_in();
-    let Some(outcome) = work(&job) else {
+    let Some((outcome, context)) = work(&job) else {
         return Ok(Next::Abandoned(job));
     };
     let now = clock();
@@ -565,9 +616,9 @@ pub fn run_next(
             reason: FailureReason::Limited | FailureReason::BotCheck | FailureReason::ChatLimited,
             ..
         } => {
-            lock(backoff).throttled(now);
+            lock(backoff(context)).throttled(now);
         }
-        Outcome::Done => lock(backoff).succeeded(started),
+        Outcome::Done => lock(backoff(context)).succeeded(started),
         _ => {}
     }
     let mut workspace = lock(workspace);
@@ -578,23 +629,23 @@ pub fn run_next(
         },
         None => None,
     };
-    let mut job = finish(job, outcome, account, signed_in, scheduled, now);
+    let mut job = finish(job, outcome, context, account, scheduled, now);
     workspace.put_job(&mut job)?;
     Ok(Next::Ran(job))
 }
 
-/// The job after one of its attempts ended with `outcome` at `now`. `signed_in` says whether the
-/// account was signed in when the attempt started, and `scheduled` is the item's scheduled start,
-/// when it is upcoming.
+/// The job after one of its attempts, started under [`Job::sign_in`], ended with `outcome` in
+/// `context` at `now`. `scheduled` is the item's scheduled start, when it is upcoming.
 fn finish(
     mut job: Job,
     outcome: Outcome,
+    context: Context,
     account: &dyn Account,
-    signed_in: bool,
     scheduled: Option<Timestamp>,
     now: Timestamp,
 ) -> Job {
     job.at = None;
+    job.context = context;
     let outcome_reason = match &outcome {
         Outcome::Failed { reason, .. } | Outcome::SignedInLimited { reason, .. } => Some(*reason),
         Outcome::Done | Outcome::Cancelled | Outcome::Interrupted => None,
@@ -627,6 +678,7 @@ fn finish(
             job.reason = Some(reason);
             job.failure = Some(Failure::Limited);
             job.detail = Some(detail);
+            job.context = Context::SignedIn;
             job.state = State::Waiting;
             job.at = Some(until.max(now));
             return job;
@@ -653,23 +705,27 @@ fn finish(
                     .unwrap_or(now + NOT_READY_EVERY)
             })
         }
-        // The person signed in during the attempt, so the sign-in found no blocked job to run.
-        Failure::SignInRequired if !signed_in && account.signed_in() => {
-            refund(&mut job);
-            Some(now)
-        }
-        // Expired cookies wait for a new sign-in even while the account still looks signed in.
-        Failure::SignInRequired
-            if account.signed_in() && outcome_reason != Some(FailureReason::Expired) =>
-        {
-            job.failure = Some(Failure::NotEntitled);
-            None
-        }
         Failure::SignInRequired => {
-            refund(&mut job);
-            job.state = State::Blocked;
-            job.session = Some(account.session());
-            return job;
+            // Read first, so a sign-in after this read unblocks the job in `account_changed`, and
+            // one before it shows in the reads below.
+            let session = account.session();
+            let signed_in = account.signed_in();
+            if signed_in && job.sign_in != Some(account.sign_in()) {
+                // The person signed in during the attempt, or signed in again after its cookies
+                // expired, so the sign-in found no blocked job to run.
+                refund(&mut job);
+                Some(now)
+            } else if signed_in && outcome_reason != Some(FailureReason::Expired) {
+                job.failure = Some(Failure::NotEntitled);
+                None
+            } else {
+                // Expired cookies wait for a new sign-in even while the account still looks
+                // signed in.
+                refund(&mut job);
+                job.state = State::Blocked;
+                job.session = Some(session);
+                return job;
+            }
         }
         Failure::NotEntitled | Failure::Unsupported => None,
         Failure::Unavailable => {

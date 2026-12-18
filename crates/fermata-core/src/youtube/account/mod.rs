@@ -34,6 +34,12 @@ pub trait Account: Sync {
     /// The signed-in context's backoff, which the members listing shares. While it lasts, a save
     /// sends no signed-in chat request.
     fn backoff(&self) -> &Mutex<Backoff>;
+
+    /// Whether a yt-dlp run or chat fetch starts with the session's cookies instead of without
+    /// them, as for a save already known to need a sign-in.
+    fn starts_signed_in(&self) -> bool {
+        false
+    }
 }
 
 /// What one signed-in InnerTube request got. Holds no cookies.

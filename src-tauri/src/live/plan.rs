@@ -185,7 +185,7 @@ pub fn signs_in(status: &Status, signed_in: bool, session: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use fermata_core::queue::{JobId, Origin, Purpose, State};
+    use fermata_core::queue::{Context, JobId, Origin, Purpose, State};
     use fermata_core::youtube::download::Quality;
     use jiff::SignedDuration;
 
@@ -212,6 +212,8 @@ mod tests {
             reason: None,
             detail: None,
             session: None,
+            context: Context::Anonymous,
+            sign_in: None,
             extra: false,
         }
     }

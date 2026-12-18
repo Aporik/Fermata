@@ -4,7 +4,8 @@
 //!
 //! The generation grows with every change of state and with every refresh that renewed the
 //! cookies or reached a verdict. Cookies handed to a save carry the generation they were read at,
-//! so an expiry signal from cookies older than the last refresh folds into that refresh.
+//! so an expiry signal from cookies older than the last refresh folds into that refresh. The
+//! sign-in grows only with each change the person makes.
 
 #[cfg(test)]
 mod tests;
@@ -152,6 +153,8 @@ struct State {
     chosen: Option<Chosen>,
     status: Status,
     generation: u64,
+    /// Grows with every sign-in, import, channel choice, and sign-out, and never on a refresh.
+    sign_in: u64,
     /// Last loaded profile page that confirmed the chosen channel, if one was chosen.
     page: Option<SystemTime>,
     /// When the last page load started, finished or not.
@@ -197,6 +200,7 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
                 source,
                 chosen,
                 generation: 1,
+                sign_in: 1,
                 page: None,
                 tried: None,
                 confirmed: None,
@@ -214,6 +218,12 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
     /// Grows whenever the session changes, so the queue can tell that a sign-in happened.
     pub fn generation(&self) -> u64 {
         self.lock().generation
+    }
+
+    /// Grows only when the person changes the account, so the queue can tell a save that ran
+    /// under an earlier sign-in from one that ran under this one.
+    pub fn sign_in(&self) -> u64 {
+        self.lock().sign_in
     }
 
     /// Refreshes a stored session at launch, unless a save already did. Saves wait for it.
@@ -627,6 +637,7 @@ impl<B: Browser, C: Client + Send + Sync> Owner<B, C> {
         let before = state.status;
         change(&mut state);
         state.generation += 1;
+        state.sign_in += 1;
         state.confirmed = None;
         self.notify(before, state);
     }

@@ -587,12 +587,13 @@ fn a_rule_registered_during_the_first_scan_runs_one_new_item_once() {
         queue::run_next(
             workspace,
             &backoff,
+            &backoff,
             &NoAccount,
             &[],
             || now,
             |_| {
                 runs += 1;
-                Some(queue::Outcome::Done)
+                Some((queue::Outcome::Done, queue::Context::Anonymous))
             },
         )
         .unwrap()
