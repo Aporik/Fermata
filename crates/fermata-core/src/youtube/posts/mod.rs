@@ -8,8 +8,15 @@ use serde_json::{Map, Value, json};
 use super::catalog::browse::ago;
 use crate::archive::{Published, TimeUnit};
 
+pub mod collect;
+#[cfg(test)]
+mod collect_tests;
+pub mod http;
 #[cfg(test)]
 mod tests;
+
+/// Browse params for a channel's Posts tab.
+pub const PARAMS: &str = "EgVwb3N0c_IGBAoCSgA=";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Page {
@@ -24,6 +31,8 @@ pub struct Post {
     /// The author's channel ID (`UC…`), when the renderer names it. A repost names the reposting
     /// channel.
     pub author: Option<String>,
+    /// The author's display name as the read shows it.
+    pub author_name: Option<String>,
     pub body: Vec<Run>,
     pub attachment: Option<Attachment>,
     pub members_only: bool,
@@ -65,10 +74,14 @@ pub enum Attachment {
         choices: Vec<QuizChoice>,
         /// The rounded total as served, such as `1.2K answered`.
         total_answers: Option<String>,
+        /// The untracked attachment object, kept for `post.json`'s `unknown` attachment kind.
+        raw: Value,
     },
     Playlist {
         id: String,
         title: String,
+        /// The untracked attachment object, kept for `post.json`'s `unknown` attachment kind.
+        raw: Value,
     },
     /// A repost of another channel's post.
     Repost(Box<Post>),
@@ -134,7 +147,7 @@ impl Image {
 }
 
 /// Cuts the suffix after the first `=` of the last path segment, such as `=s1080-c-fcrop64=1,...`.
-fn without_size(url: &str) -> &str {
+pub fn without_size(url: &str) -> &str {
     let segment = url.rfind('/').map_or(0, |slash| slash + 1);
     url[segment..]
         .find('=')
@@ -198,13 +211,25 @@ fn page<'a>(items: impl Iterator<Item = &'a Value>, seen: Timestamp) -> Result<P
 }
 
 fn post(item: &Value, seen: Timestamp) -> Result<Post, String> {
+    post_inner(item, seen, true)
+}
+
+fn post_inner(item: &Value, seen: Timestamp, allow_repost: bool) -> Result<Post, String> {
     if let Some(shared) = item.get("sharedPostRenderer") {
         let mut post = renderer(shared, "/content", seen)?;
-        // An original that cannot be read keeps its raw content so the repost still saves.
+        // An original that cannot be read, or a nested repost inside a repost's original, keeps
+        // its raw content so the outer post still saves.
         let original = shared.get("originalPost").unwrap_or(&Value::Null);
-        post.attachment = Some(match self::post(original, seen) {
-            Ok(original) => Attachment::Repost(Box::new(original)),
-            Err(_) => unknown(&json!({ "originalPost": original })),
+        post.attachment = Some(if allow_repost {
+            match post_inner(original, seen, false) {
+                Ok(original) => Attachment::Repost(Box::new(original)),
+                Err(_) => unknown(&json!({ "originalPost": original })),
+            }
+        } else {
+            Attachment::Unknown {
+                kind: "sharedPostRenderer".into(),
+                content: untracked(original),
+            }
         });
         return Ok(post);
     }
@@ -234,6 +259,11 @@ fn renderer(value: &Value, body: &str, seen: Timestamp) -> Result<Post, String> 
             .or_else(|| value.pointer("/endpoint/browseEndpoint/browseId"))
             .and_then(Value::as_str)
             .and_then(channel),
+        author_name: value
+            .get("authorText")
+            .or_else(|| value.get("displayName"))
+            .map(text)
+            .filter(|name| !name.is_empty()),
         body: array(value.pointer(&format!("{body}/runs")))
             .iter()
             .map(run)
@@ -327,7 +357,7 @@ fn percent_decode(text: &str) -> Option<String> {
 }
 
 /// Reads an attachment. One that cannot be read keeps its raw content, so its post still saves.
-fn attachment(value: &Value) -> Attachment {
+pub(crate) fn attachment(value: &Value) -> Attachment {
     known(value).unwrap_or_else(|| unknown(value))
 }
 
@@ -377,26 +407,27 @@ fn known(value: &Value) -> Option<Attachment> {
                 })
                 .collect(),
             total_answers: quiz.get("totalVotes").map(text),
+            raw: untracked(value),
         });
     }
     let playlist = value.get("playlistRenderer")?;
     Some(Attachment::Playlist {
         id: playlist["playlistId"].as_str()?.to_owned(),
         title: text(&playlist["title"]),
+        raw: untracked(value),
     })
 }
 
 /// Keeps the whole attachment without tracking fields, named by its first other key.
 fn unknown(value: &Value) -> Attachment {
     let content = untracked(value);
-    Attachment::Unknown {
-        kind: content
-            .as_object()
-            .and_then(|object| object.keys().next())
-            .cloned()
-            .unwrap_or_default(),
-        content,
-    }
+    let kind = content
+        .as_object()
+        .and_then(|object| object.keys().next())
+        .filter(|key| !key.is_empty())
+        .cloned()
+        .unwrap_or_else(|| "unknown".into());
+    Attachment::Unknown { kind, content }
 }
 
 /// Reads an `image` object's largest thumbnail.
@@ -404,7 +435,7 @@ fn image_of(image: &Value) -> Option<Image> {
     array(image.get("thumbnails"))
         .iter()
         .filter_map(|thumbnail| thumbnail["url"].as_str())
-        .next_back()
+        .rfind(|url| !url.is_empty())
         .map(Image::new)
 }
 
@@ -461,7 +492,7 @@ pub fn edited(saved: &Post, observed: &Post) -> bool {
         }
 }
 
-fn attachment_edited(saved: &Attachment, observed: &Attachment) -> bool {
+pub(crate) fn attachment_edited(saved: &Attachment, observed: &Attachment) -> bool {
     match (saved, observed) {
         (Attachment::Images(saved), Attachment::Images(observed)) => !saved
             .iter()

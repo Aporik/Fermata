@@ -732,18 +732,18 @@ fn finish(
         Failure::NotEntitled | Failure::Unsupported => None,
         Failure::Unavailable => {
             let first = *job.first_failure.get_or_insert(now);
-            UNAVAILABLE
-                .iter()
-                .map(|delay| first + *delay)
-                .find(|at| *at > now)
+            next_retry(failure, job.attempts, first, now, "")
         }
         Failure::Outdated | Failure::Other => {
             let first = *job.first_failure.get_or_insert(now);
-            OTHER
-                .get(job.attempts.saturating_sub(1) as usize)
-                .filter(|_| job.attempts < OTHER_ATTEMPTS)
-                .map(|delay| now + jitter(&job, *delay))
-                .filter(|at| *at <= first + OTHER_WINDOW)
+            let seed = format!(
+                "{}:{}:{}:{}",
+                job.item,
+                job.purpose.as_str(),
+                job.round,
+                job.attempts
+            );
+            next_retry(failure, job.attempts, first, now, &seed)
         }
     };
     match retry {
@@ -756,15 +756,31 @@ fn finish(
     job
 }
 
-/// Moves `delay` up to 20% either way, the same way for the same job, round, and attempt.
-fn jitter(job: &Job, delay: SignedDuration) -> SignedDuration {
-    let seed = format!(
-        "{}:{}:{}:{}",
-        job.item,
-        job.purpose.as_str(),
-        job.round,
-        job.attempts
-    );
+/// The next retry time under the `Retries` row for `Unavailable` or `Other`/`Outdated` failures,
+/// or `None` once the attempt budget or time window is spent.
+pub(crate) fn next_retry(
+    failure: Failure,
+    attempts: u32,
+    first_failure: Timestamp,
+    now: Timestamp,
+    seed: &str,
+) -> Option<Timestamp> {
+    match failure {
+        Failure::Unavailable => UNAVAILABLE
+            .iter()
+            .map(|delay| first_failure + *delay)
+            .find(|at| *at > now),
+        Failure::Outdated | Failure::Other => OTHER
+            .get(attempts.saturating_sub(1) as usize)
+            .filter(|_| attempts < OTHER_ATTEMPTS)
+            .map(|delay| now + jitter_delay(seed, *delay))
+            .filter(|at| *at <= first_failure + OTHER_WINDOW),
+        _ => None,
+    }
+}
+
+/// Moves `delay` up to 20% either way, deterministically for `seed`.
+fn jitter_delay(seed: &str, delay: SignedDuration) -> SignedDuration {
     let hash = fnv1a(seed.as_bytes());
     // A whole percentage from 80 to 120.
     let percent = 80 + i32::try_from(hash % 41).expect("below 41");

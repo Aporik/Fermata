@@ -117,7 +117,9 @@ impl Transport for Listings {
             Request::Playlist { .. }
             | Request::Members { .. }
             | Request::MembersNext { .. }
-            | Request::Watch { .. } => {
+            | Request::Watch { .. }
+            | Request::PostsFirst { .. }
+            | Request::PostsNext { .. } => {
                 return Err("the members listing is signed in".into());
             }
         };

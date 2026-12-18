@@ -660,7 +660,7 @@ export type ImportedItem = {
 
 export type ItemId = string;
 
-export type KindDto = "videos" | "shorts" | "live";
+export type KindDto = "videos" | "shorts" | "live" | "posts";
 
 export type Leftover = {
 	/**  The file or folder name in `staging/`. */

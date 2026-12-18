@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
-use fermata_core::archive::{ChannelId, SourceId, Tab};
+use fermata_core::archive::{ChannelId, SourceId};
 use fermata_core::channels::{self, ChannelItemView};
-use fermata_core::rules::{self, Action, BatchId, Condition, Rule, RuleId};
+use fermata_core::rules::{self, Action, BatchId, Condition, Kind, Rule, RuleId};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -47,24 +47,27 @@ pub enum KindDto {
     Videos,
     Shorts,
     Live,
+    Posts,
 }
 
-impl From<KindDto> for Tab {
+impl From<KindDto> for Kind {
     fn from(kind: KindDto) -> Self {
         match kind {
             KindDto::Videos => Self::Videos,
             KindDto::Shorts => Self::Shorts,
             KindDto::Live => Self::Live,
+            KindDto::Posts => Self::Posts,
         }
     }
 }
 
-impl From<Tab> for KindDto {
-    fn from(tab: Tab) -> Self {
-        match tab {
-            Tab::Videos => Self::Videos,
-            Tab::Shorts => Self::Shorts,
-            Tab::Live => Self::Live,
+impl From<Kind> for KindDto {
+    fn from(kind: Kind) -> Self {
+        match kind {
+            Kind::Videos => Self::Videos,
+            Kind::Shorts => Self::Shorts,
+            Kind::Live => Self::Live,
+            Kind::Posts => Self::Posts,
         }
     }
 }
@@ -84,7 +87,7 @@ pub struct ConditionDto {
 
 impl From<ConditionDto> for Condition {
     fn from(condition: ConditionDto) -> Self {
-        let mut kinds: Vec<Tab> = condition.kinds.into_iter().map(Tab::from).collect();
+        let mut kinds: Vec<Kind> = condition.kinds.into_iter().map(Kind::from).collect();
         kinds.sort();
         kinds.dedup();
         Self {

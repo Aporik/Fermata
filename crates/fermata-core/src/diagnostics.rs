@@ -78,6 +78,10 @@ pub enum Source {
     LiveChat,
     /// The watch page of a stream to record, through the InnerTube pacer.
     LiveProbe,
+    /// Anonymous read of a channel's Posts tab, through the InnerTube pacer.
+    PostsTab,
+    /// Signed-in read of a channel's Posts tab (when the channel has a members feed).
+    PostsMembers,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

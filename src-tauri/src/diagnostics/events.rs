@@ -74,6 +74,22 @@ pub(super) fn poll_events(
             poll: monitor::Poll::Feed(Feed::Members),
             ..
         } => Source::RssMembers,
+        Task::Poll {
+            poll: monitor::Poll::Posts,
+            ..
+        }
+        | Task::Sweep {
+            sweep: Sweep::Posts,
+            ..
+        } => Source::PostsTab,
+        Task::Poll {
+            poll: monitor::Poll::PostsMembers,
+            ..
+        }
+        | Task::Sweep {
+            sweep: Sweep::PostsMembers,
+            ..
+        } => Source::PostsMembers,
         Task::Sweep {
             sweep: Sweep::Recent,
             ..

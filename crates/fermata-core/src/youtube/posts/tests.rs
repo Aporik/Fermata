@@ -248,6 +248,14 @@ fn an_unreadable_attachment_keeps_its_post_and_the_page() {
 
 #[test]
 fn reads_an_unavailable_video_a_quiz_and_a_playlist() {
+    let quiz_raw = json!({"quizRenderer": {
+        "choices": [
+            {"text": {"runs": [{"text": "A"}]}, "explanation": {"runs": [{"text": "why"}]}, "isCorrect": true},
+            {"text": {"runs": [{"text": "B"}]}, "isCorrect": false}],
+        "totalVotes": {"simpleText": "3K answered"}, "type": "POLL_TYPE_TEXT"}});
+    let playlist_raw = json!({"playlistRenderer": {
+        "playlistId": "PLlist", "title": {"simpleText": "L"}, "videoCount": "12",
+        "videos": [{"childVideoRenderer": {"videoId": "vid3", "title": {"simpleText": "V"}}}]}});
     let items = json!([
         renderer(
             "p1",
@@ -255,20 +263,8 @@ fn reads_an_unavailable_video_a_quiz_and_a_playlist() {
             "title": {"simpleText": "This video isn't publicly available"},
             "thumbnail": {"thumbnails": [{"url": "https://i.ytimg.com/img/no_thumbnail.jpg"}]}}})
         ),
-        renderer(
-            "p2",
-            json!({"quizRenderer": {
-            "choices": [
-                {"text": {"runs": [{"text": "A"}]}, "explanation": {"runs": [{"text": "why"}]}, "isCorrect": true},
-                {"text": {"runs": [{"text": "B"}]}, "isCorrect": false}],
-            "totalVotes": {"simpleText": "3K answered"}, "type": "POLL_TYPE_TEXT"}})
-        ),
-        renderer(
-            "p3",
-            json!({"playlistRenderer": {
-            "playlistId": "PLlist", "title": {"simpleText": "L"}, "videoCount": "12",
-            "videos": [{"childVideoRenderer": {"videoId": "vid3", "title": {"simpleText": "V"}}}]}})
-        )
+        renderer("p2", quiz_raw.clone()),
+        renderer("p3", playlist_raw.clone())
     ]);
     let page = first(&tab("/@c/posts", items), seen()).unwrap();
     let attachments: Vec<_> = page.posts.into_iter().map(|post| post.attachment).collect();
@@ -292,11 +288,13 @@ fn reads_an_unavailable_video_a_quiz_and_a_playlist() {
                         correct: false
                     }
                 ],
-                total_answers: Some("3K answered".into())
+                total_answers: Some("3K answered".into()),
+                raw: quiz_raw,
             }),
             Some(Attachment::Playlist {
                 id: "PLlist".into(),
-                title: "L".into()
+                title: "L".into(),
+                raw: playlist_raw,
             })
         ]
     );
@@ -505,6 +503,7 @@ fn quiz_and_playlist_edits() {
                 correct,
             }],
             total_answers: Some(total.into()),
+            raw: Value::Null,
         })
     };
     assert!(!edited(
@@ -520,6 +519,7 @@ fn quiz_and_playlist_edits() {
         with(Attachment::Playlist {
             id: id.into(),
             title: title.into(),
+            raw: Value::Null,
         })
     };
     assert!(!edited(&playlist("PL1", "A"), &playlist("PL1", "B")));

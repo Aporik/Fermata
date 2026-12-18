@@ -11,6 +11,7 @@ use jiff::{SignedDuration, Timestamp};
 
 use crate::archive::{ChannelId, ItemId, SourceId};
 use crate::fnv1a;
+use crate::index::posts::PostsSchedule;
 use crate::youtube::catalog::Feed;
 
 const FEED_EVERY: SignedDuration = SignedDuration::from_mins(15);
@@ -18,6 +19,8 @@ const FEED_EVERY: SignedDuration = SignedDuration::from_mins(15);
 const FEED_SPACING: SignedDuration = SignedDuration::from_secs(2);
 const RECENT_EVERY: SignedDuration = SignedDuration::from_hours(24);
 const FULL_EVERY: SignedDuration = SignedDuration::from_hours(30 * 24);
+const POSTS_EVERY: SignedDuration = SignedDuration::from_hours(6);
+const POSTS_FULL_EVERY: SignedDuration = SignedDuration::from_hours(30 * 24);
 /// A sweep that failed, or could not start because a manual scan held the channel, tries again
 /// after this.
 const SWEEP_RETRY: SignedDuration = SignedDuration::from_hours(1);
@@ -56,13 +59,17 @@ impl Mode {
     }
 }
 
-/// One request that reads the newest items of a source.
+/// One request that reads the newest items or posts of a source.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Poll {
     /// The first page of the Live tab.
     Live,
     /// One RSS feed.
     Feed(Feed),
+    /// The first page of the Posts tab, anonymous.
+    Posts,
+    /// The first page of the Posts tab, signed in (when the channel has a members feed).
+    PostsMembers,
 }
 
 /// A scan of several pages. Each page is one task.
@@ -72,6 +79,10 @@ pub enum Sweep {
     Recent,
     /// Every tab to its end.
     Full,
+    /// Every page of the Posts tab, anonymous.
+    Posts,
+    /// Every page of the Posts tab, signed in (when the channel has a members feed).
+    PostsMembers,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,11 +137,23 @@ impl Task {
                 ..
             } => Context::Rss,
             Self::Poll {
-                poll: Poll::Live, ..
+                poll: Poll::Live | Poll::Posts,
+                ..
             }
-            | Self::Sweep { .. }
+            | Self::Sweep {
+                sweep: Sweep::Recent | Sweep::Full | Sweep::Posts,
+                ..
+            }
             | Self::Probe { .. } => Context::Innertube,
-            Self::Members { .. } => Context::SignedIn,
+            Self::Members { .. }
+            | Self::Poll {
+                poll: Poll::PostsMembers,
+                ..
+            }
+            | Self::Sweep {
+                sweep: Sweep::PostsMembers,
+                ..
+            } => Context::SignedIn,
         }
     }
 }
@@ -174,6 +197,19 @@ pub enum Outcome {
 }
 
 #[derive(Clone, Debug)]
+struct PostsWatch {
+    has_members_feed: bool,
+    last_full: Option<Timestamp>,
+    last_poll: Option<Timestamp>,
+    last_members_full: Option<Timestamp>,
+    last_members_poll: Option<Timestamp>,
+    poll: Timestamp,
+    full: Timestamp,
+    members_poll: Timestamp,
+    members_full: Timestamp,
+}
+
+#[derive(Clone, Debug)]
 struct Watch {
     channel: ChannelId,
     /// The Live tab listed something on the last scan.
@@ -185,6 +221,7 @@ struct Watch {
     members: Timestamp,
     recent: Timestamp,
     full: Timestamp,
+    posts: Option<PostsWatch>,
 }
 
 #[derive(Clone, Debug)]
@@ -194,6 +231,8 @@ pub struct Schedule {
     sweeps: VecDeque<(SourceId, Sweep)>,
     /// Signed-in members listings, which run after the sweeps.
     listings: VecDeque<SourceId>,
+    /// Signed-in full Posts sweeps, which run under the signed-in context.
+    signed_sweeps: VecDeque<SourceId>,
     /// Since when the sweep or listing at the front has waited for polls.
     sweep_waits: Option<Timestamp>,
     /// The InnerTube pacer. No InnerTube or signed-in task runs before this time.
@@ -211,6 +250,7 @@ impl Schedule {
             watches: BTreeMap::new(),
             sweeps: VecDeque::new(),
             listings: VecDeque::new(),
+            signed_sweeps: VecDeque::new(),
             sweep_waits: None,
             ready: None,
             feed_ready: None,
@@ -275,8 +315,85 @@ impl Schedule {
                 members: now,
                 recent,
                 full,
+                posts: None,
             },
         );
+    }
+
+    /// Configures automatic Posts tab collection for a watched `source`. When disabled, any
+    /// queued Posts sweep for `source` is dropped at once.
+    pub fn watch_posts(
+        &mut self,
+        source: &SourceId,
+        enabled: bool,
+        has_members_feed: bool,
+        state: PostsSchedule,
+        now: Timestamp,
+    ) {
+        let Some(watch) = self.watches.get_mut(source) else {
+            return;
+        };
+        if !enabled {
+            watch.posts = None;
+            self.sweeps
+                .retain(|(queued, sweep)| !(queued == source && *sweep == Sweep::Posts));
+            self.signed_sweeps.retain(|queued| queued != source);
+            return;
+        }
+        let full = state.full_at.map_or(now, |at| at + POSTS_FULL_EVERY);
+        let poll_base = state.poll_at.max(state.full_at);
+        let members_full = state
+            .members_full_at
+            .map_or(now, |at| at + POSTS_FULL_EVERY);
+        let members_poll_base = state.members_poll_at.max(state.members_full_at);
+        if let Some(posts) = &mut watch.posts {
+            if posts.has_members_feed && !has_members_feed {
+                self.signed_sweeps.retain(|queued| queued != source);
+            }
+            posts.has_members_feed = has_members_feed;
+            if posts.last_full != state.full_at {
+                posts.last_full = state.full_at;
+                posts.full = full;
+            }
+            if posts.last_poll != state.poll_at {
+                posts.last_poll = state.poll_at;
+                if let Some(at) = poll_base {
+                    posts.poll = at + POSTS_EVERY;
+                }
+            }
+            if posts.last_members_full != state.members_full_at {
+                posts.last_members_full = state.members_full_at;
+                posts.members_full = members_full;
+            }
+            if posts.last_members_poll != state.members_poll_at {
+                posts.last_members_poll = state.members_poll_at;
+                if let Some(at) = members_poll_base {
+                    posts.members_poll = at + POSTS_EVERY;
+                }
+            }
+            return;
+        }
+        let poll = if state.full_at.is_none() {
+            slot_after(source, POSTS_EVERY, now)
+        } else {
+            poll_base.map_or(now, |at| at + POSTS_EVERY)
+        };
+        let members_poll = if state.members_full_at.is_none() {
+            slot_after(source, POSTS_EVERY, now)
+        } else {
+            members_poll_base.map_or(now, |at| at + POSTS_EVERY)
+        };
+        watch.posts = Some(PostsWatch {
+            has_members_feed,
+            last_full: state.full_at,
+            last_poll: state.poll_at,
+            last_members_full: state.members_full_at,
+            last_members_poll: state.members_poll_at,
+            poll,
+            full,
+            members_poll,
+            members_full,
+        });
     }
 
     /// Stops watching every source not in `sources`.
@@ -284,6 +401,8 @@ impl Schedule {
         self.watches.retain(|source, _| sources.contains(&source));
         self.sweeps.retain(|(source, _)| sources.contains(&source));
         self.listings.retain(|source| sources.contains(&source));
+        self.signed_sweeps
+            .retain(|source| sources.contains(&source));
     }
 
     /// Reads exactly these watch pages, each from its time.
@@ -300,6 +419,11 @@ impl Schedule {
     /// The sweep whose pages run next.
     pub fn sweep(&self) -> Option<(&SourceId, Sweep)> {
         self.sweeps.front().map(|(source, sweep)| (source, *sweep))
+    }
+
+    /// The signed-in Posts sweep whose pages run next.
+    pub fn signed_posts_sweep(&self) -> Option<&SourceId> {
+        self.signed_sweeps.front()
     }
 
     /// A shorter interval takes effect at once. A longer one takes effect after the next poll.
@@ -326,8 +450,9 @@ impl Schedule {
         }
         if blocked.signed_in {
             self.listings.clear();
+            self.signed_sweeps.clear();
         }
-        self.start_due_sweeps(now);
+        self.start_due_sweeps(now, !blocked.signed_in);
         let feeds_at = self.feed_ready.max(blocked.rss);
         if feeds_at.is_none_or(|at| at <= now)
             && let Some((source, feed)) = self.due_feed(now)
@@ -362,9 +487,33 @@ impl Schedule {
                     sweep: *sweep,
                 })
                 .or_else(|| {
+                    anonymous
+                        .then(|| self.due_posts(now))
+                        .flatten()
+                        .map(|source| Task::Poll {
+                            source,
+                            poll: Poll::Posts,
+                        })
+                })
+                .or_else(|| {
                     self.listings.front().map(|source| Task::Members {
                         source: source.clone(),
                     })
+                })
+                .or_else(|| {
+                    self.signed_sweeps.front().map(|source| Task::Sweep {
+                        source: source.clone(),
+                        sweep: Sweep::PostsMembers,
+                    })
+                })
+                .or_else(|| {
+                    (!blocked.signed_in)
+                        .then(|| self.due_posts_members(now))
+                        .flatten()
+                        .map(|source| Task::Poll {
+                            source,
+                            poll: Poll::PostsMembers,
+                        })
                 });
             if let Some(sweep) = sweep {
                 let waits = *self.sweep_waits.get_or_insert(now);
@@ -389,16 +538,35 @@ impl Schedule {
             .values()
             .flat_map(|watch| {
                 let live = watch.live_tab.then_some(watch.live);
-                [live, Some(watch.recent), Some(watch.full)]
+                let posts_poll = watch.posts.as_ref().map(|p| p.poll);
+                let posts_full = watch.posts.as_ref().map(|p| p.full);
+                [
+                    live,
+                    Some(watch.recent),
+                    Some(watch.full),
+                    posts_poll,
+                    posts_full,
+                ]
             })
             .flatten()
             .chain(self.probes.values().map(|(_, at)| *at))
             .chain((!self.sweeps.is_empty()).then_some(now))
             .min()
             .map(|at| not_before(at, self.ready.max(blocked.innertube)));
-        let listing = (!self.listings.is_empty()).then(|| not_before(now, self.ready));
+        let signed = (!blocked.signed_in)
+            .then(|| {
+                self.watches
+                    .values()
+                    .filter_map(|watch| watch.posts.as_ref().filter(|p| p.has_members_feed))
+                    .flat_map(|p| [p.members_poll, p.members_full])
+                    .chain((!self.listings.is_empty()).then_some(now))
+                    .chain((!self.signed_sweeps.is_empty()).then_some(now))
+                    .min()
+                    .map(|at| not_before(at, self.ready))
+            })
+            .flatten();
         Next::At(
-            [feeds, innertube, listing]
+            [feeds, innertube, signed]
                 .into_iter()
                 .flatten()
                 .min()
@@ -442,17 +610,70 @@ impl Schedule {
             .map(|(_, source, feed)| (source.clone(), feed))
     }
 
-    fn start_due_sweeps(&mut self, now: Timestamp) {
+    /// The anonymous Posts tab poll that came due first.
+    fn due_posts(&self, now: Timestamp) -> Option<SourceId> {
+        self.watches
+            .iter()
+            .filter_map(|(source, watch)| {
+                let posts = watch.posts.as_ref()?;
+                (posts.poll <= now
+                    && !self
+                        .sweeps
+                        .iter()
+                        .any(|(queued, sweep)| queued == source && *sweep == Sweep::Posts))
+                .then_some((posts.poll, source))
+            })
+            .min_by_key(|(at, _)| *at)
+            .map(|(_, source)| source.clone())
+    }
+
+    /// The signed-in Posts tab poll that came due first.
+    fn due_posts_members(&self, now: Timestamp) -> Option<SourceId> {
+        self.watches
+            .iter()
+            .filter_map(|(source, watch)| {
+                let posts = watch.posts.as_ref()?;
+                (posts.has_members_feed
+                    && posts.members_poll <= now
+                    && !self.signed_sweeps.contains(source))
+                .then_some((posts.members_poll, source))
+            })
+            .min_by_key(|(at, _)| *at)
+            .map(|(_, source)| source.clone())
+    }
+
+    fn start_due_sweeps(&mut self, now: Timestamp, signed_in: bool) {
         for (source, watch) in &mut self.watches {
             if watch.full <= now {
                 watch.full = now + FULL_EVERY;
-                self.sweeps.retain(|(queued, _)| queued != source);
+                self.sweeps.retain(|(queued, sweep)| {
+                    !(queued == source && matches!(sweep, Sweep::Recent | Sweep::Full))
+                });
                 self.sweeps.push_back((source.clone(), Sweep::Full));
             }
             if watch.recent <= now {
                 watch.recent = slot_after(source, RECENT_EVERY, now);
-                if !self.sweeps.iter().any(|(queued, _)| queued == source) {
+                if !self.sweeps.iter().any(|(queued, sweep)| {
+                    queued == source && matches!(sweep, Sweep::Recent | Sweep::Full)
+                }) {
                     self.sweeps.push_back((source.clone(), Sweep::Recent));
+                }
+            }
+            if let Some(posts) = &mut watch.posts {
+                if posts.full <= now
+                    && !self
+                        .sweeps
+                        .iter()
+                        .any(|(queued, sweep)| queued == source && *sweep == Sweep::Posts)
+                {
+                    self.sweeps.push_back((source.clone(), Sweep::Posts));
+                }
+                if signed_in
+                    && posts.has_members_feed
+                    && posts.members_full <= now
+                    && !self.signed_sweeps.contains(source)
+                {
+                    self.signed_sweeps.push_back(source.clone());
                 }
             }
         }
@@ -467,6 +688,8 @@ impl Schedule {
                     Poll::Live => watch.live,
                     Poll::Feed(Feed::Uploads) => watch.feed,
                     Poll::Feed(Feed::Members) => watch.members,
+                    Poll::Posts => watch.posts.as_ref().map_or(now, |p| p.poll),
+                    Poll::PostsMembers => watch.posts.as_ref().map_or(now, |p| p.members_poll),
                 })
             }
             Task::Sweep { .. } | Task::Members { .. } => self.sweep_waits.unwrap_or(now),
@@ -486,6 +709,9 @@ impl Schedule {
         }
         match task {
             Task::Poll { source, poll } => {
+                if matches!(poll, Poll::Posts | Poll::PostsMembers) {
+                    self.sweep_waits = None;
+                }
                 let mode = self.mode;
                 let Some(watch) = self.watches.get_mut(source) else {
                     return;
@@ -496,9 +722,29 @@ impl Schedule {
                     Poll::Feed(Feed::Members) => {
                         watch.members = slot_after(source, FEED_EVERY, now);
                     }
+                    Poll::Posts => {
+                        if outcome == Outcome::Busy {
+                            self.ready = Some(now + mode.spacing());
+                        } else if outcome != Outcome::Throttled
+                            && let Some(posts) = &mut watch.posts
+                        {
+                            posts.poll = slot_after(source, POSTS_EVERY, now);
+                        }
+                    }
+                    Poll::PostsMembers => {
+                        if outcome == Outcome::Busy {
+                            self.ready = Some(now + mode.spacing());
+                        } else if outcome != Outcome::Throttled
+                            && let Some(posts) = &mut watch.posts
+                        {
+                            posts.members_poll = slot_after(source, POSTS_EVERY, now);
+                        }
+                    }
                 }
                 if outcome == Outcome::Gap {
-                    if !self.sweeps.iter().any(|(queued, _)| queued == source) {
+                    if !self.sweeps.iter().any(|(queued, sweep)| {
+                        queued == source && matches!(sweep, Sweep::Recent | Sweep::Full)
+                    }) {
                         self.sweeps.push_back((source.clone(), Sweep::Recent));
                     }
                     if *poll == Poll::Feed(Feed::Members) {
@@ -508,6 +754,32 @@ impl Schedule {
             }
             Task::Sweep { source, sweep } => {
                 self.sweep_waits = None;
+                if *sweep == Sweep::PostsMembers {
+                    match outcome {
+                        Outcome::Busy => self.ready = Some(now + self.mode.spacing()),
+                        Outcome::More => {}
+                        Outcome::Throttled => {
+                            self.signed_sweeps.retain(|queued| queued != source);
+                        }
+                        _ => {
+                            self.signed_sweeps.retain(|queued| queued != source);
+                            if let Some(posts) = self
+                                .watches
+                                .get_mut(source)
+                                .and_then(|watch| watch.posts.as_mut())
+                            {
+                                match outcome {
+                                    Outcome::Done => {
+                                        posts.members_full = now + POSTS_FULL_EVERY;
+                                        posts.members_poll = slot_after(source, POSTS_EVERY, now);
+                                    }
+                                    _ => posts.members_full = now + SWEEP_RETRY,
+                                }
+                            }
+                        }
+                    }
+                    return;
+                }
                 if matches!(outcome, Outcome::More | Outcome::Throttled) {
                     return;
                 }
@@ -520,9 +792,21 @@ impl Schedule {
                     return;
                 };
                 match (outcome, sweep) {
+                    (Outcome::Done, Sweep::Posts) => {
+                        if let Some(posts) = &mut watch.posts {
+                            posts.full = now + POSTS_FULL_EVERY;
+                            posts.poll = slot_after(source, POSTS_EVERY, now);
+                        }
+                    }
+                    (_, Sweep::Posts) => {
+                        if let Some(posts) = &mut watch.posts {
+                            posts.full = now + SWEEP_RETRY;
+                        }
+                    }
                     (Outcome::Done, _) => watch.recent = now + RECENT_EVERY,
                     (_, Sweep::Full) => watch.full = now + SWEEP_RETRY,
                     (_, Sweep::Recent) => watch.recent = now + SWEEP_RETRY,
+                    (_, Sweep::PostsMembers) => unreachable!("handled above"),
                 }
             }
             // Promotion decides when to read it again.

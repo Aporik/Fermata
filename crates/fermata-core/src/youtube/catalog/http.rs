@@ -4,6 +4,10 @@ use ureq::Agent;
 use super::{Feed, NotFound, NotSignedIn, Request, Tab, Throttled, Transport, TransportError};
 use crate::youtube::account::check;
 use crate::youtube::http::{BROWSE, CLIENT, CLIENT_VERSION, agent};
+use crate::youtube::posts::{
+    self,
+    http::{HttpImages, ImageError},
+};
 
 const FEED: &str = "https://www.youtube.com/feeds/videos.xml";
 const WATCH: &str = "https://www.youtube.com/watch";
@@ -14,11 +18,15 @@ const WATCH: &str = "https://www.youtube.com/watch";
 /// Uses the operating system's TLS and certificate store, so a proxy that the system trusts works.
 pub struct Http {
     agent: Agent,
+    images: HttpImages,
 }
 
 impl Default for Http {
     fn default() -> Self {
-        Self { agent: agent() }
+        Self {
+            agent: agent(),
+            images: HttpImages::default(),
+        }
     }
 }
 
@@ -73,6 +81,19 @@ impl Transport for Http {
                 .query("has_verified", "1")
                 .query("bpctr", "9999999999")
                 .call(),
+            Request::PostsFirst { channel } => self.post(
+                BROWSE,
+                json!({
+                    "browseId": channel,
+                    "params": posts::PARAMS,
+                }),
+            ),
+            Request::PostsNext { token } => self.post(
+                BROWSE,
+                json!({
+                    "continuation": token.as_str(),
+                }),
+            ),
         };
         let response = match response {
             Err(ureq::Error::StatusCode(code @ (403 | 429))) => return Err(Throttled(code).into()),
@@ -80,6 +101,10 @@ impl Transport for Http {
             response => response?,
         };
         Ok(response.into_body().read_to_string()?)
+    }
+
+    fn fetch_image(&mut self, url: &str) -> Result<Vec<u8>, ImageError> {
+        self.images.fetch_bytes(url)
     }
 }
 

@@ -40,6 +40,21 @@ pub struct SignedIn {
     listings: Mutex<HashMap<SourceId, Scan>>,
 }
 
+/// What one signed-in InnerTube `browse` request got (for signed-in Posts tab reads).
+#[derive(Debug)]
+pub enum SignedBrowse {
+    /// HTTP 200 JSON body, not logged out. Backoff reset.
+    Ok(String),
+    /// Signed out, HTTP 401, or `loggedOut: true`. Skipped without backing off.
+    SignedOut,
+    /// HTTP 404.
+    NotFound,
+    /// Rate-limited, bot-checked, unreachable, or 5xx. Signed-in context is now backed off.
+    Stopped(Option<TransportError>),
+    /// Another 4xx refusal that does not back off.
+    Failed(TransportError),
+}
+
 impl SignedIn {
     pub fn new(account: Arc<dyn Innertube>) -> Self {
         Self {
@@ -68,6 +83,56 @@ impl SignedIn {
     /// The context's backoff, which signed-in chat shares.
     pub fn backoff(&self) -> &Mutex<Backoff> {
         &self.backoff
+    }
+
+    /// Sends one signed-in InnerTube `browse` request (such as the Posts tab), sharing this
+    /// context's session check and backoff. Holds no lock during the request.
+    pub fn send_browse(&self, body: Value, now: Timestamp, sent: &mut u32) -> SignedBrowse {
+        if self.until(now).is_some() {
+            return SignedBrowse::Stopped(None);
+        }
+        if !self.ready(now) {
+            return SignedBrowse::SignedOut;
+        }
+        let answer = self.account.browse(body);
+        if !matches!(answer, Answer::SignedOut) {
+            *sent += 1;
+        }
+        match answer {
+            Answer::SignedOut | Answer::Http(401, _) => SignedBrowse::SignedOut,
+            Answer::Unreachable => {
+                lock(&self.backoff).throttled(now);
+                SignedBrowse::Stopped(Some(Unreachable.into()))
+            }
+            Answer::Http(code @ (403 | 429), _) => {
+                lock(&self.backoff).throttled(now);
+                SignedBrowse::Stopped(Some(Throttled(code).into()))
+            }
+            Answer::Http(404, _) => SignedBrowse::NotFound,
+            Answer::Http(200, body) => match serde_json::from_str::<Value>(&body) {
+                Err(_) => {
+                    lock(&self.backoff).throttled(now);
+                    SignedBrowse::Stopped(Some(Throttled(200).into()))
+                }
+                Ok(response)
+                    if response
+                        .pointer("/responseContext/mainAppWebResponseContext/loggedOut")
+                        .and_then(Value::as_bool)
+                        == Some(true) =>
+                {
+                    SignedBrowse::SignedOut
+                }
+                Ok(_) => {
+                    lock(&self.backoff).succeeded(now);
+                    SignedBrowse::Ok(body)
+                }
+            },
+            Answer::Http(code @ 500.., _) => {
+                lock(&self.backoff).throttled(now);
+                SignedBrowse::Stopped(Some(ureq::Error::StatusCode(code).into()))
+            }
+            Answer::Http(code, _) => SignedBrowse::Failed(ureq::Error::StatusCode(code).into()),
+        }
     }
 
     /// Lists the next page of `source`'s members-only uploads into the channel `owner`, resuming
