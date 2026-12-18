@@ -53,6 +53,47 @@ Waits for nothing. Report before P25 and P26 fix their readers.
 - [ ] Read one public Posts tab and one public playlist once. Record the renderers, page sizes, and continuation shapes, and whether an image URL without its suffix is the same across two reads a day apart.
 - [ ] Record whether a signed-in Posts read lists both public and members-only posts, so a channel with a membership needs only one of the two reads.
 
+### Findings, 2026-12-18
+
+Anonymous InnerTube `WEB` browse with `hl=en` read 9 public Posts tabs, 372 posts in all, and one public playlist of 246 entries to its end. The signed-in web page read 3 Posts tabs, a poll, and the same playlist, with no action on YouTube. Raw captures stay outside the repo. Both boxes stay open: the second image read is due on 2026-12-19, and no members-only post was in reach.
+
+**Posts tab**
+
+- Request `browse {browseId: "<UC id>", params: "EgVwb3N0c_IGBAoCSgA="}`. Every channel's Posts tab endpoint carries these params. The selected tab is the `tabRenderer` with `selected: true` and an `endpoint.commandMetadata.webCommandMetadata.url` ending in `/posts`. The search tab is an `expandableTabRenderer`.
+- First page: `tabRenderer.content.sectionListRenderer.contents[0].itemSectionRenderer.contents`, posts then one `continuationItemRenderer`, with `sectionIdentifier: "backstage-item-section"`. The page header holds other continuation tokens, so take only the item section's.
+- Continuation: `onResponseReceivedEndpoints[].appendContinuationItemsAction.continuationItems`, with `targetId: "backstage-item-section"`. `onResponseReceivedActions` never appeared. The token is `continuationItemRenderer.continuationEndpoint.continuationCommand.token`. The last page has no continuation item.
+- Page sizes vary: mostly 9 or 10, and 5 to 10 seen. One channel's first page held no post, only the continuation item, anonymously, and 1 post signed in. Its continuations held 0 or 1 posts. An empty page does not end the listing.
+- Every post is `backstagePostThreadRenderer.post.backstagePostRenderer` or `backstagePostThreadRenderer.post.sharedPostRenderer`. `postRenderer` never appeared.
+- `backstagePostRenderer`: `postId` (36 characters), `authorEndpoint.browseEndpoint.browseId`, `contentText.runs`, `backstageAttachment` when present, `publishedTimeText.runs[0].text`, `pollStatus` on polls, plus counts and buttons.
+- `sharedPostRenderer`: `postId`, `content.runs`, `displayName.runs[0]` with the reposting channel, `endpoint.browseEndpoint.browseId`, no `authorEndpoint`, `publishedTimeText`, and `originalPost.backstagePostRenderer` with its own attachment.
+- Time is one run: `N <unit>[s] ago`, `N <unit>[s] ago (edited)`, or `shared N <unit>[s] ago` on a repost, in hours, days, weeks, months, or years. A signed-in page uses the account's language unless the request sets `hl`.
+- Body run endpoints: `urlEndpoint.url` as `https://www.youtube.com/redirect?event=…&redir_token=…&q=<destination>` or a direct youtube.com URL, `watchEndpoint {videoId, startTimeSeconds}`, `reelWatchEndpoint.videoId` for a Short, and `browseEndpoint` for a channel (`UC…`), a hashtag (`browseId: "FEhashtag"` with `params`, URL `/hashtag/<tag>`), or a playlist (`VL<playlist ID>`). A shortened link's text ends in `...`. No run had `bold` or `italics`.
+- Attachments: `backstageImageRenderer` 220, `postMultiImageRenderer.images[].backstageImageRenderer` 56, `videoRenderer` 40, `pollRenderer` 11, `quizRenderer` 6, `playlistRenderer` 1. No link preview appeared.
+- Image: `image.thumbnails[]`, 1 to 9 sizes of one base, largest last. The signed-in page listed only `s800`. URLs are `https://yt3.ggpht.com/<path>=s<N>-c-fcrop64=1,<hex>-rw-nd-v1`, sometimes ending `-nd-v1-rwa`. The suffix holds a second `=`, so cut at the first `=` of the last path segment. `<base>=s0` returns the uncropped original as JPEG: a 1080 square crop came back 1920×1080. `-rw` returns WebP, and the bare base 512 pixels wide.
+- Video: `videoId` and `title`. A video that is gone has only `title` ("This video isn't publicly available") and `thumbnail` `https://i.ytimg.com/img/no_thumbnail.jpg`.
+- Poll: `{choices, totalVotes.simpleText: "<n>K votes", type: "POLL_TYPE_TEXT" | "POLL_TYPE_IMAGE"}`. A choice has `text.runs`, and in an image poll `image.thumbnails[]` of 2 to 9 sizes in the same URL form. Signed out, choices hold nothing else. Signed in before voting, each choice adds `votePercentageIfSelected` and `votePercentageIfNotSelected` as text like `"<n>%"`, `voteRatioIfSelected` and `voteRatioIfNotSelected` as fractions, and endpoints that would vote. No per-choice count is ever served, and the total is rounded text. The page after a vote was not observed, since it needs a vote.
+- Quiz: `quizRenderer {choices: [{text, explanation, isCorrect}], totalVotes: "N answered", type}`. The correct answer is served signed out.
+- Playlist: `playlistRenderer {playlistId, title.simpleText, videoCount, videos[].childVideoRenderer {videoId, title, lengthText}}`.
+- Members-only: no `sponsorsOnlyBadge` appeared, since no members-only post was read.
+- Image identity: the base stayed the same across sizes and across an anonymous and a signed-in read 15 minutes apart. The second read, a day later, is pending. Its script re-reads the first pages of 4 of these channels and compares each post's image bases with the saved first read.
+
+**Signed-in Posts**
+
+On a channel where the account holds a membership, the 72 newest posts were the same posts, in the same order and page sizes, signed in and signed out. Either none was members-only or a signed-in read leaves them out, and this read cannot tell which. The question stays open until a signed-in read of a channel whose recent members-only post the account can see.
+
+**Playlist**
+
+- Request `browse {browseId: "VL<playlist ID>", params: "wgYCCAA="}`. Without the params, YouTube hides unavailable entries and says so in `alerts[].alertWithButtonRenderer` ("Unavailable videos are hidden"). The params come from the header menu's "Show unavailable videos" and list them: 246 entries instead of 236.
+- Every entry is a `lockupViewModel` with `contentType: "LOCKUP_CONTENT_TYPE_VIDEO"`, `contentId` as the video ID, `metadata.lockupMetadataViewModel.title.content`, and `rendererContext.commandContext.onTap.innertubeCommand.watchEndpoint.index` as the 0-based position. The current `WEB` client, a 2024 `WEB` version, `MWEB`, and the signed-in page all served lockups, and none served `playlistVideoRenderer` or any `setVideoId`.
+- 7 of the 10 hidden entries were private or deleted: a lockup without `title`, with an empty avatar and one metadata part, "No views". The two states look the same. The other 3 had a title and channel, and nothing said why they were hidden.
+- First page: 100 entries in `sectionListRenderer.contents[0].itemSectionRenderer.contents`, ending in a `continuationItemViewModel`. A second `continuationItemViewModel` at `sectionListRenderer.contents[1]` loads recommendations. Continuation pages: `onResponseReceivedActions[].appendContinuationItemsAction.continuationItems`, ending in a `continuationItemViewModel`. Its token is `continuationItemViewModel.continuationCommand.innertubeCommand.continuationCommand.token`. Page sizes were 100, 100, 36 hidden and 100, 106, 40 shown.
+- [playlist.rs](../crates/fermata-core/src/youtube/catalog/playlist.rs) fails these pages: it reads only `continuationItemRenderer`, so the item list's `continuationItemViewModel` is an unsupported item, and `browse::video` requires the title that a private or deleted entry lacks.
+
+**Draft readers and records**
+
+- [#70](https://github.com/Aporik/Fermata/pull/70) holds: the tab check, the first page path, `backstagePostThreadRenderer.post`, both continuation keys, `sharedPostRenderer` with `content`, `endpoint`, and `originalPost`, the image and multi-image paths, the suffix cut, `videoRenderer`, and `(edited)`. It must change: a `browseEndpoint` is a channel only for a `UC` ID, and hashtags and playlists are not channels. `reelWatchEndpoint.videoId` is a video. A poll choice has no `votePercentage` but may have `image` and `votePercentageIfNotSelected`. An image poll's images are lost today. A video without `videoId` should not become an unknown attachment, which `edited` would count as an edit when a linked video goes private.
+- [#69](https://github.com/Aporik/Fermata/pull/69) holds `image {url, file?}` and the `repost` shape. A `video` attachment whose video is gone has no ID, so `video` cannot be required there. Body links also point to hashtags and playlists, which `Link` has no kind for except `site`. Its poll `{choices: [{text, votes?}]}` cannot be filled, since no count per choice is served. What a read shows is `{type: "text" | "image", choices: [{text, image?, percentage?}], total?}`, with `percentage` and `total` as served text, `percentage` only signed in. Its playlist `entry` (`setVideoId`) cannot be required, since no read serves it. An occurrence can be told only by its video and position. `private` and `deleted` cannot be told apart, so a read yields only `unavailable`.
+
 ## P24 · Records
 
 Waits for nothing. Owns `crates/fermata-core/src/archive/` and the Workspace schema. Review with `thermos`.
