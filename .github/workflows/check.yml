@@ -5,16 +5,19 @@ on:
     branches: [main]
   pull_request:
 
+# The newest run covers every earlier commit of its ref, and on main it seeds the caches that PRs restore.
 concurrency:
   group: check-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  windows:
-    runs-on: windows-latest
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      full: ${{ steps.scope.outputs.full }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -22,31 +25,112 @@ jobs:
           fetch-depth: 2
       # HEAD^1 is the PR's base or the previous commit on main.
       - id: scope
-        shell: bash
         run: |
           files=$(git diff --no-renames --name-only HEAD^1 HEAD)
           if grep -qvE '^(\.agents/|docs/|[^/]+\.md$)' <<<"$files"; then
             echo full=true >> "$GITHUB_OUTPUT"
           fi
+
+  lint:
+    needs: scope
+    runs-on: windows-latest
+    env:
+      FULL: ${{ needs.scope.outputs.full }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: jdx/mise-action@v5
         with:
           version: 2026.12.7
-      # Setup fetches the pinned yt-dlp, Deno, ffmpeg, and ffprobe that tests run and the app bundles.
+      - id: paths
+        uses: ./.github/actions/paths
       - run: mise run setup
-      - if: steps.scope.outputs.full == 'true'
-        run: mise run check
-      # check:ui still covers the skills under .agents/.
-      - if: steps.scope.outputs.full != 'true'
-        run: mise run check:ui
-      - if: steps.scope.outputs.full == 'true'
-        run: mise run check:desktop
+      - if: env.FULL == 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> ${{ steps.paths.outputs.core-target }}
+          cache-bin: false
+      # check:ui also covers the skills under .agents/.
+      - run: mise run check:ui
+      - if: env.FULL == 'true'
+        run: mise run check:core:lint
       # mise resolves cargo-about's release through the GitHub API.
-      - if: steps.scope.outputs.full == 'true'
+      - if: env.FULL == 'true'
         run: mise run check:notices
         env:
           MISE_GITHUB_TOKEN: ${{ github.token }}
+      - run: mise run check:ci
       # The tempfile crate names its folders .tmp*.
       - name: Tests leave no temporary folders
         shell: bash
         run: '! compgen -G "$(cygpath "$TEMP")/.tmp*"'
-      - run: mise run check:ci
+
+  core:
+    needs: scope
+    if: needs.scope.outputs.full == 'true'
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        partition: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@v5
+        with:
+          version: 2026.12.7
+      - id: paths
+        uses: ./.github/actions/paths
+      # Setup fetches the pinned yt-dlp, Deno, ffmpeg, and ffprobe that tests run and the app bundles.
+      - run: mise run setup
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> ${{ steps.paths.outputs.core-target }}
+          cache-bin: false
+      # The denominator must match the number of partitions above.
+      - run: mise run check:core:test -- --partition count:${{ matrix.partition }}/3
+      - name: Tests leave no temporary folders
+        shell: bash
+        run: '! compgen -G "$(cygpath "$TEMP")/.tmp*"'
+
+  desktop:
+    needs: scope
+    if: needs.scope.outputs.full == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@v5
+        with:
+          version: 2026.12.7
+      - id: paths
+        uses: ./.github/actions/paths
+      - run: mise run setup
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> ${{ steps.paths.outputs.target }}
+          cache-bin: false
+      - run: mise run check:desktop
+      - name: Tests leave no temporary folders
+        shell: bash
+        run: '! compgen -G "$(cygpath "$TEMP")/.tmp*"'
+
+  # The ruleset on main requires this check. It fails unless every job passed, or the docs-only scope skipped it.
+  windows:
+    needs: [scope, lint, core, desktop]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          FULL: ${{ needs.scope.outputs.full }}
+          SCOPE: ${{ needs.scope.result }}
+          LINT: ${{ needs.lint.result }}
+          CORE: ${{ needs.core.result }}
+          DESKTOP: ${{ needs.desktop.result }}
+        run: |
+          heavy=skipped
+          if [[ $FULL == true ]]; then heavy=success; fi
+          echo "scope=$SCOPE lint=$LINT core=$CORE desktop=$DESKTOP, expecting core and desktop to be $heavy"
+          [[ $SCOPE == success && $LINT == success && $CORE == "$heavy" && $DESKTOP == "$heavy" ]]
