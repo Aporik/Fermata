@@ -251,7 +251,7 @@ fn first_read_order_survives_pages_edits_and_reindexing() {
             .collect::<Vec<_>>()
     };
     assert_eq!(indexed(), expected);
-    // The next two reads share an hour. The newest post is second on its page.
+    // The next two reads share an hour.
     f.apply_first(
         json!([post_item("later", "body", Value::Null)]),
         at(10),
@@ -263,9 +263,9 @@ fn first_read_order_survives_pages_edits_and_reindexing() {
     let before = f.post_entry(&expected[0]);
     f.apply_first(
         json!([
-            post_item(&expected[1], "edited", Value::Null),
             post_item("latest", "body", Value::Null),
-            post_item(&expected[0], "body", Value::Null)
+            post_item(&expected[0], "body", Value::Null),
+            post_item(&expected[1], "edited", Value::Null)
         ]),
         at(60),
         &mut images,
@@ -1265,4 +1265,38 @@ fn apply_page_stopped_early_preserves_continuation_token() {
         scan.next_request(),
         Some(super::collect::BrowseRequest::First { .. })
     ));
+
+    // The page again, then the next one: positions and neighbors count the listing once.
+    scan.apply_page(
+        &page,
+        at(5),
+        &mut images,
+        &f.archive,
+        &f.workspace,
+        &f.backoff,
+        &|| false,
+    )
+    .unwrap();
+    scan.apply_page(
+        &continuation(json!([post_item("p-s3", "third", Value::Null)])),
+        at(10),
+        &mut images,
+        &f.archive,
+        &f.workspace,
+        &f.backoff,
+        &|| false,
+    )
+    .unwrap();
+    assert!(scan.is_done());
+    let read =
+        |id: &str| serde_json::to_value(f.post_entry(id).record).unwrap()["first_read"].take();
+    let (first, second, third) = (read("p-s1"), read("p-s2"), read("p-s3"));
+    assert_eq!(first["position"], 0);
+    assert_eq!(first.get("after"), None);
+    assert_eq!(second["position"], 1);
+    assert_eq!(second["after"], "p-s1");
+    assert_eq!(third["position"], 2);
+    assert_eq!(third["after"], "p-s2");
+    assert_eq!(first["id"], third["id"]);
+    assert_eq!(first["started"], third["started"]);
 }

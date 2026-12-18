@@ -103,9 +103,7 @@ pub(super) fn check() -> Result {
                 let committed = retry || step == Step::RecordPublished;
                 let c = a.catalog();
                 let mut posts: Vec<_> = c.posts.values().cloned().collect();
-                fermata_core::archive::order::sort_posts_newest_first(&mut posts, |entry| {
-                    &entry.record
-                });
+                fermata_core::archive::order::sort_posts_newest_first(&mut posts);
                 assert_eq!(w.posts()?, posts);
                 assert_eq!(w.playlists()?, c.playlists);
                 assert!(c.problems.iter().all(|p| !retry

@@ -8,13 +8,17 @@ use super::record::{FolderRecord, PostId, Published, Record, RecordError, Source
 const LEGACY: u32 = 1;
 const WITH_FIRST_READ: u32 = 2;
 
-/// Position across all pages of the read that discovered this post.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+/// Where the Posts tab read that discovered this post listed it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct FirstRead {
     pub started: Timestamp,
     pub id: uuid::Uuid,
+    /// Zero-based index in the read's listing across all its pages.
     pub position: u64,
+    /// The YouTube post ID listed directly above, absent for the read's first post.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
 }
 
 /// Contents of `post.json`: the latest revision of a community post. An edit keeps the replaced
@@ -284,7 +288,7 @@ impl Post {
     pub(crate) fn merge(&mut self, old: &Self) -> bool {
         self.discovered = old.discovered;
         self.format = old.format;
-        self.first_read = old.first_read;
+        self.first_read.clone_from(&old.first_read);
         let saved = images(&old.attachments)
             .into_iter()
             .filter_map(|i| Some((base(&i.url), i.file.as_deref()?)))
@@ -472,7 +476,12 @@ impl Record for Post {
         } else {
             LEGACY
         };
-        if self.format != expected || self.source.id.is_empty() || self.observed < self.discovered {
+        let after = self.first_read.as_ref().and_then(|r| r.after.as_deref());
+        if self.format != expected
+            || self.source.id.is_empty()
+            || after.is_some_and(|after| after.is_empty() || after == self.source.id)
+            || self.observed < self.discovered
+        {
             return Err(RecordError::Post);
         }
         Ok(())
@@ -689,59 +698,31 @@ mod tests {
     }
 
     #[test]
-    fn a_read_that_resumes_late_dates_its_later_pages_by_their_own_time() {
-        use crate::archive::order::post_key;
-        let read = |started: &str, position| FirstRead {
-            started: at(started),
+    fn first_read_round_trips_and_rejects_an_invalid_neighbor() {
+        let mut post = sample();
+        post.format = WITH_FIRST_READ;
+        post.first_read = Some(FirstRead {
+            started: at("2026-01-02T03:04:05Z"),
             id: uuid::Uuid::new_v4(),
-            position,
+            position: 3,
+            after: Some("post-0".into()),
+        });
+        let value = serde_json::to_value(&post).unwrap();
+        assert_eq!(value["first_read"]["after"], "post-0");
+        assert_eq!(parse::<Post>(&serialize(&post)).unwrap(), post);
+        let parsed = |edit: &dyn Fn(&mut serde_json::Value)| {
+            let mut value = value.clone();
+            edit(&mut value);
+            parse::<Post>(&serde_json::to_vec(&value).unwrap())
         };
-        let days_ago = |source: &str, ago, observed: &str, first: FirstRead| {
-            let mut post = Post::from_read(
-                SourceId::youtube(source),
-                Audience::Public,
-                at(observed),
-                first,
-            );
-            post.published = Some(Published::Approximate {
-                ago,
-                unit: TimeUnit::Day,
-                observed: at(observed),
-            });
-            post
-        };
-        // A read that paused for three days between pages. A pause shorter than the unit can
-        // still move a later page by one unit, as any two reads either side of a boundary do.
-        let x = days_ago(
-            "x",
-            10,
-            "2026-01-04T12:00:00Z",
-            read("2026-01-01T12:00:00Z", 30),
-        );
-        let y = days_ago(
-            "y",
-            12,
-            "2026-01-04T13:00:00Z",
-            read("2026-01-04T13:00:00Z", 0),
-        );
-        assert!(post_key(&x) < post_key(&y), "a newer post stays first");
-    }
-
-    #[test]
-    fn legacy_posts_sort_by_discovery_then_id_without_a_read() {
-        let bytes = serde_json::to_vec(&sample()).unwrap();
-        let older = parse::<Post>(&bytes).unwrap();
-        assert_eq!(older.first_read, None);
-        let mut later = sample();
-        later.discovered += jiff::SignedDuration::from_secs(1);
-        later.observed = later.discovered;
-        use crate::archive::order::post_key;
-        assert!(post_key(&older) < post_key(&later));
-        let tied = sample();
-        assert_eq!(
-            post_key(&tied).cmp(&post_key(&older)),
-            tied.id.cmp(&older.id)
-        );
+        let first = parsed(&|v| {
+            v["first_read"].as_object_mut().unwrap().remove("after");
+        })
+        .unwrap();
+        assert_eq!(first.first_read.unwrap().after, None);
+        assert!(parsed(&|v| v["first_read"]["after"] = "".into()).is_err());
+        assert!(parsed(&|v| v["first_read"]["after"] = "post-1".into()).is_err());
+        assert!(parsed(&|v| v["format"] = 1.into()).is_err());
     }
 
     #[test]

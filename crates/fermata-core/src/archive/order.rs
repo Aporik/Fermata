@@ -1,9 +1,10 @@
 //! Offline chronology. Compute keys once so conflicting listings cannot make comparison cyclic.
 
+use std::borrow::Borrow;
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
-use crate::archive::{Channel, Item, Post, Published, TimeUnit};
+use crate::archive::{Channel, ChannelId, Item, Post, PostEntry, Published, TimeUnit};
 
 const SECOND: i128 = 1_000_000_000;
 const DAY: i128 = 86400 * SECOND;
@@ -75,56 +76,134 @@ impl Bounds {
     }
 }
 
-/// Initial relative dates read within one unit of a read's start use that start as a common clock
-/// across pages. Floor to the displayed unit so nearby reads can tie, leaving YouTube's order to
-/// resolve the tie.
-fn post_time(post: &Post, started: jiff::Timestamp) -> i128 {
-    let Some(Published::Approximate {
-        ago,
-        unit,
-        observed,
-    }) = &post.published
-    else {
-        return Bounds::from_date(post.published.as_ref())
-            .low
-            .unwrap_or(started.as_nanosecond());
-    };
-    let width = match unit {
-        TimeUnit::Second => SECOND,
-        TimeUnit::Minute => 60 * SECOND,
-        TimeUnit::Hour => 3600 * SECOND,
-        TimeUnit::Day => DAY,
-        TimeUnit::Week => 7 * DAY,
-        TimeUnit::Month => 2_629_746 * SECOND,
-        TimeUnit::Year => 31_556_952 * SECOND,
-        TimeUnit::Unknown => return started.as_nanosecond(),
-    };
-    // A read that paused for a backoff, a reconnect, or sleep would drift its later pages, so
-    // only a page read within one unit of the read's start shares its clock.
-    let drift = observed.as_nanosecond() - started.as_nanosecond();
-    let anchor = if *observed == post.discovered && (0..width).contains(&drift) {
-        started
-    } else {
-        *observed
-    };
-    (anchor.as_nanosecond().div_euclid(width) - i128::from(*ago)) * width
+/// How far apart two dates must be before they override where a read listed a post, against
+/// label rounding and clock error between reads.
+const MARGIN: i128 = 5 * 60 * SECOND;
+
+/// Whether every time in `a` is later than every time in `b` by more than [`MARGIN`].
+fn newer(a: Bounds, b: Bounds) -> bool {
+    matches!((a.low, b.high), (Some(low), Some(high)) if low > high + MARGIN)
 }
 
-pub(super) fn post_key(post: &Post) -> impl Ord + use<> {
-    let read = post.first_read;
-    let started = read.map_or(post.discovered, |r| r.started);
-    (
-        Reverse(post_time(post, started)),
-        Reverse(read.map(|r| r.started)),
-        read.map(|r| (r.id, r.position)),
-        post.discovered,
-        post.id(),
-    )
+/// Rebuilds one channel's Posts tab newest first by replaying first reads in discovery order.
+/// Each post goes directly below the post its read listed above it, within the slots its date
+/// allows. Returns indexes into `posts`.
+fn replay(posts: &[&Post]) -> Vec<usize> {
+    let bounds: Vec<_> = (posts.iter())
+        .map(|post| Bounds::from_date(post.published.as_ref()))
+        .collect();
+    let midpoints: Vec<_> = (bounds.iter().zip(posts))
+        .map(|(bounds, post)| bounds.estimate().unwrap_or(post.discovered.as_nanosecond()))
+        .collect();
+    let midpoint = |i: usize| midpoints[i];
+    // Below every post strictly newer and above every post strictly older. The order stays
+    // consistent with dates, so the window is never empty.
+    let window = |order: &[usize], i: usize| {
+        let top = (order.iter())
+            .rposition(|&x| newer(bounds[x], bounds[i]))
+            .map_or(0, |p| p + 1);
+        let bottom = (order.iter())
+            .position(|&x| newer(bounds[i], bounds[x]))
+            .unwrap_or(order.len());
+        (top, bottom)
+    };
+    let by_date = |order: &[usize], i: usize, (top, bottom): (usize, usize)| {
+        (order[top..bottom].iter())
+            .position(|&x| midpoint(x) < midpoint(i))
+            .map_or(bottom, |p| top + p)
+    };
+    let slot = |order: &[usize], x: usize| order.iter().position(|&y| y == x).map(|p| p + 1);
+
+    let (mut order, mut reads): (Vec<_>, Vec<_>) =
+        (0..posts.len()).partition(|&i| posts[i].first_read.is_none());
+    order.sort_by_key(|&i| (Reverse(midpoint(i)), posts[i].id()));
+    reads.sort_by_key(|&i| {
+        let read = posts[i]
+            .first_read
+            .as_ref()
+            .expect("partitioned on first_read");
+        (posts[i].discovered, read.id, read.position, posts[i].id())
+    });
+    let mut by_source: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, post) in posts.iter().enumerate() {
+        by_source
+            .entry(post.source().id.as_str())
+            .or_default()
+            .push(i);
+    }
+    for duplicates in by_source.values_mut() {
+        duplicates.sort_by_key(|&i| posts[i].id());
+    }
+    let mut placed: Vec<_> = posts.iter().map(|post| post.first_read.is_none()).collect();
+    let mut previous = HashMap::new();
+    let mut contradicted = Vec::new();
+    for i in reads {
+        let read = posts[i]
+            .first_read
+            .as_ref()
+            .expect("partitioned on first_read");
+        let (top, bottom) = window(&order, i);
+        let neighbor = match &read.after {
+            None => Some(top),
+            Some(after) => {
+                match (by_source.get(after.as_str()))
+                    .and_then(|found| found.iter().copied().find(|&x| placed[x]))
+                {
+                    Some(above) if newer(bounds[i], bounds[above]) => {
+                        contradicted.push(above);
+                        None
+                    }
+                    Some(above) => slot(&order, above),
+                    None => None,
+                }
+            }
+        };
+        let target = neighbor
+            .or_else(|| previous.get(&read.id).and_then(|&p| slot(&order, p)))
+            .unwrap_or_else(|| by_date(&order, i, (top, bottom)));
+        order.insert(target.clamp(top, bottom), i);
+        placed[i] = true;
+        previous.insert(read.id, i);
+    }
+    // A post listed above a strictly newer one, such as a pinned post, takes its date's place.
+    contradicted.sort_by_key(|&i| posts[i].id());
+    contradicted.dedup();
+    for i in contradicted {
+        order.retain(|&x| x != i);
+        let span = window(&order, i);
+        order.insert(by_date(&order, i, span), i);
+    }
+    order
 }
 
-/// Compare positions only within the read that discovered each post.
-pub fn sort_posts_newest_first<T>(items: &mut [T], post: impl Fn(&T) -> &Post) {
-    items.sort_by_cached_key(|item| post_key(post(item)));
+/// Orders posts newest first. Within a channel this is the replayed Posts tab. Across channels
+/// estimated times interleave, as for videos.
+pub fn sort_posts_newest_first<T: Borrow<PostEntry>>(entries: &mut [T]) {
+    let mut channels: BTreeMap<ChannelId, Vec<&Post>> = BTreeMap::new();
+    for entry in entries.iter().map(Borrow::borrow) {
+        channels.entry(entry.owner).or_default().push(&entry.record);
+    }
+    let mut keys = HashMap::new();
+    for posts in channels.values() {
+        let order = replay(posts);
+        let mut chain: Vec<_> = (order.iter())
+            .map(|&i| Bounds::from_date(posts[i].published.as_ref()))
+            .collect();
+        tighten(&mut chain);
+        let mut floor = None;
+        for (rank, (&i, mut time)) in order.iter().zip(estimates(&chain)).enumerate() {
+            // Never above an earlier post, so sorting by time keeps the replayed order.
+            if let Some(cap) = floor {
+                time = Some(time.map_or(cap, |time: i128| time.min(cap)));
+            }
+            floor = time;
+            keys.insert(posts[i].id(), (Reverse(time), rank));
+        }
+    }
+    entries.sort_by_cached_key(|entry| {
+        let id = entry.borrow().record.id();
+        (keys[&id], id)
+    });
 }
 
 /// The earliest time an item with this date can have been published. `None` when unknown.

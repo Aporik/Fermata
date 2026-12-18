@@ -29,7 +29,7 @@ impl Workspace {
     /// All indexed posts in the same order as the channel tab.
     pub fn posts(&self) -> Result<Vec<PostEntry>> {
         let mut entries = self.load_posts()?;
-        crate::archive::order::sort_posts_newest_first(&mut entries, |entry| &entry.record);
+        crate::archive::order::sort_posts_newest_first(&mut entries);
         Ok(entries)
     }
 

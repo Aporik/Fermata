@@ -89,11 +89,21 @@ pub struct PageOutcome {
 pub struct PageScan {
     owner: ChannelId,
     source: SourceId,
-    read: Option<FirstRead>,
+    read: Option<Listing>,
     all_pages: bool,
     token: Option<String>,
     seen_tokens: HashSet<String>,
     done: bool,
+}
+
+/// The read's identity and where its next page starts. It advances only once a page is saved
+/// whole, so a page retried after an error keeps its positions and neighbors.
+#[derive(Clone, Debug)]
+struct Listing {
+    started: Timestamp,
+    id: uuid::Uuid,
+    next: u64,
+    last: Option<String>,
 }
 
 impl PageScan {
@@ -154,25 +164,37 @@ impl PageScan {
         }
         .map_err(CollectError::Response)?;
 
-        let read = self.read.get_or_insert_with(|| FirstRead {
+        let listing = self.read.get_or_insert_with(|| Listing {
             started: seen,
             id: uuid::Uuid::new_v4(),
-            position: 0,
+            next: 0,
+            last: None,
         });
         let mut outcome = PageOutcome {
             observed: page.posts.len(),
             ..PageOutcome::default()
         };
         let mut stopped_early = false;
-        for post in &page.posts {
+        for (index, post) in page.posts.iter().enumerate() {
             if stop() {
                 stopped_early = true;
                 break;
             }
+            let above = match index.checked_sub(1) {
+                Some(previous) => Some(&page.posts[previous].id),
+                None => listing.last.as_ref(),
+            };
+            let read = FirstRead {
+                started: listing.started,
+                id: listing.id,
+                position: listing.next + index as u64,
+                after: above
+                    .filter(|above| !above.is_empty() && **above != post.id)
+                    .cloned(),
+            };
             let saved = save_observed_post(
-                self.owner, post, seen, *read, images, archive, workspace, backoff, stop,
+                self.owner, post, seen, read, images, archive, workspace, backoff, stop,
             )?;
-            read.position += 1;
             match saved.kind {
                 PostChange::Created => outcome.created += 1,
                 PostChange::Updated => outcome.updated += 1,
@@ -186,6 +208,10 @@ impl PageScan {
         if stopped_early {
             outcome.has_more = true;
             return Ok(outcome);
+        }
+        listing.next += page.posts.len() as u64;
+        if let Some(post) = page.posts.last() {
+            listing.last = Some(post.id.clone());
         }
 
         if !self.all_pages {

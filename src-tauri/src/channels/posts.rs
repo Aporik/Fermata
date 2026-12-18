@@ -5,7 +5,6 @@ use std::fs;
 use fermata_core::archive::post::{Audience, Link, PollKind, PostAttachment, Run};
 use fermata_core::archive::{ChannelId, Post, PostEntry, PostId, Published};
 use fermata_core::channels::detect_image_mime;
-
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::State;
@@ -195,7 +194,7 @@ fn channel_posts_of(library: &Library, channel: ChannelId) -> Vec<PostDto> {
         .values()
         .filter(|entry| entry.owner == channel)
         .collect();
-    fermata_core::archive::order::sort_posts_newest_first(&mut entries, |entry| &entry.record);
+    fermata_core::archive::order::sort_posts_newest_first(&mut entries);
     entries.into_iter().map(post).collect()
 }
 
@@ -359,32 +358,6 @@ mod tests {
         ] {
             assert!(image(&library, &invalid).is_none(), "{invalid}");
         }
-    }
-
-    #[test]
-    fn a_later_page_in_the_same_relative_unit_comes_after() {
-        let dir = tempfile::tempdir().unwrap();
-        let library = open(&dir);
-        let channel = registered(&library).id;
-        let first: Timestamp = "2026-12-01T00:00:00Z".parse().unwrap();
-        let second = first + SignedDuration::from_secs(45);
-        let mut ids = Vec::new();
-        {
-            let mut archive = lock(&library.archive);
-            let mut workspace = lock(&library.workspace);
-            for (source, read) in [("later-page", second), ("first-page", first)] {
-                let mut post = Post::new(SourceId::youtube(source), Audience::Public, read);
-                post.published = approximate(1, TimeUnit::Month, read);
-                ids.push(post.id());
-                let _saved = archive
-                    .save_post(channel, &post, &[], &mut workspace)
-                    .unwrap();
-            }
-        }
-        ids.reverse();
-
-        let posts = channel_posts_of(&library, channel);
-        assert_eq!(posts.iter().map(|post| post.id).collect::<Vec<_>>(), ids);
     }
 
     #[test]
