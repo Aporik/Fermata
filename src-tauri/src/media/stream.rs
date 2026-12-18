@@ -1,6 +1,5 @@
 //! Serves one saved version's file to the app's own webview by version ID, in capped ranges.
 
-use std::collections::HashSet;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -59,6 +58,9 @@ pub struct Playable {
     /// A live item's bar of broadcast time, played version by version. Without one, `version`
     /// plays alone on its own clock.
     program: Option<ProgramDto>,
+    /// Where playback starts, in the item's clock, from where the last play was. `None` starts it
+    /// from its start.
+    resume: Option<f64>,
 }
 
 #[derive(Serialize, Type)]
@@ -103,12 +105,13 @@ fn playable(library: &Library, item: ItemId) -> Result<Playable, String> {
             published: record.published.clone(),
             description: record.description.clone(),
             program: None,
+            resume: None,
         };
         (playable, record.clone(), archive.root().join(&entry.folder))
     };
     playable.program = crate::promotion::program(library, &record, &folder);
     let pieces = playable.program.iter().flat_map(|program| &program.pieces);
-    let played: HashSet<VersionId> = (pieces.flat_map(|piece| {
+    let played: Vec<VersionId> = (pieces.flat_map(|piece| {
         [
             Some(piece.version),
             piece.sound.as_ref().map(|sound| sound.version),
@@ -120,6 +123,13 @@ fn playable(library: &Library, item: ItemId) -> Result<Playable, String> {
     playable.seekable = (record.versions().iter())
         .filter(|version| played.contains(&version.id))
         .all(|version| seekable(library, version.id, &folder.join(version.file_name())));
+    let length = match &playable.program {
+        Some(program) => Some(program.length),
+        None => (record.representative())
+            .and_then(|version| crate::promotion::length(library, &folder, version)),
+    };
+    let position = lock(&library.workspace).position(item).ok().flatten();
+    playable.resume = super::playback::resume_at(position, length);
     Ok(playable)
 }
 
@@ -148,6 +158,17 @@ fn served(webview: &str) -> bool {
 }
 
 fn serve(library: &Library, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+    let mut response = answer(library, request);
+    // The player reads frames for screenshots, so every reply must be readable, an error or a
+    // range past the end included. Only the main window is served at all.
+    response.headers_mut().insert(
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        header::HeaderValue::from_static("*"),
+    );
+    response
+}
+
+fn answer(library: &Library, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let Some((item, version)) = request
         .uri()
         .path()
@@ -181,7 +202,11 @@ fn serve(library: &Library, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
 }
 
 /// The file of version `id` of `item` and its kind, through the Archive's records only.
-fn locate(archive: &Archive, item: ItemId, id: VersionId) -> Option<(PathBuf, MediaKind)> {
+pub(super) fn locate(
+    archive: &Archive,
+    item: ItemId,
+    id: VersionId,
+) -> Option<(PathBuf, MediaKind)> {
     let entry = archive.catalog().items.get(&item)?;
     let version = entry
         .record
@@ -607,8 +632,8 @@ mod tests {
             ]
         );
         // The VOD's length is the file's, as ffprobe reads it.
-        let (start, end, version, at, sound) = shown[4];
-        assert_eq!((start, version, at, sound), (60.0, vod, 0.0, None));
+        let (from, end, version, at, sound) = shown[4];
+        assert_eq!((from, version, at, sound), (60.0, vod, 0.0, None));
         assert!((end - 80.0).abs() < 0.1, "{end}");
         assert_eq!(shown.len(), 5);
         assert_eq!(program.length, end);
@@ -627,6 +652,25 @@ mod tests {
         assert!(found.video);
         assert_eq!(found.title, "Video");
         assert!(found.channel.is_some());
+    }
+
+    #[test]
+    fn playback_resumes_where_it_was_until_the_item_is_finished() {
+        let dir = tempfile::tempdir().unwrap();
+        let (library, id, _) = saved_with(&dir, |path| clip(path, 0));
+        let (item, version) = id.split_once('/').unwrap();
+        let item: ItemId = item.parse().unwrap();
+        // Read as twenty minutes long, without encoding them.
+        lock(&library.lengths).insert(version.parse().unwrap(), 1200.0);
+        let resume = |seconds| {
+            lock(&library.workspace)
+                .set_position(item, seconds)
+                .unwrap();
+            playable(&library, item).unwrap().resume
+        };
+        assert_eq!(playable(&library, item).unwrap().resume, None);
+        assert_eq!(resume(300.0), Some(300.0));
+        assert_eq!(resume(1100.0), None);
     }
 
     #[test]
@@ -663,6 +707,18 @@ mod tests {
         fs::remove_file(path).unwrap();
         let response = serve(&library, &request(&id));
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn the_player_may_read_every_reply() {
+        let dir = tempfile::tempdir().unwrap();
+        let (library, id, path) = saved(&dir);
+        let allowed = |response: Response<Vec<u8>>| {
+            response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN] == "*"
+        };
+        assert!(allowed(serve(&library, &request(&id))));
+        fs::remove_file(path).unwrap();
+        assert!(allowed(serve(&library, &request(&id))));
     }
 
     #[test]

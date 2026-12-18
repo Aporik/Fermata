@@ -1,4 +1,12 @@
-import { createEffect, createMemo, createSignal, Errored, Loading, Show } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  Errored,
+  Loading,
+  onSettled,
+  Show,
+} from "solid-js";
 import { formatPublished } from "../channels/date";
 import type { ItemId } from "../desktop/bindings";
 import { Alert } from "../ui/components/alert";
@@ -30,7 +38,48 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
     const live = program();
     return live ? chatMap(live) : undefined;
   });
+  const [gain, setGain] = createSignal(1);
   let seek: (seconds: number) => void = () => {};
+  // Saved at most every few seconds, the last position always, and when the page closes.
+  let reported: number | undefined;
+  let savedAt = Date.now();
+  let pending: ReturnType<typeof setTimeout> | undefined;
+
+  function save() {
+    clearTimeout(pending);
+    pending = undefined;
+    if (reported === undefined) return;
+    savedAt = Date.now();
+    props.source.savePosition(props.item, reported).catch(() => undefined);
+  }
+
+  function moved(seconds: number) {
+    setPosition(seconds);
+    reported = seconds;
+    const wait = savedAt + SAVE_EVERY_MS - Date.now();
+    if (wait <= 0) save();
+    else pending ??= setTimeout(save, wait);
+  }
+
+  onSettled(() => () => save());
+
+  // The representative's loudness sets the whole item's, so a program keeps one level across its
+  // files. Until it is measured the item plays as it is.
+  createEffect(
+    () => playable().version,
+    (version) => {
+      let current = true;
+      void props.source
+        .gain(props.item, version)
+        .catch(() => null)
+        .then((found) => {
+          if (current) setGain(found ?? 1);
+        });
+      return () => {
+        current = false;
+      };
+    },
+  );
 
   // The webview would seek it to the wrong place.
   createEffect(
@@ -76,8 +125,15 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
                 <Player
                   src={props.source.mediaUrl(props.item, playable().version)}
                   program={program()}
+                  start={playable().resume ?? undefined}
+                  gain={gain()}
                   onError={() => setProblem("이 파일을 앱에서 재생할 수 없어요.")}
-                  onPosition={setPosition}
+                  onPosition={moved}
+                  onScreenshot={
+                    playable().video
+                      ? (png, seconds) => props.source.saveScreenshot(props.item, seconds, png)
+                      : undefined
+                  }
                   onSeeker={(found) => (seek = found)}
                 />
               </Show>
@@ -110,3 +166,6 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource }) {
     </Panel>
   );
 }
+
+/** Seconds between saves of where playback is. */
+const SAVE_EVERY_MS = 5_000;

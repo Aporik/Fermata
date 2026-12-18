@@ -8,6 +8,7 @@ pub mod import;
 pub mod index;
 pub mod library;
 pub mod live;
+pub mod loudness;
 pub mod monitor;
 mod process;
 pub mod promotion;

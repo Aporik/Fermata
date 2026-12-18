@@ -12,6 +12,7 @@ use serde::Deserialize;
 
 use super::ImportError;
 use crate::MediaKind;
+use crate::loudness::Loudness;
 use crate::process::{Process, bundled, command};
 use crate::timestamps::{self, Defect};
 
@@ -61,6 +62,18 @@ impl MediaTool {
     /// What the timestamps of `file` need before the in-app player can seek it.
     pub fn timestamps(&self, file: &Path) -> io::Result<Option<Defect>> {
         timestamps::check(&self.ffprobe, file)
+    }
+
+    /// The integrated loudness of `file`'s first audio stream, as [`crate::loudness`] measures it.
+    /// A file that cannot be probed now is an error, so a later play asks again.
+    pub fn loudness(&self, file: &Path) -> io::Result<Loudness> {
+        let probe = self
+            .probe(file)
+            .map_err(|error| io::Error::other(error.to_string()))?;
+        if !(probe.streams.iter()).any(|stream| stream.kind == StreamKind::Audio) {
+            return Ok(Loudness::Silent);
+        }
+        crate::loudness::measure(&self.ffmpeg, file)
     }
 
     /// Starts copying `source` into a new Matroska file, and each attached picture into its own

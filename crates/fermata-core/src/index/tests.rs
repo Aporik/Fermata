@@ -168,6 +168,8 @@ fn a_schema_7_workspace_reads_its_jobs_as_starting_anonymous() {
         "UPDATE jobs SET record = json_remove(record, '$.context', '$.sign_in');
          DROP TABLE user_work;
          DROP TABLE collections;
+         DROP TABLE positions;
+         DROP TABLE loudness;
          PRAGMA user_version = 7;",
     )
     .unwrap();
@@ -206,8 +208,11 @@ fn a_schema_8_workspace_gains_user_work_and_collections_at_the_next_rebuild() {
         .unwrap();
     drop(workspace);
     let old = Connection::open(&path).unwrap();
-    old.execute_batch("DROP TABLE user_work; DROP TABLE collections; PRAGMA user_version = 8;")
-        .unwrap();
+    old.execute_batch(
+        "DROP TABLE user_work; DROP TABLE collections; DROP TABLE positions;
+         DROP TABLE loudness; PRAGMA user_version = 8;",
+    )
+    .unwrap();
     drop(old);
 
     let mut workspace = Workspace::open(&path).unwrap();

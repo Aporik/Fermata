@@ -41,6 +41,8 @@ export class Deck {
   #ended = false;
   #volume = 1;
   #muted = false;
+  /** What turns a loud item down, on top of the person's volume. */
+  #gain = 1;
   #rate = 1;
   #frame = 0;
 
@@ -50,15 +52,23 @@ export class Deck {
     this.#events = events;
   }
 
-  /** Starts `pieces` from the first, playing. */
-  load(pieces: Piece[]) {
+  /** Starts `pieces` playing at `start` on the bar, or from the first. */
+  load(pieces: Piece[], start?: number) {
     for (const src of this.#elements.keys()) this.#drop(src);
     this.#pieces = pieces;
     this.#ended = false;
     this.#playing = pieces.length > 0;
     this.#events.onPlaying(this.#playing);
     const first = pieces[0];
-    if (first) this.#enter(0, first.start);
+    if (!first) return;
+    if (start === undefined) this.#enter(0, first.start);
+    else this.seek(start);
+  }
+
+  /** The element that shows the picture now. */
+  get picture(): HTMLVideoElement | undefined {
+    const piece = this.#pieces[this.#index];
+    return piece && this.#elements.get(piece.picture);
   }
 
   get position(): number {
@@ -102,6 +112,11 @@ export class Deck {
   setVolume(volume: number, muted: boolean) {
     this.#volume = volume;
     this.#muted = muted;
+    this.#level();
+  }
+
+  setGain(gain: number) {
+    this.#gain = gain;
     this.#level();
   }
 
@@ -247,7 +262,8 @@ export class Deck {
     const piece = this.#pieces[this.#index];
     const sounding = piece?.sound?.src ?? piece?.picture;
     for (const [src, element] of this.#elements) {
-      element.volume = this.#volume;
+      // A volume above 1 throws, so a gain never turns a file up.
+      element.volume = this.#volume * Math.min(this.#gain, 1);
       element.muted = this.#muted || src !== sounding;
     }
   }
@@ -256,6 +272,8 @@ export class Deck {
     const element = document.createElement("video");
     element.className = this.#class;
     element.preload = "auto";
+    // Lets a screenshot read the frame.
+    element.crossOrigin = "anonymous";
     element.defaultPlaybackRate = this.#rate;
     element.playbackRate = this.#rate;
     element.src = src;

@@ -205,6 +205,7 @@ function fixture(mode: "inline" | "scanning" | "empty") {
         published: null,
         description: null,
         program: null,
+        resume: null,
       }),
       mediaUrl: () => "",
       chat: {
@@ -217,6 +218,11 @@ function fixture(mode: "inline" | "scanning" | "empty") {
         },
       },
       open: async () => {},
+      savePosition: async () => {},
+      gain: async () => 1,
+      saveScreenshot: async () => {
+        throw new Error("미리보기에서는 스크린샷을 저장하지 않아요.");
+      },
     },
   };
   return {

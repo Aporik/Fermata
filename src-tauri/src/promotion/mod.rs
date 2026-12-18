@@ -171,7 +171,7 @@ pub(crate) fn program(library: &Library, record: &Item, folder: &Path) -> Option
 }
 
 /// Seconds of a version's file, read once per run.
-fn length(library: &Library, folder: &Path, version: &Version) -> Option<f64> {
+pub(crate) fn length(library: &Library, folder: &Path, version: &Version) -> Option<f64> {
     if let Some(&seconds) = lock(&library.lengths).get(&version.id) {
         return Some(seconds);
     }

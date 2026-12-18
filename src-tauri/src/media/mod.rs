@@ -1,6 +1,7 @@
 //! Imports of picked files and folders, and opening media in the default player.
 
 mod library;
+pub mod playback;
 pub mod stream;
 
 use std::collections::HashMap;

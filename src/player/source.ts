@@ -8,4 +8,10 @@ export interface PlayerSource {
   chat: ChatSource;
   /** Opens the item's representative version in the default player. */
   open(item: ItemId): Promise<void>;
+  /** Keeps where playback of the item is, in its clock. */
+  savePosition(item: ItemId, seconds: number): Promise<void>;
+  /** The factor that turns a loud version down. Measured on the first ask, which takes a while. */
+  gain(item: ItemId, version: VersionId): Promise<number | null>;
+  /** Saves a PNG of the item at `seconds`, given as base64, to the person's pictures. */
+  saveScreenshot(item: ItemId, seconds: number, png: string): Promise<void>;
 }
