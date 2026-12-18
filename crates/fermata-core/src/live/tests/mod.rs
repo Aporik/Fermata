@@ -205,21 +205,30 @@ impl Log {
 
     /// Waits until `done` holds for what was reported.
     fn wait(&self, what: &str, done: impl Fn(&[Seen]) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(60);
+        let deadline = Instant::now() + PATIENCE;
         let mut seen = lock(&self.seen);
         while !done(&seen) {
             let left = deadline.saturating_duration_since(Instant::now());
-            assert!(!left.is_zero(), "never {what}: {:?}", *seen);
+            if left.is_zero() {
+                // Panics without the lock, so the recording can still report while it stops.
+                let report = format!("never {what}: {:?}", *seen);
+                drop(seen);
+                panic!("{report}");
+            }
             seen = self.changed.wait_timeout(seen, left).unwrap().0;
         }
     }
 }
 
-/// A recording running on its own thread.
+/// How long a test waits for a recording to report something or to end.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+/// A recording running on its own thread. Dropping it stops the recording, so a failed test
+/// leaves no capture running.
 struct Running {
     control: Arc<Control>,
     log: Arc<Log>,
-    thread: JoinHandle<Ended>,
+    thread: Option<JoinHandle<Ended>>,
 }
 
 impl Running {
@@ -271,7 +280,7 @@ impl Running {
         Self {
             control,
             log,
-            thread,
+            thread: Some(thread),
         }
     }
 
@@ -300,10 +309,51 @@ impl Running {
         end.unwrap()
     }
 
-    fn join(self) -> (Ended, Vec<Seen>) {
-        let ended = self.thread.join().unwrap();
+    /// Waits until part `number` has started and its place comes from the wall clock, which an
+    /// unplaced part reports only once it ends.
+    fn wait_for_unplaced(&self, number: u32) {
+        self.log.wait(&format!("unplaced part {number}"), |seen| {
+            seen.iter()
+                .any(|seen| matches!(seen, Seen::Unplaced(part) if *part == number))
+        });
+    }
+
+    /// Waits until the recording ends by itself.
+    fn join(mut self) -> (Ended, Vec<Seen>) {
+        let thread = self.thread.take().unwrap();
+        if !ended_within(&thread, PATIENCE) {
+            self.control.stop();
+            let stopped = ended_within(&thread, PATIENCE);
+            panic!(
+                "the recording never ended{}: {:?}",
+                if stopped { "" } else { ", even when stopped" },
+                lock(&self.log.seen)
+            );
+        }
+        let ended = thread.join().unwrap();
         (ended, lock(&self.log.seen).clone())
     }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if let Some(thread) = self.thread.take() {
+            self.control.stop();
+            let _ = ended_within(&thread, PATIENCE);
+        }
+    }
+}
+
+/// Whether `thread` ends within `wait`.
+fn ended_within<T>(thread: &JoinHandle<T>, wait: Duration) -> bool {
+    let deadline = Instant::now() + wait;
+    while !thread.is_finished() {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    true
 }
 
 fn starts(seen: &[Seen]) -> Vec<i64> {
@@ -597,7 +647,7 @@ fn a_sequence_that_restarts_places_the_part_by_the_wall_clock_as_estimated() {
     let _ = running.wait_for_end(1);
     stream.renumber();
     stream.set(Mode::Live);
-    running.wait_for_part(2);
+    running.wait_for_unplaced(2);
     stream.wait_more(4.0);
     stream.set(Mode::Ended);
     let (ended, seen) = running.join();

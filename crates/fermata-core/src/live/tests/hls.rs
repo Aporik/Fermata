@@ -15,6 +15,9 @@ use jiff::Timestamp;
 /// Seconds per segment, which the fake probe also reports.
 pub(super) const SEGMENT: f64 = 1.0;
 
+/// How long the stream waits for ffmpeg to make its media, or a test for the stream to air.
+const PATIENCE: Duration = Duration::from_secs(120);
+
 /// How the server answers now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Mode {
@@ -59,7 +62,7 @@ impl Stream {
         seconds: u32,
         window: Option<usize>,
     ) -> Arc<Self> {
-        let status = Command::new(ffmpeg)
+        let mut encoder = Command::new(ffmpeg)
             .args(["-hide_banner", "-nostdin", "-loglevel", "error", "-y"])
             .args(["-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25"])
             .args(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000"])
@@ -72,8 +75,20 @@ impl Stream {
             .arg("-hls_segment_filename")
             .arg(folder.join("seg-%04d.ts"))
             .arg(folder.join("all.m3u8"))
-            .status()
+            .spawn()
             .expect("ffmpeg runs");
+        let deadline = Instant::now() + PATIENCE;
+        let status = loop {
+            if let Some(status) = encoder.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() >= deadline {
+                let _ = encoder.kill();
+                let _ = encoder.wait();
+                panic!("ffmpeg never finished making the segments");
+            }
+            thread::sleep(Duration::from_millis(50));
+        };
         assert!(status.success(), "ffmpeg made the segments");
         let mut segments = Vec::new();
         while let Ok(bytes) = std::fs::read(folder.join(format!("seg-{:04}.ts", segments.len()))) {
@@ -223,7 +238,7 @@ impl Stream {
 
     /// Waits until the stream has produced `seconds`.
     pub(super) fn wait_for(&self, seconds: f64) {
-        let deadline = Instant::now() + Duration::from_secs(120);
+        let deadline = Instant::now() + PATIENCE;
         let mut state = self.lock();
         loop {
             let left = seconds - self.produced(&state);

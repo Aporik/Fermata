@@ -1,0 +1,3 @@
+# A test that hangs fails instead of holding CI. The slowest tests take about 90 seconds on CI.
+[profile.default]
+slow-timeout = { period = "60s", terminate-after = 4 }
