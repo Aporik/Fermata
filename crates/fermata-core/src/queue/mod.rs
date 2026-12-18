@@ -426,6 +426,22 @@ pub fn cancel(workspace: &mut Workspace, item: ItemId, purpose: Purpose) -> Resu
     Ok(Some(job))
 }
 
+/// Cancels the open save of `item` for `purpose`, as [`cancel`] does. A waiting media save that
+/// [`record_instead`] turned into a recording since the caller last saw it is gone, so its
+/// recording job comes back unchanged while it is open, for the recorder to end.
+pub fn cancel_save(
+    workspace: &mut Workspace,
+    item: ItemId,
+    purpose: Purpose,
+) -> Result<Option<Job>> {
+    let job = cancel(workspace, item, purpose)?;
+    if job.is_some() || purpose != Purpose::Media {
+        return Ok(job);
+    }
+    let record = workspace.job(item, Purpose::Record)?;
+    Ok(record.filter(|job| job.state.is_open()))
+}
+
 /// Turns `job`, a waiting media save of an item that a Live tab now lists as live or upcoming,
 /// into a recording with the same quality and origin, due now. `None` when the item already has
 /// a recording job.
@@ -506,12 +522,16 @@ pub enum Next {
 /// backs off `backoff`, which also holds back the job while it lasts. `clock` gives the time
 /// before the attempt and again after it, since an attempt can take hours.
 ///
+/// Jobs of a `held` purpose, whose runner lacks a tool, wait without spending an attempt and
+/// without waking the runner, until a call that holds nothing back.
+///
 /// `work` returns `None` to leave the job running for [`recover`] at the next launch, such as
 /// when the app quits during the attempt.
 pub fn run_next(
     workspace: &Mutex<Workspace>,
     backoff: &Mutex<Backoff>,
     account: &dyn Account,
+    held: &[Purpose],
     clock: impl Fn() -> Timestamp,
     work: impl FnOnce(&Job) -> Option<Outcome>,
 ) -> Result<Next> {
@@ -521,11 +541,11 @@ pub fn run_next(
     }
     let job = {
         let mut workspace = lock(workspace);
-        let Some(mut job) = workspace.due_job(started)? else {
+        let Some(mut job) = workspace.due_job(started, held)? else {
             let waiting = workspace.jobs_in(&[State::Waiting])?;
             return Ok(waiting
                 .iter()
-                .filter(|job| job.purpose.is_save())
+                .filter(|job| job.purpose.is_save() && !held.contains(&job.purpose))
                 .filter_map(|job| job.at)
                 .min()
                 .map_or(Next::Idle, Next::At));

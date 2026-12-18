@@ -184,10 +184,11 @@ impl SaveAccount for Noted<'_> {
 }
 
 /// Queued saves, the one that runs, and the windows that follow them.
-#[derive(Default)]
 pub struct Downloads {
     slot: Mutex<Slot>,
     listeners: Mutex<Vec<Events<DownloadEventDto>>>,
+    /// Ends the recording that a cancelled media save turned into.
+    recorder: Arc<Recorder>,
 }
 
 #[derive(Default)]
@@ -205,6 +206,15 @@ struct Running {
 }
 
 impl Downloads {
+    #[cfg_attr(test, expect(dead_code, reason = "only the app calls it"))]
+    pub fn new(recorder: Arc<Recorder>) -> Self {
+        Self {
+            slot: Mutex::default(),
+            listeners: Mutex::default(),
+            recorder,
+        }
+    }
+
     fn emit(&self, item: ItemId, status: DownloadStatusDto) {
         let event = DownloadEventDto { item, status };
         lock(&self.listeners).retain(|listener| listener.send(event.clone()).is_ok());
@@ -432,14 +442,22 @@ impl Downloads {
     }
 
     /// Reports the state that `job` reached after an attempt, after applying a cancel that
-    /// arrived while it ran.
+    /// arrived while it ran. A save that the monitor turned into a recording since then ends
+    /// that recording. A recording itself, which the monitor reports after a turn, leaves the
+    /// cancel to its media save's report.
     pub fn ended(&self, workspace: &Mutex<Workspace>, job: Job) {
         if matches!(job.purpose, Purpose::Attachments | Purpose::Promote) {
             return;
         }
-        let cancelled = lock(&self.slot).cancelled.remove(&job.item);
+        let cancelled =
+            job.purpose != Purpose::Record && lock(&self.slot).cancelled.remove(&job.item);
         let job = if cancelled && job.state.is_open() {
-            match queue::cancel(&mut lock(workspace), job.item, job.purpose) {
+            match queue::cancel_save(&mut lock(workspace), job.item, job.purpose) {
+                Ok(Some(job)) if job.purpose == Purpose::Record => {
+                    self.recorder.finish(job.item);
+                    self.emit(job.item, DownloadStatusDto::Cancelled);
+                    return;
+                }
                 Ok(Some(job)) => job,
                 Ok(None) => return,
                 Err(error) => {
@@ -674,23 +692,32 @@ pub async fn cancel_save(
     let downloads = downloads.inner().clone();
     let recorder = recorder.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        live::cancel(&library, &recorder, item)?;
-        for purpose in [Purpose::Media, Purpose::Chat] {
-            let job = queue::cancel(&mut lock(&library.workspace), item, purpose)
-                .map_err(|error| error.to_string())?;
-            match job {
-                Some(job) if job.state == JobState::Running => {
-                    let mut slot = lock(&downloads.slot);
-                    slot.cancelled.insert(item);
-                    if let Some(running) = slot.running.as_ref().filter(|r| r.item == item) {
-                        running.cancel.cancel();
+        let mut cancelled = false;
+        {
+            // One lock, so a running save cannot end and be reported before its cancel is noted.
+            let mut workspace = lock(&library.workspace);
+            for purpose in [Purpose::Media, Purpose::Chat] {
+                let job = queue::cancel(&mut workspace, item, purpose)
+                    .map_err(|error| error.to_string())?;
+                match job {
+                    Some(job) if job.state == JobState::Running => {
+                        let mut slot = lock(&downloads.slot);
+                        slot.cancelled.insert(item);
+                        if let Some(running) = slot.running.as_ref().filter(|r| r.item == item) {
+                            running.cancel.cancel();
+                        }
                     }
+                    Some(job) if job.state == JobState::Cancelled => cancelled = true,
+                    _ => {}
                 }
-                Some(job) if job.state == JobState::Cancelled => {
-                    downloads.ended(&library.workspace, job);
-                }
-                _ => {}
             }
+        }
+        // After the media save's cancel, so a waiting save the monitor turned into a recording
+        // meanwhile is found as that recording.
+        live::cancel(&library, &recorder, item)?;
+        // Not through `ended`, which would take the cancel noted for a running save.
+        if cancelled {
+            downloads.emit(item, DownloadStatusDto::Cancelled);
         }
         Ok(())
     })

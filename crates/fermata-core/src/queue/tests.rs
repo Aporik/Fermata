@@ -89,6 +89,7 @@ impl Queue {
                 &self.workspace,
                 &self.backoff,
                 &self.account,
+                &[],
                 || now.get(),
                 |job| {
                     self.ran.push(now.get());
@@ -403,6 +404,7 @@ fn a_restart_resumes_running_jobs_and_an_update_retries_outdated_ones_once() {
         &queue.workspace,
         &queue.backoff,
         &queue.account,
+        &[],
         || queue.now,
         |_| None,
     )
@@ -562,6 +564,7 @@ fn signing_in_during_an_attempt_runs_it_again_with_the_new_account() {
             workspace,
             &queue.backoff,
             &queue.account,
+            &[],
             || queue.now,
             |_| {
                 // The person signs in while the signed-out attempt runs, and the account's
@@ -602,6 +605,7 @@ fn a_session_refresh_during_an_attempt_still_ends_a_non_member_save() {
         workspace,
         &queue.backoff,
         &queue.account,
+        &[],
         || queue.now,
         |_| {
             // Refreshing the profile during the attempt renews the session's cookies.
@@ -617,4 +621,60 @@ fn a_session_refresh_during_an_attempt_still_ends_a_non_member_save() {
         (job.state, job.failure),
         (State::Ended, Some(Failure::NotEntitled))
     );
+}
+
+#[test]
+fn a_held_purpose_waits_without_spending_or_waking_until_nothing_is_held() {
+    let queue = Queue::new();
+    let workspace = &queue.workspace;
+    let promotion = promote(&mut lock(workspace), item(1), Purpose::Promote, queue.now).unwrap();
+    let mut later = enqueue(
+        &mut lock(workspace),
+        item(2),
+        Purpose::Media,
+        Quality::Best,
+        Origin::User,
+        queue.now,
+    )
+    .unwrap();
+    later.at = Some(queue.now + hours(1));
+    lock(workspace).put_job(&mut later).unwrap();
+    let held = [Purpose::Promote];
+    for _ in 0..3 {
+        let next = run_next(
+            workspace,
+            &queue.backoff,
+            &queue.account,
+            &held,
+            || queue.now,
+            |_| panic!("a held job never runs"),
+        )
+        .unwrap();
+        // The due promotion does not wake the runner before the media save.
+        assert_eq!(next, Next::At(queue.now + hours(1)));
+    }
+    let waiting = lock(workspace)
+        .job(item(1), Purpose::Promote)
+        .unwrap()
+        .unwrap();
+    assert_eq!(waiting, promotion);
+    let next = run_next(
+        workspace,
+        &queue.backoff,
+        &queue.account,
+        &[],
+        || queue.now,
+        |job| {
+            assert_eq!(job.item, item(1));
+            Some(Outcome::Done)
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        next,
+        Next::Ran(Job {
+            state: State::Done,
+            ..
+        })
+    ));
 }

@@ -1272,3 +1272,60 @@ fn a_vod_aligned_only_in_its_first_half_keeps_both_whole() {
         vod.map
     );
 }
+
+#[test]
+fn a_pending_plan_overrides_a_representative_named_outside_the_app() {
+    let whole = [Take(0.0, 320.0)];
+    let mut fixture = Fixture::new(&whole);
+    fixture.later(Stage::Vod, &[LEAD, Take(0.0, 320.0)], VOD);
+    let _ = fixture.see(Watch::Processed, false, fixture.after(5));
+    let saver = FakeSaver(&fixture);
+    assert_eq!(
+        saver.save(fixture.item, Stage::Vod, &Cancel::default()),
+        Ok(true)
+    );
+    // An imported copy that no comparison reads.
+    let imported = {
+        let mut archive = lock(&fixture.archive);
+        let staged = archive
+            .stage_media(MediaKind::Video, Origin::Import)
+            .unwrap();
+        fs::copy(&fixture.files[&Stage::Vod], staged.path()).unwrap();
+        let _ = archive
+            .update_item(
+                fixture.item,
+                Some(&staged),
+                &[],
+                &mut lock(&fixture.workspace),
+                |_| {},
+            )
+            .unwrap();
+        staged.version().id
+    };
+    // The check decides to cover the recording, and the run stops before the record changes.
+    lock(&fixture.archive).interrupt_at(Some(Step::RecordWritten));
+    assert!(matches!(fixture.run(), queue::Outcome::Failed { .. }));
+    lock(&fixture.archive).interrupt_at(None);
+    assert!(fixture.progress().pending.is_some());
+    assert!(fixture.trashed().is_empty());
+
+    // The person names the import the representative in `item.json` outside the app.
+    let path = lock(&fixture.archive)
+        .item_folder(fixture.item)
+        .unwrap()
+        .join("item.json");
+    let mut record: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    record["representative"] = serde_json::Value::String(imported.to_string());
+    fs::write(&path, serde_json::to_vec_pretty(&record).unwrap()).unwrap();
+
+    // The plan wins: the VOD it proved becomes the representative.
+    assert_eq!(fixture.run(), queue::Outcome::Done);
+    assert_eq!(fixture.representative(), Origin::Vod);
+    assert_eq!(fixture.origins(), [Origin::Import, Origin::Vod]);
+    assert_eq!(
+        fixture.trashed(),
+        [(Origin::Recording, archive::Reason::Covered)]
+    );
+    assert_eq!(fixture.settled(), SettleReason::VodCompared);
+    fixture.assert_nothing_lost();
+}

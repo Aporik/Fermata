@@ -244,7 +244,8 @@ pub fn settle_now(workspace: &mut Workspace, item: ItemId, now: Timestamp) -> Re
 /// Queues each unsettled promotion with work left whose job is done, as when work arrived just as
 /// its job finished. An ended job stays ended, and a cancelled one too unless settling now asked
 /// for it, except a job that ended because ffmpeg was missing, whether or not its promotion began.
-/// No signal says ffmpeg came back, so those are queued at each call.
+/// The runner holds a queued promotion while ffmpeg is missing, so such a job waits once queued
+/// and runs when ffmpeg returns.
 pub fn resume(workspace: &mut Workspace, now: Timestamp) -> Result<Vec<Job>> {
     let mut items = Vec::new();
     for progress in workspace.promotions()? {

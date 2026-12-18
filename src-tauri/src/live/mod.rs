@@ -109,7 +109,7 @@ impl Recorder {
     }
 
     /// Ends the item's recording, which keeps what it received, or its wait for the stream.
-    fn finish(&self, item: ItemId) {
+    pub(crate) fn finish(&self, item: ItemId) {
         self.change(|state| match state.active.get(&item) {
             Some(active) => active.control.finish(),
             None => {

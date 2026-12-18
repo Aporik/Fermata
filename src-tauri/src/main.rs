@@ -47,12 +47,13 @@ fn main() {
             let account = account::start(app.handle(), home.account());
             let signed_in = Arc::new(SignedIn::new(account));
             app.manage(Arc::new(background::Background::default()));
-            app.manage(Arc::new(live::Recorder::default()));
+            let recorder = Arc::new(live::Recorder::default());
+            app.manage(recorder.clone());
             app.manage(Arc::new(channels::ChannelRuntime::new(Arc::clone(
                 &signed_in,
             ))));
             app.manage(signed_in);
-            app.manage(Arc::new(youtube::download::Downloads::default()));
+            app.manage(Arc::new(youtube::download::Downloads::new(recorder)));
             let launcher = workspace::Launcher::start(app.handle(), home);
             app.manage(launcher);
             tray::install(app.handle())?;
