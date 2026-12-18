@@ -57,20 +57,19 @@ export function ItemWork(props: {
               (error: unknown) => {
                 fail(error);
                 void organizer()
-                  .source()
-                  .userWork(props.item)
+                  .enqueue(() => organizer().source().userWork(props.item))
                   .then((saved) => {
                     if (edit === tagEdits) setWork(saved);
-                  });
+                  }, fail);
               },
             );
         }
 
         onSettled(() => {
           let disposed = false;
+          // Through the queue, so a save still on its way from an earlier visit lands first.
           organizer()
-            .source()
-            .userWork(props.item)
+            .enqueue(() => organizer().source().userWork(props.item))
             .then(
               (found) => {
                 if (disposed) return;

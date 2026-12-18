@@ -11,7 +11,9 @@ import { fail, type Organizer } from "./organizer";
 import styles from "./organize.module.css";
 
 export function FavoritesScreen(props: { organizer: Organizer; library: LibrarySource }) {
-  const listed = createMemo(() => props.organizer.source().favorites());
+  const listed = createMemo(() =>
+    props.organizer.enqueue(() => props.organizer.source().favorites()),
+  );
   // An item taken out leaves at once and comes back with its toast, until the screen reopens.
   const shown = () => listed().filter((item) => props.organizer.isFavorite(item.id));
   return (

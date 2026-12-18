@@ -2,6 +2,7 @@ import { toast } from "@ui-sdk/solid/toast";
 import { createContext, createSignal, createStore, reconcile, useContext } from "solid-js";
 import type { CollectionDto, CollectionId, ItemId } from "../desktop/bindings";
 import { confirm } from "../ui/components/dialog";
+import { fold } from "./fold";
 import type { OrganizeSource } from "./source";
 
 /** Favorites and collections, shared by every screen that shows an item. */
@@ -25,32 +26,65 @@ export function createOrganizer(options: { source: () => OrganizeSource }) {
   /** The items a new collection starts with, while its dialog is open. */
   const [naming, setNaming] = createSignal<ItemId[]>();
 
-  // Edits run one at a time, in the order the person made them, so a later edit always lands last.
+  /** Set once the first read lands, so screens show skeletons until then. */
+  const [loaded, setLoaded] = createSignal(false);
+
+  // Reads and edits run one at a time, in the order the person made them, so a read never returns
+  // what a queued edit replaces, and a later edit always lands last.
   let queue: Promise<unknown> = Promise.resolve();
+  let pending = 0;
+  /** An edit failed, so the screen may show what the Archive does not hold. */
+  let stale = false;
   function enqueue<T>(task: () => Promise<T>) {
-    const run = queue.then(task);
+    pending += 1;
+    const run = queue.then(task).finally(() => {
+      pending -= 1;
+      if (pending === 0 && stale)
+        void reload().catch((error: unknown) => fail(error, "다시 읽지 못했어요."));
+    });
     queue = run.catch(() => undefined);
     return run;
   }
 
-  async function loadFavorites() {
-    const items = await source().favorites();
-    setState((draft) => {
-      draft.favorites = Object.fromEntries(items.map((item) => [item.id, true]));
+  /**
+   * Reads favorites and collections again. An answer is kept only when no edit was queued behind
+   * it, since the screen already shows such an edit and the answer does not. A dropped answer is
+   * read again once those edits land.
+   */
+  function reload() {
+    stale = false;
+    return enqueue(async () => {
+      const [favorites, collections] = await Promise.all([
+        source().favorites(),
+        source().collections(),
+      ]).finally(() => setLoaded(true));
+      if (pending > 1) {
+        stale = true;
+        return;
+      }
+      setState((draft) => {
+        draft.favorites = Object.fromEntries(favorites.map((item) => [item.id, true]));
+        reconcile(collections, "id")(draft.collections);
+      });
     });
   }
 
-  async function loadCollections() {
-    const collections = await source().collections();
-    setState((draft) => {
-      reconcile(collections, "id")(draft.collections);
-    });
-  }
-
-  /** Reads again what the last edits saved, after one of them failed. */
+  /** Shows the failure and reads again once the queue is empty. */
   function recover(error: unknown) {
     fail(error);
-    void enqueue(() => Promise.all([loadFavorites(), loadCollections()])).catch(() => undefined);
+    stale = true;
+  }
+
+  /** Sorts as the Archive lists them, by folded name and then ID. */
+  function sortCollections() {
+    const key = (collection: CollectionDto) => [fold(collection.name), collection.id] as const;
+    setState((draft) => {
+      draft.collections.sort((a, b) => {
+        const [aName, aId] = key(a);
+        const [bName, bId] = key(b);
+        return aName < bName ? -1 : aName > bName ? 1 : aId < bId ? -1 : aId > bId ? 1 : 0;
+      });
+    });
   }
 
   function setFavorite(item: ItemId, favorite: boolean) {
@@ -75,17 +109,15 @@ export function createOrganizer(options: { source: () => OrganizeSource }) {
       collection.name = next.name;
       collection.items.splice(0, collection.items.length, ...next.items);
     });
-    const renamed = next.name !== current.name;
-    void enqueue(async () => {
-      await source().updateCollection(id, next.name, next.items);
-      if (renamed) await loadCollections();
-    }).catch(recover);
+    if (next.name !== current.name) sortCollections();
+    void enqueue(() => source().updateCollection(id, next.name, next.items)).catch(recover);
   }
 
   return {
     source,
     enqueue,
-    load: () => Promise.all([loadFavorites(), loadCollections()]),
+    load: reload,
+    loaded,
     isFavorite: (item: ItemId) => state.favorites[item] === true,
     setFavorite,
     /** Clears the mark at once. The toast puts it back. */
@@ -103,11 +135,11 @@ export function createOrganizer(options: { source: () => OrganizeSource }) {
     endNaming: () => setNaming(undefined),
     async create(name: string, items: ItemId[]) {
       try {
-        const created = await enqueue(async () => {
-          const saved = await source().createCollection(name, items);
-          await loadCollections();
-          return saved;
+        const created = await enqueue(() => source().createCollection(name, items));
+        setState((draft) => {
+          draft.collections.push(created);
         });
+        sortCollections();
         return created;
       } catch (error) {
         recover(error);

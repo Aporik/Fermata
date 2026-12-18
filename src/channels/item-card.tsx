@@ -64,7 +64,7 @@ export function ItemCard(props: {
         organizer || saveable() || playable()
           ? () => (
               <>
-                <OrganizeMenuItems item={props.item.id} />
+                <OrganizeMenuItems item={props.item.id} alone={!saveable() && !playable()} />
                 <Show when={saveable()}>
                   <Show
                     when={capturing() && recording()}

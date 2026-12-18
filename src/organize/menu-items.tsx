@@ -7,9 +7,9 @@ import styles from "./organize.module.css";
 
 /**
  * Marks an item a favorite and saves it to collections. Goes first in an item's menu, with a line
- * after it, since it gets the item somewhere.
+ * after it unless it is `alone`, since it gets the item somewhere.
  */
-export function OrganizeMenuItems(props: { item: ItemId }) {
+export function OrganizeMenuItems(props: { item: ItemId; alone?: boolean }) {
   const organizer = useOrganizer();
   return (
     <Show when={organizer}>
@@ -43,7 +43,9 @@ export function OrganizeMenuItems(props: { item: ItemId }) {
               새 컬렉션
             </MenuItem>
           </MenuSub>
-          <MenuSeparator />
+          <Show when={!props.alone}>
+            <MenuSeparator />
+          </Show>
         </>
       )}
     </Show>

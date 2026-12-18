@@ -7,7 +7,7 @@ import { PageTitle } from "../ui/components/heading";
 import { MenuItem, MenuSeparator } from "../ui/components/menu";
 import { Page, Panel } from "../ui/layout/panel";
 import { VideoCard } from "../ui/layout/video-card";
-import { VideoGrid } from "../ui/layout/video-grid";
+import { VideoGrid, VideoGridSkeleton } from "../ui/layout/video-grid";
 import type { Organizer } from "./organizer";
 import { RenameDialog } from "./rename-dialog";
 import styles from "./organize.module.css";
@@ -60,9 +60,14 @@ export function CollectionsScreen(props: { organizer: Organizer; library: Librar
         <Show
           when={props.organizer.collections().length > 0}
           fallback={
-            <Empty icon="collection" title="컬렉션이 없어요">
-              항목을 원하는 순서로 모아 두세요.
-            </Empty>
+            <Show
+              when={props.organizer.loaded()}
+              fallback={<VideoGridSkeleton label="컬렉션 불러오는 중" />}
+            >
+              <Empty icon="collection" title="컬렉션이 없어요">
+                항목을 원하는 순서로 모아 두세요.
+              </Empty>
+            </Show>
           }
         >
           <div class={styles.grid}>
@@ -96,15 +101,14 @@ export function CollectionsScreen(props: { organizer: Organizer; library: Librar
           </div>
         </Show>
       </Page>
-      <Show when={renaming()} keyed>
-        {(collection) => (
-          <RenameDialog
-            name={collection.name}
-            onClose={() => setRenaming(undefined)}
-            onSave={(name) => props.organizer.rename(collection.id, name)}
-          />
-        )}
-      </Show>
+      <RenameDialog
+        name={renaming()?.name}
+        onClose={() => setRenaming(undefined)}
+        onSave={(name) => {
+          const collection = renaming();
+          if (collection) props.organizer.rename(collection.id, name);
+        }}
+      />
     </Panel>
   );
 }

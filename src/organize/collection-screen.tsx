@@ -1,12 +1,14 @@
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import type { CollectionDto, CollectionId, ItemId, LibraryItem } from "../desktop/bindings";
 import type { LibrarySource } from "../library/source";
+import { Alert } from "../ui/components/alert";
 import { Button, IconButton } from "../ui/components/button";
 import { DragHandle } from "../ui/components/drag-handle";
 import { Empty } from "../ui/components/empty";
 import { PageTitle } from "../ui/components/heading";
 import { Menu, MenuItem, MenuSeparator } from "../ui/components/menu";
 import { Page, Panel } from "../ui/layout/panel";
+import { ResultRowsSkeleton } from "../ui/layout/result-row";
 import { VideoRow } from "../ui/layout/video-row";
 import { ItemRow } from "./item-row";
 import { fail, type Organizer } from "./organizer";
@@ -25,13 +27,20 @@ export function CollectionScreen(props: {
         <Show
           when={collection()}
           fallback={
-            <Empty
-              icon="collection"
-              title="컬렉션을 찾을 수 없어요"
-              action={<Button onClick={() => (location.hash = "collections")}>컬렉션 보기</Button>}
+            <Show
+              when={props.organizer.loaded()}
+              fallback={<ResultRowsSkeleton label="컬렉션 불러오는 중" />}
             >
-              삭제했거나 아직 불러오는 중이에요.
-            </Empty>
+              <Empty
+                icon="collection"
+                title="컬렉션을 찾을 수 없어요"
+                action={
+                  <Button onClick={() => (location.hash = "collections")}>컬렉션 보기</Button>
+                }
+              >
+                삭제된 컬렉션이에요.
+              </Empty>
+            </Show>
           }
         >
           {(found) => (
@@ -50,12 +59,15 @@ function Collection(props: {
 }) {
   const [renaming, setRenaming] = createSignal(false);
   const [details, setDetails] = createSignal<Map<ItemId, LibraryItem>>();
+  const [problem, setProblem] = createSignal<string>();
+  const [attempt, setAttempt] = createSignal(0);
   // Moving an item keeps the same items, so it reads nothing again.
   const members = createMemo(() => [...props.collection.items].sort().join(","));
   createEffect(
-    () => members(),
-    (joined) => {
+    () => [members(), attempt()] as const,
+    ([joined]) => {
       let current = true;
+      setProblem(undefined);
       props.organizer
         .source()
         .items(joined ? joined.split(",") : [])
@@ -63,7 +75,9 @@ function Collection(props: {
           (found) => {
             if (current) setDetails(new Map(found.map((item) => [item.id, item])));
           },
-          (error: unknown) => fail(error, "컬렉션을 불러오지 못했어요."),
+          (error: unknown) => {
+            if (current) setProblem(String(error));
+          },
         );
       return () => {
         current = false;
@@ -111,7 +125,31 @@ function Collection(props: {
           </Empty>
         }
       >
-        <Show when={details()}>
+        <Show
+          when={details()}
+          fallback={
+            <Show
+              when={problem()}
+              fallback={
+                <div class={styles.list}>
+                  <ResultRowsSkeleton label="항목 불러오는 중" />
+                </div>
+              }
+            >
+              {(message) => (
+                <Alert
+                  tone="danger"
+                  title="항목을 불러오지 못했어요"
+                  action={
+                    <Button onClick={() => setAttempt((count) => count + 1)}>다시 시도</Button>
+                  }
+                >
+                  {message()}
+                </Alert>
+              )}
+            </Show>
+          }
+        >
           {(known) => (
             <ol class={styles.list}>
               <For each={props.collection.items}>
@@ -162,13 +200,11 @@ function Collection(props: {
           )}
         </Show>
       </Show>
-      <Show when={renaming()}>
-        <RenameDialog
-          name={props.collection.name}
-          onClose={() => setRenaming(false)}
-          onSave={(name) => props.organizer.rename(id(), name)}
-        />
-      </Show>
+      <RenameDialog
+        name={renaming() ? props.collection.name : undefined}
+        onClose={() => setRenaming(false)}
+        onSave={(name) => props.organizer.rename(id(), name)}
+      />
     </>
   );
 }

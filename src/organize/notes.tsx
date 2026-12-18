@@ -1,6 +1,6 @@
 import { Textarea } from "@ui-sdk/solid/textarea";
 import { createSignal, flush, For, onSettled, Show } from "solid-js";
-import { Button } from "../ui/components/button";
+import { Button, IconButton } from "../ui/components/button";
 import { Tooltip } from "../ui/components/tooltip";
 import { formatClock } from "../ui/format";
 import styles from "./notes.module.css";
@@ -58,7 +58,7 @@ export function Notes(props: {
       <Show
         when={writing() || !props.text}
         fallback={
-          // Writing also starts from the keyboard, with the button below.
+          // Writing also starts from the keyboard, with the edit button below.
           <div
             class={styles.text}
             onClick={(event) => {
@@ -92,6 +92,14 @@ export function Notes(props: {
         />
       </Show>
       <div class={styles.actions}>
+        <Show when={!writing() && props.text}>
+          <IconButton
+            icon="edit"
+            label="메모 편집"
+            size="sm"
+            onClick={() => write(props.text.length)}
+          />
+        </Show>
         <Tooltip
           label="재생 위치 넣기"
           keys="Ctrl ;"
