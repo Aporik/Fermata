@@ -50,7 +50,8 @@ use crate::youtube::account::Account;
 pub struct Target {
     pub item: ItemId,
     pub video: String,
-    /// The stream's actual start, `release_timestamp`, from which the broadcast clock counts.
+    /// The broadcast clock's zero (HLS media sequence 0), measured from the stream's HLS program
+    /// date-time when available, else the watch page's `startTimestamp`.
     pub start: Timestamp,
     /// Whether every request carries the account's session, as for a members-only or
     /// age-restricted stream.

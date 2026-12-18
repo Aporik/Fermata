@@ -156,11 +156,15 @@ impl Recorder {
             self.conclude(library, context, job, &missing);
             return;
         };
-        let chat = start_chat(library, context, stream, target);
+        let mut target = target.clone();
+        if !control.is_ended() {
+            target.airing.start = live::broadcast_start(&target.airing);
+        }
+        let chat = start_chat(library, context, stream, &target);
         let ended = {
             let mut observe = |event: live::Event<'_>| self.observed(context, item, stream, &event);
             live::record(
-                target,
+                &target,
                 &capture as &dyn Capture,
                 &context.prober as &dyn Probe,
                 control,
