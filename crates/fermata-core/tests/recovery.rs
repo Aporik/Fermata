@@ -1,10 +1,13 @@
-//! Saves with a blocked index, recovers it, and restores a moved item from a backup.
+//! Saves with a blocked index, recovers it, and restores a moved item and the person's work from
+//! a backup.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use fermata_core::MediaKind;
-use fermata_core::archive::{Archive, Channel, ChannelId, Item, ItemId, Origin, Saved, SourceId};
+use fermata_core::archive::{
+    Archive, Channel, ChannelId, Clip, Collection, Item, ItemId, Origin, Saved, SourceId,
+};
 use fermata_core::index::Workspace;
 use rusqlite::Connection;
 
@@ -96,6 +99,17 @@ fn an_archive_recovers_its_index_and_moves_between_workspaces() {
         }),
     );
 
+    indexed(
+        archive.edit_user_work(item.id(), jiff::Timestamp::now(), &mut workspace, |work| {
+            work.notes = "1:02 starts".into();
+            work.set_tags(["live".into()]);
+            work.favorite = true;
+            work.add_clip(Clip::new("Start", media.version().id, 62.0, 90.0));
+        }),
+    );
+    let collection = Collection::new("Mix", vec![item.id()]);
+    indexed(archive.create_collection(&collection, &mut workspace));
+
     // Rename the item folder and the folder of its channel.
     let before = folder(&archive, item.id());
     fs::rename(&before, before.with_file_name("my favorite")).unwrap();
@@ -137,6 +151,8 @@ fn an_archive_recovers_its_index_and_moves_between_workspaces() {
         fs::read(folder(&restored, item.id()).join(media.version().file_name())).unwrap(),
         PAYLOAD
     );
+    assert_eq!(fresh.user_work().unwrap(), archive.catalog().user_work);
+    assert_eq!(fresh.collections().unwrap()[&collection.id()], collection);
     assert_eq!(fresh.setting("download-limit").unwrap(), None);
     drop(restored);
     assert_eq!(contents(&backup), backup_files);

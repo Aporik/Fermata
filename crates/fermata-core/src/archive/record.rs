@@ -40,7 +40,7 @@ macro_rules! permanent_ids {
     )*};
 }
 
-permanent_ids! { ArchiveId ChannelId ItemId VersionId }
+permanent_ids! { ArchiveId ChannelId ItemId VersionId ClipId CollectionId }
 
 /// Identity assigned by a provider. Used for deduplication, never as a Fermata ID.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -512,7 +512,13 @@ impl Attachment {
     /// A plain file name that cannot replace a record, a media version, or the history folder.
     pub fn is_valid_name(name: &str) -> bool {
         let lower = name.to_ascii_lowercase();
-        let reserved = [Item::FILE, Channel::FILE, Marker::FILE, "history"];
+        let reserved = [
+            Item::FILE,
+            Channel::FILE,
+            Marker::FILE,
+            super::UserWork::FILE,
+            "history",
+        ];
         !name.is_empty()
             && name.len() <= 255
             && !name.starts_with('.')
@@ -722,7 +728,7 @@ pub(super) enum DiscardError {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "u32", into = "u32")]
-struct Format;
+pub(super) struct Format;
 
 impl TryFrom<u32> for Format {
     type Error = String;
@@ -757,6 +763,10 @@ pub enum RecordError {
     Attachments,
     #[error("a download is invalid, repeated, or names no version")]
     Downloads,
+    #[error("a tag is blank, padded, or repeated, or a clip is repeated or has no length")]
+    UserWork,
+    #[error("an item is listed twice")]
+    Collection,
 }
 
 /// A JSON file that holds the permanent ID of its folder.
@@ -928,7 +938,7 @@ pub(crate) fn upgrade_item(json: &str) -> Result<String, RecordError> {
     Ok(serde_json::to_string(&parse::<Item>(json.as_bytes())?)?)
 }
 
-pub(super) fn serialize<R: Record>(record: &R) -> Vec<u8> {
+pub(super) fn serialize(record: &impl Serialize) -> Vec<u8> {
     let mut bytes = serde_json::to_vec_pretty(record).expect("records have string keys");
     bytes.push(b'\n');
     bytes

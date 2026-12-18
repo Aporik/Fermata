@@ -4,7 +4,7 @@ use tauri_specta::{Builder, ErrorHandlingMode, collect_commands};
 
 use crate::{
     account, background, channels, diagnostics, library, live, media, promotion, rules, tools,
-    workspace, youtube,
+    user, workspace, youtube,
 };
 
 pub fn builder() -> Builder<tauri::Wry> {
@@ -20,6 +20,16 @@ pub fn builder() -> Builder<tauri::Wry> {
             media::stream::playable_item,
             library::search_library,
             library::reveal_item,
+            user::item_user_work,
+            user::set_item_notes,
+            user::set_item_tags,
+            user::set_item_favorite,
+            user::save_item_clip,
+            user::delete_item_clip,
+            user::list_collections,
+            user::create_collection,
+            user::update_collection,
+            user::delete_collection,
             channels::list_channels,
             channels::get_channel,
             channels::list_feed,

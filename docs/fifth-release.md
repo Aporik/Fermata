@@ -43,8 +43,8 @@ Waits for nothing. Owns `src-tauri/src/media/` and a new `src/player/`.
 
 Waits for nothing. Owns `crates/fermata-core/src/archive/` and the Workspace schema. Review with `thermos`.
 
-- [ ] Write, scan, and index `user.json` and `collections/`. An edit keeps the replaced record, with edits within 10 minutes of each other joined into one.
-- [ ] `mise run check:archive` covers a crash at each step of an edit.
+- [x] Write, scan, and index `user.json` and `collections/`. An edit keeps the replaced record, with edits within 10 minutes of each other joined into one.
+- [x] `mise run check:archive` covers a crash at each step of an edit.
 - [ ] Align a redownloaded version of an item to its clock, and keep the old map when the comparison is uncertain.
 
 ## P30 · Chat beside the video

@@ -5,6 +5,9 @@
 //! - `scan [item counts...]` times scans and compares bytes read with record and media sizes.
 //! - `trash` kills a writer at each step of a discard, a restore, and the deletion 7 days after a
 //!   discard, and checks that the version stays listed, restorable, and in one place.
+//! - `user` kills a writer at each step of a `user.json` edit, with and without keeping the
+//!   replaced record, and of a collection's creation, edit, and deletion, and checks that one
+//!   complete record stays and that a retry finishes.
 
 use std::env::{args, current_exe};
 use std::error::Error;
@@ -16,8 +19,8 @@ use std::time::{Duration, Instant};
 
 use fermata_core::MediaKind;
 use fermata_core::archive::{
-    self, Archive, Channel, Item, ItemId, Live, Origin, ProblemKind, Reason, Saved, SourceId, Step,
-    TRASH_KEPT, VersionId,
+    self, Archive, Channel, Collection, CollectionId, Item, ItemId, Live, Origin, ProblemKind,
+    Reason, Saved, SourceId, Step, TRASH_KEPT, VersionId,
 };
 use fermata_core::index::Workspace;
 use jiff::Timestamp;
@@ -37,6 +40,10 @@ fn main() -> Result {
         ["trash-write", root, database, operation, step] => {
             trash_until_killed(Path::new(root), Path::new(database), operation, step)
         }
+        ["user"] => user(),
+        ["user-write", root, database, operation, step] => {
+            user_until_killed(Path::new(root), Path::new(database), operation, step)
+        }
         ["kill"] => kill(20),
         ["kill", rounds] => kill(rounds.parse()?),
         ["scan"] => scan(&[100, 1_000, 10_000]),
@@ -44,7 +51,9 @@ fn main() -> Result {
             let counts: std::result::Result<Vec<_>, _> = counts.iter().map(|n| n.parse()).collect();
             scan(&counts?)
         }
-        _ => Err("usage: archive-check kill [rounds] | scan [item counts...] | trash".into()),
+        _ => {
+            Err("usage: archive-check kill [rounds] | scan [item counts...] | trash | user".into())
+        }
     }
 }
 
@@ -391,6 +400,244 @@ fn trash() -> Result {
     Ok(())
 }
 
+const USER_OPERATIONS: [(&str, &[Step]); 5] = [
+    (
+        "edit",
+        &[
+            Step::RevisionWritten,
+            Step::RevisionPublished,
+            Step::RecordWritten,
+            Step::RecordPublished,
+        ],
+    ),
+    ("joined", &[Step::RecordWritten, Step::RecordPublished]),
+    ("create", &[Step::RecordWritten, Step::RecordPublished]),
+    ("rename", &[Step::RecordWritten, Step::RecordPublished]),
+    ("delete", &[Step::Deleted]),
+];
+
+/// An item with notes saved at [`Work::start`], and a collection written to `collection.json`
+/// beside the Archive, which is saved too unless the check creates it.
+struct Work {
+    item: ItemId,
+    collection: Collection,
+}
+
+impl Work {
+    fn start() -> Timestamp {
+        "2026-01-01T00:00:00Z".parse().expect("a valid time")
+    }
+
+    fn file(root: &Path) -> std::path::PathBuf {
+        root.with_file_name("collection.json")
+    }
+
+    fn create(root: &Path, database: &Path, operation: &str) -> Result<Self> {
+        let mut archive = Archive::create(root)?;
+        let mut workspace = Workspace::open(database)?;
+        let channel = Channel::new("Creator", vec![]);
+        indexed(archive.create_channel(&channel, &mut workspace)?)?;
+        let item = Item::new("Video", None);
+        indexed(archive.create_item(channel.id(), &item, None, &[], &mut workspace)?)?;
+        indexed(
+            archive.edit_user_work(item.id(), Self::start(), &mut workspace, |work| {
+                work.notes = "old".into();
+            })?,
+        )?;
+        let collection = Collection::new("Old", vec![item.id()]);
+        fs::write(Self::file(root), serde_json::to_vec(&collection)?)?;
+        if operation != "create" {
+            indexed(archive.create_collection(&collection, &mut workspace)?)?;
+        }
+        Ok(Self {
+            item: item.id(),
+            collection,
+        })
+    }
+
+    fn find(root: &Path) -> Result<Self> {
+        let archive = Archive::open(root)?;
+        let item = *archive.catalog().items.keys().next().ok_or("no item")?;
+        let collection = serde_json::from_slice(&fs::read(Self::file(root))?)?;
+        Ok(Self { item, collection })
+    }
+
+    fn id(&self) -> CollectionId {
+        self.collection.id()
+    }
+
+    fn run(&self, operation: &str, archive: &mut Archive, workspace: &mut Workspace) -> Result {
+        let notes = |work: &mut archive::UserWork| work.notes = "new".into();
+        let saved = match operation {
+            "edit" => {
+                let at = Self::start() + jiff::SignedDuration::from_hours(1);
+                archive.edit_user_work(self.item, at, workspace, notes)?
+            }
+            "joined" => {
+                let at = Self::start() + jiff::SignedDuration::from_mins(1);
+                archive.edit_user_work(self.item, at, workspace, notes)?
+            }
+            "create" => archive.create_collection(&self.collection, workspace)?,
+            "rename" => archive.edit_collection(self.id(), workspace, |collection| {
+                collection.name = "New".into();
+            })?,
+            "delete" => archive.delete_collection(self.id(), workspace)?,
+            other => return Err(format!("unknown operation {other}").into()),
+        };
+        indexed(saved)
+    }
+
+    /// The notes, the notes of each replaced record, and the collection's name. Fails unless the
+    /// Archive reads without damage and the index follows it.
+    fn state(
+        &self,
+        archive: &Archive,
+        workspace: &Workspace,
+    ) -> Result<(String, Vec<String>, Option<String>)> {
+        let catalog = archive.catalog();
+        if !catalog.problems.is_empty() {
+            return Err(format!("unexpected damage: {:?}", catalog.problems).into());
+        }
+        if workspace.user_work()? != catalog.user_work
+            || workspace.collections()? != catalog.collections
+        {
+            return Err("the index did not follow".into());
+        }
+        let notes = catalog
+            .user_work
+            .get(&self.item)
+            .ok_or("no user work")?
+            .notes
+            .clone();
+        let history = archive
+            .root()
+            .join(&catalog.items[&self.item].folder)
+            .join("history/user");
+        let mut names = match fs::read_dir(&history) {
+            Ok(entries) => entries
+                .map(|entry| Ok(entry?.path()))
+                .collect::<std::io::Result<Vec<_>>>()?,
+            Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
+            Err(error) => return Err(error.into()),
+        };
+        names.sort();
+        let mut kept = Vec::new();
+        for path in names {
+            if path.extension().is_none_or(|extension| extension != "json") {
+                continue;
+            }
+            let record: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+            kept.push(record["notes"].as_str().unwrap_or_default().to_owned());
+        }
+        let name = catalog.collections.get(&self.id()).map(|c| c.name.clone());
+        Ok((notes, kept, name))
+    }
+}
+
+/// Runs one user work operation, stopping at `step`, and waits for the parent to kill this
+/// process.
+fn user_until_killed(root: &Path, database: &Path, operation: &str, step: &str) -> Result {
+    let work = Work::find(root)?;
+    let mut archive = Archive::open(root)?;
+    let mut workspace = Workspace::open(database)?;
+    let step = USER_OPERATIONS
+        .iter()
+        .flat_map(|(_, steps)| steps.iter())
+        .find(|s| format!("{s:?}") == step)
+        .ok_or("unknown step")?;
+    archive.interrupt_at(Some(*step));
+    match work.run(operation, &mut archive, &mut workspace) {
+        Err(error)
+            if matches!(
+                error.downcast_ref(),
+                Some(archive::Error::Io { source, .. }) if source.kind() == ErrorKind::Interrupted
+            ) =>
+        {
+            println!("stopped");
+        }
+        result => return result.and(Err("the operation did not stop".into())),
+    }
+    #[expect(clippy::disallowed_methods, reason = "waits for the parent's kill")]
+    std::thread::sleep(Duration::from_secs(60));
+    Err("not killed".into())
+}
+
+fn user() -> Result {
+    let mut kills = 0;
+    for (operation, steps) in USER_OPERATIONS {
+        for step in steps {
+            let dir = tempfile::tempdir()?;
+            let root = dir.path().join("archive");
+            let database = dir.path().join("workspace.db");
+            let work = Work::create(&root, &database, operation)?;
+
+            let mut writer = Command::new(current_exe()?)
+                .arg("user-write")
+                .args([&root, &database])
+                .args([operation, &format!("{step:?}")])
+                .stdout(Stdio::piped())
+                .spawn()?;
+            let mut stopped = String::new();
+            BufReader::new(writer.stdout.take().ok_or("no output")?).read_line(&mut stopped)?;
+            writer.kill()?;
+            writer.wait()?;
+            if stopped.trim() != "stopped" {
+                return Err(format!("{operation} did not reach {step:?}").into());
+            }
+            kills += 1;
+
+            let context = |error| format!("{operation} killed at {step:?}: {error}");
+            let mut archive = Archive::open(&root)?;
+            let mut workspace = Workspace::open(&database)?;
+            archive.reindex(&mut workspace)?;
+            let (notes, kept, name) = work.state(&archive, &workspace).map_err(context)?;
+            let complete = match operation {
+                "edit" => {
+                    ["old", "new"].contains(&notes.as_str()) && (kept.is_empty() || kept == ["old"])
+                }
+                "joined" => ["old", "new"].contains(&notes.as_str()) && kept.is_empty(),
+                "create" => name.as_deref().is_none_or(|name| name == "Old"),
+                "rename" => name
+                    .as_deref()
+                    .is_some_and(|name| ["Old", "New"].contains(&name)),
+                _ => name.as_deref().is_none_or(|name| name == "Old"),
+            };
+            if !complete {
+                return Err(context(format!("left {notes:?}, {kept:?}, {name:?}").into()).into());
+            }
+
+            if !(operation == "delete" && name.is_none()) {
+                work.run(operation, &mut archive, &mut workspace)?;
+            }
+            drop(archive);
+            let mut archive = Archive::open(&root)?;
+            archive.reindex(&mut workspace)?;
+            let finished = work.state(&archive, &workspace).map_err(context)?;
+            let expected = match operation {
+                "edit" => ("new", vec!["old"], Some("Old")),
+                "joined" => ("new", vec![], Some("Old")),
+                "create" => ("old", vec![], Some("Old")),
+                "rename" => ("old", vec![], Some("New")),
+                _ => ("old", vec![], None),
+            };
+            let expected = (
+                expected.0.to_owned(),
+                expected.1.into_iter().map(str::to_owned).collect(),
+                expected.2.map(str::to_owned),
+            );
+            if finished != expected {
+                return Err(context(format!("a retry left {finished:?}").into()).into());
+            }
+        }
+    }
+    println!(
+        "{kills} kills at every step of a user.json edit and of a collection's creation, edit, \
+         and deletion: one complete record stayed, a replaced record was kept once or joined, \
+         and every retry finished"
+    );
+    Ok(())
+}
+
 fn scan(counts: &[usize]) -> Result {
     if cfg!(debug_assertions) {
         eprintln!("debug build, so timings are not representative");
@@ -418,6 +665,21 @@ fn scan(counts: &[usize]) -> Result {
                 &[],
                 &mut workspace,
             )?)?;
+            if number % 10 == 0 {
+                indexed(archive.edit_user_work(
+                    item.id(),
+                    Timestamp::now(),
+                    &mut workspace,
+                    |work| {
+                        work.notes = format!("Notes on item {number}");
+                        work.set_tags(["scan".to_owned()]);
+                    },
+                )?)?;
+            }
+            if number % 100 == 0 {
+                let collection = Collection::new(format!("Collection {number}"), vec![item.id()]);
+                indexed(archive.create_collection(&collection, &mut workspace)?)?;
+            }
         }
 
         let idle = bytes_read()?;
@@ -436,7 +698,11 @@ fn scan(counts: &[usize]) -> Result {
         let reindex = start.elapsed();
 
         let catalog = archive.catalog();
-        if catalog.items.len() != count || !catalog.problems.is_empty() {
+        if catalog.items.len() != count
+            || catalog.user_work.len() != count.div_ceil(10)
+            || catalog.collections.len() != count.div_ceil(100)
+            || !catalog.problems.is_empty()
+        {
             return Err("the scan did not find every item".into());
         }
         let records = record_bytes(&archive)?;
@@ -454,7 +720,8 @@ fn scan(counts: &[usize]) -> Result {
     Ok(())
 }
 
-/// Sizes of the files one scan reads. It checks `archive.json` before and after.
+/// Sizes of the files one scan reads, `user.json` and collections included. It checks
+/// `archive.json` before and after.
 fn record_bytes(archive: &Archive) -> Result<u64> {
     let size = |path: &str| Ok::<_, Box<dyn Error>>(fs::metadata(archive.root().join(path))?.len());
     let mut total = 2 * size("archive.json")?;
@@ -463,6 +730,12 @@ fn record_bytes(archive: &Archive) -> Result<u64> {
     }
     for item in archive.catalog().items.values() {
         total += size(&format!("{}/item.json", item.folder))?;
+    }
+    for id in archive.catalog().user_work.keys() {
+        total += size(&format!("{}/user.json", archive.catalog().items[id].folder))?;
+    }
+    for id in archive.catalog().collections.keys() {
+        total += size(&format!("collections/{id}.json"))?;
     }
     Ok(total)
 }

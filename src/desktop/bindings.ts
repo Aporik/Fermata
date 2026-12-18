@@ -30,6 +30,29 @@ export const commands = {
 	searchLibrary: (query: LibraryQuery) => __TAURI_INVOKE<LibraryResults>("search_library", { query }),
 	/**  Opens the item folder in the file manager. */
 	revealItem: (item: ItemId) => __TAURI_INVOKE<null>("reveal_item", { item }),
+	/**  The item's notes, tags, favorite mark, and clips. */
+	itemUserWork: (item: ItemId) => __TAURI_INVOKE<UserWorkDto>("item_user_work", { item }),
+	/**  Replaces the item's notes and returns its user work as saved. */
+	setItemNotes: (item: ItemId, notes: string) => __TAURI_INVOKE<UserWorkDto>("set_item_notes", { item, notes }),
+	/**  Replaces the item's tags, keeping each once, trimmed, in the given order. */
+	setItemTags: (item: ItemId, tags: string[]) => __TAURI_INVOKE<UserWorkDto>("set_item_tags", { item, tags }),
+	/**  Marks the item a favorite, or clears the mark. */
+	setItemFavorite: (item: ItemId, favorite: boolean) => __TAURI_INVOKE<UserWorkDto>("set_item_favorite", { item, favorite }),
+	/**
+	 *  Adds a clip, or replaces the one with the same ID. A clip that is new or moves to another
+	 *  version must name a version the item lists.
+	 */
+	saveItemClip: (item: ItemId, clip: ClipInput) => __TAURI_INVOKE<UserWorkDto>("save_item_clip", { item, clip }),
+	/**  Deletes a clip. One already gone is not an error. */
+	deleteItemClip: (item: ItemId, clip: ClipId) => __TAURI_INVOKE<UserWorkDto>("delete_item_clip", { item, clip }),
+	/**  Every collection, sorted by name. */
+	listCollections: () => __TAURI_INVOKE<CollectionDto[]>("list_collections"),
+	/**  Saves a new collection. Each item may appear once. */
+	createCollection: (name: string, items: ItemId[]) => __TAURI_INVOKE<CollectionDto>("create_collection", { name, items }),
+	/**  Replaces a collection's name and items, in order. Each item may appear once. */
+	updateCollection: (collection: CollectionId, name: string, items: ItemId[]) => __TAURI_INVOKE<CollectionDto>("update_collection", { collection, name, items }),
+	/**  Deletes a collection, as the person asks. Its items stay. */
+	deleteCollection: (collection: CollectionId) => __TAURI_INVOKE<null>("delete_collection", { collection }),
 	listChannels: () => __TAURI_INVOKE<ChannelSummary[]>("list_channels"),
 	getChannel: (id: ChannelId) => __TAURI_INVOKE<ChannelDetail>("get_channel", { id }),
 	/**  New items across channels, newest first. */
@@ -289,6 +312,39 @@ export type ChannelSummary = {
 	savedCount: number,
 };
 
+export type ClipDto = {
+	id: ClipId,
+	name: string,
+	/**  The version the clip was made on. */
+	version: VersionId,
+	/**
+	 *  Seconds on the item's clock: broadcast time on a live item, otherwise the time of
+	 *  `version`.
+	 */
+	start: number | null,
+	end: number | null,
+};
+
+export type ClipId = string;
+
+/**  A clip to save. Without `id`, a new clip. */
+export type ClipInput = {
+	id: ClipId | null,
+	name: string,
+	version: VersionId,
+	start: number | null,
+	end: number | null,
+};
+
+export type CollectionDto = {
+	id: CollectionId,
+	name: string,
+	/**  In the person's order. May name an item the Archive no longer holds. */
+	items: ItemId[],
+};
+
+export type CollectionId = string;
+
 export type ConditionDto = {
 	/**  `null` takes every linked YouTube channel, including ones linked later. */
 	sources: SourceId[] | null,
@@ -451,8 +507,8 @@ export type LibraryItem = {
 
 export type LibraryQuery = {
 	/**
-	 *  Words that must each appear in the title or the channel name, ignoring case, width, and
-	 *  kana script. Text equal to a YouTube video ID also finds that item. Blank matches every
+	 *  Words that must each appear in the title, the channel name, or one of the item's tags,
+	 *  ignoring case, width, and kana script. Text equal to a YouTube video ID also finds that item. Blank matches every
 	 *  item.
 	 */
 	text: string,
@@ -461,8 +517,8 @@ export type LibraryQuery = {
 
 export type LibraryResults = {
 	/**
-	 *  Items whose titles match come first, then items matched through their channel name. Each
-	 *  group lists channels by name and items newest first. At most [`LIMIT`].
+	 *  Items whose titles match come first, then items matched through their channel name or
+	 *  tags. Each group lists channels by name and items newest first. At most [`LIMIT`].
 	 */
 	items: LibraryItem[],
 	/**  Matches of the text under each filter, before the limit. */
@@ -717,6 +773,17 @@ export type UpdateFailure =
 "version" | 
 /**  A file in Fermata's tools folder could not be written. */
 "storage";
+
+/**  An item's notes, tags, favorite mark, and clips. Empty before the person's first edit. */
+export type UserWorkDto = {
+	/**  Plain text. */
+	notes: string,
+	/**  In the person's order. */
+	tags: string[],
+	favorite: boolean,
+	/**  In the order they were made. */
+	clips: ClipDto[],
+};
 
 /**  Whether a batch imports an entry. It imports `Ready` and `Attach` entries only. */
 export type Verdict = { kind: "ready" } | 
