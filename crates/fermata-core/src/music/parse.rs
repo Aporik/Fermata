@@ -189,6 +189,32 @@ pub fn parse(text: &str, stamps: &[Stamp], kind: SourceKind) -> Vec<Entry> {
     out
 }
 
+/// Every time written in the text, as a UTF-16 range with its seconds.
+pub(crate) fn times(text: &str) -> Vec<(usize, usize, u32)> {
+    let mut found = Vec::new();
+    let mut offset = 0;
+    for line in text.split('\n') {
+        let chars: Vec<char> = line.chars().collect();
+        let mut units = vec![0];
+        for c in &chars {
+            units.push(units.last().copied().unwrap_or(0) + c.len_utf16());
+        }
+        for token in tokens(&chars) {
+            let colon = |c: char| matches!(c, ':' | '：');
+            let (mut start, mut end) = (token.start, token.end);
+            while start < end && colon(chars[start]) {
+                start += 1;
+            }
+            while end > start && colon(chars[end - 1]) {
+                end -= 1;
+            }
+            found.push((offset + units[start], offset + units[end], token.seconds));
+        }
+        offset += units[chars.len()] + 1;
+    }
+    found
+}
+
 fn strip_stamps(text: &str, stamps: &[Stamp]) -> String {
     let mut offsets = Vec::new();
     let mut at = 0;

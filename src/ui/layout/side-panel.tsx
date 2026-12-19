@@ -53,6 +53,15 @@ export function SidePanelTab(props: {
 }
 
 /** Floating buttons at the bottom of a tab, which work on its content. */
-export function SidePanelActions(props: { children: JSX.Element }) {
-  return <div class={styles.actions}>{props.children}</div>;
+export function SidePanelActions(props: {
+  /** Spans the panel, for a field beside the buttons. */
+  wide?: boolean;
+  ref?: (element: HTMLDivElement) => void;
+  children: JSX.Element;
+}) {
+  return (
+    <div ref={props.ref} class={styles.actions} data-wide={props.wide ? "" : undefined}>
+      {props.children}
+    </div>
+  );
 }

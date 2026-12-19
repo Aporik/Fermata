@@ -166,7 +166,7 @@ fn a_schema_7_workspace_reads_its_jobs_as_starting_anonymous() {
     let old = Connection::open(&path).unwrap();
     old.execute_batch(
         "UPDATE jobs SET record = json_remove(record, '$.context', '$.sign_in');
-         DROP TABLE setlist_checks; DROP TABLE broadcast_times; DROP TABLE music; DROP TABLE post_sources; DROP TABLE post_image_jobs;
+         DROP TABLE setlist_lines; DROP TABLE setlist_checks; DROP TABLE broadcast_times; DROP TABLE music; DROP TABLE post_sources; DROP TABLE post_image_jobs;
          DROP TABLE posts; DROP TABLE playlists; DROP TABLE user_work;
          DROP TABLE collections;
          DROP TABLE positions;
@@ -210,7 +210,7 @@ fn a_schema_8_workspace_gains_user_work_and_collections_at_the_next_rebuild() {
     drop(workspace);
     let old = Connection::open(&path).unwrap();
     old.execute_batch(
-        "DROP TABLE setlist_checks; DROP TABLE broadcast_times; DROP TABLE music; DROP TABLE post_sources; DROP TABLE post_image_jobs;
+        "DROP TABLE setlist_lines; DROP TABLE setlist_checks; DROP TABLE broadcast_times; DROP TABLE music; DROP TABLE post_sources; DROP TABLE post_image_jobs;
          DROP TABLE posts; DROP TABLE playlists; DROP TABLE user_work; DROP TABLE collections; DROP TABLE positions;
          DROP TABLE loudness; PRAGMA user_version = 8;",
     )
@@ -253,7 +253,7 @@ fn schema_10_adds_records_on_rebuild_without_reopening_the_archive() {
     let _ = a.save_playlist(&list, &mut w).unwrap();
     w.set_setting("theme", "dark").unwrap();
     w.db.execute_batch(
-        "DROP TABLE setlist_checks; DROP TABLE broadcast_times; DROP TABLE music; DROP TABLE post_sources; DROP TABLE post_image_jobs; DROP TABLE posts; DROP TABLE playlists; PRAGMA user_version=10;",
+        "DROP TABLE setlist_lines; DROP TABLE setlist_checks; DROP TABLE broadcast_times; DROP TABLE music; DROP TABLE post_sources; DROP TABLE post_image_jobs; DROP TABLE posts; DROP TABLE playlists; PRAGMA user_version=10;",
     )
     .unwrap();
     drop(w);
@@ -287,7 +287,7 @@ fn schema_11_migrates_to_schema_12_and_post_state_survives_rebuild() {
     let _ = a.create_channel(&c, &mut w).unwrap();
     w.set_setting("theme", "dark").unwrap();
     w.db.execute_batch(
-        "DROP TABLE setlist_checks; DROP TABLE broadcast_times; DROP TABLE music; DROP TABLE post_sources; DROP TABLE post_image_jobs; PRAGMA user_version=11;",
+        "DROP TABLE setlist_lines; DROP TABLE setlist_checks; DROP TABLE broadcast_times; DROP TABLE music; DROP TABLE post_sources; DROP TABLE post_image_jobs; PRAGMA user_version=11;",
     )
     .unwrap();
     drop(w);
@@ -336,7 +336,7 @@ fn schema_12_keeps_settings_and_gains_music_on_rebuild() {
     let song = UserSong::new("First".into(), "Artist".into(), now);
     let _ = a.create_user_song(&song, &mut w).unwrap();
     w.set_setting("theme", "dark").unwrap();
-    w.db.execute_batch("DROP TABLE setlist_checks; DROP TABLE broadcast_times; DROP TABLE music; PRAGMA user_version=12;")
+    w.db.execute_batch("DROP TABLE setlist_lines; DROP TABLE setlist_checks; DROP TABLE broadcast_times; DROP TABLE music; PRAGMA user_version=12;")
         .unwrap();
     drop(w);
     let mut w = Workspace::open(&path).unwrap();
@@ -388,7 +388,7 @@ fn schema_13_gains_broadcast_times_that_outrank_the_feed_and_survive_a_rebuild()
         .unwrap();
     }
     w.db.execute_batch(
-        "DROP TABLE setlist_checks; DROP TABLE broadcast_times; PRAGMA user_version=13;",
+        "DROP TABLE setlist_lines; DROP TABLE setlist_checks; DROP TABLE broadcast_times; PRAGMA user_version=13;",
     )
     .unwrap();
     drop(w);
@@ -429,10 +429,26 @@ fn schema_14_gains_setlist_checks_and_keeps_settings() {
     let path = dir.path().join("workspace.db");
     let mut w = Workspace::open(&path).unwrap();
     w.set_setting("theme", "dark").unwrap();
-    w.db.execute_batch("DROP TABLE setlist_checks; PRAGMA user_version=14;")
-        .unwrap();
+    w.db.execute_batch(
+        "DROP TABLE setlist_lines; DROP TABLE setlist_checks; PRAGMA user_version=14;",
+    )
+    .unwrap();
     drop(w);
     let w = Workspace::open(&path).unwrap();
     assert!(w.setlist_checks().unwrap().is_empty());
+    assert_eq!(w.setting("theme").unwrap().as_deref(), Some("dark"));
+}
+
+#[test]
+fn schema_15_gains_song_lines_and_keeps_setlist_checks() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.db");
+    let mut w = Workspace::open(&path).unwrap();
+    w.set_setting("theme", "dark").unwrap();
+    w.db.execute_batch("DROP TABLE setlist_lines; PRAGMA user_version=15;")
+        .unwrap();
+    drop(w);
+    let w = Workspace::open(&path).unwrap();
+    assert!(w.song_lines().unwrap().is_empty());
     assert_eq!(w.setting("theme").unwrap().as_deref(), Some("dark"));
 }

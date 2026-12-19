@@ -28,6 +28,8 @@ export function Combobox(props: {
   onSelect: (value: string) => void;
   createLabel: string;
   onCreate: () => void;
+  /** The options already match the query, as found elsewhere, so none is filtered out. */
+  matched?: boolean;
   /** Leaves the look of the input to its container. */
   bare?: boolean;
   side?: "top" | "bottom";
@@ -47,7 +49,7 @@ export function Combobox(props: {
         else if (value) props.onSelect(value);
       }}
       filter={(item, query) =>
-        item.value === create || normalize(item.label).startsWith(normalize(query))
+        item.value === create || props.matched || normalize(item.label).startsWith(normalize(query))
       }
       autoHighlight
     >

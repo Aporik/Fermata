@@ -30,10 +30,12 @@ import { exportClip } from "./clips/export";
 import { MultiviewMenuItem } from "./multiview/menu-item";
 import { Player, type PlayerControls } from "./player";
 import { chatMap, liveProgram } from "./program";
+import { SetlistTab } from "./setlists/setlist-tab";
+import { createSetlists } from "./setlists/setlists";
 import type { PlayerSource } from "./source";
 import styles from "./player-screen.module.css";
 
-type PanelTab = "chat" | "clips" | "notes";
+type PanelTab = "chat" | "setlist" | "clips" | "notes";
 
 /** The panel tab last chosen, kept from one item to the next while the item has it. */
 const [chosenTab, setChosenTab] = createSignal<PanelTab>();
@@ -42,7 +44,13 @@ const [chosenTab, setChosenTab] = createSignal<PanelTab>();
  * The watch page of one item, which plays its representative version, or a live item's bar of
  * broadcast time across its versions.
  */
-export function PlayerScreen(props: { item: ItemId; source: PlayerSource; organizer: Organizer }) {
+export function PlayerScreen(props: {
+  item: ItemId;
+  /** Where playback starts in the item's clock, in place of where it was left. */
+  start?: number;
+  source: PlayerSource;
+  organizer: Organizer;
+}) {
   const playable = createMemo(() => props.source.playable(props.item));
   const seekable = createMemo(() => playable().seekable);
   const program = createMemo(() => {
@@ -56,6 +64,7 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource; organi
     const live = program();
     return live ? chatMap(live) : undefined;
   });
+  const [duration, setDuration] = createSignal(0);
   const [gain, setGain] = createSignal(1);
   /** Another version that plays alone, in its own seconds, where a clip lies outside the page's. */
   const [alone, setAlone] = createSignal<{ version: VersionId; start: number }>();
@@ -170,14 +179,18 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource; organi
     version: playable().version,
     source: props.source.chat,
   }));
+  const setlists = createSetlists({ item: () => props.item, source: props.source.setlists });
   const clips = () => work.work()?.clips ?? [];
   const tabs = createMemo(() => [
     ...(chat() ? [{ value: "chat", label: "채팅" } as const] : []),
+    ...(setlists.visible() ? [{ value: "setlist", label: "세트리스트" } as const] : []),
     { value: "clips", label: "클립" } as const,
     { value: "notes", label: "메모" } as const,
   ]);
   const tab = createMemo(
-    () => tabs().find(({ value }) => value === chosenTab())?.value ?? (chat() ? "chat" : "notes"),
+    () =>
+      tabs().find(({ value }) => value === chosenTab())?.value ??
+      (chat() ? "chat" : setlists.visible() ? "setlist" : "notes"),
   );
 
   return (
@@ -216,7 +229,9 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource; organi
                   <Player
                     src={props.source.mediaUrl(props.item, alone()?.version ?? playable().version)}
                     program={alone() ? undefined : program()}
-                    start={alone()?.start ?? back() ?? playable().resume ?? undefined}
+                    start={
+                      alone()?.start ?? back() ?? props.start ?? playable().resume ?? undefined
+                    }
                     gain={gain()}
                     onError={() => setProblem("이 파일을 앱에서 재생할 수 없어요.")}
                     onScreenshot={
@@ -225,6 +240,7 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource; organi
                         : undefined
                     }
                     onPosition={moved}
+                    onLength={setDuration}
                     onControls={setControls}
                   />
                 </Show>
@@ -327,6 +343,15 @@ export function PlayerScreen(props: { item: ItemId; source: PlayerSource; organi
                         onEmpty={closeChat}
                       />
                     )}
+                  </Show>
+                  <Show when={setlists.visible()}>
+                    <SidePanelTab value="setlist">
+                      <SetlistTab
+                        setlists={setlists}
+                        playback={{ position, duration, seek: seekItem }}
+                        onSearch={(text) => (location.hash = `songs/${encodeURIComponent(text)}`)}
+                      />
+                    </SidePanelTab>
                   </Show>
                   <SidePanelTab value="clips">
                     <Show

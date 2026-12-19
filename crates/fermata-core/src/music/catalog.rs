@@ -79,6 +79,14 @@ pub trait Catalog {
     fn artists(&self, key: &str) -> rusqlite::Result<BTreeSet<Uuid>>;
     /// The length of a studio recording of the Work in milliseconds.
     fn work_length(&self, work: Uuid) -> rusqlite::Result<Option<u32>>;
+    /// Up to `limit` recordings under title keys that start with `prefix`, or equal it when
+    /// `exact`, each with the key that found it, in key order.
+    fn prefix(
+        &self,
+        prefix: &str,
+        exact: bool,
+        limit: usize,
+    ) -> rusqlite::Result<Vec<(String, Hit)>>;
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -221,6 +229,38 @@ impl Catalog for Installed {
         }
         Ok(None)
     }
+
+    fn prefix(
+        &self,
+        prefix: &str,
+        exact: bool,
+        limit: usize,
+    ) -> rusqlite::Result<Vec<(String, Hit)>> {
+        let end = if exact {
+            format!("{prefix}\0")
+        } else {
+            format!("{prefix}\u{10ffff}")
+        };
+        let rows: Vec<(String, i64, i64)> = self
+            .db
+            .prepare_cached(
+                "SELECT key, recording_id, min(basis) FROM title_key WHERE key >= ?1 AND key < ?2
+                 GROUP BY key, recording_id ORDER BY key, recording_id LIMIT ?3",
+            )?
+            .query_map(
+                rusqlite::params![prefix, end, i64::try_from(limit).unwrap_or(i64::MAX)],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut seen = HashSet::new();
+        let mut hits = Vec::new();
+        for (key, id, b) in rows {
+            if seen.insert(id) {
+                hits.push((key, self.recording(id, basis(b))?));
+            }
+        }
+        Ok(hits)
+    }
 }
 
 /// An in-memory layer with its own key index.
@@ -268,6 +308,35 @@ impl Memory {
 
     fn artists(&self, key: &str) -> BTreeSet<Uuid> {
         self.artists.get(key).cloned().unwrap_or_default()
+    }
+
+    fn prefix(&self, prefix: &str, exact: bool, limit: usize) -> Vec<(String, Hit)> {
+        let mut keys: Vec<&String> = (self.titles.keys())
+            .filter(|key| {
+                if exact {
+                    *key == prefix
+                } else {
+                    key.starts_with(prefix)
+                }
+            })
+            .collect();
+        keys.sort();
+        let mut seen = HashSet::new();
+        let mut hits = Vec::new();
+        for key in keys {
+            for &(i, basis) in &self.titles[key] {
+                if hits.len() < limit && seen.insert(i) {
+                    hits.push((
+                        key.clone(),
+                        Hit {
+                            recording: self.recordings[i].clone(),
+                            basis,
+                        },
+                    ));
+                }
+            }
+        }
+        hits
     }
 }
 
@@ -337,6 +406,15 @@ impl Catalog for Cached {
         Ok(self.0.artists(key))
     }
 
+    fn prefix(
+        &self,
+        prefix: &str,
+        exact: bool,
+        limit: usize,
+    ) -> rusqlite::Result<Vec<(String, Hit)>> {
+        Ok(self.0.prefix(prefix, exact, limit))
+    }
+
     fn work_length(&self, work: Uuid) -> rusqlite::Result<Option<u32>> {
         // Like the installed query: non-live links with a studio name, originals before covers.
         Ok(self
@@ -355,7 +433,7 @@ impl Catalog for Cached {
 
 /// Songs the person added. Their artists have no MBID, so a name key stands in for one.
 #[derive(Default)]
-pub struct UserSongs(Memory);
+pub struct UserSongs(Memory, String);
 
 fn user_artist(key: &str) -> Uuid {
     let digest = Sha256::digest(format!("fermata user artist\u{1f}{key}"));
@@ -367,7 +445,12 @@ fn user_artist(key: &str) -> Uuid {
 impl UserSongs {
     pub fn new<'a>(songs: impl IntoIterator<Item = &'a UserSong>) -> Self {
         let mut memory = Memory::default();
+        let mut stamp = Sha256::new();
         for song in songs {
+            for field in [song.id().to_string().as_str(), &song.title, &song.artist] {
+                stamp.update((field.len() as u64).to_be_bytes());
+                stamp.update(field.as_bytes());
+            }
             let index = memory.recordings.len();
             memory.title(&song.title, index, Basis::Name);
             let mut artists = Vec::new();
@@ -386,7 +469,12 @@ impl UserSongs {
                 works: Vec::new(),
             });
         }
-        Self(memory)
+        Self(memory, format!("{:x}", stamp.finalize()))
+    }
+
+    /// Changes with the songs and their names.
+    pub fn stamp(&self) -> &str {
+        &self.1
     }
 }
 
@@ -401,6 +489,15 @@ impl Catalog for UserSongs {
 
     fn work_length(&self, _: Uuid) -> rusqlite::Result<Option<u32>> {
         Ok(None)
+    }
+
+    fn prefix(
+        &self,
+        prefix: &str,
+        exact: bool,
+        limit: usize,
+    ) -> rusqlite::Result<Vec<(String, Hit)>> {
+        Ok(self.0.prefix(prefix, exact, limit))
     }
 }
 
@@ -437,5 +534,24 @@ impl Catalog for Layers<'_> {
             }
         }
         Ok(None)
+    }
+
+    fn prefix(
+        &self,
+        prefix: &str,
+        exact: bool,
+        limit: usize,
+    ) -> rusqlite::Result<Vec<(String, Hit)>> {
+        let mut hits: Vec<(String, Hit)> = Vec::new();
+        for layer in &self.0 {
+            for (key, hit) in layer.prefix(prefix, exact, limit)? {
+                if !hits.iter().any(|(_, h)| {
+                    h.recording.mbid == hit.recording.mbid && h.recording.user == hit.recording.user
+                }) {
+                    hits.push((key, hit));
+                }
+            }
+        }
+        Ok(hits)
     }
 }

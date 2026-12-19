@@ -60,7 +60,7 @@ type Route =
   | { kind: "channel"; id: ChannelId }
   | { kind: "feed" }
   | { kind: "import" }
-  | { kind: "library" }
+  | { kind: "library"; songs?: string }
   | { kind: "favorites" }
   | { kind: "collections" }
   | { kind: "collection"; id: CollectionId }
@@ -68,13 +68,15 @@ type Route =
   | { kind: "playlist"; id: PlaylistId }
   | { kind: "settings" }
   | { kind: "account" }
-  | { kind: "play"; item: ItemId }
+  | { kind: "play"; item: ItemId; start?: number }
   | { kind: "multiview" };
 function routeFromHash(initial?: ChannelId): Route {
   const hash = location.hash;
   if (hash === "#feed") return { kind: "feed" };
   if (hash === "#import") return { kind: "import" };
   if (hash === "#library") return { kind: "library" };
+  const songs = hash.match(/^#songs\/(.*)$/)?.[1];
+  if (songs !== undefined) return { kind: "library", songs: decodeURIComponent(songs) };
   if (hash === "#favorites") return { kind: "favorites" };
   if (hash === "#collections") return { kind: "collections" };
   const collection = hash.match(/^#collection\/([\w-]+)$/)?.[1];
@@ -85,8 +87,13 @@ function routeFromHash(initial?: ChannelId): Route {
   if (hash === "#settings") return { kind: "settings" };
   if (hash === "#account") return { kind: "account" };
   if (hash === "#multiview") return { kind: "multiview" };
-  const play = hash.match(/^#play\/([\w-]+)$/)?.[1];
-  if (play) return { kind: "play", item: play as ItemId };
+  const play = hash.match(/^#play\/([\w-]+)(?:@(\d+(?:\.\d+)?))?$/);
+  if (play?.[1])
+    return {
+      kind: "play",
+      item: play[1] as ItemId,
+      start: play[2] === undefined ? undefined : Number(play[2]),
+    };
   const id = hash ? hash.match(/^#channel\/([\w-]+)$/)?.[1] : initial;
   return id ? { kind: "channel", id } : { kind: "channels" };
 }
@@ -150,6 +157,14 @@ export function ChannelsApp(props: {
   const playing = createMemo(() => {
     const page = route();
     return page.kind === "play" ? page.item : undefined;
+  });
+  const playStart = createMemo(() => {
+    const page = route();
+    return page.kind === "play" ? page.start : undefined;
+  });
+  const songSearch = createMemo(() => {
+    const page = route();
+    return page.kind === "library" ? page.songs : undefined;
   });
   const list = createMemo(() => props.channels.list());
   const detail = createMemo(() => {
@@ -393,14 +408,19 @@ export function ChannelsApp(props: {
         </Show>
         <Show when={playing()} keyed>
           {(item) => (
-            <PlayerScreen item={item} source={props.channels.player} organizer={organizer} />
+            <PlayerScreen
+              item={item}
+              start={playStart()}
+              source={props.channels.player}
+              organizer={organizer}
+            />
           )}
         </Show>
         <Show when={route().kind === "multiview"}>
           <MultiviewScreen source={props.channels.player} library={props.library} />
         </Show>
         <Show when={route().kind === "library"}>
-          <LibraryScreen source={props.library} />
+          <LibraryScreen source={props.library} songs={songSearch()} />
         </Show>
         <Show when={route().kind === "favorites"}>
           <FavoritesScreen organizer={organizer} library={props.library} />

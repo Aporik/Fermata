@@ -95,6 +95,22 @@ export const commands = {
 	 *  watch page lacks it.
 	 */
 	placeClip: (item: ItemId, clip: ClipId) => __TAURI_INVOKE<ClipPlace>("place_clip", { item, clip }),
+	/**  The item's setlist: its candidates, the one shown and its rows. */
+	itemSetlist: (item: ItemId) => __TAURI_INVOKE<View_Serialize>("item_setlist", { item }),
+	/**
+	 *  Applies one edit made on `revision` and returns the setlist as saved. Fails with `changed`
+	 *  when the setlist changed meanwhile.
+	 */
+	editSetlist: (item: ItemId, revision: number, change: Edit_Deserialize) => __TAURI_INVOKE<View_Serialize>("edit_setlist", { item, revision, change }),
+	/**  Up to eight local songs whose titles start like `query`. */
+	suggestSongs: (query: string) => __TAURI_INVOKE<SongLink_Serialize[]>("suggest_songs", { query }),
+	/**  Saves a song the person names, and returns its link. */
+	createSong: (title: string, artist: string) => __TAURI_INVOKE<SongLink_Serialize>("create_song", { title, artist }),
+	/**
+	 *  Song lines of shown setlists whose text, titles or artists hold every word. Reads only the
+	 *  Workspace and the song catalog.
+	 */
+	searchSongLines: (text: string) => __TAURI_INVOKE<SongResults>("search_song_lines", { text }),
 	/**  Asks for a folder to export into. `None` when the person closes the dialog. */
 	pickExportFolder: (from: string | null) => __TAURI_INVOKE<string | null>("pick_export_folder", { from }),
 	/**
@@ -295,6 +311,10 @@ export type AttachmentKind =
 /**  One served chat action per line, as yt-dlp writes `live_chat.json`. */
 "live_chat" | "annotations";
 
+export type AuthoredListId = string;
+
+export type AuthoredRowId = string;
+
 export type BarDto = {
 	/**  The broadcast's length, as far as its versions are placed. */
 	end: number | null,
@@ -333,6 +353,36 @@ export type BatchDto_Serialize = {
 };
 
 export type BatchId = number;
+
+export type Candidate = {
+	choice: Choice,
+	label: Label,
+	/**  Shared by every revision of one collected source, so a changed text can be recognized. */
+	source: string,
+	/**  As collected, or an authored list written out one row per line. */
+	text: string,
+	times: TextTime[],
+	/**  Rows of an authored list. */
+	rows: number,
+};
+
+export type Change = Change_Serialize | Change_Deserialize;
+
+export type Change_Deserialize = {
+	start: Start | null,
+	nonSong: boolean | null,
+	/**  Empty unlinks. */
+	links: SongLink_Deserialize[] | null,
+	removed: boolean | null,
+};
+
+export type Change_Serialize = {
+	start: Start | null,
+	nonSong: boolean | null,
+	/**  Empty unlinks. */
+	links: SongLink_Serialize[] | null,
+	removed: boolean | null,
+};
 
 export type ChannelDetail = {
 	id: ChannelId,
@@ -480,6 +530,8 @@ export type ChatWindow = {
 	messages: ChatMessage[],
 };
 
+export type Choice = ({ snapshot: string }) & { authored?: never } | ({ authored: AuthoredListId }) & { snapshot?: never };
+
 export type ChoiceDto = {
 	text: string,
 	/**  The image of an image poll, `null` until saved. */
@@ -588,6 +640,33 @@ export type DownloadStatusDto =
 { state: "retrying"; reason: FailureReason; detail: string; at: string | null } | { state: "preparing" } | { state: "downloading"; part: PartDto; received: number; size: number | null } | { state: "processing" } | { state: "publishing" } | 
 /**  The new version joined the item, and its chat replay comes next. */
 { state: "mediaSaved" } | { state: "done" } | { state: "cancelled" } | { state: "failed"; reason: FailureReason; detail: string };
+
+/**  The edits the watch panel makes. Each applies to the latest record. */
+export type Edit = Edit_Serialize | Edit_Deserialize;
+
+/**  The edits the watch panel makes. Each applies to the latest record. */
+export type Edit_Deserialize = ({ kind: "choose"; choice: Choice }) & { change?: never; from?: never; row?: never } | 
+/**  Hides a collected text for good, or removes an authored list. */
+({ kind: "delete"; choice: Choice }) & { change?: never; from?: never; row?: never } | ({ kind: "change"; row: RowKey; change: Change_Deserialize }) & { choice?: never; from?: never } | 
+/**
+ *  Adds to the shown authored list. Any other shown list is copied first. Without `from`,
+ *  starts a new list.
+ */
+({ kind: "add"; from: Choice | null; row: NewRow_Deserialize }) & { change?: never; choice?: never } | 
+/**  Leaves editing, dropping the shown authored list once it is empty. */
+({ kind: "done" }) & { change?: never; choice?: never; from?: never; row?: never };
+
+/**  The edits the watch panel makes. Each applies to the latest record. */
+export type Edit_Serialize = ({ kind: "choose"; choice: Choice }) & { change?: never; from?: never; row?: never } | 
+/**  Hides a collected text for good, or removes an authored list. */
+({ kind: "delete"; choice: Choice }) & { change?: never; from?: never; row?: never } | ({ kind: "change"; row: RowKey; change: Change_Serialize }) & { choice?: never; from?: never } | 
+/**
+ *  Adds to the shown authored list. Any other shown list is copied first. Without `from`,
+ *  starts a new list.
+ */
+({ kind: "add"; from: Choice | null; row: NewRow_Serialize }) & { change?: never; choice?: never } | 
+/**  Leaves editing, dropping the shown authored list once it is empty. */
+({ kind: "done" }) & { change?: never; choice?: never; from?: never; row?: never };
 
 /**  Names an entry within one plan. Moving the entry keeps it. */
 export type EntryId = number;
@@ -705,6 +784,8 @@ export type ImportedItem = {
 export type ItemId = string;
 
 export type KindDto = "videos" | "shorts" | "live" | "posts";
+
+export type Label = { kind: "comment"; author: string | null } | { kind: "chapters" } | { kind: "authored" };
 
 export type Leftover = {
 	/**  The file or folder name in `staging/`. */
@@ -850,6 +931,26 @@ export type MediaState = "metadataOnly" |
 export type Miss = 
 /**  Its wait ran out before it aired. */
 "never_aired" | "ended" | "post_live" | "private" | "deleted";
+
+export type NewRow = NewRow_Serialize | NewRow_Deserialize;
+
+export type NewRow_Deserialize = {
+	/**  Seconds on the item's clock. */
+	start: number | null,
+	title: string,
+	artist: string | null,
+	nonSong: boolean,
+	links: SongLink_Deserialize[],
+};
+
+export type NewRow_Serialize = {
+	/**  Seconds on the item's clock. */
+	start: number | null,
+	title: string,
+	artist: string | null,
+	nonSong: boolean,
+	links: SongLink_Serialize[],
+};
 
 /**  How a version was made, as the Archive names it. */
 export type OriginDto = "recording" | "postLive" | "vod" | "excerpt" | "download" | "import";
@@ -1068,6 +1169,50 @@ export type Refusal = {
 	detail: string,
 };
 
+export type Row = Row_Serialize | Row_Deserialize;
+
+/**  One timestamp line of a snapshot, or one authored row. */
+export type RowKey = { kind: "line"; snapshot: string; line: number } | { kind: "authored"; id: AuthoredRowId };
+
+export type RowTime = {
+	/**  As written, in its own clock. */
+	seconds: number | null,
+	/**  On the item's clock, where something places it. */
+	at: number | null,
+};
+
+export type Row_Deserialize = {
+	key: RowKey,
+	start: RowTime | null,
+	/**  The collected time a corrected start replaces. */
+	original: RowTime | null,
+	/**  One per linked song, else the line's own title and artist. */
+	songs: Song[],
+	nonSong: boolean,
+	links: SongLink_Deserialize[],
+	removed: boolean,
+	/**  The source lines, empty for an authored row. */
+	raw: string,
+	/**  The channel's first performance of a song on this line, in broadcast order. */
+	first: boolean,
+};
+
+export type Row_Serialize = {
+	key: RowKey,
+	start: RowTime | null,
+	/**  The collected time a corrected start replaces. */
+	original: RowTime | null,
+	/**  One per linked song, else the line's own title and artist. */
+	songs: Song[],
+	nonSong: boolean,
+	links: SongLink_Serialize[],
+	removed: boolean,
+	/**  The source lines, empty for an authored row. */
+	raw: string,
+	/**  The channel's first performance of a song on this line, in broadcast order. */
+	first: boolean,
+};
+
 export type RuleDto = RuleDto_Serialize | RuleDto_Deserialize;
 
 export type RuleDto_Deserialize = {
@@ -1125,6 +1270,47 @@ export type Sidecar = {
 	kind: AttachmentKind,
 };
 
+export type Song = {
+	title: string,
+	artist: string | null,
+};
+
+export type SongHit = {
+	item: LibraryItem,
+	/**  On the item's clock, where placed. */
+	start: number | null,
+	songs: Song[],
+};
+
+export type SongKind = "work" | "artist_title" | "user";
+
+export type SongLink = SongLink_Serialize | SongLink_Deserialize;
+
+export type SongLink_Deserialize = {
+	kind: SongKind,
+	/**  Work or user UUID, or artist MBID followed by ':' and the normalized base title. */
+	id: string,
+	title: string,
+	artist: string,
+	recording: string | null,
+};
+
+export type SongLink_Serialize = {
+	kind: SongKind,
+	/**  Work or user UUID, or artist MBID followed by ':' and the normalized base title. */
+	id: string,
+	title: string,
+	artist: string,
+	recording?: string | null,
+};
+
+export type SongResults = {
+	/**  Newest broadcast first, then by start. At most [`LIMIT`]. */
+	lines: SongHit[],
+	/**  Total matching lines, before the limit. */
+	count: number,
+};
+
 export type SoundDto = {
 	version: VersionId,
 	/**  Seconds into the version's file at the piece's `start`. */
@@ -1152,10 +1338,24 @@ export type Staging =
 /**  Sorted by name. */
 { kind: "read"; leftovers: Leftover[] } | { kind: "unreadable"; detail: string };
 
+export type Start = 
+/**  Back to the collected time. */
+{ kind: "original" } | 
+/**  Seconds on the item's clock. */
+{ kind: "at"; seconds: number | null };
+
 /**  The channel that receives a group. */
 export type Target = { kind: "existing"; channel: ChannelId } | 
 /**  Creating it starts no subscription, even with a YouTube source. */
 { kind: "new"; name: string; source: SourceId | null } | { kind: "unassigned" };
+
+/**  A time written in a candidate's text, as a half-open range of UTF-16 code units. */
+export type TextTime = {
+	start: number,
+	end: number,
+	/**  On the item's clock, where something places it. */
+	at: number | null,
+};
 
 /**  Ordered from finest to coarsest. */
 export type TimeUnit = "second" | "minute" | "hour" | "day" | "week" | "month" | "year" | "unknown";
@@ -1247,6 +1447,32 @@ export type Verdict = { kind: "ready" } |
 { kind: "alreadyImported"; item: ItemId } | { kind: "unsupported"; reason: Unsupported };
 
 export type VersionId = string;
+
+export type View = View_Serialize | View_Deserialize;
+
+export type View_Deserialize = {
+	/**  The edit revision an edit must name. Zero before the first edit. */
+	revision: number,
+	/**  The effective `singing` tag. */
+	singing: boolean,
+	/**  Collected candidates best first, then authored lists. */
+	candidates: Candidate[],
+	shown: Choice | null,
+	/**  The shown candidate's rows by start, removed ones included. */
+	rows: Row_Deserialize[],
+};
+
+export type View_Serialize = {
+	/**  The edit revision an edit must name. Zero before the first edit. */
+	revision: number,
+	/**  The effective `singing` tag. */
+	singing: boolean,
+	/**  Collected candidates best first, then authored lists. */
+	candidates: Candidate[],
+	shown: Choice | null,
+	/**  The shown candidate's rows by start, removed ones included. */
+	rows: Row_Serialize[],
+};
 
 /**  A channel the account can act as. Its name is shown only in the account screen. */
 export type YoutubeChannelDto = {

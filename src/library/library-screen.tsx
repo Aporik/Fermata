@@ -1,5 +1,15 @@
 import { Tabs, TabsPanel } from "@ui-sdk/solid/tabs";
-import { createMemo, createSignal, Errored, For, Loading, onSettled, Show } from "solid-js";
+import { toast } from "@ui-sdk/solid/toast";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  Errored,
+  For,
+  Loading,
+  onSettled,
+  Show,
+} from "solid-js";
 import type {
   ItemId,
   LibraryFilter,
@@ -7,6 +17,8 @@ import type {
   LibraryPlaylist,
   LibraryPost,
   LibraryResults,
+  SongHit,
+  SongResults,
 } from "../desktop/bindings";
 import { formatPublished } from "../channels/date";
 import { FavoriteMark, OrganizeMenuItems } from "../organize/menu-items";
@@ -27,7 +39,8 @@ import { ResultRow, ResultRowsSkeleton } from "../ui/layout/result-row";
 import type { LibrarySource } from "./source";
 import styles from "./library-screen.module.css";
 
-type SearchTab = "items" | "posts" | "playlists";
+type SearchTab = "items" | "posts" | "playlists" | "songs";
+const searchTabs: SearchTab[] = ["items", "posts", "playlists", "songs"];
 
 const filters: { value: LibraryFilter; label: string }[] = [
   { value: "all", label: "전체" },
@@ -47,13 +60,27 @@ function pollShare(percentage: string | null) {
   return /^\d+(?:\.\d+)?%$/.test(percentage.trim()) ? percentage.trim() : "0%";
 }
 
-export function LibraryScreen(props: { source: LibrarySource }) {
+export function LibraryScreen(props: {
+  source: LibrarySource;
+  /** Searches song lines for this text, as a setlist asks. */
+  songs?: string;
+}) {
   const [draft, setDraft] = createSignal("");
   const [text, setText] = createSignal("");
   const [tab, setTab] = createSignal<SearchTab>("items");
   const [filter, setFilter] = createSignal<LibraryFilter>("all");
   const [problem, setProblem] = createSignal<string>();
   const results = createMemo(() => props.source.search({ text: text(), filter: filter() }));
+  const songs = createMemo(() => props.source.songs(text()));
+  createEffect(
+    () => props.songs,
+    (asked) => {
+      if (asked === undefined) return;
+      setDraft(asked);
+      setText(asked.trim());
+      setTab("songs");
+    },
+  );
   let timer: number | undefined;
   function search(value: string, delay: number) {
     window.clearTimeout(timer);
@@ -73,7 +100,7 @@ export function LibraryScreen(props: { source: LibrarySource }) {
         <div class={styles.bar}>
           <div class={styles.field}>
             <SearchField
-              label="영상, 게시글, 재생목록 찾기"
+              label="영상, 게시글, 재생목록, 노래 찾기"
               value={draft()}
               onInput={(value) => {
                 setDraft(value);
@@ -116,6 +143,7 @@ export function LibraryScreen(props: { source: LibrarySource }) {
           >
             <SearchResults
               results={results()}
+              songs={songs()}
               tab={tab()}
               onTabChange={setTab}
               filter={filter()}
@@ -134,6 +162,7 @@ export function LibraryScreen(props: { source: LibrarySource }) {
 
 function SearchResults(props: {
   results: LibraryResults;
+  songs: SongResults;
   tab: SearchTab;
   onTabChange: (tab: SearchTab) => void;
   filter: LibraryFilter;
@@ -149,7 +178,8 @@ function SearchResults(props: {
     <Tabs
       value={props.tab}
       onValueChange={(next) => {
-        if (next === "items" || next === "posts" || next === "playlists") props.onTabChange(next);
+        const found = searchTabs.find((value) => value === next);
+        if (found) props.onTabChange(found);
       }}
     >
       <div class={styles.tabs}>
@@ -159,6 +189,7 @@ function SearchResults(props: {
             { value: "items", label: "영상", count: itemTotal() },
             { value: "posts", label: "게시글", count: props.results.postCount },
             { value: "playlists", label: "재생목록", count: props.results.playlistCount },
+            { value: "songs", label: "노래", count: props.songs.count },
           ]}
         />
       </div>
@@ -196,6 +227,14 @@ function SearchResults(props: {
           total={props.results.playlistCount}
           query={props.query}
           searched={searched()}
+        />
+      </TabsPanel>
+      <TabsPanel value="songs">
+        <SongResultList
+          songs={props.songs}
+          query={props.query}
+          searched={searched()}
+          thumbnailUrl={props.thumbnailUrl}
         />
       </TabsPanel>
     </Tabs>
@@ -565,6 +604,104 @@ function PlaylistRow(props: { playlist: LibraryPlaylist; query: string }) {
           </p>
         )}
       </Show>
+    </ResultRow>
+  );
+}
+
+function SongResultList(props: {
+  songs: SongResults;
+  query: string;
+  searched: boolean;
+  thumbnailUrl: (item: LibraryItem) => string | undefined;
+}) {
+  return (
+    <Show
+      when={props.songs.lines.length > 0}
+      fallback={
+        <Show
+          when={props.searched}
+          fallback={
+            <Empty icon="music" title="부른 노래를 찾아요">
+              세트리스트의 곡명이나 아티스트로 찾을 수 있어요.
+            </Empty>
+          }
+        >
+          <Empty icon="search" title="찾은 노래가 없어요">
+            다른 말로 찾거나 글자를 줄여 보세요.
+          </Empty>
+        </Show>
+      }
+    >
+      <p class={styles.summary}>
+        노래 {props.songs.count}개
+        <Show when={props.songs.count > props.songs.lines.length}>
+          {" "}
+          · 앞의 {props.songs.lines.length}개만 보여요. 검색어를 더 입력해 보세요.
+        </Show>
+      </p>
+      <ul class={styles.rows}>
+        <For each={props.songs.lines}>
+          {(hit) => <SongRow hit={hit} query={props.query} thumbnailUrl={props.thumbnailUrl} />}
+        </For>
+      </ul>
+    </Show>
+  );
+}
+
+/** `title - artist` of each song. */
+function songText(hit: SongHit) {
+  return hit.songs
+    .map((song) => (song.artist ? `${song.title} - ${song.artist}` : song.title))
+    .join(" / ");
+}
+
+function SongRow(props: {
+  hit: SongHit;
+  query: string;
+  thumbnailUrl: (item: LibraryItem) => string | undefined;
+}) {
+  const item = () => props.hit.item;
+  const status = () => {
+    const media = props.hit.item.media;
+    return media === "metadataOnly" ? undefined : media;
+  };
+  // Plays from the line's start, or where the item was left when the line has none there.
+  const href = () =>
+    item().media === "saved"
+      ? `#play/${item().id}${props.hit.start === null ? "" : `@${props.hit.start}`}`
+      : undefined;
+  return (
+    <ResultRow
+      title={<Marked text={songText(props.hit)} needle={props.query} />}
+      href={href()}
+      image={props.thumbnailUrl(item())}
+      status={status()}
+      badge={
+        props.hit.start === null ? undefined : (
+          <>
+            <Icon name="play" size={13} />
+            {formatClock(props.hit.start)}
+          </>
+        )
+      }
+      menu={() => (
+        <MenuItem
+          icon="copy"
+          onSelect={() => {
+            void navigator.clipboard.writeText(songText(props.hit));
+            toast.success("곡명을 복사했어요.");
+          }}
+        >
+          곡명 복사
+        </MenuItem>
+      )}
+    >
+      <p class={styles.meta}>{item().title}</p>
+      <p class={styles.channel}>
+        <Avatar name={item().channelName} size="sm" />
+        <span>{item().channelName}</span>
+      </p>
+      <p class={styles.meta}>{formatPublished(item().published).label}</p>
     </ResultRow>
   );
 }

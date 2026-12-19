@@ -8,12 +8,14 @@ import type {
   VersionId,
 } from "../desktop/bindings";
 import type { ChatSource } from "./chat/source";
+import type { SetlistSource } from "./setlists/source";
 
 export interface PlayerSource {
   playable(item: ItemId): Promise<Playable>;
   /** Where the webview reads a saved version's file. */
   mediaUrl(item: ItemId, version: VersionId): string;
   chat: ChatSource;
+  setlists: SetlistSource;
   /** Opens the item's representative version in the default player. */
   open(item: ItemId): Promise<void>;
   /** Keeps where playback of the item is, in its clock. */

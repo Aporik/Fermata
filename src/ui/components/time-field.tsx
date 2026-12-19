@@ -10,8 +10,14 @@ export function TimeField(props: {
   value: number;
   max: number;
   onChange: (seconds: number) => void;
-  /** Buttons that set a known time while the field is open. They go to the end of a flex row. */
-  presets?: { icon: IconName; label: string; seconds: () => number }[];
+  /**
+   * Buttons that set a known time while the field is open. They go to the end of a flex row. One
+   * with `select` in place of `seconds` handles the press itself.
+   */
+  presets?: ({ icon: IconName; label: string } & (
+    | { seconds: () => number }
+    | { select: () => void }
+  ))[];
 }) {
   const [draft, setDraft] = createSignal<string>();
   let chip: HTMLButtonElement | undefined;
@@ -84,7 +90,12 @@ export function TimeField(props: {
                   icon={preset.icon}
                   label={preset.label}
                   size="sm"
-                  onClick={() => closeAndReturn(Math.floor(preset.seconds()))}
+                  onClick={() => {
+                    if ("select" in preset) {
+                      closeAndReturn(undefined);
+                      preset.select();
+                    } else closeAndReturn(Math.floor(preset.seconds()));
+                  }}
                 />
               )}
             </For>
