@@ -8,9 +8,11 @@
 //! - `user` kills a writer at each step of a `user.json` edit, with and without keeping the
 //!   replaced record, and of a collection's creation, edit, and deletion, and checks that one
 //!   complete record stays and that a retry finishes.
+//! - `records` checks posts, playlists and music records at every publication step.
 //! - `place` kills a writer at each step of a redownload placed on its item's clock, and checks
 //!   that the item keeps its old record or holds the whole placement, and that a retry finishes.
 
+mod music;
 mod records;
 use std::env::{args, current_exe};
 use std::error::Error;
@@ -47,9 +49,12 @@ fn main() -> Result {
         ["user-write", root, database, operation, step] => {
             user_until_killed(Path::new(root), Path::new(database), operation, step)
         }
-        ["records"] => records::check(),
+        ["records"] => { records::check()?; music::check() },
         ["records-write", root, database, op, step] => {
-            records::writer(Path::new(root), Path::new(database), op, step)
+            record_writer(root, database, records::STEPS, step, |a, w, path| records::save(a, w, path, op))
+        }
+        ["music-write", root, database, op, step] => {
+            record_writer(root, database, music::STEPS, step, |a, w, path| music::save(a, w, path, op))
         }
         ["place"] => place(),
         ["place-write", root, database, _, step] => {
@@ -67,6 +72,23 @@ fn main() -> Result {
                 .into(),
         ),
     }
+}
+
+fn record_writer(
+    root: &str,
+    database: &str,
+    steps: &[Step],
+    step: &str,
+    save: impl FnOnce(&mut Archive, &mut Workspace, &Path) -> Result,
+) -> Result {
+    let mut archive = Archive::open(root)?;
+    let mut workspace = Workspace::open(database)?;
+    let step = steps
+        .iter()
+        .find(|s| format!("{s:?}") == step)
+        .ok_or("unknown step")?;
+    archive.interrupt_at(Some(*step));
+    stop_and_wait(save(&mut archive, &mut workspace, Path::new(database)))
 }
 
 fn indexed(saved: Saved) -> Result {

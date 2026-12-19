@@ -1,3 +1,4 @@
+use super::music::{self, Music, Setlist, SetlistSources};
 use super::{Playlist, PlaylistId, Post, PostId, post};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, DirEntry};
@@ -7,7 +8,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use super::record::{
-    Channel, ChannelId, CollectionId, FolderRecord, Item, ItemId, SourceId, VersionId, parse,
+    Channel, ChannelId, CollectionId, FolderRecord, Item, ItemId, Record, SourceId, VersionId,
+    parse,
 };
 use super::trash::{self, TrashEntry};
 use super::user::{self, Collection, UserWork};
@@ -22,6 +24,7 @@ pub struct Catalog {
     /// The `user.json` of each item in [`Self::items`] that has one.
     pub user_work: BTreeMap<ItemId, UserWork>,
     pub collections: BTreeMap<CollectionId, Collection>,
+    pub music: Music,
     /// Findings of the last scan. A later write does not remove them.
     pub problems: Vec<Problem>,
     /// Discarded versions and the other files in `trash/`, sorted by path.
@@ -143,15 +146,44 @@ struct FoundItem {
     record: Item,
     /// The item folder's file names, listed alongside the record.
     files: io::Result<BTreeSet<String>>,
-    user: Result<Option<UserWork>, ProblemKind>,
+    sidecars: Sidecars,
 }
 
 /// What [`read_items`] reads from an item folder whose record is usable.
 struct ItemFolder {
     record: Item,
     files: io::Result<BTreeSet<String>>,
-    /// `None` without a `user.json`.
-    user: Result<Option<UserWork>, ProblemKind>,
+    sidecars: Sidecars,
+}
+
+#[derive(Default)]
+struct Sidecars {
+    user: Option<UserWork>,
+    sources: Option<SetlistSources>,
+    setlist: Option<Setlist>,
+    problems: Vec<Problem>,
+}
+
+impl Sidecars {
+    fn read<R: FolderRecord<Id = ItemId>>(
+        &mut self,
+        root: &Path,
+        folder: &str,
+        item: ItemId,
+        names: &BTreeSet<String>,
+    ) -> Option<R> {
+        if !names.contains(R::FILE) {
+            return None;
+        }
+        let kind = match read_record_kind::<R>(root, folder) {
+            Ok(record) if record.id() == item => return Some(record),
+            Ok(record) => ProblemKind::InvalidRecord(format!("it belongs to item {}", record.id())),
+            Err(kind) => kind,
+        };
+        self.problems
+            .push(Problem::new(kind, &format!("{folder}/{}", R::FILE)));
+        None
+    }
 }
 
 /// The most threads that read item folders. More gains little on one disk.
@@ -220,13 +252,13 @@ pub(super) fn scan_with(root: &Path, readers: usize) -> io::Result<Catalog> {
                 Ok(ItemFolder {
                     record,
                     files,
-                    user,
+                    sidecars,
                 }) => items.entry(record.id()).or_default().push(FoundItem {
                     owner,
                     folder,
                     record,
                     files,
-                    user,
+                    sidecars,
                 }),
                 Err(kind) => problems.push(Problem::new(kind, &folder)),
             },
@@ -263,12 +295,8 @@ pub(super) fn scan_with(root: &Path, readers: usize) -> io::Result<Catalog> {
     }
     catalog.add_posts(found);
     catalog.add_playlists(root);
-    catalog.collections =
-        user::scan_collections(root, &mut catalog.problems).unwrap_or_else(|error| {
-            let kind = ProblemKind::Unreadable(error.to_string());
-            catalog.problems.push(Problem::new(kind, user::COLLECTIONS));
-            BTreeMap::new()
-        });
+    catalog.collections = named_records(user::COLLECTIONS, root, &mut catalog.problems);
+    catalog.music.songs = named_records(music::SONGS, root, &mut catalog.problems);
     catalog.trash = trash::list(root, &catalog).unwrap_or_else(|error| {
         let kind = ProblemKind::Unreadable(error.to_string());
         catalog.problems.push(Problem::new(kind, trash::TRASH));
@@ -283,23 +311,16 @@ fn read_items(root: &Path, folders: &[&str], readers: usize) -> Vec<ReadItem> {
     let read = |folder: &str| -> ReadItem {
         let record = read_record_kind::<Item>(root, folder)?;
         let files = file_names(&root.join(folder));
-        let user = match &files {
-            Ok(names) if names.contains(UserWork::FILE) => {
-                read_record_kind::<UserWork>(root, folder).and_then(|work| {
-                    if work.item() == record.id() {
-                        Ok(Some(work))
-                    } else {
-                        let error = format!("it belongs to item {}", work.item());
-                        Err(ProblemKind::InvalidRecord(error))
-                    }
-                })
-            }
-            _ => Ok(None),
-        };
+        let mut sidecars = Sidecars::default();
+        if let Ok(names) = &files {
+            sidecars.user = sidecars.read(root, folder, record.id(), names);
+            sidecars.sources = sidecars.read(root, folder, record.id(), names);
+            sidecars.setlist = sidecars.read(root, folder, record.id(), names);
+        }
         Ok(ItemFolder {
             record,
             files,
-            user,
+            sidecars,
         })
     };
     read_folders(folders, readers, |f| read(f))
@@ -351,6 +372,7 @@ impl Catalog {
         playlists: BTreeMap<PlaylistId, PlaylistEntry>,
         user_work: BTreeMap<ItemId, UserWork>,
         collections: BTreeMap<CollectionId, Collection>,
+        music: Music,
     ) -> Self {
         let channel_sources = channels
             .iter()
@@ -365,6 +387,7 @@ impl Catalog {
             items,
             user_work,
             collections,
+            music,
             post_sources: posts
                 .iter()
                 .map(|(id, e)| (e.record.source().clone(), *id))
@@ -507,15 +530,16 @@ impl Catalog {
             ));
             BTreeSet::new()
         });
-        match found.user {
-            Ok(Some(work)) => {
-                self.user_work.insert(found.record.id(), work);
-            }
-            Ok(None) => {}
-            Err(kind) => {
-                let file = format!("{}/{}", found.folder, UserWork::FILE);
-                self.problems.push(Problem::new(kind, &file));
-            }
+        let id = found.record.id();
+        self.problems.extend(found.sidecars.problems);
+        if let Some(work) = found.sidecars.user {
+            self.user_work.insert(id, work);
+        }
+        if let Some(sources) = found.sidecars.sources {
+            self.music.sources.insert(id, sources);
+        }
+        if let Some(setlist) = found.sidecars.setlist {
+            self.music.setlists.insert(id, setlist);
         }
         let missing = missing_media(&files, &found.record);
         for version in &missing {
@@ -606,6 +630,75 @@ fn read_path<R: FolderRecord>(path: &Path) -> Result<R, ProblemKind> {
         Err(error) if error.kind() == ErrorKind::NotFound => Err(ProblemKind::MissingRecord),
         Err(error) => Err(ProblemKind::Unreadable(error.to_string())),
     }
+}
+
+fn named_records<R: Record>(
+    parent: &str,
+    root: &Path,
+    problems: &mut Vec<Problem>,
+) -> BTreeMap<R::Id, R>
+where
+    R::Id: std::fmt::Display,
+{
+    read_named_records(parent, root, problems).unwrap_or_else(|error| {
+        problems.push(Problem::new(
+            ProblemKind::Unreadable(error.to_string()),
+            parent,
+        ));
+        BTreeMap::new()
+    })
+}
+
+fn read_named_records<R: Record>(
+    parent: &str,
+    root: &Path,
+    problems: &mut Vec<Problem>,
+) -> io::Result<BTreeMap<R::Id, R>>
+where
+    R::Id: std::fmt::Display,
+{
+    let dir = root.join(parent);
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(error) => return Err(error),
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_type()?.is_file() {
+            names.push(entry.file_name().to_string_lossy().into_owned());
+        }
+    }
+    names.sort_unstable();
+    let mut found = BTreeMap::new();
+    for name in names {
+        let Some(stem) = name.strip_suffix(".json") else {
+            continue;
+        };
+        let read = fs::read(dir.join(&name))
+            .map_err(|error| ProblemKind::Unreadable(error.to_string()))
+            .and_then(|bytes| {
+                let record = parse::<R>(&bytes)
+                    .map_err(|error| ProblemKind::InvalidRecord(error.to_string()))?;
+                if stem == record.id().to_string() {
+                    Ok(record)
+                } else {
+                    let error = format!("its file is not named after its ID {}", record.id());
+                    Err(ProblemKind::InvalidRecord(error))
+                }
+            });
+        match read {
+            Ok(record) => {
+                found.insert(record.id(), record);
+            }
+            Err(kind) => problems.push(Problem {
+                kind,
+                folders: vec![format!("{parent}/{name}")],
+            }),
+        }
+    }
+    Ok(found)
 }
 
 fn folders(root: &Path, parent: &str, problems: &mut Vec<Problem>) -> io::Result<Vec<String>> {

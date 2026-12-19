@@ -7,19 +7,18 @@
 //! from before it. Collections keep no replaced records. As with `item.json`, replacing the
 //! record commits an edit, so an interruption leaves the previous record or the new one.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
-use std::io::{self, ErrorKind};
-use std::path::Path;
+use std::io::ErrorKind;
 
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use super::record::{
     ClipId, CollectionId, FolderRecord, Format, Item, ItemId, Record, RecordError, VersionId,
-    parse, serialize,
+    serialize,
 };
-use super::scan::{Problem, ProblemKind};
+
 use super::{Archive, At, Error, Result, Saved, Step, ensure_dir, read_record, read_record_at};
 use crate::index::Workspace;
 use crate::library::fold;
@@ -231,55 +230,6 @@ impl Record for Collection {
             Err(RecordError::Collection)
         }
     }
-}
-
-/// Reads every collection in `collections/`, reporting files that hold none.
-pub(super) fn scan_collections(
-    root: &Path,
-    problems: &mut Vec<Problem>,
-) -> io::Result<BTreeMap<CollectionId, Collection>> {
-    let dir = root.join(COLLECTIONS);
-    let entries = match fs::read_dir(&dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(BTreeMap::new()),
-        Err(error) => return Err(error),
-    };
-    let mut names = Vec::new();
-    for entry in entries {
-        let entry = entry?;
-        if entry.file_type()?.is_file() {
-            names.push(entry.file_name().to_string_lossy().into_owned());
-        }
-    }
-    names.sort_unstable();
-    let mut found = BTreeMap::new();
-    for name in names {
-        let Some(stem) = name.strip_suffix(".json") else {
-            continue;
-        };
-        let read = fs::read(dir.join(&name))
-            .map_err(|error| ProblemKind::Unreadable(error.to_string()))
-            .and_then(|bytes| {
-                let collection = parse::<Collection>(&bytes)
-                    .map_err(|error| ProblemKind::InvalidRecord(error.to_string()))?;
-                if stem == collection.id.to_string() {
-                    Ok(collection)
-                } else {
-                    let error = format!("its file is not named after its ID {}", collection.id);
-                    Err(ProblemKind::InvalidRecord(error))
-                }
-            });
-        match read {
-            Ok(collection) => {
-                found.insert(collection.id, collection);
-            }
-            Err(kind) => problems.push(Problem {
-                kind,
-                folders: vec![format!("{COLLECTIONS}/{name}")],
-            }),
-        }
-    }
-    Ok(found)
 }
 
 impl Archive {

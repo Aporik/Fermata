@@ -4,9 +4,9 @@ Draft. Ship setlists first, then find singing by sound and play performances acr
 
 Follow the [watch panel](../src/preview/drafts/setlist-tab.tsx), [editor](../src/preview/drafts/setlist-editor.tsx), [sources](../src/preview/drafts/setlist-sources.tsx) and [design rules](design.md). Read the corresponding setlist and song cards before each phase. Use synthetic comments, audio and catalog fixtures. Keep public checks anonymous and report only aggregates.
 
-## Archive proposal · needs user approval
+## Archive records
 
-Approve the layout and retention together before P34. All three records use JSON format 1. Scans report unreadable records and writes leave them alone.
+All three records use JSON format 1. Scans report unreadable records and writes leave them alone.
 
 - **Evidence.** Beside `item.json`, `setlist-sources.json` keeps every distinct qualifying snapshot indefinitely, including superseded and hidden ones. Each immutable snapshot holds source kind and ID (`chapters` or comment ID), original text including author continuations, stamp spans, author handle and channel ID if present, and first observation in UTC. Key it by lowercase SHA-256 of kind, ID and text, each UTF-8 field prefixed by its 64-bit big-endian byte length. Keep the latest hash, pin and uploader flags and confirmed chapter absence per source. A return to earlier text reuses its hash. Save no other threads or reply authors.
 - **Edits.** Beside it, `setlist.json` holds the item's ID, edit revision, optional `singing` override, explicit choice, deleted snapshot hashes, corrections and authored lists. Select a snapshot by hash or an authored list by UUID. Resolve an uncorrected choice to the latest text of its source unless that text was deleted. A correction names a snapshot hash and one-based original timestamp line (body line if untimed). Store only overrides for start, song or non-song, removal and ordered song links. Omitted links leave matching alone. An empty list unlinks. Removed lines remain restorable. Automatic work never writes this file.
@@ -31,10 +31,10 @@ Use R5's item clock and measured version maps. Keep remote times on the VOD unti
 
 ## P34 · Music records
 
-Waits for Archive approval. Owns `crates/fermata-core/src/archive/` and `src/index/` in that crate. Review with `thermos`.
+Owns `crates/fermata-core/src/archive/` and `src/index/` in that crate. Review with `thermos`.
 
-- [ ] Save, scan and index the approved records for an item even before media arrives. Reject stale edits. Check interrupted writes with `mise run check:archive`.
-- [ ] Reopen a copied Archive offline after an edit, deletion, source change and reversion. Check selection, evidence and medley links without the song database.
+- [x] Save, scan and index the approved records for an item even before media arrives. Reject stale edits. Check interrupted writes with `mise run check:archive`.
+- [x] Reopen a copied Archive offline after an edit, deletion, source change and reversion. Check selection, evidence and medley links without the song database.
 
 ## P35 · Song database and downloads
 

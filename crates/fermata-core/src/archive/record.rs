@@ -46,6 +46,7 @@ macro_rules! permanent_ids {
 }
 
 permanent_ids! { ArchiveId ChannelId ItemId PlaylistId PostId VersionId ClipId CollectionId }
+permanent_ids! { UserSongId AuthoredListId AuthoredRowId }
 
 /// Identity assigned by a provider. Used for deduplication, never as a Fermata ID.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -522,6 +523,8 @@ impl Attachment {
             Channel::FILE,
             Marker::FILE,
             super::UserWork::FILE,
+            super::music::Setlist::FILE,
+            super::music::SetlistSources::FILE,
             "history",
         ];
         !name.is_empty()
@@ -781,12 +784,18 @@ pub enum RecordError {
     Downloads,
     #[error("a tag is blank, padded, or repeated, or a clip is repeated or has no length")]
     UserWork,
+    #[error("invalid setlist snapshot, stamp or source state")]
+    SetlistSources,
+    #[error("invalid setlist choice, correction or authored list")]
+    Setlist,
+    #[error("a user song needs a title and artist")]
+    UserSong,
     #[error("an item is listed twice")]
     Collection,
 }
 
 /// A JSON file that holds a permanent ID.
-pub(super) trait Record: Serialize + DeserializeOwned {
+pub(crate) trait Record: Serialize + DeserializeOwned {
     type Id: Copy + Eq + Ord;
     /// The newest `format` this build reads.
     const FORMAT: u64 = 1;

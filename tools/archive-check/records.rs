@@ -5,7 +5,7 @@ use archive::{
     post::{Audience, Image, PostAttachment},
 };
 
-const STEPS: &[Step] = &[
+pub(super) const STEPS: &[Step] = &[
     Step::Folder,
     Step::ImageStaged(0),
     Step::Image(0),
@@ -18,7 +18,7 @@ const STEPS: &[Step] = &[
 ];
 const BYTES: [&[u8]; 2] = [b"left", b"right"];
 
-fn save(a: &mut Archive, w: &mut Workspace, path: &Path, op: &str) -> Result {
+pub(super) fn save(a: &mut Archive, w: &mut Workspace, path: &Path, op: &str) -> Result {
     let bytes = fs::read(path.with_extension("target"))?;
     if op == "playlist" {
         indexed(a.save_playlist(&serde_json::from_slice(&bytes)?, w)?)
@@ -26,18 +26,6 @@ fn save(a: &mut Archive, w: &mut Workspace, path: &Path, op: &str) -> Result {
         let owner = *a.catalog().channels.keys().next().ok_or("missing owner")?;
         indexed(a.save_post(owner, &serde_json::from_slice(&bytes)?, &BYTES, w)?)
     }
-}
-
-pub(super) fn writer(root: &Path, path: &Path, op: &str, step: &str) -> Result {
-    let mut a = Archive::open(root)?;
-    let mut w = Workspace::open(path)?;
-    a.interrupt_at(Some(
-        *STEPS
-            .iter()
-            .find(|s| format!("{s:?}") == step)
-            .ok_or("unknown step")?,
-    ));
-    stop_and_wait(save(&mut a, &mut w, path, op))
 }
 
 fn image(bytes: &[u8]) -> PostAttachment {

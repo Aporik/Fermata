@@ -2,10 +2,11 @@
 //!
 //! Settings, subscriptions, scan completion, discoveries, watched sources, jobs, promotions,
 //! rules, batches, resume positions, and loudness survive index rebuilds. Channels, items, user
-//! work, collections, posts, and playlists are copies of Archive records that a rebuild replaces.
+//! work, collections, music, posts, and playlists are copies of Archive records that a rebuild replaces.
 
 mod jobs;
 mod monitor;
+mod music;
 mod playback;
 pub mod posts;
 mod promotions;
@@ -26,7 +27,7 @@ use crate::archive::{
     Provider, RecordError, SourceId, UserWork,
 };
 
-const SCHEMA_VERSION: i64 = 12;
+const SCHEMA_VERSION: i64 = 13;
 /// Added by schema 10.
 const PLAYBACK: &str = "
     CREATE TABLE positions (item TEXT PRIMARY KEY, seconds REAL NOT NULL) STRICT;
@@ -163,6 +164,9 @@ impl Workspace {
         }
         if version < 12 {
             tx.execute_batch(posts::SCHEMA)?;
+        }
+        if version < 13 {
+            tx.execute_batch(music::SCHEMA)?;
         }
         if version != SCHEMA_VERSION {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -341,6 +345,7 @@ impl Workspace {
             }
         }
         records::rebuild(&tx, catalog)?;
+        music::rebuild(&tx, &catalog.music)?;
         tx.execute("DELETE FROM items", [])?;
         tx.execute("DELETE FROM channels", [])?;
         tx.execute("DELETE FROM user_work", [])?;
