@@ -1,6 +1,7 @@
 //! App-wide catalog. No Workspace, Archive or automation setting is needed.
 mod asset;
 pub mod detection;
+pub mod lookup;
 mod model;
 mod package;
 pub mod setlists;

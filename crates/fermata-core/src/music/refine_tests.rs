@@ -102,20 +102,6 @@ fn unlinked_display_follows_the_prevailing_layout() {
 }
 
 #[test]
-fn queries_cover_unmatched_song_entries_once() {
-    let (_dir, catalog) = catalog();
-    let rows = refined(
-        "0:00 New / Band\n1:00 New / Band\n2:00 Sora / Kumo\n3:00 Solo\n4:00 【雑談】近況\n5:00 Hikari",
-        &catalog,
-    );
-    let pairs: Vec<_> = queries(&rows)
-        .into_iter()
-        .map(|q| (q.title, q.artist))
-        .collect();
-    assert_eq!(pairs, vec![("New".to_owned(), "Band".to_owned())]);
-}
-
-#[test]
 fn marks_drop_before_matching_and_names_keep_their_punctuation() {
     let (_dir, catalog) = catalog();
     let rows = refined(

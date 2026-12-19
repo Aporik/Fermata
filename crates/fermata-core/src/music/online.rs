@@ -77,6 +77,12 @@ pub trait Transport {
     fn get(&self, url: &str) -> Result<String, LookupError>;
 }
 
+impl<T: Transport + ?Sized> Transport for &T {
+    fn get(&self, url: &str) -> Result<String, LookupError> {
+        (**self).get(url)
+    }
+}
+
 /// Spaces calls so each starts at least `interval` after the previous one finished.
 pub(crate) struct Pacer {
     interval: Duration,
@@ -122,14 +128,31 @@ fn wait(duration: Duration) {
 /// Every MusicBrainz request in the app goes through this pacer.
 static MUSICBRAINZ: Pacer = Pacer::new(Duration::from_secs(1));
 
-/// The HTTPS client. It sends no contact address.
-pub struct MusicBrainz {
+/// A transport whose requests wait their turn on the app-wide MusicBrainz pacer.
+pub struct Paced<T>(T);
+
+impl<T: Transport> Paced<T> {
+    pub const fn new(inner: T) -> Self {
+        Self(inner)
+    }
+}
+
+impl<T: Transport> Transport for Paced<T> {
+    fn get(&self, url: &str) -> Result<String, LookupError> {
+        MUSICBRAINZ.run(|| self.0.get(url))
+    }
+}
+
+/// The paced HTTPS client. It sends no contact address.
+pub struct MusicBrainz(Paced<Https>);
+
+struct Https {
     agent: Agent,
 }
 
 impl Default for MusicBrainz {
     fn default() -> Self {
-        Self {
+        Self(Paced(Https {
             agent: Agent::config_builder()
                 .tls_config(
                     TlsConfig::builder()
@@ -143,7 +166,7 @@ impl Default for MusicBrainz {
                 .https_only(true)
                 .build()
                 .into(),
-        }
+        }))
     }
 }
 
@@ -156,18 +179,22 @@ pub(crate) fn user_agent() -> String {
 
 impl Transport for MusicBrainz {
     fn get(&self, url: &str) -> Result<String, LookupError> {
-        MUSICBRAINZ.run(|| {
-            Ok(self
-                .agent
-                .get(url)
-                .header("User-Agent", user_agent())
-                .header("Accept", "application/json")
-                .call()?
-                .into_body()
-                .with_config()
-                .limit(4 * 1024 * 1024)
-                .read_to_string()?)
-        })
+        self.0.get(url)
+    }
+}
+
+impl Transport for Https {
+    fn get(&self, url: &str) -> Result<String, LookupError> {
+        Ok(self
+            .agent
+            .get(url)
+            .header("User-Agent", user_agent())
+            .header("Accept", "application/json")
+            .call()?
+            .into_body()
+            .with_config()
+            .limit(4 * 1024 * 1024)
+            .read_to_string()?)
     }
 }
 
@@ -228,6 +255,19 @@ impl Cache {
             .prepare_cached("INSERT OR REPLACE INTO query(key, found) VALUES (?1, ?2)")?
             .execute([key, &json])?;
         Ok(())
+    }
+
+    /// The queries with no cached answer, in order.
+    pub fn uncached(&self, queries: Vec<Query>) -> rusqlite::Result<Vec<Query>> {
+        let mut left = Vec::new();
+        for query in queries {
+            if let Some(key) = query.key()
+                && !self.contains(&key)?
+            {
+                left.push(query);
+            }
+        }
+        Ok(left)
     }
 
     /// Every cached hit as a matching layer. Unreadable entries are skipped.

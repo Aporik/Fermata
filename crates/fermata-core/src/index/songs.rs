@@ -12,7 +12,7 @@ use super::{Result, Workspace};
 use crate::archive::music::{Setlist, SetlistSources, SongLink};
 use crate::archive::order::{self, Dates};
 use crate::archive::{ChannelEntry, Item, ItemId, Record};
-use crate::music::{self, Catalog, On, RowKey, Song};
+use crate::music::{self, Catalog, On, Query, RowKey, Song};
 
 /// Added by schema 16. Disposable: a row whose stamp differs is derived again.
 pub(super) const SCHEMA: &str = "
@@ -21,7 +21,7 @@ pub(super) const SCHEMA: &str = "
 ";
 
 /// Names the shape of [`SongLine`], so lines derived before a change are derived again.
-const LINES: &str = "2";
+const LINES: &str = "3";
 
 /// One visible song line.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -35,6 +35,9 @@ pub struct SongLine {
     pub songs: Vec<Song>,
     /// The recordings among them give a song's original length.
     pub links: Vec<SongLink>,
+    /// No catalog layer matched it and the person never set its links.
+    #[serde(default)]
+    pub missed: bool,
 }
 
 impl SongLine {
@@ -123,6 +126,7 @@ impl Workspace {
                     raw: row.raw.clone(),
                     songs: row.songs.clone(),
                     links: row.links.clone(),
+                    missed: row.missed,
                 })
                 .collect();
             fresh.push((&found.item, stamp, serde_json::to_string(&lines)?));
@@ -156,6 +160,24 @@ impl Workspace {
             found.insert(item, serde_json::from_str(&row.get::<_, String>(1)?)?);
         }
         Ok(found)
+    }
+
+    /// The title and artist of each line that missed every catalog layer, once each, in item
+    /// order, for the online lookup. Ambiguous, linked, unlinked by hand and authored lines never
+    /// count. Reads the lines as last derived.
+    pub fn song_misses(&self) -> Result<Vec<Query>> {
+        let mut seen = HashSet::new();
+        Ok((self.song_lines()?.into_values().flatten())
+            .filter(|line| line.missed)
+            .filter_map(|line| {
+                let song = line.songs.into_iter().next()?;
+                Some(Query {
+                    title: song.title,
+                    artist: song.artist?,
+                })
+            })
+            .filter(|query| query.key().is_some_and(|key| seen.insert(key)))
+            .collect())
     }
 
     /// The item's lines that hold a song its channel sings for the first time, in broadcast

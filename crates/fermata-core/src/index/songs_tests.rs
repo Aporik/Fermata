@@ -132,3 +132,108 @@ fn song_lines_follow_corrections_and_catalog_changes_and_mark_first_performances
     assert!(lines[&older][1].songs[0].key.starts_with("user:"));
     assert_eq!(lines[&newer].len(), 2);
 }
+
+fn misses(f: &Fixture) -> Vec<(String, String)> {
+    (f.workspace.song_misses().unwrap().into_iter())
+        .map(|query| (query.title, query.artist))
+        .collect()
+}
+
+fn correction(hash: &str, line: usize) -> Correction {
+    Correction {
+        snapshot: hash.to_owned(),
+        line,
+        start: None,
+        non_song: None,
+        removed: false,
+        links: None,
+    }
+}
+
+#[test]
+fn only_lines_that_missed_every_layer_go_to_the_online_lookup() {
+    let mut f = Fixture::new();
+    // Two user songs share a title and artist, so `Twin / Kumo` is ambiguous.
+    for second in [1, 2] {
+        let twin = UserSong::new("Twin".into(), "Kumo".into(), at(second));
+        let _ = f.archive.create_user_song(&twin, &mut f.workspace).unwrap();
+    }
+    let mine = UserSong::new("Mine".into(), "Kumo".into(), at(3));
+    let _ = f.archive.create_user_song(&mine, &mut f.workspace).unwrap();
+    let (item, hash) = f.broadcast(
+        "v",
+        1000,
+        "0:10 Miss / Band\n1:00 Twin / Kumo\n2:00 Unlinked / Band\n3:00 Relinked / Band\n\
+         4:00 Removed / Band\n5:00 Solo\n6:00 Miss / Band\n7:00 Retimed / Band",
+    );
+    let mut edit = Setlist::new(item);
+    let link = SongLink {
+        kind: crate::archive::music::SongKind::User,
+        id: mine.id().to_string(),
+        title: mine.title.clone(),
+        artist: mine.artist.clone(),
+        recording: None,
+    };
+    edit.corrections = vec![
+        Correction {
+            links: Some(Vec::new()),
+            ..correction(&hash, 3)
+        },
+        Correction {
+            links: Some(vec![link]),
+            ..correction(&hash, 4)
+        },
+        Correction {
+            removed: true,
+            ..correction(&hash, 5)
+        },
+        Correction {
+            start: Some(crate::archive::music::SetlistTime {
+                clock: crate::archive::music::Timebase::RemoteVod,
+                seconds: 430.0,
+            }),
+            ..correction(&hash, 8)
+        },
+    ];
+    let _ = (f.archive)
+        .save_setlist(edit, at(9000), &mut f.workspace)
+        .unwrap();
+    f.refresh("users");
+    let lines = f.workspace.song_lines().unwrap();
+    let twin = (lines[&item].iter()).find(|line| line.raw.contains("Twin"));
+    assert!(twin.is_some_and(|line| line.links.is_empty() && !line.missed));
+    assert_eq!(
+        misses(&f),
+        [
+            ("Miss".to_owned(), "Band".to_owned()),
+            ("Retimed".to_owned(), "Band".to_owned())
+        ]
+    );
+
+    // A song the catalog learns later is no longer a miss.
+    let found = UserSong::new("Miss".into(), "Band".into(), at(9001));
+    let _ = f
+        .archive
+        .create_user_song(&found, &mut f.workspace)
+        .unwrap();
+    f.refresh("more users");
+    assert_eq!(misses(&f), [("Retimed".to_owned(), "Band".to_owned())]);
+}
+
+#[test]
+fn authored_lines_never_go_to_the_online_lookup() {
+    let mut f = Fixture::new();
+    let (item, _) = f.broadcast("v", 1000, "0:10 Miss / Band");
+    let mut setlist = Setlist::new(item);
+    let mut row = crate::archive::music::AuthoredRow::new("Typed".into());
+    row.artist = Some("Band".into());
+    let list = crate::archive::music::AuthoredList::new(vec![row]);
+    setlist.choice = Some(crate::archive::music::Choice::Authored(list.id()));
+    setlist.authored.push(list);
+    let _ = (f.archive)
+        .save_setlist(setlist, at(9000), &mut f.workspace)
+        .unwrap();
+    f.refresh("none");
+    assert_eq!(f.workspace.song_lines().unwrap()[&item].len(), 1);
+    assert!(misses(&f).is_empty());
+}

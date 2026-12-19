@@ -56,6 +56,16 @@ impl SongDb {
         Self { folder }
     }
 
+    fn cache_path(&self) -> PathBuf {
+        self.folder.join("musicbrainz.sqlite")
+    }
+
+    /// The MusicBrainz answer cache, created on first use.
+    pub(super) fn cache(&self) -> Result<Cache, Box<dyn std::error::Error>> {
+        std::fs::create_dir_all(&self.folder)?;
+        Ok(Cache::open(&self.cache_path())?)
+    }
+
     /// A missing or unreadable database leaves user songs and saved links.
     pub(super) fn open(&self, songs: &BTreeMap<UserSongId, UserSong>) -> Songs {
         let folder = self.folder.join("songdb");
@@ -63,7 +73,7 @@ impl SongDb {
         let installed = version
             .map(|v| super::database(&folder, v))
             .and_then(|path| Installed::open(&path).ok());
-        let path = self.folder.join("musicbrainz.sqlite");
+        let path = self.cache_path();
         let cache = (std::fs::metadata(&path).ok()).map(|meta| (meta.len(), meta.modified().ok()));
         let cached = cache
             .is_some()
