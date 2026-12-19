@@ -48,12 +48,12 @@ A live item is `provisional` until it settles. It settles when the VOD compariso
 
 ## P17 · Live capture study
 
-Waits for nothing. Owns [`tools/live-study/`](../tools/live-study/README.md) and this document. Ran on the test channel on 2026-12-18, after P18 had built the recorder on assumptions that the results below replace. The post-live replays are measured. The VODs and the Studio edit wait for YouTube's processing.
+Waits for nothing. Owns [`tools/live-study/`](../tools/live-study/README.md) and this document. Ran on the test channel on 2026-12-18, after P18 had built the recorder on assumptions that the results below replace. The VODs were processed by 2026-12-19, when one was trimmed and cut in Studio and saved again.
 
 - [x] Stream three unlisted broadcasts of about 10 minutes from ffmpeg over RTMP: one clean, one with a 60-second encoder outage, and one with DVR off. Start one recording late.
 - [x] For each, record with yt-dlp over HLS from sequence 0 and with `--live-from-start` over DASH. Also fetch the HLS playlist and segments directly from yt-dlp's manifest URL. Record the sequence numbers, segment length, DVR window, and any 403.
-- [ ] After each ends, save the post-live replay. After processing, save the VOD. Record whether replay segments are byte-identical to recorded ones, the VOD's offset against the sequence clock, and the processing time.
-- [ ] Trim the start and cut a middle range of one VOD in YouTube Studio's editor, then save it again as an edited VOD.
+- [x] After each ends, save the post-live replay. After processing, save the VOD. Record whether replay segments are byte-identical to recorded ones, the VOD's offset against the sequence clock, and the processing time.
+- [x] Trim the start and cut a middle range of one VOD in YouTube Studio's editor, then save it again as an edited VOD.
 - [x] Decide and record: the recorder transport (yt-dlp with ffmpeg, or Fermata's own segment fetcher with yt-dlp only for the manifest), the start mode with DVR on and off, and whether the recording-to-replay proof can use segment hashes instead of audio clips.
 
 ### Results
@@ -73,16 +73,22 @@ Each broadcast streamed 600 seconds of 720p test pattern and generated tones ove
 | Replay save | 2.0 min, 299 DASH fragments, exit 0 | 1.5 min, 103 fragments, exit 0 | 1.9 min, 299 fragments, exit 0 |
 | Replay against live DASH | 598 of 598 fragments byte-identical | 42 of 42 shared audio fragments | 299 of 299 shared audio fragments |
 | Replay against the sequence clock | +1.08 s | 0 s | 0 s |
-| VOD | not processed 4 h after the end | not processed | not processed |
+| VOD processed | 8.2 to 19.4 h after the end | 7.2 to 19.1 h after the end | 7.0 to 18.9 h after the end |
+| VOD watch page | `lengthSeconds` 597, `approxDurationMs` 596985 | `lengthSeconds` 513, `approxDurationMs` 513114 | `lengthSeconds` 597, `approxDurationMs` 597101 |
+| VOD save | 19 s, exit 0 | 29 s, exit 0 | 17 s, exit 0 |
+| VOD against the sequence clock | +1.08 s, as the replay | 0 s | 0 s |
 
 - No HLS run saw an HTTP error, and ffmpeg kept polling through the outage, so one yt-dlp run held the whole outage broadcast. No DASH run saw a 403. `--abort-on-unavailable-fragments` ended every live DASH run at its first missing fragment, at an outage or at the end, without merging its fragments.
 - The live playlist lists about the last 30 seconds with DVR on and off alike. With DVR on, DASH reached fragment 1 from 3 minutes late. With DVR off, a DASH audio run started 4.8 minutes late still reached fragment 1, and its 168 fragments matched the live ones, while HLS segments fetched by sequence outside the playlist lasted about 3 minutes: 4.7 minutes in, a segment 2.7 minutes behind the live edge was served and matched, one 3.7 minutes behind was 404, and older ones came back empty.
 - Sequence 0 starts at the first segment YouTube airs, which is when Studio goes live, not when the encoder connects. `release_timestamp` and the watch page's `startTimestamp` came 6.3 to 7.9 s after sequence 0's `EXT-X-PROGRAM-DATE-TIME`, and `endTimestamp` 6.5 s after the encoder stopped with low latency and 23.5 s with normal latency.
 - An encoder outage stays out of the sequence clock: sequences continued from 42 to 43 across it, `EXT-X-PROGRAM-DATE-TIME` jumped by 57 s, and the replay held 513 s of media. The watch page's `lengthSeconds`, 587, counted from `startTimestamp` to `endTimestamp`, so it includes the outage.
 - `sequence × target` ran up to 1.4 s from the summed segment lengths with DVR off and 2.4 s around the outage, where segments were shorter. A recording started at sequence 76 sat 1.08 s off the replay for the same reason.
-- Live HLS offers muxed formats 91 to 95 up to the 720p source, besides video-only and audio-only ones. The post-live replay offers no HLS format, only DASH.
+- Live HLS offers muxed formats 91 to 95 up to the 720p source, besides video-only and audio-only ones. The post-live replay offers no HLS format, only DASH. yt-dlp saved the replay as AV1 and AAC and each processed VOD as 720p H.264 and Opus, so a VOD shares no bytes with either earlier version.
 - The post-live watch page showed `isPostLiveDvr` with `lengthSeconds` above 0 and no `approxDurationMs`. Up to 50 s after the end it still showed `isLive`.
-- Four hours after each end the watch page still served the post-live replay, and Studio said processing would begin within 24 hours. The VOD's offset against the sequence clock, its processing time, and the edited VOD wait for processing, which the study's pollers keep reading.
+- Each VOD aligned at its replay's offset in one span, so a VOD's time 0 is the replay's time 0, which is sequence 0. The clean recording's +1.08 s is its own `sequence × target` error, the same against the replay. The outage VOD left the outage out as the replay did: 513 s of media, and its `lengthSeconds` fell from the post-live 587 to 513.
+- Studio said processing would begin within 24 hours. The pollers paused overnight, so each VOD was processed somewhere between 7 and 19.4 hours after its end. The first processed read dropped `isPostLiveDvr`, kept `lengthSeconds` above 0, added `approxDurationMs` to the adaptive formats, and listed 6 adaptive formats instead of the replay's 16, with 720p among them, so no VOD waited for a higher rendition.
+- In Studio's editor, the clean VOD lost its first 30.97 s and the range from 4:00 to 5:00 of its own time. The edit applied within 5.5 minutes of saving, under the same video ID. Until then the watch page still showed the unedited VOD, with no sign of the pending edit. After it, the page showed `lengthSeconds` 506 and `approxDurationMs` 505962, still processed and without `isPostLiveDvr`. The 505.94 s edited VOD aligned at +32.07 s from 0 s and again from 119.7 s, the trim plus the recording's +1.08 s, then at +92.08 s from 208.3 s, so the cut moved broadcast time by 60.01 s. The comparator reported the cut at 239.6 to 301.4 s of broadcast time, about 1.5 s wider at its start than the edit's 241.08 to 301.08 s. The trimmed start lay before the late recording's first segment, so it was not a defect against it.
+- An edit replaces the processed VOD under the same video ID, and the watch page shows nothing between the two. [run.rs](../crates/fermata-core/src/promotion/run.rs) saves the first processed VOD and settles, so it never sees an edit made after that save.
 
 ### Decisions
 
@@ -103,7 +109,7 @@ P21 relies on the following, each in one place:
 - The post-live replay is not byte-identical to the recording, and its time 0 is sequence 0. The recording-to-replay proof decodes both, as [replay.rs](../crates/fermata-core/src/promotion/replay.rs) describes. A late recording sits a second or two off the replay, which fails the proof's clips and leaves the replay to the alignment.
 - yt-dlp saves the post-live replay with `--match-filters live_status=post_live --live-from-start --abort-on-unavailable-fragments`, as `POST_LIVE` in [ytdlp.rs](../crates/fermata-core/src/youtube/download/ytdlp.rs) says. A watch page that already shows a processed archive skips the replay and saves the VOD.
 - The watch page shows the replay with `videoDetails.isPostLiveDvr`, and a processed archive without it, with `lengthSeconds` above 0 and `approxDurationMs` on its formats, as [watch.rs](../crates/fermata-core/src/promotion/watch.rs) reads it.
-- The VOD starts 1 to 2 seconds off the sequence clock. Not yet measured, since no VOD had been processed. The comparator aligns it either way.
+- The VOD starts on the sequence clock, at the replay's time 0, and leaves an encoder outage out as the replay does. P17 measured 0 s between them on all three broadcasts. The comparator aligns it either way.
 
 ## P18 · Recorder
 
