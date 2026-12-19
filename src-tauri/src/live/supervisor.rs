@@ -7,7 +7,7 @@ use std::thread;
 use fermata_core::archive::ItemId;
 use fermata_core::diagnostics::{LiveVerdict, RecordingEnd, RecordingEvent};
 use fermata_core::live::jobs as live_jobs;
-use fermata_core::live::{self, Airing, Control, Probe};
+use fermata_core::live::{self, Airing, BroadcastTime, Control, Probe};
 use fermata_core::queue::{self, Job};
 use jiff::{SignedDuration, Timestamp};
 
@@ -195,10 +195,8 @@ impl Recorder {
         };
         log_probe(context, &probed, item, &stream, due);
         // Before a recording starts, so the list it reloads dates the item by its start.
-        if let Some(time) = probed.status.broadcast_time()
-            && let Err(error) = lock(&library.workspace).note_broadcast(item, time)
-        {
-            eprintln!("live: {error}");
+        if let Some(time) = probed.status.broadcast_time() {
+            note_broadcast(library, item, time);
         }
         let verdict = LiveVerdict::from(&probed.status);
         if watch.verdict != Some(verdict) {
@@ -311,5 +309,27 @@ impl Recorder {
             control.finish();
         }
         state.active.insert(item, Active { control, thread });
+    }
+}
+
+/// Keeps a schedule in the Workspace, and an actual start in the item's record, where the first
+/// one stays.
+fn note_broadcast(library: &Library, item: ItemId, time: BroadcastTime) {
+    match time {
+        BroadcastTime::Scheduled(at) => {
+            if let Err(error) = lock(&library.workspace).note_schedule(item, at) {
+                eprintln!("live: {error}");
+            }
+        }
+        BroadcastTime::Started(at) => {
+            let mut archive = lock(&library.archive);
+            match archive.keep_started(item, at, &mut lock(&library.workspace)) {
+                Ok(kept) if kept != at => {
+                    eprintln!("live: {item} started at {at}, but its record keeps {kept}");
+                }
+                Ok(_) => {}
+                Err(error) => eprintln!("live: {error}"),
+            }
+        }
     }
 }

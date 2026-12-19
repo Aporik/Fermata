@@ -21,7 +21,7 @@ use jiff::Timestamp;
 
 use crate::archive::{self, Archive, ChannelId, Item, ItemId, Published, Saved, SourceId};
 use crate::discovery::{Recorded, Sighting};
-use crate::index::{BroadcastTime, Workspace};
+use crate::index::Workspace;
 
 pub use http::Http;
 use merge::merge;
@@ -622,7 +622,7 @@ impl Target {
                     scheduled: Some(at),
                 }) = seen.broadcast
             {
-                workspace.note_broadcast(id, BroadcastTime::Scheduled(at))?;
+                workspace.note_schedule(id, at)?;
             }
             if let Some(listing) = &listing {
                 let sighting = Sighting {

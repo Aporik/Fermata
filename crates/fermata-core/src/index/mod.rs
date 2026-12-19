@@ -15,8 +15,6 @@ mod rules;
 #[cfg(test)]
 mod tests;
 
-pub use monitor::BroadcastTime;
-
 use jiff::Timestamp;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
@@ -524,7 +522,7 @@ fn put_item(tx: &Transaction, entry: &ItemEntry) -> Result<()> {
         serde_json::to_string(&entry.record)?,
         serde_json::to_string(&entry.missing)?,
     ])?;
-    Ok(())
+    monitor::put_started(tx, &entry.record)
 }
 
 fn put_user_work(tx: &Transaction, work: &UserWork) -> Result<()> {

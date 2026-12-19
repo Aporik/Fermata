@@ -397,17 +397,19 @@ fn schema_13_gains_broadcast_times_that_outrank_the_feed_and_survive_a_rebuild()
         Dates::new([(item.id(), at("2026-12-19T08:00:00Z"))])
     );
 
-    let scheduled = BroadcastTime::Scheduled(at("2026-12-19T08:00:00Z"));
-    w.note_broadcast(item.id(), scheduled).unwrap();
+    w.note_schedule(item.id(), at("2026-12-19T08:00:00Z"))
+        .unwrap();
     assert_eq!(
         w.dates().unwrap().of(&item).cloned(),
         exact("2026-12-19T08:00:00Z")
     );
-    let started = BroadcastTime::Started(at("2026-12-19T08:14:31Z"));
-    w.note_broadcast(item.id(), started).unwrap();
+    let started = a
+        .keep_started(item.id(), at("2026-12-19T08:14:31Z"), &mut w)
+        .unwrap();
+    assert_eq!(started, at("2026-12-19T08:14:31Z"));
     // A schedule that a later listing still shows never moves a stream that started.
-    let rescheduled = BroadcastTime::Scheduled(at("2026-12-19T09:00:00Z"));
-    w.note_broadcast(item.id(), rescheduled).unwrap();
+    w.note_schedule(item.id(), at("2026-12-19T09:00:00Z"))
+        .unwrap();
     assert_eq!(
         w.dates().unwrap().of(&item).cloned(),
         exact("2026-12-19T08:14:31Z")

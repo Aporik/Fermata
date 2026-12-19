@@ -38,7 +38,7 @@ use crate::import::Cancel;
 use crate::import::metadata::{self, Fields, Sources};
 use crate::import::same;
 use crate::import::sidecar::{self, Names, Sidecar};
-use crate::index::{self, BroadcastTime, Workspace};
+use crate::index::Workspace;
 use crate::promotion::Stage;
 use crate::youtube::account::{Account, Session};
 use crate::youtube::chat;
@@ -528,13 +528,14 @@ impl Downloader {
                 placement.as_ref(),
                 &staged.attachments,
                 workspace,
-                |item| apply(&info, item),
+                |item| {
+                    apply(&info, item);
+                    if let Some(at) = started {
+                        let _: Timestamp = item.keep_started(at);
+                    }
+                },
             )
             .map_err(DownloadError::Archive)?;
-        // Without it the item keeps its publication date, so a failure does not fail the save.
-        if let Some(at) = started {
-            let _: index::Result<()> = workspace.note_broadcast(id, BroadcastTime::Started(at));
-        }
         Ok(Media::Saved { chat, missed })
     }
 

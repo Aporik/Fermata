@@ -1,13 +1,13 @@
 //! What polling keeps in the Workspace: each discovery's class and broadcast state, each
-//! broadcast's scheduled and actual start, and the IDs of each source's last public and members
-//! feeds.
+//! broadcast's scheduled start and a copy of the actual start its record keeps, and the IDs of
+//! each source's last public and members feeds.
 
 use jiff::Timestamp;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 
 use super::{Error, Result, Workspace, provider_key};
 use crate::archive::order::Dates;
-use crate::archive::{ChannelId, ItemId, SourceId};
+use crate::archive::{ChannelId, Item, ItemId, SourceId};
 use crate::discovery::{self, Class, Discovery, Listing, Recorded, Sighting};
 use crate::youtube::catalog::{Broadcast, Feed};
 
@@ -19,26 +19,26 @@ pub(super) const SCHEMA: &str = "
         WHERE broadcast ->> '$.scheduled' IS NOT NULL;
 ";
 
-/// A time that a Live tab listing, a watch page, or a saved info.json gave a broadcast.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BroadcastTime {
-    Scheduled(Timestamp),
-    Started(Timestamp),
+/// Copies the actual start that `record` keeps over the one the Workspace held.
+pub(super) fn put_started(tx: &Transaction, record: &Item) -> Result<()> {
+    if let Some(at) = record.started() {
+        tx.prepare_cached(
+            "INSERT INTO broadcast_times (item, started) VALUES (?1, ?2)
+             ON CONFLICT (item) DO UPDATE SET started = excluded.started
+             WHERE started IS NOT excluded.started",
+        )?
+        .execute([record.id().to_string(), at.to_string()])?;
+    }
+    Ok(())
 }
 
 impl Workspace {
-    /// Keeps the latest scheduled or actual start of `item`'s broadcast.
-    pub fn note_broadcast(&mut self, item: ItemId, time: BroadcastTime) -> Result<()> {
-        let (column, at) = match time {
-            BroadcastTime::Scheduled(at) => ("scheduled", at),
-            BroadcastTime::Started(at) => ("started", at),
-        };
+    /// Keeps the latest scheduled start of `item`'s broadcast.
+    pub fn note_schedule(&mut self, item: ItemId, at: Timestamp) -> Result<()> {
         self.db.execute(
-            &format!(
-                "INSERT INTO broadcast_times (item, {column}) VALUES (?1, ?2)
-                 ON CONFLICT (item) DO UPDATE SET {column} = excluded.{column}
-                 WHERE {column} IS NOT excluded.{column}"
-            ),
+            "INSERT INTO broadcast_times (item, scheduled) VALUES (?1, ?2)
+             ON CONFLICT (item) DO UPDATE SET scheduled = excluded.scheduled
+             WHERE scheduled IS NOT excluded.scheduled",
             [item.to_string(), at.to_string()],
         )?;
         Ok(())
