@@ -166,7 +166,7 @@ Waits for P18. Owns live UI. Follows the [design rules](design.md).
 Run once before tagging R3, on a packaged build with a fresh profile and a disposable Archive, except the alpha.
 
 - [ ] On the test channel, unlisted: record a scheduled stream from its start, a surprise stream started late, a stream with an encoder outage, and a stream that turns private at its end. Each recording settles with its replay or VOD and discards only what the later version proves it holds. The private one keeps its recording as the only copy.
-- [ ] Trim and cut one VOD in Studio before Fermata saves it, or save the item again by hand after the edit. The VOD becomes the representative although it covers less, the cut range survives as a video excerpt of the recording, and the rest of the recording is discarded.
+- [ ] Trim and cut one VOD in Studio before Fermata saves it. The VOD becomes the representative although it covers less, the cut range survives as a video excerpt of the recording, and the rest of the recording is discarded.
 - [ ] The P21 corpus shows zero automatic loss and a reason for every uncertain verdict.
 - [ ] From `alpha:report` on the person's Archive: the live detection delay and request budget per mode, every real broadcast's outcome, and no automatic loss. Revisit the `Monitoring` tray rate.
 - [ ] Review every R3 screen with the user.
