@@ -322,14 +322,23 @@ struct Line<'a> {
     written: Option<f64>,
 }
 
+/// Whether `seconds` lie in `range`. An end is exclusive, so it may close the range.
+fn holds(range: &Range, seconds: f64, end: bool) -> bool {
+    if end {
+        range.start < seconds && seconds <= range.end
+    } else {
+        range.start <= seconds && seconds < range.end
+    }
+}
+
 impl Section {
-    /// Whether `seconds` on this clock lie here. An end is exclusive, so it may close the stretch.
+    /// Whether `seconds` on this clock lie here.
     fn holds(&self, seconds: f64, end: bool) -> bool {
-        if end {
-            self.from < seconds && seconds <= self.until
-        } else {
-            self.from <= seconds && seconds < self.until
-        }
+        let range = Range {
+            start: self.from,
+            end: self.until,
+        };
+        holds(&range, seconds, end)
     }
 
     /// Seconds on this clock at `time`. A written end is exclusive, so it maps from the span it
@@ -354,14 +363,8 @@ impl Section {
                     Timebase::Item => None,
                 };
                 let seconds = time.seconds;
-                let unplaced = (self.unplaced.iter()).any(|(id, range)| {
-                    Some(*id) == version
-                        && if end {
-                            range.start < seconds && seconds <= range.end
-                        } else {
-                            range.start <= seconds && seconds < range.end
-                        }
-                });
+                let unplaced = (self.unplaced.iter())
+                    .any(|(id, range)| Some(*id) == version && holds(range, seconds, end));
                 if unplaced {
                     return None;
                 }

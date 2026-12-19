@@ -4,9 +4,8 @@ use uuid::Uuid;
 
 use super::*;
 use crate::archive::ItemId;
-use crate::archive::music::Choice;
 use crate::archive::music::{Correction, Setlist, SetlistSources, Snapshot, SongLink, SourceKind};
-use crate::music::{Change, Edit, Layers, NewRow, On, RowTime, Song, Start, apply, view};
+use crate::music::{Entity, Layers, On, RowTime, Song, view};
 
 fn new_id<T: std::str::FromStr<Err: std::fmt::Debug>>() -> T {
     Uuid::new_v4().to_string().parse().unwrap()
@@ -631,8 +630,8 @@ fn a_link_the_person_chose_ends_by_its_recording_else_its_work() {
     );
     // Links saved before a merge reach the same recording and Work.
     let (merged_recording, merged_work) = (Uuid::new_v4(), Uuid::new_v4());
-    db.redirect("recording", merged_recording, recording);
-    db.redirect("work", merged_work, sora);
+    db.redirect(Entity::Recording, merged_recording, recording);
+    db.redirect(Entity::Work, merged_work, sora);
     let (_dir, installed) = db.install();
     let (item, _) = upload();
     let mut by_recording = song(1, "Sora", 100.0);
@@ -752,150 +751,6 @@ fn a_map_the_player_does_not_trust_places_nothing_on_the_clock() {
         shape(&derive(&item, &rows, &audio, &bar)),
         [("Sora", 3695.0, 3900.0, false)]
     );
-}
-
-/// A live item whose recording maps `clock` seconds, and a VOD that `vod_map` places.
-fn recorded(clock: f64, vod_map: serde_json::Value) -> (Item, VersionId, VersionId) {
-    let recording = new_id::<String>();
-    let vod = new_id::<String>();
-    let item = item(
-        json!([
-            {
-                "id": recording, "kind": "video", "origin": "recording",
-                "map": [{ "at": 0.0, "broadcast": 0.0, "length": clock }],
-            },
-            { "id": vod, "kind": "video", "origin": "vod", "map": vod_map },
-        ]),
-        &recording,
-        true,
-    );
-    (item, recording.parse().unwrap(), vod.parse().unwrap())
-}
-
-/// The clock to `clock`, then the unplaced `vod` on its own time.
-fn past_clock(clock: f64, recording: VersionId, vod: VersionId) -> Bar {
-    Bar {
-        on: On::Item,
-        clock_end: clock,
-        pieces: vec![
-            piece(0.0, clock, recording, 0.0),
-            piece(clock, clock + 6000.0, vod, 0.0),
-        ],
-        remote: None,
-    }
-}
-
-#[test]
-fn times_written_past_the_clock_keep_their_version_when_the_bar_changes() {
-    let (item, recording, vod) = recorded(3600.0, json!([]));
-    let bar = past_clock(3600.0, recording, vod);
-    let catalog = Layers(Vec::new());
-    let new = |from: Option<Choice>, start: f64, title: &str| Edit::Add {
-        from,
-        row: NewRow {
-            start: Some(start),
-            title: title.into(),
-            artist: Some("Kumo".into()),
-            non_song: false,
-            links: Vec::new(),
-        },
-    };
-    let sora = new(None, 3700.0, "Sora");
-    let mut setlist = apply(&item, None, None, &catalog, sora, &bar).unwrap();
-    let list = setlist.authored[0].id();
-    let add = new(Some(Choice::Authored(list)), 100.0, "Ame");
-    setlist = apply(&item, None, Some(&setlist), &catalog, add, &bar).unwrap();
-    let starts: Vec<_> = (setlist.authored[0].rows.iter())
-        .map(|row| row.start.unwrap())
-        .collect();
-    assert_eq!(
-        starts,
-        [at(Timebase::Version(vod), 100.0), at(Timebase::Item, 100.0)]
-    );
-    // Moving the start on the bar writes the VOD's own time again.
-    let sora = setlist.authored[0].rows[0].id();
-    let moved = Edit::Change {
-        row: RowKey::Authored { id: sora },
-        change: Change {
-            start: Some(Start::At { seconds: 3800.0 }),
-            ..Change::default()
-        },
-    };
-    setlist = apply(&item, None, Some(&setlist), &catalog, moved, &bar).unwrap();
-    assert_eq!(
-        setlist.authored[0].rows[0].start,
-        Some(at(Timebase::Version(vod), 200.0))
-    );
-    let shown = |item: &Item, bar: &Bar| {
-        let rows = view(item, None, Some(&setlist), &catalog, bar)
-            .unwrap()
-            .rows;
-        let at: Vec<_> = rows.iter().map(|row| row.start.unwrap().at).collect();
-        (
-            at,
-            shape(&derive(item, &rows, &[], bar))
-                .into_iter()
-                .map(|t| (t.0.to_owned(), t.1))
-                .collect::<Vec<_>>(),
-        )
-    };
-    assert_eq!(
-        shown(&item, &bar),
-        (
-            vec![Some(100.0), Some(3800.0)],
-            vec![("Ame".to_owned(), 100.0), ("Sora".to_owned(), 3800.0)]
-        )
-    );
-    // A longer clock moves the VOD's stretch, and the song with it.
-    let longer = past_clock(4000.0, recording, vod);
-    assert_eq!(
-        shown(&item, &longer),
-        (
-            vec![Some(100.0), Some(4200.0)],
-            vec![("Ame".to_owned(), 100.0), ("Sora".to_owned(), 4200.0)]
-        )
-    );
-    // Once a map places the VOD, its time lands on the clock.
-    let placed: Item = {
-        let mut record = serde_json::to_value(&item).unwrap();
-        record["versions"][1]["map"] = json!([{ "at": 0.0, "broadcast": 50.0, "length": 3500.0 }]);
-        serde_json::from_value(record).unwrap()
-    };
-    let clock = Bar {
-        pieces: vec![piece(0.0, 3600.0, recording, 0.0)],
-        ..past_clock(3600.0, recording, vod)
-    };
-    assert_eq!(
-        shown(&placed, &clock),
-        (
-            vec![Some(100.0), Some(250.0)],
-            vec![("Ame".to_owned(), 100.0), ("Sora".to_owned(), 250.0)]
-        )
-    );
-}
-
-#[test]
-fn remote_times_of_an_unplaced_saved_copy_show_on_its_stretch() {
-    let (item, recording, vod) = recorded(3600.0, json!([]));
-    let bar = past_clock(3600.0, recording, vod);
-    let rows = [row(1, "Sora", Some(at(Timebase::RemoteVod, 100.0)))];
-    let time = at(Timebase::RemoteVod, 100.0);
-    assert_eq!(bar.place(&item, time, false), Some(3700.0));
-    assert_eq!(
-        bar.place(&item, at(Timebase::RemoteVod, 6000.0), true),
-        Some(9600.0)
-    );
-    assert_eq!(
-        bar.place(&item, at(Timebase::RemoteVod, 6000.0), false),
-        None
-    );
-    assert_eq!(
-        shape(&derive(&item, &rows, &[], &bar)),
-        [("Sora", 3700.0, 4060.0, true)]
-    );
-    // Seconds on the clock, or in a gap past it, stay on the clock.
-    assert_eq!(bar.written(3599.0), at(Timebase::Item, 3599.0));
-    assert_eq!(bar.written(9600.0), at(Timebase::Item, 9600.0));
 }
 
 /// Tracks on the online video `length` seconds long, which `audio` analyzed.
@@ -1106,3 +961,6 @@ fn online_analysis_applies_within_five_seconds_of_the_embed() {
         [("Sora", 498.0, 700.0, false)]
     );
 }
+
+#[path = "tracks_bar_tests.rs"]
+mod bar;

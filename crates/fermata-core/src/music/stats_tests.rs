@@ -9,7 +9,7 @@ use crate::archive::{Archive, Channel, Item, SourceId};
 use crate::index::AudioResult;
 use crate::music::detection::{Analysis, Range};
 use crate::music::fixture::{Db, Link};
-use crate::music::{Installed, Layers, UserSongs, text_key};
+use crate::music::{Entity, Installed, Layers, UserSongs, text_key};
 
 const NOW: i64 = 1_800_000_000;
 const DAY: i64 = 86_400;
@@ -532,14 +532,14 @@ fn merged_and_redirected_links_count_as_their_targets_without_rewriting_the_arch
         gone,
         absent,
     ] = std::array::from_fn(|_| uuid::Uuid::new_v4());
-    db.redirect("artist", old_kumo, kumo);
-    db.redirect("work", old_sora, sora);
+    db.redirect(Entity::Artist, old_kumo, kumo);
+    db.redirect(Entity::Work, old_sora, sora);
     // The build flattens chains, but a stale one still ends at the current Work.
-    db.redirect("work", older_sora, old_sora);
-    db.redirect("recording", old_recording, sora_recording);
-    db.redirect("recording", old_niji, niji);
+    db.redirect(Entity::Work, older_sora, old_sora);
+    db.redirect(Entity::Recording, old_recording, sora_recording);
+    db.redirect(Entity::Recording, old_niji, niji);
     // A target the catalog does not hold keeps the stored names.
-    db.redirect("work", moved, absent);
+    db.redirect(Entity::Work, moved, absent);
     let mut f = Fixture::with(db);
     let creator = f.channel("Creator");
     let (old, hash) = f.broadcast(

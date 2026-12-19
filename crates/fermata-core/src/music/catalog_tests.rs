@@ -22,13 +22,13 @@ fn links_follow_redirects_through_the_layers_and_stop_at_a_cycle() {
         &[Link::of(sora)],
     );
     let [a, b, c, d, old] = std::array::from_fn(|_| Uuid::new_v4());
-    db.redirect("work", a, b);
-    db.redirect("work", b, sora);
-    db.redirect("work", c, d);
-    db.redirect("work", d, c);
-    db.redirect("recording", old, recording);
+    db.redirect(Entity::Work, a, b);
+    db.redirect(Entity::Work, b, sora);
+    db.redirect(Entity::Work, c, d);
+    db.redirect(Entity::Work, d, c);
+    db.redirect(Entity::Recording, old, recording);
     // Kinds stay apart.
-    db.redirect("artist", sora, a);
+    db.redirect(Entity::Artist, sora, a);
     let (_dir, installed) = db.install();
     let users = UserSongs::default();
     let layers = Layers(vec![&users, &installed]);

@@ -81,7 +81,8 @@ pub enum Entity {
 }
 
 impl Entity {
-    fn name(self) -> &'static str {
+    /// As the `redirect` table's `kind` names it.
+    pub(super) fn name(self) -> &'static str {
         match self {
             Self::Recording => "recording",
             Self::Work => "work",
@@ -130,13 +131,15 @@ const REDIRECTS: usize = 8;
 /// longer than [`REDIRECTS`] keeps `id`.
 fn follow(catalog: &dyn Catalog, entity: Entity, id: Uuid) -> rusqlite::Result<Uuid> {
     let mut seen = vec![id];
-    while let Some(next) = catalog.redirect(entity, *seen.last().expect("starts with id"))? {
+    let mut current = id;
+    while let Some(next) = catalog.redirect(entity, current)? {
         if seen.contains(&next) || seen.len() > REDIRECTS {
             return Ok(id);
         }
         seen.push(next);
+        current = next;
     }
-    Ok(*seen.last().expect("starts with id"))
+    Ok(current)
 }
 
 /// A stored link as the catalog now knows it, which the Archive keeps as written. Merged or
