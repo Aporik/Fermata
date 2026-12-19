@@ -336,11 +336,14 @@ impl RetryTimes {
         anonymous: &Mutex<Backoff>,
         signed_in: &Mutex<Backoff>,
     ) -> Self {
+        // One statement each, so a caller may pass one backoff for both contexts.
+        let anonymous = lock(anonymous).until(now);
+        let signed_in = lock(signed_in).until(now);
         Self {
             now,
             sign_in: account.sign_in(),
-            anonymous: lock(anonymous).until(now),
-            signed_in: lock(signed_in).until(now),
+            anonymous,
+            signed_in,
         }
     }
 
