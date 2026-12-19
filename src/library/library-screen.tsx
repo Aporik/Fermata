@@ -35,6 +35,7 @@ import { Icon } from "../ui/components/icon";
 import { LineTabs } from "../ui/components/line-tabs";
 import { MenuItem } from "../ui/components/menu";
 import { Segmented } from "../ui/components/segmented";
+import { lineTime, watchHref } from "../songs/href";
 import { SongPageItems } from "../songs/menu-items";
 import { formatClock } from "../ui/format";
 import { Page, Panel } from "../ui/layout/panel";
@@ -314,6 +315,9 @@ function ItemRow(props: {
   thumbnailUrl: (item: LibraryItem) => string | undefined;
 }) {
   const playable = () => props.item.media === "saved";
+  // An unsaved YouTube item plays online.
+  const online = () =>
+    props.item.media === "metadataOnly" && props.item.source?.provider === "youtube";
   const status = () => (props.item.media === "metadataOnly" ? undefined : props.item.media);
   const menu = () => (
     <>
@@ -332,6 +336,11 @@ function ItemRow(props: {
           앱에서 재생
         </MenuItem>
       </Show>
+      <Show when={online()}>
+        <MenuItem icon="play" onSelect={() => (location.hash = `play/${props.item.id}/online`)}>
+          온라인으로 재생
+        </MenuItem>
+      </Show>
       <MenuItem icon="folder" onSelect={() => props.onReveal(props.item.id)}>
         폴더 열기
       </MenuItem>
@@ -340,6 +349,7 @@ function ItemRow(props: {
   return (
     <ResultRow
       title={<Marked text={props.item.title} needle={props.query} />}
+      href={online() ? `#play/${props.item.id}/online` : undefined}
       onOpen={playable() ? () => props.onOpen(props.item.id) : undefined}
       image={props.thumbnailUrl(props.item)}
       status={status()}
@@ -688,22 +698,21 @@ function SongRow(props: {
     const media = props.hit.item.media;
     return media === "metadataOnly" ? undefined : media;
   };
-  // Plays from the line's start, or where the item was left when the line has none there.
-  const href = () =>
-    item().media === "saved"
-      ? `#play/${item().id}${props.hit.start === null ? "" : `@${props.hit.start}`}`
-      : undefined;
+  const time = () => {
+    const at = lineTime(props.hit);
+    return at === null ? undefined : formatClock(at);
+  };
   return (
     <ResultRow
       title={<Marked text={songText(props.hit)} needle={props.query} />}
-      href={href()}
+      href={watchHref(item(), props.hit)}
       image={props.thumbnailUrl(item())}
       status={status()}
       badge={
-        props.hit.start === null ? undefined : (
+        time() === undefined ? undefined : (
           <>
             <Icon name="play" size={13} />
-            {formatClock(props.hit.start)}
+            {time()}
           </>
         )
       }

@@ -12,7 +12,7 @@ import type {
 } from "../desktop/bindings";
 import { fold } from "../organize/fold";
 import { artwork } from "../preview/artwork";
-import { previewSong, songStats } from "../songs/fixture";
+import { placed, previewSong, songStats } from "../songs/fixture";
 import type { LibrarySource } from "./source";
 
 const observed = "2026-12-16T12:15:00Z";
@@ -275,6 +275,7 @@ const sung: [number, number | null, Song[]][] = [
   [1, 120, [glass]],
   [1, 540, [firstSnow]],
   [1, 900, [tide]],
+  [1, 1500, [firstSnow]],
   [3, 60, [lanterns]],
   [3, 400, [tide]],
   [5, 300, [firstSnow]],
@@ -356,7 +357,7 @@ function source(
           lines.push({
             item: structuredClone(item),
             key: { kind: "line", snapshot: "preview", line: lines.length },
-            start,
+            ...placed(item, start),
             songs: structuredClone(songs),
           });
       }

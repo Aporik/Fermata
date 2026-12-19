@@ -1092,6 +1092,8 @@ export type Performance = {
 	key: RowKey,
 	/**  On the item's clock, where placed. */
 	start: number | null,
+	/**  On the online video's own seconds, where placed. */
+	remote: number | null,
 	/**  Every song of the line, as a medley shares its range. */
 	songs: Song[],
 	/**  Where it can play, if anywhere. */
@@ -1495,7 +1497,11 @@ export type SongHit = {
 	key: RowKey,
 	/**  On the item's clock, where placed. */
 	start: number | null,
+	/**  On the online video's own seconds, where placed. */
+	remote: number | null,
 	songs: Song[],
+	/**  Where it can play, if anywhere. */
+	play: Play | null,
 };
 
 export type SongKind = "work" | "artist_title" | "user";
