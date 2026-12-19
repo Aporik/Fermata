@@ -22,7 +22,7 @@ use serde::Serialize;
 use specta::Type;
 use tauri::{AppHandle, Manager, State};
 
-use super::{DAY, RETRY, model, package};
+use super::{model, package};
 use crate::account::Signing;
 use crate::media::{Library, Opened, blocking, lock};
 use crate::tools::{YtDlp, bundled_folder};
@@ -30,7 +30,7 @@ use crate::youtube::download::Downloads;
 
 pub struct Detection {
     folder: PathBuf,
-    fetch: Mutex<Option<(Instant, thread::JoinHandle<()>)>>,
+    fetch: Mutex<Option<thread::JoinHandle<()>>>,
     // A missing package must not spend every saved broadcast's one automatic attempt.
     available: Arc<AtomicBool>,
     backing_off: Arc<AtomicBool>,
@@ -86,50 +86,40 @@ impl Detection {
             .automatic_detection()
             .unwrap_or(false)
         {
-            self.fetch(false)
+            self.fetch()
         }
     }
 
     // Never wait for a package server on the acquisition thread or during shutdown.
-    fn fetch(&self, manual: bool) {
+    fn fetch(&self) {
         let mut fetch = lock(&self.fetch);
-        let interval = if self.available.load(Ordering::Acquire) {
-            DAY
-        } else {
-            RETRY
-        };
-        if fetch
-            .as_ref()
-            .is_some_and(|(at, task)| !task.is_finished() || (!manual && at.elapsed() < interval))
-        {
+        if fetch.as_ref().is_some_and(|task| !task.is_finished()) {
             return;
         }
         let folder = self.folder.clone();
         let available = self.available.clone();
         let backing_off = self.backing_off.clone();
-        *fetch = Some((
-            Instant::now(),
-            thread::spawn(move || {
-                model::lower_priority();
-                loop {
-                    backing_off.store(false, Ordering::Release);
+        *fetch = Some(thread::spawn(move || {
+            model::lower_priority();
+            maintain(
+                &available,
+                &backing_off,
+                || {
                     let result = package::refresh(&folder);
-                    let ready = package::available(&folder);
-                    available.store(ready, Ordering::Release);
+                    let ready = package::availability(&folder);
                     let delay = result.unwrap_or_else(|error| {
-                        super::failed_download(MusicAsset::Detector, &folder, ready, error.as_ref())
+                        super::failed_download(
+                            MusicAsset::Detector,
+                            &folder,
+                            ready.is_some(),
+                            error.as_ref(),
+                        )
                     });
-                    if ready || Arc::strong_count(&available) == 1 {
-                        break;
-                    }
-                    backing_off.store(true, Ordering::Release);
-                    super::sleep_until_retry(delay);
-                    if Arc::strong_count(&available) == 1 {
-                        break;
-                    }
-                }
-            }),
-        ));
+                    (ready.unwrap_or(false), delay)
+                },
+                |delay| super::sleep_until_retry(delay, || Arc::strong_count(&available) > 1),
+            );
+        }));
     }
 
     fn enqueue(
@@ -163,7 +153,7 @@ impl Detection {
         {
             return Ok(());
         }
-        self.fetch(manual);
+        self.fetch();
         if !manual && !self.available.load(Ordering::Acquire) {
             return Ok(());
         }
@@ -222,6 +212,24 @@ impl Detection {
             job.manual,
             job.cancel.clone(),
         ))
+    }
+}
+
+// Keep checking after installation. A restart can leave only part of a day to wait.
+fn maintain(
+    available: &AtomicBool,
+    backing_off: &AtomicBool,
+    mut refresh: impl FnMut() -> (bool, Duration),
+    mut sleep: impl FnMut(Duration) -> bool,
+) {
+    loop {
+        backing_off.store(false, Ordering::Release);
+        let (ready, delay) = refresh();
+        available.store(ready, Ordering::Release);
+        backing_off.store(true, Ordering::Release);
+        if !sleep(delay) {
+            break;
+        }
     }
 }
 
@@ -357,7 +365,7 @@ impl Worker {
             && !jobs.backing_off.load(Ordering::Acquire)
             && lock(&jobs.fetch)
                 .as_ref()
-                .is_some_and(|(_, task)| !task.is_finished())
+                .is_some_and(|task| !task.is_finished())
         {
             if cancel.is_cancelled() {
                 return Err(Failure::Package);

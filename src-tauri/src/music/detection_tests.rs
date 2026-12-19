@@ -51,8 +51,11 @@ fn automatic_only_after_settlement_and_never_after_cancellation() {
     let (id, input) = automatic(&library).unwrap();
     assert_eq!(input, AudioInput::Local(version));
     let jobs = &library.detection;
-    // Stand in for a completed prefetch, so no network is used.
-    *lock(&jobs.fetch) = Some((Instant::now(), thread::spawn(|| {})));
+    // Stand in for the sleeping update worker, so no network is used.
+    let (_hold, wait) = std::sync::mpsc::channel::<()>();
+    *lock(&jobs.fetch) = Some(thread::spawn(move || {
+        let _ = wait.recv();
+    }));
     jobs.enqueue(&library, id, input.clone(), false).unwrap();
     assert!(!lock(&library.workspace).audio_attempted(&input).unwrap());
     jobs.available.store(true, Ordering::Release);
@@ -68,4 +71,40 @@ fn automatic_only_after_settlement_and_never_after_cancellation() {
     assert!(automatic(&library).is_none());
     assert!(lock(&library.workspace).audio_attempted(&input).unwrap());
     assert!(lock(&library.archive).catalog().music.setlists.is_empty());
+}
+
+#[test]
+fn installed_detector_resumes_the_remaining_hour_then_checks_daily() {
+    use super::super::{DAY, asset};
+    let dir = tempfile::tempdir().unwrap();
+    let checked = std::fs::File::create(dir.path().join("checked")).unwrap();
+    let hour = Duration::from_secs(3600);
+    checked
+        .set_modified(std::time::SystemTime::now() - 23 * hour)
+        .unwrap();
+    drop(checked);
+    let available = AtomicBool::default();
+    let mut waits = Vec::new();
+    let mut requests = 0;
+    maintain(
+        &available,
+        &AtomicBool::default(),
+        || {
+            let delay = asset::attempt(dir.path(), MusicAsset::Detector, Some(2), || {
+                requests += 1;
+                Ok(None)
+            })
+            .unwrap();
+            (true, delay)
+        },
+        |delay| {
+            assert!(available.load(Ordering::Acquire));
+            waits.push(delay);
+            super::super::tests::due(dir.path());
+            waits.len() < 2
+        },
+    );
+    assert_eq!(requests, 1);
+    assert!((hour - Duration::from_secs(10)..=hour).contains(&waits[0]));
+    assert_eq!(waits[1], DAY);
 }

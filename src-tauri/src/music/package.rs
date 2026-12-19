@@ -71,8 +71,11 @@ fn installed(folder: &Path, key: &VerifyingKey) -> Result<(PathBuf, Manifest)> {
     Ok((path, m))
 }
 
-pub(super) fn available(folder: &Path) -> bool {
-    installed(folder, &asset::pinned_key()).is_ok_and(|(_, m)| check_runtime(&m).is_ok())
+// A verified install keeps its daily schedule even if this app cannot load its runtime.
+pub(super) fn availability(folder: &Path) -> Option<bool> {
+    installed(folder, &asset::pinned_key())
+        .ok()
+        .map(|(_, m)| check_runtime(&m).is_ok())
 }
 
 pub(super) fn open(folder: &Path) -> Result<(Detector, u32)> {
