@@ -20,6 +20,7 @@ import { ListPage } from "../ui/layout/list-page";
 import { Page, Panel } from "../ui/layout/panel";
 import { ResultRowsSkeleton } from "../ui/layout/result-row";
 import { VideoRow } from "../ui/layout/video-row";
+import { lineTime, watchHref } from "./href";
 import { TrendBars } from "./trend";
 import styles from "./song-screen.module.css";
 
@@ -186,13 +187,6 @@ function Song(props: { page: SongPage; library: LibrarySource; player: PlayerSou
   );
 }
 
-/** Where Watch opens the stream: at the performance on saved media, else online. */
-function watchHref(item: LibraryItem, performance: Performance | undefined) {
-  if (item.media === "saved")
-    return `#play/${item.id}${performance?.start == null ? "" : `@${performance.start}`}`;
-  return item.source ? `#play/${item.id}/online` : `#play/${item.id}`;
-}
-
 /** A stream and its performances of the song, by start. */
 function StreamRow(props: {
   stream: SongStream;
@@ -204,8 +198,15 @@ function StreamRow(props: {
   const item = () => props.stream.item;
   const performances = () => props.stream.performances;
   const playable = () => performances().filter((performance) => performance.play !== null);
-  const at = (performance: Performance) =>
-    performance.start === null ? "" : ` ${formatClock(performance.start)}`;
+  const clock = (performance: Performance | undefined) => {
+    const time = performance ? lineTime(performance) : null;
+    return time === null ? undefined : formatClock(time);
+  };
+  const at = (performance: Performance) => {
+    const time = clock(performance);
+    return time === undefined ? "" : ` ${time}`;
+  };
+  const watch = () => watchHref(item(), performances()[0]);
   const several = () => performances().length > 1;
   const status = () => {
     const media = item().media;
@@ -220,10 +221,10 @@ function StreamRow(props: {
       status={status()}
       dim={playable().length === 0}
       badge={
-        performances()[0]?.start == null ? undefined : (
+        clock(performances()[0]) === undefined ? undefined : (
           <>
             <Icon name="play" size={13} />
-            {formatClock(performances()[0].start!)}
+            {clock(performances()[0])}
           </>
         )
       }
@@ -245,7 +246,7 @@ function StreamRow(props: {
                     disabled={performance.play === null}
                     onClick={() => props.onPlay(performance)}
                   >
-                    {performance.start === null ? "시간 없음" : formatClock(performance.start)}
+                    {clock(performance) ?? "시간 없음"}
                   </button>
                 )}
               </For>
@@ -273,13 +274,16 @@ function StreamRow(props: {
               </MenuItem>
             )}
           </For>
-          <MenuSeparator />
-          <MenuItem
-            icon="film"
-            onSelect={() => (location.hash = watchHref(item(), performances()[0]).slice(1))}
-          >
-            원본 방송으로 보기
-          </MenuItem>
+          <Show when={watch()}>
+            {(href) => (
+              <>
+                <MenuSeparator />
+                <MenuItem icon="film" onSelect={() => (location.hash = href().slice(1))}>
+                  원본 방송으로 보기
+                </MenuItem>
+              </>
+            )}
+          </Show>
         </>
       )}
     />

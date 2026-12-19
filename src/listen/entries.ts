@@ -57,7 +57,7 @@ export function lineEntries(
 ): Entry[] {
   return hits.map((hit) =>
     entryOf(
-      { ...streamOf(hit.item, imageOf), online: false },
+      { ...streamOf(hit.item, imageOf), online: hit.play === "online" },
       rowKey(hit.key),
       titleOf(hit.songs),
       hit.songs,

@@ -89,6 +89,8 @@ pub struct Performance {
     pub key: RowKey,
     /// On the item's clock, where placed.
     pub start: Option<f64>,
+    /// On the online video's own seconds, where placed.
+    pub remote: Option<f64>,
     /// Every song of the line, as a medley shares its range.
     pub songs: Vec<Song>,
     /// Where it can play, if anywhere.
@@ -275,7 +277,7 @@ fn ago(on: Option<Date>, today: Date) -> Option<i32> {
 
 /// Where a line can play: from saved media where its start places on the item's clock, else
 /// online where it places on the video's own seconds.
-fn play(entry: &ItemEntry, line: &SongLine) -> Option<Play> {
+pub(crate) fn play(entry: &ItemEntry, line: &SongLine) -> Option<Play> {
     if MediaState::of(entry) == MediaState::Saved && line.start.is_some() {
         Some(Play::Local)
     } else if entry.record.youtube_source().is_some() && line.remote.is_some() {
@@ -328,6 +330,7 @@ pub fn song_page(
             performances.push(Performance {
                 key: line.key.clone(),
                 start: line.start,
+                remote: line.remote,
                 songs: line.songs.clone(),
                 play: play(stream.entry, line),
             });

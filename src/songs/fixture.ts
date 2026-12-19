@@ -5,6 +5,7 @@ import type {
   ChannelSinging,
   Insights,
   LibraryItem,
+  Performance,
   Song,
   SongLink_Serialize,
   SongRank,
@@ -30,6 +31,23 @@ export interface SungLine {
   item: LibraryItem;
   start: number | null;
   songs: Song[];
+}
+
+/**
+ * A made-up line's times and where it plays. Its time places on the item's clock through saved
+ * media, and on a YouTube video's own seconds, as a comment time does.
+ */
+export function placed(
+  item: LibraryItem,
+  at: number | null,
+): Pick<Performance, "start" | "remote" | "play"> {
+  const saved = item.media === "saved";
+  const online = item.source?.provider === "youtube";
+  return {
+    start: saved ? at : null,
+    remote: online ? at : null,
+    play: at === null ? null : saved ? "local" : online ? "online" : null,
+  };
 }
 
 const DAY = 86_400_000;
@@ -139,19 +157,10 @@ export function songStats(
           stream = { item: structuredClone(line.item), performances: [] };
           streams.push(stream);
         }
-        const play =
-          line.start === null
-            ? null
-            : line.item.media === "saved"
-              ? ("local" as const)
-              : line.item.source
-                ? ("online" as const)
-                : null;
         stream.performances.push({
           key: { kind: "line", snapshot: "preview", line: lines.indexOf(line) },
-          start: line.start,
+          ...placed(line.item, line.start),
           songs: structuredClone(line.songs),
-          play,
         });
       }
       const channels = new Map<ChannelId, ChannelCount>();
