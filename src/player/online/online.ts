@@ -12,13 +12,18 @@ export interface OnlineMedia {
   source: OnlineSource;
 }
 
+type OnlineEvents = EngineEvents & {
+  onElsewhere: (elsewhere: boolean) => void;
+  onRate: (rate: number) => void;
+};
+
 /**
  * Plays a YouTube video in the public embed, and once that refuses it, in the signed-in window
  * when the `youtube` profile holds a session. Fails when neither plays it.
  */
 export class Online implements Engine {
   readonly #media: OnlineMedia;
-  readonly #events: EngineEvents & { onElsewhere: (elsewhere: boolean) => void };
+  readonly #events: OnlineEvents;
   #engine: Engine;
   #disposed = false;
   #volume: [number, boolean] = [1, false];
@@ -31,7 +36,7 @@ export class Online implements Engine {
     frameClass: string,
     media: OnlineMedia,
     start: number,
-    events: EngineEvents & { onElsewhere: (elsewhere: boolean) => void },
+    events: OnlineEvents,
   ) {
     this.#media = media;
     this.#events = {

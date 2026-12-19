@@ -1,7 +1,7 @@
 import { since } from "../engine";
 
 /** Reports sent before a seek can arrive this long after it. */
-const SETTLE_MS = 1_000;
+export const SETTLE_MS = 1_000;
 /** A report this close to where a seek should be by now was made after it. */
 const NEAR = 1;
 

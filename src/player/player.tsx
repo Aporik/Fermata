@@ -119,7 +119,9 @@ export function Player(props: {
   const [elsewhere, setElsewhere] = createSignal(false);
   const [playing, setPlaying] = createSignal(false);
   /** In percent. */
-  const [speed, setSpeed] = createSignal(100);
+  const [requestedSpeed, setSpeed] = createSignal(100);
+  const [embedSpeed, setEmbedSpeed] = createSignal<number>();
+  const speed = () => (elsewhere() ? requestedSpeed() : (embedSpeed() ?? requestedSpeed()));
   const [helpOpen, setHelpOpen] = createSignal(false);
   const [hoverAt, setHoverAt] = createSignal<number>();
   // What a click on the picture or a shortcut just did. The controls show their own changes.
@@ -156,7 +158,7 @@ export function Player(props: {
     ({ playing, level, mute }) => playing?.setVolume(level / 100, mute),
   );
   createEffect(
-    () => ({ playing: engine(), rate: speed() / 100 }),
+    () => ({ playing: engine(), rate: requestedSpeed() / 100 }),
     ({ playing, rate }) => playing?.setRate(rate),
   );
   function end() {
@@ -188,6 +190,7 @@ export function Player(props: {
       if (!to) return;
       setFileLength(0);
       setElsewhere(false);
+      setEmbedSpeed(undefined);
       ended = false;
       const from = range ? Math.min(Math.max(start ?? range.start, range.start), range.end) : start;
       let created: Engine;
@@ -195,6 +198,7 @@ export function Player(props: {
         created = new Online(to, styles.frame, media.online, from ?? 0, {
           ...events,
           onElsewhere: setElsewhere,
+          onRate: (rate) => setEmbedSpeed(Math.round(rate * 100)),
         });
       } else {
         const local = new Deck(to, styles.video, events);
@@ -298,7 +302,7 @@ export function Player(props: {
   function changeSpeed(step: number) {
     const next = clampSpeed(speed() + step);
     setSpeed(next);
-    show("speed", formatSpeed(next));
+    show("speed");
   }
 
   async function screenshot(save: (png: string, seconds: number) => Promise<void>) {
@@ -390,7 +394,7 @@ export function Player(props: {
           {(shown) => (
             <p class={styles.feedback} role="status">
               <Icon name={shown.icon} size={26} />
-              {shown.text}
+              {shown.icon === "speed" ? formatSpeed(speed()) : shown.text}
             </p>
           )}
         </Show>
