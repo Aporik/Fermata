@@ -1,36 +1,22 @@
 //! What polling keeps in the Workspace: each discovery's class and broadcast state, each
-//! broadcast's scheduled start and a copy of the actual start its record keeps, and the IDs of
-//! each source's last public and members feeds.
+//! broadcast's scheduled start, and the IDs of each source's last public and members feeds.
 
 use jiff::Timestamp;
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{OptionalExtension, params};
 
 use super::{Error, Result, Workspace, provider_key};
 use crate::archive::order::Dates;
-use crate::archive::{ChannelId, Item, ItemId, SourceId};
+use crate::archive::{ChannelId, ItemId, SourceId};
 use crate::discovery::{self, Class, Discovery, Listing, Recorded, Sighting};
 use crate::youtube::catalog::{Broadcast, Feed};
 
 /// Added by schema 14, which takes the schedules that discoveries already show.
 pub(super) const SCHEMA: &str = "
-    CREATE TABLE broadcast_times (item TEXT PRIMARY KEY, scheduled TEXT, started TEXT) STRICT;
+    CREATE TABLE broadcast_times (item TEXT PRIMARY KEY, scheduled TEXT NOT NULL) STRICT;
     INSERT INTO broadcast_times (item, scheduled)
         SELECT item, broadcast ->> '$.scheduled' FROM discoveries
         WHERE broadcast ->> '$.scheduled' IS NOT NULL;
 ";
-
-/// Copies the actual start that `record` keeps over the one the Workspace held.
-pub(super) fn put_started(tx: &Transaction, record: &Item) -> Result<()> {
-    if let Some(at) = record.started() {
-        tx.prepare_cached(
-            "INSERT INTO broadcast_times (item, started) VALUES (?1, ?2)
-             ON CONFLICT (item) DO UPDATE SET started = excluded.started
-             WHERE started IS NOT excluded.started",
-        )?
-        .execute([record.id().to_string(), at.to_string()])?;
-    }
-    Ok(())
-}
 
 impl Workspace {
     /// Keeps the latest scheduled start of `item`'s broadcast.
@@ -44,22 +30,21 @@ impl Workspace {
         Ok(())
     }
 
-    /// Each broadcast's actual start, or its scheduled start until one is known, over its
+    /// Each broadcast's scheduled start, under the actual start its record keeps and over its
     /// publication date.
     pub fn dates(&self) -> Result<Dates> {
         let mut statement = self
             .db
-            .prepare("SELECT item, coalesce(started, scheduled) FROM broadcast_times")?;
+            .prepare("SELECT item, scheduled FROM broadcast_times WHERE scheduled IS NOT NULL")?;
         let rows = statement.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?;
-        let mut starts = Vec::new();
+        let mut schedules = Vec::new();
         for row in rows {
-            if let (item, Some(at)) = row? {
-                starts.push((item.parse()?, at.parse()?));
-            }
+            let (item, at) = row?;
+            schedules.push((item.parse()?, at.parse()?));
         }
-        Ok(Dates::new(starts))
+        Ok(Dates::new(schedules))
     }
 
     /// The subscription that a listing of `source` under `channel` belongs to. `None` when the

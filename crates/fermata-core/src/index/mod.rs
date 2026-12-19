@@ -522,7 +522,7 @@ fn put_item(tx: &Transaction, entry: &ItemEntry) -> Result<()> {
         serde_json::to_string(&entry.record)?,
         serde_json::to_string(&entry.missing)?,
     ])?;
-    monitor::put_started(tx, &entry.record)
+    Ok(())
 }
 
 fn put_user_work(tx: &Transaction, work: &UserWork) -> Result<()> {

@@ -202,18 +202,23 @@ fn kill(rounds: u64) -> Result {
         {
             return Err("the index or settings did not recover".into());
         }
+        // Each update that adds a version keeps a start in the same record.
         let record = &archive.catalog().items[&item.id()].record;
-        if let Some(at) = record.started() {
-            let dated = workspace.dates()?.of(record).cloned();
-            if at != started() || dated != Some(Published::Exact { at }) {
-                return Err(format!("a later start replaced the first: {at}, {dated:?}").into());
-            }
+        let expected = (!record.versions().is_empty()).then(started);
+        let dated = workspace.dates()?.of(record);
+        if record.started() != expected
+            || expected.is_some_and(|at| dated != Some(Published::Exact { at }))
+        {
+            let found = record.started();
+            return Err(
+                format!("the first start was lost or replaced: {found:?}, {dated:?}").into(),
+            );
         }
     }
     println!(
         "{rounds} kills: {items} items and {versions} media versions intact, \
          {interrupted} incomplete saves reported, {} staging leftovers kept, \
-         second instance rejected every time",
+         first broadcast start kept and dated, second instance rejected every time",
         leftovers.len()
     );
     Ok(())

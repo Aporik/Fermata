@@ -342,7 +342,7 @@ pub fn item_view(
         id: item.id(),
         title: item.title.clone(),
         description: item.description.clone(),
-        published: dates.of(item).cloned(),
+        published: dates.of(item),
         duration_seconds: item.duration,
         source: item.source().cloned(),
         has_media: !item.versions().is_empty(),

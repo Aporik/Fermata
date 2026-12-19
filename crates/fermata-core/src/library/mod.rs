@@ -369,7 +369,7 @@ pub(super) fn library_item(
         channel: owner,
         channel_name: channel_name.to_owned(),
         source: entry.record.source().cloned(),
-        published: dates.of(&entry.record).cloned(),
+        published: dates.of(&entry.record),
         duration_seconds: entry.record.duration,
         media: MediaState::of(entry),
         has_thumbnail: local_thumbnail_file(&entry.record).is_some()

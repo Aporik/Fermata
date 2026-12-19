@@ -57,7 +57,7 @@ pub fn feed(archive: &Archive, workspace: &Workspace) -> Result<Vec<FeedItem>, C
         .filter_map(|discovery| {
             let entry = catalog.items.get(&discovery.item)?;
             let channel = catalog.channels.get(&entry.owner)?;
-            let at = (dates.of(&entry.record))
+            let at = (dates.of(&entry.record).as_ref())
                 .and_then(order::earliest)
                 .unwrap_or(discovery.first_seen);
             Some((

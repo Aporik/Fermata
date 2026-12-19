@@ -105,7 +105,7 @@ fn playable(library: &Library, item: ItemId) -> Result<Playable, String> {
             // Checked below, once the Archive is unlocked.
             seekable: false,
             channel,
-            published: dates.of(record).cloned(),
+            published: dates.of(record),
             description: record.description.clone(),
             program: None,
             resume: None,
