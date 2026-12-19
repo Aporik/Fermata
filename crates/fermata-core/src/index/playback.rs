@@ -107,7 +107,7 @@ mod tests {
         workspace.set_setting("theme", "dark").unwrap();
         drop(workspace);
         let old = Connection::open(&path).unwrap();
-        old.execute_batch("DROP TABLE post_sources; DROP TABLE post_image_jobs; DROP TABLE posts; DROP TABLE playlists; DROP TABLE positions; DROP TABLE loudness; PRAGMA user_version = 9;")
+        old.execute_batch("DROP TABLE music; DROP TABLE post_sources; DROP TABLE post_image_jobs; DROP TABLE posts; DROP TABLE playlists; DROP TABLE positions; DROP TABLE loudness; PRAGMA user_version = 9;")
             .unwrap();
         drop(old);
 

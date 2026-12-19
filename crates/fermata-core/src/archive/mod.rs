@@ -11,12 +11,16 @@
 //! channels/<folder>/items/<folder>/<version-id>.mkv
 //! channels/<folder>/items/<folder>/<attachment>
 //! channels/<folder>/items/<folder>/history/000001.json
+//! channels/<folder>/items/<folder>/setlist-sources.json
+//! channels/<folder>/items/<folder>/setlist.json
+//! channels/<folder>/items/<folder>/history/setlist/000001.json
 //! channels/<folder>/items/<folder>/user.json
 //! channels/<folder>/items/<folder>/history/user/000001.json
 //! channels/<folder>/posts/<post-id>/post.json
 //! channels/<folder>/posts/<post-id>/history/000001.json
 //! playlists/<folder>/playlist.json
 //! collections/<collection-id>.json
+//! songs/<uuid>.json
 //! trash/<version-id>.mkv
 //! ```
 //!
@@ -24,6 +28,7 @@
 //! before that step leaves the previous record readable. Only [`Archive::clear_leftovers`], the
 //! [`trash`] deletions, and [`Archive::delete_collection`] delete files.
 
+pub mod music;
 pub mod order;
 pub mod playlist;
 pub mod post;
@@ -48,14 +53,14 @@ use crate::index::{self, Workspace};
 
 pub use playlist::Playlist;
 pub use post::{Post, image_name};
-pub(crate) use record::upgrade_item;
 pub use record::{
     ArchiveId, Attachment, AttachmentKind, Channel, ChannelId, ChatMode, ChatSource, ChatView,
     ClipId, Clock, CollectionId, DefectKind, Download, Gap, ImportedFile, Item, ItemId, Live,
     Origin, Placement, PlaylistId, PostId, Provider, Published, Reason, RecordError, SourceId,
     Span, Tab, TabOrder, TimeUnit, Trashed, Version, VersionId,
 };
-use record::{FolderRecord, Marker, Record, parse, serialize};
+use record::{FolderRecord, Marker, parse, serialize};
+pub(crate) use record::{Record, upgrade_item};
 pub use scan::{Catalog, ChannelEntry, ItemEntry, PlaylistEntry, PostEntry, Problem, ProblemKind};
 use staging::{Hold, Holds, STAGING};
 pub use staging::{Leftover, LeftoverKind};
@@ -296,6 +301,7 @@ impl Archive {
                 workspace.playlists()?,
                 workspace.user_work()?,
                 workspace.collections()?,
+                workspace.music()?,
             ),
             indexed: true,
             holds: Holds::default(),
