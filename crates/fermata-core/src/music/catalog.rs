@@ -3,13 +3,13 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::online::Found;
 use super::{artist_pieces, key, live_base, split_labels, words};
-use crate::archive::music::UserSong;
+use crate::archive::music::{SongKind, SongLink, UserSong};
 
 /// Schema of the installed song database that this build reads.
 const SCHEMA: u32 = 1;
@@ -72,6 +72,25 @@ fn studio_name(name: &str) -> bool {
             .any(|l| words::KEYS.performance_labels.contains(l))
 }
 
+/// A kind of MusicBrainz entity whose merged or redirected MBIDs the song database lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Entity {
+    Recording,
+    Work,
+    Artist,
+}
+
+impl Entity {
+    /// As the `redirect` table's `kind` names it.
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Recording => "recording",
+            Self::Work => "work",
+            Self::Artist => "artist",
+        }
+    }
+}
+
 pub trait Catalog {
     /// Recordings indexed under a title key, each once with its strongest basis.
     fn titles(&self, key: &str) -> rusqlite::Result<Vec<Hit>>;
@@ -83,6 +102,18 @@ pub trait Catalog {
     }
     /// The length of a studio recording of the Work in milliseconds.
     fn work_length(&self, work: Uuid) -> rusqlite::Result<Option<u32>>;
+    /// The MBID that a merged or redirected `id` now goes by, where the catalog lists one.
+    fn redirect(&self, _entity: Entity, _id: Uuid) -> rusqlite::Result<Option<Uuid>> {
+        Ok(None)
+    }
+    /// The name of a Work.
+    fn work_name(&self, _work: Uuid) -> rusqlite::Result<Option<String>> {
+        Ok(None)
+    }
+    /// The credit of a recording as written, such as `A feat. B`.
+    fn recording_credit(&self, _id: Uuid) -> rusqlite::Result<Option<String>> {
+        Ok(None)
+    }
     /// Recordings under the `keys` shortest title keys that start with `prefix`, or equal it
     /// when `exact`, at most [`PREFIX_RECORDINGS`] per key, each with the key that found it.
     fn prefix(
@@ -91,6 +122,66 @@ pub trait Catalog {
         exact: bool,
         keys: usize,
     ) -> rusqlite::Result<Vec<(String, Hit)>>;
+}
+
+/// Redirects followed from one stored MBID. The build flattens them, so more is a broken catalog.
+const REDIRECTS: usize = 8;
+
+/// The MBID that `id` now goes by: itself, else the end of its redirects. A cycle or a chain
+/// longer than [`REDIRECTS`] keeps `id`.
+fn follow(catalog: &dyn Catalog, entity: Entity, id: Uuid) -> rusqlite::Result<Uuid> {
+    let mut seen = vec![id];
+    let mut current = id;
+    while let Some(next) = catalog.redirect(entity, current)? {
+        if seen.contains(&next) || seen.len() > REDIRECTS {
+            return Ok(id);
+        }
+        seen.push(next);
+        current = next;
+    }
+    Ok(current)
+}
+
+/// A stored link as the catalog now knows it, which the Archive keeps as written. Merged or
+/// redirected Work, artist and recording MBIDs go by their targets, and the target Work's name and
+/// recording's credit show where the catalog holds them. Otherwise the stored title and artist
+/// show.
+pub fn resolve(catalog: &dyn Catalog, link: &SongLink) -> rusqlite::Result<SongLink> {
+    let mut resolved = link.clone();
+    if let Some(recording) = link.recording {
+        let target = follow(catalog, Entity::Recording, recording)?;
+        if target != recording {
+            resolved.recording = Some(target);
+            if let Some(credit) = catalog.recording_credit(target)? {
+                resolved.artist = credit;
+            }
+        }
+    }
+    match link.kind {
+        SongKind::Work => {
+            if let Ok(work) = Uuid::parse_str(&link.id) {
+                let target = follow(catalog, Entity::Work, work)?;
+                if target != work {
+                    resolved.id = target.to_string();
+                    if let Some(name) = catalog.work_name(target)? {
+                        resolved.title = name;
+                    }
+                }
+            }
+        }
+        SongKind::ArtistTitle => {
+            if let Some((artist, title)) = link.id.split_once(':')
+                && let Ok(artist) = Uuid::parse_str(artist)
+            {
+                let target = follow(catalog, Entity::Artist, artist)?;
+                if target != artist {
+                    resolved.id = format!("{target}:{title}");
+                }
+            }
+        }
+        SongKind::User => {}
+    }
+    Ok(resolved)
 }
 
 /// Recordings read per title key by [`Catalog::prefix`].
@@ -198,7 +289,6 @@ fn basis(value: i64) -> Basis {
 
 impl Catalog for Installed {
     fn recording_length(&self, id: Uuid) -> rusqlite::Result<Option<u32>> {
-        use rusqlite::OptionalExtension;
         self.db
             // The prefix index narrows the search, as no index holds whole IDs.
             .prepare_cached(
@@ -208,6 +298,33 @@ impl Catalog for Installed {
             .query_row([id.as_bytes().as_slice()], |row| row.get(0))
             .optional()
             .map(Option::flatten)
+    }
+
+    fn recording_credit(&self, id: Uuid) -> rusqlite::Result<Option<String>> {
+        self.db
+            .prepare_cached(
+                "SELECT credit FROM recording WHERE substr(mbid, 1, 2) = substr(?1, 1, 2)
+                 AND mbid = ?1",
+            )?
+            .query_row([id.as_bytes().as_slice()], |row| row.get(0))
+            .optional()
+    }
+
+    fn work_name(&self, work: Uuid) -> rusqlite::Result<Option<String>> {
+        self.db
+            .prepare_cached("SELECT name FROM work WHERE mbid = ?1")?
+            .query_row([work.as_bytes().as_slice()], |row| row.get(0))
+            .optional()
+    }
+
+    fn redirect(&self, entity: Entity, id: Uuid) -> rusqlite::Result<Option<Uuid>> {
+        self.db
+            .prepare_cached("SELECT new_mbid FROM redirect WHERE kind = ?1 AND old_mbid = ?2")?
+            .query_row(
+                rusqlite::params![entity.name(), id.as_bytes().as_slice()],
+                |row| Ok(Uuid::from_bytes(row.get(0)?)),
+            )
+            .optional()
     }
 
     fn titles(&self, key: &str) -> rusqlite::Result<Vec<Hit>> {
@@ -439,6 +556,19 @@ impl Catalog for Cached {
             .and_then(|r| r.length))
     }
 
+    fn recording_credit(&self, id: Uuid) -> rusqlite::Result<Option<String>> {
+        Ok((self.0.recordings.iter())
+            .find(|r| r.mbid == id)
+            .map(|r| r.credit.clone()))
+    }
+
+    fn work_name(&self, work: Uuid) -> rusqlite::Result<Option<String>> {
+        Ok((self.0.recordings.iter())
+            .flat_map(|r| &r.works)
+            .find(|w| w.mbid == work)
+            .map(|w| w.name.clone()))
+    }
+
     fn titles(&self, key: &str) -> rusqlite::Result<Vec<Hit>> {
         Ok(self.0.titles(key))
     }
@@ -545,14 +675,24 @@ impl Catalog for UserSongs {
 /// Layers in priority order. A recording found in several keeps the first copy.
 pub struct Layers<'a>(pub Vec<&'a dyn Catalog>);
 
-impl Catalog for Layers<'_> {
-    fn recording_length(&self, id: Uuid) -> rusqlite::Result<Option<u32>> {
-        for layer in &self.0 {
-            if let Some(length) = layer.recording_length(id)? {
-                return Ok(Some(length));
+impl Layers<'_> {
+    /// The answer of the first layer that has one.
+    fn first<T>(
+        &self,
+        ask: impl Fn(&dyn Catalog) -> rusqlite::Result<Option<T>>,
+    ) -> rusqlite::Result<Option<T>> {
+        for &layer in &self.0 {
+            if let Some(found) = ask(layer)? {
+                return Ok(Some(found));
             }
         }
         Ok(None)
+    }
+}
+
+impl Catalog for Layers<'_> {
+    fn recording_length(&self, id: Uuid) -> rusqlite::Result<Option<u32>> {
+        self.first(|layer| layer.recording_length(id))
     }
 
     fn titles(&self, key: &str) -> rusqlite::Result<Vec<Hit>> {
@@ -578,12 +718,19 @@ impl Catalog for Layers<'_> {
     }
 
     fn work_length(&self, work: Uuid) -> rusqlite::Result<Option<u32>> {
-        for layer in &self.0 {
-            if let Some(length) = layer.work_length(work)? {
-                return Ok(Some(length));
-            }
-        }
-        Ok(None)
+        self.first(|layer| layer.work_length(work))
+    }
+
+    fn redirect(&self, entity: Entity, id: Uuid) -> rusqlite::Result<Option<Uuid>> {
+        self.first(|layer| layer.redirect(entity, id))
+    }
+
+    fn work_name(&self, work: Uuid) -> rusqlite::Result<Option<String>> {
+        self.first(|layer| layer.work_name(work))
+    }
+
+    fn recording_credit(&self, id: Uuid) -> rusqlite::Result<Option<String>> {
+        self.first(|layer| layer.recording_credit(id))
     }
 
     fn prefix(
@@ -605,3 +752,7 @@ impl Catalog for Layers<'_> {
         Ok(hits)
     }
 }
+
+#[cfg(test)]
+#[path = "catalog_tests.rs"]
+mod tests;

@@ -44,7 +44,13 @@ fn library() -> (tempfile::TempDir, Library, SongDb, ItemId, String) {
 #[test]
 fn edits_check_the_revision_and_link_user_songs_without_a_database() {
     let (_dir, library, db, item, hash) = library();
-    let view = view_of(&library, &db, item, On::Item, None).unwrap();
+    let view = view_of(
+        &library,
+        &db,
+        item,
+        &played(&library, item, On::Item, None).unwrap(),
+    )
+    .unwrap();
     assert_eq!(view.view.shown, Some(Choice::Snapshot(hash.clone())));
     assert_eq!(view.view.rows.len(), 3);
     assert!(view.view.rows[0].first && !view.view.rows[1].first);
@@ -100,8 +106,24 @@ fn edits_check_the_revision_and_link_user_songs_without_a_database() {
 #[test]
 fn an_item_without_media_has_tracks_only_on_the_online_video() {
     let (_dir, library, db, item, _) = library();
-    assert!((view_of(&library, &db, item, On::Item, None).unwrap().tracks).is_empty());
-    let online = view_of(&library, &db, item, On::Remote, Some(600.0)).unwrap();
+    assert!(
+        (view_of(
+            &library,
+            &db,
+            item,
+            &played(&library, item, On::Item, None).unwrap()
+        )
+        .unwrap()
+        .tracks)
+            .is_empty()
+    );
+    let online = view_of(
+        &library,
+        &db,
+        item,
+        &played(&library, item, On::Remote, Some(600.0)).unwrap(),
+    )
+    .unwrap();
     let tracks: Vec<_> = (online.tracks.iter())
         .map(|t| (t.title.as_str(), t.start, t.end, t.estimated))
         .collect();
@@ -111,7 +133,13 @@ fn an_item_without_media_has_tracks_only_on_the_online_video() {
     );
     assert_eq!(online.view.rows[0].start.unwrap().at, Some(10.0));
     // Before the embed tells its length, the rows still place.
-    let unknown = view_of(&library, &db, item, On::Remote, None).unwrap();
+    let unknown = view_of(
+        &library,
+        &db,
+        item,
+        &played(&library, item, On::Remote, None).unwrap(),
+    )
+    .unwrap();
     let ends: Vec<_> = (unknown.tracks.iter()).map(|t| (t.start, t.end)).collect();
     assert_eq!(ends, [(10.0, 180.0), (360.0, 720.0)]);
 }
