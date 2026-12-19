@@ -175,7 +175,7 @@ impl Bar {
             let at = section.place(item, time, end)?;
             section
                 .holds(at, end)
-                .then(|| section.bar + at - section.from)
+                .then_some(section.bar + at - section.from)
         })
     }
 
