@@ -1,0 +1,85 @@
+.loading {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.artist {
+  margin-top: 4px;
+  font-size: var(--text-section);
+  color: var(--fg-2);
+  user-select: text;
+}
+
+/* The stream the song is from, and the way back to it. */
+.stream {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 8px 8px 14px;
+  border-radius: var(--radius-panel);
+  font-size: var(--text-control);
+  background: var(--hover);
+}
+
+.streamTitle {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queue {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding-block: 8px;
+  border-radius: var(--radius-panel);
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  height: 32px;
+  padding-inline: 14px 8px;
+  font-size: var(--text-control);
+
+  > h2 {
+    margin-inline: 6px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+}
+
+.count {
+  margin-inline-end: auto;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--fg-3);
+}
+
+.rows {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  min-height: 0;
+  margin-top: 6px;
+  padding-inline: 6px;
+  overflow: auto;
+}
+
+.place {
+  display: grid;
+  place-items: center;
+  width: 18px;
+
+  [aria-current] & {
+    color: var(--fg);
+  }
+}

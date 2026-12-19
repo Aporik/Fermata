@@ -5,7 +5,7 @@ use uuid::Uuid;
 use super::*;
 use crate::archive::ItemId;
 use crate::archive::music::{Correction, Setlist, SetlistSources, Snapshot, SongLink, SourceKind};
-use crate::music::{Layers, RowTime, Song, view};
+use crate::music::{Layers, On, RowTime, Song, view};
 
 fn new_id<T: std::str::FromStr<Err: std::fmt::Debug>>() -> T {
     Uuid::new_v4().to_string().parse().unwrap()
@@ -353,6 +353,7 @@ fn after_a_promotion_remote_times_and_analyses_land_on_the_broadcast_clock() {
     let (item, recording, vod) = promoted();
     // The VOD plays where it is placed, and the recording fills its start and its cut.
     let bar = Bar {
+        on: On::Item,
         clock_end: 7200.0,
         pieces: vec![
             piece(0.0, 30.0, recording, 0.0),
@@ -387,6 +388,7 @@ fn after_a_promotion_remote_times_and_analyses_land_on_the_broadcast_clock() {
 fn the_version_that_plays_a_second_names_its_singing() {
     let (item, recording, vod) = promoted();
     let bar = Bar {
+        on: On::Item,
         clock_end: 1030.0,
         pieces: vec![
             piece(30.0, 500.0, vod, 0.0),
@@ -417,6 +419,7 @@ fn the_version_that_plays_a_second_names_its_singing() {
 fn nothing_matches_or_ends_across_a_cut() {
     let (item, _, vod) = promoted();
     let bar = Bar {
+        on: On::Item,
         clock_end: 7200.0,
         pieces: vec![
             piece(30.0, 1030.0, vod, 0.0),
@@ -466,6 +469,7 @@ fn an_unplaced_version_keeps_its_times_and_singing_on_its_own_stretch() {
     let (recording, vod): (VersionId, VersionId) =
         (recording.parse().unwrap(), vod.parse().unwrap());
     let bar = Bar {
+        on: On::Item,
         clock_end: 3600.0,
         pieces: vec![
             piece(0.0, 3600.0, recording, 0.0),
@@ -515,6 +519,7 @@ fn unrelated_clocks_place_nothing() {
             &rows,
             &audio,
             &Bar {
+                on: On::Item,
                 remote: Some(3600.0),
                 ..bar.clone()
             }
@@ -548,6 +553,7 @@ fn unrelated_clocks_place_nothing() {
             &rows,
             &audio,
             &Bar {
+                on: On::Item,
                 remote: Some(3600.0),
                 ..bar
             }
@@ -594,7 +600,7 @@ fn the_shown_list_brings_corrections_and_written_ranges() {
         links: None,
     });
     let catalog = Layers(Vec::new());
-    let shown = view(&item, Some(&sources), Some(&setlist), &catalog).unwrap();
+    let shown = view(&item, Some(&sources), Some(&setlist), &catalog, On::Item).unwrap();
     let found = tracks(&item, &shown.rows, &[], &alone(&item, 3600.0), &catalog).unwrap();
     assert_eq!(
         shape(&found),
@@ -664,6 +670,7 @@ fn a_piece_that_runs_on_past_the_clock_splits_at_its_end() {
     let vod: VersionId = vod.parse().unwrap();
     // The player merged the placed stretch and the tail that follows it into one piece.
     let bar = Bar {
+        on: On::Item,
         clock_end: 1800.0,
         pieces: vec![piece(0.0, 2400.0, vod, 0.0)],
         remote: Some(2400.0),
@@ -701,6 +708,7 @@ fn a_map_the_player_does_not_trust_places_nothing_on_the_clock() {
     let (recording, vod): (VersionId, VersionId) =
         (recording.parse().unwrap(), vod.parse().unwrap());
     let bar = Bar {
+        on: On::Item,
         clock_end: 3600.0,
         pieces: vec![
             piece(0.0, 3600.0, recording, 0.0),
@@ -730,6 +738,7 @@ fn times_written_on_the_bar_past_the_clock_play_there() {
     );
     let recording: VersionId = recording.parse().unwrap();
     let bar = Bar {
+        on: On::Item,
         clock_end: 0.0,
         pieces: vec![piece(0.0, 3600.0, recording, 0.0)],
         remote: None,
@@ -742,5 +751,130 @@ fn times_written_on_the_bar_past_the_clock_play_there() {
     assert_eq!(
         shape(&derive(&item, &rows, &audio, &bar)),
         [("Sora", 95.0, 400.0, false), ("Ame", 500.0, 860.0, true)]
+    );
+}
+
+/// Tracks on the online video `length` seconds long, which `audio` analyzed.
+fn remote(item: &Item, rows: &[Row], audio: Option<&Analysis>, length: f64) -> Vec<Track> {
+    let audio: Vec<_> = (audio.iter())
+        .map(|analysis| (Analyzed::Remote, (*analysis).clone()))
+        .collect();
+    derive(item, rows, &audio, &Bar::online(Some(length)))
+}
+
+#[test]
+fn spans_no_row_names_keep_the_analysis_and_its_own_start() {
+    let (item, recording, vod) = promoted();
+    let bar = Bar {
+        on: On::Item,
+        clock_end: 7200.0,
+        pieces: vec![
+            piece(0.0, 30.0, recording, 0.0),
+            piece(30.0, 1030.0, vod, 0.0),
+            piece(1030.0, 7200.0, recording, 1030.0),
+        ],
+        remote: None,
+    };
+    let audio = [(Analyzed::Version(vod), heard(6000.0, &[(100.0, 400.0)]))];
+    let found = derive(&item, &[], &audio, &bar);
+    assert_eq!(shape(&found), [("노래 1", 130.0, 430.0, false)]);
+    // The bar's seconds follow the map. Where the VOD heard it does not.
+    assert_eq!(
+        found[0].audio,
+        Some(Heard {
+            version: Some(vod),
+            start: 100.0
+        })
+    );
+    let rows = [song(1, "Sora", 100.0)];
+    assert_eq!(derive(&item, &rows, &audio, &bar)[0].audio, None);
+}
+
+#[test]
+fn a_span_a_cut_splits_gives_parts_that_start_apart_in_the_sound() {
+    let (item, recording, vod) = promoted();
+    let bar = Bar {
+        on: On::Item,
+        clock_end: 7200.0,
+        pieces: vec![
+            piece(0.0, 30.0, recording, 0.0),
+            piece(30.0, 1030.0, vod, 0.0),
+            piece(1030.0, 7200.0, recording, 1030.0),
+        ],
+        remote: None,
+    };
+    let audio = [(Analyzed::Version(vod), heard(6000.0, &[(985.0, 1200.0)]))];
+    let found = derive(&item, &[], &audio, &bar);
+    let starts: Vec<f64> = (found.iter())
+        .map(|track| track.audio.as_ref().unwrap().start)
+        .collect();
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!(starts[0], 985.0);
+    assert!(starts[1] > 985.0, "{starts:?}");
+}
+
+#[test]
+fn online_tracks_place_remote_times_as_written_and_others_through_the_saved_copy() {
+    let (item, _, vod) = promoted();
+    // The broadcast clock reaches the VOD through its map, which lacks the cut.
+    let rows = [
+        row(1, "Sora", Some(at(Timebase::RemoteVod, 100.0))),
+        row(2, "Ame", Some(at(Timebase::Item, 1530.0))),
+        row(3, "Yuki", Some(at(Timebase::Item, 1100.0))),
+        row(4, "Kaze", Some(at(Timebase::Version(vod), 2000.0))),
+    ];
+    let found = remote(&item, &rows, None, 6000.0);
+    assert_eq!(
+        shape(&found),
+        [
+            ("Sora", 100.0, 460.0, true),
+            ("Ame", 1200.0, 1560.0, true),
+            ("Kaze", 2000.0, 2360.0, true),
+        ]
+    );
+    // A written end at a cut maps through the span it closes.
+    let closed = [Row {
+        end: Some(at(Timebase::Item, 1030.0)),
+        ..row(1, "Sora", Some(at(Timebase::Item, 980.0)))
+    }];
+    assert_eq!(
+        shape(&remote(&item, &closed, None, 6000.0)),
+        [("Sora", 950.0, 1000.0, false)]
+    );
+    // An online-only item places only remote times.
+    let online: Item = serde_json::from_value(json!({
+        "format": 1, "id": new_id::<ItemId>(), "title": "Evening", "versions": [],
+    }))
+    .unwrap();
+    assert_eq!(
+        shape(&remote(&online, &rows, None, 6000.0)),
+        [("Sora", 100.0, 460.0, true)]
+    );
+}
+
+#[test]
+fn online_analysis_applies_within_five_seconds_of_the_embed() {
+    let (item, _) = saved("import");
+    let analysis = heard(3600.0, &[(500.0, 700.0), (3500.0, 3600.0)]);
+    let found = remote(&item, &[], Some(&analysis), 3596.0);
+    assert_eq!(
+        shape(&found),
+        [
+            ("노래 1", 500.0, 700.0, false),
+            ("노래 2", 3500.0, 3596.0, false)
+        ]
+    );
+    assert_eq!(
+        found[0].audio,
+        Some(Heard {
+            version: None,
+            start: 500.0
+        })
+    );
+    assert!(remote(&item, &[], Some(&analysis), 3606.0).is_empty());
+    let rows = [row(1, "Sora", Some(at(Timebase::RemoteVod, 498.0)))];
+    assert_eq!(
+        shape(&remote(&item, &rows, Some(&analysis), 3600.0)),
+        [("Sora", 498.0, 700.0, false)]
     );
 }

@@ -347,7 +347,12 @@ function source(
         const item = all[index];
         const hay = fold(songs.map((song) => `${song.title} ${song.artist ?? ""}`).join(" "));
         if (item && words.every((word) => hay.includes(word)))
-          lines.push({ item: structuredClone(item), start, songs: structuredClone(songs) });
+          lines.push({
+            item: structuredClone(item),
+            key: { kind: "line", snapshot: "preview", line: lines.length },
+            start,
+            songs: structuredClone(songs),
+          });
       }
       return { lines, count: lines.length };
     },

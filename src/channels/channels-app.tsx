@@ -29,6 +29,8 @@ import type { DownloadsSource } from "../downloads/source";
 import { ImportScreen } from "../import/import-screen";
 import type { ImportSource } from "../import/import-source";
 import { LibraryScreen } from "../library/library-screen";
+import { ListenScreen } from "../listen/listen-screen";
+import { queue } from "../listen/queue";
 import { createLive } from "../live/live";
 import type { LiveSource } from "../live/source";
 import { ArchiveConnected } from "../onboarding/connection";
@@ -72,7 +74,8 @@ type Route =
   | { kind: "downloads" }
   | { kind: "settings" }
   | { kind: "account" }
-  | { kind: "play"; item: ItemId; start?: number }
+  | { kind: "play"; item: ItemId; start?: number; online: boolean }
+  | { kind: "listen" }
   | { kind: "multiview" };
 function routeFromHash(initial?: ChannelId): Route {
   const hash = location.hash;
@@ -92,12 +95,14 @@ function routeFromHash(initial?: ChannelId): Route {
   if (hash === "#settings") return { kind: "settings" };
   if (hash === "#account") return { kind: "account" };
   if (hash === "#multiview") return { kind: "multiview" };
-  const play = hash.match(/^#play\/([\w-]+)(?:@(\d+(?:\.\d+)?))?$/);
+  if (hash === "#listen") return { kind: "listen" };
+  const play = hash.match(/^#play\/([\w-]+)(\/online)?(?:@(\d+(?:\.\d+)?))?$/);
   if (play?.[1])
     return {
       kind: "play",
       item: play[1] as ItemId,
-      start: play[2] === undefined ? undefined : Number(play[2]),
+      online: play[2] !== undefined,
+      start: play[3] === undefined ? undefined : Number(play[3]),
     };
   const id = hash ? hash.match(/^#channel\/([\w-]+)$/)?.[1] : initial;
   return id ? { kind: "channel", id } : { kind: "channels" };
@@ -166,6 +171,10 @@ export function ChannelsApp(props: {
   const playStart = createMemo(() => {
     const page = route();
     return page.kind === "play" ? page.start : undefined;
+  });
+  const playOnline = createMemo(() => {
+    const page = route();
+    return page.kind === "play" && page.online;
   });
   const songSearch = createMemo(() => {
     const page = route();
@@ -340,6 +349,14 @@ export function ChannelsApp(props: {
         sidebar={
           <>
             <NavItem label="새 항목" icon="feed" href="#feed" current={route().kind === "feed"} />
+            <Show when={queue()}>
+              <NavItem
+                label="노래 모드"
+                icon="music"
+                href="#listen"
+                current={route().kind === "listen"}
+              />
+            </Show>
             <NavItem
               label="멀티뷰"
               icon="multiview"
@@ -422,10 +439,14 @@ export function ChannelsApp(props: {
             <PlayerScreen
               item={item}
               start={playStart()}
+              online={playOnline()}
               source={props.channels.player}
               organizer={organizer}
             />
           )}
+        </Show>
+        <Show when={route().kind === "listen"}>
+          <ListenScreen source={props.channels.player} />
         </Show>
         <Show when={route().kind === "multiview"}>
           <MultiviewScreen source={props.channels.player} library={props.library} />

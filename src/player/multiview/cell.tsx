@@ -47,30 +47,36 @@ export function Cell(props: {
       </header>
       <Errored fallback={(error) => <Notice text={String(error())} />}>
         <Loading fallback={<div class={styles.screen} />}>
-          <Show
-            when={playable().seekable}
-            fallback={
-              <Notice text={problem() ?? "앱에서 정확히 이동할 수 없는 파일이에요."}>
-                <Button
-                  size="sm"
-                  icon="play"
-                  onClick={() =>
-                    props.source.open(props.entry.id).catch((error) => setProblem(String(error)))
-                  }
-                >
-                  기본 플레이어로 열기
-                </Button>
-              </Notice>
-            }
-          >
-            <Screen
-              src={props.source.mediaUrl(props.entry.id, playable().version)}
-              title={props.entry.title}
-              muted={!props.loud}
-              onToggleSound={props.onToggleSound}
-              onVideo={props.onVideo}
-              onPlaying={props.onPlaying}
-            />
+          <Show when={playable().version} fallback={<Notice text="저장된 파일이 없어요." />}>
+            {(version) => (
+              <Show
+                when={playable().seekable}
+                fallback={
+                  <Notice text={problem() ?? "앱에서 정확히 이동할 수 없는 파일이에요."}>
+                    <Button
+                      size="sm"
+                      icon="play"
+                      onClick={() =>
+                        props.source
+                          .open(props.entry.id)
+                          .catch((error) => setProblem(String(error)))
+                      }
+                    >
+                      기본 플레이어로 열기
+                    </Button>
+                  </Notice>
+                }
+              >
+                <Screen
+                  src={props.source.mediaUrl(props.entry.id, version())}
+                  title={props.entry.title}
+                  muted={!props.loud}
+                  onToggleSound={props.onToggleSound}
+                  onVideo={props.onVideo}
+                  onPlaying={props.onPlaying}
+                />
+              </Show>
+            )}
           </Show>
         </Loading>
       </Errored>

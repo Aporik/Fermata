@@ -1,4 +1,4 @@
-import type { RowKey, Track as TrackDto } from "../desktop/bindings";
+import type { Heard, RowKey, Song, Track as TrackDto } from "../desktop/bindings";
 
 /** A song's stretch of the player's bar, by start. */
 export interface Track {
@@ -9,6 +9,8 @@ export interface Track {
   end: number;
   /** Neither the list nor the audio gave the end. */
   estimated: boolean;
+  /** For a track no row names, the singing it plays. */
+  audio: Heard | null;
 }
 
 /** A seek can land this far short of a start and still be at it. */
@@ -53,4 +55,17 @@ export function rowKey(key: RowKey): string {
     case "authored":
       return `authored:${key.id}`;
   }
+}
+
+/** A track's identity in its item and clock: its row, else the singing it plays. */
+export function trackKey(track: Pick<Track, "row" | "audio" | "start">): string {
+  if (track.row) return rowKey(track.row);
+  const start = track.audio?.start ?? track.start;
+  return `audio:${track.audio?.version ?? "remote"}:${Math.round(start * 1000)}`;
+}
+
+/** The artists of a row's songs, or `null` when none is known. */
+export function artistsOf(songs: Song[]): string | null {
+  const names = [...new Set(songs.flatMap((song) => (song.artist ? [song.artist] : [])))];
+  return names.length > 0 ? names.join(", ") : null;
 }

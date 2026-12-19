@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use fermata_core::archive::{ItemId, Live, Provider, VersionId};
+use fermata_core::archive::{ItemId, Live, VersionId};
 use fermata_core::import::Cancel;
 use fermata_core::index::{AudioInput, AudioResult};
 use fermata_core::music::detection::analyze;

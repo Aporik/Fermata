@@ -108,6 +108,9 @@ pub fn builder() -> Builder<tauri::Wry> {
             account::check_account,
             account::list_youtube_channels,
             account::choose_youtube_channel,
+            account::player::open_youtube_player,
+            account::player::control_youtube_player,
+            account::player::close_youtube_player,
         ])
         .error_handling(ErrorHandlingMode::Throw)
 }

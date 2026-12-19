@@ -18,8 +18,8 @@ export interface BarSongs {
   /** By start. Empty while another version plays alone. */
   tracks: Track[];
   playing: boolean;
-  /** Writes a row's performance to a file. */
-  onExtract: (row: Row, track: Track) => void;
+  /** Writes a row's performance to a file, which only saved media can. */
+  onExtract?: (row: Row, track: Track) => void;
 }
 
 /** The shown setlist beside the player, which moves it to a song, and its editor. */
@@ -154,21 +154,27 @@ function SongItems(props: {
   row: Row;
   /** The row's performance on the bar, which extraction writes. */
   track: Track | undefined;
-  onExtract: (row: Row, track: Track) => void;
+  onExtract?: (row: Row, track: Track) => void;
   onSearch: (text: string) => void;
 }) {
   return (
     <>
-      <MenuItem
-        icon="download"
-        disabled={!props.track}
-        onSelect={() => {
-          if (props.track) props.onExtract(props.row, props.track);
-        }}
-      >
-        이 곡 추출
-      </MenuItem>
-      <MenuSeparator />
+      <Show when={props.onExtract}>
+        {(extract) => (
+          <>
+            <MenuItem
+              icon="download"
+              disabled={!props.track}
+              onSelect={() => {
+                if (props.track) extract()(props.row, props.track);
+              }}
+            >
+              이 곡 추출
+            </MenuItem>
+            <MenuSeparator />
+          </>
+        )}
+      </Show>
       <MenuItem icon="search" onSelect={() => props.onSearch(props.row.songs[0]?.title ?? "")}>
         곡 검색
       </MenuItem>

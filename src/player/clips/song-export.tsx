@@ -6,7 +6,7 @@ import { Segmented } from "../../ui/components/segmented";
 import { StatusChip } from "../../ui/components/status";
 import { TimeField } from "../../ui/components/time-field";
 import type { Row } from "../setlists/setlists";
-import type { Track } from "../tracks";
+import { artistsOf, type Track } from "../tracks";
 import styles from "./song-export.module.css";
 
 /** A setlist row and its performance on the player's bar. */
@@ -55,10 +55,7 @@ export function SongExportDialog(props: {
     songs()
       .map((song) => song.title)
       .join(" + ");
-  const artist = () => {
-    const artists = [...new Set(songs().flatMap((song) => (song.artist ? [song.artist] : [])))];
-    return artists.length > 0 ? artists.join(", ") : null;
-  };
+  const artist = () => artistsOf(songs());
 
   function close() {
     setStart(undefined);

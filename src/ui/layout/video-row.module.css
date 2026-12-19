@@ -63,14 +63,21 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 
-  > a::after {
+  > button {
+    max-width: 100%;
+    overflow: hidden;
+    text-align: start;
+    text-overflow: ellipsis;
+  }
+
+  > :is(a, button)::after {
     content: "";
     position: absolute;
     inset: 0;
     border-radius: inherit;
   }
 
-  > a:focus-visible {
+  > :is(a, button):focus-visible {
     outline: none;
 
     &::after {

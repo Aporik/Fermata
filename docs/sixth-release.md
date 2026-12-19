@@ -83,16 +83,16 @@ Stage two waits for P35 and P38. Owns new `crates/fermata-core/src/music/detecti
 Waits for P38 and P39. Owns `crates/fermata-core/src/music/tracks.rs`, `crates/fermata-core/src/clips/` and `src/player/`. Review with `thermos`.
 
 - [x] Test the track rules across a promotion, a cut, a medley, repeated songs and unrelated clocks. Show names on seek hover. Follow the playing line, clearing the highlight in gaps and while editing.
-- [x] Next seeks the next start. Previous restarts at 3 seconds or more into a track and otherwise goes back one track. In a gap use the adjacent starts. Show both only when the item has tracks. Watch has no video queue, so video navigation on right-click arrives with P41's queue.
+- [x] Next seeks the next start. Previous restarts at 3 seconds or more into a track and otherwise goes back one track. In a gap use the adjacent starts. Show both only when the item has tracks. Watch has no video queue, so right-click video navigation exists only in `/listen`.
 - [x] `이 곡 추출` opens the clicked local occurrence with editable bounds, estimated end marked, start rounded down and end up within the media. Reuse R5 export outside the Archive, stream copy by default, with title, artist, channel and broadcast metadata. Create no clip record.
 
 ## P41 · Song mode
 
 Waits for P40. Owns `src/player/online/` and `src/listen/`. Run `interrogate` on the shared online player design first and `thermos` on the diff.
 
-- [ ] Open `/listen` from Watch with one stream or from a performance list with several. Share R5 playback and loudness for local tracks. Add public embeds and signed-in top-level playback under the Account rule for both Watch and Listen.
-- [ ] Keep one in-memory queue. Identify a track by item and clock plus snapshot and line, authored row ID or audio result and span start. Finish the playing range unchanged after an edit. Resolve later entries again by identity and skip missing ones. Never substitute another occurrence by position.
-- [ ] Show song, artist, stream, channel and current row. Seek from zero to track length with Watch shortcuts confined to that range. Switch rows, repeat, shuffle and advance at the end. Offer extraction and song pages where available. `원본 방송으로 보기` returns to Watch at the absolute position.
+- [x] Open `/listen` from Watch with one stream or from a performance list with several. Share R5 playback and loudness for local tracks. Add public embeds and signed-in top-level playback under the Account rule for both Watch and Listen.
+- [x] Keep one in-memory queue. Identify a track by item and clock plus snapshot and line, authored row ID or audio result and span start. Finish the playing range unchanged after an edit. Resolve later entries again by identity and skip missing ones. Never substitute another occurrence by position.
+- [x] Show song, artist, stream, channel and current row. Seek from zero to track length with Watch shortcuts confined to that range. Switch rows, repeat, shuffle and advance at the end. Offer extraction and song pages where available. `원본 방송으로 보기` returns to Watch at the absolute position.
 
 ## P42 · Song pages and statistics
 

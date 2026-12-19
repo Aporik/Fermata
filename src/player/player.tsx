@@ -6,7 +6,9 @@ import { Slider } from "../ui/components/slider";
 import type { Tone } from "../ui/components/status";
 import { formatClock } from "../ui/format";
 import { Deck, type Piece } from "./deck";
+import type { Engine, EngineEvents } from "./engine";
 import { KeyboardHelp } from "./keyboard-help";
+import { Online, type OnlineMedia } from "./online/online";
 import { clampSpeed, formatSpeed, SpeedButton } from "./speed";
 import { nextStart, playingAt, previousStart, type Track } from "./tracks";
 import styles from "./player.module.css";
@@ -23,23 +25,71 @@ export interface Program {
   pieces: (Piece & { tone: Tone })[];
 }
 
+/** What the player plays. A new value starts playback over. */
+export type Media =
+  | { kind: "file"; src: string }
+  | { kind: "program"; program: Program }
+  | { kind: "online"; online: OnlineMedia };
+
 /** What the page around the player works it with. */
 export interface PlayerControls {
   /** Seeks, for links such as note timestamps. `play` also starts playback. */
   seek: (seconds: number, play?: boolean) => void;
 }
 
+/** The only stretch of the bar that plays, which the controls show from zero. */
+export interface Range {
+  start: number;
+  end: number;
+}
+
+/** What Previous or Next does. Without `go` the button is off. */
+export interface Step {
+  go?: () => void;
+  /** On a right click: the video before or after in the queue. */
+  video?: () => void;
+}
+
+/** A stretch of `pieces` from `range.start` to `range.end`, each piece cut to fit. */
+function within(pieces: Piece[], range: Range): Piece[] {
+  return pieces.flatMap((piece) => {
+    const start = Math.max(piece.start, range.start);
+    const end = Math.min(piece.end, range.end);
+    if (start >= end) return [];
+    const shift = start - piece.start;
+    return [
+      {
+        ...piece,
+        start,
+        end,
+        at: piece.at + shift,
+        sound: piece.sound && { ...piece.sound, at: piece.sound.at + shift },
+      },
+    ];
+  });
+}
+
+/** A range ends at the first report this close to its end, which the reports may not reach. */
+const END_SLACK = 0.05;
+
 /**
- * Plays one file, or a program of several, in the webview's own `<video>`, with its controls
- * and shortcuts. A `program` plays in place of `src`.
+ * Plays one file, or a program of several, in the webview's own `<video>`, or a YouTube video
+ * online, with its controls and shortcuts.
  */
 export function Player(props: {
-  src?: string;
-  program?: Program;
+  media: Media | undefined;
   /** Seconds where playback starts, as a saved position. */
   start?: number;
+  /** Plays only this stretch, and ends at its end. */
+  range?: Range;
   /** Songs on the bar, by start. Previous and Next move between them. */
   tracks?: Track[];
+  /** What Previous and Next do in place of moving between `tracks`. */
+  steps?: { previous: Step; next: Step };
+  /** Playback reached the end of the media or of `range`. */
+  onEnded?: () => void;
+  /** The range's end is a guess, which the time says. */
+  estimated?: boolean;
   /** The factor that turns a loud item down, at most 1. Every file of a program shares it. */
   gain?: number;
   onError: () => void;
@@ -54,10 +104,19 @@ export function Player(props: {
 }) {
   const [position, setPosition] = createSignal(0);
   const [fileLength, setFileLength] = createSignal(0);
-  const duration = createMemo(() => props.program?.length ?? fileLength());
-  createEffect(duration, (seconds) => {
+  const program = () => (props.media?.kind === "program" ? props.media.program : undefined);
+  const length = createMemo(() => program()?.length ?? fileLength());
+  createEffect(length, (seconds) => {
     props.onLength?.(seconds);
   });
+  /** Where the controls start: the range's start, else the bar's. */
+  const origin = () => props.range?.start ?? 0;
+  /** What the seek bar spans. */
+  const duration = createMemo(() =>
+    props.range ? Math.max(props.range.end - props.range.start, 0) : length(),
+  );
+  /** Playing in a window of its own, which the frame stands in for. */
+  const [elsewhere, setElsewhere] = createSignal(false);
   const [playing, setPlaying] = createSignal(false);
   /** In percent. */
   const [speed, setSpeed] = createSignal(100);
@@ -66,41 +125,91 @@ export function Player(props: {
   // What a click on the picture or a shortcut just did. The controls show their own changes.
   const [feedback, setFeedback] = createSignal<{ icon: IconName; text?: string }>();
   const [row, setRow] = createSignal<HTMLElement>();
-  const [deck, setDeck] = createSignal<Deck>();
-  // A lone file runs to wherever its element ends.
-  const pieces = createMemo<Piece[]>(
-    () =>
-      props.program?.pieces ??
-      (props.src ? [{ start: 0, end: Infinity, picture: props.src, at: 0 }] : []),
+  const [host, setHost] = createSignal<HTMLElement>();
+  const [engine, setEngine] = createSignal<Engine>();
+  /** What plays, which a new value starts over. A lone file runs to wherever its element ends. */
+  const played = createMemo(
+    (): { kind: "local"; pieces: Piece[] } | { kind: "online"; online: OnlineMedia } => {
+      const media = props.media;
+      if (media?.kind === "online") return media;
+      const all =
+        media?.kind === "program"
+          ? media.program.pieces
+          : media
+            ? [{ start: 0, end: Infinity, picture: media.src, at: 0 }]
+            : [];
+      return { kind: "local", pieces: props.range ? within(all, props.range) : all };
+    },
   );
+  /** The range ended and has not moved since. */
+  let ended = false;
   // Colored by source only when more than one plays.
   const sources = createMemo(() => {
-    const shown = props.program?.pieces ?? [];
+    const shown = program()?.pieces ?? [];
     return shown.some((piece) => piece.tone !== shown[0].tone) ? shown : [];
   });
   let player: HTMLElement | undefined;
-  let host: HTMLElement | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   createEffect(
-    () => ({ played: deck(), level: volume(), mute: muted() }),
-    ({ played, level, mute }) => played?.setVolume(level / 100, mute),
+    () => ({ playing: engine(), level: volume(), mute: muted() }),
+    ({ playing, level, mute }) => playing?.setVolume(level / 100, mute),
   );
   createEffect(
-    () => ({ played: deck(), rate: speed() / 100 }),
-    ({ played, rate }) => played?.setRate(rate),
+    () => ({ playing: engine(), rate: speed() / 100 }),
+    ({ playing, rate }) => playing?.setRate(rate),
   );
-  // After the volume and the rate, which the new files start with.
+  function end() {
+    if (ended) return;
+    ended = true;
+    engine()?.pause();
+    props.onEnded?.();
+  }
+
+  const events: EngineEvents = {
+    onTime: (seconds) => {
+      setPosition(seconds);
+      props.onPosition?.(seconds);
+      if (props.range && seconds >= props.range.end - END_SLACK) end();
+    },
+    onLength: setFileLength,
+    onPlaying: (now) => {
+      setPlaying(now);
+      props.onPlaying?.(now);
+    },
+    onEnded: end,
+    onError: () => props.onError(),
+  };
+
+  // Each medium plays in an engine of its own. The volume and the rate follow below.
   createEffect(
-    () => ({ played: deck(), list: pieces(), start: props.start }),
-    ({ played, list, start }) => {
+    () => ({ to: host(), media: played(), start: props.start, range: props.range }),
+    ({ to, media, start, range }) => {
+      if (!to) return;
       setFileLength(0);
-      played?.load(list, start);
+      setElsewhere(false);
+      ended = false;
+      const from = range ? Math.min(Math.max(start ?? range.start, range.start), range.end) : start;
+      let created: Engine;
+      if (media.kind === "online") {
+        created = new Online(to, styles.frame, media.online, from ?? 0, {
+          ...events,
+          onElsewhere: setElsewhere,
+        });
+      } else {
+        const local = new Deck(to, styles.video, events);
+        local.load(media.pieces, from);
+        created = local;
+        // A range where no file plays, such as a gap in a broadcast, cannot play at all.
+        if (range && media.pieces.length === 0) props.onError();
+      }
+      setEngine(created);
+      return () => created.dispose();
     },
   );
   createEffect(
-    () => ({ played: deck(), gain: props.gain ?? 1 }),
-    ({ played, gain }) => played?.setGain(gain),
+    () => ({ playing: engine(), gain: props.gain ?? 1 }),
+    ({ playing, gain }) => playing?.setGain?.(gain),
   );
 
   function show(icon: IconName, text?: string) {
@@ -110,10 +219,12 @@ export function Player(props: {
   }
 
   function toggle() {
-    const played = deck();
-    if (!played) return;
-    if (playing()) played.pause();
-    else played.play();
+    const current = engine();
+    if (!current) return;
+    if (playing()) return current.pause();
+    // An ended range plays again from its start.
+    if (ended && props.range) return seek(props.range.start, true);
+    current.play();
   }
 
   function togglePlaying() {
@@ -121,23 +232,52 @@ export function Player(props: {
     toggle();
   }
 
+  /** Seconds on the bar, kept inside the range. */
+  function inside(seconds: number) {
+    const range = props.range;
+    return range
+      ? Math.min(Math.max(seconds, range.start), Math.max(range.end - END_SLACK * 2, range.start))
+      : Math.max(seconds, 0);
+  }
+
   function seek(seconds: number, play = false) {
+    ended = false;
     // A lone file's element stops at its end, which a file without a duration does not tell.
-    deck()?.seek(Math.max(seconds, 0));
-    if (play) deck()?.play();
+    engine()?.seek(inside(seconds));
+    if (play) engine()?.play();
   }
 
   function skip(seconds: number) {
-    // The deck's own position, since the shown one lags behind keys pressed in a row.
-    seek((deck()?.position ?? position()) + seconds);
+    // The engine's own position, since the shown one lags behind keys pressed in a row.
+    seek((engine()?.position ?? position()) + seconds);
     show(seconds < 0 ? "backward" : "forward", `${Math.abs(seconds)}초`);
   }
 
-  /** Moves to a track's start, from where the deck is now. */
+  /** Moves to a track's start, from where the engine is now. */
   function jump(to: (tracks: Track[], seconds: number) => number | undefined) {
-    const target = to(props.tracks ?? [], deck()?.position ?? position());
+    const target = to(props.tracks ?? [], engine()?.position ?? position());
     if (target !== undefined) seek(target);
   }
+
+  const stepping = () => props.steps !== undefined || (props.tracks?.length ?? 0) > 0;
+  const previous = createMemo(
+    (): Step =>
+      props.steps?.previous ?? {
+        go:
+          previousStart(props.tracks ?? [], position()) === undefined
+            ? undefined
+            : () => jump(previousStart),
+      },
+  );
+  const next = createMemo(
+    (): Step =>
+      props.steps?.next ?? {
+        go:
+          nextStart(props.tracks ?? [], position()) === undefined
+            ? undefined
+            : () => jump(nextStart),
+      },
+  );
 
   function setLevel(percent: number) {
     setMuted(false);
@@ -162,14 +302,14 @@ export function Player(props: {
   }
 
   async function screenshot(save: (png: string, seconds: number) => Promise<void>) {
-    const element = deck()?.picture;
+    const element = engine()?.picture;
     if (!element?.videoWidth) return;
     // At the source's size, whatever size the player shows it at.
     const canvas = document.createElement("canvas");
     canvas.width = element.videoWidth;
     canvas.height = element.videoHeight;
     canvas.getContext("2d")?.drawImage(element, 0, 0);
-    const seconds = deck()?.position ?? position();
+    const seconds = engine()?.position ?? position();
     const png = new Promise<Blob>((resolve, reject) =>
       canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("no frame"))), "image/png"),
     );
@@ -204,22 +344,7 @@ export function Player(props: {
   };
 
   onSettled(() => {
-    if (!host) return;
-    const created = new Deck(host, styles.video, {
-      onTime: (seconds) => {
-        setPosition(seconds);
-        props.onPosition?.(seconds);
-      },
-      onLength: setFileLength,
-      onPlaying: (now) => {
-        setPlaying(now);
-        props.onPlaying?.(now);
-      },
-      onError: () => props.onError(),
-    });
-    setDeck(created);
     props.onControls?.({ seek });
-    return () => created.dispose();
   });
 
   onSettled(() => {
@@ -252,7 +377,13 @@ export function Player(props: {
         data-playing={playing() ? "" : undefined}
         aria-label="플레이어"
       >
-        <div ref={(element) => (host = element)} class={styles.deck} />
+        <div ref={setHost} class={styles.deck} />
+        <Show when={elsewhere()}>
+          <div class={styles.elsewhere} role="status">
+            <Icon name="youtube" size={28} />
+            YouTube 창에서 재생 중
+          </div>
+        </Show>
         {/* The play button does the same for the keyboard. */}
         <div class={styles.surface} onClick={togglePlaying} onDblClick={toggleFullscreen} />
         <Show when={feedback()} keyed>
@@ -275,7 +406,9 @@ export function Player(props: {
           >
             <Show when={duration() > 0 && hoverAt() !== undefined}>
               <div class={styles.hover} style={{ "--at": hoverAt() }} aria-hidden="true">
-                <Show when={playingAt(props.tracks ?? [], (hoverAt() ?? 0) * duration())}>
+                <Show
+                  when={playingAt(props.tracks ?? [], origin() + (hoverAt() ?? 0) * duration())}
+                >
                   {(track) => <span class={styles.hoverSong}>{track().title}</span>}
                 </Show>
                 <span class={styles.hoverTime}>{formatClock((hoverAt() ?? 0) * duration())}</span>
@@ -299,26 +432,23 @@ export function Player(props: {
             <Slider
               kind="seek"
               label="재생 위치"
-              value={position()}
+              value={Math.max(position() - origin(), 0)}
               max={duration()}
               format={(value) => `${formatClock(value)} / ${formatClock(duration())}`}
               onChange={(seconds) => {
-                if (duration()) seek(seconds);
+                if (duration()) seek(origin() + seconds);
               }}
             />
           </div>
           <div class={styles.row} ref={setRow}>
             <div class={styles.group}>
-              <Show when={(props.tracks?.length ?? 0) > 0}>
-                <span class={styles.roomy}>
-                  <IconButton
-                    icon="previous"
-                    label="이전 곡"
-                    shape="player"
-                    disabled={previousStart(props.tracks ?? [], position()) === undefined}
-                    onClick={() => jump(previousStart)}
-                  />
-                </span>
+              <Show when={stepping()}>
+                <StepButton
+                  icon="previous"
+                  label="이전 곡"
+                  videoLabel="이전 영상"
+                  step={previous()}
+                />
               </Show>
               <IconButton
                 icon={playing() ? "pause" : "play"}
@@ -327,16 +457,8 @@ export function Player(props: {
                 shape="player"
                 onClick={toggle}
               />
-              <Show when={(props.tracks?.length ?? 0) > 0}>
-                <span class={styles.roomy}>
-                  <IconButton
-                    icon="next"
-                    label="다음 곡"
-                    shape="player"
-                    disabled={nextStart(props.tracks ?? [], position()) === undefined}
-                    onClick={() => jump(nextStart)}
-                  />
-                </span>
+              <Show when={stepping()}>
+                <StepButton icon="next" label="다음 곡" videoLabel="다음 영상" step={next()} />
               </Show>
             </div>
             <div class={[styles.group, styles.volume]}>
@@ -359,13 +481,17 @@ export function Player(props: {
               </div>
             </div>
             <p class={[styles.group, styles.time]}>
-              {formatClock(position())} <span>/ {formatClock(duration())}</span>
+              {formatClock(Math.max(position() - origin(), 0))}{" "}
+              <span>/ {formatClock(duration())}</span>
+              <Show when={props.estimated}>
+                <span title="곡 길이를 추정했어요"> 추정</span>
+              </Show>
               <Show when={speed() !== 100}>
                 <span>· {formatSpeed(speed())}</span>
               </Show>
             </p>
             <div class={[styles.group, styles.end]}>
-              <Show when={props.onScreenshot}>
+              <Show when={props.media?.kind !== "online" && props.onScreenshot}>
                 {(save) => (
                   <IconButton
                     icon="capture"
@@ -390,6 +516,29 @@ export function Player(props: {
       {/* Outside the player, so it follows the theme. */}
       <KeyboardHelp open={helpOpen()} onOpenChange={setHelpOpen} />
     </>
+  );
+}
+
+/** Previous or Next, which a right click moves a video in the queue with. */
+function StepButton(props: { icon: IconName; label: string; videoLabel: string; step: Step }) {
+  return (
+    <span
+      class={styles.roomy}
+      onContextMenu={(event) => {
+        const video = props.step.video;
+        if (!video) return;
+        event.preventDefault();
+        video();
+      }}
+    >
+      <IconButton
+        icon={props.icon}
+        label={props.step.video ? `${props.label} · 우클릭은 ${props.videoLabel}` : props.label}
+        shape="player"
+        disabled={!props.step.go}
+        onClick={() => props.step.go?.()}
+      />
+    </span>
   );
 }
 

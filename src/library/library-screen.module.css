@@ -28,6 +28,18 @@
   margin-top: 16px;
 }
 
+.songsHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+
+  > .summary {
+    margin-top: 0;
+  }
+}
+
 .summary {
   margin-top: 16px;
   font-size: var(--text-meta);

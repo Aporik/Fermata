@@ -97,7 +97,7 @@ function tracksOf(rows: Row[]): Track[] {
     const end = placed[index + 1]?.start?.at ?? start + 360;
     if (row.nonSong) return [];
     const title = row.songs.map((song) => song.title).join(" + ");
-    return [{ row: row.key, title, start, end, estimated: row.links.length === 0 }];
+    return [{ row: row.key, title, start, end, estimated: row.links.length === 0, audio: null }];
   });
 }
 

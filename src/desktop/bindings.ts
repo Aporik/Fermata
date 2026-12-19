@@ -102,13 +102,16 @@ export const commands = {
 	singingInputs: (item: ItemId) => __TAURI_INVOKE<SingingInput[]>("singing_inputs", { item }),
 	automaticDetection: () => __TAURI_INVOKE<boolean>("automatic_detection"),
 	setAutomaticDetection: (on: boolean) => __TAURI_INVOKE<null>("set_automatic_detection", { on }),
-	/**  The item's setlist: its candidates, the one shown, its rows and the songs on its bar. */
-	itemSetlist: (item: ItemId) => __TAURI_INVOKE<SetlistView_Serialize>("item_setlist", { item }),
+	/**
+	 *  The item's setlist: its candidates, the one shown, its rows and the songs on its bar, on the
+	 *  clock `on` plays. `length` is an embed's length, for `on` remote.
+	 */
+	itemSetlist: (item: ItemId, on: On, length: number | null) => __TAURI_INVOKE<SetlistView_Serialize>("item_setlist", { item, on, length }),
 	/**
 	 *  Applies one edit made on `revision` and returns the setlist as saved. Fails with `changed`
 	 *  when the setlist changed meanwhile.
 	 */
-	editSetlist: (item: ItemId, revision: number, change: Edit_Deserialize) => __TAURI_INVOKE<SetlistView_Serialize>("edit_setlist", { item, revision, change }),
+	editSetlist: (item: ItemId, revision: number, change: Edit_Deserialize, on: On, length: number | null) => __TAURI_INVOKE<SetlistView_Serialize>("edit_setlist", { item, revision, change, on, length }),
 	/**  Up to eight local songs whose titles start like `query`. */
 	suggestSongs: (query: string) => __TAURI_INVOKE<SongLink_Serialize[]>("suggest_songs", { query }),
 	/**  Saves a song the person names, and returns its link. */
@@ -260,6 +263,15 @@ export const commands = {
 	listYoutubeChannels: () => __TAURI_INVOKE<YoutubeChannelDto[]>("list_youtube_channels"),
 	/**  Makes Fermata act as the channel with `page_id`, or the account's own channel for `None`. */
 	chooseYoutubeChannel: (pageId: string | null) => __TAURI_INVOKE<null>("choose_youtube_channel", { pageId }),
+	/**
+	 *  Plays `video` from `start` in the signed-in window, opening it when needed, and sends what
+	 *  its player does to `events` until another open or the window closes.
+	 */
+	openYoutubePlayer: (video: string, start: number | null, title: string, events: Channel<PlayerEvent>) => __TAURI_INVOKE<null>("open_youtube_player", { video, start, title, events }),
+	/**  Works the signed-in window's player. Does nothing without the window. */
+	controlYoutubePlayer: (command: PlayerCommand) => __TAURI_INVOKE<null>("control_youtube_player", { command }),
+	/**  Closes the signed-in window, which stops its reader. */
+	closeYoutubePlayer: () => __TAURI_INVOKE<null>("close_youtube_player"),
 };
 
 /* Types */
@@ -757,6 +769,17 @@ export type GapDto = {
 	to: number | null,
 };
 
+/**  Where an analysis heard the singing a track plays, which stays when maps change. */
+export type Heard = {
+	/**  The analyzed version, or `None` for the online video. */
+	version: VersionId | null,
+	/**
+	 *  Seconds into the analyzed sound where the track starts, which tells apart the parts of a
+	 *  span that a cut splits.
+	 */
+	start: number | null,
+};
+
 /**
  *  Records that claim one identity. Records that share a permanent ID stay out of the index
  *  until one is removed. Records that share a YouTube source stay indexed under their own IDs.
@@ -959,7 +982,7 @@ export type Miss =
 export type NewRow = NewRow_Serialize | NewRow_Deserialize;
 
 export type NewRow_Deserialize = {
-	/**  Seconds on the item's clock. */
+	/**  Seconds on the player's clock. */
 	start: number | null,
 	title: string,
 	artist: string | null,
@@ -968,13 +991,20 @@ export type NewRow_Deserialize = {
 };
 
 export type NewRow_Serialize = {
-	/**  Seconds on the item's clock. */
+	/**  Seconds on the player's clock. */
 	start: number | null,
 	title: string,
 	artist: string | null,
 	nonSong: boolean,
 	links: SongLink_Serialize[],
 };
+
+/**  The clock a player plays, on which a view places times and the person's edits write them. */
+export type On = 
+/**  The item's clock, as the local player plays it. */
+"item" | 
+/**  The online video's own seconds, as an embed plays it. */
+"remote";
 
 /**  How a version was made, as the Archive names it. */
 export type OriginDto = "recording" | "postLive" | "vod" | "excerpt" | "download" | "import";
@@ -1020,8 +1050,8 @@ export type PlanGroup = {
 /**  What the in-app player plays for an item, and what the watch page shows beside it. */
 export type Playable = {
 	title: string,
-	/**  The representative version, served under [`SCHEME`]. */
-	version: VersionId,
+	/**  The representative version, served under [`SCHEME`]. `None` plays the item online. */
+	version: VersionId | null,
 	video: boolean,
 	/**  The player can seek the file exactly. Otherwise it opens in the default player. */
 	seekable: boolean,
@@ -1038,12 +1068,29 @@ export type Playable = {
 	 *  from its start.
 	 */
 	resume: number | null,
+	/**  The YouTube video the item came from, which an embed plays. */
+	youtube: string | null,
+	/**  Seconds the online video lists, until an embed reports its own. */
+	duration: number | null,
 };
 
 export type PlayableChannel = {
 	id: ChannelId,
 	name: string,
 };
+
+export type PlayerCommand = { kind: "play" } | { kind: "pause" } | { kind: "seek"; seconds: number | null } | 
+/**  `level` from 0 to 1. */
+{ kind: "volume"; level: number | null; muted: boolean } | { kind: "rate"; rate: number | null };
+
+/**  What the page's player reports. */
+export type PlayerEvent = { kind: "state"; seconds: number | null; length: number | null; playing: boolean; 
+/**  The video played to its end, or YouTube moved on to another. */
+ended: boolean; 
+/**  YouTube refuses the video to this account. */
+refused: boolean } | 
+/**  The person closed the window. */
+{ kind: "closed" };
 
 export type PlaylistAvailability = "available" | "unavailable";
 
@@ -1206,7 +1253,7 @@ export type RowKey = { kind: "line"; snapshot: string; line: number } | { kind: 
 export type RowTime = {
 	/**  As written, in its own clock. */
 	seconds: number | null,
-	/**  On the item's clock, where something places it. */
+	/**  On the view's clock, where something places it. */
 	at: number | null,
 };
 
@@ -1293,16 +1340,25 @@ export type SegmentDto = {
 	end: number | null,
 };
 
-/**  The setlist an item shows, and the songs on the bar its watch page plays. */
+/**
+ *  The setlist an item shows, and the songs on the bar its watch page plays, on the clock it
+ *  plays.
+ */
 export type SetlistView = SetlistView_Serialize | SetlistView_Deserialize;
 
-/**  The setlist an item shows, and the songs on the bar its watch page plays. */
+/**
+ *  The setlist an item shows, and the songs on the bar its watch page plays, on the clock it
+ *  plays.
+ */
 export type SetlistView_Deserialize = {
 	/**  By the shown list where it places songs, else by spans of singing. */
 	tracks: Track[],
 } & View_Deserialize;
 
-/**  The setlist an item shows, and the songs on the bar its watch page plays. */
+/**
+ *  The setlist an item shows, and the songs on the bar its watch page plays, on the clock it
+ *  plays.
+ */
 export type SetlistView_Serialize = {
 	/**  By the shown list where it places songs, else by spans of singing. */
 	tracks: Track[],
@@ -1338,6 +1394,8 @@ export type Song = {
 
 export type SongHit = {
 	item: LibraryItem,
+	/**  The line or authored row, which song mode plays by. */
+	key: RowKey,
 	/**  On the item's clock, where placed. */
 	start: number | null,
 	songs: Song[],
@@ -1412,7 +1470,7 @@ export type Staging =
 export type Start = 
 /**  Back to the collected time. */
 { kind: "original" } | 
-/**  Seconds on the item's clock. */
+/**  Seconds on the player's clock. */
 { kind: "at"; seconds: number | null };
 
 /**  The channel that receives a group. */
@@ -1424,7 +1482,7 @@ export type Target = { kind: "existing"; channel: ChannelId } |
 export type TextTime = {
 	start: number,
 	end: number,
-	/**  On the item's clock, where something places it. */
+	/**  On the view's clock, where something places it. */
 	at: number | null,
 };
 
@@ -1446,6 +1504,8 @@ export type Track = {
 	end: number | null,
 	/**  Neither the list nor the audio gave the end. */
 	estimated: boolean,
+	/**  For a track that no row names, the singing it plays. */
+	audio: Heard | null,
 };
 
 export type TrashDto = {

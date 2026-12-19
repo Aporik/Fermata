@@ -4,7 +4,7 @@
 use serde::Serialize;
 
 use super::detection::{Analysis, Range};
-use super::setlist::remote_version;
+use super::placement::{On, place, remote_version};
 use super::{Catalog, Row, RowKey};
 use crate::archive::music::{SetlistTime, SongKind, Timebase};
 use crate::archive::{Clock, Item, Span, Version, VersionId};
@@ -32,6 +32,47 @@ pub struct Track {
     pub end: f64,
     /// Neither the list nor the audio gave the end.
     pub estimated: bool,
+    /// For a track that no row names, the singing it plays.
+    pub audio: Option<Heard>,
+}
+
+/// Where an analysis heard the singing a track plays, which stays when maps change.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct Heard {
+    /// The analyzed version, or `None` for the online video.
+    pub version: Option<VersionId>,
+    /// Seconds into the analyzed sound where the track starts, which tells apart the parts of a
+    /// span that a cut splits.
+    pub start: f64,
+}
+
+impl Heard {
+    /// The same sound for a part that starts at `to` on the bar, where this started at `from`.
+    fn from(self, from: f64, to: f64) -> Self {
+        Self {
+            start: self.start + to - from,
+            ..self
+        }
+    }
+}
+
+impl Analyzed {
+    fn version(self) -> Option<VersionId> {
+        match self {
+            Self::Version(id) => Some(id),
+            Self::Remote => None,
+        }
+    }
+
+    /// The saved file of what was analyzed: the version, or the online video's saved copy.
+    fn saved(self, item: &Item) -> Option<&Version> {
+        match self {
+            Self::Version(id) => item.versions().iter().find(|v| v.id == id),
+            Self::Remote => remote_version(item),
+        }
+    }
 }
 
 /// What a saved audio result analyzed.
@@ -53,14 +94,16 @@ pub struct Piece {
     pub at: f64,
 }
 
-/// What the player plays: the item's clock up to `clock_end`, then content that no map places,
+/// What the player plays: the clock `on` up to `clock_end`, then content that no map places,
 /// each piece on its version's own time.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bar {
+    pub on: On,
     pub clock_end: f64,
-    /// Sorted, with gaps where nothing plays.
+    /// Sorted, with gaps where nothing plays. None on the online video, which plays whole.
     pub pieces: Vec<Piece>,
-    /// Seconds of the saved file of the online video, which remote analysis must match.
+    /// Seconds of the online video as the bar plays it, which remote analysis must match: its
+    /// saved file's on the item's clock, the embed's online.
     pub remote: Option<f64>,
 }
 
@@ -68,6 +111,7 @@ impl Bar {
     /// A representative that plays alone on its own time, `length` seconds long.
     pub fn alone(representative: VersionId, length: f64) -> Self {
         Self {
+            on: On::Item,
             clock_end: length,
             pieces: vec![Piece {
                 start: 0.0,
@@ -76,6 +120,17 @@ impl Bar {
                 at: 0.0,
             }],
             remote: None,
+        }
+    }
+
+    /// The online video as an embed plays it, `length` seconds long where known. Without a
+    /// length the rows still place, and no analysis applies.
+    pub fn online(length: Option<f64>) -> Self {
+        Self {
+            on: On::Remote,
+            clock_end: length.unwrap_or(f64::INFINITY),
+            pieces: Vec::new(),
+            remote: length,
         }
     }
 }
@@ -87,8 +142,8 @@ struct Section {
     until: f64,
     /// Seconds on the bar at `from`.
     bar: f64,
-    /// Where each version plays, in the clock's seconds.
-    plays: Vec<(f64, f64, VersionId)>,
+    /// Where each sound plays, in the clock's seconds.
+    plays: Vec<(f64, f64, Analyzed)>,
     /// Seconds of versions that play past the clock's end, which the player does not place on
     /// it whatever their maps say.
     unplaced: Vec<(VersionId, Range)>,
@@ -104,17 +159,15 @@ pub fn tracks(
     catalog: &dyn Catalog,
 ) -> rusqlite::Result<Vec<Track>> {
     let sections = sections(bar);
-    let audio: Vec<(&Version, &Analysis)> = (audio.iter())
-        .filter_map(|(analyzed, analysis)| {
-            let version = match analyzed {
-                Analyzed::Version(id) => item.versions().iter().find(|v| v.id == *id)?,
-                // A different length means another cut of the video, whose seconds differ.
-                Analyzed::Remote => remote_version(item).filter(|_| {
-                    (bar.remote).is_some_and(|l| (l - analysis.duration).abs() <= EMBED_DRIFT)
-                })?,
-            };
-            Some((version, analysis))
+    let audio: Vec<(Analyzed, &Analysis)> = (audio.iter())
+        .filter(|(analyzed, analysis)| match analyzed {
+            Analyzed::Version(_) => true,
+            // A different length means another cut of the video, whose seconds differ.
+            Analyzed::Remote => {
+                (bar.remote).is_some_and(|l| (l - analysis.duration).abs() <= EMBED_DRIFT)
+            }
         })
+        .map(|(analyzed, analysis)| (*analyzed, analysis))
         .collect();
     let lines: Vec<Vec<Line<'_>>> = (sections.iter())
         .map(|section| section.lines(item, rows))
@@ -124,18 +177,10 @@ pub fn tracks(
     for (section, lines) in sections.iter().zip(&lines) {
         let spans = section.spans(item, &audio);
         let found = if named {
-            combine(lines, &spans, section.until, catalog)?
+            let ranges: Vec<Range> = spans.into_iter().map(|(range, _)| range).collect();
+            combine(lines, &ranges, section.until, catalog)?
         } else {
-            spans
-                .iter()
-                .map(|span| Track {
-                    row: None,
-                    title: String::new(),
-                    start: span.start,
-                    end: span.end,
-                    estimated: false,
-                })
-                .collect()
+            unnamed(spans)
         };
         tracks.extend(found.into_iter().map(|track| Track {
             start: track.start + section.bar - section.from,
@@ -144,29 +189,64 @@ pub fn tracks(
         }));
     }
     if !named {
-        for (n, track) in tracks.iter_mut().enumerate() {
-            track.title = format!("노래 {}", n + 1);
-        }
+        number(&mut tracks);
     }
     Ok(tracks)
+}
+
+/// One track per span of singing, named once all are known.
+fn unnamed(spans: Vec<(Range, Heard)>) -> Vec<Track> {
+    (spans.into_iter())
+        .map(|(span, heard)| Track {
+            row: None,
+            title: String::new(),
+            start: span.start,
+            end: span.end,
+            estimated: false,
+            audio: Some(heard),
+        })
+        .collect()
+}
+
+fn number(tracks: &mut [Track]) {
+    for (n, track) in tracks.iter_mut().enumerate() {
+        track.title = format!("노래 {}", n + 1);
+    }
+}
+
+/// Sorted spans with runs that touch made one, each keeping where its first part was heard.
+fn join(sorted: Vec<(Range, Heard)>) -> Vec<(Range, Heard)> {
+    let mut joined: Vec<(Range, Heard)> = Vec::new();
+    for (range, heard) in sorted {
+        match joined.last_mut() {
+            Some((last, _)) if range.start <= last.end + 1e-3 => last.end = last.end.max(range.end),
+            _ => joined.push((range, heard)),
+        }
+    }
+    joined
 }
 
 /// The item's clock, then what plays past its end, each piece on its version's own time. A
 /// piece that runs on across the clock's end splits there.
 fn sections(bar: &Bar) -> Vec<Section> {
     let mut clock = Section {
-        clock: Timebase::Item,
+        clock: bar.on.timebase(),
         from: 0.0,
         until: bar.clock_end,
         bar: 0.0,
         plays: Vec::new(),
         unplaced: Vec::new(),
     };
+    if bar.on == On::Remote {
+        clock.plays.push((0.0, bar.clock_end, Analyzed::Remote));
+    }
     let mut rest = Vec::new();
     for piece in &bar.pieces {
         if piece.start < bar.clock_end {
             let end = piece.end.min(bar.clock_end);
-            clock.plays.push((piece.start, end, piece.version));
+            clock
+                .plays
+                .push((piece.start, end, Analyzed::Version(piece.version)));
         }
         if piece.end > bar.clock_end {
             let start = piece.start.max(bar.clock_end);
@@ -184,7 +264,7 @@ fn sections(bar: &Bar) -> Vec<Section> {
                 from,
                 until,
                 bar: start,
-                plays: vec![(from, until, piece.version)],
+                plays: vec![(from, until, Analyzed::Version(piece.version))],
                 unplaced: Vec::new(),
             });
         }
@@ -203,43 +283,40 @@ impl Section {
     /// Seconds on this clock at `time`. A written end is exclusive, so it maps from the span it
     /// closes, which differs from the next one's start at a cut.
     fn place(&self, item: &Item, time: SetlistTime, end: bool) -> Option<f64> {
-        let seconds = time.seconds;
         if time.clock == self.clock {
-            return Some(seconds);
+            return Some(time.seconds);
         }
-        let version = match (self.clock, time.clock) {
-            // The watch panel writes seconds of the bar, which past the clock's end play this.
-            (Timebase::Version(_), Timebase::Item) => return Some(self.from + seconds - self.bar),
-            (Timebase::Item, Timebase::Version(id)) => {
-                item.versions().iter().find(|v| v.id == id)?
-            }
-            (Timebase::Item, Timebase::RemoteVod) => remote_version(item)?,
-            // A saved copy of the online video keeps its seconds.
-            (Timebase::Version(id), Timebase::RemoteVod) => {
-                return remote_version(item)
+        match self.clock {
+            Timebase::Version(id) => match time.clock {
+                // The watch panel writes seconds of the bar, which past the clock's end play this.
+                Timebase::Item => Some(self.from + time.seconds - self.bar),
+                // A saved copy of the online video keeps its seconds.
+                Timebase::RemoteVod => remote_version(item)
                     .filter(|v| v.id == id)
-                    .map(|_| time.seconds);
-            }
-            _ => return None,
-        };
-        let unplaced = (self.unplaced.iter()).any(|(id, range)| {
-            *id == version.id
-                && if end {
-                    range.start < seconds && seconds <= range.end
-                } else {
-                    range.start <= seconds && seconds < range.end
+                    .map(|_| time.seconds),
+                Timebase::Version(_) => None,
+            },
+            Timebase::RemoteVod => place(item, time, On::Remote, end),
+            Timebase::Item => {
+                let version = match time.clock {
+                    Timebase::Version(id) => Some(id),
+                    Timebase::RemoteVod => remote_version(item).map(|v| v.id),
+                    Timebase::Item => None,
+                };
+                let seconds = time.seconds;
+                let unplaced = (self.unplaced.iter()).any(|(id, range)| {
+                    Some(*id) == version
+                        && if end {
+                            range.start < seconds && seconds <= range.end
+                        } else {
+                            range.start <= seconds && seconds < range.end
+                        }
+                });
+                if unplaced {
+                    return None;
                 }
-        });
-        if unplaced {
-            return None;
-        }
-        match item.clock_map(version) {
-            Clock::Mapped(map) if end => (map.iter())
-                .filter(|span| !span.estimated)
-                .find(|span| span.at < seconds && seconds <= span.at + span.length)
-                .map(|span| span.broadcast + seconds - span.at),
-            // Like the list, a time before the item's start places at its start.
-            map => map.to_item(seconds).map(|at| at.max(0.0)),
+                place(item, time, On::Item, end)
+            }
         }
     }
 
@@ -273,14 +350,14 @@ impl Section {
 
     /// Spans of singing on this clock, sorted. Each second takes the analysis of the version
     /// that plays it, else the first other analysis that covers it.
-    fn spans(&self, item: &Item, audio: &[(&Version, &Analysis)]) -> Vec<Range> {
-        let mut found: Vec<Range> = Vec::new();
+    fn spans(&self, item: &Item, audio: &[(Analyzed, &Analysis)]) -> Vec<(Range, Heard)> {
+        let mut found: Vec<(Range, Heard)> = Vec::new();
         for &(start, end, playing) in &self.plays {
             let mut covered: Vec<Range> = Vec::new();
-            let order = (audio.iter().filter(|(v, _)| v.id == playing))
-                .chain(audio.iter().filter(|(v, _)| v.id != playing));
-            for (version, analysis) in order {
-                let map = self.map(item, version, analysis.duration);
+            let order = (audio.iter().filter(|(a, _)| *a == playing))
+                .chain(audio.iter().filter(|(a, _)| *a != playing));
+            for &(analyzed, analysis) in order {
+                let map = self.map(item, analyzed, analysis.duration);
                 let inside = |range: &Range| {
                     let range = Range {
                         start: range.start.max(start),
@@ -288,13 +365,25 @@ impl Section {
                     };
                     (range.start < range.end).then_some(range)
                 };
-                let heard: Vec<Range> = (analysis.spans.iter())
+                let heard: Vec<(Range, Heard)> = (analysis.spans.iter())
                     .filter(|span| span.start.is_finite() && span.end.is_finite())
                     .flat_map(|span| translate(&map, span))
-                    .filter_map(|range| inside(&range))
+                    .filter_map(|(range, at)| {
+                        let part = inside(&range)?;
+                        let heard = Heard {
+                            version: analyzed.version(),
+                            start: at,
+                        };
+                        let heard = heard.from(range.start, part.start);
+                        Some((part, heard))
+                    })
                     .collect();
-                for range in heard {
-                    found.extend(subtract(range, &covered));
+                for (range, heard) in heard {
+                    let from = range.start;
+                    found.extend((subtract(range, &covered).into_iter()).map(|part| {
+                        let heard = heard.from(from, part.start);
+                        (part, heard)
+                    }));
                 }
                 let reach: Vec<Range> = (map.iter())
                     .filter_map(|span| {
@@ -307,20 +396,14 @@ impl Section {
                 covered.extend(reach);
             }
         }
-        found.sort_by(|a, b| a.start.total_cmp(&b.start));
+        found.sort_by(|a, b| a.0.start.total_cmp(&b.0.start));
         // A run split only where the playing version changes is still one run.
-        let mut joined: Vec<Range> = Vec::new();
-        for range in found {
-            match joined.last_mut() {
-                Some(last) if range.start <= last.end + 1e-3 => last.end = last.end.max(range.end),
-                _ => joined.push(range),
-            }
-        }
-        joined
+        join(found)
     }
 
-    /// Where `version`'s first `duration` seconds land on this clock, measured spans only.
-    fn map(&self, item: &Item, version: &Version, duration: f64) -> Vec<Span> {
+    /// Where the first `duration` seconds of what was analyzed land on this clock, measured spans
+    /// only. The online video's own seconds take only its own analysis.
+    fn map(&self, item: &Item, analyzed: Analyzed, duration: f64) -> Vec<Span> {
         if !duration.is_finite() || duration <= 0.0 {
             return Vec::new();
         }
@@ -330,9 +413,11 @@ impl Section {
             length: duration,
             estimated: false,
         };
-        let spans: Vec<Span> = match self.clock {
-            Timebase::Version(id) if id == version.id => vec![own],
-            Timebase::Item => match item.clock_map(version) {
+        let saved = analyzed.saved(item);
+        let spans: Vec<Span> = match (self.clock, saved) {
+            (Timebase::RemoteVod, _) if analyzed == Analyzed::Remote => vec![own],
+            (Timebase::Version(id), Some(version)) if id == version.id => vec![own],
+            (Timebase::Item, Some(version)) => match item.clock_map(version) {
                 Clock::Own => vec![own],
                 Clock::Mapped(map) => map.iter().filter(|s| !s.estimated).copied().collect(),
                 Clock::Unplaced => Vec::new(),
@@ -340,7 +425,7 @@ impl Section {
             _ => Vec::new(),
         };
         let unplaced: Vec<Range> = (self.unplaced.iter())
-            .filter(|(id, _)| *id == version.id)
+            .filter(|(id, _)| saved.is_some_and(|v| v.id == *id))
             .map(|(_, range)| range.clone())
             .collect();
         (spans.into_iter())
@@ -360,16 +445,18 @@ impl Section {
     }
 }
 
-/// `range` of a version's own seconds on the clock `map` leads to, cut where the map breaks.
-fn translate(map: &[Span], range: &Range) -> Vec<Range> {
+/// `range` of a version's own seconds on the clock `map` leads to, cut where the map breaks, each
+/// part with the version's seconds where it starts.
+fn translate(map: &[Span], range: &Range) -> Vec<(Range, f64)> {
     (map.iter())
         .filter_map(|span| {
             let start = range.start.max(span.at);
             let end = range.end.min(span.at + span.length);
-            (start < end).then_some(Range {
+            let bar = Range {
                 start: span.broadcast + start - span.at,
                 end: span.broadcast + end - span.at,
-            })
+            };
+            (start < end).then_some((bar, start))
         })
         .collect()
 }
@@ -472,6 +559,7 @@ fn combine(
             start,
             end,
             estimated,
+            audio: None,
         });
     }
     Ok(tracks)
