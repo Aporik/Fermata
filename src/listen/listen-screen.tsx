@@ -15,6 +15,7 @@ import { Avatar } from "../ui/components/avatar";
 import { Button, IconButton } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
 import { Icon } from "../ui/components/icon";
+import { SongPageItems } from "../songs/menu-items";
 import { Panel } from "../ui/layout/panel";
 import { VideoRow } from "../ui/layout/video-row";
 import watch from "../player/player-screen.module.css";
@@ -406,6 +407,11 @@ function QueueList(props: { state: Queue }) {
               }
               image={props.state.entries[index].image}
               onOpen={() => playPlace(place())}
+              menu={
+                props.state.entries[index].songs.length > 0
+                  ? () => <SongPageItems songs={props.state.entries[index].songs} />
+                  : undefined
+              }
             />
           )}
         </For>

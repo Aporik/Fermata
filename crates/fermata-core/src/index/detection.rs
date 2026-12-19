@@ -2,6 +2,8 @@
 use super::{Result, Workspace};
 use crate::archive::VersionId;
 use crate::music::detection::Analysis;
+use std::collections::HashMap;
+
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
@@ -106,6 +108,31 @@ impl Workspace {
             matches!(input, AudioInput::Local(_))
                 || embed_seconds.is_none_or(|s| (s - r.audio.duration).abs() <= 5.0)
         }))
+    }
+}
+
+/// Every saved audio result, read at once for counts across the Archive.
+#[derive(Debug, Default)]
+pub struct AudioResults(HashMap<(String, String), Analysis>);
+
+impl AudioResults {
+    pub fn get(&self, input: &AudioInput) -> Option<&Analysis> {
+        self.0.get(&input.key())
+    }
+}
+
+impl Workspace {
+    pub fn audio_results(&self) -> Result<AudioResults> {
+        let mut query = self.db.prepare(
+            "SELECT input, revision, result FROM singing_audio WHERE result IS NOT NULL",
+        )?;
+        let mut rows = query.query([])?;
+        let mut found = HashMap::new();
+        while let Some(row) = rows.next()? {
+            let result: AudioResult = serde_json::from_str(&row.get::<_, String>(2)?)?;
+            found.insert((row.get(0)?, row.get(1)?), result.audio);
+        }
+        Ok(AudioResults(found))
     }
 }
 

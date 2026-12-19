@@ -1,0 +1,89 @@
+.ranks {
+  display: grid;
+  gap: 12px;
+}
+
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.search {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.list {
+  display: grid;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 4px 6px 4px 4px;
+  border-radius: var(--radius-lg);
+
+  &:hover {
+    background: var(--hover);
+  }
+}
+
+/* Rows without a play button keep the count at the end. */
+.row:not(:has(button)) {
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+}
+
+.place {
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-3);
+  text-align: center;
+}
+
+.text {
+  display: grid;
+  min-width: 0;
+}
+
+.title,
+.meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.title {
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.meta {
+  font-size: var(--text-meta);
+  color: var(--fg-3);
+}
+
+.count {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-control);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-2);
+}
+
+.change {
+  display: inline-flex;
+  align-items: center;
+  font-size: var(--text-meta);
+  color: var(--fg-3);
+}
+
+.more {
+  display: flex;
+  justify-content: center;
+}

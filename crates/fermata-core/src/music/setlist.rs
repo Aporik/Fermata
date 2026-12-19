@@ -15,7 +15,7 @@ use super::refine::{Refined, Status, refine};
 use crate::archive::Item;
 use crate::archive::music::{
     AuthoredList, AuthoredRow, AuthoredRowId, Choice, Correction, Setlist, SetlistSources,
-    SetlistTime, Snapshot, SongLink, SourceKind, SourceState, Timebase,
+    SetlistTime, Snapshot, SongKind, SongLink, SourceKind, SourceState, Timebase,
 };
 use crate::youtube::setlists::suggests_singing;
 
@@ -109,6 +109,8 @@ pub struct Row {
 pub struct Song {
     pub title: String,
     pub artist: Option<String>,
+    /// What its song page and counts go by: the link, else the normalized title and artist.
+    pub key: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -129,18 +131,41 @@ impl Row {
         !self.removed && !self.non_song
     }
 
-    /// One key per song: the link, else the normalized title and artist.
+    /// One key per distinct song.
     pub fn song_keys(&self) -> Vec<String> {
-        if self.links.is_empty() {
-            let song = &self.songs[0];
-            let artist = song.artist.as_deref().map(super::key).unwrap_or_default();
-            return vec![format!("t:{}\u{1f}{artist}", super::key(&song.title))];
-        }
-        let keys: BTreeSet<String> = (self.links.iter())
-            .map(|link| format!("{:?}:{}", link.kind, link.id))
-            .collect();
-        keys.into_iter().collect()
+        let keys: BTreeSet<&String> = self.songs.iter().map(|song| &song.key).collect();
+        keys.into_iter().cloned().collect()
     }
+
+    /// The start on the clock `on`, where something places it there.
+    pub fn start_on(&self, item: &Item, on: On) -> Option<f64> {
+        let time = self.start?;
+        place(
+            item,
+            SetlistTime {
+                clock: time.clock,
+                seconds: time.seconds,
+            },
+            on,
+            false,
+        )
+    }
+}
+
+/// The song page key of a link.
+pub fn link_key(link: &SongLink) -> String {
+    let kind = match link.kind {
+        SongKind::Work => "work",
+        SongKind::ArtistTitle => "artist_title",
+        SongKind::User => "user",
+    };
+    format!("{kind}:{}", link.id)
+}
+
+/// The song page key of an unlinked song.
+pub fn text_key(title: &str, artist: Option<&str>) -> String {
+    let artist = artist.map(super::key).unwrap_or_default();
+    format!("text:{}\u{1f}{artist}", super::key(title))
 }
 
 /// The edits the watch panel makes. Each applies to the latest record.
@@ -505,15 +530,18 @@ fn authored_rows(item: &Item, list: &AuthoredList, on: On) -> Vec<Row> {
 
 fn songs(links: &[SongLink], title: &str, artist: Option<&str>, non_song: bool) -> Vec<Song> {
     if links.is_empty() || non_song {
+        let artist = artist.filter(|_| !non_song);
         return vec![Song {
             title: title.to_owned(),
-            artist: artist.filter(|_| !non_song).map(str::to_owned),
+            artist: artist.map(str::to_owned),
+            key: text_key(title, artist),
         }];
     }
     (links.iter())
         .map(|link| Song {
             title: link.title.clone(),
             artist: Some(link.artist.clone()),
+            key: link_key(link),
         })
         .collect()
 }

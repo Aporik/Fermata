@@ -1,0 +1,287 @@
+import { toast } from "@ui-sdk/solid/toast";
+import { createMemo, createSignal, Errored, For, Loading, Show } from "solid-js";
+import type { ItemId, LibraryItem, Performance, SongPage, SongStream } from "../desktop/bindings";
+import { formatPublished } from "../channels/date";
+import type { LibrarySource } from "../library/source";
+import { listen, performanceEntries } from "../listen/entries";
+import { exportTo } from "../player/clips/export";
+import { SongExportDialog, type Performance as Extracted } from "../player/clips/song-export";
+import { ITEM_CLOCK } from "../player/setlists/source";
+import type { PlayerSource } from "../player/source";
+import { rowKey, trackKey, tracksOf } from "../player/tracks";
+import { Alert } from "../ui/components/alert";
+import { Avatar } from "../ui/components/avatar";
+import { Button } from "../ui/components/button";
+import { Empty } from "../ui/components/empty";
+import { Icon } from "../ui/components/icon";
+import { MenuItem, MenuSeparator } from "../ui/components/menu";
+import { formatClock } from "../ui/format";
+import { ListPage } from "../ui/layout/list-page";
+import { Page, Panel } from "../ui/layout/panel";
+import { ResultRowsSkeleton } from "../ui/layout/result-row";
+import { VideoRow } from "../ui/layout/video-row";
+import { TrendBars } from "./trend";
+import styles from "./song-screen.module.css";
+
+/** Everything the Archive holds of one song, and song mode over its performances. */
+export function SongScreen(props: {
+  songKey: string;
+  library: LibrarySource;
+  player: PlayerSource;
+}) {
+  const page = createMemo(() => props.library.song(props.songKey));
+  return (
+    <Panel>
+      <Errored
+        fallback={(error, retry) => (
+          <Page>
+            <Alert
+              tone="danger"
+              title="노래를 불러오지 못했어요"
+              action={<Button onClick={retry}>다시 시도</Button>}
+            >
+              {String(error())}
+            </Alert>
+          </Page>
+        )}
+      >
+        <Loading
+          on={props.songKey}
+          fallback={
+            <Page>
+              <ResultRowsSkeleton label="노래 불러오는 중" />
+            </Page>
+          }
+        >
+          <Show
+            when={page()}
+            fallback={
+              <Page>
+                <Empty icon="music" title="부른 기록이 없어요">
+                  세트리스트에서 이 노래가 빠졌어요.
+                </Empty>
+              </Page>
+            }
+          >
+            {(found) => <Song page={found()} library={props.library} player={props.player} />}
+          </Show>
+        </Loading>
+      </Errored>
+    </Panel>
+  );
+}
+
+/** The performance being extracted, as found on its item's bar. */
+interface Extracting {
+  item: ItemId;
+  video: boolean;
+  song: Extracted;
+}
+
+function Song(props: { page: SongPage; library: LibrarySource; player: PlayerSource }) {
+  const imageOf = (item: LibraryItem) => props.library.thumbnailUrl(item);
+  const entries = createMemo(() => performanceEntries(props.page, imageOf));
+  const [extracting, setExtracting] = createSignal<Extracting>();
+  const first = () => props.page.streams.find((stream) => stream.item.id === props.page.first);
+
+  /** Starts song mode over every playable performance, at this one. */
+  function play(item: ItemId, performance: Performance) {
+    const key = rowKey(performance.key);
+    const at = entries().findIndex((entry) => entry.item === item && entry.key === key);
+    if (at >= 0) listen(entries(), at);
+  }
+
+  async function extract(item: ItemId, performance: Performance) {
+    try {
+      const [playable, view] = await Promise.all([
+        props.player.playable(item),
+        props.player.setlists.view(item, ITEM_CLOCK),
+      ]);
+      const key = rowKey(performance.key);
+      const track = tracksOf(view.tracks).find((candidate) => trackKey(candidate) === key);
+      const row = view.rows.find((candidate) => rowKey(candidate.key) === key);
+      if (!track || !row) throw new Error("이 공연을 영상에서 찾지 못했어요.");
+      setExtracting({ item, video: playable.video, song: { row, track } });
+    } catch (error) {
+      toast.error("추출을 준비하지 못했어요.", { description: String(error) });
+    }
+  }
+
+  return (
+    <ListPage
+      image={props.page.streams[0] ? imageOf(props.page.streams[0].item) : undefined}
+      kind={{ label: "노래", href: "#insights" }}
+      name={props.page.title}
+      count={`${props.page.count}회`}
+      meta={
+        <>
+          <Show when={props.page.artist}>{(artist) => <span>{artist()}</span>}</Show>
+          <Show when={props.page.length}>
+            {(length) => <span>원곡 {formatClock(length())}</span>}
+          </Show>
+          <Show when={first()}>
+            {(stream) => <span>첫 공연 {formatPublished(stream().item.published).label}</span>}
+          </Show>
+          <ul class={styles.channels} aria-label="채널별 횟수">
+            <For each={props.page.channels}>
+              {(count) => (
+                <li>
+                  <a class={styles.channel} href={`#channel/${count.channel.id}`}>
+                    <Avatar name={count.channel.name} size="sm" />
+                    <span class={styles.channelName}>{count.channel.name}</span>
+                  </a>
+                  <span>{count.count}회</span>
+                </li>
+              )}
+            </For>
+          </ul>
+          <div class={styles.trend}>
+            <TrendBars trend={props.page.trend} />
+          </div>
+        </>
+      }
+      actions={
+        <Button
+          icon="play"
+          variant="primary"
+          disabled={entries().length === 0}
+          onClick={() => listen(entries())}
+        >
+          모두 재생
+        </Button>
+      }
+    >
+      <ol class={styles.list}>
+        <For each={props.page.streams}>
+          {(stream, index) => (
+            <StreamRow
+              stream={stream}
+              place={index() + 1}
+              image={imageOf(stream.item)}
+              onPlay={(performance) => play(stream.item.id, performance)}
+              onExtract={(performance) => void extract(stream.item.id, performance)}
+            />
+          )}
+        </For>
+      </ol>
+      <SongExportDialog
+        song={extracting()?.song}
+        duration={Infinity}
+        position={() => extracting()?.song.track.start ?? 0}
+        video={extracting()?.video ?? false}
+        onClose={() => setExtracting(undefined)}
+        onExport={(range, mode) => {
+          const item = extracting()?.item;
+          if (!item) return;
+          void exportTo({
+            source: props.player,
+            item,
+            target: { kind: "song", id: crypto.randomUUID(), ...range },
+            name: range.title,
+            mode,
+          });
+        }}
+      />
+    </ListPage>
+  );
+}
+
+/** Where Watch opens the stream: at the performance on saved media, else online. */
+function watchHref(item: LibraryItem, performance: Performance | undefined) {
+  if (item.media === "saved")
+    return `#play/${item.id}${performance?.start == null ? "" : `@${performance.start}`}`;
+  return item.source ? `#play/${item.id}/online` : `#play/${item.id}`;
+}
+
+/** A stream and its performances of the song, by start. */
+function StreamRow(props: {
+  stream: SongStream;
+  place: number;
+  image?: string;
+  onPlay: (performance: Performance) => void;
+  onExtract: (performance: Performance) => void;
+}) {
+  const item = () => props.stream.item;
+  const performances = () => props.stream.performances;
+  const playable = () => performances().filter((performance) => performance.play !== null);
+  const at = (performance: Performance) =>
+    performance.start === null ? "" : ` ${formatClock(performance.start)}`;
+  const several = () => performances().length > 1;
+  const status = () => {
+    const media = item().media;
+    return media === "metadataOnly" ? undefined : media;
+  };
+  return (
+    <VideoRow
+      size="row"
+      lead={<span class={styles.place}>{props.place}</span>}
+      title={item().title}
+      image={props.image}
+      status={status()}
+      dim={playable().length === 0}
+      badge={
+        performances()[0]?.start == null ? undefined : (
+          <>
+            <Icon name="play" size={13} />
+            {formatClock(performances()[0].start!)}
+          </>
+        )
+      }
+      onOpen={() => {
+        const performance = playable()[0];
+        if (performance) props.onPlay(performance);
+      }}
+      meta={
+        <>
+          <span>{item().channelName}</span>
+          <span>{formatPublished(item().published).label}</span>
+          <Show when={several()}>
+            <span class={styles.times}>
+              <For each={performances()}>
+                {(performance) => (
+                  <button
+                    type="button"
+                    class={styles.time}
+                    disabled={performance.play === null}
+                    onClick={() => props.onPlay(performance)}
+                  >
+                    {performance.start === null ? "시간 없음" : formatClock(performance.start)}
+                  </button>
+                )}
+              </For>
+            </span>
+          </Show>
+        </>
+      }
+      menu={() => (
+        <>
+          <For each={performances()}>
+            {(performance) => (
+              <MenuItem
+                icon="music"
+                disabled={performance.play === null}
+                onSelect={() => props.onPlay(performance)}
+              >
+                노래 모드로 재생{several() ? at(performance) : ""}
+              </MenuItem>
+            )}
+          </For>
+          <For each={performances().filter((performance) => performance.play === "local")}>
+            {(performance) => (
+              <MenuItem icon="download" onSelect={() => props.onExtract(performance)}>
+                이 곡 추출{several() ? at(performance) : ""}
+              </MenuItem>
+            )}
+          </For>
+          <MenuSeparator />
+          <MenuItem
+            icon="film"
+            onSelect={() => (location.hash = watchHref(item(), performances()[0]).slice(1))}
+          >
+            원본 방송으로 보기
+          </MenuItem>
+        </>
+      )}
+    />
+  );
+}

@@ -63,7 +63,7 @@ export function Moment(props: {
 }
 
 /** The songs of a line, each title with its artist below. */
-export function Songs(props: { songs: Song[] }) {
+export function Songs(props: { songs: Pick<Song, "title" | "artist">[] }) {
   return (
     <span class={styles.songs}>
       <For each={props.songs} keyed={false}>

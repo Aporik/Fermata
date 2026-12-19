@@ -9,6 +9,7 @@ mod parse;
 mod placement;
 mod refine;
 mod setlist;
+pub mod stats;
 pub mod tracks;
 mod words;
 
@@ -24,7 +25,7 @@ pub use placement::{On, place, remote_version};
 pub use refine::{Display, Refined, Status, queries, refine};
 pub use setlist::{
     Candidate, Change, Edit, EditError, Label, NewRow, Row, RowKey, RowTime, Song, Start, TextTime,
-    View, apply, view,
+    View, apply, link_key, text_key, view,
 };
 
 /// The comparison key shared with the song database build. NFKC, scalar lowercase, hiragana as

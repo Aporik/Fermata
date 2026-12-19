@@ -1,4 +1,7 @@
 import type {
+  ChannelId,
+  ChannelStats,
+  Insights,
   ItemId,
   LibraryItem,
   LibraryPlaylist,
@@ -6,6 +9,7 @@ import type {
   LibraryResults,
   PlaylistDetail,
   PlaylistId,
+  SongPage,
   SongResults,
 } from "../desktop/bindings";
 
@@ -14,6 +18,12 @@ export interface LibrarySource {
   search(query: LibraryQuery): Promise<LibraryResults>;
   /** Song lines of shown setlists that hold every word. */
   songs(text: string): Promise<SongResults>;
+  /** Every performance of the song `key`, or `null` when none is left. */
+  song(key: string): Promise<SongPage | null>;
+  /** Songs, artists and singing across the Archive. */
+  insights(): Promise<Insights>;
+  /** One channel's repertoire, artists and singing. */
+  channelSongs(channel: ChannelId): Promise<ChannelStats | null>;
   playlists(): Promise<LibraryPlaylist[]>;
   playlist(id: PlaylistId): Promise<PlaylistDetail | null>;
   /** Opens the representative version in the default player. */

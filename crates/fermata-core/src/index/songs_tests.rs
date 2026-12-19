@@ -126,9 +126,9 @@ fn song_lines_follow_corrections_and_catalog_changes_and_mark_first_performances
     assert!(f.titles("hidden").is_empty());
     assert_eq!(f.titles("ame kumo"), ["older:Ame"]);
     let lines = f.workspace.song_lines().unwrap();
-    assert!(lines[&older][1].keys[0].starts_with("t:"));
+    assert!(lines[&older][1].songs[0].key.starts_with("text:"));
     f.refresh("user songs");
     let lines = f.workspace.song_lines().unwrap();
-    assert!(lines[&older][1].keys[0].starts_with("User:"));
+    assert!(lines[&older][1].songs[0].key.starts_with("user:"));
     assert_eq!(lines[&newer].len(), 2);
 }

@@ -35,6 +35,7 @@ import { Icon } from "../ui/components/icon";
 import { LineTabs } from "../ui/components/line-tabs";
 import { MenuItem } from "../ui/components/menu";
 import { Segmented } from "../ui/components/segmented";
+import { SongPageItems } from "../songs/menu-items";
 import { formatClock } from "../ui/format";
 import { Page, Panel } from "../ui/layout/panel";
 import { ResultRow, ResultRowsSkeleton } from "../ui/layout/result-row";
@@ -720,6 +721,7 @@ function SongRow(props: {
           >
             곡명 복사
           </MenuItem>
+          <SongPageItems songs={props.hit.songs} />
         </>
       )}
     >

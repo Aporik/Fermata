@@ -1,0 +1,13 @@
+.stats {
+  display: grid;
+  gap: 24px;
+}
+
+.trending {
+  display: grid;
+  margin-top: 8px;
+}
+
+.ranks {
+  margin-top: 12px;
+}

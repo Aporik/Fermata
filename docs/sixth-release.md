@@ -98,8 +98,8 @@ Waits for P40. Owns `src/player/online/` and `src/listen/`. Run `interrogate` on
 
 Waits for P41. Owns `src/songs/`, `src/insights/`, `src/channels/` and read queries in `crates/fermata-core/src/music/`. One fresh agent reviews.
 
-- [ ] Open a song page from a setlist or queue menu, Insights or channel statistics. Key it by resolved song ID or the normalized title and artist pair. Show title, artist, original length when known and the roadmap counts and trend. Group by stream. A row starts the queue at that performance. `모두 재생` starts at the first playable occurrence. Offer extraction on local rows. Allow playback from statistics through the same queue.
-- [ ] Show song trends, popular songs and artists, songs shared across channels and songs unique to one. Show each channel’s repertoire and searchable rankings. Derive singing time and share from analyzed coverage only. Time page reads on a large generated Archive before adding any cache.
+- [x] Open a song page from a setlist or queue menu, Insights or channel statistics. Key it by resolved song ID or the normalized title and artist pair. Show title, artist, original length when known and the roadmap counts and trend. Group by stream. A row starts the queue at that performance. `모두 재생` starts at the first playable occurrence. Offer extraction on local rows. Allow playback from statistics through the same queue.
+- [x] Show song trends, popular songs and artists, songs shared across channels and songs unique to one. Show each channel’s repertoire and searchable rankings. Derive singing time and share from analyzed coverage only. Time page reads on a large generated Archive before adding any cache.
 
 ## R6 acceptance
 

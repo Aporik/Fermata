@@ -1,5 +1,5 @@
 import { createSignal } from "solid-js";
-import type { ItemId } from "../desktop/bindings";
+import type { ItemId, Song } from "../desktop/bindings";
 
 type Repeat = "off" | "all" | "one";
 
@@ -16,6 +16,8 @@ export interface Entry {
   /** As queued, until it plays. */
   title: string;
   artist: string | null;
+  /** The songs whose pages the entry offers. */
+  songs: Song[];
   stream: string;
   channel: string | null;
   image?: string;

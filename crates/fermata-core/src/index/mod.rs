@@ -6,7 +6,7 @@
 //! work, collections, music, posts, and playlists are copies of Archive records that a rebuild replaces.
 
 mod detection;
-pub use detection::{AudioInput, AudioResult};
+pub use detection::{AudioInput, AudioResult, AudioResults};
 mod jobs;
 mod monitor;
 mod music;

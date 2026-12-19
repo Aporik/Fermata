@@ -27,6 +27,7 @@ import type { PlansSource } from "../downloads/plans";
 import { FeedScreen } from "../feed/feed-screen";
 import type { DownloadsSource } from "../downloads/source";
 import { ImportScreen } from "../import/import-screen";
+import { InsightsScreen } from "../insights/insights-screen";
 import type { ImportSource } from "../import/import-source";
 import { LibraryScreen } from "../library/library-screen";
 import { ListenScreen } from "../listen/listen-screen";
@@ -54,6 +55,7 @@ import { multiview } from "../player/multiview/multiview";
 import { PlayerScreen } from "../player/player-screen";
 import { PlaylistScreen } from "../playlists/playlist-screen";
 import { PlaylistsScreen } from "../playlists/playlists-screen";
+import { SongScreen } from "../songs/song-screen";
 import { ChannelsList } from "./channels-list";
 import { ChannelView } from "./channel-view";
 import { RegisterChannelDialog } from "./register-dialog";
@@ -66,6 +68,8 @@ type Route =
   | { kind: "feed" }
   | { kind: "import" }
   | { kind: "library"; songs?: string }
+  | { kind: "song"; key: string }
+  | { kind: "insights" }
   | { kind: "favorites" }
   | { kind: "collections" }
   | { kind: "collection"; id: CollectionId }
@@ -82,8 +86,11 @@ function routeFromHash(initial?: ChannelId): Route {
   if (hash === "#feed") return { kind: "feed" };
   if (hash === "#import") return { kind: "import" };
   if (hash === "#library") return { kind: "library" };
-  const songs = hash.match(/^#songs\/(.*)$/)?.[1];
+  const songs = hash.match(/^#library\/songs\/(.*)$/)?.[1];
   if (songs !== undefined) return { kind: "library", songs: decodeURIComponent(songs) };
+  const song = hash.match(/^#songs\/(.+)$/)?.[1];
+  if (song !== undefined) return { kind: "song", key: decodeURIComponent(song) };
+  if (hash === "#insights") return { kind: "insights" };
   if (hash === "#favorites") return { kind: "favorites" };
   if (hash === "#collections") return { kind: "collections" };
   const collection = hash.match(/^#collection\/([\w-]+)$/)?.[1];
@@ -179,6 +186,10 @@ export function ChannelsApp(props: {
   const songSearch = createMemo(() => {
     const page = route();
     return page.kind === "library" ? page.songs : undefined;
+  });
+  const shownSong = createMemo(() => {
+    const page = route();
+    return page.kind === "song" ? page.key : undefined;
   });
   const list = createMemo(() => props.channels.list());
   const detail = createMemo(() => {
@@ -371,6 +382,12 @@ export function ChannelsApp(props: {
               current={route().kind === "library"}
             />
             <NavItem
+              label="인사이트"
+              icon="insights"
+              href="#insights"
+              current={route().kind === "insights" || route().kind === "song"}
+            />
+            <NavItem
               label="즐겨찾기"
               icon="favorite"
               href="#favorites"
@@ -454,6 +471,14 @@ export function ChannelsApp(props: {
         <Show when={route().kind === "library"}>
           <LibraryScreen source={props.library} songs={songSearch()} />
         </Show>
+        <Show when={shownSong()} keyed>
+          {(key) => (
+            <SongScreen songKey={key} library={props.library} player={props.channels.player} />
+          )}
+        </Show>
+        <Show when={route().kind === "insights"}>
+          <InsightsScreen library={props.library} />
+        </Show>
         <Show when={route().kind === "favorites"}>
           <FavoritesScreen organizer={organizer} library={props.library} />
         </Show>
@@ -526,6 +551,7 @@ export function ChannelsApp(props: {
                         {(channel) => (
                           <ChannelView
                             source={props.channels}
+                            library={props.library}
                             downloads={downloads}
                             plans={props.plans}
                             revision={saves()}

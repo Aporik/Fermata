@@ -12,6 +12,7 @@ import { Button, IconButton } from "../ui/components/button";
 import type { Downloads } from "../downloads/downloads";
 import { DownloadDialog } from "../downloads/download-dialog";
 import type { PlansSource } from "../downloads/plans";
+import type { LibrarySource } from "../library/source";
 import type { Live } from "../live/live";
 import { PostsTab } from "../posts/posts-tab";
 import { Empty } from "../ui/components/empty";
@@ -22,6 +23,7 @@ import { StatusChip } from "../ui/components/status";
 import { ChannelHeader } from "../ui/layout/channel-header";
 import { VideoGrid, VideoGridSkeleton } from "../ui/layout/video-grid";
 import type { ChannelsSource, Scan } from "./source";
+import { ChannelStatsTab } from "./channel-stats";
 import { ItemCard } from "./item-card";
 import { RenameDialog } from "./rename-dialog";
 import { LinkSourceDialog } from "./link-source-dialog";
@@ -29,6 +31,7 @@ import styles from "./channel-view.module.css";
 
 export function ChannelView(props: {
   source: ChannelsSource;
+  library: LibrarySource;
   downloads: Downloads;
   plans: PlansSource;
   /** Changes whenever a save ends. */
@@ -41,7 +44,7 @@ export function ChannelView(props: {
   onVisit: (id: ChannelId) => void;
 }) {
   const [dialog, setDialog] = createSignal<"rename" | "link" | "download">();
-  const [tab, setTab] = createSignal<"items" | "posts">("items");
+  const [tab, setTab] = createSignal<"items" | "posts" | "statistics">("items");
   /** What a new condition starts from when the download dialog opens. */
   const [preset, setPreset] = createSignal<ConditionDto>();
   /** Counts closed download dialogs, which may have started saving posts. */
@@ -160,13 +163,19 @@ export function ChannelView(props: {
           </Alert>
         )}
       </Show>
-      <Tabs value={tab()} onValueChange={(value) => setTab(value === "posts" ? "posts" : "items")}>
+      <Tabs
+        value={tab()}
+        onValueChange={(value) =>
+          setTab(value === "posts" || value === "statistics" ? value : "items")
+        }
+      >
         <div class={styles.tabs}>
           <LineTabs
             label="채널 내용"
             tabs={[
               { value: "items", label: "항목" },
               { value: "posts", label: "게시글" },
+              { value: "statistics", label: "통계" },
             ]}
           />
         </div>
@@ -193,6 +202,11 @@ export function ChannelView(props: {
                 setDialog("download");
               }}
             />
+          </Show>
+        </TabsPanel>
+        <TabsPanel value="statistics" class={styles.panel}>
+          <Show when={tab() === "statistics"}>
+            <ChannelStatsTab channel={props.channel.id} library={props.library} />
           </Show>
         </TabsPanel>
       </Tabs>
