@@ -65,6 +65,12 @@ Deno.writeTextFileSync(new URL("runs.txt", import.meta.url),
 if (cookies !== null) Deno.writeTextFileSync(value("--cookies"), "rotated\n");
 
 switch (scenario) {
+  case "temporary-audio":
+    if (format !== "ba" || !args.includes("--match-filters") || args.includes("--write-subs")
+        || args.includes("--write-thumbnail") || args.includes("--write-info-json")) Deno.exit(1);
+    write("media.mka", "audio");
+    console.log("fermata-done audio");
+    break;
   case "members":
     if (cookies?.includes("fresh")) {
       save();
@@ -1221,4 +1227,28 @@ fn a_save_that_starts_late_joins_its_item_copied_to_start_at_zero() {
     assert_eq!(download.size, fs::metadata(&file).unwrap().len());
     assert_eq!(download.sha256, same::sha256(&file, None).unwrap().unwrap());
     assert_eq!(fixture.staging(), Vec::<String>::new());
+}
+
+#[test]
+fn temporary_audio_never_adds_a_version_or_sidecar() {
+    let mut fixture = Fixture::new();
+    fixture.downloader.url = Some("temporary-audio".into());
+    let scratch = tempfile::tempdir_in(fixture.dir.path()).unwrap();
+    let before = fixture.record();
+    let file = fixture
+        .downloader
+        .temporary_audio(
+            &fixture.yt_dlp,
+            "synthetic",
+            scratch.path(),
+            &SignedOut,
+            &Cancel::default(),
+            |_| {},
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"audio");
+    drop(scratch);
+    assert!(!file.exists());
+    assert_eq!(fixture.record(), before);
 }

@@ -1,4 +1,4 @@
-import type { DownloadEventDto, ItemId, PartDto } from "../desktop/bindings";
+import type { DownloadEventDto, ItemId, PartDto, SingingJob } from "../desktop/bindings";
 import type { DownloadsSource } from "./source";
 
 /** Pretends to download, then fails, because the preview cannot write an Archive. */
@@ -29,7 +29,41 @@ export function downloadsFixture(): DownloadsSource {
     }, 400);
     timers.set(item, timer);
   }
+  let automatic = true;
+  const analysis = new Map<ItemId, { job: SingingJob; start: number }>();
   return {
+    singingInputs: async (item) => [
+      {
+        version: null,
+        primary: false,
+        available: true,
+        result:
+          analysis.get(item)?.job.stage.state === "done"
+            ? { modelVersion: 2, audio: { duration: 240, spans: [{ start: 15, end: 190 }] } }
+            : null,
+      },
+    ],
+    analyzeSinging: async (item, version) => {
+      analysis.set(item, {
+        start: Date.now(),
+        job: { item, version, title: "노래 방송", duration: 240, stage: { state: "queued" } },
+      });
+    },
+    singingJobs: async () =>
+      Array.from(analysis.values(), ({ job, start }) => {
+        const seconds = Math.floor((Date.now() - start) / 100);
+        if (job.stage.state !== "cancelled")
+          job.stage = seconds >= 240 ? { state: "done", songs: 1 } : { state: "running", seconds };
+        return structuredClone(job);
+      }),
+    cancelSinging: async (item) => {
+      const entry = analysis.get(item);
+      if (entry) entry.job.stage = { state: "cancelled" };
+    },
+    automaticDetection: async () => automatic,
+    setAutomaticDetection: async (on) => {
+      automatic = on;
+    },
     save: async (item, quality) => {
       pretend(item, quality.kind === "audio" ? "audio" : "video");
     },

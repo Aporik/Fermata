@@ -61,6 +61,7 @@ pub(super) enum Fetch {
     },
     /// Nothing else.
     Attachments,
+    Analysis,
 }
 
 /// What a signed-in run passes to yt-dlp.
@@ -200,6 +201,17 @@ impl Programs {
                     .arg("--write-info-json")
                     .args(["--print", "after_move:fermata-done %(format_id)s"]);
             }
+            Fetch::Analysis => {
+                command.args([
+                    "--format",
+                    "ba",
+                    "--remux-video",
+                    "mka",
+                    "--abort-on-unavailable-fragments",
+                    "--print",
+                    "after_move:fermata-done %(format_id)s",
+                ]);
+            }
             Fetch::Attachments => {
                 command.arg("--skip-download");
             }
@@ -207,18 +219,22 @@ impl Programs {
         command
             .arg("--paths")
             .arg(work)
-            .args(["--output", &format!("{STEM}.%(ext)s")])
-            .arg("--write-thumbnail")
-            // Publisher captions. Automatic captions need `--write-auto-subs`. `live_chat` is
-            // Top chat, so Fermata fetches the full replay itself.
-            .args([
-                "--write-subs",
-                "--sub-langs",
-                "all,-live_chat",
-                "--sub-format",
-                "srv3/best",
-            ])
-            .args(["--sleep-subtitles", "3"])
+            .args(["--output", &format!("{STEM}.%(ext)s")]);
+        if !matches!(fetch, Fetch::Analysis) {
+            command
+                .arg("--write-thumbnail")
+                // Publisher captions. Automatic captions need `--write-auto-subs`. `live_chat` is
+                // Top chat, so Fermata fetches the full replay itself.
+                .args([
+                    "--write-subs",
+                    "--sub-langs",
+                    "all,-live_chat",
+                    "--sub-format",
+                    "srv3/best",
+                ])
+                .args(["--sleep-subtitles", "3"]);
+        }
+        command
             .arg("--")
             .arg(url)
             .current_dir(work)

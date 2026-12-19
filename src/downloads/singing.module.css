@@ -1,0 +1,46 @@
+.content {
+  display: grid;
+  gap: 16px;
+  margin-top: 20px;
+}
+
+.ranges {
+  display: grid;
+  gap: 6px;
+  max-height: 38vh;
+  overflow: auto;
+  color: var(--fg-2);
+  font-size: var(--text-control);
+  font-variant-numeric: tabular-nums;
+}
+
+.job {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding-block: 6px;
+}
+
+.info {
+  display: grid;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  color: var(--fg-2);
+  font-size: var(--text-meta);
+
+  > strong {
+    color: var(--fg);
+    font-weight: 500;
+    font-size: var(--text-control);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.placeholder {
+  height: 32px;
+  background: var(--surface);
+  border-radius: 8px;
+}

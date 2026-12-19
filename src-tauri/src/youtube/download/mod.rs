@@ -206,6 +206,7 @@ impl SaveAccount for Noted<'_> {
 
 /// Queued saves, the one that runs, and the windows that follow them.
 pub struct Downloads {
+    writing: AtomicBool,
     slot: Mutex<Slot>,
     listeners: Mutex<Vec<Events<DownloadEventDto>>>,
     /// Ends the recording that a cancelled media save turned into.
@@ -227,9 +228,14 @@ struct Running {
 }
 
 impl Downloads {
+    pub(crate) fn writing(&self) -> bool {
+        self.writing.load(Ordering::Relaxed) || self.recorder.writing()
+    }
+
     #[cfg_attr(test, expect(dead_code, reason = "only the app calls it"))]
     pub fn new(recorder: Arc<Recorder>) -> Self {
         Self {
+            writing: AtomicBool::default(),
             slot: Mutex::default(),
             listeners: Mutex::default(),
             recorder,
@@ -295,7 +301,11 @@ impl Downloads {
                 signed: AtomicBool::new(starts_signed_in),
             };
             let save = |job: SaveJob| {
-                running.downloader.run(
+                let media = matches!(job, SaveJob::Media { .. } | SaveJob::Live { .. });
+                if media {
+                    running.detection.prefetch(&running);
+                }
+                let result = running.downloader.run(
                     &running.archive,
                     &running.workspace,
                     &noted,
@@ -320,6 +330,19 @@ impl Downloads {
                             }
                             _ => {}
                         }
+                        downloads.writing.store(
+                            media
+                                && matches!(
+                                    status,
+                                    Status::Processing
+                                        | Status::Publishing
+                                        | Status::Downloading {
+                                            part: Part::Video | Part::Audio,
+                                            ..
+                                        }
+                                ),
+                            Ordering::Relaxed,
+                        );
                         if !visible {
                             return;
                         }
@@ -329,7 +352,9 @@ impl Downloads {
                         }
                         downloads.emit(item, status);
                     },
-                )
+                );
+                downloads.writing.store(false, Ordering::Relaxed);
+                result
             };
             let with_yt_dlp = |job: &dyn Fn(PathBuf) -> SaveJob| match tool.resolve() {
                 None => Status::Failed(DownloadError::MissingTool("yt-dlp")),

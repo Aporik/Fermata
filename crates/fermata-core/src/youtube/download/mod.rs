@@ -565,7 +565,15 @@ impl Downloader {
         let Some(fetched) =
             self.signed_in_if_needed(reset, account, cancel, report, |session, report| {
                 let fetch = Fetch::Attachments;
-                self.attempt(yt_dlp, &url, fetch, &staged, session, cancel, report)
+                self.attempt(
+                    yt_dlp,
+                    &url,
+                    fetch,
+                    (&staged.work, &staged.temp),
+                    session,
+                    cancel,
+                    report,
+                )
             })?
         else {
             return Ok(false);
@@ -784,8 +792,15 @@ impl Downloader {
         report: &mut impl FnMut(&Status),
     ) -> Result<Option<(String, Option<String>)>, DownloadError> {
         let media = |hls| Fetch::Media { quality, hls, live };
-        let fetched = match self.attempt(yt_dlp, url, media(true), staged, session, cancel, report)
-        {
+        let fetched = match self.attempt(
+            yt_dlp,
+            url,
+            media(true),
+            (&staged.work, &staged.temp),
+            session,
+            cancel,
+            report,
+        ) {
             Err(DownloadError::YtDlp {
                 failure: Failure::MergeFailed,
                 message,
@@ -794,7 +809,15 @@ impl Downloader {
             {
                 staged.clear_work()?;
                 report(&Status::Preparing);
-                match self.attempt(yt_dlp, url, media(false), staged, session, cancel, report) {
+                match self.attempt(
+                    yt_dlp,
+                    url,
+                    media(false),
+                    (&staged.work, &staged.temp),
+                    session,
+                    cancel,
+                    report,
+                ) {
                     Err(DownloadError::YtDlp {
                         failure: Failure::FormatUnavailable,
                         ..
@@ -820,6 +843,45 @@ impl Downloader {
         url
     }
 
+    /// Audio only, in a fresh scratch directory owned and removed by the caller.
+    pub fn temporary_audio(
+        &self,
+        yt_dlp: &Path,
+        video: &str,
+        scratch: &Path,
+        account: &dyn Account,
+        cancel: &Cancel,
+        mut report: impl FnMut(&Status),
+    ) -> Result<Option<PathBuf>, DownloadError> {
+        let work = scratch.join("audio");
+        fs::create_dir(&work).map_err(io_error(&work))?;
+        let url = self.url(video);
+        let reset = || {
+            fs::remove_dir_all(&work).map_err(io_error(&work))?;
+            fs::create_dir(&work).map_err(io_error(&work))
+        };
+        let fetched =
+            self.signed_in_if_needed(reset, account, cancel, &mut report, |session, report| {
+                self.attempt(
+                    yt_dlp,
+                    &url,
+                    Fetch::Analysis,
+                    (&work, scratch),
+                    session,
+                    cancel,
+                    report,
+                )
+            })?;
+        let Some(fetched) = fetched else {
+            return Ok(None);
+        };
+        let file = work.join("media.mka");
+        if fetched.formats.is_none() || !file.is_file() {
+            return Err(DownloadError::NoMedia);
+        }
+        Ok(Some(file))
+    }
+
     /// Writes the session's cookies to a file of its own for this run, and deletes it when the
     /// run ends. What yt-dlp writes back into the file is discarded.
     #[expect(clippy::too_many_arguments, reason = "one run's whole context")]
@@ -828,12 +890,12 @@ impl Downloader {
         yt_dlp: &Path,
         url: &str,
         fetch: Fetch,
-        staged: &Staged,
+        (work, temp): (&Path, &Path),
         session: Option<&Session>,
         cancel: &Cancel,
         report: &mut impl FnMut(&Status),
     ) -> Result<Option<Fetched>, DownloadError> {
-        let file = staged.temp.join(COOKIES);
+        let file = temp.join(COOKIES);
         if let Some(session) = session {
             fs::write(&file, session.jar.to_netscape()).map_err(io_error(&file))?;
         }
@@ -841,7 +903,7 @@ impl Downloader {
             cookies: &file,
             data_sync_id: session.data_sync_id.as_deref(),
         });
-        let result = self.run_once(yt_dlp, url, fetch, staged, account, cancel, report);
+        let result = self.run_once(yt_dlp, url, fetch, (work, temp), account, cancel, report);
         if session.is_some() {
             let _ = fs::remove_file(&file);
         }
@@ -855,7 +917,7 @@ impl Downloader {
         yt_dlp: &Path,
         url: &str,
         fetch: Fetch,
-        staged: &Staged,
+        (work, temp): (&Path, &Path),
         account: Option<ytdlp::SignedIn<'_>>,
         cancel: &Cancel,
         report: &mut impl FnMut(&Status),
@@ -864,7 +926,7 @@ impl Downloader {
             .programs
             .as_ref()
             .map_err(|name| DownloadError::MissingTool(name))?;
-        let running = programs.start(yt_dlp, url, fetch, &staged.work, &staged.temp, account)?;
+        let running = programs.start(yt_dlp, url, fetch, work, temp, account)?;
         let mut formats = None;
         let mut not_ready = false;
         let mut reported: Option<(Part, Instant)> = None;
@@ -905,7 +967,7 @@ impl Downloader {
                 Event::Ended => break,
             }
         }
-        let missed = running.finish(&staged.work, formats.is_some())?;
+        let missed = running.finish(work, formats.is_some())?;
         if not_ready {
             return Err(DownloadError::YtDlp {
                 failure: Failure::NotReady,

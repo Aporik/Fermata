@@ -1,3 +1,4 @@
+import type { JSX } from "@solidjs/web";
 import {
   createMemo,
   createSignal,
@@ -19,6 +20,8 @@ import type {
   PlaylistId,
   ScanEventDto,
 } from "../desktop/bindings";
+import { DownloadsScreen } from "../downloads/downloads-screen";
+import { Singing, SingingDialog, type Request } from "../downloads/singing";
 import { createDownloads } from "../downloads/downloads";
 import type { PlansSource } from "../downloads/plans";
 import { FeedScreen } from "../feed/feed-screen";
@@ -37,7 +40,7 @@ import { CollectionScreen } from "../organize/collection-screen";
 import { CollectionsScreen } from "../organize/collections-screen";
 import { FavoritesScreen } from "../organize/favorites-screen";
 import { NewCollectionDialog } from "../organize/new-collection";
-import { createOrganizer, Organize } from "../organize/organizer";
+import { createOrganizer, Organize, type Organizer } from "../organize/organizer";
 import type { OrganizeSource } from "../organize/source";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
@@ -66,6 +69,7 @@ type Route =
   | { kind: "collection"; id: CollectionId }
   | { kind: "playlists" }
   | { kind: "playlist"; id: PlaylistId }
+  | { kind: "downloads" }
   | { kind: "settings" }
   | { kind: "account" }
   | { kind: "play"; item: ItemId; start?: number }
@@ -84,6 +88,7 @@ function routeFromHash(initial?: ChannelId): Route {
   if (hash === "#playlists") return { kind: "playlists" };
   const playlist = hash.match(/^#playlist\/([\w-]+)$/)?.[1];
   if (playlist) return { kind: "playlist", id: playlist };
+  if (hash === "#downloads") return { kind: "downloads" };
   if (hash === "#settings") return { kind: "settings" };
   if (hash === "#account") return { kind: "account" };
   if (hash === "#multiview") return { kind: "multiview" };
@@ -278,7 +283,7 @@ export function ChannelsApp(props: {
     void props.channels.setAutomation(!automation()).then(setAutomation).catch(fail);
   };
   return (
-    <Organize value={organizer}>
+    <ItemActions source={props.downloads} organizer={organizer}>
       <Shell
         homeHref="#channels"
         compact={route().kind === "play" || route().kind === "multiview"}
@@ -311,6 +316,12 @@ export function ChannelsApp(props: {
               icon="youtube"
               href="#account"
               current={route().kind === "account"}
+            />
+            <NavItem
+              label="다운로드"
+              icon="download"
+              href="#downloads"
+              current={route().kind === "downloads"}
             />
             <NavItem
               label="파일 가져오기"
@@ -437,8 +448,16 @@ export function ChannelsApp(props: {
         <Show when={shownPlaylist()} keyed>
           {(id) => <PlaylistScreen library={props.library} id={id} />}
         </Show>
+        <Show when={route().kind === "downloads"}>
+          <DownloadsScreen
+            downloads={downloads}
+            source={props.downloads}
+            organize={props.organize}
+          />
+        </Show>
         <Show when={route().kind === "settings"}>
           <SettingsScreen
+            downloads={props.downloads}
             ytDlp={ytDlp}
             trash={props.live}
             onTrashChanged={() => live.reload()}
@@ -524,6 +543,30 @@ export function ChannelsApp(props: {
         />
       </Show>
       <NewCollectionDialog organizer={organizer} />
+    </ItemActions>
+  );
+}
+
+function ItemActions(props: {
+  source: DownloadsSource;
+  organizer: Organizer;
+  children: JSX.Element;
+}) {
+  const [request, setRequest] = createSignal<Request>();
+  return (
+    <Organize value={props.organizer}>
+      <Singing value={setRequest}>
+        {props.children}
+        <Show when={request()} keyed>
+          {(input) => (
+            <SingingDialog
+              request={input}
+              source={props.source}
+              close={() => setRequest(undefined)}
+            />
+          )}
+        </Show>
+      </Singing>
     </Organize>
   );
 }

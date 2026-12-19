@@ -130,6 +130,7 @@ impl Background {
             setlists.run_setlists(&setlist_account, &signing, &setlist_signed_in);
         });
         let recorder = app.state::<Arc<Recorder>>().inner().clone();
+        crate::music::detection::start(app, &library);
         recorder.start(app, &background, library);
     }
 
