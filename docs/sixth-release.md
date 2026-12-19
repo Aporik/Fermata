@@ -58,7 +58,7 @@ Waits for P34 and P36's parser. Owns `crates/fermata-core/src/youtube/` and the 
 
 - [x] Fetch, form candidates, then save. Share the InnerTube pacer and retry rules. Start anonymous except for restricted items, use the account when required and stop on throttling.
 - [x] Test the page cap, early stop, author-only continuations, a displaced comment, a changed pinned list and a failed chapter read. Check downtime, a high result at 30 minutes, a late discovery and a tag change during capture.
-- [ ] Run the [comment coverage check](roadmap.md#evidence-to-gather-before-expanding-scope) during R6.
+- [x] Run the [comment coverage check](roadmap.md#evidence-to-gather-before-expanding-scope) during R6.
 
 ## P38 · Review, write and find songs
 

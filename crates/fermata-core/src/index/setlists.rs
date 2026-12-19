@@ -7,7 +7,7 @@ use super::{Result, Workspace};
 use crate::archive::ItemId;
 use crate::queue::setlists::Check;
 
-/// Added by schema 14.
+/// Added by schema 15.
 pub(super) const SCHEMA: &str = "
     CREATE TABLE setlist_checks (item TEXT PRIMARY KEY, record TEXT NOT NULL) STRICT;
 ";

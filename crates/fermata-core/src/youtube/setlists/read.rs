@@ -65,9 +65,6 @@ pub struct Replies {
     pub next: Option<String>,
 }
 
-/// Song-name ligatures and talk or notice markers that parsing needs, so their spans stay.
-const KEPT_MARKS: [char; 7] = ['‼', '⁉', '💬', '🗨', '📢', '📣', '\u{fe0f}'];
-
 pub fn watch(html: &str) -> Result<Watch, String> {
     let data =
         chat::assigned(html, "ytInitialData").ok_or("the watch page has no ytInitialData")?;
@@ -247,7 +244,8 @@ fn comment(view: &Value, entities: &[&Value]) -> Result<Comment, String> {
     })
 }
 
-/// Custom emoji, membership stamps and picked emoji, except spans of kept marks.
+/// Custom emoji, membership stamps and picked emoji, as YouTube marks them. Parsing decides
+/// which of them to strip.
 fn stamps(text: &str, runs: &[Value]) -> Vec<Stamp> {
     let units: Vec<u16> = text.encode_utf16().collect();
     let mut stamps: Vec<Stamp> = runs
@@ -255,9 +253,9 @@ fn stamps(text: &str, runs: &[Value]) -> Vec<Stamp> {
         .filter_map(|run| {
             let start = usize::try_from(run.get("startIndex")?.as_u64()?).ok()?;
             let end = start.checked_add(usize::try_from(run.get("length")?.as_u64()?).ok()?)?;
-            let span = String::from_utf16(units.get(start..end)?).ok()?;
-            let kept = span.chars().all(|c| KEPT_MARKS.contains(&c));
-            (start < end && !kept).then_some(Stamp { start, end })
+            // A span must cover whole characters.
+            String::from_utf16(units.get(start..end)?).ok()?;
+            (start < end).then_some(Stamp { start, end })
         })
         .collect();
     stamps.sort_by_key(|stamp| stamp.start);

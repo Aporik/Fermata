@@ -89,6 +89,32 @@ pub enum Context {
     SignedIn,
 }
 
+impl Context {
+    /// The context an attempt starts in after one that ended in `self`: signed in only while
+    /// someone is.
+    pub(crate) fn resume(self, signed_in: bool) -> Self {
+        match self {
+            Self::SignedIn if signed_in => Self::SignedIn,
+            _ => Self::Anonymous,
+        }
+    }
+
+    /// Until when an attempt that starts in `start`, after one that ended in `self`, waits for
+    /// the contexts' backoffs. One that falls back to anonymous waits for both.
+    pub(crate) fn backoff(
+        self,
+        start: Self,
+        anonymous: Option<Timestamp>,
+        signed_in: Option<Timestamp>,
+    ) -> Option<Timestamp> {
+        match (start, self) {
+            (Self::SignedIn, _) => signed_in,
+            (Self::Anonymous, Self::SignedIn) => anonymous.max(signed_in),
+            (Self::Anonymous, Self::Anonymous) => anonymous,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct JobId(pub i64);
@@ -577,14 +603,10 @@ pub fn run_next(
     let anonymous_until = lock(anonymous).until(started);
     let signed_in_until = lock(signed_in).until(started);
     let sign_in = account.sign_in();
-    let start = |job: &Job| match job.context {
-        Context::SignedIn if sign_in.is_some() => Context::SignedIn,
-        _ => Context::Anonymous,
-    };
-    let backed_off = |job: &Job| match (start(job), job.context) {
-        (Context::SignedIn, _) => signed_in_until,
-        (Context::Anonymous, Context::SignedIn) => anonymous_until.max(signed_in_until),
-        (Context::Anonymous, Context::Anonymous) => anonymous_until,
+    let start = |job: &Job| job.context.resume(sign_in.is_some());
+    let backed_off = |job: &Job| {
+        job.context
+            .backoff(start(job), anonymous_until, signed_in_until)
     };
     let job = {
         let mut workspace = lock(workspace);

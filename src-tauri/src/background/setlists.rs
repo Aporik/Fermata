@@ -14,12 +14,15 @@ use fermata_core::queue::setlists::{self, Next, Outcome};
 use fermata_core::youtube::account::Account as SaveAccount;
 use fermata_core::youtube::catalog::members::SignedIn;
 use fermata_core::youtube::setlists::{Failed, Paced, Refused, Sent, Stats};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
 use super::{Background, RECONNECT, RETRY};
 use crate::account::Account;
 use crate::diagnostics;
 use crate::media::{Library, lock};
+
+/// How long the thread waits at most before it reads broadcasts and tags again.
+const RESYNC: SignedDuration = SignedDuration::from_mins(1);
 
 /// What the check that just ran did, for its log line.
 struct Ran {
@@ -122,7 +125,7 @@ impl Background {
                         stats,
                         sources: sources(&library, check.item),
                     });
-                    Some((outcome, context))
+                    (outcome, context)
                 },
             );
             match next {
@@ -131,9 +134,12 @@ impl Background {
                         log_check(ran, &check, automatic);
                     }
                 }
-                Ok(Next::Abandoned) => {}
-                Ok(Next::At(at)) => self.wait(generation, Some(at)),
-                Ok(Next::Idle) => self.wait(generation, None),
+                // Nothing wakes this thread when a broadcast ends or its tag changes, so it
+                // syncs again at least every `RESYNC`.
+                Ok(Next::At(at)) => {
+                    self.wait(generation, Some(at.min(Timestamp::now() + RESYNC)));
+                }
+                Ok(Next::Idle) => self.wait(generation, Some(Timestamp::now() + RESYNC)),
                 Err(error) => {
                     eprintln!("setlists: {error}");
                     self.wait(generation, Some(Timestamp::now() + RETRY));

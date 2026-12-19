@@ -174,6 +174,9 @@ fn reply_page(replies: &[Posted], next: Option<&str>) -> String {
 struct Fake {
     pages: HashMap<(Request, Context), Result<String, Refused>>,
     signed_in: bool,
+    /// What [`Fetch::expired`] answers.
+    renews: bool,
+    expired: u32,
     sent: Vec<(Request, Context)>,
 }
 
@@ -221,6 +224,11 @@ impl Fetch for Fake {
 
     fn signed_in(&self) -> bool {
         self.signed_in
+    }
+
+    fn expired(&mut self) -> bool {
+        self.expired += 1;
+        self.renews
     }
 }
 
@@ -420,12 +428,19 @@ fn only_the_authors_replies_continue_a_list() {
         format!("{top}\n:_hello:{}\n0:07:00 Song 7 ‼", list(4, 2))
     );
     let offset = top.encode_utf16().count() + 1;
+    let later = offset + format!(":_hello:{}\n", list(4, 2)).encode_utf16().count() + 15;
     assert_eq!(
         snapshot.stamps,
-        [Stamp {
-            start: offset,
-            end: offset + 8
-        }]
+        [
+            Stamp {
+                start: offset,
+                end: offset + 8
+            },
+            Stamp {
+                start: later,
+                end: later + 1
+            }
+        ]
     );
     assert_eq!(stats.reply_pages, 2);
     assert!(!fake.sent.iter().any(|(request, _)| {
@@ -472,13 +487,77 @@ fn a_restricted_video_uses_the_account_only_when_required() {
     );
     fake.next("p1", comment_page(&[posted("a", list(1, 5))], None));
     let (result, stats) = run(&mut fake, true);
-    assert_eq!(result.unwrap().context, Context::SignedIn);
+    assert!(result.is_ok());
     assert!(stats.signed_in);
     let contexts: Vec<Context> = fake.sent.iter().map(|(_, context)| *context).collect();
     assert_eq!(
         contexts,
         [Context::Anonymous, Context::SignedIn, Context::SignedIn]
     );
+    // A failure after the switch still reports the context it ended in.
+    fake.answer(
+        Request::Next {
+            continuation: "p1".into(),
+        },
+        Context::SignedIn,
+        Err(Refused::Limited(None)),
+    );
+    let (result, stats) = run(&mut fake, true);
+    assert_eq!(result.err(), Some(Failed::Limited(None)));
+    assert!(stats.signed_in);
+    assert_eq!(stats.requests, 2, "a backed-off context sends nothing");
+}
+
+#[test]
+fn expired_cookies_tell_the_account_and_retry_once() {
+    let logged_out = html(
+        &json!({ "playabilityStatus": { "status": "OK" } }),
+        &json!({ "responseContext": { "mainAppWebResponseContext": { "loggedOut": true } } }),
+    );
+    for renews in [false, true] {
+        let mut fake = Fake {
+            signed_in: true,
+            renews,
+            ..Fake::default()
+        };
+        fake.watch(logged_out.clone());
+        let mut stats = Stats::default();
+        let result = collect(
+            VIDEO,
+            false,
+            Context::SignedIn,
+            &mut fake,
+            at(0),
+            &mut stats,
+        );
+        assert_eq!(result.err(), Some(Failed::Expired));
+        assert_eq!(fake.expired, 1);
+        assert_eq!(stats.requests, if renews { 2 } else { 1 });
+    }
+    let mut fake = Fake {
+        signed_in: true,
+        renews: true,
+        ..Fake::default()
+    };
+    fake.watch(watch_page("OK", None, None));
+    fake.answer(
+        Request::Watch {
+            video: VIDEO.into(),
+        },
+        Context::SignedIn,
+        Err(Refused::Status(401)),
+    );
+    let mut stats = Stats::default();
+    let result = collect(
+        VIDEO,
+        false,
+        Context::SignedIn,
+        &mut fake,
+        at(0),
+        &mut stats,
+    );
+    assert_eq!(result.err(), Some(Failed::Expired));
+    assert_eq!((fake.expired, stats.requests), (1, 2));
 }
 
 #[test]
@@ -501,7 +580,7 @@ fn a_private_video_is_unavailable_and_a_limit_stops_the_check() {
 }
 
 #[test]
-fn stamps_strip_custom_emoji_but_keep_marks() {
+fn stamps_keep_every_span_and_parsing_keeps_marks() {
     let mut fake = Fake::default();
     fake.watch(watch_page("OK", None, Some("p1")));
     let text = format!("{}\n0:05:00 Song 5 ‼ :_wave:", list(1, 3));
@@ -513,11 +592,21 @@ fn stamps_strip_custom_emoji_but_keep_marks() {
     let snapshot = first_comment(&collected);
     assert_eq!(
         snapshot.stamps,
-        [Stamp {
-            start: units - 7,
-            end: units
-        }]
+        [
+            Stamp {
+                start: units - 9,
+                end: units - 8
+            },
+            Stamp {
+                start: units - 7,
+                end: units
+            }
+        ]
     );
+    let last = parse(&snapshot.text, &snapshot.stamps, SourceKind::Comment)
+        .pop()
+        .unwrap();
+    assert_eq!(last.body.trim(), "Song 5 ‼");
 }
 
 struct Saved {

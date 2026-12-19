@@ -89,6 +89,9 @@ pub trait Fetch {
     fn send(&mut self, request: &Request, context: Context) -> Result<String, Refused>;
     /// Whether a signed-in request could be sent.
     fn signed_in(&self) -> bool;
+    /// The last signed-in request came back signed out. Tells the account, and returns whether
+    /// it is still signed in, so the check may try once more with a fresh session.
+    fn expired(&mut self) -> bool;
 }
 
 /// Why a check stopped. Nothing it read is saved.
@@ -124,7 +127,7 @@ pub struct Stats {
     /// An extra page held a high-confidence source or a comment with five song lines.
     pub extra_found: bool,
     pub reply_pages: u32,
-    /// The check started signed out and needed the account.
+    /// The check ended signed in, because it started so or a page needed the account.
     pub signed_in: bool,
 }
 
@@ -133,11 +136,10 @@ pub struct Collected {
     pub observations: Vec<Observation>,
     /// A high-confidence source was present.
     pub high: bool,
-    /// The context the check ended in.
-    pub context: Context,
 }
 
 /// Reads `video`'s chapters and comments, starting in `start`. `first` allows the extra pages.
+/// [`Stats::signed_in`] tells the context it ended in, failed or not.
 pub fn collect(
     video: &str,
     first: bool,
@@ -146,11 +148,13 @@ pub fn collect(
     now: Timestamp,
     stats: &mut Stats,
 ) -> Result<Collected, Failed> {
+    stats.signed_in = start == Context::SignedIn;
     let mut check = Check {
         fetch,
         context: start,
         stats,
         tokens: HashSet::new(),
+        renewed: false,
     };
     let watch = loop {
         let body = check.send(&Request::Watch {
@@ -158,6 +162,9 @@ pub fn collect(
         })?;
         let watch = read::watch(&body).map_err(Failed::Unreadable)?;
         if watch.logged_out && check.context == Context::SignedIn {
+            if check.renew() {
+                continue;
+            }
             return Err(Failed::Expired);
         }
         match watch.access {
@@ -244,11 +251,7 @@ pub fn collect(
         }
         next = page.next;
     }
-    Ok(Collected {
-        observations,
-        high,
-        context: check.context,
-    })
+    Ok(Collected { observations, high })
 }
 
 struct Check<'a> {
@@ -257,28 +260,45 @@ struct Check<'a> {
     stats: &'a mut Stats,
     /// Every continuation sent, so a repeated one stops the check instead of looping.
     tokens: HashSet<String>,
+    /// The account was told of expired cookies once.
+    renewed: bool,
 }
 
 impl Check<'_> {
     fn send(&mut self, request: &Request) -> Result<String, Failed> {
-        self.stats.requests += 1;
-        let body = self
-            .fetch
-            .send(request, self.context)
-            .map_err(|refused| match refused {
-                Refused::Limited(status) => Failed::Limited(status),
-                Refused::SignedOut => Failed::Expired,
-                Refused::Status(401) if self.context == Context::SignedIn => Failed::Expired,
-                Refused::Status(status) => Failed::Status(status),
-                Refused::Network(error) => Failed::Network(error),
-                Refused::Stopped => Failed::Stopped,
-            });
-        if let Err(Failed::Stopped) = body {
-            self.stats.requests -= 1;
+        loop {
+            let result = self.fetch.send(request, self.context);
+            if !matches!(
+                result,
+                Err(Refused::Limited(None) | Refused::SignedOut | Refused::Stopped)
+            ) {
+                self.stats.requests += 1;
+            }
+            let failed = match result {
+                Ok(body) => {
+                    self.stats.bytes += body.len() as u64;
+                    return Ok(body);
+                }
+                Err(Refused::Limited(status)) => Failed::Limited(status),
+                Err(Refused::SignedOut) => Failed::Expired,
+                Err(Refused::Status(401)) if self.context == Context::SignedIn => {
+                    if self.renew() {
+                        continue;
+                    }
+                    Failed::Expired
+                }
+                Err(Refused::Status(status)) => Failed::Status(status),
+                Err(Refused::Network(error)) => Failed::Network(error),
+                Err(Refused::Stopped) => Failed::Stopped,
+            };
+            return Err(failed);
         }
-        let body = body?;
-        self.stats.bytes += body.len() as u64;
-        Ok(body)
+    }
+
+    /// Tells the account that its cookies came back signed out, once per check. Returns whether
+    /// to try again with a fresh session.
+    fn renew(&mut self) -> bool {
+        !std::mem::replace(&mut self.renewed, true) && self.fetch.expired()
     }
 
     fn next(&mut self, token: String) -> Result<String, Failed> {

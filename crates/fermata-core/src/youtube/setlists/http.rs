@@ -116,6 +116,8 @@ pub struct Paced {
     account: Arc<dyn Account + Send>,
     stopped: Box<dyn Fn() -> bool + Send>,
     http: Http,
+    /// The session that signed the last signed-in request.
+    session: Option<u64>,
     /// What each request did, oldest first, until the caller takes them.
     pub sent: Vec<Sent>,
 }
@@ -133,6 +135,7 @@ impl Paced {
             account,
             stopped,
             http: Http::default(),
+            session: None,
             sent: Vec::new(),
         }
     }
@@ -143,25 +146,34 @@ impl Paced {
             Context::SignedIn => self.account.backoff(),
         }
     }
+
+    fn backs_off(&self, context: Context) -> bool {
+        lock(self.backoff(context))
+            .until(Timestamp::now())
+            .is_some()
+    }
 }
 
 impl Fetch for Paced {
     fn send(&mut self, request: &Request, context: Context) -> Result<String, Refused> {
-        if lock(self.backoff(context))
-            .until(Timestamp::now())
-            .is_some()
-        {
+        if self.backs_off(context) {
+            return Err(Refused::Limited(None));
+        }
+        if !self.pacer.take_spare(&Timestamp::now, &*self.stopped) {
+            return Err(Refused::Stopped);
+        }
+        // The slot can wait for probes, which may have hit a limit meanwhile.
+        if self.backs_off(context) {
             return Err(Refused::Limited(None));
         }
         let signed = match context {
             Context::Anonymous => None,
-            Context::SignedIn => Some(Http::signed_in(
-                &self.account.session().ok_or(Refused::SignedOut)?,
-            )),
+            Context::SignedIn => {
+                let session = self.account.session().ok_or(Refused::SignedOut)?;
+                self.session = Some(session.id);
+                Some(Http::signed_in(&session))
+            }
         };
-        if !self.pacer.take_spare(&Timestamp::now, &*self.stopped) {
-            return Err(Refused::Stopped);
-        }
         let start = Timestamp::now();
         let began = Instant::now();
         let result = signed.as_ref().unwrap_or(&self.http).send(request);
@@ -204,6 +216,12 @@ impl Fetch for Paced {
 
     fn signed_in(&self) -> bool {
         self.account.session().is_some()
+    }
+
+    fn expired(&mut self) -> bool {
+        self.session
+            .take()
+            .is_some_and(|id| self.account.expired(id))
     }
 }
 

@@ -96,7 +96,7 @@ impl Checks {
             || now,
             |_, first, context| {
                 ran = Some((now, first, context));
-                Some((outcome, context))
+                (outcome, context)
             },
         )
         .unwrap();
@@ -181,6 +181,14 @@ fn a_check_by_hand_runs_now_without_automation_and_consumes_due_checks() {
     refresh(&mut lock(&fresh.workspace), item(), after(0)).unwrap();
     assert!(matches!(fresh.run(after(0), false, DONE), Next::Ran(_)));
     assert_eq!(fresh.ran, [(after(0), true, Context::Anonymous)]);
+    // Tagged later, it follows the end like any other broadcast.
+    fresh.see(false, Some(end()), true, after(5));
+    assert_eq!(fresh.next(), Some(after(10)));
+    // A listing that shows it live again never restarts the schedule.
+    fresh.see(true, None, true, after(6));
+    fresh.see(false, None, true, after(7));
+    assert_eq!(fresh.check().due.len(), POINTS.len());
+    assert_eq!(fresh.next(), Some(after(10)));
 }
 
 #[test]
@@ -252,7 +260,7 @@ fn a_sign_in_blocks_until_the_account_changes_then_starts_signed_in() {
         &checks.account,
         true,
         || after(20),
-        |_, _, _| Some((DONE, Context::SignedIn)),
+        |_, _, _| (DONE, Context::SignedIn),
     )
     .unwrap();
     checks.run(after(30), true, DONE);

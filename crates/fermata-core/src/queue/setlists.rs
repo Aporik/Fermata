@@ -35,6 +35,8 @@ const SECURED_AFTER: SignedDuration = SignedDuration::from_hours(1);
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Check {
     pub item: ItemId,
+    /// The schedule from the broadcast end was set. Until then `due` is empty.
+    pub scheduled: bool,
     /// The broadcast still airs, so its end will start the schedule.
     pub airing: bool,
     /// When the broadcast ended. `None` before it ended, or when it was found too late to know.
@@ -90,6 +92,7 @@ impl Check {
     fn new(item: ItemId) -> Self {
         Self {
             item,
+            scheduled: false,
             airing: false,
             ended: None,
             due: Vec::new(),
@@ -117,6 +120,8 @@ impl Check {
     /// The checks from `ended` that are still to run at `now`. Overdue ones combine into one now,
     /// and a broadcast found more than 48 hours after its end gets that one check only.
     fn schedule(&mut self, ended: Timestamp, now: Timestamp) {
+        self.scheduled = true;
+        self.airing = false;
         self.ended = Some(ended);
         let points = POINTS.map(|point| ended + point);
         let overdue = points.iter().any(|point| *point <= now);
@@ -163,17 +168,17 @@ pub fn sync(archive: &Archive, workspace: &mut Workspace, now: Timestamp) -> Res
     let dates = workspace.dates()?;
     for (id, entry) in &catalog.items {
         let item = &entry.record;
+        let Some(video) = (item.source()).filter(|source| source.provider == Provider::Youtube)
+        else {
+            continue;
+        };
+        if item.live.is_none() && !live.contains(video.id.as_str()) {
+            continue;
+        }
         let explicit = catalog.music.setlists.get(id).and_then(|s| s.singing);
         let singing = explicit.unwrap_or_else(|| suggests_singing(&item.title));
         let existing = checks.get(id);
         if !singing && existing.is_none() {
-            continue;
-        }
-        let video = item
-            .source()
-            .filter(|source| source.provider == Provider::Youtube);
-        let broadcast = item.live.is_some() || video.is_some_and(|v| live.contains(v.id.as_str()));
-        if video.is_none() || !broadcast {
             continue;
         }
         let discovery = workspace.discovery(*id)?;
@@ -204,29 +209,29 @@ fn observe(
     seen: &Seen,
     now: Timestamp,
 ) -> Result<()> {
-    let mut check = match existing {
-        Some(check) => check.clone(),
-        None if !seen.on => return Ok(()),
-        None => {
-            let mut check = Check::new(item);
-            check.airing = seen.airing;
-            if !seen.airing {
-                // Found after the end.
-                match seen.recorded.or(seen.listed) {
-                    Some(ended) => check.schedule(ended, now),
-                    None => check.due = vec![now],
+    if existing.is_none() && !seen.on {
+        return Ok(());
+    }
+    let mut check = existing.cloned().unwrap_or_else(|| Check::new(item));
+    // A check by hand records nothing until the tag turns on. A scheduled one never restarts.
+    if !check.scheduled && (seen.on || check.airing) {
+        if seen.airing {
+            check.airing = true;
+        } else if check.airing {
+            // The stream left Live, or its recording ended.
+            let ended = seen.recorded.filter(|ended| *ended <= now);
+            check.schedule(ended.unwrap_or(now), now);
+        } else {
+            // Found after the end.
+            match seen.recorded.or(seen.listed) {
+                Some(ended) => check.schedule(ended, now),
+                None => {
+                    check.scheduled = true;
+                    check.due = vec![now];
                 }
             }
-            check
         }
-    };
-    if check.airing && !seen.airing {
-        // The stream left Live, or its recording ended.
-        check.airing = false;
-        let ended = seen.recorded.filter(|ended| *ended <= now);
-        check.schedule(ended.unwrap_or(now), now);
     }
-    check.airing = seen.airing;
     check.on = seen.on;
     if existing != Some(&check) {
         workspace.put_setlist_check(&check)?;
@@ -288,33 +293,33 @@ pub fn read_and_save(
     let Some(video) = video else {
         return (Outcome::Unsupported, start);
     };
-    let collected = match collect(&video, first, start, fetch, now, stats) {
-        Ok(collected) => collected,
-        Err(Failed::Stopped) => return (Outcome::Interrupted, start),
-        Err(failed) => return (Outcome::Failed(failed), start),
+    let collected = collect(&video, first, start, fetch, now, stats);
+    let ended = if stats.signed_in {
+        Context::SignedIn
+    } else {
+        Context::Anonymous
     };
-    let mut archive = lock(archive);
-    let mut workspace = lock(workspace);
-    match archive.save_setlist_sources(item, collected.observations, &mut workspace) {
-        Ok(_) => (
-            Outcome::Done {
-                high: collected.high,
-            },
-            collected.context,
-        ),
-        Err(error) => (
-            Outcome::Failed(Failed::Storage(error.to_string())),
-            collected.context,
-        ),
-    }
+    let outcome = match collected {
+        Ok(collected) => {
+            let mut archive = lock(archive);
+            let mut workspace = lock(workspace);
+            match archive.save_setlist_sources(item, collected.observations, &mut workspace) {
+                Ok(_) => Outcome::Done {
+                    high: collected.high,
+                },
+                Err(error) => Outcome::Failed(Failed::Storage(error.to_string())),
+            }
+        }
+        Err(Failed::Stopped) => Outcome::Interrupted,
+        Err(failed) => Outcome::Failed(failed),
+    };
+    (outcome, ended)
 }
 
 /// What [`run_next`] did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Next {
     Ran(Check),
-    /// `work` gave up because the app stops. The attempt stays spent.
-    Abandoned,
     At(Timestamp),
     Idle,
 }
@@ -330,22 +335,15 @@ pub fn run_next(
     account: &dyn Account,
     automatic: bool,
     clock: impl Fn() -> Timestamp,
-    work: impl FnOnce(&Check, bool, Context) -> Option<(Outcome, Context)>,
+    work: impl FnOnce(&Check, bool, Context) -> (Outcome, Context),
 ) -> Result<Next> {
     let started = clock();
     let anonymous_until = lock(anonymous).until(started);
     let signed_in_until = lock(signed_in).until(started);
     let sign_in = account.sign_in();
-    let start = |check: &Check| match check.retry.context {
-        Context::SignedIn if sign_in.is_some() => Context::SignedIn,
-        _ => Context::Anonymous,
-    };
+    let start = |check: &Check| check.retry.context.resume(sign_in.is_some());
     let at = |check: &Check| {
-        let backoff = match (start(check), check.retry.context) {
-            (Context::SignedIn, _) => signed_in_until,
-            (Context::Anonymous, Context::SignedIn) => anonymous_until.max(signed_in_until),
-            (Context::Anonymous, Context::Anonymous) => anonymous_until,
-        };
+        let backoff = (check.retry.context).backoff(start(check), anonymous_until, signed_in_until);
         Some(check.next(automatic)?.max(backoff.unwrap_or(started)))
     };
     let mut check = {
@@ -369,9 +367,7 @@ pub fn run_next(
         workspace.put_setlist_check(&check)?;
         check
     };
-    let Some((outcome, context)) = work(&check, !check.collected, check.retry.context) else {
-        return Ok(Next::Abandoned);
-    };
+    let (outcome, context) = work(&check, !check.collected, check.retry.context);
     let now = clock();
     let mut workspace = lock(workspace);
     // A check by hand may have arrived meanwhile.
@@ -402,7 +398,7 @@ fn finish(
             check.due.clear();
             return;
         }
-        Outcome::Interrupted => {
+        Outcome::Interrupted | Outcome::Failed(Failed::Stopped) => {
             retry.attempts = retry.attempts.saturating_sub(1);
             return;
         }
@@ -434,13 +430,11 @@ fn finish(
         Failed::Unavailable => Failure::Unavailable,
         Failed::SignInRequired | Failed::Expired => Failure::SignInRequired,
         Failed::NotEntitled => Failure::NotEntitled,
-        Failed::Stopped => {
-            retry.attempts = retry.attempts.saturating_sub(1);
-            return;
-        }
-        Failed::Status(_) | Failed::Network(_) | Failed::Unreadable(_) | Failed::Storage(_) => {
-            Failure::Other
-        }
+        Failed::Status(_)
+        | Failed::Network(_)
+        | Failed::Unreadable(_)
+        | Failed::Storage(_)
+        | Failed::Stopped => Failure::Other,
     };
     retry.failure = Some(failure);
     let refund = |retry: &mut Retry| retry.attempts = retry.attempts.saturating_sub(1);

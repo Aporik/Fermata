@@ -66,6 +66,10 @@ impl Fetch for Paced {
     fn signed_in(&self) -> bool {
         false
     }
+
+    fn expired(&mut self) -> bool {
+        false
+    }
 }
 
 fn run_check(root: &Path, videos: &[String]) -> Result {
