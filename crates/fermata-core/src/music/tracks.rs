@@ -147,15 +147,36 @@ impl Bar {
     /// Seconds on the bar at `time`: in a stretch past the clock's end where it is that
     /// stretch's version's time, else where [`place`] puts it on the clock.
     pub fn place(&self, item: &Item, time: SetlistTime, end: bool) -> Option<f64> {
-        let sections = sections(self);
-        for section in &sections[1..] {
-            if let Some(at) = section.place(item, time, end)
-                && section.holds(at, end)
-            {
-                return Some(section.bar + at - section.from);
-            }
+        self.stretch(item, time, end)
+            .or_else(|| place(item, time, self.on, end))
+    }
+
+    /// Seconds on the clock at `time`, unless a stretch past the clock's end plays it there,
+    /// whatever its version's map says.
+    pub fn on_clock(&self, item: &Item, time: SetlistTime, end: bool) -> Option<f64> {
+        match self.stretch(item, time, end) {
+            Some(_) => None,
+            None => place(item, time, self.on, end),
         }
-        place(item, time, self.on, end)
+    }
+
+    /// Whether `start` comes before `end` on the bar, else on their clock, or `None` where
+    /// neither tells.
+    pub fn before(&self, item: &Item, start: SetlistTime, end: SetlistTime) -> Option<bool> {
+        match (self.place(item, start, false), self.place(item, end, true)) {
+            (Some(start), Some(end)) => Some(start < end),
+            _ => (start.clock == end.clock).then_some(start.seconds < end.seconds),
+        }
+    }
+
+    /// Seconds on the bar at `time` in a stretch past the clock's end.
+    fn stretch(&self, item: &Item, time: SetlistTime, end: bool) -> Option<f64> {
+        (sections(self).iter().skip(1)).find_map(|section| {
+            let at = section.place(item, time, end)?;
+            section
+                .holds(at, end)
+                .then(|| section.bar + at - section.from)
+        })
     }
 
     /// The time an edit at `seconds` on the bar writes. In a stretch past the clock's end it is

@@ -149,3 +149,81 @@ fn remote_times_of_an_unplaced_saved_copy_show_on_its_stretch() {
     assert_eq!(bar.written(3599.0), at(Timebase::Item, 3599.0));
     assert_eq!(bar.written(9600.0), at(Timebase::Item, 9600.0));
 }
+
+#[test]
+fn a_copy_keeps_times_the_player_plays_past_the_clock() {
+    // An uncertain comparison left the VOD a map, but the player plays it after the clock.
+    let map = json!([{ "at": 0.0, "broadcast": 30.0, "length": 3500.0 }]);
+    let (item, recording, vod) = recorded(3600.0, map);
+    let bar = Bar {
+        pieces: vec![
+            piece(0.0, 3600.0, recording, 0.0),
+            piece(3600.0, 7100.0, vod, 0.0),
+        ],
+        ..past_clock(3600.0, recording, vod)
+    };
+    let snapshot = Snapshot {
+        kind: SourceKind::Comment,
+        id: "c1".into(),
+        text: "1:40-3:20 Sora / Kumo\n5:00 Ame / Kumo".into(),
+        stamps: Vec::new(),
+        author_handle: Some("@c1".into()),
+        author_channel_id: None,
+        observed: Timestamp::UNIX_EPOCH,
+    };
+    let hash = snapshot.hash();
+    let sources: SetlistSources = serde_json::from_value(json!({
+        "format": 1,
+        "item": item.id(),
+        "snapshots": { hash.clone(): snapshot },
+        "sources": [{ "latest": hash, "pinned": true, "uploader": false, "absent": false }],
+    }))
+    .unwrap();
+    let catalog = Layers(Vec::new());
+    let added = apply(
+        &item,
+        Some(&sources),
+        None,
+        &catalog,
+        Edit::Add {
+            from: Some(Choice::Snapshot(hash)),
+            row: NewRow {
+                start: Some(100.0),
+                title: "Hoshi".into(),
+                artist: None,
+                non_song: false,
+                links: Vec::new(),
+            },
+        },
+        &bar,
+    )
+    .unwrap();
+    let rows = &added.authored[0].rows;
+    assert_eq!(
+        (rows[0].start, rows[0].end),
+        (
+            Some(at(Timebase::RemoteVod, 100.0)),
+            Some(at(Timebase::RemoteVod, 200.0))
+        )
+    );
+    let shown = view(&item, Some(&sources), Some(&added), &catalog, &bar).unwrap();
+    let starts: Vec<_> = (shown.rows.iter())
+        .map(|row| (row.songs[0].title.clone(), row.start.unwrap().at))
+        .collect();
+    assert_eq!(
+        starts,
+        [
+            ("Hoshi".to_owned(), Some(100.0)),
+            ("Sora".to_owned(), Some(3700.0)),
+            ("Ame".to_owned(), Some(3900.0))
+        ]
+    );
+    assert_eq!(
+        shape(&derive(&item, &shown.rows, &[], &bar)),
+        [
+            ("Hoshi", 100.0, 460.0, true),
+            ("Sora", 3700.0, 3800.0, false),
+            ("Ame", 3900.0, 4260.0, true)
+        ]
+    );
+}

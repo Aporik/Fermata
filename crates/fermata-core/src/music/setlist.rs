@@ -840,11 +840,10 @@ fn change_row(
         let start = bar.written(seconds);
         row.start = Some(start);
         // A copied end the new start passes no longer bounds the row.
-        let passed = |end: SetlistTime| match bar.place(item, end, true) {
-            Some(at) => at <= seconds,
-            None => end.clock == start.clock && end.seconds <= start.seconds,
-        };
-        if row.end.is_some_and(passed) {
+        if row
+            .end
+            .is_some_and(|end| bar.before(item, start, end) == Some(false))
+        {
             row.end = None;
         }
     }
@@ -895,7 +894,7 @@ fn add(
                 collected_rows(item, draft, &hash, snapshot, catalog, bar)?
                     .into_iter()
                     .filter(|line| !line.row.removed)
-                    .map(|line| copy(item, &line, bar.on))
+                    .map(|line| copy(item, &line, bar))
                     .collect();
             rows.push(row);
             rows
@@ -909,16 +908,17 @@ fn add(
 }
 
 /// A collected row as the person sees it. A time the player's clock places moves to it, and any
-/// other keeps its own clock. A written end maps through the span it closes.
-fn copy(item: &Item, line: &Line, on: On) -> AuthoredRow {
+/// other, as one the player plays past the clock's end, keeps its own clock. A written end maps
+/// through the span it closes.
+fn copy(item: &Item, line: &Line, bar: &Bar) -> AuthoredRow {
     let song = &line.row.songs[0];
     let mut copied = AuthoredRow::new(song.title.clone());
     copied.artist = song.artist.clone();
     copied.non_song = line.row.non_song;
     copied.links = line.row.links.clone();
-    let settle = |time: SetlistTime, end: bool| match place(item, time, on, end) {
+    let settle = |time: SetlistTime, end: bool| match bar.on_clock(item, time, end) {
         Some(seconds) => SetlistTime {
-            clock: on.timebase(),
+            clock: bar.on.timebase(),
             seconds,
         },
         None => time,
@@ -933,10 +933,8 @@ fn copy(item: &Item, line: &Line, on: On) -> AuthoredRow {
             };
             settle(end, true)
         })
-        .filter(|end| {
-            copied
-                .start
-                .is_some_and(|start| start.clock == end.clock && start.seconds < end.seconds)
+        .filter(|&end| {
+            (copied.start).is_some_and(|start| bar.before(item, start, end) == Some(true))
         });
     copied
 }
