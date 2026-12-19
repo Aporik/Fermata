@@ -183,6 +183,9 @@ pub struct Item {
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub published: Option<Published>,
+    /// The broadcast's actual start, which [`Self::keep_started`] sets once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    started: Option<Timestamp>,
     /// Whole seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration: Option<u32>,
@@ -222,6 +225,7 @@ impl Item {
             title: title.into(),
             description: None,
             published: None,
+            started: None,
             duration: None,
             thumbnails: Vec::new(),
             discovered: None,
@@ -305,6 +309,17 @@ impl Item {
 
     pub fn downloads(&self) -> &[Download] {
         &self.downloads
+    }
+
+    /// The broadcast's actual start.
+    pub fn started(&self) -> Option<Timestamp> {
+        self.started
+    }
+
+    /// Keeps `at` as the broadcast's actual start unless the record holds one, which stays.
+    /// Returns the start the record holds.
+    pub fn keep_started(&mut self, at: Timestamp) -> Timestamp {
+        *self.started.get_or_insert(at)
     }
 
     /// The first version becomes the representative. Later ones never replace it.

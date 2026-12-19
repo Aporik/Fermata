@@ -399,24 +399,26 @@ fn schema_13_gains_broadcast_times_that_outrank_the_feed_and_survive_a_rebuild()
         Dates::new([(item.id(), at("2026-12-19T08:00:00Z"))])
     );
 
-    let scheduled = BroadcastTime::Scheduled(at("2026-12-19T08:00:00Z"));
-    w.note_broadcast(item.id(), scheduled).unwrap();
-    assert_eq!(
-        w.dates().unwrap().of(&item).cloned(),
-        exact("2026-12-19T08:00:00Z")
-    );
-    let started = BroadcastTime::Started(at("2026-12-19T08:14:31Z"));
-    w.note_broadcast(item.id(), started).unwrap();
+    w.note_schedule(item.id(), at("2026-12-19T08:00:00Z"))
+        .unwrap();
+    assert_eq!(w.dates().unwrap().of(&item), exact("2026-12-19T08:00:00Z"));
+    let started = a
+        .keep_started(item.id(), at("2026-12-19T08:14:31Z"), &mut w)
+        .unwrap();
+    assert_eq!(started, at("2026-12-19T08:14:31Z"));
+    // A later start leaves the record unwritten.
+    let history = a.item_folder(item.id()).unwrap().join("history");
+    let kept = std::fs::read_dir(&history).unwrap().count();
+    let later = a.keep_started(item.id(), at("2026-12-19T08:20:00Z"), &mut w);
+    assert_eq!(later.unwrap(), started);
+    assert_eq!(std::fs::read_dir(&history).unwrap().count(), kept);
     // A schedule that a later listing still shows never moves a stream that started.
-    let rescheduled = BroadcastTime::Scheduled(at("2026-12-19T09:00:00Z"));
-    w.note_broadcast(item.id(), rescheduled).unwrap();
-    assert_eq!(
-        w.dates().unwrap().of(&item).cloned(),
-        exact("2026-12-19T08:14:31Z")
-    );
+    w.note_schedule(item.id(), at("2026-12-19T09:00:00Z"))
+        .unwrap();
     a.reindex(&mut w).unwrap();
+    let indexed = &w.items().unwrap()[&item.id()].record;
     assert_eq!(
-        w.dates().unwrap().of(&item).cloned(),
+        w.dates().unwrap().of(indexed),
         exact("2026-12-19T08:14:31Z")
     );
 }

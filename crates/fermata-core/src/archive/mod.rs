@@ -46,6 +46,7 @@ use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::MediaKind;
@@ -578,6 +579,26 @@ impl Archive {
         let (owner, folder, _, mut item) = self.read_item(id)?;
         edit(&mut item);
         self.save_item(owner, folder, item, media, attachments, workspace)
+    }
+
+    /// Keeps `at` as the actual start of `id`'s broadcast unless its record holds one, which
+    /// stays. Saves the record only when it gains one. Returns the start the record holds.
+    pub fn keep_started(
+        &mut self,
+        id: ItemId,
+        at: Timestamp,
+        workspace: &mut Workspace,
+    ) -> Result<Timestamp> {
+        let known = (self.catalog.items.get(&id)).and_then(|entry| entry.record.started());
+        if let Some(known) = known {
+            return Ok(known);
+        }
+        let mut kept = at;
+        // A stale index catches up on the next save or reindex.
+        let _: Saved = self.update_item(id, None, &[], workspace, |item| {
+            kept = item.keep_started(at);
+        })?;
+        Ok(kept)
     }
 
     /// Replaces the listed attachment of the same name and kind with `staged`, overwriting its

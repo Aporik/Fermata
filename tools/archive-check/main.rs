@@ -1,7 +1,8 @@
 //! Archive probes that need real processes or real timing. Uses disposable folders only.
 //!
-//! - `kill [rounds]` kills a writer mid-save and checks that the Archive recovers and that
-//!   opening it keeps every staging leftover.
+//! - `kill [rounds]` kills a writer mid-save and checks that the Archive recovers, that opening it
+//!   keeps every staging leftover, and that the first broadcast start saved stays and dates the
+//!   item.
 //! - `scan [item counts...]` times scans and compares bytes read with record and media sizes.
 //! - `trash` kills a writer at each step of a discard, a restore, and the deletion 7 days after a
 //!   discard, and checks that the version stays listed, restorable, and in one place.
@@ -25,10 +26,10 @@ use std::time::{Duration, Instant};
 use fermata_core::MediaKind;
 use fermata_core::archive::{
     self, Archive, Channel, Collection, CollectionId, Download, Item, ItemId, Live, Origin,
-    Placement, ProblemKind, Reason, Saved, SourceId, Span, Step, TRASH_KEPT, VersionId,
+    Placement, ProblemKind, Published, Reason, Saved, SourceId, Span, Step, TRASH_KEPT, VersionId,
 };
 use fermata_core::index::Workspace;
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 
@@ -124,12 +125,19 @@ fn write_until_killed(root: &Path, database: &Path) -> Result {
         indexed(
             archive.update_item(updated, Some(&media), &[], &mut workspace, |item| {
                 item.title = title;
+                // Each later start differs, and none replaces the first.
+                let _: Timestamp = item.keep_started(started() + SignedDuration::from_secs(number));
             })?,
         )?;
         let item = Item::new("created", None);
         indexed(archive.create_item(channel, &item, None, &[], &mut workspace)?)?;
     }
     Ok(())
+}
+
+/// The first broadcast start that [`write_until_killed`] saves.
+fn started() -> Timestamp {
+    Timestamp::from_second(1_800_000_000).expect("in range")
 }
 
 fn kill(rounds: u64) -> Result {
@@ -194,11 +202,23 @@ fn kill(rounds: u64) -> Result {
         {
             return Err("the index or settings did not recover".into());
         }
+        // Each update that adds a version keeps a start in the same record.
+        let record = &archive.catalog().items[&item.id()].record;
+        let expected = (!record.versions().is_empty()).then(started);
+        let dated = workspace.dates()?.of(record);
+        if record.started() != expected
+            || expected.is_some_and(|at| dated != Some(Published::Exact { at }))
+        {
+            let found = record.started();
+            return Err(
+                format!("the first start was lost or replaced: {found:?}, {dated:?}").into(),
+            );
+        }
     }
     println!(
         "{rounds} kills: {items} items and {versions} media versions intact, \
          {interrupted} incomplete saves reported, {} staging leftovers kept, \
-         second instance rejected every time",
+         first broadcast start kept and dated, second instance rejected every time",
         leftovers.len()
     );
     Ok(())

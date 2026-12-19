@@ -272,24 +272,27 @@ fn estimates(bounds: &[Bounds]) -> Vec<Option<i128>> {
     times
 }
 
-/// The date that each item shows and sorts by. A broadcast goes by its start, which the
-/// Workspace keeps, and every other item by its record's publication date.
+/// The date that each item shows and sorts by. A broadcast goes by the actual start its record
+/// keeps, else by the scheduled start the Workspace keeps, and every other item by its record's
+/// publication date.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Dates(HashMap<ItemId, Published>);
 
 impl Dates {
-    /// `starts` maps each broadcast to its actual start, or to its scheduled start until one is
-    /// known.
-    pub fn new(starts: impl IntoIterator<Item = (ItemId, Timestamp)>) -> Self {
+    /// `schedules` maps each broadcast to its scheduled start.
+    pub fn new(schedules: impl IntoIterator<Item = (ItemId, Timestamp)>) -> Self {
         Self(
-            (starts.into_iter())
+            (schedules.into_iter())
                 .map(|(item, at)| (item, Published::Exact { at }))
                 .collect(),
         )
     }
 
-    pub fn of<'a>(&'a self, item: &'a Item) -> Option<&'a Published> {
-        self.0.get(&item.id()).or(item.published.as_ref())
+    pub fn of(&self, item: &Item) -> Option<Published> {
+        match item.started() {
+            Some(at) => Some(Published::Exact { at }),
+            None => self.0.get(&item.id()).or(item.published.as_ref()).cloned(),
+        }
     }
 }
 
@@ -325,10 +328,13 @@ pub fn sort_newest_first<T>(
             let mut bounds: Vec<_> = chain
                 .iter()
                 .map(|group| {
-                    let anchor = group
-                        .iter()
-                        .max_by_key(|r| (dates.of(r).map(Published::precision), Reverse(r.id())));
-                    Bounds::from_date(anchor.and_then(|r| dates.of(r)))
+                    let anchor = group.iter().max_by_key(|r| {
+                        (
+                            dates.of(r).as_ref().map(Published::precision),
+                            Reverse(r.id()),
+                        )
+                    });
+                    Bounds::from_date(anchor.and_then(|r| dates.of(r)).as_ref())
                 })
                 .collect();
             tighten(&mut bounds);
@@ -346,7 +352,7 @@ pub fn sort_newest_first<T>(
     for record in items.iter().map(&item) {
         keys.entry(record.id()).or_insert_with(|| {
             (
-                Reverse(Bounds::from_date(dates.of(record)).estimate()),
+                Reverse(Bounds::from_date(dates.of(record).as_ref()).estimate()),
                 usize::MAX,
             )
         });
@@ -589,7 +595,7 @@ mod tests {
         let at =
             |hour: u8| -> Timestamp { format!("2026-11-04T{hour:02}:00:00Z").parse().unwrap() };
         // The feed dates a stream by when it was scheduled, days before it airs.
-        let items = [
+        let mut items = [
             video("stream", Some(exact(3))),
             video("earlier", Some(Published::Exact { at: at(1) })),
             video("upload", Some(Published::Exact { at: at(9) })),
@@ -605,11 +611,17 @@ mod tests {
         assert_eq!(ordered(&scheduled), ["upload", "stream", "earlier"]);
         assert_eq!(
             scheduled.of(&items[0]),
-            Some(&Published::Exact { at: at(8) })
+            Some(Published::Exact { at: at(8) })
         );
-        // Once it goes live 2 hours late, its start replaces the schedule.
-        let started = Dates::new([(stream, at(10))]);
-        assert_eq!(ordered(&started), ["stream", "upload", "earlier"]);
-        assert_eq!(started.of(&items[1]), items[1].published.as_ref());
+        // Once it goes live 2 hours late, the start its record keeps replaces the schedule.
+        let _: Timestamp = items[0].keep_started(at(10));
+        let ordered = |dates: &Dates| -> Vec<String> {
+            (newest_first(&channel, &items, dates).iter())
+                .map(|item| item.title.clone())
+                .collect()
+        };
+        assert_eq!(ordered(&scheduled), ["stream", "upload", "earlier"]);
+        assert_eq!(ordered(&Dates::default()), ["stream", "upload", "earlier"]);
+        assert_eq!(scheduled.of(&items[1]), items[1].published);
     }
 }

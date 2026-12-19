@@ -25,7 +25,9 @@ const scenario = args[args.length - 1];
 const chat = scenario === "broadcast"
   ? { live_chat: [{ ext: "json", url: "https://www.youtube.com/watch?v=aaaaaaaaaaa" }] }
   : {};
+const aired = scenario === "broadcast" ? { live_status: "was_live", release_timestamp: 1700000600 } : {};
 const info = (formats, protocol = "https+https") => write("media.info.json", JSON.stringify({
+  ...aired,
   id: "aaaaaaaaaaa", extractor_key: "Youtube", title: "Saved title", description: "Saved text",
   timestamp: 1700000000, duration: 30, height: 1080, protocol, formats, url: signed,
   thumbnail: "https://i.ytimg.com/vi/aaaaaaaaaaa/maxresdefault.webp",
@@ -519,6 +521,8 @@ fn a_broadcast_saves_its_full_chat_after_the_media() {
 
     let item = fixture.record();
     assert_eq!(item.versions().len(), 1);
+    // info.json's `release_timestamp` gives the broadcast's actual start.
+    assert_eq!(item.started(), Timestamp::from_second(1_700_000_600).ok());
     assert_eq!(
         kinds(&item).last(),
         Some(&("live_chat.json".to_owned(), AttachmentKind::LiveChat))
@@ -547,6 +551,7 @@ fn a_broadcast_saves_its_full_chat_after_the_media() {
         "{states:?}"
     );
     assert!(fake.sent().is_empty());
+    assert_eq!(fixture.record().started(), None);
 }
 
 #[test]

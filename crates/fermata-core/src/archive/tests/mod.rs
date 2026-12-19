@@ -788,6 +788,29 @@ fn format_1_records_stay_readable() {
     assert!(parse::<Item>(unknown.as_bytes()).is_err());
 }
 
+#[test]
+fn a_broadcast_start_is_kept_once_in_utc() {
+    let id = "6f2c1f3e-2f0a-4c53-9a55-0d6a1f0d7c11";
+    let unknown = format!(r#"{{"format":1,"id":"{id}","title":"Stream"}}"#);
+    let mut item = parse::<Item>(unknown.as_bytes()).unwrap();
+    assert_eq!(item.started(), None);
+    assert!(
+        serde_json::to_value(&item)
+            .unwrap()
+            .get("started")
+            .is_none()
+    );
+
+    let first: jiff::Timestamp = "2026-12-19T08:14:31Z".parse().unwrap();
+    assert_eq!(item.keep_started(first), first);
+    let later = "2026-12-19T08:20:00Z".parse().unwrap();
+    assert_eq!(item.keep_started(later), first);
+    let written = serde_json::to_value(&item).unwrap();
+    assert_eq!(written["started"], "2026-12-19T08:14:31Z");
+    let read = parse::<Item>(&serde_json::to_vec(&written).unwrap()).unwrap();
+    assert_eq!(read.started(), Some(first));
+}
+
 /// An exclusive share mode makes any open for reading fail, so a scan that succeeds read nothing.
 #[cfg(windows)]
 #[test]

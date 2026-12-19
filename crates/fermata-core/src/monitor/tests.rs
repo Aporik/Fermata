@@ -785,7 +785,7 @@ fn the_feed_lists_new_items_newest_first_across_their_dates() {
 #[test]
 fn a_stream_goes_by_its_schedule_then_its_start_over_its_feed_time() {
     use crate::archive::Published;
-    use crate::live::{Airing, Status};
+    use crate::live::{Airing, BroadcastTime, Status};
 
     let at = |text: &str| -> Timestamp { text.parse().unwrap() };
     let mut harness = Harness::new(subscribed_channel());
@@ -853,17 +853,55 @@ fn a_stream_goes_by_its_schedule_then_its_start_over_its_feed_time() {
         ..Airing::default()
     });
     let item = harness.item("stream");
-    let time = live.broadcast_time().unwrap();
-    lock(&harness.workspace).note_broadcast(item, time).unwrap();
+    let started = |harness: &Harness, at: Timestamp| {
+        let mut archive = lock(&harness.archive);
+        archive.keep_started(item, at, &mut lock(&harness.workspace))
+    };
+    let Some(BroadcastTime::Started(first)) = live.broadcast_time() else {
+        panic!("a live probe gives a start");
+    };
+    assert_eq!(started(&harness, first).unwrap(), first);
     harness.run(start() + hours(8));
+    let by_start = [
+        ("stream".to_owned(), exact("2030-01-01T06:14:31Z")),
+        ("later".to_owned(), exact("2030-01-01T06:10:00Z")),
+        ("upload".to_owned(), exact("2030-01-01T03:00:00Z")),
+    ];
+    assert_eq!(dated(&harness), by_start);
+    // A later probe that disagrees leaves the start the record keeps.
+    let later = at("2030-01-01T06:20:00Z");
+    assert_eq!(started(&harness, later).unwrap(), first);
     assert_eq!(
-        dated(&harness),
-        [
-            ("stream".to_owned(), exact("2030-01-01T06:14:31Z")),
-            ("later".to_owned(), exact("2030-01-01T06:10:00Z")),
-            ("upload".to_owned(), exact("2030-01-01T03:00:00Z")),
-        ]
+        lock(&harness.archive).catalog().items[&item]
+            .record
+            .started(),
+        Some(first)
     );
+    assert_eq!(dated(&harness), by_start);
+
+    // A new Workspace on the restored Archive dates the stream by its start, offline.
+    let Harness {
+        archive,
+        workspace,
+        _dir: dir,
+        ..
+    } = harness;
+    // Close both before the folder is removed at the end of the test.
+    drop((archive, workspace));
+    let mut archive = Archive::open(dir.path().join("archive")).unwrap();
+    let mut workspace = Workspace::open(dir.path().join("restored.db")).unwrap();
+    archive.reindex(&mut workspace).unwrap();
+    let channel = (archive.catalog())
+        .channel_by_source(&SourceId::youtube("UCfakefakefakefakefake00"))
+        .unwrap();
+    let grid: Vec<_> = (channels::channel_detail(&archive, &workspace, channel)
+        .unwrap()
+        .items
+        .into_iter())
+    .map(|item| (item.title, item.published))
+    .filter(|(title, _)| by_start.iter().any(|(listed, _)| listed == title))
+    .collect();
+    assert_eq!(grid, by_start);
 }
 
 #[test]

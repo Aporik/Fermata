@@ -16,8 +16,6 @@ mod setlists;
 #[cfg(test)]
 mod tests;
 
-pub use monitor::BroadcastTime;
-
 use jiff::Timestamp;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;

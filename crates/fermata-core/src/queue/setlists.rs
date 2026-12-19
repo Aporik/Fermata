@@ -193,7 +193,7 @@ pub fn sync(archive: &Archive, workspace: &mut Workspace, now: Timestamp) -> Res
         let airing = item.live == Some(Live::Provisional)
             || (recorded.is_none() && discovery.as_ref().is_some_and(|d| d.broadcast.is_some()));
         let listed = (dates.of(item))
-            .and_then(order::earliest)
+            .and_then(|date| order::earliest(&date))
             .zip(item.duration)
             .map(|(start, seconds)| start + SignedDuration::from_secs(i64::from(seconds)));
         let seen = Seen {

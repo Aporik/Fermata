@@ -11,7 +11,6 @@ use jiff::Timestamp;
 use serde_json::Value;
 
 use super::lock;
-use crate::index::BroadcastTime;
 use crate::youtube::account::{Account, Session};
 use crate::youtube::chat::page::assigned;
 use crate::youtube::chat::{Http, Request, Transport, TransportError};
@@ -35,6 +34,13 @@ pub enum Status {
     },
     /// The probe could not tell. Says why.
     Unknown(Unknown),
+}
+
+/// A start that a watch page gave a broadcast.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BroadcastTime {
+    Scheduled(Timestamp),
+    Started(Timestamp),
 }
 
 impl Status {

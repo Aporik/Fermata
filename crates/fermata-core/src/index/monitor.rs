@@ -1,6 +1,5 @@
 //! What polling keeps in the Workspace: each discovery's class and broadcast state, each
-//! broadcast's scheduled and actual start, and the IDs of each source's last public and members
-//! feeds.
+//! broadcast's scheduled start, and the IDs of each source's last public and members feeds.
 
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, params};
@@ -13,53 +12,39 @@ use crate::youtube::catalog::{Broadcast, Feed};
 
 /// Added by schema 14, which takes the schedules that discoveries already show.
 pub(super) const SCHEMA: &str = "
-    CREATE TABLE broadcast_times (item TEXT PRIMARY KEY, scheduled TEXT, started TEXT) STRICT;
+    CREATE TABLE broadcast_times (item TEXT PRIMARY KEY, scheduled TEXT NOT NULL) STRICT;
     INSERT INTO broadcast_times (item, scheduled)
         SELECT item, broadcast ->> '$.scheduled' FROM discoveries
         WHERE broadcast ->> '$.scheduled' IS NOT NULL;
 ";
 
-/// A time that a Live tab listing, a watch page, or a saved info.json gave a broadcast.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BroadcastTime {
-    Scheduled(Timestamp),
-    Started(Timestamp),
-}
-
 impl Workspace {
-    /// Keeps the latest scheduled or actual start of `item`'s broadcast.
-    pub fn note_broadcast(&mut self, item: ItemId, time: BroadcastTime) -> Result<()> {
-        let (column, at) = match time {
-            BroadcastTime::Scheduled(at) => ("scheduled", at),
-            BroadcastTime::Started(at) => ("started", at),
-        };
+    /// Keeps the latest scheduled start of `item`'s broadcast.
+    pub fn note_schedule(&mut self, item: ItemId, at: Timestamp) -> Result<()> {
         self.db.execute(
-            &format!(
-                "INSERT INTO broadcast_times (item, {column}) VALUES (?1, ?2)
-                 ON CONFLICT (item) DO UPDATE SET {column} = excluded.{column}
-                 WHERE {column} IS NOT excluded.{column}"
-            ),
+            "INSERT INTO broadcast_times (item, scheduled) VALUES (?1, ?2)
+             ON CONFLICT (item) DO UPDATE SET scheduled = excluded.scheduled
+             WHERE scheduled IS NOT excluded.scheduled",
             [item.to_string(), at.to_string()],
         )?;
         Ok(())
     }
 
-    /// Each broadcast's actual start, or its scheduled start until one is known, over its
+    /// Each broadcast's scheduled start, under the actual start its record keeps and over its
     /// publication date.
     pub fn dates(&self) -> Result<Dates> {
         let mut statement = self
             .db
-            .prepare("SELECT item, coalesce(started, scheduled) FROM broadcast_times")?;
+            .prepare("SELECT item, scheduled FROM broadcast_times WHERE scheduled IS NOT NULL")?;
         let rows = statement.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?;
-        let mut starts = Vec::new();
+        let mut schedules = Vec::new();
         for row in rows {
-            if let (item, Some(at)) = row? {
-                starts.push((item.parse()?, at.parse()?));
-            }
+            let (item, at) = row?;
+            schedules.push((item.parse()?, at.parse()?));
         }
-        Ok(Dates::new(starts))
+        Ok(Dates::new(schedules))
     }
 
     /// The subscription that a listing of `source` under `channel` belongs to. `None` when the

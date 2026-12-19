@@ -25,7 +25,7 @@ use std::sync::{Mutex, MutexGuard};
 pub use capture::{Capture, Running};
 pub use finalize::{Finalized, Saved, finalize};
 pub use hls::broadcast_start;
-pub use probe::{Airing, Probe, Probed, Prober, Status, Unknown};
+pub use probe::{Airing, BroadcastTime, Probe, Probed, Prober, Status, Unknown};
 pub use recorder::{Config, Control, Ended, Event, PartEnd, Target, record};
 
 use crate::archive::{self, ItemId, Live};
