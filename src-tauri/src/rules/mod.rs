@@ -338,6 +338,7 @@ pub async fn preview_condition(
         let preview = rules::preview(&archive, &workspace, channel, &condition).map_err(error)?;
         let catalog = archive.catalog();
         let airings = channels::airings(&workspace).map_err(error)?;
+        let dates = workspace.dates().map_err(error)?;
         let live_tab = (catalog.channels.get(&channel))
             .map(|entry| channels::LiveTab::index(&entry.record))
             .unwrap_or_default();
@@ -370,7 +371,7 @@ pub async fn preview_condition(
                 .filter_map(|id| catalog.items.get(id))
                 .map(|entry| {
                     let airing = airings.get(&entry.record.id()).copied();
-                    channels::item_view(entry, &live_tab, airing)
+                    channels::item_view(entry, &live_tab, airing, &dates)
                 })
                 .collect(),
         })

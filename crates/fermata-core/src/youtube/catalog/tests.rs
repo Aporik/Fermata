@@ -496,9 +496,13 @@ fn a_fresh_workspace_restores_the_same_timeline_without_transport() {
         let channels = workspace.channels().unwrap();
         let items = workspace.items().unwrap();
         let mut rows: Vec<_> = items.values().collect();
-        archive::order::sort_newest_first(&channels[&owner].record, &mut rows, |entry| {
-            &entry.record
-        });
+        let dates = workspace.dates().unwrap();
+        archive::order::sort_newest_first(
+            &channels[&owner].record,
+            &mut rows,
+            |entry| &entry.record,
+            &dates,
+        );
         rows.into_iter()
             .map(|entry| entry.record.id())
             .collect::<Vec<_>>()

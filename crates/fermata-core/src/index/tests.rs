@@ -166,7 +166,7 @@ fn a_schema_7_workspace_reads_its_jobs_as_starting_anonymous() {
     let old = Connection::open(&path).unwrap();
     old.execute_batch(
         "UPDATE jobs SET record = json_remove(record, '$.context', '$.sign_in');
-         DROP TABLE music; DROP TABLE post_sources; DROP TABLE post_image_jobs;
+         DROP TABLE broadcast_times; DROP TABLE music; DROP TABLE post_sources; DROP TABLE post_image_jobs;
          DROP TABLE posts; DROP TABLE playlists; DROP TABLE user_work;
          DROP TABLE collections;
          DROP TABLE positions;
@@ -210,7 +210,7 @@ fn a_schema_8_workspace_gains_user_work_and_collections_at_the_next_rebuild() {
     drop(workspace);
     let old = Connection::open(&path).unwrap();
     old.execute_batch(
-        "DROP TABLE music; DROP TABLE post_sources; DROP TABLE post_image_jobs;
+        "DROP TABLE broadcast_times; DROP TABLE music; DROP TABLE post_sources; DROP TABLE post_image_jobs;
          DROP TABLE posts; DROP TABLE playlists; DROP TABLE user_work; DROP TABLE collections; DROP TABLE positions;
          DROP TABLE loudness; PRAGMA user_version = 8;",
     )
@@ -253,7 +253,7 @@ fn schema_10_adds_records_on_rebuild_without_reopening_the_archive() {
     let _ = a.save_playlist(&list, &mut w).unwrap();
     w.set_setting("theme", "dark").unwrap();
     w.db.execute_batch(
-        "DROP TABLE music; DROP TABLE post_sources; DROP TABLE post_image_jobs; DROP TABLE posts; DROP TABLE playlists; PRAGMA user_version=10;",
+        "DROP TABLE broadcast_times; DROP TABLE music; DROP TABLE post_sources; DROP TABLE post_image_jobs; DROP TABLE posts; DROP TABLE playlists; PRAGMA user_version=10;",
     )
     .unwrap();
     drop(w);
@@ -287,7 +287,7 @@ fn schema_11_migrates_to_schema_12_and_post_state_survives_rebuild() {
     let _ = a.create_channel(&c, &mut w).unwrap();
     w.set_setting("theme", "dark").unwrap();
     w.db.execute_batch(
-        "DROP TABLE music; DROP TABLE post_sources; DROP TABLE post_image_jobs; PRAGMA user_version=11;",
+        "DROP TABLE broadcast_times; DROP TABLE music; DROP TABLE post_sources; DROP TABLE post_image_jobs; PRAGMA user_version=11;",
     )
     .unwrap();
     drop(w);
@@ -336,7 +336,7 @@ fn schema_12_keeps_settings_and_gains_music_on_rebuild() {
     let song = UserSong::new("First".into(), "Artist".into(), now);
     let _ = a.create_user_song(&song, &mut w).unwrap();
     w.set_setting("theme", "dark").unwrap();
-    w.db.execute_batch("DROP TABLE music; PRAGMA user_version=12;")
+    w.db.execute_batch("DROP TABLE broadcast_times; DROP TABLE music; PRAGMA user_version=12;")
         .unwrap();
     drop(w);
     let mut w = Workspace::open(&path).unwrap();
@@ -344,4 +344,52 @@ fn schema_12_keeps_settings_and_gains_music_on_rebuild() {
     a.reindex(&mut w).unwrap();
     assert_eq!(w.music().unwrap(), a.catalog().music);
     assert_eq!(w.setting("theme").unwrap().as_deref(), Some("dark"));
+}
+
+#[test]
+fn schema_13_gains_broadcast_times_that_outrank_the_feed_and_survive_a_rebuild() {
+    use crate::archive::Published;
+    let at = |text: &str| -> Timestamp { text.parse().unwrap() };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.db");
+    let mut w = Workspace::open(&path).unwrap();
+    let mut a = Archive::create(dir.path().join("archive")).unwrap();
+    let channel = Channel::new("Channel", vec![]);
+    let mut item = Item::new("Stream", None);
+    // The feed dates a stream by when it was set up, days before it airs.
+    item.published = Some(Published::Exact {
+        at: at("2026-12-15T17:53:00Z"),
+    });
+    let _ = a.create_channel(&channel, &mut w).unwrap();
+    let _ = a
+        .create_item(channel.id(), &item, None, &[], &mut w)
+        .unwrap();
+    w.db.execute_batch("DROP TABLE broadcast_times; PRAGMA user_version=13;")
+        .unwrap();
+    drop(w);
+    let mut w = Workspace::open(&path).unwrap();
+    assert_eq!(w.dates().unwrap().of(&item), item.published.as_ref());
+
+    let exact = |text| Some(Published::Exact { at: at(text) });
+    let scheduled = BroadcastTime::Scheduled(at("2026-12-19T08:00:00Z"));
+    assert!(w.note_broadcast(item.id(), scheduled).unwrap());
+    assert!(!w.note_broadcast(item.id(), scheduled).unwrap());
+    assert_eq!(
+        w.dates().unwrap().of(&item).cloned(),
+        exact("2026-12-19T08:00:00Z")
+    );
+    let started = BroadcastTime::Started(at("2026-12-19T08:14:31Z"));
+    assert!(w.note_broadcast(item.id(), started).unwrap());
+    // A schedule that a later listing still shows never moves a stream that started.
+    let rescheduled = BroadcastTime::Scheduled(at("2026-12-19T09:00:00Z"));
+    assert!(w.note_broadcast(item.id(), rescheduled).unwrap());
+    assert_eq!(
+        w.dates().unwrap().of(&item).cloned(),
+        exact("2026-12-19T08:14:31Z")
+    );
+    a.reindex(&mut w).unwrap();
+    assert_eq!(
+        w.dates().unwrap().of(&item).cloned(),
+        exact("2026-12-19T08:14:31Z")
+    );
 }

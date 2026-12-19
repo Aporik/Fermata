@@ -170,6 +170,7 @@ export function ChannelsApp(props: {
   const live = createLive({
     source: () => props.live,
     onRecording: (item) => downloads.forget(item),
+    onCapturing: () => reload(),
     onEnded: () => reload(),
     onError: fail,
   });

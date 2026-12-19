@@ -783,6 +783,90 @@ fn the_feed_lists_new_items_newest_first_across_their_dates() {
 }
 
 #[test]
+fn a_stream_goes_by_its_schedule_then_its_start_over_its_feed_time() {
+    use crate::archive::Published;
+    use crate::live::{Airing, Status};
+
+    let at = |text: &str| -> Timestamp { text.parse().unwrap() };
+    let mut harness = Harness::new(subscribed_channel());
+    harness.run(start() + hours(1));
+    // The feed dates a stream by when it was set up, hours before it airs.
+    harness
+        .youtube
+        .feed
+        .insert(0, ("upload", "2030-01-01T03:00:00Z"));
+    harness
+        .youtube
+        .feed
+        .insert(0, ("stream", "2030-01-01T01:30:00Z"));
+    harness
+        .youtube
+        .live
+        .insert(0, ("stream", "Upcoming", "Scheduled for 1/1/30, 6:00 AM"));
+    harness.run(start() + hours(2));
+    let dated = |harness: &Harness| {
+        let archive = lock(&harness.archive);
+        let workspace = lock(&harness.workspace);
+        let feed: Vec<_> = (channels::feed(&archive, &workspace).unwrap().into_iter())
+            .map(|row| (row.item.title, row.item.published))
+            .collect();
+        let channel = archive
+            .catalog()
+            .channel_by_source(&SourceId::youtube("UCfakefakefakefakefake00"));
+        let grid: Vec<_> = (channels::channel_detail(&archive, &workspace, channel.unwrap())
+            .unwrap()
+            .items
+            .into_iter())
+        .map(|item| (item.title, item.published))
+        .filter(|(title, _)| feed.iter().any(|(listed, _)| listed == title))
+        .collect();
+        assert_eq!(grid, feed, "the channel dates and orders as the feed does");
+        feed
+    };
+    let exact = |text| Some(Published::Exact { at: at(text) });
+    assert_eq!(
+        dated(&harness),
+        [
+            ("stream".to_owned(), exact("2030-01-01T06:00:00Z")),
+            ("upload".to_owned(), exact("2030-01-01T03:00:00Z")),
+        ]
+    );
+
+    // It goes live late, after another upload.
+    harness
+        .youtube
+        .feed
+        .insert(0, ("later", "2030-01-01T06:10:00Z"));
+    harness.youtube.live[0] = ("stream", "LIVE", "12 watching");
+    harness.run(start() + hours(7));
+    assert_eq!(
+        dated(&harness),
+        [
+            ("later".to_owned(), exact("2030-01-01T06:10:00Z")),
+            ("stream".to_owned(), exact("2030-01-01T06:00:00Z")),
+            ("upload".to_owned(), exact("2030-01-01T03:00:00Z")),
+        ]
+    );
+    // A probe of its watch page gives its start, which outranks its schedule.
+    let live = Status::Live(Airing {
+        start: Some(at("2030-01-01T06:14:31Z")),
+        ..Airing::default()
+    });
+    let item = harness.item("stream");
+    let time = live.broadcast_time().unwrap();
+    assert!(lock(&harness.workspace).note_broadcast(item, time).unwrap());
+    harness.run(start() + hours(8));
+    assert_eq!(
+        dated(&harness),
+        [
+            ("stream".to_owned(), exact("2030-01-01T06:14:31Z")),
+            ("later".to_owned(), exact("2030-01-01T06:10:00Z")),
+            ("upload".to_owned(), exact("2030-01-01T03:00:00Z")),
+        ]
+    );
+}
+
+#[test]
 fn members_only_uploads_are_found_at_registration_and_by_polls() {
     let mut harness = Harness::new(FakeYoutube {
         members: Some(vec![("member1", "2029-12-01T00:00:00Z")]),

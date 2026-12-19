@@ -38,7 +38,7 @@ use crate::import::Cancel;
 use crate::import::metadata::{self, Fields, Sources};
 use crate::import::same;
 use crate::import::sidecar::{self, Names, Sidecar};
-use crate::index::Workspace;
+use crate::index::{self, BroadcastTime, Workspace};
 use crate::promotion::Stage;
 use crate::youtube::account::{Account, Session};
 use crate::youtube::chat;
@@ -491,7 +491,11 @@ impl Downloader {
         let Some(sha256) = same::sha256(path, Some(cancel)).map_err(io_error(path))? else {
             return Ok(Media::Cancelled);
         };
-        let (info, chat) = keep_private(&staged.work.join(INFO))?;
+        let Info {
+            fields: info,
+            chat,
+            started,
+        } = keep_private(&staged.work.join(INFO))?;
         stage_sidecars(archive, id, &mut staged, cancel)?;
         // A live item's later versions are promotion's to compare.
         let placement = live
@@ -527,6 +531,10 @@ impl Downloader {
                 |item| apply(&info, item),
             )
             .map_err(DownloadError::Archive)?;
+        // Without it the item keeps its publication date, so a failure does not fail the save.
+        if let Some(at) = started {
+            let _: index::Result<bool> = workspace.note_broadcast(id, BroadcastTime::Started(at));
+        }
         Ok(Media::Saved { chat, missed })
     }
 
@@ -923,18 +931,32 @@ pub fn bundled_yt_dlp(folder: &Path) -> Option<PathBuf> {
     crate::process::bundled(folder, "yt-dlp")
 }
 
-/// Reads info.json and whether it lists a chat replay, then rewrites it without signed URLs or
-/// the address that requested them. Removes an info.json that is not a JSON object.
-fn keep_private(path: &Path) -> Result<(Fields, bool), DownloadError> {
+/// What a save's info.json says.
+#[derive(Default)]
+struct Info {
+    fields: Fields,
+    /// It lists a chat replay.
+    chat: bool,
+    /// The broadcast's actual start.
+    started: Option<Timestamp>,
+}
+
+/// Reads info.json, then rewrites it without signed URLs or the address that requested them.
+/// Removes an info.json that is not a JSON object.
+fn keep_private(path: &Path) -> Result<Info, DownloadError> {
     let Ok(bytes) = fs::read(path) else {
-        return Ok((Fields::default(), false));
+        return Ok(Info::default());
     };
     match info::scrub(&bytes) {
         Some(scrubbed) => fs::write(path, scrubbed),
         None => fs::remove_file(path),
     }
     .map_err(io_error(path))?;
-    Ok((metadata::info_json(&bytes), info::lists_chat(&bytes)))
+    Ok(Info {
+        fields: metadata::info_json(&bytes),
+        chat: info::lists_chat(&bytes),
+        started: metadata::info_started(&bytes),
+    })
 }
 
 /// Writes what info.json says over the item's title, description, date, and duration, and adds

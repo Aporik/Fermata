@@ -14,7 +14,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use fermata_core::archive::order::sort_newest_first;
+use fermata_core::archive::order::{Dates, sort_newest_first};
 use fermata_core::archive::{Archive, Channel, ChannelId, ItemId, Published, SourceId};
 use fermata_core::index::Workspace;
 use fermata_core::youtube::catalog::{Http, Page, Request, Scan, Transport, TransportError};
@@ -225,6 +225,8 @@ fn items(opened: &Opened) -> Result<String> {
         &catalog.channels[&opened.owner].record,
         &mut rows,
         |entry| &entry.record,
+        // The Archive's own chronology, which the check compares with the records' dates.
+        &Dates::default(),
     );
     let exact: Vec<_> = rows
         .iter()

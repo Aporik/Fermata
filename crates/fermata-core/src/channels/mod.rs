@@ -14,7 +14,7 @@ pub use url::{ChannelInput, parse_channel_input};
 
 use crate::archive::{
     self, Archive, AttachmentKind, Channel, ChannelId, Item, ItemEntry, ItemId, Provider,
-    Published, SourceId, Tab,
+    Published, SourceId, Tab, order::Dates,
 };
 use crate::index::{self, Workspace};
 use jiff::Timestamp;
@@ -105,6 +105,8 @@ pub struct ChannelItemView {
     pub id: ItemId,
     pub title: String,
     pub description: Option<String>,
+    /// A broadcast's actual or scheduled start when the Workspace knows one, else the publication
+    /// date. The item sorts by it.
     pub published: Option<Published>,
     pub duration_seconds: Option<u32>,
     pub source: Option<SourceId>,
@@ -284,11 +286,15 @@ pub fn channel_detail(
         .values()
         .filter(|e| e.owner == id)
         .collect();
-    archive::order::sort_newest_first(record, &mut entries, |e| &e.record);
+    let dates = workspace.dates()?;
+    archive::order::sort_newest_first(record, &mut entries, |e| &e.record, &dates);
     let airings = airings(workspace)?;
     let live_tab = LiveTab::index(record);
     let items = (entries.into_iter())
-        .map(|entry| item_view(entry, &live_tab, airings.get(&entry.record.id()).copied()))
+        .map(|entry| {
+            let airing = airings.get(&entry.record.id()).copied();
+            item_view(entry, &live_tab, airing, &dates)
+        })
         .collect();
     Ok(ChannelDetail {
         id,
@@ -320,7 +326,12 @@ impl<'a> LiveTab<'a> {
 }
 
 /// `live_tab` indexes the channel that owns `entry`.
-pub fn item_view(entry: &ItemEntry, live_tab: &LiveTab, airing: Option<Airing>) -> ChannelItemView {
+pub fn item_view(
+    entry: &ItemEntry,
+    live_tab: &LiveTab,
+    airing: Option<Airing>,
+    dates: &Dates,
+) -> ChannelItemView {
     let item = &entry.record;
     let broadcast = airing.is_some()
         || item.live.is_some()
@@ -331,7 +342,7 @@ pub fn item_view(entry: &ItemEntry, live_tab: &LiveTab, airing: Option<Airing>) 
         id: item.id(),
         title: item.title.clone(),
         description: item.description.clone(),
-        published: item.published.clone(),
+        published: dates.of(item).cloned(),
         duration_seconds: item.duration,
         source: item.source().cloned(),
         has_media: !item.versions().is_empty(),

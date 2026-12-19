@@ -319,7 +319,8 @@ pub fn preview(
         .filter(|entry| entry.owner == channel)
         .filter(|entry| condition.check(&entry.record, listings.get(&entry.record)) == Match::Yes)
         .collect();
-    archive::order::sort_newest_first(record, &mut entries, |entry| &entry.record);
+    let dates = workspace.dates()?;
+    archive::order::sort_newest_first(record, &mut entries, |entry| &entry.record, &dates);
     let mut queueable = Vec::new();
     for entry in &entries {
         let id = entry.record.id();

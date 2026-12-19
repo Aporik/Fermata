@@ -15,6 +15,8 @@ export function createLive(options: {
   source: () => LiveSource;
   /** A recording started for `item`, so a save that queued it no longer waits. */
   onRecording: (item: ItemId) => void;
+  /** The recording of `item` began capturing, so the item now goes by its broadcast's start. */
+  onCapturing: (item: ItemId) => void;
   /** A recording of `item` ended, so the item may have new versions. */
   onEnded: (item: ItemId) => void;
   onError: (error: unknown) => void;
@@ -36,11 +38,13 @@ export function createLive(options: {
       state.state === "waiting" ||
       state.state === "recording" ||
       state.state === "finalizing";
+    const capturing = state.state === "recording" && recordings[item]?.state !== "recording";
     setRecordings((draft) => {
       if (kept) draft[item] = state;
       else delete draft[item];
     });
     options.onRecording(item);
+    if (capturing) options.onCapturing(item);
     if (state.state === "ended" || state.state === "missed") {
       options.onEnded(item);
       void reload().catch(options.onError);

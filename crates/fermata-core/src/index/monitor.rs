@@ -1,15 +1,64 @@
-//! What polling keeps in the Workspace: each discovery's class and broadcast state, and the IDs
-//! of each source's last public and members feeds.
+//! What polling keeps in the Workspace: each discovery's class and broadcast state, each
+//! broadcast's scheduled and actual start, and the IDs of each source's last public and members
+//! feeds.
 
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, params};
 
 use super::{Error, Result, Workspace, provider_key};
+use crate::archive::order::Dates;
 use crate::archive::{ChannelId, ItemId, SourceId};
 use crate::discovery::{self, Class, Discovery, Listing, Recorded, Sighting};
 use crate::youtube::catalog::{Broadcast, Feed};
 
+/// Added by schema 14.
+pub(super) const SCHEMA: &str = "
+    CREATE TABLE broadcast_times (item TEXT PRIMARY KEY, scheduled TEXT, started TEXT) STRICT;
+";
+
+/// A time that a Live tab listing, a watch page, or a saved info.json gave a broadcast.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BroadcastTime {
+    Scheduled(Timestamp),
+    Started(Timestamp),
+}
+
 impl Workspace {
+    /// Keeps the latest scheduled or actual start of `item`'s broadcast. Returns whether it changed.
+    pub fn note_broadcast(&mut self, item: ItemId, time: BroadcastTime) -> Result<bool> {
+        let (column, at) = match time {
+            BroadcastTime::Scheduled(at) => ("scheduled", at),
+            BroadcastTime::Started(at) => ("started", at),
+        };
+        let changed = self.db.execute(
+            &format!(
+                "INSERT INTO broadcast_times (item, {column}) VALUES (?1, ?2)
+                 ON CONFLICT (item) DO UPDATE SET {column} = excluded.{column}
+                 WHERE {column} IS NOT excluded.{column}"
+            ),
+            [item.to_string(), at.to_string()],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Each broadcast's actual start, or its scheduled start until one is known, over its
+    /// publication date.
+    pub fn dates(&self) -> Result<Dates> {
+        let mut statement = self
+            .db
+            .prepare("SELECT item, coalesce(started, scheduled) FROM broadcast_times")?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+        })?;
+        let mut starts = Vec::new();
+        for row in rows {
+            if let (item, Some(at)) = row? {
+                starts.push((item.parse()?, at.parse()?));
+            }
+        }
+        Ok(Dates::new(starts))
+    }
+
     /// The subscription that a listing of `source` under `channel` belongs to. `None` when the
     /// channel is not subscribed. A source linked after subscribing counts from its link.
     pub(crate) fn listing(&self, channel: ChannelId, source: &SourceId) -> Result<Option<Listing>> {

@@ -4,7 +4,9 @@ use std::borrow::Borrow;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
 
-use crate::archive::{Channel, ChannelId, Item, Post, PostEntry, Published, TimeUnit};
+use jiff::Timestamp;
+
+use crate::archive::{Channel, ChannelId, Item, ItemId, Post, PostEntry, Published, TimeUnit};
 
 const SECOND: i128 = 1_000_000_000;
 const DAY: i128 = 86400 * SECOND;
@@ -270,9 +272,36 @@ fn estimates(bounds: &[Bounds]) -> Vec<Option<i128>> {
     times
 }
 
-/// Orders a channel's records newest first, independent of iteration order and discovery time.
-/// For a video listed in multiple tabs the first source/tab in canonical order breaks conflicts.
-pub fn sort_newest_first<T>(channel: &Channel, items: &mut [T], item: impl Fn(&T) -> &Item) {
+/// The date that each item shows and sorts by. A broadcast goes by its start, which the
+/// Workspace keeps, and every other item by its record's publication date.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Dates(HashMap<ItemId, Published>);
+
+impl Dates {
+    /// `starts` maps each broadcast to its actual start, or to its scheduled start until one is
+    /// known.
+    pub fn new(starts: impl IntoIterator<Item = (ItemId, Timestamp)>) -> Self {
+        Self(
+            (starts.into_iter())
+                .map(|(item, at)| (item, Published::Exact { at }))
+                .collect(),
+        )
+    }
+
+    pub fn of<'a>(&'a self, item: &'a Item) -> Option<&'a Published> {
+        self.0.get(&item.id()).or(item.published.as_ref())
+    }
+}
+
+/// Orders a channel's records newest first by [`Dates`], independent of iteration order and
+/// discovery time. For a video listed in multiple tabs the first source/tab in canonical order
+/// breaks conflicts.
+pub fn sort_newest_first<T>(
+    channel: &Channel,
+    items: &mut [T],
+    item: impl Fn(&T) -> &Item,
+    dates: &Dates,
+) {
     let mut keys = HashMap::new();
     {
         let mut by_video = HashMap::new();
@@ -296,19 +325,16 @@ pub fn sort_newest_first<T>(channel: &Channel, items: &mut [T], item: impl Fn(&T
             let mut bounds: Vec<_> = chain
                 .iter()
                 .map(|group| {
-                    let anchor = group.iter().max_by_key(|r| {
-                        (
-                            r.published.as_ref().map(Published::precision),
-                            Reverse(r.id()),
-                        )
-                    });
-                    Bounds::from_date(anchor.and_then(|r| r.published.as_ref()))
+                    let anchor = group
+                        .iter()
+                        .max_by_key(|r| (dates.of(r).map(Published::precision), Reverse(r.id())));
+                    Bounds::from_date(anchor.and_then(|r| dates.of(r)))
                 })
                 .collect();
             tighten(&mut bounds);
             for (rank, (group, time)) in chain.into_iter().zip(estimates(&bounds)).enumerate() {
                 for record in group {
-                    let time = match record.published {
+                    let time = match dates.of(record) {
                         Some(Published::Exact { at }) => Some(at.as_nanosecond()),
                         _ => time,
                     };
@@ -320,7 +346,7 @@ pub fn sort_newest_first<T>(channel: &Channel, items: &mut [T], item: impl Fn(&T
     for record in items.iter().map(&item) {
         keys.entry(record.id()).or_insert_with(|| {
             (
-                Reverse(Bounds::from_date(record.published.as_ref()).estimate()),
+                Reverse(Bounds::from_date(dates.of(record)).estimate()),
                 usize::MAX,
             )
         });
@@ -331,9 +357,9 @@ pub fn sort_newest_first<T>(channel: &Channel, items: &mut [T], item: impl Fn(&T
     });
 }
 
-pub fn newest_first<'a>(channel: &Channel, items: &'a [Item]) -> Vec<&'a Item> {
+pub fn newest_first<'a>(channel: &Channel, items: &'a [Item], dates: &Dates) -> Vec<&'a Item> {
     let mut rows: Vec<_> = items.iter().collect();
-    sort_newest_first(channel, &mut rows, |item| item);
+    sort_newest_first(channel, &mut rows, |item| item, dates);
     rows
 }
 
@@ -383,7 +409,7 @@ mod tests {
     }
 
     fn titles(channel: &Channel, items: &[Item]) -> Vec<String> {
-        newest_first(channel, items)
+        newest_first(channel, items, &Dates::default())
             .iter()
             .map(|item| item.title.clone())
             .collect()
@@ -488,7 +514,7 @@ mod tests {
         let channel = channel(&[(Tab::Videos, &["z", "a"])]);
         let mut items = [video("z", None), video("z", None), video("a", None)];
         let ids = |items: &[Item]| {
-            newest_first(&channel, items)
+            newest_first(&channel, items, &Dates::default())
                 .into_iter()
                 .map(Item::id)
                 .collect::<Vec<_>>()
@@ -553,7 +579,37 @@ mod tests {
             video("bottom", Some(exact(9))),
         ];
         assert_eq!(titles(&channel, &items), ["top", "z", "bottom", "a", "a"]);
-        let ordered = newest_first(&channel, &items);
+        let ordered = newest_first(&channel, &items, &Dates::default());
         assert!(ordered[3].id() < ordered[4].id());
+    }
+
+    #[test]
+    fn a_broadcast_sorts_by_its_start_over_its_feed_time() {
+        let channel = channel(&[(Tab::Live, &["stream", "earlier"])]);
+        let at =
+            |hour: u8| -> Timestamp { format!("2026-11-04T{hour:02}:00:00Z").parse().unwrap() };
+        // The feed dates a stream by when it was scheduled, days before it airs.
+        let items = [
+            video("stream", Some(exact(3))),
+            video("earlier", Some(Published::Exact { at: at(1) })),
+            video("upload", Some(Published::Exact { at: at(9) })),
+        ];
+        let stream = items[0].id();
+        assert_eq!(titles(&channel, &items), ["upload", "earlier", "stream"]);
+        let ordered = |dates: &Dates| -> Vec<String> {
+            (newest_first(&channel, &items, dates).iter())
+                .map(|item| item.title.clone())
+                .collect()
+        };
+        let scheduled = Dates::new([(stream, at(8))]);
+        assert_eq!(ordered(&scheduled), ["upload", "stream", "earlier"]);
+        assert_eq!(
+            scheduled.of(&items[0]),
+            Some(&Published::Exact { at: at(8) })
+        );
+        // Once it goes live 2 hours late, its start replaces the schedule.
+        let started = Dates::new([(stream, at(10))]);
+        assert_eq!(ordered(&started), ["stream", "upload", "earlier"]);
+        assert_eq!(started.of(&items[1]), items[1].published.as_ref());
     }
 }

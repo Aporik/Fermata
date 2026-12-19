@@ -1,7 +1,7 @@
 //! The local Workspace database. It belongs on a local disk, outside the Archive.
 //!
-//! Settings, subscriptions, scan completion, discoveries, watched sources, jobs, promotions,
-//! rules, batches, resume positions, and loudness survive index rebuilds. Channels, items, user
+//! Settings, subscriptions, scan completion, discoveries, broadcast times, watched sources, jobs,
+//! promotions, rules, batches, resume positions, and loudness survive index rebuilds. Channels, items, user
 //! work, collections, music, posts, and playlists are copies of Archive records that a rebuild replaces.
 
 mod jobs;
@@ -15,6 +15,8 @@ mod rules;
 #[cfg(test)]
 mod tests;
 
+pub use monitor::BroadcastTime;
+
 use jiff::Timestamp;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
@@ -27,7 +29,7 @@ use crate::archive::{
     Provider, RecordError, SourceId, UserWork,
 };
 
-const SCHEMA_VERSION: i64 = 13;
+const SCHEMA_VERSION: i64 = 14;
 /// Added by schema 10.
 const PLAYBACK: &str = "
     CREATE TABLE positions (item TEXT PRIMARY KEY, seconds REAL NOT NULL) STRICT;
@@ -167,6 +169,9 @@ impl Workspace {
         }
         if version < 13 {
             tx.execute_batch(music::SCHEMA)?;
+        }
+        if version < 14 {
+            tx.execute_batch(monitor::SCHEMA)?;
         }
         if version != SCHEMA_VERSION {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
