@@ -108,3 +108,16 @@ fn installed_detector_resumes_the_remaining_hour_then_checks_daily() {
     assert!((hour - Duration::from_secs(10)..=hour).contains(&waits[0]));
     assert_eq!(waits[1], DAY);
 }
+
+#[test]
+fn a_failed_open_interrupts_the_daily_wait_but_preserves_download_backoff() {
+    let jobs = Detection::new(PathBuf::new());
+    jobs.backing_off.store(true, Ordering::Release);
+    jobs.invalidate();
+    assert!(jobs.backing_off.load(Ordering::Acquire));
+
+    jobs.available.store(true, Ordering::Release);
+    jobs.invalidate();
+    assert!(!jobs.available.load(Ordering::Acquire));
+    assert!(!jobs.backing_off.load(Ordering::Acquire));
+}

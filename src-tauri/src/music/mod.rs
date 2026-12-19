@@ -73,19 +73,15 @@ fn failed_download(
     wait
 }
 
-fn sleep_until_retry(wait: Duration, active: impl Fn() -> bool) -> bool {
+fn sleep_until_retry(wait: Duration, active: impl Fn() -> bool) {
     // Recheck the wall clock after resume, even on systems whose timers pause.
     let due = std::time::SystemTime::now() + wait;
     while let Ok(left) = due.duration_since(std::time::SystemTime::now()) {
-        if !active() {
-            return false;
-        }
-        if left > wait {
+        if !active() || left > wait {
             break;
         }
         std::thread::park_timeout(left.min(RETRY));
     }
-    active()
 }
 
 // Errors may include a local path or a signed download URL. Log only the category.

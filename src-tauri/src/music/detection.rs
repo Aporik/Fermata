@@ -117,9 +117,24 @@ impl Detection {
                     });
                     (ready.unwrap_or(false), delay)
                 },
-                |delay| super::sleep_until_retry(delay, || Arc::strong_count(&available) > 1),
+                |delay| {
+                    super::sleep_until_retry(delay, || {
+                        Arc::strong_count(&available) > 1 && backing_off.load(Ordering::Acquire)
+                    });
+                    Arc::strong_count(&available) > 1
+                },
             );
         }));
+    }
+
+    // Revalidate a previously ready package without waiting for tomorrow's update.
+    fn invalidate(&self) {
+        if self.available.swap(false, Ordering::AcqRel) {
+            self.backing_off.store(false, Ordering::Release);
+            if let Some(task) = lock(&self.fetch).as_ref() {
+                task.thread().unpark();
+            }
+        }
     }
 
     fn enqueue(
@@ -225,8 +240,8 @@ fn maintain(
     loop {
         backing_off.store(false, Ordering::Release);
         let (ready, delay) = refresh();
-        available.store(ready, Ordering::Release);
         backing_off.store(true, Ordering::Release);
+        available.store(ready, Ordering::Release);
         if !sleep(delay) {
             break;
         }
@@ -373,7 +388,7 @@ impl Worker {
             thread::park_timeout(Duration::from_millis(100));
         }
         let Ok((mut model, model_version)) = package::open(&jobs.folder) else {
-            jobs.available.store(false, Ordering::Release);
+            jobs.invalidate();
             return Err(Failure::Package);
         };
         *version_used = Some(model_version);
