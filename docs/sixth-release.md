@@ -82,9 +82,9 @@ Stage two waits for P35 and P38. Owns new `crates/fermata-core/src/music/detecti
 
 Waits for P38 and P39. Owns `crates/fermata-core/src/music/tracks.rs`, `crates/fermata-core/src/clips/` and `src/player/`. Review with `thermos`.
 
-- [ ] Test the track rules across a promotion, a cut, a medley, repeated songs and unrelated clocks. Show names on seek hover. Follow the playing line, clearing the highlight in gaps and while editing.
-- [ ] Next seeks the next start. Previous restarts at 3 seconds or more into a track and otherwise goes back one track. In a gap use the adjacent starts. Keep video navigation on right-click and when there are no tracks.
-- [ ] `이 곡 추출` opens the clicked local occurrence with editable bounds, estimated end marked, start rounded down and end up within the media. Reuse R5 export outside the Archive, stream copy by default, with title, artist, channel and broadcast metadata. Create no clip record.
+- [x] Test the track rules across a promotion, a cut, a medley, repeated songs and unrelated clocks. Show names on seek hover. Follow the playing line, clearing the highlight in gaps and while editing.
+- [x] Next seeks the next start. Previous restarts at 3 seconds or more into a track and otherwise goes back one track. In a gap use the adjacent starts. Show both only when the item has tracks. Watch has no video queue, so video navigation on right-click arrives with P41's queue.
+- [x] `이 곡 추출` opens the clicked local occurrence with editable bounds, estimated end marked, start rounded down and end up within the media. Reuse R5 export outside the Archive, stream copy by default, with title, artist, channel and broadcast metadata. Create no clip record.
 
 ## P41 · Song mode
 

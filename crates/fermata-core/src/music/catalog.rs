@@ -77,6 +77,10 @@ pub trait Catalog {
     fn titles(&self, key: &str) -> rusqlite::Result<Vec<Hit>>;
     /// Artist IDs known by a name key.
     fn artists(&self, key: &str) -> rusqlite::Result<BTreeSet<Uuid>>;
+    /// The length of a recording in milliseconds.
+    fn recording_length(&self, _id: Uuid) -> rusqlite::Result<Option<u32>> {
+        Ok(None)
+    }
     /// The length of a studio recording of the Work in milliseconds.
     fn work_length(&self, work: Uuid) -> rusqlite::Result<Option<u32>>;
     /// Recordings under the `keys` shortest title keys that start with `prefix`, or equal it
@@ -193,6 +197,19 @@ fn basis(value: i64) -> Basis {
 }
 
 impl Catalog for Installed {
+    fn recording_length(&self, id: Uuid) -> rusqlite::Result<Option<u32>> {
+        use rusqlite::OptionalExtension;
+        self.db
+            // The prefix index narrows the search, as no index holds whole IDs.
+            .prepare_cached(
+                "SELECT length FROM recording WHERE substr(mbid, 1, 2) = substr(?1, 1, 2)
+                 AND mbid = ?1",
+            )?
+            .query_row([id.as_bytes().as_slice()], |row| row.get(0))
+            .optional()
+            .map(Option::flatten)
+    }
+
     fn titles(&self, key: &str) -> rusqlite::Result<Vec<Hit>> {
         let ids: Vec<(i64, i64)> = self
             .db
@@ -413,6 +430,15 @@ impl Cached {
 }
 
 impl Catalog for Cached {
+    fn recording_length(&self, id: Uuid) -> rusqlite::Result<Option<u32>> {
+        Ok(self
+            .0
+            .recordings
+            .iter()
+            .find(|r| r.mbid == id)
+            .and_then(|r| r.length))
+    }
+
     fn titles(&self, key: &str) -> rusqlite::Result<Vec<Hit>> {
         Ok(self.0.titles(key))
     }
@@ -520,6 +546,15 @@ impl Catalog for UserSongs {
 pub struct Layers<'a>(pub Vec<&'a dyn Catalog>);
 
 impl Catalog for Layers<'_> {
+    fn recording_length(&self, id: Uuid) -> rusqlite::Result<Option<u32>> {
+        for layer in &self.0 {
+            if let Some(length) = layer.recording_length(id)? {
+                return Ok(Some(length));
+            }
+        }
+        Ok(None)
+    }
+
     fn titles(&self, key: &str) -> rusqlite::Result<Vec<Hit>> {
         let mut hits: Vec<Hit> = Vec::new();
         for layer in &self.0 {

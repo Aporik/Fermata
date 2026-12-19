@@ -2,10 +2,10 @@ import type {
   Edit_Deserialize,
   ItemId,
   SongLink_Serialize,
-  View_Serialize,
+  SetlistView_Serialize,
 } from "../../desktop/bindings";
 
-export type View = View_Serialize;
+export type View = SetlistView_Serialize;
 export type Edit = Edit_Deserialize;
 export type SongLink = SongLink_Serialize;
 

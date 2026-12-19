@@ -93,13 +93,13 @@ const channels: ChannelsSource = {
     },
     placeClip: commands.placeClip,
     pickExportFolder: commands.pickExportFolder,
-    exportClip: async (item, clip, mode, folder, onProgress) => {
+    exportClip: async (item, target, mode, folder, onProgress) => {
       const progress = new Channel<number | null>();
       progress.onmessage = (share) => onProgress(share ?? 0);
-      return commands.exportClip(item, clip, mode, folder, progress);
+      return commands.exportClip(item, target, mode, folder, progress);
     },
-    cancelExport: async (clip) => {
-      await commands.cancelExport(clip);
+    cancelExport: async (id) => {
+      await commands.cancelExport(id);
     },
   },
   posts: {

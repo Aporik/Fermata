@@ -83,6 +83,12 @@ pub enum RowKey {
 pub struct Row {
     pub key: RowKey,
     pub start: Option<RowTime>,
+    /// The written end of a range, which a chapter never gives.
+    #[serde(skip)]
+    pub(super) end: Option<SetlistTime>,
+    /// Milliseconds of the automatically matched recording, while the row keeps that link.
+    #[serde(skip)]
+    pub(super) length_ms: Option<u32>,
     /// The collected time a corrected start replaces.
     pub original: Option<RowTime>,
     /// One per linked song, else the line's own title and artist.
@@ -108,6 +114,8 @@ pub struct Song {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct RowTime {
+    #[serde(skip)]
+    pub(super) clock: Timebase,
     /// As written, in its own clock.
     pub seconds: f64,
     /// On the item's clock, where something places it.
@@ -211,24 +219,28 @@ pub enum EditError {
 /// Seconds on the item's clock at `time`, when a measured map places it. A remote time needs a
 /// version saved from the remote video. A time before the item's start places at its start.
 pub fn place(item: &Item, time: SetlistTime) -> Option<f64> {
-    let versions = item.versions();
     let version = match time.clock {
         Timebase::Item => return Some(time.seconds),
-        Timebase::Version(id) => versions.iter().find(|v| v.id == id)?,
-        Timebase::RemoteVod => {
-            let remote = if item.live.is_some() {
-                Origin::Vod
-            } else {
-                Origin::Download
-            };
-            versions.iter().find(|v| v.origin == remote)?
-        }
+        Timebase::Version(id) => item.versions().iter().find(|v| v.id == id)?,
+        Timebase::RemoteVod => remote_version(item)?,
     };
     (item.clock_map(version).to_item(time.seconds)).map(|seconds| seconds.max(0.0))
 }
 
+/// The saved copy of the item's online video, whose seconds are the online video's: a live item's
+/// VOD, else a download.
+pub fn remote_version(item: &Item) -> Option<&crate::archive::Version> {
+    let origin = if item.live.is_some() {
+        Origin::Vod
+    } else {
+        Origin::Download
+    };
+    item.versions().iter().find(|v| v.origin == origin)
+}
+
 fn row_time(item: &Item, time: SetlistTime) -> RowTime {
     RowTime {
+        clock: time.clock,
         seconds: time.seconds,
         at: place(item, time),
     }
@@ -493,6 +505,8 @@ fn authored_rows(item: &Item, list: &AuthoredList) -> Vec<Row> {
         .map(|row| Row {
             key: RowKey::Authored { id: row.id() },
             start: row.start.map(|time| row_time(item, time)),
+            end: row.end,
+            length_ms: None,
             original: None,
             songs: songs(&row.links, &row.title, row.artist.as_deref(), row.non_song),
             non_song: row.non_song,
@@ -583,6 +597,18 @@ fn collected_rows(
                     line: line(entry.line),
                 },
                 start: corrected.or(written).map(|time| row_time(item, time)),
+                end: entry.end.map(|seconds| SetlistTime {
+                    clock: Timebase::RemoteVod,
+                    seconds: f64::from(seconds),
+                }),
+                length_ms: match &refined.status {
+                    Status::Song { link, length }
+                        if links.as_slice() == std::slice::from_ref(link) =>
+                    {
+                        *length
+                    }
+                    _ => None,
+                },
                 original: written
                     .filter(|_| corrected.is_some())
                     .map(|time| row_time(item, time)),

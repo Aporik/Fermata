@@ -276,6 +276,15 @@ fn stretch(file: &Path, at: f64, length: f64) -> Stretch {
 }
 
 fn write(setup: &Setup, mode: Mode, stretches: &[Stretch]) -> Result<PathBuf, ExportError> {
+    write_tagged(setup, mode, stretches, &[])
+}
+
+fn write_tagged(
+    setup: &Setup,
+    mode: Mode,
+    stretches: &[Stretch],
+    metadata: &[(&str, &str)],
+) -> Result<PathBuf, ExportError> {
     let tool = tool();
     let export = Export {
         tool: &tool,
@@ -284,8 +293,54 @@ fn write(setup: &Setup, mode: Mode, stretches: &[Stretch]) -> Result<PathBuf, Ex
         archive: &setup.archive,
         folder: &setup.folder,
         name: "Song",
+        metadata,
     };
     super::export(&export, &Cancel::default(), |_| {})
+}
+
+/// The file's tags, keys lowercased, as players read them.
+fn tags(file: &Path) -> Vec<(String, String)> {
+    let output = Command::new(ffprobe())
+        .args(["-v", "error", "-show_entries", "format_tags", "-of", "json"])
+        .arg(file)
+        .output()
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let mut tags: Vec<(String, String)> = (json["format"]["tags"].as_object())
+        .into_iter()
+        .flatten()
+        .filter_map(|(key, value)| Some((key.to_lowercase(), value.as_str()?.to_owned())))
+        .filter(|(key, _)| ["title", "artist", "album_artist", "album"].contains(&key.as_str()))
+        .collect();
+    tags.sort();
+    tags
+}
+
+#[test]
+fn every_export_writes_the_tags_it_is_given() {
+    let setup = setup();
+    let source = setup.media.join("source.mkv");
+    scene(&source, 0, 8);
+    let metadata = [
+        ("title", "Sora"),
+        ("artist", "Kumo"),
+        ("album_artist", "Channel"),
+        ("album", "Evening"),
+    ];
+    let mut expected: Vec<(String, String)> = (metadata.iter())
+        .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+        .collect();
+    expected.sort();
+    for mode in [Mode::Copy, Mode::Exact, Mode::Sound] {
+        let file = write_tagged(&setup, mode, &[stretch(&source, 2.0, 3.0)], &metadata).unwrap();
+        assert_eq!(tags(&file), expected, "{mode:?}");
+    }
+    let (first, second) = (setup.media.join("001.mkv"), setup.media.join("002.mka"));
+    scene(&first, 0, 4);
+    crate::test_media::sound(&second, 0);
+    let stretches = [stretch(&first, 0.0, 2.0), stretch(&second, 1.0, 2.0)];
+    let file = write_tagged(&setup, Mode::Sound, &stretches, &metadata).unwrap();
+    assert_eq!(tags(&file), expected);
 }
 
 #[test]
@@ -420,6 +475,7 @@ fn an_export_into_the_archive_is_refused() {
             archive: &setup.archive,
             folder,
             name: "Song",
+            metadata: &[],
         };
         assert!(matches!(
             super::export(&export, &Cancel::default(), |_| {}),
@@ -445,6 +501,7 @@ fn a_cancelled_export_leaves_no_file() {
             archive: &setup.archive,
             folder: &setup.folder,
             name: "Song",
+            metadata: &[],
         };
         let cancel = Cancel::default();
         let result = super::export(&export, &cancel, |_| cancel.cancel());

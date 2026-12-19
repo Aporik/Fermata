@@ -2,6 +2,7 @@ import type {
   ClipId,
   ClipPlace,
   ExportMode,
+  ExportTarget,
   Exported,
   ItemId,
   Playable,
@@ -28,14 +29,14 @@ export interface PlayerSource {
   placeClip(item: ItemId, clip: ClipId): Promise<ClipPlace>;
   /** Asks for a folder to export into, opening at `from`. `null` when the person closes it. */
   pickExportFolder(from: string | null): Promise<string | null>;
-  /** Writes a clip to a new file in `folder`. `onProgress` hears the share written, 0 to 1. */
+  /** Writes a clip or a song to a new file in `folder`. `onProgress` hears the share written. */
   exportClip(
     item: ItemId,
-    clip: ClipId,
+    target: ExportTarget,
     mode: ExportMode,
     folder: string,
     onProgress: (share: number) => void,
   ): Promise<Exported>;
-  /** Stops the clip's export, which then leaves no file. */
-  cancelExport(clip: ClipId): Promise<void>;
+  /** Stops the export with this ID, which then leaves no file. */
+  cancelExport(id: ClipId): Promise<void>;
 }

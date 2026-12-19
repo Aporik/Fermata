@@ -1,21 +1,32 @@
 import { toast } from "@ui-sdk/solid/toast";
-import { createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
 import { Button } from "../../ui/components/button";
 import { Empty } from "../../ui/components/empty";
 import { Icon } from "../../ui/components/icon";
-import { MenuItem } from "../../ui/components/menu";
+import { MenuItem, MenuSeparator } from "../../ui/components/menu";
 import { SidePanelActions } from "../../ui/layout/side-panel";
 import { focusNext } from "./focus-next";
 import { Moment, Moments, Songs } from "./moment";
 import { SetlistEditor } from "./setlist-editor";
 import { SetlistSources } from "./setlist-sources";
+import { playingAt, rowKey, type Track } from "../tracks";
 import { placed, songText, unlinked, type Playback, type Row, type Setlists } from "./setlists";
 import styles from "./setlist-tab.module.css";
+
+/** What the setlist knows of the songs on the player's bar. */
+export interface BarSongs {
+  /** By start. Empty while another version plays alone. */
+  tracks: Track[];
+  playing: boolean;
+  /** Writes a row's performance to a file. */
+  onExtract: (row: Row, track: Track) => void;
+}
 
 /** The shown setlist beside the player, which moves it to a song, and its editor. */
 export function SetlistTab(props: {
   setlists: Setlists;
   playback: Playback;
+  songs: BarSongs;
   /** Searches the library for a song line's title. */
   onSearch: (text: string) => void;
 }) {
@@ -47,7 +58,12 @@ export function SetlistTab(props: {
             </Empty>
           }
         >
-          <Lines setlists={props.setlists} playback={props.playback} onSearch={props.onSearch} />
+          <Lines
+            setlists={props.setlists}
+            playback={props.playback}
+            songs={props.songs}
+            onSearch={props.onSearch}
+          />
         </Show>
       }
     >
@@ -59,24 +75,47 @@ export function SetlistTab(props: {
 function Lines(props: {
   setlists: Setlists;
   playback: Playback;
+  songs: BarSongs;
   onSearch: (text: string) => void;
 }) {
   const [bar, setBar] = createSignal<HTMLElement>();
   const rows = () => props.setlists.rows().filter((row) => !row.removed);
+  const current = createMemo(() => {
+    const row = playingAt(props.songs.tracks, props.playback.position())?.row;
+    return row ? rowKey(row) : undefined;
+  });
+  const byRow = createMemo(() => {
+    const tracks = new Map<string, Track>();
+    for (const track of props.songs.tracks) {
+      const key = track.row && rowKey(track.row);
+      if (key && !tracks.has(key)) tracks.set(key, track);
+    }
+    return tracks;
+  });
+  const trackOf = (row: Row) => byRow().get(rowKey(row.key));
 
   return (
     <>
       <Moments>
-        <For each={rows()} keyed={(row) => JSON.stringify(row.key)}>
+        <For each={rows()} keyed={(row) => rowKey(row.key)}>
           {(row) => (
             <Moment
-              at={row().start?.at ?? undefined}
-              dim={row().nonSong || !placed(row())}
+              at={row().start?.at ?? trackOf(row())?.start}
+              dim={row().nonSong || (!placed(row()) && !trackOf(row()))}
+              current={current() === rowKey(row().key)}
+              playing={props.songs.playing}
               onSeek={props.playback.seek}
               menu={
                 row().nonSong
                   ? undefined
-                  : () => <SongItems row={row()} onSearch={props.onSearch} />
+                  : () => (
+                      <SongItems
+                        row={row()}
+                        track={trackOf(row())}
+                        onExtract={props.songs.onExtract}
+                        onSearch={props.onSearch}
+                      />
+                    )
               }
             >
               <Songs songs={row().songs} />
@@ -111,9 +150,25 @@ function Lines(props: {
   );
 }
 
-function SongItems(props: { row: Row; onSearch: (text: string) => void }) {
+function SongItems(props: {
+  row: Row;
+  /** The row's performance on the bar, which extraction writes. */
+  track: Track | undefined;
+  onExtract: (row: Row, track: Track) => void;
+  onSearch: (text: string) => void;
+}) {
   return (
     <>
+      <MenuItem
+        icon="download"
+        disabled={!props.track}
+        onSelect={() => {
+          if (props.track) props.onExtract(props.row, props.track);
+        }}
+      >
+        이 곡 추출
+      </MenuItem>
+      <MenuSeparator />
       <MenuItem icon="search" onSelect={() => props.onSearch(props.row.songs[0]?.title ?? "")}>
         곡 검색
       </MenuItem>

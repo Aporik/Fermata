@@ -85,6 +85,8 @@ pub struct Export<'a> {
     pub folder: &'a Path,
     /// The file name without its extension, as [`files::stem`] makes it.
     pub name: &'a str,
+    /// Tags of the file, such as `title`, which replace the source's.
+    pub metadata: &'a [(&'a str, &'a str)],
 }
 
 /// The bit rate of sound an export encodes.
@@ -104,6 +106,7 @@ pub fn export(
         archive,
         folder,
         name,
+        metadata,
     } = *export;
     if stretches.is_empty() {
         return Err(ExportError::Empty);
@@ -115,14 +118,14 @@ pub fn export(
     let scratch = Scratch::new(folder)?;
     let total: f64 = parts.iter().map(|part| part.length).sum();
     let (file, extension) = match mode {
-        Mode::Copy => copy(tool, &parts, &scratch, cancel, &mut progress)?,
+        Mode::Copy => copy(tool, &parts, &scratch, cancel, &mut progress, metadata)?,
         Mode::Exact => {
             let file = scratch.join("clip.mp4");
-            let command = exact(tool, &parts, &file)?;
+            let command = exact(tool, &parts, &file, metadata)?;
             run(command, cancel, |at| progress(at / total))?;
             (file, "mp4")
         }
-        Mode::Sound => sound(tool, &parts, &scratch, cancel, &mut progress)?,
+        Mode::Sound => sound(tool, &parts, &scratch, cancel, &mut progress, metadata)?,
     };
     if cancel.is_cancelled() {
         return Err(ExportError::Cancelled);
@@ -191,6 +194,7 @@ fn copy(
     scratch: &Scratch,
     cancel: &Cancel,
     progress: &mut impl FnMut(f64),
+    metadata: &[(&str, &str)],
 ) -> Result<(PathBuf, &'static str), ExportError> {
     if parts.iter().all(|part| part.video.is_none()) {
         return Err(ExportError::NoPicture);
@@ -221,7 +225,15 @@ fn copy(
             command.args(["-map", sound]);
         }
     })?;
-    join(tool, scratch, parts.len(), &file, "matroska", cancel)?;
+    join(
+        tool,
+        scratch,
+        parts.len(),
+        &file,
+        "matroska",
+        cancel,
+        metadata,
+    )?;
     Ok((file, "mkv"))
 }
 
@@ -232,6 +244,7 @@ fn sound(
     scratch: &Scratch,
     cancel: &Cancel,
     progress: &mut impl FnMut(f64),
+    metadata: &[(&str, &str)],
 ) -> Result<(PathBuf, &'static str), ExportError> {
     if parts.iter().all(|part| part.audio.is_none()) {
         return Err(ExportError::NoSound);
@@ -261,9 +274,11 @@ fn sound(
         let _ = write!(filters, "{labels}concat=n={}:v=0:a=1[a]", parts.len());
         command
             .args(["-filter_complex", &filters, "-map", "[a]"])
+            .args(["-map_metadata", "-1", "-map_chapters", "-1"])
             .args(["-c:a", "aac", "-b:a", SOUND_RATE])
-            .args(["-movflags", "+faststart", "-f", "mp4"])
-            .arg(&file);
+            .args(["-movflags", "+faststart", "-f", "mp4"]);
+        tags(&mut command, metadata);
+        command.arg(&file);
         run(command, cancel, |at| progress(at / total))?;
         return Ok((file, "m4a"));
     };
@@ -281,7 +296,7 @@ fn sound(
         seek_input(command, &source.file, source.at, None);
         command.args(["-map", "0:a:0", "-vn"]);
     })?;
-    join(tool, scratch, parts.len(), &file, format, cancel)?;
+    join(tool, scratch, parts.len(), &file, format, cancel, metadata)?;
     Ok((file, extension))
 }
 
@@ -328,6 +343,7 @@ fn join(
     file: &Path,
     format: &str,
     cancel: &Cancel,
+    metadata: &[(&str, &str)],
 ) -> Result<(), ExportError> {
     let list: String = (0..count)
         .map(|n| format!("file '{}'\n", piece_name(n)))
@@ -342,6 +358,7 @@ fn join(
     if format == "mp4" {
         command.args(["-movflags", "+faststart"]);
     }
+    tags(&mut command, metadata);
     command.args(["-f", format]).arg(file);
     run(command, cancel, |_| {})
 }
@@ -350,9 +367,21 @@ fn piece_name(n: usize) -> String {
     format!("{n:03}.mkv")
 }
 
+/// Sets the file's tags, after anything copied from the source.
+fn tags(command: &mut Command, metadata: &[(&str, &str)]) {
+    for (key, value) in metadata {
+        command.arg("-metadata").arg(format!("{key}={value}"));
+    }
+}
+
 /// One ffmpeg run that decodes every part, cut at the frame, and encodes the whole as H.264 and
 /// AAC at the first picture's size and rate.
-fn exact(tool: &MediaTool, parts: &[Part<'_>], file: &Path) -> Result<Command, ExportError> {
+fn exact(
+    tool: &MediaTool,
+    parts: &[Part<'_>],
+    file: &Path,
+    metadata: &[(&str, &str)],
+) -> Result<Command, ExportError> {
     let first =
         (parts.iter().find_map(|part| part.video.as_ref())).ok_or(ExportError::NoPicture)?;
     // H.264 takes only even sizes.
@@ -411,8 +440,9 @@ fn exact(tool: &MediaTool, parts: &[Part<'_>], file: &Path) -> Result<Command, E
         .args(["-c:v", "h264_mf", "-b:v", &format!("{bits}")])
         .args(["-c:a", "aac", "-b:a", SOUND_RATE])
         .args(["-map_metadata", "-1", "-map_chapters", "-1"])
-        .args(["-movflags", "+faststart", "-f", "mp4"])
-        .arg(file);
+        .args(["-movflags", "+faststart", "-f", "mp4"]);
+    tags(&mut command, metadata);
+    command.arg(file);
     Ok(command)
 }
 

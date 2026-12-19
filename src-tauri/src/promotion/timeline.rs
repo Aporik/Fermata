@@ -78,6 +78,8 @@ pub struct SoundDto {
 #[derive(Clone, Debug, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ProgramDto {
+    #[serde(skip)]
+    pub clock_end: f64,
     /// Seconds of the whole bar, past the broadcast's end included.
     pub length: f64,
     /// Sorted, with gaps where no version is placed.
@@ -328,6 +330,7 @@ pub fn program(
         }
     }
     ProgramDto {
+        clock_end: layout.end,
         length: cursor,
         pieces,
     }

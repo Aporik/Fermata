@@ -45,9 +45,9 @@ fn library() -> (tempfile::TempDir, Library, SongDb, ItemId, String) {
 fn edits_check_the_revision_and_link_user_songs_without_a_database() {
     let (_dir, library, db, item, hash) = library();
     let view = view_of(&library, &db, item).unwrap();
-    assert_eq!(view.shown, Some(Choice::Snapshot(hash.clone())));
-    assert_eq!(view.rows.len(), 3);
-    assert!(view.rows[0].first && !view.rows[1].first);
+    assert_eq!(view.view.shown, Some(Choice::Snapshot(hash.clone())));
+    assert_eq!(view.view.rows.len(), 3);
+    assert!(view.view.rows[0].first && !view.view.rows[1].first);
 
     let song = create(&library, " Sora ", "Kumo").unwrap();
     assert_eq!(
@@ -66,10 +66,10 @@ fn edits_check_the_revision_and_link_user_songs_without_a_database() {
         },
     };
     let linked = edit(&library, &db, item, 0, link.clone()).unwrap();
-    assert_eq!(linked.revision, 1);
+    assert_eq!(linked.view.revision, 1);
     // The new song also matches the first line by itself.
-    assert_eq!(linked.rows[0].links, std::slice::from_ref(&song));
-    assert_eq!(linked.rows[2].links, [song]);
+    assert_eq!(linked.view.rows[0].links, std::slice::from_ref(&song));
+    assert_eq!(linked.view.rows[2].links, [song]);
     assert_eq!(edit(&library, &db, item, 0, link), Err(CHANGED.into()));
 
     let add = Edit::Add {
@@ -83,8 +83,8 @@ fn edits_check_the_revision_and_link_user_songs_without_a_database() {
         },
     };
     let added = edit(&library, &db, item, 1, add).unwrap();
-    assert!(matches!(added.shown, Some(Choice::Authored(_))));
-    assert_eq!(added.candidates.len(), 2);
+    assert!(matches!(added.view.shown, Some(Choice::Authored(_))));
+    assert_eq!(added.view.candidates.len(), 2);
     let found = search(&library, &db, "kaze fuu").unwrap();
     assert_eq!(found.count, 1);
     assert_eq!(found.lines[0].start, Some(500.0));

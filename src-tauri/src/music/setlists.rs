@@ -2,17 +2,20 @@
 //! the installed song database when there is one, cached MusicBrainz answers and user songs.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use fermata_core::archive::music::{SongKind, SongLink, UserSong, UserSongId};
-use fermata_core::archive::{self, ItemId};
-use fermata_core::index::Workspace;
+use fermata_core::archive::{self, ItemId, Provider};
+use fermata_core::index::{AudioInput, Workspace};
 use fermata_core::library::{self, SongResults};
+use fermata_core::music::tracks::{self, Analyzed, Bar, Piece, Track};
 use fermata_core::music::{
     self, Cache, Cached, Catalog, Edit, EditError, Installed, Layers, UserSongs, View,
 };
 use jiff::Timestamp;
+use serde::Serialize;
+use specta::Type;
 use tauri::State;
 
 use crate::media::{Library, Opened, blocking, lock};
@@ -86,8 +89,76 @@ fn error(error: impl ToString) -> String {
     error.to_string()
 }
 
-fn view_of(library: &Library, db: &SongDb, item: ItemId) -> Result<View, String> {
-    let (mut view, songs) = {
+/// The setlist an item shows, and the songs on the bar its watch page plays.
+#[derive(Debug, PartialEq, Serialize, Type)]
+pub struct SetlistView {
+    #[serde(flatten)]
+    view: View,
+    /// By the shown list where it places songs, else by spans of singing.
+    tracks: Vec<Track>,
+}
+
+/// Saved audio results of the item, in order of trust: the representative, the other versions,
+/// then the online video at its listed length.
+fn audio(
+    workspace: &Workspace,
+    record: &archive::Item,
+) -> Result<Vec<(Analyzed, music::detection::Analysis)>, String> {
+    let mut versions: Vec<_> = record.versions().iter().collect();
+    versions.sort_by_key(|v| record.representative().is_none_or(|r| r.id != v.id));
+    let mut found = Vec::new();
+    for version in versions {
+        let input = AudioInput::Local(version.id);
+        if let Some(result) = workspace.audio_result(&input, None).map_err(error)? {
+            found.push((Analyzed::Version(version.id), result.audio));
+        }
+    }
+    if let Some(source) = record.source().filter(|s| s.provider == Provider::Youtube) {
+        let input = AudioInput::Remote {
+            video: source.id.clone(),
+            duration: record.duration,
+        };
+        let listed = record.duration.map(f64::from);
+        if let Some(result) = workspace.audio_result(&input, listed).map_err(error)? {
+            found.push((Analyzed::Remote, result.audio));
+        }
+    }
+    Ok(found)
+}
+
+/// What the player plays of the item, as [`crate::media`] gives it to the watch page.
+fn bar(library: &Library, record: &archive::Item, folder: &Path) -> Option<Bar> {
+    let mut bar = match crate::promotion::program(library, record, folder) {
+        Some(program) => Bar {
+            clock_end: program.clock_end,
+            pieces: (program.pieces.iter())
+                .map(|piece| {
+                    // What is heard there, which is the sound's version where one plays apart.
+                    let (version, at) = (piece.sound.as_ref())
+                        .map_or((piece.version, piece.at), |sound| (sound.version, sound.at));
+                    Piece {
+                        start: piece.start,
+                        end: piece.end,
+                        version,
+                        at,
+                    }
+                })
+                .collect(),
+            remote: None,
+        },
+        None => {
+            let representative = record.representative()?;
+            let length = crate::promotion::length(library, folder, representative)?;
+            Bar::alone(representative.id, length)
+        }
+    };
+    bar.remote = music::remote_version(record)
+        .and_then(|version| crate::promotion::length(library, folder, version));
+    Some(bar)
+}
+
+fn view_of(library: &Library, db: &SongDb, item: ItemId) -> Result<SetlistView, String> {
+    let (mut view, songs, record, folder) = {
         let archive = lock(&library.archive);
         let catalog = archive.catalog();
         let entry = (catalog.items.get(&item)).ok_or("the item is not in the Archive")?;
@@ -99,7 +170,19 @@ fn view_of(library: &Library, db: &SongDb, item: ItemId) -> Result<View, String>
             &songs.layers(),
         )
         .map_err(error)?;
-        (view, songs)
+        (
+            view,
+            songs,
+            entry.record.clone(),
+            archive.root().join(&entry.folder),
+        )
+    };
+    let tracks = match bar(library, &record, &folder) {
+        Some(bar) => {
+            let audio = audio(&lock(&library.workspace), &record)?;
+            tracks::tracks(&record, &view.rows, &audio, &bar, &songs.layers()).map_err(error)?
+        }
+        None => Vec::new(),
     };
     // The marks are a nicety. A failed refresh leaves them out.
     let firsts = refresh(&mut lock(&library.workspace), &songs)
@@ -112,7 +195,7 @@ fn view_of(library: &Library, db: &SongDb, item: ItemId) -> Result<View, String>
         }
         Err(error) => eprintln!("setlists: {error}"),
     }
-    Ok(view)
+    Ok(SetlistView { view, tracks })
 }
 
 fn refresh<'a>(
@@ -129,7 +212,7 @@ fn edit(
     item: ItemId,
     revision: u32,
     edit: Edit,
-) -> Result<View, String> {
+) -> Result<SetlistView, String> {
     {
         let mut archive = lock(&library.archive);
         let catalog = archive.catalog();
@@ -190,14 +273,14 @@ fn search(library: &Library, db: &SongDb, text: &str) -> Result<SongResults, Str
     library::search_songs(&workspace, text).map_err(error)
 }
 
-/// The item's setlist: its candidates, the one shown and its rows.
+/// The item's setlist: its candidates, the one shown, its rows and the songs on its bar.
 #[tauri::command]
 #[specta::specta]
 pub async fn item_setlist(
     item: ItemId,
     opened: State<'_, Opened>,
     db: State<'_, Arc<SongDb>>,
-) -> Result<View, String> {
+) -> Result<SetlistView, String> {
     let db = Arc::clone(&db);
     blocking(opened, move |library| view_of(&library, &db, item)).await
 }
@@ -212,7 +295,7 @@ pub async fn edit_setlist(
     change: Edit,
     opened: State<'_, Opened>,
     db: State<'_, Arc<SongDb>>,
-) -> Result<View, String> {
+) -> Result<SetlistView, String> {
     let db = Arc::clone(&db);
     blocking(opened, move |library| {
         edit(&library, &db, item, revision, change)

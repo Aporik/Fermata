@@ -102,13 +102,13 @@ export const commands = {
 	singingInputs: (item: ItemId) => __TAURI_INVOKE<SingingInput[]>("singing_inputs", { item }),
 	automaticDetection: () => __TAURI_INVOKE<boolean>("automatic_detection"),
 	setAutomaticDetection: (on: boolean) => __TAURI_INVOKE<null>("set_automatic_detection", { on }),
-	/**  The item's setlist: its candidates, the one shown and its rows. */
-	itemSetlist: (item: ItemId) => __TAURI_INVOKE<View_Serialize>("item_setlist", { item }),
+	/**  The item's setlist: its candidates, the one shown, its rows and the songs on its bar. */
+	itemSetlist: (item: ItemId) => __TAURI_INVOKE<SetlistView_Serialize>("item_setlist", { item }),
 	/**
 	 *  Applies one edit made on `revision` and returns the setlist as saved. Fails with `changed`
 	 *  when the setlist changed meanwhile.
 	 */
-	editSetlist: (item: ItemId, revision: number, change: Edit_Deserialize) => __TAURI_INVOKE<View_Serialize>("edit_setlist", { item, revision, change }),
+	editSetlist: (item: ItemId, revision: number, change: Edit_Deserialize) => __TAURI_INVOKE<SetlistView_Serialize>("edit_setlist", { item, revision, change }),
 	/**  Up to eight local songs whose titles start like `query`. */
 	suggestSongs: (query: string) => __TAURI_INVOKE<SongLink_Serialize[]>("suggest_songs", { query }),
 	/**  Saves a song the person names, and returns its link. */
@@ -121,11 +121,11 @@ export const commands = {
 	/**  Asks for a folder to export into. `None` when the person closes the dialog. */
 	pickExportFolder: (from: string | null) => __TAURI_INVOKE<string | null>("pick_export_folder", { from }),
 	/**
-	 *  Writes a clip to a new file in `folder`, which may not be inside the Archive. The share
-	 *  written so far, from 0 to 1, arrives on `on_progress`. One export of a clip runs at a time.
+	 *  Writes a clip or a song to a new file in `folder`, which may not be inside the Archive. The
+	 *  share written so far, from 0 to 1, arrives on `on_progress`. One export per ID runs at a time.
 	 */
-	exportClip: (item: ItemId, clip: ClipId, mode: ExportMode, folder: string, onProgress: Channel<number | null>) => __TAURI_INVOKE<Exported>("export_clip", { item, clip, mode, folder, onProgress }),
-	/**  Stops the clip's export, which then removes what it wrote. */
+	exportClip: (item: ItemId, target: ExportTarget, mode: ExportMode, folder: string, onProgress: Channel<number | null>) => __TAURI_INVOKE<Exported>("export_clip", { item, target, mode, folder, onProgress }),
+	/**  Stops the export with this ID, which then removes what it wrote. */
 	cancelExport: (clip: ClipId) => __TAURI_INVOKE<null>("cancel_export", { clip }),
 	/**  Every collection, sorted by name. */
 	listCollections: () => __TAURI_INVOKE<CollectionDto[]>("list_collections"),
@@ -707,6 +707,13 @@ export type ExportMode =
 /**  The sound alone. */
 "sound";
 
+/**  What an export writes. */
+export type ExportTarget = { kind: "clip"; id: ClipId } | 
+/**  One performance on the watch page's bar, which no clip records. */
+{
+	kind: "song",
+} & SongRange;
+
 /**  How an export ended. */
 export type Exported = 
 /**  The file's name in the picked folder. */
@@ -1286,6 +1293,21 @@ export type SegmentDto = {
 	end: number | null,
 };
 
+/**  The setlist an item shows, and the songs on the bar its watch page plays. */
+export type SetlistView = SetlistView_Serialize | SetlistView_Deserialize;
+
+/**  The setlist an item shows, and the songs on the bar its watch page plays. */
+export type SetlistView_Deserialize = {
+	/**  By the shown list where it places songs, else by spans of singing. */
+	tracks: Track[],
+} & View_Deserialize;
+
+/**  The setlist an item shows, and the songs on the bar its watch page plays. */
+export type SetlistView_Serialize = {
+	/**  By the shown list where it places songs, else by spans of singing. */
+	tracks: Track[],
+} & View_Serialize;
+
 /**  A file that belongs to a media file because it shares the media file's stem. */
 export type Sidecar = {
 	path: string,
@@ -1341,6 +1363,16 @@ export type SongLink_Serialize = {
 	title: string,
 	artist: string,
 	recording?: string | null,
+};
+
+export type SongRange = {
+	/**  Names the export for its cancel, like a clip's ID. */
+	id: ClipId,
+	/**  Seconds on the watch page's bar. */
+	start: number | null,
+	end: number | null,
+	title: string,
+	artist: string | null,
 };
 
 export type SongResults = {
@@ -1403,6 +1435,17 @@ export type TimeUnit = "second" | "minute" | "hour" | "day" | "week" | "month" |
 export type TimelineDto = {
 	item: ItemId,
 	bar: BarDto,
+};
+
+export type Track = {
+	/**  The setlist row, or `None` for a span of singing that no row names. */
+	row: RowKey | null,
+	title: string,
+	/**  Seconds on the player's bar. */
+	start: number | null,
+	end: number | null,
+	/**  Neither the list nor the audio gave the end. */
+	estimated: boolean,
 };
 
 export type TrashDto = {
