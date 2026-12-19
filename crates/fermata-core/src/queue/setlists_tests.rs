@@ -329,6 +329,45 @@ fn a_check_by_hand_reports_where_it_stands() {
     assert_eq!(checks.check().manual_state(), blocked);
 }
 
+#[test]
+fn a_check_by_hand_asked_during_an_attempt_runs_next_whatever_it_left() {
+    for outcome in [
+        Outcome::Failed(Failed::Network("reset".into())),
+        Outcome::Interrupted,
+        DONE,
+    ] {
+        let checks = Checks::new();
+        checks.see(false, Some(end()), true, after(5));
+        // The attempt at +10 spent the round, so its failure would end it.
+        let spent = Check {
+            retry: Retry {
+                attempts: 100,
+                first_failure: Some(after(-1000)),
+                ..Retry::default()
+            },
+            ..checks.check()
+        };
+        lock(&checks.workspace).put_setlist_check(&spent).unwrap();
+        run_next(
+            &checks.workspace,
+            &checks.anonymous,
+            &checks.signed_in,
+            &checks.account,
+            true,
+            || after(10),
+            |_, _, context| {
+                refresh(&mut lock(&checks.workspace), item(), after(11)).unwrap();
+                (outcome.clone(), context)
+            },
+        )
+        .unwrap();
+        let check = checks.check();
+        assert_eq!(check.manual_state(), Manual::Waiting, "{outcome:?}");
+        assert_eq!(check.next(false), Some(after(11)), "{outcome:?}");
+        assert!(!check.retry.ended, "{outcome:?}");
+    }
+}
+
 /// An Archive with one channel whose Live tab lists `video`.
 struct Library {
     archive: Archive,

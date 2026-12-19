@@ -119,7 +119,8 @@ impl Check {
         }
     }
 
-    /// Where the person's last check by hand stands.
+    /// Where a check by hand stands: waiting or failed while one is asked for, else the failure
+    /// that ended the round, which an automatic round shows too, else idle.
     pub fn manual_state(&self) -> Manual {
         match (self.manual, self.retry.failure) {
             (Some(_), Some(failure)) => Manual::Failed {
@@ -132,6 +133,24 @@ impl Check {
                 retrying: false,
             },
             (None, _) => Manual::Idle,
+        }
+    }
+
+    /// Asks for a check by hand at `at`. It runs now instead of a pending retry, under the same
+    /// budget, and a round that failed for good starts again. Until it fails, no failure shows,
+    /// except the sign-in it still waits for.
+    fn ask(&mut self, at: Timestamp) {
+        self.manual = Some(at);
+        self.retry.at = None;
+        if self.retry.session.is_none() {
+            self.retry.failure = None;
+            self.retry.detail = None;
+        }
+        if self.retry.ended {
+            self.retry = Retry {
+                context: self.retry.context,
+                ..Retry::default()
+            };
         }
     }
 
@@ -151,7 +170,7 @@ impl Check {
     }
 }
 
-/// Where the person's check by hand stands.
+/// What a check by hand shows while the person follows it. See [`Check::manual_state`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(
@@ -160,7 +179,7 @@ impl Check {
     rename_all_fields = "camelCase"
 )]
 pub enum Manual {
-    /// None waits.
+    /// None is asked for, and no round ended failing.
     Idle,
     /// One waits for its turn or runs.
     Waiting,
@@ -283,20 +302,7 @@ pub fn refresh(workspace: &mut Workspace, item: ItemId, now: Timestamp) -> Resul
     let mut check = workspace
         .setlist_check(item)?
         .unwrap_or_else(|| Check::new(item));
-    check.manual = Some(now);
-    // It runs now instead of a pending retry, under the same budget. Until it fails, no failure
-    // shows, except the sign-in it still waits for.
-    check.retry.at = None;
-    if check.retry.session.is_none() {
-        check.retry.failure = None;
-        check.retry.detail = None;
-    }
-    if check.retry.ended {
-        check.retry = Retry {
-            context: check.retry.context,
-            ..Retry::default()
-        };
-    }
+    check.ask(now);
     workspace.put_setlist_check(&check)?;
     Ok(check)
 }
@@ -421,6 +427,10 @@ pub fn run_next(
         check.on = current.on;
     }
     finish(&mut check, outcome, context, account, started, now);
+    // A check by hand asked for during the attempt still runs now, whatever the attempt left.
+    if let Some(asked) = check.manual.filter(|manual| *manual > started) {
+        check.ask(asked);
+    }
     workspace.put_setlist_check(&check)?;
     Ok(Next::Ran(check))
 }

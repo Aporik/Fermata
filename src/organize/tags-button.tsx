@@ -27,15 +27,15 @@ export function TagsButton(props: {
   const all = () => [...props.tags, ...known().filter((tag) => !has(tag))];
   const shown = () => [...(props.singing?.on ? [SINGING] : []), ...props.tags];
   const put = (tag: string, on: boolean) =>
-    fold(tag) === SINGING
-      ? props.singing?.set(on)
-      : props.onChange(
-          on
-            ? has(tag)
-              ? props.tags
-              : [...props.tags, tag]
-            : props.tags.filter((other) => fold(other) !== fold(tag)),
-        );
+    props.onChange(
+      on
+        ? has(tag)
+          ? props.tags
+          : [...props.tags, tag]
+        : props.tags.filter((other) => fold(other) !== fold(tag)),
+    );
+  /** A typed `singing` sets the setlist's tag, and does nothing until the setlist is read. */
+  const add = (tag: string) => (fold(tag) === SINGING ? props.singing?.set(true) : put(tag, true));
 
   return (
     <Popover
@@ -64,12 +64,7 @@ export function TagsButton(props: {
       <Show when={all().length > 0 || props.singing}>
         <PopoverSeparator />
       </Show>
-      <NameForm
-        label="새 태그"
-        placeholder="새 태그"
-        submitLabel="추가"
-        onSubmit={(tag) => put(tag, true)}
-      />
+      <NameForm label="새 태그" placeholder="새 태그" submitLabel="추가" onSubmit={add} />
     </Popover>
   );
 }

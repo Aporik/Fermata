@@ -226,7 +226,7 @@ pub(super) fn refresh<'a>(
     Ok(workspace)
 }
 
-pub(super) fn edit(
+fn edit(
     library: &Library,
     db: &SongDb,
     item: ItemId,

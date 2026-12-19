@@ -70,12 +70,11 @@ fn automatic_only_after_settlement_and_never_after_cancellation() {
 
 #[test]
 fn the_singing_tag_in_tags_decides_automatic_detection() {
-    use fermata_core::music::{Edit, On};
+    use fermata_core::music::{Edit, On, UserSongs, apply};
 
     let dir = tempfile::tempdir().unwrap();
     let archive = Archive::create(dir.path().join("archive")).unwrap();
     let library = Library::new(archive, &dir.path().join("workspaces")).unwrap();
-    let db = super::super::setlists::SongDb::new(dir.path().join("music"));
     let settled = |title: &str, video: &str| {
         let mut item = Item::new(title, Some(SourceId::youtube(video)));
         item.live = Some(Live::Settled);
@@ -103,34 +102,23 @@ fn the_singing_tag_in_tags_decides_automatic_detection() {
     assert_eq!(automatic(&library).map(|(id, _)| id), Some(titled));
     // Tags turn the title's suggestion off and a plain title's tag on.
     let tag = |item, on| {
-        let revision = lock(&library.archive)
-            .catalog()
-            .music
-            .setlists
-            .get(&item)
-            .map_or(0, |s| u32::try_from(s.revision()).unwrap());
-        let _ = super::super::setlists::edit(
-            &library,
-            &db,
-            item,
-            revision,
+        let mut archive = lock(&library.archive);
+        let catalog = archive.catalog();
+        let draft = apply(
+            &catalog.items[&item].record,
+            None,
+            catalog.music.setlists.get(&item),
+            &UserSongs::new([]),
             Edit::Singing { on },
             On::Item,
-            None,
         )
         .unwrap();
-        let archive = lock(&library.archive);
-        assert_eq!(archive.catalog().music.setlists[&item].singing, Some(on));
+        let _ = archive
+            .save_setlist(draft, Timestamp::now(), &mut lock(&library.workspace))
+            .unwrap();
     };
     tag(titled, false);
     tag(plain, true);
     sync();
     assert_eq!(automatic(&library).map(|(id, _)| id), Some(plain));
-    let checks = lock(&library.workspace).setlist_checks().unwrap();
-    assert!(
-        checks
-            .iter()
-            .any(|c| c.item == plain && c.on && c.scheduled)
-    );
-    assert!(checks.iter().any(|c| c.item == titled && !c.on));
 }

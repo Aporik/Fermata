@@ -1075,9 +1075,9 @@ export type LinkDto = { kind: "video"; video: string } | { kind: "channel"; chan
 
 export type LiveVerdict = "live" | "upcoming" | "ended" | "post_live" | "private" | "deleted" | "sign_in" | "limited" | "network" | "unreadable";
 
-/**  Where the person's check by hand stands. */
+/**  What a check by hand shows while the person follows it. See [`Check::manual_state`]. */
 export type Manual = 
-/**  None waits. */
+/**  None is asked for, and no round ended failing. */
 { state: "idle" } | 
 /**  One waits for its turn or runs. */
 { state: "waiting" } | 

@@ -68,7 +68,12 @@ fn edits_return_the_saved_user_work() {
 #[test]
 fn tags_never_hold_singing_which_the_setlist_sets() {
     let (_dir, library, item, _) = library();
-    let tags = vec!["live".into(), "Singing".into(), "ｓｉｎｇｉｎｇ".into()];
+    let tags = vec![
+        "live".into(),
+        "Singing".into(),
+        "ｓｉｎｇｉｎｇ".into(),
+        " singing\t".into(),
+    ];
     assert_eq!(set_tags(&library, item, tags).unwrap().tags, ["live"]);
     // One saved before the rule stays out of sight, and the next edit drops it.
     edit_user_work(&library, item, |work| {

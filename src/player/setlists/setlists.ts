@@ -89,7 +89,8 @@ export function createSetlists(options: {
   const [mode, setMode] = createSignal<Mode>("view");
   const [refreshing, setRefreshing] = createSignal(false);
   /** Changes with the item and when the page closes, so a check by hand stops being followed. */
-  let shownItem = 0;
+  let generation = 0;
+  let shownItem: ItemId | undefined;
   // What edits are made on, which a read right after a write would not see yet.
   let latest: View | undefined;
   let editing: Mode = "view";
@@ -112,8 +113,12 @@ export function createSetlists(options: {
     ({ item, clock }) => {
       let current = true;
       latest = undefined;
-      shownItem += 1;
-      setRefreshing(false);
+      // Another clock of the same item keeps following, and the check reads the list again.
+      if (item !== shownItem) {
+        shownItem = item;
+        generation += 1;
+        setRefreshing(false);
+      }
       setView(undefined);
       enter("view");
       options.source.view(item, clock).then(
@@ -135,7 +140,7 @@ export function createSetlists(options: {
   onCleanup(() => {
     if (editing === "edit") void apply({ kind: "done" });
     // A check by hand still on its way is no longer followed.
-    shownItem += 1;
+    generation += 1;
   });
 
   async function load() {
@@ -181,8 +186,8 @@ export function createSetlists(options: {
   async function refresh() {
     if (refreshing()) return;
     const item = options.item();
-    const asked = shownItem;
-    const followed = () => asked === shownItem;
+    const asked = generation;
+    const followed = () => asked === generation;
     setRefreshing(true);
     try {
       let state = await options.source.refresh(item);

@@ -49,8 +49,9 @@ pub struct CollectionDto {
 }
 
 /// The `singing` tag lives in the item's setlist record, so the person's own tags never hold it.
+/// Compared as saving cleans a tag, with control characters as spaces and trimmed.
 pub(crate) fn is_singing(tag: &str) -> bool {
-    fold(tag) == "singing"
+    fold(tag.replace(char::is_control, " ").trim()) == "singing"
 }
 
 impl From<&UserWork> for UserWorkDto {
