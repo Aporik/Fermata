@@ -1019,8 +1019,8 @@ export type RecordingEnd = "ended" | "post_live" | "private" | "deleted" |
 
 export type RecordingStateDto = 
 /**
- *  Waits for the stream to go live. `next` is the next probe (RFC 3339), or null while only
- *  a Live tab can tell. `said` is what the last probe said.
+ *  Waits for the stream to go live. `next` is the next probe (RFC 3339), or null while a
+ *  probe is due or only a Live tab can tell. `said` is what the last probe said.
  */
 { state: "waiting"; next: string | null; said: LiveVerdict | null } | { state: "recording"; 
 /**  When the recording started (RFC 3339). */
