@@ -34,6 +34,7 @@ pub enum Event {
     Notify(Notify),
     Recording(Recording),
     Promotion(Promotion),
+    Setlist(Setlist),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,6 +83,9 @@ pub enum Source {
     PostsTab,
     /// Signed-in read of a channel's Posts tab (when the channel has a members feed).
     PostsMembers,
+    /// A watch, comment, or reply page of a broadcast's setlist check, through the InnerTube
+    /// pacer.
+    Setlist,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -654,4 +658,53 @@ pub enum Promotion {
         outcome: StepOutcome,
         items: usize,
     },
+}
+
+/// How a setlist check ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SetlistOutcome {
+    Done,
+    Throttled,
+    Unavailable,
+    /// The item needs a sign-in that no one gave, or the session expired.
+    SignIn,
+    /// Signed in, and the account still cannot watch it.
+    NotEntitled,
+    Network,
+    /// A response was not what Fermata reads.
+    Parse,
+    Storage,
+    /// The item has no YouTube video.
+    Unsupported,
+    Interrupted,
+}
+
+/// One setlist check of a broadcast. Holds counts only, never comment text or continuations.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Setlist {
+    pub item: ItemId,
+    pub manual: bool,
+    /// The first collection, which may read extra comment pages.
+    pub first: bool,
+    pub start: Timestamp,
+    pub duration_ms: u64,
+    pub outcome: SetlistOutcome,
+    /// A high-confidence source was present.
+    pub high: bool,
+    pub requests: u32,
+    pub bytes: u64,
+    /// Comment pages read, extra pages included.
+    pub pages: u32,
+    pub extra_pages: u32,
+    /// An extra page held a high-confidence source or a comment with five song lines.
+    pub extra_found: bool,
+    pub reply_pages: u32,
+    /// Sources seen.
+    pub sources: usize,
+    pub signed_in: bool,
+    /// Attempts spent in the current round.
+    pub attempts: u32,
+    /// When the next check runs, as far as automation allows.
+    pub next: Option<Timestamp>,
 }

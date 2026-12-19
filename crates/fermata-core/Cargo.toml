@@ -55,6 +55,10 @@ name = "chat-check"
 path = "../../tools/chat-check/main.rs"
 
 [[example]]
+name = "setlist-check"
+path = "../../tools/setlist-check/main.rs"
+
+[[example]]
 name = "download-check"
 path = "../../tools/download-check/main.rs"
 

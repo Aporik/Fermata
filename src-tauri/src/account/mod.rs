@@ -17,8 +17,12 @@ use std::time::{Duration, SystemTime};
 
 use fermata_core::diagnostics::{App, Event};
 use fermata_core::queue;
-use fermata_core::youtube::account::{Answer, Innertube, Jar, MAX_FILE};
+use fermata_core::youtube::Backoff;
+use fermata_core::youtube::account::{
+    Account as SaveAccount, Answer, Innertube, Jar, MAX_FILE, Session,
+};
 use fermata_core::youtube::catalog::Http;
+use fermata_core::youtube::catalog::members::SignedIn;
 use serde::Serialize;
 use specta::Type;
 use tauri::ipc::Channel as Events;
@@ -101,6 +105,36 @@ impl queue::Account for Account {
 
     fn sign_in(&self) -> Option<u64> {
         self.owner.sign_in()
+    }
+}
+
+/// The account as live probes and setlist checks send with it, with the signed-in context's
+/// backoff.
+pub struct Signing {
+    account: Arc<Account>,
+    signed_in: Arc<SignedIn>,
+}
+
+impl Signing {
+    pub fn new(app: &AppHandle) -> Self {
+        Self {
+            account: app.state::<Arc<Account>>().inner().clone(),
+            signed_in: app.state::<Arc<SignedIn>>().inner().clone(),
+        }
+    }
+}
+
+impl SaveAccount for Signing {
+    fn session(&self) -> Option<Session> {
+        self.account.owner.session()
+    }
+
+    fn expired(&self, id: u64) -> bool {
+        self.account.owner.expired(id)
+    }
+
+    fn backoff(&self) -> &Mutex<Backoff> {
+        self.signed_in.backoff()
     }
 }
 
