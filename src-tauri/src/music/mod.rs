@@ -33,7 +33,6 @@ struct Manifest {
 
 const DAY: Duration = Duration::from_secs(86400);
 const RETRY: Duration = Duration::from_secs(60);
-const BACKOFF: Duration = Duration::from_secs(6 * 3600);
 const SCHEMA: u32 = 1;
 
 #[cfg_attr(test, expect(dead_code, reason = "only the app starts the worker"))]
@@ -48,7 +47,10 @@ pub fn start(music: PathBuf) {
             loop {
                 let (wait, failure) = match check(&folder, &key, &fetch) {
                     Ok(wait) => (wait, None),
-                    Err(error) => (RETRY, Some(failure_kind(error.as_ref()))),
+                    Err(error) => (
+                        asset::retry_delay(&folder, error.as_ref()),
+                        Some(failure_kind(error.as_ref())),
+                    ),
                 };
                 if let Some(reason) = failure
                     && failure != last
@@ -62,21 +64,25 @@ pub fn start(music: PathBuf) {
                     }));
                 }
                 last = failure;
-                // Recheck the wall clock after resume, even on systems whose timers pause.
-                let due = std::time::SystemTime::now() + wait;
-                while let Ok(left) = due.duration_since(std::time::SystemTime::now()) {
-                    if left > wait {
-                        break;
-                    }
-                    std::thread::park_timeout(left.min(RETRY));
-                }
+                sleep_until_retry(wait);
             }
         });
 }
 
+fn sleep_until_retry(wait: Duration) {
+    // Recheck the wall clock after resume, even on systems whose timers pause.
+    let due = std::time::SystemTime::now() + wait;
+    while let Ok(left) = due.duration_since(std::time::SystemTime::now()) {
+        if left > wait {
+            break;
+        }
+        std::thread::park_timeout(left.min(RETRY));
+    }
+}
+
 // Errors may include a local path or a signed download URL. Log only the category.
 fn failure_kind(error: &(dyn std::error::Error + 'static)) -> &'static str {
-    if error.is::<ureq::Error>() {
+    if error.is::<ureq::Error>() || error.is::<asset::RateLimit>() {
         "network"
     } else if error.is::<ed25519_dalek::SignatureError>() {
         "signature"
@@ -109,28 +115,27 @@ fn check(
     let _lock = asset::writer(folder)?;
     let current = active(folder)?.filter(|&v| database(folder, v).is_file());
     collect(folder, current);
-    if let Some(wait) = asset::wait(folder, current.is_some()) {
-        return Ok(wait);
-    }
-    let response = asset::request(folder, current.is_some(), fetch("songdb.json"))?;
-    let manifest: Manifest = asset::verify(response, key)?;
-    if manifest.kind != "songdb"
-        || manifest.schema != SCHEMA
-        || manifest.dump <= 0
-        || manifest.version / 100 != manifest.dump
-        || manifest.version % 100 <= 0
-        || manifest.name != format!("songdb-{}.sqlite.zst", manifest.version)
-        || !(1..=256_000_000).contains(&manifest.compressed.size)
-        || !(1..=512_000_000).contains(&manifest.expanded.size)
-    {
-        return Err("unsupported song database manifest".into());
-    }
-    if current.is_some_and(|version| version >= manifest.version) {
-        return Ok(DAY);
-    }
-    install(folder, &manifest, fetch(&manifest.name)?)?;
-    collect(folder, Some(manifest.version));
-    Ok(DAY)
+    asset::attempt(folder, current.is_some(), || {
+        let response = fetch("songdb.json")?;
+        let manifest: Manifest = asset::verify(response, key)?;
+        if manifest.kind != "songdb"
+            || manifest.schema != SCHEMA
+            || manifest.dump <= 0
+            || manifest.version / 100 != manifest.dump
+            || manifest.version % 100 <= 0
+            || manifest.name != format!("songdb-{}.sqlite.zst", manifest.version)
+            || !(1..=256_000_000).contains(&manifest.compressed.size)
+            || !(1..=512_000_000).contains(&manifest.expanded.size)
+        {
+            return Err("unsupported song database manifest".into());
+        }
+        if current.is_some_and(|version| version >= manifest.version) {
+            return Ok(());
+        }
+        install(folder, &manifest, fetch(&manifest.name)?)?;
+        collect(folder, Some(manifest.version));
+        Ok(())
+    })
 }
 
 fn install(folder: &Path, manifest: &Manifest, input: impl Read) -> Result<()> {

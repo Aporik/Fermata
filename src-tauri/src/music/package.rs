@@ -7,6 +7,7 @@ use serde::Deserialize;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 const FILES: [&str; 6] = [
     "onnxruntime.dll",
@@ -88,7 +89,7 @@ fn check_runtime(m: &Manifest) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn refresh(folder: &Path) -> Result<()> {
+pub(super) fn refresh(folder: &Path) -> Result<Duration> {
     update(folder, &asset::pinned_key(), asset::github(), |path, m| {
         check_runtime(m)?;
         Detector::validate(path)
@@ -133,58 +134,59 @@ fn update(
     key: &VerifyingKey,
     fetch: impl Fn(&str) -> Result<Box<dyn Read>>,
     validate: impl Fn(&Path, &Manifest) -> Result<()>,
-) -> Result<()> {
+) -> Result<Duration> {
     let _lock = asset::writer(folder)?;
     let active = active(folder)?;
     collect(folder, active)?;
     let current = installed(folder, key).ok().map(|(_, m)| m.version);
-    if asset::wait(folder, current.is_some()).is_some() {
-        return Ok(());
-    }
-    let mut envelope = Vec::new();
-    asset::request(folder, current.is_some(), fetch(MANIFEST))?
-        .take(asset::LIMIT + 1)
-        .read_to_end(&mut envelope)?;
-    let m = manifest(envelope.as_slice(), key)?;
-    if current.is_some_and(|v| v >= m.version) {
-        return Ok(());
-    }
-
-    let staging = tempfile::Builder::new()
-        .prefix("detector.part-")
-        .tempdir_in(folder)?;
-    let bundle = staging.path().join("bundle");
-    asset::stage(fetch(&m.name)?, &m.compressed, &m.expanded, &bundle)?;
-    let mut payload = File::open(&bundle)?;
-    for member in &m.files {
-        let mut dest = File::create(staging.path().join(&member.name))?;
-        asset::checked_copy(
-            (&mut payload).take(member.content.size),
-            &mut dest,
-            &member.content,
-        )?;
-        dest.sync_all()?;
-    }
-    drop(payload);
-    fs::remove_file(bundle)?;
-    fs::write(staging.path().join(MANIFEST), envelope)?;
-    // The pointer names an installation, not a model. Even a same-version repair needs
-    // a fresh directory because Windows can keep the previous DLL mapped until exit.
-    let mut slot = active.unwrap_or_default();
-    let target = loop {
-        slot = slot.checked_add(1).ok_or("invalid detector slot")?;
-        let path = folder.join(format!("package-{slot}"));
-        if !path.try_exists()? {
-            break std::path::absolute(path)?;
+    asset::attempt(folder, current.is_some(), || {
+        let mut envelope = Vec::new();
+        fetch(MANIFEST)?
+            .take(asset::LIMIT + 1)
+            .read_to_end(&mut envelope)
+            .map_err(ureq::Error::Io)?;
+        let m = manifest(envelope.as_slice(), key)?;
+        if current.is_some_and(|v| v >= m.version) {
+            return Ok(());
         }
-    };
-    fs::rename(staging.path(), &target)?;
-    if let Err(error) = validate(&target, &m).and_then(|()| Ok(asset::activate(folder, slot)?)) {
-        discard(&target);
-        return Err(error);
-    }
-    collect(folder, Some(slot))?;
-    Ok(())
+
+        let staging = tempfile::Builder::new()
+            .prefix("detector.part-")
+            .tempdir_in(folder)?;
+        let bundle = staging.path().join("bundle");
+        asset::stage(fetch(&m.name)?, &m.compressed, &m.expanded, &bundle)?;
+        let mut payload = File::open(&bundle)?;
+        for member in &m.files {
+            let mut dest = File::create(staging.path().join(&member.name))?;
+            asset::checked_copy(
+                (&mut payload).take(member.content.size),
+                &mut dest,
+                &member.content,
+            )?;
+            dest.sync_all()?;
+        }
+        drop(payload);
+        fs::remove_file(bundle)?;
+        fs::write(staging.path().join(MANIFEST), envelope)?;
+        // The pointer names an installation, not a model. Even a same-version repair needs
+        // a fresh directory because Windows can keep the previous DLL mapped until exit.
+        let mut slot = active.unwrap_or_default();
+        let target = loop {
+            slot = slot.checked_add(1).ok_or("invalid detector slot")?;
+            let path = folder.join(format!("package-{slot}"));
+            if !path.try_exists()? {
+                break std::path::absolute(path)?;
+            }
+        };
+        fs::rename(staging.path(), &target)?;
+        if let Err(error) = validate(&target, &m).and_then(|()| Ok(asset::activate(folder, slot)?))
+        {
+            discard(&target);
+            return Err(error);
+        }
+        collect(folder, Some(slot))?;
+        Ok(())
+    })
 }
 
 #[cfg(test)]
@@ -195,6 +197,34 @@ mod tests {
     use rsa::sha2::{Digest, Sha256};
     use serde_json::json;
     use std::io::Cursor;
+
+    #[test]
+    fn detector_retries_http_errors_across_restarts() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path();
+        let key = asset::pinned_key();
+        let fail = || {
+            update(
+                folder,
+                &key,
+                |_| Err(ureq::Error::StatusCode(503).into()),
+                |_, _| unreachable!(),
+            )
+        };
+        assert!(fail().is_err());
+        assert!(asset::wait(folder, false).unwrap() <= super::super::RETRY);
+        update(
+            folder,
+            &key,
+            |_| panic!("retried early"),
+            |_, _| unreachable!(),
+        )
+        .unwrap();
+        super::super::tests::due(folder);
+        assert!(fail().is_err());
+        assert!((295..=300).contains(&asset::wait(folder, false).unwrap().as_secs()));
+    }
+
     #[test]
     fn tampering_and_failed_replacement_never_select_unverified_files() {
         let dir = tempfile::tempdir().unwrap();
