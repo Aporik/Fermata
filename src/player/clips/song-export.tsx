@@ -33,7 +33,7 @@ const modes = [
 export function SongExportDialog(props: {
   /** The performance to write, while the dialog is open. */
   song: Performance | undefined;
-  /** Seconds of the bar. */
+  /** Seconds of the bar, or `Infinity` while unknown. */
   duration: number;
   position: () => number;
   /** The item has a picture. */

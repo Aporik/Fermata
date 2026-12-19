@@ -45,6 +45,12 @@ export function previousStart(tracks: Track[], seconds: number): number | undefi
   return tracks.findLast((track) => track.start < from - SLACK)?.start ?? playing?.start;
 }
 
-export function sameRow(a: RowKey | null | undefined, b: RowKey | null | undefined) {
-  return a != null && b != null && JSON.stringify(a) === JSON.stringify(b);
+/** A row's key as text, to compare and key rows by. */
+export function rowKey(key: RowKey): string {
+  switch (key.kind) {
+    case "line":
+      return `line:${key.snapshot}:${key.line}`;
+    case "authored":
+      return `authored:${key.id}`;
+  }
 }

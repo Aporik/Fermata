@@ -31,8 +31,6 @@ pub struct View {
     pub shown: Option<Choice>,
     /// The shown candidate's rows by start, removed ones included.
     pub rows: Vec<Row>,
-    /// Empty here. The app fills them in, as only it knows what the player plays.
-    pub tracks: Vec<super::tracks::Track>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -379,7 +377,6 @@ pub fn view(
         candidates,
         shown,
         rows,
-        tracks: Vec::new(),
     })
 }
 

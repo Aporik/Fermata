@@ -10,7 +10,7 @@ export function Moments(props: { children: JSX.Element }) {
 
 /** A line of a setlist that moves the player to its time, when it has one there. */
 export function Moment(props: {
-  /** Seconds on the item's clock. */
+  /** Seconds on the player's bar. */
   at: number | undefined;
   dim?: boolean;
   /** The line plays now, and the list keeps it in view. */

@@ -9,7 +9,7 @@ import { focusNext } from "./focus-next";
 import { Moment, Moments, Songs } from "./moment";
 import { SetlistEditor } from "./setlist-editor";
 import { SetlistSources } from "./setlist-sources";
-import { playingAt, sameRow, type Track } from "../tracks";
+import { playingAt, rowKey, type Track } from "../tracks";
 import { placed, songText, unlinked, type Playback, type Row, type Setlists } from "./setlists";
 import styles from "./setlist-tab.module.css";
 
@@ -80,18 +80,29 @@ function Lines(props: {
 }) {
   const [bar, setBar] = createSignal<HTMLElement>();
   const rows = () => props.setlists.rows().filter((row) => !row.removed);
-  const current = createMemo(() => playingAt(props.songs.tracks, props.playback.position())?.row);
-  const trackOf = (row: Row) => props.songs.tracks.find((track) => sameRow(track.row, row.key));
+  const current = createMemo(() => {
+    const row = playingAt(props.songs.tracks, props.playback.position())?.row;
+    return row ? rowKey(row) : undefined;
+  });
+  const byRow = createMemo(() => {
+    const tracks = new Map<string, Track>();
+    for (const track of props.songs.tracks) {
+      const key = track.row && rowKey(track.row);
+      if (key && !tracks.has(key)) tracks.set(key, track);
+    }
+    return tracks;
+  });
+  const trackOf = (row: Row) => byRow().get(rowKey(row.key));
 
   return (
     <>
       <Moments>
-        <For each={rows()} keyed={(row) => JSON.stringify(row.key)}>
+        <For each={rows()} keyed={(row) => rowKey(row.key)}>
           {(row) => (
             <Moment
-              at={row().start?.at ?? undefined}
-              dim={row().nonSong || !placed(row())}
-              current={sameRow(current(), row().key)}
+              at={row().start?.at ?? trackOf(row())?.start}
+              dim={row().nonSong || (!placed(row()) && !trackOf(row()))}
+              current={current() === rowKey(row().key)}
               playing={props.songs.playing}
               onSeek={props.playback.seek}
               menu={

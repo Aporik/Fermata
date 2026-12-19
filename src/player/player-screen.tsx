@@ -415,25 +415,25 @@ export function PlayerScreen(props: {
                 </SidePanel>
               </div>
             </div>
+            <SongExportDialog
+              song={extracting()}
+              duration={duration() > 0 ? duration() : Infinity}
+              position={position}
+              video={playable().video}
+              onClose={() => setExtracting(undefined)}
+              onExport={(range, mode) =>
+                void exportTo({
+                  source: props.source,
+                  item: props.item,
+                  target: { kind: "song", id: crypto.randomUUID(), ...range },
+                  name: range.title,
+                  mode,
+                })
+              }
+            />
           </Loading>
         </Errored>
       </div>
-      <SongExportDialog
-        song={extracting()}
-        duration={duration()}
-        position={position}
-        video={playable().video}
-        onClose={() => setExtracting(undefined)}
-        onExport={(range, mode) =>
-          void exportTo({
-            source: props.source,
-            item: props.item,
-            target: { kind: "song", id: crypto.randomUUID(), ...range },
-            name: range.title,
-            mode,
-          })
-        }
-      />
       <RenameDialog
         label="클립 이름"
         name={work.renaming()?.name}

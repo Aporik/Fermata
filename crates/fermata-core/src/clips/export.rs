@@ -85,6 +85,7 @@ pub struct Export<'a> {
     pub folder: &'a Path,
     /// The file name without its extension, as [`files::stem`] makes it.
     pub name: &'a str,
+    /// Tags of the file, such as `title`, which replace the source's.
     pub metadata: &'a [(&'a str, &'a str)],
 }
 
@@ -273,6 +274,7 @@ fn sound(
         let _ = write!(filters, "{labels}concat=n={}:v=0:a=1[a]", parts.len());
         command
             .args(["-filter_complex", &filters, "-map", "[a]"])
+            .args(["-map_metadata", "-1", "-map_chapters", "-1"])
             .args(["-c:a", "aac", "-b:a", SOUND_RATE])
             .args(["-movflags", "+faststart", "-f", "mp4"]);
         tags(&mut command, metadata);
@@ -365,14 +367,15 @@ fn piece_name(n: usize) -> String {
     format!("{n:03}.mkv")
 }
 
-/// One ffmpeg run that decodes every part, cut at the frame, and encodes the whole as H.264 and
-/// AAC at the first picture's size and rate.
+/// Sets the file's tags, after anything copied from the source.
 fn tags(command: &mut Command, metadata: &[(&str, &str)]) {
     for (key, value) in metadata {
         command.arg("-metadata").arg(format!("{key}={value}"));
     }
 }
 
+/// One ffmpeg run that decodes every part, cut at the frame, and encodes the whole as H.264 and
+/// AAC at the first picture's size and rate.
 fn exact(
     tool: &MediaTool,
     parts: &[Part<'_>],

@@ -9,11 +9,13 @@ use fermata_core::archive::music::{SongKind, SongLink, UserSong, UserSongId};
 use fermata_core::archive::{self, ItemId, Provider};
 use fermata_core::index::{AudioInput, Workspace};
 use fermata_core::library::{self, SongResults};
-use fermata_core::music::tracks::{self, Analyzed, Bar, Piece};
+use fermata_core::music::tracks::{self, Analyzed, Bar, Piece, Track};
 use fermata_core::music::{
     self, Cache, Cached, Catalog, Edit, EditError, Installed, Layers, UserSongs, View,
 };
 use jiff::Timestamp;
+use serde::Serialize;
+use specta::Type;
 use tauri::State;
 
 use crate::media::{Library, Opened, blocking, lock};
@@ -87,6 +89,15 @@ fn error(error: impl ToString) -> String {
     error.to_string()
 }
 
+/// The setlist an item shows, and the songs on the bar its watch page plays.
+#[derive(Debug, PartialEq, Serialize, Type)]
+pub struct SetlistView {
+    #[serde(flatten)]
+    view: View,
+    /// By the shown list where it places songs, else by spans of singing.
+    tracks: Vec<Track>,
+}
+
 /// Saved audio results of the item, in order of trust: the representative, the other versions,
 /// then the online video at its listed length.
 fn audio(
@@ -116,24 +127,21 @@ fn audio(
 }
 
 /// What the player plays of the item, as [`crate::media`] gives it to the watch page.
-pub(crate) fn bar(library: &Library, record: &archive::Item, folder: &Path) -> Option<Bar> {
+fn bar(library: &Library, record: &archive::Item, folder: &Path) -> Option<Bar> {
     let mut bar = match crate::promotion::program(library, record, folder) {
         Some(program) => Bar {
             clock_end: program.clock_end,
             pieces: (program.pieces.iter())
-                .map(|piece| match &piece.sound {
-                    Some(sound) => Piece {
+                .map(|piece| {
+                    // What is heard there, which is the sound's version where one plays apart.
+                    let (version, at) = (piece.sound.as_ref())
+                        .map_or((piece.version, piece.at), |sound| (sound.version, sound.at));
+                    Piece {
                         start: piece.start,
                         end: piece.end,
-                        version: sound.version,
-                        at: sound.at,
-                    },
-                    None => Piece {
-                        start: piece.start,
-                        end: piece.end,
-                        version: piece.version,
-                        at: piece.at,
-                    },
+                        version,
+                        at,
+                    }
                 })
                 .collect(),
             remote: None,
@@ -141,7 +149,7 @@ pub(crate) fn bar(library: &Library, record: &archive::Item, folder: &Path) -> O
         None => {
             let representative = record.representative()?;
             let length = crate::promotion::length(library, folder, representative)?;
-            Bar::alone(record, length)?
+            Bar::alone(representative.id, length)
         }
     };
     bar.remote = music::remote_version(record)
@@ -149,7 +157,7 @@ pub(crate) fn bar(library: &Library, record: &archive::Item, folder: &Path) -> O
     Some(bar)
 }
 
-fn view_of(library: &Library, db: &SongDb, item: ItemId) -> Result<View, String> {
+fn view_of(library: &Library, db: &SongDb, item: ItemId) -> Result<SetlistView, String> {
     let (mut view, songs, record, folder) = {
         let archive = lock(&library.archive);
         let catalog = archive.catalog();
@@ -169,11 +177,13 @@ fn view_of(library: &Library, db: &SongDb, item: ItemId) -> Result<View, String>
             archive.root().join(&entry.folder),
         )
     };
-    if let Some(bar) = bar(library, &record, &folder) {
-        let audio = audio(&lock(&library.workspace), &record)?;
-        view.tracks =
-            tracks::tracks(&record, &view.rows, &audio, &bar, &songs.layers()).map_err(error)?;
-    }
+    let tracks = match bar(library, &record, &folder) {
+        Some(bar) => {
+            let audio = audio(&lock(&library.workspace), &record)?;
+            tracks::tracks(&record, &view.rows, &audio, &bar, &songs.layers()).map_err(error)?
+        }
+        None => Vec::new(),
+    };
     // The marks are a nicety. A failed refresh leaves them out.
     let firsts = refresh(&mut lock(&library.workspace), &songs)
         .and_then(|workspace| workspace.first_performances(item));
@@ -185,7 +195,7 @@ fn view_of(library: &Library, db: &SongDb, item: ItemId) -> Result<View, String>
         }
         Err(error) => eprintln!("setlists: {error}"),
     }
-    Ok(view)
+    Ok(SetlistView { view, tracks })
 }
 
 fn refresh<'a>(
@@ -202,7 +212,7 @@ fn edit(
     item: ItemId,
     revision: u32,
     edit: Edit,
-) -> Result<View, String> {
+) -> Result<SetlistView, String> {
     {
         let mut archive = lock(&library.archive);
         let catalog = archive.catalog();
@@ -263,14 +273,14 @@ fn search(library: &Library, db: &SongDb, text: &str) -> Result<SongResults, Str
     library::search_songs(&workspace, text).map_err(error)
 }
 
-/// The item's setlist: its candidates, the one shown and its rows.
+/// The item's setlist: its candidates, the one shown, its rows and the songs on its bar.
 #[tauri::command]
 #[specta::specta]
 pub async fn item_setlist(
     item: ItemId,
     opened: State<'_, Opened>,
     db: State<'_, Arc<SongDb>>,
-) -> Result<View, String> {
+) -> Result<SetlistView, String> {
     let db = Arc::clone(&db);
     blocking(opened, move |library| view_of(&library, &db, item)).await
 }
@@ -285,7 +295,7 @@ pub async fn edit_setlist(
     change: Edit,
     opened: State<'_, Opened>,
     db: State<'_, Arc<SongDb>>,
-) -> Result<View, String> {
+) -> Result<SetlistView, String> {
     let db = Arc::clone(&db);
     blocking(opened, move |library| {
         edit(&library, &db, item, revision, change)

@@ -273,15 +273,13 @@ export function Player(props: {
             }}
             onPointerLeave={() => setHoverAt(undefined)}
           >
-            <Show when={duration() > 0 ? hoverAt() : undefined}>
-              {(part) => (
-                <div class={styles.hover} style={{ "--at": part() }} aria-hidden="true">
-                  <Show when={playingAt(props.tracks ?? [], part() * duration())}>
-                    {(track) => <span class={styles.hoverSong}>{track().title}</span>}
-                  </Show>
-                  <span class={styles.hoverTime}>{formatClock(part() * duration())}</span>
-                </div>
-              )}
+            <Show when={duration() > 0 && hoverAt() !== undefined}>
+              <div class={styles.hover} style={{ "--at": hoverAt() }} aria-hidden="true">
+                <Show when={playingAt(props.tracks ?? [], (hoverAt() ?? 0) * duration())}>
+                  {(track) => <span class={styles.hoverSong}>{track().title}</span>}
+                </Show>
+                <span class={styles.hoverTime}>{formatClock((hoverAt() ?? 0) * duration())}</span>
+              </div>
             </Show>
             <Show when={sources().length > 0}>
               <div class={styles.sources} aria-hidden="true">

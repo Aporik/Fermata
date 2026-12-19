@@ -102,13 +102,13 @@ export const commands = {
 	singingInputs: (item: ItemId) => __TAURI_INVOKE<SingingInput[]>("singing_inputs", { item }),
 	automaticDetection: () => __TAURI_INVOKE<boolean>("automatic_detection"),
 	setAutomaticDetection: (on: boolean) => __TAURI_INVOKE<null>("set_automatic_detection", { on }),
-	/**  The item's setlist: its candidates, the one shown and its rows. */
-	itemSetlist: (item: ItemId) => __TAURI_INVOKE<View_Serialize>("item_setlist", { item }),
+	/**  The item's setlist: its candidates, the one shown, its rows and the songs on its bar. */
+	itemSetlist: (item: ItemId) => __TAURI_INVOKE<SetlistView_Serialize>("item_setlist", { item }),
 	/**
 	 *  Applies one edit made on `revision` and returns the setlist as saved. Fails with `changed`
 	 *  when the setlist changed meanwhile.
 	 */
-	editSetlist: (item: ItemId, revision: number, change: Edit_Deserialize) => __TAURI_INVOKE<View_Serialize>("edit_setlist", { item, revision, change }),
+	editSetlist: (item: ItemId, revision: number, change: Edit_Deserialize) => __TAURI_INVOKE<SetlistView_Serialize>("edit_setlist", { item, revision, change }),
 	/**  Up to eight local songs whose titles start like `query`. */
 	suggestSongs: (query: string) => __TAURI_INVOKE<SongLink_Serialize[]>("suggest_songs", { query }),
 	/**  Saves a song the person names, and returns its link. */
@@ -1293,6 +1293,21 @@ export type SegmentDto = {
 	end: number | null,
 };
 
+/**  The setlist an item shows, and the songs on the bar its watch page plays. */
+export type SetlistView = SetlistView_Serialize | SetlistView_Deserialize;
+
+/**  The setlist an item shows, and the songs on the bar its watch page plays. */
+export type SetlistView_Deserialize = {
+	/**  By the shown list where it places songs, else by spans of singing. */
+	tracks: Track[],
+} & View_Deserialize;
+
+/**  The setlist an item shows, and the songs on the bar its watch page plays. */
+export type SetlistView_Serialize = {
+	/**  By the shown list where it places songs, else by spans of singing. */
+	tracks: Track[],
+} & View_Serialize;
+
 /**  A file that belongs to a media file because it shares the media file's stem. */
 export type Sidecar = {
 	path: string,
@@ -1527,8 +1542,6 @@ export type View_Deserialize = {
 	shown: Choice | null,
 	/**  The shown candidate's rows by start, removed ones included. */
 	rows: Row_Deserialize[],
-	/**  Empty here. The app fills them in, as only it knows what the player plays. */
-	tracks: Track[],
 };
 
 export type View_Serialize = {
@@ -1541,8 +1554,6 @@ export type View_Serialize = {
 	shown: Choice | null,
 	/**  The shown candidate's rows by start, removed ones included. */
 	rows: Row_Serialize[],
-	/**  Empty here. The app fills them in, as only it knows what the player plays. */
-	tracks: Track[],
 };
 
 /**  A channel the account can act as. Its name is shown only in the account screen. */

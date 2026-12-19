@@ -66,18 +66,17 @@ pub struct Bar {
 
 impl Bar {
     /// A representative that plays alone on its own time, `length` seconds long.
-    pub fn alone(item: &Item, length: f64) -> Option<Self> {
-        let representative = item.representative()?;
-        Some(Self {
+    pub fn alone(representative: VersionId, length: f64) -> Self {
+        Self {
             clock_end: length,
             pieces: vec![Piece {
                 start: 0.0,
                 end: length,
-                version: representative.id,
+                version: representative,
                 at: 0.0,
             }],
             remote: None,
-        })
+        }
     }
 }
 
@@ -90,6 +89,9 @@ struct Section {
     bar: f64,
     /// Where each version plays, in the clock's seconds.
     plays: Vec<(f64, f64, VersionId)>,
+    /// Seconds of versions that play past the clock's end, which the player does not place on
+    /// it whatever their maps say.
+    unplaced: Vec<(VersionId, Range)>,
 }
 
 /// One track per timed song row, else one per span of singing. `audio` comes in order of trust,
@@ -149,7 +151,8 @@ pub fn tracks(
     Ok(tracks)
 }
 
-/// The item's clock, then each piece past its end on its version's own time.
+/// The item's clock, then what plays past its end, each piece on its version's own time. A
+/// piece that runs on across the clock's end splits there.
 fn sections(bar: &Bar) -> Vec<Section> {
     let mut clock = Section {
         clock: Timebase::Item,
@@ -157,20 +160,32 @@ fn sections(bar: &Bar) -> Vec<Section> {
         until: bar.clock_end,
         bar: 0.0,
         plays: Vec::new(),
+        unplaced: Vec::new(),
     };
     let mut rest = Vec::new();
     for piece in &bar.pieces {
         if piece.start < bar.clock_end {
             let end = piece.end.min(bar.clock_end);
             clock.plays.push((piece.start, end, piece.version));
-        } else {
+        }
+        if piece.end > bar.clock_end {
+            let start = piece.start.max(bar.clock_end);
+            let from = piece.at + start - piece.start;
             let until = piece.at + piece.end - piece.start;
+            clock.unplaced.push((
+                piece.version,
+                Range {
+                    start: from,
+                    end: until,
+                },
+            ));
             rest.push(Section {
                 clock: Timebase::Version(piece.version),
-                from: piece.at,
+                from,
                 until,
-                bar: piece.start,
-                plays: vec![(piece.at, until, piece.version)],
+                bar: start,
+                plays: vec![(from, until, piece.version)],
+                unplaced: Vec::new(),
             });
         }
     }
@@ -188,10 +203,13 @@ impl Section {
     /// Seconds on this clock at `time`. A written end is exclusive, so it maps from the span it
     /// closes, which differs from the next one's start at a cut.
     fn place(&self, item: &Item, time: SetlistTime, end: bool) -> Option<f64> {
+        let seconds = time.seconds;
         if time.clock == self.clock {
-            return Some(time.seconds);
+            return Some(seconds);
         }
         let version = match (self.clock, time.clock) {
+            // The watch panel writes seconds of the bar, which past the clock's end play this.
+            (Timebase::Version(_), Timebase::Item) => return Some(self.from + seconds - self.bar),
             (Timebase::Item, Timebase::Version(id)) => {
                 item.versions().iter().find(|v| v.id == id)?
             }
@@ -204,13 +222,24 @@ impl Section {
             }
             _ => return None,
         };
-        let seconds = time.seconds;
+        let unplaced = (self.unplaced.iter()).any(|(id, range)| {
+            *id == version.id
+                && if end {
+                    range.start < seconds && seconds <= range.end
+                } else {
+                    range.start <= seconds && seconds < range.end
+                }
+        });
+        if unplaced {
+            return None;
+        }
         match item.clock_map(version) {
             Clock::Mapped(map) if end => (map.iter())
                 .filter(|span| !span.estimated)
                 .find(|span| span.at < seconds && seconds <= span.at + span.length)
                 .map(|span| span.broadcast + seconds - span.at),
-            map => map.to_item(seconds),
+            // Like the list, a time before the item's start places at its start.
+            map => map.to_item(seconds).map(|at| at.max(0.0)),
         }
     }
 
@@ -310,10 +339,22 @@ impl Section {
             },
             _ => Vec::new(),
         };
+        let unplaced: Vec<Range> = (self.unplaced.iter())
+            .filter(|(id, _)| *id == version.id)
+            .map(|(_, range)| range.clone())
+            .collect();
         (spans.into_iter())
-            .filter_map(|span| {
-                let length = span.length.min(duration - span.at);
-                (length > 0.0).then_some(Span { length, ..span })
+            .flat_map(|span| {
+                let own = Range {
+                    start: span.at,
+                    end: (span.at + span.length).min(duration),
+                };
+                subtract(own, &unplaced).into_iter().map(move |part| Span {
+                    at: part.start,
+                    broadcast: span.broadcast + part.start - span.at,
+                    length: part.end - part.start,
+                    estimated: false,
+                })
             })
             .collect()
     }

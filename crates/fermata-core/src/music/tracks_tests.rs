@@ -102,7 +102,7 @@ fn heard(duration: f64, spans: &[(f64, f64)]) -> Analysis {
 }
 
 fn alone(item: &Item, length: f64) -> Bar {
-    Bar::alone(item, length).unwrap()
+    Bar::alone(item.representative().unwrap().id, length)
 }
 
 fn derive(item: &Item, rows: &[Row], audio: &[(Analyzed, Analysis)], bar: &Bar) -> Vec<Track> {
@@ -637,4 +637,110 @@ fn a_link_the_person_chose_ends_by_its_recording_else_its_work() {
         [("Sora", 100.0, 315.0, true), ("Sora", 1000.0, 1215.0, true)]
     );
     drop(installed);
+}
+
+#[test]
+fn a_piece_that_runs_on_past_the_clock_splits_at_its_end() {
+    let recording = new_id::<String>();
+    let vod = new_id::<String>();
+    // The VOD outlasts the recording it was compared with, so its tail is only estimated.
+    let item = item(
+        json!([
+            {
+                "id": recording, "kind": "video", "origin": "recording",
+                "map": [{ "at": 0.0, "broadcast": 0.0, "length": 1800.0 }],
+            },
+            {
+                "id": vod, "kind": "video", "origin": "vod",
+                "map": [
+                    { "at": 0.0, "broadcast": 0.0, "length": 1800.0 },
+                    { "at": 1800.0, "broadcast": 1800.0, "length": 600.0, "estimated": true },
+                ],
+            },
+        ]),
+        &vod,
+        true,
+    );
+    let vod: VersionId = vod.parse().unwrap();
+    // The player merged the placed stretch and the tail that follows it into one piece.
+    let bar = Bar {
+        clock_end: 1800.0,
+        pieces: vec![piece(0.0, 2400.0, vod, 0.0)],
+        remote: Some(2400.0),
+    };
+    let rows = [
+        row(1, "Sora", Some(at(Timebase::RemoteVod, 100.0))),
+        row(2, "Ame", Some(at(Timebase::RemoteVod, 2000.0))),
+    ];
+    let audio = [(Analyzed::Version(vod), heard(2400.0, &[(1990.0, 2200.0)]))];
+    assert_eq!(
+        shape(&derive(&item, &rows, &audio, &bar)),
+        [("Sora", 100.0, 460.0, true), ("Ame", 1990.0, 2200.0, false)]
+    );
+}
+
+#[test]
+fn a_map_the_player_does_not_trust_places_nothing_on_the_clock() {
+    let recording = new_id::<String>();
+    let vod = new_id::<String>();
+    // An uncertain comparison left the VOD a map, but the player plays it after the clock.
+    let item = item(
+        json!([
+            {
+                "id": recording, "kind": "video", "origin": "recording",
+                "map": [{ "at": 0.0, "broadcast": 0.0, "length": 3600.0 }],
+            },
+            {
+                "id": vod, "kind": "video", "origin": "vod",
+                "map": [{ "at": 0.0, "broadcast": 30.0, "length": 3500.0 }],
+            },
+        ]),
+        &recording,
+        true,
+    );
+    let (recording, vod): (VersionId, VersionId) =
+        (recording.parse().unwrap(), vod.parse().unwrap());
+    let bar = Bar {
+        clock_end: 3600.0,
+        pieces: vec![
+            piece(0.0, 3600.0, recording, 0.0),
+            piece(3600.0, 7100.0, vod, 0.0),
+        ],
+        remote: Some(3500.0),
+    };
+    let rows = [row(1, "Sora", Some(at(Timebase::RemoteVod, 100.0)))];
+    let audio = [(Analyzed::Version(vod), heard(3500.0, &[(95.0, 300.0)]))];
+    assert_eq!(
+        shape(&derive(&item, &rows, &audio, &bar)),
+        [("Sora", 3695.0, 3900.0, false)]
+    );
+}
+
+#[test]
+fn times_written_on_the_bar_past_the_clock_play_there() {
+    let recording = new_id::<String>();
+    // A recording placed only by the wall clock leaves the clock empty.
+    let item = item(
+        json!([{
+            "id": recording, "kind": "video", "origin": "recording",
+            "map": [{ "at": 0.0, "broadcast": 0.0, "length": 3600.0, "estimated": true }],
+        }]),
+        &recording,
+        true,
+    );
+    let recording: VersionId = recording.parse().unwrap();
+    let bar = Bar {
+        clock_end: 0.0,
+        pieces: vec![piece(0.0, 3600.0, recording, 0.0)],
+        remote: None,
+    };
+    let rows = [song(1, "Sora", 100.0), song(2, "Ame", 500.0)];
+    let audio = [(
+        Analyzed::Version(recording),
+        heard(3600.0, &[(95.0, 400.0)]),
+    )];
+    assert_eq!(
+        shape(&derive(&item, &rows, &audio, &bar)),
+        [("Sora", 95.0, 400.0, false), ("Ame", 500.0, 860.0, true)]
+    );
 }
