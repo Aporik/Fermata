@@ -97,6 +97,13 @@ const FIELDS: &[&str] = &[
     "kept",
     "discarded",
     "excerpts",
+    // setlist
+    "high",
+    "pages",
+    "extra_pages",
+    "extra_found",
+    "reply_pages",
+    "sources",
 ];
 
 /// Parts of names that would hold a secret or name the account.
@@ -331,6 +338,25 @@ fn samples() -> Vec<Event> {
             outcome: StepOutcome::Done,
             items: 1,
         }),
+        Event::Setlist(Setlist {
+            item: id(2),
+            manual: false,
+            first: true,
+            start: at("02T00:10:00"),
+            duration_ms: 95_000,
+            outcome: SetlistOutcome::Done,
+            high: false,
+            requests: 4,
+            bytes: 900_000,
+            pages: 2,
+            extra_pages: 1,
+            extra_found: true,
+            reply_pages: 1,
+            sources: 2,
+            signed_in: false,
+            attempts: 0,
+            next: Some(at("02T00:30:00")),
+        }),
     ]
 }
 
@@ -388,6 +414,7 @@ fn shape(event: &Event) -> &'static str {
             Promotion::Settle { .. } => "promotion.settle",
             Promotion::Trash { .. } => "promotion.trash",
         },
+        Event::Setlist(_) => "setlist",
     }
 }
 

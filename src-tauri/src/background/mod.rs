@@ -1,14 +1,15 @@
 //! Polling and the job queue, which keep running while an Archive is open.
 //!
 //! One thread steps the [`Monitor`] while automation is on, which also lets channel rules queue
-//! new items. Another runs queued jobs one at a time whether automation is on or not. Both share
-//! the anonymous InnerTube context's backoff with the [`Recorder`]'s probes, and the monitor
-//! shares the InnerTube pacer with them. The monitor keeps the RSS context's backoff, and
+//! new items. Another runs queued jobs one at a time whether automation is on or not, and a third
+//! runs setlist checks. All share the anonymous InnerTube context's backoff with the
+//! [`Recorder`]'s probes, and the monitor and setlist checks share the InnerTube pacer with them. The monitor keeps the RSS context's backoff, and
 //! [`SignedIn`] holds the signed-in context's.
 
 mod notice;
 mod playlists;
 mod posts;
+mod setlists;
 
 use std::mem;
 use std::path::PathBuf;
@@ -21,6 +22,7 @@ use fermata_core::diagnostics::{App, Event, Promotion, Run, StepOutcome};
 use fermata_core::monitor::{Mode, Monitor};
 use fermata_core::promotion;
 use fermata_core::queue::{self, Outcome, Purpose};
+use fermata_core::youtube::account::Account as SaveAccount;
 use fermata_core::youtube::catalog::Http;
 use fermata_core::youtube::catalog::members::SignedIn;
 use fermata_core::youtube::download::FailureReason;
@@ -28,7 +30,7 @@ use fermata_core::youtube::{Backoff, Pacer};
 use jiff::{SignedDuration, Timestamp};
 use tauri::{AppHandle, Manager, State};
 
-use crate::account::Account;
+use crate::account::{Account, Signing};
 use crate::channels::{ChannelRuntime, ScanEventDto};
 use crate::diagnostics;
 use crate::live::Recorder;
@@ -117,9 +119,16 @@ impl Background {
         let account = app.state::<Arc<Account>>().inner().clone();
         let signed_in = app.state::<Arc<SignedIn>>().inner().clone();
         let jobs = background.clone();
+        let setlist_account = account.clone();
+        let setlist_signed_in = signed_in.clone();
         *lock(&background.jobs) = Some(thread::spawn(move || {
             jobs.run_jobs(&runtime, &downloads, &yt_dlp, &account, &signed_in)
         }));
+        let setlists = background.clone();
+        let signing: Arc<dyn SaveAccount + Send> = Arc::new(Signing::new(app));
+        thread::spawn(move || {
+            setlists.run_setlists(&setlist_account, &signing, &setlist_signed_in);
+        });
         let recorder = app.state::<Arc<Recorder>>().inner().clone();
         recorder.start(app, &background, library);
     }

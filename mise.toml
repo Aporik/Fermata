@@ -136,6 +136,10 @@ run = "node tools/dev/run.mjs core run --locked --release -p fermata-core --exam
 description = "Save a public broadcast's full chat replay into a disposable Archive and compare it with Top chat"
 run = "node tools/dev/run.mjs core run --locked --release -p fermata-core --example chat-check -- run"
 
+[tasks."check:setlists"]
+description = "Read public past broadcasts' setlist sources anonymously into a disposable Archive and print coverage aggregates"
+run = "node tools/dev/run.mjs core run --locked --release -p fermata-core --example setlist-check -- run"
+
 [tasks."check:desktop"]
 run = [
   "pnpm exec vp build --mode desktop",
