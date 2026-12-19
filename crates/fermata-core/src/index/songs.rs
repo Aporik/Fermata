@@ -36,7 +36,6 @@ pub struct SongLine {
     /// The recordings among them give a song's original length.
     pub links: Vec<SongLink>,
     /// No catalog layer matched it and the person never set its links.
-    #[serde(default)]
     pub missed: bool,
 }
 
@@ -170,6 +169,7 @@ impl Workspace {
         Ok((self.song_lines()?.into_values().flatten())
             .filter(|line| line.missed)
             .filter_map(|line| {
+                // An unlinked song line holds just its own title and artist.
                 let song = line.songs.into_iter().next()?;
                 Some(Query {
                     title: song.title,

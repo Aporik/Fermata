@@ -1,5 +1,6 @@
 //! App-wide catalog. No Workspace, Archive or automation setting is needed.
 mod asset;
+pub(crate) use asset::backoff;
 pub mod detection;
 pub mod lookup;
 mod model;

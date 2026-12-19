@@ -3,12 +3,12 @@
 
 use fermata_core::music::{LookupError, Transport};
 
-use super::setlists::{SongDb, error, refresh};
-use crate::media::{Library, lock};
+use super::setlists::{SongDb, error, refreshed};
+use crate::media::Library;
 
 #[derive(Debug)]
 pub enum Pass {
-    /// Every missed line already has a cached answer.
+    /// Nothing went out: every missed line has a cached answer, or `allowed` said no at once.
     Idle,
     /// Looked up queries until none was left or `allowed` stopped it.
     Looked,
@@ -25,29 +25,16 @@ pub fn pass(
     transport: &dyn Transport,
     allowed: &dyn Fn() -> bool,
 ) -> Result<Pass, String> {
-    let misses = derive(library, db)?.song_misses().map_err(error)?;
-    let cache = db.cache().map_err(error)?;
-    let pending = cache.uncached(misses).map_err(error)?;
-    if pending.is_empty() {
+    let misses = refreshed(library, db)?.song_misses().map_err(error)?;
+    let looked = db.cache().map_err(error)?.pass(transport, &misses, allowed);
+    if matches!(looked, Ok(0)) {
         return Ok(Pass::Idle);
     }
-    let looked = cache.pass(transport, &pending, allowed);
-    drop(cache);
-    drop(derive(library, db)?);
+    drop(refreshed(library, db)?);
     Ok(match looked {
         Ok(_) => Pass::Looked,
         Err(error) => Pass::Stopped(error),
     })
-}
-
-fn derive<'a>(
-    library: &'a Library,
-    db: &SongDb,
-) -> Result<std::sync::MutexGuard<'a, fermata_core::index::Workspace>, String> {
-    let mut workspace = lock(&library.workspace);
-    let songs = db.open(&workspace.user_songs().map_err(error)?);
-    refresh(&mut workspace, &songs).map_err(error)?;
-    Ok(workspace)
 }
 
 #[cfg(test)]

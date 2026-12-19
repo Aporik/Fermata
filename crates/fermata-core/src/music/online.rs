@@ -257,19 +257,6 @@ impl Cache {
         Ok(())
     }
 
-    /// The queries with no cached answer, in order.
-    pub fn uncached(&self, queries: Vec<Query>) -> rusqlite::Result<Vec<Query>> {
-        let mut left = Vec::new();
-        for query in queries {
-            if let Some(key) = query.key()
-                && !self.contains(&key)?
-            {
-                left.push(query);
-            }
-        }
-        Ok(left)
-    }
-
     /// Every cached hit as a matching layer. Unreadable entries are skipped.
     pub fn layer(&self) -> rusqlite::Result<Cached> {
         let rows: Vec<String> = self

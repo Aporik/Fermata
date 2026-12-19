@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, MutexGuard};
 
 use fermata_core::archive::music::{SongKind, SongLink, UserSong, UserSongId};
 use fermata_core::archive::{self, ItemId};
@@ -297,10 +297,19 @@ fn create(library: &Library, title: &str, artist: &str) -> Result<SongLink, Stri
     })
 }
 
-fn search(library: &Library, db: &SongDb, text: &str) -> Result<SongResults, String> {
+/// The Workspace with its song lines brought up to date.
+pub(super) fn refreshed<'a>(
+    library: &'a Library,
+    db: &SongDb,
+) -> Result<MutexGuard<'a, Workspace>, String> {
     let mut workspace = lock(&library.workspace);
     let songs = db.open(&workspace.user_songs().map_err(error)?);
     refresh(&mut workspace, &songs).map_err(error)?;
+    Ok(workspace)
+}
+
+fn search(library: &Library, db: &SongDb, text: &str) -> Result<SongResults, String> {
+    let workspace = refreshed(library, db)?;
     library::search_songs(&workspace, text).map_err(error)
 }
 

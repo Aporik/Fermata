@@ -10,6 +10,7 @@ use fermata_core::music::Paced;
 use jiff::Timestamp;
 
 use super::*;
+use crate::media::lock;
 
 const KAZE: &str = "6f0a3c49-27c1-4f0e-9a8e-0d6d1c2b7a10";
 const KUMO: &str = "2b1c0d4e-5a6f-4b7c-8d9e-0f1a2b3c4d5e";
@@ -165,7 +166,7 @@ fn nothing_goes_out_while_the_pass_is_not_allowed() {
     let fake = Fake::default();
     assert!(matches!(
         pass(&library, &db, &fake, &|| false),
-        Ok(Pass::Looked)
+        Ok(Pass::Idle)
     ));
     assert!(fake.calls.borrow().is_empty());
     assert!(kaze_kinds(&library, item).is_empty());
