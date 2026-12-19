@@ -361,6 +361,10 @@ export type ChannelItemView = {
 	id: ItemId,
 	title: string,
 	description: string | null,
+	/**
+	 *  A broadcast's actual or scheduled start when the Workspace knows one, else the publication
+	 *  date. The item sorts by it.
+	 */
 	published: Published | null,
 	durationSeconds: number | null,
 	source: SourceId | null,
@@ -728,6 +732,10 @@ export type LibraryItem = {
 	channelName: string,
 	/**  `None` for a local item without a provider identity. */
 	source: SourceId | null,
+	/**
+	 *  A broadcast's actual or scheduled start when the Workspace knows one, else the publication
+	 *  date. The item sorts by it.
+	 */
 	published: Published | null,
 	durationSeconds: number | null,
 	media: MediaState,

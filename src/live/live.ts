@@ -15,6 +15,8 @@ export function createLive(options: {
   source: () => LiveSource;
   /** A recording started for `item`, so a save that queued it no longer waits. */
   onRecording: (item: ItemId) => void;
+  /** The recording of `item` began capturing, so the item now goes by its broadcast's start. */
+  onCapturing: (item: ItemId) => void;
   /** A recording of `item` ended, so the item may have new versions. */
   onEnded: (item: ItemId) => void;
   onError: (error: unknown) => void;
@@ -28,7 +30,8 @@ export function createLive(options: {
     // A slower earlier read never replaces a newer one.
     if (read === reading) setTimelines(new Map(list.map((entry) => [entry.item, entry.bar])));
   }
-  function receive(event: RecordingDto) {
+  /** `listed` marks a state read with the open recordings at launch, not a change. */
+  function receive(event: RecordingDto, { listed }: { listed: boolean }) {
     const { item, state } = event;
     const kept =
       state.state === "missed" ||
@@ -36,11 +39,14 @@ export function createLive(options: {
       state.state === "waiting" ||
       state.state === "recording" ||
       state.state === "finalizing";
+    const capturing =
+      !listed && state.state === "recording" && recordings[item]?.state !== "recording";
     setRecordings((draft) => {
       if (kept) draft[item] = state;
       else delete draft[item];
     });
     options.onRecording(item);
+    if (capturing) options.onCapturing(item);
     if (state.state === "ended" || state.state === "missed") {
       options.onEnded(item);
       void reload().catch(options.onError);
@@ -54,10 +60,11 @@ export function createLive(options: {
       const followed = new Set<ItemId>();
       await source.subscribe((event) => {
         followed.add(event.item);
-        if (!disposed) receive(event);
+        if (!disposed) receive(event, { listed: false });
       });
       const open = await source.recordings();
-      if (!disposed) for (const event of open) if (!followed.has(event.item)) receive(event);
+      if (!disposed)
+        for (const event of open) if (!followed.has(event.item)) receive(event, { listed: true });
     }
     void follow().catch(options.onError);
     void reload().catch(options.onError);

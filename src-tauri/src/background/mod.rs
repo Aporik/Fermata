@@ -295,9 +295,12 @@ impl Background {
                 if !ran.found.is_empty() {
                     notice::announce(app, &lock(&library.archive), &ran.found);
                 }
-                if (ran.page.as_ref())
-                    .is_some_and(|page| page.created + page.updated > 0 || !page.new.is_empty())
-                {
+                // A listing that only changed a stream's state or schedule changes its card.
+                if (ran.page.as_ref()).is_some_and(|page| {
+                    page.created + page.updated > 0
+                        || !page.new.is_empty()
+                        || !page.sightings.is_empty()
+                }) {
                     runtime.emit(ScanEventDto::Discovered {
                         channel_id: ran.channel,
                         source: ran.source().clone(),

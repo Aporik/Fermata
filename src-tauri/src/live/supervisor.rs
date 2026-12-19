@@ -194,6 +194,12 @@ impl Recorder {
             return;
         };
         log_probe(context, &probed, item, &stream, due);
+        // Before a recording starts, so the list it reloads dates the item by its start.
+        if let Some(time) = probed.status.broadcast_time()
+            && let Err(error) = lock(&library.workspace).note_broadcast(item, time)
+        {
+            eprintln!("live: {error}");
+        }
         let verdict = LiveVerdict::from(&probed.status);
         if watch.verdict != Some(verdict) {
             record(item, RecordingEvent::Probe { verdict });

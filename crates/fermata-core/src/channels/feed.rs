@@ -44,10 +44,11 @@ pub fn airings(workspace: &Workspace) -> Result<HashMap<ItemId, Airing>, Channel
         .collect())
 }
 
-/// Every new item, newest first. An item is as new as the earliest time it can have been
-/// published, or, when its date is unknown, the time Fermata first listed it.
+/// Every new item, newest first. An item is as new as the earliest time its date allows, as
+/// [`order::Dates`] gives it, or, when its date is unknown, the time Fermata first listed it.
 pub fn feed(archive: &Archive, workspace: &Workspace) -> Result<Vec<FeedItem>, ChannelError> {
     let catalog = archive.catalog();
+    let dates = workspace.dates()?;
     let mut live_tabs = HashMap::new();
     let mut rows: Vec<(Timestamp, FeedItem)> = workspace
         .discoveries()?
@@ -56,10 +57,7 @@ pub fn feed(archive: &Archive, workspace: &Workspace) -> Result<Vec<FeedItem>, C
         .filter_map(|discovery| {
             let entry = catalog.items.get(&discovery.item)?;
             let channel = catalog.channels.get(&entry.owner)?;
-            let at = entry
-                .record
-                .published
-                .as_ref()
+            let at = (dates.of(&entry.record))
                 .and_then(order::earliest)
                 .unwrap_or(discovery.first_seen);
             Some((
@@ -72,6 +70,7 @@ pub fn feed(archive: &Archive, workspace: &Workspace) -> Result<Vec<FeedItem>, C
                         (live_tabs.entry(entry.owner))
                             .or_insert_with(|| LiveTab::index(&channel.record)),
                         discovery.broadcast.map(Airing::from),
+                        &dates,
                     ),
                 },
             ))

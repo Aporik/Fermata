@@ -11,6 +11,7 @@ use jiff::Timestamp;
 use serde_json::Value;
 
 use super::lock;
+use crate::index::BroadcastTime;
 use crate::youtube::account::{Account, Session};
 use crate::youtube::chat::page::assigned;
 use crate::youtube::chat::{Http, Request, Transport, TransportError};
@@ -34,6 +35,21 @@ pub enum Status {
     },
     /// The probe could not tell. Says why.
     Unknown(Unknown),
+}
+
+impl Status {
+    /// The start that the watch page gave: the actual one while live, the scheduled one before.
+    pub fn broadcast_time(&self) -> Option<BroadcastTime> {
+        match self {
+            Self::Live(Airing {
+                start: Some(at), ..
+            }) => Some(BroadcastTime::Started(*at)),
+            Self::Upcoming {
+                scheduled: Some(at),
+            } => Some(BroadcastTime::Scheduled(*at)),
+            _ => None,
+        }
+    }
 }
 
 /// Why a probe could not tell.
@@ -336,6 +352,12 @@ pub(crate) mod tests {
                 ),
             })
         );
+        assert_eq!(
+            status.broadcast_time(),
+            Some(BroadcastTime::Started(
+                "2026-12-17T10:00:00Z".parse().unwrap()
+            ))
+        );
     }
 
     #[test]
@@ -349,17 +371,23 @@ pub(crate) mod tests {
             },
             "videoDetails": { "isUpcoming": true, "isLiveContent": true },
         });
+        let scheduled = Timestamp::from_second(1_800_000_000).unwrap();
         assert_eq!(
             status(&page(&upcoming)),
             Status::Upcoming {
-                scheduled: Some(Timestamp::from_second(1_800_000_000).unwrap())
+                scheduled: Some(scheduled)
             }
+        );
+        assert_eq!(
+            status(&page(&upcoming)).broadcast_time(),
+            Some(BroadcastTime::Scheduled(scheduled))
         );
         let post_live = json!({
             "playabilityStatus": { "status": "OK" },
             "videoDetails": { "isLiveContent": true, "isPostLiveDvr": true },
         });
         assert_eq!(status(&page(&post_live)), Status::Ended { post_live: true });
+        assert_eq!(status(&page(&post_live)).broadcast_time(), None);
         let processed = json!({
             "playabilityStatus": { "status": "OK" },
             "videoDetails": { "isLiveContent": true },

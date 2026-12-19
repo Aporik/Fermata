@@ -81,6 +81,9 @@ pub async fn playable_item(item: ItemId, opened: State<'_, Opened>) -> Result<Pl
 fn playable(library: &Library, item: ItemId) -> Result<Playable, String> {
     let (mut playable, record, folder) = {
         let archive = lock(&library.archive);
+        let dates = lock(&library.workspace)
+            .dates()
+            .map_err(|e| e.to_string())?;
         let catalog = archive.catalog();
         let entry = catalog
             .items
@@ -102,7 +105,7 @@ fn playable(library: &Library, item: ItemId) -> Result<Playable, String> {
             // Checked below, once the Archive is unlocked.
             seekable: false,
             channel,
-            published: record.published.clone(),
+            published: dates.of(record).cloned(),
             description: record.description.clone(),
             program: None,
             resume: None,
