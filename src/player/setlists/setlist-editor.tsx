@@ -1,5 +1,5 @@
 import { toast } from "@ui-sdk/solid/toast";
-import { createSignal, flush, For, onSettled, Show } from "solid-js";
+import { createMemo, createSignal, flush, For, onSettled, Show } from "solid-js";
 import { Button, IconButton } from "../../ui/components/button";
 import { Combobox } from "../../ui/components/combobox";
 import { Field, SearchField } from "../../ui/components/field";
@@ -99,6 +99,7 @@ function EditLine(props: {
         <TimeField
           label={`${title()} 시작 시간`}
           value={props.row.start?.at ?? props.row.start?.seconds ?? 0}
+          unset={props.row.start?.at == null}
           max={limit(props.playback)}
           onChange={(seconds) => void change({ start: { kind: "at", seconds } })}
           presets={[
@@ -191,7 +192,11 @@ function Correction(props: {
   onClose: () => void;
 }) {
   const [kind, setKind] = createSignal<Kind>(() => (props.row.nonSong ? "other" : "song"));
-  const [links, setLinks] = createSignal<SongLink[]>(() => props.row.links);
+  // Reloads hand over fresh rows, which keep the links being chosen while they hold the same.
+  const saved = createMemo(() => props.row.links, {
+    equals: (a, b) => a.length === b.length && a.every((link, i) => sameSong(link, b[i] ?? link)),
+  });
+  const [links, setLinks] = createSignal<SongLink[]>(() => saved());
   const [naming, setNaming] = createSignal(false);
   let pane: HTMLElement | undefined;
 

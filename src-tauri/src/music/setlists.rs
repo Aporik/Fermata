@@ -70,7 +70,7 @@ impl SongDb {
         let stamp = format!(
             "db {:?} cache {:?} users {}",
             version.filter(|_| installed.is_some()),
-            cache,
+            cache.filter(|_| cached.is_some()),
             users.stamp()
         );
         Songs {

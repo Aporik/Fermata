@@ -565,8 +565,9 @@ pub fn suggest(query: &str, catalog: &dyn Catalog) -> rusqlite::Result<Vec<SongL
 
 /// Song suggestions offered at once.
 pub const SUGGESTIONS: usize = 8;
-/// Recordings read per suggestion, so versions of one song leave room for others.
-const SUGGEST_READ: usize = 64;
+/// Title keys read per suggestion list, shortest first, so versions of one song leave room for
+/// others.
+const SUGGEST_READ: usize = 16;
 
 fn tier(shortened: bool, basis: Basis) -> Tier {
     match (shortened, basis) {

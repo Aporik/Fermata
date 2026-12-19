@@ -174,8 +174,9 @@ fn broadcast_order<'a>(
         .filter(|entry| entry.owner == owner)
         .collect();
     order::sort_newest_first(&channel.record, &mut found, |entry| &entry.record, dates);
-    let (dated, undated): (Vec<_>, Vec<_>) =
-        (found.into_iter().rev()).partition(|entry| dates.of(&entry.record).is_some());
+    let (dated, undated): (Vec<_>, Vec<_>) = (found.into_iter().rev()).partition(|entry| {
+        (dates.of(&entry.record)).is_some_and(|date| order::earliest(&date).is_some())
+    });
     dated.into_iter().chain(undated).collect()
 }
 

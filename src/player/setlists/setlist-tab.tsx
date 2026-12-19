@@ -24,7 +24,9 @@ export function SetlistTab(props: {
       when={props.setlists.editing()}
       fallback={
         <Show
-          when={props.setlists.rows().length > 0}
+          when={
+            props.setlists.rows().length > 0 || (props.setlists.view()?.candidates.length ?? 0) > 0
+          }
           fallback={
             <Empty
               icon="music"

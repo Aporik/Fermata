@@ -377,6 +377,28 @@ fn adding_to_a_collected_list_copies_it_and_done_drops_an_empty_authored_list() 
     .unwrap();
     let shown = view(&item, None, Some(&written), &db).unwrap();
     assert_eq!(titles(&shown), [("Hoshi".into(), false, true)]);
+
+    // A start moved past a copied end drops the end.
+    let mut ranged = written;
+    ranged.authored[0].rows[0].end = Some(SetlistTime {
+        clock: Timebase::Item,
+        seconds: 600.0,
+    });
+    let moved = apply(
+        &item,
+        None,
+        Some(&ranged),
+        &db,
+        Edit::Change {
+            row: shown.rows[0].key.clone(),
+            change: Change {
+                start: Some(Start::At { seconds: 700.0 }),
+                ..Change::default()
+            },
+        },
+    )
+    .unwrap();
+    assert_eq!(moved.authored[0].rows[0].end, None);
 }
 
 #[test]
@@ -422,4 +444,13 @@ fn suggestions_match_title_prefixes_and_one_latin_letter_exactly() {
     assert_eq!(one, ["A"]);
     // Without the database, user songs still answer.
     assert_eq!(suggest("so", &users).unwrap().len(), 1);
+    // Many longer titles that sort first leave room for the short one.
+    let long: Vec<_> = (0..40)
+        .map(|n| UserSong::new(format!("Soa long title {n:02}"), "Me".into(), at(0)))
+        .chain([UserSong::new("Sox".into(), "Me".into(), at(0))])
+        .collect();
+    let users = UserSongs::new(&long);
+    let found = suggest("so", &users).unwrap();
+    assert_eq!(found.len(), 8);
+    assert_eq!(found[0].title, "Sox");
 }

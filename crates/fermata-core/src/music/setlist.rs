@@ -209,7 +209,7 @@ pub enum EditError {
 }
 
 /// Seconds on the item's clock at `time`, when a measured map places it. A remote time needs a
-/// version saved from the remote video.
+/// version saved from the remote video. A time before the item's start places at its start.
 pub fn place(item: &Item, time: SetlistTime) -> Option<f64> {
     let versions = item.versions();
     let version = match time.clock {
@@ -224,7 +224,7 @@ pub fn place(item: &Item, time: SetlistTime) -> Option<f64> {
             versions.iter().find(|v| v.origin == remote)?
         }
     };
-    item.clock_map(version).to_item(time.seconds)
+    (item.clock_map(version).to_item(time.seconds)).map(|seconds| seconds.max(0.0))
 }
 
 fn row_time(item: &Item, time: SetlistTime) -> RowTime {
@@ -767,10 +767,15 @@ fn change_row(draft: &mut Setlist, id: AuthoredRowId, change: Change) -> Result<
         .find(|row| row.id() == id)
         .expect("the list holds the row");
     if let Some(Start::At { seconds }) = change.start {
+        let seconds = valid_seconds(seconds)?;
         row.start = Some(SetlistTime {
             clock: Timebase::Item,
-            seconds: valid_seconds(seconds)?,
+            seconds,
         });
+        // A copied end the new start passes no longer bounds the row.
+        if (row.end).is_some_and(|end| end.clock == Timebase::Item && end.seconds <= seconds) {
+            row.end = None;
+        }
     }
     if let Some(non_song) = change.non_song {
         row.non_song = non_song;

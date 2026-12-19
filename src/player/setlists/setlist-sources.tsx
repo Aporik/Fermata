@@ -31,6 +31,8 @@ export function SetlistSources(props: {
 
   // Asks again when the text changed while the question was open, since that is what goes.
   async function remove(candidate: Candidate) {
+    // A changed text arrives as a new candidate of the same source.
+    const before = candidates().map((found) => found.choice);
     let asked = candidate;
     let changed = false;
     for (;;) {
@@ -50,7 +52,11 @@ export function SetlistSources(props: {
       const listed = fresh?.candidates ?? [];
       const now =
         listed.find((found) => sameChoice(found.choice, asked.choice)) ??
-        listed.find((found) => found.source === asked.source);
+        listed.find(
+          (found) =>
+            found.source === asked.source &&
+            !before.some((known) => sameChoice(known, found.choice)),
+        );
       if (!now) return setOpened(undefined);
       if (now.text !== asked.text) {
         asked = now;

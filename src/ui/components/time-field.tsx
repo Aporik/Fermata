@@ -9,6 +9,8 @@ export function TimeField(props: {
   label: string;
   value: number;
   max: number;
+  /** `value` only stands in for a time not set yet, so the same time still changes it. */
+  unset?: boolean;
   onChange: (seconds: number) => void;
   /**
    * Buttons that set a known time while the field is open. They go to the end of a flex row. One
@@ -29,7 +31,7 @@ export function TimeField(props: {
 
   function close(seconds: number | undefined) {
     setDraft(undefined);
-    if (seconds !== undefined && seconds !== props.value) props.onChange(seconds);
+    if (seconds !== undefined && (props.unset || seconds !== props.value)) props.onChange(seconds);
   }
 
   function closeAndReturn(seconds: number | undefined) {

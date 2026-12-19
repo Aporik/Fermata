@@ -1,5 +1,5 @@
 import { toast } from "@ui-sdk/solid/toast";
-import { createEffect, createMemo, createSignal } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import type {
   Choice,
   ItemId,
@@ -36,7 +36,7 @@ export interface Setlists {
   /** Leaves editing, which drops a list left empty. */
   finish: () => void;
   /** Saves an edit, after any still on its way. `false` when it failed, which a toast says. */
-  apply: (edit: Edit) => Promise<boolean>;
+  apply: (edit: Edit | ((now: View) => Edit)) => Promise<boolean>;
   /** Adds a row to the shown list, copying a collected one first. */
   add: (row: NewRow) => Promise<boolean>;
   /** Reads the setlist again. */
@@ -45,9 +45,10 @@ export interface Setlists {
 
 export function createSetlists(options: { item: () => ItemId; source: SetlistSource }) {
   const [view, setView] = createSignal<View>();
-  const [mode, setMode] = createSignal<"view" | "edit" | "write">("view");
-  // The view edits are made on, which a read right after `setView` would not see yet.
+  const [mode, setMode] = createSignal<Mode>("view");
+  // What edits are made on, which a read right after a write would not see yet.
   let latest: View | undefined;
+  let editing: Mode = "view";
   let queue: Promise<unknown> = Promise.resolve();
 
   function show(found: View) {
@@ -55,11 +56,16 @@ export function createSetlists(options: { item: () => ItemId; source: SetlistSou
     setView(found);
   }
 
+  function enter(next: Mode) {
+    editing = next;
+    setMode(next);
+  }
+
   createEffect(options.item, (item) => {
     let current = true;
     latest = undefined;
     setView(undefined);
-    setMode("view");
+    enter("view");
     options.source.view(item).then(
       (found) => {
         if (current) show(found);
@@ -73,7 +79,12 @@ export function createSetlists(options: { item: () => ItemId; source: SetlistSou
     };
   });
 
-  async function reload() {
+  // Leaving the page while editing drops a list left empty, as `완료` would.
+  onCleanup(() => {
+    if (editing === "edit") void apply({ kind: "done" });
+  });
+
+  async function load() {
     try {
       const found = await options.source.view(options.item());
       show(found);
@@ -84,22 +95,29 @@ export function createSetlists(options: { item: () => ItemId; source: SetlistSou
     }
   }
 
-  function apply(edit: Edit) {
-    const run = queue.then(async () => {
+  /** Runs after the edits on their way, so each names the revision the last one left. */
+  function queued<T>(task: () => Promise<T>) {
+    const run = queue.then(task);
+    queue = run;
+    return run;
+  }
+
+  /** `edit` may be built from the view it applies to. */
+  function apply(edit: Edit | ((now: View) => Edit)) {
+    return queued(async () => {
       if (!latest) return false;
       try {
-        show(await options.source.edit(options.item(), latest.revision, edit));
+        const made = typeof edit === "function" ? edit(latest) : edit;
+        show(await options.source.edit(options.item(), latest.revision, made));
         return true;
       } catch (error) {
         if (String(error) === CHANGED) {
-          await reload();
+          await load();
           toast.error("세트리스트가 바뀌어 다시 불러왔어요.");
         } else toast.error("세트리스트를 저장하지 못했어요.", { description: String(error) });
         return false;
       }
     });
-    queue = run;
-    return run;
   }
 
   const setlists: Setlists = {
@@ -111,24 +129,31 @@ export function createSetlists(options: { item: () => ItemId; source: SetlistSou
     }),
     rows: createMemo(() => (mode() === "write" ? [] : (view()?.rows ?? []))),
     editing: () => mode() !== "view",
-    edit: () => setMode("edit"),
-    write: () => setMode("write"),
+    edit: () => enter("edit"),
+    write: () => enter("write"),
     finish() {
-      const fresh = mode() === "write";
-      setMode("view");
+      const fresh = editing === "write";
+      enter("view");
       if (!fresh) void apply({ kind: "done" });
     },
     apply,
     async add(row) {
-      const from = mode() === "write" ? null : (latest?.shown ?? null);
-      const added = await apply({ kind: "add", from, row });
-      if (added) setMode((now) => (now === "write" ? "edit" : now));
+      // Only the first row of a new list starts it. Later ones join the list it made.
+      const starts = editing === "write";
+      if (starts) editing = "edit";
+      const added = await apply((now) => ({ kind: "add", from: starts ? null : now.shown, row }));
+      if (starts) {
+        if (added && mode() === "write") setMode("edit");
+        else if (!added && editing === "edit") editing = "write";
+      }
       return added;
     },
-    reload,
+    reload: () => queued(load),
   };
   return setlists;
 }
+
+type Mode = "view" | "edit" | "write";
 
 export function sameChoice(a: Choice | null | undefined, b: Choice | null | undefined) {
   if (!a || !b) return false;

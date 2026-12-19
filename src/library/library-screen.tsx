@@ -648,11 +648,11 @@ function SongResultList(props: {
   );
 }
 
-/** `title - artist` of each song. */
-function songText(hit: SongHit) {
+/** `title - artist` of each song, joined by `separator`. */
+function songText(hit: SongHit, separator = " / ") {
   return hit.songs
     .map((song) => (song.artist ? `${song.title} - ${song.artist}` : song.title))
-    .join(" / ");
+    .join(separator);
 }
 
 function SongRow(props: {
@@ -688,7 +688,7 @@ function SongRow(props: {
         <MenuItem
           icon="copy"
           onSelect={() => {
-            void navigator.clipboard.writeText(songText(props.hit));
+            void navigator.clipboard.writeText(songText(props.hit, "\n"));
             toast.success("곡명을 복사했어요.");
           }}
         >
