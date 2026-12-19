@@ -102,6 +102,10 @@ pub struct Row {
     pub raw: String,
     /// The channel's first performance of a song on this line, in broadcast order.
     pub first: bool,
+    /// A collected song line no catalog layer matched and whose links the person never set, so
+    /// the online lookup may try its title and artist. Never an ambiguous or authored line.
+    #[serde(skip)]
+    pub(crate) missed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -536,6 +540,7 @@ fn authored_rows(
                 removed: false,
                 raw: String::new(),
                 first: false,
+                missed: false,
             })
         })
         .collect::<rusqlite::Result<_>>()?;
@@ -609,10 +614,9 @@ fn collected_rows(
             let corrected = correction.and_then(|c| c.start);
             let non_song =
                 (correction.and_then(|c| c.non_song)).unwrap_or(refined.status == Status::NonSong);
-            let links = match correction.and_then(|c| c.links.clone()) {
-                Some(links) => links,
-                None => automatic(&refined),
-            };
+            let corrected_links = correction.and_then(|c| c.links.clone());
+            let missed = corrected_links.is_none() && !non_song && refined.status == Status::Parsed;
+            let links = corrected_links.unwrap_or_else(|| automatic(&refined));
             let display = if non_song {
                 tidy(&entry.body)
             } else {
@@ -661,6 +665,7 @@ fn collected_rows(
                 removed: correction.is_some_and(|c| c.removed),
                 raw: raw.join("\n"),
                 first: false,
+                missed,
             };
             Ok(Line {
                 row,

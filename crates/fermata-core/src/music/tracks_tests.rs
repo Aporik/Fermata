@@ -69,6 +69,7 @@ fn row(line: u32, title: &str, start: Option<SetlistTime>) -> Row {
         removed: false,
         raw: String::new(),
         first: false,
+        missed: false,
     }
 }
 

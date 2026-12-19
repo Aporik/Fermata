@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, MutexGuard};
 
 use fermata_core::archive::music::{SongKind, SongLink, UserSong, UserSongId};
 use fermata_core::archive::{self, ItemId};
@@ -56,6 +56,16 @@ impl SongDb {
         Self { folder }
     }
 
+    fn cache_path(&self) -> PathBuf {
+        self.folder.join("musicbrainz.sqlite")
+    }
+
+    /// The MusicBrainz answer cache, created on first use.
+    pub(super) fn cache(&self) -> Result<Cache, Box<dyn std::error::Error>> {
+        std::fs::create_dir_all(&self.folder)?;
+        Ok(Cache::open(&self.cache_path())?)
+    }
+
     /// A missing or unreadable database leaves user songs and saved links.
     pub(super) fn open(&self, songs: &BTreeMap<UserSongId, UserSong>) -> Songs {
         let folder = self.folder.join("songdb");
@@ -63,17 +73,17 @@ impl SongDb {
         let installed = version
             .map(|v| super::database(&folder, v))
             .and_then(|path| Installed::open(&path).ok());
-        let path = self.folder.join("musicbrainz.sqlite");
-        let cache = (std::fs::metadata(&path).ok()).map(|meta| (meta.len(), meta.modified().ok()));
-        let cached = cache
-            .is_some()
+        let path = self.cache_path();
+        let (cached, cache) = path
+            .is_file()
             .then(|| Cache::open(&path).and_then(|cache| cache.layer()).ok())
-            .flatten();
+            .flatten()
+            .unzip();
         let users = UserSongs::new(songs.values());
         let stamp = format!(
             "db {:?} cache {:?} users {}",
             version.filter(|_| installed.is_some()),
-            cache.filter(|_| cached.is_some()),
+            cache,
             users.stamp()
         );
         Songs {
@@ -315,10 +325,19 @@ fn create(library: &Library, title: &str, artist: &str) -> Result<SongLink, Stri
     })
 }
 
-fn search(library: &Library, db: &SongDb, text: &str) -> Result<SongResults, String> {
+/// The Workspace with its song lines brought up to date.
+pub(super) fn refreshed<'a>(
+    library: &'a Library,
+    db: &SongDb,
+) -> Result<MutexGuard<'a, Workspace>, String> {
     let mut workspace = lock(&library.workspace);
     let songs = db.open(&workspace.user_songs().map_err(error)?);
     refresh(&mut workspace, &songs).map_err(error)?;
+    Ok(workspace)
+}
+
+fn search(library: &Library, db: &SongDb, text: &str) -> Result<SongResults, String> {
+    let workspace = refreshed(library, db)?;
     library::search_songs(&workspace, text).map_err(error)
 }
 

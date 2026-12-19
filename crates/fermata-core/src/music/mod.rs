@@ -20,10 +20,10 @@ pub use catalog::{
     WorkLink, resolve,
 };
 pub use matching::{Layout, Match, SUGGESTIONS, Side, match_body, suggest};
-pub use online::{Cache, LookupError, MusicBrainz, Query, Transport};
+pub use online::{Cache, LookupError, MusicBrainz, Paced, Query, Transport};
 pub use parse::{Entry, Talk, parse};
 pub use placement::{On, place, remote_version};
-pub use refine::{Display, Refined, Status, queries, refine};
+pub use refine::{Display, Refined, Status, refine};
 pub use setlist::{
     Candidate, Change, Edit, EditError, Label, NewRow, Row, RowKey, RowTime, Song, Start, TextTime,
     View, apply, link_key, text_key, view,
