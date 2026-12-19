@@ -533,7 +533,7 @@ impl Downloader {
             .map_err(DownloadError::Archive)?;
         // Without it the item keeps its publication date, so a failure does not fail the save.
         if let Some(at) = started {
-            let _: index::Result<bool> = workspace.note_broadcast(id, BroadcastTime::Started(at));
+            let _: index::Result<()> = workspace.note_broadcast(id, BroadcastTime::Started(at));
         }
         Ok(Media::Saved { chat, missed })
     }
@@ -955,7 +955,7 @@ fn keep_private(path: &Path) -> Result<Info, DownloadError> {
     Ok(Info {
         fields: metadata::info_json(&bytes),
         chat: info::lists_chat(&bytes),
-        started: metadata::info_started(&bytes),
+        started: info::started(&bytes),
     })
 }
 

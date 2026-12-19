@@ -854,7 +854,7 @@ fn a_stream_goes_by_its_schedule_then_its_start_over_its_feed_time() {
     });
     let item = harness.item("stream");
     let time = live.broadcast_time().unwrap();
-    assert!(lock(&harness.workspace).note_broadcast(item, time).unwrap());
+    lock(&harness.workspace).note_broadcast(item, time).unwrap();
     harness.run(start() + hours(8));
     assert_eq!(
         dated(&harness),

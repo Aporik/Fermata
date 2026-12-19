@@ -135,19 +135,6 @@ pub(crate) fn info_json(bytes: &[u8]) -> Fields {
     }
 }
 
-/// A broadcast's actual start, which yt-dlp gives as `release_timestamp` once a stream went live.
-pub(crate) fn info_started(bytes: &[u8]) -> Option<Timestamp> {
-    let Ok(Value::Object(info)) = serde_json::from_slice::<Value>(bytes) else {
-        return None;
-    };
-    let aired = matches!(
-        info.get("live_status").and_then(Value::as_str),
-        Some("is_live" | "was_live" | "post_live")
-    );
-    let start = info.get("release_timestamp").and_then(Value::as_f64);
-    start.filter(|_| aired).and_then(second)
-}
-
 /// Reads yt-dlp's `.description`.
 pub(super) fn description_file(contents: &str) -> Fields {
     Fields {
@@ -212,13 +199,11 @@ fn text(value: Option<&str>) -> Option<String> {
 }
 
 fn exact(seconds: f64) -> Option<Published> {
-    second(seconds).map(|at| Published::Exact { at })
-}
-
-fn second(seconds: f64) -> Option<Timestamp> {
     #[expect(clippy::cast_possible_truncation, reason = "checked to be finite")]
     let seconds = seconds.is_finite().then_some(seconds.trunc() as i64)?;
-    Timestamp::from_second(seconds).ok()
+    Timestamp::from_second(seconds)
+        .ok()
+        .map(|at| Published::Exact { at })
 }
 
 /// `20240501` as yt-dlp writes `upload_date`, or `2024-05-01`.
@@ -376,27 +361,6 @@ mod tests {
                 on: date(2021, 1, 1)
             })
         );
-    }
-
-    #[test]
-    fn info_gives_a_start_only_for_a_stream_that_went_live() {
-        let started = |live_status: &str| {
-            info_started(
-                format!(
-                    r#"{{"live_status":"{live_status}","timestamp":10,"release_timestamp":20}}"#
-                )
-                .as_bytes(),
-            )
-        };
-        let at = Some(jiff::Timestamp::from_second(20).unwrap());
-        assert_eq!(started("was_live"), at);
-        assert_eq!(started("post_live"), at);
-        assert_eq!(started("is_live"), at);
-        // An upload has no start, and an upcoming stream only its schedule.
-        assert_eq!(started("not_live"), None);
-        assert_eq!(started("is_upcoming"), None);
-        assert_eq!(info_started(br#"{"live_status":"was_live"}"#), None);
-        assert_eq!(info_started(b"not json"), None);
     }
 
     #[test]

@@ -5,6 +5,7 @@
 
 use std::net::IpAddr;
 
+use jiff::Timestamp;
 use serde_json::{Map, Value};
 
 /// Fields that hold a format's or caption's signed media URLs.
@@ -24,6 +25,19 @@ pub(super) fn lists_chat(info: &[u8]) -> bool {
             .and_then(Value::as_array)
             .is_some_and(|formats| !formats.is_empty())
     })
+}
+
+/// A broadcast's actual start, which yt-dlp gives as `release_timestamp` once a stream went live.
+pub(super) fn started(info: &[u8]) -> Option<Timestamp> {
+    let info = serde_json::from_slice::<Value>(info).ok()?;
+    let aired = matches!(
+        info.get("live_status").and_then(Value::as_str),
+        Some("is_live" | "was_live" | "post_live")
+    );
+    let seconds = info.get("release_timestamp").and_then(Value::as_i64)?;
+    aired
+        .then(|| Timestamp::from_second(seconds).ok())
+        .flatten()
 }
 
 /// Removes [`MEDIA_URLS`] from the top level, each format, and each caption, then any other string
@@ -254,5 +268,23 @@ mod tests {
         );
         assert_eq!(scrub(b"[]"), None);
         assert_eq!(scrub(b"not json"), None);
+    }
+
+    #[test]
+    fn a_start_comes_only_from_a_stream_that_went_live() {
+        let started = |live_status: &str| {
+            let info =
+                json!({"live_status": live_status, "timestamp": 10, "release_timestamp": 20});
+            super::started(&serde_json::to_vec(&info).unwrap())
+        };
+        let at = Some(jiff::Timestamp::from_second(20).unwrap());
+        assert_eq!(started("was_live"), at);
+        assert_eq!(started("post_live"), at);
+        assert_eq!(started("is_live"), at);
+        // An upload has no start, and an upcoming stream only its schedule.
+        assert_eq!(started("not_live"), None);
+        assert_eq!(started("is_upcoming"), None);
+        assert_eq!(super::started(br#"{"live_status":"was_live"}"#), None);
+        assert_eq!(super::started(b"not json"), None);
     }
 }

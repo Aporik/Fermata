@@ -11,9 +11,12 @@ use crate::archive::{ChannelId, ItemId, SourceId};
 use crate::discovery::{self, Class, Discovery, Listing, Recorded, Sighting};
 use crate::youtube::catalog::{Broadcast, Feed};
 
-/// Added by schema 14.
+/// Added by schema 14, which takes the schedules that discoveries already show.
 pub(super) const SCHEMA: &str = "
     CREATE TABLE broadcast_times (item TEXT PRIMARY KEY, scheduled TEXT, started TEXT) STRICT;
+    INSERT INTO broadcast_times (item, scheduled)
+        SELECT item, broadcast ->> '$.scheduled' FROM discoveries
+        WHERE broadcast ->> '$.scheduled' IS NOT NULL;
 ";
 
 /// A time that a Live tab listing, a watch page, or a saved info.json gave a broadcast.
@@ -24,13 +27,13 @@ pub enum BroadcastTime {
 }
 
 impl Workspace {
-    /// Keeps the latest scheduled or actual start of `item`'s broadcast. Returns whether it changed.
-    pub fn note_broadcast(&mut self, item: ItemId, time: BroadcastTime) -> Result<bool> {
+    /// Keeps the latest scheduled or actual start of `item`'s broadcast.
+    pub fn note_broadcast(&mut self, item: ItemId, time: BroadcastTime) -> Result<()> {
         let (column, at) = match time {
             BroadcastTime::Scheduled(at) => ("scheduled", at),
             BroadcastTime::Started(at) => ("started", at),
         };
-        let changed = self.db.execute(
+        self.db.execute(
             &format!(
                 "INSERT INTO broadcast_times (item, {column}) VALUES (?1, ?2)
                  ON CONFLICT (item) DO UPDATE SET {column} = excluded.{column}
@@ -38,7 +41,7 @@ impl Workspace {
             ),
             [item.to_string(), at.to_string()],
         )?;
-        Ok(changed > 0)
+        Ok(())
     }
 
     /// Each broadcast's actual start, or its scheduled start until one is known, over its

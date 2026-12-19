@@ -349,6 +349,7 @@ fn schema_12_keeps_settings_and_gains_music_on_rebuild() {
 #[test]
 fn schema_13_gains_broadcast_times_that_outrank_the_feed_and_survive_a_rebuild() {
     use crate::archive::Published;
+    use crate::archive::order::Dates;
     let at = |text: &str| -> Timestamp { text.parse().unwrap() };
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.db");
@@ -360,29 +361,53 @@ fn schema_13_gains_broadcast_times_that_outrank_the_feed_and_survive_a_rebuild()
     item.published = Some(Published::Exact {
         at: at("2026-12-15T17:53:00Z"),
     });
+    let upload = Item::new("Upload", None);
     let _ = a.create_channel(&channel, &mut w).unwrap();
-    let _ = a
-        .create_item(channel.id(), &item, None, &[], &mut w)
+    for item in [&item, &upload] {
+        let _ = a
+            .create_item(channel.id(), item, None, &[], &mut w)
+            .unwrap();
+    }
+    // Schema 13 kept a stream's schedule only while a listing showed it upcoming.
+    for (item, broadcast) in [
+        (
+            &item,
+            r#"{"state":"upcoming","scheduled":"2026-12-19T08:00:00Z"}"#,
+        ),
+        (&upload, r#"{"state":"upcoming","scheduled":null}"#),
+    ] {
+        w.db.execute(
+            "INSERT INTO discoveries (item, channel, class, first_seen, broadcast)
+             VALUES (?1, ?2, 'new', '2026-12-16T00:00:00Z', ?3)",
+            [
+                item.id().to_string(),
+                channel.id().to_string(),
+                broadcast.to_owned(),
+            ],
+        )
         .unwrap();
+    }
     w.db.execute_batch("DROP TABLE broadcast_times; PRAGMA user_version=13;")
         .unwrap();
     drop(w);
     let mut w = Workspace::open(&path).unwrap();
-    assert_eq!(w.dates().unwrap().of(&item), item.published.as_ref());
-
     let exact = |text| Some(Published::Exact { at: at(text) });
+    assert_eq!(
+        w.dates().unwrap(),
+        Dates::new([(item.id(), at("2026-12-19T08:00:00Z"))])
+    );
+
     let scheduled = BroadcastTime::Scheduled(at("2026-12-19T08:00:00Z"));
-    assert!(w.note_broadcast(item.id(), scheduled).unwrap());
-    assert!(!w.note_broadcast(item.id(), scheduled).unwrap());
+    w.note_broadcast(item.id(), scheduled).unwrap();
     assert_eq!(
         w.dates().unwrap().of(&item).cloned(),
         exact("2026-12-19T08:00:00Z")
     );
     let started = BroadcastTime::Started(at("2026-12-19T08:14:31Z"));
-    assert!(w.note_broadcast(item.id(), started).unwrap());
+    w.note_broadcast(item.id(), started).unwrap();
     // A schedule that a later listing still shows never moves a stream that started.
     let rescheduled = BroadcastTime::Scheduled(at("2026-12-19T09:00:00Z"));
-    assert!(w.note_broadcast(item.id(), rescheduled).unwrap());
+    w.note_broadcast(item.id(), rescheduled).unwrap();
     assert_eq!(
         w.dates().unwrap().of(&item).cloned(),
         exact("2026-12-19T08:14:31Z")
