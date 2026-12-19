@@ -168,6 +168,17 @@ pub(super) fn writer(folder: &Path) -> Result<File> {
 
 const MAX_WAIT: Duration = Duration::from_secs(6 * 3600);
 
+/// The wait after the `failures`-th failure in a row: 1, 5, 30, 120, then 360 minutes.
+pub(crate) fn backoff(failures: u32) -> Duration {
+    match failures {
+        0 | 1 => RETRY,
+        2 => Duration::from_secs(300),
+        3 => Duration::from_secs(1800),
+        4 => Duration::from_secs(7200),
+        _ => MAX_WAIT,
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 #[error("HTTP 429")]
 pub(super) struct RateLimit(Duration);
@@ -213,13 +224,7 @@ impl Check {
         self.failures = self.failures.saturating_add(1);
         self.delay = match error.downcast_ref::<RateLimit>() {
             Some(limit) => limit.0,
-            None => match self.failures {
-                1 => RETRY,
-                2 => Duration::from_secs(300),
-                3 => Duration::from_secs(1800),
-                4 => Duration::from_secs(7200),
-                _ => MAX_WAIT,
-            },
+            None => backoff(self.failures),
         };
         self
     }
