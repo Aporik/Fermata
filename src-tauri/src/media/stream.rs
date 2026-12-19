@@ -47,8 +47,6 @@ pub fn handle(
 #[serde(rename_all = "camelCase")]
 pub struct Playable {
     title: String,
-    previous: Option<ItemId>,
-    next: Option<ItemId>,
     /// The representative version, served under [`SCHEME`].
     version: VersionId,
     video: bool,
@@ -100,37 +98,7 @@ fn playable(library: &Library, item: ItemId) -> Result<Playable, String> {
                 id: entry.owner,
                 name: channel.record.name.clone(),
             });
-        let mut saved: Vec<_> = catalog
-            .items
-            .values()
-            .filter(|other| {
-                other.owner == entry.owner
-                    && other
-                        .record
-                        .representative()
-                        .is_some_and(|v| !other.missing.contains(&v.id))
-            })
-            .map(|other| &other.record)
-            .collect();
-        if let Some(channel) = catalog.channels.get(&entry.owner) {
-            fermata_core::archive::order::sort_newest_first(
-                &channel.record,
-                &mut saved,
-                |record| record,
-                &dates,
-            );
-        }
-        let neighbour = |offset| {
-            saved
-                .iter()
-                .position(|r| r.id() == item)
-                .and_then(|i| i.checked_add_signed(offset))
-                .and_then(|i| saved.get(i))
-                .map(|r| r.id())
-        };
         let playable = Playable {
-            previous: neighbour(-1),
-            next: neighbour(1),
             title: record.title.clone(),
             version: version.id,
             video: version.kind == MediaKind::Video,

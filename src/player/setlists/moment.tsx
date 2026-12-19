@@ -1,5 +1,5 @@
 import type { JSX } from "@solidjs/web";
-import { For, Show } from "solid-js";
+import { createEffect, For, Show } from "solid-js";
 import type { Song } from "../../desktop/bindings";
 import { ContextMenu } from "../../ui/components/menu";
 import styles from "./moment.module.css";
@@ -13,11 +13,22 @@ export function Moment(props: {
   /** Seconds on the item's clock. */
   at: number | undefined;
   dim?: boolean;
+  /** The line plays now, and the list keeps it in view. */
+  current?: boolean;
+  /** Moves the bars of the current line. */
+  playing?: boolean;
   onSeek: (seconds: number) => void;
   /** Opens on a right click. */
   menu?: () => JSX.Element;
   children: JSX.Element;
 }) {
+  let line: HTMLElement | undefined;
+  createEffect(
+    () => props.current,
+    (current) => {
+      if (current) line?.scrollIntoView({ block: "nearest" });
+    },
+  );
   return (
     <ContextMenu
       disabled={!props.menu}
@@ -26,14 +37,23 @@ export function Moment(props: {
         <li {...trigger}>
           <button
             type="button"
+            ref={(element) => (line = element)}
             class={styles.moment}
             data-dim={props.dim ? "" : undefined}
+            aria-current={props.current ? "true" : undefined}
             disabled={props.at === undefined}
             onClick={() => {
               if (props.at !== undefined) props.onSeek(props.at);
             }}
           >
             {props.children}
+            <Show when={props.current}>
+              <span class={styles.bars} data-playing={props.playing ? "" : undefined}>
+                <i />
+                <i />
+                <i />
+              </span>
+            </Show>
           </button>
           {content}
         </li>

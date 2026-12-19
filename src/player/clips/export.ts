@@ -1,33 +1,35 @@
 import { toast } from "@ui-sdk/solid/toast";
-import type { Clip, ExportMode, Exported, ItemId } from "../../desktop/bindings";
+import type { ExportMode, ExportTarget, Exported, ItemId } from "../../desktop/bindings";
 import type { PlayerSource } from "../source";
 
 /** Where the last export went. The next one starts there until Fermata quits. */
 let lastFolder: string | null = null;
 
-/** Asks for a folder and writes the clip there, with its progress and a cancel in a toast. */
-export async function exportClip(options: {
+/** Asks for a folder and writes a clip or a song there, with its progress and a cancel in a toast. */
+export async function exportTo(options: {
   source: Pick<PlayerSource, "pickExportFolder" | "exportClip" | "cancelExport">;
   item: ItemId;
-  clip: Clip;
+  target: ExportTarget;
+  /** Names what is written in the toast. */
+  name: string;
   mode: ExportMode;
 }) {
-  const { source, item, clip, mode } = options;
+  const { source, item, target, name, mode } = options;
   let toastId: string | undefined;
   try {
     const folder = await source.pickExportFolder(lastFolder);
     if (folder === null) return;
     lastFolder = folder;
     const id = toast.loading("내보내는 중", {
-      description: clip.name,
+      description: name,
       action: {
         label: "취소",
-        onAction: () => void source.cancelExport(clip.id).catch(() => undefined),
+        onAction: () => void source.cancelExport(target.id).catch(() => undefined),
       },
     });
     toastId = id;
     let shown = 0;
-    const result = await source.exportClip(item, clip.id, mode, folder, (share) => {
+    const result = await source.exportClip(item, target, mode, folder, (share) => {
       const percent = Math.min(Math.floor(share * 100), 99);
       if (percent <= shown) return;
       shown = percent;

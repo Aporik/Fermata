@@ -409,3 +409,85 @@ fn an_export_of_a_clip_no_longer_in_the_item_fails() {
     );
     assert_eq!(result, Err("the clip is no longer in the item".to_owned()));
 }
+
+#[test]
+fn a_song_exports_its_range_of_the_bar_with_tags_and_leaves_no_clip() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = open(&dir);
+    let item = live_item(&library);
+    let recording = add(
+        &library,
+        &item,
+        made(Origin::Recording, 20, "T", vec![span(0.0, 0.0, 20.0)]),
+    );
+    let vod = add(
+        &library,
+        &item,
+        made(Origin::Vod, 24, "T+2", vec![span(0.0, 2.0, 24.0)]),
+    );
+    make_representative(&library, item.id(), vod);
+    discard(&library, item.id(), &[recording], Reason::Covered);
+    let folder = dir.path().join("songs");
+    std::fs::create_dir_all(&folder).unwrap();
+    let range = |title: &str, artist: Option<&str>| {
+        ExportTarget::Song(SongRange {
+            id: Clip::new("Key", vod, 0.0, 1.0).id(),
+            start: 5.0,
+            end: 9.0,
+            title: title.to_owned(),
+            artist: artist.map(str::to_owned),
+        })
+    };
+    let result = export(
+        &library,
+        item.id(),
+        range("Sora: live", Some("Kumo")),
+        ExportMode::Exact,
+        &folder,
+        &Cancel::default(),
+        |_| {},
+    )
+    .unwrap();
+    let Exported::Saved { file } = result else {
+        panic!("{result:?}");
+    };
+    assert!(file.starts_with("Sora live - Kumo ("), "{file}");
+    let file = folder.join(file);
+    assert_eq!(second_at(&file, 0.0), 5);
+    assert_eq!(second_at(&file, 3.9), 8);
+    let probe = Command::new(
+        crate::tools::bundled_folder().join(format!("ffprobe{}", std::env::consts::EXE_SUFFIX)),
+    )
+    .args(["-v", "error", "-show_entries", "format_tags", "-of", "json"])
+    .arg(&file)
+    .output()
+    .unwrap();
+    let tags: serde_json::Value = serde_json::from_slice(&probe.stdout).unwrap();
+    let tags = &tags["format"]["tags"];
+    assert_eq!(tags["title"], "Sora: live");
+    assert_eq!(tags["artist"], "Kumo");
+    assert_eq!(tags["album"], "Live");
+    assert!(tags["album_artist"].is_string());
+    // Nothing of the bar lies past its end.
+    let past = ExportTarget::Song(SongRange {
+        start: 30.0,
+        end: 40.0,
+        ..match range("Sora", None) {
+            ExportTarget::Song(range) => range,
+            ExportTarget::Clip { .. } => unreachable!(),
+        }
+    });
+    let result = export(
+        &library,
+        item.id(),
+        past,
+        ExportMode::Copy,
+        &folder,
+        &Cancel::default(),
+        |_| {},
+    );
+    assert_eq!(result, Ok(Exported::Empty));
+    let archive = lock(&library.archive);
+    let work = archive.catalog().user_work.get(&item.id());
+    assert!(work.is_none_or(|work| work.clips().is_empty()));
+}

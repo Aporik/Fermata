@@ -27,13 +27,15 @@ import { Panel } from "../ui/layout/panel";
 import { SidePanel, SidePanelTab } from "../ui/layout/side-panel";
 import { ChatTab, createChat } from "./chat/chat-panel";
 import { ClipList } from "./clips/clip-list";
-import { exportClip } from "./clips/export";
+import { exportTo } from "./clips/export";
+import { SongExportDialog, type Performance } from "./clips/song-export";
 import { MultiviewMenuItem } from "./multiview/menu-item";
 import { Player, type PlayerControls } from "./player";
 import { chatMap, liveProgram } from "./program";
 import { SetlistTab } from "./setlists/setlist-tab";
 import { createSetlists } from "./setlists/setlists";
 import type { PlayerSource } from "./source";
+import { tracksOf } from "./tracks";
 import styles from "./player-screen.module.css";
 
 type PanelTab = "chat" | "setlist" | "clips" | "notes";
@@ -66,6 +68,9 @@ export function PlayerScreen(props: {
     return live ? chatMap(live) : undefined;
   });
   const [duration, setDuration] = createSignal(0);
+  const [playing, setPlaying] = createSignal(false);
+  /** The performance whose export is being set up. */
+  const [extracting, setExtracting] = createSignal<Performance>();
   const [gain, setGain] = createSignal(1);
   /** Another version that plays alone, in its own seconds, where a clip lies outside the page's. */
   const [alone, setAlone] = createSignal<{ version: VersionId; start: number }>();
@@ -181,6 +186,8 @@ export function PlayerScreen(props: {
     source: props.source.chat,
   }));
   const setlists = createSetlists({ item: () => props.item, source: props.source.setlists });
+  // On the page's own bar, which a version playing alone does not follow.
+  const tracks = createMemo(() => (alone() ? [] : tracksOf(setlists.view()?.tracks ?? [])));
   const clips = () => work.work()?.clips ?? [];
   const tabs = createMemo(() => [
     ...(chat() ? [{ value: "chat", label: "채팅" } as const] : []),
@@ -234,6 +241,7 @@ export function PlayerScreen(props: {
                       alone()?.start ?? back() ?? props.start ?? playable().resume ?? undefined
                     }
                     gain={gain()}
+                    tracks={tracks()}
                     onError={() => setProblem("이 파일을 앱에서 재생할 수 없어요.")}
                     onScreenshot={
                       playable().video
@@ -242,6 +250,7 @@ export function PlayerScreen(props: {
                     }
                     onPosition={moved}
                     onLength={setDuration}
+                    onPlaying={setPlaying}
                     onControls={setControls}
                   />
                 </Show>
@@ -355,6 +364,11 @@ export function PlayerScreen(props: {
                       <SetlistTab
                         setlists={setlists}
                         playback={{ position, duration, seek: seekItem }}
+                        songs={{
+                          tracks: tracks(),
+                          playing: playing(),
+                          onExtract: (row, track) => setExtracting({ row, track }),
+                        }}
                         onSearch={(text) => (location.hash = `songs/${encodeURIComponent(text)}`)}
                       />
                     </SidePanelTab>
@@ -374,7 +388,13 @@ export function PlayerScreen(props: {
                         onOpen={(clip) => void openClip(clip)}
                         onRename={work.setRenaming}
                         onExport={(clip, mode) =>
-                          void exportClip({ source: props.source, item: props.item, clip, mode })
+                          void exportTo({
+                            source: props.source,
+                            item: props.item,
+                            target: { kind: "clip", id: clip.id },
+                            name: clip.name,
+                            mode,
+                          })
                         }
                         onDelete={(clip) => void work.remove(clip)}
                       />
@@ -398,6 +418,22 @@ export function PlayerScreen(props: {
           </Loading>
         </Errored>
       </div>
+      <SongExportDialog
+        song={extracting()}
+        duration={duration()}
+        position={position}
+        video={playable().video}
+        onClose={() => setExtracting(undefined)}
+        onExport={(range, mode) =>
+          void exportTo({
+            source: props.source,
+            item: props.item,
+            target: { kind: "song", id: crypto.randomUUID(), ...range },
+            name: range.title,
+            mode,
+          })
+        }
+      />
       <RenameDialog
         label="클립 이름"
         name={work.renaming()?.name}

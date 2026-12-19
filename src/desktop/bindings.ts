@@ -121,11 +121,11 @@ export const commands = {
 	/**  Asks for a folder to export into. `None` when the person closes the dialog. */
 	pickExportFolder: (from: string | null) => __TAURI_INVOKE<string | null>("pick_export_folder", { from }),
 	/**
-	 *  Writes a clip to a new file in `folder`, which may not be inside the Archive. The share
-	 *  written so far, from 0 to 1, arrives on `on_progress`. One export of a clip runs at a time.
+	 *  Writes a clip or a song to a new file in `folder`, which may not be inside the Archive. The
+	 *  share written so far, from 0 to 1, arrives on `on_progress`. One export per ID runs at a time.
 	 */
 	exportClip: (item: ItemId, target: ExportTarget, mode: ExportMode, folder: string, onProgress: Channel<number | null>) => __TAURI_INVOKE<Exported>("export_clip", { item, target, mode, folder, onProgress }),
-	/**  Stops the clip's export, which then removes what it wrote. */
+	/**  Stops the export with this ID, which then removes what it wrote. */
 	cancelExport: (clip: ClipId) => __TAURI_INVOKE<null>("cancel_export", { clip }),
 	/**  Every collection, sorted by name. */
 	listCollections: () => __TAURI_INVOKE<CollectionDto[]>("list_collections"),
@@ -707,9 +707,12 @@ export type ExportMode =
 /**  The sound alone. */
 "sound";
 
-export type ExportTarget = { kind: "clip"; id: ClipId } | { kind: "song"; 
-/**  A transient cancellation key. No clip is saved. */
-id: ClipId; version: VersionId; start: number | null; end: number | null; title: string; artist: string };
+/**  What an export writes. */
+export type ExportTarget = { kind: "clip"; id: ClipId } | 
+/**  One performance on the watch page's bar, which no clip records. */
+{
+	kind: "song",
+} & SongRange;
 
 /**  How an export ended. */
 export type Exported = 
@@ -1017,8 +1020,6 @@ export type PlanGroup = {
 /**  What the in-app player plays for an item, and what the watch page shows beside it. */
 export type Playable = {
 	title: string,
-	previous: ItemId | null,
-	next: ItemId | null,
 	/**  The representative version, served under [`SCHEME`]. */
 	version: VersionId,
 	video: boolean,
@@ -1349,6 +1350,16 @@ export type SongLink_Serialize = {
 	recording?: string | null,
 };
 
+export type SongRange = {
+	/**  Names the export for its cancel, like a clip's ID. */
+	id: ClipId,
+	/**  Seconds on the watch page's bar. */
+	start: number | null,
+	end: number | null,
+	title: string,
+	artist: string | null,
+};
+
 export type SongResults = {
 	/**  Newest broadcast first, then by start. At most [`LIMIT`]. */
 	lines: SongHit[],
@@ -1412,10 +1423,13 @@ export type TimelineDto = {
 };
 
 export type Track = {
+	/**  The setlist row, or `None` for a span of singing that no row names. */
 	row: RowKey | null,
 	title: string,
+	/**  Seconds on the player's bar. */
 	start: number | null,
 	end: number | null,
+	/**  Neither the list nor the audio gave the end. */
 	estimated: boolean,
 };
 
@@ -1513,6 +1527,7 @@ export type View_Deserialize = {
 	shown: Choice | null,
 	/**  The shown candidate's rows by start, removed ones included. */
 	rows: Row_Deserialize[],
+	/**  Empty here. The app fills them in, as only it knows what the player plays. */
 	tracks: Track[],
 };
 
@@ -1526,6 +1541,7 @@ export type View_Serialize = {
 	shown: Choice | null,
 	/**  The shown candidate's rows by start, removed ones included. */
 	rows: Row_Serialize[],
+	/**  Empty here. The app fills them in, as only it knows what the player plays. */
 	tracks: Track[],
 };
 

@@ -77,6 +77,7 @@ pub trait Catalog {
     fn titles(&self, key: &str) -> rusqlite::Result<Vec<Hit>>;
     /// Artist IDs known by a name key.
     fn artists(&self, key: &str) -> rusqlite::Result<BTreeSet<Uuid>>;
+    /// The length of a recording in milliseconds.
     fn recording_length(&self, _id: Uuid) -> rusqlite::Result<Option<u32>> {
         Ok(None)
     }
@@ -199,7 +200,11 @@ impl Catalog for Installed {
     fn recording_length(&self, id: Uuid) -> rusqlite::Result<Option<u32>> {
         use rusqlite::OptionalExtension;
         self.db
-            .prepare_cached("SELECT length FROM recording WHERE mbid = ?1")?
+            // The prefix index narrows the search, as no index holds whole IDs.
+            .prepare_cached(
+                "SELECT length FROM recording WHERE substr(mbid, 1, 2) = substr(?1, 1, 2)
+                 AND mbid = ?1",
+            )?
             .query_row([id.as_bytes().as_slice()], |row| row.get(0))
             .optional()
             .map(Option::flatten)

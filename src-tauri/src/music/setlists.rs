@@ -2,15 +2,14 @@
 //! the installed song database when there is one, cached MusicBrainz answers and user songs.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use fermata_core::archive::music::{SongKind, SongLink, UserSong, UserSongId};
-use fermata_core::archive::{self, ItemId, Provider, music::Timebase};
-use fermata_core::index::AudioInput;
-use fermata_core::index::Workspace;
+use fermata_core::archive::{self, ItemId, Provider};
+use fermata_core::index::{AudioInput, Workspace};
 use fermata_core::library::{self, SongResults};
-use fermata_core::music::tracks::Playback;
+use fermata_core::music::tracks::{self, Analyzed, Bar, Piece};
 use fermata_core::music::{
     self, Cache, Cached, Catalog, Edit, EditError, Installed, Layers, UserSongs, View,
 };
@@ -88,19 +87,19 @@ fn error(error: impl ToString) -> String {
     error.to_string()
 }
 
-fn audio_inputs(
+/// Saved audio results of the item, in order of trust: the representative, the other versions,
+/// then the online video at its listed length.
+fn audio(
     workspace: &Workspace,
     record: &archive::Item,
-) -> Result<Vec<(Timebase, music::detection::Analysis)>, String> {
-    let mut inputs = Vec::new();
+) -> Result<Vec<(Analyzed, music::detection::Analysis)>, String> {
     let mut versions: Vec<_> = record.versions().iter().collect();
-    versions.sort_by_key(|v| !record.representative().is_some_and(|r| r.id == v.id));
+    versions.sort_by_key(|v| record.representative().is_none_or(|r| r.id != v.id));
+    let mut found = Vec::new();
     for version in versions {
-        if let Some(result) = workspace
-            .audio_result(&AudioInput::Local(version.id), None)
-            .map_err(error)?
-        {
-            inputs.push((Timebase::Version(version.id), result.audio));
+        let input = AudioInput::Local(version.id);
+        if let Some(result) = workspace.audio_result(&input, None).map_err(error)? {
+            found.push((Analyzed::Version(version.id), result.audio));
         }
     }
     if let Some(source) = record.source().filter(|s| s.provider == Provider::Youtube) {
@@ -108,14 +107,46 @@ fn audio_inputs(
             video: source.id.clone(),
             duration: record.duration,
         };
-        if let Some(result) = workspace
-            .audio_result(&input, record.duration.map(f64::from))
-            .map_err(error)?
-        {
-            inputs.push((Timebase::RemoteVod, result.audio));
+        let listed = record.duration.map(f64::from);
+        if let Some(result) = workspace.audio_result(&input, listed).map_err(error)? {
+            found.push((Analyzed::Remote, result.audio));
         }
     }
-    Ok(inputs)
+    Ok(found)
+}
+
+/// What the player plays of the item, as [`crate::media`] gives it to the watch page.
+pub(crate) fn bar(library: &Library, record: &archive::Item, folder: &Path) -> Option<Bar> {
+    let mut bar = match crate::promotion::program(library, record, folder) {
+        Some(program) => Bar {
+            clock_end: program.clock_end,
+            pieces: (program.pieces.iter())
+                .map(|piece| match &piece.sound {
+                    Some(sound) => Piece {
+                        start: piece.start,
+                        end: piece.end,
+                        version: sound.version,
+                        at: sound.at,
+                    },
+                    None => Piece {
+                        start: piece.start,
+                        end: piece.end,
+                        version: piece.version,
+                        at: piece.at,
+                    },
+                })
+                .collect(),
+            remote: None,
+        },
+        None => {
+            let representative = record.representative()?;
+            let length = crate::promotion::length(library, folder, representative)?;
+            Bar::alone(record, length)?
+        }
+    };
+    bar.remote = music::remote_version(record)
+        .and_then(|version| crate::promotion::length(library, folder, version));
+    Some(bar)
 }
 
 fn view_of(library: &Library, db: &SongDb, item: ItemId) -> Result<View, String> {
@@ -138,31 +169,10 @@ fn view_of(library: &Library, db: &SongDb, item: ItemId) -> Result<View, String>
             archive.root().join(&entry.folder),
         )
     };
-    if let Some(representative) = record.representative() {
-        let inputs = audio_inputs(&lock(&library.workspace), &record)?;
-        let program = crate::promotion::program(library, &record, &folder);
-        let end = program
-            .as_ref()
-            .map(|p| p.clock_end)
-            .or_else(|| crate::promotion::length(library, &folder, representative))
-            .unwrap_or(f64::INFINITY);
-        let derive = |playback: Playback| {
-            playback
-                .derive(&record, &view.rows, &inputs, &songs.layers())
-                .map_err(error)
-        };
-        view.tracks = derive(Playback::whole(Timebase::Item, end))?;
-        if let Some(program) = program {
-            for piece in program.pieces.iter().filter(|p| p.end > end) {
-                let start = piece.start.max(end);
-                view.tracks.extend(derive(Playback {
-                    clock: Timebase::Version(piece.version),
-                    from: piece.at + start - piece.start,
-                    until: piece.at + piece.end - piece.start,
-                    bar_start: start,
-                })?);
-            }
-        }
+    if let Some(bar) = bar(library, &record, &folder) {
+        let audio = audio(&lock(&library.workspace), &record)?;
+        view.tracks =
+            tracks::tracks(&record, &view.rows, &audio, &bar, &songs.layers()).map_err(error)?;
     }
     // The marks are a nicety. A failed refresh leaves them out.
     let firsts = refresh(&mut lock(&library.workspace), &songs)

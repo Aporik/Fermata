@@ -134,6 +134,15 @@
   }
 }
 
+.hoverSong {
+  overflow: hidden;
+  max-width: 220px;
+  padding: 3px 10px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .hoverTime {
   padding: 2px 9px;
   font-weight: 600;
@@ -184,4 +193,10 @@
 
 .end {
   margin-inline-start: auto;
+}
+
+@container (width < 480px) {
+  .roomy {
+    display: none;
+  }
 }

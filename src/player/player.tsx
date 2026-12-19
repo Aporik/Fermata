@@ -8,6 +8,7 @@ import { formatClock } from "../ui/format";
 import { Deck, type Piece } from "./deck";
 import { KeyboardHelp } from "./keyboard-help";
 import { clampSpeed, formatSpeed, SpeedButton } from "./speed";
+import { nextStart, playingAt, previousStart, type Track } from "./tracks";
 import styles from "./player.module.css";
 
 // The person's volume carries from one item to the next. In percent.
@@ -37,6 +38,8 @@ export function Player(props: {
   program?: Program;
   /** Seconds where playback starts, as a saved position. */
   start?: number;
+  /** Songs on the bar, by start. Previous and Next move between them. */
+  tracks?: Track[];
   /** The factor that turns a loud item down, at most 1. Every file of a program shares it. */
   gain?: number;
   onError: () => void;
@@ -46,6 +49,7 @@ export function Player(props: {
   onPosition?: (seconds: number) => void;
   /** Seconds of the file or the program, 0 until known. */
   onLength?: (seconds: number) => void;
+  onPlaying?: (playing: boolean) => void;
   onControls?: (controls: PlayerControls) => void;
 }) {
   const [position, setPosition] = createSignal(0);
@@ -129,6 +133,12 @@ export function Player(props: {
     show(seconds < 0 ? "backward" : "forward", `${Math.abs(seconds)}초`);
   }
 
+  /** Moves to a track's start, from where the deck is now. */
+  function jump(to: (tracks: Track[], seconds: number) => number | undefined) {
+    const target = to(props.tracks ?? [], deck()?.position ?? position());
+    if (target !== undefined) seek(target);
+  }
+
   function setLevel(percent: number) {
     setMuted(false);
     setVolume(percent);
@@ -201,7 +211,10 @@ export function Player(props: {
         props.onPosition?.(seconds);
       },
       onLength: setFileLength,
-      onPlaying: setPlaying,
+      onPlaying: (now) => {
+        setPlaying(now);
+        props.onPlaying?.(now);
+      },
       onError: () => props.onError(),
     });
     setDeck(created);
@@ -263,6 +276,9 @@ export function Player(props: {
             <Show when={duration() > 0 ? hoverAt() : undefined}>
               {(part) => (
                 <div class={styles.hover} style={{ "--at": part() }} aria-hidden="true">
+                  <Show when={playingAt(props.tracks ?? [], part() * duration())}>
+                    {(track) => <span class={styles.hoverSong}>{track().title}</span>}
+                  </Show>
                   <span class={styles.hoverTime}>{formatClock(part() * duration())}</span>
                 </div>
               )}
@@ -295,6 +311,17 @@ export function Player(props: {
           </div>
           <div class={styles.row} ref={setRow}>
             <div class={styles.group}>
+              <Show when={(props.tracks?.length ?? 0) > 0}>
+                <span class={styles.roomy}>
+                  <IconButton
+                    icon="previous"
+                    label="이전 곡"
+                    shape="player"
+                    disabled={previousStart(props.tracks ?? [], position()) === undefined}
+                    onClick={() => jump(previousStart)}
+                  />
+                </span>
+              </Show>
               <IconButton
                 icon={playing() ? "pause" : "play"}
                 label={playing() ? "일시정지" : "재생"}
@@ -302,6 +329,17 @@ export function Player(props: {
                 shape="player"
                 onClick={toggle}
               />
+              <Show when={(props.tracks?.length ?? 0) > 0}>
+                <span class={styles.roomy}>
+                  <IconButton
+                    icon="next"
+                    label="다음 곡"
+                    shape="player"
+                    disabled={nextStart(props.tracks ?? [], position()) === undefined}
+                    onClick={() => jump(nextStart)}
+                  />
+                </span>
+              </Show>
             </div>
             <div class={[styles.group, styles.volume]}>
               <IconButton

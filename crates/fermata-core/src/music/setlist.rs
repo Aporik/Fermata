@@ -31,6 +31,7 @@ pub struct View {
     pub shown: Option<Choice>,
     /// The shown candidate's rows by start, removed ones included.
     pub rows: Vec<Row>,
+    /// Empty here. The app fills them in, as only it knows what the player plays.
     pub tracks: Vec<super::tracks::Track>,
 }
 
@@ -84,8 +85,10 @@ pub enum RowKey {
 pub struct Row {
     pub key: RowKey,
     pub start: Option<RowTime>,
+    /// The written end of a range, which a chapter never gives.
     #[serde(skip)]
     pub(super) end: Option<SetlistTime>,
+    /// Milliseconds of the automatically matched recording, while the row keeps that link.
     #[serde(skip)]
     pub(super) length_ms: Option<u32>,
     /// The collected time a corrected start replaces.
@@ -226,7 +229,9 @@ pub fn place(item: &Item, time: SetlistTime) -> Option<f64> {
     (item.clock_map(version).to_item(time.seconds)).map(|seconds| seconds.max(0.0))
 }
 
-pub(super) fn remote_version(item: &Item) -> Option<&crate::archive::Version> {
+/// The saved copy of the item's online video, whose seconds are the online video's: a live item's
+/// VOD, else a download.
+pub fn remote_version(item: &Item) -> Option<&crate::archive::Version> {
     let origin = if item.live.is_some() {
         Origin::Vod
     } else {
@@ -595,13 +600,10 @@ fn collected_rows(
                     line: line(entry.line),
                 },
                 start: corrected.or(written).map(|time| row_time(item, time)),
-                end: entry
-                    .end
-                    .filter(|_| snapshot.kind != SourceKind::Chapters)
-                    .map(|seconds| SetlistTime {
-                        clock: Timebase::RemoteVod,
-                        seconds: f64::from(seconds),
-                    }),
+                end: entry.end.map(|seconds| SetlistTime {
+                    clock: Timebase::RemoteVod,
+                    seconds: f64::from(seconds),
+                }),
                 length_ms: match &refined.status {
                     Status::Song { link, length }
                         if links.as_slice() == std::slice::from_ref(link) =>

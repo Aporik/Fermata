@@ -74,21 +74,42 @@ enum Plan {
     Alone(Placed),
 }
 
+/// What an export writes.
 #[derive(Clone, Debug, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ExportTarget {
     Clip {
         id: ClipId,
     },
-    Song {
-        /// A transient cancellation key. No clip is saved.
-        id: ClipId,
-        version: VersionId,
-        start: f64,
-        end: f64,
-        title: String,
-        artist: String,
-    },
+    /// One performance on the watch page's bar, which no clip records.
+    Song(SongRange),
+}
+
+#[derive(Clone, Debug, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SongRange {
+    /// Names the export for its cancel, like a clip's ID.
+    id: ClipId,
+    /// Seconds on the watch page's bar.
+    start: f64,
+    end: f64,
+    title: String,
+    artist: Option<String>,
+}
+
+impl ExportTarget {
+    fn id(&self) -> ClipId {
+        match self {
+            Self::Clip { id } | Self::Song(SongRange { id, .. }) => *id,
+        }
+    }
+}
+
+/// The files, file name and tags of an export.
+struct Writing {
+    stretches: Vec<Stretch>,
+    name: String,
+    tags: Vec<(&'static str, String)>,
 }
 
 struct Found {
@@ -179,6 +200,78 @@ fn stretches(record: &Item, folder: &Path, parts: &[Part]) -> Result<Vec<Stretch
         .collect()
 }
 
+fn clip(library: &Library, item: ItemId, clip: ClipId) -> Result<Writing, String> {
+    let found = find(library, item, clip)?;
+    let parts = match plan(library, &found)? {
+        Plan::Bar(pieces) => clips::on_bar(&pieces, found.clip.start, found.clip.end),
+        Plan::Alone(placed) => vec![placed.part()],
+    };
+    Ok(Writing {
+        stretches: stretches(&found.record, &found.folder, &parts)?,
+        name: format!("{} {}", found.record.title, found.clip.name),
+        tags: Vec::new(),
+    })
+}
+
+/// `None` when the bar holds nothing of the range.
+fn song(library: &Library, item: ItemId, range: SongRange) -> Result<Option<Writing>, String> {
+    let (record, folder, channel) = {
+        let archive = lock(&library.archive);
+        let catalog = archive.catalog();
+        let entry = (catalog.items.get(&item)).ok_or("the item is not in the Archive")?;
+        let channel = (catalog.channels.get(&entry.owner)).map(|c| c.record.name.clone());
+        (
+            entry.record.clone(),
+            archive.root().join(&entry.folder),
+            channel,
+        )
+    };
+    let SongRange {
+        start,
+        end,
+        title,
+        artist,
+        ..
+    } = range;
+    let start = start.max(0.0);
+    if !(start.is_finite() && end.is_finite() && start < end) {
+        return Ok(None);
+    }
+    let parts = match promotion::program(library, &record, &folder) {
+        Some(program) => clips::on_bar(&pieces(&program), start, end),
+        None => {
+            let representative = record.representative().ok_or("the item has no media")?;
+            let length = promotion::length(library, &folder, representative);
+            let end = length.map_or(end, |length| end.min(length));
+            if start >= end {
+                return Ok(None);
+            }
+            let placed = Placed {
+                version: representative.id,
+                start,
+                end,
+            };
+            vec![placed.part()]
+        }
+    };
+    let mut name = title.clone();
+    if let Some(artist) = &artist {
+        name = format!("{name} - {artist}");
+    }
+    if let Some(channel) = &channel {
+        name = format!("{name} ({channel})");
+    }
+    let mut tags = vec![("title", title)];
+    tags.extend(artist.map(|artist| ("artist", artist)));
+    tags.extend(channel.map(|channel| ("album_artist", channel)));
+    tags.push(("album", record.title.clone()));
+    Ok(Some(Writing {
+        stretches: stretches(&record, &folder, &parts)?,
+        name,
+        tags,
+    }))
+}
+
 fn export(
     library: &Library,
     item: ItemId,
@@ -197,86 +290,18 @@ fn export(
         return Err("the Archive is not connected".to_owned());
     }
     let root = lock(&library.archive).root().to_owned();
-    let (stretches, name, tags) = match target {
-        ExportTarget::Clip { id } => {
-            let found = find(library, item, id)?;
-            let parts = match plan(library, &found)? {
-                Plan::Bar(pieces) => clips::on_bar(&pieces, found.clip.start, found.clip.end),
-                Plan::Alone(placed) => vec![placed.part()],
-            };
-            let name = format!("{} {}", found.record.title, found.clip.name);
-            (
-                stretches(&found.record, &found.folder, &parts)?,
-                name,
-                vec![],
-            )
-        }
-        ExportTarget::Song {
-            version,
-            start,
-            end,
-            title,
-            artist,
-            ..
-        } => {
-            if !start.is_finite() || !end.is_finite() || start < 0.0 || start >= end {
-                return Ok(Exported::Empty);
-            }
-            let (record, source, channel) = {
-                let archive = lock(&library.archive);
-                let catalog = archive.catalog();
-                let entry = catalog.items.get(&item).ok_or("missing item")?;
-                let channel = catalog
-                    .channels
-                    .get(&entry.owner)
-                    .map(|c| c.record.name.clone())
-                    .unwrap_or_default();
-                (
-                    entry.record.clone(),
-                    archive.root().join(&entry.folder),
-                    channel,
-                )
-            };
-            let representative = record
-                .representative()
-                .filter(|v| v.id == version)
-                .ok_or("the playing version changed")?;
-            let parts = if let Some(program) = promotion::program(library, &record, &source) {
-                clips::on_bar(&pieces(&program), start, end)
-            } else {
-                let end = promotion::length(library, &source, representative)
-                    .map_or(end, |length| end.min(length));
-                if start >= end {
-                    return Ok(Exported::Empty);
-                }
-                vec![
-                    Placed {
-                        version,
-                        start,
-                        end,
-                    }
-                    .part(),
-                ]
-            };
-            let name = if artist.is_empty() {
-                title.clone()
-            } else {
-                format!("{title} - {artist}")
-            };
-            let tags = vec![
-                ("title", title),
-                ("artist", artist),
-                ("album_artist", channel),
-                ("album", record.title.clone()),
-            ];
-            (stretches(&record, &source, &parts)?, name, tags)
-        }
+    let writing = match target {
+        ExportTarget::Clip { id } => clip(library, item, id)?,
+        ExportTarget::Song(range) => match song(library, item, range)? {
+            Some(writing) => writing,
+            None => return Ok(Exported::Empty),
+        },
     };
-    let name = files::stem(&name, MOST_NAME);
-    let metadata: Vec<_> = tags
-        .iter()
+    let name = files::stem(&writing.name, MOST_NAME);
+    let metadata: Vec<(&str, &str)> = (writing.tags.iter())
         .map(|(key, value)| (*key, value.as_str()))
         .collect();
+    let stretches = writing.stretches;
     let export = Export {
         metadata: &metadata,
         tool,
@@ -339,8 +364,8 @@ pub async fn pick_export_folder(
     .map_err(|error| error.to_string())
 }
 
-/// Writes a clip to a new file in `folder`, which may not be inside the Archive. The share
-/// written so far, from 0 to 1, arrives on `on_progress`. One export of a clip runs at a time.
+/// Writes a clip or a song to a new file in `folder`, which may not be inside the Archive. The
+/// share written so far, from 0 to 1, arrives on `on_progress`. One export per ID runs at a time.
 #[tauri::command]
 #[specta::specta]
 pub async fn export_clip(
@@ -353,10 +378,7 @@ pub async fn export_clip(
 ) -> Result<Exported, String> {
     let library = opened.inner().clone()?;
     let cancel = Cancel::default();
-    let clip = match &target {
-        ExportTarget::Clip { id } | ExportTarget::Song { id, .. } => *id,
-    };
-    let exporting = Exporting::start(&library, clip, &cancel)?;
+    let exporting = Exporting::start(&library, target.id(), &cancel)?;
     let (send, receive) = mpsc::channel();
     let running = library.clone();
     let token = cancel.clone();
@@ -415,7 +437,7 @@ impl Drop for Exporting {
     }
 }
 
-/// Stops the clip's export, which then removes what it wrote.
+/// Stops the export with this ID, which then removes what it wrote.
 #[tauri::command]
 #[specta::specta]
 pub async fn cancel_export(clip: ClipId, opened: State<'_, Opened>) -> Result<(), String> {

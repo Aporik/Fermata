@@ -1,4 +1,4 @@
-import type { Candidate, Choice, ItemId, Song, TextTime } from "../../desktop/bindings";
+import type { Candidate, Choice, ItemId, Song, TextTime, Track } from "../../desktop/bindings";
 import { formatClock, parseClock } from "../../ui/format";
 import type { Row } from "./setlists";
 import type { SetlistSource, SongLink, View } from "./source";
@@ -89,6 +89,18 @@ function textOf(rows: Row[]) {
     .join("\n");
 }
 
+/** Each placed song runs to the next placed row, as if the audio ended it there. */
+function tracksOf(rows: Row[]): Track[] {
+  const placed = rows.filter((row) => !row.removed && row.start?.at != null);
+  return placed.flatMap((row, index) => {
+    const start = row.start?.at ?? 0;
+    const end = placed[index + 1]?.start?.at ?? start + 360;
+    if (row.nonSong) return [];
+    const title = row.songs.map((song) => song.title).join(" + ");
+    return [{ row: row.key, title, start, end, estimated: row.links.length === 0 }];
+  });
+}
+
 const key = (choice: Choice) => choice.snapshot ?? `authored:${choice.authored}`;
 const byStart = (a: Row, b: Row) => (a.start?.seconds ?? 0) - (b.start?.seconds ?? 0);
 
@@ -145,6 +157,7 @@ export function setlistFixture(): SetlistSource {
           candidates: listed.map(([candidate]) => candidate),
           shown,
           rows: [],
+          tracks: [],
         },
         rows,
       };
@@ -163,6 +176,7 @@ export function setlistFixture(): SetlistSource {
       candidate.rows = list.length;
     }
     view.rows = view.shown ? [...(rows.get(key(view.shown)) ?? [])].sort(byStart) : [];
+    view.tracks = tracksOf(view.rows);
     return structuredClone(view);
   }
 
