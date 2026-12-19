@@ -39,6 +39,8 @@ pub enum PlayerEvent {
         /// YouTube refuses the video to this account.
         refused: bool,
     },
+    /// An advert plays, and the video waits for it.
+    Advert,
     /// The person closed the window.
     Closed,
 }
@@ -61,8 +63,7 @@ pub enum PlayerCommand {
     },
 }
 
-/// The player on the watch page, as JSON. Adverts report nothing. `origin` tells one loaded page
-/// from the next.
+/// The player on the watch page, as JSON. `origin` tells one loaded page from the next.
 const READOUT: &str = "(() => { \
     const player = document.getElementById('movie_player'); \
     const video = new URLSearchParams(location.search).get('v'); \
@@ -87,11 +88,13 @@ struct Readout {
     advert: Option<bool>,
 }
 
-/// What a reading says, for the page playing `video`. `None` while the page loads or plays an
-/// advert.
+/// What a reading says, for the page playing `video`. `None` while the page loads.
 fn event(readout: &Readout, video: &str) -> Option<PlayerEvent> {
-    if !readout.ready || readout.advert == Some(true) {
+    if !readout.ready {
         return None;
+    }
+    if readout.advert == Some(true) {
+        return Some(PlayerEvent::Advert);
     }
     let other = readout.video.as_deref().is_some_and(|id| id != video);
     // YouTube's player states: -1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering.
@@ -333,7 +336,7 @@ mod tests {
             })
         );
         let advert = readout(serde_json::json!({ "ready": true, "advert": true, "state": 1 }));
-        assert_eq!(event(&advert, video), None);
+        assert_eq!(event(&advert, video), Some(PlayerEvent::Advert));
         let refused = readout(serde_json::json!({
             "ready": true, "video": video, "status": "LOGIN_REQUIRED", "state": -1,
             "seconds": 0.0, "length": 0.0,

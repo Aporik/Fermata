@@ -1180,6 +1180,8 @@ export type PlayerEvent = { kind: "state"; seconds: number | null; length: numbe
 ended: boolean; 
 /**  YouTube refuses the video to this account. */
 refused: boolean } | 
+/**  An advert plays, and the video waits for it. */
+{ kind: "advert" } | 
 /**  The person closed the window. */
 { kind: "closed" };
 
