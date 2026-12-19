@@ -2,6 +2,7 @@
 
 use fermata_core::archive::ItemId;
 use fermata_core::diagnostics::{LiveVerdict, RecordingEnd};
+use jiff::Timestamp;
 use serde::Serialize;
 use specta::Type;
 
@@ -22,8 +23,8 @@ pub struct RecordingDto {
     rename_all_fields = "camelCase"
 )]
 pub enum RecordingStateDto {
-    /// Waits for the stream to go live. `next` is the next probe (RFC 3339), or null while only
-    /// a Live tab can tell. `said` is what the last probe said.
+    /// Waits for the stream to go live. `next` is the next probe (RFC 3339), or null while a
+    /// probe is due or only a Live tab can tell. `said` is what the last probe said.
     Waiting {
         next: Option<String>,
         said: Option<LiveVerdict>,
@@ -62,6 +63,15 @@ pub enum RecordingStateDto {
 }
 
 impl RecordingStateDto {
+    /// Waiting for a probe at `next`. A probe already due shows no time, since the plan dates
+    /// one that is due at once to the Unix epoch.
+    pub fn waiting(next: Option<Timestamp>, said: Option<LiveVerdict>, now: Timestamp) -> Self {
+        Self::Waiting {
+            next: next.filter(|at| *at > now).map(|at| at.to_string()),
+            said,
+        }
+    }
+
     /// Whether the job is still open.
     pub fn is_open(&self) -> bool {
         matches!(
@@ -88,4 +98,26 @@ impl RecordingStateDto {
 pub struct GapDto {
     pub from: f64,
     pub to: f64,
+}
+
+#[cfg(test)]
+mod tests {
+    use fermata_core::live::watch;
+
+    use super::*;
+
+    #[test]
+    fn a_due_probe_shows_no_time() {
+        let now = Timestamp::from_second(1_800_000_000).unwrap();
+        let waiting = |next| RecordingStateDto::waiting(next, None, now);
+        let shown = |state| match state {
+            RecordingStateDto::Waiting { next, .. } => next,
+            _ => unreachable!(),
+        };
+        assert_eq!(shown(waiting(Some(watch::live_tab(None)))), None);
+        assert_eq!(shown(waiting(Some(now))), None);
+        assert_eq!(shown(waiting(None)), None);
+        let later = now + watch::LIVE_TAB_EVERY;
+        assert_eq!(shown(waiting(Some(later))), Some(later.to_string()));
+    }
 }

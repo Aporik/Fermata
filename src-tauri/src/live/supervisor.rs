@@ -109,16 +109,16 @@ impl Recorder {
             };
             match plan::plan(&job, broadcast.as_ref(), parts, &watch, now) {
                 Plan::Probe(at) if at <= now => {
-                    self.waiting(item, Some(at), watch.verdict);
+                    self.waiting(item, Some(at), watch.verdict, now);
                     if due.as_ref().is_none_or(|(first, ..)| at < *first) {
                         due = Some((at, job, watch, parts));
                     }
                 }
                 Plan::Probe(at) => {
                     wake = Some(wake.map_or(at, |wake| wake.min(at)));
-                    self.waiting(item, Some(at), watch.verdict);
+                    self.waiting(item, Some(at), watch.verdict, now);
                 }
-                Plan::Wait => self.waiting(item, None, watch.verdict),
+                Plan::Wait => self.waiting(item, None, watch.verdict, now),
                 Plan::Finish => {
                     self.conclude_apart(library, context, &job, Outcome::Ended(RecordingEnd::Ended))
                 }
@@ -156,11 +156,14 @@ impl Recorder {
         state.active.insert(item, Active { control, thread });
     }
 
-    fn waiting(&self, item: ItemId, next: Option<Timestamp>, said: Option<LiveVerdict>) {
-        let state = RecordingStateDto::Waiting {
-            next: next.map(|at| at.to_string()),
-            said,
-        };
+    fn waiting(
+        &self,
+        item: ItemId,
+        next: Option<Timestamp>,
+        said: Option<LiveVerdict>,
+        now: Timestamp,
+    ) {
+        let state = RecordingStateDto::waiting(next, said, now);
         if lock(&self.state).states.get(&item) != Some(&state) {
             self.emit(item, state);
         }
