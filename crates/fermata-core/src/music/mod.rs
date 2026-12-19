@@ -1,6 +1,7 @@
 //! Setlist parsing and song matching. Results derive from raw text and the catalogs on read.
 
 mod catalog;
+pub mod detection;
 mod display;
 mod matching;
 mod online;

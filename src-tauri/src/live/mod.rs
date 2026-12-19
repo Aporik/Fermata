@@ -70,6 +70,15 @@ struct Active {
 }
 
 impl Recorder {
+    pub(crate) fn writing(&self) -> bool {
+        lock(&self.state).states.values().any(|state| {
+            matches!(
+                state,
+                RecordingStateDto::Recording { .. } | RecordingStateDto::Finalizing
+            )
+        })
+    }
+
     /// Starts the supervisor for `library`, the Archive this run opened.
     pub fn start(
         self: &Arc<Self>,

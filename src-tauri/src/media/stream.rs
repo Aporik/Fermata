@@ -205,7 +205,7 @@ fn answer(library: &Library, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
 }
 
 /// The file of version `id` of `item` and its kind, through the Archive's records only.
-pub(super) fn locate(
+pub(crate) fn locate(
     archive: &Archive,
     item: ItemId,
     id: VersionId,

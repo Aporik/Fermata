@@ -276,6 +276,7 @@ impl Recorder {
                 signed_in,
             },
         );
+        library.detection.prefetch(library);
         let target = live::Target {
             item,
             video: stream.video.clone(),

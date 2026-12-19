@@ -44,6 +44,7 @@ export function createDownloads(options: {
     );
   }
   return {
+    items: () => Object.keys(states),
     status: (item: ItemId): DownloadStatusDto | undefined => states[item],
     save(item: ItemId, quality: QualityDto) {
       start(item, (source) => source.save(item, quality));

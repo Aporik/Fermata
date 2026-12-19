@@ -34,7 +34,29 @@ if ($LASTEXITCODE -eq 0) { Copy-Item -LiteralPath $file -Destination $shipped }
 
 The builder's [keys.rs](keys.rs) and matching share `key` and `live_base` in [`fermata_core::music`](../../crates/fermata-core/src/music/mod.rs). Query `title_key` by exact key or a prefix range. Basis 0 means a recording name or alias, 1 a shortened title and 2 a Work name or alias. Check `artist_key` against the recording credits or Work writers. Recording lengths are milliseconds. UUID blobs use network byte order. For recording MBID lookup use `WHERE substr(mbid,1,2) = substr(?1,1,2) AND mbid = ?1`. Read the active version once per connection and open its file read-only.
 
-P39 can reuse signature verification, bounded staging and the atomic active-version switch in [asset.rs](../../src-tauri/src/music/asset.rs). Give the detector its own manifest, kind, model version, validation and version directory. Start it with the first media save when automatic detection is on, or the first manual analysis when off. Keep loaded versions available while in use.
+## Detector
+
+Use the same signing key and release as the catalog. Keep inputs and output outside this checkout. Set `$source` to the directory containing the five supplied files and `$version` to 2 for CED-Mini with b-mini2. Increase it for every new package. Schema 1 uses the pinned Windows x64 ONNX Runtime 1.31.0. Changing the runtime requires a new app build because the first loaded DLL remains mapped until exit.
+
+```powershell
+uv run tools/songdb/detector.py --source $source --output $out --version $version --key $key
+```
+
+The builder adds [the CED-Mini notice](CED-Mini-NOTICE.txt). The signed manifest lists the size and SHA-256 of each member, the concatenation and its zstd frame. The order is `onnxruntime.dll`, `ced-mini-encoder.onnx`, `b-mini2.onnx`, `onnxruntime-LICENSE`, `onnxruntime-ThirdPartyNotices.txt`, `CED-Mini-NOTICE.txt`. Check the models before publication.
+
+```powershell
+$env:FERMATA_DETECTOR_MODELS = $source
+node tools/dev/run.mjs cargo nextest run --locked -p fermata --no-capture music::model
+```
+
+Once approved, publish to the existing prerelease in this order.
+
+```powershell
+$dir = Join-Path $out "detector-$version"
+gh release upload music-v1 "$dir/detector-$version.bin.zst" --repo Aporik/Fermata
+if ($LASTEXITCODE -ne 0) { throw "Payload upload failed" }
+gh release upload music-v1 "$dir/detector.json" --repo Aporik/Fermata --clobber
+```
 
 ## Offline fixtures
 

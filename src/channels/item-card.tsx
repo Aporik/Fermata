@@ -1,3 +1,4 @@
+import { SingingMenuItem } from "../downloads/singing";
 import { createMemo, Match, Show, Switch } from "solid-js";
 import type {
   ChannelId,
@@ -89,6 +90,11 @@ export function ItemCard(props: {
                       />
                     )}
                   </Show>
+                </Show>
+                <Show
+                  when={props.item.hasMedia || (saveable() && !props.item.airing && !capturing())}
+                >
+                  <SingingMenuItem item={props.item.id} title={props.item.title} />
                 </Show>
                 <Show when={saveable() && playable()}>
                   <MenuSeparator />

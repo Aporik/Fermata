@@ -50,14 +50,15 @@ struct Envelope {
 #[derive(Deserialize)]
 pub(super) struct Content {
     pub size: u64,
-    sha256: String,
+    pub sha256: String,
 }
+
+pub(super) const LIMIT: u64 = 16 * 1024;
 
 pub(super) fn verify<T: serde::de::DeserializeOwned>(
     input: impl Read,
     key: &VerifyingKey,
 ) -> Result<T> {
-    const LIMIT: u64 = 16 * 1024;
     let mut bytes = Vec::new();
     input.take(LIMIT + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > LIMIT {
@@ -69,8 +70,18 @@ pub(super) fn verify<T: serde::de::DeserializeOwned>(
     Ok(serde_json::from_str(&envelope.payload)?)
 }
 
-fn copy(mut source: impl Read, path: &Path, expected: &Content) -> Result<()> {
+fn copy(source: impl Read, path: &Path, expected: &Content) -> Result<()> {
     let mut file = File::create(path)?;
+    checked_copy(source, &mut file, expected)?;
+    file.sync_all()?;
+    Ok(())
+}
+
+pub(super) fn checked_copy(
+    mut source: impl Read,
+    mut file: impl Write,
+    expected: &Content,
+) -> Result<()> {
     let mut digest = Sha256::new();
     let mut left = expected.size;
     let mut buffer = vec![0; 64 * 1024];
@@ -87,7 +98,6 @@ fn copy(mut source: impl Read, path: &Path, expected: &Content) -> Result<()> {
     if source.read(&mut [0])? != 0 || hex(&digest.finalize()) != expected.sha256 {
         return Err("wrong music asset size or digest".into());
     }
-    file.sync_all()?;
     Ok(())
 }
 
@@ -120,4 +130,55 @@ pub(super) fn activate(folder: &Path, version: i64) -> io::Result<()> {
 
 pub(super) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub(super) fn writer(folder: &Path) -> Result<File> {
+    fs::create_dir_all(folder)?;
+    let lock = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(folder.join("writer.lock"))?;
+    lock.try_lock()?;
+    Ok(lock)
+}
+
+pub(super) fn wait(folder: &Path, installed: bool) -> Option<Duration> {
+    let marker = folder.join("checked");
+    let elapsed = fs::metadata(&marker)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|checked| checked.elapsed().ok());
+    let interval = if installed {
+        super::DAY
+    } else {
+        super::BACKOFF
+    };
+    if let Some(age) = elapsed
+        && age < interval
+    {
+        return Some(interval - age);
+    }
+    None
+}
+
+pub(super) fn request(
+    folder: &Path,
+    installed: bool,
+    response: Result<Box<dyn Read>>,
+) -> Result<Box<dyn Read>> {
+    // Retry offline startup promptly. Once the server responds, throttle even a failed
+    // first install across restarts, before spending bandwidth on the payload.
+    if installed
+        || response.is_ok()
+        || response.as_ref().is_err_and(|e| {
+            matches!(
+                e.downcast_ref::<ureq::Error>(),
+                Some(ureq::Error::StatusCode(_))
+            )
+        })
+    {
+        fs::write(folder.join("checked"), b"checked")?;
+    }
+    response
 }

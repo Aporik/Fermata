@@ -1,10 +1,13 @@
 //! App-wide catalog. No Workspace, Archive or automation setting is needed.
 mod asset;
+pub mod detection;
+mod model;
+mod package;
 pub mod setlists;
 #[cfg(test)]
 mod tests;
 
-use std::fs::{self, File};
+use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -102,41 +105,14 @@ fn check(
     key: &VerifyingKey,
     fetch: &impl Fn(&str) -> Result<Box<dyn Read>>,
 ) -> Result<Duration> {
-    fs::create_dir_all(folder)?;
-    let lock = File::options()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(folder.join("writer.lock"))?;
-    lock.try_lock()?;
+    let _lock = asset::writer(folder)?;
     let current = active(folder)?.filter(|&v| database(folder, v).is_file());
     collect(folder, current);
-    let marker = folder.join("checked");
-    let elapsed = fs::metadata(&marker)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|checked| checked.elapsed().ok());
-    let interval = if current.is_some() { DAY } else { BACKOFF };
-    if let Some(age) = elapsed
-        && age < interval
-    {
-        return Ok(interval - age);
+    if let Some(wait) = asset::wait(folder, current.is_some()) {
+        return Ok(wait);
     }
-    // Retry offline startup promptly. Once the server responds, throttle even a failed
-    // first install across restarts, before spending bandwidth on the payload.
-    let response = fetch("songdb.json");
-    if current.is_some()
-        || response.is_ok()
-        || response.as_ref().is_err_and(|e| {
-            matches!(
-                e.downcast_ref::<ureq::Error>(),
-                Some(ureq::Error::StatusCode(_))
-            )
-        })
-    {
-        fs::write(&marker, b"checked")?;
-    }
-    let manifest: Manifest = asset::verify(response?, key)?;
+    let response = asset::request(folder, current.is_some(), fetch("songdb.json"))?;
+    let manifest: Manifest = asset::verify(response, key)?;
     if manifest.kind != "songdb"
         || manifest.schema != SCHEMA
         || manifest.dump <= 0

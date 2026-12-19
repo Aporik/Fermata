@@ -1,10 +1,12 @@
 //! The local Workspace database. It belongs on a local disk, outside the Archive.
 //!
 //! Settings, subscriptions, scan completion, discoveries, broadcast times, watched sources, jobs,
-//! promotions, setlist checks, rules, batches, resume positions, loudness, and derived song lines
+//! promotions, setlist checks, rules, batches, resume positions, loudness, audio analyses, and derived song lines
 //! survive index rebuilds. Channels, items, user
 //! work, collections, music, posts, and playlists are copies of Archive records that a rebuild replaces.
 
+mod detection;
+pub use detection::{AudioInput, AudioResult};
 mod jobs;
 mod monitor;
 mod music;
@@ -32,7 +34,7 @@ use crate::archive::{
     Provider, RecordError, SourceId, UserWork,
 };
 
-const SCHEMA_VERSION: i64 = 16;
+const SCHEMA_VERSION: i64 = 17;
 /// Added by schema 10.
 const PLAYBACK: &str = "
     CREATE TABLE positions (item TEXT PRIMARY KEY, seconds REAL NOT NULL) STRICT;
@@ -181,6 +183,9 @@ impl Workspace {
         }
         if version < 16 {
             tx.execute_batch(songs::SCHEMA)?;
+        }
+        if version < 17 {
+            tx.execute_batch(detection::SCHEMA)?;
         }
         if version != SCHEMA_VERSION {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;

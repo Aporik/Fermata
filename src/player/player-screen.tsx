@@ -1,3 +1,4 @@
+import { SingingMenuItem } from "../downloads/singing";
 import {
   createEffect,
   createMemo,
@@ -287,6 +288,11 @@ export function PlayerScreen(props: {
                         )}
                       >
                         <MultiviewMenuItem item={props.item} title={playable().title} />
+                        <SingingMenuItem
+                          item={props.item}
+                          title={playable().title}
+                          version={alone()?.version ?? versionAt(position())}
+                        />
                         <MenuSeparator />
                         <MenuItem
                           icon="play"

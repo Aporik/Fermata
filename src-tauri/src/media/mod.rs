@@ -272,6 +272,7 @@ pub fn start_import(
     let cancel = batch.cancel().clone();
     let running = library.clone();
     let started = library.jobs.spawn(cancel, move || {
+        running.detection.prefetch(&running);
         if let Ok(importer) = &running.importer {
             importer.run_batch(
                 &running.archive,

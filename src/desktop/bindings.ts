@@ -95,6 +95,13 @@ export const commands = {
 	 *  watch page lacks it.
 	 */
 	placeClip: (item: ItemId, clip: ClipId) => __TAURI_INVOKE<ClipPlace>("place_clip", { item, clip }),
+	analyzeSinging: (item: ItemId, version: string | null) => __TAURI_INVOKE<null>("analyze_singing", { item, version }),
+	singingJobs: () => __TAURI_INVOKE<SingingJob[]>("singing_jobs"),
+	cancelSinging: (item: ItemId) => __TAURI_INVOKE<null>("cancel_singing", { item }),
+	/**  Results remain readable offline, even if no runtime or media is installed. */
+	singingInputs: (item: ItemId) => __TAURI_INVOKE<SingingInput[]>("singing_inputs", { item }),
+	automaticDetection: () => __TAURI_INVOKE<boolean>("automatic_detection"),
+	setAutomaticDetection: (on: boolean) => __TAURI_INVOKE<null>("set_automatic_detection", { on }),
 	/**  The item's setlist: its candidates, the one shown and its rows. */
 	itemSetlist: (item: ItemId) => __TAURI_INVOKE<View_Serialize>("item_setlist", { item }),
 	/**
@@ -273,6 +280,11 @@ export type ActionDto = { kind: "save"; quality: QualityDto } | { kind: "skip" }
 
 export type Airing = "live" | "upcoming";
 
+export type Analysis = {
+	duration: number | null,
+	spans: Range[],
+};
+
 export type ArchiveIntent = 
 /**  Make a new Archive in an empty folder. */
 "create" | 
@@ -310,6 +322,11 @@ export type AttachmentKind =
 { subtitles: string | null } | 
 /**  One served chat action per line, as yt-dlp writes `live_chat.json`. */
 "live_chat" | "annotations";
+
+export type AudioResult = {
+	modelVersion: number,
+	audio: Analysis,
+};
 
 export type AuthoredListId = string;
 
@@ -1110,6 +1127,11 @@ export type QualityDto = { kind: "best" } |
 /**  The shorter side of the video is at most `height` pixels. */
 { kind: "height"; height: number } | { kind: "audio" };
 
+export type Range = {
+	start: number | null,
+	end: number | null,
+};
+
 /**  One item's recording, as the window shows it. */
 export type RecordingDto = {
 	item: ItemId,
@@ -1269,6 +1291,23 @@ export type Sidecar = {
 	path: string,
 	kind: AttachmentKind,
 };
+
+export type SingingInput = {
+	version: VersionId | null,
+	primary: boolean,
+	available: boolean,
+	result: AudioResult | null,
+};
+
+export type SingingJob = {
+	item: ItemId,
+	version: VersionId | null,
+	title: string,
+	duration: number | null,
+	stage: SingingStage,
+};
+
+export type SingingStage = { state: "queued" } | { state: "preparing" } | { state: "fetching"; fraction: number | null } | { state: "running"; seconds: number | null } | { state: "done"; songs: number } | { state: "failed" } | { state: "cancelled" };
 
 export type Song = {
 	title: string,

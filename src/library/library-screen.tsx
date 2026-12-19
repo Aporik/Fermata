@@ -1,3 +1,4 @@
+import { SingingMenuItem } from "../downloads/singing";
 import { Tabs, TabsPanel } from "@ui-sdk/solid/tabs";
 import { toast } from "@ui-sdk/solid/toast";
 import {
@@ -318,6 +319,9 @@ function ItemRow(props: {
         <MultiviewMenuItem item={props.item.id} title={props.item.title} />
       </Show>
       <OrganizeMenuItems item={props.item.id} />
+      <Show when={props.item.media !== "metadataOnly" || props.item.source?.provider === "youtube"}>
+        <SingingMenuItem item={props.item.id} title={props.item.title} />
+      </Show>
       <Show when={playable()}>
         <MenuItem icon="play" onSelect={() => props.onOpen(props.item.id)}>
           기본 플레이어로 열기

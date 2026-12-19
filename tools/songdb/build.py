@@ -6,7 +6,6 @@
 
 import argparse
 import base64
-import hashlib
 import json
 import sqlite3
 import tempfile
@@ -20,11 +19,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 import catalog
 import dump
-
-
-def describe(path):
-    with path.open("rb") as f:
-        return {"size": path.stat().st_size, "sha256": hashlib.file_digest(f, "sha256").hexdigest()}
+from sign import describe, sign
 
 
 def package(path, stamp, version, key):
@@ -37,10 +32,7 @@ def package(path, stamp, version, key):
         "kind": "songdb", "version": version, "schema": schema, "dump": stamp,
         "name": compressed.name, "compressed": describe(compressed), "expanded": describe(path),
     }
-    payload = json.dumps(manifest, separators=(",", ":"))
-    signature = base64.b64encode(key.sign(payload.encode())).decode()
-    with (path.parent / "songdb.json").open("x", encoding="utf-8") as f:
-        json.dump({"payload": payload, "signature": signature}, f)
+    sign(path.parent / "songdb.json", manifest, key)
     return manifest
 
 

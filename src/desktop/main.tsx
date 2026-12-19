@@ -154,6 +154,18 @@ const archive: ArchiveSource = {
 };
 
 const downloads: DownloadsSource = {
+  singingInputs: commands.singingInputs,
+  analyzeSinging: async (item, version) => {
+    await commands.analyzeSinging(item, version);
+  },
+  singingJobs: commands.singingJobs,
+  cancelSinging: async (item) => {
+    await commands.cancelSinging(item);
+  },
+  automaticDetection: commands.automaticDetection,
+  setAutomaticDetection: async (on) => {
+    await commands.setAutomaticDetection(on);
+  },
   save: async (item, quality) => {
     await commands.saveItem(item, quality);
   },
