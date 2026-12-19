@@ -30,6 +30,7 @@ pub struct Detection {
     fetch: Mutex<Option<(Instant, thread::JoinHandle<()>)>>,
     // A missing package must not spend every saved broadcast's one automatic attempt.
     available: Arc<AtomicBool>,
+    backing_off: Arc<AtomicBool>,
     jobs: Mutex<VecDeque<Job>>,
 }
 
@@ -72,6 +73,7 @@ impl Detection {
             folder,
             fetch: Mutex::default(),
             available: Arc::default(),
+            backing_off: Arc::default(),
             jobs: Mutex::default(),
         }
     }
@@ -100,21 +102,39 @@ impl Detection {
         }
         let folder = self.folder.clone();
         let available = self.available.clone();
+        let backing_off = self.backing_off.clone();
         *fetch = Some((
             Instant::now(),
             thread::spawn(move || {
                 model::lower_priority();
-                if let Err(error) = package::refresh(&folder) {
-                    use fermata_core::diagnostics::{Event, Tool, ToolOutcome};
-                    crate::diagnostics::emit(Event::Tool(Tool::Check {
-                        manual,
-                        channel: "detector".into(),
-                        outcome: ToolOutcome::Failed,
-                        tag: None,
-                        failure: Some(super::failure_kind(error.as_ref()).into()),
-                    }));
+                loop {
+                    backing_off.store(false, Ordering::Release);
+                    let result = package::refresh(&folder);
+                    let ready = package::available(&folder);
+                    available.store(ready, Ordering::Release);
+                    if let Err(error) = &result {
+                        use fermata_core::diagnostics::{Event, Tool, ToolOutcome};
+                        crate::diagnostics::emit(Event::Tool(Tool::Check {
+                            manual,
+                            channel: "detector".into(),
+                            outcome: ToolOutcome::Failed,
+                            tag: None,
+                            failure: Some(super::failure_kind(error.as_ref()).into()),
+                        }));
+                    }
+                    if ready || Arc::strong_count(&available) == 1 {
+                        break;
+                    }
+                    let delay = match result {
+                        Err(error) => super::asset::retry_delay(&folder, error.as_ref()),
+                        Ok(()) => super::asset::wait(&folder, false).unwrap_or(RETRY),
+                    };
+                    backing_off.store(true, Ordering::Release);
+                    super::sleep_until_retry(delay);
+                    if Arc::strong_count(&available) == 1 {
+                        break;
+                    }
                 }
-                available.store(package::available(&folder), Ordering::Release);
             }),
         ));
     }
@@ -293,6 +313,7 @@ impl Worker {
         let library = &self.library;
         let jobs = &library.detection;
         while !jobs.available.load(Ordering::Acquire)
+            && !jobs.backing_off.load(Ordering::Acquire)
             && lock(&jobs.fetch)
                 .as_ref()
                 .is_some_and(|(_, task)| !task.is_finished())

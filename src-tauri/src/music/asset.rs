@@ -1,8 +1,9 @@
 //! Signed release transport. The caller checks the kind, name and schema before staging.
+use super::{DAY, RETRY};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use ed25519_dalek::{Signature, VerifyingKey};
@@ -23,6 +24,7 @@ pub(super) fn github() -> impl Fn(&str) -> Result<Box<dyn Read>> {
     let agent: Agent = Agent::config_builder()
         .tls_config(tls)
         .https_only(true)
+        .http_status_as_error(false)
         .timeout_connect(Some(Duration::from_secs(30)))
         .timeout_recv_response(Some(Duration::from_secs(30)))
         .timeout_recv_body(Some(Duration::from_secs(2 * 60 * 60)))
@@ -30,8 +32,24 @@ pub(super) fn github() -> impl Fn(&str) -> Result<Box<dyn Read>> {
         .into();
     move |name| {
         let response = agent.get(format!("{ROOT}/{name}")).call()?;
+        check_status(&response, SystemTime::now())?;
         Ok(Box::new(response.into_body().into_reader()))
     }
+}
+
+fn check_status<T>(response: &ureq::http::Response<T>, now: SystemTime) -> Result<()> {
+    let status = response.status();
+    if status.is_success() {
+        return Ok(());
+    }
+    if status == 429
+        && let Some(value) = response.headers().get("retry-after")
+        && let Ok(text) = value.to_str()
+        && let Some(delay) = retry_after(text, now)
+    {
+        return Err(RateLimit(delay).into());
+    }
+    Err(ureq::Error::StatusCode(status.as_u16()).into())
 }
 
 pub(super) fn pinned_key() -> VerifyingKey {
@@ -143,42 +161,128 @@ pub(super) fn writer(folder: &Path) -> Result<File> {
     Ok(lock)
 }
 
-pub(super) fn wait(folder: &Path, installed: bool) -> Option<Duration> {
-    let marker = folder.join("checked");
-    let elapsed = fs::metadata(&marker)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|checked| checked.elapsed().ok());
-    let interval = if installed {
-        super::DAY
+const MAX_WAIT: Duration = Duration::from_secs(6 * 3600);
+
+#[derive(Debug, thiserror::Error)]
+#[error("HTTP 429")]
+pub(super) struct RateLimit(Duration);
+
+fn retry_after(value: &str, now: SystemTime) -> Option<Duration> {
+    let value = value.trim();
+    let delay = if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
+        Duration::from_secs(value.parse().unwrap_or(u64::MAX))
     } else {
-        super::BACKOFF
+        httpdate::parse_http_date(value)
+            .ok()?
+            .duration_since(now)
+            .unwrap_or_default()
     };
-    if let Some(age) = elapsed
-        && age < interval
-    {
-        return Some(interval - age);
-    }
-    None
+    Some(delay.min(MAX_WAIT))
 }
 
-pub(super) fn request(
+#[derive(serde::Serialize, Deserialize, Default)]
+struct Check {
+    failures: u32,
+    delay: Duration,
+}
+
+impl Check {
+    fn load(folder: &Path) -> Self {
+        fs::read(folder.join("checked"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
+    fn failed(mut self, error: &(dyn std::error::Error + 'static)) -> Self {
+        if error.is::<io::Error>()
+            || matches!(error.downcast_ref::<ureq::Error>(), Some(e) if !matches!(e, ureq::Error::StatusCode(_)))
+        {
+            self.delay = RETRY;
+            return self;
+        }
+        self.failures = self.failures.saturating_add(1);
+        self.delay = match error.downcast_ref::<RateLimit>() {
+            Some(limit) => limit.0,
+            None => match self.failures {
+                1 => RETRY,
+                2 => Duration::from_secs(300),
+                3 => Duration::from_secs(1800),
+                4 => Duration::from_secs(7200),
+                _ => MAX_WAIT,
+            },
+        };
+        self
+    }
+}
+
+pub(super) fn wait(folder: &Path, installed: bool) -> Option<Duration> {
+    let age = fs::metadata(folder.join("checked"))
+        .ok()?
+        .modified()
+        .ok()?
+        .elapsed()
+        .ok()?;
+    let delay = if installed {
+        DAY
+    } else {
+        Check::load(folder).delay.min(MAX_WAIT)
+    };
+    (age < delay).then(|| delay - age)
+}
+
+pub(super) fn attempt(
     folder: &Path,
     installed: bool,
-    response: Result<Box<dyn Read>>,
-) -> Result<Box<dyn Read>> {
-    // Retry offline startup promptly. Once the server responds, throttle even a failed
-    // first install across restarts, before spending bandwidth on the payload.
-    if installed
-        || response.is_ok()
-        || response.as_ref().is_err_and(|e| {
-            matches!(
-                e.downcast_ref::<ureq::Error>(),
-                Some(ureq::Error::StatusCode(_))
-            )
-        })
-    {
-        fs::write(folder.join("checked"), b"checked")?;
+    run: impl FnOnce() -> Result<()>,
+) -> Result<Duration> {
+    if let Some(left) = wait(folder, installed) {
+        return Ok(left);
     }
-    response
+    let result = run();
+    let state = match &result {
+        Err(error) if !installed => Check::load(folder).failed(error.as_ref()),
+        _ => Check::default(),
+    };
+    fs::write(folder.join("checked"), serde_json::to_vec(&state)?)?;
+    result.map(|()| DAY)
+}
+
+pub(super) fn retry_delay(folder: &Path, error: &(dyn std::error::Error + 'static)) -> Duration {
+    wait(folder, false).unwrap_or_else(|| {
+        error
+            .downcast_ref::<RateLimit>()
+            .map_or(RETRY, |limit| limit.0)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rate_limit_overrides_one_step_and_caps_both_formats() {
+        let now = SystemTime::UNIX_EPOCH;
+        for (header, seconds) in [
+            ("12", 12),
+            ("0", 0),
+            ("99999", 21600),
+            ("Thu, 01 Jan 1970 00:02:00 GMT", 120),
+            ("Fri, 02 Jan 1970 00:00:00 GMT", 21600),
+        ] {
+            let response = ureq::http::Response::builder()
+                .status(429)
+                .header("Retry-After", header)
+                .body(())
+                .unwrap();
+            let limit = check_status(&response, now).unwrap_err();
+            let state = Check::default().failed(limit.as_ref());
+            assert_eq!(state.delay, Duration::from_secs(seconds));
+            assert_eq!(
+                state.failed(&ureq::Error::StatusCode(503)).delay,
+                Duration::from_secs(300)
+            );
+        }
+        assert_eq!(retry_after("invalid", now), None);
+    }
 }

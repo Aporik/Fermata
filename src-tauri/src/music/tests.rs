@@ -85,7 +85,7 @@ fn update(folder: &Path, version: i64, fault: Fault) -> Result<Duration> {
     let envelope = json!({"payload": payload, "signature": STANDARD.encode(signature)});
     check(folder, &key.verifying_key(), &|url| {
         if fault == Fault::Offline {
-            return Err("offline".into());
+            return Err(io::Error::from(io::ErrorKind::NotConnected).into());
         }
         if url == "songdb.json" {
             return Ok(Box::new(Cursor::new(envelope.to_string())));
@@ -107,7 +107,7 @@ impl Read for Disconnect {
     }
 }
 
-fn due(folder: &Path) {
+pub(super) fn due(folder: &Path) {
     File::options()
         .write(true)
         .open(folder.join("checked"))
@@ -159,22 +159,42 @@ fn first_install_and_update_fail_closed() {
 }
 
 #[test]
-fn a_failed_install_does_not_fetch_the_payload_again_each_minute() {
+fn first_install_reloads_the_streak_and_resets_it_on_success() {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path();
-    assert!(update(folder, FIRST, Fault::Interrupted).is_err());
-    check(folder, &asset::pinned_key(), &|_| {
-        panic!("retried immediately")
-    })
-    .unwrap();
-    File::options()
-        .write(true)
-        .open(folder.join("checked"))
-        .unwrap()
-        .set_modified(SystemTime::now() - BACKOFF)
-        .unwrap();
+    let remaining = || check(folder, &asset::pinned_key(), &|_| panic!("retried early")).unwrap();
+    for (fault, seconds) in [
+        (Fault::Signature, 60),
+        (Fault::Offline, 60),
+        (Fault::Interrupted, 60),
+        (Fault::CompressedHash, 300),
+        (Fault::CompressedSize, 1800),
+        (Fault::Schema, 7200),
+        (Fault::Signature, 21600),
+        (Fault::Signature, 21600),
+    ] {
+        assert!(update(folder, FIRST, fault).is_err());
+        assert!(
+            (seconds - 5..=seconds).contains(&remaining().as_secs()),
+            "{fault:?}"
+        );
+        due(folder);
+    }
     update(folder, FIRST, Fault::None).unwrap();
-    assert_eq!(active(folder).unwrap(), Some(FIRST));
+    assert!(remaining() > DAY - RETRY);
+    fs::remove_file(database(folder, FIRST)).unwrap();
+    assert!(update(folder, FIRST, Fault::Signature).is_err());
+    assert!(remaining() <= RETRY);
+}
+
+#[test]
+fn installed_failure_still_waits_a_day() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    update(folder, FIRST, Fault::None).unwrap();
+    due(folder);
+    assert!(update(folder, NEXT, Fault::Offline).is_err());
+    assert!(asset::wait(folder, true).unwrap() > DAY - RETRY);
 }
 
 #[test]
@@ -182,6 +202,7 @@ fn reconnect_daily_check_open_reader_and_no_rollback() {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path();
     assert!(update(folder, FIRST, Fault::Offline).is_err());
+    due(folder);
     update(folder, FIRST, Fault::None).unwrap();
     check(folder, &asset::pinned_key(), &|_| {
         panic!("checked twice today")
