@@ -159,7 +159,31 @@ fn bar(library: &Library, record: &archive::Item, folder: &Path) -> Option<Bar> 
     Some(bar)
 }
 
-/// `length` is what the embed reports, which `item.json`'s duration stands in for until then.
+/// The item, the bar its watch page plays on `on`, and the online video's length that remote
+/// analysis must match. `length` is what the embed reports, which `item.json`'s duration stands
+/// in for until then. Reads file lengths outside the Archive's lock.
+fn played(
+    library: &Library,
+    item: ItemId,
+    on: On,
+    length: Option<f64>,
+) -> Result<(archive::Item, Option<Bar>, Option<f64>), String> {
+    let (record, folder) = {
+        let archive = lock(&library.archive);
+        let entry = (archive.catalog().items.get(&item)).ok_or("the item is not in the Archive")?;
+        (entry.record.clone(), archive.root().join(&entry.folder))
+    };
+    let listed = record.duration.map(f64::from);
+    let (bar, remote) = match on {
+        On::Item => (bar(library, &record, &folder), listed),
+        On::Remote => {
+            let known = length.or(listed).filter(|l| *l > 0.0);
+            (Some(Bar::online(known)), known)
+        }
+    };
+    Ok((record, bar, remote))
+}
+
 fn view_of(
     library: &Library,
     db: &SongDb,
@@ -167,7 +191,8 @@ fn view_of(
     on: On,
     length: Option<f64>,
 ) -> Result<SetlistView, String> {
-    let (mut view, songs, record, folder) = {
+    let (record, bar, remote) = played(library, item, on, length)?;
+    let (mut view, songs) = {
         let archive = lock(&library.archive);
         let catalog = archive.catalog();
         let entry = (catalog.items.get(&item)).ok_or("the item is not in the Archive")?;
@@ -177,23 +202,10 @@ fn view_of(
             catalog.music.sources.get(&item),
             catalog.music.setlists.get(&item),
             &songs.layers(),
-            on,
+            bar.as_ref().unwrap_or(&Bar::clock(on)),
         )
         .map_err(error)?;
-        (
-            view,
-            songs,
-            entry.record.clone(),
-            archive.root().join(&entry.folder),
-        )
-    };
-    let listed = record.duration.map(f64::from);
-    let (bar, remote) = match on {
-        On::Item => (bar(library, &record, &folder), listed),
-        On::Remote => {
-            let known = length.or(listed).filter(|l| *l > 0.0);
-            (Some(Bar::online(known)), known)
-        }
+        (view, songs)
     };
     let tracks = match bar {
         Some(bar) => {
@@ -233,6 +245,8 @@ fn edit(
     on: On,
     length: Option<f64>,
 ) -> Result<SetlistView, String> {
+    // The bar the person's seconds name, as the watch page last showed it.
+    let (_, bar, _) = played(library, item, on, length)?;
     {
         let mut archive = lock(&library.archive);
         let catalog = archive.catalog();
@@ -248,7 +262,7 @@ fn edit(
             setlist,
             &songs.layers(),
             edit,
-            on,
+            bar.as_ref().unwrap_or(&Bar::clock(on)),
         )
         .map_err(|error| match error {
             EditError::Changed => CHANGED.to_owned(),

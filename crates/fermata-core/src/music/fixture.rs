@@ -151,6 +151,17 @@ impl Db {
         )
     }
 
+    /// Lists `old` as merged into or redirected to `new`, as the build does for an MBID that an
+    /// earlier database shipped.
+    pub fn redirect(&mut self, kind: &str, old: Uuid, new: Uuid) {
+        self.db
+            .execute(
+                "INSERT INTO redirect VALUES (?1, ?2, ?3)",
+                (kind, old.as_bytes(), new.as_bytes()),
+            )
+            .unwrap();
+    }
+
     /// Run the build's key script and open the result as the installed catalog.
     pub fn install(self) -> (TempDir, Installed) {
         let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC;

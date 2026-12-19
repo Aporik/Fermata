@@ -33,13 +33,17 @@ fn days_ago(days: i64) -> Timestamp {
 
 impl Fixture {
     fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let archive = Archive::create(dir.path().join("archive")).unwrap();
-        let workspace = Workspace::open(dir.path().join("workspace.db")).unwrap();
         let mut db = Db::new();
         let kumo = db.artist("Kumo", &[]);
         let sora = db.work("Sora", &[]);
         db.simple("Sora", (kumo, "Kumo"), &[Link::of(sora)]);
+        Self::with(db)
+    }
+
+    fn with(db: Db) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = Archive::create(dir.path().join("archive")).unwrap();
+        let workspace = Workspace::open(dir.path().join("workspace.db")).unwrap();
         let (songs, installed) = db.install();
         Self {
             archive,
@@ -482,4 +486,172 @@ fn timing() {
         let found = channel_stats(&f.workspace, channels[0], now(), Offset::UTC).unwrap();
         assert!(found.unwrap().singing.analyzed > 0.0);
     });
+}
+
+/// Every file under `root` with its bytes.
+fn files(root: &std::path::Path) -> BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let mut found = BTreeMap::new();
+    let mut folders = vec![root.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                found.insert(path.clone(), std::fs::read(path).unwrap());
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn merged_and_redirected_links_count_as_their_targets_without_rewriting_the_archive() {
+    let mut db = Db::new();
+    let kumo = db.artist("Kumo", &[]);
+    let sora = db.work("Sora", &[]);
+    let sora_recording = db.simple("Sora", (kumo, "Kumo"), &[Link::of(sora)]);
+    db.simple("Ame", (kumo, "Kumo"), &[]);
+    let niji = db.recording(
+        "Niji",
+        "Kumo",
+        &[crate::music::fixture::Credit {
+            artist: kumo,
+            credited_as: None,
+        }],
+        Some(180_000),
+        &[],
+    );
+    let [
+        old_kumo,
+        old_sora,
+        older_sora,
+        old_recording,
+        old_niji,
+        moved,
+        gone,
+        absent,
+    ] = std::array::from_fn(|_| uuid::Uuid::new_v4());
+    db.redirect("artist", old_kumo, kumo);
+    db.redirect("work", old_sora, sora);
+    // The build flattens chains, but a stale one still ends at the current Work.
+    db.redirect("work", older_sora, old_sora);
+    db.redirect("recording", old_recording, sora_recording);
+    db.redirect("recording", old_niji, niji);
+    // A target the catalog does not hold keeps the stored names.
+    db.redirect("work", moved, absent);
+    let mut f = Fixture::with(db);
+    let creator = f.channel("Creator");
+    let (old, hash) = f.broadcast(
+        creator,
+        "old",
+        45,
+        "0:10 Sora / Kumo\n3:00 Ame / Kumo\n6:00 Sora / Kumo\n9:00 Niji / Kumo\n\
+         12:00 Moved / Lost\n15:00 Gone / Lost",
+    );
+    let (new, _) = f.broadcast(creator, "new", 2, "0:10 Sora / Kumo\n3:00 Ame / Kumo");
+    let linked = |kind, id: String, title: &str, artist: &str, recording| SongLink {
+        kind,
+        id,
+        title: title.into(),
+        artist: artist.into(),
+        recording,
+    };
+    let links = [
+        linked(
+            SongKind::Work,
+            old_sora.to_string(),
+            "Sora (old)",
+            "Kumo (old)",
+            Some(old_recording),
+        ),
+        linked(
+            SongKind::ArtistTitle,
+            format!("{old_kumo}:ame"),
+            "Ame",
+            "Kumo",
+            None,
+        ),
+        linked(SongKind::Work, older_sora.to_string(), "Sora", "Kumo", None),
+        linked(
+            SongKind::ArtistTitle,
+            format!("{old_kumo}:niji"),
+            "Niji",
+            "Kumo",
+            Some(old_niji),
+        ),
+        linked(SongKind::Work, moved.to_string(), "Moved", "Lost", None),
+        linked(SongKind::Work, gone.to_string(), "Gone", "Lost", None),
+    ];
+    let mut edit = Setlist::new(old);
+    for (line, link) in links.into_iter().enumerate() {
+        edit.corrections.push(Correction {
+            snapshot: hash.clone(),
+            line: line + 1,
+            start: None,
+            non_song: None,
+            removed: false,
+            links: Some(vec![link]),
+        });
+    }
+    let _ = (f.archive)
+        .save_setlist(edit, now(), &mut f.workspace)
+        .unwrap();
+    let before = files(f.archive.root());
+    f.refresh();
+
+    let lines = f.workspace.song_lines().unwrap();
+    let shown = |item: ItemId| -> Vec<(String, String, Option<String>)> {
+        (lines[&item].iter())
+            .map(|line| {
+                let song = &line.songs[0];
+                (song.key.clone(), song.title.clone(), song.artist.clone())
+            })
+            .collect()
+    };
+    let song = |key: String, title: &str, artist: &str| (key, title.into(), Some(artist.into()));
+    let ame = format!("artist_title:{kumo}:ame");
+    assert_eq!(
+        shown(old),
+        [
+            song(format!("work:{sora}"), "Sora", "Kumo"),
+            song(ame.clone(), "Ame", "Kumo"),
+            song(format!("work:{sora}"), "Sora", "Kumo"),
+            song(format!("artist_title:{kumo}:niji"), "Niji", "Kumo"),
+            song(format!("work:{absent}"), "Moved", "Lost"),
+            song(format!("work:{gone}"), "Gone", "Lost"),
+        ]
+    );
+    assert_eq!(
+        shown(new),
+        [
+            song(format!("work:{sora}"), "Sora", "Kumo"),
+            song(ame.clone(), "Ame", "Kumo"),
+        ]
+    );
+    // The later broadcast sings nothing new.
+    assert!(f.workspace.first_performances(new).unwrap().is_empty());
+    let page = f.page(&format!("work:{sora}")).unwrap();
+    assert_eq!((page.count, page.length), (3, Some(200.0)));
+    assert_eq!(f.page(&ame).unwrap().count, 2);
+    // A redirected recording still gives the original length.
+    let niji_page = f.page(&format!("artist_title:{kumo}:niji")).unwrap();
+    assert_eq!(niji_page.length, Some(180.0));
+    assert!(f.page(&format!("work:{old_sora}")).is_none());
+    let ranks = insights(&f.workspace, now(), Offset::UTC).unwrap();
+    let counts: Vec<(&str, u32)> = (ranks.songs.iter())
+        .map(|rank| (rank.title.as_str(), rank.count))
+        .collect();
+    assert_eq!(
+        counts,
+        [
+            ("Sora", 3),
+            ("Ame", 2),
+            ("Gone", 1),
+            ("Moved", 1),
+            ("Niji", 1)
+        ]
+    );
+    // Reading resolves links on the fly and leaves every Archive file as it was.
+    assert_eq!(files(f.archive.root()), before);
 }
