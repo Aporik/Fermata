@@ -24,6 +24,8 @@ pub enum Access {
     SignInRequired,
     /// Private, deleted, or blocked.
     Unavailable,
+    /// A bot check, which asks to sign in and says nothing about the video.
+    Limited,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,12 +59,16 @@ pub struct Comment {
 pub struct Comments {
     pub threads: Vec<Thread>,
     pub next: Option<String>,
+    /// A signed-in read came back signed out.
+    pub logged_out: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Replies {
     pub comments: Vec<Comment>,
     pub next: Option<String>,
+    /// A signed-in read came back signed out.
+    pub logged_out: bool,
 }
 
 pub fn watch(html: &str) -> Result<Watch, String> {
@@ -70,10 +76,7 @@ pub fn watch(html: &str) -> Result<Watch, String> {
         chat::assigned(html, "ytInitialData").ok_or("the watch page has no ytInitialData")?;
     let player = chat::assigned(html, "ytInitialPlayerResponse")
         .ok_or("the watch page has no ytInitialPlayerResponse")?;
-    let logged_out = [&player, &data].into_iter().any(|value| {
-        value.pointer("/responseContext/mainAppWebResponseContext/loggedOut")
-            == Some(&Value::Bool(true))
-    });
+    let logged_out = logged_out(&player) || logged_out(&data);
     let status = player
         .get("playabilityStatus")
         .ok_or("the watch page has no playability status")?;
@@ -86,8 +89,7 @@ pub fn watch(html: &str) -> Result<Watch, String> {
     let access = if chat::needs_sign_in(status) {
         Access::SignInRequired
     } else if state == Some("LOGIN_REQUIRED") && !reason.contains("private") {
-        // A bot check asks to sign in too, and says nothing about the video.
-        return Err(format!("the watch page asks to sign in: {reason}"));
+        Access::Limited
     } else if state == Some("OK") || state == Some("LIVE_STREAM_OFFLINE") {
         Access::Open
     } else {
@@ -143,11 +145,19 @@ fn token(item: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
+fn logged_out(response: &Value) -> bool {
+    response.pointer("/responseContext/mainAppWebResponseContext/loggedOut")
+        == Some(&Value::Bool(true))
+}
+
 /// A page of top-level comments.
 pub fn comments(body: &str) -> Result<Comments, String> {
     let response: Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
     let entities = entities(&response);
-    let mut page = Comments::default();
+    let mut page = Comments {
+        logged_out: logged_out(&response),
+        ..Comments::default()
+    };
     for item in items(&response)? {
         if let Some(thread) = item.get("commentThreadRenderer") {
             let view = thread
@@ -173,7 +183,10 @@ pub fn comments(body: &str) -> Result<Comments, String> {
 pub fn replies(body: &str) -> Result<Replies, String> {
     let response: Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
     let entities = entities(&response);
-    let mut page = Replies::default();
+    let mut page = Replies {
+        logged_out: logged_out(&response),
+        ..Replies::default()
+    };
     for item in items(&response)? {
         if let Some(view) = item.get("commentViewModel") {
             page.comments.push(comment(view, &entities)?);

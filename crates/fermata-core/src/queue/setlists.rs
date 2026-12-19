@@ -13,7 +13,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use super::{Account, Context, Failure, Result, lock, next_retry};
-use crate::archive::{Archive, ItemId, Provider, Tab, order};
+use crate::archive::{Archive, ItemId, Live, Provider, Tab, order};
 use crate::discovery::Class;
 use crate::index::Workspace;
 use crate::youtube::Backoff;
@@ -111,7 +111,9 @@ impl Check {
         let scheduled = (automatic && self.on && !self.retry.ended)
             .then(|| self.retry.at.or(self.due.first().copied()))
             .flatten();
-        match (self.manual, scheduled) {
+        // A failed check by hand retries whether or not automatic checks run.
+        let manual = (self.manual).map(|manual| self.retry.at.map_or(manual, |at| at.max(manual)));
+        match (manual, scheduled) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         }
@@ -185,8 +187,11 @@ pub fn sync(archive: &Archive, workspace: &mut Workspace, now: Timestamp) -> Res
         let eligible = explicit == Some(true)
             || !item.versions().is_empty()
             || discovery.as_ref().is_some_and(|d| d.class == Class::New);
-        let airing = discovery.as_ref().is_some_and(|d| d.broadcast.is_some());
         let recorded = workspace.promotion(*id)?.map(|progress| progress.ended);
+        // A capture holds checks until it settles. A recording ended its broadcast even when no
+        // listing showed that.
+        let airing = item.live == Some(Live::Provisional)
+            || (recorded.is_none() && discovery.as_ref().is_some_and(|d| d.broadcast.is_some()));
         let listed = (dates.of(item))
             .and_then(order::earliest)
             .zip(item.duration)
@@ -246,6 +251,8 @@ pub fn refresh(workspace: &mut Workspace, item: ItemId, now: Timestamp) -> Resul
         .setlist_check(item)?
         .unwrap_or_else(|| Check::new(item));
     check.manual = Some(now);
+    // It runs now instead of a pending retry, under the same budget.
+    check.retry.at = None;
     if check.retry.ended {
         check.retry = Retry {
             context: check.retry.context,
@@ -349,10 +356,11 @@ pub fn run_next(
     let mut check = {
         let mut workspace = lock(workspace);
         let checks = workspace.setlist_checks()?;
+        // Overdue checks all run at `started`, so the one due first goes first.
         let Some(mut check) = (checks.iter())
             .filter_map(|check| Some((at(check)?, check)))
             .filter(|(at, _)| *at <= started)
-            .min_by_key(|(at, check)| (*at, check.item))
+            .min_by_key(|(at, check)| (*at, check.next(automatic), check.item))
             .map(|(_, check)| check.clone())
         else {
             return Ok(checks
@@ -422,7 +430,6 @@ fn finish(
         }
         Outcome::Failed(failed) => failed,
     };
-    check.manual = check.manual.filter(|manual| *manual > started);
     retry.context = context;
     retry.detail = Some(format!("{failed:?}"));
     let failure = match failed {
@@ -472,6 +479,7 @@ fn finish(
     match next {
         Some(at) => retry.at = Some(at),
         None => {
+            check.manual = check.manual.filter(|manual| *manual > started);
             retry.at = None;
             retry.ended = true;
             check.due.clear();

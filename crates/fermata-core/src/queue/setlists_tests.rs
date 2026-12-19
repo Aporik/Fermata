@@ -192,6 +192,28 @@ fn a_check_by_hand_runs_now_without_automation_and_consumes_due_checks() {
 }
 
 #[test]
+fn a_failed_check_by_hand_retries_without_automation() {
+    let mut checks = Checks::new();
+    checks.see(false, Some(end()), false, after(5));
+    refresh(&mut lock(&checks.workspace), item(), after(20)).unwrap();
+    let network = Outcome::Failed(Failed::Network("reset".into()));
+    checks.run(after(20), false, network);
+    let at = checks.check().next(false).unwrap();
+    assert!(at > after(20));
+    assert_eq!(checks.run(after(21), false, DONE), Next::At(at));
+    checks.run(at, false, DONE);
+    assert_eq!(checks.check().manual, None);
+    assert_eq!(checks.check().next(false), None);
+    // A new request runs now instead of waiting for a pending retry.
+    refresh(&mut lock(&checks.workspace), item(), at).unwrap();
+    checks.run(at, false, Outcome::Failed(Failed::Network("reset".into())));
+    let again = at + SignedDuration::from_secs(1);
+    assert!(checks.check().next(false).unwrap() > again);
+    refresh(&mut lock(&checks.workspace), item(), again).unwrap();
+    assert_eq!(checks.check().next(false), Some(again));
+}
+
+#[test]
 fn failures_retry_under_the_retries_row_and_a_success_clears_them() {
     let mut checks = Checks::new();
     checks.see(false, Some(end()), true, after(5));

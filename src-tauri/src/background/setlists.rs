@@ -61,15 +61,15 @@ impl Background {
                 let archive = lock(&library.archive);
                 let mut workspace = lock(&library.workspace);
                 let current = queue::Account::session(&**account);
-                let changed = session != Some(current);
-                session = Some(current);
-                setlists::sync(&archive, &mut workspace, Timestamp::now()).and_then(|()| {
-                    if changed {
+                setlists::sync(&archive, &mut workspace, Timestamp::now())
+                    .and_then(|()| {
+                        if session == Some(current) {
+                            return Ok(());
+                        }
                         setlists::account_changed(&mut workspace, &**account, Timestamp::now())
-                    } else {
-                        Ok(())
-                    }
-                })
+                    })
+                    // A failed sync looks at the session again next time.
+                    .inspect(|()| session = Some(current))
             };
             if let Err(error) = synced {
                 eprintln!("setlists: {error}");

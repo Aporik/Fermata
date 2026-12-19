@@ -92,6 +92,8 @@ pub trait Fetch {
     /// The last signed-in request came back signed out. Tells the account, and returns whether
     /// it is still signed in, so the check may try once more with a fresh session.
     fn expired(&mut self) -> bool;
+    /// A page that `context` read was a bot check, so the context backs off.
+    fn limited(&mut self, context: Context);
 }
 
 /// Why a check stopped. Nothing it read is saved.
@@ -170,6 +172,10 @@ pub fn collect(
         match watch.access {
             Access::Open => break watch,
             Access::Unavailable => return Err(Failed::Unavailable),
+            Access::Limited => {
+                check.fetch.limited(check.context);
+                return Err(Failed::Limited(None));
+            }
             Access::SignInRequired if check.context == Context::SignedIn => {
                 return Err(Failed::NotEntitled);
             }
@@ -216,6 +222,7 @@ pub fn collect(
             break;
         }
         let page = read::comments(&check.next(token)?).map_err(Failed::Unreadable)?;
+        check.signed_out(page.logged_out)?;
         check.stats.pages += 1;
         let extra = check.stats.pages > 1;
         if extra {
@@ -295,6 +302,16 @@ impl Check<'_> {
         }
     }
 
+    /// Fails a signed-in page that came back signed out. A continuation cannot be sent again, so
+    /// only the account learns of it.
+    fn signed_out(&mut self, logged_out: bool) -> Result<(), Failed> {
+        if logged_out && self.context == Context::SignedIn {
+            self.renew();
+            return Err(Failed::Expired);
+        }
+        Ok(())
+    }
+
     /// Tells the account that its cookies came back signed out, once per check. Returns whether
     /// to try again with a fresh session.
     fn renew(&mut self) -> bool {
@@ -321,6 +338,7 @@ impl Check<'_> {
             && pages < REPLY_PAGES
         {
             let page = read::replies(&self.next(token)?).map_err(Failed::Unreadable)?;
+            self.signed_out(page.logged_out)?;
             pages += 1;
             self.stats.reply_pages += 1;
             for reply in page.comments {

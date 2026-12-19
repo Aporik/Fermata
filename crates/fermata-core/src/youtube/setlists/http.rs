@@ -218,6 +218,17 @@ impl Fetch for Paced {
         self.account.session().is_some()
     }
 
+    fn limited(&mut self, context: Context) {
+        let until = {
+            let mut backoff = lock(self.backoff(context));
+            backoff.throttled(Timestamp::now());
+            backoff.until(Timestamp::now())
+        };
+        if let Some(sent) = self.sent.last_mut() {
+            sent.backoff_until = until;
+        }
+    }
+
     fn expired(&mut self) -> bool {
         self.session
             .take()

@@ -70,6 +70,8 @@ impl Fetch for Paced {
     fn expired(&mut self) -> bool {
         false
     }
+
+    fn limited(&mut self, _: Context) {}
 }
 
 fn run_check(root: &Path, videos: &[String]) -> Result {

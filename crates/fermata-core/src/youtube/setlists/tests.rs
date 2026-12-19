@@ -177,6 +177,7 @@ struct Fake {
     /// What [`Fetch::expired`] answers.
     renews: bool,
     expired: u32,
+    limited: Vec<Context>,
     sent: Vec<(Request, Context)>,
 }
 
@@ -229,6 +230,10 @@ impl Fetch for Fake {
     fn expired(&mut self) -> bool {
         self.expired += 1;
         self.renews
+    }
+
+    fn limited(&mut self, context: Context) {
+        self.limited.push(context);
     }
 }
 
@@ -558,6 +563,46 @@ fn expired_cookies_tell_the_account_and_retry_once() {
     );
     assert_eq!(result.err(), Some(Failed::Expired));
     assert_eq!((fake.expired, stats.requests), (1, 2));
+}
+
+#[test]
+fn a_bot_check_backs_off_the_context_and_a_signed_out_comment_page_expires() {
+    let bot = html(
+        &json!({ "playabilityStatus": { "status": "LOGIN_REQUIRED",
+            "reason": "Sign in to confirm you're not a bot" } }),
+        &json!({}),
+    );
+    let mut fake = Fake::default();
+    fake.watch(bot);
+    assert_eq!(run(&mut fake, true).0.err(), Some(Failed::Limited(None)));
+    assert_eq!(fake.limited, [Context::Anonymous]);
+
+    let mut fake = Fake {
+        signed_in: true,
+        ..Fake::default()
+    };
+    fake.watch(watch_page("OK", None, Some("p1")));
+    let mut page: Value =
+        serde_json::from_str(&comment_page(&[posted("a", list(1, 5))], None)).unwrap();
+    page["responseContext"] = json!({ "mainAppWebResponseContext": { "loggedOut": true } });
+    fake.answer(
+        Request::Next {
+            continuation: "p1".into(),
+        },
+        Context::SignedIn,
+        Ok(page.to_string()),
+    );
+    let mut stats = Stats::default();
+    let result = collect(
+        VIDEO,
+        false,
+        Context::SignedIn,
+        &mut fake,
+        at(0),
+        &mut stats,
+    );
+    assert_eq!(result.err(), Some(Failed::Expired));
+    assert_eq!(fake.expired, 1);
 }
 
 #[test]
