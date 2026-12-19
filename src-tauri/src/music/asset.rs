@@ -182,7 +182,7 @@ fn retry_after(value: &str, now: SystemTime) -> Option<Duration> {
             .duration_since(now)
             .unwrap_or_default()
     };
-    Some(delay.min(MAX_WAIT))
+    Some(delay.clamp(RETRY, MAX_WAIT))
 }
 
 #[derive(serde::Serialize, Deserialize, Default)]
@@ -273,8 +273,9 @@ mod tests {
     fn rate_limit_overrides_one_step_and_caps_both_formats() {
         let now = SystemTime::UNIX_EPOCH;
         for (header, seconds) in [
-            ("12", 12),
-            ("0", 0),
+            ("12", 60),
+            ("0", 60),
+            ("90", 90),
             ("99999", 21600),
             ("Thu, 01 Jan 1970 00:02:00 GMT", 120),
             ("Fri, 02 Jan 1970 00:00:00 GMT", 21600),
