@@ -522,6 +522,8 @@ impl Attachment {
             Channel::FILE,
             Marker::FILE,
             super::UserWork::FILE,
+            super::music::Setlist::FILE,
+            super::music::SetlistSources::FILE,
             "history",
         ];
         !name.is_empty()
@@ -781,6 +783,12 @@ pub enum RecordError {
     Downloads,
     #[error("a tag is blank, padded, or repeated, or a clip is repeated or has no length")]
     UserWork,
+    #[error("invalid setlist snapshot, stamp or source state")]
+    SetlistSources,
+    #[error("invalid setlist choice, correction or authored list")]
+    Setlist,
+    #[error("a user song needs a title and artist")]
+    UserSong,
     #[error("an item is listed twice")]
     Collection,
 }

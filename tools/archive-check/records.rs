@@ -37,6 +37,10 @@ pub(super) fn writer(root: &Path, path: &Path, op: &str, step: &str) -> Result {
             .find(|s| format!("{s:?}") == step)
             .ok_or("unknown step")?,
     ));
+    let save = match op {
+        "post" | "edit" | "playlist" => save,
+        _ => music::save,
+    };
     stop_and_wait(save(&mut a, &mut w, path, op))
 }
 
