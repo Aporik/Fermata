@@ -655,10 +655,11 @@ fn stamps_keep_every_span_and_parsing_keeps_marks() {
 }
 
 struct Saved {
-    _dir: tempfile::TempDir,
     archive: Mutex<Archive>,
     workspace: Mutex<Workspace>,
     item: ItemId,
+    /// Last, so the open Archive and Workspace close before the folder is removed.
+    _dir: tempfile::TempDir,
 }
 
 fn saved() -> Saved {
@@ -672,10 +673,10 @@ fn saved() -> Saved {
         .create_item(channel.id(), &item, None, &[], &mut workspace)
         .unwrap();
     Saved {
-        _dir: dir,
         archive: Mutex::new(archive),
         workspace: Mutex::new(workspace),
         item: item.id(),
+        _dir: dir,
     }
 }
 
