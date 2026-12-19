@@ -321,6 +321,50 @@ pub struct Job {
     pub extra: bool,
 }
 
+/// When waiting jobs may start, from the request contexts' backoffs and the sign-in at `now`.
+pub struct RetryTimes {
+    now: Timestamp,
+    sign_in: Option<u64>,
+    anonymous: Option<Timestamp>,
+    signed_in: Option<Timestamp>,
+}
+
+impl RetryTimes {
+    pub fn new(
+        now: Timestamp,
+        account: &dyn Account,
+        anonymous: &Mutex<Backoff>,
+        signed_in: &Mutex<Backoff>,
+    ) -> Self {
+        // One statement each, so a caller may pass one backoff for both contexts.
+        let anonymous = lock(anonymous).until(now);
+        let signed_in = lock(signed_in).until(now);
+        Self {
+            now,
+            sign_in: account.sign_in(),
+            anonymous,
+            signed_in,
+        }
+    }
+
+    /// The context `job` starts in: signed in only while someone is.
+    fn start(&self, job: &Job) -> Context {
+        job.context.resume(self.sign_in.is_some())
+    }
+
+    /// Until when `job` waits for the backoff of the context it starts in.
+    fn backoff(&self, job: &Job) -> Option<Timestamp> {
+        job.context
+            .backoff(self.start(job), self.anonymous, self.signed_in)
+    }
+
+    /// When `job` runs again, if that is still ahead. A rate-limited job is due at once in the
+    /// Workspace, yet waits for its context's backoff.
+    pub fn next(&self, job: &Job) -> Option<Timestamp> {
+        job.at.max(self.backoff(job)).filter(|at| *at > self.now)
+    }
+}
+
 pub type Result<T> = std::result::Result<T, index::Error>;
 
 /// Queues `item` for `purpose`, or returns its job.
@@ -600,32 +644,25 @@ pub fn run_next(
         Context::SignedIn => signed_in,
     };
     let started = clock();
-    let anonymous_until = lock(anonymous).until(started);
-    let signed_in_until = lock(signed_in).until(started);
-    let sign_in = account.sign_in();
-    let start = |job: &Job| job.context.resume(sign_in.is_some());
-    let backed_off = |job: &Job| {
-        job.context
-            .backoff(start(job), anonymous_until, signed_in_until)
-    };
+    let times = RetryTimes::new(started, account, anonymous, signed_in);
     let job = {
         let mut workspace = lock(workspace);
         let Some(mut job) = workspace.due_job(started, |job| {
-            !held.contains(&job.purpose) && backed_off(job).is_none()
+            !held.contains(&job.purpose) && times.backoff(job).is_none()
         })?
         else {
             let waiting = workspace.jobs_in(&[State::Waiting])?;
             return Ok(waiting
                 .iter()
                 .filter(|job| job.purpose.is_save() && !held.contains(&job.purpose))
-                .filter_map(|job| Some(job.at?.max(backed_off(job).unwrap_or(started))))
+                .filter_map(|job| Some(job.at?.max(times.backoff(job).unwrap_or(started))))
                 .min()
                 .map_or(Next::Idle, Next::At));
         };
         job.state = State::Running;
         job.attempts += 1;
-        job.context = start(&job);
-        job.sign_in = sign_in;
+        job.context = times.start(&job);
+        job.sign_in = times.sign_in;
         workspace.put_job(&mut job)?;
         job
     };

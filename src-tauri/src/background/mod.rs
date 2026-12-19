@@ -412,8 +412,7 @@ impl Background {
                 |job| {
                     let drops = library.drops();
                     let start = Timestamp::now();
-                    let (outcome, used) =
-                        downloads.run(&library, yt_dlp, account, signed_in, &self.backoff, job)?;
+                    let (outcome, used) = downloads.run(&library, yt_dlp, job)?;
                     let end = Timestamp::now();
                     let outcome = match outcome {
                         Outcome::Cancelled if self.is_stopping() => None,

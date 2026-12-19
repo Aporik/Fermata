@@ -218,9 +218,21 @@ fn a_song_page_counts_visible_lines_by_stream_newest_first() {
             ("undated".to_owned(), vec![None]),
         ]
     );
-    // Comment times play the online video, which only an embed places.
+    // Comment times play the online video at its own seconds, which only an embed places.
     let play = &page.streams[0].performances[0].play;
     assert_eq!(*play, Some(Play::Online));
+    let remotes: Vec<Vec<_>> = (page.streams.iter())
+        .map(|stream| stream.performances.iter().map(|p| p.remote).collect())
+        .collect();
+    assert_eq!(
+        remotes,
+        [
+            vec![Some(10.0)],
+            vec![Some(60.0)],
+            vec![Some(10.0), Some(360.0)],
+            vec![Some(30.0)],
+        ]
+    );
     assert_eq!(page.first, f.find("old"));
     let channels: Vec<_> = (page.channels.iter())
         .map(|c| (c.channel.name.as_str(), c.count))
