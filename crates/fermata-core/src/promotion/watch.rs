@@ -1,8 +1,8 @@
 //! Reads an ended broadcast's watch page, and decides when to read it again.
 //!
 //! A post-live replay sets `videoDetails.isPostLiveDvr`, with `lengthSeconds` above zero and no
-//! `approxDurationMs`, as the P17 study saw. Assumed until it sees a processed archive: one drops
-//! the flag and lists `approxDurationMs` on its adaptive formats.
+//! `approxDurationMs`. A processed archive drops the flag and lists `approxDurationMs` on its
+//! adaptive formats. The P17 study saw both.
 
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
