@@ -51,12 +51,12 @@ Every post on a first page is compared with its saved record, so recent edits co
 
 Waits for nothing. Report before P25 and P26 fix their readers.
 
-- [ ] Read one public Posts tab and one public playlist once. Record the renderers, page sizes, and continuation shapes, and whether an image URL without its suffix is the same across two reads a day apart.
+- [x] Read one public Posts tab and one public playlist once. Record the renderers, page sizes, and continuation shapes, and whether an image URL without its suffix is the same across two reads a day apart.
 - [ ] Record whether a signed-in Posts read lists both public and members-only posts, so a channel with a membership needs only one of the two reads.
 
 ### Findings, 2026-12-18
 
-Anonymous InnerTube `WEB` browse with `hl=en` read 9 public Posts tabs, 372 posts in all, and one public playlist of 246 entries to its end. The signed-in web page read 3 Posts tabs, a poll, and the same playlist, with no action on YouTube. Raw captures stay outside the repo. Both boxes stay open: the second image read is due on 2026-12-19, and no members-only post was in reach.
+Anonymous InnerTube `WEB` browse with `hl=en` read 9 public Posts tabs, 372 posts in all, and one public playlist of 246 entries to its end. The signed-in web page read 3 Posts tabs, a poll, and the same playlist, with no action on YouTube. Raw captures stay outside the repo. The second image read on 2026-12-19 closed the first box. The second stays open: no members-only post was in reach.
 
 **Posts tab**
 
@@ -76,7 +76,7 @@ Anonymous InnerTube `WEB` browse with `hl=en` read 9 public Posts tabs, 372 post
 - Quiz: `quizRenderer {choices: [{text, explanation, isCorrect}], totalVotes: "N answered", type}`. The correct answer is served signed out.
 - Playlist: `playlistRenderer {playlistId, title.simpleText, videoCount, videos[].childVideoRenderer {videoId, title, lengthText}}`.
 - Members-only: no `sponsorsOnlyBadge` appeared, since no members-only post was read.
-- Image identity: the base stayed the same across sizes and across an anonymous and a signed-in read 15 minutes apart. The second read, a day later, is pending. Its script re-reads the first pages of 4 of these channels and compares each post's image bases with the saved first read.
+- Image identity: the base stayed the same across sizes and across an anonymous and a signed-in read 15 minutes apart. A second anonymous read about 25 hours later, on 2026-12-19, re-read the first pages of 4 of these channels. Of 95 posts with 183 images, 93 posts and 181 images were in both reads. All 181 bases and all 181 full URLs matched, and no post's image count changed.
 
 **Signed-in Posts**
 
