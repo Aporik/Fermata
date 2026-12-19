@@ -72,6 +72,8 @@ export function save({ url, folder, ytDlp, temp, cookies, args, label }) {
   mkdirSync(folder, { recursive: true });
   const log = jsonLog(join(folder, "log.jsonl"), { quiet: true });
   const work = join(temp, label);
+  // yt-dlp's Windows build unpacks itself into its temporary folder, which must exist.
+  mkdirSync(work, { recursive: true });
   const started = new Date().toISOString();
   const child = run(
     ytDlp.path,
