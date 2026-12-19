@@ -817,6 +817,90 @@ fn a_span_a_cut_splits_gives_parts_that_start_apart_in_the_sound() {
     assert!(starts[1] > 985.0, "{starts:?}");
 }
 
+fn download(version: VersionId, second: i64) -> serde_json::Value {
+    json!({
+        "version": version, "formats": "137+251", "size": 1, "sha256": "0".repeat(64),
+        "at": Timestamp::from_second(second).unwrap(),
+    })
+}
+
+/// A second save that leaves the first download as representative.
+fn redownload(map: serde_json::Value) -> (Item, VersionId) {
+    let (saved, original) = upload();
+    let current = new_id::<VersionId>();
+    let mut record = serde_json::to_value(saved).unwrap();
+    record["downloads"] = json!([download(original, 1), download(current, 2)]);
+    if map != json!([]) {
+        record["versions"][0]["map"] = json!([{ "at": 0, "broadcast": 0, "length": 600 }]);
+    }
+    record["versions"].as_array_mut().unwrap().push(json!({
+        "id": current, "kind": "video", "origin": "download", "map": map,
+    }));
+    (serde_json::from_value(record).unwrap(), original)
+}
+
+#[test]
+fn a_cut_redownload_places_remote_times_even_when_the_original_stays_representative() {
+    let (item, original) = redownload(json!([
+        { "at": 0, "broadcast": 0, "length": 100 },
+        { "at": 100, "broadcast": 120, "length": 480 },
+    ]));
+    let cut = at(Timebase::RemoteVod, 100.0);
+    assert_eq!(place(&item, cut, On::Item, false), Some(120.0));
+    assert_eq!(place(&item, cut, On::Item, true), Some(100.0));
+    let rows = [
+        song(1, "Sora", 110.0),
+        row(2, "Ame", Some(at(Timebase::Version(original), 150.0))),
+    ];
+    assert_eq!(
+        shape(&remote(&item, &rows, None, 580.0)),
+        [("Ame", 130.0, 490.0, true)]
+    );
+}
+
+#[test]
+fn an_unplaced_redownload_keeps_remote_times_and_singing_off_the_item_clock() {
+    let (item, _) = redownload(json!([]));
+    let time = at(Timebase::RemoteVod, 100.0);
+    assert_eq!(place(&item, time, On::Item, false), None);
+    assert_eq!(
+        place(&item, at(Timebase::Item, 100.0), On::Remote, false),
+        None
+    );
+    let bar = Bar {
+        remote: Some(600.0),
+        ..alone(&item, 600.0)
+    };
+    let audio = [(Analyzed::Remote, heard(600.0, &[(100.0, 300.0)]))];
+    assert!(derive(&item, &[], &audio, &bar).is_empty());
+}
+
+#[test]
+fn a_manual_save_after_promotion_decides_placement_across_restore_and_discard() {
+    let (promoted, _, vod) = promoted();
+    let current = new_id::<VersionId>();
+    let mut record = serde_json::to_value(promoted).unwrap();
+    record["downloads"] = json!([download(vod, 1), download(current, 2)]);
+    let versions = record["versions"].as_array_mut().unwrap();
+    versions.insert(
+        1,
+        json!({
+            "id": current, "kind": "video", "origin": "download",
+            "map": [{ "at": 0, "broadcast": 60, "length": 6000 }],
+        }),
+    );
+    let item: Item = serde_json::from_value(record.clone()).unwrap();
+    let time = at(Timebase::RemoteVod, 100.0);
+    assert_eq!(place(&item, time, On::Item, false), Some(160.0));
+
+    let discarded = record["versions"].as_array_mut().unwrap().remove(1);
+    record["trash"] = json!([{
+        "version": discarded, "reason": "requested", "at": Timestamp::from_second(3).unwrap(),
+    }]);
+    let item: Item = serde_json::from_value(record).unwrap();
+    assert_eq!(place(&item, time, On::Item, false), None);
+}
+
 #[test]
 fn online_tracks_place_remote_times_as_written_and_others_through_the_saved_copy() {
     let (item, _, vod) = promoted();

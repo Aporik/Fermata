@@ -20,8 +20,8 @@ pub(super) const SCHEMA: &str = "
     STRICT;
 ";
 
-/// Names the shape of [`SongLine`], so lines derived before a change are derived again.
-const LINES: &str = "3";
+/// Names the shape and derivation of [`SongLine`], including time placement.
+const LINES: &str = "4";
 
 /// One visible song line.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
