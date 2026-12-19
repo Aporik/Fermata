@@ -220,6 +220,7 @@ impl State {
 
 /// Why an attempt failed, in the kinds the `Retries` row limits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub enum Failure {
     /// Private, deleted, or blocked.

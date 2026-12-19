@@ -48,11 +48,19 @@ pub struct CollectionDto {
     items: Vec<ItemId>,
 }
 
+/// The `singing` tag lives in the item's setlist record, so the person's own tags never hold it.
+pub(crate) fn is_singing(tag: &str) -> bool {
+    fold(tag) == "singing"
+}
+
 impl From<&UserWork> for UserWorkDto {
     fn from(work: &UserWork) -> Self {
         Self {
             notes: work.notes.clone(),
-            tags: work.tags().to_vec(),
+            tags: (work.tags().iter())
+                .filter(|tag| !is_singing(tag))
+                .cloned()
+                .collect(),
             favorite: work.favorite,
             clips: work.clips().to_vec(),
         }
@@ -92,6 +100,12 @@ fn edit_user_work(
         .edit_user_work(item, Timestamp::now(), &mut lock(&library.workspace), edit)
         .map_err(|error| error.to_string())?;
     user_work_of(&archive, item)
+}
+
+fn set_tags(library: &Library, item: ItemId, tags: Vec<String>) -> Result<UserWorkDto, String> {
+    edit_user_work(library, item, |work| {
+        work.set_tags(tags.into_iter().filter(|tag| !is_singing(tag)));
+    })
 }
 
 fn save_clip(library: &Library, item: ItemId, input: ClipInput) -> Result<UserWorkDto, String> {
@@ -185,7 +199,8 @@ pub async fn set_item_notes(
     .await
 }
 
-/// Replaces the item's tags, keeping each once, trimmed, in the given order.
+/// Replaces the item's tags, keeping each once, trimmed, in the given order, without `singing`,
+/// which the setlist sets.
 #[tauri::command]
 #[specta::specta]
 pub async fn set_item_tags(
@@ -193,10 +208,7 @@ pub async fn set_item_tags(
     tags: Vec<String>,
     opened: State<'_, Opened>,
 ) -> Result<UserWorkDto, String> {
-    blocking(opened, move |library| {
-        edit_user_work(&library, item, |work| work.set_tags(tags))
-    })
-    .await
+    blocking(opened, move |library| set_tags(&library, item, tags)).await
 }
 
 /// Marks the item a favorite, or clears the mark.

@@ -17,7 +17,7 @@ import { SaveToCollection } from "../organize/new-collection";
 import { Notes } from "../organize/notes";
 import type { Organizer } from "../organize/organizer";
 import { RenameDialog } from "../organize/rename-dialog";
-import { TagsButton } from "../organize/tags-button";
+import { TagsButton, type Singing } from "../organize/tags-button";
 import { Alert } from "../ui/components/alert";
 import { Avatar } from "../ui/components/avatar";
 import { Button, IconButton } from "../ui/components/button";
@@ -242,6 +242,11 @@ export function PlayerScreen(props: {
     source: props.source.setlists,
     clock,
   });
+  /** The `singing` tag, which the setlist holds and Tags shows and sets. */
+  const singing = createMemo((): Singing | undefined => {
+    const found = setlists.view();
+    return found && { on: found.singing, set: (on) => void setlists.setSinging(on) };
+  });
   // On the page's own bar, which a version playing alone does not follow.
   const tracks = createMemo(() => (alone() ? [] : tracksOf(setlists.view()?.tracks ?? [])));
   const clips = () => work.work()?.clips ?? [];
@@ -422,6 +427,7 @@ export function PlayerScreen(props: {
                         {(found) => (
                           <TagsButton
                             tags={found().tags}
+                            singing={singing()}
                             known={() => props.organizer.source().tags()}
                             onChange={work.setTags}
                           />

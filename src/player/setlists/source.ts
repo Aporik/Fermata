@@ -1,6 +1,7 @@
 import type {
   Edit_Deserialize,
   ItemId,
+  Manual,
   SongLink_Serialize,
   SetlistView_Serialize,
 } from "../../desktop/bindings";
@@ -46,4 +47,8 @@ export interface SetlistSource {
   suggest(query: string): Promise<SongLink[]>;
   /** Saves a song the person names. */
   createSong(title: string, artist: string): Promise<SongLink>;
+  /** Asks for a check of the item's sources now, and says where it stands. */
+  refresh(item: ItemId): Promise<Manual>;
+  /** Where the last check `refresh` asked for stands. */
+  check(item: ItemId): Promise<Manual>;
 }

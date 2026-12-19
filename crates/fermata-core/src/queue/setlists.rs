@@ -119,6 +119,22 @@ impl Check {
         }
     }
 
+    /// Where the person's last check by hand stands.
+    pub fn manual_state(&self) -> Manual {
+        match (self.manual, self.retry.failure) {
+            (Some(_), Some(failure)) => Manual::Failed {
+                failure,
+                retrying: true,
+            },
+            (Some(_), None) => Manual::Waiting,
+            (None, Some(failure)) if self.retry.ended => Manual::Failed {
+                failure,
+                retrying: false,
+            },
+            (None, _) => Manual::Idle,
+        }
+    }
+
     /// The checks from `ended` that are still to run at `now`. Overdue ones combine into one now,
     /// and a broadcast found more than 48 hours after its end gets that one check only.
     fn schedule(&mut self, ended: Timestamp, now: Timestamp) {
@@ -133,6 +149,24 @@ impl Check {
             .chain(points.into_iter().filter(|point| *point > now))
             .collect();
     }
+}
+
+/// Where the person's check by hand stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(
+    tag = "state",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Manual {
+    /// None waits.
+    Idle,
+    /// One waits for its turn or runs.
+    Waiting,
+    /// Its last attempt failed. While `retrying`, it runs again by itself. Otherwise the round
+    /// ended, until the next check by hand.
+    Failed { failure: Failure, retrying: bool },
 }
 
 /// What a broadcast's sync found.
@@ -250,8 +284,13 @@ pub fn refresh(workspace: &mut Workspace, item: ItemId, now: Timestamp) -> Resul
         .setlist_check(item)?
         .unwrap_or_else(|| Check::new(item));
     check.manual = Some(now);
-    // It runs now instead of a pending retry, under the same budget.
+    // It runs now instead of a pending retry, under the same budget. Until it fails, no failure
+    // shows, except the sign-in it still waits for.
     check.retry.at = None;
+    if check.retry.session.is_none() {
+        check.retry.failure = None;
+        check.retry.detail = None;
+    }
     if check.retry.ended {
         check.retry = Retry {
             context: check.retry.context,

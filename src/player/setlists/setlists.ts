@@ -2,7 +2,9 @@ import { toast } from "@ui-sdk/solid/toast";
 import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import type {
   Choice,
+  Failure,
   ItemId,
+  Manual,
   NewRow_Deserialize,
   Row_Serialize,
   SongLink_Deserialize,
@@ -18,6 +20,27 @@ import {
 
 export type Row = Row_Serialize;
 type NewRow = NewRow_Deserialize;
+
+/** How often a check by hand is looked at until it ends. */
+const POLL_MS = 1000;
+
+/** What a failed check by hand says, by why it failed. */
+const failures: Record<Failure, string | undefined> = {
+  unavailable: "영상을 볼 수 없어요.",
+  signInRequired: "YouTube에 로그인하면 다시 확인해요.",
+  notEntitled: "멤버십에 가입한 계정이 필요해요.",
+  limited: "요청이 많아 잠시 후 다시 확인해요.",
+  notReady: undefined,
+  outdated: undefined,
+  unsupported: "YouTube 영상이 아니에요.",
+  other: undefined,
+};
+
+function failureText(state: Extract<Manual, { state: "failed" }>) {
+  return failures[state.failure] ?? (state.retrying ? "잠시 후 다시 확인해요." : undefined);
+}
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** What the watch page plays, as the setlist reads and moves it. On the clock the player plays. */
 export interface Playback {
@@ -48,6 +71,12 @@ export interface Setlists {
   add: (row: NewRow) => Promise<boolean>;
   /** Reads the setlist again. */
   reload: () => Promise<View | undefined>;
+  /** Turns the `singing` tag on or off. `false` when it failed, which a toast says. */
+  setSinging: (on: boolean) => Promise<boolean>;
+  /** Checks the sources now, then reads the setlist again. A toast says when that failed. */
+  refresh: () => Promise<void>;
+  /** A check by hand is on its way. */
+  refreshing: () => boolean;
 }
 
 export function createSetlists(options: {
@@ -58,6 +87,9 @@ export function createSetlists(options: {
 }) {
   const [view, setView] = createSignal<View>();
   const [mode, setMode] = createSignal<Mode>("view");
+  const [refreshing, setRefreshing] = createSignal(false);
+  /** Changes with the item and when the page closes, so a check by hand stops being followed. */
+  let shownItem = 0;
   // What edits are made on, which a read right after a write would not see yet.
   let latest: View | undefined;
   let editing: Mode = "view";
@@ -80,6 +112,8 @@ export function createSetlists(options: {
     ({ item, clock }) => {
       let current = true;
       latest = undefined;
+      shownItem += 1;
+      setRefreshing(false);
       setView(undefined);
       enter("view");
       options.source.view(item, clock).then(
@@ -100,6 +134,8 @@ export function createSetlists(options: {
   // Leaving the page while editing drops a list left empty, as `완료` would.
   onCleanup(() => {
     if (editing === "edit") void apply({ kind: "done" });
+    // A check by hand still on its way is no longer followed.
+    shownItem += 1;
   });
 
   async function load() {
@@ -141,6 +177,34 @@ export function createSetlists(options: {
     });
   }
 
+  /** Follows a check by hand of the shown item until it ends, then shows what it found. */
+  async function refresh() {
+    if (refreshing()) return;
+    const item = options.item();
+    const asked = shownItem;
+    const followed = () => asked === shownItem;
+    setRefreshing(true);
+    try {
+      let state = await options.source.refresh(item);
+      while (state.state === "waiting" && followed()) {
+        await pause(POLL_MS);
+        if (followed()) state = await options.source.check(item);
+      }
+      if (!followed()) return;
+      if (state.state === "failed") {
+        toast.error("세트리스트를 확인하지 못했어요.", { description: failureText(state) });
+        return;
+      }
+      const found = await queued(load);
+      if (followed() && found?.candidates.length === 0) toast("찾은 세트리스트가 없어요.");
+    } catch (error) {
+      if (followed())
+        toast.error("세트리스트를 확인하지 못했어요.", { description: String(error) });
+    } finally {
+      if (followed()) setRefreshing(false);
+    }
+  }
+
   const setlists: Setlists = {
     source: options.source,
     view,
@@ -179,6 +243,9 @@ export function createSetlists(options: {
       );
     },
     reload: () => queued(load),
+    setSinging: (on) => apply({ kind: "singing", on }),
+    refresh,
+    refreshing,
   };
   return setlists;
 }

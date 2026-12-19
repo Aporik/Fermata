@@ -289,6 +289,46 @@ fn a_sign_in_blocks_until_the_account_changes_then_starts_signed_in() {
     assert_eq!(checks.ran.last().unwrap().2, Context::SignedIn);
 }
 
+#[test]
+fn a_check_by_hand_reports_where_it_stands() {
+    let mut checks = Checks::new();
+    refresh(&mut lock(&checks.workspace), item(), after(20)).unwrap();
+    assert_eq!(checks.check().manual_state(), Manual::Waiting);
+    checks.run(
+        after(20),
+        false,
+        Outcome::Failed(Failed::Network("reset".into())),
+    );
+    let failed = Manual::Failed {
+        failure: Failure::Other,
+        retrying: true,
+    };
+    assert_eq!(checks.check().manual_state(), failed);
+    // Asked again, it waits without the earlier failure, and a success leaves nothing to show.
+    refresh(&mut lock(&checks.workspace), item(), after(21)).unwrap();
+    assert_eq!(checks.check().manual_state(), Manual::Waiting);
+    checks.run(after(21), false, DONE);
+    assert_eq!(checks.check().manual_state(), Manual::Idle);
+    // A round that cannot go on shows its failure until the next request.
+    refresh(&mut lock(&checks.workspace), item(), after(22)).unwrap();
+    checks.run(after(22), false, Outcome::Unsupported);
+    let ended = Manual::Failed {
+        failure: Failure::Unsupported,
+        retrying: false,
+    };
+    assert_eq!(checks.check().manual_state(), ended);
+    refresh(&mut lock(&checks.workspace), item(), after(23)).unwrap();
+    assert_eq!(checks.check().manual_state(), Manual::Waiting);
+    // A check waiting for a sign-in keeps saying so.
+    checks.run(after(23), false, Outcome::Failed(Failed::SignInRequired));
+    refresh(&mut lock(&checks.workspace), item(), after(24)).unwrap();
+    let blocked = Manual::Failed {
+        failure: Failure::SignInRequired,
+        retrying: true,
+    };
+    assert_eq!(checks.check().manual_state(), blocked);
+}
+
 /// An Archive with one channel whose Live tab lists `video`.
 struct Library {
     archive: Archive,
@@ -400,4 +440,41 @@ fn sync_checks_new_tagged_broadcasts_only() {
     let checks = library.sync(after(4));
     assert!(!checks[&baseline].on);
     assert_eq!(checks[&baseline].next(true), None);
+}
+
+#[test]
+fn the_tag_edit_starts_and_stops_automatic_checks() {
+    let mut library = Library::new();
+    let plain = library.add("Chatting", "chatting001", true);
+    let titled = library.add("【歌枠】Live", "titled00001", true);
+    library.sight(plain, true, Some(Broadcast::Live));
+    library.sight(titled, true, Some(Broadcast::Live));
+    let checks = library.sync(after(-30));
+    assert!(!checks.contains_key(&plain) && checks[&titled].on);
+    // Both streams leave Live, and the person tags them against their titles.
+    library.sight(plain, true, None);
+    library.sight(titled, true, None);
+    let users = crate::music::UserSongs::new([]);
+    for (item, on) in [(plain, true), (titled, false)] {
+        let catalog = library.archive.catalog();
+        let record = &catalog.items[&item].record;
+        let draft = crate::music::apply(
+            record,
+            None,
+            catalog.music.setlists.get(&item),
+            &users,
+            crate::music::Edit::Singing { on },
+            crate::music::On::Item,
+        )
+        .unwrap();
+        let _ = library
+            .archive
+            .save_setlist(draft, after(1), &mut library.workspace)
+            .unwrap();
+    }
+    let checks = library.sync(after(2));
+    assert!(checks[&plain].on && checks[&plain].scheduled);
+    assert_eq!(checks[&plain].next(true), Some(after(2)));
+    assert!(!checks[&titled].on);
+    assert_eq!(checks[&titled].next(true), None);
 }

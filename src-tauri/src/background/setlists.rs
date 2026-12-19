@@ -134,8 +134,8 @@ impl Background {
                         log_check(ran, &check, automatic);
                     }
                 }
-                // Nothing wakes this thread when a broadcast ends or its tag changes, so it
-                // syncs again at least every `RESYNC`.
+                // A tag change or a check by hand wakes this thread, but nothing does when a
+                // broadcast ends, so it syncs again at least every `RESYNC`.
                 Ok(Next::At(at)) => {
                     self.wait(generation, Some(at.min(Timestamp::now() + RESYNC)));
                 }

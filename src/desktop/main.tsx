@@ -85,6 +85,8 @@ const channels: ChannelsSource = {
         commands.editSetlist(item, revision, edit, clock.on, lengthOf(clock)),
       suggest: commands.suggestSongs,
       createSong: commands.createSong,
+      refresh: commands.refreshSetlist,
+      check: commands.setlistCheck,
     },
     open: (item) => source.open(item),
     savePosition: async (item, seconds) => {

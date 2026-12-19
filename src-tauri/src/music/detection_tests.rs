@@ -67,3 +67,70 @@ fn automatic_only_after_settlement_and_never_after_cancellation() {
     assert!(lock(&library.workspace).audio_attempted(&input).unwrap());
     assert!(lock(&library.archive).catalog().music.setlists.is_empty());
 }
+
+#[test]
+fn the_singing_tag_in_tags_decides_automatic_detection() {
+    use fermata_core::music::{Edit, On};
+
+    let dir = tempfile::tempdir().unwrap();
+    let archive = Archive::create(dir.path().join("archive")).unwrap();
+    let library = Library::new(archive, &dir.path().join("workspaces")).unwrap();
+    let db = super::super::setlists::SongDb::new(dir.path().join("music"));
+    let settled = |title: &str, video: &str| {
+        let mut item = Item::new(title, Some(SourceId::youtube(video)));
+        item.live = Some(Live::Settled);
+        let mut archive = lock(&library.archive);
+        let mut workspace = lock(&library.workspace);
+        let channel = Channel::new("Fixture", vec![]);
+        let _ = archive.create_channel(&channel, &mut workspace).unwrap();
+        let media = archive
+            .stage_media(MediaKind::Audio, Origin::Recording)
+            .unwrap();
+        std::fs::write(media.path(), b"synthetic").unwrap();
+        let _ = archive
+            .create_item(channel.id(), &item, Some(&media), &[], &mut workspace)
+            .unwrap();
+        item.id()
+    };
+    let plain = settled("Chatting", "plain000001");
+    let titled = settled("【歌枠】Night", "titled00001");
+    let sync = || {
+        let archive = lock(&library.archive);
+        setlists::sync(&archive, &mut lock(&library.workspace), Timestamp::now()).unwrap();
+    };
+    sync();
+    lock(&library.workspace).set_automation(true).unwrap();
+    assert_eq!(automatic(&library).map(|(id, _)| id), Some(titled));
+    // Tags turn the title's suggestion off and a plain title's tag on.
+    let tag = |item, on| {
+        let revision = lock(&library.archive)
+            .catalog()
+            .music
+            .setlists
+            .get(&item)
+            .map_or(0, |s| u32::try_from(s.revision()).unwrap());
+        let _ = super::super::setlists::edit(
+            &library,
+            &db,
+            item,
+            revision,
+            Edit::Singing { on },
+            On::Item,
+            None,
+        )
+        .unwrap();
+        let archive = lock(&library.archive);
+        assert_eq!(archive.catalog().music.setlists[&item].singing, Some(on));
+    };
+    tag(titled, false);
+    tag(plain, true);
+    sync();
+    assert_eq!(automatic(&library).map(|(id, _)| id), Some(plain));
+    let checks = lock(&library.workspace).setlist_checks().unwrap();
+    assert!(
+        checks
+            .iter()
+            .any(|c| c.item == plain && c.on && c.scheduled)
+    );
+    assert!(checks.iter().any(|c| c.item == titled && !c.on));
+}

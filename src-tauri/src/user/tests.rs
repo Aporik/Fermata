@@ -66,6 +66,29 @@ fn edits_return_the_saved_user_work() {
 }
 
 #[test]
+fn tags_never_hold_singing_which_the_setlist_sets() {
+    let (_dir, library, item, _) = library();
+    let tags = vec!["live".into(), "Singing".into(), "ｓｉｎｇｉｎｇ".into()];
+    assert_eq!(set_tags(&library, item, tags).unwrap().tags, ["live"]);
+    // One saved before the rule stays out of sight, and the next edit drops it.
+    edit_user_work(&library, item, |work| {
+        work.set_tags(vec!["singing".into(), "live".into()]);
+    })
+    .unwrap();
+    assert_eq!(
+        user_work_of(&lock(&library.archive), item).unwrap().tags,
+        ["live"]
+    );
+    let tags = vec!["live".into(), "acoustic".into()];
+    let _ = set_tags(&library, item, tags).unwrap();
+    let catalog = lock(&library.archive);
+    assert_eq!(
+        catalog.catalog().user_work[&item].tags(),
+        ["live", "acoustic"]
+    );
+}
+
+#[test]
 fn collections_list_by_name_and_follow_edits() {
     let (_dir, library, item, _) = library();
     let second = create_collection_in(&library, "beta".into(), vec![]).unwrap();
