@@ -13,11 +13,13 @@ use fermata_core::music::tracks::{self, Analyzed, Bar, Piece, Track};
 use fermata_core::music::{
     self, Cache, Cached, Catalog, Edit, EditError, Installed, Layers, On, UserSongs, View,
 };
+use fermata_core::queue::setlists::{self, Manual};
 use jiff::Timestamp;
 use serde::Serialize;
 use specta::Type;
 use tauri::State;
 
+use crate::background::Background;
 use crate::media::{Library, Opened, blocking, lock};
 
 /// The app-local music folder, shared by every Workspace.
@@ -360,9 +362,13 @@ pub async fn item_setlist(
 }
 
 /// Applies one edit made on `revision` and returns the setlist as saved. Fails with `changed`
-/// when the setlist changed meanwhile.
+/// when the setlist changed meanwhile. A changed `singing` tag starts or stops checks at once.
 #[tauri::command]
 #[specta::specta]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one per command argument and state"
+)]
 pub async fn edit_setlist(
     item: ItemId,
     revision: u32,
@@ -371,12 +377,56 @@ pub async fn edit_setlist(
     length: Option<f64>,
     opened: State<'_, Opened>,
     db: State<'_, Arc<SongDb>>,
+    background: State<'_, Arc<Background>>,
 ) -> Result<SetlistView, String> {
     let db = Arc::clone(&db);
-    blocking(opened, move |library| {
+    let tagged = matches!(change, Edit::Singing { .. });
+    let view = blocking(opened, move |library| {
         edit(&library, &db, item, revision, change, on, length)
     })
-    .await
+    .await?;
+    if tagged {
+        background.wake();
+    }
+    Ok(view)
+}
+
+/// Asks for a check of the item's sources now, whether or not automation is on.
+fn refresh_check(library: &Library, item: ItemId) -> Result<Manual, String> {
+    if !lock(&library.archive).catalog().items.contains_key(&item) {
+        return Err(archive::Error::UnknownItem(item).to_string());
+    }
+    let check =
+        setlists::refresh(&mut lock(&library.workspace), item, Timestamp::now()).map_err(error)?;
+    Ok(check.manual_state())
+}
+
+fn check_state(library: &Library, item: ItemId) -> Result<Manual, String> {
+    let check = lock(&library.workspace)
+        .setlist_check(item)
+        .map_err(error)?;
+    Ok(check.map_or(Manual::Idle, |check| check.manual_state()))
+}
+
+/// Checks the item's sources now, as the person asked, and returns where that check stands. It
+/// consumes the checks already due.
+#[tauri::command]
+#[specta::specta]
+pub async fn refresh_setlist(
+    item: ItemId,
+    opened: State<'_, Opened>,
+    background: State<'_, Arc<Background>>,
+) -> Result<Manual, String> {
+    let state = blocking(opened, move |library| refresh_check(&library, item)).await?;
+    background.wake();
+    Ok(state)
+}
+
+/// Where the person's last check of the item's sources stands.
+#[tauri::command]
+#[specta::specta]
+pub async fn setlist_check(item: ItemId, opened: State<'_, Opened>) -> Result<Manual, String> {
+    blocking(opened, move |library| check_state(&library, item)).await
 }
 
 /// Up to eight local songs whose titles start like `query`.

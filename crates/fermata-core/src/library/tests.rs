@@ -256,6 +256,54 @@ fn finds_an_item_by_its_video_id_and_applies_eight_distinct_words() {
 }
 
 #[test]
+fn singing_matches_the_setlist_tag_and_never_a_tag_of_the_person() {
+    let mut fixture = library();
+    let owner = fixture
+        .archive
+        .catalog()
+        .items
+        .values()
+        .next()
+        .unwrap()
+        .owner;
+    fixture.item(owner, "【歌枠】Night", None, 4, false);
+    let id = |fixture: &Fixture, title: &str| {
+        (fixture.archive.catalog().items.values())
+            .find(|entry| entry.record.title == title)
+            .unwrap()
+            .record
+            .id()
+    };
+    let night = id(&fixture, "【歌枠】Night");
+    let walk = id(&fixture, "달빛 아래 산책");
+    assert_eq!(
+        fixture.titles("singing", LibraryFilter::All),
+        ["【歌枠】Night"]
+    );
+    // An old tag of the person's yields to the setlist's, which Tags turned on elsewhere and off
+    // against the title.
+    let at = jiff::Timestamp::now();
+    let _saved = fixture
+        .archive
+        .edit_user_work(night, at, &mut fixture.workspace, |work| {
+            work.set_tags(["singing".to_owned()]);
+        })
+        .unwrap();
+    for (item, on) in [(night, false), (walk, true)] {
+        let mut draft = crate::archive::music::Setlist::new(item);
+        draft.singing = Some(on);
+        let _saved = fixture
+            .archive
+            .save_setlist(draft, at, &mut fixture.workspace)
+            .unwrap();
+    }
+    assert_eq!(
+        fixture.titles("SING", LibraryFilter::All),
+        ["달빛 아래 산책"]
+    );
+}
+
+#[test]
 fn tags_match_like_channel_names_and_notes_never_match() {
     let mut fixture = library();
     let id = |fixture: &Fixture, title: &str| {

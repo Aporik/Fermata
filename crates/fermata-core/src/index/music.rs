@@ -64,6 +64,11 @@ impl Workspace {
         })
     }
 
+    /// The setlist edit records alone, by item.
+    pub fn setlists(&self) -> Result<BTreeMap<crate::archive::ItemId, Setlist>> {
+        self.music_records()
+    }
+
     /// The person's songs alone, without the setlist records.
     pub fn user_songs(&self) -> Result<BTreeMap<UserSongId, UserSong>> {
         self.music_records()

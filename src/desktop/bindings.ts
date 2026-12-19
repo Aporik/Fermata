@@ -63,7 +63,10 @@ export const commands = {
 	libraryItems: (items: ItemId[]) => __TAURI_INVOKE<LibraryItem[]>("library_items", { items }),
 	/**  The items marked as favorites. Channels go by name, and each lists its items newest first. */
 	favoriteItems: () => __TAURI_INVOKE<LibraryItem[]>("favorite_items"),
-	/**  Every tag on an item, once ignoring case, width, and kana script, sorted that way. */
+	/**
+	 *  Every tag on an item, once ignoring case, width, and kana script, sorted that way, without
+	 *  `singing`, which the setlist sets.
+	 */
 	libraryTags: () => __TAURI_INVOKE<string[]>("library_tags"),
 	/**  Every followed playlist in the Workspace, sorted by name. */
 	listPlaylists: () => __TAURI_INVOKE<LibraryPlaylist[]>("list_playlists"),
@@ -79,7 +82,10 @@ export const commands = {
 	itemUserWork: (item: ItemId) => __TAURI_INVOKE<UserWorkDto>("item_user_work", { item }),
 	/**  Replaces the item's notes and returns its user work as saved. */
 	setItemNotes: (item: ItemId, notes: string) => __TAURI_INVOKE<UserWorkDto>("set_item_notes", { item, notes }),
-	/**  Replaces the item's tags, keeping each once, trimmed, in the given order. */
+	/**
+	 *  Replaces the item's tags, keeping each once, trimmed, in the given order, without `singing`,
+	 *  which the setlist sets.
+	 */
 	setItemTags: (item: ItemId, tags: string[]) => __TAURI_INVOKE<UserWorkDto>("set_item_tags", { item, tags }),
 	/**  Marks the item a favorite, or clears the mark. */
 	setItemFavorite: (item: ItemId, favorite: boolean) => __TAURI_INVOKE<UserWorkDto>("set_item_favorite", { item, favorite }),
@@ -109,9 +115,16 @@ export const commands = {
 	itemSetlist: (item: ItemId, on: On, length: number | null) => __TAURI_INVOKE<SetlistView_Serialize>("item_setlist", { item, on, length }),
 	/**
 	 *  Applies one edit made on `revision` and returns the setlist as saved. Fails with `changed`
-	 *  when the setlist changed meanwhile.
+	 *  when the setlist changed meanwhile. A changed `singing` tag starts or stops checks at once.
 	 */
 	editSetlist: (item: ItemId, revision: number, change: Edit_Deserialize, on: On, length: number | null) => __TAURI_INVOKE<SetlistView_Serialize>("edit_setlist", { item, revision, change, on, length }),
+	/**
+	 *  Checks the item's sources now, as the person asked, and returns where that check stands. It
+	 *  consumes the checks already due.
+	 */
+	refreshSetlist: (item: ItemId) => __TAURI_INVOKE<Manual>("refresh_setlist", { item }),
+	/**  Where the person's last check of the item's sources stands. */
+	setlistCheck: (item: ItemId) => __TAURI_INVOKE<Manual>("setlist_check", { item }),
 	/**  Up to eight local songs whose titles start like `query`. */
 	suggestSongs: (query: string) => __TAURI_INVOKE<SongLink_Serialize[]>("suggest_songs", { query }),
 	/**  Saves a song the person names, and returns its link. */
@@ -740,28 +753,32 @@ export type DownloadStatusDto =
 export type Edit = Edit_Serialize | Edit_Deserialize;
 
 /**  The edits the watch panel makes. Each applies to the latest record. */
-export type Edit_Deserialize = ({ kind: "choose"; choice: Choice }) & { change?: never; from?: never; row?: never } | 
+export type Edit_Deserialize = ({ kind: "choose"; choice: Choice }) & { change?: never; from?: never; on?: never; row?: never } | 
 /**  Hides a collected text for good, or removes an authored list. */
-({ kind: "delete"; choice: Choice }) & { change?: never; from?: never; row?: never } | ({ kind: "change"; row: RowKey; change: Change_Deserialize }) & { choice?: never; from?: never } | 
+({ kind: "delete"; choice: Choice }) & { change?: never; from?: never; on?: never; row?: never } | ({ kind: "change"; row: RowKey; change: Change_Deserialize }) & { choice?: never; from?: never; on?: never } | 
 /**
  *  Adds to the shown authored list. Any other shown list is copied first. Without `from`,
  *  starts a new list.
  */
-({ kind: "add"; from: Choice | null; row: NewRow_Deserialize }) & { change?: never; choice?: never } | 
+({ kind: "add"; from: Choice | null; row: NewRow_Deserialize }) & { change?: never; choice?: never; on?: never } | 
 /**  Leaves editing, dropping the shown authored list once it is empty. */
-({ kind: "done" }) & { change?: never; choice?: never; from?: never; row?: never };
+({ kind: "done" }) & { change?: never; choice?: never; from?: never; on?: never; row?: never } | 
+/**  Sets the `singing` tag, keeping an explicit off too. */
+({ kind: "singing"; on: boolean }) & { change?: never; choice?: never; from?: never; row?: never };
 
 /**  The edits the watch panel makes. Each applies to the latest record. */
-export type Edit_Serialize = ({ kind: "choose"; choice: Choice }) & { change?: never; from?: never; row?: never } | 
+export type Edit_Serialize = ({ kind: "choose"; choice: Choice }) & { change?: never; from?: never; on?: never; row?: never } | 
 /**  Hides a collected text for good, or removes an authored list. */
-({ kind: "delete"; choice: Choice }) & { change?: never; from?: never; row?: never } | ({ kind: "change"; row: RowKey; change: Change_Serialize }) & { choice?: never; from?: never } | 
+({ kind: "delete"; choice: Choice }) & { change?: never; from?: never; on?: never; row?: never } | ({ kind: "change"; row: RowKey; change: Change_Serialize }) & { choice?: never; from?: never; on?: never } | 
 /**
  *  Adds to the shown authored list. Any other shown list is copied first. Without `from`,
  *  starts a new list.
  */
-({ kind: "add"; from: Choice | null; row: NewRow_Serialize }) & { change?: never; choice?: never } | 
+({ kind: "add"; from: Choice | null; row: NewRow_Serialize }) & { change?: never; choice?: never; on?: never } | 
 /**  Leaves editing, dropping the shown authored list once it is empty. */
-({ kind: "done" }) & { change?: never; choice?: never; from?: never; row?: never };
+({ kind: "done" }) & { change?: never; choice?: never; from?: never; on?: never; row?: never } | 
+/**  Sets the `singing` tag, keeping an explicit off too. */
+({ kind: "singing"; on: boolean }) & { change?: never; choice?: never; from?: never; row?: never };
 
 /**  Names an entry within one plan. Moving the entry keeps it. */
 export type EntryId = number;
@@ -800,6 +817,24 @@ export type Exported =
 { kind: "mixed" } | 
 /**  No saved version holds any of it. */
 { kind: "empty" } | { kind: "failed"; detail: string };
+
+/**  Why an attempt failed, in the kinds the `Retries` row limits. */
+export type Failure = 
+/**  Private, deleted, or blocked. */
+"unavailable" | "signInRequired" | 
+/**  Members-only, and the signed-in account is not a member. */
+"notEntitled" | 
+/**  A rate limit or bot check. */
+"limited" | 
+/**  Live, upcoming, or still processing. */
+"notReady" | 
+/**  yt-dlp cannot read YouTube any more. */
+"outdated" | 
+/**
+ *  A bundled program is missing, the item has no YouTube video, or YouTube turned its chat
+ *  off.
+ */
+"unsupported" | "other";
 
 /**
  *  Why a save failed, precisely enough to tell the person. The queue's retry limits group these
@@ -1041,6 +1076,18 @@ export type LibraryResults = {
 export type LinkDto = { kind: "video"; video: string } | { kind: "channel"; channel: string } | { kind: "hashtag"; hashtag: string } | { kind: "playlist"; playlist: string } | { kind: "post"; post: string } | { kind: "site"; url: string };
 
 export type LiveVerdict = "live" | "upcoming" | "ended" | "post_live" | "private" | "deleted" | "sign_in" | "limited" | "network" | "unreadable";
+
+/**  What a check by hand shows while the person follows it. See [`Check::manual_state`]. */
+export type Manual = 
+/**  None is asked for, and no round ended failing. */
+{ state: "idle" } | 
+/**  One waits for its turn or runs. */
+{ state: "waiting" } | 
+/**
+ *  Its last attempt failed. While `retrying`, it runs again by itself. Otherwise the round
+ *  ended, until the next check by hand.
+ */
+{ state: "failed"; failure: Failure; retrying: boolean };
 
 export type Media = "video" | "audio";
 

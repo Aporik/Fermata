@@ -16,6 +16,10 @@ use crate::archive::order::{self, Dates};
 use crate::archive::{ChannelEntry, ChannelId, ItemEntry, ItemId, Provider, Published, SourceId};
 use crate::channels::local_thumbnail_file;
 use crate::index::{self, Workspace};
+use crate::youtube::setlists::suggests_singing;
+
+/// The tag the setlist holds, folded.
+const SINGING: &str = "singing";
 
 pub use playlists::{
     LibraryPlaylist, PlaylistAvailability, PlaylistDetail, PlaylistItemEntry, PlaylistRemovedEntry,
@@ -154,8 +158,13 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
     let items = workspace.items()?;
     let posts_index = workspace.posts()?;
     let playlists_index = workspace.playlists()?;
+    // The `singing` tag is the setlist's, as Tags shows it, never one of the person's own.
+    let setlists = workspace.setlists()?;
     let tags: HashMap<ItemId, Vec<String>> = (workspace.tags()?.into_iter())
-        .map(|(item, tags)| (item, tags.iter().map(|tag| fold(tag)).collect()))
+        .map(|(item, tags)| {
+            let folded = tags.iter().map(|tag| fold(tag));
+            (item, folded.filter(|tag| tag != SINGING).collect())
+        })
         .collect();
     let folded = fold(&query.text);
     let words = query_words(&folded);
@@ -182,11 +191,15 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
                 .source()
                 .is_some_and(|source| source.id == video);
         let tags = tags.get(&entry.record.id()).map_or(&[][..], Vec::as_slice);
+        let singing = (setlists.get(&entry.record.id()))
+            .and_then(|setlist| setlist.singing)
+            .unwrap_or_else(|| suggests_singing(&entry.record.title));
         if !by_title
             && !words.iter().all(|word| {
                 title.contains(word)
                     || folded_name.contains(word)
                     || tags.iter().any(|tag| tag.contains(word))
+                    || (singing && SINGING.contains(word))
             })
         {
             continue;

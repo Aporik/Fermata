@@ -201,6 +201,10 @@ pub enum Edit {
     },
     /// Leaves editing, dropping the shown authored list once it is empty.
     Done,
+    /// Sets the `singing` tag, keeping an explicit off too.
+    Singing {
+        on: bool,
+    },
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -746,6 +750,7 @@ pub fn apply(
                     .retain(|list| list.id() != id || !list.rows.is_empty());
             }
         }
+        Edit::Singing { on } => draft.singing = Some(on),
     }
     Ok(draft)
 }

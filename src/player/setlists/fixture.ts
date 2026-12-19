@@ -107,6 +107,9 @@ function tracksOf(rows: Row[]): Track[] {
   });
 }
 
+/** How long a check by hand takes in the preview. */
+const CHECK_MS = 1500;
+
 const key = (choice: Choice) => choice.snapshot ?? `authored:${choice.authored}`;
 const byStart = (a: Row, b: Row) => (a.start?.seconds ?? 0) - (b.start?.seconds ?? 0);
 
@@ -114,6 +117,8 @@ const byStart = (a: Row, b: Row) => (a.start?.seconds ?? 0) - (b.start?.seconds 
 export function setlistFixture(): SetlistSource {
   const states = new Map<ItemId, { view: View; rows: Map<string, Row[]> }>();
   let made = 0;
+  /** When each item's check by hand ends. */
+  const checking = new Map<ItemId, number>();
 
   function state(item: ItemId) {
     let found = states.get(item);
@@ -262,6 +267,7 @@ export function setlistFixture(): SetlistSource {
           first: false,
         });
       }
+      if (edit.kind === "singing") view.singing = edit.on;
       if (edit.kind === "done" && view.shown?.authored !== undefined && shown.length === 0) {
         const empty = key(view.shown);
         view.candidates = view.candidates.filter((candidate) => key(candidate.choice) !== empty);
@@ -276,5 +282,19 @@ export function setlistFixture(): SetlistSource {
       );
     },
     createSong: async (title, artist) => ({ kind: "user", id: `user-${++made}`, title, artist }),
+    refresh: async (item) => {
+      checking.set(item, Date.now() + CHECK_MS);
+      return { state: "waiting" };
+    },
+    check: async (item) => {
+      const until = checking.get(item);
+      if (until === undefined) return { state: "idle" };
+      if (Date.now() < until) return { state: "waiting" };
+      checking.delete(item);
+      // Item `2` stands for a broadcast that YouTube keeps refusing for now.
+      return item === "2"
+        ? { state: "failed", failure: "limited", retrying: true }
+        : { state: "idle" };
+    },
   };
 }
