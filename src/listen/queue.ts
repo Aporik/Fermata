@@ -4,8 +4,8 @@ import type { ItemId, Song } from "../desktop/bindings";
 type Repeat = "off" | "all" | "one";
 
 /**
- * One performance. Its item, clock and key name it: when they no longer find it, it fails, and
- * nothing else at its place stands in for it.
+ * One performance. Its item and key name it: when no clock it can play on finds that key, it
+ * fails, and nothing else at its place stands in for it.
  */
 export interface Entry {
   item: ItemId;

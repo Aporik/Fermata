@@ -33,8 +33,13 @@ export function lengthOf(clock: Clock): number | null {
   return clock.on === "remote" ? clock.length : null;
 }
 
+/** A reported length that moves less than this keeps the clock, and the view placed on it. */
+const SAME_LENGTH = 0.5;
+
 export function sameClock(a: Clock, b: Clock): boolean {
-  return a.on === "item" ? b.on === "item" : b.on === "remote" && a.length === b.length;
+  if (a.on === "item" || b.on === "item") return a.on === b.on;
+  if (a.length === null || b.length === null) return a.length === b.length;
+  return Math.abs(a.length - b.length) < SAME_LENGTH;
 }
 
 export interface SetlistSource {

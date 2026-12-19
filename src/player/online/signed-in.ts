@@ -5,6 +5,8 @@ import type { OnlineSource } from "./source";
 
 /** A window silent this long, since it opened or since its last reading, failed. */
 const SILENT_MS = 20_000;
+/** A deadline that fires this much late was suspended, as when the computer slept. */
+const LATE_MS = 5_000;
 /** Without a fresh reading, the position moves on by the clock this many seconds at most. */
 const COAST = 2;
 /** A window left by one engine stays this long for the next, so a queue does not reopen it. */
@@ -109,7 +111,12 @@ export class SignedIn implements Engine {
   /** Fails unless a reading arrives within `SILENT_MS`. */
   #expect() {
     clearTimeout(this.#deadline);
-    this.#deadline = setTimeout(() => this.#fail(), SILENT_MS);
+    const armed = Date.now();
+    this.#deadline = setTimeout(() => {
+      // A timer this late slept with the computer, and the window gets the time again to answer.
+      if (Date.now() - armed > SILENT_MS + LATE_MS) this.#expect();
+      else this.#fail();
+    }, SILENT_MS);
   }
 
   #want(playing: boolean) {
