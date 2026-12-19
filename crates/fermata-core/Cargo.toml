@@ -34,7 +34,6 @@ tempfile = "3"
 [[example]]
 name = "songdb-keys"
 path = "../../tools/songdb/keys.rs"
-test = true
 
 [[example]]
 name = "alpha-report"

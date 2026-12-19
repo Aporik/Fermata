@@ -1,0 +1,434 @@
+//! Song catalog layers: the installed database, cached MusicBrainz results and user songs.
+
+use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
+
+use rusqlite::{Connection, OpenFlags};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+use super::online::Found;
+use super::{artist_pieces, key, live_base, split_labels, words};
+use crate::archive::music::UserSong;
+
+/// Schema of the installed song database that this build reads.
+const SCHEMA: u32 = 1;
+
+/// Why a recording is indexed under a title key, strongest first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Basis {
+    /// A recording name or alias as written.
+    Name,
+    /// A recording name without a version label.
+    Shortened,
+    /// The name or alias of a linked Work.
+    Work,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Recording {
+    /// The recording MBID, or the user song ID.
+    pub mbid: Uuid,
+    pub user: bool,
+    pub name: String,
+    /// The credit as written, such as `A feat. B`.
+    pub credit: String,
+    /// Credited artist IDs in credit order.
+    pub artists: Vec<Uuid>,
+    /// Milliseconds.
+    pub length: Option<u32>,
+    pub works: Vec<WorkLink>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WorkLink {
+    pub mbid: Uuid,
+    pub name: String,
+    pub cover: bool,
+    pub live: bool,
+    /// Composer, lyricist and writer IDs.
+    pub writers: Vec<Uuid>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hit {
+    pub recording: Recording,
+    pub basis: Basis,
+}
+
+impl Recording {
+    /// Not live, not a cover and without a performance label.
+    pub(crate) fn studio(&self) -> bool {
+        self.works.iter().all(|w| !w.live && !w.cover) && studio_name(&self.name)
+    }
+}
+
+fn studio_name(name: &str) -> bool {
+    let (_, labels) = split_labels(name);
+    live_base(name).is_none()
+        && !labels
+            .iter()
+            .any(|l| words::KEYS.performance_labels.contains(l))
+}
+
+pub trait Catalog {
+    /// Recordings indexed under a title key, each once with its strongest basis.
+    fn titles(&self, key: &str) -> rusqlite::Result<Vec<Hit>>;
+    /// Artist IDs known by a name key.
+    fn artists(&self, key: &str) -> rusqlite::Result<BTreeSet<Uuid>>;
+    /// The length of a studio recording of the Work in milliseconds.
+    fn work_length(&self, work: Uuid) -> rusqlite::Result<Option<u32>>;
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum OpenError {
+    #[error(transparent)]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("unsupported song database schema {0}")]
+    Schema(u32),
+}
+
+/// The installed song database, queried on demand.
+pub struct Installed {
+    db: Connection,
+}
+
+impl Installed {
+    pub fn open(path: &Path) -> Result<Self, OpenError> {
+        let db = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        let schema: u32 = db.query_one("PRAGMA user_version", [], |row| row.get(0))?;
+        if schema != SCHEMA {
+            return Err(OpenError::Schema(schema));
+        }
+        Ok(Self { db })
+    }
+
+    fn recording(&self, id: i64, basis: Basis) -> rusqlite::Result<Hit> {
+        let (mbid, name, credit, length) = self
+            .db
+            .prepare_cached("SELECT mbid, name, credit, length FROM recording WHERE id = ?1")?
+            .query_one([id], |row| {
+                Ok((
+                    Uuid::from_bytes(row.get(0)?),
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get::<_, Option<i64>>(3)?,
+                ))
+            })?;
+        let artists = self
+            .db
+            .prepare_cached(
+                "SELECT a.mbid FROM recording_artist r JOIN artist a ON a.id = r.artist_id
+                 WHERE r.recording_id = ?1 ORDER BY r.position",
+            )?
+            .query_map([id], |row| Ok(Uuid::from_bytes(row.get(0)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let links: Vec<(i64, WorkLink)> = self
+            .db
+            .prepare_cached(
+                "SELECT w.id, w.mbid, w.name, l.cover, l.live FROM recording_work l
+                 JOIN work w ON w.id = l.work_id WHERE l.recording_id = ?1 ORDER BY w.mbid",
+            )?
+            .query_map([id], |row| {
+                Ok((
+                    row.get(0)?,
+                    WorkLink {
+                        mbid: Uuid::from_bytes(row.get(1)?),
+                        name: row.get(2)?,
+                        cover: row.get(3)?,
+                        live: row.get(4)?,
+                        writers: Vec::new(),
+                    },
+                ))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut works = Vec::with_capacity(links.len());
+        for (work, mut link) in links {
+            link.writers = self
+                .db
+                .prepare_cached(
+                    "SELECT a.mbid FROM work_artist l JOIN artist a ON a.id = l.artist_id
+                     WHERE l.work_id = ?1",
+                )?
+                .query_map([work], |row| Ok(Uuid::from_bytes(row.get(0)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            works.push(link);
+        }
+        Ok(Hit {
+            recording: Recording {
+                mbid,
+                user: false,
+                name,
+                credit,
+                artists,
+                length: length.and_then(|ms| u32::try_from(ms).ok()),
+                works,
+            },
+            basis,
+        })
+    }
+}
+
+fn basis(value: i64) -> Basis {
+    match value {
+        0 => Basis::Name,
+        1 => Basis::Shortened,
+        _ => Basis::Work,
+    }
+}
+
+impl Catalog for Installed {
+    fn titles(&self, key: &str) -> rusqlite::Result<Vec<Hit>> {
+        let ids: Vec<(i64, i64)> = self
+            .db
+            .prepare_cached(
+                "SELECT recording_id, min(basis) FROM title_key WHERE key = ?1
+                 GROUP BY recording_id",
+            )?
+            .query_map([key], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        ids.into_iter()
+            .map(|(id, b)| self.recording(id, basis(b)))
+            .collect()
+    }
+
+    fn artists(&self, key: &str) -> rusqlite::Result<BTreeSet<Uuid>> {
+        self.db
+            .prepare_cached(
+                "SELECT a.mbid FROM artist_key k JOIN artist a ON a.id = k.artist_id
+                 WHERE k.key = ?1",
+            )?
+            .query_map([key], |row| Ok(Uuid::from_bytes(row.get(0)?)))?
+            .collect()
+    }
+
+    fn work_length(&self, work: Uuid) -> rusqlite::Result<Option<u32>> {
+        let mut statement = self.db.prepare_cached(
+            "SELECT r.name, r.length FROM work w JOIN recording_work l ON l.work_id = w.id
+             JOIN recording r ON r.id = l.recording_id
+             WHERE w.mbid = ?1 AND NOT l.live AND r.length IS NOT NULL
+             ORDER BY l.cover, r.mbid",
+        )?;
+        let mut rows = statement.query([work.as_bytes().as_slice()])?;
+        while let Some(row) = rows.next()? {
+            if studio_name(&row.get::<_, String>(0)?) {
+                return Ok(u32::try_from(row.get::<_, i64>(1)?).ok());
+            }
+        }
+        Ok(None)
+    }
+}
+
+/// An in-memory layer with its own key index.
+#[derive(Default)]
+struct Memory {
+    recordings: Vec<Recording>,
+    titles: HashMap<String, Vec<(usize, Basis)>>,
+    artists: HashMap<String, BTreeSet<Uuid>>,
+}
+
+impl Memory {
+    fn title(&mut self, name: &str, index: usize, basis: Basis) {
+        let k = key(name);
+        if k.is_empty() {
+            return;
+        }
+        let entries = self.titles.entry(k).or_default();
+        match entries.iter_mut().find(|(i, _)| *i == index) {
+            Some((_, old)) => *old = (*old).min(basis),
+            None => entries.push((index, basis)),
+        }
+    }
+
+    fn artist(&mut self, name: &str, id: Uuid) {
+        let k = key(name);
+        if !k.is_empty() {
+            self.artists.entry(k).or_default().insert(id);
+        }
+    }
+
+    fn titles(&self, key: &str) -> Vec<Hit> {
+        self.titles.get(key).map_or_else(Vec::new, |entries| {
+            entries
+                .iter()
+                .map(|&(i, basis)| Hit {
+                    recording: self.recordings[i].clone(),
+                    basis,
+                })
+                .collect()
+        })
+    }
+
+    fn artists(&self, key: &str) -> BTreeSet<Uuid> {
+        self.artists.get(key).cloned().unwrap_or_default()
+    }
+}
+
+/// MusicBrainz results cached in app data.
+#[derive(Default)]
+pub struct Cached(Memory);
+
+impl Cached {
+    pub fn new<'a>(found: impl IntoIterator<Item = &'a Found>) -> Self {
+        let mut memory = Memory::default();
+        for found in found {
+            if memory.recordings.iter().any(|r| r.mbid == found.mbid) {
+                continue;
+            }
+            let index = memory.recordings.len();
+            memory.title(&found.name, index, Basis::Name);
+            for alias in &found.aliases {
+                memory.title(alias, index, Basis::Name);
+            }
+            if let Some(base) = live_base(&found.name) {
+                memory
+                    .titles
+                    .entry(base)
+                    .or_default()
+                    .push((index, Basis::Shortened));
+            }
+            for work in &found.works {
+                memory.title(&work.name, index, Basis::Work);
+                for writer in &work.writers {
+                    for name in &writer.names {
+                        memory.artist(name, writer.mbid);
+                    }
+                }
+            }
+            for artist in &found.artists {
+                for name in &artist.names {
+                    memory.artist(name, artist.mbid);
+                }
+            }
+            memory.recordings.push(Recording {
+                mbid: found.mbid,
+                user: false,
+                name: found.name.clone(),
+                credit: found.credit.clone(),
+                artists: found.artists.iter().map(|a| a.mbid).collect(),
+                length: found.length,
+                works: found
+                    .works
+                    .iter()
+                    .map(|w| WorkLink {
+                        mbid: w.mbid,
+                        name: w.name.clone(),
+                        cover: w.cover,
+                        live: w.live,
+                        writers: w.writers.iter().map(|a| a.mbid).collect(),
+                    })
+                    .collect(),
+            });
+        }
+        Self(memory)
+    }
+}
+
+impl Catalog for Cached {
+    fn titles(&self, key: &str) -> rusqlite::Result<Vec<Hit>> {
+        Ok(self.0.titles(key))
+    }
+
+    fn artists(&self, key: &str) -> rusqlite::Result<BTreeSet<Uuid>> {
+        Ok(self.0.artists(key))
+    }
+
+    fn work_length(&self, work: Uuid) -> rusqlite::Result<Option<u32>> {
+        Ok(self
+            .0
+            .recordings
+            .iter()
+            .filter(|r| r.studio() && r.works.iter().any(|w| w.mbid == work))
+            .find_map(|r| r.length))
+    }
+}
+
+/// Songs the person added. Their artists have no MBID, so a name key stands in for one.
+#[derive(Default)]
+pub struct UserSongs(Memory);
+
+fn user_artist(key: &str) -> Uuid {
+    let digest = Sha256::digest(format!("fermata user artist\u{1f}{key}"));
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    Uuid::from_bytes(bytes)
+}
+
+impl UserSongs {
+    pub fn new<'a>(songs: impl IntoIterator<Item = &'a UserSong>) -> Self {
+        let mut memory = Memory::default();
+        for song in songs {
+            let index = memory.recordings.len();
+            memory.title(&song.title, index, Basis::Name);
+            let mut artists = Vec::new();
+            for k in std::iter::once(key(&song.artist)).chain(artist_pieces(&song.artist)) {
+                let id = user_artist(&k);
+                memory.artists.entry(k).or_default().insert(id);
+                artists.push(id);
+            }
+            memory.recordings.push(Recording {
+                mbid: Uuid::parse_str(&song.id().to_string()).expect("a user song ID is a UUID"),
+                user: true,
+                name: song.title.clone(),
+                credit: song.artist.clone(),
+                artists,
+                length: None,
+                works: Vec::new(),
+            });
+        }
+        Self(memory)
+    }
+}
+
+impl Catalog for UserSongs {
+    fn titles(&self, key: &str) -> rusqlite::Result<Vec<Hit>> {
+        Ok(self.0.titles(key))
+    }
+
+    fn artists(&self, key: &str) -> rusqlite::Result<BTreeSet<Uuid>> {
+        Ok(self.0.artists(key))
+    }
+
+    fn work_length(&self, _: Uuid) -> rusqlite::Result<Option<u32>> {
+        Ok(None)
+    }
+}
+
+/// Layers in priority order. A recording found in several keeps the first copy.
+pub struct Layers<'a>(pub Vec<&'a dyn Catalog>);
+
+impl Catalog for Layers<'_> {
+    fn titles(&self, key: &str) -> rusqlite::Result<Vec<Hit>> {
+        let mut hits: Vec<Hit> = Vec::new();
+        for layer in &self.0 {
+            for hit in layer.titles(key)? {
+                if !hits.iter().any(|h| {
+                    h.recording.mbid == hit.recording.mbid && h.recording.user == hit.recording.user
+                }) {
+                    hits.push(hit);
+                }
+            }
+        }
+        Ok(hits)
+    }
+
+    fn artists(&self, key: &str) -> rusqlite::Result<BTreeSet<Uuid>> {
+        let mut ids = BTreeSet::new();
+        for layer in &self.0 {
+            ids.extend(layer.artists(key)?);
+        }
+        Ok(ids)
+    }
+
+    fn work_length(&self, work: Uuid) -> rusqlite::Result<Option<u32>> {
+        for layer in &self.0 {
+            if let Some(length) = layer.work_length(work)? {
+                return Ok(Some(length));
+            }
+        }
+        Ok(None)
+    }
+}

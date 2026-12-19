@@ -1,0 +1,273 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use serde_json::json;
+
+use super::super::{Catalog, Match, match_body};
+use super::*;
+
+/// Canned answers by URL. Every request is recorded; an unknown URL fails like a 503.
+#[derive(Default)]
+struct Fake {
+    answers: HashMap<String, String>,
+    calls: RefCell<Vec<String>>,
+}
+
+impl Fake {
+    fn answer(&mut self, url: String, body: serde_json::Value) {
+        self.answers.insert(url, body.to_string());
+    }
+}
+
+impl Transport for Fake {
+    fn get(&self, url: &str) -> Result<String, LookupError> {
+        self.calls.borrow_mut().push(url.to_owned());
+        self.answers
+            .get(url)
+            .cloned()
+            .ok_or(LookupError::Http(ureq::Error::StatusCode(503)))
+    }
+}
+
+fn query(title: &str, artist: &str) -> Query {
+    Query {
+        title: title.into(),
+        artist: artist.into(),
+    }
+}
+
+fn credit(artist: Uuid, name: &str) -> serde_json::Value {
+    json!([{ "name": name, "joinphrase": "", "artist": { "id": artist, "name": name, "sort-name": name } }])
+}
+
+fn performance(
+    work: Uuid,
+    title: &str,
+    attributes: &[&str],
+    writer: Option<Uuid>,
+) -> serde_json::Value {
+    let writers: Vec<_> = writer
+        .into_iter()
+        .map(|id| json!({ "type": "composer", "target-type": "artist", "artist": { "id": id, "name": "Writer", "sort-name": "Writer" } }))
+        .collect();
+    json!({
+        "type": "performance",
+        "target-type": "work",
+        "attributes": attributes,
+        "work": { "id": work, "title": title, "relations": writers },
+    })
+}
+
+struct Scene {
+    fake: Fake,
+    kumo: Uuid,
+    work: Uuid,
+    studio: Uuid,
+}
+
+/// One search for `Kaze / Kumo` whose answers exercise every rule.
+fn scene() -> Scene {
+    let kumo = Uuid::new_v4();
+    let stranger = Uuid::new_v4();
+    let writer = Uuid::new_v4();
+    let work = Uuid::new_v4();
+    let fragment = Uuid::new_v4();
+    let ids: Vec<Uuid> = (0..7).map(|_| Uuid::new_v4()).collect();
+    let answer = |id: Uuid, title: &str, artist: (Uuid, &str), extra: serde_json::Value| {
+        let mut value = json!({ "id": id, "title": title, "length": 201_000, "artist-credit": credit(artist.0, artist.1) });
+        if let (Some(value), Some(extra)) = (value.as_object_mut(), extra.as_object()) {
+            value.extend(extra.clone());
+        }
+        value
+    };
+    let none = json!({});
+    let mut fake = Fake::default();
+    fake.answer(
+        search_url(&query("Kaze", "Kumo")),
+        json!({ "recordings": [
+            answer(ids[0], "Kaze", (kumo, "Kumo"), none.clone()),
+            answer(ids[1], "Kaze (Live)", (kumo, "Kumo"), none.clone()),
+            answer(ids[2], "Kaze", (kumo, "Kumo"), json!({ "video": true })),
+            answer(ids[3], "Other", (kumo, "Kumo"), none.clone()),
+            answer(ids[4], "Kaze", (stranger, "Stranger"), none.clone()),
+            answer(ids[5], "Kaze (Instrumental)", (kumo, "Kumo"), none.clone()),
+            answer(ids[6], "Kaze", (kumo, "Kumo"), none.clone()),
+        ]}),
+    );
+    let relations = |relations: serde_json::Value| json!({ "relations": relations });
+    let lookups = [
+        (
+            0,
+            "Kaze",
+            relations(json!([performance(work, "Kaze", &[], Some(writer))])),
+        ),
+        (
+            1,
+            "Kaze (Live)",
+            relations(json!([performance(work, "Kaze", &["live"], None)])),
+        ),
+        (
+            5,
+            "Kaze (Instrumental)",
+            relations(json!([performance(work, "Kaze", &["instrumental"], None)])),
+        ),
+        (
+            6,
+            "Kaze",
+            relations(json!([performance(fragment, "Medley", &["partial"], None)])),
+        ),
+    ];
+    for (i, title, extra) in lookups {
+        fake.answer(
+            lookup_url(ids[i]),
+            answer(ids[i], title, (kumo, "Kumo"), extra),
+        );
+    }
+    fake.answer(
+        search_url(&query("Nothing", "Nobody")),
+        json!({ "recordings": [] }),
+    );
+    Scene {
+        fake,
+        kumo,
+        work,
+        studio: ids[0],
+    }
+}
+
+fn cache() -> (tempfile::TempDir, Cache) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = Cache::open(&dir.path().join("musicbrainz.sqlite")).unwrap();
+    (dir, cache)
+}
+
+#[test]
+fn a_pass_verifies_answers_and_caches_hits_and_misses() {
+    let scene = scene();
+    let (_dir, cache) = cache();
+    let queries = [
+        query("Kaze", "Kumo"),
+        query("Nothing", "Nobody"),
+        query("Kaze", "Kumo"),
+    ];
+    assert_eq!(
+        cache.pass(&scene.fake, &queries, Trigger::Person).unwrap(),
+        2
+    );
+    // A search, lookups for the four answers whose title and artist match, then the miss.
+    assert_eq!(scene.fake.calls.borrow().len(), 6);
+    assert_eq!(
+        cache.pass(&scene.fake, &queries, Trigger::Person).unwrap(),
+        0
+    );
+    assert_eq!(scene.fake.calls.borrow().len(), 6);
+
+    let layer = cache.layer().unwrap();
+    let Match::Song { link, length, .. } = match_body("Kaze / Kumo", &layer).unwrap() else {
+        panic!("expected a cached song");
+    };
+    assert_eq!(
+        (link.id, link.recording, length),
+        (scene.work.to_string(), Some(scene.studio), Some(201_000))
+    );
+    // The writer confirms the artist too, and nothing else was kept.
+    assert!(matches!(
+        match_body("Kaze / Writer", &layer).unwrap(),
+        Match::Song { .. }
+    ));
+    let kept: Vec<_> = layer
+        .titles("kaze")
+        .unwrap()
+        .into_iter()
+        .map(|h| h.recording.mbid)
+        .collect();
+    assert_eq!(kept, vec![scene.studio]);
+    assert_eq!(layer.artists("kumo").unwrap(), BTreeSet::from([scene.kumo]));
+}
+
+#[test]
+fn background_passes_need_automation() {
+    let scene = scene();
+    let (_dir, cache) = cache();
+    let queries = [query("Kaze", "Kumo")];
+    let off = Trigger::Background { automation: false };
+    assert_eq!(cache.pass(&scene.fake, &queries, off).unwrap(), 0);
+    assert!(scene.fake.calls.borrow().is_empty());
+    let on = Trigger::Background { automation: true };
+    assert_eq!(cache.pass(&scene.fake, &queries, on).unwrap(), 1);
+}
+
+#[test]
+fn the_first_error_ends_the_pass_and_keeps_earlier_answers() {
+    let scene = scene();
+    let (_dir, cache) = cache();
+    let queries = [
+        query("Nothing", "Nobody"),
+        query("Down", "Server"),
+        query("Kaze", "Kumo"),
+    ];
+    assert!(matches!(
+        cache.pass(&scene.fake, &queries, Trigger::Person),
+        Err(LookupError::Http(ureq::Error::StatusCode(503)))
+    ));
+    assert_eq!(scene.fake.calls.borrow().len(), 2);
+    assert!(cache.contains(&queries[0].key().unwrap()).unwrap());
+    assert!(!cache.contains(&queries[1].key().unwrap()).unwrap());
+    assert!(!cache.contains(&queries[2].key().unwrap()).unwrap());
+}
+
+#[test]
+fn a_cache_from_other_rules_starts_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("musicbrainz.sqlite");
+    {
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch(
+            "CREATE TABLE query(key TEXT PRIMARY KEY, found TEXT NOT NULL) STRICT;
+             INSERT INTO query VALUES ('old', '[]'); PRAGMA user_version = 0;",
+        )
+        .unwrap();
+    }
+    let cache = Cache::open(&path).unwrap();
+    assert!(!cache.contains("old").unwrap());
+    cache.put("kept", &[]).unwrap();
+    drop(cache);
+    assert!(Cache::open(&path).unwrap().contains("kept").unwrap());
+}
+
+#[test]
+fn requests_name_fermata_and_escape_the_query() {
+    assert_eq!(
+        user_agent(),
+        format!(
+            "Fermata/{} ( https://github.com/Aporik/Fermata )",
+            env!("CARGO_PKG_VERSION")
+        )
+    );
+    assert_eq!(
+        search_url(&query(" Say \"Hi\" ", "A\\B & 子")),
+        "https://musicbrainz.org/ws/2/recording?query=recording%3A%22Say%20%5C%22Hi%5C%22%22%20AND%20\
+         artist%3A%22A%5C%5CB%20%26%20%E5%AD%90%22&limit=10&fmt=json"
+    );
+    assert_eq!(query("Title", "♪").key(), None);
+}
+
+#[test]
+fn the_pacer_spaces_calls_across_threads() {
+    let pacer = Arc::new(Pacer::new(Duration::from_millis(60)));
+    let spans: Vec<(Instant, Instant)> = (0..3)
+        .map(|_| {
+            let pacer = Arc::clone(&pacer);
+            std::thread::spawn(move || pacer.run(|| (Instant::now(), Instant::now())))
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
+        .map(|thread| thread.join().unwrap())
+        .collect();
+    let mut spans = spans;
+    spans.sort();
+    for pair in spans.windows(2) {
+        assert!(pair[1].0.duration_since(pair[0].1) >= Duration::from_millis(60));
+    }
+}

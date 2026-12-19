@@ -32,7 +32,7 @@ if ($LASTEXITCODE -eq 0) { Copy-Item -LiteralPath $file -Destination $shipped }
 
 ## Consumers
 
-P36 should share the Rust `key` function in [keys.rs](keys.rs) with the builder. Query `title_key` by exact key or a prefix range. Basis 0 means a recording name or alias, 1 a shortened title and 2 a Work name or alias. Check `artist_key` against the recording credits or Work writers. Recording lengths are milliseconds. UUID blobs use network byte order. For recording MBID lookup use `WHERE substr(mbid,1,2) = substr(?1,1,2) AND mbid = ?1`. Read the active version once per connection and open its file read-only.
+The builder's [keys.rs](keys.rs) and matching share `key` and `live_base` in [`fermata_core::music`](../../crates/fermata-core/src/music/mod.rs). Query `title_key` by exact key or a prefix range. Basis 0 means a recording name or alias, 1 a shortened title and 2 a Work name or alias. Check `artist_key` against the recording credits or Work writers. Recording lengths are milliseconds. UUID blobs use network byte order. For recording MBID lookup use `WHERE substr(mbid,1,2) = substr(?1,1,2) AND mbid = ?1`. Read the active version once per connection and open its file read-only.
 
 P39 can reuse signature verification, bounded staging and the atomic active-version switch in [asset.rs](../../src-tauri/src/music/asset.rs). Give the detector its own manifest, kind, model version, validation and version directory. Start it with the first media save when automatic detection is on, or the first manual analysis when off. Keep loaded versions available while in use.
 
@@ -42,6 +42,6 @@ Run these before publishing. CI covers the Rust tests. The Python builder checks
 
 ```powershell
 uv run --no-project --with duckdb==2.0.1 --with cryptography==51.0.1 --with zstandard==0.26.0 python -B tools/songdb/test_build.py
-node tools/dev/run.mjs core test --locked --example songdb-keys
+node tools/dev/run.mjs core nextest run --locked -p fermata-core music::
 node tools/dev/run.mjs cargo test --locked -p fermata music::
 ```

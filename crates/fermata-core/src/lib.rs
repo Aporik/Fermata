@@ -12,6 +12,7 @@ pub mod library;
 pub mod live;
 pub mod loudness;
 pub mod monitor;
+pub mod music;
 mod process;
 pub mod promotion;
 pub mod queue;
