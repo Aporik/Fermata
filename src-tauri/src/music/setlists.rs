@@ -185,7 +185,7 @@ fn create(library: &Library, title: &str, artist: &str) -> Result<SongLink, Stri
 
 fn search(library: &Library, db: &SongDb, text: &str) -> Result<SongResults, String> {
     let mut workspace = lock(&library.workspace);
-    let songs = db.open(&workspace.music().map_err(error)?.songs);
+    let songs = db.open(&workspace.user_songs().map_err(error)?);
     refresh(&mut workspace, &songs).map_err(error)?;
     library::search_songs(&workspace, text).map_err(error)
 }

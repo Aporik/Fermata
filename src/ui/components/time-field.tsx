@@ -9,7 +9,10 @@ export function TimeField(props: {
   label: string;
   value: number;
   max: number;
-  /** `value` only stands in for a time not set yet, so the same time still changes it. */
+  /**
+   * `value` only stands in for a time not set yet, so confirming the same time with Enter or a
+   * preset still changes it. Leaving the field does not.
+   */
   unset?: boolean;
   onChange: (seconds: number) => void;
   /**
@@ -29,13 +32,14 @@ export function TimeField(props: {
     return seconds !== undefined && seconds <= props.max ? seconds : undefined;
   }
 
-  function close(seconds: number | undefined) {
+  function close(seconds: number | undefined, confirmed = false) {
     setDraft(undefined);
-    if (seconds !== undefined && (props.unset || seconds !== props.value)) props.onChange(seconds);
+    if (seconds !== undefined && ((confirmed && props.unset) || seconds !== props.value))
+      props.onChange(seconds);
   }
 
   function closeAndReturn(seconds: number | undefined) {
-    close(seconds);
+    close(seconds, true);
     flush();
     chip?.focus();
   }

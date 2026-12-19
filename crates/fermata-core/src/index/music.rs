@@ -1,6 +1,6 @@
 use super::*;
 use crate::archive::Record;
-use crate::archive::music::{Music, Setlist, SetlistSources, UserSong};
+use crate::archive::music::{Music, Setlist, SetlistSources, UserSong, UserSongId};
 
 pub(super) const SCHEMA: &str = "
     CREATE TABLE music (
@@ -62,6 +62,11 @@ impl Workspace {
             setlists: self.music_records()?,
             songs: self.music_records()?,
         })
+    }
+
+    /// The person's songs alone, without the setlist records.
+    pub fn user_songs(&self) -> Result<BTreeMap<UserSongId, UserSong>> {
+        self.music_records()
     }
 
     fn music_records<R: MusicRecord>(&self) -> Result<BTreeMap<R::Id, R>> {

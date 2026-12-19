@@ -49,6 +49,8 @@ export function createSetlists(options: { item: () => ItemId; source: SetlistSou
   // What edits are made on, which a read right after a write would not see yet.
   let latest: View | undefined;
   let editing: Mode = "view";
+  /** The new list `작성` began, until `편집` or `완료`. */
+  let writing: { made: boolean } | undefined;
   let queue: Promise<unknown> = Promise.resolve();
 
   function show(found: View) {
@@ -102,13 +104,16 @@ export function createSetlists(options: { item: () => ItemId; source: SetlistSou
     return run;
   }
 
-  /** `edit` may be built from the view it applies to. */
-  function apply(edit: Edit | ((now: View) => Edit)) {
+  /**
+   * `edit` may be built from the view it applies to. `saved` runs before the next edit is built.
+   */
+  function apply(edit: Edit | ((now: View) => Edit), saved?: () => void) {
     return queued(async () => {
       if (!latest) return false;
       try {
         const made = typeof edit === "function" ? edit(latest) : edit;
         show(await options.source.edit(options.item(), latest.revision, made));
+        saved?.();
         return true;
       } catch (error) {
         if (String(error) === CHANGED) {
@@ -129,24 +134,33 @@ export function createSetlists(options: { item: () => ItemId; source: SetlistSou
     }),
     rows: createMemo(() => (mode() === "write" ? [] : (view()?.rows ?? []))),
     editing: () => mode() !== "view",
-    edit: () => enter("edit"),
-    write: () => enter("write"),
+    edit() {
+      writing = undefined;
+      enter("edit");
+    },
+    write() {
+      writing = { made: false };
+      enter("write");
+    },
     finish() {
       const fresh = editing === "write";
+      writing = undefined;
       enter("view");
       if (!fresh) void apply({ kind: "done" });
     },
-    apply,
-    async add(row) {
-      // Only the first row of a new list starts it. Later ones join the list it made.
-      const starts = editing === "write";
-      if (starts) editing = "edit";
-      const added = await apply((now) => ({ kind: "add", from: starts ? null : now.shown, row }));
-      if (starts) {
-        if (added && mode() === "write") setMode("edit");
-        else if (!added && editing === "edit") editing = "write";
-      }
-      return added;
+    apply: (edit) => apply(edit),
+    add(row) {
+      // Rows of a new list start it until one is saved, and then join the list it made.
+      const own = writing;
+      const starts = () => own !== undefined && !own.made;
+      return apply(
+        (now) => ({ kind: "add", from: starts() ? null : now.shown, row }),
+        () => {
+          if (!own || own.made) return;
+          own.made = true;
+          if (writing === own) enter("edit");
+        },
+      );
     },
     reload: () => queued(load),
   };

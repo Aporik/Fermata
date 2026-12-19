@@ -3,13 +3,15 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{Result, Workspace};
+use crate::archive::music::{Setlist, SetlistSources};
 use crate::archive::order::{self, Dates};
-use crate::archive::{ChannelEntry, ItemEntry, ItemId};
+use crate::archive::{ChannelEntry, Item, ItemId, Record};
 use crate::music::{self, Catalog, RowKey, Song};
 
 /// Added by schema 16. Disposable: a row whose stamp differs is derived again.
@@ -30,60 +32,74 @@ pub struct SongLine {
     pub keys: Vec<String>,
 }
 
-fn stamp(catalog: &str, entry: &ItemEntry, records: [Option<&String>; 2]) -> String {
+fn stamp(parts: [Option<&str>; 4]) -> String {
     let mut hash = Sha256::new();
-    let item = serde_json::to_string(&entry.record).unwrap_or_default();
-    for part in [
-        Some(&catalog.to_owned()),
-        Some(&item),
-        records[0],
-        records[1],
-    ] {
-        let part = part.map_or("", String::as_str);
+    for part in parts {
+        let part = part.unwrap_or("");
         hash.update((part.len() as u64).to_be_bytes());
         hash.update(part.as_bytes());
     }
     format!("{:x}", hash.finalize())
 }
 
+/// An item with music records, as stored.
+struct Stored {
+    item: String,
+    record: String,
+    sources: Option<String>,
+    setlist: Option<String>,
+}
+
+fn parse<R: Record + DeserializeOwned>(json: Option<&String>) -> Result<Option<R>> {
+    let Some(json) = json else {
+        return Ok(None);
+    };
+    let record: R = serde_json::from_str(json)?;
+    record.validate()?;
+    Ok(Some(record))
+}
+
 impl Workspace {
-    /// Derives the lines of items whose records, media or catalog changed since. `stamp` names
-    /// the catalog's contents.
+    /// Derives the lines of items whose records or catalog changed since. `stamp` names the
+    /// catalog's contents. Only changed items are read in full.
     pub fn refresh_song_lines(&mut self, catalog: &dyn Catalog, stamp_of: &str) -> Result<()> {
-        let music = self.music()?;
-        let items = self.items()?;
-        let raw = |kind: &str| -> Result<BTreeMap<String, String>> {
-            let mut statement = self
-                .db
-                .prepare_cached("SELECT id, record FROM music WHERE kind = ?1")?;
-            let rows = statement.query_map([kind], |row| Ok((row.get(0)?, row.get(1)?)))?;
-            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let stored: Vec<Stored> = {
+            let mut statement = self.db.prepare_cached(
+                "SELECT i.id, i.record, s.record, l.record FROM items i
+                 LEFT JOIN music s ON s.kind = 'sources' AND s.id = i.id
+                 LEFT JOIN music l ON l.kind = 'setlist' AND l.id = i.id
+                 WHERE s.id IS NOT NULL OR l.id IS NOT NULL",
+            )?;
+            let rows = statement.query_map([], |row| {
+                Ok(Stored {
+                    item: row.get(0)?,
+                    record: row.get(1)?,
+                    sources: row.get(2)?,
+                    setlist: row.get(3)?,
+                })
+            })?;
+            rows.collect::<rusqlite::Result<_>>()?
         };
-        let (sources_json, setlists_json) = (raw("sources")?, raw("setlist")?);
         let known: BTreeMap<String, String> = {
             let mut statement = self.db.prepare("SELECT item, stamp FROM setlist_lines")?;
             let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
             rows.collect::<rusqlite::Result<_>>()?
         };
-        let ids: std::collections::BTreeSet<ItemId> = (music.sources.keys())
-            .chain(music.setlists.keys())
-            .copied()
-            .filter(|id| items.contains_key(id))
-            .collect();
         let mut fresh = Vec::new();
-        for id in &ids {
-            let key = id.to_string();
-            let records = [sources_json.get(&key), setlists_json.get(&key)];
-            let stamp = stamp(stamp_of, &items[id], records);
-            if known.get(&key) == Some(&stamp) {
+        for found in &stored {
+            let stamp = stamp([
+                Some(stamp_of),
+                Some(&found.record),
+                found.sources.as_deref(),
+                found.setlist.as_deref(),
+            ]);
+            if known.get(&found.item) == Some(&stamp) {
                 continue;
             }
-            let view = music::view(
-                &items[id].record,
-                music.sources.get(id),
-                music.setlists.get(id),
-                catalog,
-            )?;
+            let item: Item = serde_json::from_str(&found.record)?;
+            let sources: Option<SetlistSources> = parse(found.sources.as_ref())?;
+            let setlist: Option<Setlist> = parse(found.setlist.as_ref())?;
+            let view = music::view(&item, sources.as_ref(), setlist.as_ref(), catalog)?;
             let lines: Vec<SongLine> = (view.rows.iter())
                 .filter(|row| row.visible_song())
                 .map(|row| SongLine {
@@ -94,11 +110,10 @@ impl Workspace {
                     keys: row.song_keys(),
                 })
                 .collect();
-            fresh.push((key, stamp, serde_json::to_string(&lines)?));
+            fresh.push((&found.item, stamp, serde_json::to_string(&lines)?));
         }
-        let gone: Vec<&String> = (known.keys())
-            .filter(|key| key.parse().is_ok_and(|id: ItemId| !ids.contains(&id)))
-            .collect();
+        let ids: HashSet<&String> = stored.iter().map(|found| &found.item).collect();
+        let gone: Vec<&String> = known.keys().filter(|key| !ids.contains(key)).collect();
         if fresh.is_empty() && gone.is_empty() {
             return Ok(());
         }
@@ -131,20 +146,42 @@ impl Workspace {
     /// The item's lines that hold a song its channel sings for the first time, in broadcast
     /// order. An undated broadcast goes last.
     pub fn first_performances(&self, item: ItemId) -> Result<HashSet<RowKey>> {
-        let items = self.items()?;
-        let Some(entry) = items.get(&item) else {
+        let owner: Option<String> = self
+            .db
+            .query_row(
+                "SELECT owner FROM items WHERE id = ?1",
+                [item.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(owner) = owner else {
             return Ok(HashSet::new());
         };
         let channels = self.channels()?;
-        let Some(channel) = channels.get(&entry.owner) else {
+        let Some(channel) = channels.get(&owner.parse()?) else {
             return Ok(HashSet::new());
         };
-        let lines = self.song_lines()?;
+        let mut sung: Vec<(Item, Vec<SongLine>)> = {
+            let mut statement = self.db.prepare_cached(
+                "SELECT i.record, l.lines FROM setlist_lines l JOIN items i ON i.id = l.item
+                 WHERE i.owner = ?1",
+            )?;
+            let mut rows = statement.query([&owner])?;
+            let mut found = Vec::new();
+            while let Some(row) = rows.next()? {
+                found.push((
+                    serde_json::from_str(&row.get::<_, String>(0)?)?,
+                    serde_json::from_str(&row.get::<_, String>(1)?)?,
+                ));
+            }
+            found
+        };
         let dates = self.dates()?;
+        broadcast_order(channel, &mut sung, &dates);
         let mut seen = HashSet::new();
-        for earlier in broadcast_order(channel, &items, &lines, &dates) {
+        for (earlier, lines) in &sung {
             let mut first = HashSet::new();
-            for line in &lines[&earlier.record.id()] {
+            for line in lines {
                 let mut new = false;
                 for key in &line.keys {
                     new |= seen.insert(key.clone());
@@ -153,7 +190,7 @@ impl Workspace {
                     first.insert(line.key.clone());
                 }
             }
-            if earlier.record.id() == item {
+            if earlier.id() == item {
                 return Ok(first);
             }
         }
@@ -161,23 +198,13 @@ impl Workspace {
     }
 }
 
-/// The channel's items that have lines, oldest first.
-fn broadcast_order<'a>(
-    channel: &ChannelEntry,
-    items: &'a BTreeMap<ItemId, ItemEntry>,
-    lines: &BTreeMap<ItemId, Vec<SongLine>>,
-    dates: &Dates,
-) -> Vec<&'a ItemEntry> {
-    let owner = channel.record.id();
-    let mut found: Vec<&ItemEntry> = (lines.keys())
-        .filter_map(|id| items.get(id))
-        .filter(|entry| entry.owner == owner)
-        .collect();
-    order::sort_newest_first(&channel.record, &mut found, |entry| &entry.record, dates);
-    let (dated, undated): (Vec<_>, Vec<_>) = (found.into_iter().rev()).partition(|entry| {
-        (dates.of(&entry.record)).is_some_and(|date| order::earliest(&date).is_some())
-    });
-    dated.into_iter().chain(undated).collect()
+/// Sorts the channel's items oldest first, undated ones last.
+fn broadcast_order(channel: &ChannelEntry, sung: &mut [(Item, Vec<SongLine>)], dates: &Dates) {
+    order::sort_newest_first(&channel.record, sung, |(item, _)| item, dates);
+    sung.reverse();
+    let dated = |item: &Item| (dates.of(item)).is_some_and(|date| order::earliest(&date).is_some());
+    // Stable, so each part keeps its order.
+    sung.sort_by_key(|(item, _)| !dated(item));
 }
 
 #[cfg(test)]

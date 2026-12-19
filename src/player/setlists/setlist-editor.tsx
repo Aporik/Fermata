@@ -382,10 +382,9 @@ function createSuggestions(setlists: Setlists) {
   function look(text: string, delay: number) {
     clearTimeout(timer);
     const ask = ++asked;
-    if (!text.trim()) {
-      setFound([]);
-      return;
-    }
+    // Results of an older text would let Enter pick a song the new one does not name.
+    setFound([]);
+    if (!text.trim()) return;
     timer = setTimeout(() => {
       setlists.source.suggest(text).then(
         (songs) => {
