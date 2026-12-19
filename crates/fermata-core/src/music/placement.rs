@@ -55,23 +55,20 @@ pub fn place(item: &Item, time: SetlistTime, on: On, end: bool) -> Option<f64> {
 /// The latest processed VOD or ordinary download, including a manual save after promotion.
 /// Select the copy before consulting its map: an older copy may predate a cut.
 pub fn remote_version(item: &Item) -> Option<&Version> {
-    let eligible = |v: &Version| matches!(v.origin, Origin::Vod | Origin::Download);
+    let eligible = |v: &&Version| matches!(v.origin, Origin::Vod | Origin::Download);
     // Restoring a version appends it to versions, but preserves the original download order.
-    for download in item.downloads().iter().rev() {
-        let saved = item.versions().iter().find(|v| v.id == download.version);
-        let version = saved.or_else(|| {
-            item.trash()
-                .iter()
-                .find(|t| t.version.id == download.version)
-                .map(|t| &t.version)
-        })?;
-        if eligible(version) {
-            // A discarded latest copy leaves no way to place the online video's seconds.
-            return saved;
-        }
+    let latest = item.downloads().iter().rev().find_map(|download| {
+        item.versions()
+            .iter()
+            .chain(item.trash().iter().map(|t| &t.version))
+            .find(|v| v.id == download.version)
+            .filter(eligible)
+    });
+    match latest {
+        // A discarded latest copy leaves no way to place the online video's seconds.
+        Some(copy) => item.versions().iter().find(|v| v.id == copy.id),
+        None => item.versions().iter().rfind(eligible),
     }
-    // Without download records, versions are listed in save order.
-    item.versions().iter().rfind(|v| eligible(v))
 }
 
 /// Seconds on the item's clock at `seconds` into a version `clock` places.
