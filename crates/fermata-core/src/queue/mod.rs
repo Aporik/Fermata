@@ -321,6 +321,39 @@ pub struct Job {
     pub extra: bool,
 }
 
+/// The save runner's request contexts at the time a window reads the queue.
+pub struct RetryTimes {
+    now: Timestamp,
+    confirmed: bool,
+    anonymous: Option<Timestamp>,
+    signed_in: Option<Timestamp>,
+}
+
+impl RetryTimes {
+    pub fn new(
+        now: Timestamp,
+        account: &dyn Account,
+        anonymous: &Mutex<Backoff>,
+        signed_in: &Mutex<Backoff>,
+    ) -> Self {
+        let anonymous = lock(anonymous).until(now);
+        let signed_in = lock(signed_in).until(now);
+        Self {
+            now,
+            confirmed: account.sign_in().is_some(),
+            anonymous,
+            signed_in,
+        }
+    }
+
+    /// A limited job is due immediately in the Workspace but waits for its context.
+    pub fn next(&self, job: &Job) -> Option<Timestamp> {
+        let start = job.context.resume(self.confirmed);
+        let until = job.context.backoff(start, self.anonymous, self.signed_in);
+        job.at.max(until).filter(|at| *at > self.now)
+    }
+}
+
 pub type Result<T> = std::result::Result<T, index::Error>;
 
 /// Queues `item` for `purpose`, or returns its job.

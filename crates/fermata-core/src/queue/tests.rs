@@ -201,6 +201,20 @@ fn other_failures_back_off_with_jitter_and_end_after_8_attempts() {
 }
 
 #[test]
+fn a_limited_save_shows_the_backoff_end_only_while_waiting() {
+    let mut queue = Queue::new();
+    queue.enqueue(item(3), Origin::User);
+    queue.run(start(), |_| failed(FailureReason::Limited));
+    let job = queue.job(item(3));
+    let retry =
+        |now| RetryTimes::new(now, &queue.account, &queue.anonymous, &queue.signed_in).next(&job);
+    assert_eq!(job.at, Some(start()));
+    assert_eq!(retry(start()), Some(queue.now));
+    assert_eq!(retry(queue.now), None);
+    assert_eq!(retry(queue.now + hours(1)), None);
+}
+
+#[test]
 fn rate_limits_spend_no_attempt_and_back_off_the_whole_context() {
     let mut queue = Queue::new();
     queue.enqueue(item(3), Origin::User);

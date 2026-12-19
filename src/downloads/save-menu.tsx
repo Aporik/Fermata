@@ -32,7 +32,8 @@ const chatFailures = new Set<FailureReason>([
  */
 export function offersChat(broadcast: boolean, status: DownloadStatusDto | undefined) {
   if (broadcast) return true;
-  if (status?.state !== "failed" && status?.state !== "retrying") return false;
+  if (status?.state !== "failed" && status?.state !== "retrying" && status?.state !== "blocked")
+    return false;
   return chatFailures.has(status.reason);
 }
 
@@ -67,7 +68,7 @@ export function SaveMenuItems(props: {
   return (
     <Show when={isRunning(props.status)} fallback={saves()}>
       {/* Saving by hand runs a waiting retry now. */}
-      <Show when={props.status?.state === "retrying" && props.status.at !== null}>{saves()}</Show>
+      <Show when={props.status?.state === "retrying"}>{saves()}</Show>
       {/* Publishing moves files into the Archive and cannot stop halfway. */}
       <MenuItem
         icon="close"
