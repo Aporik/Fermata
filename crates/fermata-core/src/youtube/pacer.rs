@@ -1,7 +1,7 @@
 //! The InnerTube pacer, which the monitor's polls and sweeps share with live probes. The
 //! `Monitoring` row of the roadmap holds the spacing. A probe that waits for a slot goes before
 //! the monitor's next task, except that after [`PROBES_IN_A_ROW`] probes the monitor may take
-//! the next slot.
+//! the next slot. Setlist reads take only slots that no probe waits for.
 
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::Duration;
@@ -124,6 +124,32 @@ impl Pacer {
         taken
     }
 
+    /// Waits for a slot that no probe waits for and takes it, without holding back the monitor,
+    /// as setlist reads do. Returns `false` without taking one once `stopped` returns `true`.
+    pub fn take_spare(&self, clock: &dyn Fn() -> Timestamp, stopped: &dyn Fn() -> bool) -> bool {
+        let mut state = self.lock();
+        loop {
+            if stopped() {
+                return false;
+            }
+            let now = clock();
+            let wait = match state.ready {
+                Some(ready) if ready > now => now.duration_until(ready),
+                _ if state.probes > 0 => state.mode.spacing(),
+                _ => {
+                    state.ready = Some(now + state.mode.spacing());
+                    return true;
+                }
+            };
+            let left = Duration::try_from(wait).unwrap_or_default();
+            state = self
+                .changed
+                .wait_timeout(state, left.min(LONGEST_WAIT))
+                .expect("mutex poisoned")
+                .0;
+        }
+    }
+
     pub(crate) fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().expect("mutex poisoned")
     }
@@ -177,6 +203,24 @@ mod tests {
         }
         assert!(pacer.take(&|| at(120), &|| false));
         assert_eq!(pacer.lock().streak, 1);
+    }
+
+    #[test]
+    fn a_spare_slot_waits_for_probes_and_leaves_the_probe_streak() {
+        let pacer = Pacer::new(Mode::Foreground);
+        assert!(pacer.take(&|| at(0), &|| false));
+        pacer.lock().probes = 1;
+        // A waiting probe keeps the free slot until the wait is stopped.
+        let looked = std::cell::Cell::new(0);
+        let stopped = || {
+            looked.set(looked.get() + 1);
+            looked.get() > 1
+        };
+        assert!(!pacer.take_spare(&|| at(30), &stopped));
+        pacer.lock().probes = 0;
+        assert!(pacer.take_spare(&|| at(30), &|| false));
+        let state = pacer.lock();
+        assert_eq!((state.ready, state.streak), (Some(at(60)), 1));
     }
 
     #[test]

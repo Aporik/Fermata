@@ -56,8 +56,8 @@ Waits for P35's key format. Owns new `crates/fermata-core/src/music/`. One fresh
 
 Waits for P34 and P36's parser. Owns `crates/fermata-core/src/youtube/` and the setlist jobs under `src/queue/` in that crate. Review with `thermos`.
 
-- [ ] Fetch, form candidates, then save. Share the InnerTube pacer and retry rules. Start anonymous except for restricted items, use the account when required and stop on throttling.
-- [ ] Test the page cap, early stop, author-only continuations, a displaced comment, a changed pinned list and a failed chapter read. Check downtime, a high result at 30 minutes, a late discovery and a tag change during capture.
+- [x] Fetch, form candidates, then save. Share the InnerTube pacer and retry rules. Start anonymous except for restricted items, use the account when required and stop on throttling.
+- [x] Test the page cap, early stop, author-only continuations, a displaced comment, a changed pinned list and a failed chapter read. Check downtime, a high result at 30 minutes, a late discovery and a tag change during capture.
 - [ ] Run the [comment coverage check](roadmap.md#evidence-to-gather-before-expanding-scope) during R6.
 
 ## P38 · Review, write and find songs
@@ -105,6 +105,7 @@ Waits for P41. Owns `src/songs/`, `src/insights/`, `src/channels/` and read quer
 
 Run once before tagging R6 on a packaged build with a fresh profile and a disposable Archive.
 
+- [ ] Rebuild the song database from the latest official MusicBrainz dump and publish `music-v1` on GitHub Releases after the user approves, before installing a build for acceptance or alpha use.
 - [ ] Launch offline, then reconnect before using music features. After the first download succeeds, interrupt a later update and check the last verified database still works. Copy the Archive into a fresh offline Workspace without assets and verify sources, choices, authored lists, deleted candidates, user songs and corrections.
 - [ ] Correct the second occurrence of a song. Change the comment, update the database through a merge, promote the media and rerun analysis. Play and export that occurrence and verify its sound and boundaries.
 - [ ] Play setlist-only, audio-only and mixed local and online queues. Check estimated ends on public broadcasts, shuffle, repeat, a refused member video, edits during playback, a medley counted once per song and return to Watch mid-track.

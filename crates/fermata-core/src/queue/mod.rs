@@ -10,6 +10,7 @@
 //! An attempt is spent when a job is claimed, before any request. Failures that the `Retries`
 //! row says spend nothing give the attempt back.
 
+pub mod setlists;
 #[cfg(test)]
 mod tests;
 
@@ -81,7 +82,7 @@ impl Account for NoAccount {
 
 /// One of the request contexts of the `Monitoring` row, each with its own backoff. A save's
 /// request belongs to the signed-in context when it carries the account's cookies.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Context {
     Anonymous,

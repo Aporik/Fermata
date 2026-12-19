@@ -6,6 +6,7 @@ pub mod download;
 mod pacer;
 pub mod playlists;
 pub mod posts;
+pub mod setlists;
 
 pub use backoff::Backoff;
 pub use pacer::Pacer;

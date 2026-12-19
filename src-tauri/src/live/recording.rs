@@ -1,7 +1,7 @@
 //! One recording thread: records a stream and its chat, then concludes its job.
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use fermata_core::MediaKind;
 use fermata_core::archive::{ChannelId, ItemId, Provider};
@@ -13,9 +13,7 @@ use fermata_core::live::jobs as live_jobs;
 use fermata_core::live::{self, Capture, Control, Probe, Probed, Prober, Status, Unknown};
 use fermata_core::monitor::Mode;
 use fermata_core::queue::{self, Job};
-use fermata_core::youtube::Backoff;
-use fermata_core::youtube::account::{Account as SaveAccount, Session};
-use fermata_core::youtube::catalog::members::SignedIn;
+use fermata_core::youtube::account::Account as SaveAccount;
 use fermata_core::youtube::chat::live::{Collector, Store, Target as ChatTarget};
 use fermata_core::youtube::download::Quality;
 use jiff::Timestamp;
@@ -24,7 +22,7 @@ use tauri::{AppHandle, Manager};
 use super::dto::GapDto;
 use super::plan::{self, Outcome};
 use super::{Recorder, RecordingStateDto};
-use crate::account::Account;
+use crate::account::{Account, Signing};
 use crate::background::Background;
 use crate::diagnostics;
 use crate::media::{Library, lock};
@@ -43,10 +41,7 @@ pub(super) struct Context {
 impl Context {
     pub(super) fn new(app: &AppHandle, background: &Arc<Background>) -> Self {
         let owner = app.state::<Arc<Account>>().inner().clone();
-        let account: Arc<dyn SaveAccount + Send> = Arc::new(LiveAccount {
-            account: owner.clone(),
-            signed_in: app.state::<Arc<SignedIn>>().inner().clone(),
-        });
+        let account: Arc<dyn SaveAccount + Send> = Arc::new(Signing::new(app));
         let (pacer, anonymous) = background.innertube();
         Self {
             background: background.clone(),
@@ -61,26 +56,6 @@ impl Context {
     /// Whether someone is signed in.
     pub(super) fn is_signed_in(&self) -> bool {
         queue::Account::signed_in(&*self.owner)
-    }
-}
-
-/// The account, with the signed-in context's backoff.
-struct LiveAccount {
-    account: Arc<Account>,
-    signed_in: Arc<SignedIn>,
-}
-
-impl SaveAccount for LiveAccount {
-    fn session(&self) -> Option<Session> {
-        self.account.owner.session()
-    }
-
-    fn expired(&self, id: u64) -> bool {
-        self.account.owner.expired(id)
-    }
-
-    fn backoff(&self) -> &Mutex<Backoff> {
-        self.signed_in.backoff()
     }
 }
 

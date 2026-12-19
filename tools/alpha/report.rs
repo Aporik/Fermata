@@ -50,6 +50,23 @@ pub struct Report {
     pub session: Session,
     pub recordings: Recordings,
     pub promotion: Promotion,
+    pub setlists: Setlists,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct Setlists {
+    /// Checks by outcome.
+    pub checks: BTreeMap<String, u64>,
+    /// First collections, which may read extra comment pages.
+    pub first: u64,
+    /// First collections that read extra pages.
+    pub extra: u64,
+    /// Extra pages read.
+    pub extra_pages: u64,
+    /// First collections whose extra pages found a qualifying source.
+    pub extra_found: u64,
+    pub requests: u64,
+    pub bytes: u64,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -427,6 +444,16 @@ pub fn report(inputs: &Inputs) -> Report {
                 };
                 *report.promotion.steps.entry(key).or_default() += 1;
             }
+            Event::Setlist(check) => {
+                let setlists = &mut report.setlists;
+                *setlists.checks.entry(name(check.outcome)).or_default() += 1;
+                setlists.first += u64::from(check.first);
+                setlists.extra += u64::from(check.extra_pages > 0);
+                setlists.extra_pages += u64::from(check.extra_pages);
+                setlists.extra_found += u64::from(check.extra_found);
+                setlists.requests += u64::from(check.requests);
+                setlists.bytes += check.bytes;
+            }
             Event::App(_) | Event::Tool(_) | Event::Notify(_) => {}
         }
     }
@@ -789,5 +816,16 @@ pub fn text(report: &Report) -> String {
         line(format!("{key}: {n}"));
     }
     line(format!("check: {}", stats(&report.promotion.check_ms)));
+    let setlists = &report.setlists;
+    line("\n## Setlists".into());
+    line(format!("checks: {}", counts(&setlists.checks)));
+    line(format!(
+        "first collections: {}; with extra pages: {} ({} pages); found there: {}",
+        setlists.first, setlists.extra, setlists.extra_pages, setlists.extra_found
+    ));
+    line(format!(
+        "requests: {}; bytes: {}",
+        setlists.requests, setlists.bytes
+    ));
     out
 }
