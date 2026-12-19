@@ -881,9 +881,13 @@ fn a_stream_goes_by_its_schedule_then_its_start_over_its_feed_time() {
 
     // A new Workspace on the restored Archive dates the stream by its start, offline.
     let Harness {
-        archive, _dir: dir, ..
+        archive,
+        workspace,
+        _dir: dir,
+        ..
     } = harness;
-    drop(archive);
+    // Close both before the folder is removed at the end of the test.
+    drop((archive, workspace));
     let mut archive = Archive::open(dir.path().join("archive")).unwrap();
     let mut workspace = Workspace::open(dir.path().join("restored.db")).unwrap();
     archive.reindex(&mut workspace).unwrap();
