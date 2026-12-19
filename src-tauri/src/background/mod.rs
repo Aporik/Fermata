@@ -1,11 +1,13 @@
 //! Polling and the job queue, which keep running while an Archive is open.
 //!
 //! One thread steps the [`Monitor`] while automation is on, which also lets channel rules queue
-//! new items. Another runs queued jobs one at a time whether automation is on or not, and a third
-//! runs setlist checks. All share the anonymous InnerTube context's backoff with the
+//! new items. Another runs queued jobs one at a time whether automation is on or not, a third
+//! runs setlist checks, and a fourth looks up unmatched setlist songs on MusicBrainz while
+//! automation is on. All share the anonymous InnerTube context's backoff with the
 //! [`Recorder`]'s probes, and the monitor and setlist checks share the InnerTube pacer with them. The monitor keeps the RSS context's backoff, and
 //! [`SignedIn`] holds the signed-in context's.
 
+mod musicbrainz;
 mod notice;
 mod playlists;
 mod posts;
@@ -35,6 +37,7 @@ use crate::channels::{ChannelRuntime, ScanEventDto};
 use crate::diagnostics;
 use crate::live::Recorder;
 use crate::media::{Library, lock};
+use crate::music::setlists::SongDb;
 use crate::tools::YtDlp;
 use crate::youtube::download::Downloads;
 
@@ -129,6 +132,9 @@ impl Background {
         thread::spawn(move || {
             setlists.run_setlists(&setlist_account, &signing, &setlist_signed_in);
         });
+        let lookups = background.clone();
+        let songs = app.state::<Arc<SongDb>>().inner().clone();
+        thread::spawn(move || lookups.run_musicbrainz(&songs));
         let recorder = app.state::<Arc<Recorder>>().inner().clone();
         crate::music::detection::start(app, &library);
         recorder.start(app, &background, library);
