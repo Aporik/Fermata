@@ -49,16 +49,23 @@ pub trait Model {
     fn score(&mut self, contexts: &[f32]) -> Result<Vec<f32>, Error>;
 }
 
+#[derive(Default)]
+pub struct Progress {
+    pub seconds: f64,
+    pub paused: Duration,
+}
+
 pub fn analyze(
     tools: &Path,
     file: &Path,
     model: &mut impl Model,
     cancel: &Cancel,
     progress: impl Fn(f64),
+    stats: &mut Progress,
     writing: impl Fn() -> bool,
 ) -> Result<Analysis, Error> {
     let ffmpeg = bundled(tools, "ffmpeg").ok_or(Error::Decode)?;
-    let mut stream = Stream::new(&writing);
+    let mut stream = Stream::new(&writing, stats);
     let mut failure = None;
     pcm::stream(
         &ffmpeg,
@@ -71,7 +78,7 @@ pub fn analyze(
                 failure = Some(error);
                 return Err(pcm::DecodeError::Stopped);
             }
-            progress(stream.count as f64 / RATE as f64);
+            progress(stream.stats.seconds);
             Ok(())
         },
     )
@@ -84,6 +91,7 @@ pub fn analyze(
 
 struct Stream<'a> {
     writing: &'a dyn Fn() -> bool,
+    stats: &'a mut Progress,
     mel: Mel,
     samples: Vec<f32>,
     count: usize,
@@ -93,9 +101,10 @@ struct Stream<'a> {
 }
 
 impl<'a> Stream<'a> {
-    fn new(writing: &'a dyn Fn() -> bool) -> Self {
+    fn new(writing: &'a dyn Fn() -> bool, stats: &'a mut Progress) -> Self {
         Self {
             writing,
+            stats,
             mel: Mel::new(),
             samples: Vec::new(),
             count: 0,
@@ -115,6 +124,7 @@ impl<'a> Stream<'a> {
                 return Err(Error::Cancelled);
             }
             self.count += chunk.len();
+            self.stats.seconds = self.count as f64 / RATE as f64;
             self.samples.extend_from_slice(chunk);
             if self.samples.len() >= self.offset + STEP + MARGIN {
                 self.batch(BATCH * KEEP, model, cancel)?;
@@ -154,7 +164,8 @@ impl<'a> Stream<'a> {
         // Yield once per inference batch, including the final short batch. A busy disk
         // never puts the acquisition thread to sleep or delays cancellation past one poll.
         if (self.writing)() {
-            let until = Instant::now() + start.elapsed();
+            let pause = Instant::now();
+            let until = pause + start.elapsed();
             while !cancel.is_cancelled() && Instant::now() < until {
                 std::thread::park_timeout(
                     until
@@ -162,6 +173,7 @@ impl<'a> Stream<'a> {
                         .min(Duration::from_millis(50)),
                 );
             }
+            self.stats.paused += pause.elapsed();
         }
         Ok(())
     }

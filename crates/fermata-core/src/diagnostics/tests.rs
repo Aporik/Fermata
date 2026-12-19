@@ -104,6 +104,18 @@ const FIELDS: &[&str] = &[
     "extra_found",
     "reply_pages",
     "sources",
+    // music
+    "input",
+    "local",
+    "model_version",
+    "paused_ms",
+    "audio_seconds",
+    "spans",
+    "asset",
+    "old_version",
+    "new_version",
+    "compressed_bytes",
+    "wait_seconds",
 ];
 
 /// Parts of names that would hold a secret or name the account.
@@ -338,6 +350,32 @@ fn samples() -> Vec<Event> {
             outcome: StepOutcome::Done,
             items: 1,
         }),
+        Event::Detection(Detection {
+            item: id(2),
+            manual: false,
+            input: DetectionInput::Local(id(3)),
+            model_version: Some(2),
+            start: at("02T00:00:00"),
+            duration_ms: 1500,
+            paused_ms: 300,
+            audio_seconds: 42.5,
+            spans: 1,
+            outcome: DetectionOutcome::Failed {
+                failure: DetectionFailure::Storage,
+            },
+        }),
+        Event::MusicDownload(MusicDownload::Installed {
+            asset: MusicAsset::Songdb,
+            old_version: Some(2026120100000001),
+            new_version: 2026120200000001,
+            compressed_bytes: 9000,
+            duration_ms: 42,
+        }),
+        Event::MusicDownload(MusicDownload::Failed {
+            asset: MusicAsset::Detector,
+            failure: "signature".into(),
+            wait_seconds: 300,
+        }),
         Event::Setlist(Setlist {
             item: id(2),
             manual: false,
@@ -414,6 +452,9 @@ fn shape(event: &Event) -> &'static str {
             Promotion::Settle { .. } => "promotion.settle",
             Promotion::Trash { .. } => "promotion.trash",
         },
+        Event::Detection(_) => "detection",
+        Event::MusicDownload(MusicDownload::Installed { .. }) => "installed",
+        Event::MusicDownload(MusicDownload::Failed { .. }) => "download_failed",
         Event::Setlist(_) => "setlist",
     }
 }
