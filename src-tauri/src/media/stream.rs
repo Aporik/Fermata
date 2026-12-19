@@ -5,7 +5,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use fermata_core::MediaKind;
-use fermata_core::archive::{Archive, ChannelId, ItemId, Provider, Published, VersionId};
+use fermata_core::archive::{Archive, ChannelId, ItemId, Published, VersionId};
 use serde::Serialize;
 use specta::Type;
 use tauri::http::{Request, Response, StatusCode, header};
@@ -94,9 +94,7 @@ fn playable(library: &Library, item: ItemId) -> Result<Playable, String> {
             .get(&item)
             .ok_or("the item is not in the Archive")?;
         let record = &entry.record;
-        let youtube = (record.source())
-            .filter(|source| source.provider == Provider::Youtube)
-            .map(|source| source.id.clone());
+        let youtube = (record.youtube_source()).map(|source| source.id.clone());
         let representative = record.representative();
         if representative.is_none() && youtube.is_none() {
             return Err("the item has no media".into());

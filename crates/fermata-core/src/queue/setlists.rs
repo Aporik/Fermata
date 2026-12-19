@@ -13,7 +13,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use super::{Account, Context, Failure, Result, lock, next_retry};
-use crate::archive::{Archive, ItemId, Live, Provider, Tab, order};
+use crate::archive::{Archive, ItemId, Live, Tab, order};
 use crate::discovery::Class;
 use crate::index::Workspace;
 use crate::youtube::Backoff;
@@ -170,8 +170,7 @@ pub fn sync(archive: &Archive, workspace: &mut Workspace, now: Timestamp) -> Res
     let dates = workspace.dates()?;
     for (id, entry) in &catalog.items {
         let item = &entry.record;
-        let Some(video) = (item.source()).filter(|source| source.provider == Provider::Youtube)
-        else {
+        let Some(video) = item.youtube_source() else {
             continue;
         };
         if item.live.is_none() && !live.contains(video.id.as_str()) {
@@ -294,8 +293,7 @@ pub fn read_and_save(
         .catalog()
         .items
         .get(&item)
-        .and_then(|entry| entry.record.source())
-        .filter(|source| source.provider == Provider::Youtube)
+        .and_then(|entry| entry.record.youtube_source())
         .map(|source| source.id.clone());
     let Some(video) = video else {
         return (Outcome::Unsupported, start);

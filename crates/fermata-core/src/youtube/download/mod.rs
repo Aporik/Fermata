@@ -32,7 +32,7 @@ use jiff::Timestamp;
 use crate::MediaKind;
 use crate::archive::{
     self, Archive, Attachment, AttachmentKind, ChatMode, ChatSource, ChatView, Download, ItemId,
-    Origin, Provider, StagedAttachment, StagedMedia,
+    Origin, StagedAttachment, StagedMedia,
 };
 use crate::import::Cancel;
 use crate::import::metadata::{self, Fields, Sources};
@@ -394,8 +394,7 @@ impl Downloader {
         let _claim = self.claim(id)?;
         let video = entry(&lock(archive), id)?
             .record
-            .source()
-            .filter(|source| source.provider == Provider::Youtube)
+            .youtube_source()
             .map(|source| source.id.clone())
             .ok_or(DownloadError::NotYoutube(id))?;
         let missed = match job {

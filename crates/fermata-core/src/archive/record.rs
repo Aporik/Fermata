@@ -248,6 +248,12 @@ impl Item {
         self.source.as_ref()
     }
 
+    /// The YouTube video the item came from.
+    pub fn youtube_source(&self) -> Option<&SourceId> {
+        self.source()
+            .filter(|source| source.provider == Provider::Youtube)
+    }
+
     /// Empty for an item known only by its metadata.
     pub fn versions(&self) -> &[Version] {
         &self.versions

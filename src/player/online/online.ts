@@ -1,5 +1,6 @@
 import type { Engine, EngineEvents } from "../engine";
 import { Embed } from "./embed";
+import { hear } from "./heard";
 import { SignedIn } from "./signed-in";
 import type { OnlineSource } from "./source";
 
@@ -22,6 +23,7 @@ export class Online implements Engine {
   #disposed = false;
   #volume: [number, boolean] = [1, false];
   #rate = 1;
+  /** What the person asked for, which a failed engine leaves as it was. */
   #playing = true;
 
   constructor(
@@ -32,9 +34,15 @@ export class Online implements Engine {
     events: EngineEvents & { onElsewhere: (elsewhere: boolean) => void },
   ) {
     this.#media = media;
-    this.#events = events;
-    this.#engine = new Embed(host, frameClass, media.video, start, {
+    this.#events = {
       ...events,
+      onLength: (seconds) => {
+        hear(media.video, seconds);
+        events.onLength(seconds);
+      },
+    };
+    this.#engine = new Embed(host, frameClass, media.video, start, {
+      ...this.#events,
       onPlaying: (playing) => this.#onPlaying(playing),
       onError: () => void this.#fallBack(),
     });
@@ -66,8 +74,6 @@ export class Online implements Engine {
     this.#engine.setRate(rate);
   }
 
-  setGain() {}
-
   dispose() {
     this.#disposed = true;
     this.#engine.dispose();
@@ -84,6 +90,7 @@ export class Online implements Engine {
     const signedIn = await this.#media.source.signedIn().catch(() => false);
     if (this.#disposed) return;
     if (!signedIn) {
+      this.#onPlaying(false);
       this.#events.onError();
       return;
     }

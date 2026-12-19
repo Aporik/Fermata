@@ -5,7 +5,7 @@ use uuid::Uuid;
 use super::*;
 use crate::archive::ItemId;
 use crate::archive::music::{Correction, Setlist, SetlistSources, Snapshot, SongLink, SourceKind};
-use crate::music::{Layers, RowTime, Song, view};
+use crate::music::{Layers, On, RowTime, Song, view};
 
 fn new_id<T: std::str::FromStr<Err: std::fmt::Debug>>() -> T {
     Uuid::new_v4().to_string().parse().unwrap()
@@ -353,6 +353,7 @@ fn after_a_promotion_remote_times_and_analyses_land_on_the_broadcast_clock() {
     let (item, recording, vod) = promoted();
     // The VOD plays where it is placed, and the recording fills its start and its cut.
     let bar = Bar {
+        on: On::Item,
         clock_end: 7200.0,
         pieces: vec![
             piece(0.0, 30.0, recording, 0.0),
@@ -387,6 +388,7 @@ fn after_a_promotion_remote_times_and_analyses_land_on_the_broadcast_clock() {
 fn the_version_that_plays_a_second_names_its_singing() {
     let (item, recording, vod) = promoted();
     let bar = Bar {
+        on: On::Item,
         clock_end: 1030.0,
         pieces: vec![
             piece(30.0, 500.0, vod, 0.0),
@@ -417,6 +419,7 @@ fn the_version_that_plays_a_second_names_its_singing() {
 fn nothing_matches_or_ends_across_a_cut() {
     let (item, _, vod) = promoted();
     let bar = Bar {
+        on: On::Item,
         clock_end: 7200.0,
         pieces: vec![
             piece(30.0, 1030.0, vod, 0.0),
@@ -466,6 +469,7 @@ fn an_unplaced_version_keeps_its_times_and_singing_on_its_own_stretch() {
     let (recording, vod): (VersionId, VersionId) =
         (recording.parse().unwrap(), vod.parse().unwrap());
     let bar = Bar {
+        on: On::Item,
         clock_end: 3600.0,
         pieces: vec![
             piece(0.0, 3600.0, recording, 0.0),
@@ -515,6 +519,7 @@ fn unrelated_clocks_place_nothing() {
             &rows,
             &audio,
             &Bar {
+                on: On::Item,
                 remote: Some(3600.0),
                 ..bar.clone()
             }
@@ -548,6 +553,7 @@ fn unrelated_clocks_place_nothing() {
             &rows,
             &audio,
             &Bar {
+                on: On::Item,
                 remote: Some(3600.0),
                 ..bar
             }
@@ -594,7 +600,7 @@ fn the_shown_list_brings_corrections_and_written_ranges() {
         links: None,
     });
     let catalog = Layers(Vec::new());
-    let shown = view(&item, Some(&sources), Some(&setlist), &catalog).unwrap();
+    let shown = view(&item, Some(&sources), Some(&setlist), &catalog, On::Item).unwrap();
     let found = tracks(&item, &shown.rows, &[], &alone(&item, 3600.0), &catalog).unwrap();
     assert_eq!(
         shape(&found),
@@ -664,6 +670,7 @@ fn a_piece_that_runs_on_past_the_clock_splits_at_its_end() {
     let vod: VersionId = vod.parse().unwrap();
     // The player merged the placed stretch and the tail that follows it into one piece.
     let bar = Bar {
+        on: On::Item,
         clock_end: 1800.0,
         pieces: vec![piece(0.0, 2400.0, vod, 0.0)],
         remote: Some(2400.0),
@@ -701,6 +708,7 @@ fn a_map_the_player_does_not_trust_places_nothing_on_the_clock() {
     let (recording, vod): (VersionId, VersionId) =
         (recording.parse().unwrap(), vod.parse().unwrap());
     let bar = Bar {
+        on: On::Item,
         clock_end: 3600.0,
         pieces: vec![
             piece(0.0, 3600.0, recording, 0.0),
@@ -730,6 +738,7 @@ fn times_written_on_the_bar_past_the_clock_play_there() {
     );
     let recording: VersionId = recording.parse().unwrap();
     let bar = Bar {
+        on: On::Item,
         clock_end: 0.0,
         pieces: vec![piece(0.0, 3600.0, recording, 0.0)],
         remote: None,
@@ -745,14 +754,19 @@ fn times_written_on_the_bar_past_the_clock_play_there() {
     );
 }
 
+/// Tracks on the online video `length` seconds long, which `audio` analyzed.
 fn remote(item: &Item, rows: &[Row], audio: Option<&Analysis>, length: f64) -> Vec<Track> {
-    remote_tracks(item, rows, audio, length, &Layers(Vec::new())).unwrap()
+    let audio: Vec<_> = (audio.iter())
+        .map(|analysis| (Analyzed::Remote, (*analysis).clone()))
+        .collect();
+    derive(item, rows, &audio, &Bar::online(Some(length)))
 }
 
 #[test]
 fn spans_no_row_names_keep_the_analysis_and_its_own_start() {
     let (item, recording, vod) = promoted();
     let bar = Bar {
+        on: On::Item,
         clock_end: 7200.0,
         pieces: vec![
             piece(0.0, 30.0, recording, 0.0),
@@ -780,6 +794,7 @@ fn spans_no_row_names_keep_the_analysis_and_its_own_start() {
 fn a_span_a_cut_splits_gives_parts_that_start_apart_in_the_sound() {
     let (item, recording, vod) = promoted();
     let bar = Bar {
+        on: On::Item,
         clock_end: 7200.0,
         pieces: vec![
             piece(0.0, 30.0, recording, 0.0),
@@ -840,13 +855,13 @@ fn online_tracks_place_remote_times_as_written_and_others_through_the_saved_copy
 #[test]
 fn online_analysis_applies_within_five_seconds_of_the_embed() {
     let (item, _) = saved("import");
-    let analysis = heard(3600.0, &[(500.0, 700.0), (3500.0, 3700.0)]);
-    let found = remote(&item, &[], Some(&analysis), 3604.0);
+    let analysis = heard(3600.0, &[(500.0, 700.0), (3500.0, 3600.0)]);
+    let found = remote(&item, &[], Some(&analysis), 3596.0);
     assert_eq!(
         shape(&found),
         [
             ("노래 1", 500.0, 700.0, false),
-            ("노래 2", 3500.0, 3604.0, false)
+            ("노래 2", 3500.0, 3596.0, false)
         ]
     );
     assert_eq!(

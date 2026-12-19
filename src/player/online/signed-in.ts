@@ -1,5 +1,6 @@
 import type { PlayerEvent } from "../../desktop/bindings";
-import { type Engine, type EngineEvents, since } from "../engine";
+import type { Engine, EngineEvents } from "../engine";
+import { Reported } from "./reported";
 import type { OnlineSource } from "./source";
 
 /** A window that has not reported by then counts as failed. */
@@ -21,16 +22,14 @@ export class SignedIn implements Engine {
   readonly #video: string;
   readonly #title: string;
   readonly #events: EngineEvents;
+  readonly #clock: Reported;
   #open = false;
   #disposed = false;
-  #reported: number;
-  #reportedAt = performance.now();
+  /** What the person asked for. */
   #playing = true;
-  #moving = false;
   #ended = false;
   #rate = 1;
   #volume: { level: number; muted: boolean } | undefined;
-  #length = 0;
   #commandedAt = 0;
   #deadline: ReturnType<typeof setTimeout> | undefined;
   #tick: ReturnType<typeof setInterval> | undefined;
@@ -46,14 +45,13 @@ export class SignedIn implements Engine {
     this.#video = video;
     this.#title = title;
     this.#events = events;
-    this.#reported = Math.max(start, 0);
+    this.#clock = new Reported(start);
     events.onPlaying(true);
     this.#start();
   }
 
   get position(): number {
-    const position = this.#reported + (this.#moving ? since(this.#reportedAt, this.#rate) : 0);
-    return this.#length > 0 ? Math.min(position, this.#length) : position;
+    return this.#clock.position;
   }
 
   play() {
@@ -69,9 +67,8 @@ export class SignedIn implements Engine {
   }
 
   seek(seconds: number) {
-    const target = Math.max(seconds, 0);
     this.#ended = false;
-    this.#report(target);
+    const target = this.#clock.seek(seconds);
     this.#control({ kind: "seek", seconds: target });
     this.#events.onTime(target);
   }
@@ -82,14 +79,15 @@ export class SignedIn implements Engine {
   }
 
   setRate(rate: number) {
-    this.#report(this.position);
+    this.#clock.setRate(rate);
     this.#rate = rate;
     this.#control({ kind: "rate", rate });
   }
 
-  setGain() {}
-
   dispose() {
+    if (this.#disposed) return;
+    // The window stays a while for the next engine, silent meanwhile.
+    this.#control({ kind: "pause" });
     this.#disposed = true;
     clearTimeout(this.#deadline);
     clearInterval(this.#tick);
@@ -121,11 +119,6 @@ export class SignedIn implements Engine {
     void this.#source.control(command).catch(() => undefined);
   }
 
-  #report(seconds: number) {
-    this.#reported = seconds;
-    this.#reportedAt = performance.now();
-  }
-
   #fail() {
     if (this.#disposed) return;
     this.dispose();
@@ -135,11 +128,12 @@ export class SignedIn implements Engine {
 
   #receive(event: PlayerEvent) {
     if (this.#disposed) return;
-    const seconds = event.kind === "state" ? (event.seconds ?? 0) : 0;
     if (event.kind === "closed") {
+      // Closed before its first reading as after: it waits for Play, which opens it again.
       this.#open = false;
-      this.#moving = false;
+      clearTimeout(this.#deadline);
       clearInterval(this.#tick);
+      this.#clock.setMoving(false);
       this.#want(false);
       return;
     }
@@ -147,6 +141,7 @@ export class SignedIn implements Engine {
       this.#fail();
       return;
     }
+    const seconds = event.seconds ?? 0;
     if (!this.#open) {
       // The window starts as the page left it, so it takes what the player asked for meanwhile.
       this.#open = true;
@@ -156,26 +151,25 @@ export class SignedIn implements Engine {
       // A window that did not start on its own may start when told.
       if (this.#playing !== event.playing)
         this.#control({ kind: this.#playing ? "play" : "pause" });
-      if (Math.abs(seconds - this.#reported) > 1)
-        this.#control({ kind: "seek", seconds: this.#reported });
-      else this.#report(seconds);
+      if (Math.abs(seconds - this.position) > 1)
+        this.#control({ kind: "seek", seconds: this.#clock.seek(this.position) });
+      else this.#clock.report(seconds);
       clearInterval(this.#tick);
       this.#tick = setInterval(() => {
-        if (this.#moving) this.#events.onTime(this.position);
+        if (this.#clock.moving) this.#events.onTime(this.position);
       }, TICK_MS);
     } else {
-      this.#report(seconds);
+      this.#clock.report(seconds);
     }
-    if (event.length !== null && event.length !== this.#length) {
-      this.#length = event.length;
+    if (event.length !== null && this.#clock.setLength(event.length))
       this.#events.onLength(event.length);
-    }
-    this.#moving = event.playing;
+    this.#clock.setMoving(event.playing);
     // The person can also play or pause in the window itself.
     const settled = performance.now() - this.#commandedAt > SETTLE_MS;
     if (settled && event.playing !== this.#playing && !event.ended) this.#want(event.playing);
     if (!event.playing) this.#events.onTime(this.position);
-    if (event.ended && !this.#ended) {
+    // An end read before a seek caught up is stale, and the next reading tells again.
+    if (event.ended && !this.#ended && !this.#clock.settling) {
       this.#ended = true;
       this.#want(false);
       this.#events.onEnded();

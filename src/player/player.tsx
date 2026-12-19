@@ -25,6 +25,12 @@ export interface Program {
   pieces: (Piece & { tone: Tone })[];
 }
 
+/** What the player plays. A new value starts playback over. */
+export type Media =
+  | { kind: "file"; src: string }
+  | { kind: "program"; program: Program }
+  | { kind: "online"; online: OnlineMedia };
+
 /** What the page around the player works it with. */
 export interface PlayerControls {
   /** Seeks, for links such as note timestamps. `play` also starts playback. */
@@ -68,13 +74,10 @@ const END_SLACK = 0.05;
 
 /**
  * Plays one file, or a program of several, in the webview's own `<video>`, or a YouTube video
- * online, with its controls and shortcuts. A `program` plays in place of `src`, and `online` in
- * place of both.
+ * online, with its controls and shortcuts.
  */
 export function Player(props: {
-  src?: string;
-  program?: Program;
-  online?: OnlineMedia;
+  media: Media | undefined;
   /** Seconds where playback starts, as a saved position. */
   start?: number;
   /** Plays only this stretch, and ends at its end. */
@@ -101,9 +104,8 @@ export function Player(props: {
 }) {
   const [position, setPosition] = createSignal(0);
   const [fileLength, setFileLength] = createSignal(0);
-  const length = createMemo(() =>
-    props.online ? fileLength() : (props.program?.length ?? fileLength()),
-  );
+  const program = () => (props.media?.kind === "program" ? props.media.program : undefined);
+  const length = createMemo(() => program()?.length ?? fileLength());
   createEffect(length, (seconds) => {
     props.onLength?.(seconds);
   });
@@ -124,41 +126,43 @@ export function Player(props: {
   const [feedback, setFeedback] = createSignal<{ icon: IconName; text?: string }>();
   const [row, setRow] = createSignal<HTMLElement>();
   const [host, setHost] = createSignal<HTMLElement>();
-  const [deck, setDeck] = createSignal<Engine>();
-  // A lone file runs to wherever its element ends.
-  const pieces = createMemo<Piece[]>(() => {
-    const all =
-      props.program?.pieces ??
-      (props.src ? [{ start: 0, end: Infinity, picture: props.src, at: 0 }] : []);
-    return props.range ? within(all, props.range) : all;
-  });
-  /** What plays, which a new value starts over. */
-  const media = createMemo(
-    (): { kind: "local"; pieces: Piece[] } | { kind: "online"; online: OnlineMedia } =>
-      props.online ? { kind: "online", online: props.online } : { kind: "local", pieces: pieces() },
+  const [engine, setEngine] = createSignal<Engine>();
+  /** What plays, which a new value starts over. A lone file runs to wherever its element ends. */
+  const played = createMemo(
+    (): { kind: "local"; pieces: Piece[] } | { kind: "online"; online: OnlineMedia } => {
+      const media = props.media;
+      if (media?.kind === "online") return media;
+      const all =
+        media?.kind === "program"
+          ? media.program.pieces
+          : media
+            ? [{ start: 0, end: Infinity, picture: media.src, at: 0 }]
+            : [];
+      return { kind: "local", pieces: props.range ? within(all, props.range) : all };
+    },
   );
   /** The range ended and has not moved since. */
   let ended = false;
   // Colored by source only when more than one plays.
   const sources = createMemo(() => {
-    const shown = props.program?.pieces ?? [];
+    const shown = program()?.pieces ?? [];
     return shown.some((piece) => piece.tone !== shown[0].tone) ? shown : [];
   });
   let player: HTMLElement | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   createEffect(
-    () => ({ played: deck(), level: volume(), mute: muted() }),
-    ({ played, level, mute }) => played?.setVolume(level / 100, mute),
+    () => ({ playing: engine(), level: volume(), mute: muted() }),
+    ({ playing, level, mute }) => playing?.setVolume(level / 100, mute),
   );
   createEffect(
-    () => ({ played: deck(), rate: speed() / 100 }),
-    ({ played, rate }) => played?.setRate(rate),
+    () => ({ playing: engine(), rate: speed() / 100 }),
+    ({ playing, rate }) => playing?.setRate(rate),
   );
   function end() {
     if (ended) return;
     ended = true;
-    deck()?.pause();
+    engine()?.pause();
     props.onEnded?.();
   }
 
@@ -179,33 +183,33 @@ export function Player(props: {
 
   // Each medium plays in an engine of its own. The volume and the rate follow below.
   createEffect(
-    () => ({ to: host(), played: media(), start: props.start, range: props.range }),
-    ({ to, played, start, range }) => {
+    () => ({ to: host(), media: played(), start: props.start, range: props.range }),
+    ({ to, media, start, range }) => {
       if (!to) return;
       setFileLength(0);
       setElsewhere(false);
       ended = false;
       const from = range ? Math.min(Math.max(start ?? range.start, range.start), range.end) : start;
       let created: Engine;
-      if (played.kind === "online") {
-        created = new Online(to, styles.frame, played.online, from ?? 0, {
+      if (media.kind === "online") {
+        created = new Online(to, styles.frame, media.online, from ?? 0, {
           ...events,
           onElsewhere: setElsewhere,
         });
       } else {
         const local = new Deck(to, styles.video, events);
-        local.load(played.pieces, from);
+        local.load(media.pieces, from);
         created = local;
         // A range where no file plays, such as a gap in a broadcast, cannot play at all.
-        if (range && played.pieces.length === 0) props.onError();
+        if (range && media.pieces.length === 0) props.onError();
       }
-      setDeck(created);
+      setEngine(created);
       return () => created.dispose();
     },
   );
   createEffect(
-    () => ({ played: deck(), gain: props.gain ?? 1 }),
-    ({ played, gain }) => played?.setGain(gain),
+    () => ({ playing: engine(), gain: props.gain ?? 1 }),
+    ({ playing, gain }) => playing?.setGain?.(gain),
   );
 
   function show(icon: IconName, text?: string) {
@@ -215,12 +219,12 @@ export function Player(props: {
   }
 
   function toggle() {
-    const played = deck();
-    if (!played) return;
-    if (playing()) return played.pause();
+    const current = engine();
+    if (!current) return;
+    if (playing()) return current.pause();
     // An ended range plays again from its start.
     if (ended && props.range) return seek(props.range.start, true);
-    played.play();
+    current.play();
   }
 
   function togglePlaying() {
@@ -239,19 +243,19 @@ export function Player(props: {
   function seek(seconds: number, play = false) {
     ended = false;
     // A lone file's element stops at its end, which a file without a duration does not tell.
-    deck()?.seek(inside(seconds));
-    if (play) deck()?.play();
+    engine()?.seek(inside(seconds));
+    if (play) engine()?.play();
   }
 
   function skip(seconds: number) {
-    // The deck's own position, since the shown one lags behind keys pressed in a row.
-    seek((deck()?.position ?? position()) + seconds);
+    // The engine's own position, since the shown one lags behind keys pressed in a row.
+    seek((engine()?.position ?? position()) + seconds);
     show(seconds < 0 ? "backward" : "forward", `${Math.abs(seconds)}초`);
   }
 
-  /** Moves to a track's start, from where the deck is now. */
+  /** Moves to a track's start, from where the engine is now. */
   function jump(to: (tracks: Track[], seconds: number) => number | undefined) {
-    const target = to(props.tracks ?? [], deck()?.position ?? position());
+    const target = to(props.tracks ?? [], engine()?.position ?? position());
     if (target !== undefined) seek(target);
   }
 
@@ -298,14 +302,14 @@ export function Player(props: {
   }
 
   async function screenshot(save: (png: string, seconds: number) => Promise<void>) {
-    const element = deck()?.picture;
+    const element = engine()?.picture;
     if (!element?.videoWidth) return;
     // At the source's size, whatever size the player shows it at.
     const canvas = document.createElement("canvas");
     canvas.width = element.videoWidth;
     canvas.height = element.videoHeight;
     canvas.getContext("2d")?.drawImage(element, 0, 0);
-    const seconds = deck()?.position ?? position();
+    const seconds = engine()?.position ?? position();
     const png = new Promise<Blob>((resolve, reject) =>
       canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("no frame"))), "image/png"),
     );
@@ -487,7 +491,7 @@ export function Player(props: {
               </Show>
             </p>
             <div class={[styles.group, styles.end]}>
-              <Show when={!props.online && props.onScreenshot}>
+              <Show when={props.media?.kind !== "online" && props.onScreenshot}>
                 {(save) => (
                   <IconButton
                     icon="capture"

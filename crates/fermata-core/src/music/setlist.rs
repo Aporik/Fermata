@@ -10,12 +10,13 @@ use serde::{Deserialize, Serialize};
 use super::catalog::Catalog;
 use super::display::tidy;
 use super::parse::parse;
+use super::placement::{On, place};
 use super::refine::{Refined, Status, refine};
+use crate::archive::Item;
 use crate::archive::music::{
     AuthoredList, AuthoredRow, AuthoredRowId, Choice, Correction, Setlist, SetlistSources,
     SetlistTime, Snapshot, SongLink, SourceKind, SourceState, Timebase,
 };
-use crate::archive::{Clock, Item, Origin};
 use crate::youtube::setlists::suggests_singing;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -216,107 +217,11 @@ pub enum EditError {
     Catalog(#[from] rusqlite::Error),
 }
 
-/// The clock a player plays, on which a view places times and the person's edits write them.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-#[serde(rename_all = "camelCase")]
-pub enum On {
-    /// The item's clock, as the local player plays it.
-    #[default]
-    Item,
-    /// The online video's own seconds, as an embed plays it.
-    Remote,
-}
-
-impl On {
-    fn timebase(self) -> Timebase {
-        match self {
-            Self::Item => Timebase::Item,
-            Self::Remote => Timebase::RemoteVod,
-        }
-    }
-}
-
-/// Seconds on `on` at `time`. A remote time places on the item's clock as [`place`] says. Any
-/// other time places on the online video through the item's clock and the measured map of the
-/// video's saved copy.
-pub fn place_on(item: &Item, time: SetlistTime, on: On) -> Option<f64> {
-    if on == On::Item || time.clock == Timebase::RemoteVod {
-        return match on {
-            On::Item => place(item, time),
-            On::Remote => Some(time.seconds),
-        };
-    }
-    let remote = remote_version(item)?;
-    if time.clock == Timebase::Version(remote.id) {
-        return Some(time.seconds);
-    }
-    item.clock_map(remote).to_version(place(item, time)?)
-}
-
-/// Like [`place_on`] onto the online video for a written end, which is exclusive: it maps
-/// through the span it closes, which at a cut differs from the next one's start.
-pub(super) fn place_end_remote(item: &Item, time: SetlistTime) -> Option<f64> {
-    let remote = remote_version(item)?;
-    if matches!(time.clock, Timebase::RemoteVod) || time.clock == Timebase::Version(remote.id) {
-        return Some(time.seconds);
-    }
-    let on_item = match time.clock {
-        Timebase::Version(id) => {
-            let version = item.versions().iter().find(|v| v.id == id)?;
-            closing(item.clock_map(version), time.seconds, false)?
-        }
-        _ => time.seconds,
-    };
-    closing(item.clock_map(remote), on_item, true)
-}
-
-/// Where an exclusive end at `seconds` maps: onto the version, or from it onto the item's clock.
-fn closing(clock: Clock, seconds: f64, to_version: bool) -> Option<f64> {
-    let Clock::Mapped(map) = clock else {
-        return if to_version {
-            clock.to_version(seconds)
-        } else {
-            clock.to_item(seconds)
-        };
-    };
-    (map.iter().filter(|span| !span.estimated)).find_map(|span| {
-        let (from, to) = if to_version {
-            (span.broadcast, span.at)
-        } else {
-            (span.at, span.broadcast)
-        };
-        (from < seconds && seconds <= from + span.length).then_some(to + seconds - from)
-    })
-}
-
-/// Seconds on the item's clock at `time`, when a measured map places it. A remote time needs a
-/// version saved from the remote video. A time before the item's start places at its start.
-pub fn place(item: &Item, time: SetlistTime) -> Option<f64> {
-    let version = match time.clock {
-        Timebase::Item => return Some(time.seconds),
-        Timebase::Version(id) => item.versions().iter().find(|v| v.id == id)?,
-        Timebase::RemoteVod => remote_version(item)?,
-    };
-    (item.clock_map(version).to_item(time.seconds)).map(|seconds| seconds.max(0.0))
-}
-
-/// The saved copy of the item's online video, whose seconds are the online video's: a live item's
-/// VOD, else a download.
-pub fn remote_version(item: &Item) -> Option<&crate::archive::Version> {
-    let origin = if item.live.is_some() {
-        Origin::Vod
-    } else {
-        Origin::Download
-    };
-    item.versions().iter().find(|v| v.origin == origin)
-}
-
 fn row_time(item: &Item, time: SetlistTime, on: On) -> RowTime {
     RowTime {
         clock: time.clock,
         seconds: time.seconds,
-        at: place_on(item, time, on),
+        at: place(item, time, on, false),
     }
 }
 
@@ -408,18 +313,9 @@ fn rank<'a>(
     }
 }
 
-/// What the item shows. `catalog` matches lines that carry no link of the person's.
+/// What the item shows, with times placed on `on`. `catalog` matches lines that carry no link of
+/// the person's.
 pub fn view(
-    item: &Item,
-    sources: Option<&SetlistSources>,
-    setlist: Option<&Setlist>,
-    catalog: &dyn Catalog,
-) -> rusqlite::Result<View> {
-    view_on(item, sources, setlist, catalog, On::Item)
-}
-
-/// What the item shows, with times placed on `on`.
-pub fn view_on(
     item: &Item,
     sources: Option<&SetlistSources>,
     setlist: Option<&Setlist>,
@@ -498,13 +394,14 @@ fn collected_candidate(item: &Item, c: &Collected, on: On) -> Candidate {
         .map(|(start, end, seconds)| TextTime {
             start: u32::try_from(start).unwrap_or(u32::MAX),
             end: u32::try_from(end).unwrap_or(u32::MAX),
-            at: place_on(
+            at: place(
                 item,
                 SetlistTime {
                     clock: Timebase::RemoteVod,
                     seconds: f64::from(seconds),
                 },
                 on,
+                false,
             ),
         })
         .collect();
@@ -732,20 +629,9 @@ fn automatic(refined: &Refined) -> Vec<SongLink> {
     }
 }
 
-/// The record after `edit`, for [`crate::archive::Archive::save_setlist`], which rejects a
-/// stale revision.
+/// The record after `edit` from a player on `on`, whose times the edit names and writes, for
+/// [`crate::archive::Archive::save_setlist`], which rejects a stale revision.
 pub fn apply(
-    item: &Item,
-    sources: Option<&SetlistSources>,
-    setlist: Option<&Setlist>,
-    catalog: &dyn Catalog,
-    edit: Edit,
-) -> Result<Setlist, EditError> {
-    apply_on(item, sources, setlist, catalog, edit, On::Item)
-}
-
-/// [`apply`] for a player on `on`, whose times the edit names and writes.
-pub fn apply_on(
     item: &Item,
     sources: Option<&SetlistSources>,
     setlist: Option<&Setlist>,
@@ -755,7 +641,7 @@ pub fn apply_on(
 ) -> Result<Setlist, EditError> {
     let mut draft = setlist.cloned().unwrap_or_else(|| Setlist::new(item.id()));
     let sources = sources.filter(|s| s.item() == item.id());
-    let before = view_on(item, sources, Some(&draft), catalog, on)?;
+    let before = view(item, sources, Some(&draft), catalog, on)?;
     let listed = |choice: &Choice| before.candidates.iter().any(|c| c.choice == *choice);
     match edit {
         Edit::Choose { choice } => {
@@ -847,7 +733,7 @@ fn correct(
         Some(Start::At { seconds }) => {
             let seconds = valid_seconds(seconds)?;
             let same = written
-                .and_then(|time| place_on(item, time, on))
+                .and_then(|time| place(item, time, on, false))
                 .is_some_and(|placed| (placed - seconds).abs() < 0.001);
             correction.start = (!same).then_some(SetlistTime {
                 clock: on.timebase(),
@@ -978,7 +864,7 @@ fn copy(item: &Item, line: &Line, on: On) -> AuthoredRow {
     copied.artist = song.artist.clone();
     copied.non_song = line.row.non_song;
     copied.links = line.row.links.clone();
-    let settle = |time: SetlistTime| match place_on(item, time, on) {
+    let settle = |time: SetlistTime| match place(item, time, on, false) {
         Some(seconds) => SetlistTime {
             clock: on.timebase(),
             seconds,

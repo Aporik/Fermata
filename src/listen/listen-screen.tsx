@@ -1,14 +1,15 @@
 import { toast } from "@ui-sdk/solid/toast";
 import { createEffect, createMemo, createSignal, Errored, For, Loading, Show } from "solid-js";
-import type { On, Playable } from "../desktop/bindings";
+import type { Playable } from "../desktop/bindings";
 import { exportTo } from "../player/clips/export";
 import { SongExportDialog, type Performance } from "../player/clips/song-export";
-import type { OnlineMedia } from "../player/online/online";
-import { Player, type PlayerControls, type Program, type Step } from "../player/player";
-import { liveProgram } from "../player/program";
+import { heardLength } from "../player/online/heard";
+import { playbackOf, type Playback } from "../player/playback";
+import { Player, type PlayerControls, type Step } from "../player/player";
 import type { Row } from "../player/setlists/setlists";
+import { ITEM_CLOCK, remoteClock } from "../player/setlists/source";
 import type { PlayerSource } from "../player/source";
-import { rowKey, tracksOf, type Track } from "../player/tracks";
+import { artistsOf, rowKey, trackKey, tracksOf, type Track } from "../player/tracks";
 import { Alert } from "../ui/components/alert";
 import { Avatar } from "../ui/components/avatar";
 import { Button, IconButton } from "../ui/components/button";
@@ -18,7 +19,6 @@ import { Panel } from "../ui/layout/panel";
 import { VideoRow } from "../ui/layout/video-row";
 import watch from "../player/player-screen.module.css";
 import {
-  artistsOf,
   cycleRepeat,
   failed,
   finished,
@@ -31,7 +31,6 @@ import {
   playPlace,
   queue,
   toggleShuffle,
-  trackKey,
   videoNeighbor,
   type Entry,
   type Queue,
@@ -53,12 +52,9 @@ interface Found {
   index: number;
   turn: number;
   playable: Playable;
-  on: On;
+  playback: Exclude<Playback, { on: "outside" }>;
   track: Track;
   row: Row | undefined;
-  online: OnlineMedia | undefined;
-  src: string | undefined;
-  program: Program | undefined;
 }
 
 type Play = Found | { index: number; turn: number; failed: true };
@@ -103,7 +99,8 @@ function Listening(props: { state: Queue; source: PlayerSource }) {
   const [length, setLength] = createSignal(0);
   const [controls, setControls] = createSignal<PlayerControls>();
   const [gain, setGain] = createSignal(1);
-  const [extracting, setExtracting] = createSignal<Performance>();
+  /** The performance whose export is being set up, and the play it is in. */
+  const [extracting, setExtracting] = createSignal<{ found: Found; song: Performance }>();
 
   /** Skips an entry that cannot play, saying so once. */
   function skip(index: number) {
@@ -114,7 +111,10 @@ function Listening(props: { state: Queue; source: PlayerSource }) {
   createEffect(
     () => play(),
     (found) => {
-      if (found && "failed" in found) skip(found.index);
+      if (!found) return;
+      if ("failed" in found) skip(found.index);
+      // Until the new player tells where it is.
+      else setPosition(found.track.start + keptOffset(found.turn));
     },
   );
 
@@ -128,8 +128,9 @@ function Listening(props: { state: Queue; source: PlayerSource }) {
   createEffect(
     () => {
       const found = shown();
-      const version = found?.online ? null : found?.playable.version;
-      return found && version ? { item: found.entry.item, version } : undefined;
+      return found?.playback.on === "item"
+        ? { item: found.entry.item, version: found.playback.version }
+        : undefined;
     },
     (saved) => {
       setGain(1);
@@ -166,7 +167,8 @@ function Listening(props: { state: Queue; source: PlayerSource }) {
   /** Opens the stream on the watch page where the song is now. */
   function original(found: Found) {
     const at = Math.max(position(), found.track.start);
-    const where = `${found.entry.item}${found.online ? "/online" : ""}@${at.toFixed(3)}`;
+    const online = found.playback.on === "remote" ? "/online" : "";
+    const where = `${found.entry.item}${online}@${at.toFixed(3)}`;
     location.hash = `play/${where}`;
   }
 
@@ -210,7 +212,6 @@ function Listening(props: { state: Queue; source: PlayerSource }) {
                         found={playing}
                         steps={steps(playing)}
                         gain={gain()}
-                        length={length()}
                         onPosition={(seconds) => {
                           setPosition(seconds);
                           keepOffset(playing.turn, seconds - playing.track.start);
@@ -221,7 +222,8 @@ function Listening(props: { state: Queue; source: PlayerSource }) {
                         onOriginal={() => original(playing)}
                         onExtract={() => {
                           const row = playing.row;
-                          if (row) setExtracting({ row, track: playing.track });
+                          if (row)
+                            setExtracting({ found: playing, song: { row, track: playing.track } });
                         }}
                       />
                     )}
@@ -236,13 +238,13 @@ function Listening(props: { state: Queue; source: PlayerSource }) {
         </div>
       </div>
       <SongExportDialog
-        song={extracting()}
+        song={extracting()?.song}
         duration={length() > 0 ? length() : Infinity}
         position={position}
-        video={shown()?.playable.video ?? false}
+        video={extracting()?.found.playable.video ?? false}
         onClose={() => setExtracting(undefined)}
         onExport={(range, mode) => {
-          const found = shown();
+          const found = extracting()?.found;
           if (!found) return;
           void exportTo({
             source: props.source,
@@ -266,43 +268,28 @@ async function find(
 ): Promise<Play> {
   const fail: Play = { index, turn, failed: true };
   const playable = await source.playable(entry.item);
-  // An item that cannot play its own media in the app plays online.
-  const local = playable.version !== null && playable.seekable && entry.on !== "remote";
-  const on: On = local ? "item" : "remote";
-  if (!local && !playable.youtube) return fail;
-  const view = await source.setlists.view(entry.item, { on, length: null });
+  const of = (online: boolean) => playbackOf({ item: entry.item, playable, source, online });
+  // Song mode cannot hand a file to the default player, so such an item plays online.
+  let playback = of(entry.online);
+  if (playback?.on === "outside") playback = of(true);
+  if (!playback || playback.on === "outside") return fail;
+  const clock =
+    playback.on === "item"
+      ? ITEM_CLOCK
+      : remoteClock(playable.duration, heardLength(playback.media.online.video));
+  const view = await source.setlists.view(entry.item, clock);
   const track = tracksOf(view.tracks).find((candidate) => trackKey(candidate) === entry.key);
   if (!track) return fail;
   const row = track.row
     ? view.rows.find((candidate) => rowKey(candidate.key) === entry.key)
     : undefined;
-  const program =
-    local && playable.program ? liveProgram(entry.item, playable.program, source) : undefined;
-  return {
-    entry,
-    index,
-    turn,
-    playable,
-    on,
-    track,
-    row,
-    online:
-      !local && playable.youtube
-        ? { video: playable.youtube, title: playable.title, source: source.online }
-        : undefined,
-    src:
-      local && playable.version !== null && !program
-        ? source.mediaUrl(entry.item, playable.version)
-        : undefined,
-    program,
-  };
+  return { entry, index, turn, playable, playback, track, row };
 }
 
 function Song(props: {
   found: Found;
   steps: { previous: Step; next: Step };
   gain: number;
-  length: number;
   onPosition: (seconds: number) => void;
   onLength: (seconds: number) => void;
   onControls: (controls: PlayerControls) => void;
@@ -321,9 +308,7 @@ function Song(props: {
   return (
     <>
       <Player
-        src={props.found.src}
-        program={props.found.program}
-        online={props.found.online}
+        media={props.found.playback.media}
         start={props.found.track.start + keptOffset(props.found.turn)}
         range={{ start: props.found.track.start, end: props.found.track.end }}
         estimated={props.found.track.estimated}
@@ -350,7 +335,7 @@ function Song(props: {
             )}
           </Show>
           <div class={watch.tools} role="toolbar" aria-label="노래 도구">
-            <Show when={props.found.on === "item" && props.found.row}>
+            <Show when={props.found.playback.on === "item" && props.found.row}>
               <IconButton
                 icon="download"
                 label="이 곡 추출"

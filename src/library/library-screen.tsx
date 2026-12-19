@@ -22,8 +22,7 @@ import type {
   SongResults,
 } from "../desktop/bindings";
 import { formatPublished } from "../channels/date";
-import { artistsOf, startQueue, type Entry } from "../listen/queue";
-import { rowKey } from "../player/tracks";
+import { lineEntries, listen } from "../listen/entries";
 import { FavoriteMark, OrganizeMenuItems } from "../organize/menu-items";
 import { MultiviewMenuItem } from "../player/multiview/menu-item";
 import { Alert } from "../ui/components/alert";
@@ -646,7 +645,11 @@ function SongResultList(props: {
             · 앞의 {props.songs.lines.length}개만 보여요. 검색어를 더 입력해 보세요.
           </Show>
         </p>
-        <Button size="sm" icon="play" onClick={() => listen(props.songs.lines, props.thumbnailUrl)}>
+        <Button
+          size="sm"
+          icon="play"
+          onClick={() => listen(lineEntries(props.songs.lines, props.thumbnailUrl))}
+        >
           모두 재생
         </Button>
       </div>
@@ -657,32 +660,13 @@ function SongResultList(props: {
               hit={hit}
               query={props.query}
               thumbnailUrl={props.thumbnailUrl}
-              onListen={() => listen(props.songs.lines, props.thumbnailUrl, index())}
+              onListen={() => listen(lineEntries(props.songs.lines, props.thumbnailUrl), index())}
             />
           )}
         </For>
       </ul>
     </Show>
   );
-}
-
-/** Plays the found lines in song mode, from `first`. */
-function listen(
-  hits: SongHit[],
-  thumbnailUrl: (item: LibraryItem) => string | undefined,
-  first = 0,
-) {
-  const entries = hits.map((hit): Entry => ({
-    item: hit.item.id,
-    key: rowKey(hit.key),
-    title: hit.songs.map((song) => song.title).join(" + "),
-    artist: artistsOf(hit.songs),
-    stream: hit.item.title,
-    channel: hit.item.channelName,
-    image: thumbnailUrl(hit.item),
-  }));
-  startQueue(entries, first);
-  location.hash = "listen";
 }
 
 /** `title - artist` of each song, joined by `separator`. */

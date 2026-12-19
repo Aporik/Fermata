@@ -27,7 +27,7 @@ use super::watch::{self, ARCHIVED_AT_MOST, Probe, WATCH_WINDOW, Watch};
 use super::{Comparator, DefectKind, Method, Part, Range, Reason, Verdict};
 use crate::MediaKind;
 use crate::archive::{
-    self, Archive, ChatMode, ChatView, Item, ItemId, Live, Origin, Provider, Version, VersionId,
+    self, Archive, ChatMode, ChatView, Item, ItemId, Live, Origin, Version, VersionId,
 };
 use crate::diagnostics::{self, StepOutcome};
 use crate::import::Cancel;
@@ -88,10 +88,7 @@ pub fn begin(
         .get(&item)
         .ok_or(Error::NotLive(item))?
         .record;
-    let video = record
-        .source()
-        .filter(|source| source.provider == Provider::Youtube)
-        .map(|source| source.id.clone());
+    let video = record.youtube_source().map(|source| source.id.clone());
     let recorded = (record.versions().iter())
         .any(|version| version.origin == Origin::Recording && !version.map.is_empty());
     let (Some(video), Some(Live::Provisional), true) = (video, record.live, recorded) else {

@@ -1,9 +1,12 @@
-import { type Engine, type EngineEvents, since } from "../engine";
+import type { Engine, EngineEvents } from "../engine";
+import { Reported } from "./reported";
 
 /** The privacy-enhanced embed, which stores no cookies until the video plays. */
 const EMBED_ORIGIN = "https://www.youtube-nocookie.com";
 /** An embed that has not answered by then counts as failed. */
 const READY_WITHIN_MS = 15_000;
+/** An embed that answered but has not played by then while asked to counts as failed. */
+const PLAYS_WITHIN_MS = 15_000;
 /** How often the player hears where the embed is, between its own reports. */
 const TICK_MS = 250;
 
@@ -13,23 +16,25 @@ const State = { ended: 0, playing: 1, paused: 2, buffering: 3 } as const;
 /**
  * Plays a YouTube video in the public embed, which the window's own WebView2 profile keeps
  * signed out. Speaks the embed's message protocol, so no YouTube script runs in Fermata's page.
+ * A failure leaves the playing state as the person asked, for whatever plays next.
  */
 export class Embed implements Engine {
   readonly #frame: HTMLIFrameElement;
   readonly #events: EngineEvents;
+  readonly #clock: Reported;
   /** Commands sent before the embed answered, in order. */
   #waiting: { func: string; args: unknown[] }[] = [];
   #ready = false;
+  /** What the person asked for. */
   #playing = false;
+  /** The embed has played since it answered. */
+  #started = false;
   #ended = false;
-  #reported = 0;
-  #reportedAt = performance.now();
+  #disposed = false;
   #state: number = -1;
-  #rate = 1;
-  #length = 0;
   readonly #listen: (event: MessageEvent) => void;
   readonly #hello: ReturnType<typeof setInterval>;
-  readonly #deadline: ReturnType<typeof setTimeout>;
+  #deadline: ReturnType<typeof setTimeout> | undefined;
   #tick: ReturnType<typeof setInterval> | undefined;
 
   constructor(
@@ -40,7 +45,7 @@ export class Embed implements Engine {
     events: EngineEvents,
   ) {
     this.#events = events;
-    this.#reported = Math.max(start, 0);
+    this.#clock = new Reported(start);
     const query = new URLSearchParams({
       enablejsapi: "1",
       controls: "0",
@@ -51,7 +56,7 @@ export class Embed implements Engine {
       iv_load_policy: "3",
       autoplay: "1",
       origin: location.origin,
-      start: String(Math.floor(this.#reported)),
+      start: String(Math.floor(this.#clock.position)),
     });
     const frame = document.createElement("iframe");
     frame.className = frameClass;
@@ -69,16 +74,14 @@ export class Embed implements Engine {
     events.onPlaying(true);
     // The embed answers only once it hears from the page, which it may not on its first load.
     this.#hello = setInterval(() => this.#post({ event: "listening" }), TICK_MS);
-    this.#deadline = setTimeout(() => {
-      if (!this.#ready) this.#fail();
-    }, READY_WITHIN_MS);
-    this.#seekOnReady(this.#reported);
+    this.#watch();
+    // `start` takes whole seconds only.
+    const position = this.#clock.position;
+    if (position % 1 !== 0) this.#command("seekTo", position, true);
   }
 
   get position(): number {
-    const moving = this.#state === State.playing && this.#playing;
-    const position = this.#reported + (moving ? since(this.#reportedAt, this.#rate) : 0);
-    return this.#length > 0 ? Math.min(position, this.#length) : position;
+    return this.#clock.position;
   }
 
   play() {
@@ -93,9 +96,8 @@ export class Embed implements Engine {
   }
 
   seek(seconds: number) {
-    const target = Math.max(seconds, 0);
     this.#ended = false;
-    this.#report(target);
+    const target = this.#clock.seek(seconds);
     this.#command("seekTo", target, true);
     this.#events.onTime(target);
   }
@@ -106,15 +108,12 @@ export class Embed implements Engine {
   }
 
   setRate(rate: number) {
-    this.#report(this.position);
-    this.#rate = rate;
+    this.#clock.setRate(rate);
     this.#command("setPlaybackRate", rate);
   }
 
-  // YouTube sets the embed's level itself.
-  setGain() {}
-
   dispose() {
+    this.#disposed = true;
     removeEventListener("message", this.#listen);
     clearInterval(this.#hello);
     clearInterval(this.#tick);
@@ -122,26 +121,43 @@ export class Embed implements Engine {
     this.#frame.remove();
   }
 
-  #seekOnReady(seconds: number) {
-    // `start` takes whole seconds only.
-    if (seconds % 1 !== 0) this.#command("seekTo", seconds, true);
+  /** Fails an embed that does not answer, or that answered and does not play while asked to. */
+  #watch() {
+    clearTimeout(this.#deadline);
+    if (this.#ready && (this.#started || !this.#playing)) return;
+    this.#deadline = setTimeout(
+      () => this.#fail(),
+      this.#ready ? PLAYS_WITHIN_MS : READY_WITHIN_MS,
+    );
   }
 
   #want(playing: boolean) {
     if (this.#playing === playing) return;
     this.#playing = playing;
     this.#events.onPlaying(playing);
+    this.#move();
+    if (this.#ready) this.#watch();
     this.#run();
+  }
+
+  /** A state the embed reports. An end reported before a seek caught up is stale. */
+  #onState(state: number) {
+    this.#state = state;
+    this.#move();
+    if (state === State.playing && !this.#started) {
+      this.#started = true;
+      this.#watch();
+    }
+    if (state === State.ended && !this.#clock.settling) this.#end();
+  }
+
+  #move() {
+    this.#clock.setMoving(this.#state === State.playing && this.#playing);
   }
 
   #run() {
     clearInterval(this.#tick);
     if (this.#playing) this.#tick = setInterval(() => this.#events.onTime(this.position), TICK_MS);
-  }
-
-  #report(seconds: number) {
-    this.#reported = seconds;
-    this.#reportedAt = performance.now();
   }
 
   #command(func: string, ...args: unknown[]) {
@@ -160,8 +176,8 @@ export class Embed implements Engine {
   }
 
   #fail() {
+    if (this.#disposed) return;
     this.dispose();
-    this.#want(false);
     this.#events.onError();
   }
 
@@ -174,11 +190,11 @@ export class Embed implements Engine {
         if (this.#ready) return;
         this.#ready = true;
         clearInterval(this.#hello);
-        clearTimeout(this.#deadline);
         const waiting = this.#waiting;
         this.#waiting = [];
         for (const { func, args } of waiting) this.#post({ event: "command", func, args });
         if (!this.#playing) this.#post({ event: "command", func: "pauseVideo", args: [] });
+        this.#watch();
         this.#run();
         return;
       }
@@ -186,25 +202,22 @@ export class Embed implements Engine {
         this.#fail();
         return;
       case "onStateChange":
-        if (typeof message.info === "number") this.#state = message.info;
-        if (message.info === State.ended) this.#end();
+        if (typeof message.info === "number") this.#onState(message.info);
         return;
       case "infoDelivery":
       case "initialDelivery": {
         const info = message.info;
         if (!info || typeof info !== "object") return;
-        if ("duration" in info && typeof info.duration === "number" && info.duration > 0) {
-          if (info.duration !== this.#length) this.#events.onLength(info.duration);
-          this.#length = info.duration;
+        if ("duration" in info && typeof info.duration === "number") {
+          if (this.#clock.setLength(info.duration)) this.#events.onLength(info.duration);
         }
-        if ("playerState" in info && typeof info.playerState === "number") {
-          this.#state = info.playerState;
-          if (info.playerState === State.ended) this.#end();
-        }
+        // Before the state, so a report that catches up with a seek lets its end through.
         if ("currentTime" in info && typeof info.currentTime === "number") {
-          this.#report(info.currentTime);
-          if (!this.#playing) this.#events.onTime(info.currentTime);
+          if (this.#clock.report(info.currentTime) && !this.#playing)
+            this.#events.onTime(info.currentTime);
         }
+        if ("playerState" in info && typeof info.playerState === "number")
+          this.#onState(info.playerState);
         return;
       }
     }

@@ -73,12 +73,7 @@ impl Stream {
         let archive = lock(&library.archive);
         let catalog = archive.catalog();
         let entry = catalog.items.get(&item)?;
-        let video = entry
-            .record
-            .source()
-            .filter(|source| source.provider == Provider::Youtube)?
-            .id
-            .clone();
+        let video = entry.record.youtube_source()?.id.clone();
         let youtube = catalog
             .channels
             .get(&entry.owner)

@@ -24,10 +24,7 @@ fn target(
         if record.live == Some(Live::Provisional) {
             return Err("broadcast has not settled".into());
         }
-        let source = record
-            .source()
-            .filter(|s| s.provider == Provider::Youtube)
-            .ok_or("missing video")?;
+        let source = record.youtube_source().ok_or("missing video")?;
         Ok(AudioInput::Remote {
             video: source.id.clone(),
             duration: record.duration,
@@ -88,7 +85,7 @@ pub async fn singing_inputs(
                     .map_err(error)?,
             });
         }
-        if let Some(source) = record.source().filter(|s| s.provider == Provider::Youtube) {
+        if let Some(source) = record.youtube_source() {
             let input = AudioInput::Remote {
                 video: source.id.clone(),
                 duration: record.duration,

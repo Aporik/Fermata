@@ -1,6 +1,5 @@
 import { createSignal } from "solid-js";
-import type { ItemId, On, Song } from "../desktop/bindings";
-import { rowKey, type Track } from "../player/tracks";
+import type { ItemId } from "../desktop/bindings";
 
 type Repeat = "off" | "all" | "one";
 
@@ -10,8 +9,8 @@ type Repeat = "off" | "all" | "one";
  */
 export interface Entry {
   item: ItemId;
-  /** The clock `key` was read on. Unset reads the item's own where it has media, else online. */
-  on?: On;
+  /** Plays the online video even where the item has media, as Watch did when it was queued. */
+  online: boolean;
   /** `trackKey` of its track. */
   key: string;
   /** As queued, until it plays. */
@@ -36,19 +35,6 @@ export interface Queue {
   turn: number;
   /** The entry at `at` failed and nothing after it can play. */
   stopped: boolean;
-}
-
-/** A track's identity in its item and clock: its row, else the singing it plays. */
-export function trackKey(track: Pick<Track, "row" | "audio" | "start">): string {
-  if (track.row) return rowKey(track.row);
-  const start = track.audio?.start ?? track.start;
-  return `audio:${track.audio?.version ?? "remote"}:${Math.round(start * 1000)}`;
-}
-
-/** The artists of a row's songs, or `null` when none is known. */
-export function artistsOf(songs: Song[]): string | null {
-  const names = [...new Set(songs.flatMap((song) => (song.artist ? [song.artist] : [])))];
-  return names.length > 0 ? names.join(", ") : null;
 }
 
 /** The queue as it stands, which writes replace whole. Reads lag writes, so this leads. */
@@ -151,19 +137,21 @@ export function finished() {
 }
 
 /**
- * The entry `index` could not play. Moves on from it when it is the playing one. Returns the
- * entry the first time only.
+ * The entry `index` could not play. Moves on from it when it is the playing one, as when the
+ * person picked it again after it failed. Returns the entry the first time only.
  */
 export function failed(index: number): Entry | undefined {
-  if (!current || current.failed.includes(index)) return undefined;
-  const state = { ...current, failed: [...current.failed, index] };
-  if (state.order[state.at] !== index) commit(state);
-  else {
+  if (!current) return undefined;
+  const first = !current.failed.includes(index);
+  const state = first ? { ...current, failed: [...current.failed, index] } : current;
+  if (state.order[state.at] !== index) {
+    if (first) commit(state);
+  } else {
     const at = following(state, state.at, 1, state.repeat === "all");
     if (at === undefined) commit({ ...state, stopped: true });
     else playAt(state, at);
   }
-  return state.entries[index];
+  return first ? state.entries[index] : undefined;
 }
 
 export function cycleRepeat() {

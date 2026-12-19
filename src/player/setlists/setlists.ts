@@ -76,13 +76,13 @@ export function createSetlists(options: {
   }
 
   createEffect(
-    () => ({ item: options.item(), on: options.clock().on, length: options.clock().length }),
-    ({ item, on, length }) => {
+    () => ({ item: options.item(), clock: options.clock() }),
+    ({ item, clock }) => {
       let current = true;
       latest = undefined;
       setView(undefined);
       enter("view");
-      options.source.view(item, { on, length }).then(
+      options.source.view(item, clock).then(
         (found) => {
           if (current) show(found);
         },

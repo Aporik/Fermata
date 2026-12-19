@@ -12,7 +12,7 @@ use super::{Result, Workspace};
 use crate::archive::music::{Setlist, SetlistSources};
 use crate::archive::order::{self, Dates};
 use crate::archive::{ChannelEntry, Item, ItemId, Record};
-use crate::music::{self, Catalog, RowKey, Song};
+use crate::music::{self, Catalog, On, RowKey, Song};
 
 /// Added by schema 16. Disposable: a row whose stamp differs is derived again.
 pub(super) const SCHEMA: &str = "
@@ -99,7 +99,7 @@ impl Workspace {
             let item: Item = serde_json::from_str(&found.record)?;
             let sources: Option<SetlistSources> = parse(found.sources.as_ref())?;
             let setlist: Option<Setlist> = parse(found.setlist.as_ref())?;
-            let view = music::view(&item, sources.as_ref(), setlist.as_ref(), catalog)?;
+            let view = music::view(&item, sources.as_ref(), setlist.as_ref(), catalog, On::Item)?;
             let lines: Vec<SongLine> = (view.rows.iter())
                 .filter(|row| row.visible_song())
                 .map(|row| SongLine {

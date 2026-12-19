@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use fermata_core::archive::music::{SongKind, SongLink, UserSong, UserSongId};
-use fermata_core::archive::{self, ItemId, Provider};
+use fermata_core::archive::{self, ItemId};
 use fermata_core::index::{AudioInput, Workspace};
 use fermata_core::library::{self, SongResults};
 use fermata_core::music::tracks::{self, Analyzed, Bar, Piece, Track};
@@ -100,10 +100,11 @@ pub struct SetlistView {
 }
 
 /// Saved audio results of the item, in order of trust: the representative, the other versions,
-/// then the online video at its listed length.
+/// then the online video, where its length is near `remote`.
 fn audio(
     workspace: &Workspace,
     record: &archive::Item,
+    remote: Option<f64>,
 ) -> Result<Vec<(Analyzed, music::detection::Analysis)>, String> {
     let mut versions: Vec<_> = record.versions().iter().collect();
     versions.sort_by_key(|v| record.representative().is_none_or(|r| r.id != v.id));
@@ -114,13 +115,12 @@ fn audio(
             found.push((Analyzed::Version(version.id), result.audio));
         }
     }
-    if let Some(source) = record.source().filter(|s| s.provider == Provider::Youtube) {
+    if let Some(source) = record.youtube_source() {
         let input = AudioInput::Remote {
             video: source.id.clone(),
             duration: record.duration,
         };
-        let listed = record.duration.map(f64::from);
-        if let Some(result) = workspace.audio_result(&input, listed).map_err(error)? {
+        if let Some(result) = workspace.audio_result(&input, remote).map_err(error)? {
             found.push((Analyzed::Remote, result.audio));
         }
     }
@@ -131,6 +131,7 @@ fn audio(
 fn bar(library: &Library, record: &archive::Item, folder: &Path) -> Option<Bar> {
     let mut bar = match crate::promotion::program(library, record, folder) {
         Some(program) => Bar {
+            on: On::Item,
             clock_end: program.clock_end,
             pieces: (program.pieces.iter())
                 .map(|piece| {
@@ -158,25 +159,6 @@ fn bar(library: &Library, record: &archive::Item, folder: &Path) -> Option<Bar> 
     Some(bar)
 }
 
-/// The online video's analysis, at an embed `length` seconds long.
-fn remote_audio(
-    workspace: &Workspace,
-    record: &archive::Item,
-    length: f64,
-) -> Result<Option<music::detection::Analysis>, String> {
-    let Some(source) = record.source().filter(|s| s.provider == Provider::Youtube) else {
-        return Ok(None);
-    };
-    let input = AudioInput::Remote {
-        video: source.id.clone(),
-        duration: record.duration,
-    };
-    Ok((workspace
-        .audio_result(&input, Some(length))
-        .map_err(error)?)
-    .map(|r| r.audio))
-}
-
 /// `length` is what the embed reports, which `item.json`'s duration stands in for until then.
 fn view_of(
     library: &Library,
@@ -190,7 +172,7 @@ fn view_of(
         let catalog = archive.catalog();
         let entry = (catalog.items.get(&item)).ok_or("the item is not in the Archive")?;
         let songs = db.open(&catalog.music.songs);
-        let view = music::view_on(
+        let view = music::view(
             &entry.record,
             catalog.music.sources.get(&item),
             catalog.music.setlists.get(&item),
@@ -205,25 +187,20 @@ fn view_of(
             archive.root().join(&entry.folder),
         )
     };
-    let tracks = match on {
-        On::Item => match bar(library, &record, &folder) {
-            Some(bar) => {
-                let audio = audio(&lock(&library.workspace), &record)?;
-                tracks::tracks(&record, &view.rows, &audio, &bar, &songs.layers()).map_err(error)?
-            }
-            None => Vec::new(),
-        },
+    let listed = record.duration.map(f64::from);
+    let (bar, remote) = match on {
+        On::Item => (bar(library, &record, &folder), listed),
         On::Remote => {
-            // Without a known length the rows still place, and no analysis can match.
-            let known = (length.or(record.duration.map(f64::from))).filter(|l| *l > 0.0);
-            let audio = match known {
-                Some(length) => remote_audio(&lock(&library.workspace), &record, length)?,
-                None => None,
-            };
-            let length = known.unwrap_or(f64::INFINITY);
-            tracks::remote_tracks(&record, &view.rows, audio.as_ref(), length, &songs.layers())
-                .map_err(error)?
+            let known = length.or(listed).filter(|l| *l > 0.0);
+            (Some(Bar::online(known)), known)
         }
+    };
+    let tracks = match bar {
+        Some(bar) => {
+            let audio = audio(&lock(&library.workspace), &record, remote)?;
+            tracks::tracks(&record, &view.rows, &audio, &bar, &songs.layers()).map_err(error)?
+        }
+        None => Vec::new(),
     };
     // The marks are a nicety. A failed refresh leaves them out.
     let firsts = refresh(&mut lock(&library.workspace), &songs)
@@ -265,7 +242,7 @@ fn edit(
             return Err(CHANGED.into());
         }
         let songs = db.open(&catalog.music.songs);
-        let draft = music::apply_on(
+        let draft = music::apply(
             &entry.record,
             catalog.music.sources.get(&item),
             setlist,

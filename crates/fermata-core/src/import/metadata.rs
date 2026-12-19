@@ -12,7 +12,7 @@ use serde_json::Value;
 use std::{fs, path::Path};
 
 use super::tool::Probe;
-use crate::archive::{Item, Provider, Published};
+use crate::archive::{Item, Published};
 
 /// What one source says about an item. Every field is optional.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -56,10 +56,7 @@ impl Fields {
             published: item.published.clone(),
             duration: item.duration,
             thumbnail: None,
-            video: item
-                .source()
-                .filter(|source| source.provider == Provider::Youtube)
-                .map(|source| source.id.clone()),
+            video: item.youtube_source().map(|source| source.id.clone()),
             channel: None,
             channel_name: None,
         }

@@ -23,8 +23,8 @@ export interface Engine {
   /** `volume` from 0 to 1. */
   setVolume(volume: number, muted: boolean): void;
   setRate(rate: number): void;
-  /** What turns a loud item down, at most 1. */
-  setGain(gain: number): void;
+  /** What turns a loud item down, at most 1. Online players set their own level. */
+  setGain?(gain: number): void;
   dispose(): void;
 }
 

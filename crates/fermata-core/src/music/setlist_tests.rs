@@ -141,7 +141,7 @@ fn a_pinned_comment_beats_a_longer_one_and_lines_sort_dim_and_place() {
         },
     ];
     let sources = sources(&item, &all);
-    let view = view(&item, Some(&sources), None, &db).unwrap();
+    let view = view(&item, Some(&sources), None, &db, On::Item).unwrap();
     assert_eq!(view.shown, Some(Choice::Snapshot(hash(&all[1]))));
     assert_eq!(view.candidates[0].choice, Choice::Snapshot(hash(&all[1])));
     assert!(view.singing);
@@ -178,7 +178,7 @@ fn a_saved_vod_places_remote_times_on_the_item_clock() {
         observed: 0,
     }];
     let sources = sources(&item, &all);
-    let view = view(&item, Some(&sources), None, &db).unwrap();
+    let view = view(&item, Some(&sources), None, &db, On::Item).unwrap();
     assert_eq!(view.rows[0].start.unwrap().at, Some(40.0));
     assert_eq!(view.candidates[0].label, Label::Chapters);
     let times: Vec<_> = (view.candidates[0].times.iter())
@@ -244,7 +244,9 @@ fn corrections_override_lines_and_survive_a_changed_source() {
             Change {
                 non_song: Some(false),
                 links: Some(
-                    view(&item, Some(&sources), None, &db).unwrap().rows[0]
+                    view(&item, Some(&sources), None, &db, On::Item)
+                        .unwrap()
+                        .rows[0]
                         .links
                         .clone(),
                 ),
@@ -259,11 +261,12 @@ fn corrections_override_lines_and_survive_a_changed_source() {
             Some(&setlist),
             &db,
             Edit::Change { row, change },
+            On::Item,
         )
         .unwrap();
     }
     assert_eq!(setlist.corrections.len(), 2);
-    let shown = view(&item, Some(&sources), Some(&setlist), &db).unwrap();
+    let shown = view(&item, Some(&sources), Some(&setlist), &db, On::Item).unwrap();
     assert_eq!(shown.rows[1].songs.len(), 2);
     assert_eq!(shown.rows[1].song_keys().len(), 2);
     assert!(shown.rows[2].removed);
@@ -273,11 +276,11 @@ fn corrections_override_lines_and_survive_a_changed_source() {
     // The comment changes upstream. The corrected text stays shown beside the new one.
     let changed = comment("c1", "0:10 Sora / Kumo\n3:00 Ame / Kumo");
     let both = self::sources(&item, &[first.clone(), changed.clone()]);
-    let after = view(&item, Some(&both), Some(&setlist), &db).unwrap();
+    let after = view(&item, Some(&both), Some(&setlist), &db, On::Item).unwrap();
     assert_eq!(after.shown, Some(Choice::Snapshot(hash(&first))));
     assert_eq!(after.candidates.len(), 2);
     assert_eq!(after.candidates[0].source, after.candidates[1].source);
-    let plain = view(&item, Some(&both), None, &db).unwrap();
+    let plain = view(&item, Some(&both), None, &db, On::Item).unwrap();
     assert_eq!(plain.shown, Some(Choice::Snapshot(hash(&changed))));
 }
 
@@ -302,6 +305,7 @@ fn adding_to_a_collected_list_copies_it_and_done_drops_an_empty_authored_list() 
                 ..Change::default()
             },
         },
+        On::Item,
     )
     .unwrap();
     let new = NewRow {
@@ -320,9 +324,10 @@ fn adding_to_a_collected_list_copies_it_and_done_drops_an_empty_authored_list() 
             from: Some(Choice::Snapshot(hash(&source))),
             row: new.clone(),
         },
+        On::Item,
     )
     .unwrap();
-    let shown = view(&item, Some(&sources), Some(&added), &db).unwrap();
+    let shown = view(&item, Some(&sources), Some(&added), &db, On::Item).unwrap();
     assert!(matches!(shown.shown, Some(Choice::Authored(_))));
     assert_eq!(shown.candidates.len(), 2);
     assert_eq!(
@@ -354,13 +359,22 @@ fn adding_to_a_collected_list_copies_it_and_done_drops_an_empty_authored_list() 
                     ..Change::default()
                 },
             },
+            On::Item,
         )
         .unwrap();
     }
-    let empty = view(&item, Some(&sources), Some(&setlist), &db).unwrap();
+    let empty = view(&item, Some(&sources), Some(&setlist), &db, On::Item).unwrap();
     assert!(matches!(empty.shown, Some(Choice::Authored(_))));
     assert!(empty.rows.is_empty());
-    let done = apply(&item, Some(&sources), Some(&setlist), &db, Edit::Done).unwrap();
+    let done = apply(
+        &item,
+        Some(&sources),
+        Some(&setlist),
+        &db,
+        Edit::Done,
+        On::Item,
+    )
+    .unwrap();
     assert!(done.authored.is_empty());
 
     // Writing from nothing starts a list of one row.
@@ -373,9 +387,10 @@ fn adding_to_a_collected_list_copies_it_and_done_drops_an_empty_authored_list() 
             from: None,
             row: new,
         },
+        On::Item,
     )
     .unwrap();
-    let shown = view(&item, None, Some(&written), &db).unwrap();
+    let shown = view(&item, None, Some(&written), &db, On::Item).unwrap();
     assert_eq!(titles(&shown), [("Hoshi".into(), false, true)]);
 
     // A start moved past a copied end drops the end.
@@ -396,6 +411,7 @@ fn adding_to_a_collected_list_copies_it_and_done_drops_an_empty_authored_list() 
                 ..Change::default()
             },
         },
+        On::Item,
     )
     .unwrap();
     assert_eq!(moved.authored[0].rows[0].end, None);
@@ -408,13 +424,22 @@ fn an_edit_aimed_at_a_replaced_or_deleted_text_reports_a_change() {
     let old = comment("c1", PINNED);
     let new = comment("c1", LONG);
     let both = sources(&item, &[old.clone(), new.clone()]);
-    let choose = |choice| apply(&item, Some(&both), None, &db, Edit::Delete { choice });
+    let choose = |choice| {
+        apply(
+            &item,
+            Some(&both),
+            None,
+            &db,
+            Edit::Delete { choice },
+            On::Item,
+        )
+    };
     assert!(matches!(
         choose(Choice::Snapshot(hash(&old))),
         Err(EditError::Changed)
     ));
     let deleted = choose(Choice::Snapshot(hash(&new))).unwrap();
-    let view = view(&item, Some(&both), Some(&deleted), &db).unwrap();
+    let view = view(&item, Some(&both), Some(&deleted), &db, On::Item).unwrap();
     assert!(view.candidates.is_empty());
     assert_eq!(view.shown, None);
 }
@@ -461,7 +486,7 @@ fn an_online_player_places_and_writes_times_on_the_online_video() {
     let item = item(true);
     let source = comment("c1", PINNED);
     let sources = sources(&item, std::slice::from_ref(&source));
-    let shown = view_on(&item, Some(&sources), None, &db, On::Remote).unwrap();
+    let shown = view(&item, Some(&sources), None, &db, On::Remote).unwrap();
     assert_eq!(shown.rows[0].start.unwrap().at, Some(10.0));
     assert_eq!(shown.candidates[0].times[0].at, Some(10.0));
     // A time set while the embed plays stays on the online video, which the VOD then places.
@@ -469,7 +494,7 @@ fn an_online_player_places_and_writes_times_on_the_online_video() {
         snapshot: hash(&source),
         line: 2,
     };
-    let corrected = apply_on(
+    let corrected = apply(
         &item,
         Some(&sources),
         None,
@@ -491,11 +516,11 @@ fn an_online_player_places_and_writes_times_on_the_online_video() {
             seconds: 200.0,
         })
     );
-    let local = view(&item, Some(&sources), Some(&corrected), &db).unwrap();
+    let local = view(&item, Some(&sources), Some(&corrected), &db, On::Item).unwrap();
     assert_eq!(local.rows[1].start.unwrap().at, Some(230.0));
     // A copy from the online player keeps its times there, and an item-clock time reaches the
     // online video through the VOD's map.
-    let added = apply_on(
+    let added = apply(
         &item,
         Some(&sources),
         Some(&corrected),
@@ -518,17 +543,18 @@ fn an_online_player_places_and_writes_times_on_the_online_video() {
         rows.iter()
             .all(|row| row.start.unwrap().clock == Timebase::RemoteVod)
     );
-    let shown = view_on(&item, Some(&sources), Some(&added), &db, On::Remote).unwrap();
+    let shown = view(&item, Some(&sources), Some(&added), &db, On::Remote).unwrap();
     let starts: Vec<_> = shown.rows.iter().map(|r| r.start.unwrap().at).collect();
     assert_eq!(starts, [Some(10.0), Some(200.0), Some(360.0), Some(500.0)]);
     assert_eq!(
-        place_on(
+        place(
             &item,
             SetlistTime {
                 clock: Timebase::Item,
                 seconds: 530.0
             },
-            On::Remote
+            On::Remote,
+            false
         ),
         Some(500.0)
     );

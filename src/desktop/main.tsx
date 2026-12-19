@@ -10,6 +10,7 @@ import type { LiveSource } from "../live/source";
 import { FirstRun } from "../onboarding/first-run";
 import type { ArchiveSource } from "../onboarding/source";
 import type { OrganizeSource } from "../organize/source";
+import { lengthOf } from "../player/setlists/source";
 import type { YtDlpSource } from "../settings/source";
 import { ConfirmDialog } from "../ui/components/dialog";
 import { ToastHost } from "../ui/components/toast";
@@ -79,9 +80,9 @@ const channels: ChannelsSource = {
       lines: commands.itemChatLines,
     },
     setlists: {
-      view: (item, clock) => commands.itemSetlist(item, clock.on, clock.length),
+      view: (item, clock) => commands.itemSetlist(item, clock.on, lengthOf(clock)),
       edit: (item, revision, edit, clock) =>
-        commands.editSetlist(item, revision, edit, clock.on, clock.length),
+        commands.editSetlist(item, revision, edit, clock.on, lengthOf(clock)),
       suggest: commands.suggestSongs,
       createSong: commands.createSong,
     },

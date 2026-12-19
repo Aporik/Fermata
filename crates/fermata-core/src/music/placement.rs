@@ -1,0 +1,84 @@
+//! Where setlist times land on the clock a player plays: the item's clock, or the online video's
+//! own seconds.
+
+use serde::Deserialize;
+
+use crate::archive::music::{SetlistTime, Timebase};
+use crate::archive::{Clock, Item, Origin, Version};
+
+/// The clock a player plays, on which a view places times and the person's edits write them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum On {
+    /// The item's clock, as the local player plays it.
+    #[default]
+    Item,
+    /// The online video's own seconds, as an embed plays it.
+    Remote,
+}
+
+impl On {
+    /// The clock the person's edits write times on.
+    pub(super) fn timebase(self) -> Timebase {
+        match self {
+            Self::Item => Timebase::Item,
+            Self::Remote => Timebase::RemoteVod,
+        }
+    }
+}
+
+/// Seconds on `on` at `time`, where measured maps place it. Times reach the online video through
+/// the item's clock and the map of the video's saved copy, which keeps the video's own seconds.
+/// A time before the item's start places at its start. A written `end` is exclusive, so it maps
+/// through the span it closes, which at a cut differs from the next one's start.
+pub fn place(item: &Item, time: SetlistTime, on: On, end: bool) -> Option<f64> {
+    let remote = || remote_version(item);
+    let on_item = match time.clock {
+        Timebase::RemoteVod if on == On::Remote => return Some(time.seconds),
+        Timebase::Version(id) if on == On::Remote && remote().is_some_and(|v| v.id == id) => {
+            return Some(time.seconds);
+        }
+        Timebase::Item => time.seconds,
+        Timebase::Version(id) => {
+            let version = item.versions().iter().find(|v| v.id == id)?;
+            to_item(item.clock_map(version), time.seconds, end)?.max(0.0)
+        }
+        Timebase::RemoteVod => to_item(item.clock_map(remote()?), time.seconds, end)?.max(0.0),
+    };
+    match on {
+        On::Item => Some(on_item),
+        On::Remote => to_version(item.clock_map(remote()?), on_item, end),
+    }
+}
+
+/// The saved copy of the item's online video, whose seconds are the online video's: a live item's
+/// VOD, else a download.
+pub fn remote_version(item: &Item) -> Option<&Version> {
+    let origin = if item.live.is_some() {
+        Origin::Vod
+    } else {
+        Origin::Download
+    };
+    item.versions().iter().find(|v| v.origin == origin)
+}
+
+/// Seconds on the item's clock at `seconds` into a version `clock` places.
+fn to_item(clock: Clock, seconds: f64, end: bool) -> Option<f64> {
+    match clock {
+        Clock::Mapped(map) if end => (map.iter().filter(|span| !span.estimated))
+            .find(|span| span.at < seconds && seconds <= span.at + span.length)
+            .map(|span| span.broadcast + seconds - span.at),
+        clock => clock.to_item(seconds),
+    }
+}
+
+/// Seconds into a version `clock` places at `seconds` on the item's clock.
+fn to_version(clock: Clock, seconds: f64, end: bool) -> Option<f64> {
+    match clock {
+        Clock::Mapped(map) if end => (map.iter().filter(|span| !span.estimated))
+            .find(|span| span.broadcast < seconds && seconds <= span.broadcast + span.length)
+            .map(|span| span.at + seconds - span.broadcast),
+        clock => clock.to_version(seconds),
+    }
+}
