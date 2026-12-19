@@ -31,7 +31,7 @@ export interface Queue {
   at: number;
   repeat: Repeat;
   shuffled: boolean;
-  /** Entries that could not play, which play order skips from then on. */
+  /** Entries that could not play, which this queue never plays again. */
   failed: number[];
   /** A new value plays the entry at `at` from its start, even when it is the same one. */
   turn: number;
@@ -100,9 +100,10 @@ export function go(step: 1 | -1) {
   if (at !== undefined) playAt(current, at);
 }
 
-/** Plays the entry at `at` in play order. */
+/** Plays the entry at `at` in play order, unless it failed. */
 export function playPlace(at: number) {
-  if (current && current.order[at] !== undefined) playAt(current, at);
+  const index = current?.order[at];
+  if (current && index !== undefined && !current.failed.includes(index)) playAt(current, at);
 }
 
 /** Where the first entry of the video before or after the playing one is. */
@@ -133,14 +134,15 @@ export function goVideo(step: 1 | -1) {
 /** The playing entry reached its end. */
 export function finished() {
   if (!current) return;
-  if (current.repeat === "one") return playAt(current, current.at);
+  if (current.repeat === "one" && !current.failed.includes(current.order[current.at]))
+    return playAt(current, current.at);
   const at = following(current, current.at, 1, current.repeat === "all");
   if (at !== undefined) playAt(current, at);
 }
 
 /**
- * The entry `index` could not play. Moves on from it when it is the playing one, as when the
- * person picked it again after it failed. Returns the entry the first time only.
+ * The entry `index` could not play. Moves on from it when it is the playing one. Returns the entry
+ * the first time only.
  */
 export function failed(index: number): Entry | undefined {
   if (!current) return undefined;

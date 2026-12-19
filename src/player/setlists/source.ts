@@ -13,20 +13,19 @@ export type SongLink = SongLink_Serialize;
 export const CHANGED = "changed";
 
 /**
- * The clock the player plays. Online it carries the length the player reported where that
- * differs from the listed one, and online tracks end there.
+ * The clock the player plays. Online it carries the length the player reported once known, which
+ * online tracks end within and remote analysis must match.
  */
 export type Clock = { on: "item" } | { on: "remote"; length: number | null };
 
 export const ITEM_CLOCK: Clock = { on: "item" };
 
 /**
- * The online video's clock, given the `listed` length and the one its player reported, 0 until
- * known. Watch and song mode both place online tracks by it, so they find the same ones.
+ * The online video's clock, given the length its player reported, 0 until known. Watch and song
+ * mode both place online tracks by it, so they find the same ones.
  */
-export function remoteClock(listed: number | null, heard: number): Clock {
-  const differs = heard > 0 && (listed === null || Math.abs(heard - listed) > 1);
-  return { on: "remote", length: differs ? heard : null };
+export function remoteClock(heard: number): Clock {
+  return { on: "remote", length: heard > 0 ? heard : null };
 }
 
 /** The reported length a clock carries, for the desktop commands. */
