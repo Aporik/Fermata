@@ -208,10 +208,11 @@ fn a_limited_save_shows_the_backoff_end_only_while_waiting() {
     let job = queue.job(item(3));
     let retry =
         |now| RetryTimes::new(now, &queue.account, &queue.anonymous, &queue.signed_in).next(&job);
-    assert_eq!(job.at, Some(start()));
-    assert_eq!(retry(start()), Some(queue.now));
-    assert_eq!(retry(queue.now), None);
-    assert_eq!(retry(queue.now + hours(1)), None);
+    let backoff_end = start() + SignedDuration::from_mins(15);
+    assert_eq!((job.state, job.at), (State::Waiting, Some(start())));
+    assert_eq!(retry(start()), Some(backoff_end));
+    assert_eq!(retry(backoff_end), None);
+    assert_eq!(retry(backoff_end + hours(1)), None);
 }
 
 #[test]
