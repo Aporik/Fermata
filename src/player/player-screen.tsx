@@ -232,8 +232,7 @@ export function PlayerScreen(props: {
     (): Clock => {
       const found = playback();
       if (found?.on !== "remote") return ITEM_CLOCK;
-      const heard = duration() || heardLength(found.media.online.video);
-      return remoteClock(playable().duration, heard);
+      return remoteClock(duration() || heardLength(found.media.online.video));
     },
     { equals: sameClock },
   );

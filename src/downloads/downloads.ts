@@ -11,8 +11,51 @@ export function createDownloads(options: {
   onError: (error: unknown) => void;
 }) {
   const [states, setStates] = createStore<Record<ItemId, DownloadStatusDto>>({});
+  const timers = new Map<ItemId, number>();
+  let pending: Promise<DownloadEventDto[]> | undefined;
+  async function recheck(item: ItemId, timer: number) {
+    // Several saves may share a deadline that another request has since extended.
+    pending ??= options
+      .source()
+      .running()
+      .finally(() => {
+        pending = undefined;
+      });
+    const running = await pending;
+    if (timers.get(item) !== timer) return;
+    timers.delete(item);
+    const event = running.find((entry) => entry.item === item);
+    if (event?.status.state === "retrying" && event.status.at) receive(event);
+  }
+  function clearRetry(item: ItemId) {
+    const timer = timers.get(item);
+    if (timer === undefined) return;
+    window.clearTimeout(timer);
+    timers.delete(item);
+  }
   function receive(event: DownloadEventDto) {
     const { item, status } = event;
+    clearRetry(item);
+    // Another save can keep the runner busy past this retry's deadline.
+    if (status.state === "retrying" && status.at) {
+      const at = Date.parse(status.at);
+      function expire() {
+        const remaining = at - Date.now();
+        if (remaining > 0) {
+          // A scheduled broadcast can be farther away than a browser timeout allows.
+          timers.set(item, window.setTimeout(expire, Math.min(remaining, 2_147_483_647)));
+          return;
+        }
+        const timer = timers.get(item);
+        if (timer === undefined) return;
+        setStates((draft) => {
+          const current = draft[item];
+          if (current?.state === "retrying") current.at = null;
+        });
+        void recheck(item, timer).catch(options.onError);
+      }
+      if (at > Date.now()) expire();
+    }
     setStates((draft) => {
       if (status.state === "done" || status.state === "cancelled") delete draft[item];
       else draft[item] = status;
@@ -35,6 +78,7 @@ export function createDownloads(options: {
     void follow().catch(options.onError);
     return () => {
       disposed = true;
+      for (const item of timers.keys()) clearRetry(item);
     };
   });
   function start(item: ItemId, run: (source: DownloadsSource) => Promise<void>) {
@@ -57,6 +101,7 @@ export function createDownloads(options: {
     },
     /** Drops the state of a save that became a recording, which reports on its own. */
     forget(item: ItemId) {
+      clearRetry(item);
       setStates((draft) => {
         delete draft[item];
       });

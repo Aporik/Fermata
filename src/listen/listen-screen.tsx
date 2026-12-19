@@ -1,15 +1,10 @@
 import { toast } from "@ui-sdk/solid/toast";
 import { createEffect, createMemo, createSignal, Errored, For, Loading, Show } from "solid-js";
-import type { Playable } from "../desktop/bindings";
 import { exportTo } from "../player/clips/export";
 import { SongExportDialog, type Performance } from "../player/clips/song-export";
-import { heardLength } from "../player/online/heard";
-import { playbackOf, type Playback } from "../player/playback";
 import { Player, type PlayerControls, type Step } from "../player/player";
-import type { Row } from "../player/setlists/setlists";
-import { ITEM_CLOCK, remoteClock } from "../player/setlists/source";
 import type { PlayerSource } from "../player/source";
-import { artistsOf, rowKey, trackKey, tracksOf, type Track } from "../player/tracks";
+import { artistsOf } from "../player/tracks";
 import { Alert } from "../ui/components/alert";
 import { Avatar } from "../ui/components/avatar";
 import { Button, IconButton } from "../ui/components/button";
@@ -33,9 +28,9 @@ import {
   queue,
   toggleShuffle,
   videoNeighbor,
-  type Entry,
   type Queue,
 } from "./queue";
+import { find, type Found, type Play } from "./find";
 import styles from "./listen-screen.module.css";
 
 /** From this far into a song, Previous restarts it. */
@@ -46,19 +41,6 @@ const repeats = {
   all: { label: "전체 반복", icon: "repeat" },
   one: { label: "한 곡 반복", icon: "repeatOne" },
 } as const;
-
-/** One play of an entry, as found when it started. Later edits leave it as it is. */
-interface Found {
-  entry: Entry;
-  index: number;
-  turn: number;
-  playable: Playable;
-  playback: Exclude<Playback, { on: "outside" }>;
-  track: Track;
-  row: Row | undefined;
-}
-
-type Play = Found | { index: number; turn: number; failed: true };
 
 /** Song mode: the queue's songs one after another, each only for its own stretch. */
 export function ListenScreen(props: { source: PlayerSource }) {
@@ -260,33 +242,6 @@ function Listening(props: { state: Queue; source: PlayerSource }) {
   );
 }
 
-/** Reads what an entry plays now. Fails when nothing found plays it. */
-async function find(
-  source: PlayerSource,
-  entry: Entry,
-  index: number,
-  turn: number,
-): Promise<Play> {
-  const fail: Play = { index, turn, failed: true };
-  const playable = await source.playable(entry.item);
-  const of = (online: boolean) => playbackOf({ item: entry.item, playable, source, online });
-  // Song mode cannot hand a file to the default player, so such an item plays online.
-  let playback = of(entry.online);
-  if (playback?.on === "outside") playback = of(true);
-  if (!playback || playback.on === "outside") return fail;
-  const clock =
-    playback.on === "item"
-      ? ITEM_CLOCK
-      : remoteClock(playable.duration, heardLength(playback.media.online.video));
-  const view = await source.setlists.view(entry.item, clock);
-  const track = tracksOf(view.tracks).find((candidate) => trackKey(candidate) === entry.key);
-  if (!track) return fail;
-  const row = track.row
-    ? view.rows.find((candidate) => rowKey(candidate.key) === entry.key)
-    : undefined;
-  return { entry, index, turn, playable, playback, track, row };
-}
-
 function Song(props: {
   found: Found;
   steps: { previous: Step; next: Step };
@@ -406,7 +361,7 @@ function QueueList(props: { state: Queue }) {
                 </span>
               }
               image={props.state.entries[index].image}
-              onOpen={() => playPlace(place())}
+              onOpen={props.state.failed.includes(index) ? undefined : () => playPlace(place())}
               menu={
                 props.state.entries[index].songs.length > 0
                   ? () => <SongPageItems songs={props.state.entries[index].songs} />

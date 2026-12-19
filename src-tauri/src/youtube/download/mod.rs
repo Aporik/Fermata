@@ -82,7 +82,12 @@ pub struct DownloadEventDto {
 pub enum DownloadStatusDto {
     /// Waits for its turn.
     Queued,
-    /// Failed, and runs again at `at` (RFC 3339), or when the account changes if `at` is null.
+    /// Waits for the account to change.
+    Blocked {
+        reason: FailureReason,
+        detail: String,
+    },
+    /// Failed and waiting to retry. Only future retries have a time (RFC 3339).
     Retrying {
         reason: FailureReason,
         detail: String,
@@ -211,6 +216,9 @@ pub struct Downloads {
     listeners: Mutex<Vec<Events<DownloadEventDto>>>,
     /// Ends the recording that a cancelled media save turned into.
     recorder: Arc<Recorder>,
+    account: Arc<Account>,
+    signed_in: Arc<SignedIn>,
+    anonymous: Arc<Mutex<Backoff>>,
 }
 
 #[derive(Default)]
@@ -233,13 +241,30 @@ impl Downloads {
     }
 
     #[cfg_attr(test, expect(dead_code, reason = "only the app calls it"))]
-    pub fn new(recorder: Arc<Recorder>) -> Self {
+    pub fn new(
+        recorder: Arc<Recorder>,
+        account: Arc<Account>,
+        signed_in: Arc<SignedIn>,
+        anonymous: Arc<Mutex<Backoff>>,
+    ) -> Self {
         Self {
             writing: AtomicBool::default(),
             slot: Mutex::default(),
             listeners: Mutex::default(),
             recorder,
+            account,
+            signed_in,
+            anonymous,
         }
+    }
+
+    fn retry_times(&self) -> queue::RetryTimes {
+        queue::RetryTimes::new(
+            Timestamp::now(),
+            self.account.as_ref(),
+            &self.anonymous,
+            self.signed_in.backoff(),
+        )
     }
 
     fn emit(&self, item: ItemId, status: DownloadStatusDto) {
@@ -258,11 +283,9 @@ impl Downloads {
         self: &Arc<Self>,
         library: &Arc<Library>,
         yt_dlp: &Arc<YtDlp>,
-        account: &Arc<Account>,
-        signed_in: &Arc<SignedIn>,
-        anonymous: &Mutex<Backoff>,
         job: &Job,
     ) -> Option<(Outcome, Attempt)> {
+        let (account, signed_in, anonymous) = (&self.account, &self.signed_in, &self.anonymous);
         let item = job.item;
         let visible = !matches!(job.purpose, Purpose::Attachments | Purpose::Promote);
         let cancel = Cancel::default();
@@ -525,7 +548,7 @@ impl Downloads {
         } else {
             job
         };
-        if let Some(status) = job_status(&job) {
+        if let Some(status) = job_status(&job, &self.retry_times()) {
             self.emit(job.item, status);
         }
     }
@@ -620,16 +643,20 @@ fn outdated(status: &Status) -> bool {
 }
 
 /// The state a window shows for `job`. `None` for a job that is running, whose own reports win.
-fn job_status(job: &Job) -> Option<DownloadStatusDto> {
+fn job_status(job: &Job, retries: &queue::RetryTimes) -> Option<DownloadStatusDto> {
     let reason = || job.reason.unwrap_or(FailureReason::Transient);
     let detail = || job.detail.clone().unwrap_or_default();
     Some(match job.state {
         JobState::Running => return None,
         JobState::Waiting if job.failure.is_none() => DownloadStatusDto::Queued,
-        JobState::Waiting | JobState::Blocked => DownloadStatusDto::Retrying {
+        JobState::Blocked => DownloadStatusDto::Blocked {
             reason: reason(),
             detail: detail(),
-            at: job.at.map(|at| at.to_string()),
+        },
+        JobState::Waiting => DownloadStatusDto::Retrying {
+            reason: reason(),
+            detail: detail(),
+            at: retries.next(job).map(|at| at.to_string()),
         },
         JobState::Done => DownloadStatusDto::Done,
         JobState::Cancelled => DownloadStatusDto::Cancelled,
@@ -806,6 +833,7 @@ pub async fn running_saves(
     tauri::async_runtime::spawn_blocking(move || {
         let jobs =
             queue::open_jobs(&lock(&library.workspace)).map_err(|error| error.to_string())?;
+        let retries = downloads.retry_times();
         let slot = lock(&downloads.slot);
         let running = slot.running.as_ref();
         Ok(jobs
@@ -814,7 +842,7 @@ pub async fn running_saves(
             .map(|job| DownloadEventDto {
                 item: job.item,
                 status: running.filter(|r| r.item == job.item).map_or_else(
-                    || job_status(job).unwrap_or(DownloadStatusDto::Preparing),
+                    || job_status(job, &retries).unwrap_or(DownloadStatusDto::Preparing),
                     |running| running.last.clone(),
                 ),
             })

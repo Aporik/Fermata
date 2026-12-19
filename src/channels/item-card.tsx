@@ -53,6 +53,8 @@ export function ItemCard(props: {
   };
   const playable = () => props.item.hasMedia && !props.item.missingMedia;
   const saveable = () => props.item.source?.provider === "youtube";
+  // An unsaved YouTube video plays online, but a stream that airs or records has nothing to play yet.
+  const online = () => saveable() && !props.item.hasMedia && !props.item.airing && !capturing();
   const duration = () =>
     props.item.durationSeconds === null ? undefined : formatClock(props.item.durationSeconds);
   return (
@@ -61,6 +63,7 @@ export function ItemCard(props: {
       image={props.thumbnailUrl(props.item)}
       badge={duration()}
       status={status()}
+      href={online() ? `#play/${props.item.id}/online` : undefined}
       onOpen={playable() ? () => props.onOpen(props.item.id) : undefined}
       menu={
         organizer || saveable() || playable()
@@ -91,13 +94,19 @@ export function ItemCard(props: {
                     )}
                   </Show>
                 </Show>
-                <Show
-                  when={props.item.hasMedia || (saveable() && !props.item.airing && !capturing())}
-                >
+                <Show when={props.item.hasMedia || online()}>
                   <SingingMenuItem item={props.item.id} title={props.item.title} />
                 </Show>
-                <Show when={saveable() && playable()}>
+                <Show when={saveable() && (playable() || online())}>
                   <MenuSeparator />
+                </Show>
+                <Show when={online()}>
+                  <MenuItem
+                    icon="play"
+                    onSelect={() => (location.hash = `play/${props.item.id}/online`)}
+                  >
+                    온라인으로 재생
+                  </MenuItem>
                 </Show>
                 <Show when={playable()}>
                   <MenuItem icon="play" onSelect={() => props.onOpen(props.item.id)}>
