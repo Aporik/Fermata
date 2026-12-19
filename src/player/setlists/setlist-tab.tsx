@@ -1,6 +1,6 @@
 import { toast } from "@ui-sdk/solid/toast";
 import { createMemo, createSignal, For, Show } from "solid-js";
-import { Button } from "../../ui/components/button";
+import { Button, IconButton } from "../../ui/components/button";
 import { Empty } from "../../ui/components/empty";
 import { Icon } from "../../ui/components/icon";
 import { SongPageItems } from "../../songs/menu-items";
@@ -40,23 +40,28 @@ export function SetlistTab(props: {
             props.setlists.rows().length > 0 || (props.setlists.view()?.candidates.length ?? 0) > 0
           }
           fallback={
-            <Empty
-              icon="music"
-              title="세트리스트가 없어요"
-              action={
-                <Button
-                  variant="primary"
-                  onClick={() => {
-                    props.setlists.write();
-                    focusNext("#setlist-add input");
-                  }}
-                >
-                  작성
-                </Button>
-              }
-            >
-              곡을 적어 두면 눌러서 바로 찾아갈 수 있어요.
-            </Empty>
+            <>
+              <Empty
+                icon="music"
+                title="세트리스트가 없어요"
+                action={
+                  <Button
+                    variant="primary"
+                    onClick={() => {
+                      props.setlists.write();
+                      focusNext("#setlist-add input");
+                    }}
+                  >
+                    작성
+                  </Button>
+                }
+              >
+                곡을 적어 두면 눌러서 바로 찾아갈 수 있어요.
+              </Empty>
+              <SidePanelActions>
+                <Refresh setlists={props.setlists} />
+              </SidePanelActions>
+            </>
           }
         >
           <Lines
@@ -133,6 +138,7 @@ function Lines(props: {
         </For>
       </Moments>
       <SidePanelActions ref={setBar}>
+        <Refresh setlists={props.setlists} />
         <SetlistSources setlists={props.setlists} playback={props.playback} anchor={bar()} />
         <Button
           id="setlist-edit"
@@ -148,6 +154,20 @@ function Lines(props: {
         </Button>
       </SidePanelActions>
     </>
+  );
+}
+
+/** Checks the sources now. Its own icon shows the check on its way. */
+function Refresh(props: { setlists: Setlists }) {
+  return (
+    <IconButton
+      icon={props.setlists.refreshing() ? "loading" : "refresh"}
+      label="세트리스트 새로고침"
+      variant="glass"
+      size="lg"
+      disabled={props.setlists.refreshing()}
+      onClick={() => void props.setlists.refresh()}
+    />
   );
 }
 

@@ -445,6 +445,27 @@ fn an_edit_aimed_at_a_replaced_or_deleted_text_reports_a_change() {
 }
 
 #[test]
+fn the_singing_tag_overrides_the_title_both_ways() {
+    let (_dir, db) = catalog();
+    let item = item(false);
+    let tag = |setlist: Option<&Setlist>, on| {
+        apply(&item, None, setlist, &db, Edit::Singing { on }, On::Item).unwrap()
+    };
+    assert!(view(&item, None, None, &db, On::Item).unwrap().singing);
+    // The title suggests the tag, so only a stored off turns it off.
+    let off = tag(None, false);
+    assert_eq!(off.singing, Some(false));
+    assert!(
+        !view(&item, None, Some(&off), &db, On::Item)
+            .unwrap()
+            .singing
+    );
+    let on = tag(Some(&off), true);
+    assert_eq!(on.singing, Some(true));
+    assert!(view(&item, None, Some(&on), &db, On::Item).unwrap().singing);
+}
+
+#[test]
 fn suggestions_match_title_prefixes_and_one_latin_letter_exactly() {
     let (_dir, db) = catalog();
     let song = UserSong::new("Sorano".into(), "Me".into(), at(0));

@@ -46,6 +46,8 @@ pub fn builder() -> Builder<tauri::Wry> {
             music::detection::set_automatic_detection,
             music::setlists::item_setlist,
             music::setlists::edit_setlist,
+            music::setlists::refresh_setlist,
+            music::setlists::setlist_check,
             music::setlists::suggest_songs,
             music::setlists::create_song,
             music::setlists::search_song_lines,

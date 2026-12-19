@@ -115,3 +115,19 @@ fn an_item_without_media_has_tracks_only_on_the_online_video() {
     let ends: Vec<_> = (unknown.tracks.iter()).map(|t| (t.start, t.end)).collect();
     assert_eq!(ends, [(10.0, 180.0), (360.0, 720.0)]);
 }
+
+#[test]
+fn a_refresh_by_hand_waits_for_the_setlist_thread() {
+    let (_dir, library, _db, item, _) = library();
+    assert_eq!(check_state(&library, item), Ok(Manual::Idle));
+    assert_eq!(refresh_check(&library, item), Ok(Manual::Waiting));
+    assert_eq!(check_state(&library, item), Ok(Manual::Waiting));
+    let check = lock(&library.workspace)
+        .setlist_check(item)
+        .unwrap()
+        .unwrap();
+    // Automation is off, and the check runs anyway.
+    assert!(check.next(false).is_some());
+    let gone: ItemId = "00000000-0000-4000-8000-000000000000".parse().unwrap();
+    assert!(refresh_check(&library, gone).is_err());
+}
