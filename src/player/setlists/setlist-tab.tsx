@@ -3,6 +3,7 @@ import { createMemo, createSignal, For, Show } from "solid-js";
 import { Button } from "../../ui/components/button";
 import { Empty } from "../../ui/components/empty";
 import { Icon } from "../../ui/components/icon";
+import { SongPageItems } from "../../songs/menu-items";
 import { MenuItem, MenuSeparator } from "../../ui/components/menu";
 import { SidePanelActions } from "../../ui/layout/side-panel";
 import { focusNext } from "./focus-next";
@@ -175,6 +176,7 @@ function SongItems(props: {
           </>
         )}
       </Show>
+      <SongPageItems songs={props.row.songs} />
       <MenuItem icon="search" onSelect={() => props.onSearch(props.row.songs[0]?.title ?? "")}>
         곡 검색
       </MenuItem>

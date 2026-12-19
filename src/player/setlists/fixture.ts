@@ -1,4 +1,5 @@
 import type { Candidate, Choice, ItemId, Song, TextTime, Track } from "../../desktop/bindings";
+import { linkedSong, previewSong } from "../../songs/fixture";
 import { formatClock, parseClock } from "../../ui/format";
 import type { Row } from "./setlists";
 import type { SetlistSource, SongLink, View } from "./source";
@@ -72,10 +73,15 @@ function collected(snapshot: string, lines: Line[]): Row[] {
   });
 }
 
-function songsOf(links: SongLink[], title: string, artist: string | null, nonSong: boolean) {
+function songsOf(
+  links: SongLink[],
+  title: string,
+  artist: string | null,
+  nonSong: boolean,
+): Song[] {
   return links.length === 0 || nonSong
-    ? [{ title, artist }]
-    : links.map((link): Song => ({ title: link.title, artist: link.artist }));
+    ? [previewSong(title, nonSong ? null : artist)]
+    : links.map(linkedSong);
 }
 
 function textOf(rows: Row[]) {

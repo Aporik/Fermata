@@ -4,6 +4,7 @@ pub mod detection;
 mod model;
 mod package;
 pub mod setlists;
+pub mod songs;
 #[cfg(test)]
 mod tests;
 

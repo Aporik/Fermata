@@ -1,0 +1,40 @@
+.trend {
+  display: grid;
+  gap: 6px;
+}
+
+.bars {
+  display: flex;
+  align-items: end;
+  gap: 2px;
+  height: 40px;
+}
+
+/* The whole day answers the pointer, not only its bar. */
+.day {
+  display: flex;
+  flex: 1;
+  align-items: end;
+  height: 100%;
+}
+
+.bar {
+  width: 100%;
+  border-radius: 4px 4px 0 0;
+  background: var(--fg-2);
+
+  &[data-empty] {
+    background: var(--border);
+  }
+}
+
+.day:hover .bar:not([data-empty]) {
+  background: var(--fg);
+}
+
+.caption {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--text-meta);
+  color: var(--fg-3);
+}

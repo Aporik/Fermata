@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{Result, Workspace};
-use crate::archive::music::{Setlist, SetlistSources};
+use crate::archive::music::{Setlist, SetlistSources, SongLink};
 use crate::archive::order::{self, Dates};
 use crate::archive::{ChannelEntry, Item, ItemId, Record};
 use crate::music::{self, Catalog, On, RowKey, Song};
@@ -20,19 +20,32 @@ pub(super) const SCHEMA: &str = "
     STRICT;
 ";
 
+/// Names the shape of [`SongLine`], so lines derived before a change are derived again.
+const LINES: &str = "2";
+
 /// One visible song line.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SongLine {
     pub key: RowKey,
     /// On the item's clock, where placed.
     pub start: Option<f64>,
+    /// On the online video's own seconds, where placed.
+    pub remote: Option<f64>,
     pub raw: String,
     pub songs: Vec<Song>,
-    /// One per song, for first performances.
-    pub keys: Vec<String>,
+    /// The recordings among them give a song's original length.
+    pub links: Vec<SongLink>,
 }
 
-fn stamp(parts: [Option<&str>; 4]) -> String {
+impl SongLine {
+    /// Each distinct song of the line once, as counts go.
+    pub fn distinct(&self) -> impl Iterator<Item = &Song> {
+        let mut seen = HashSet::new();
+        (self.songs.iter()).filter(move |song| seen.insert(&song.key))
+    }
+}
+
+fn stamp(parts: [Option<&str>; 5]) -> String {
     let mut hash = Sha256::new();
     for part in parts {
         let part = part.unwrap_or("");
@@ -88,6 +101,7 @@ impl Workspace {
         let mut fresh = Vec::new();
         for found in &stored {
             let stamp = stamp([
+                Some(LINES),
                 Some(stamp_of),
                 Some(&found.record),
                 found.sources.as_deref(),
@@ -105,9 +119,10 @@ impl Workspace {
                 .map(|row| SongLine {
                     key: row.key.clone(),
                     start: row.start.and_then(|time| time.at),
+                    remote: row.start_on(&item, On::Remote),
                     raw: row.raw.clone(),
                     songs: row.songs.clone(),
-                    keys: row.song_keys(),
+                    links: row.links.clone(),
                 })
                 .collect();
             fresh.push((&found.item, stamp, serde_json::to_string(&lines)?));
@@ -183,8 +198,8 @@ impl Workspace {
             let mut first = HashSet::new();
             for line in lines {
                 let mut new = false;
-                for key in &line.keys {
-                    new |= seen.insert(key.clone());
+                for song in line.distinct() {
+                    new |= seen.insert(song.key.clone());
                 }
                 if new {
                     first.insert(line.key.clone());

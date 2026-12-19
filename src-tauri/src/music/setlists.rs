@@ -26,7 +26,7 @@ pub struct SongDb {
 }
 
 /// The catalog layers of one request, and a stamp that changes with their contents.
-struct Songs {
+pub(super) struct Songs {
     installed: Option<Installed>,
     cached: Option<Cached>,
     users: UserSongs,
@@ -34,7 +34,7 @@ struct Songs {
 }
 
 impl Songs {
-    fn layers(&self) -> Layers<'_> {
+    pub(super) fn layers(&self) -> Layers<'_> {
         let mut layers: Vec<&dyn Catalog> = Vec::new();
         if let Some(installed) = &self.installed {
             layers.push(installed);
@@ -57,7 +57,7 @@ impl SongDb {
     }
 
     /// A missing or unreadable database leaves user songs and saved links.
-    fn open(&self, songs: &BTreeMap<UserSongId, UserSong>) -> Songs {
+    pub(super) fn open(&self, songs: &BTreeMap<UserSongId, UserSong>) -> Songs {
         let folder = self.folder.join("songdb");
         let version = super::active(&folder).ok().flatten();
         let installed = version
@@ -85,7 +85,7 @@ impl SongDb {
     }
 }
 
-fn error(error: impl ToString) -> String {
+pub(super) fn error(error: impl ToString) -> String {
     error.to_string()
 }
 
@@ -216,7 +216,7 @@ fn view_of(
     Ok(SetlistView { view, tracks })
 }
 
-fn refresh<'a>(
+pub(super) fn refresh<'a>(
     workspace: &'a mut Workspace,
     songs: &Songs,
 ) -> Result<&'a mut Workspace, fermata_core::index::Error> {

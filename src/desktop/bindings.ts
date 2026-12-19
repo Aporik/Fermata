@@ -121,6 +121,31 @@ export const commands = {
 	 *  Workspace and the song catalog.
 	 */
 	searchSongLines: (text: string) => __TAURI_INVOKE<SongResults>("search_song_lines", { text }),
+	/**  Every performance of the song `key`, or `null` when the Archive holds none. */
+	songPage: (key: string, offset: number) => __TAURI_INVOKE<{
+	key: string,
+	title: string,
+	artist: string | null,
+	/**  Seconds of the original recording, where the catalog knows it. */
+	length: number | null,
+	count: number,
+	/**  Most performances first. */
+	channels: ChannelCount[],
+	/**  The broadcast of the earliest performance. Undated broadcasts count only when none is dated. */
+	first: ItemId,
+	trend: Trend,
+	/**  Newest broadcast first, undated ones last. The queue plays them in this order. */
+	streams: SongStream[],
+} | null>("song_page", { key, offset }),
+	/**  Songs, artists and singing across the Archive. */
+	songInsights: (offset: number) => __TAURI_INVOKE<Insights>("song_insights", { offset }),
+	/**  One channel's repertoire, artists and singing, or `null` when the channel is gone. */
+	channelSongStats: (channel: ChannelId, offset: number) => __TAURI_INVOKE<{
+	singing: ChannelSinging,
+	songs: SongRank[],
+	trending: SongRank[],
+	artists: ArtistRank[],
+} | null>("channel_song_stats", { channel, offset }),
 	/**  Asks for a folder to export into. `None` when the person closes the dialog. */
 	pickExportFolder: (from: string | null) => __TAURI_INVOKE<string | null>("pick_export_folder", { from }),
 	/**
@@ -314,6 +339,14 @@ disconnected: boolean; problem: Refusal | null } | { kind: "open"; root: string;
  */
 connected: boolean; conflicts: IdentityConflict[]; staging: Staging };
 
+export type ArtistRank = {
+	/**  As the newest performance writes it. */
+	name: string,
+	count: number,
+	/**  Distinct songs. */
+	songs: number,
+};
+
 export type AttachmentDto = 
 /**  `file` is `null` until the image is saved. */
 { kind: "image"; file: string | null } | { kind: "poll"; images: boolean; choices: ChoiceDto[]; 
@@ -413,6 +446,11 @@ export type Change_Serialize = {
 	removed: boolean | null,
 };
 
+export type ChannelCount = {
+	channel: ChannelName,
+	count: number,
+};
+
 export type ChannelDetail = {
 	id: ChannelId,
 	name: string,
@@ -467,6 +505,11 @@ export type ChannelLookupDto = {
 	alreadyRegistered: ExistingOwnerDto | null,
 };
 
+export type ChannelName = {
+	id: ChannelId,
+	name: string,
+};
+
 /**  One entry of the Downloads screen. */
 export type ChannelPlanDto = ChannelPlanDto_Serialize | ChannelPlanDto_Deserialize;
 
@@ -488,6 +531,27 @@ export type ChannelPlanDto_Serialize = {
 	rules: RuleDto_Serialize[],
 	/**  Newest first. */
 	batches: BatchDto_Serialize[],
+};
+
+export type ChannelSinging = {
+	channel: ChannelName,
+	items: number,
+	/**  Items with at least one song line. */
+	sung: number,
+	performances: number,
+	/**  Distinct songs. */
+	songs: number,
+	/**  Seconds of singing that analysis heard. */
+	singing: number | null,
+	/**  Seconds analysis covered. */
+	analyzed: number | null,
+};
+
+export type ChannelStats = {
+	singing: ChannelSinging,
+	songs: SongRank[],
+	trending: SongRank[],
+	artists: ArtistRank[],
 };
 
 export type ChannelSummary = {
@@ -828,6 +892,16 @@ export type ImportedItem = {
 	missing: boolean,
 };
 
+export type Insights = {
+	/**  Most performances first. */
+	songs: SongRank[],
+	/**  Most gained over the previous 30 days first, of songs sung in the last 30. */
+	trending: SongRank[],
+	artists: ArtistRank[],
+	/**  Channels with songs or analyzed sound, most performances first. */
+	channels: ChannelSinging[],
+};
+
 export type ItemId = string;
 
 export type KindDto = "videos" | "shorts" | "live" | "posts";
@@ -1011,6 +1085,17 @@ export type OriginDto = "recording" | "postLive" | "vod" | "excerpt" | "download
 
 export type PartDto = "video" | "audio" | "captions" | "chat";
 
+export type Performance = {
+	/**  The line or authored row, which song mode plays by. */
+	key: RowKey,
+	/**  On the item's clock, where placed. */
+	start: number | null,
+	/**  Every song of the line, as a medley shares its range. */
+	songs: Song[],
+	/**  Where it can play, if anywhere. */
+	play: Play | null,
+};
+
 /**  What the player plays over one stretch of the bar. */
 export type PieceDto = {
 	/**  Seconds on the bar: broadcast seconds up to the broadcast's end, then what follows it. */
@@ -1046,6 +1131,12 @@ export type PlanGroup = {
 	target: Target,
 	entries: PlanEntry[],
 };
+
+export type Play = 
+/**  From the saved media, on the item's clock. */
+"local" | 
+/**  In the online video, on its own seconds. */
+"online";
 
 /**  What the in-app player plays for an item, and what the watch page shows beside it. */
 export type Playable = {
@@ -1390,6 +1481,8 @@ export type SingingStage = { state: "queued" } | { state: "preparing" } | { stat
 export type Song = {
 	title: string,
 	artist: string | null,
+	/**  What its song page and counts go by: the link, else the normalized title and artist. */
+	key: string,
 };
 
 export type SongHit = {
@@ -1423,6 +1516,22 @@ export type SongLink_Serialize = {
 	recording?: string | null,
 };
 
+export type SongPage = {
+	key: string,
+	title: string,
+	artist: string | null,
+	/**  Seconds of the original recording, where the catalog knows it. */
+	length: number | null,
+	count: number,
+	/**  Most performances first. */
+	channels: ChannelCount[],
+	/**  The broadcast of the earliest performance. Undated broadcasts count only when none is dated. */
+	first: ItemId,
+	trend: Trend,
+	/**  Newest broadcast first, undated ones last. The queue plays them in this order. */
+	streams: SongStream[],
+};
+
 export type SongRange = {
 	/**  Names the export for its cancel, like a clip's ID. */
 	id: ClipId,
@@ -1433,11 +1542,33 @@ export type SongRange = {
 	artist: string | null,
 };
 
+export type SongRank = {
+	key: string,
+	/**  As the newest performance shows it. */
+	title: string,
+	artist: string | null,
+	count: number,
+	/**  Channels that sang it. */
+	channels: number,
+	/**  The channel, when only one sang it. */
+	only: ChannelName | null,
+	recent: number,
+	previous: number,
+	/**  The newest dated broadcast that holds it. */
+	last: string | null,
+};
+
 export type SongResults = {
 	/**  Newest broadcast first, then by start. At most [`LIMIT`]. */
 	lines: SongHit[],
 	/**  Total matching lines, before the limit. */
 	count: number,
+};
+
+export type SongStream = {
+	item: LibraryItem,
+	/**  By start. */
+	performances: Performance[],
 };
 
 export type SoundDto = {
@@ -1534,6 +1665,15 @@ export type TrashedDto = {
 	at: string,
 	/**  When Fermata deletes it, RFC 3339. */
 	expires: string | null,
+};
+
+/**  Performances by the day of their broadcast. */
+export type Trend = {
+	/**  One per day of the last 30, oldest first, today last. */
+	days: number[],
+	/**  Performances in the last 30 days, and in the 30 days before. */
+	recent: number,
+	previous: number,
 };
 
 /**  Seconds a version holds at no confident place on the broadcast clock. */

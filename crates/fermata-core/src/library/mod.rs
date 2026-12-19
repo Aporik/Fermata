@@ -113,7 +113,7 @@ pub enum MediaState {
 }
 
 impl MediaState {
-    pub(super) fn of(entry: &ItemEntry) -> Self {
+    pub(crate) fn of(entry: &ItemEntry) -> Self {
         match entry.record.representative() {
             None => Self::MetadataOnly,
             Some(version) if entry.missing.contains(&version.id) => Self::FileMissing,
@@ -365,7 +365,7 @@ pub(super) fn youtube_items<'a>(
     found
 }
 
-pub(super) fn library_item(
+pub(crate) fn library_item(
     entry: &ItemEntry,
     owner: ChannelId,
     channel_name: &str,

@@ -131,9 +131,15 @@ const channels: ChannelsSource = {
   },
 };
 
+/** Minutes east of UTC, where a day of a trend begins. */
+const offset = () => -new Date().getTimezoneOffset();
+
 const library: LibrarySource = {
   search: commands.searchLibrary,
   songs: commands.searchSongLines,
+  song: (key) => commands.songPage(key, offset()),
+  insights: () => commands.songInsights(offset()),
+  channelSongs: (channel) => commands.channelSongStats(channel, offset()),
   playlists: commands.listPlaylists,
   playlist: commands.getPlaylist,
   open: (item) => source.open(item),

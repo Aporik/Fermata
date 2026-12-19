@@ -62,6 +62,7 @@ fn row(line: u32, title: &str, start: Option<SetlistTime>) -> Row {
         songs: vec![Song {
             title: title.into(),
             artist: Some("Kumo".into()),
+            key: String::new(),
         }],
         non_song: false,
         links: Vec::new(),
@@ -244,10 +245,12 @@ fn a_medley_shares_its_span_and_skips_the_length_rule() {
         Song {
             title: "Sora".into(),
             artist: None,
+            key: String::new(),
         },
         Song {
             title: "Ame".into(),
             artist: None,
+            key: String::new(),
         },
     ];
     medley.links = vec![link("Sora"), link("Ame")];

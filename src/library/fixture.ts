@@ -12,6 +12,7 @@ import type {
 } from "../desktop/bindings";
 import { fold } from "../organize/fold";
 import { artwork } from "../preview/artwork";
+import { previewSong, songStats } from "../songs/fixture";
 import type { LibrarySource } from "./source";
 
 const observed = "2026-12-16T12:15:00Z";
@@ -259,20 +260,25 @@ const playlistDetails: PlaylistDetail[] = [
   },
 ];
 
-/** Made-up songs sung on two of the items, by item index and start. */
+const firstSnow = previewSong("첫눈의 노래", "달빛 합창단");
+const lanterns = previewSong("Paper Lanterns", "Glass Harbor");
+const walk = previewSong("겨울 산책", "달빛 합창단");
+const glass = previewSong("Glass Garden", "Glass Harbor");
+const tide = previewSong("Low Tide", "Northbound");
+
+/** Made-up songs sung on some of the items, by item index and start. */
 const sung: [number, number | null, Song[]][] = [
-  [0, 95, [{ title: "첫눈의 노래", artist: "달빛 합창단" }]],
-  [0, 410, [{ title: "Paper Lanterns", artist: "Glass Harbor" }]],
-  [
-    0,
-    1260,
-    [
-      { title: "겨울 산책", artist: "달빛 합창단" },
-      { title: "Paper Lanterns", artist: "Glass Harbor" },
-    ],
-  ],
-  [5, 300, [{ title: "첫눈의 노래", artist: "달빛 합창단" }]],
-  [5, null, [{ title: "Morning Static", artist: null }]],
+  [0, 95, [firstSnow]],
+  [0, 410, [lanterns]],
+  [0, 1260, [walk, lanterns]],
+  [0, 1680, [firstSnow]],
+  [1, 120, [glass]],
+  [1, 540, [firstSnow]],
+  [1, 900, [tide]],
+  [3, 60, [lanterns]],
+  [3, 400, [tide]],
+  [5, 300, [firstSnow]],
+  [5, null, [previewSong("Morning Static", null)]],
 ];
 
 function source(
@@ -366,6 +372,13 @@ function source(
       throw new Error("미리보기에서는 폴더를 열 수 없어요.");
     },
     thumbnailUrl: (item) => (item.hasThumbnail ? artwork(Number(item.id)) : undefined),
+    ...songStats(
+      all,
+      sung.flatMap(([index, start, songs]) => {
+        const item = all[index];
+        return item ? [{ item, start, songs }] : [];
+      }),
+    ),
   };
 }
 
@@ -378,5 +391,8 @@ export const libraryFixtures: Record<string, () => LibrarySource> = {
     songs: () => new Promise(() => {}),
     playlists: () => new Promise(() => {}),
     playlist: () => new Promise(() => {}),
+    song: () => new Promise(() => {}),
+    insights: () => new Promise(() => {}),
+    channelSongs: () => new Promise(() => {}),
   }),
 };

@@ -1,4 +1,4 @@
-import type { ItemId, LibraryItem, Song, SongHit } from "../desktop/bindings";
+import type { ItemId, LibraryItem, Song, SongHit, SongPage } from "../desktop/bindings";
 import type { Row } from "../player/setlists/setlists";
 import { artistsOf, rowKey, trackKey, type Track } from "../player/tracks";
 import { startQueue, type Entry } from "./queue";
@@ -20,10 +20,16 @@ function entryOf(stream: Stream, key: string, title: string, songs: Song[]): Ent
     key,
     title,
     artist: artistsOf(songs),
+    songs,
     stream: stream.title,
     channel: stream.channel,
     image: stream.image,
   };
+}
+
+/** The titles of a line's songs, as one name. */
+function titleOf(songs: Song[]) {
+  return songs.map((song) => song.title).join(" + ");
 }
 
 /** One entry per track of a stream's bar, titled as the bar shows it. */
@@ -35,6 +41,15 @@ export function trackEntries(stream: Stream, tracks: Track[], rows: Row[]): Entr
   });
 }
 
+function streamOf(item: LibraryItem, imageOf: (item: LibraryItem) => string | undefined) {
+  return {
+    item: item.id,
+    title: item.title,
+    channel: item.channelName,
+    image: imageOf(item),
+  };
+}
+
 /** One entry per found song line. */
 export function lineEntries(
   hits: SongHit[],
@@ -42,16 +57,31 @@ export function lineEntries(
 ): Entry[] {
   return hits.map((hit) =>
     entryOf(
-      {
-        item: hit.item.id,
-        title: hit.item.title,
-        channel: hit.item.channelName,
-        image: imageOf(hit.item),
-        online: false,
-      },
+      { ...streamOf(hit.item, imageOf), online: false },
       rowKey(hit.key),
-      hit.songs.map((song) => song.title).join(" + "),
+      titleOf(hit.songs),
       hit.songs,
+    ),
+  );
+}
+
+/** One entry per performance of a song page that can play, in the page's order. */
+export function performanceEntries(
+  page: SongPage,
+  imageOf: (item: LibraryItem) => string | undefined,
+): Entry[] {
+  return page.streams.flatMap((stream) =>
+    stream.performances.flatMap((performance) =>
+      performance.play === null
+        ? []
+        : [
+            entryOf(
+              { ...streamOf(stream.item, imageOf), online: performance.play === "online" },
+              rowKey(performance.key),
+              titleOf(performance.songs),
+              performance.songs,
+            ),
+          ],
     ),
   );
 }

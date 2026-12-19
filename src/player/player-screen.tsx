@@ -468,7 +468,9 @@ export function PlayerScreen(props: {
                             ? (row, track) => setExtracting({ row, track })
                             : undefined,
                         }}
-                        onSearch={(text) => (location.hash = `songs/${encodeURIComponent(text)}`)}
+                        onSearch={(text) =>
+                          (location.hash = `library/songs/${encodeURIComponent(text)}`)
+                        }
                       />
                     </SidePanelTab>
                   </Show>
