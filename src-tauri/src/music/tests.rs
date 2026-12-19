@@ -85,7 +85,7 @@ fn update(folder: &Path, version: i64, fault: Fault) -> Result<Duration> {
     let envelope = json!({"payload": payload, "signature": STANDARD.encode(signature)});
     check(folder, &key.verifying_key(), &|url| {
         if fault == Fault::Offline {
-            return Err(io::Error::from(io::ErrorKind::NotConnected).into());
+            return Err(ureq::Error::Io(io::ErrorKind::NotConnected.into()).into());
         }
         if url == "songdb.json" {
             return Ok(Box::new(Cursor::new(envelope.to_string())));
@@ -167,6 +167,7 @@ fn first_install_reloads_the_streak_and_resets_it_on_success() {
         (Fault::Signature, 60),
         (Fault::Offline, 60),
         (Fault::Interrupted, 60),
+        (Fault::SwitchBlocked, 21600),
         (Fault::CompressedHash, 300),
         (Fault::CompressedSize, 1800),
         (Fault::Schema, 7200),
@@ -178,6 +179,9 @@ fn first_install_reloads_the_streak_and_resets_it_on_success() {
             (seconds - 5..=seconds).contains(&remaining().as_secs()),
             "{fault:?}"
         );
+        if fault == Fault::SwitchBlocked {
+            fs::remove_dir(folder.join("active.tmp")).unwrap();
+        }
         due(folder);
     }
     update(folder, FIRST, Fault::None).unwrap();

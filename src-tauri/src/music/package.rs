@@ -7,6 +7,7 @@ use serde::Deserialize;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 const FILES: [&str; 6] = [
     "onnxruntime.dll",
@@ -88,7 +89,7 @@ fn check_runtime(m: &Manifest) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn refresh(folder: &Path) -> Result<()> {
+pub(super) fn refresh(folder: &Path) -> Result<Duration> {
     update(folder, &asset::pinned_key(), asset::github(), |path, m| {
         check_runtime(m)?;
         Detector::validate(path)
@@ -133,7 +134,7 @@ fn update(
     key: &VerifyingKey,
     fetch: impl Fn(&str) -> Result<Box<dyn Read>>,
     validate: impl Fn(&Path, &Manifest) -> Result<()>,
-) -> Result<()> {
+) -> Result<Duration> {
     let _lock = asset::writer(folder)?;
     let active = active(folder)?;
     collect(folder, active)?;
@@ -142,7 +143,8 @@ fn update(
         let mut envelope = Vec::new();
         fetch(MANIFEST)?
             .take(asset::LIMIT + 1)
-            .read_to_end(&mut envelope)?;
+            .read_to_end(&mut envelope)
+            .map_err(ureq::Error::Io)?;
         let m = manifest(envelope.as_slice(), key)?;
         if current.is_some_and(|v| v >= m.version) {
             return Ok(());
@@ -185,7 +187,6 @@ fn update(
         collect(folder, Some(slot))?;
         Ok(())
     })
-    .map(|_| ())
 }
 
 #[cfg(test)]

@@ -78,7 +78,10 @@ pub(super) fn verify<T: serde::de::DeserializeOwned>(
     key: &VerifyingKey,
 ) -> Result<T> {
     let mut bytes = Vec::new();
-    input.take(LIMIT + 1).read_to_end(&mut bytes)?;
+    input
+        .take(LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(ureq::Error::Io)?;
     if bytes.len() as u64 > LIMIT {
         return Err("oversize music manifest".into());
     }
@@ -105,7 +108,7 @@ pub(super) fn checked_copy(
     let mut buffer = vec![0; 64 * 1024];
     while left > 0 {
         let limit = left.min(buffer.len() as u64) as usize;
-        let n = source.read(&mut buffer[..limit])?;
+        let n = source.read(&mut buffer[..limit]).map_err(ureq::Error::Io)?;
         if n == 0 {
             return Err("truncated music asset".into());
         }
@@ -113,7 +116,9 @@ pub(super) fn checked_copy(
         file.write_all(&buffer[..n])?;
         left -= n as u64;
     }
-    if source.read(&mut [0])? != 0 || hex(&digest.finalize()) != expected.sha256 {
+    if source.read(&mut [0]).map_err(ureq::Error::Io)? != 0
+        || hex(&digest.finalize()) != expected.sha256
+    {
         return Err("wrong music asset size or digest".into());
     }
     Ok(())
@@ -195,8 +200,12 @@ impl Check {
     }
 
     fn failed(mut self, error: &(dyn std::error::Error + 'static)) -> Self {
-        if error.is::<io::Error>()
-            || matches!(error.downcast_ref::<ureq::Error>(), Some(e) if !matches!(e, ureq::Error::StatusCode(_)))
+        // Local staging or activation failures keep the previous fixed cooldown.
+        if error.is::<io::Error>() {
+            self.delay = MAX_WAIT;
+            return self;
+        }
+        if matches!(error.downcast_ref::<ureq::Error>(), Some(e) if !matches!(e, ureq::Error::StatusCode(_)))
         {
             self.delay = RETRY;
             return self;

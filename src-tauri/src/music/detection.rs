@@ -127,7 +127,7 @@ impl Detection {
                     }
                     let delay = match result {
                         Err(error) => super::asset::retry_delay(&folder, error.as_ref()),
-                        Ok(()) => super::asset::wait(&folder, false).unwrap_or(RETRY),
+                        Ok(delay) => delay,
                     };
                     backing_off.store(true, Ordering::Release);
                     super::sleep_until_retry(delay);
