@@ -133,7 +133,8 @@ struct Seen {
     airing: bool,
     /// When its recording ended.
     recorded: Option<Timestamp>,
-    /// The end that its listed start and length imply, for a broadcast found after its end.
+    /// The end that its start, else its publication date, and its length imply, for a broadcast
+    /// found after its end.
     listed: Option<Timestamp>,
     on: bool,
 }
@@ -159,6 +160,7 @@ pub fn sync(archive: &Archive, workspace: &mut Workspace, now: Timestamp) -> Res
         .filter(|order| order.tab == Tab::Live)
         .flat_map(|order| order.videos.iter().map(String::as_str))
         .collect();
+    let dates = workspace.dates()?;
     for (id, entry) in &catalog.items {
         let item = &entry.record;
         let explicit = catalog.music.setlists.get(id).and_then(|s| s.singing);
@@ -180,7 +182,7 @@ pub fn sync(archive: &Archive, workspace: &mut Workspace, now: Timestamp) -> Res
             || discovery.as_ref().is_some_and(|d| d.class == Class::New);
         let airing = discovery.as_ref().is_some_and(|d| d.broadcast.is_some());
         let recorded = workspace.promotion(*id)?.map(|progress| progress.ended);
-        let listed = (item.published.as_ref())
+        let listed = (dates.of(item))
             .and_then(order::earliest)
             .zip(item.duration)
             .map(|(start, seconds)| start + SignedDuration::from_secs(i64::from(seconds)));

@@ -53,6 +53,10 @@ impl Fetch for Paced {
             return Err(Refused::SignedOut);
         }
         if let Some(wait) = self.last.map(|last| SPACING.saturating_sub(last.elapsed())) {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "spaces requests like the app's pacer"
+            )]
             thread::sleep(wait);
         }
         self.last = Some(Instant::now());
