@@ -98,8 +98,9 @@ impl SetlistSources {
     pub fn source(&self, hash: &str) -> Option<&SourceState> {
         let snapshot = self.snapshots.get(hash)?;
         self.sources.iter().find(|state| {
-            let latest = &self.snapshots[&state.latest];
-            latest.kind == snapshot.kind && latest.id == snapshot.id
+            self.snapshots
+                .get(&state.latest)
+                .is_some_and(|latest| latest.kind == snapshot.kind && latest.id == snapshot.id)
         })
     }
 

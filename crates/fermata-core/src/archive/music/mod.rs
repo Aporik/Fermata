@@ -106,7 +106,7 @@ impl Archive {
         workspace: &mut Workspace,
     ) -> Result<Saved> {
         let item = draft.item();
-        let (_, folder, _, _) = self.read_item(item)?;
+        let (_, folder, _, owner) = self.read_item(item)?;
         let dir = self.root.join(folder);
         let path = dir.join(Setlist::FILE);
         let previous = read_record::<Setlist>(&dir, item)?;
@@ -121,6 +121,14 @@ impl Archive {
         }
         if draft == *before {
             return Ok(self.index(workspace, |_, _| Ok(())));
+        }
+        // A removed version may still be the only clock for a saved time.
+        for id in draft.versions() {
+            if !owner.versions().iter().any(|v| v.id == id)
+                && !before.versions().any(|old| old == id)
+            {
+                return Err(Error::UnknownVersion(id));
+            }
         }
         draft
             .advance(at)

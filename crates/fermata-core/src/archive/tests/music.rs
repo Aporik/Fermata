@@ -201,6 +201,11 @@ fn stale_revisions_and_superseded_deletes_and_corrections_are_rejected() {
 fn authored_lists_keep_row_clocks_and_group_edits_at_the_ten_minute_boundary() {
     let mut f = Fixture::new();
     let id = f.add_item("Live", None);
+    let first = f.staged("representative");
+    indexed(
+        f.archive
+            .update_item(id, Some(&first), &[], &mut f.workspace, |_| {}),
+    );
     let version = f.staged("version");
     indexed(
         f.archive
@@ -234,7 +239,27 @@ fn authored_lists_keep_row_clocks_and_group_edits_at_the_ten_minute_boundary() {
     let mut edit = Setlist::new(id);
     edit.choice = Some(Choice::Authored(list.id));
     edit.authored.push(list.clone());
+    let mut invalid = edit.clone();
+    invalid.authored[0].rows[0].end.as_mut().unwrap().seconds = 0.0;
+    assert!(matches!(
+        f.archive.save_setlist(invalid, at(0), &mut f.workspace),
+        Err(Error::InvalidRecord { .. })
+    ));
+    let mut unknown = edit.clone();
+    unknown.authored[0].rows[0].start.as_mut().unwrap().clock =
+        Timebase::Version(f.staged("unknown").version().id);
+    assert!(matches!(
+        f.archive.save_setlist(unknown, at(0), &mut f.workspace),
+        Err(Error::UnknownVersion(_))
+    ));
     indexed(f.archive.save_setlist(edit, at(0), &mut f.workspace));
+    indexed(f.archive.discard(
+        id,
+        &[version.version().id],
+        Reason::Requested,
+        &mut f.workspace,
+        |item| assert!(item.set_representative(first.version().id)),
+    ));
     let mut f = f.reopen();
     let mut edit = f.archive.catalog().music.setlists[&id].clone();
     assert_eq!(edit.authored, [list]);
@@ -326,4 +351,37 @@ fn unreadable_music_records_are_reported_and_never_replaced() {
     }
     assert!(!Attachment::is_valid_name("Setlist.json"));
     assert!(!Attachment::is_valid_name("SETLIST-SOURCES.JSON"));
+}
+
+#[test]
+fn a_damaged_snapshot_cannot_be_replaced_by_a_new_observation() {
+    let mut f = Fixture::new();
+    let id = f.add_item("Live", None);
+    let hash = observe(&mut f, id, ORIGINAL, 0);
+    let mut edit = Setlist::new(id);
+    edit.choice = Some(Choice::Snapshot(hash.clone()));
+    indexed(f.archive.save_setlist(edit, at(1), &mut f.workspace));
+    let path = f.item_dir(id).join("setlist-sources.json");
+    let mut damaged = f.archive.catalog().music.sources[&id].clone();
+    damaged.snapshots.get_mut(&hash).unwrap().text = THIRD.into();
+    let bytes = serialize(&damaged);
+    fs::write(&path, &bytes).unwrap();
+    let mut f = f.reopen();
+    let catalog = f.archive.catalog();
+    assert_eq!(catalog.problems.len(), 1);
+    assert!(catalog.music.sources.is_empty());
+    assert_eq!(catalog.music.setlists[&id].selected(None), None);
+    let seen = Observation::Seen {
+        snapshot: snapshot(EDITED, 2),
+        pinned: false,
+        uploader: false,
+    };
+    assert!(matches!(
+        f.archive.save_setlist_sources(id, [seen], &mut f.workspace),
+        Err(Error::InvalidRecord {
+            source: RecordError::SetlistSources,
+            ..
+        })
+    ));
+    assert_eq!(fs::read(path).unwrap(), bytes);
 }

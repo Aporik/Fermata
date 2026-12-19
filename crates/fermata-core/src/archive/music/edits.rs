@@ -154,6 +154,17 @@ impl Setlist {
         Ok(())
     }
 
+    pub(super) fn versions(&self) -> impl Iterator<Item = VersionId> + '_ {
+        let rows = self.authored.iter().flat_map(|list| &list.rows);
+        rows.flat_map(|row| [row.start, row.end])
+            .chain(self.corrections.iter().map(|c| c.start))
+            .flatten()
+            .filter_map(|time| match time.clock {
+                Timebase::Version(id) => Some(id),
+                _ => None,
+            })
+    }
+
     fn corrected(&self, hash: &str) -> bool {
         self.corrections.iter().any(|c| c.snapshot == hash)
     }
@@ -249,6 +260,9 @@ impl Record for Setlist {
                     rows.insert(row.id)
                         && row.start.is_none_or(SetlistTime::valid)
                         && row.end.is_none_or(SetlistTime::valid)
+                        && row.start.zip(row.end).is_none_or(|(start, end)| {
+                            start.clock != end.clock || start.seconds < end.seconds
+                        })
                         && row.links.iter().all(SongLink::valid)
                 })
             {
