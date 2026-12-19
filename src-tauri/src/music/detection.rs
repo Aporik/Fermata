@@ -10,16 +10,19 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use fermata_core::archive::{ItemId, Live, VersionId};
+use fermata_core::diagnostics::{
+    self, DetectionFailure as Failure, DetectionInput, DetectionOutcome, Event, MusicAsset,
+};
 use fermata_core::import::Cancel;
 use fermata_core::index::{AudioInput, AudioResult};
-use fermata_core::music::detection::analyze;
+use fermata_core::music::detection::{Error, Progress, analyze};
 use fermata_core::youtube::download::Status;
 use fermata_core::youtube::setlists::suggests_singing;
 use serde::Serialize;
 use specta::Type;
 use tauri::{AppHandle, Manager, State};
 
-use super::{DAY, RETRY, model, package};
+use super::{model, package};
 use crate::account::Signing;
 use crate::media::{Library, Opened, blocking, lock};
 use crate::tools::{YtDlp, bundled_folder};
@@ -27,7 +30,7 @@ use crate::youtube::download::Downloads;
 
 pub struct Detection {
     folder: PathBuf,
-    fetch: Mutex<Option<(Instant, thread::JoinHandle<()>)>>,
+    fetch: Mutex<Option<thread::JoinHandle<()>>>,
     // A missing package must not spend every saved broadcast's one automatic attempt.
     available: Arc<AtomicBool>,
     backing_off: Arc<AtomicBool>,
@@ -35,6 +38,7 @@ pub struct Detection {
 }
 
 struct Job {
+    manual: bool,
     input: AudioInput,
     status: SingingJob,
     cancel: Cancel,
@@ -82,61 +86,55 @@ impl Detection {
             .automatic_detection()
             .unwrap_or(false)
         {
-            self.fetch(false)
+            self.fetch()
         }
     }
 
     // Never wait for a package server on the acquisition thread or during shutdown.
-    fn fetch(&self, manual: bool) {
+    fn fetch(&self) {
         let mut fetch = lock(&self.fetch);
-        let interval = if self.available.load(Ordering::Acquire) {
-            DAY
-        } else {
-            RETRY
-        };
-        if fetch
-            .as_ref()
-            .is_some_and(|(at, task)| !task.is_finished() || (!manual && at.elapsed() < interval))
-        {
+        if fetch.as_ref().is_some_and(|task| !task.is_finished()) {
             return;
         }
         let folder = self.folder.clone();
         let available = self.available.clone();
         let backing_off = self.backing_off.clone();
-        *fetch = Some((
-            Instant::now(),
-            thread::spawn(move || {
-                model::lower_priority();
-                loop {
-                    backing_off.store(false, Ordering::Release);
+        *fetch = Some(thread::spawn(move || {
+            model::lower_priority();
+            maintain(
+                &available,
+                &backing_off,
+                || {
                     let result = package::refresh(&folder);
-                    let ready = package::available(&folder);
-                    available.store(ready, Ordering::Release);
-                    if let Err(error) = &result {
-                        use fermata_core::diagnostics::{Event, Tool, ToolOutcome};
-                        crate::diagnostics::emit(Event::Tool(Tool::Check {
-                            manual,
-                            channel: "detector".into(),
-                            outcome: ToolOutcome::Failed,
-                            tag: None,
-                            failure: Some(super::failure_kind(error.as_ref()).into()),
-                        }));
-                    }
-                    if ready || Arc::strong_count(&available) == 1 {
-                        break;
-                    }
-                    let delay = match result {
-                        Err(error) => super::asset::retry_delay(&folder, error.as_ref()),
-                        Ok(delay) => delay,
-                    };
-                    backing_off.store(true, Ordering::Release);
-                    super::sleep_until_retry(delay);
-                    if Arc::strong_count(&available) == 1 {
-                        break;
-                    }
-                }
-            }),
-        ));
+                    let ready = package::availability(&folder);
+                    let delay = result.unwrap_or_else(|error| {
+                        super::failed_download(
+                            MusicAsset::Detector,
+                            &folder,
+                            ready.is_some(),
+                            error.as_ref(),
+                        )
+                    });
+                    (ready.unwrap_or(false), delay)
+                },
+                |delay| {
+                    super::sleep_until_retry(delay, || {
+                        Arc::strong_count(&available) > 1 && backing_off.load(Ordering::Acquire)
+                    });
+                    Arc::strong_count(&available) > 1
+                },
+            );
+        }));
+    }
+
+    // Revalidate a previously ready package without waiting for tomorrow's update.
+    fn invalidate(&self) {
+        if self.available.swap(false, Ordering::AcqRel) {
+            self.backing_off.store(false, Ordering::Release);
+            if let Some(task) = lock(&self.fetch).as_ref() {
+                task.thread().unpark();
+            }
+        }
     }
 
     fn enqueue(
@@ -170,7 +168,7 @@ impl Detection {
         {
             return Ok(());
         }
-        self.fetch(manual);
+        self.fetch();
         if !manual && !self.available.load(Ordering::Acquire) {
             return Ok(());
         }
@@ -187,6 +185,7 @@ impl Detection {
         };
         jobs.retain(|j| j.status.item != item);
         jobs.push_back(Job {
+            manual,
             input,
             cancel: Cancel::default(),
             status: SingingJob {
@@ -215,14 +214,37 @@ impl Detection {
         }
     }
 
-    fn next(&self, stop: &Cancel) -> Option<(ItemId, AudioInput, Cancel)> {
+    fn next(&self, stop: &Cancel) -> Option<(ItemId, AudioInput, bool, Cancel)> {
         let mut jobs = lock(&self.jobs);
         let job = jobs
             .iter_mut()
             .find(|j| matches!(j.status.stage, SingingStage::Queued))?;
         job.status.stage = SingingStage::Preparing;
         job.cancel = stop.child();
-        Some((job.status.item, job.input.clone(), job.cancel.clone()))
+        Some((
+            job.status.item,
+            job.input.clone(),
+            job.manual,
+            job.cancel.clone(),
+        ))
+    }
+}
+
+// Keep checking after installation. A restart can leave only part of a day to wait.
+fn maintain(
+    available: &AtomicBool,
+    backing_off: &AtomicBool,
+    mut refresh: impl FnMut() -> (bool, Duration),
+    mut sleep: impl FnMut(Duration) -> bool,
+) {
+    loop {
+        backing_off.store(false, Ordering::Release);
+        let (ready, delay) = refresh();
+        backing_off.store(true, Ordering::Release);
+        available.store(ready, Ordering::Release);
+        if !sleep(delay) {
+            break;
+        }
     }
 }
 
@@ -279,23 +301,14 @@ impl Worker {
     fn run(&self, stop: Cancel) {
         model::lower_priority();
         let jobs = &self.library.detection;
+        // Resume installed packages even when there are no new saves or queued analyses.
+        if jobs.folder.join("active").is_file() {
+            jobs.fetch();
+        }
         let mut scan = None;
         while !stop.is_cancelled() {
-            if let Some((item, input, cancel)) = jobs.next(&stop) {
-                let result = self.analyze(item, &input, &cancel);
-                let stage = if cancel.is_cancelled() {
-                    SingingStage::Cancelled
-                } else if let Some(result) = result
-                    && lock(&self.library.workspace)
-                        .save_audio(&input, &result)
-                        .is_ok()
-                {
-                    SingingStage::Done {
-                        songs: result.audio.spans.len() as u32,
-                    }
-                } else {
-                    SingingStage::Failed
-                };
+            if let Some((item, input, manual, cancel)) = jobs.next(&stop) {
+                let stage = self.detect(item, &input, manual, &cancel);
                 jobs.update(item, stage);
                 scan = None;
             } else if scan.is_none_or(|at: Instant| at.elapsed() >= Duration::from_secs(10)) {
@@ -309,36 +322,94 @@ impl Worker {
         }
     }
 
-    fn analyze(&self, item: ItemId, input: &AudioInput, cancel: &Cancel) -> Option<AudioResult> {
+    fn detect(
+        &self,
+        item: ItemId,
+        input: &AudioInput,
+        manual: bool,
+        cancel: &Cancel,
+    ) -> SingingStage {
+        let start = jiff::Timestamp::now();
+        let timer = Instant::now();
+        let mut stats = Progress::default();
+        let mut model_version = None;
+        let result = self.analyze(item, input, cancel, &mut model_version, &mut stats);
+        let spans = result.as_ref().map_or(0, |r| r.audio.spans.len());
+        let (stage, outcome) = if cancel.is_cancelled() {
+            (SingingStage::Cancelled, DetectionOutcome::Cancelled)
+        } else {
+            match result.and_then(|r| {
+                lock(&self.library.workspace)
+                    .save_audio(input, &r)
+                    .map_err(|_| Failure::Storage)
+            }) {
+                Ok(_) => (
+                    SingingStage::Done {
+                        songs: spans as u32,
+                    },
+                    DetectionOutcome::Done,
+                ),
+                Err(failure) => (SingingStage::Failed, DetectionOutcome::Failed { failure }),
+            }
+        };
+        crate::diagnostics::emit(Event::Detection(diagnostics::Detection {
+            item,
+            manual,
+            input: match input {
+                AudioInput::Local(version) => DetectionInput::Local(*version),
+                AudioInput::Remote { .. } => DetectionInput::Online,
+            },
+            model_version,
+            start,
+            duration_ms: timer.elapsed().as_millis() as u64,
+            paused_ms: stats.paused.as_millis() as u64,
+            audio_seconds: stats.seconds,
+            spans,
+            outcome,
+        }));
+        stage
+    }
+
+    fn analyze(
+        &self,
+        item: ItemId,
+        input: &AudioInput,
+        cancel: &Cancel,
+        version_used: &mut Option<u32>,
+        stats: &mut Progress,
+    ) -> Result<AudioResult, Failure> {
         let library = &self.library;
         let jobs = &library.detection;
         while !jobs.available.load(Ordering::Acquire)
             && !jobs.backing_off.load(Ordering::Acquire)
             && lock(&jobs.fetch)
                 .as_ref()
-                .is_some_and(|(_, task)| !task.is_finished())
+                .is_some_and(|task| !task.is_finished())
         {
             if cancel.is_cancelled() {
-                return None;
+                return Err(Failure::Package);
             }
             thread::park_timeout(Duration::from_millis(100));
         }
         let Ok((mut model, model_version)) = package::open(&jobs.folder) else {
-            jobs.available.store(false, Ordering::Release);
-            return None;
+            jobs.invalidate();
+            return Err(Failure::Package);
         };
+        *version_used = Some(model_version);
         if cancel.is_cancelled() {
-            return None;
+            return Err(Failure::Package);
         }
         let scratch;
         let path = match input {
             AudioInput::Local(version) => {
-                crate::media::stream::locate(&lock(&library.archive), item, *version)?.0
+                crate::media::stream::locate(&lock(&library.archive), item, *version)
+                    .ok_or(Failure::MissingMedia)?
+                    .0
             }
             AudioInput::Remote { video, .. } => {
-                std::fs::create_dir_all(&library.temp).ok()?;
-                scratch = tempfile::tempdir_in(&library.temp).ok()?;
-                let tool = self.tool.resolve()?;
+                std::fs::create_dir_all(&library.temp).map_err(|_| Failure::Io)?;
+                scratch = tempfile::tempdir_in(&library.temp).map_err(|_| Failure::Io)?;
+                let tool = self.tool.resolve().ok_or(Failure::Tool)?;
                 jobs.update(item, SingingStage::Fetching { fraction: None });
                 library
                     .downloader
@@ -365,7 +436,8 @@ impl Worker {
                             }
                         },
                     )
-                    .ok()??
+                    .map_err(|_| Failure::Download)?
+                    .ok_or(Failure::Download)?
             }
         };
         let audio = analyze(
@@ -374,10 +446,14 @@ impl Worker {
             &mut model,
             cancel,
             |seconds| jobs.update(item, SingingStage::Running { seconds }),
+            stats,
             || self.downloads.writing(),
         )
-        .ok()?;
-        Some(AudioResult {
+        .map_err(|error| match error {
+            Error::Model => Failure::Model,
+            Error::Cancelled | Error::Decode => Failure::Decode,
+        })?;
+        Ok(AudioResult {
             model_version,
             audio,
         })

@@ -1,5 +1,6 @@
 //! Signed release transport. The caller checks the kind, name and schema before staging.
 use super::{DAY, RETRY};
+use fermata_core::diagnostics::{Event, MusicAsset, MusicDownload};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::Path;
@@ -247,32 +248,78 @@ pub(super) fn wait(folder: &Path, installed: bool) -> Option<Duration> {
 
 pub(super) fn attempt(
     folder: &Path,
-    installed: bool,
-    run: impl FnOnce() -> Result<()>,
+    asset: MusicAsset,
+    old_version: Option<i64>,
+    run: impl FnOnce() -> Result<Option<(i64, u64)>>,
 ) -> Result<Duration> {
+    let installed = old_version.is_some();
     if let Some(left) = wait(folder, installed) {
         return Ok(left);
     }
+    let start = std::time::Instant::now();
     let result = run();
     let state = match &result {
         Err(error) if !installed => Check::load(folder).failed(error.as_ref()),
         _ => Check::default(),
     };
-    fs::write(folder.join("checked"), serde_json::to_vec(&state)?)?;
-    result.map(|()| DAY)
+    let saved = fs::write(folder.join("checked"), serde_json::to_vec(&state)?);
+    if let Some((new_version, compressed_bytes)) = result? {
+        crate::diagnostics::emit(Event::MusicDownload(MusicDownload::Installed {
+            asset,
+            old_version,
+            new_version,
+            compressed_bytes,
+            duration_ms: start.elapsed().as_millis() as u64,
+        }));
+        // A failed schedule write cannot undo activation. Keep the daily wait in memory.
+    } else {
+        saved?;
+    }
+    Ok(DAY)
 }
 
-pub(super) fn retry_delay(folder: &Path, error: &(dyn std::error::Error + 'static)) -> Duration {
-    wait(folder, false).unwrap_or_else(|| {
-        error
-            .downcast_ref::<RateLimit>()
-            .map_or(RETRY, |limit| limit.0)
+pub(super) fn retry_delay(
+    folder: &Path,
+    installed: bool,
+    error: &(dyn std::error::Error + 'static),
+) -> Duration {
+    wait(folder, installed).unwrap_or_else(|| {
+        if error.is::<fs::TryLockError>() {
+            RETRY
+        } else if installed {
+            DAY
+        } else {
+            Check::load(folder).failed(error).delay
+        }
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_schedule_write_does_not_hide_activation() {
+        let dir = tempfile::tempdir().unwrap();
+        let events = crate::diagnostics::capture(|| {
+            let delay = attempt(dir.path(), MusicAsset::Detector, None, || {
+                fs::create_dir(dir.path().join("checked"))?;
+                Ok(Some((3, 123)))
+            })
+            .unwrap();
+            assert_eq!(delay, DAY);
+        });
+        assert!(matches!(
+            events.as_slice(),
+            [Event::MusicDownload(MusicDownload::Installed {
+                asset: MusicAsset::Detector,
+                old_version: None,
+                new_version: 3,
+                compressed_bytes: 123,
+                ..
+            })]
+        ));
+    }
 
     #[test]
     fn rate_limit_overrides_one_step_and_caps_both_formats() {

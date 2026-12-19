@@ -71,6 +71,7 @@ fn synthetic_voiced_audio() {
             &mut detector,
             &Cancel::default(),
             |_| {},
+            &mut Default::default(),
             || false,
         )
         .unwrap();

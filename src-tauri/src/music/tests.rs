@@ -236,3 +236,37 @@ fn reconnect_daily_check_open_reader_and_no_rollback() {
     update(folder, FIRST, Fault::None).unwrap();
     assert_eq!(active(folder).unwrap(), Some(NEXT));
 }
+
+#[test]
+fn download_events_skip_unchanged_versions_and_keep_repeated_failures() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    let events = crate::diagnostics::capture(|| {
+        for _ in 0..2 {
+            let error = update(folder, FIRST, Fault::Signature).unwrap_err();
+            failed_download(MusicAsset::Songdb, folder, false, error.as_ref());
+            due(folder);
+        }
+        for version in [FIRST, FIRST, NEXT] {
+            update(folder, version, Fault::None).unwrap();
+            due(folder);
+        }
+    });
+    assert!(
+        matches!(events.as_slice(), [
+        Event::MusicDownload(MusicDownload::Failed {
+            asset: MusicAsset::Songdb, failure: first, wait_seconds: 55..=60,
+        }),
+        Event::MusicDownload(MusicDownload::Failed {
+            asset: MusicAsset::Songdb, failure: second, wait_seconds: 295..=300,
+        }),
+        Event::MusicDownload(MusicDownload::Installed {
+            asset: MusicAsset::Songdb, old_version: None, new_version: FIRST, compressed_bytes: 1.., ..
+        }),
+        Event::MusicDownload(MusicDownload::Installed {
+            asset: MusicAsset::Songdb, old_version: Some(FIRST), new_version: NEXT, compressed_bytes: 1.., ..
+        }),
+    ] if first == "signature" && second == first),
+        "{events:?}"
+    );
+}

@@ -1,6 +1,6 @@
 //! Detector v1 is a zstd stream of six concatenated files in fixed order.
 //! No paths from the network are used for extraction.
-use super::{active, asset, model::Detector};
+use super::{MusicAsset, active, asset, model::Detector};
 use asset::{Content, Result};
 use ed25519_dalek::VerifyingKey;
 use serde::Deserialize;
@@ -71,8 +71,11 @@ fn installed(folder: &Path, key: &VerifyingKey) -> Result<(PathBuf, Manifest)> {
     Ok((path, m))
 }
 
-pub(super) fn available(folder: &Path) -> bool {
-    installed(folder, &asset::pinned_key()).is_ok_and(|(_, m)| check_runtime(&m).is_ok())
+// A verified install keeps its daily schedule even if this app cannot load its runtime.
+pub(super) fn availability(folder: &Path) -> Option<bool> {
+    installed(folder, &asset::pinned_key())
+        .ok()
+        .map(|(_, m)| check_runtime(&m).is_ok())
 }
 
 pub(super) fn open(folder: &Path) -> Result<(Detector, u32)> {
@@ -139,7 +142,7 @@ fn update(
     let active = active(folder)?;
     collect(folder, active)?;
     let current = installed(folder, key).ok().map(|(_, m)| m.version);
-    asset::attempt(folder, current.is_some(), || {
+    asset::attempt(folder, MusicAsset::Detector, current.map(i64::from), || {
         let mut envelope = Vec::new();
         fetch(MANIFEST)?
             .take(asset::LIMIT + 1)
@@ -147,7 +150,7 @@ fn update(
             .map_err(ureq::Error::Io)?;
         let m = manifest(envelope.as_slice(), key)?;
         if current.is_some_and(|v| v >= m.version) {
-            return Ok(());
+            return Ok(None);
         }
 
         let staging = tempfile::Builder::new()
@@ -184,8 +187,9 @@ fn update(
             discard(&target);
             return Err(error);
         }
-        collect(folder, Some(slot))?;
-        Ok(())
+        // Activation has committed. A later refresh retries cleanup.
+        let _ = collect(folder, Some(slot));
+        Ok(Some((i64::from(m.version), m.compressed.size)))
     })
 }
 

@@ -97,7 +97,8 @@ fn arbitrary_chunks_keep_the_same_middle_groups_and_repeat_both_edges() {
             batches.set(batches.get() + 1);
             false
         };
-        let mut stream = Stream::new(&writing);
+        let mut stats = Progress::default();
+        let mut stream = Stream::new(&writing, &mut stats);
         for block in samples.chunks(chunk) {
             stream.push(block, &mut model, &cancel).unwrap();
             assert!(stream.samples.len() < STEP + 2 * MARGIN);
@@ -120,7 +121,8 @@ fn arbitrary_chunks_keep_the_same_middle_groups_and_repeat_both_edges() {
 
 #[test]
 fn cancellation_stops_before_the_next_batch() {
-    let mut stream = Stream::new(&|| false);
+    let mut stats = Progress::default();
+    let mut stream = Stream::new(&|| true, &mut stats);
     let cancel = Cancel::default();
     let mut model = Fixture::default();
     stream
@@ -129,6 +131,8 @@ fn cancellation_stops_before_the_next_batch() {
     cancel.cancel();
     assert_eq!(stream.finish(&mut model, &cancel), Err(Error::Cancelled));
     assert_eq!(model.windows, 4);
+    assert!(stats.paused > Duration::ZERO);
+    assert_eq!(stats.seconds, (STEP + MARGIN) as f64 / RATE as f64);
 }
 
 #[test]
