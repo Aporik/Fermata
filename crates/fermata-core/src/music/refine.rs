@@ -2,7 +2,9 @@
 
 use super::catalog::Catalog;
 use super::display;
-use super::matching::{Match, interpretations, match_body};
+use std::collections::HashSet;
+
+use super::matching::{Match, match_body};
 use super::online::Query;
 use super::parse::{Entry, Talk};
 use crate::archive::music::SongLink;
@@ -47,24 +49,21 @@ pub fn refine(entries: Vec<Entry>, catalog: &dyn Catalog) -> rusqlite::Result<Ve
     Ok(display::infer(entries, matches))
 }
 
-/// Title and artist pairs of unmatched song entries, for the online lookup.
+/// One title and artist pair per unmatched song entry, read in the list's prevailing layout,
+/// for the online lookup.
 pub fn queries(refined: &[Refined]) -> Vec<Query> {
-    let mut out: Vec<Query> = Vec::new();
-    for row in refined.iter().filter(|r| r.status == Status::Parsed) {
-        for interpretation in interpretations(&row.entry.body) {
-            let Some(artist) = interpretation.artist else {
-                continue;
-            };
-            let query = Query {
-                title: interpretation.title,
-                artist,
-            };
-            if query.key().is_some() && !out.iter().any(|q| q.key() == query.key()) {
-                out.push(query);
-            }
-        }
-    }
-    out
+    let mut seen = HashSet::new();
+    refined
+        .iter()
+        .filter(|row| row.status == Status::Parsed)
+        .filter_map(|row| {
+            Some(Query {
+                title: row.display.title.clone(),
+                artist: row.display.artist.clone()?,
+            })
+        })
+        .filter(|query| query.key().is_some_and(|key| seen.insert(key)))
+        .collect()
 }
 
 #[cfg(test)]

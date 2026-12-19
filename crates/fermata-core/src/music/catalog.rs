@@ -1,6 +1,6 @@
 //! Song catalog layers: the installed database, cached MusicBrainz results and user songs.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use rusqlite::{Connection, OpenFlags};
@@ -232,7 +232,10 @@ struct Memory {
 
 impl Memory {
     fn title(&mut self, name: &str, index: usize, basis: Basis) {
-        let k = key(name);
+        self.indexed(key(name), index, basis);
+    }
+
+    fn indexed(&mut self, k: String, index: usize, basis: Basis) {
         if k.is_empty() {
             return;
         }
@@ -272,10 +275,11 @@ impl Memory {
 pub struct Cached(Memory);
 
 impl Cached {
-    pub fn new<'a>(found: impl IntoIterator<Item = &'a Found>) -> Self {
+    pub(crate) fn new<'a>(found: impl IntoIterator<Item = &'a Found>) -> Self {
         let mut memory = Memory::default();
+        let mut seen = HashSet::new();
         for found in found {
-            if memory.recordings.iter().any(|r| r.mbid == found.mbid) {
+            if !seen.insert(found.mbid) {
                 continue;
             }
             let index = memory.recordings.len();
@@ -284,11 +288,7 @@ impl Cached {
                 memory.title(alias, index, Basis::Name);
             }
             if let Some(base) = live_base(&found.name) {
-                memory
-                    .titles
-                    .entry(base)
-                    .or_default()
-                    .push((index, Basis::Shortened));
+                memory.indexed(base, index, Basis::Shortened);
             }
             for work in &found.works {
                 memory.title(&work.name, index, Basis::Work);
@@ -337,12 +337,18 @@ impl Catalog for Cached {
     }
 
     fn work_length(&self, work: Uuid) -> rusqlite::Result<Option<u32>> {
+        // Like the installed query: non-live links with a studio name, originals before covers.
         Ok(self
             .0
             .recordings
             .iter()
-            .filter(|r| r.studio() && r.works.iter().any(|w| w.mbid == work))
-            .find_map(|r| r.length))
+            .filter_map(|r| {
+                let link = r.works.iter().find(|w| w.mbid == work && !w.live)?;
+                (studio_name(&r.name) && r.length.is_some())
+                    .then_some((link.cover, r.mbid, r.length))
+            })
+            .min()
+            .and_then(|(_, _, length)| length))
     }
 }
 

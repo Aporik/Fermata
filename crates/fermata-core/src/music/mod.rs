@@ -14,9 +14,7 @@ pub use catalog::{
     Basis, Cached, Catalog, Hit, Installed, Layers, OpenError, Recording, UserSongs, WorkLink,
 };
 pub use matching::{Layout, Match, Side, match_body};
-pub use online::{
-    Cache, Found, FoundWork, LookupError, MusicBrainz, Named, Query, Transport, Trigger,
-};
+pub use online::{Cache, LookupError, MusicBrainz, Query, Transport};
 pub use parse::{Entry, Talk, parse};
 pub use refine::{Display, Refined, Status, queries, refine};
 

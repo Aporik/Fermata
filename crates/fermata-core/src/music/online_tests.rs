@@ -91,7 +91,7 @@ fn scene() -> Scene {
             answer(ids[2], "Kaze", (kumo, "Kumo"), json!({ "video": true })),
             answer(ids[3], "Other", (kumo, "Kumo"), none.clone()),
             answer(ids[4], "Kaze", (stranger, "Stranger"), none.clone()),
-            answer(ids[5], "Kaze (Instrumental)", (kumo, "Kumo"), none.clone()),
+            answer(ids[5], "Kaze", (kumo, "Kumo"), none.clone()),
             answer(ids[6], "Kaze", (kumo, "Kumo"), none.clone()),
         ]}),
     );
@@ -109,7 +109,7 @@ fn scene() -> Scene {
         ),
         (
             5,
-            "Kaze (Instrumental)",
+            "Kaze",
             relations(json!([performance(work, "Kaze", &["instrumental"], None)])),
         ),
         (
@@ -151,16 +151,10 @@ fn a_pass_verifies_answers_and_caches_hits_and_misses() {
         query("Nothing", "Nobody"),
         query("Kaze", "Kumo"),
     ];
-    assert_eq!(
-        cache.pass(&scene.fake, &queries, Trigger::Person).unwrap(),
-        2
-    );
+    assert_eq!(cache.pass(&scene.fake, &queries, &|| true).unwrap(), 2);
     // A search, lookups for the four answers whose title and artist match, then the miss.
     assert_eq!(scene.fake.calls.borrow().len(), 6);
-    assert_eq!(
-        cache.pass(&scene.fake, &queries, Trigger::Person).unwrap(),
-        0
-    );
+    assert_eq!(cache.pass(&scene.fake, &queries, &|| true).unwrap(), 0);
     assert_eq!(scene.fake.calls.borrow().len(), 6);
 
     let layer = cache.layer().unwrap();
@@ -191,11 +185,14 @@ fn background_passes_need_automation() {
     let scene = scene();
     let (_dir, cache) = cache();
     let queries = [query("Kaze", "Kumo")];
-    let off = Trigger::Background { automation: false };
-    assert_eq!(cache.pass(&scene.fake, &queries, off).unwrap(), 0);
+    assert_eq!(cache.pass(&scene.fake, &queries, &|| false).unwrap(), 0);
     assert!(scene.fake.calls.borrow().is_empty());
-    let on = Trigger::Background { automation: true };
-    assert_eq!(cache.pass(&scene.fake, &queries, on).unwrap(), 1);
+    // Turning automation off mid-pass stops before the next query.
+    let queries = [query("Nothing", "Nobody"), query("Kaze", "Kumo")];
+    let automation = std::cell::Cell::new(true);
+    let allowed = || automation.replace(false);
+    assert_eq!(cache.pass(&scene.fake, &queries, &allowed).unwrap(), 1);
+    assert_eq!(scene.fake.calls.borrow().len(), 1);
 }
 
 #[test]
@@ -208,13 +205,13 @@ fn the_first_error_ends_the_pass_and_keeps_earlier_answers() {
         query("Kaze", "Kumo"),
     ];
     assert!(matches!(
-        cache.pass(&scene.fake, &queries, Trigger::Person),
+        cache.pass(&scene.fake, &queries, &|| true),
         Err(LookupError::Http(ureq::Error::StatusCode(503)))
     ));
     assert_eq!(scene.fake.calls.borrow().len(), 2);
-    assert!(cache.contains(&queries[0].key().unwrap()).unwrap());
-    assert!(!cache.contains(&queries[1].key().unwrap()).unwrap());
-    assert!(!cache.contains(&queries[2].key().unwrap()).unwrap());
+    // The next pass skips the cached miss and retries the rest.
+    assert!(cache.pass(&scene.fake, &queries, &|| true).is_err());
+    assert_eq!(scene.fake.calls.borrow()[2..], [search_url(&queries[1])]);
 }
 
 #[test]

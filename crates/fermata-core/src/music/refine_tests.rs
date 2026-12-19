@@ -112,11 +112,5 @@ fn queries_cover_unmatched_song_entries_once() {
         .into_iter()
         .map(|q| (q.title, q.artist))
         .collect();
-    assert_eq!(
-        pairs,
-        vec![
-            ("New".to_owned(), "Band".to_owned()),
-            ("Band".to_owned(), "New".to_owned()),
-        ]
-    );
+    assert_eq!(pairs, vec![("New".to_owned(), "Band".to_owned())]);
 }

@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use ureq::Agent;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use super::catalog::Cached;
 use super::matching::variants;
-use super::{artist_pieces, key, live_base, strip_labels};
+use super::{artist_pieces, key, live_base};
 
 /// Bump when the rules that turn MusicBrainz answers into [`Found`] change. Older entries drop.
 const CACHE_VERSION: u32 = 1;
@@ -71,13 +71,6 @@ pub enum LookupError {
     Json(#[from] serde_json::Error),
     #[error(transparent)]
     Cache(#[from] rusqlite::Error),
-}
-
-/// Who asked for a pass. Background passes need Workspace automation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Trigger {
-    Background { automation: bool },
-    Person,
 }
 
 pub trait Transport {
@@ -169,29 +162,25 @@ impl Transport for MusicBrainz {
     }
 }
 
-/// Cached answers, including misses. Passes run one at a time.
+/// Cached answers, including misses.
 pub struct Cache {
     db: Mutex<Connection>,
-    pass: Mutex<()>,
 }
 
 impl Cache {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
         let mut db = Connection::open(path)?;
-        let version: u32 = db.query_one("PRAGMA user_version", [], |row| row.get(0))?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let version: u32 = tx.query_one("PRAGMA user_version", [], |row| row.get(0))?;
         if version != CACHE_VERSION {
-            let tx = db.transaction()?;
             tx.execute_batch(&format!(
                 "DROP TABLE IF EXISTS query;
                  CREATE TABLE query(key TEXT PRIMARY KEY, found TEXT NOT NULL) STRICT;
                  PRAGMA user_version = {CACHE_VERSION};"
             ))?;
-            tx.commit()?;
         }
-        Ok(Self {
-            db: Mutex::new(db),
-            pass: Mutex::new(()),
-        })
+        tx.commit()?;
+        Ok(Self { db: Mutex::new(db) })
     }
 
     fn db(&self) -> std::sync::MutexGuard<'_, Connection> {
@@ -229,20 +218,20 @@ impl Cache {
         Ok(Cached::new(&found))
     }
 
-    /// Look up uncached queries in order. The first error ends the pass and keeps what it found.
-    /// Returns how many answers it cached.
+    /// Look up uncached queries in order while `allowed` holds. A background pass passes the live
+    /// Workspace automation setting, so it never looks anything up with automation off. The first
+    /// error ends the pass and keeps what it found. Returns how many answers it cached.
     pub fn pass(
         &self,
         transport: &dyn Transport,
         queries: &[Query],
-        trigger: Trigger,
+        allowed: &dyn Fn() -> bool,
     ) -> Result<usize, LookupError> {
-        if trigger == (Trigger::Background { automation: false }) {
-            return Ok(0);
-        }
-        let _pass = self.pass.lock().unwrap_or_else(PoisonError::into_inner);
         let mut cached = 0;
         for query in queries {
+            if !allowed() {
+                break;
+            }
             let Some(key) = query.key() else { continue };
             if self.contains(&key)? {
                 continue;
@@ -398,11 +387,10 @@ fn artist_matches(artist: &str, credit: &str, named: &[Named]) -> bool {
         })
 }
 
+/// Only names the cached layer indexes count, so every kept answer can match later.
 fn title_matches(titles: &BTreeSet<String>, names: &[&str]) -> bool {
     names.iter().any(|name| {
-        titles.contains(&key(name))
-            || titles.contains(&key(strip_labels(name)))
-            || live_base(name).is_some_and(|base| titles.contains(&base))
+        titles.contains(&key(name)) || live_base(name).is_some_and(|base| titles.contains(&base))
     })
 }
 
@@ -414,8 +402,10 @@ fn lookup(transport: &dyn Transport, query: &Query) -> Result<Vec<Found>, Lookup
     let search: Search = serde_json::from_str(&transport.get(&search_url(query))?)?;
     let mut found = Vec::new();
     for answer in search.recordings.iter().take(SEARCH_LIMIT) {
+        let mut names = vec![answer.title.as_str()];
+        names.extend(answer.aliases.iter().flatten().map(|a| a.name.as_str()));
         if answer.video == Some(true)
-            || !title_matches(&titles, &[&answer.title])
+            || !title_matches(&titles, &names)
             || !artist_matches(&query.artist, &answer.credit_text(), &answer.artists())
         {
             continue;
