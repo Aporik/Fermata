@@ -268,3 +268,29 @@ fn the_pacer_spaces_calls_across_threads() {
         assert!(pair[1].0.duration_since(pair[0].1) >= Duration::from_millis(60));
     }
 }
+
+#[test]
+fn a_damaged_cache_file_starts_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("musicbrainz.sqlite");
+    std::fs::write(
+        &path,
+        b"not a database, but long enough to look like a header....",
+    )
+    .unwrap();
+    let cache = Cache::open(&path).unwrap();
+    cache.put("kept", &[]).unwrap();
+    assert!(cache.contains("kept").unwrap());
+}
+
+#[test]
+fn a_panicking_call_still_counts_for_pacing() {
+    let pacer = Pacer::new(Duration::from_millis(60));
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        pacer.run(|| panic!("request failed"))
+    }));
+    assert!(panicked.is_err());
+    let before = Instant::now();
+    pacer.run(|| ());
+    assert!(before.elapsed() >= Duration::from_millis(50));
+}

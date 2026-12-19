@@ -99,9 +99,15 @@ impl Pacer {
                 wait(left);
             }
         }
-        let result = call();
-        *last = Some(Instant::now());
-        result
+        // Stamp the call even if it panics, so the next one still waits.
+        struct Stamp<'a>(&'a mut Option<Instant>);
+        impl Drop for Stamp<'_> {
+            fn drop(&mut self) {
+                *self.0 = Some(Instant::now());
+            }
+        }
+        let _stamp = Stamp(&mut last);
+        call()
     }
 }
 
@@ -132,6 +138,9 @@ impl Default for MusicBrainz {
                         .build(),
                 )
                 .timeout_global(Some(Duration::from_secs(30)))
+                // A redirect would send an unpaced request.
+                .max_redirects(0)
+                .https_only(true)
                 .build()
                 .into(),
         }
@@ -168,8 +177,26 @@ pub struct Cache {
 }
 
 impl Cache {
+    /// A cache file that is not a database is disposable, so it starts over.
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
+        match Self::try_open(path) {
+            Err(rusqlite::Error::SqliteFailure(error, _))
+                if matches!(
+                    error.code,
+                    rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt
+                ) =>
+            {
+                std::fs::remove_file(path)
+                    .map_err(|_| rusqlite::Error::SqliteFailure(error, None))?;
+                Self::try_open(path)
+            }
+            other => other,
+        }
+    }
+
+    fn try_open(path: &Path) -> rusqlite::Result<Self> {
         let mut db = Connection::open(path)?;
+        db.busy_timeout(Duration::from_secs(5))?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version: u32 = tx.query_one("PRAGMA user_version", [], |row| row.get(0))?;
         if version != CACHE_VERSION {
@@ -302,6 +329,14 @@ struct Answer {
 #[derive(Deserialize)]
 struct Alias {
     name: String,
+    #[serde(rename = "sort-name", default)]
+    sort_name: Option<String>,
+}
+
+impl Alias {
+    fn names(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.name.as_str()).chain(self.sort_name.as_deref())
+    }
 }
 
 #[derive(Deserialize)]
@@ -347,7 +382,13 @@ impl Artist {
         if !self.sort_name.is_empty() {
             names.push(self.sort_name.clone());
         }
-        names.extend(self.aliases.iter().flatten().map(|a| a.name.clone()));
+        names.extend(
+            self.aliases
+                .iter()
+                .flatten()
+                .flat_map(Alias::names)
+                .map(str::to_owned),
+        );
         names.dedup();
         Named {
             mbid: self.id,
@@ -442,7 +483,10 @@ fn verify(answer: Answer, query: &Query, titles: &BTreeSet<String>) -> Option<Fo
         .filter(|r| !has(r, &["partial", "medley"]))
     {
         let work = relation.work.as_ref()?;
-        if works.iter().any(|w| w.mbid == work.id) {
+        // Several links to one Work count as live or cover only if all of them are.
+        if let Some(seen) = works.iter_mut().find(|w| w.mbid == work.id) {
+            seen.cover &= has(relation, &["cover"]);
+            seen.live &= has(relation, &["live"]);
             continue;
         }
         works.push(FoundWork {
