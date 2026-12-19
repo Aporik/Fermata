@@ -12,6 +12,7 @@ use super::{Result, Workspace};
 use crate::archive::music::{Setlist, SetlistSources, SongLink};
 use crate::archive::order::{self, Dates};
 use crate::archive::{ChannelEntry, Item, ItemId, Record};
+use crate::music::tracks::Bar;
 use crate::music::{self, Catalog, On, RowKey, Song};
 
 /// Added by schema 16. Disposable: a row whose stamp differs is derived again.
@@ -20,8 +21,9 @@ pub(super) const SCHEMA: &str = "
     STRICT;
 ";
 
-/// Names the shape and derivation of [`SongLine`], including time placement.
-const LINES: &str = "3";
+/// Names the shape and derivation of [`SongLine`], including time placement and link
+/// resolution.
+const LINES: &str = "4";
 
 /// One visible song line.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -33,7 +35,8 @@ pub struct SongLine {
     pub remote: Option<f64>,
     pub raw: String,
     pub songs: Vec<Song>,
-    /// The recordings among them give a song's original length.
+    /// As the catalog resolves them, so their keys are the songs'. The recordings among them
+    /// give a song's original length.
     pub links: Vec<SongLink>,
 }
 
@@ -113,18 +116,23 @@ impl Workspace {
             let item: Item = serde_json::from_str(&found.record)?;
             let sources: Option<SetlistSources> = parse(found.sources.as_ref())?;
             let setlist: Option<Setlist> = parse(found.setlist.as_ref())?;
-            let view = music::view(&item, sources.as_ref(), setlist.as_ref(), catalog, On::Item)?;
+            let bar = Bar::clock(On::Item);
+            let view = music::view(&item, sources.as_ref(), setlist.as_ref(), catalog, &bar)?;
             let lines: Vec<SongLine> = (view.rows.iter())
                 .filter(|row| row.visible_song())
-                .map(|row| SongLine {
-                    key: row.key.clone(),
-                    start: row.start.and_then(|time| time.at),
-                    remote: row.start_on(&item, On::Remote),
-                    raw: row.raw.clone(),
-                    songs: row.songs.clone(),
-                    links: row.links.clone(),
+                .map(|row| {
+                    Ok(SongLine {
+                        key: row.key.clone(),
+                        start: row.start.and_then(|time| time.at),
+                        remote: row.start_on(&item, On::Remote),
+                        raw: row.raw.clone(),
+                        songs: row.songs.clone(),
+                        links: (row.links.iter())
+                            .map(|link| music::resolve(catalog, link))
+                            .collect::<rusqlite::Result<_>>()?,
+                    })
                 })
-                .collect();
+                .collect::<Result<_>>()?;
             fresh.push((&found.item, stamp, serde_json::to_string(&lines)?));
         }
         let ids: HashSet<&String> = stored.iter().map(|found| &found.item).collect();

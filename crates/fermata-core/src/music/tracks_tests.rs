@@ -5,7 +5,7 @@ use uuid::Uuid;
 use super::*;
 use crate::archive::ItemId;
 use crate::archive::music::{Correction, Setlist, SetlistSources, Snapshot, SongLink, SourceKind};
-use crate::music::{Layers, On, RowTime, Song, view};
+use crate::music::{Entity, Layers, On, RowTime, Song, view};
 
 fn new_id<T: std::str::FromStr<Err: std::fmt::Debug>>() -> T {
     Uuid::new_v4().to_string().parse().unwrap()
@@ -603,7 +603,14 @@ fn the_shown_list_brings_corrections_and_written_ranges() {
         links: None,
     });
     let catalog = Layers(Vec::new());
-    let shown = view(&item, Some(&sources), Some(&setlist), &catalog, On::Item).unwrap();
+    let shown = view(
+        &item,
+        Some(&sources),
+        Some(&setlist),
+        &catalog,
+        &Bar::clock(On::Item),
+    )
+    .unwrap();
     let found = tracks(&item, &shown.rows, &[], &alone(&item, 3600.0), &catalog).unwrap();
     assert_eq!(
         shape(&found),
@@ -621,6 +628,10 @@ fn a_link_the_person_chose_ends_by_its_recording_else_its_work() {
         (kumo, "Kumo"),
         &[super::super::fixture::Link::of(sora)],
     );
+    // Links saved before a merge reach the same recording and Work.
+    let (merged_recording, merged_work) = (Uuid::new_v4(), Uuid::new_v4());
+    db.redirect(Entity::Recording, merged_recording, recording);
+    db.redirect(Entity::Work, merged_work, sora);
     let (_dir, installed) = db.install();
     let (item, _) = upload();
     let mut by_recording = song(1, "Sora", 100.0);
@@ -633,9 +644,19 @@ fn a_link_the_person_chose_ends_by_its_recording_else_its_work() {
         id: sora.to_string(),
         ..link("Sora")
     }];
+    let mut by_merged_recording = song(3, "Sora", 2000.0);
+    by_merged_recording.links = vec![SongLink {
+        recording: Some(merged_recording),
+        ..link("Sora")
+    }];
+    let mut by_merged_work = song(4, "Sora", 3000.0);
+    by_merged_work.links = vec![SongLink {
+        id: merged_work.to_string(),
+        ..link("Sora")
+    }];
     let found = tracks(
         &item,
-        &[by_recording, by_work],
+        &[by_recording, by_work, by_merged_recording, by_merged_work],
         &[],
         &alone(&item, 3600.0),
         &installed,
@@ -643,7 +664,12 @@ fn a_link_the_person_chose_ends_by_its_recording_else_its_work() {
     .unwrap();
     assert_eq!(
         shape(&found),
-        [("Sora", 100.0, 315.0, true), ("Sora", 1000.0, 1215.0, true)]
+        [
+            ("Sora", 100.0, 315.0, true),
+            ("Sora", 1000.0, 1215.0, true),
+            ("Sora", 2000.0, 2215.0, true),
+            ("Sora", 3000.0, 3215.0, true)
+        ]
     );
     drop(installed);
 }
@@ -724,36 +750,6 @@ fn a_map_the_player_does_not_trust_places_nothing_on_the_clock() {
     assert_eq!(
         shape(&derive(&item, &rows, &audio, &bar)),
         [("Sora", 3695.0, 3900.0, false)]
-    );
-}
-
-#[test]
-fn times_written_on_the_bar_past_the_clock_play_there() {
-    let recording = new_id::<String>();
-    // A recording placed only by the wall clock leaves the clock empty.
-    let item = item(
-        json!([{
-            "id": recording, "kind": "video", "origin": "recording",
-            "map": [{ "at": 0.0, "broadcast": 0.0, "length": 3600.0, "estimated": true }],
-        }]),
-        &recording,
-        true,
-    );
-    let recording: VersionId = recording.parse().unwrap();
-    let bar = Bar {
-        on: On::Item,
-        clock_end: 0.0,
-        pieces: vec![piece(0.0, 3600.0, recording, 0.0)],
-        remote: None,
-    };
-    let rows = [song(1, "Sora", 100.0), song(2, "Ame", 500.0)];
-    let audio = [(
-        Analyzed::Version(recording),
-        heard(3600.0, &[(95.0, 400.0)]),
-    )];
-    assert_eq!(
-        shape(&derive(&item, &rows, &audio, &bar)),
-        [("Sora", 95.0, 400.0, false), ("Ame", 500.0, 860.0, true)]
     );
 }
 
@@ -965,3 +961,6 @@ fn online_analysis_applies_within_five_seconds_of_the_embed() {
         [("Sora", 498.0, 700.0, false)]
     );
 }
+
+#[path = "tracks_bar_tests.rs"]
+mod bar;

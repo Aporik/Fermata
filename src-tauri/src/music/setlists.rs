@@ -159,33 +159,30 @@ fn bar(library: &Library, record: &archive::Item, folder: &Path) -> Option<Bar> 
     Some(bar)
 }
 
-/// `length` is what the embed reports, which `item.json`'s duration stands in for until then.
-fn view_of(
-    library: &Library,
-    db: &SongDb,
-    item: ItemId,
+/// What the watch page plays of an item on one clock.
+struct Played {
+    record: archive::Item,
     on: On,
-    length: Option<f64>,
-) -> Result<SetlistView, String> {
-    let (mut view, songs, record, folder) = {
+    /// `None` where the item has nothing to play.
+    bar: Option<Bar>,
+    /// The online video's length that remote analysis must match.
+    remote: Option<f64>,
+}
+
+impl Played {
+    /// The bar that places times and takes edits, which is the clock alone without a program.
+    fn placing(&self) -> Bar {
+        self.bar.clone().unwrap_or_else(|| Bar::clock(self.on))
+    }
+}
+
+/// `length` is what the embed reports, which `item.json`'s duration stands in for until then.
+/// Reads file lengths outside the Archive's lock.
+fn played(library: &Library, item: ItemId, on: On, length: Option<f64>) -> Result<Played, String> {
+    let (record, folder) = {
         let archive = lock(&library.archive);
-        let catalog = archive.catalog();
-        let entry = (catalog.items.get(&item)).ok_or("the item is not in the Archive")?;
-        let songs = db.open(&catalog.music.songs);
-        let view = music::view(
-            &entry.record,
-            catalog.music.sources.get(&item),
-            catalog.music.setlists.get(&item),
-            &songs.layers(),
-            on,
-        )
-        .map_err(error)?;
-        (
-            view,
-            songs,
-            entry.record.clone(),
-            archive.root().join(&entry.folder),
-        )
+        let entry = (archive.catalog().items.get(&item)).ok_or("the item is not in the Archive")?;
+        (entry.record.clone(), archive.root().join(&entry.folder))
     };
     let listed = record.duration.map(f64::from);
     let (bar, remote) = match on {
@@ -195,10 +192,39 @@ fn view_of(
             (Some(Bar::online(known)), known)
         }
     };
-    let tracks = match bar {
+    Ok(Played {
+        record,
+        on,
+        bar,
+        remote,
+    })
+}
+
+fn view_of(
+    library: &Library,
+    db: &SongDb,
+    item: ItemId,
+    played: &Played,
+) -> Result<SetlistView, String> {
+    let record = &played.record;
+    let (mut view, songs) = {
+        let archive = lock(&library.archive);
+        let catalog = archive.catalog();
+        let songs = db.open(&catalog.music.songs);
+        let view = music::view(
+            record,
+            catalog.music.sources.get(&item),
+            catalog.music.setlists.get(&item),
+            &songs.layers(),
+            &played.placing(),
+        )
+        .map_err(error)?;
+        (view, songs)
+    };
+    let tracks = match &played.bar {
         Some(bar) => {
-            let audio = audio(&lock(&library.workspace), &record, remote)?;
-            tracks::tracks(&record, &view.rows, &audio, &bar, &songs.layers()).map_err(error)?
+            let audio = audio(&lock(&library.workspace), record, played.remote)?;
+            tracks::tracks(record, &view.rows, &audio, bar, &songs.layers()).map_err(error)?
         }
         None => Vec::new(),
     };
@@ -233,6 +259,8 @@ fn edit(
     on: On,
     length: Option<f64>,
 ) -> Result<SetlistView, String> {
+    // The bar the person's seconds name, as the watch page last showed it.
+    let played = played(library, item, on, length)?;
     {
         let mut archive = lock(&library.archive);
         let catalog = archive.catalog();
@@ -248,7 +276,7 @@ fn edit(
             setlist,
             &songs.layers(),
             edit,
-            on,
+            &played.placing(),
         )
         .map_err(|error| match error {
             EditError::Changed => CHANGED.to_owned(),
@@ -261,7 +289,7 @@ fn edit(
                 other => other.to_string(),
             })?;
     }
-    view_of(library, db, item, on, length)
+    view_of(library, db, item, &played)
 }
 
 fn suggest(library: &Library, db: &SongDb, query: &str) -> Result<Vec<SongLink>, String> {
@@ -307,7 +335,7 @@ pub async fn item_setlist(
 ) -> Result<SetlistView, String> {
     let db = Arc::clone(&db);
     blocking(opened, move |library| {
-        view_of(&library, &db, item, on, length)
+        view_of(&library, &db, item, &played(&library, item, on, length)?)
     })
     .await
 }
