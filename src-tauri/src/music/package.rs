@@ -187,7 +187,8 @@ fn update(
             discard(&target);
             return Err(error);
         }
-        collect(folder, Some(slot))?;
+        // Activation has committed. A later refresh retries cleanup.
+        let _ = collect(folder, Some(slot));
         Ok(Some((i64::from(m.version), m.compressed.size)))
     })
 }

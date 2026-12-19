@@ -301,6 +301,10 @@ impl Worker {
     fn run(&self, stop: Cancel) {
         model::lower_priority();
         let jobs = &self.library.detection;
+        // Resume installed packages even when there are no new saves or queued analyses.
+        if jobs.folder.join("active").is_file() {
+            jobs.fetch();
+        }
         let mut scan = None;
         while !stop.is_cancelled() {
             if let Some((item, input, manual, cancel)) = jobs.next(&stop) {
