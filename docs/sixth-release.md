@@ -73,7 +73,7 @@ Waits for P34, P36 and P37. Owns `src/player/setlists/`, `src/library/` and setl
 
 Stage two waits for P35 and P38. Owns new `crates/fermata-core/src/music/detection/` and the detector package under `src-tauri/src/music/`. Review with `thermos`.
 
-- [ ] Deliver runtime, encoder, head and notices through P35 as one verified version. Load the DLL by absolute path. A bad or missing package disables new detection only.
+- [ ] Deliver runtime, encoder, head and notices through P35 as one verified version, fetched with the first media save under the roadmap's **Music downloads** rule. Load the DLL by absolute path. A bad or missing package disables new detection only.
 - [ ] Stream 16 kHz mono through log-mel windows, CED-Mini and the head. Score every 0.48 seconds, merge positive runs across gaps up to 5 seconds and drop runs under 30 seconds. Test synthetic intermediate values, chunk boundaries, a cappella, accompaniment and speech over background music.
 - [ ] Run one low-priority job outside acquisition slots, four threads and batch size four. While capture or download writes, rest as long as the last chunk took. Show progress and cancellation in Downloads. Test bounded memory, cancellation, model replacement and no automatic retries.
 - [ ] Allow manual analysis of any saved media or a finished online video. Use temporary audio for the latter and clear it on exit from the job. Keep results readable without the package.
