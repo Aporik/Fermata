@@ -74,6 +74,23 @@ enum Plan {
     Alone(Placed),
 }
 
+#[derive(Clone, Debug, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ExportTarget {
+    Clip {
+        id: ClipId,
+    },
+    Song {
+        /// A transient cancellation key. No clip is saved.
+        id: ClipId,
+        version: VersionId,
+        start: f64,
+        end: f64,
+        title: String,
+        artist: String,
+    },
+}
+
 struct Found {
     record: Item,
     folder: PathBuf,
@@ -141,12 +158,12 @@ fn place(library: &Library, item: ItemId, clip: ClipId) -> Result<ClipPlace, Str
 }
 
 /// The files that play `parts`, through the item's records only.
-fn stretches(found: &Found, parts: &[Part]) -> Result<Vec<Stretch>, String> {
+fn stretches(record: &Item, folder: &Path, parts: &[Part]) -> Result<Vec<Stretch>, String> {
     let source = |cut: Cut| {
-        (found.record.versions().iter())
+        (record.versions().iter())
             .find(|version| version.id == cut.version)
             .map(|version| Source {
-                file: found.folder.join(version.file_name()),
+                file: folder.join(version.file_name()),
                 at: cut.at,
             })
             .ok_or_else(|| format!("version {} is no longer in the item", cut.version))
@@ -165,7 +182,7 @@ fn stretches(found: &Found, parts: &[Part]) -> Result<Vec<Stretch>, String> {
 fn export(
     library: &Library,
     item: ItemId,
-    clip: ClipId,
+    target: ExportTarget,
     mode: ExportMode,
     folder: &Path,
     cancel: &Cancel,
@@ -179,18 +196,89 @@ fn export(
     if !library.connected() {
         return Err("the Archive is not connected".to_owned());
     }
-    let found = find(library, item, clip)?;
-    let parts = match plan(library, &found)? {
-        Plan::Bar(pieces) => clips::on_bar(&pieces, found.clip.start, found.clip.end),
-        Plan::Alone(placed) => vec![placed.part()],
-    };
-    let stretches = stretches(&found, &parts)?;
     let root = lock(&library.archive).root().to_owned();
-    let name = files::stem(
-        &format!("{} {}", found.record.title, found.clip.name),
-        MOST_NAME,
-    );
+    let (stretches, name, tags) = match target {
+        ExportTarget::Clip { id } => {
+            let found = find(library, item, id)?;
+            let parts = match plan(library, &found)? {
+                Plan::Bar(pieces) => clips::on_bar(&pieces, found.clip.start, found.clip.end),
+                Plan::Alone(placed) => vec![placed.part()],
+            };
+            let name = format!("{} {}", found.record.title, found.clip.name);
+            (
+                stretches(&found.record, &found.folder, &parts)?,
+                name,
+                vec![],
+            )
+        }
+        ExportTarget::Song {
+            version,
+            start,
+            end,
+            title,
+            artist,
+            ..
+        } => {
+            if !start.is_finite() || !end.is_finite() || start < 0.0 || start >= end {
+                return Ok(Exported::Empty);
+            }
+            let (record, source, channel) = {
+                let archive = lock(&library.archive);
+                let catalog = archive.catalog();
+                let entry = catalog.items.get(&item).ok_or("missing item")?;
+                let channel = catalog
+                    .channels
+                    .get(&entry.owner)
+                    .map(|c| c.record.name.clone())
+                    .unwrap_or_default();
+                (
+                    entry.record.clone(),
+                    archive.root().join(&entry.folder),
+                    channel,
+                )
+            };
+            let representative = record
+                .representative()
+                .filter(|v| v.id == version)
+                .ok_or("the playing version changed")?;
+            let parts = if let Some(program) = promotion::program(library, &record, &source) {
+                clips::on_bar(&pieces(&program), start, end)
+            } else {
+                let end = promotion::length(library, &source, representative)
+                    .map_or(end, |length| end.min(length));
+                if start >= end {
+                    return Ok(Exported::Empty);
+                }
+                vec![
+                    Placed {
+                        version,
+                        start,
+                        end,
+                    }
+                    .part(),
+                ]
+            };
+            let name = if artist.is_empty() {
+                title.clone()
+            } else {
+                format!("{title} - {artist}")
+            };
+            let tags = vec![
+                ("title", title),
+                ("artist", artist),
+                ("album_artist", channel),
+                ("album", record.title.clone()),
+            ];
+            (stretches(&record, &source, &parts)?, name, tags)
+        }
+    };
+    let name = files::stem(&name, MOST_NAME);
+    let metadata: Vec<_> = tags
+        .iter()
+        .map(|(key, value)| (*key, value.as_str()))
+        .collect();
     let export = Export {
+        metadata: &metadata,
         tool,
         mode: match mode {
             ExportMode::Copy => clips::Mode::Copy,
@@ -257,7 +345,7 @@ pub async fn pick_export_folder(
 #[specta::specta]
 pub async fn export_clip(
     item: ItemId,
-    clip: ClipId,
+    target: ExportTarget,
     mode: ExportMode,
     folder: String,
     on_progress: Events<f64>,
@@ -265,6 +353,9 @@ pub async fn export_clip(
 ) -> Result<Exported, String> {
     let library = opened.inner().clone()?;
     let cancel = Cancel::default();
+    let clip = match &target {
+        ExportTarget::Clip { id } | ExportTarget::Song { id, .. } => *id,
+    };
     let exporting = Exporting::start(&library, clip, &cancel)?;
     let (send, receive) = mpsc::channel();
     let running = library.clone();
@@ -274,7 +365,7 @@ pub async fn export_clip(
         let result = export(
             &running,
             item,
-            clip,
+            target,
             mode,
             Path::new(&folder),
             &token,

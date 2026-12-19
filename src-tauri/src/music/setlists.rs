@@ -6,9 +6,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use fermata_core::archive::music::{SongKind, SongLink, UserSong, UserSongId};
-use fermata_core::archive::{self, ItemId};
+use fermata_core::archive::{self, ItemId, Provider, music::Timebase};
+use fermata_core::index::AudioInput;
 use fermata_core::index::Workspace;
 use fermata_core::library::{self, SongResults};
+use fermata_core::music::tracks::Playback;
 use fermata_core::music::{
     self, Cache, Cached, Catalog, Edit, EditError, Installed, Layers, UserSongs, View,
 };
@@ -86,8 +88,38 @@ fn error(error: impl ToString) -> String {
     error.to_string()
 }
 
+fn audio_inputs(
+    workspace: &Workspace,
+    record: &archive::Item,
+) -> Result<Vec<(Timebase, music::detection::Analysis)>, String> {
+    let mut inputs = Vec::new();
+    let mut versions: Vec<_> = record.versions().iter().collect();
+    versions.sort_by_key(|v| !record.representative().is_some_and(|r| r.id == v.id));
+    for version in versions {
+        if let Some(result) = workspace
+            .audio_result(&AudioInput::Local(version.id), None)
+            .map_err(error)?
+        {
+            inputs.push((Timebase::Version(version.id), result.audio));
+        }
+    }
+    if let Some(source) = record.source().filter(|s| s.provider == Provider::Youtube) {
+        let input = AudioInput::Remote {
+            video: source.id.clone(),
+            duration: record.duration,
+        };
+        if let Some(result) = workspace
+            .audio_result(&input, record.duration.map(f64::from))
+            .map_err(error)?
+        {
+            inputs.push((Timebase::RemoteVod, result.audio));
+        }
+    }
+    Ok(inputs)
+}
+
 fn view_of(library: &Library, db: &SongDb, item: ItemId) -> Result<View, String> {
-    let (mut view, songs) = {
+    let (mut view, songs, record, folder) = {
         let archive = lock(&library.archive);
         let catalog = archive.catalog();
         let entry = (catalog.items.get(&item)).ok_or("the item is not in the Archive")?;
@@ -99,8 +131,39 @@ fn view_of(library: &Library, db: &SongDb, item: ItemId) -> Result<View, String>
             &songs.layers(),
         )
         .map_err(error)?;
-        (view, songs)
+        (
+            view,
+            songs,
+            entry.record.clone(),
+            archive.root().join(&entry.folder),
+        )
     };
+    if let Some(representative) = record.representative() {
+        let inputs = audio_inputs(&lock(&library.workspace), &record)?;
+        let program = crate::promotion::program(library, &record, &folder);
+        let end = program
+            .as_ref()
+            .map(|p| p.clock_end)
+            .or_else(|| crate::promotion::length(library, &folder, representative))
+            .unwrap_or(f64::INFINITY);
+        let derive = |playback: Playback| {
+            playback
+                .derive(&record, &view.rows, &inputs, &songs.layers())
+                .map_err(error)
+        };
+        view.tracks = derive(Playback::whole(Timebase::Item, end))?;
+        if let Some(program) = program {
+            for piece in program.pieces.iter().filter(|p| p.end > end) {
+                let start = piece.start.max(end);
+                view.tracks.extend(derive(Playback {
+                    clock: Timebase::Version(piece.version),
+                    from: piece.at + start - piece.start,
+                    until: piece.at + piece.end - piece.start,
+                    bar_start: start,
+                })?);
+            }
+        }
+    }
     // The marks are a nicety. A failed refresh leaves them out.
     let firsts = refresh(&mut lock(&library.workspace), &songs)
         .and_then(|workspace| workspace.first_performances(item));

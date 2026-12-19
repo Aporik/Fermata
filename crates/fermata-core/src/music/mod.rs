@@ -8,6 +8,7 @@ mod online;
 mod parse;
 mod refine;
 mod setlist;
+pub mod tracks;
 mod words;
 
 use icu_normalizer::ComposingNormalizerBorrowed;

@@ -124,7 +124,7 @@ export const commands = {
 	 *  Writes a clip to a new file in `folder`, which may not be inside the Archive. The share
 	 *  written so far, from 0 to 1, arrives on `on_progress`. One export of a clip runs at a time.
 	 */
-	exportClip: (item: ItemId, clip: ClipId, mode: ExportMode, folder: string, onProgress: Channel<number | null>) => __TAURI_INVOKE<Exported>("export_clip", { item, clip, mode, folder, onProgress }),
+	exportClip: (item: ItemId, target: ExportTarget, mode: ExportMode, folder: string, onProgress: Channel<number | null>) => __TAURI_INVOKE<Exported>("export_clip", { item, target, mode, folder, onProgress }),
 	/**  Stops the clip's export, which then removes what it wrote. */
 	cancelExport: (clip: ClipId) => __TAURI_INVOKE<null>("cancel_export", { clip }),
 	/**  Every collection, sorted by name. */
@@ -707,6 +707,10 @@ export type ExportMode =
 /**  The sound alone. */
 "sound";
 
+export type ExportTarget = { kind: "clip"; id: ClipId } | { kind: "song"; 
+/**  A transient cancellation key. No clip is saved. */
+id: ClipId; version: VersionId; start: number | null; end: number | null; title: string; artist: string };
+
 /**  How an export ended. */
 export type Exported = 
 /**  The file's name in the picked folder. */
@@ -1013,6 +1017,8 @@ export type PlanGroup = {
 /**  What the in-app player plays for an item, and what the watch page shows beside it. */
 export type Playable = {
 	title: string,
+	previous: ItemId | null,
+	next: ItemId | null,
 	/**  The representative version, served under [`SCHEME`]. */
 	version: VersionId,
 	video: boolean,
@@ -1405,6 +1411,14 @@ export type TimelineDto = {
 	bar: BarDto,
 };
 
+export type Track = {
+	row: RowKey | null,
+	title: string,
+	start: number | null,
+	end: number | null,
+	estimated: boolean,
+};
+
 export type TrashDto = {
 	size: number | null,
 	entries: TrashEntryDto[],
@@ -1499,6 +1513,7 @@ export type View_Deserialize = {
 	shown: Choice | null,
 	/**  The shown candidate's rows by start, removed ones included. */
 	rows: Row_Deserialize[],
+	tracks: Track[],
 };
 
 export type View_Serialize = {
@@ -1511,6 +1526,7 @@ export type View_Serialize = {
 	shown: Choice | null,
 	/**  The shown candidate's rows by start, removed ones included. */
 	rows: Row_Serialize[],
+	tracks: Track[],
 };
 
 /**  A channel the account can act as. Its name is shown only in the account screen. */

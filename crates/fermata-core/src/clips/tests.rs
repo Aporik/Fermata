@@ -284,6 +284,7 @@ fn write(setup: &Setup, mode: Mode, stretches: &[Stretch]) -> Result<PathBuf, Ex
         archive: &setup.archive,
         folder: &setup.folder,
         name: "Song",
+        metadata: &[],
     };
     super::export(&export, &Cancel::default(), |_| {})
 }
@@ -420,6 +421,7 @@ fn an_export_into_the_archive_is_refused() {
             archive: &setup.archive,
             folder,
             name: "Song",
+            metadata: &[],
         };
         assert!(matches!(
             super::export(&export, &Cancel::default(), |_| {}),
@@ -445,6 +447,7 @@ fn a_cancelled_export_leaves_no_file() {
             archive: &setup.archive,
             folder: &setup.folder,
             name: "Song",
+            metadata: &[],
         };
         let cancel = Cancel::default();
         let result = super::export(&export, &cancel, |_| cancel.cancel());

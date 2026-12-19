@@ -210,7 +210,7 @@ fn exported(library: &Library, item: ItemId, clip: ClipId, folder: &Path) -> Pat
     let result = export(
         library,
         item,
-        clip,
+        ExportTarget::Clip { id: clip },
         ExportMode::Exact,
         folder,
         &Cancel::default(),
@@ -401,7 +401,7 @@ fn an_export_of_a_clip_no_longer_in_the_item_fails() {
     let result = export(
         &library,
         item.id(),
-        clip.id(),
+        ExportTarget::Clip { id: clip.id() },
         ExportMode::Copy,
         dir.path(),
         &Cancel::default(),
