@@ -454,7 +454,11 @@ pub fn report(inputs: &Inputs) -> Report {
                 setlists.requests += u64::from(check.requests);
                 setlists.bytes += check.bytes;
             }
-            Event::App(_) | Event::Tool(_) | Event::Notify(_) => {}
+            Event::App(_)
+            | Event::Tool(_)
+            | Event::Notify(_)
+            | Event::Detection(_)
+            | Event::MusicDownload(_) => {}
         }
     }
     report.recordings.start_delay = Stats::of(delays);

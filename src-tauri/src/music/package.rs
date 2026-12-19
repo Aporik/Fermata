@@ -1,6 +1,6 @@
 //! Detector v1 is a zstd stream of six concatenated files in fixed order.
 //! No paths from the network are used for extraction.
-use super::{active, asset, model::Detector};
+use super::{MusicAsset, active, asset, model::Detector};
 use asset::{Content, Result};
 use ed25519_dalek::VerifyingKey;
 use serde::Deserialize;
@@ -139,7 +139,7 @@ fn update(
     let active = active(folder)?;
     collect(folder, active)?;
     let current = installed(folder, key).ok().map(|(_, m)| m.version);
-    asset::attempt(folder, current.is_some(), || {
+    asset::attempt(folder, MusicAsset::Detector, current.map(i64::from), || {
         let mut envelope = Vec::new();
         fetch(MANIFEST)?
             .take(asset::LIMIT + 1)
@@ -147,7 +147,7 @@ fn update(
             .map_err(ureq::Error::Io)?;
         let m = manifest(envelope.as_slice(), key)?;
         if current.is_some_and(|v| v >= m.version) {
-            return Ok(());
+            return Ok(None);
         }
 
         let staging = tempfile::Builder::new()
@@ -185,7 +185,7 @@ fn update(
             return Err(error);
         }
         collect(folder, Some(slot))?;
-        Ok(())
+        Ok(Some((i64::from(m.version), m.compressed.size)))
     })
 }
 

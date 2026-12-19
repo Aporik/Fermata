@@ -35,6 +35,8 @@ pub enum Event {
     Recording(Recording),
     Promotion(Promotion),
     Setlist(Setlist),
+    Detection(Detection),
+    MusicDownload(MusicDownload),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -707,4 +709,71 @@ pub struct Setlist {
     pub attempts: u32,
     /// When the next check runs, as far as automation allows.
     pub next: Option<Timestamp>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Detection {
+    pub item: ItemId,
+    pub manual: bool,
+    pub input: DetectionInput,
+    pub model_version: Option<u32>,
+    pub start: Timestamp,
+    pub duration_ms: u64,
+    pub paused_ms: u64,
+    pub audio_seconds: f64,
+    pub spans: usize,
+    #[serde(flatten)]
+    pub outcome: DetectionOutcome,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DetectionInput {
+    Local(crate::archive::VersionId),
+    Online,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum DetectionOutcome {
+    Done,
+    Cancelled,
+    Failed { failure: DetectionFailure },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DetectionFailure {
+    Package,
+    MissingMedia,
+    Io,
+    Tool,
+    Download,
+    Decode,
+    Model,
+    Storage,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MusicAsset {
+    Songdb,
+    Detector,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum MusicDownload {
+    Installed {
+        asset: MusicAsset,
+        old_version: Option<i64>,
+        new_version: i64,
+        compressed_bytes: u64,
+        duration_ms: u64,
+    },
+    Failed {
+        asset: MusicAsset,
+        failure: String,
+        wait_seconds: u64,
+    },
 }

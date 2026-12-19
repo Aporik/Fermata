@@ -58,7 +58,9 @@ fn automatic_only_after_settlement_and_never_after_cancellation() {
     jobs.available.store(true, Ordering::Release);
     jobs.enqueue(&library, id, input.clone(), false).unwrap();
     let stop = Cancel::default();
-    let (_, _, cancel) = jobs.next(&stop).unwrap();
+    let (_, _, false, cancel) = jobs.next(&stop).unwrap() else {
+        panic!("expected automatic job")
+    };
     assert!(jobs.next(&stop).is_none());
     stop.cancel();
     assert!(cancel.is_cancelled());

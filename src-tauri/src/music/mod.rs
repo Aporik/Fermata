@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ed25519_dalek::VerifyingKey;
-use fermata_core::diagnostics::{Event, Tool, ToolOutcome};
+use fermata_core::diagnostics::{Event, MusicAsset, MusicDownload};
 use rusqlite::{Connection, OpenFlags};
 
 use asset::{Content, Result};
@@ -45,30 +45,32 @@ pub fn start(music: PathBuf) {
             let folder = music.join("songdb");
             let fetch = asset::github();
             let key = asset::pinned_key();
-            let mut last = None;
             loop {
-                let (wait, failure) = match check(&folder, &key, &fetch) {
-                    Ok(wait) => (wait, None),
-                    Err(error) => (
-                        asset::retry_delay(&folder, error.as_ref()),
-                        Some(failure_kind(error.as_ref())),
-                    ),
-                };
-                if let Some(reason) = failure
-                    && failure != last
-                {
-                    crate::diagnostics::emit(Event::Tool(Tool::Check {
-                        manual: false,
-                        channel: "songdb".into(),
-                        outcome: ToolOutcome::Failed,
-                        tag: None,
-                        failure: Some(reason.into()),
-                    }));
-                }
-                last = failure;
+                let wait = check(&folder, &key, &fetch).unwrap_or_else(|error| {
+                    let installed = active(&folder)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|v| database(&folder, v).is_file());
+                    failed_download(MusicAsset::Songdb, &folder, installed, error.as_ref())
+                });
                 sleep_until_retry(wait);
             }
         });
+}
+
+fn failed_download(
+    asset: MusicAsset,
+    folder: &Path,
+    installed: bool,
+    error: &(dyn std::error::Error + 'static),
+) -> Duration {
+    let wait = asset::retry_delay(folder, installed, error);
+    crate::diagnostics::emit(Event::MusicDownload(MusicDownload::Failed {
+        asset,
+        failure: failure_kind(error).into(),
+        wait_seconds: wait.as_secs_f64().ceil() as u64,
+    }));
+    wait
 }
 
 fn sleep_until_retry(wait: Duration) {
@@ -117,7 +119,7 @@ fn check(
     let _lock = asset::writer(folder)?;
     let current = active(folder)?.filter(|&v| database(folder, v).is_file());
     collect(folder, current);
-    asset::attempt(folder, current.is_some(), || {
+    asset::attempt(folder, MusicAsset::Songdb, current, || {
         let response = fetch("songdb.json")?;
         let manifest: Manifest = asset::verify(response, key)?;
         if manifest.kind != "songdb"
@@ -132,11 +134,11 @@ fn check(
             return Err("unsupported song database manifest".into());
         }
         if current.is_some_and(|version| version >= manifest.version) {
-            return Ok(());
+            return Ok(None);
         }
         install(folder, &manifest, fetch(&manifest.name)?)?;
         collect(folder, Some(manifest.version));
-        Ok(())
+        Ok(Some((manifest.version, manifest.compressed.size)))
     })
 }
 
