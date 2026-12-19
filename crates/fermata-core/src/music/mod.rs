@@ -21,8 +21,8 @@ pub use online::{Cache, LookupError, MusicBrainz, Query, Transport};
 pub use parse::{Entry, Talk, parse};
 pub use refine::{Display, Refined, Status, queries, refine};
 pub use setlist::{
-    Candidate, Change, Edit, EditError, Label, NewRow, Row, RowKey, RowTime, Song, Start, TextTime,
-    View, apply, place, remote_version, view,
+    Candidate, Change, Edit, EditError, Label, NewRow, On, Row, RowKey, RowTime, Song, Start,
+    TextTime, View, apply, apply_on, place, place_on, remote_version, view, view_on,
 };
 
 /// The comparison key shared with the song database build. NFKC, scalar lowercase, hiragana as

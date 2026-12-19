@@ -4,7 +4,7 @@
 use serde::Serialize;
 
 use super::detection::{Analysis, Range};
-use super::setlist::remote_version;
+use super::setlist::{On, place_end_remote, place_on, remote_version};
 use super::{Catalog, Row, RowKey};
 use crate::archive::music::{SetlistTime, SongKind, Timebase};
 use crate::archive::{Clock, Item, Span, Version, VersionId};
@@ -32,6 +32,39 @@ pub struct Track {
     pub end: f64,
     /// Neither the list nor the audio gave the end.
     pub estimated: bool,
+    /// For a track that no row names, the singing it plays.
+    pub audio: Option<Heard>,
+}
+
+/// Where an analysis heard the singing a track plays, which stays when maps change.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct Heard {
+    /// The analyzed version, or `None` for the online video.
+    pub version: Option<VersionId>,
+    /// Seconds into the analyzed sound where the track starts, which tells apart the parts of a
+    /// span that a cut splits.
+    pub start: f64,
+}
+
+impl Heard {
+    /// The same sound for a part that starts at `to` on the bar, where this started at `from`.
+    fn from(self, from: f64, to: f64) -> Self {
+        Self {
+            start: self.start + to - from,
+            ..self
+        }
+    }
+}
+
+impl Analyzed {
+    fn version(self) -> Option<VersionId> {
+        match self {
+            Self::Version(id) => Some(id),
+            Self::Remote => None,
+        }
+    }
 }
 
 /// What a saved audio result analyzed.
@@ -104,7 +137,7 @@ pub fn tracks(
     catalog: &dyn Catalog,
 ) -> rusqlite::Result<Vec<Track>> {
     let sections = sections(bar);
-    let audio: Vec<(&Version, &Analysis)> = (audio.iter())
+    let audio: Vec<(Analyzed, &Version, &Analysis)> = (audio.iter())
         .filter_map(|(analyzed, analysis)| {
             let version = match analyzed {
                 Analyzed::Version(id) => item.versions().iter().find(|v| v.id == *id)?,
@@ -113,7 +146,7 @@ pub fn tracks(
                     (bar.remote).is_some_and(|l| (l - analysis.duration).abs() <= EMBED_DRIFT)
                 })?,
             };
-            Some((version, analysis))
+            Some((*analyzed, version, analysis))
         })
         .collect();
     let lines: Vec<Vec<Line<'_>>> = (sections.iter())
@@ -124,18 +157,10 @@ pub fn tracks(
     for (section, lines) in sections.iter().zip(&lines) {
         let spans = section.spans(item, &audio);
         let found = if named {
-            combine(lines, &spans, section.until, catalog)?
+            let ranges: Vec<Range> = spans.into_iter().map(|(range, _)| range).collect();
+            combine(lines, &ranges, section.until, catalog)?
         } else {
-            spans
-                .iter()
-                .map(|span| Track {
-                    row: None,
-                    title: String::new(),
-                    start: span.start,
-                    end: span.end,
-                    estimated: false,
-                })
-                .collect()
+            unnamed(spans)
         };
         tracks.extend(found.into_iter().map(|track| Track {
             start: track.start + section.bar - section.from,
@@ -144,11 +169,101 @@ pub fn tracks(
         }));
     }
     if !named {
-        for (n, track) in tracks.iter_mut().enumerate() {
-            track.title = format!("노래 {}", n + 1);
-        }
+        number(&mut tracks);
     }
     Ok(tracks)
+}
+
+/// Tracks on the online video's own seconds, `length` long, as an embed plays it. Rows place on
+/// that clock as [`place_on`] says. `remote` is the online video's analysis, which applies only
+/// within a few seconds of `length`.
+pub fn remote_tracks(
+    item: &Item,
+    rows: &[Row],
+    remote: Option<&Analysis>,
+    length: f64,
+    catalog: &dyn Catalog,
+) -> rusqlite::Result<Vec<Track>> {
+    let at = |time: SetlistTime| place_on(item, time, On::Remote);
+    let mut lines: Vec<Line<'_>> = (rows.iter())
+        .filter(|row| !row.removed)
+        .filter_map(|row| {
+            let time = row.start?;
+            let start = at(SetlistTime {
+                clock: time.clock,
+                seconds: time.seconds,
+            })?;
+            if !(0.0..length).contains(&start) {
+                return None;
+            }
+            let written = (row.end)
+                .and_then(|end| place_end_remote(item, end))
+                .filter(|&end| end > start);
+            Some(Line {
+                row,
+                start,
+                written,
+            })
+        })
+        .collect();
+    lines.sort_by(|a, b| a.start.total_cmp(&b.start));
+    let analysis = remote.filter(|a| (a.duration - length).abs() <= EMBED_DRIFT);
+    let mut spans: Vec<(Range, Heard)> = (analysis.iter())
+        .flat_map(|analysis| &analysis.spans)
+        .filter(|span| span.start.is_finite() && span.end.is_finite())
+        .filter_map(|span| {
+            let range = Range {
+                start: span.start.max(0.0),
+                end: span.end.min(length),
+            };
+            let heard = Heard {
+                version: None,
+                start: range.start,
+            };
+            (range.start < range.end).then_some((range, heard))
+        })
+        .collect();
+    spans.sort_by(|a, b| a.0.start.total_cmp(&b.0.start));
+    let spans = join(spans);
+    if lines.iter().any(|line| !line.row.non_song) {
+        let ranges: Vec<Range> = spans.into_iter().map(|(range, _)| range).collect();
+        return combine(&lines, &ranges, length, catalog);
+    }
+    let mut tracks = unnamed(spans);
+    number(&mut tracks);
+    Ok(tracks)
+}
+
+/// One track per span of singing, named once all are known.
+fn unnamed(spans: Vec<(Range, Heard)>) -> Vec<Track> {
+    (spans.into_iter())
+        .map(|(span, heard)| Track {
+            row: None,
+            title: String::new(),
+            start: span.start,
+            end: span.end,
+            estimated: false,
+            audio: Some(heard),
+        })
+        .collect()
+}
+
+fn number(tracks: &mut [Track]) {
+    for (n, track) in tracks.iter_mut().enumerate() {
+        track.title = format!("노래 {}", n + 1);
+    }
+}
+
+/// Sorted spans with runs that touch made one, each keeping where its first part was heard.
+fn join(sorted: Vec<(Range, Heard)>) -> Vec<(Range, Heard)> {
+    let mut joined: Vec<(Range, Heard)> = Vec::new();
+    for (range, heard) in sorted {
+        match joined.last_mut() {
+            Some((last, _)) if range.start <= last.end + 1e-3 => last.end = last.end.max(range.end),
+            _ => joined.push((range, heard)),
+        }
+    }
+    joined
 }
 
 /// The item's clock, then what plays past its end, each piece on its version's own time. A
@@ -273,13 +388,13 @@ impl Section {
 
     /// Spans of singing on this clock, sorted. Each second takes the analysis of the version
     /// that plays it, else the first other analysis that covers it.
-    fn spans(&self, item: &Item, audio: &[(&Version, &Analysis)]) -> Vec<Range> {
-        let mut found: Vec<Range> = Vec::new();
+    fn spans(&self, item: &Item, audio: &[(Analyzed, &Version, &Analysis)]) -> Vec<(Range, Heard)> {
+        let mut found: Vec<(Range, Heard)> = Vec::new();
         for &(start, end, playing) in &self.plays {
             let mut covered: Vec<Range> = Vec::new();
-            let order = (audio.iter().filter(|(v, _)| v.id == playing))
-                .chain(audio.iter().filter(|(v, _)| v.id != playing));
-            for (version, analysis) in order {
+            let order = (audio.iter().filter(|(_, v, _)| v.id == playing))
+                .chain(audio.iter().filter(|(_, v, _)| v.id != playing));
+            for (analyzed, version, analysis) in order {
                 let map = self.map(item, version, analysis.duration);
                 let inside = |range: &Range| {
                     let range = Range {
@@ -288,13 +403,25 @@ impl Section {
                     };
                     (range.start < range.end).then_some(range)
                 };
-                let heard: Vec<Range> = (analysis.spans.iter())
+                let heard: Vec<(Range, Heard)> = (analysis.spans.iter())
                     .filter(|span| span.start.is_finite() && span.end.is_finite())
                     .flat_map(|span| translate(&map, span))
-                    .filter_map(|range| inside(&range))
+                    .filter_map(|(range, at)| {
+                        let part = inside(&range)?;
+                        let heard = Heard {
+                            version: analyzed.version(),
+                            start: at,
+                        };
+                        let heard = heard.from(range.start, part.start);
+                        Some((part, heard))
+                    })
                     .collect();
-                for range in heard {
-                    found.extend(subtract(range, &covered));
+                for (range, heard) in heard {
+                    let from = range.start;
+                    found.extend((subtract(range, &covered).into_iter()).map(|part| {
+                        let heard = heard.from(from, part.start);
+                        (part, heard)
+                    }));
                 }
                 let reach: Vec<Range> = (map.iter())
                     .filter_map(|span| {
@@ -307,16 +434,9 @@ impl Section {
                 covered.extend(reach);
             }
         }
-        found.sort_by(|a, b| a.start.total_cmp(&b.start));
+        found.sort_by(|a, b| a.0.start.total_cmp(&b.0.start));
         // A run split only where the playing version changes is still one run.
-        let mut joined: Vec<Range> = Vec::new();
-        for range in found {
-            match joined.last_mut() {
-                Some(last) if range.start <= last.end + 1e-3 => last.end = last.end.max(range.end),
-                _ => joined.push(range),
-            }
-        }
-        joined
+        join(found)
     }
 
     /// Where `version`'s first `duration` seconds land on this clock, measured spans only.
@@ -360,16 +480,18 @@ impl Section {
     }
 }
 
-/// `range` of a version's own seconds on the clock `map` leads to, cut where the map breaks.
-fn translate(map: &[Span], range: &Range) -> Vec<Range> {
+/// `range` of a version's own seconds on the clock `map` leads to, cut where the map breaks, each
+/// part with the version's seconds where it starts.
+fn translate(map: &[Span], range: &Range) -> Vec<(Range, f64)> {
     (map.iter())
         .filter_map(|span| {
             let start = range.start.max(span.at);
             let end = range.end.min(span.at + span.length);
-            (start < end).then_some(Range {
+            let bar = Range {
                 start: span.broadcast + start - span.at,
                 end: span.broadcast + end - span.at,
-            })
+            };
+            (start < end).then_some((bar, start))
         })
         .collect()
 }
@@ -472,6 +594,7 @@ fn combine(
             start,
             end,
             estimated,
+            audio: None,
         });
     }
     Ok(tracks)

@@ -9,6 +9,7 @@ import type {
   VersionId,
 } from "../desktop/bindings";
 import type { ChatSource } from "./chat/source";
+import type { OnlineSource } from "./online/source";
 import type { SetlistSource } from "./setlists/source";
 
 export interface PlayerSource {
@@ -39,4 +40,5 @@ export interface PlayerSource {
   ): Promise<Exported>;
   /** Stops the export with this ID, which then leaves no file. */
   cancelExport(id: ClipId): Promise<void>;
+  online: OnlineSource;
 }

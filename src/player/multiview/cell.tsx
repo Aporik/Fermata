@@ -48,7 +48,7 @@ export function Cell(props: {
       <Errored fallback={(error) => <Notice text={String(error())} />}>
         <Loading fallback={<div class={styles.screen} />}>
           <Show
-            when={playable().seekable}
+            when={playable().seekable && playable().version}
             fallback={
               <Notice text={problem() ?? "앱에서 정확히 이동할 수 없는 파일이에요."}>
                 <Button
@@ -63,14 +63,16 @@ export function Cell(props: {
               </Notice>
             }
           >
-            <Screen
-              src={props.source.mediaUrl(props.entry.id, playable().version)}
-              title={props.entry.title}
-              muted={!props.loud}
-              onToggleSound={props.onToggleSound}
-              onVideo={props.onVideo}
-              onPlaying={props.onPlaying}
-            />
+            {(version) => (
+              <Screen
+                src={props.source.mediaUrl(props.entry.id, version())}
+                title={props.entry.title}
+                muted={!props.loud}
+                onToggleSound={props.onToggleSound}
+                onVideo={props.onVideo}
+                onPlaying={props.onPlaying}
+              />
+            )}
           </Show>
         </Loading>
       </Errored>

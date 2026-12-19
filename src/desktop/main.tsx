@@ -20,6 +20,7 @@ import {
   type DownloadEventDto,
   type EntryStatus,
   type Found,
+  type PlayerEvent,
   type RecordingDto,
   type ScanEventDto,
   type YtDlpStatus,
@@ -78,8 +79,9 @@ const channels: ChannelsSource = {
       lines: commands.itemChatLines,
     },
     setlists: {
-      view: commands.itemSetlist,
-      edit: commands.editSetlist,
+      view: (item, clock) => commands.itemSetlist(item, clock.on, clock.length),
+      edit: (item, revision, edit, clock) =>
+        commands.editSetlist(item, revision, edit, clock.on, clock.length),
       suggest: commands.suggestSongs,
       createSong: commands.createSong,
     },
@@ -100,6 +102,23 @@ const channels: ChannelsSource = {
     },
     cancelExport: async (id) => {
       await commands.cancelExport(id);
+    },
+    online: {
+      signedIn: async () => {
+        const found = await commands.accountStatus();
+        return found.status === "signedIn" && found.source === "profile";
+      },
+      open: async (video, start, title, onEvent) => {
+        const events = new Channel<PlayerEvent>();
+        events.onmessage = onEvent;
+        await commands.openYoutubePlayer(video, start, title, events);
+      },
+      control: async (command) => {
+        await commands.controlYoutubePlayer(command);
+      },
+      close: async () => {
+        await commands.closeYoutubePlayer();
+      },
     },
   },
   posts: {

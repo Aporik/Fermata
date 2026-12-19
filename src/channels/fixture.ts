@@ -253,6 +253,8 @@ function fixture(mode: "inline" | "scanning" | "empty") {
           description: item === "0" || item === "5" ? description : null,
           program: null,
           resume: null,
+          youtube: null,
+          duration: null,
         };
       },
       mediaUrl: () => "",
@@ -275,6 +277,14 @@ function fixture(mode: "inline" | "scanning" | "empty") {
       pickExportFolder: async () => null,
       exportClip: async () => ({ kind: "cancelled" }),
       cancelExport: async () => {},
+      online: {
+        signedIn: async () => false,
+        open: async () => {
+          throw new Error("미리보기에는 로그인한 계정이 없어요.");
+        },
+        control: async () => {},
+        close: async () => {},
+      },
     },
     posts: postsFixture(artwork),
   };

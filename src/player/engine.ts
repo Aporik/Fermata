@@ -1,0 +1,34 @@
+/** What an engine tells the player about the media it plays. */
+export interface EngineEvents {
+  /** Seconds on the engine's bar, as playback moves or after a seek. */
+  onTime: (seconds: number) => void;
+  /** Seconds of the media, once known. */
+  onLength: (seconds: number) => void;
+  onPlaying: (playing: boolean) => void;
+  /** The media played to its end. */
+  onEnded: () => void;
+  /** The media cannot play. */
+  onError: () => void;
+}
+
+/** Plays one medium on a bar of seconds: saved files, an embed, or the signed-in window. */
+export interface Engine {
+  /** Seconds on the bar now, ahead of the last `onTime` while keys are pressed in a row. */
+  readonly position: number;
+  /** The element that shows a saved file's picture, for screenshots. */
+  readonly picture?: HTMLVideoElement;
+  play(): void;
+  pause(): void;
+  seek(seconds: number): void;
+  /** `volume` from 0 to 1. */
+  setVolume(volume: number, muted: boolean): void;
+  setRate(rate: number): void;
+  /** What turns a loud item down, at most 1. */
+  setGain(gain: number): void;
+  dispose(): void;
+}
+
+/** Seconds a playing engine has moved since `at`, by the clock, to fill the gaps between reports. */
+export function since(at: number, rate: number) {
+  return ((performance.now() - at) / 1000) * rate;
+}

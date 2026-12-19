@@ -1,4 +1,4 @@
-import type { RowKey, Track as TrackDto } from "../desktop/bindings";
+import type { Heard, RowKey, Track as TrackDto } from "../desktop/bindings";
 
 /** A song's stretch of the player's bar, by start. */
 export interface Track {
@@ -9,6 +9,8 @@ export interface Track {
   end: number;
   /** Neither the list nor the audio gave the end. */
   estimated: boolean;
+  /** For a track no row names, the singing it plays. */
+  audio: Heard | null;
 }
 
 /** A seek can land this far short of a start and still be at it. */

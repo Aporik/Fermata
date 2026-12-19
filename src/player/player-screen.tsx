@@ -11,6 +11,7 @@ import {
 import { toast } from "@ui-sdk/solid/toast";
 import { formatPublished } from "../channels/date";
 import type { Clip, ItemId, VersionId } from "../desktop/bindings";
+import { artistsOf, startQueue, trackKey } from "../listen/queue";
 import { createItemWork, type ItemWork } from "../organize/item-work";
 import { SaveToCollection } from "../organize/new-collection";
 import { Notes } from "../organize/notes";
@@ -30,12 +31,13 @@ import { ClipList } from "./clips/clip-list";
 import { exportTo } from "./clips/export";
 import { SongExportDialog, type Performance } from "./clips/song-export";
 import { MultiviewMenuItem } from "./multiview/menu-item";
+import type { OnlineMedia } from "./online/online";
 import { Player, type PlayerControls } from "./player";
 import { chatMap, liveProgram } from "./program";
 import { SetlistTab } from "./setlists/setlist-tab";
 import { createSetlists } from "./setlists/setlists";
 import type { PlayerSource } from "./source";
-import { tracksOf } from "./tracks";
+import { rowKey, tracksOf } from "./tracks";
 import styles from "./player-screen.module.css";
 
 type PanelTab = "chat" | "setlist" | "clips" | "notes";
@@ -51,13 +53,31 @@ export function PlayerScreen(props: {
   item: ItemId;
   /** Where playback starts in the item's clock, in place of where it was left. */
   start?: number;
+  /** Plays the online video even where the item has media, from `start` in its seconds. */
+  online?: boolean;
   source: PlayerSource;
   organizer: Organizer;
 }) {
   const playable = createMemo(() => props.source.playable(props.item));
-  const seekable = createMemo(() => playable().seekable);
+  /** The online video, where the item has no media or the route asks for it. */
+  const online = createMemo((): OnlineMedia | undefined => {
+    const found = playable();
+    if (!found.youtube || (found.version !== null && !props.online)) return undefined;
+    return { video: found.youtube, title: found.title, source: props.source.online };
+  });
+  /** The same, for playback events, which arrive outside any tracking scope. */
+  let playingOnline = false;
+  createEffect(
+    () => online() !== undefined,
+    (now) => {
+      playingOnline = now;
+    },
+  );
+  /** The saved version that plays, unless the item plays online. */
+  const local = createMemo(() => (online() ? null : playable().version));
+  const seekable = createMemo(() => online() !== undefined || playable().seekable);
   const program = createMemo(() => {
-    const found = playable().program;
+    const found = online() ? null : playable().program;
     return found ? liveProgram(props.item, found, props.source) : undefined;
   });
   const [problem, setProblem] = createSignal<string>();
@@ -105,6 +125,8 @@ export function PlayerScreen(props: {
     // A version played alone counts its own seconds, not the item's.
     if (playingAlone) return;
     setPosition(seconds);
+    // Where the item was left is a place on its own clock.
+    if (playingOnline) return;
     reported = seconds;
     const wait = savedAt + SAVE_EVERY_MS - Date.now();
     if (wait <= 0) save();
@@ -130,7 +152,7 @@ export function PlayerScreen(props: {
     const piece = playable().program?.pieces.find(
       (found) => (found.start ?? 0) <= seconds && seconds < (found.end ?? 0),
     );
-    return piece ? (piece.sound?.version ?? piece.version) : playable().version;
+    return piece ? (piece.sound?.version ?? piece.version) : (local() ?? undefined);
   }
 
   /** Plays a clip from its start, on the version that holds it when the page's own lacks it. */
@@ -157,8 +179,12 @@ export function PlayerScreen(props: {
   // The representative's loudness sets the whole item's, so a program keeps one level across its
   // files. Until it is measured the item plays as it is.
   createEffect(
-    () => playable().version,
+    () => local(),
     (version) => {
+      if (version === null) {
+        setGain(1);
+        return;
+      }
       let current = true;
       void props.source
         .gain(props.item, version)
@@ -182,13 +208,58 @@ export function PlayerScreen(props: {
 
   const { chat, close: closeChat } = createChat(() => ({
     item: props.item,
-    version: playable().version,
+    version: local(),
     source: props.source.chat,
   }));
-  const setlists = createSetlists({ item: () => props.item, source: props.source.setlists });
+  /** The embed's length where it differs from the one listed, which online tracks end at. */
+  const heardLength = createMemo(() => {
+    const listed = playable().duration;
+    const heard = duration();
+    return online() && heard > 0 && (listed === null || Math.abs(heard - listed) > 1)
+      ? heard
+      : null;
+  });
+  const setlists = createSetlists({
+    item: () => props.item,
+    source: props.source.setlists,
+    clock: () => ({ on: online() ? "remote" : "item", length: heardLength() }),
+  });
   // On the page's own bar, which a version playing alone does not follow.
   const tracks = createMemo(() => (alone() ? [] : tracksOf(setlists.view()?.tracks ?? [])));
   const clips = () => work.work()?.clips ?? [];
+  /** What the page plays now: a version alone, else the item's own unless it plays online. */
+  const source = () => {
+    const version = alone()?.version ?? local();
+    return version === null ? undefined : props.source.mediaUrl(props.item, version);
+  };
+
+  /** Plays the item's songs in song mode, from the one that plays or comes next. */
+  function listen() {
+    const found = playable();
+    const all = tracks();
+    const rows = setlists.view()?.rows ?? [];
+    const at = position();
+    startQueue(
+      all.map((track) => {
+        const key = track.row ? rowKey(track.row) : undefined;
+        const row = key && rows.find((candidate) => rowKey(candidate.key) === key);
+        return {
+          item: props.item,
+          on: online() ? "remote" : "item",
+          key: trackKey(track),
+          title: track.title,
+          artist: row ? artistsOf(row.songs) : null,
+          stream: found.title,
+          channel: found.channel?.name ?? null,
+        };
+      }),
+      Math.max(
+        all.findIndex((track) => at < track.end),
+        0,
+      ),
+    );
+    location.hash = "listen";
+  }
   const tabs = createMemo(() => [
     ...(chat() ? [{ value: "chat", label: "채팅" } as const] : []),
     ...(setlists.visible() ? [{ value: "setlist", label: "세트리스트" } as const] : []),
@@ -235,16 +306,23 @@ export function PlayerScreen(props: {
                   }
                 >
                   <Player
-                    src={props.source.mediaUrl(props.item, alone()?.version ?? playable().version)}
+                    src={source()}
                     program={alone() ? undefined : program()}
+                    online={alone() ? undefined : online()}
                     start={
                       alone()?.start ?? back() ?? props.start ?? playable().resume ?? undefined
                     }
                     gain={gain()}
                     tracks={tracks()}
-                    onError={() => setProblem("이 파일을 앱에서 재생할 수 없어요.")}
+                    onError={() =>
+                      setProblem(
+                        online()
+                          ? "이 영상을 재생할 수 없어요."
+                          : "이 파일을 앱에서 재생할 수 없어요.",
+                      )
+                    }
                     onScreenshot={
-                      playable().video
+                      playable().video && !online()
                         ? (png, seconds) => props.source.saveScreenshot(props.item, seconds, png)
                         : undefined
                     }
@@ -273,6 +351,9 @@ export function PlayerScreen(props: {
                       )}
                     </Show>
                     <div class={styles.tools} role="toolbar" aria-label="영상 도구">
+                      <Show when={seekable() && tracks().length > 0}>
+                        <IconButton icon="music" label="노래 모드" shape="tool" onClick={listen} />
+                      </Show>
                       <ClipButton work={work} version={versionAt(position())} />
                       <IconButton
                         icon={props.organizer.isFavorite(props.item) ? "favorited" : "favorite"}
@@ -296,23 +377,27 @@ export function PlayerScreen(props: {
                           <IconButton {...trigger} icon="more" label="영상 메뉴" shape="tool" />
                         )}
                       >
-                        <MultiviewMenuItem item={props.item} title={playable().title} />
+                        <Show when={local()}>
+                          <MultiviewMenuItem item={props.item} title={playable().title} />
+                        </Show>
                         <SingingMenuItem
                           item={props.item}
                           title={playable().title}
-                          version={alone()?.version ?? versionAt(position())}
+                          version={online() ? null : (alone()?.version ?? versionAt(position()))}
                         />
-                        <MenuSeparator />
-                        <MenuItem
-                          icon="play"
-                          onSelect={() =>
-                            void props.source
-                              .open(props.item)
-                              .catch((error) => setProblem(String(error)))
-                          }
-                        >
-                          기본 플레이어로 열기
-                        </MenuItem>
+                        <Show when={local()}>
+                          <MenuSeparator />
+                          <MenuItem
+                            icon="play"
+                            onSelect={() =>
+                              void props.source
+                                .open(props.item)
+                                .catch((error) => setProblem(String(error)))
+                            }
+                          >
+                            기본 플레이어로 열기
+                          </MenuItem>
+                        </Show>
                       </Menu>
                     </div>
                   </div>
@@ -367,7 +452,9 @@ export function PlayerScreen(props: {
                         songs={{
                           tracks: tracks(),
                           playing: playing(),
-                          onExtract: (row, track) => setExtracting({ row, track }),
+                          onExtract: local()
+                            ? (row, track) => setExtracting({ row, track })
+                            : undefined,
                         }}
                         onSearch={(text) => (location.hash = `songs/${encodeURIComponent(text)}`)}
                       />

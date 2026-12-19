@@ -5,7 +5,7 @@ use serde::Serialize;
 use super::{LIMIT, LibraryItem, fold, library_item, query_words};
 use crate::archive::order;
 use crate::index::{self, Workspace};
-use crate::music::Song;
+use crate::music::{RowKey, Song};
 
 #[derive(Debug, PartialEq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -22,6 +22,8 @@ pub struct SongResults {
 #[serde(rename_all = "camelCase")]
 pub struct SongHit {
     pub item: LibraryItem,
+    /// The line or authored row, which song mode plays by.
+    pub key: RowKey,
     /// On the item's clock, where placed.
     pub start: Option<f64>,
     pub songs: Vec<Song>,
@@ -77,6 +79,7 @@ pub fn search_songs(workspace: &Workspace, text: &str) -> index::Result<SongResu
     let lines = (found.into_iter().take(LIMIT))
         .map(|(entry, channel, _, line)| SongHit {
             item: library_item(entry, entry.owner, &channel.record.name, &dates),
+            key: line.key,
             start: line.start,
             songs: line.songs,
         })

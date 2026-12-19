@@ -18,6 +18,8 @@ export function VideoRow(props: {
   status?: Status;
   badge?: JSX.Element;
   href?: string;
+  /** Opens the row in place, where it has no `href`. */
+  onOpen?: () => void;
   /** Opens from a button and on a right click. */
   menu?: () => JSX.Element;
   current?: boolean;
@@ -32,7 +34,7 @@ export function VideoRow(props: {
           {...trigger}
           class={styles.row}
           data-size={props.size}
-          data-interactive={props.href ? "" : undefined}
+          data-interactive={props.href || props.onOpen ? "" : undefined}
           data-current={props.current ? "" : undefined}
           aria-current={props.current ? "true" : undefined}
         >
@@ -47,7 +49,18 @@ export function VideoRow(props: {
           </div>
           <div class={[styles.text, { [styles.dim]: props.dim }]}>
             <h2 class={styles.title}>
-              <Show when={props.href} fallback={props.title}>
+              <Show
+                when={props.href}
+                fallback={
+                  <Show when={props.onOpen} fallback={props.title}>
+                    {(open) => (
+                      <button type="button" onClick={() => open()()}>
+                        {props.title}
+                      </button>
+                    )}
+                  </Show>
+                }
+              >
                 {(href) => (
                   <a href={href()} draggable="false">
                     {props.title}

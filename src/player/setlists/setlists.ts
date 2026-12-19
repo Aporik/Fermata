@@ -7,12 +7,19 @@ import type {
   Row_Serialize,
   SongLink_Deserialize,
 } from "../../desktop/bindings";
-import { CHANGED, type Edit, type SetlistSource, type SongLink, type View } from "./source";
+import {
+  CHANGED,
+  type Clock,
+  type Edit,
+  type SetlistSource,
+  type SongLink,
+  type View,
+} from "./source";
 
 export type Row = Row_Serialize;
 type NewRow = NewRow_Deserialize;
 
-/** What the watch page plays, as the setlist reads and moves it. In the item's clock. */
+/** What the watch page plays, as the setlist reads and moves it. On the clock the player plays. */
 export interface Playback {
   position: () => number;
   /** 0 until known. */
@@ -43,7 +50,12 @@ export interface Setlists {
   reload: () => Promise<View | undefined>;
 }
 
-export function createSetlists(options: { item: () => ItemId; source: SetlistSource }) {
+export function createSetlists(options: {
+  item: () => ItemId;
+  source: SetlistSource;
+  /** The clock the player plays, whose times the view shows and edits write. */
+  clock: () => Clock;
+}) {
   const [view, setView] = createSignal<View>();
   const [mode, setMode] = createSignal<Mode>("view");
   // What edits are made on, which a read right after a write would not see yet.
@@ -63,23 +75,27 @@ export function createSetlists(options: { item: () => ItemId; source: SetlistSou
     setMode(next);
   }
 
-  createEffect(options.item, (item) => {
-    let current = true;
-    latest = undefined;
-    setView(undefined);
-    enter("view");
-    options.source.view(item).then(
-      (found) => {
-        if (current) show(found);
-      },
-      (error: unknown) => {
-        if (current) toast.error("세트리스트를 불러오지 못했어요.", { description: String(error) });
-      },
-    );
-    return () => {
-      current = false;
-    };
-  });
+  createEffect(
+    () => ({ item: options.item(), on: options.clock().on, length: options.clock().length }),
+    ({ item, on, length }) => {
+      let current = true;
+      latest = undefined;
+      setView(undefined);
+      enter("view");
+      options.source.view(item, { on, length }).then(
+        (found) => {
+          if (current) show(found);
+        },
+        (error: unknown) => {
+          if (current)
+            toast.error("세트리스트를 불러오지 못했어요.", { description: String(error) });
+        },
+      );
+      return () => {
+        current = false;
+      };
+    },
+  );
 
   // Leaving the page while editing drops a list left empty, as `완료` would.
   onCleanup(() => {
@@ -88,7 +104,7 @@ export function createSetlists(options: { item: () => ItemId; source: SetlistSou
 
   async function load() {
     try {
-      const found = await options.source.view(options.item());
+      const found = await options.source.view(options.item(), options.clock());
       show(found);
       return found;
     } catch (error) {
@@ -112,7 +128,7 @@ export function createSetlists(options: { item: () => ItemId; source: SetlistSou
       if (!latest) return false;
       try {
         const made = typeof edit === "function" ? edit(latest) : edit;
-        show(await options.source.edit(options.item(), latest.revision, made));
+        show(await options.source.edit(options.item(), latest.revision, made, options.clock()));
         saved?.();
         return true;
       } catch (error) {

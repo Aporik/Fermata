@@ -11,7 +11,7 @@ use fermata_core::index::{AudioInput, Workspace};
 use fermata_core::library::{self, SongResults};
 use fermata_core::music::tracks::{self, Analyzed, Bar, Piece, Track};
 use fermata_core::music::{
-    self, Cache, Cached, Catalog, Edit, EditError, Installed, Layers, UserSongs, View,
+    self, Cache, Cached, Catalog, Edit, EditError, Installed, Layers, On, UserSongs, View,
 };
 use jiff::Timestamp;
 use serde::Serialize;
@@ -89,7 +89,8 @@ fn error(error: impl ToString) -> String {
     error.to_string()
 }
 
-/// The setlist an item shows, and the songs on the bar its watch page plays.
+/// The setlist an item shows, and the songs on the bar its watch page plays, on the clock it
+/// plays.
 #[derive(Debug, PartialEq, Serialize, Type)]
 pub struct SetlistView {
     #[serde(flatten)]
@@ -157,17 +158,44 @@ fn bar(library: &Library, record: &archive::Item, folder: &Path) -> Option<Bar> 
     Some(bar)
 }
 
-fn view_of(library: &Library, db: &SongDb, item: ItemId) -> Result<SetlistView, String> {
+/// The online video's analysis, at an embed `length` seconds long.
+fn remote_audio(
+    workspace: &Workspace,
+    record: &archive::Item,
+    length: f64,
+) -> Result<Option<music::detection::Analysis>, String> {
+    let Some(source) = record.source().filter(|s| s.provider == Provider::Youtube) else {
+        return Ok(None);
+    };
+    let input = AudioInput::Remote {
+        video: source.id.clone(),
+        duration: record.duration,
+    };
+    Ok((workspace
+        .audio_result(&input, Some(length))
+        .map_err(error)?)
+    .map(|r| r.audio))
+}
+
+/// `length` is what the embed reports, which `item.json`'s duration stands in for until then.
+fn view_of(
+    library: &Library,
+    db: &SongDb,
+    item: ItemId,
+    on: On,
+    length: Option<f64>,
+) -> Result<SetlistView, String> {
     let (mut view, songs, record, folder) = {
         let archive = lock(&library.archive);
         let catalog = archive.catalog();
         let entry = (catalog.items.get(&item)).ok_or("the item is not in the Archive")?;
         let songs = db.open(&catalog.music.songs);
-        let view = music::view(
+        let view = music::view_on(
             &entry.record,
             catalog.music.sources.get(&item),
             catalog.music.setlists.get(&item),
             &songs.layers(),
+            on,
         )
         .map_err(error)?;
         (
@@ -177,12 +205,25 @@ fn view_of(library: &Library, db: &SongDb, item: ItemId) -> Result<SetlistView, 
             archive.root().join(&entry.folder),
         )
     };
-    let tracks = match bar(library, &record, &folder) {
-        Some(bar) => {
-            let audio = audio(&lock(&library.workspace), &record)?;
-            tracks::tracks(&record, &view.rows, &audio, &bar, &songs.layers()).map_err(error)?
+    let tracks = match on {
+        On::Item => match bar(library, &record, &folder) {
+            Some(bar) => {
+                let audio = audio(&lock(&library.workspace), &record)?;
+                tracks::tracks(&record, &view.rows, &audio, &bar, &songs.layers()).map_err(error)?
+            }
+            None => Vec::new(),
+        },
+        On::Remote => {
+            // Without a known length the rows still place, and no analysis can match.
+            let known = (length.or(record.duration.map(f64::from))).filter(|l| *l > 0.0);
+            let audio = match known {
+                Some(length) => remote_audio(&lock(&library.workspace), &record, length)?,
+                None => None,
+            };
+            let length = known.unwrap_or(f64::INFINITY);
+            tracks::remote_tracks(&record, &view.rows, audio.as_ref(), length, &songs.layers())
+                .map_err(error)?
         }
-        None => Vec::new(),
     };
     // The marks are a nicety. A failed refresh leaves them out.
     let firsts = refresh(&mut lock(&library.workspace), &songs)
@@ -212,6 +253,8 @@ fn edit(
     item: ItemId,
     revision: u32,
     edit: Edit,
+    on: On,
+    length: Option<f64>,
 ) -> Result<SetlistView, String> {
     {
         let mut archive = lock(&library.archive);
@@ -222,12 +265,13 @@ fn edit(
             return Err(CHANGED.into());
         }
         let songs = db.open(&catalog.music.songs);
-        let draft = music::apply(
+        let draft = music::apply_on(
             &entry.record,
             catalog.music.sources.get(&item),
             setlist,
             &songs.layers(),
             edit,
+            on,
         )
         .map_err(|error| match error {
             EditError::Changed => CHANGED.to_owned(),
@@ -240,7 +284,7 @@ fn edit(
                 other => other.to_string(),
             })?;
     }
-    view_of(library, db, item)
+    view_of(library, db, item, on, length)
 }
 
 fn suggest(library: &Library, db: &SongDb, query: &str) -> Result<Vec<SongLink>, String> {
@@ -273,16 +317,22 @@ fn search(library: &Library, db: &SongDb, text: &str) -> Result<SongResults, Str
     library::search_songs(&workspace, text).map_err(error)
 }
 
-/// The item's setlist: its candidates, the one shown, its rows and the songs on its bar.
+/// The item's setlist: its candidates, the one shown, its rows and the songs on its bar, on the
+/// clock `on` plays. `length` is an embed's length, for `on` remote.
 #[tauri::command]
 #[specta::specta]
 pub async fn item_setlist(
     item: ItemId,
+    on: On,
+    length: Option<f64>,
     opened: State<'_, Opened>,
     db: State<'_, Arc<SongDb>>,
 ) -> Result<SetlistView, String> {
     let db = Arc::clone(&db);
-    blocking(opened, move |library| view_of(&library, &db, item)).await
+    blocking(opened, move |library| {
+        view_of(&library, &db, item, on, length)
+    })
+    .await
 }
 
 /// Applies one edit made on `revision` and returns the setlist as saved. Fails with `changed`
@@ -293,12 +343,14 @@ pub async fn edit_setlist(
     item: ItemId,
     revision: u32,
     change: Edit,
+    on: On,
+    length: Option<f64>,
     opened: State<'_, Opened>,
     db: State<'_, Arc<SongDb>>,
 ) -> Result<SetlistView, String> {
     let db = Arc::clone(&db);
     blocking(opened, move |library| {
-        edit(&library, &db, item, revision, change)
+        edit(&library, &db, item, revision, change, on, length)
     })
     .await
 }

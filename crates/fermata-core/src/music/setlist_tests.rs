@@ -454,3 +454,82 @@ fn suggestions_match_title_prefixes_and_one_latin_letter_exactly() {
     assert_eq!(found.len(), 8);
     assert_eq!(found[0].title, "Sox");
 }
+
+#[test]
+fn an_online_player_places_and_writes_times_on_the_online_video() {
+    let (_dir, db) = catalog();
+    let item = item(true);
+    let source = comment("c1", PINNED);
+    let sources = sources(&item, std::slice::from_ref(&source));
+    let shown = view_on(&item, Some(&sources), None, &db, On::Remote).unwrap();
+    assert_eq!(shown.rows[0].start.unwrap().at, Some(10.0));
+    assert_eq!(shown.candidates[0].times[0].at, Some(10.0));
+    // A time set while the embed plays stays on the online video, which the VOD then places.
+    let line = RowKey::Line {
+        snapshot: hash(&source),
+        line: 2,
+    };
+    let corrected = apply_on(
+        &item,
+        Some(&sources),
+        None,
+        &db,
+        Edit::Change {
+            row: line.clone(),
+            change: Change {
+                start: Some(Start::At { seconds: 200.0 }),
+                ..Change::default()
+            },
+        },
+        On::Remote,
+    )
+    .unwrap();
+    assert_eq!(
+        corrected.corrections[0].start,
+        Some(SetlistTime {
+            clock: Timebase::RemoteVod,
+            seconds: 200.0,
+        })
+    );
+    let local = view(&item, Some(&sources), Some(&corrected), &db).unwrap();
+    assert_eq!(local.rows[1].start.unwrap().at, Some(230.0));
+    // A copy from the online player keeps its times there, and an item-clock time reaches the
+    // online video through the VOD's map.
+    let added = apply_on(
+        &item,
+        Some(&sources),
+        Some(&corrected),
+        &db,
+        Edit::Add {
+            from: Some(Choice::Snapshot(hash(&source))),
+            row: NewRow {
+                start: Some(500.0),
+                title: "Hoshi".into(),
+                artist: None,
+                non_song: false,
+                links: Vec::new(),
+            },
+        },
+        On::Remote,
+    )
+    .unwrap();
+    let rows = &added.authored[0].rows;
+    assert!(
+        rows.iter()
+            .all(|row| row.start.unwrap().clock == Timebase::RemoteVod)
+    );
+    let shown = view_on(&item, Some(&sources), Some(&added), &db, On::Remote).unwrap();
+    let starts: Vec<_> = shown.rows.iter().map(|r| r.start.unwrap().at).collect();
+    assert_eq!(starts, [Some(10.0), Some(200.0), Some(360.0), Some(500.0)]);
+    assert_eq!(
+        place_on(
+            &item,
+            SetlistTime {
+                clock: Timebase::Item,
+                seconds: 530.0
+            },
+            On::Remote
+        ),
+        Some(500.0)
+    );
+}

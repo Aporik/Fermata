@@ -5,7 +5,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use fermata_core::MediaKind;
-use fermata_core::archive::{Archive, ChannelId, ItemId, Published, VersionId};
+use fermata_core::archive::{Archive, ChannelId, ItemId, Provider, Published, VersionId};
 use serde::Serialize;
 use specta::Type;
 use tauri::http::{Request, Response, StatusCode, header};
@@ -47,8 +47,8 @@ pub fn handle(
 #[serde(rename_all = "camelCase")]
 pub struct Playable {
     title: String,
-    /// The representative version, served under [`SCHEME`].
-    version: VersionId,
+    /// The representative version, served under [`SCHEME`]. `None` plays the item online.
+    version: Option<VersionId>,
     video: bool,
     /// The player can seek the file exactly. Otherwise it opens in the default player.
     seekable: bool,
@@ -61,6 +61,10 @@ pub struct Playable {
     /// Where playback starts, in the item's clock, from where the last play was. `None` starts it
     /// from its start.
     resume: Option<f64>,
+    /// The YouTube video the item came from, which an embed plays.
+    youtube: Option<String>,
+    /// Seconds the online video lists, until an embed reports its own.
+    duration: Option<f64>,
 }
 
 #[derive(Serialize, Type)]
@@ -90,7 +94,13 @@ fn playable(library: &Library, item: ItemId) -> Result<Playable, String> {
             .get(&item)
             .ok_or("the item is not in the Archive")?;
         let record = &entry.record;
-        let version = record.representative().ok_or("the item has no media")?;
+        let youtube = (record.source())
+            .filter(|source| source.provider == Provider::Youtube)
+            .map(|source| source.id.clone());
+        let representative = record.representative();
+        if representative.is_none() && youtube.is_none() {
+            return Err("the item has no media".into());
+        }
         let channel = catalog
             .channels
             .get(&entry.owner)
@@ -100,17 +110,22 @@ fn playable(library: &Library, item: ItemId) -> Result<Playable, String> {
             });
         let playable = Playable {
             title: record.title.clone(),
-            version: version.id,
-            video: version.kind == MediaKind::Video,
-            // Checked below, once the Archive is unlocked.
-            seekable: false,
+            version: representative.map(|version| version.id),
+            video: representative.is_none_or(|version| version.kind == MediaKind::Video),
+            // Checked below, once the Archive is unlocked. An embed always seeks.
+            seekable: representative.is_none(),
             channel,
             published: dates.of(record),
             description: record.description.clone(),
             program: None,
             resume: None,
+            youtube,
+            duration: record.duration.map(f64::from),
         };
         (playable, record.clone(), archive.root().join(&entry.folder))
+    };
+    let Some(representative) = playable.version else {
+        return Ok(playable);
     };
     playable.program = crate::promotion::program(library, &record, &folder);
     let pieces = playable.program.iter().flat_map(|program| &program.pieces);
@@ -121,7 +136,7 @@ fn playable(library: &Library, item: ItemId) -> Result<Playable, String> {
         ]
     }))
     .flatten()
-    .chain([playable.version])
+    .chain([representative])
     .collect();
     playable.seekable = (record.versions().iter())
         .filter(|version| played.contains(&version.id))
@@ -665,7 +680,7 @@ mod tests {
         };
 
         let found = playable(&library, item.id()).unwrap();
-        assert_eq!(found.version, later);
+        assert_eq!(found.version, Some(later));
         let program = found.program.unwrap();
         let shown: Vec<_> = (program.pieces.iter())
             .map(|piece| (piece.start, piece.end, piece.version, piece.at))
@@ -705,7 +720,7 @@ mod tests {
 
         let found = playable(&library, item.id()).unwrap();
         assert!(found.seekable);
-        assert_eq!(found.version, recording);
+        assert_eq!(found.version, Some(recording));
         let program = found.program.unwrap();
         let shown: Vec<_> = (program.pieces.iter())
             .map(|piece| {

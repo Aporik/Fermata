@@ -45,10 +45,19 @@ interface Held {
   messages: ChatMessage[];
 }
 
-/** The item's chat, or `null` while it has none or none has opened yet. */
-export function createChat(of: () => { item: ItemId; version: VersionId; source: ChatSource }) {
+/**
+ * The item's chat, or `null` while it has none or none has opened yet. An item played online, with
+ * no `version`, has none.
+ */
+export function createChat(
+  of: () => { item: ItemId; version: VersionId | null; source: ChatSource },
+) {
   const [chat, setChat] = createSignal<ChatOpened | null>(null);
   createEffect(of, ({ item, version, source }) => {
+    if (version === null) {
+      setChat(null);
+      return;
+    }
     let current = true;
     source.open(item, version).then(
       (found) => {

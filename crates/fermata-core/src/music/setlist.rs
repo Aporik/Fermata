@@ -15,7 +15,7 @@ use crate::archive::music::{
     AuthoredList, AuthoredRow, AuthoredRowId, Choice, Correction, Setlist, SetlistSources,
     SetlistTime, Snapshot, SongLink, SourceKind, SourceState, Timebase,
 };
-use crate::archive::{Item, Origin};
+use crate::archive::{Clock, Item, Origin};
 use crate::youtube::setlists::suggests_singing;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -64,7 +64,7 @@ pub enum Label {
 pub struct TextTime {
     pub start: u32,
     pub end: u32,
-    /// On the item's clock, where something places it.
+    /// On the view's clock, where something places it.
     pub at: Option<f64>,
 }
 
@@ -118,7 +118,7 @@ pub struct RowTime {
     pub(super) clock: Timebase,
     /// As written, in its own clock.
     pub seconds: f64,
-    /// On the item's clock, where something places it.
+    /// On the view's clock, where something places it.
     pub at: Option<f64>,
 }
 
@@ -189,7 +189,7 @@ pub struct Change {
 pub enum Start {
     /// Back to the collected time.
     Original,
-    /// Seconds on the item's clock.
+    /// Seconds on the player's clock.
     At { seconds: f64 },
 }
 
@@ -197,7 +197,7 @@ pub enum Start {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct NewRow {
-    /// Seconds on the item's clock.
+    /// Seconds on the player's clock.
     pub start: Option<f64>,
     pub title: String,
     pub artist: Option<String>,
@@ -214,6 +214,80 @@ pub enum EditError {
     Invalid,
     #[error(transparent)]
     Catalog(#[from] rusqlite::Error),
+}
+
+/// The clock a player plays, on which a view places times and the person's edits write them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum On {
+    /// The item's clock, as the local player plays it.
+    #[default]
+    Item,
+    /// The online video's own seconds, as an embed plays it.
+    Remote,
+}
+
+impl On {
+    fn timebase(self) -> Timebase {
+        match self {
+            Self::Item => Timebase::Item,
+            Self::Remote => Timebase::RemoteVod,
+        }
+    }
+}
+
+/// Seconds on `on` at `time`. A remote time places on the item's clock as [`place`] says. Any
+/// other time places on the online video through the item's clock and the measured map of the
+/// video's saved copy.
+pub fn place_on(item: &Item, time: SetlistTime, on: On) -> Option<f64> {
+    if on == On::Item || time.clock == Timebase::RemoteVod {
+        return match on {
+            On::Item => place(item, time),
+            On::Remote => Some(time.seconds),
+        };
+    }
+    let remote = remote_version(item)?;
+    if time.clock == Timebase::Version(remote.id) {
+        return Some(time.seconds);
+    }
+    item.clock_map(remote).to_version(place(item, time)?)
+}
+
+/// Like [`place_on`] onto the online video for a written end, which is exclusive: it maps
+/// through the span it closes, which at a cut differs from the next one's start.
+pub(super) fn place_end_remote(item: &Item, time: SetlistTime) -> Option<f64> {
+    let remote = remote_version(item)?;
+    if matches!(time.clock, Timebase::RemoteVod) || time.clock == Timebase::Version(remote.id) {
+        return Some(time.seconds);
+    }
+    let on_item = match time.clock {
+        Timebase::Version(id) => {
+            let version = item.versions().iter().find(|v| v.id == id)?;
+            closing(item.clock_map(version), time.seconds, false)?
+        }
+        _ => time.seconds,
+    };
+    closing(item.clock_map(remote), on_item, true)
+}
+
+/// Where an exclusive end at `seconds` maps: onto the version, or from it onto the item's clock.
+fn closing(clock: Clock, seconds: f64, to_version: bool) -> Option<f64> {
+    let Clock::Mapped(map) = clock else {
+        return if to_version {
+            clock.to_version(seconds)
+        } else {
+            clock.to_item(seconds)
+        };
+    };
+    (map.iter().filter(|span| !span.estimated)).find_map(|span| {
+        let (from, to) = if to_version {
+            (span.broadcast, span.at)
+        } else {
+            (span.at, span.broadcast)
+        };
+        (from < seconds && seconds <= from + span.length).then_some(to + seconds - from)
+    })
 }
 
 /// Seconds on the item's clock at `time`, when a measured map places it. A remote time needs a
@@ -238,11 +312,11 @@ pub fn remote_version(item: &Item) -> Option<&crate::archive::Version> {
     item.versions().iter().find(|v| v.origin == origin)
 }
 
-fn row_time(item: &Item, time: SetlistTime) -> RowTime {
+fn row_time(item: &Item, time: SetlistTime, on: On) -> RowTime {
     RowTime {
         clock: time.clock,
         seconds: time.seconds,
-        at: place(item, time),
+        at: place_on(item, time, on),
     }
 }
 
@@ -341,31 +415,42 @@ pub fn view(
     setlist: Option<&Setlist>,
     catalog: &dyn Catalog,
 ) -> rusqlite::Result<View> {
+    view_on(item, sources, setlist, catalog, On::Item)
+}
+
+/// What the item shows, with times placed on `on`.
+pub fn view_on(
+    item: &Item,
+    sources: Option<&SetlistSources>,
+    setlist: Option<&Setlist>,
+    catalog: &dyn Catalog,
+    on: On,
+) -> rusqlite::Result<View> {
     let empty = Setlist::new(item.id());
     let setlist = setlist.unwrap_or(&empty);
     let sources = sources.filter(|s| s.item() == item.id());
     let found = sources.map_or_else(Vec::new, |s| collected(setlist, s));
     let shown = shown(setlist, sources, &found);
     let mut candidates: Vec<Candidate> = (found.iter())
-        .map(|c| collected_candidate(item, c))
+        .map(|c| collected_candidate(item, c, on))
         .collect();
     candidates.extend(
         setlist
             .authored
             .iter()
-            .map(|list| authored_candidate(item, list)),
+            .map(|list| authored_candidate(item, list, on)),
     );
     let rows = match &shown {
         Some(Choice::Snapshot(hash)) => {
             let snapshot = &sources.expect("a shown snapshot has sources").snapshots()[hash];
-            collected_rows(item, setlist, hash, snapshot, catalog)?
+            collected_rows(item, setlist, hash, snapshot, catalog, on)?
                 .into_iter()
                 .map(|line| line.row)
                 .collect()
         }
         Some(Choice::Authored(id)) => {
             let list = setlist.authored.iter().find(|list| list.id() == *id);
-            list.map_or_else(Vec::new, |list| authored_rows(item, list))
+            list.map_or_else(Vec::new, |list| authored_rows(item, list, on))
         }
         None => Vec::new(),
     };
@@ -401,7 +486,7 @@ fn shown(
         .or_else(|| (setlist.authored.last()).map(|list| Choice::Authored(list.id())))
 }
 
-fn collected_candidate(item: &Item, c: &Collected) -> Candidate {
+fn collected_candidate(item: &Item, c: &Collected, on: On) -> Candidate {
     let snapshot = c.snapshot;
     let label = match snapshot.kind {
         SourceKind::Chapters => Label::Chapters,
@@ -413,12 +498,13 @@ fn collected_candidate(item: &Item, c: &Collected) -> Candidate {
         .map(|(start, end, seconds)| TextTime {
             start: u32::try_from(start).unwrap_or(u32::MAX),
             end: u32::try_from(end).unwrap_or(u32::MAX),
-            at: place(
+            at: place_on(
                 item,
                 SetlistTime {
                     clock: Timebase::RemoteVod,
                     seconds: f64::from(seconds),
                 },
+                on,
             ),
         })
         .collect();
@@ -444,8 +530,8 @@ fn format_clock(seconds: f64, long: bool) -> String {
 
 /// One row per line: the time as `M:SS`, or `H:MM:SS` throughout once any reaches an hour, then
 /// `title / artist`, with linked songs joined by ` + `.
-fn authored_candidate(item: &Item, list: &AuthoredList) -> Candidate {
-    let rows = authored_rows(item, list);
+fn authored_candidate(item: &Item, list: &AuthoredList, on: On) -> Candidate {
+    let rows = authored_rows(item, list, on);
     let long = (rows.iter())
         .filter_map(|row| row.start)
         .any(|time| time.at.unwrap_or(time.seconds) >= 3600.0);
@@ -500,11 +586,11 @@ fn by_start(rows: &mut [Row]) {
     rows.clone_from_slice(&sorted);
 }
 
-fn authored_rows(item: &Item, list: &AuthoredList) -> Vec<Row> {
+fn authored_rows(item: &Item, list: &AuthoredList, on: On) -> Vec<Row> {
     let mut rows: Vec<Row> = (list.rows.iter())
         .map(|row| Row {
             key: RowKey::Authored { id: row.id() },
-            start: row.start.map(|time| row_time(item, time)),
+            start: row.start.map(|time| row_time(item, time, on)),
             end: row.end,
             length_ms: None,
             original: None,
@@ -553,6 +639,7 @@ fn collected_rows(
     hash: &str,
     snapshot: &Snapshot,
     catalog: &dyn Catalog,
+    on: On,
 ) -> rusqlite::Result<Vec<Line>> {
     let lines: Vec<&str> = snapshot.text.split('\n').collect();
     let refined = refine(
@@ -596,7 +683,7 @@ fn collected_rows(
                     snapshot: hash.to_owned(),
                     line: line(entry.line),
                 },
-                start: corrected.or(written).map(|time| row_time(item, time)),
+                start: corrected.or(written).map(|time| row_time(item, time, on)),
                 end: entry.end.map(|seconds| SetlistTime {
                     clock: Timebase::RemoteVod,
                     seconds: f64::from(seconds),
@@ -611,7 +698,7 @@ fn collected_rows(
                 },
                 original: written
                     .filter(|_| corrected.is_some())
-                    .map(|time| row_time(item, time)),
+                    .map(|time| row_time(item, time, on)),
                 songs: songs(
                     &links,
                     &display,
@@ -654,9 +741,21 @@ pub fn apply(
     catalog: &dyn Catalog,
     edit: Edit,
 ) -> Result<Setlist, EditError> {
+    apply_on(item, sources, setlist, catalog, edit, On::Item)
+}
+
+/// [`apply`] for a player on `on`, whose times the edit names and writes.
+pub fn apply_on(
+    item: &Item,
+    sources: Option<&SetlistSources>,
+    setlist: Option<&Setlist>,
+    catalog: &dyn Catalog,
+    edit: Edit,
+    on: On,
+) -> Result<Setlist, EditError> {
     let mut draft = setlist.cloned().unwrap_or_else(|| Setlist::new(item.id()));
     let sources = sources.filter(|s| s.item() == item.id());
-    let before = view(item, sources, Some(&draft), catalog)?;
+    let before = view_on(item, sources, Some(&draft), catalog, on)?;
     let listed = |choice: &Choice| before.candidates.iter().any(|c| c.choice == *choice);
     match edit {
         Edit::Choose { choice } => {
@@ -685,16 +784,16 @@ pub fn apply(
                     return Err(EditError::Changed);
                 }
                 let text = &sources.snapshots()[&snapshot];
-                let rows = collected_rows(item, &draft, &snapshot, text, catalog)?;
+                let rows = collected_rows(item, &draft, &snapshot, text, catalog, on)?;
                 let key = RowKey::Line { snapshot, line };
                 let found = (rows.into_iter())
                     .find(|found| found.row.key == key)
                     .ok_or(EditError::Changed)?;
-                correct(&mut draft, item, &found.row, &found.refined, change)?;
+                correct(&mut draft, item, &found.row, &found.refined, change, on)?;
             }
-            RowKey::Authored { id } => change_row(&mut draft, id, change)?,
+            RowKey::Authored { id } => change_row(&mut draft, id, change, on)?,
         },
-        Edit::Add { from, row } => add(&mut draft, item, sources, catalog, from, row)?,
+        Edit::Add { from, row } => add(&mut draft, item, sources, catalog, from, row, on)?,
         Edit::Done => {
             if let Some(Choice::Authored(id)) = before.shown {
                 draft
@@ -721,6 +820,7 @@ fn correct(
     row: &Row,
     refined: &Refined,
     change: Change,
+    on: On,
 ) -> Result<(), EditError> {
     let RowKey::Line { snapshot, line } = &row.key else {
         return Err(EditError::Invalid);
@@ -747,10 +847,10 @@ fn correct(
         Some(Start::At { seconds }) => {
             let seconds = valid_seconds(seconds)?;
             let same = written
-                .and_then(|time| place(item, time))
+                .and_then(|time| place_on(item, time, on))
                 .is_some_and(|placed| (placed - seconds).abs() < 0.001);
             correction.start = (!same).then_some(SetlistTime {
-                clock: Timebase::Item,
+                clock: on.timebase(),
                 seconds,
             });
         }
@@ -781,7 +881,12 @@ fn correct(
 }
 
 /// Removing an authored row deletes it.
-fn change_row(draft: &mut Setlist, id: AuthoredRowId, change: Change) -> Result<(), EditError> {
+fn change_row(
+    draft: &mut Setlist,
+    id: AuthoredRowId,
+    change: Change,
+    on: On,
+) -> Result<(), EditError> {
     let list = (draft.authored.iter_mut())
         .find(|list| list.rows.iter().any(|row| row.id() == id))
         .ok_or(EditError::Changed)?;
@@ -795,11 +900,11 @@ fn change_row(draft: &mut Setlist, id: AuthoredRowId, change: Change) -> Result<
     if let Some(Start::At { seconds }) = change.start {
         let seconds = valid_seconds(seconds)?;
         row.start = Some(SetlistTime {
-            clock: Timebase::Item,
+            clock: on.timebase(),
             seconds,
         });
         // A copied end the new start passes no longer bounds the row.
-        if (row.end).is_some_and(|end| end.clock == Timebase::Item && end.seconds <= seconds) {
+        if (row.end).is_some_and(|end| end.clock == on.timebase() && end.seconds <= seconds) {
             row.end = None;
         }
     }
@@ -819,6 +924,7 @@ fn add(
     catalog: &dyn Catalog,
     from: Option<Choice>,
     new: NewRow,
+    on: On,
 ) -> Result<(), EditError> {
     let title = new.title.trim().to_owned();
     if title.is_empty() {
@@ -831,7 +937,7 @@ fn add(
     row.non_song = new.non_song;
     row.links = if new.non_song { Vec::new() } else { new.links };
     row.start = (new.start.map(valid_seconds).transpose()?).map(|seconds| SetlistTime {
-        clock: Timebase::Item,
+        clock: on.timebase(),
         seconds,
     });
     let rows = match from {
@@ -848,11 +954,12 @@ fn add(
                 return Err(EditError::Changed);
             }
             let snapshot = &sources.snapshots()[&hash];
-            let mut rows: Vec<AuthoredRow> = collected_rows(item, draft, &hash, snapshot, catalog)?
-                .into_iter()
-                .filter(|line| !line.row.removed)
-                .map(|line| copy(item, &line))
-                .collect();
+            let mut rows: Vec<AuthoredRow> =
+                collected_rows(item, draft, &hash, snapshot, catalog, on)?
+                    .into_iter()
+                    .filter(|line| !line.row.removed)
+                    .map(|line| copy(item, &line, on))
+                    .collect();
             rows.push(row);
             rows
         }
@@ -864,16 +971,16 @@ fn add(
     Ok(())
 }
 
-/// A collected row as the person sees it. A placed time moves to the item's clock.
-fn copy(item: &Item, line: &Line) -> AuthoredRow {
+/// A collected row as the person sees it. A placed time moves to the player's clock.
+fn copy(item: &Item, line: &Line, on: On) -> AuthoredRow {
     let song = &line.row.songs[0];
     let mut copied = AuthoredRow::new(song.title.clone());
     copied.artist = song.artist.clone();
     copied.non_song = line.row.non_song;
     copied.links = line.row.links.clone();
-    let settle = |time: SetlistTime| match place(item, time) {
+    let settle = |time: SetlistTime| match place_on(item, time, on) {
         Some(seconds) => SetlistTime {
-            clock: Timebase::Item,
+            clock: on.timebase(),
             seconds,
         },
         None => time,

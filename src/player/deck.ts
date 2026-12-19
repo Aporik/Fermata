@@ -1,3 +1,5 @@
+import type { Engine, EngineEvents } from "./engine";
+
 /** A stretch of the player's bar and the files that play it. */
 export interface Piece {
   /** Seconds on the bar. The last piece of a lone file ends at `Infinity`. */
@@ -11,15 +13,6 @@ export interface Piece {
   sound?: { src: string; at: number };
 }
 
-export interface DeckEvents {
-  /** Seconds on the bar, as playback moves or after a seek. */
-  onTime: (seconds: number) => void;
-  /** Seconds of a lone file, once its element knows them. */
-  onLength: (seconds: number) => void;
-  onPlaying: (playing: boolean) => void;
-  onError: () => void;
-}
-
 /** Later than this on the sound's own clock, the sound is put back under the picture. */
 const DRIFT = 0.25;
 /** A file that goes on within this many seconds of where the next piece starts plays on. */
@@ -29,9 +22,9 @@ const FLOWS = 0.05;
  * Plays a bar of pieces in `<video>` elements it keeps in `host`: the current piece's files, and
  * the next piece's, already cued so a switch shows at once.
  */
-export class Deck {
+export class Deck implements Engine {
   readonly #host: HTMLElement;
-  readonly #events: DeckEvents;
+  readonly #events: EngineEvents;
   readonly #elements = new Map<string, HTMLVideoElement>();
   readonly #class: string;
   #pieces: Piece[] = [];
@@ -46,7 +39,8 @@ export class Deck {
   #rate = 1;
   #frame = 0;
 
-  constructor(host: HTMLElement, videoClass: string, events: DeckEvents) {
+  /** `onLength` gives a lone file's seconds, once its element knows them. */
+  constructor(host: HTMLElement, videoClass: string, events: EngineEvents) {
     this.#host = host;
     this.#class = videoClass;
     this.#events = events;
@@ -194,6 +188,7 @@ export class Deck {
       this.#ended = true;
       this.#want(false);
       this.#events.onTime(end);
+      this.#events.onEnded();
       return;
     }
     const flows =
