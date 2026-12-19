@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use ureq::Agent;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 use uuid::Uuid;
@@ -258,22 +259,32 @@ impl Cache {
     }
 
     /// Every cached hit as a matching layer. Unreadable entries are skipped.
-    pub fn layer(&self) -> rusqlite::Result<Cached> {
-        let rows: Vec<String> = self
+    /// Also returns a stamp of the hits, which a cached miss leaves alone, since it matches
+    /// nothing.
+    pub fn layer(&self) -> rusqlite::Result<(Cached, String)> {
+        let rows: Vec<(String, String)> = self
             .db()
-            .prepare_cached("SELECT found FROM query ORDER BY key")?
-            .query_map([], |row| row.get(0))?
+            .prepare_cached("SELECT key, found FROM query WHERE found <> '[]' ORDER BY key")?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
+        let mut stamp = Sha256::new();
+        for (key, found) in &rows {
+            for part in [key, found] {
+                stamp.update((part.len() as u64).to_be_bytes());
+                stamp.update(part.as_bytes());
+            }
+        }
         let found: Vec<Found> = rows
             .iter()
-            .filter_map(|json| serde_json::from_str::<Vec<Found>>(json).ok())
+            .filter_map(|(_, json)| serde_json::from_str::<Vec<Found>>(json).ok())
             .flatten()
             .collect();
-        Ok(Cached::new(&found))
+        Ok((Cached::new(&found), format!("{:x}", stamp.finalize())))
     }
 
-    /// Look up uncached queries in order while `allowed` holds. A background pass passes the live
-    /// Workspace automation setting, so it never looks anything up with automation off. The first
+    /// Look up uncached queries in order while `allowed` holds, which is asked before every
+    /// request. A background pass passes the live Workspace automation setting, so it never looks
+    /// anything up with automation off. The first
     /// error ends the pass and keeps what it found. Returns how many answers it cached.
     pub fn pass(
         &self,
@@ -283,14 +294,14 @@ impl Cache {
     ) -> Result<usize, LookupError> {
         let mut cached = 0;
         for query in queries {
-            if !allowed() {
-                break;
-            }
             let Some(key) = query.key() else { continue };
             if self.contains(&key)? {
                 continue;
             }
-            let found = lookup(transport, query)?;
+            // A query cut short stays uncached.
+            let Some(found) = lookup(transport, query, allowed)? else {
+                break;
+            };
             self.put(&key, &found)?;
             cached += 1;
         }
@@ -462,7 +473,15 @@ fn title_matches(titles: &BTreeSet<String>, names: &[&str]) -> bool {
     })
 }
 
-fn lookup(transport: &dyn Transport, query: &Query) -> Result<Vec<Found>, LookupError> {
+/// `None` when `allowed` stops it before a request.
+fn lookup(
+    transport: &dyn Transport,
+    query: &Query,
+    allowed: &dyn Fn() -> bool,
+) -> Result<Option<Vec<Found>>, LookupError> {
+    if !allowed() {
+        return Ok(None);
+    }
     let titles: BTreeSet<String> = variants(&query.title, true)
         .into_iter()
         .map(|(k, _)| k)
@@ -478,12 +497,15 @@ fn lookup(transport: &dyn Transport, query: &Query) -> Result<Vec<Found>, Lookup
         {
             continue;
         }
+        if !allowed() {
+            return Ok(None);
+        }
         let full: Answer = serde_json::from_str(&transport.get(&lookup_url(answer.id))?)?;
         if let Some(recording) = verify(full, query, &titles) {
             found.push(recording);
         }
     }
-    Ok(prune(found))
+    Ok(Some(prune(found)))
 }
 
 /// Apply the build's link rules, then check both fields again with Work names and writers.

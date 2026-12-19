@@ -1,9 +1,9 @@
 //! The MusicBrainz thread: while automation is on, looks up song lines that missed every local
 //! layer, one paced request at a time, on its own thread so collection and editing never wait on
-//! the network. A failed request stops the pass for as long as a failed music download waits.
+//! the network. Lines are derived again once a pass ends, so a backlog costs one full derive. A
+//! failed request stops the pass for as long as a failed music download waits.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use fermata_core::music::MusicBrainz;
 use jiff::{SignedDuration, Timestamp};
@@ -15,8 +15,6 @@ use crate::music::setlists::SongDb;
 
 /// How often an idle thread derives the lines again, for new setlists and catalog changes.
 const RESYNC: SignedDuration = SignedDuration::from_mins(1);
-/// The longest stretch of requests before the lines are derived again, so links show early.
-const SLICE: Duration = Duration::from_secs(60);
 
 impl Background {
     pub(super) fn run_musicbrainz(self: &Arc<Self>, db: &SongDb) {
@@ -35,11 +33,9 @@ impl Background {
                 self.wait(generation, retry);
                 continue;
             }
-            let until = Instant::now() + SLICE;
             let allowed = || {
                 let state = lock(&self.state);
                 !self.is_stopping()
-                    && Instant::now() < until
                     && state.automation
                     && (state.library.as_ref()).is_some_and(|open| Arc::ptr_eq(open, &library))
             };

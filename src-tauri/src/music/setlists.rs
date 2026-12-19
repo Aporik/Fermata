@@ -74,16 +74,16 @@ impl SongDb {
             .map(|v| super::database(&folder, v))
             .and_then(|path| Installed::open(&path).ok());
         let path = self.cache_path();
-        let cache = (std::fs::metadata(&path).ok()).map(|meta| (meta.len(), meta.modified().ok()));
-        let cached = cache
-            .is_some()
+        let (cached, cache) = path
+            .is_file()
             .then(|| Cache::open(&path).and_then(|cache| cache.layer()).ok())
-            .flatten();
+            .flatten()
+            .unzip();
         let users = UserSongs::new(songs.values());
         let stamp = format!(
             "db {:?} cache {:?} users {}",
             version.filter(|_| installed.is_some()),
-            cache.filter(|_| cached.is_some()),
+            cache,
             users.stamp()
         );
         Songs {
