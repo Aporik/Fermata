@@ -345,3 +345,31 @@ fn a_body_without_letters_matches_nothing() {
     assert_eq!(matched(&catalog, "♪ / ★"), Match::None);
     assert_eq!(matched(&catalog, ""), Match::None);
 }
+
+#[test]
+fn a_work_absorbs_only_its_own_reading() {
+    let mut db = Db::new();
+    let kumo = db.artist("Kumo", &[]);
+    let niji = db.artist("Niji", &[]);
+    let work = db.work("Kumo", &[]);
+    db.simple("Niji", (kumo, "Kumo"), &[]);
+    db.simple("Kumo", (niji, "Niji"), &[Link::of(work)]);
+    let (_dir, catalog) = db.install();
+    assert_eq!(
+        matched(&catalog, "Niji / Kumo"),
+        Match::Several { title: None }
+    );
+}
+
+#[test]
+fn a_title_with_by_splits_at_the_last_by_too() {
+    let mut db = Db::new();
+    let singer = db.artist("Ben", &[]);
+    let work = db.work("Stand by Me", &[]);
+    db.simple("Stand by Me", (singer, "Ben"), &[Link::of(work)]);
+    let (_dir, catalog) = db.install();
+    assert_eq!(
+        link(matched(&catalog, "Stand by Me by Ben")).id,
+        work.to_string()
+    );
+}

@@ -320,3 +320,83 @@ fn body_cleanup_keeps_title_punctuation() {
         ]
     );
 }
+
+#[test]
+fn a_header_above_time_only_lines_is_no_title() {
+    let entries =
+        parsed("【セトリ】\n0:00\nFirst / Artist\n4:00\nSecond / Artist\n8:00\nお疲れ様でした");
+    let rows: Vec<_> = entries
+        .iter()
+        .map(|e| (e.line, e.body_line, e.body.as_str()))
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            (2, Some(3), "First / Artist"),
+            (4, Some(5), "Second / Artist"),
+            (6, None, ""),
+        ]
+    );
+    // A numeric title keeps its note, and a header below it still opens a section.
+    let entries = parsed("0:00 1/2\n└ (romaji)\n4:00 Next\n【アンコール】\n8:00\nLast");
+    assert_eq!(entries[0].body, "1/2");
+    assert_eq!(entries[0].aux, vec![(2, "(romaji)".to_owned())]);
+    assert_eq!(entries[2].body, "Last");
+}
+
+#[test]
+fn colons_of_each_kind_stay_apart() {
+    expect(
+        "#1：0:00 First\nM2：05:30 Second\n1曲目：6:00 Third\nSTART:0:01:14",
+        &[
+            (1, Some(0), "First"),
+            (2, Some(330), "Second"),
+            (3, Some(360), "Third"),
+            (4, Some(74), "START"),
+        ],
+    );
+}
+
+#[test]
+fn ordinals_leave_names_and_punctuation_alone() {
+    assert_eq!(
+        songs(
+            "0:00 M87／Artist\n1:00 No.1/Band//\n2:00 #1. 「Sora」Kumo\n3:00 1曲目：Song\n4:00 M1: Next"
+        ),
+        vec!["M87／Artist", "No.1/Band//", "「Sora」Kumo", "Song", "Next"]
+    );
+}
+
+#[test]
+fn untimed_songs_may_contain_header_words() {
+    let bodies: Vec<_> = parsed("アンコール\nFirst / Band\nアンコール / Band\nEncore Song / Band")
+        .into_iter()
+        .map(|e| e.body)
+        .collect();
+    assert_eq!(
+        bodies,
+        vec!["First / Band", "アンコール / Band", "Encore Song / Band"]
+    );
+}
+
+#[test]
+fn a_wall_clock_range_in_a_note_is_no_entry() {
+    let mut text: String = (0..5).map(|n| format!("{n}:00 Song {n}\n")).collect();
+    text.push_str("明日のコラボ配信はなんと20:00~21:00予定です");
+    assert_eq!(rows(&text).len(), 5);
+}
+
+#[test]
+fn stamps_keep_title_symbols() {
+    let text = "0:00 愛❤ / Artist\n1:00 B\n2:00 C";
+    let at = text[..text.find('❤').unwrap()].encode_utf16().count();
+    let entries = parse(
+        text,
+        &[Stamp {
+            start: at,
+            end: at + 1,
+        }],
+        SourceKind::Comment,
+    );
+    assert_eq!(entries[0].body, "愛❤ / Artist");
+}

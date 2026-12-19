@@ -42,7 +42,7 @@ pub fn refine(entries: Vec<Entry>, catalog: &dyn Catalog) -> rusqlite::Result<Ve
     for entry in &entries {
         let found = match entry.talk {
             Some(Talk::Marker) => Match::None,
-            _ => match_body(&entry.body, catalog)?,
+            _ => match_body(&display::tidy(&entry.body), catalog)?,
         };
         matches.push(found);
     }

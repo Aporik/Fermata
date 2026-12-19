@@ -30,3 +30,10 @@ fn artist_pieces_split_credits_but_keep_plus() {
     assert_eq!(artist_pieces("A × Bee"), vec!["bee"]);
     assert_eq!(artist_pieces("Withered Fromage"), Vec::<String>::new());
 }
+
+#[test]
+fn cover_labels_strip_whole() {
+    assert_eq!(strip_labels("Sora (Cover)"), "Sora");
+    assert_eq!(strip_labels("Sora (Self Cover ver.)"), "Sora");
+    assert_eq!(artist_pieces("Alpha（ＣＶ：Beta）"), vec!["alpha", "beta"]);
+}

@@ -92,19 +92,25 @@ fn strip_label(text: &str) -> Option<(&str, String)> {
         (&text[..at], &text[at + 3..])
     };
     let base = base.trim_end();
-    let mut label = key(label);
-    for suffix in ["version", "ver"] {
-        if let Some(rest) = label.strip_suffix(suffix) {
-            label = rest.to_owned();
-            break;
-        }
-    }
-    (words::KEYS.version_labels.contains(&label) && !key(base).is_empty()).then_some((base, label))
+    let whole = key(label);
+    let labels = &words::KEYS.version_labels;
+    // `cover` ends in `ver` too, so try the whole label first.
+    let label = std::iter::once(whole.as_str())
+        .chain(
+            ["version", "ver"]
+                .iter()
+                .filter_map(|s| whole.strip_suffix(s)),
+        )
+        .find(|label| labels.contains(*label))?
+        .to_owned();
+    (!key(base).is_empty()).then_some((base, label))
 }
 
 /// Artist pieces of a written artist, without the whole text. Each key has two or more chars.
 pub(crate) fn artist_pieces(artist: &str) -> Vec<String> {
-    let lower = artist.to_lowercase();
+    let lower = ComposingNormalizerBorrowed::new_nfkc()
+        .normalize(artist)
+        .to_lowercase();
     let chars: Vec<char> = lower.chars().collect();
     let mut pieces = vec![String::new()];
     let mut i = 0;

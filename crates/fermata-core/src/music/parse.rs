@@ -83,9 +83,20 @@ pub fn parse(text: &str, stamps: &[Stamp], kind: SourceKind) -> Vec<Entry> {
         .iter()
         .map(|line| (line.kind == Kind::Text).then(|| clean(&line.chars)))
         .collect();
-    let song_text = |i: usize| texts[i].as_ref().filter(|body| talk(body).is_none());
+    let song_text = |i: usize| {
+        texts[i]
+            .as_ref()
+            .filter(|body| talk(body).is_none() && header(&lines[i].chars).is_none())
+    };
     let next = |i: usize| (i + 1..lines.len()).find(|&j| lines[j].kind != Kind::Blank);
-    let forward = |i: usize| next(i).filter(|&j| song_text(j).is_some());
+    // A note under a time-only title such as `1/2` stays a note. A date tag takes the tree line.
+    let own = |i: usize| {
+        let (_, _, residue) = timed(&lines[i], kind);
+        let own = clean(&residue);
+        !own.is_empty() && !bracket_tag(&own)
+    };
+    let forward =
+        |i: usize| next(i).filter(|&j| song_text(j).is_some() && !(aux_line(&lines[j]) && own(i)));
     let previous = |i: usize| {
         (0..i)
             .rev()
@@ -132,7 +143,7 @@ pub fn parse(text: &str, stamps: &[Stamp], kind: SourceKind) -> Vec<Entry> {
         for (i, line) in lines.iter().enumerate() {
             if line.kind == Kind::Text
                 && !aux_line(line)
-                && header(&line.chars).is_none()
+                && !bare_header(&line.chars)
                 && let Some(body) = texts[i].as_ref().filter(|body| !body.is_empty())
             {
                 used[i] = true;
@@ -192,6 +203,7 @@ fn strip_stamps(text: &str, stamps: &[Stamp]) -> String {
             !chars.iter().zip(&offsets).all(|(c, at)| {
                 !(stamp.start..stamp.end).contains(at)
                     || words::TALK_EMOJI.contains(c)
+                    || words::TITLE_SYMBOLS.contains(c)
                     || matches!(c, '‼' | '⁉' | '\u{fe0f}')
             })
         })
@@ -221,47 +233,44 @@ fn ascii_digit(c: char) -> Option<u32> {
     }
 }
 
-fn colon(c: char) -> bool {
-    matches!(c, ':' | '：')
-}
-
-/// ASCII-colon tokens, else full-width ones. A token never touches another digit or colon.
+/// ASCII-colon tokens, else full-width ones. A token never touches another digit or a colon of
+/// its own kind, except a colon that only separates it from text, as in `START:0:01:14`.
 fn tokens(chars: &[char]) -> Vec<Token> {
-    let mut runs = Vec::new();
-    let mut i = 0;
-    while i < chars.len() {
-        if ascii_digit(chars[i]).is_some() || colon(chars[i]) {
-            let start = i;
-            while i < chars.len() && (ascii_digit(chars[i]).is_some() || colon(chars[i])) {
+    let read = |separator: char| -> Vec<Token> {
+        let mut found = Vec::new();
+        let mut i = 0;
+        while i < chars.len() {
+            if ascii_digit(chars[i]).is_some() || chars[i] == separator {
+                let start = i;
+                while i < chars.len() && (ascii_digit(chars[i]).is_some() || chars[i] == separator)
+                {
+                    i += 1;
+                }
+                found.extend(token(chars, start, i, separator));
+            } else {
                 i += 1;
             }
-            runs.push((start, i));
-        } else {
-            i += 1;
         }
-    }
-    let read = |wide: bool| -> Vec<Token> {
-        runs.iter()
-            .filter_map(|&(start, end)| token(chars, start, end, wide))
-            .collect()
+        found
     };
-    let ascii = read(false);
-    if ascii.is_empty() { read(true) } else { ascii }
+    let ascii = read(':');
+    if ascii.is_empty() { read('：') } else { ascii }
 }
 
-fn token(chars: &[char], start: usize, run_end: usize, wide: bool) -> Option<Token> {
-    // A trailing colon, as in `0:00: title`, ends the token rather than extending it.
-    let mut end = run_end;
-    while end > start && colon(chars[end - 1]) {
+fn token(chars: &[char], run_start: usize, run_end: usize, separator: char) -> Option<Token> {
+    let (mut start, mut end) = (run_start, run_end);
+    while start < end && chars[start] == separator {
+        start += 1;
+    }
+    while end > start && chars[end - 1] == separator {
         end -= 1;
     }
     let mut parts = vec![Vec::new()];
     for &c in &chars[start..end] {
-        match c {
-            ':' => parts.push(Vec::new()),
-            '：' if wide => parts.push(Vec::new()),
-            '：' => return None,
-            _ => parts.last_mut()?.push(ascii_digit(c)?),
+        if c == separator {
+            parts.push(Vec::new());
+        } else {
+            parts.last_mut()?.push(ascii_digit(c)?);
         }
     }
     let number = |digits: &Vec<u32>| digits.iter().fold(0, |n, d| n * 10 + d);
@@ -276,9 +285,10 @@ fn token(chars: &[char], start: usize, run_end: usize, wide: bool) -> Option<Tok
         }
         _ => return None,
     };
+    // Blank the separating colons with the token.
     Some(Token {
-        start,
-        end,
+        start: run_start,
+        end: run_end,
         seconds,
     })
 }
@@ -373,18 +383,27 @@ fn drop_wall_clocks(lines: &mut [Line]) {
     for line in lines.iter_mut().filter(|l| l.kind == Kind::TimeText) {
         let all = line.tokens.clone();
         let blank = residue(line, &all, None);
-        let kept: Vec<Token> = all
-            .iter()
-            .enumerate()
-            .filter(|&(n, t)| {
-                let after = all.get(n + 1).map_or(blank.len(), |next| next.start);
-                let before = &blank[..t.start];
-                filler(before)
-                    || before.iter().filter(|c| c.is_alphanumeric()).count() < 10
-                    || filler(&blank[t.end..after])
-            })
-            .map(|(_, t)| *t)
-            .collect();
+        let mut kept = Vec::new();
+        let mut n = 0;
+        while n < all.len() {
+            // A range such as `20:00~21:00` is one clock.
+            let mut last = n;
+            while all
+                .get(last + 1)
+                .is_some_and(|next| range_between(&line.chars, all[last], *next).is_some())
+            {
+                last += 1;
+            }
+            let after = all.get(last + 1).map_or(blank.len(), |next| next.start);
+            let before = &blank[..all[n].start];
+            if filler(before)
+                || before.iter().filter(|c| c.is_alphanumeric()).count() < 10
+                || filler(&blank[all[last].end..after])
+            {
+                kept.extend_from_slice(&all[n..=last]);
+            }
+            n = last + 1;
+        }
         if kept.len() != all.len() {
             line.tokens = kept;
             line.kind = classify(line);
@@ -392,21 +411,23 @@ fn drop_wall_clocks(lines: &mut [Line]) {
     }
 }
 
+/// The range character that alone joins two tokens.
+fn range_between(chars: &[char], first: Token, second: Token) -> Option<usize> {
+    let between: Vec<usize> = (first.end..second.start)
+        .filter(|&i| !chars[i].is_whitespace())
+        .collect();
+    match between.as_slice() {
+        [at] if words::RANGE.contains(&chars[*at]) => Some(*at),
+        _ => None,
+    }
+}
+
 /// Start, written end and the remaining text of a timed line.
 fn timed(line: &Line, kind: SourceKind) -> (u32, Option<u32>, Vec<char>) {
     let first = line.tokens[0];
-    let mut range = None;
-    if let Some(second) = line.tokens.get(1) {
-        let between: Vec<(usize, char)> = (first.end..second.start)
-            .map(|i| (i, line.chars[i]))
-            .filter(|(_, c)| !c.is_whitespace())
-            .collect();
-        if let [(at, c)] = between.as_slice()
-            && words::RANGE.contains(c)
-        {
-            range = Some((*at, second.seconds));
-        }
-    }
+    let range = line.tokens.get(1).and_then(|second| {
+        range_between(&line.chars, first, *second).map(|at| (at, second.seconds))
+    });
     let end = range
         .map(|(_, end)| end)
         .filter(|&end| kind != SourceKind::Chapters && end > first.seconds);
@@ -471,6 +492,12 @@ fn bracket_tag(body: &str) -> bool {
         rest = rest[at + close.len_utf8()..].trim_start();
     }
     true
+}
+
+/// A line that is nothing but a header word, never an untimed song.
+fn bare_header(chars: &[char]) -> bool {
+    let k = key(&chars.iter().collect::<String>());
+    KEYS.talk_headers.contains(&k) || KEYS.song_headers.contains(&k)
 }
 
 /// A short raw line that opens a song or talk section.
@@ -647,7 +674,11 @@ fn strip_ordinal(text: &str) -> String {
         return text.to_owned();
     };
     let after = &rest[len..];
-    let trimmed = after.trim_start();
+    if after.starts_with(['/', '／', '|', '｜']) {
+        return text.to_owned();
+    }
+    let trimmed =
+        after.trim_start_matches(|c: char| c.is_whitespace() || "|｜:：.。・,、".contains(c));
     let spaced_separator = trimmed.len() < after.len()
         && trimmed.starts_with(['-', '/', '|', '／', '｜', '–', '—', '~', '～'])
         && trimmed.chars().nth(1).is_some_and(char::is_whitespace);

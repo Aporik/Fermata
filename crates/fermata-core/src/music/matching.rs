@@ -123,7 +123,13 @@ pub(crate) fn interpretations(body: &str) -> Vec<Interpretation> {
         split(&mut out, inner);
     }
     split(&mut out, trimmed);
-    if let Some(at) = find_ascii_ci(trimmed, " by ") {
+    for at in [
+        find_ascii_ci(trimmed, " by "),
+        rfind_ascii_ci(trimmed, " by "),
+    ]
+    .into_iter()
+    .flatten()
+    {
         push(
             &mut out,
             &trimmed[..at],
@@ -148,6 +154,13 @@ pub(crate) fn interpretations(body: &str) -> Vec<Interpretation> {
     }
     push(&mut out, trimmed, None, Layout::Whole, Side::Left);
     out
+}
+
+fn rfind_ascii_ci(text: &str, needle: &str) -> Option<usize> {
+    text.char_indices().map(|(i, _)| i).rfind(|&i| {
+        text.get(i..i + needle.len())
+            .is_some_and(|s| s.eq_ignore_ascii_case(needle))
+    })
 }
 
 fn find_ascii_ci(text: &str, needle: &str) -> Option<usize> {
@@ -372,15 +385,21 @@ pub fn match_body(body: &str, catalog: &dyn Catalog) -> rusqlite::Result<Match> 
     if let Some(works) = works
         && let [work] = works.into_iter().collect::<Vec<_>>().as_slice()
     {
-        let firsts: BTreeSet<Uuid> = candidates
-            .iter()
-            .filter(|c| c.recording.works.iter().any(|w| w.mbid == *work))
+        let linked = || {
+            candidates
+                .iter()
+                .filter(|c| c.recording.works.iter().any(|w| w.mbid == *work))
+        };
+        let firsts: BTreeSet<Uuid> = linked()
             .filter_map(|c| c.recording.artists.first().copied())
             .collect();
+        // Only a version read the same way joins, never the reversed or a split reading.
+        let readings: BTreeSet<usize> = linked().map(|c| c.interpretation).collect();
         for &i in &top {
             let recording = &candidates[i].recording;
             if recording.works.is_empty()
                 && !recording.user
+                && readings.contains(&candidates[i].interpretation)
                 && (by_artist
                     || recording
                         .artists

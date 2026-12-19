@@ -114,3 +114,21 @@ fn queries_cover_unmatched_song_entries_once() {
         .collect();
     assert_eq!(pairs, vec![("New".to_owned(), "Band".to_owned())]);
 }
+
+#[test]
+fn marks_drop_before_matching_and_names_keep_their_punctuation() {
+    let (_dir, catalog) = catalog();
+    let rows = refined(
+        "0:00 【初】Sora / Kumo\n1:00 Ame / Kumo※1\n2:00 08. -ERROR / niki\n3:00 猫 / DISH//",
+        &catalog,
+    );
+    assert!(matches!(rows[0].status, Status::Song { .. }));
+    assert!(matches!(rows[1].status, Status::Song { .. }));
+    assert_eq!(
+        shown(&rows[2..]),
+        vec![
+            row("-ERROR", Some("niki"), "parsed"),
+            row("猫", Some("DISH//"), "parsed"),
+        ]
+    );
+}

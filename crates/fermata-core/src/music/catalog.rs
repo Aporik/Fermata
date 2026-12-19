@@ -64,8 +64,9 @@ impl Recording {
 }
 
 fn studio_name(name: &str) -> bool {
-    let (_, labels) = split_labels(name);
+    let (base, labels) = split_labels(name);
     live_base(name).is_none()
+        && live_base(base).is_none()
         && !labels
             .iter()
             .any(|l| words::KEYS.performance_labels.contains(l))

@@ -109,7 +109,7 @@ fn status(talk: Option<Talk>, found: &Match) -> Status {
 }
 
 /// Drop first-time and footnote marks, talk emoji and edge rules.
-fn tidy(body: &str) -> String {
+pub(super) fn tidy(body: &str) -> String {
     let mut text = body.to_owned();
     for mark in words::DISPLAY_MARKS {
         text = text.replace(mark, " ");
@@ -146,7 +146,9 @@ fn quoted(body: &str) -> Option<(&str, &str)> {
         .into_iter()
         .find(|(open, _)| body.starts_with(*open))?;
     let at = body.find(close)?;
-    Some((&body[open.len_utf8()..at], &body[at + close.len_utf8()..]))
+    let rest = body[at + close.len_utf8()..]
+        .trim_start_matches(|c: char| c.is_whitespace() || "/／-–—|｜:：".contains(c));
+    Some((&body[open.len_utf8()..at], rest))
 }
 
 fn by(body: &str) -> Option<(&str, &str)> {
@@ -177,10 +179,8 @@ fn split(body: &str, layout: Option<Layout>, flipped: bool) -> (String, Option<S
     } else {
         (left, right)
     };
-    let trim = |s: &str| {
-        s.trim_matches(|c: char| c.is_whitespace() || "/／-–—|｜:：".contains(c))
-            .to_owned()
-    };
+    // Separators inside a name, as in `-ERROR` or `DISH//`, stay.
+    let trim = |s: &str| s.trim().to_owned();
     let (title, artist) = (trim(title), trim(&drop_note(artist)));
     if title.is_empty() {
         return (body.to_owned(), None);
