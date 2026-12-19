@@ -1,8 +1,12 @@
+/* Its container shows the focus. */
 .bare {
   flex: 1;
   min-width: 0;
-  outline: none;
   user-select: text;
+
+  &:focus-visible {
+    outline: none;
+  }
 
   &::placeholder {
     color: var(--fg-3);

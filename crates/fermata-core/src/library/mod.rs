@@ -3,6 +3,7 @@
 
 mod playlists;
 mod posts;
+mod songs;
 #[cfg(test)]
 mod tests;
 
@@ -24,6 +25,7 @@ pub use posts::{
     LibraryPost, LibraryPostPoll, LibraryPostPollChoice, LibraryPostRepost, LibraryPostVideo,
     PostAudience,
 };
+pub use songs::{SongHit, SongResults, search_songs};
 
 /// The most items one search returns. The counts still cover every match.
 pub const LIMIT: usize = 200;
@@ -156,15 +158,7 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
         .map(|(item, tags)| (item, tags.iter().map(|tag| fold(tag)).collect()))
         .collect();
     let folded = fold(&query.text);
-    let mut words: Vec<&str> = Vec::new();
-    for word in folded.split_whitespace() {
-        if words.len() == MAX_WORDS {
-            break;
-        }
-        if !words.contains(&word) {
-            words.push(word);
-        }
-    }
+    let words = query_words(&folded);
     let video = query.text.trim();
     let names: HashMap<ChannelId, String> = channels
         .iter()
@@ -255,6 +249,20 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
         playlists: found_playlists,
         playlist_count,
     })
+}
+
+/// The first [`MAX_WORDS`] distinct words of a folded query.
+fn query_words(folded: &str) -> Vec<&str> {
+    let mut words: Vec<&str> = Vec::new();
+    for word in folded.split_whitespace() {
+        if words.len() == MAX_WORDS {
+            break;
+        }
+        if !words.contains(&word) {
+            words.push(word);
+        }
+    }
+    words
 }
 
 /// The items with these IDs, in this order. An ID the Workspace does not hold is left out.

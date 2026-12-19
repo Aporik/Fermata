@@ -77,6 +77,12 @@ const channels: ChannelsSource = {
       window: commands.itemChatWindow,
       lines: commands.itemChatLines,
     },
+    setlists: {
+      view: commands.itemSetlist,
+      edit: commands.editSetlist,
+      suggest: commands.suggestSongs,
+      createSong: commands.createSong,
+    },
     open: (item) => source.open(item),
     savePosition: async (item, seconds) => {
       await commands.savePosition(item, seconds);
@@ -107,6 +113,7 @@ const channels: ChannelsSource = {
 
 const library: LibrarySource = {
   search: commands.searchLibrary,
+  songs: commands.searchSongLines,
   playlists: commands.listPlaylists,
   playlist: commands.getPlaylist,
   open: (item) => source.open(item),

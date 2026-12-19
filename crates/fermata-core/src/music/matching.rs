@@ -509,6 +509,66 @@ pub fn match_body(body: &str, catalog: &dyn Catalog) -> rusqlite::Result<Match> 
     })
 }
 
+/// Songs whose title keys start with the query, from local layers only. A single Latin letter
+/// or digit matches only that exact key.
+pub fn suggest(query: &str, catalog: &dyn Catalog) -> rusqlite::Result<Vec<SongLink>> {
+    let prefix = key(query);
+    let mut chars = prefix.chars();
+    let exact =
+        matches!((chars.next(), chars.next()), (Some(c), None) if c.is_ascii_alphanumeric());
+    if prefix.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut hits = catalog.prefix(&prefix, exact, SUGGEST_READ)?;
+    // Closer keys first, then the studio original of each song.
+    hits.sort_by_key(|(key, hit)| {
+        (
+            key.chars().count(),
+            key.clone(),
+            !hit.recording.studio(),
+            hit.recording.mbid,
+        )
+    });
+    let mut songs: Vec<SongLink> = Vec::new();
+    for (_, hit) in hits {
+        let Some(id) = identity(&hit.recording) else {
+            continue;
+        };
+        if songs.len() == SUGGESTIONS {
+            break;
+        }
+        let kind = match id.kind {
+            Kind::Work => SongKind::Work,
+            Kind::ArtistTitle => SongKind::ArtistTitle,
+            Kind::User => SongKind::User,
+        };
+        if songs.iter().any(|s| s.kind == kind && s.id == id.id) {
+            continue;
+        }
+        let title = match id.kind {
+            Kind::Work => (hit.recording.works.iter())
+                .find(|w| w.mbid.to_string() == id.id)
+                .map(|w| w.name.clone()),
+            _ => None,
+        }
+        .unwrap_or_else(|| strip_labels(&hit.recording.name).to_owned());
+        songs.push(SongLink {
+            kind,
+            title,
+            artist: hit.recording.credit.clone(),
+            recording: (!hit.recording.user).then_some(hit.recording.mbid),
+            id: id.id,
+        });
+    }
+    Ok(songs)
+}
+
+/// Song suggestions offered at once.
+pub const SUGGESTIONS: usize = 8;
+/// Title keys read per suggestion list, shortest first, so versions of one song leave room for
+/// others.
+const SUGGEST_READ: usize = 16;
+
 fn tier(shortened: bool, basis: Basis) -> Tier {
     match (shortened, basis) {
         (false, Basis::Name) => Tier::Exact,

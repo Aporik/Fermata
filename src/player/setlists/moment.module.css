@@ -1,0 +1,62 @@
+.moments {
+  display: grid;
+  gap: 2px;
+  padding-top: 4px;
+}
+
+.moment {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 50px;
+  padding: 6px 10px;
+  border-radius: var(--radius-lg);
+  font-size: var(--text-control);
+  text-align: start;
+
+  &:hover:enabled {
+    background: var(--hover);
+  }
+
+  &[data-dim] {
+    min-height: 34px;
+    color: var(--fg-3);
+  }
+
+  &:focus-visible {
+    outline-offset: -2px;
+  }
+}
+
+.songs {
+  display: grid;
+  flex: 1;
+  gap: 6px;
+  min-width: 0;
+}
+
+.text {
+  min-width: 0;
+}
+
+.title,
+.artist {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.title {
+  font-weight: 500;
+
+  [data-dim] & {
+    font-weight: 400;
+  }
+}
+
+.artist {
+  font-size: var(--text-badge);
+  color: var(--fg-3);
+}

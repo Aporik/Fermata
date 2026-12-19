@@ -52,4 +52,8 @@
   max-width: calc(100% - 22px);
   /* Popups open from a glass control, so they take over its lighter glass. */
   --float-bg: var(--float-pop);
+
+  &[data-wide] {
+    left: 11px;
+  }
 }

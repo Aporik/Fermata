@@ -64,10 +64,10 @@ Waits for P34 and P36's parser. Owns `crates/fermata-core/src/youtube/` and the 
 
 Waits for P34, P36 and P37. Owns `src/player/setlists/`, `src/library/` and setlist search in `crates/fermata-core/src/index/`. Review indexing with `thermos` and UI-only changes with one fresh agent.
 
-- [ ] Show the tab for a tagged item or a list. Sort by start, dim non-songs and unplaced times, mark unlinked songs and seek only valid times. Label sources by author, `영상 챕터` or `직접 작성`. Seek in raw text, choose a list and confirm deletion again if its text changed.
-- [ ] Edit, reset or take the current time, hide and restore collected rows, switch song status with Ctrl+Tab and link or unlink several songs. Offer up to eight local title-prefix matches, exact only for one Latin letter or digit. Add a user song with title and artist and link it immediately.
-- [ ] Freeze the playhead time on typing. Start empty with `작성`. Adding to a collected list creates an authored copy and keeps the source. Drop an empty authored list on Done and show the next candidate.
-- [ ] Search visible song lines by raw text, display and corrections in the Workspace. Offer song search and copy `title - artist`. Open a hit at its corrected start, else resume. Mark each channel's first performance in broadcast order with `New` outside editing.
+- [x] Show the tab for a tagged item or a list. Sort by start, dim non-songs and unplaced times, mark unlinked songs and seek only valid times. Label sources by author, `영상 챕터` or `직접 작성`. Seek in raw text, choose a list and confirm deletion again if its text changed.
+- [x] Edit, reset or take the current time, hide and restore collected rows, switch song status with Ctrl+Tab and link or unlink several songs. Offer up to eight local title-prefix matches, exact only for one Latin letter or digit. Add a user song with title and artist and link it immediately.
+- [x] Freeze the playhead time on typing. Start empty with `작성`. Adding to a collected list creates an authored copy and keeps the source. Drop an empty authored list on Done and show the next candidate.
+- [x] Search visible song lines by raw text, display and corrections in the Workspace. Offer song search and copy `title - artist`. Open a hit at its corrected start, else resume. Mark each channel's first performance in broadcast order with `New` outside editing.
 
 ## P39 · Detect singing
 

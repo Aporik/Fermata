@@ -1,0 +1,29 @@
+.text {
+  width: 270px;
+  max-height: 50vh;
+  overflow: auto;
+  padding: 4px 8px 8px;
+  font-size: var(--text-control);
+  line-height: 1.75;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.used {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-end: 4px;
+  font-size: var(--text-xs);
+  color: var(--fg-3);
+}
+
+.time {
+  border-radius: var(--radius-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--link);
+
+  &:hover {
+    color: var(--fg);
+  }
+}

@@ -6,6 +6,8 @@ import type {
   MediaState,
   PlaylistDetail,
   Published,
+  Song,
+  SongHit,
   SourceId,
 } from "../desktop/bindings";
 import { fold } from "../organize/fold";
@@ -257,6 +259,22 @@ const playlistDetails: PlaylistDetail[] = [
   },
 ];
 
+/** Made-up songs sung on two of the items, by item index and start. */
+const sung: [number, number | null, Song[]][] = [
+  [0, 95, [{ title: "첫눈의 노래", artist: "달빛 합창단" }]],
+  [0, 410, [{ title: "Paper Lanterns", artist: "Glass Harbor" }]],
+  [
+    0,
+    1260,
+    [
+      { title: "겨울 산책", artist: "달빛 합창단" },
+      { title: "Paper Lanterns", artist: "Glass Harbor" },
+    ],
+  ],
+  [5, 300, [{ title: "첫눈의 노래", artist: "달빛 합창단" }]],
+  [5, null, [{ title: "Morning Static", artist: null }]],
+];
+
 function source(
   all: LibraryItem[],
   allPosts: LibraryPost[],
@@ -321,6 +339,18 @@ function source(
         playlistCount: foundPlaylists.length,
       };
     },
+    songs: async (text) => {
+      const words = [...new Set(fold(text.trim()).split(/\s+/).filter(Boolean))];
+      if (words.length === 0) return { lines: [], count: 0 };
+      const lines: SongHit[] = [];
+      for (const [index, start, songs] of sung) {
+        const item = all[index];
+        const hay = fold(songs.map((song) => `${song.title} ${song.artist ?? ""}`).join(" "));
+        if (item && words.every((word) => hay.includes(word)))
+          lines.push({ item: structuredClone(item), start, songs: structuredClone(songs) });
+      }
+      return { lines, count: lines.length };
+    },
     playlists: async () => structuredClone(allPlaylists.map((detail) => detail.playlist)),
     playlist: async (id) =>
       structuredClone(allPlaylists.find((detail) => detail.playlist.id === id) ?? null),
@@ -340,6 +370,7 @@ export const libraryFixtures: Record<string, () => LibrarySource> = {
   "library-loading": () => ({
     ...source(items, posts, playlistDetails),
     search: () => new Promise(() => {}),
+    songs: () => new Promise(() => {}),
     playlists: () => new Promise(() => {}),
     playlist: () => new Promise(() => {}),
   }),

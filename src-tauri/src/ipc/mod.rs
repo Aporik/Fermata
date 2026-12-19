@@ -3,8 +3,8 @@ mod channel;
 use tauri_specta::{Builder, ErrorHandlingMode, collect_commands};
 
 use crate::{
-    account, background, channels, chat, clips, diagnostics, library, live, media, promotion,
-    rules, tools, user, workspace, youtube,
+    account, background, channels, chat, clips, diagnostics, library, live, media, music,
+    promotion, rules, tools, user, workspace, youtube,
 };
 
 pub fn builder() -> Builder<tauri::Wry> {
@@ -38,6 +38,11 @@ pub fn builder() -> Builder<tauri::Wry> {
             user::save_item_clip,
             user::delete_item_clip,
             clips::place_clip,
+            music::setlists::item_setlist,
+            music::setlists::edit_setlist,
+            music::setlists::suggest_songs,
+            music::setlists::create_song,
+            music::setlists::search_song_lines,
             clips::pick_export_folder,
             clips::export_clip,
             clips::cancel_export,

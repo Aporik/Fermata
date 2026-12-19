@@ -9,9 +9,20 @@ export function TimeField(props: {
   label: string;
   value: number;
   max: number;
+  /**
+   * `value` only stands in for a time not set yet, so confirming the same time with Enter or a
+   * preset still changes it. Leaving the field does not.
+   */
+  unset?: boolean;
   onChange: (seconds: number) => void;
-  /** Buttons that set a known time while the field is open. They go to the end of a flex row. */
-  presets?: { icon: IconName; label: string; seconds: () => number }[];
+  /**
+   * Buttons that set a known time while the field is open. They go to the end of a flex row. One
+   * with `select` in place of `seconds` handles the press itself.
+   */
+  presets?: ({ icon: IconName; label: string } & (
+    | { seconds: () => number }
+    | { select: () => void }
+  ))[];
 }) {
   const [draft, setDraft] = createSignal<string>();
   let chip: HTMLButtonElement | undefined;
@@ -21,13 +32,14 @@ export function TimeField(props: {
     return seconds !== undefined && seconds <= props.max ? seconds : undefined;
   }
 
-  function close(seconds: number | undefined) {
+  function close(seconds: number | undefined, confirmed = false) {
     setDraft(undefined);
-    if (seconds !== undefined && seconds !== props.value) props.onChange(seconds);
+    if (seconds !== undefined && ((confirmed && props.unset) || seconds !== props.value))
+      props.onChange(seconds);
   }
 
   function closeAndReturn(seconds: number | undefined) {
-    close(seconds);
+    close(seconds, true);
     flush();
     chip?.focus();
   }
@@ -84,7 +96,12 @@ export function TimeField(props: {
                   icon={preset.icon}
                   label={preset.label}
                   size="sm"
-                  onClick={() => closeAndReturn(Math.floor(preset.seconds()))}
+                  onClick={() => {
+                    if ("select" in preset) {
+                      closeAndReturn(undefined);
+                      preset.select();
+                    } else closeAndReturn(Math.floor(preset.seconds()));
+                  }}
                 />
               )}
             </For>

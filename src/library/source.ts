@@ -6,11 +6,14 @@ import type {
   LibraryResults,
   PlaylistDetail,
   PlaylistId,
+  SongResults,
 } from "../desktop/bindings";
 
 /** What the library and playlist screens ask of the desktop app, or of a preview fixture. */
 export interface LibrarySource {
   search(query: LibraryQuery): Promise<LibraryResults>;
+  /** Song lines of shown setlists that hold every word. */
+  songs(text: string): Promise<SongResults>;
   playlists(): Promise<LibraryPlaylist[]>;
   playlist(id: PlaylistId): Promise<PlaylistDetail | null>;
   /** Opens the representative version in the default player. */

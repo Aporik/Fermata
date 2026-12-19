@@ -1,5 +1,6 @@
 //! App-wide catalog. No Workspace, Archive or automation setting is needed.
 mod asset;
+pub mod setlists;
 #[cfg(test)]
 mod tests;
 

@@ -6,6 +6,7 @@ mod matching;
 mod online;
 mod parse;
 mod refine;
+mod setlist;
 mod words;
 
 use icu_normalizer::ComposingNormalizerBorrowed;
@@ -13,10 +14,14 @@ use icu_normalizer::ComposingNormalizerBorrowed;
 pub use catalog::{
     Basis, Cached, Catalog, Hit, Installed, Layers, OpenError, Recording, UserSongs, WorkLink,
 };
-pub use matching::{Layout, Match, Side, match_body};
+pub use matching::{Layout, Match, SUGGESTIONS, Side, match_body, suggest};
 pub use online::{Cache, LookupError, MusicBrainz, Query, Transport};
 pub use parse::{Entry, Talk, parse};
 pub use refine::{Display, Refined, Status, queries, refine};
+pub use setlist::{
+    Candidate, Change, Edit, EditError, Label, NewRow, Row, RowKey, RowTime, Song, Start, TextTime,
+    View, apply, place, view,
+};
 
 /// The comparison key shared with the song database build. NFKC, scalar lowercase, hiragana as
 /// katakana, then only Unicode letters and digits. Variant kanji stay distinct.

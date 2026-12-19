@@ -44,11 +44,16 @@ export function Player(props: {
   onScreenshot?: (png: string, seconds: number) => Promise<void>;
   /** Seconds into the file, or on the program's bar, as playback moves. */
   onPosition?: (seconds: number) => void;
+  /** Seconds of the file or the program, 0 until known. */
+  onLength?: (seconds: number) => void;
   onControls?: (controls: PlayerControls) => void;
 }) {
   const [position, setPosition] = createSignal(0);
   const [fileLength, setFileLength] = createSignal(0);
   const duration = createMemo(() => props.program?.length ?? fileLength());
+  createEffect(duration, (seconds) => {
+    props.onLength?.(seconds);
+  });
   const [playing, setPlaying] = createSignal(false);
   /** In percent. */
   const [speed, setSpeed] = createSignal(100);
