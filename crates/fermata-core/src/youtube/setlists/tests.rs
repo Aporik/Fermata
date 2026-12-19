@@ -52,13 +52,18 @@ fn watch_page(status: &str, chapters: Option<&[(u64, &str)]>, comments: Option<&
                 }})
             })
             .collect();
-        data["playerOverlays"] = json!({ "playerOverlayRenderer": { "decoratedPlayerBarRenderer": {
-            "decoratedPlayerBarRenderer": { "playerBar": { "multiMarkersPlayerBarRenderer": {
-                "markersMap": [{ "key": "DESCRIPTION_CHAPTERS", "value": { "chapters": chapters } }],
-            }}},
-        }}});
+        data["playerOverlays"] = markers(chapters);
     }
     html(&json!({ "playabilityStatus": { "status": status } }), &data)
+}
+
+/// Player overlays holding a `DESCRIPTION_CHAPTERS` list with these entries.
+fn markers(chapters: Vec<Value>) -> Value {
+    json!({ "playerOverlayRenderer": { "decoratedPlayerBarRenderer": {
+        "decoratedPlayerBarRenderer": { "playerBar": { "multiMarkersPlayerBarRenderer": {
+            "markersMap": [{ "key": "DESCRIPTION_CHAPTERS", "value": { "chapters": chapters } }],
+        }}},
+    }}})
 }
 
 fn html(player: &Value, data: &Value) -> String {
@@ -354,6 +359,32 @@ fn a_failed_chapter_read_proves_nothing() {
     let mut fake = Fake::default();
     fake.watch(watch_page("OK", None, None));
     assert!(absent(&run(&mut fake, true).0.unwrap()));
+}
+
+#[test]
+fn a_chapter_that_fails_to_parse_proves_nothing() {
+    let song = |ms: u64, title: &str| json!({ "chapterRenderer": { "title": { "simpleText": title }, "timeRangeStartMillis": ms }});
+    let no_renderer = json!({ "otherRenderer": { "title": { "simpleText": "Song C" } } });
+    let no_time = json!({ "chapterRenderer": { "title": { "simpleText": "Song C" } } });
+    for broken in [no_renderer, no_time] {
+        let mut data = json!({
+            "contents": { "twoColumnWatchNextResults": { "results": { "results": {
+                "contents": [{ "videoPrimaryInfoRenderer": {} }],
+            }}}},
+        });
+        data["playerOverlays"] = markers(vec![
+            song(60_000, "Song A"),
+            song(240_000, "Song B"),
+            broken,
+        ]);
+        let mut fake = Fake::default();
+        fake.watch(html(
+            &json!({ "playabilityStatus": { "status": "OK" } }),
+            &data,
+        ));
+        let collected = run(&mut fake, true).0.unwrap();
+        assert!(collected.observations.is_empty(), "{data}");
+    }
 }
 
 #[test]

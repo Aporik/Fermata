@@ -96,7 +96,7 @@ pub fn watch(html: &str) -> Result<Watch, String> {
         Access::Unavailable
     };
     let results = data.pointer("/contents/twoColumnWatchNextResults/results/results/contents");
-    let chapters = results.is_some().then(|| chapters(&data));
+    let chapters = results.and_then(|_| chapters(&data));
     Ok(Watch {
         access,
         chapters,
@@ -106,16 +106,19 @@ pub fn watch(html: &str) -> Result<Watch, String> {
 }
 
 /// The first `DESCRIPTION_CHAPTERS` marker list anywhere in the page. YouTube's automatic
-/// chapters are not read.
-fn chapters(data: &Value) -> Vec<Chapter> {
+/// chapters are not read. `None` when any chapter fails to parse, since a partial list cannot
+/// prove the others absent.
+fn chapters(data: &Value) -> Option<Vec<Chapter>> {
     let Some(markers) = find(data, &|value| {
         value.get("key").and_then(Value::as_str) == Some("DESCRIPTION_CHAPTERS")
     }) else {
-        return Vec::new();
+        return Some(Vec::new());
     };
-    array(markers.pointer("/value/chapters"))
+    markers
+        .pointer("/value/chapters")?
+        .as_array()?
         .iter()
-        .filter_map(|chapter| {
+        .map(|chapter| {
             let chapter = chapter.get("chapterRenderer")?;
             Some(Chapter {
                 start_ms: chapter.get("timeRangeStartMillis")?.as_u64()?,
