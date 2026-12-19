@@ -28,7 +28,13 @@ specta = ["dep:specta"]
 interrupts = []
 
 [dev-dependencies]
+rusqlite = { version = "0.44.0", default-features = false, features = ["functions"] }
 tempfile = "3"
+
+[[example]]
+name = "songdb-keys"
+path = "../../tools/songdb/keys.rs"
+test = true
 
 [[example]]
 name = "alpha-report"

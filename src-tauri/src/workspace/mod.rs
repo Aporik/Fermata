@@ -84,6 +84,14 @@ impl Home {
         }
     }
 
+    #[cfg(not(test))]
+    pub fn music_folder(&self) -> PathBuf {
+        self.workspaces
+            .parent()
+            .unwrap_or(&self.workspaces)
+            .join("music")
+    }
+
     /// The folder of the yt-dlp that Fermata downloads, beside the Workspaces, so that a
     /// development checkout keeps its own.
     #[cfg_attr(test, expect(dead_code, reason = "only the app calls it"))]

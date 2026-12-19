@@ -10,6 +10,7 @@ mod ipc;
 mod library;
 mod live;
 mod media;
+mod music;
 mod promotion;
 mod rules;
 mod tools;
@@ -41,6 +42,7 @@ fn main() {
         .setup(|app| {
             let home = workspace::Home::new(&app.path().app_local_data_dir()?);
             diagnostics::start(home.logs());
+            music::start(home.music_folder());
             let yt_dlp = tools::YtDlp::start(home.yt_dlp_folder(), &tools::bundled_folder());
             diagnostics::emit(Event::App(App::Start {
                 version: app.package_info().version.to_string(),

@@ -40,9 +40,9 @@ Waits for Archive approval. Owns `crates/fermata-core/src/archive/` and `src/ind
 
 Waits for nothing. Owns new `tools/songdb/` and `src-tauri/src/music/`. Run `interrogate` on the asset design first and `thermos` on the diff.
 
-- [ ] Verify the full dump checksum and build the roadmap selection locally each month. Budget about 10 minutes and 25 GB of scratch space. Expect about 828,000 recordings, 170-190 MB on disk and 70-76 MB with zstd. Include credits, aliases, writers, lengths, Work links and title and artist keys.
-- [ ] Exclude video, instrumental and karaoke recordings. Drop partial and medley links and recordings left without any of their Works. Drop live-only versions when a studio recording shares the Work, or for a Work-less title when the same artist has an unlabelled version. Flatten merge and GID redirects for previously shipped recording, Work and artist IDs. Test a skipped update and a missing target.
-- [ ] Publish versioned files and signed manifests. Pin the verification key in the app. Stage beside the destination, verify compressed and expanded sizes and digests, check SQLite opens and switch atomically. Test interruption, wrong signature, truncation, bad hash and incompatible schema with an installed copy and on first launch.
+- [x] Verify the full dump checksum and build the roadmap selection locally each month. Budget about 10 minutes and 25 GB of scratch space. Expect about 828,000 recordings, 170-190 MB on disk and 70-76 MB with zstd. Include credits, aliases, writers, lengths, Work links and title and artist keys.
+- [x] Exclude video, instrumental and karaoke recordings. Drop partial and medley links and recordings left without any of their Works. Drop live-only versions when a studio recording shares the Work, or for a Work-less title when the same artist has an unlabelled version. Flatten merge and GID redirects for previously shipped recording, Work and artist IDs. Test a skipped update and a missing target.
+- [x] Build versioned files and signed manifests for [separate publication](../tools/songdb/README.md). Pin the verification key in the app. Stage beside the destination, verify compressed and expanded sizes and digests, check SQLite opens and switch atomically. Test interruption, wrong signature, truncation, bad hash and incompatible schema with an installed copy and on first launch.
 
 ## P36 · Parsing and matching
 
