@@ -52,15 +52,23 @@ pub fn place(item: &Item, time: SetlistTime, on: On, end: bool) -> Option<f64> {
     }
 }
 
-/// The saved copy of the item's online video, whose seconds are the online video's: a live item's
-/// VOD, else a download.
+/// The latest processed VOD or ordinary download, including a manual save after promotion.
+/// Select the copy before consulting its map: an older copy may predate a cut.
 pub fn remote_version(item: &Item) -> Option<&Version> {
-    let origin = if item.live.is_some() {
-        Origin::Vod
-    } else {
-        Origin::Download
-    };
-    item.versions().iter().find(|v| v.origin == origin)
+    let eligible = |v: &&Version| matches!(v.origin, Origin::Vod | Origin::Download);
+    // Restoring a version appends it to versions, but preserves the original download order.
+    let latest = item.downloads().iter().rev().find_map(|download| {
+        item.versions()
+            .iter()
+            .chain(item.trash().iter().map(|t| &t.version))
+            .find(|v| v.id == download.version)
+            .filter(eligible)
+    });
+    match latest {
+        // A discarded latest copy leaves no way to place the online video's seconds.
+        Some(copy) => item.versions().iter().find(|v| v.id == copy.id),
+        None => item.versions().iter().rfind(eligible),
+    }
 }
 
 /// Seconds on the item's clock at `seconds` into a version `clock` places.
