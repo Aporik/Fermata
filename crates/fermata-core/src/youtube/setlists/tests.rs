@@ -61,6 +61,7 @@ fn watch_page(status: &str, chapters: Option<&[(u64, &str)]>, comments: Option<&
 fn markers(chapters: Vec<Value>) -> Value {
     json!({ "playerOverlayRenderer": { "decoratedPlayerBarRenderer": {
         "decoratedPlayerBarRenderer": { "playerBar": { "multiMarkersPlayerBarRenderer": {
+            "visibleOnLoad": { "key": "DESCRIPTION_CHAPTERS" },
             "markersMap": [{ "key": "DESCRIPTION_CHAPTERS", "value": { "chapters": chapters } }],
         }}},
     }}})
@@ -385,6 +386,21 @@ fn a_chapter_that_fails_to_parse_proves_nothing() {
         let collected = run(&mut fake, true).0.unwrap();
         assert!(collected.observations.is_empty(), "{data}");
     }
+    // A marker without its list is incomplete too.
+    let mut data = json!({
+        "contents": { "twoColumnWatchNextResults": { "results": { "results": {
+            "contents": [{ "videoPrimaryInfoRenderer": {} }],
+        }}}},
+    });
+    data["playerOverlays"] = markers(Vec::new());
+    data["playerOverlays"]["playerOverlayRenderer"]["decoratedPlayerBarRenderer"]["decoratedPlayerBarRenderer"]
+        ["playerBar"]["multiMarkersPlayerBarRenderer"]["markersMap"][0]["value"] = json!({});
+    let mut fake = Fake::default();
+    fake.watch(html(
+        &json!({ "playabilityStatus": { "status": "OK" } }),
+        &data,
+    ));
+    assert!(run(&mut fake, true).0.unwrap().observations.is_empty());
 }
 
 #[test]

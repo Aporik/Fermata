@@ -105,12 +105,13 @@ pub fn watch(html: &str) -> Result<Watch, String> {
     })
 }
 
-/// The first `DESCRIPTION_CHAPTERS` marker list anywhere in the page. YouTube's automatic
-/// chapters are not read. `None` when any chapter fails to parse, since a partial list cannot
+/// The first `DESCRIPTION_CHAPTERS` marker list anywhere in the page, skipping keys without a
+/// value such as `visibleOnLoad`. YouTube's automatic chapters are not read. `None` when any chapter fails to parse, since a partial list cannot
 /// prove the others absent.
 fn chapters(data: &Value) -> Option<Vec<Chapter>> {
     let Some(markers) = find(data, &|value| {
         value.get("key").and_then(Value::as_str) == Some("DESCRIPTION_CHAPTERS")
+            && value.get("value").is_some()
     }) else {
         return Some(Vec::new());
     };
