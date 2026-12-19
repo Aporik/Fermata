@@ -51,10 +51,12 @@ export function describe(status: DownloadStatusDto): string {
   switch (status.state) {
     case "queued":
       return "저장 대기 중";
+    case "blocked":
+      return `${failures[status.reason]} · 로그인하면 다시 시도`;
     case "retrying":
-      return status.at
+      return status.at && Date.parse(status.at) > Date.now()
         ? `${failures[status.reason]} · ${clock(status.at)}에 다시 시도`
-        : `${failures[status.reason]} · 로그인하면 다시 시도`;
+        : `${failures[status.reason]} · 재시도 대기 중`;
     case "preparing":
       return "저장 준비 중";
     case "downloading": {

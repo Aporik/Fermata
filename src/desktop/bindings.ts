@@ -729,7 +729,9 @@ export type DownloadEventDto = {
 export type DownloadStatusDto = 
 /**  Waits for its turn. */
 { state: "queued" } | 
-/**  Failed, and runs again at `at` (RFC 3339), or when the account changes if `at` is null. */
+/**  Waits for the account to change. */
+{ state: "blocked"; reason: FailureReason; detail: string } | 
+/**  Failed and waiting to retry. Only future retries have a time (RFC 3339). */
 { state: "retrying"; reason: FailureReason; detail: string; at: string | null } | { state: "preparing" } | { state: "downloading"; part: PartDto; received: number; size: number | null } | { state: "processing" } | { state: "publishing" } | 
 /**  The new version joined the item, and its chat replay comes next. */
 { state: "mediaSaved" } | { state: "done" } | { state: "cancelled" } | { state: "failed"; reason: FailureReason; detail: string };

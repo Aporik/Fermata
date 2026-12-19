@@ -51,15 +51,19 @@ fn main() {
             }));
             app.manage(yt_dlp);
             let account = account::start(app.handle(), home.account());
-            let signed_in = Arc::new(SignedIn::new(account));
-            app.manage(Arc::new(background::Background::default()));
+            let signed_in = Arc::new(SignedIn::new(account.clone()));
+            let background = Arc::new(background::Background::default());
+            let (_, anonymous) = background.innertube();
+            app.manage(background);
             let recorder = Arc::new(live::Recorder::default());
             app.manage(recorder.clone());
             app.manage(Arc::new(channels::ChannelRuntime::new(Arc::clone(
                 &signed_in,
             ))));
-            app.manage(signed_in);
-            app.manage(Arc::new(youtube::download::Downloads::new(recorder)));
+            app.manage(signed_in.clone());
+            app.manage(Arc::new(youtube::download::Downloads::new(
+                recorder, account, signed_in, anonymous,
+            )));
             let launcher = workspace::Launcher::start(app.handle(), home);
             app.manage(launcher);
             tray::install(app.handle())?;
