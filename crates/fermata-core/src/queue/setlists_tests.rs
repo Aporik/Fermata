@@ -503,7 +503,7 @@ fn the_tag_edit_starts_and_stops_automatic_checks() {
             catalog.music.setlists.get(&item),
             &users,
             crate::music::Edit::Singing { on },
-            crate::music::On::Item,
+            &crate::music::tracks::Bar::clock(crate::music::On::Item),
         )
         .unwrap();
         let _ = library

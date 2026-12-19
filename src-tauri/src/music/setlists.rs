@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, MutexGuard};
 
 use fermata_core::archive::music::{SongKind, SongLink, UserSong, UserSongId};
 use fermata_core::archive::{self, ItemId};
@@ -58,6 +58,16 @@ impl SongDb {
         Self { folder }
     }
 
+    fn cache_path(&self) -> PathBuf {
+        self.folder.join("musicbrainz.sqlite")
+    }
+
+    /// The MusicBrainz answer cache, created on first use.
+    pub(super) fn cache(&self) -> Result<Cache, Box<dyn std::error::Error>> {
+        std::fs::create_dir_all(&self.folder)?;
+        Ok(Cache::open(&self.cache_path())?)
+    }
+
     /// A missing or unreadable database leaves user songs and saved links.
     pub(super) fn open(&self, songs: &BTreeMap<UserSongId, UserSong>) -> Songs {
         let folder = self.folder.join("songdb");
@@ -65,17 +75,17 @@ impl SongDb {
         let installed = version
             .map(|v| super::database(&folder, v))
             .and_then(|path| Installed::open(&path).ok());
-        let path = self.folder.join("musicbrainz.sqlite");
-        let cache = (std::fs::metadata(&path).ok()).map(|meta| (meta.len(), meta.modified().ok()));
-        let cached = cache
-            .is_some()
+        let path = self.cache_path();
+        let (cached, cache) = path
+            .is_file()
             .then(|| Cache::open(&path).and_then(|cache| cache.layer()).ok())
-            .flatten();
+            .flatten()
+            .unzip();
         let users = UserSongs::new(songs.values());
         let stamp = format!(
             "db {:?} cache {:?} users {}",
             version.filter(|_| installed.is_some()),
-            cache.filter(|_| cached.is_some()),
+            cache,
             users.stamp()
         );
         Songs {
@@ -161,33 +171,30 @@ fn bar(library: &Library, record: &archive::Item, folder: &Path) -> Option<Bar> 
     Some(bar)
 }
 
-/// `length` is what the embed reports, which `item.json`'s duration stands in for until then.
-fn view_of(
-    library: &Library,
-    db: &SongDb,
-    item: ItemId,
+/// What the watch page plays of an item on one clock.
+struct Played {
+    record: archive::Item,
     on: On,
-    length: Option<f64>,
-) -> Result<SetlistView, String> {
-    let (mut view, songs, record, folder) = {
+    /// `None` where the item has nothing to play.
+    bar: Option<Bar>,
+    /// The online video's length that remote analysis must match.
+    remote: Option<f64>,
+}
+
+impl Played {
+    /// The bar that places times and takes edits, which is the clock alone without a program.
+    fn placing(&self) -> Bar {
+        self.bar.clone().unwrap_or_else(|| Bar::clock(self.on))
+    }
+}
+
+/// `length` is what the embed reports, which `item.json`'s duration stands in for until then.
+/// Reads file lengths outside the Archive's lock.
+fn played(library: &Library, item: ItemId, on: On, length: Option<f64>) -> Result<Played, String> {
+    let (record, folder) = {
         let archive = lock(&library.archive);
-        let catalog = archive.catalog();
-        let entry = (catalog.items.get(&item)).ok_or("the item is not in the Archive")?;
-        let songs = db.open(&catalog.music.songs);
-        let view = music::view(
-            &entry.record,
-            catalog.music.sources.get(&item),
-            catalog.music.setlists.get(&item),
-            &songs.layers(),
-            on,
-        )
-        .map_err(error)?;
-        (
-            view,
-            songs,
-            entry.record.clone(),
-            archive.root().join(&entry.folder),
-        )
+        let entry = (archive.catalog().items.get(&item)).ok_or("the item is not in the Archive")?;
+        (entry.record.clone(), archive.root().join(&entry.folder))
     };
     let listed = record.duration.map(f64::from);
     let (bar, remote) = match on {
@@ -197,10 +204,39 @@ fn view_of(
             (Some(Bar::online(known)), known)
         }
     };
-    let tracks = match bar {
+    Ok(Played {
+        record,
+        on,
+        bar,
+        remote,
+    })
+}
+
+fn view_of(
+    library: &Library,
+    db: &SongDb,
+    item: ItemId,
+    played: &Played,
+) -> Result<SetlistView, String> {
+    let record = &played.record;
+    let (mut view, songs) = {
+        let archive = lock(&library.archive);
+        let catalog = archive.catalog();
+        let songs = db.open(&catalog.music.songs);
+        let view = music::view(
+            record,
+            catalog.music.sources.get(&item),
+            catalog.music.setlists.get(&item),
+            &songs.layers(),
+            &played.placing(),
+        )
+        .map_err(error)?;
+        (view, songs)
+    };
+    let tracks = match &played.bar {
         Some(bar) => {
-            let audio = audio(&lock(&library.workspace), &record, remote)?;
-            tracks::tracks(&record, &view.rows, &audio, &bar, &songs.layers()).map_err(error)?
+            let audio = audio(&lock(&library.workspace), record, played.remote)?;
+            tracks::tracks(record, &view.rows, &audio, bar, &songs.layers()).map_err(error)?
         }
         None => Vec::new(),
     };
@@ -235,6 +271,8 @@ fn edit(
     on: On,
     length: Option<f64>,
 ) -> Result<SetlistView, String> {
+    // The bar the person's seconds name, as the watch page last showed it.
+    let played = played(library, item, on, length)?;
     {
         let mut archive = lock(&library.archive);
         let catalog = archive.catalog();
@@ -250,7 +288,7 @@ fn edit(
             setlist,
             &songs.layers(),
             edit,
-            on,
+            &played.placing(),
         )
         .map_err(|error| match error {
             EditError::Changed => CHANGED.to_owned(),
@@ -263,7 +301,7 @@ fn edit(
                 other => other.to_string(),
             })?;
     }
-    view_of(library, db, item, on, length)
+    view_of(library, db, item, &played)
 }
 
 fn suggest(library: &Library, db: &SongDb, query: &str) -> Result<Vec<SongLink>, String> {
@@ -289,10 +327,19 @@ fn create(library: &Library, title: &str, artist: &str) -> Result<SongLink, Stri
     })
 }
 
-fn search(library: &Library, db: &SongDb, text: &str) -> Result<SongResults, String> {
+/// The Workspace with its song lines brought up to date.
+pub(super) fn refreshed<'a>(
+    library: &'a Library,
+    db: &SongDb,
+) -> Result<MutexGuard<'a, Workspace>, String> {
     let mut workspace = lock(&library.workspace);
     let songs = db.open(&workspace.user_songs().map_err(error)?);
     refresh(&mut workspace, &songs).map_err(error)?;
+    Ok(workspace)
+}
+
+fn search(library: &Library, db: &SongDb, text: &str) -> Result<SongResults, String> {
+    let workspace = refreshed(library, db)?;
     library::search_songs(&workspace, text).map_err(error)
 }
 
@@ -309,7 +356,7 @@ pub async fn item_setlist(
 ) -> Result<SetlistView, String> {
     let db = Arc::clone(&db);
     blocking(opened, move |library| {
-        view_of(&library, &db, item, on, length)
+        view_of(&library, &db, item, &played(&library, item, on, length)?)
     })
     .await
 }

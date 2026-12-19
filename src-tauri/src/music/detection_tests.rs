@@ -110,7 +110,7 @@ fn the_singing_tag_in_tags_decides_automatic_detection() {
             catalog.music.setlists.get(&item),
             &UserSongs::new([]),
             Edit::Singing { on },
-            On::Item,
+            &fermata_core::music::tracks::Bar::clock(On::Item),
         )
         .unwrap();
         let _ = archive

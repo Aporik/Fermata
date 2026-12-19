@@ -5,7 +5,7 @@ use serde::Serialize;
 
 use super::detection::{Analysis, Range};
 use super::placement::{On, place, remote_version};
-use super::{Catalog, Row, RowKey};
+use super::{Catalog, Row, RowKey, resolve};
 use crate::archive::music::{SetlistTime, SongKind, Timebase};
 use crate::archive::{Clock, Item, Span, Version, VersionId};
 
@@ -131,6 +131,70 @@ impl Bar {
             clock_end: length.unwrap_or(f64::INFINITY),
             pieces: Vec::new(),
             remote: length,
+        }
+    }
+
+    /// The clock `on` alone, without content past its end, where no program is known.
+    pub fn clock(on: On) -> Self {
+        Self {
+            on,
+            clock_end: f64::INFINITY,
+            pieces: Vec::new(),
+            remote: None,
+        }
+    }
+
+    /// Seconds on the bar at `time`: in a stretch past the clock's end where it is that
+    /// stretch's version's time, else where [`place`] puts it on the clock.
+    pub fn place(&self, item: &Item, time: SetlistTime, end: bool) -> Option<f64> {
+        self.stretch(item, time, end)
+            .or_else(|| place(item, time, self.on, end))
+    }
+
+    /// Seconds on the clock at `time`, unless a stretch past the clock's end plays it there,
+    /// whatever its version's map says.
+    pub fn on_clock(&self, item: &Item, time: SetlistTime, end: bool) -> Option<f64> {
+        match self.stretch(item, time, end) {
+            Some(_) => None,
+            None => place(item, time, self.on, end),
+        }
+    }
+
+    /// Whether `start` comes before `end` on the bar, else on their clock, or `None` where
+    /// neither tells.
+    pub fn before(&self, item: &Item, start: SetlistTime, end: SetlistTime) -> Option<bool> {
+        match (self.place(item, start, false), self.place(item, end, true)) {
+            (Some(start), Some(end)) => Some(start < end),
+            _ => (start.clock == end.clock).then_some(start.seconds < end.seconds),
+        }
+    }
+
+    /// Seconds on the bar at `time` in a stretch past the clock's end.
+    fn stretch(&self, item: &Item, time: SetlistTime, end: bool) -> Option<f64> {
+        (sections(self).iter().skip(1)).find_map(|section| {
+            let at = section.place(item, time, end)?;
+            section
+                .holds(at, end)
+                .then_some(section.bar + at - section.from)
+        })
+    }
+
+    /// The time an edit at `seconds` on the bar writes. In a stretch past the clock's end it is
+    /// the version's own time, which stays its own when the stretches before it change or a map
+    /// places the version.
+    pub fn written(&self, seconds: f64) -> SetlistTime {
+        for section in sections(self).into_iter().skip(1) {
+            let at = section.from + seconds - section.bar;
+            if section.holds(at, false) {
+                return SetlistTime {
+                    clock: section.clock,
+                    seconds: at,
+                };
+            }
+        }
+        SetlistTime {
+            clock: self.on.timebase(),
+            seconds,
         }
     }
 }
@@ -279,7 +343,25 @@ struct Line<'a> {
     written: Option<f64>,
 }
 
+/// Whether `seconds` lie in `range`. An end is exclusive, so it may close the range.
+fn holds(range: &Range, seconds: f64, end: bool) -> bool {
+    if end {
+        range.start < seconds && seconds <= range.end
+    } else {
+        range.start <= seconds && seconds < range.end
+    }
+}
+
 impl Section {
+    /// Whether `seconds` on this clock lie here.
+    fn holds(&self, seconds: f64, end: bool) -> bool {
+        let range = Range {
+            start: self.from,
+            end: self.until,
+        };
+        holds(&range, seconds, end)
+    }
+
     /// Seconds on this clock at `time`. A written end is exclusive, so it maps from the span it
     /// closes, which differs from the next one's start at a cut.
     fn place(&self, item: &Item, time: SetlistTime, end: bool) -> Option<f64> {
@@ -288,13 +370,11 @@ impl Section {
         }
         match self.clock {
             Timebase::Version(id) => match time.clock {
-                // The watch panel writes seconds of the bar, which past the clock's end play this.
-                Timebase::Item => Some(self.from + time.seconds - self.bar),
                 // A saved copy of the online video keeps its seconds.
                 Timebase::RemoteVod => remote_version(item)
                     .filter(|v| v.id == id)
                     .map(|_| time.seconds),
-                Timebase::Version(_) => None,
+                Timebase::Item | Timebase::Version(_) => None,
             },
             Timebase::RemoteVod => place(item, time, On::Remote, end),
             Timebase::Item => {
@@ -304,14 +384,8 @@ impl Section {
                     Timebase::Item => None,
                 };
                 let seconds = time.seconds;
-                let unplaced = (self.unplaced.iter()).any(|(id, range)| {
-                    Some(*id) == version
-                        && if end {
-                            range.start < seconds && seconds <= range.end
-                        } else {
-                            range.start <= seconds && seconds < range.end
-                        }
-                });
+                let unplaced = (self.unplaced.iter())
+                    .any(|(id, range)| Some(*id) == version && holds(range, seconds, end));
                 if unplaced {
                     return None;
                 }
@@ -331,7 +405,7 @@ impl Section {
                     seconds: time.seconds,
                 };
                 let start = self.place(item, time, false)?;
-                if !(self.from..self.until).contains(&start) {
+                if !self.holds(start, false) {
                     return None;
                 }
                 let written = (row.end)
@@ -489,6 +563,7 @@ fn length(row: &Row, catalog: &dyn Catalog) -> rusqlite::Result<Option<f64>> {
     let [link] = row.links.as_slice() else {
         return Ok(None);
     };
+    let link = resolve(catalog, link)?;
     let mut ms = row.length_ms;
     if ms.is_none()
         && let Some(id) = link.recording

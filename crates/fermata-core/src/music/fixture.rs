@@ -7,7 +7,7 @@ use rusqlite::functions::FunctionFlags;
 use tempfile::TempDir;
 use uuid::Uuid;
 
-use super::{Installed, key, live_base};
+use super::{Entity, Installed, key, live_base};
 
 pub struct Credit<'a> {
     pub artist: Uuid,
@@ -149,6 +149,17 @@ impl Db {
             Some(200_000),
             links,
         )
+    }
+
+    /// Lists `old` as merged into or redirected to `new`, as the build does for an MBID that an
+    /// earlier database shipped.
+    pub fn redirect(&mut self, kind: Entity, old: Uuid, new: Uuid) {
+        self.db
+            .execute(
+                "INSERT INTO redirect VALUES (?1, ?2, ?3)",
+                (kind.name(), old.as_bytes(), new.as_bytes()),
+            )
+            .unwrap();
     }
 
     /// Run the build's key script and open the result as the installed catalog.
