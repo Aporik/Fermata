@@ -389,7 +389,7 @@ pub enum ToolOutcome {
 pub enum Tool {
     Check {
         manual: bool,
-        /// `nightly` or `stable`.
+        /// `nightly` or `stable` for yt-dlp, or `songdb`.
         channel: String,
         outcome: ToolOutcome,
         /// The tag installed, or the active one.
