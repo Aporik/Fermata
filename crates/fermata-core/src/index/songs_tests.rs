@@ -6,6 +6,7 @@ use crate::archive::music::{Correction, Observation, Setlist, Snapshot, SourceKi
 use crate::archive::{Archive, Channel, ChannelId, Item, Published, SourceId};
 use crate::library::search_songs;
 use crate::music::UserSongs;
+use crate::music::stats::Play;
 
 struct Fixture {
     archive: Archive,
@@ -102,6 +103,13 @@ fn song_lines_follow_corrections_and_catalog_changes_and_mark_first_performances
     );
     f.refresh("none");
     assert_eq!(f.titles("sora"), ["newer:Sora", "older:Sora", "older:Sora"]);
+    // Comment times place only on the online video's seconds, where the hits play.
+    let found = search_songs(&f.workspace, "sora").unwrap();
+    let times: Vec<_> = (found.lines.iter())
+        .map(|hit| (hit.start, hit.remote, hit.play))
+        .collect();
+    let online = |at| (None, Some(at), Some(Play::Online));
+    assert_eq!(times, [online(10.0), online(10.0), online(360.0)]);
     assert!(f.titles("雑談").is_empty());
     assert!(f.titles("").is_empty());
     assert_eq!(firsts(&f, older), [1, 2]);

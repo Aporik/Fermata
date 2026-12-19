@@ -5,6 +5,7 @@ use serde::Serialize;
 use super::{LIMIT, LibraryItem, fold, library_item, query_words};
 use crate::archive::order;
 use crate::index::{self, Workspace};
+use crate::music::stats::{Play, play};
 use crate::music::{RowKey, Song};
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -26,7 +27,11 @@ pub struct SongHit {
     pub key: RowKey,
     /// On the item's clock, where placed.
     pub start: Option<f64>,
+    /// On the online video's own seconds, where placed.
+    pub remote: Option<f64>,
     pub songs: Vec<Song>,
+    /// Where it can play, if anywhere.
+    pub play: Option<Play>,
 }
 
 /// Lines whose raw text, titles or artists hold every word. Blank finds nothing.
@@ -79,8 +84,10 @@ pub fn search_songs(workspace: &Workspace, text: &str) -> index::Result<SongResu
     let lines = (found.into_iter().take(LIMIT))
         .map(|(entry, channel, _, line)| SongHit {
             item: library_item(entry, entry.owner, &channel.record.name, &dates),
+            play: play(entry, &line),
             key: line.key,
             start: line.start,
+            remote: line.remote,
             songs: line.songs,
         })
         .collect();

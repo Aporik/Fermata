@@ -3,8 +3,12 @@ import type { Engine, EngineEvents } from "../engine";
 import { Reported } from "./reported";
 import type { OnlineSource } from "./source";
 
-/** A window that has not reported by then counts as failed. */
-const READY_WITHIN_MS = 20_000;
+/** A window silent this long, since it opened or since its last reading, failed. */
+const SILENT_MS = 20_000;
+/** A deadline that fires this much late was suspended, as when the computer slept. */
+const LATE_MS = 5_000;
+/** Without a fresh reading, the position moves on by the clock this many seconds at most. */
+const COAST = 2;
 /** A window left by one engine stays this long for the next, so a queue does not reopen it. */
 const LINGER_MS = 1_500;
 const TICK_MS = 250;
@@ -45,7 +49,7 @@ export class SignedIn implements Engine {
     this.#video = video;
     this.#title = title;
     this.#events = events;
-    this.#clock = new Reported(start);
+    this.#clock = new Reported(start, COAST);
     events.onPlaying(true);
     this.#start();
   }
@@ -98,13 +102,21 @@ export class SignedIn implements Engine {
   #start() {
     clearTimeout(closing);
     this.#open = false;
-    clearTimeout(this.#deadline);
-    this.#deadline = setTimeout(() => {
-      if (!this.#open) this.#fail();
-    }, READY_WITHIN_MS);
+    this.#expect();
     this.#source
       .open(this.#video, this.position, this.#title, (event) => this.#receive(event))
       .catch(() => this.#fail());
+  }
+
+  /** Fails unless a reading arrives within `SILENT_MS`. */
+  #expect() {
+    clearTimeout(this.#deadline);
+    const armed = Date.now();
+    this.#deadline = setTimeout(() => {
+      // A timer this late slept with the computer, and the window gets the time again to answer.
+      if (Date.now() - armed > SILENT_MS + LATE_MS) this.#expect();
+      else this.#fail();
+    }, SILENT_MS);
   }
 
   #want(playing: boolean) {
@@ -137,6 +149,13 @@ export class SignedIn implements Engine {
       this.#want(false);
       return;
     }
+    this.#expect();
+    if (event.kind === "advert") {
+      // The video waits for the advert, whose own time is not the video's.
+      this.#clock.setMoving(false);
+      if (this.#open) this.#events.onTime(this.position);
+      return;
+    }
     if (event.refused) {
       this.#fail();
       return;
@@ -145,7 +164,6 @@ export class SignedIn implements Engine {
     if (!this.#open) {
       // The window starts as the page left it, so it takes what the player asked for meanwhile.
       this.#open = true;
-      clearTimeout(this.#deadline);
       if (this.#volume) this.#control({ kind: "volume", ...this.#volume });
       if (this.#rate !== 1) this.#control({ kind: "rate", rate: this.#rate });
       // A window that did not start on its own may start when told.
