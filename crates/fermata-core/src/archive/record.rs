@@ -46,6 +46,7 @@ macro_rules! permanent_ids {
 }
 
 permanent_ids! { ArchiveId ChannelId ItemId PlaylistId PostId VersionId ClipId CollectionId }
+permanent_ids! { UserSongId AuthoredListId AuthoredRowId }
 
 /// Identity assigned by a provider. Used for deduplication, never as a Fermata ID.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -794,7 +795,7 @@ pub enum RecordError {
 }
 
 /// A JSON file that holds a permanent ID.
-pub(super) trait Record: Serialize + DeserializeOwned {
+pub(crate) trait Record: Serialize + DeserializeOwned {
     type Id: Copy + Eq + Ord;
     /// The newest `format` this build reads.
     const FORMAT: u64 = 1;

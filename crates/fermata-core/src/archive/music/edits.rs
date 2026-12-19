@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::super::record::{FolderRecord, Format, ItemId, Record, RecordError, VersionId};
-use super::SetlistSources;
+use super::{AuthoredListId, AuthoredRowId, SetlistSources};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -51,13 +51,17 @@ pub struct SongLink {
 impl SongLink {
     fn valid(&self) -> bool {
         let id = match self.kind {
-            SongKind::User | SongKind::Work => &self.id,
+            SongKind::User | SongKind::Work => self.id.as_str(),
             SongKind::ArtistTitle => match self.id.split_once(':') {
-                Some((artist, title)) if !title.trim().is_empty() => artist,
+                Some((artist, title))
+                    if !title.is_empty() && title.chars().all(char::is_alphanumeric) =>
+                {
+                    artist
+                }
                 _ => return false,
             },
         };
-        Uuid::parse_str(id).is_ok()
+        Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id)
             && !self.title.trim().is_empty()
             && !self.artist.trim().is_empty()
     }
@@ -66,20 +70,51 @@ impl SongLink {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AuthoredList {
-    pub id: Uuid,
+    id: AuthoredListId,
     pub rows: Vec<AuthoredRow>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AuthoredRow {
-    pub id: Uuid,
+    id: AuthoredRowId,
     pub start: Option<SetlistTime>,
     pub end: Option<SetlistTime>,
     pub title: String,
     pub artist: Option<String>,
     pub non_song: bool,
     pub links: Vec<SongLink>,
+}
+
+impl AuthoredList {
+    pub fn new(rows: Vec<AuthoredRow>) -> Self {
+        Self {
+            id: AuthoredListId::generate(),
+            rows,
+        }
+    }
+
+    pub fn id(&self) -> AuthoredListId {
+        self.id
+    }
+}
+
+impl AuthoredRow {
+    pub fn new(title: String) -> Self {
+        Self {
+            id: AuthoredRowId::generate(),
+            title,
+            artist: None,
+            start: None,
+            end: None,
+            non_song: false,
+            links: vec![],
+        }
+    }
+
+    pub fn id(&self) -> AuthoredRowId {
+        self.id
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -103,7 +138,7 @@ pub struct Correction {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Choice {
     Snapshot(String),
-    Authored(Uuid),
+    Authored(AuthoredListId),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -178,7 +213,7 @@ impl Setlist {
                 .any(|list| list.id == *id)
                 .then_some(Choice::Authored(*id)),
             Choice::Snapshot(hash) => {
-                let source = sources.filter(|s| s.item == self.item)?.source(hash)?;
+                let source = sources.filter(|s| s.item() == self.item)?.source(hash)?;
                 let shown = if self.corrected(hash) {
                     hash
                 } else {
@@ -189,46 +224,62 @@ impl Setlist {
         }
     }
 
-    /// Recheck what the person saw against fresh evidence. A collected update does not
-    /// advance the edit revision, but can invalidate a delete or a first correction.
-    pub(super) fn prepare(&mut self, before: &Self, sources: Option<&SetlistSources>) -> bool {
+    /// An unreadable evidence file must not block independent edits.
+    pub(super) fn needs_sources(&self, before: &Self) -> bool {
+        self.deleted != before.deleted
+            || self.corrections != before.corrections
+            || (self.choice != before.choice && matches!(self.choice, Some(Choice::Snapshot(_))))
+    }
+
+    pub(super) fn reconcile_choice(&mut self, before: &Self, sources: Option<&SetlistSources>) {
+        if self.choice != before.choice {
+            return;
+        }
+        if let Some(Choice::Snapshot(hash)) = &self.choice
+            && self.deleted.contains(hash)
+        {
+            self.choice = None;
+            return;
+        }
+        match before.selected(sources) {
+            Some(Choice::Snapshot(hash)) if self.deleted.contains(&hash) => self.choice = None,
+            Some(Choice::Snapshot(hash)) if self.corrected(&hash) => {
+                self.choice = Some(Choice::Snapshot(hash))
+            }
+            Some(Choice::Authored(id)) if !self.authored.iter().any(|list| list.id == id) => {
+                self.choice = None
+            }
+            _ => {}
+        }
+    }
+
+    /// Collection does not advance the edit revision. Reject an edit aimed at a
+    /// superseded candidate unless it already has corrections of its own.
+    pub(super) fn current_targets(&self, before: &Self, sources: &SetlistSources) -> bool {
         let available = |hash: &str| {
             sources
-                .and_then(|s| s.source(hash))
+                .source(hash)
                 .is_some_and(|s| s.latest == hash || before.corrected(hash))
         };
-        if !self
-            .deleted
+        if self.choice != before.choice
+            && let Some(Choice::Snapshot(hash)) = &self.choice
+            && !available(hash)
+        {
+            return false;
+        }
+        self.deleted
             .difference(&before.deleted)
             .all(|hash| available(hash))
-        {
-            return false;
-        }
-        for c in &self.corrections {
-            if !available(&c.snapshot)
-                || !sources.is_some_and(|s| c.line <= s.snapshots[&c.snapshot].text.lines().count())
-            {
-                return false;
-            }
-        }
-        if self.choice == before.choice {
-            if let Some(Choice::Snapshot(hash)) = before.selected(sources) {
-                if self.deleted.contains(&hash) {
-                    self.choice = None;
-                } else if self.corrected(&hash) {
-                    self.choice = Some(Choice::Snapshot(hash));
-                }
-            } else if let Some(Choice::Authored(id)) = self.choice
-                && !self.authored.iter().any(|list| list.id == id)
-            {
-                self.choice = None;
-            }
-        } else if let Some(Choice::Snapshot(hash)) = &self.choice
-            && (!available(hash) || self.deleted.contains(hash))
-        {
-            return false;
-        }
-        true
+            && self.corrections.iter().all(|c| available(&c.snapshot))
+    }
+
+    pub(super) fn valid_lines(&self, sources: &SetlistSources) -> bool {
+        self.corrections.iter().all(|c| {
+            sources
+                .snapshots()
+                .get(&c.snapshot)
+                .is_some_and(|snapshot| c.line <= snapshot.text.lines().count())
+        })
     }
 }
 

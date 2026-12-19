@@ -80,9 +80,9 @@ pub enum Observation {
 #[serde(deny_unknown_fields)]
 pub struct SetlistSources {
     format: Format,
-    pub item: ItemId,
-    pub snapshots: BTreeMap<String, Snapshot>,
-    pub sources: Vec<SourceState>,
+    item: ItemId,
+    snapshots: BTreeMap<String, Snapshot>,
+    sources: Vec<SourceState>,
 }
 
 impl SetlistSources {
@@ -95,24 +95,37 @@ impl SetlistSources {
         }
     }
 
-    pub fn source(&self, hash: &str) -> Option<&SourceState> {
-        let snapshot = self.snapshots.get(hash)?;
-        self.sources.iter().find(|state| {
+    pub fn item(&self) -> ItemId {
+        self.item
+    }
+
+    pub fn snapshots(&self) -> &BTreeMap<String, Snapshot> {
+        &self.snapshots
+    }
+
+    pub fn sources(&self) -> &[SourceState] {
+        &self.sources
+    }
+
+    fn position(&self, kind: SourceKind, id: &str) -> Option<usize> {
+        self.sources.iter().position(|state| {
             self.snapshots
                 .get(&state.latest)
-                .is_some_and(|latest| latest.kind == snapshot.kind && latest.id == snapshot.id)
+                .is_some_and(|latest| latest.kind == kind && latest.id == id)
         })
     }
 
-    pub(super) fn observe(&mut self, observation: Observation) {
+    pub fn source(&self, hash: &str) -> Option<&SourceState> {
+        let snapshot = self.snapshots.get(hash)?;
+        self.sources
+            .get(self.position(snapshot.kind, &snapshot.id)?)
+    }
+
+    pub(super) fn observe(&mut self, observation: Observation) -> Result<(), RecordError> {
         match observation {
             Observation::ChaptersAbsent => {
-                if let Some(state) = self
-                    .sources
-                    .iter_mut()
-                    .find(|s| self.snapshots[&s.latest].kind == SourceKind::Chapters)
-                {
-                    state.absent = true;
+                if let Some(index) = self.position(SourceKind::Chapters, "chapters") {
+                    self.sources[index].absent = true;
                 }
             }
             Observation::Seen {
@@ -120,11 +133,11 @@ impl SetlistSources {
                 pinned,
                 uploader,
             } => {
+                if !snapshot.valid() {
+                    return Err(RecordError::SetlistSources);
+                }
                 let latest = snapshot.hash();
-                let state = self.sources.iter_mut().find(|s| {
-                    let old = &self.snapshots[&s.latest];
-                    old.kind == snapshot.kind && old.id == snapshot.id
-                });
+                let state = self.position(snapshot.kind, &snapshot.id);
                 self.snapshots.entry(latest.clone()).or_insert(snapshot);
                 let next = SourceState {
                     latest,
@@ -133,11 +146,12 @@ impl SetlistSources {
                     absent: false,
                 };
                 match state {
-                    Some(state) => *state = next,
+                    Some(index) => self.sources[index] = next,
                     None => self.sources.push(next),
                 }
             }
         }
+        Ok(())
     }
 }
 

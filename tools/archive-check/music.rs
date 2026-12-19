@@ -1,6 +1,13 @@
 use super::*;
 use archive::music::{Observation, Setlist, Snapshot, SourceKind, UserSong};
 
+pub(super) const STEPS: &[Step] = &[
+    Step::RevisionWritten,
+    Step::RevisionPublished,
+    Step::RecordWritten,
+    Step::RecordPublished,
+];
+
 fn seen(text: &str) -> Observation {
     Observation::Seen {
         snapshot: Snapshot {
@@ -37,12 +44,7 @@ pub(super) fn save(a: &mut Archive, w: &mut Workspace, path: &Path, op: &str) ->
 pub(super) fn check() -> Result {
     let mut kills = 0;
     for op in ["sources", "setlist", "song"] {
-        for step in [
-            Step::RevisionWritten,
-            Step::RevisionPublished,
-            Step::RecordWritten,
-            Step::RecordPublished,
-        ] {
+        for &step in STEPS {
             if op != "setlist" && matches!(step, Step::RevisionWritten | Step::RevisionPublished) {
                 continue;
             }
@@ -66,7 +68,7 @@ pub(super) fn check() -> Result {
             fs::write(path.with_extension("song"), serde_json::to_vec(&song)?)?;
             drop((a, w));
 
-            kill_at("records-write", &root, &path, op, step)?;
+            kill_at("music-write", &root, &path, op, step)?;
             kills += 1;
             let mut a = Archive::open(&root)?;
             let mut w = Workspace::open(&path)?;
@@ -83,9 +85,9 @@ pub(super) fn check() -> Result {
                 assert_eq!(&w.music()?, music);
                 let sources = &music.sources[&id];
                 let updated = committed && op == "sources";
-                assert_eq!(sources.snapshots.len(), if updated { 2 } else { 1 });
+                assert_eq!(sources.snapshots().len(), if updated { 2 } else { 1 });
                 assert_eq!(
-                    sources.snapshots[&sources.sources[0].latest].text,
+                    sources.snapshots()[&sources.sources()[0].latest].text,
                     if updated { "second" } else { "first" }
                 );
                 let edited = committed && op == "setlist";
@@ -96,7 +98,7 @@ pub(super) fn check() -> Result {
                     assert!(!dir.join("history/setlist/000002.json").exists());
                 }
                 assert_eq!(
-                    music.songs.get(&song.id),
+                    music.songs.get(&song.id()),
                     (committed && op == "song").then_some(&song)
                 );
             }

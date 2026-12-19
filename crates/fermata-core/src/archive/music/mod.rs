@@ -7,12 +7,12 @@ use std::collections::BTreeMap;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 use super::record::{FolderRecord, Format, ItemId, Record, RecordError, serialize};
 use super::{Archive, Error, JOINED_EDITS, Result, Saved, ensure_dir, read_record, read_record_at};
 use crate::index::Workspace;
 
+pub use super::record::{AuthoredListId, AuthoredRowId, UserSongId};
 pub use edits::{
     AuthoredList, AuthoredRow, Choice, Correction, Setlist, SetlistTime, SongKind, SongLink,
     Timebase,
@@ -25,24 +25,28 @@ pub(super) const SONGS: &str = "songs";
 pub struct Music {
     pub sources: BTreeMap<ItemId, SetlistSources>,
     pub setlists: BTreeMap<ItemId, Setlist>,
-    pub songs: BTreeMap<Uuid, UserSong>,
+    pub songs: BTreeMap<UserSongId, UserSong>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UserSong {
     format: Format,
-    pub id: Uuid,
+    id: UserSongId,
     pub title: String,
     pub artist: String,
     pub created: Timestamp,
 }
 
 impl UserSong {
+    pub fn id(&self) -> UserSongId {
+        self.id
+    }
+
     pub fn new(title: String, artist: String, created: Timestamp) -> Self {
         Self {
             format: Format,
-            id: Uuid::new_v4(),
+            id: UserSongId::generate(),
             title,
             artist,
             created,
@@ -51,9 +55,9 @@ impl UserSong {
 }
 
 impl Record for UserSong {
-    type Id = Uuid;
+    type Id = UserSongId;
 
-    fn id(&self) -> Uuid {
+    fn id(&self) -> UserSongId {
         self.id
     }
 
@@ -79,14 +83,15 @@ impl Archive {
         let mut record = previous
             .as_ref()
             .map_or_else(|| SetlistSources::new(item), |(_, r)| r.clone());
-        for observation in observations {
-            record.observe(observation);
-        }
-        record.validate().map_err(|source| Error::InvalidRecord {
+        let invalid = |source| Error::InvalidRecord {
             path: dir.join(SetlistSources::FILE),
             source,
-        })?;
-        if record.sources.is_empty() && previous.is_none() {
+        };
+        for observation in observations {
+            record.observe(observation).map_err(invalid)?;
+        }
+        record.validate().map_err(invalid)?;
+        if record.sources().is_empty() && previous.is_none() {
             return Ok(self.index(workspace, |_, _| Ok(())));
         }
         if previous.is_none_or(|(_, old)| old != record) {
@@ -94,7 +99,7 @@ impl Archive {
         }
         self.catalog.music.sources.insert(item, record);
         Ok(self.index(workspace, |w, a| {
-            w.save_sources(a.id, &a.catalog.music.sources[&item])
+            w.save_music(a.id, &a.catalog.music.sources[&item])
         }))
     }
 
@@ -115,10 +120,14 @@ impl Archive {
         if draft.revision() != before.revision() {
             return Err(Error::Changed(path));
         }
-        let evidence = read_record::<SetlistSources>(&dir, item)?;
-        if !draft.prepare(before, evidence.as_ref().map(|(_, sources)| sources)) {
-            return Err(Error::Changed(dir.join(SetlistSources::FILE)));
-        }
+        let evidence = if draft.needs_sources(before) {
+            let (_, sources) = read_record::<SetlistSources>(&dir, item)?
+                .ok_or_else(|| Error::Changed(dir.join(SetlistSources::FILE)))?;
+            Some(sources)
+        } else {
+            None
+        };
+        draft.reconcile_choice(before, evidence.as_ref());
         if draft == *before {
             return Ok(self.index(workspace, |_, _| Ok(())));
         }
@@ -134,13 +143,24 @@ impl Archive {
             .advance(at)
             .and_then(|()| draft.validate())
             .map_err(|source| Error::InvalidRecord { path, source })?;
+        if let Some(sources) = evidence {
+            if !draft.current_targets(before, &sources) {
+                return Err(Error::Changed(dir.join(SetlistSources::FILE)));
+            }
+            if !draft.valid_lines(&sources) {
+                return Err(Error::InvalidRecord {
+                    path: dir.join(Setlist::FILE),
+                    source: RecordError::Setlist,
+                });
+            }
+        }
         let kept = previous
             .filter(|(_, old)| at.duration_since(old.edited()).abs() >= JOINED_EDITS)
             .map(|(bytes, _)| bytes);
         self.publish_record(&dir, &draft, kept)?;
         self.catalog.music.setlists.insert(item, draft);
         Ok(self.index(workspace, |w, a| {
-            w.save_setlist(a.id, &a.catalog.music.setlists[&item])
+            w.save_music(a.id, &a.catalog.music.setlists[&item])
         }))
     }
 
@@ -165,6 +185,6 @@ impl Archive {
             None => self.replace_record(&dir, &name, &serialize(song))?,
         }
         self.catalog.music.songs.insert(song.id, song.clone());
-        Ok(self.index(workspace, |w, a| w.save_user_song(a.id, song)))
+        Ok(self.index(workspace, |w, a| w.save_music(a.id, song)))
     }
 }

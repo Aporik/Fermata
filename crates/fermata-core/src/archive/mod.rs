@@ -53,14 +53,14 @@ use crate::index::{self, Workspace};
 
 pub use playlist::Playlist;
 pub use post::{Post, image_name};
-pub(crate) use record::upgrade_item;
 pub use record::{
     ArchiveId, Attachment, AttachmentKind, Channel, ChannelId, ChatMode, ChatSource, ChatView,
     ClipId, Clock, CollectionId, DefectKind, Download, Gap, ImportedFile, Item, ItemId, Live,
     Origin, Placement, PlaylistId, PostId, Provider, Published, Reason, RecordError, SourceId,
     Span, Tab, TabOrder, TimeUnit, Trashed, Version, VersionId,
 };
-use record::{FolderRecord, Marker, Record, parse, serialize};
+use record::{FolderRecord, Marker, parse, serialize};
+pub(crate) use record::{Record, upgrade_item};
 pub use scan::{Catalog, ChannelEntry, ItemEntry, PlaylistEntry, PostEntry, Problem, ProblemKind};
 use staging::{Hold, Holds, STAGING};
 pub use staging::{Leftover, LeftoverKind};

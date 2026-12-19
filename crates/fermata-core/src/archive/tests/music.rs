@@ -55,7 +55,7 @@ fn medley(song: &UserSong) -> Vec<SongLink> {
         },
         SongLink {
             kind: SongKind::User,
-            id: song.id.to_string(),
+            id: song.id().to_string(),
             title: song.title.clone(),
             artist: song.artist.clone(),
             recording: None,
@@ -132,10 +132,10 @@ fn copied_archive_keeps_evidence_and_the_corrected_choice_without_media_or_a_dat
     let offline = Archive::disconnected(&copy, &workspace).unwrap().unwrap();
     assert_eq!(offline.catalog().music, music);
     let evidence = &music.sources[&item];
-    assert_eq!(evidence.snapshots.len(), 3);
-    assert_eq!(evidence.snapshots[&original], snapshot(ORIGINAL, 0));
-    assert_eq!(evidence.snapshots[&edited], snapshot(EDITED, 2));
-    assert_eq!(evidence.snapshots[&hidden], snapshot(THIRD, 5));
+    assert_eq!(evidence.snapshots().len(), 3);
+    assert_eq!(evidence.snapshots()[&original], snapshot(ORIGINAL, 0));
+    assert_eq!(evidence.snapshots()[&edited], snapshot(EDITED, 2));
+    assert_eq!(evidence.snapshots()[&hidden], snapshot(THIRD, 5));
     let state = evidence.source(&edited).unwrap();
     assert_eq!(state.latest, original);
     assert!(state.uploader && !state.pinned);
@@ -152,7 +152,7 @@ fn copied_archive_keeps_evidence_and_the_corrected_choice_without_media_or_a_dat
     unlink.corrections[0].links = Some(vec![]);
     indexed(archive.save_setlist(unlink, at(10), &mut workspace));
     archive.rescan().unwrap();
-    assert_eq!(archive.catalog().music.songs[&song.id], song);
+    assert_eq!(archive.catalog().music.songs[&song.id()], song);
 }
 
 #[test]
@@ -211,33 +211,29 @@ fn authored_lists_keep_row_clocks_and_group_edits_at_the_ten_minute_boundary() {
         f.archive
             .update_item(id, Some(&version), &[], &mut f.workspace, |_| {}),
     );
-    let list = AuthoredList {
-        id: Uuid::new_v4(),
-        rows: [
+    let list = AuthoredList::new(
+        [
             Timebase::Item,
             Timebase::Version(version.version().id),
             Timebase::RemoteVod,
         ]
         .into_iter()
-        .map(|clock| AuthoredRow {
-            id: Uuid::new_v4(),
-            title: "Title".into(),
-            artist: None,
-            start: Some(SetlistTime {
+        .map(|clock| {
+            let mut row = AuthoredRow::new("Title".into());
+            row.start = Some(SetlistTime {
                 clock,
                 seconds: 0.0,
-            }),
-            end: Some(SetlistTime {
+            });
+            row.end = Some(SetlistTime {
                 clock,
                 seconds: 15.0,
-            }),
-            links: vec![],
-            non_song: false,
+            });
+            row
         })
         .collect(),
-    };
+    );
     let mut edit = Setlist::new(id);
-    edit.choice = Some(Choice::Authored(list.id));
+    edit.choice = Some(Choice::Authored(list.id()));
     edit.authored.push(list.clone());
     let mut invalid = edit.clone();
     invalid.authored[0].rows[0].end.as_mut().unwrap().seconds = 0.0;
@@ -305,7 +301,7 @@ fn only_confirmed_absence_marks_chapters_missing() {
     ] {
         indexed(f.archive.save_setlist_sources(id, batch, &mut f.workspace));
         let music = f.workspace.music().unwrap();
-        assert_eq!(music.sources[&id].snapshots.len(), 2);
+        assert_eq!(music.sources[&id].snapshots().len(), 2);
         assert_eq!(
             music.sources[&id].source(&chapters.hash()).unwrap().absent,
             absent
@@ -320,7 +316,7 @@ fn unreadable_music_records_are_reported_and_never_replaced() {
     let dir = f.item_dir(id);
     let song = UserSong::new("Melody".into(), "Group".into(), at(1));
     indexed(f.archive.create_user_song(&song, &mut f.workspace));
-    let song_file = f.archive.root().join(format!("songs/{}.json", song.id));
+    let song_file = f.archive.root().join(format!("songs/{}.json", song.id()));
     let paths = [
         dir.join("setlist.json"),
         dir.join("setlist-sources.json"),
@@ -362,15 +358,21 @@ fn a_damaged_snapshot_cannot_be_replaced_by_a_new_observation() {
     edit.choice = Some(Choice::Snapshot(hash.clone()));
     indexed(f.archive.save_setlist(edit, at(1), &mut f.workspace));
     let path = f.item_dir(id).join("setlist-sources.json");
-    let mut damaged = f.archive.catalog().music.sources[&id].clone();
-    damaged.snapshots.get_mut(&hash).unwrap().text = THIRD.into();
-    let bytes = serialize(&damaged);
+    let mut damaged = serde_json::to_value(&f.archive.catalog().music.sources[&id]).unwrap();
+    damaged["snapshots"][&hash]["text"] = THIRD.into();
+    let bytes = serde_json::to_vec(&damaged).unwrap();
     fs::write(&path, &bytes).unwrap();
     let mut f = f.reopen();
     let catalog = f.archive.catalog();
     assert_eq!(catalog.problems.len(), 1);
     assert!(catalog.music.sources.is_empty());
     assert_eq!(catalog.music.setlists[&id].selected(None), None);
+    let mut independent = catalog.music.setlists[&id].clone();
+    independent.singing = Some(false);
+    independent
+        .authored
+        .push(AuthoredList::new(vec![AuthoredRow::new("First".into())]));
+    indexed(f.archive.save_setlist(independent, at(2), &mut f.workspace));
     let seen = Observation::Seen {
         snapshot: snapshot(EDITED, 2),
         pinned: false,
@@ -384,4 +386,29 @@ fn a_damaged_snapshot_cannot_be_replaced_by_a_new_observation() {
         })
     ));
     assert_eq!(fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+fn bad_lines_and_noncanonical_song_ids_are_invalid_edits() {
+    let mut f = Fixture::new();
+    let id = f.add_item("Live", None);
+    let hash = observe(&mut f, id, ORIGINAL, 0);
+    let song = UserSong::new("Song".into(), "Group".into(), at(1));
+    let mut invalid = vec![correction(&hash, 0, None), correction(&hash, 4, None)];
+    for mut link in medley(&song) {
+        link.id = link.id.replace('-', "");
+        invalid.push(correction(&hash, 1, Some(vec![link])));
+    }
+    for correction in invalid {
+        let mut draft = Setlist::new(id);
+        draft.corrections.push(correction);
+        assert!(matches!(
+            f.archive.save_setlist(draft, at(2), &mut f.workspace),
+            Err(Error::InvalidRecord {
+                source: RecordError::Setlist,
+                ..
+            })
+        ));
+    }
+    assert!(!f.item_dir(id).join("setlist.json").exists());
 }
