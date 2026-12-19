@@ -7,9 +7,11 @@ const NEAR = 1;
 
 /**
  * Where an online player is: its last report, moved on by the clock while it plays, never past
- * its length. A seek stands until a report catches up with it.
+ * its length or by more than `coast` seconds of real time. A seek stands until a report catches
+ * up with it.
  */
 export class Reported {
+  readonly #coast: number;
   #seconds: number;
   #at = performance.now();
   #rate = 1;
@@ -17,12 +19,14 @@ export class Reported {
   #moving = false;
   #seek: { target: number; at: number } | undefined;
 
-  constructor(start: number) {
+  constructor(start: number, coast = Infinity) {
     this.#seconds = Math.max(start, 0);
+    this.#coast = coast;
   }
 
   get position(): number {
-    const position = this.#seconds + (this.#moving ? since(this.#at, this.#rate) : 0);
+    const moved = this.#moving ? Math.min(since(this.#at, 1), this.#coast) * this.#rate : 0;
+    const position = this.#seconds + moved;
     return this.#length > 0 ? Math.min(position, this.#length) : position;
   }
 
