@@ -6,7 +6,7 @@ Follow the [design rules](design.md). Use synthetic material in the repo. Run li
 
 ## Archive records
 
-Reserve `summary-generated.json` beside `item.json` against attachment names. Write only a complete format 2 result, atomically and without history. Only a successful manual `다시 생성` replaces a readable result. Leave format 1 claims readable as dated evidence on the timeline until then. Never infer paragraphs or topics from them. Report malformed, unknown or wrong-item records on scan and refuse to replace them.
+Reserve `summary-generated.json` beside `item.json` against attachment names. Write only a complete format 2 result, atomically and without history. Only a successful manual `다시 생성` replaces a readable result. R8 has not shipped, so keep no reader for format 1: scans report it as an unknown format. Report malformed, unknown or wrong-item records on scan and refuse to replace them.
 
 - **Record.** UTF-8 JSON `{format, item, input, source, model, prompt, decoding, runtime, created, overview, topics, segments}`. All fields are required except as specified below. `format` is the integer 2, `item` the permanent item ID and `input` the representative version ID at the start. `created` is RFC 3339 UTC. SHA-256 values are lowercase hex.
 - **Source.** `source` is `{name, sha256, revision, edits}`. When `name` is `generated`, `sha256` covers the bytes of `transcript-generated.json` (null for the person's rows alone), `revision` is the integer revision of `transcript.json` (0 before the first edit) and `edits` the SHA-256 of the person's segments. Hash a compact UTF-8 JSON array of `[id, start_ms, end_ms, version, text]` in file order, with integer milliseconds, null for the item clock and `[]` without edits. Use the revision for provenance and both hashes for staleness so choosing another source alone changes nothing. For captions, `name` is the attachment file name and `sha256` covers its bytes. Omit `revision` and `edits` for captions.
@@ -88,7 +88,7 @@ Owns `crates/fermata-core/src/transcripts/`, `src/player/player.tsx`, `src/playe
 Waits for P56. Owns `crates/fermata-core/src/archive/summary/`, `src/music/` and `src/index/` in that crate. Review with `thermos` and run `mise run check:archive`.
 
 - [ ] Share the [segmentation rules](#from-rows-to-a-timeline) between the timeline before generation and the generation snapshot. Test a medley, estimated end, a late setlist correction, short breaks, a long monologue, overlapping cues, a skipped song and a change of clock. Keep the reader usable without the model.
-- [ ] Validate [format 2](#archive-records) on scan and write. Exercise P50's safeguards with nested evidence, duplicate IDs, dangling topics, a source or boundary edit during generation, promotion and interruption during replacement. Read a format 1 result without rewriting it.
+- [ ] Validate [format 2](#archive-records) on scan and write. Exercise P50's safeguards with nested evidence, duplicate IDs, dangling topics, a source or boundary edit during generation, promotion and interruption during replacement.
 
 ## P58 · Two-pass summaries
 
