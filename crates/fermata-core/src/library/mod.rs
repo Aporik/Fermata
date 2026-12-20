@@ -6,6 +6,7 @@ mod posts;
 mod songs;
 #[cfg(test)]
 mod tests;
+mod transcripts;
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -30,6 +31,7 @@ pub use posts::{
     PostAudience,
 };
 pub use songs::{SongHit, SongResults, search_songs};
+pub use transcripts::{TextPart, TranscriptHit, TranscriptResults, search_transcripts};
 
 /// The most items one search returns. The counts still cover every match.
 pub const LIMIT: usize = 200;
@@ -87,7 +89,7 @@ pub struct LibraryCounts {
     pub metadata_only: u32,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryItem {

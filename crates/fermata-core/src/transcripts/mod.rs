@@ -9,9 +9,13 @@ pub mod view;
 mod view_tests;
 
 use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet};
 
 use crate::archive::music::{SetlistTime, Timebase};
-use crate::archive::{EditSegment, Item, Segment, TranscriptSegmentId, TranscriptSpan};
+use crate::archive::{
+    Attachment, AttachmentKind, EditSegment, Item, Segment, TranscriptSegmentId, TranscriptSource,
+    TranscriptSpan,
+};
 use crate::music::{On, place, remote_version};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,17 +67,129 @@ impl Line {
 /// item's clock where maps place both. Lines come in order of their start on the item's clock,
 /// then unplaced ones by version and their own seconds.
 pub fn shown(item: &Item, generated: &[Segment], edits: &[EditSegment]) -> Vec<Line> {
-    let visible = (generated.iter())
-        .filter(|segment| {
+    (shown_order(item, generated, edits).into_iter())
+        .map(|pick| match pick {
+            Pick::Generated(at) => {
+                let segment = &generated[at];
+                Line::new(LineKind::Generated, segment.span(), &segment.text)
+            }
+            Pick::Edited(at) => {
+                let edit = &edits[at];
+                Line::new(LineKind::Edited(edit.id()), edit.span(), &edit.text)
+            }
+        })
+        .collect()
+}
+
+/// A segment that [`shown`] shows, by its index among the generated or the person's segments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Pick {
+    Generated(usize),
+    Edited(usize),
+}
+
+/// What [`shown`] shows, in its order.
+pub(crate) fn shown_order(item: &Item, generated: &[Segment], edits: &[EditSegment]) -> Vec<Pick> {
+    let visible = (generated.iter().enumerate())
+        .filter(|(_, segment)| {
             !edits
                 .iter()
                 .any(|edit| covers(item, edit.span(), segment.span()))
         })
-        .map(|segment| Line::new(LineKind::Generated, segment.span(), &segment.text));
-    let added = (edits.iter())
-        .filter(|edit| !edit.text.trim().is_empty())
-        .map(|edit| Line::new(LineKind::Edited(edit.id()), edit.span(), &edit.text));
-    sorted(item, visible.chain(added).collect())
+        .map(|(at, segment)| (Pick::Generated(at), segment.span()));
+    let added = (edits.iter().enumerate())
+        .filter(|(_, edit)| !edit.text.trim().is_empty())
+        .map(|(at, edit)| (Pick::Edited(at), edit.span()));
+    let picks = sort_by_start(item, visible.chain(added).collect(), |(_, span)| {
+        start_of(*span)
+    });
+    picks.into_iter().map(|(pick, _)| pick).collect()
+}
+
+/// What [`shown`] shows, in its order, each with the segment that follows it in its source: the
+/// next shown one on its clock by their own seconds, whatever the maps place.
+pub(crate) fn shown_sequence(
+    item: &Item,
+    generated: &[Segment],
+    edits: &[EditSegment],
+) -> Vec<(Pick, Option<Pick>)> {
+    let picks = shown_order(item, generated, edits);
+    let span = |pick: Pick| match pick {
+        Pick::Generated(at) => generated[at].span(),
+        Pick::Edited(at) => edits[at].span(),
+    };
+    let mut along = picks.clone();
+    // Stable, so segments that start together keep their shown order.
+    along.sort_by(|&a, &b| {
+        let (a, b) = (span(a), span(b));
+        (a.version().cmp(&b.version())).then(a.start().total_cmp(&b.start()))
+    });
+    let next: HashMap<Pick, Pick> = (along.windows(2))
+        .filter(|pair| span(pair[0]).version() == span(pair[1]).version())
+        .map(|pair| (pair[0], pair[1]))
+        .collect();
+    (picks.into_iter())
+        .map(|pick| (pick, next.get(&pick).copied()))
+        .collect()
+}
+
+/// Whether some segment of the person's and some generated segment count different clocks, so
+/// which segments [`shown`] shows depends on the maps.
+pub(crate) fn hides_across_clocks(generated: &[Segment], edits: &[EditSegment]) -> bool {
+    let clocks: HashSet<_> = generated
+        .iter()
+        .map(|segment| segment.span().version())
+        .collect();
+    (edits.iter()).any(|edit| clocks.iter().any(|&clock| clock != edit.span().version()))
+}
+
+/// Where a span starts, on its own clock.
+pub(crate) fn start_of(span: TranscriptSpan) -> SetlistTime {
+    SetlistTime {
+        clock: span.version().map_or(Timebase::Item, Timebase::Version),
+        seconds: span.start(),
+    }
+}
+
+/// Which source an item's `스크립트` tab shows: the person's choice while it has rows, else
+/// Fermata's transcript, else the first publisher captions in the item's list, else the first
+/// automatic captions. `fermata` says whether Fermata's transcript shows a segment with text
+/// after the person's edits, and
+/// `has_rows` whether a caption file holds rows. `None` when no source has rows.
+pub fn shown_source(
+    item: &Item,
+    choice: Option<&TranscriptSource>,
+    fermata: bool,
+    has_rows: impl Fn(&str) -> bool,
+) -> Option<TranscriptSource> {
+    let available = |source: &TranscriptSource| match source {
+        TranscriptSource::Generated => fermata,
+        TranscriptSource::Caption(file) => {
+            caption_files(item).any(|a| a.file == *file) && has_rows(file)
+        }
+    };
+    if let Some(choice) = choice.filter(|choice| available(choice)) {
+        return Some(choice.clone());
+    }
+    if fermata {
+        return Some(TranscriptSource::Generated);
+    }
+    let first = |automatic: bool| {
+        caption_files(item)
+            .filter(|a| matches!(a.kind, AttachmentKind::AutomaticCaptions(_)) == automatic)
+            .find(|a| has_rows(&a.file))
+    };
+    (first(false).or_else(|| first(true))).map(|a| TranscriptSource::Caption(a.file.clone()))
+}
+
+/// The item's caption attachments in a format Fermata reads, in the item's order.
+pub fn caption_files(item: &Item) -> impl Iterator<Item = &Attachment> {
+    (item.attachments().iter()).filter(|attachment| {
+        matches!(
+            attachment.kind,
+            AttachmentKind::Subtitles(_) | AttachmentKind::AutomaticCaptions(_)
+        ) && captions::Format::of(&attachment.file).is_some()
+    })
 }
 
 /// The clock caption times count on. An item without saved media has no clock but the online
@@ -112,17 +228,30 @@ fn covers(item: &Item, edit: TranscriptSpan, segment: TranscriptSpan) -> bool {
 }
 
 fn sorted(item: &Item, lines: Vec<Line>) -> Vec<Line> {
-    let mut keyed: Vec<_> = (lines.into_iter())
-        .map(|line| (place(item, line.start, On::Item, false), line))
+    sort_by_start(item, lines, |line| line.start)
+}
+
+/// Sorts by the start on the item's clock, then unplaced ones by version and their own seconds.
+pub(crate) fn sort_by_start<T>(
+    item: &Item,
+    found: Vec<T>,
+    start: impl Fn(&T) -> SetlistTime,
+) -> Vec<T> {
+    let mut keyed: Vec<_> = (found.into_iter())
+        .map(|found| {
+            let at = start(&found);
+            (place(item, at, On::Item, false), at, found)
+        })
         .collect();
-    keyed.sort_by(|(a, x), (b, y)| match (a, b) {
+    keyed.sort_by(|(a, x, _), (b, y, _)| match (a, b) {
         (Some(a), Some(b)) => a.total_cmp(b),
         (Some(_), None) => Ordering::Less,
         (None, Some(_)) => Ordering::Greater,
-        (None, None) => (clock_key(x.start.clock).cmp(&clock_key(y.start.clock)))
-            .then(x.start.seconds.total_cmp(&y.start.seconds)),
+        (None, None) => {
+            (clock_key(x.clock).cmp(&clock_key(y.clock))).then(x.seconds.total_cmp(&y.seconds))
+        }
     });
-    keyed.into_iter().map(|(_, line)| line).collect()
+    keyed.into_iter().map(|(_, _, found)| found).collect()
 }
 
 fn clock_key(clock: Timebase) -> String {
