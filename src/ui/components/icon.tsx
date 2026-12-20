@@ -81,6 +81,8 @@ import moderator from "remixicon/icons/System/shield-fill.svg?raw";
 import repeatOne from "remixicon/icons/Media/repeat-one-line.svg?raw";
 import restore from "remixicon/icons/Arrows/arrow-go-back-line.svg?raw";
 import swap from "remixicon/icons/Arrows/arrow-left-right-line.svg?raw";
+import edgeBefore from "remixicon/icons/Arrows/contract-left-line.svg?raw";
+import edgeAfter from "remixicon/icons/Arrows/contract-right-line.svg?raw";
 import backward from "remixicon/icons/Media/rewind-fill.svg?raw";
 import forward from "remixicon/icons/Media/speed-fill.svg?raw";
 import copy from "remixicon/icons/Document/file-copy-line.svg?raw";
@@ -112,6 +114,8 @@ export const icons = {
   download,
   downloading,
   drag,
+  edgeAfter,
+  edgeBefore,
   edit,
   enter,
   eraser,

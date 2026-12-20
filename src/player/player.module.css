@@ -134,6 +134,70 @@
   }
 }
 
+/* Where nothing plays, hatched on the seek track over its fill. */
+.gaps {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.gap {
+  position: absolute;
+  inset-block: 0;
+  min-width: 2px;
+  border-radius: var(--radius-full);
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--media-gap-stripe) 0 1px,
+    var(--media-gap) 1px 3px
+  );
+}
+
+/* The edge a seek into a gap landed on, which nudges toward the gap once with the thumb. */
+.bump {
+  --nudge: 3px;
+
+  position: absolute;
+  top: 50%;
+  width: 2px;
+  height: 12px;
+  margin-inline-start: -1px;
+  border-radius: var(--radius-full);
+  background: var(--media-fg);
+  opacity: 0;
+  translate: 0 -50%;
+  animation: bump 180ms var(--ease-out);
+
+  &[data-after] {
+    --nudge: -3px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    display: none;
+  }
+}
+
+.gaps:has(.bump) ~ [data-slot="slider-thumb"] {
+  --nudge: 3px;
+
+  animation: bump 180ms var(--ease-out);
+
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+
+.gaps:has(.bump[data-after]) ~ [data-slot="slider-thumb"] {
+  --nudge: -3px;
+}
+
+@keyframes bump {
+  40% {
+    opacity: 1;
+    translate: var(--nudge) -50%;
+  }
+}
+
 .hover {
   position: absolute;
   z-index: 1;

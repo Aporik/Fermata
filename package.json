@@ -9,6 +9,7 @@
   "knip": {
     "entry": [
       "src/{desktop,preview}/main.tsx",
+      "src/**/*.test.mjs",
       "tools/dev/*.test.mjs",
       "tools/live-study/*.test.mjs"
     ],

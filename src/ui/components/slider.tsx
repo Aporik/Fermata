@@ -1,9 +1,11 @@
+import type { JSX } from "@solidjs/web";
 import {
   Slider as SliderRoot,
   SliderControl,
   SliderIndicator,
   SliderThumb,
   SliderTrack,
+  type SliderValueChangeReason,
 } from "@ui-sdk/solid/slider";
 import styles from "./slider.module.css";
 
@@ -17,7 +19,10 @@ export function Slider(props: {
   max: number;
   step?: number;
   format: (value: number) => string;
-  onChange: (value: number) => void;
+  /** `reason` tells a pointer, such as `drag` or `track-press`, from a key's `step-key`. */
+  onChange: (value: number, reason: SliderValueChangeReason) => void;
+  /** Drawn on the track, over the fill and under the thumb. */
+  marks?: JSX.Element;
 }) {
   return (
     <SliderRoot
@@ -29,11 +34,12 @@ export function Slider(props: {
       step={props.step ?? 1}
       largeStep={10}
       format={props.format}
-      onValueChange={(value) => props.onChange(value)}
+      onValueChange={(value, details) => props.onChange(value, details.reason)}
     >
       <SliderControl class={styles.control}>
         <SliderTrack class={styles.track}>
           <SliderIndicator class={styles.indicator} />
+          {props.marks}
           <SliderThumb class={styles.thumb} aria-label={props.label} />
         </SliderTrack>
       </SliderControl>

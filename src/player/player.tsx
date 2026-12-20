@@ -1,3 +1,4 @@
+import type { SliderValueChangeReason } from "@ui-sdk/solid/slider";
 import { toast } from "@ui-sdk/solid/toast";
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import { IconButton } from "../ui/components/button";
@@ -7,6 +8,7 @@ import type { Tone } from "../ui/components/status";
 import { formatClock } from "../ui/format";
 import { Deck, type Piece } from "./deck";
 import type { Engine, EngineEvents } from "./engine";
+import { gapAt, gapsOf, snap, type Gap, type Toward } from "./gaps";
 import { KeyboardHelp } from "./keyboard-help";
 import { Online, type OnlineMedia } from "./online/online";
 import { clampSpeed, formatSpeed, SpeedButton } from "./speed";
@@ -143,6 +145,14 @@ export function Player(props: {
       return { kind: "local", pieces: props.range ? within(all, props.range) : all };
     },
   );
+  /** Where nothing plays, on the bar's seconds. A lone file and an online video have none. */
+  const gaps = createMemo((): Gap[] => {
+    const media = played();
+    const bar = { start: origin(), end: origin() + duration() };
+    return media.kind === "local" ? gapsOf(media.pieces, bar) : [];
+  });
+  /** Seconds on the bar under the pointer. */
+  const hovered = () => origin() + (hoverAt() ?? 0) * duration();
   /** The range ended and has not moved since. */
   let ended = false;
   // Colored by source only when more than one plays.
@@ -150,8 +160,13 @@ export function Player(props: {
     const shown = program()?.pieces ?? [];
     return shown.some((piece) => piece.tone !== shown[0].tone) ? shown : [];
   });
+  /** The edge a move into a gap just landed on, which the seek track bumps at. */
+  const [bump, setBump] = createSignal<{ at: number; after: boolean }>();
+  /** Where the landing the feedback shows now went, so a drag along a gap shows it once. */
+  let bounced: number | undefined;
   let player: HTMLElement | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let bumpTimer: ReturnType<typeof setTimeout> | undefined;
 
   createEffect(
     () => ({ playing: engine(), level: volume(), mute: muted() }),
@@ -218,8 +233,23 @@ export function Player(props: {
 
   function show(icon: IconName, text?: string) {
     clearTimeout(timer);
+    bounced = undefined;
     setFeedback({ icon, text });
-    timer = setTimeout(() => setFeedback(undefined), 700);
+    timer = setTimeout(() => {
+      bounced = undefined;
+      setFeedback(undefined);
+    }, 700);
+  }
+
+  /** Shows that a move aimed at `target`, where nothing plays, landed at `landed` instead. */
+  function bounce(target: number, landed: number) {
+    if (landed === bounced) return;
+    const after = landed > target;
+    show(after ? "edgeAfter" : "edgeBefore", formatClock(Math.max(landed - origin(), 0)));
+    bounced = landed;
+    clearTimeout(bumpTimer);
+    setBump({ at: landed, after });
+    bumpTimer = setTimeout(() => setBump(undefined), 200);
   }
 
   function toggle() {
@@ -251,16 +281,42 @@ export function Player(props: {
     if (play) engine()?.play();
   }
 
+  /**
+   * Seeks where the person moved, or beside the gap the target falls in, as `toward` picks.
+   * Returns whether it landed beside a gap.
+   */
+  function move(seconds: number, toward: Toward): boolean {
+    const target = inside(seconds);
+    const landed = snap(gaps(), target, toward);
+    if (landed === undefined) {
+      seek(target);
+      return false;
+    }
+    bounce(target, landed);
+    seek(landed);
+    return true;
+  }
+
+  /** The engine's own position, since the shown one lags behind keys pressed in a row. */
+  const now = () => engine()?.position ?? position();
+
   function skip(seconds: number) {
-    // The engine's own position, since the shown one lags behind keys pressed in a row.
-    seek((engine()?.position ?? position()) + seconds);
-    show(seconds < 0 ? "backward" : "forward", `${Math.abs(seconds)}초`);
+    if (!move(now() + seconds, seconds < 0 ? "back" : "forward"))
+      show(seconds < 0 ? "backward" : "forward", `${Math.abs(seconds)}초`);
   }
 
   /** Moves to a track's start, from where the engine is now. */
-  function jump(to: (tracks: Track[], seconds: number) => number | undefined) {
-    const target = to(props.tracks ?? [], engine()?.position ?? position());
-    if (target !== undefined) seek(target);
+  function jump(to: (tracks: Track[], seconds: number) => number | undefined, toward: Toward) {
+    const target = to(props.tracks ?? [], now());
+    if (target !== undefined) move(target, toward);
+  }
+
+  /** A pointer lands beside a gap on its nearer edge, and a key on the side it moves to. */
+  function slide(seconds: number, reason: SliderValueChangeReason) {
+    if (!duration()) return;
+    const target = origin() + seconds;
+    const pointer = reason === "drag" || reason === "track-press";
+    move(target, pointer ? "nearest" : target < now() ? "back" : "forward");
   }
 
   const stepping = () => props.steps !== undefined || (props.tracks?.length ?? 0) > 0;
@@ -270,7 +326,7 @@ export function Player(props: {
         go:
           previousStart(props.tracks ?? [], position()) === undefined
             ? undefined
-            : () => jump(previousStart),
+            : () => jump(previousStart, "back"),
       },
   );
   const next = createMemo(
@@ -279,7 +335,7 @@ export function Player(props: {
         go:
           nextStart(props.tracks ?? [], position()) === undefined
             ? undefined
-            : () => jump(nextStart),
+            : () => jump(nextStart, "forward"),
       },
   );
 
@@ -369,6 +425,7 @@ export function Player(props: {
     addEventListener("keydown", press);
     return () => {
       clearTimeout(timer);
+      clearTimeout(bumpTimer);
       removeEventListener("keydown", press);
     };
   });
@@ -410,12 +467,20 @@ export function Player(props: {
           >
             <Show when={duration() > 0 && hoverAt() !== undefined}>
               <div class={styles.hover} style={{ "--at": hoverAt() }} aria-hidden="true">
-                <Show
-                  when={playingAt(props.tracks ?? [], origin() + (hoverAt() ?? 0) * duration())}
-                >
+                <Show when={playingAt(props.tracks ?? [], hovered())}>
                   {(track) => <span class={styles.hoverSong}>{track().title}</span>}
                 </Show>
-                <span class={styles.hoverTime}>{formatClock((hoverAt() ?? 0) * duration())}</span>
+                <span class={styles.hoverTime}>
+                  <Show
+                    when={gapAt(gaps(), hovered())}
+                    keyed
+                    fallback={formatClock(hovered() - origin())}
+                  >
+                    {(gap) =>
+                      `${formatClock(gap.start - origin())} – ${formatClock(gap.end - origin())}`
+                    }
+                  </Show>
+                </span>
               </div>
             </Show>
             <Show when={sources().length > 0}>
@@ -439,9 +504,31 @@ export function Player(props: {
               value={Math.max(position() - origin(), 0)}
               max={duration()}
               format={(value) => `${formatClock(value)} / ${formatClock(duration())}`}
-              onChange={(seconds) => {
-                if (duration()) seek(origin() + seconds);
-              }}
+              onChange={slide}
+              marks={
+                <div class={styles.gaps} aria-hidden="true">
+                  <For each={gaps()}>
+                    {(gap) => (
+                      <span
+                        class={styles.gap}
+                        style={{
+                          left: `${((gap.start - origin()) / duration()) * 100}%`,
+                          width: `${((gap.end - gap.start) / duration()) * 100}%`,
+                        }}
+                      />
+                    )}
+                  </For>
+                  <Show when={bump()} keyed>
+                    {(shown) => (
+                      <span
+                        class={styles.bump}
+                        data-after={shown.after ? "" : undefined}
+                        style={{ left: `${((shown.at - origin()) / duration()) * 100}%` }}
+                      />
+                    )}
+                  </Show>
+                </div>
+              }
             />
           </div>
           <div class={styles.row} ref={setRow}>

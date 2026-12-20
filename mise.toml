@@ -64,7 +64,7 @@ depends = ["check:ui", "check:core"]
 run = [
   "pnpm exec vp check src vite.config.ts tools/dev tools/live-study",
   "pnpm run check:unused",
-  "node --test tools/dev/checkout.test.mjs tools/dev/clean.test.mjs tools/dev/preview.test.mjs tools/dev/skills.test.mjs tools/live-study/study.test.mjs",
+  "node --test src/player/gaps.test.mjs tools/dev/checkout.test.mjs tools/dev/clean.test.mjs tools/dev/preview.test.mjs tools/dev/skills.test.mjs tools/live-study/study.test.mjs",
 ]
 
 [tasks."check:core"]
