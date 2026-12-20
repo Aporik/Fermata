@@ -107,7 +107,7 @@ Each broadcast streamed 600 seconds of 720p test pattern and generated tones ove
 P21 relies on the following, each in one place:
 
 - The post-live replay is not byte-identical to the recording, and its time 0 is sequence 0. The recording-to-replay proof decodes both, as [replay.rs](../crates/fermata-core/src/promotion/replay.rs) describes. A late recording sits a second or two off the replay, which fails the proof's clips and leaves the replay to the alignment.
-- yt-dlp saves the post-live replay with `--match-filters live_status=post_live --live-from-start --abort-on-unavailable-fragments`, as `POST_LIVE` in [ytdlp.rs](../crates/fermata-core/src/youtube/download/ytdlp.rs) says. A watch page that already shows a processed archive skips the replay and saves the VOD.
+- yt-dlp saves the post-live replay with `--match-filters live_status=post_live --live-from-start --abort-on-unavailable-fragments --concurrent-fragments 8`, as `POST_LIVE` in [ytdlp.rs](../crates/fermata-core/src/youtube/download/ytdlp.rs) says. A watch page that already shows a processed archive skips the replay and saves the VOD, and one that shows it while the replay saves stops that save for the VOD.
 - The watch page shows the replay with `videoDetails.isPostLiveDvr`, and a processed archive without it, with `lengthSeconds` above 0 and `approxDurationMs` on its formats, as [watch.rs](../crates/fermata-core/src/promotion/watch.rs) reads it.
 - The VOD starts on the sequence clock, at the replay's time 0, and leaves an encoder outage out as the replay does. P17 measured 0 s between them on all three broadcasts. The comparator aligns it either way.
 

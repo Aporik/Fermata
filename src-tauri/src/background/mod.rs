@@ -1,9 +1,9 @@
 //! Polling and the job queue, which keep running while an Archive is open.
 //!
 //! One thread steps the [`Monitor`] while automation is on, which also lets channel rules queue
-//! new items. Another runs queued jobs one at a time whether automation is on or not, a third
-//! runs setlist checks, and a fourth looks up unmatched setlist songs on MusicBrainz while
-//! automation is on. All share the anonymous InnerTube context's backoff with the
+//! new items. Another runs queued jobs one at a time whether automation is on or not, two more
+//! run chat replays beside it, one for each request context, a fourth runs setlist checks, and a
+//! fifth looks up unmatched setlist songs on MusicBrainz while automation is on. All share the anonymous InnerTube context's backoff with the
 //! [`Recorder`]'s probes, and the monitor and setlist checks share the InnerTube pacer with them. The monitor keeps the RSS context's backoff, and
 //! [`SignedIn`] holds the signed-in context's.
 
@@ -23,7 +23,7 @@ use std::time::Duration;
 use fermata_core::diagnostics::{App, Event, Promotion, Run, StepOutcome};
 use fermata_core::monitor::{Mode, Monitor};
 use fermata_core::promotion;
-use fermata_core::queue::{self, Outcome, Purpose};
+use fermata_core::queue::{self, Context, Outcome, Purpose};
 use fermata_core::youtube::account::Account as SaveAccount;
 use fermata_core::youtube::catalog::Http;
 use fermata_core::youtube::catalog::members::SignedIn;
@@ -63,7 +63,8 @@ pub struct Background {
     requests: AtomicU64,
     /// The app is quitting, so a cancelled job stays queued.
     stopping: AtomicBool,
-    jobs: Mutex<Option<JoinHandle<()>>>,
+    /// The job runner and the chat runners.
+    jobs: Mutex<Vec<JoinHandle<()>>>,
     recorder: std::sync::OnceLock<std::sync::Weak<Recorder>>,
 }
 
@@ -124,9 +125,19 @@ impl Background {
         let jobs = background.clone();
         let setlist_account = account.clone();
         let setlist_signed_in = signed_in.clone();
-        *lock(&background.jobs) = Some(thread::spawn(move || {
+        let mut runners = Vec::new();
+        for context in [Context::Anonymous, Context::SignedIn] {
+            let chats = background.clone();
+            let (downloads, account) = (downloads.clone(), account.clone());
+            let signed_in = signed_in.clone();
+            runners.push(thread::spawn(move || {
+                chats.run_chats(context, &downloads, &account, &signed_in);
+            }));
+        }
+        runners.push(thread::spawn(move || {
             jobs.run_jobs(&runtime, &downloads, &yt_dlp, &account, &signed_in)
         }));
+        *lock(&background.jobs) = runners;
         let setlists = background.clone();
         let signing: Arc<dyn SaveAccount + Send> = Arc::new(Signing::new(app));
         thread::spawn(move || {
@@ -171,11 +182,11 @@ impl Background {
         self.wake();
     }
 
-    /// Waits until the queue has recorded how the running job ended.
+    /// Waits until the queue has recorded how the running jobs ended.
     #[cfg_attr(test, expect(dead_code, reason = "only the app calls it"))]
     pub fn join(&self) {
-        let jobs = lock(&self.jobs).take();
-        if let Some(jobs) = jobs {
+        let jobs = mem::take(&mut *lock(&self.jobs));
+        for jobs in jobs {
             let _ = jobs.join();
         }
     }
@@ -333,7 +344,7 @@ impl Background {
             if !stepped.queued.is_empty() {
                 for job in stepped.queued {
                     diagnostics::queued(&job);
-                    downloads.ended(&library.workspace, job);
+                    downloads.ended(&library, job);
                 }
                 self.wake();
             }
@@ -427,9 +438,7 @@ impl Background {
                         Outcome::Failed { reason, .. }
                             if !matches!(
                                 reason,
-                                FailureReason::Limited
-                                    | FailureReason::BotCheck
-                                    | FailureReason::ChatLimited
+                                FailureReason::Limited | FailureReason::BotCheck
                             ) && (!library.refresh_connection() || library.drops() != drops) =>
                         {
                             Some(Outcome::Interrupted)
@@ -452,7 +461,9 @@ impl Background {
                     if let Some(run) = attempt.take() {
                         diagnostics::ran(&job, run);
                     }
-                    downloads.ended(&library.workspace, job);
+                    downloads.ended(&library, job);
+                    // A saved broadcast queued its chat replay for the chat runners.
+                    self.wake();
                 }
                 Ok(queue::Next::Abandoned(_)) => {}
                 Ok(next @ (queue::Next::At(_) | queue::Next::Idle)) => {
@@ -465,6 +476,95 @@ impl Background {
                         self.wait(generation, wake);
                     }
                 }
+                Err(error) => {
+                    eprintln!("queue: {error}");
+                    self.wait(generation, Some(Timestamp::now() + RETRY));
+                }
+            }
+        }
+    }
+
+    /// Runs due chat replays that start in `context`, one at a time, beside the job runner,
+    /// whether automation is on or not. They wait while the Archive is disconnected, and spend
+    /// nothing when it went away during an attempt. A chat replay that waited for a sign-in
+    /// runs once the session changes, even while the job runner saves.
+    fn run_chats(
+        &self,
+        context: Context,
+        downloads: &Arc<Downloads>,
+        account: &Arc<Account>,
+        signed_in: &Arc<SignedIn>,
+    ) {
+        let mut session = None;
+        while !self.is_stopping() {
+            let (state, generation) = self.snapshot();
+            let library = state.library.clone();
+            drop(state);
+            let Some(library) = library else {
+                self.wait(generation, None);
+                continue;
+            };
+            if !library.refresh_connection() {
+                self.wait(generation, Some(Timestamp::now() + RECONNECT));
+                continue;
+            }
+            let current = queue::Account::session(&**account);
+            if session != Some(current) {
+                session = Some(current);
+                if let Err(error) = queue::account_changed(
+                    &mut lock(&library.workspace),
+                    &**account,
+                    Timestamp::now(),
+                ) {
+                    eprintln!("queue: {error}");
+                }
+            }
+            let mut attempt = None;
+            let next = queue::run_chat(
+                &library.workspace,
+                &self.backoff,
+                signed_in.backoff(),
+                &**account,
+                context,
+                Timestamp::now,
+                |job| {
+                    let drops = library.drops();
+                    let start = Timestamp::now();
+                    let (outcome, used) = downloads.run_chat(&library, job)?;
+                    let end = Timestamp::now();
+                    let outcome = match outcome {
+                        Outcome::Cancelled if self.is_stopping() => None,
+                        Outcome::Failed { reason, .. }
+                            if reason != FailureReason::ChatLimited
+                                && (!library.refresh_connection() || library.drops() != drops) =>
+                        {
+                            Some(Outcome::Interrupted)
+                        }
+                        outcome => Some(outcome),
+                    }?;
+                    attempt = Some(Run {
+                        start,
+                        end,
+                        yt_dlp: None,
+                        cookies: used.cookies,
+                        bytes: used.bytes,
+                        outcome: (&outcome).into(),
+                    });
+                    Some((outcome, used.context))
+                },
+            );
+            match next {
+                Ok(queue::Next::Ran(job)) => {
+                    if let Some(run) = attempt.take() {
+                        diagnostics::ran(&job, run);
+                    }
+                    downloads.ended(&library, job);
+                    // The job may start in the other context next time.
+                    self.wake();
+                }
+                Ok(queue::Next::Abandoned(_)) => {}
+                Ok(queue::Next::At(at)) => self.wait(generation, Some(at)),
+                Ok(queue::Next::Idle) => self.wait(generation, None),
                 Err(error) => {
                     eprintln!("queue: {error}");
                     self.wait(generation, Some(Timestamp::now() + RETRY));

@@ -3,7 +3,8 @@
 //!
 //! The save button calls [`enqueue`] with [`Origin::User`], and [`crate::rules`] calls it with
 //! [`Origin::Rule`] and [`Origin::Batch`]. One runner calls [`run_next`] in a loop: it claims the job that is due first,
-//! runs it outside every lock, and records how it ended. Jobs live in the Workspace, so a restart
+//! runs it outside every lock, and records how it ended. Chat replays run apart from it, one at a
+//! time for each account context, through [`run_chat`]. Jobs live in the Workspace, so a restart
 //! resumes them through [`recover`]. One job exists per item and [`Purpose`]. Each save by hand
 //! after it ended starts a new round with a fresh attempt budget.
 //!
@@ -127,11 +128,12 @@ impl JobId {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Purpose {
-    /// The media with its captions, chat, and thumbnail.
+    /// The media with its captions and thumbnail. [`after_media`] then queues its chat replay.
     Media,
-    /// Only the captions, chat, and thumbnail of an item whose media is saved.
+    /// Only the captions and thumbnail of an item whose media is saved.
     Attachments,
-    /// Only the full chat replay, added beside the item's earlier chat files.
+    /// Only the full chat replay, added beside the item's earlier chat files. Runs through
+    /// [`run_chat`], never in the save runner.
     Chat,
     /// A recording of a live or upcoming stream while it airs, which [`crate::live`] runs.
     Record,
@@ -152,12 +154,10 @@ impl Purpose {
     }
 
     /// Whether the save runner of [`run_next`] runs it. A promotion runs there too, since it
-    /// saves through the same tools at the same pace. Recordings have a runner of their own.
+    /// saves through the same tools at the same pace. Recordings and chat replays have runners of
+    /// their own.
     pub fn is_save(self) -> bool {
-        matches!(
-            self,
-            Self::Media | Self::Attachments | Self::Chat | Self::Promote
-        )
+        matches!(self, Self::Media | Self::Attachments | Self::Promote)
     }
 
     /// What saving `item` means: recording it when a channel's Live tab lists it as live or
@@ -490,6 +490,33 @@ pub fn retry_alone(
     Ok(job)
 }
 
+/// Queues the chat replay of `media`'s item after `media`'s attempt saved the item's media in
+/// `context`, to start in that context, since a replay of media that needed a sign-in needs one
+/// too. An open chat job stays as it is, and an ended one starts a new round.
+pub fn after_media(
+    workspace: &mut Workspace,
+    media: &Job,
+    context: Context,
+    now: Timestamp,
+) -> Result<Job> {
+    let item = media.item;
+    let fresh = || Job {
+        context,
+        ..fresh(item, Purpose::Chat, Quality::Best, media.origin, now)
+    };
+    let mut job = match workspace.job(item, Purpose::Chat)? {
+        Some(job) if job.state.is_open() => return Ok(job),
+        Some(job) => Job {
+            id: job.id,
+            round: job.round + 1,
+            ..fresh()
+        },
+        None => fresh(),
+    };
+    workspace.put_job(&mut job)?;
+    Ok(job)
+}
+
 /// Queues what follows `item`'s live capture, once the capture ended, for the runner of
 /// [`Purpose::Promote`]. An open promotion stays as it is. An ended one starts a new round, since
 /// a later capture of the same item, as after the stream came back, may hold more.
@@ -627,7 +654,7 @@ pub enum Next {
 /// attempt and again after it, since an attempt can take hours.
 ///
 /// Jobs of a `held` purpose wait without spending an attempt and without waking the runner, until
-/// a call that does not hold them.
+/// a call that does not hold them. Chat replays never run here.
 ///
 /// `work` returns `None` to leave the job running for [`recover`] at the next launch, such as
 /// when the app quits during the attempt.
@@ -640,22 +667,52 @@ pub fn run_next(
     clock: impl Fn() -> Timestamp,
     work: impl FnOnce(&Job) -> Option<(Outcome, Context)>,
 ) -> Result<Next> {
+    let takes = |job: &Job, _| job.purpose.is_save() && !held.contains(&job.purpose);
+    run(workspace, anonymous, signed_in, account, takes, clock, work)
+}
+
+/// Claims the chat replay that is due first among those that start in `context`, and runs it
+/// as [`run_next`] runs a save. One runner for each context runs them apart from the save
+/// runner, so a replay never holds up a save, and each context fetches one replay at a time.
+pub fn run_chat(
+    workspace: &Mutex<Workspace>,
+    anonymous: &Mutex<Backoff>,
+    signed_in: &Mutex<Backoff>,
+    account: &dyn Account,
+    context: Context,
+    clock: impl Fn() -> Timestamp,
+    work: impl FnOnce(&Job) -> Option<(Outcome, Context)>,
+) -> Result<Next> {
+    let takes = |job: &Job, start| job.purpose == Purpose::Chat && start == context;
+    run(workspace, anonymous, signed_in, account, takes, clock, work)
+}
+
+/// Runs the due job that `takes`, given the context the job would start in.
+fn run(
+    workspace: &Mutex<Workspace>,
+    anonymous: &Mutex<Backoff>,
+    signed_in: &Mutex<Backoff>,
+    account: &dyn Account,
+    takes: impl Fn(&Job, Context) -> bool,
+    clock: impl Fn() -> Timestamp,
+    work: impl FnOnce(&Job) -> Option<(Outcome, Context)>,
+) -> Result<Next> {
     let backoff = |context| match context {
         Context::Anonymous => anonymous,
         Context::SignedIn => signed_in,
     };
     let started = clock();
     let times = RetryTimes::new(started, account, anonymous, signed_in);
+    let takes = |job: &Job| takes(job, times.start(job));
     let job = {
         let mut workspace = lock(workspace);
-        let Some(mut job) = workspace.due_job(started, |job| {
-            !held.contains(&job.purpose) && times.backoff(job).is_none()
-        })?
+        let Some(mut job) =
+            workspace.due_job(started, |job| takes(job) && times.backoff(job).is_none())?
         else {
             let waiting = workspace.jobs_in(&[State::Waiting])?;
             return Ok(waiting
                 .iter()
-                .filter(|job| job.purpose.is_save() && !held.contains(&job.purpose))
+                .filter(|job| takes(job))
                 .filter_map(|job| Some(job.at?.max(times.backoff(job).unwrap_or(started))))
                 .min()
                 .map_or(Next::Idle, Next::At));

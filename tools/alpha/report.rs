@@ -423,6 +423,7 @@ pub fn report(inputs: &Inputs) -> Report {
                     PromotionEvent::Save { stage, outcome, .. } => {
                         format!("save/{}/{}", name(stage), name(outcome))
                     }
+                    PromotionEvent::Switch { reason, .. } => format!("switch/{}", name(reason)),
                     PromotionEvent::Check {
                         stage,
                         verdict,
@@ -458,6 +459,7 @@ pub fn report(inputs: &Inputs) -> Report {
             | Event::Tool(_)
             | Event::Notify(_)
             | Event::Detection(_)
+            | Event::ChatReplay(_)
             | Event::Summary(_)
             | Event::LanguageRuntime(_)
             | Event::Transcript(_)

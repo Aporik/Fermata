@@ -107,6 +107,16 @@ pub(super) fn replay(body: &str) -> Result<Page, String> {
     page(serde_json::from_str(body).map_err(|error| error.to_string())?)
 }
 
+/// A `get_live_chat_replay` response to a request sent signed in when `signed_in`, which is
+/// `None` when it came back signed out.
+pub(super) fn replay_as(body: &str, signed_in: bool) -> Result<Option<Page>, String> {
+    let data: Value = serde_json::from_str(body).map_err(|error| error.to_string())?;
+    if signed_in && logged_out(&data) {
+        return Ok(None);
+    }
+    page(data).map(Some)
+}
+
 /// A popout chat page, whose `ytInitialData` has the same shape as a replay response.
 pub(super) fn popout(html: &str) -> Result<Page, String> {
     page(assigned(html, "ytInitialData").ok_or("the popout page has no ytInitialData")?)

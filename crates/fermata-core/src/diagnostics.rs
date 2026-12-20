@@ -34,6 +34,7 @@ pub enum Event {
     Notify(Notify),
     Recording(Recording),
     Promotion(Promotion),
+    ChatReplay(ChatReplay),
     Setlist(Setlist),
     Detection(Detection),
     Transcript(Transcript),
@@ -421,6 +422,42 @@ pub struct Notify {
     pub items: usize,
 }
 
+/// What a chat job's fetch of a full replay did. Holds counts only, never chat text, authors, or
+/// IDs from the chat.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatReplay {
+    pub item: ItemId,
+    #[serde(flatten)]
+    pub event: ChatReplayEvent,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum ChatReplayEvent {
+    /// A fetch began from the watch page.
+    Start { signed_in: bool },
+    /// A fetch continued after the pages that an earlier attempt kept.
+    Resume {
+        signed_in: bool,
+        pages: u32,
+        actions: u64,
+        reached_ms: u64,
+    },
+    /// The kept position no longer led on after `pages`, so the fetch started over.
+    Restart { pages: u32 },
+    /// An attempt ended, with what the replay held by then. A stopped attempt keeps it for the
+    /// next.
+    End {
+        outcome: RunOutcome,
+        reason: Option<FailureReason>,
+        pages: u32,
+        actions: u64,
+        bytes: u64,
+        reached_ms: u64,
+        duration_ms: u64,
+    },
+}
+
 /// What a recording did. Parts and spans count seconds on the broadcast clock.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Recording {
@@ -632,6 +669,13 @@ pub enum Promotion {
         stage: Stage,
         outcome: StepOutcome,
         reason: Option<FailureReason>,
+        duration_ms: u64,
+    },
+    /// A post-live replay's save stopped after `duration_ms` because the watch page showed
+    /// `reason`, so the VOD is saved instead and what the replay received is discarded.
+    Switch {
+        item: ItemId,
+        reason: Watch,
         duration_ms: u64,
     },
     /// A comparison with the representative.

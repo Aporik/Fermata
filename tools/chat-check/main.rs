@@ -21,7 +21,7 @@ use fermata_core::import::Cancel;
 use fermata_core::index::Workspace;
 use fermata_core::youtube::account::SignedOut;
 use fermata_core::youtube::chat;
-use fermata_core::youtube::download::{Downloader, Job, Status};
+use fermata_core::youtube::download::{ChatStep, Downloader, Job, Status};
 use serde_json::Value;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
@@ -51,7 +51,11 @@ fn run(root: &Path, video: &str) -> Result {
     let _ = archive.create_item(channel.id(), &item, None, &[], &mut workspace)?;
     let archive = Mutex::new(archive);
     let workspace = Mutex::new(workspace);
-    let downloader = Downloader::in_folder(&tools, &root.join("workspace.temp"));
+    let downloader = Downloader::in_folder(
+        &tools,
+        &root.join("workspace.temp"),
+        &root.join("workspace.chat"),
+    );
 
     println!("## Full replay\n");
     let start = Instant::now();
@@ -64,10 +68,15 @@ fn run(root: &Path, video: &str) -> Result {
         Job::Chat,
         &Cancel::default(),
         |status| match status {
-            Status::Downloading { received, .. } => {
+            Status::Chat(ChatStep::Page { summary, .. }) => {
                 pages += 1;
                 if pages % 20 == 1 {
-                    println!("{:>6.1?} page {pages}, {received} bytes", start.elapsed());
+                    println!(
+                        "{:>6.1?} page {pages}, {} bytes, at {} s",
+                        start.elapsed(),
+                        summary.bytes,
+                        summary.reached_ms / 1000
+                    );
                 }
             }
             status => println!("{:>6.1?} {status:?}", start.elapsed()),
