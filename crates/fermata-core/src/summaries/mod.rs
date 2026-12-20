@@ -31,6 +31,8 @@ pub const DECODING: summary::Decoding = summary::Decoding {
     overview_tokens: 1000,
 };
 
+pub use talk::MAX_SENTENCES;
+
 type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug)]

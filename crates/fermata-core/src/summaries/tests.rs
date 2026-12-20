@@ -67,6 +67,8 @@ struct Fake {
     parts: usize,
     /// Tokens per draft when combining overviews.
     combine: usize,
+    /// Tokens per character of retry rules.
+    retry: usize,
 }
 
 impl Fake {
@@ -78,6 +80,7 @@ impl Fake {
             cost: 1,
             parts: 1,
             combine: 1,
+            retry: 0,
         }
     }
 
@@ -101,14 +104,20 @@ impl Fake {
 impl Model for Fake {
     fn tokens(&mut self, prompt: &str) -> Result<usize> {
         let items = data(prompt).as_array().unwrap().len();
-        let cost = if prompt.contains("Combine") {
+        let instructions = prompt.lines().nth(1).unwrap();
+        let cost = if instructions.starts_with("Combine") {
             self.combine
-        } else if prompt.contains("Write the overview") {
+        } else if instructions.starts_with("Write the overview") {
             self.parts
-        } else {
+        } else if instructions.starts_with("Summarize this part") {
             self.cost
+        } else {
+            panic!("an unknown prompt")
         };
-        Ok(items * cost)
+        let rules = instructions
+            .split_once("broke these rules")
+            .map_or(0, |(_, r)| r.len());
+        Ok(items * cost + rules * self.retry)
     }
 
     fn generate(&mut self, request: &Request<'_>) -> Result<Value> {
@@ -317,6 +326,44 @@ fn a_retry_names_every_rejected_part_and_fits_the_budget() {
 }
 
 #[test]
+fn planning_reserves_room_for_the_longest_retry_in_both_passes() {
+    // Three rows and the whole output fit only without retry rules.
+    let snapshot = short(3, false);
+    let mut fake = Fake::new([said(1, 1), said(1, 1), overview(&[("인사", &[1, 2])])]);
+    fake.cost = (CONTEXT_TOKENS - DECODING.segment_tokens) as usize / 3;
+    fake.retry = 1;
+    let (result, events) = fake.run(&snapshot);
+    result.unwrap();
+    assert_eq!(events[0], Progress::Planned(2));
+    // Two parts fit in one overview request only without retry rules.
+    let snapshot = short(2, true);
+    let mut fake = Fake::new([
+        said(1, 1),
+        said(1, 1),
+        overview(&[("인사", &[1])]),
+        overview(&[("예고", &[2])]),
+        overview(&[("인사", &[1]), ("예고", &[2])]),
+    ]);
+    fake.parts = (CONTEXT_TOKENS - DECODING.overview_tokens) as usize / 2;
+    fake.retry = 1;
+    let (result, events) = fake.run(&snapshot);
+    result.unwrap();
+    assert_eq!(events.iter().filter(|e| **e == Progress::Batch).count(), 3);
+    // Two drafts fit in one combination only without retry rules.
+    let mut fake = Fake::new([
+        said(1, 1),
+        said(1, 1),
+        overview(&[("인사", &[1])]),
+        overview(&[("예고", &[2])]),
+    ]);
+    fake.parts = (CONTEXT_TOKENS - DECODING.overview_tokens) as usize * 2 / 3;
+    fake.combine = (CONTEXT_TOKENS - DECODING.overview_tokens) as usize / 2;
+    fake.retry = 1;
+    assert_eq!(fake.run(&snapshot).0.unwrap_err(), Error::InvalidInput);
+    assert!(fake.replies.is_empty());
+}
+
+#[test]
 fn reversed_foreign_and_malformed_proposals_get_exactly_one_retry() {
     type Count = fn(&mut Rejections) -> &mut usize;
     let reversed: Count = |r| &mut r.reversed;
@@ -332,6 +379,7 @@ fn reversed_foreign_and_malformed_proposals_get_exactly_one_retry() {
         (Ok(talk("인사", &[valid, ("말", 3, 2)])), reversed, 1),
         (Ok(talk("인사", &[valid, ("말", 0, 1)])), bounds, 1),
         (Ok(talk("인사", &[valid, ("말", 1, 4)])), bounds, 1),
+        (Ok(talk("인사", &[valid, ("말", 5, 2)])), bounds, 1),
         (Ok(talk("인사", &[valid, ("  ", 1, 1)])), blank, 1),
         (Ok(talk(" ", &[valid])), blank, 1),
         (Ok(talk("Greeting", &[valid])), korean, 1),

@@ -13,7 +13,7 @@ use crate::archive::summary::{Passage, Segment, Sentence};
 use crate::language::{Error, Model};
 
 /// At most this many sentences per segment.
-pub(super) const MAX_SENTENCES: usize = 12;
+pub const MAX_SENTENCES: usize = 12;
 /// Sentences sharing a cited row and at least this much wording are counted for review.
 const SAME_WORDING: f64 = 0.5;
 
@@ -133,7 +133,8 @@ fn validate(
 fn sentence(value: &Value, passage: &Passage) -> std::result::Result<Sentence, Reason> {
     let Proposed { text, first, last } = named(value).ok_or(Reason::Shape)?;
     let text = super::text(&text)?;
-    if first == 0 || last > passage.rows.len() {
+    let rows = 1..=passage.rows.len();
+    if !rows.contains(&first) || !rows.contains(&last) {
         return Err(Reason::Bounds);
     }
     if first > last {

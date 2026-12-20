@@ -13,7 +13,7 @@ use crate::archive::summary::Passage;
 const RETRY: &str = " Your previous answer broke these rules. Answer again for the same data.";
 
 /// What a retry says about one rejected part of a pass 1 reply.
-pub(super) fn problem(note: Note, rows: usize) -> String {
+fn problem(note: Note, rows: usize) -> String {
     let (part, reason) = match note {
         Note::Heading(reason) => ("The heading".to_owned(), reason),
         Note::Sentence(i, reason) => (format!("Sentence {i}"), reason),

@@ -157,7 +157,7 @@ fn summarize_a_disposable_archive() {
         let sentences: Vec<_> = content.segments.iter().flat_map(|s| &s.sentences).collect();
         let cited: usize = sentences.iter().map(|s| s.evidence.rows.len()).sum();
         let at_cap = (content.segments.iter())
-            .filter(|s| s.sentences.len() == 12)
+            .filter(|s| s.sentences.len() == summaries::MAX_SENTENCES)
             .count();
         let seconds: f64 = sentences
             .iter()
