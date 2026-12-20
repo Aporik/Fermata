@@ -11,6 +11,7 @@ use super::record::{
     Channel, ChannelId, CollectionId, FolderRecord, Item, ItemId, Record, SourceId, VersionId,
     parse,
 };
+use super::transcript;
 use super::trash::{self, TrashEntry};
 use super::user::{self, Collection, UserWork};
 
@@ -25,6 +26,9 @@ pub struct Catalog {
     pub user_work: BTreeMap<ItemId, UserWork>,
     pub collections: BTreeMap<CollectionId, Collection>,
     pub music: Music,
+    /// The stamp of each item's transcript records, for items whose records are all readable.
+    /// The Workspace's cache holds their segments.
+    pub transcripts: BTreeMap<ItemId, String>,
     /// Findings of the last scan. A later write does not remove them.
     pub problems: Vec<Problem>,
     /// Discarded versions and the other files in `trash/`, sorted by path.
@@ -161,6 +165,7 @@ struct Sidecars {
     user: Option<UserWork>,
     sources: Option<SetlistSources>,
     setlist: Option<Setlist>,
+    transcript: Option<String>,
     problems: Vec<Problem>,
 }
 
@@ -316,6 +321,18 @@ fn read_items(root: &Path, folders: &[&str], readers: usize) -> Vec<ReadItem> {
             sidecars.user = sidecars.read(root, folder, record.id(), names);
             sidecars.sources = sidecars.read(root, folder, record.id(), names);
             sidecars.setlist = sidecars.read(root, folder, record.id(), names);
+            sidecars.transcript =
+                match transcript::read_both(&root.join(folder), record.id(), Some(names)) {
+                    Ok(found) => found.map(|(stamp, _)| stamp),
+                    Err(problems) => {
+                        for (file, kind) in problems {
+                            sidecars
+                                .problems
+                                .push(Problem::new(kind, &format!("{folder}/{file}")));
+                        }
+                        None
+                    }
+                };
         }
         Ok(ItemFolder {
             record,
@@ -540,6 +557,9 @@ impl Catalog {
         }
         if let Some(setlist) = found.sidecars.setlist {
             self.music.setlists.insert(id, setlist);
+        }
+        if let Some(stamp) = found.sidecars.transcript {
+            self.transcripts.insert(id, stamp);
         }
         let missing = missing_media(&files, &found.record);
         for version in &missing {

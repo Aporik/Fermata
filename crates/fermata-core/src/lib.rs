@@ -21,6 +21,7 @@ pub mod rules;
 #[cfg(test)]
 mod test_media;
 pub mod timestamps;
+pub mod transcripts;
 pub mod youtube;
 
 use serde::{Deserialize, Serialize};

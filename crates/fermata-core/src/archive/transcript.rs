@@ -1,0 +1,597 @@
+//! Transcripts beside an item's `item.json`. `transcript-generated.json` holds Fermata's last
+//! successful run, which only a later run replaces, atomically and without history.
+//! `transcript.json` holds the person's edits, which only the person changes, with replaced
+//! records in `history/transcript/` as `user.json` keeps them.
+//!
+//! A write never replaces a record it cannot read, so a damaged file stays as it is until the
+//! person repairs it.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::io::ErrorKind;
+use std::path::Path;
+
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use super::record::{
+    AttachmentKind, FolderRecord, Format, Item, ItemId, Record, RecordError, TranscriptSegmentId,
+    VersionId, parse, serialize,
+};
+use super::{Archive, Error, JOINED_EDITS, ProblemKind, Result, Saved, read_record};
+use crate::index::Workspace;
+
+/// Names how [`stamp`] reads the records into the Workspace's cache.
+const DERIVATION: &str = "1";
+
+/// The speech model of a run, as its package manifest names it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpeechModel {
+    pub name: String,
+    pub version: u32,
+}
+
+/// A stretch of an item in seconds with millisecond precision: on the item's clock, or with
+/// `version` that version's own seconds where no map places them.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TranscriptSpan {
+    start: f64,
+    end: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    version: Option<VersionId>,
+}
+
+impl TranscriptSpan {
+    /// Rounds both ends to milliseconds.
+    pub fn new(start: f64, end: f64, version: Option<VersionId>) -> Self {
+        Self {
+            start: millis(start),
+            end: millis(end),
+            version,
+        }
+    }
+
+    /// `start` to `end` seconds into `version`, moved onto the item's clock where the version's
+    /// map places both ends, as a run places its times when it ends.
+    pub fn on_version(item: &Item, version: VersionId, start: f64, end: f64) -> Self {
+        let placed = (item.versions().iter().find(|listed| listed.id == version))
+            .map(|listed| item.clock_map(listed))
+            .and_then(|clock| Some((clock.to_item(start)?, clock.end_to_item(end)?)))
+            .filter(|(start, end)| start < end);
+        match placed {
+            Some((start, end)) => Self::new(start, end, None),
+            None => Self::new(start, end, Some(version)),
+        }
+    }
+
+    pub fn start(&self) -> f64 {
+        self.start
+    }
+
+    pub fn end(&self) -> f64 {
+        self.end
+    }
+
+    /// The version whose own seconds these are, or `None` on the item's clock.
+    pub fn version(&self) -> Option<VersionId> {
+        self.version
+    }
+
+    /// Times in whole milliseconds, at least 0, with the start first.
+    fn valid(&self) -> bool {
+        let whole = |seconds: f64| seconds.is_finite() && millis(seconds) == seconds;
+        whole(self.start) && whole(self.end) && 0.0 <= self.start && self.start < self.end
+    }
+}
+
+fn millis(seconds: f64) -> f64 {
+    (seconds * 1000.0).round() / 1000.0
+}
+
+/// One segment of a run, in time order.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Segment {
+    start: f64,
+    end: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    version: Option<VersionId>,
+    pub text: String,
+}
+
+impl Segment {
+    pub fn new(span: TranscriptSpan, text: impl Into<String>) -> Self {
+        Self {
+            start: span.start,
+            end: span.end,
+            version: span.version,
+            text: text.into(),
+        }
+    }
+
+    pub fn span(&self) -> TranscriptSpan {
+        TranscriptSpan {
+            start: self.start,
+            end: self.end,
+            version: self.version,
+        }
+    }
+}
+
+/// Contents of `transcript-generated.json`: the item's last successful run. It keeps no tokens,
+/// scores or partial runs.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GeneratedTranscript {
+    format: Format,
+    item: ItemId,
+    pub model: SpeechModel,
+    /// The transcribed version.
+    pub input: VersionId,
+    /// The detector model version whose analysis set [`Self::skipped`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub singing: Option<u32>,
+    /// Singing that the run left out.
+    #[serde(default)]
+    pub skipped: Vec<TranscriptSpan>,
+    pub started: Timestamp,
+    pub finished: Timestamp,
+    pub segments: Vec<Segment>,
+}
+
+impl GeneratedTranscript {
+    pub fn new(
+        item: ItemId,
+        model: SpeechModel,
+        input: VersionId,
+        started: Timestamp,
+        finished: Timestamp,
+    ) -> Self {
+        Self {
+            format: Format,
+            item,
+            model,
+            input,
+            singing: None,
+            skipped: Vec::new(),
+            started,
+            finished,
+            segments: Vec::new(),
+        }
+    }
+
+    pub fn item(&self) -> ItemId {
+        self.item
+    }
+
+    /// Versions that times name, besides the input.
+    fn versions(&self) -> impl Iterator<Item = VersionId> + '_ {
+        (self.skipped.iter().copied())
+            .chain(self.segments.iter().map(Segment::span))
+            .filter_map(|span| span.version)
+    }
+}
+
+impl FolderRecord for GeneratedTranscript {
+    const FILE: &str = "transcript-generated.json";
+}
+
+impl Record for GeneratedTranscript {
+    type Id = ItemId;
+
+    fn id(&self) -> ItemId {
+        self.item
+    }
+
+    fn validate(&self) -> std::result::Result<(), RecordError> {
+        // Time order holds within each clock, since a map can move a later stretch earlier.
+        let mut last = std::collections::BTreeMap::new();
+        let ordered = self.segments.iter().all(|segment| {
+            let span = segment.span();
+            let previous = last.insert(span.version, span.start);
+            span.valid()
+                && !segment.text.trim().is_empty()
+                && previous.is_none_or(|previous| previous <= span.start)
+        });
+        if ordered
+            && self.skipped.iter().all(TranscriptSpan::valid)
+            && !self.model.name.trim().is_empty()
+            && self.started <= self.finished
+        {
+            Ok(())
+        } else {
+            Err(RecordError::Transcript)
+        }
+    }
+}
+
+/// Which source the person chose to show.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
+pub enum TranscriptSource {
+    /// Fermata's transcript with the person's edits.
+    Generated,
+    /// A caption attachment, by its file name.
+    Caption(String),
+}
+
+const GENERATED: &str = "generated";
+
+impl From<String> for TranscriptSource {
+    fn from(name: String) -> Self {
+        if name == GENERATED {
+            Self::Generated
+        } else {
+            Self::Caption(name)
+        }
+    }
+}
+
+impl From<TranscriptSource> for String {
+    fn from(source: TranscriptSource) -> Self {
+        match source {
+            TranscriptSource::Generated => GENERATED.to_owned(),
+            TranscriptSource::Caption(file) => file,
+        }
+    }
+}
+
+/// A segment of the person's. It hides every generated segment whose middle it covers, and
+/// empty text only hides.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EditSegment {
+    id: TranscriptSegmentId,
+    start: f64,
+    end: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    version: Option<VersionId>,
+    pub text: String,
+}
+
+impl EditSegment {
+    pub fn new(span: TranscriptSpan, text: impl Into<String>) -> Self {
+        Self::with_id(TranscriptSegmentId::generate(), span, text.into())
+    }
+
+    pub(crate) fn with_id(id: TranscriptSegmentId, span: TranscriptSpan, text: String) -> Self {
+        Self {
+            id,
+            start: span.start,
+            end: span.end,
+            version: span.version,
+            text,
+        }
+    }
+
+    pub fn id(&self) -> TranscriptSegmentId {
+        self.id
+    }
+
+    pub fn span(&self) -> TranscriptSpan {
+        TranscriptSpan {
+            start: self.start,
+            end: self.end,
+            version: self.version,
+        }
+    }
+
+    pub fn set_span(&mut self, span: TranscriptSpan) {
+        self.start = span.start;
+        self.end = span.end;
+        self.version = span.version;
+    }
+}
+
+/// Contents of `transcript.json`: the person's edits of an item's transcript.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TranscriptEdits {
+    format: Format,
+    item: ItemId,
+    revision: u64,
+    edited: Timestamp,
+    /// Omitted until the person chooses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<TranscriptSource>,
+    #[serde(default)]
+    pub segments: Vec<EditSegment>,
+}
+
+impl TranscriptEdits {
+    /// An unsaved first edit. For later edits clone the current record.
+    pub fn new(item: ItemId) -> Self {
+        Self {
+            format: Format,
+            item,
+            revision: 0,
+            edited: Timestamp::UNIX_EPOCH,
+            source: None,
+            segments: Vec::new(),
+        }
+    }
+
+    pub fn item(&self) -> ItemId {
+        self.item
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn edited(&self) -> Timestamp {
+        self.edited
+    }
+
+    pub fn segment_mut(&mut self, id: TranscriptSegmentId) -> Option<&mut EditSegment> {
+        self.segments.iter_mut().find(|segment| segment.id == id)
+    }
+
+    /// Returns whether the segment was there. Removing a segment restores what it hid.
+    pub fn remove_segment(&mut self, id: TranscriptSegmentId) -> bool {
+        let before = self.segments.len();
+        self.segments.retain(|segment| segment.id != id);
+        self.segments.len() != before
+    }
+
+    fn same_edits(&self, other: &Self) -> bool {
+        self.source == other.source && self.segments == other.segments
+    }
+}
+
+impl FolderRecord for TranscriptEdits {
+    const FILE: &str = "transcript.json";
+    const HISTORY: &str = "history/transcript";
+}
+
+impl Record for TranscriptEdits {
+    type Id = ItemId;
+
+    fn id(&self) -> ItemId {
+        self.item
+    }
+
+    fn validate(&self) -> std::result::Result<(), RecordError> {
+        let mut ids = BTreeSet::new();
+        let source = match &self.source {
+            Some(TranscriptSource::Caption(file)) => super::Attachment::is_valid_name(file),
+            _ => true,
+        };
+        if self.revision > 0
+            && source
+            && (self.segments.iter())
+                .all(|segment| segment.span().valid() && ids.insert(segment.id))
+        {
+            Ok(())
+        } else {
+            Err(RecordError::Transcript)
+        }
+    }
+}
+
+/// Both records of an item, either of which may be absent.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Transcript {
+    pub generated: Option<GeneratedTranscript>,
+    pub edits: Option<TranscriptEdits>,
+}
+
+/// A record file's bytes, or why they are unusable.
+pub(super) type Read<R> = std::result::Result<Option<(Vec<u8>, R)>, (String, ProblemKind)>;
+
+/// Reads a record file named in `names`, the folder's file names.
+pub(super) fn read_file<R: FolderRecord<Id = ItemId>>(
+    dir: &Path,
+    item: ItemId,
+    names: Option<&BTreeSet<String>>,
+) -> Read<R> {
+    if names.is_some_and(|names| !names.contains(R::FILE)) {
+        return Ok(None);
+    }
+    let problem = |kind| (R::FILE.to_owned(), kind);
+    let bytes = match fs::read(dir.join(R::FILE)) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(problem(ProblemKind::Unreadable(error.to_string()))),
+    };
+    match parse::<R>(&bytes) {
+        Ok(record) if record.id() == item => Ok(Some((bytes, record))),
+        Ok(record) => Err(problem(ProblemKind::InvalidRecord(format!(
+            "it belongs to item {}",
+            record.id()
+        )))),
+        Err(error) => Err(problem(ProblemKind::InvalidRecord(error.to_string()))),
+    }
+}
+
+/// Each unusable file's name and why.
+pub(super) type Problems = Vec<(String, ProblemKind)>;
+
+/// Both records in `dir` with the stamp of their bytes. `None` when the item has neither.
+pub(super) fn read_both(
+    dir: &Path,
+    item: ItemId,
+    names: Option<&BTreeSet<String>>,
+) -> std::result::Result<Option<(String, Transcript)>, Problems> {
+    let generated = read_file::<GeneratedTranscript>(dir, item, names);
+    let edits = read_file::<TranscriptEdits>(dir, item, names);
+    match (generated, edits) {
+        (Ok(None), Ok(None)) => Ok(None),
+        (Ok(generated), Ok(edits)) => {
+            let stamp = stamp(
+                generated.as_ref().map(|(bytes, _)| bytes.as_slice()),
+                edits.as_ref().map(|(bytes, _)| bytes.as_slice()),
+            );
+            Ok(Some((
+                stamp,
+                Transcript {
+                    generated: generated.map(|(_, record)| record),
+                    edits: edits.map(|(_, record)| record),
+                },
+            )))
+        }
+        (generated, edits) => Err([generated.err(), edits.err()]
+            .into_iter()
+            .flatten()
+            .collect()),
+    }
+}
+
+/// Names the records' bytes, so the Workspace reads only items whose records changed.
+fn stamp(generated: Option<&[u8]>, edits: Option<&[u8]>) -> String {
+    let mut hash = Sha256::new();
+    hash.update(DERIVATION.as_bytes());
+    for part in [generated, edits] {
+        match part {
+            Some(bytes) => {
+                hash.update((bytes.len() as u64).to_be_bytes());
+                hash.update(bytes);
+            }
+            None => hash.update(u64::MAX.to_be_bytes()),
+        }
+    }
+    format!("{:x}", hash.finalize())
+}
+
+impl Archive {
+    /// Replaces the item's `transcript-generated.json` with a successful run's result,
+    /// atomically and without history. Refuses to replace a record it cannot read. Every time
+    /// must name a version the item lists, as must the input. After an error, retry with the
+    /// same arguments.
+    pub fn save_generated_transcript(
+        &mut self,
+        record: &GeneratedTranscript,
+        workspace: &mut Workspace,
+    ) -> Result<Saved> {
+        let id = record.item;
+        let (_, folder, _, item) = self.read_item(id)?;
+        let dir = self.root.join(folder);
+        let previous = read_record::<GeneratedTranscript>(&dir, id)?;
+        let listed = |version: VersionId| item.versions().iter().any(|v| v.id == version);
+        if let Some(version) = std::iter::once(record.input)
+            .chain(record.versions())
+            .find(|&version| !listed(version))
+        {
+            return Err(Error::UnknownVersion(version));
+        }
+        record.validate().map_err(|source| Error::InvalidRecord {
+            path: dir.join(GeneratedTranscript::FILE),
+            source,
+        })?;
+        let bytes = serialize(record);
+        if previous.is_none_or(|(old, _)| old != bytes) {
+            self.replace_record(&dir, GeneratedTranscript::FILE, &bytes)?;
+        }
+        Ok(self.saved_transcript(id, &dir, workspace))
+    }
+
+    /// Saves the person's edits at `at`. The draft's revision must still be current, so a stale
+    /// edit fails with [`Error::Changed`]. Reload after a stale or interrupted edit. Keeps the
+    /// replaced record in `history/transcript/` unless it was saved within [`JOINED_EDITS`] of
+    /// `at`. A segment that is new or moves to another version must name a version the item
+    /// lists, and a newly chosen caption an attachment it lists. An edit that changes nothing
+    /// writes nothing.
+    pub fn save_transcript_edits(
+        &mut self,
+        mut draft: TranscriptEdits,
+        at: Timestamp,
+        workspace: &mut Workspace,
+    ) -> Result<Saved> {
+        let id = draft.item;
+        let (_, folder, _, item) = self.read_item(id)?;
+        let dir = self.root.join(folder);
+        let path = dir.join(TranscriptEdits::FILE);
+        let previous = read_record::<TranscriptEdits>(&dir, id)?;
+        let empty = TranscriptEdits::new(id);
+        let before = previous.as_ref().map_or(&empty, |(_, record)| record);
+        if draft.revision != before.revision {
+            return Err(Error::Changed(path));
+        }
+        if draft.same_edits(before) {
+            // A retry after an interrupted save still brings the catalog and index up to it.
+            return Ok(self.saved_transcript(id, &dir, workspace));
+        }
+        let kept: BTreeSet<_> = (before.segments.iter())
+            .map(|segment| (segment.id, segment.version))
+            .collect();
+        if let Some(version) = (draft.segments.iter())
+            .filter(|segment| !kept.contains(&(segment.id, segment.version)))
+            .filter_map(|segment| segment.version)
+            .find(|&version| !item.versions().iter().any(|v| v.id == version))
+        {
+            return Err(Error::UnknownVersion(version));
+        }
+        if draft.source != before.source
+            && let Some(TranscriptSource::Caption(file)) = &draft.source
+            && !(item.attachments().iter())
+                .any(|a| a.file == *file && matches!(a.kind, AttachmentKind::Subtitles(_)))
+        {
+            return Err(Error::AttachmentName(file.clone()));
+        }
+        draft.revision = (draft.revision.checked_add(1)).ok_or(Error::InvalidRecord {
+            path: path.clone(),
+            source: RecordError::Transcript,
+        })?;
+        draft.edited = at;
+        draft
+            .validate()
+            .map_err(|source| Error::InvalidRecord { path, source })?;
+        let kept = previous
+            .filter(|(_, old)| at.duration_since(old.edited).abs() >= JOINED_EDITS)
+            .map(|(bytes, _)| bytes);
+        self.publish_record(&dir, &draft, kept)?;
+        Ok(self.saved_transcript(id, &dir, workspace))
+    }
+
+    /// Both transcript records of the item as they are on disk, without the model.
+    pub fn read_transcript(&self, id: ItemId) -> Result<Transcript> {
+        let dir = self.item_folder(id)?;
+        self.verify_root()?;
+        let generated = read_record::<GeneratedTranscript>(&dir, id)?;
+        let edits = read_record::<TranscriptEdits>(&dir, id)?;
+        Ok(Transcript {
+            generated: generated.map(|(_, record)| record),
+            edits: edits.map(|(_, record)| record),
+        })
+    }
+
+    /// Reads both records again after a save and puts them in the catalog and the index. An
+    /// unreadable record leaves the item out of the index, as a scan does.
+    fn saved_transcript(&mut self, id: ItemId, dir: &Path, workspace: &mut Workspace) -> Saved {
+        let read = read_both(dir, id, None).ok().flatten();
+        match &read {
+            Some((stamp, _)) => self.catalog.transcripts.insert(id, stamp.clone()),
+            None => self.catalog.transcripts.remove(&id),
+        };
+        self.index(workspace, |workspace, archive| {
+            workspace.save_transcript(archive.id, id, read.as_ref())
+        })
+    }
+
+    /// Reads the records of items whose cached transcript rows are stale. A record that cannot
+    /// be read now stays out of the index until the next scan finds it readable.
+    pub(super) fn index_transcripts(
+        &mut self,
+        workspace: &mut Workspace,
+    ) -> crate::index::Result<()> {
+        let cached = workspace.transcript_stamps()?;
+        let stale: Vec<_> = (self.catalog.transcripts.iter())
+            .filter(|(id, stamp)| cached.get(id) != Some(stamp))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in stale {
+            let Some(entry) = self.catalog.items.get(&id) else {
+                continue;
+            };
+            let dir = self.root.join(&entry.folder);
+            if let Ok(Some((stamp, transcript))) = read_both(&dir, id, None) {
+                workspace.save_transcript(self.id, id, Some(&(stamp.clone(), transcript)))?;
+                self.catalog.transcripts.insert(id, stamp);
+            }
+        }
+        Ok(())
+    }
+}

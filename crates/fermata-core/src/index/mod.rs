@@ -2,7 +2,7 @@
 //!
 //! Settings, subscriptions, scan completion, discoveries, broadcast times, watched sources, jobs,
 //! promotions, setlist checks, rules, batches, resume positions, loudness, audio analyses, and derived song lines
-//! survive index rebuilds. Channels, items, user
+//! survive index rebuilds. Cached transcript segments survive while their records' stamps do. Channels, items, user
 //! work, collections, music, posts, and playlists are copies of Archive records that a rebuild replaces.
 
 mod detection;
@@ -19,6 +19,7 @@ mod setlists;
 mod songs;
 #[cfg(test)]
 mod tests;
+mod transcripts;
 
 use jiff::Timestamp;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -28,13 +29,14 @@ use std::time::Duration;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 pub use songs::SongLine;
+pub use transcripts::CachedTranscript;
 
 use crate::archive::{
     self, ArchiveId, Catalog, ChannelEntry, ChannelId, Collection, CollectionId, ItemEntry, ItemId,
     Provider, RecordError, SourceId, UserWork,
 };
 
-const SCHEMA_VERSION: i64 = 17;
+const SCHEMA_VERSION: i64 = 18;
 /// Added by schema 10.
 const PLAYBACK: &str = "
     CREATE TABLE positions (item TEXT PRIMARY KEY, seconds REAL NOT NULL) STRICT;
@@ -186,6 +188,9 @@ impl Workspace {
         }
         if version < 17 {
             tx.execute_batch(detection::SCHEMA)?;
+        }
+        if version < 18 {
+            tx.execute_batch(transcripts::SCHEMA)?;
         }
         if version != SCHEMA_VERSION {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -365,6 +370,7 @@ impl Workspace {
         }
         records::rebuild(&tx, catalog)?;
         music::rebuild(&tx, &catalog.music)?;
+        transcripts::rebuild(&tx, catalog)?;
         tx.execute("DELETE FROM items", [])?;
         tx.execute("DELETE FROM channels", [])?;
         tx.execute("DELETE FROM user_work", [])?;

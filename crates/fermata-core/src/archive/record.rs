@@ -46,7 +46,7 @@ macro_rules! permanent_ids {
 }
 
 permanent_ids! { ArchiveId ChannelId ItemId PlaylistId PostId VersionId ClipId CollectionId }
-permanent_ids! { UserSongId AuthoredListId AuthoredRowId }
+permanent_ids! { UserSongId AuthoredListId AuthoredRowId TranscriptSegmentId }
 
 /// Identity assigned by a provider. Used for deduplication, never as a Fermata ID.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -546,6 +546,8 @@ impl Attachment {
             super::UserWork::FILE,
             super::music::Setlist::FILE,
             super::music::SetlistSources::FILE,
+            super::GeneratedTranscript::FILE,
+            super::TranscriptEdits::FILE,
             "history",
         ];
         !name.is_empty()
@@ -813,6 +815,8 @@ pub enum RecordError {
     UserSong,
     #[error("an item is listed twice")]
     Collection,
+    #[error("a transcript time, span, segment, model or run time is invalid")]
+    Transcript,
 }
 
 /// A JSON file that holds a permanent ID.

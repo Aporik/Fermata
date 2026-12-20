@@ -31,6 +31,29 @@ impl Clock<'_> {
         }
     }
 
+    /// Like [`Self::to_item`] for an exclusive end, which maps through the span it closes, so at
+    /// a cut it differs from the next span's start.
+    pub fn end_to_item(self, seconds: f64) -> Option<f64> {
+        match self {
+            Self::Mapped(map) => (map.iter())
+                .filter(|span| !span.estimated)
+                .find(|span| span.at < seconds && seconds <= span.at + span.length)
+                .map(|span| span.broadcast + seconds - span.at),
+            clock => clock.to_item(seconds),
+        }
+    }
+
+    /// Like [`Self::to_version`] for an exclusive end.
+    pub fn end_to_version(self, seconds: f64) -> Option<f64> {
+        match self {
+            Self::Mapped(map) => (map.iter())
+                .filter(|span| !span.estimated)
+                .find(|span| span.broadcast < seconds && seconds <= span.broadcast + span.length)
+                .map(|span| span.at + seconds - span.broadcast),
+            clock => clock.to_version(seconds),
+        }
+    }
+
     /// Seconds into the version at `seconds` on the item's clock, where a measured span holds
     /// them.
     pub fn to_version(self, seconds: f64) -> Option<f64> {

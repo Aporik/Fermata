@@ -9,12 +9,13 @@
 //! - `user` kills a writer at each step of a `user.json` edit, with and without keeping the
 //!   replaced record, and of a collection's creation, edit, and deletion, and checks that one
 //!   complete record stays and that a retry finishes.
-//! - `records` checks posts, playlists and music records at every publication step.
+//! - `records` checks posts, playlists, music and transcript records at every publication step.
 //! - `place` kills a writer at each step of a redownload placed on its item's clock, and checks
 //!   that the item keeps its old record or holds the whole placement, and that a retry finishes.
 
 mod music;
 mod records;
+mod transcript;
 use std::env::{args, current_exe};
 use std::error::Error;
 use std::fs::{self, File};
@@ -50,12 +51,15 @@ fn main() -> Result {
         ["user-write", root, database, operation, step] => {
             user_until_killed(Path::new(root), Path::new(database), operation, step)
         }
-        ["records"] => { records::check()?; music::check() },
+        ["records"] => { records::check()?; music::check()?; transcript::check() },
         ["records-write", root, database, op, step] => {
             record_writer(root, database, records::STEPS, step, |a, w, path| records::save(a, w, path, op))
         }
         ["music-write", root, database, op, step] => {
             record_writer(root, database, music::STEPS, step, |a, w, path| music::save(a, w, path, op))
+        }
+        ["transcript-write", root, database, op, step] => {
+            record_writer(root, database, transcript::STEPS, step, |a, w, _| transcript::save(a, w, op))
         }
         ["place"] => place(),
         ["place-write", root, database, _, step] => {
