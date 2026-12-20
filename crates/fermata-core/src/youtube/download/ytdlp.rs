@@ -43,9 +43,9 @@ const VERSION_TIMEOUT: Duration = Duration::from_secs(60);
 const NOT_READY: &str = "live_status!=is_live & live_status!=is_upcoming & live_status!=post_live";
 /// Saves only the replay YouTube serves right after a stream ends, from its first fragment, and
 /// fails rather than leave a fragment out. The P17 study saved each 10-minute replay in 2 minutes.
-/// Fetched one fragment at a time per format, longer replays took 20 to 35 minutes, since YouTube
-/// sends each DASH connection about 1 MiB/s. 8 concurrent fragments, 4 per format, fetched about
-/// 1.5 times as fast.
+/// yt-dlp fetches the replay's video and then its audio, one fragment at a time by default, and
+/// YouTube sends each DASH connection about 1 MiB/s, so longer replays took 20 to 35 minutes. 8
+/// concurrent fragments fetch each format over 8 connections.
 const POST_LIVE: [&str; 6] = [
     "--match-filters",
     "live_status=post_live",
