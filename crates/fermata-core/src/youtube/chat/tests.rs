@@ -234,6 +234,7 @@ fn run(fake: &Fake) -> (Result<Option<Summary>, Error>, Vec<Value>, Vec<Summary>
         fake,
         &no_pace(),
         "aaaaaaaaaaa",
+        None,
         &Cancel::default(),
         &mut out,
         |summary| reports.push(*summary),
@@ -275,6 +276,7 @@ fn the_full_view_replaces_top_chat_and_keeps_every_action() {
             actions: 4,
             messages: 3,
             bytes: summary.bytes,
+            reached_ms: 2500,
         }
     );
     assert_eq!(reports.len(), 3);
@@ -307,6 +309,7 @@ fn lines_keep_the_served_text_and_field_order() {
         &fake,
         &no_pace(),
         "aaaaaaaaaaa",
+        None,
         &Cancel::default(),
         &mut out,
         |_| {},
@@ -504,6 +507,7 @@ fn requests_wait_for_the_pace_shared_by_every_fetch() {
             &fake,
             &pace,
             "aaaaaaaaaaa",
+            None,
             &Cancel::default(),
             &mut Vec::new(),
             |_| {},
@@ -529,6 +533,7 @@ fn cancelling_stops_before_the_next_request() {
         &fake,
         &no_pace(),
         "aaaaaaaaaaa",
+        None,
         &cancel,
         &mut out,
         |summary| {
@@ -646,6 +651,7 @@ fn a_backed_off_context_sends_nothing_until_its_backoff_ends() {
             &backed,
             &no_pace(),
             "aaaaaaaaaaa",
+            None,
             &Cancel::default(),
             &mut Vec::new(),
             |_| {},

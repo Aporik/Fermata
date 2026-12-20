@@ -1,5 +1,5 @@
 //! Saves of YouTube items and their chat replays through the job queue, with their states sent
-//! to every subscriber.
+//! to every subscriber. A chat replay is a job of its own, which runs beside the save runner.
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -10,9 +10,8 @@ use std::time::Instant;
 
 use fermata_core::MediaKind;
 use fermata_core::archive::ItemId;
-use fermata_core::diagnostics::Event;
+use fermata_core::diagnostics::{ChatReplay, ChatReplayEvent, Event, RunOutcome};
 use fermata_core::import::Cancel;
-use fermata_core::index::Workspace;
 use fermata_core::promotion::{Activity, Promoter, SaveError, Saver, Stage};
 use fermata_core::queue::{self, Context, Job, Origin, Outcome, Purpose, State as JobState};
 use fermata_core::youtube::Backoff;
@@ -20,7 +19,8 @@ use fermata_core::youtube::account::{Account as SaveAccount, Session};
 use fermata_core::youtube::catalog::members::SignedIn;
 use fermata_core::youtube::chat;
 use fermata_core::youtube::download::{
-    DownloadError, Failure as YtDlpFailure, FailureReason, Job as SaveJob, Part, Quality, Status,
+    ChatStep, DownloadError, Failure as YtDlpFailure, FailureReason, Job as SaveJob, Part, Quality,
+    Status,
 };
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -70,6 +70,8 @@ impl From<QualityDto> for Quality {
 #[serde(rename_all = "camelCase")]
 pub struct DownloadEventDto {
     item: ItemId,
+    /// The state is of the item's chat replay job, not of its save.
+    chat: bool,
     status: DownloadStatusDto,
 }
 
@@ -104,8 +106,11 @@ pub enum DownloadStatusDto {
     },
     Processing,
     Publishing,
-    /// The new version joined the item, and its chat replay comes next.
-    MediaSaved,
+    /// A chat replay reached `reached` seconds of the item's `length`.
+    Chat {
+        reached: u32,
+        length: Option<u32>,
+    },
     Done,
     Cancelled,
     Failed {
@@ -120,7 +125,6 @@ pub enum PartDto {
     Video,
     Audio,
     Captions,
-    Chat,
 }
 
 impl From<&Status> for DownloadStatusDto {
@@ -136,14 +140,18 @@ impl From<&Status> for DownloadStatusDto {
                     Part::Video => PartDto::Video,
                     Part::Audio => PartDto::Audio,
                     Part::Captions => PartDto::Captions,
-                    Part::Chat => PartDto::Chat,
                 },
                 received: *received,
                 size: *size,
             },
             Status::Processing => Self::Processing,
             Status::Publishing => Self::Publishing,
-            Status::MediaSaved { .. } => Self::MediaSaved,
+            Status::Chat(ChatStep::Page { summary, duration }) => Self::Chat {
+                reached: u32::try_from(summary.reached_ms / 1000).unwrap_or(u32::MAX),
+                length: *duration,
+            },
+            // A resumed fetch shows where it continues once its first page arrives.
+            Status::Chat(ChatStep::Began { .. } | ChatStep::Restarted { .. }) => Self::Preparing,
             Status::Done { .. } => Self::Done,
             Status::Cancelled => Self::Cancelled,
             Status::Failed(error) => Self::Failed {
@@ -209,7 +217,7 @@ impl SaveAccount for Noted<'_> {
     }
 }
 
-/// Queued saves, the one that runs, and the windows that follow them.
+/// Queued saves and chat replays, those that run, and the windows that follow them.
 pub struct Downloads {
     writing: AtomicBool,
     slot: Mutex<Slot>,
@@ -223,11 +231,12 @@ pub struct Downloads {
 
 #[derive(Default)]
 struct Slot {
-    running: Option<Running>,
+    /// The running save, and the chat replays that run beside it.
+    running: Vec<Running>,
     promotion: Option<PromotionJob>,
-    /// Items whose running job the person cancelled. The queue records the cancel once the
-    /// attempt ends, even if it ended another way.
-    cancelled: HashSet<ItemId>,
+    /// Running jobs that the person cancelled, by item and whether it is the chat job. The queue
+    /// records the cancel once the attempt ends, even if it ended another way.
+    cancelled: HashSet<(ItemId, bool)>,
 }
 
 #[derive(Clone, Serialize, Type)]
@@ -274,8 +283,15 @@ pub fn running_promotion(downloads: State<'_, Arc<Downloads>>) -> Option<Promoti
 
 struct Running {
     item: ItemId,
+    chat: bool,
     cancel: Cancel,
     last: DownloadStatusDto,
+}
+
+impl Slot {
+    fn running(&mut self, item: ItemId, chat: bool) -> Option<&mut Running> {
+        (self.running.iter_mut()).find(|running| running.item == item && running.chat == chat)
+    }
 }
 
 impl Downloads {
@@ -310,41 +326,63 @@ impl Downloads {
         )
     }
 
-    fn emit(&self, item: ItemId, status: DownloadStatusDto) {
-        let event = DownloadEventDto { item, status };
+    fn emit(&self, item: ItemId, chat: bool, status: DownloadStatusDto) {
+        let event = DownloadEventDto { item, chat, status };
         lock(&self.listeners).retain(|listener| listener.send(event.clone()).is_ok());
     }
 
-    /// Runs one attempt of `job` on a thread that quitting cancels and waits for. `None` when
-    /// quitting began first. A save that fails as outdated after a newer yt-dlp arrives tries
-    /// once more with it. A media save counts as done once its version is saved: a caption or
-    /// thumbnail that it left out, and a chat replay that failed after it, retry alone.
-    /// Attachments jobs report no states and take no person's cancel. A chat limit after the
-    /// media saved backs off `anonymous`, or waits for `signed_in`'s backoff. Each run starts
-    /// signed in when the job's context is.
+    /// Notes the job of `item` that starts running, and whether the person cancelled it first.
+    fn start(&self, item: ItemId, chat: bool) -> Cancel {
+        let cancel = Cancel::default();
+        let mut slot = lock(&self.slot);
+        if slot.cancelled.contains(&(item, chat)) {
+            cancel.cancel();
+        }
+        slot.running.push(Running {
+            item,
+            chat,
+            cancel: cancel.clone(),
+            last: DownloadStatusDto::Preparing,
+        });
+        drop(slot);
+        self.emit(item, chat, DownloadStatusDto::Preparing);
+        cancel
+    }
+
+    fn report(&self, item: ItemId, chat: bool, status: DownloadStatusDto) {
+        if let Some(running) = lock(&self.slot).running(item, chat) {
+            running.last = status.clone();
+        }
+        self.emit(item, chat, status);
+    }
+
+    fn stop(&self, item: ItemId, chat: bool) {
+        lock(&self.slot)
+            .running
+            .retain(|running| running.item != item || running.chat != chat);
+    }
+
+    /// Runs one attempt of `job`, a save, on a thread that quitting cancels and waits for. `None`
+    /// when quitting began first. A save that fails as outdated after a newer yt-dlp arrives
+    /// tries once more with it. A media save ends once its version is saved: a caption or
+    /// thumbnail that it left out retries alone, and the chat replay that its info.json lists is
+    /// queued as a chat job in the context the save ended in. Attachments jobs report no states
+    /// and take no person's cancel. Each run starts signed in when the job's context is.
     pub fn run(
         self: &Arc<Self>,
         library: &Arc<Library>,
         yt_dlp: &Arc<YtDlp>,
         job: &Job,
     ) -> Option<(Outcome, Attempt)> {
-        let (account, signed_in, anonymous) = (&self.account, &self.signed_in, &self.anonymous);
+        let (account, signed_in) = (&self.account, &self.signed_in);
         let item = job.item;
+        debug_assert!(job.purpose != Purpose::Chat, "chat runs through `run_chat`");
         let visible = !matches!(job.purpose, Purpose::Attachments | Purpose::Promote);
-        let cancel = Cancel::default();
-        if visible {
-            let mut slot = lock(&self.slot);
-            if slot.cancelled.contains(&item) {
-                cancel.cancel();
-            }
-            slot.running = Some(Running {
-                item,
-                cancel: cancel.clone(),
-                last: DownloadStatusDto::Preparing,
-            });
-            drop(slot);
-            self.emit(item, DownloadStatusDto::Preparing);
-        }
+        let cancel = if visible {
+            self.start(item, false)
+        } else {
+            Cancel::default()
+        };
         let (send, ended) = mpsc::channel();
         let downloads = self.clone();
         let running = library.clone();
@@ -356,9 +394,7 @@ impl Downloads {
         let context = signed_in.clone();
         let started = library.jobs.spawn(cancel, move || {
             let started = Instant::now();
-            // What the saved version left out, once it is saved.
-            let media_saved: RefCell<Option<Option<String>>> = RefCell::default();
-            let received = RefCell::new([0_u64; 4]);
+            let received = RefCell::new([0_u64; 3]);
             let used_tag = RefCell::new(None);
             let noted = Noted {
                 account: &owner,
@@ -389,12 +425,11 @@ impl Downloads {
                             *slot = (*slot).max(*got);
                         }
                         // The final state is reported once the queue has recorded it.
-                        match status {
-                            Status::Done { .. } | Status::Cancelled | Status::Failed(_) => return,
-                            Status::MediaSaved { missed } => {
-                                *media_saved.borrow_mut() = Some(missed.clone());
-                            }
-                            _ => {}
+                        if matches!(
+                            status,
+                            Status::Done { .. } | Status::Cancelled | Status::Failed(_)
+                        ) {
+                            return;
                         }
                         downloads.writing.store(
                             media
@@ -419,14 +454,9 @@ impl Downloads {
                             }
                             return;
                         }
-                        if !visible {
-                            return;
+                        if visible {
+                            downloads.report(item, false, status.into());
                         }
-                        let status = DownloadStatusDto::from(status);
-                        if let Some(running) = &mut lock(&downloads.slot).running {
-                            running.last = status.clone();
-                        }
-                        downloads.emit(item, status);
                     },
                 );
                 downloads.writing.store(false, Ordering::Relaxed);
@@ -452,7 +482,6 @@ impl Downloads {
             let status = match purpose {
                 Purpose::Media => with_yt_dlp(&|yt_dlp| SaveJob::Media { yt_dlp, quality }),
                 Purpose::Attachments => with_yt_dlp(&|yt_dlp| SaveJob::Attachments { yt_dlp }),
-                Purpose::Chat => save(SaveJob::Chat),
                 Purpose::Promote => {
                     let saver = LiveSaver {
                         save: &|stage, quality| {
@@ -484,11 +513,11 @@ impl Downloads {
                         bytes: received.borrow().iter().sum(),
                         context: noted.context(),
                     };
-                    let _ = send.send((Ended::Promoted(outcome), None, attempt));
+                    let _ = send.send((Ended::Promoted(outcome), attempt));
                     return;
                 }
-                Purpose::Record => {
-                    unreachable!("the save runner claims no recordings")
+                Purpose::Chat | Purpose::Record => {
+                    unreachable!("the save runner claims no chat replays or recordings")
                 }
             };
             let attempt = Attempt {
@@ -497,82 +526,44 @@ impl Downloads {
                 bytes: received.borrow().iter().sum(),
                 context: noted.context(),
             };
-            let _ = send.send((Ended::Saved(status), media_saved.take(), attempt));
+            let _ = send.send((Ended::Saved(status), attempt));
         });
         let ended = started.then(|| ended.recv().ok()).flatten();
         if visible {
-            lock(&self.slot).running = None;
+            self.stop(item, false);
         } else if purpose == Purpose::Promote {
             lock(&self.slot).promotion = None;
         }
-        let (status, media_saved, attempt) = ended?;
+        let (status, attempt) = ended?;
         let status = match status {
             Ended::Saved(status) => status,
             Ended::Promoted(outcome) => return Some((outcome, attempt)),
         };
-        let retry = |purpose, outcome| {
-            let job = queue::retry_alone(
-                &mut lock(&library.workspace),
-                job,
-                purpose,
-                outcome,
-                attempt.context,
-                account.as_ref(),
-                Timestamp::now(),
-            );
-            match job {
-                Ok(job) => {
-                    diagnostics::queued(&job);
-                    self.ended(&library.workspace, job);
-                }
-                Err(error) => eprintln!("queue: {error}"),
-            }
-        };
-        let missed = match &status {
-            Status::Done { missed, .. } => missed.clone(),
-            _ => media_saved.clone().flatten(),
-        };
-        if let Some(missed) = missed {
-            retry(
-                Purpose::Attachments,
-                Outcome::Failed {
-                    reason: FailureReason::MissingAttachments,
-                    detail: missed,
-                },
-            );
-        }
         let outcome = match status {
-            Status::Done { .. } => Outcome::Done,
-            Status::Failed(error) if media_saved.is_some() => {
-                let outcome = failed(&error, signed_in);
-                // The media's success would otherwise end a backoff that the chat just began.
-                if matches!(
-                    outcome,
-                    Outcome::Failed {
-                        reason: FailureReason::ChatLimited,
-                        ..
-                    }
-                ) {
-                    lock(anonymous).throttled(Timestamp::now());
-                }
-                retry(Purpose::Chat, outcome);
-                Outcome::Done
-            }
-            Status::Cancelled if media_saved.is_some() => {
-                // Quitting stopped the chat replay, which runs alone at the next launch.
-                if !lock(&self.slot).cancelled.contains(&item) {
-                    let chat = queue::enqueue(
-                        &mut lock(&library.workspace),
-                        item,
-                        Purpose::Chat,
-                        Quality::Best,
-                        job.origin,
+            Status::Done { saved, .. } => {
+                let workspace = &mut lock(&library.workspace);
+                if let Some(missed) = saved.missed {
+                    let failed = Outcome::Failed {
+                        reason: FailureReason::MissingAttachments,
+                        detail: missed,
+                    };
+                    let retry = queue::retry_alone(
+                        workspace,
+                        job,
+                        Purpose::Attachments,
+                        failed,
+                        attempt.context,
+                        account.as_ref(),
                         Timestamp::now(),
                     );
-                    match chat {
-                        Ok(chat) => diagnostics::queued(&chat),
-                        Err(error) => eprintln!("queue: {error}"),
-                    }
+                    self.queued(retry);
+                }
+                // A cancel that arrived as the version was saved still cancels its chat.
+                let cancelled = lock(&self.slot).cancelled.contains(&(item, false));
+                if saved.chat && !cancelled {
+                    let chat =
+                        queue::after_media(workspace, job, attempt.context, Timestamp::now());
+                    self.queued(chat);
                 }
                 Outcome::Done
             }
@@ -583,17 +574,135 @@ impl Downloads {
         Some((outcome, attempt))
     }
 
+    /// Logs and reports a job that an attempt queued alone.
+    fn queued(&self, job: fermata_core::queue::Result<Job>) {
+        match job {
+            Ok(job) => {
+                diagnostics::queued(&job);
+                if let Some(status) = job_status(&job, &self.retry_times()) {
+                    self.emit(job.item, job.purpose == Purpose::Chat, status);
+                }
+            }
+            Err(error) => eprintln!("queue: {error}"),
+        }
+    }
+
+    /// Runs one attempt of `job`, a chat replay, on a thread that quitting cancels and waits
+    /// for, as [`Self::run`] does for a save. It never marks the Archive as being written, so
+    /// analysis keeps running. A chat limit backs off the context it was sent in, and a
+    /// signed-in one waits for the signed-in backoff. Quitting keeps what the fetch received for
+    /// the next attempt.
+    pub fn run_chat(
+        self: &Arc<Self>,
+        library: &Arc<Library>,
+        job: &Job,
+    ) -> Option<(Outcome, Attempt)> {
+        debug_assert!(job.purpose == Purpose::Chat);
+        let item = job.item;
+        let cancel = self.start(item, true);
+        let (send, ended) = mpsc::channel();
+        let downloads = self.clone();
+        let running = library.clone();
+        let starts_signed_in = job.context == Context::SignedIn;
+        let token = cancel.clone();
+        let (owner, context) = (self.account.clone(), self.signed_in.clone());
+        let started = library.jobs.spawn(cancel, move || {
+            let started = Instant::now();
+            let noted = Noted {
+                account: &owner,
+                signed_in: &context,
+                cookies: AtomicBool::new(false),
+                signed: AtomicBool::new(starts_signed_in),
+            };
+            let mut last = chat::Summary::default();
+            let log = |event| diagnostics::emit(Event::ChatReplay(ChatReplay { item, event }));
+            let status = running.downloader.run(
+                &running.archive,
+                &running.workspace,
+                &noted,
+                item,
+                SaveJob::Chat,
+                &token,
+                |status| {
+                    match status {
+                        Status::Chat(ChatStep::Began { signed_in, resumed }) => {
+                            last = resumed.unwrap_or_default();
+                            log(match resumed {
+                                None => ChatReplayEvent::Start {
+                                    signed_in: *signed_in,
+                                },
+                                Some(resumed) => ChatReplayEvent::Resume {
+                                    signed_in: *signed_in,
+                                    pages: resumed.pages,
+                                    actions: resumed.actions,
+                                    reached_ms: resumed.reached_ms,
+                                },
+                            });
+                        }
+                        Status::Chat(ChatStep::Restarted { dropped }) => {
+                            last = chat::Summary::default();
+                            log(ChatReplayEvent::Restart {
+                                pages: dropped.pages,
+                            });
+                        }
+                        Status::Chat(ChatStep::Page { summary, .. }) => last = *summary,
+                        Status::Done { .. } | Status::Cancelled | Status::Failed(_) => return,
+                        _ => {}
+                    }
+                    downloads.report(item, true, status.into());
+                },
+            );
+            let outcome = match &status {
+                Status::Done { .. } => RunOutcome::Done,
+                Status::Cancelled => RunOutcome::Cancelled,
+                _ => RunOutcome::Failed,
+            };
+            log(ChatReplayEvent::End {
+                outcome,
+                reason: match &status {
+                    Status::Failed(error) => Some(error.reason()),
+                    _ => None,
+                },
+                pages: last.pages,
+                actions: last.actions,
+                bytes: last.bytes,
+                reached_ms: last.reached_ms,
+                duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            });
+            let attempt = Attempt {
+                yt_dlp: None,
+                cookies: noted.cookies.load(Ordering::Relaxed),
+                bytes: last.bytes,
+                context: noted.context(),
+            };
+            let _ = send.send((status, attempt));
+        });
+        let ended = started.then(|| ended.recv().ok()).flatten();
+        self.stop(item, true);
+        let (status, attempt) = ended?;
+        let outcome = match status {
+            Status::Done { .. } => Outcome::Done,
+            Status::Cancelled => Outcome::Cancelled,
+            Status::Failed(error) => failed(&error, &self.signed_in),
+            _ => unreachable!("a chat replay ends done, cancelled, or failed"),
+        };
+        Some((outcome, attempt))
+    }
+
     /// Reports the state that `job` reached after an attempt, after applying a cancel that
     /// arrived while it ran. A save that the monitor turned into a recording since then ends
-    /// that recording. Recordings report on the live subscribers instead.
-    pub fn ended(&self, workspace: &Mutex<Workspace>, job: Job) {
+    /// that recording. Recordings report on the live subscribers instead. A chat job that will
+    /// not run again drops what its fetch kept.
+    pub fn ended(&self, library: &Library, job: Job) {
+        let workspace = &library.workspace;
         if matches!(
             job.purpose,
             Purpose::Attachments | Purpose::Promote | Purpose::Record
         ) {
             return;
         }
-        let cancelled = lock(&self.slot).cancelled.remove(&job.item);
+        let chat = job.purpose == Purpose::Chat;
+        let cancelled = lock(&self.slot).cancelled.remove(&(job.item, chat));
         let job = if cancelled && job.state.is_open() {
             let mut workspace = lock(workspace);
             match queue::cancel_save(&mut workspace, job.item, job.purpose) {
@@ -602,7 +711,7 @@ impl Downloads {
                     self.recorder.finish(record.item);
                     drop(workspace);
                     if record.state == JobState::Waiting {
-                        self.emit(record.item, DownloadStatusDto::Cancelled);
+                        self.emit(record.item, false, DownloadStatusDto::Cancelled);
                     }
                     return;
                 }
@@ -616,13 +725,16 @@ impl Downloads {
         } else {
             job
         };
+        if chat && !job.state.is_open() {
+            library.downloader.discard_chat(job.item);
+        }
         if let Some(status) = job_status(&job, &self.retry_times()) {
-            self.emit(job.item, status);
+            self.emit(job.item, chat, status);
         }
     }
 }
 
-/// How an attempt's thread ended.
+/// How a save attempt's thread ended.
 enum Ended {
     Saved(Status),
     Promoted(Outcome),
@@ -743,7 +855,7 @@ fn job_status(job: &Job, retries: &queue::RetryTimes) -> Option<DownloadStatusDt
     })
 }
 
-/// Queues a save of an item, then of its chat replay when it has one. Its states arrive on
+/// Queues a save of an item, whose end queues its chat replay when it has one. Its states arrive on
 /// every subscriber, ending with `done`, `cancelled`, or `failed`, and `retrying` between
 /// attempts. An item that a Live tab lists as live or upcoming is recorded instead, with its
 /// states on the live subscribers.
@@ -836,7 +948,7 @@ async fn enqueue(
         if job.origin == Origin::User && job.state == JobState::Waiting {
             diagnostics::queued(&job);
         }
-        downloads.ended(&library.workspace, job);
+        downloads.ended(&library, job);
         background.wake();
         Ok(())
     })
@@ -859,41 +971,82 @@ pub async fn cancel_save(
     let downloads = downloads.inner().clone();
     let recorder = recorder.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut cancelled = false;
-        {
-            // One lock, so a running save cannot end and be reported before its cancel is noted.
-            let mut workspace = lock(&library.workspace);
-            for purpose in [Purpose::Media, Purpose::Chat] {
-                let job = queue::cancel_save(&mut workspace, item, purpose)
-                    .map_err(|error| error.to_string())?;
-                match job {
-                    // The media save became this recording, which `live::cancel` ends below. One
-                    // that has begun reports its end on the live subscribers.
-                    Some(job) if job.purpose == Purpose::Record => {
-                        cancelled |= job.state == JobState::Waiting;
-                    }
-                    Some(job) if job.state == JobState::Running => {
-                        let mut slot = lock(&downloads.slot);
-                        slot.cancelled.insert(item);
-                        if let Some(running) = slot.running.as_ref().filter(|r| r.item == item) {
-                            running.cancel.cancel();
-                        }
-                    }
-                    Some(job) if job.state == JobState::Cancelled => cancelled = true,
-                    _ => {}
-                }
-            }
-        }
+        let cancelled = downloads.cancel(&library, item, &[Purpose::Media, Purpose::Chat])?;
         // Also ends a recording queued apart from the media save.
         live::cancel(&library, &recorder, item)?;
         // Not through `ended`, which would take the cancel noted for a running save.
-        if cancelled {
-            downloads.emit(item, DownloadStatusDto::Cancelled);
+        for chat in cancelled {
+            downloads.emit(item, chat, DownloadStatusDto::Cancelled);
         }
         Ok(())
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+/// Stops the queued or running chat replay of an item, and drops what its fetch received. The
+/// saved media stays.
+#[tauri::command]
+#[specta::specta]
+pub async fn cancel_chat(
+    item: ItemId,
+    opened: State<'_, Opened>,
+    downloads: State<'_, Arc<Downloads>>,
+) -> Result<(), String> {
+    let library = opened.inner().clone()?;
+    let downloads = downloads.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        for chat in downloads.cancel(&library, item, &[Purpose::Chat])? {
+            downloads.emit(item, chat, DownloadStatusDto::Cancelled);
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+impl Downloads {
+    /// Cancels the open jobs of `item` for `purposes`, and returns whether each one that was
+    /// waiting is the chat job. A running one stops, and reports its cancel once it ends.
+    fn cancel(
+        &self,
+        library: &Library,
+        item: ItemId,
+        purposes: &[Purpose],
+    ) -> Result<Vec<bool>, String> {
+        let mut cancelled = Vec::new();
+        // One lock, so a running save cannot end and be reported before its cancel is noted.
+        let mut workspace = lock(&library.workspace);
+        for &purpose in purposes {
+            let chat = purpose == Purpose::Chat;
+            let job = queue::cancel_save(&mut workspace, item, purpose)
+                .map_err(|error| error.to_string())?;
+            match job {
+                // The media save became this recording, which `live::cancel` ends. One that has
+                // begun reports its end on the live subscribers.
+                Some(job) if job.purpose == Purpose::Record => {
+                    if job.state == JobState::Waiting {
+                        cancelled.push(false);
+                    }
+                }
+                Some(job) if job.state == JobState::Running => {
+                    let mut slot = lock(&self.slot);
+                    slot.cancelled.insert((item, chat));
+                    if let Some(running) = slot.running(item, chat) {
+                        running.cancel.cancel();
+                    }
+                }
+                Some(job) if job.state == JobState::Cancelled => {
+                    if chat {
+                        library.downloader.discard_chat(item);
+                    }
+                    cancelled.push(chat);
+                }
+                _ => {}
+            }
+        }
+        Ok(cancelled)
+    }
 }
 
 /// The last state of every queued, waiting, and running save. Recordings are in
@@ -910,17 +1063,20 @@ pub async fn running_saves(
         let jobs =
             queue::open_jobs(&lock(&library.workspace)).map_err(|error| error.to_string())?;
         let retries = downloads.retry_times();
-        let slot = lock(&downloads.slot);
-        let running = slot.running.as_ref();
+        let mut slot = lock(&downloads.slot);
         Ok(jobs
             .iter()
             .filter(|job| matches!(job.purpose, Purpose::Media | Purpose::Chat))
-            .map(|job| DownloadEventDto {
-                item: job.item,
-                status: running.filter(|r| r.item == job.item).map_or_else(
-                    || job_status(job, &retries).unwrap_or(DownloadStatusDto::Preparing),
-                    |running| running.last.clone(),
-                ),
+            .map(|job| {
+                let chat = job.purpose == Purpose::Chat;
+                DownloadEventDto {
+                    item: job.item,
+                    chat,
+                    status: slot.running(job.item, chat).map_or_else(
+                        || job_status(job, &retries).unwrap_or(DownloadStatusDto::Preparing),
+                        |running| running.last.clone(),
+                    ),
+                }
             })
             .collect())
     })

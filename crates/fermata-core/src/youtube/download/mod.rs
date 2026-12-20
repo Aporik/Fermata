@@ -1,5 +1,5 @@
-//! Saves one YouTube item with yt-dlp and adds the media to it as a new version, then adds the
-//! broadcast's full chat replay.
+//! Saves one YouTube item with yt-dlp and adds the media to it as a new version, or adds a
+//! broadcast's full chat replay in a job of its own.
 //!
 //! [`Downloader::run`] runs the yt-dlp that the caller names in its own folder under the Archive's `staging/`, then
 //! publishes the media and its sidecars with [`Archive::add_download`]. Cancelling or failing
@@ -7,22 +7,25 @@
 //! they were. Failing to publish removes the finished media too, which is safe only because it
 //! can be fetched again.
 //!
-//! When info.json lists a chat replay, [`chat::fetch`] then writes it into `staging/`, and only a
-//! complete replay joins the item. Cancelling or failing then removes only the chat, and keeps the
-//! version that was already saved. yt-dlp's own `live_chat` follows Top chat, so it is never
-//! requested. Chat starts signed out, and only a replay that needs a sign-in is fetched again as
-//! the account, paced apart from signed-out chat and held back by the signed-in backoff.
+//! A media save ends once its version is saved, and says whether info.json lists a chat replay.
+//! [`Job::Chat`] then writes the replay through [`chat::fetch`] into a spool outside the Archive,
+//! which keeps each page so a stopped fetch continues from its last page, and only a complete
+//! replay joins the item. yt-dlp's own `live_chat` follows Top chat, so it is never requested.
+//! Chat starts signed out, and only a replay that needs a sign-in is fetched again as the
+//! account, paced apart from signed-out chat and held back by the signed-in backoff. Each context
+//! fetches one replay at a time.
 
 mod clock;
 mod info;
+mod spool;
 #[cfg(test)]
 mod tests;
 mod ytdlp;
 
 use std::collections::HashSet;
 use std::fmt;
-use std::fs::{self, File};
-use std::io::{self, BufWriter};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -43,6 +46,7 @@ use crate::promotion::Stage;
 use crate::youtube::account::{Account, Session};
 use crate::youtube::chat;
 
+use spool::Spool;
 use ytdlp::{Event, Fetch, Line, Programs, STEM};
 pub use ytdlp::{Part, version as yt_dlp_version};
 
@@ -112,12 +116,14 @@ impl Quality {
 /// What a run saves.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Job {
-    /// A new version with the yt-dlp at `yt_dlp`, then the chat replay when info.json lists one.
+    /// A new version with the yt-dlp at `yt_dlp`. [`Status::Done`] says whether info.json lists
+    /// a chat replay, which a [`Job::Chat`] of its own saves.
     Media { yt_dlp: PathBuf, quality: Quality },
     /// Only the captions and thumbnail again with the yt-dlp at `yt_dlp`, keeping those that
     /// differ from the item's attachments.
     Attachments { yt_dlp: PathBuf },
-    /// Only the chat replay, added beside every earlier chat file.
+    /// Only the full chat replay, added beside every earlier chat file. Continues the fetch that
+    /// an earlier attempt left in the spool.
     Chat,
     /// A live item's later version, saved with the stage's origin. Fetches no chat, which
     /// promotion queues once the watch page lists the replay.
@@ -132,11 +138,20 @@ pub enum Job {
 enum Media {
     Cancelled,
     Saved {
-        /// info.json lists a chat replay to fetch next.
+        /// info.json lists a chat replay.
         chat: bool,
         /// yt-dlp's warning about a caption or thumbnail that it left out.
         missed: Option<String>,
     },
+}
+
+/// What a finished save brought.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Saved {
+    /// yt-dlp's warning about a caption or thumbnail that a media save left out.
+    pub missed: Option<String>,
+    /// The saved media's info.json lists a chat replay to fetch next.
+    pub chat: bool,
 }
 
 /// What one run of yt-dlp left in its folder.
@@ -307,31 +322,55 @@ pub enum Status {
     /// yt-dlp is merging the downloaded files, or Fermata is checking the result.
     Processing,
     Publishing,
-    /// The new version joined the item, and the chat replay comes next. `missed` is yt-dlp's
-    /// warning about a caption or thumbnail that the version left out.
-    MediaSaved {
-        missed: Option<String>,
-    },
-    /// `missed` is yt-dlp's warning about a caption or thumbnail that a media save left out.
+    /// A chat replay fetch moved on.
+    Chat(ChatStep),
     Done {
         item: ItemId,
-        missed: Option<String>,
+        saved: Saved,
     },
     Cancelled,
     Failed(DownloadError),
 }
 
-/// Runs saves, one at a time for each item.
+/// How a chat replay fetch moves on, for its progress and the log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChatStep {
+    /// A fetch began from the watch page, or with `resumed`, from the checkpoint after the pages
+    /// it counts.
+    Began {
+        signed_in: bool,
+        resumed: Option<chat::Summary>,
+    },
+    /// The checkpoint no longer led on after the pages `dropped` counts, so the fetch started
+    /// over from the watch page.
+    Restarted { dropped: chat::Summary },
+    /// A page was written. `duration` is the item's length in seconds, when known.
+    Page {
+        summary: chat::Summary,
+        duration: Option<u32>,
+    },
+}
+
+/// Runs saves, one at a time for each item, and chat replays, one at a time for each item and
+/// each account context.
 pub struct Downloader {
     /// The programs, or the name of the first one missing. Only media needs them.
     programs: Result<Programs, &'static str>,
     /// Holds a temporary folder for each save, outside the Archive.
     temp: PathBuf,
+    /// Holds each chat replay while it is fetched, outside the Archive.
+    spool: PathBuf,
     active: Mutex<HashSet<ItemId>>,
+    /// Items whose chat replay is being saved.
+    chats: Mutex<HashSet<ItemId>>,
     chat: Arc<dyn chat::Transport>,
     pace: chat::Pace,
+    /// Held while a signed-out fetch runs.
+    fetching: Mutex<()>,
     signed_chat: chat::SignedChat,
     signed_pace: chat::Pace,
+    /// Held while a signed-in fetch runs.
+    signed_fetching: Mutex<()>,
     /// Replaces the watch page URL, so tests can run a fake yt-dlp.
     #[cfg(test)]
     url: Option<String>,
@@ -340,16 +379,21 @@ pub struct Downloader {
 impl Downloader {
     /// Finds the bundled Deno, `ffmpeg`, and `ffprobe` in `folder`. Never looks in `PATH`. A
     /// missing one fails each media save, not chat. Each save gets its own temporary folder in
-    /// `temp`, which it creates and removes.
-    pub fn in_folder(folder: &Path, temp: &Path) -> Self {
+    /// `temp`, which it creates and removes. Chat replays are fetched into `spool`, which keeps
+    /// them across launches.
+    pub fn in_folder(folder: &Path, temp: &Path, spool: &Path) -> Self {
         Self {
             programs: Programs::in_folder(folder),
             temp: temp.to_owned(),
+            spool: spool.to_owned(),
             active: Mutex::default(),
+            chats: Mutex::default(),
             chat: Arc::new(chat::Http::default()),
             pace: chat::Pace::default(),
+            fetching: Mutex::default(),
             signed_chat: Box::new(|session| Box::new(chat::Http::signed_in(session))),
             signed_pace: chat::Pace::default(),
+            signed_fetching: Mutex::default(),
             #[cfg(test)]
             url: None,
         }
@@ -371,7 +415,7 @@ impl Downloader {
     ) -> Status {
         let media = matches!(job, Job::Media { .. } | Job::Live { .. });
         let status = match self.save(archive, workspace, account, item, job, cancel, &mut report) {
-            Ok(Some(missed)) => Status::Done { item, missed },
+            Ok(Some(saved)) => Status::Done { item, saved },
             Ok(None) => Status::Cancelled,
             Err(error) => Status::Failed(error),
         };
@@ -383,7 +427,7 @@ impl Downloader {
         status
     }
 
-    /// Returns `None` when cancelled, or else what [`Status::Done`] reports as missed.
+    /// Returns `None` when cancelled, or else what [`Status::Done`] reports.
     #[expect(clippy::too_many_arguments, reason = "one save's whole context")]
     fn save(
         &self,
@@ -394,56 +438,46 @@ impl Downloader {
         job: Job,
         cancel: &Cancel,
         report: &mut impl FnMut(&Status),
-    ) -> Result<Option<Option<String>>, DownloadError> {
+    ) -> Result<Option<Saved>, DownloadError> {
         report(&Status::Preparing);
-        let _claim = self.claim(id)?;
+        let chat = matches!(job, Job::Chat);
+        let _claim = self.claim(if chat { &self.chats } else { &self.active }, id)?;
         let video = entry(&lock(archive), id)?
             .record
             .youtube_source()
             .map(|source| source.id.clone())
             .ok_or(DownloadError::NotYoutube(id))?;
-        let missed = match job {
+        let (yt_dlp, quality, live) = match job {
             Job::Live {
                 yt_dlp,
                 quality,
                 stage,
-            } => {
-                let live = Some(stage);
-                return Ok(
-                    match self.save_media(
-                        archive, workspace, account, id, &video, &yt_dlp, quality, live, cancel,
-                        report,
-                    )? {
-                        Media::Cancelled => None,
-                        Media::Saved { missed, .. } => Some(missed),
-                    },
-                );
-            }
-            Job::Media { yt_dlp, quality } => match self.save_media(
-                archive, workspace, account, id, &video, &yt_dlp, quality, None, cancel, report,
-            )? {
-                Media::Cancelled => return Ok(None),
-                Media::Saved {
-                    chat: false,
-                    missed,
-                } => return Ok(Some(missed)),
-                Media::Saved { chat: true, missed } => {
-                    report(&Status::MediaSaved {
-                        missed: missed.clone(),
-                    });
-                    missed
-                }
-            },
+            } => (yt_dlp, quality, Some(stage)),
+            Job::Media { yt_dlp, quality } => (yt_dlp, quality, None),
             Job::Attachments { yt_dlp } => {
                 let saved = self.save_attachments(
                     archive, workspace, account, id, &video, &yt_dlp, cancel, report,
                 )?;
-                return Ok(saved.then_some(None));
+                return Ok(saved.then(Saved::default));
             }
-            Job::Chat => None,
+            Job::Chat => {
+                let saved =
+                    self.save_chat(archive, workspace, account, id, &video, cancel, report)?;
+                return Ok(saved.then(Saved::default));
+            }
         };
-        let saved = self.save_chat(archive, workspace, account, id, &video, cancel, report)?;
-        Ok(saved.then_some(missed))
+        Ok(
+            match self.save_media(
+                archive, workspace, account, id, &video, &yt_dlp, quality, live, cancel, report,
+            )? {
+                Media::Cancelled => None,
+                // Promotion queues a live item's chat once the watch page lists the replay.
+                Media::Saved { chat, missed } => Some(Saved {
+                    missed,
+                    chat: chat && live.is_none(),
+                }),
+            },
+        )
     }
 
     /// Saves a new version, and says whether info.json lists a chat replay.
@@ -625,7 +659,8 @@ impl Downloader {
     }
 
     /// Adds the full chat replay as a new `live_chat` attachment, unless it has no actions, then
-    /// reduces the realtime chat to what the replay lacks. Returns `false` when cancelled.
+    /// reduces the realtime chat to what the replay lacks. Returns `false` when cancelled, which
+    /// keeps the spool for the next attempt. A fetch that fails for good drops it.
     #[expect(clippy::too_many_arguments, reason = "one save's context")]
     fn save_chat(
         &self,
@@ -637,24 +672,53 @@ impl Downloader {
         cancel: &Cancel,
         report: &mut impl FnMut(&Status),
     ) -> Result<bool, DownloadError> {
-        // A placeholder until the replay is complete.
-        let fetching = stage_chat(&lock(archive), id, None)?;
-        let path = fetching.0.path();
+        let duration = entry(&lock(archive), id)?.record.duration;
         let reset = || Ok(());
-        let Some(summary) =
+        let fetched =
             self.signed_in_if_needed(reset, account, cancel, report, |session, report| {
-                self.fetch_chat(account, session, video, path, cancel, report)
-            })?
-        else {
-            return Ok(false);
+                self.fetch_chat(account, session, id, video, duration, cancel, report)
+            });
+        let (spool, summary) = match fetched {
+            Ok(Some(fetched)) => fetched,
+            Ok(None) => return Ok(false),
+            Err(error) => {
+                // The next attempt starts from the watch page after these.
+                let restarts = matches!(
+                    error,
+                    DownloadError::Chat {
+                        failure: chat::Failure::Rejected
+                            | chat::Failure::Changed
+                            | chat::Failure::NoReplay
+                            | chat::Failure::Off,
+                        ..
+                    }
+                );
+                if restarts {
+                    self.drop_spool(id);
+                }
+                return Err(error);
+            }
         };
         if summary.actions == 0 {
+            self.drop_spool(id);
             return Ok(true);
         }
         if cancel.is_cancelled() {
             return Ok(false);
         }
         report(&Status::Publishing);
+        // The spool may lie on another volume, so the replay is copied into the Archive's staging
+        // first, and only moved into the item at once.
+        let copy = stage_chat(&lock(archive), id, None)?;
+        fs::copy(&spool, copy.0.path())
+            // Windows flushes only a file opened for writing.
+            .and_then(|_| {
+                fs::OpenOptions::new()
+                    .write(true)
+                    .open(copy.0.path())?
+                    .sync_all()
+            })
+            .map_err(io_error(copy.0.path()))?;
         {
             let mut archive = lock(archive);
             // Named now, since the item folder can gain a file of the same name during a long
@@ -666,7 +730,7 @@ impl Downloader {
                 gaps: Vec::new(),
             };
             let staged = stage_chat(&archive, id, Some(chat))?;
-            fs::rename(path, staged.0.path()).map_err(io_error(path))?;
+            fs::rename(copy.0.path(), staged.0.path()).map_err(io_error(copy.0.path()))?;
             let _: archive::Saved = archive
                 .update_item(
                     id,
@@ -677,73 +741,114 @@ impl Downloader {
                 )
                 .map_err(DownloadError::Archive)?;
         }
+        self.drop_spool(id);
         // The replay is saved either way. A failure keeps the realtime chat whole, which loses
         // nothing. It stays whole until another replay is saved or settling reduces it.
         let _: Result<(), chat::live::ReduceError> = chat::live::reduce(archive, workspace, id);
         Ok(true)
     }
 
-    /// Writes the full replay to `path`, replacing what an earlier fetch left there, signed in as
-    /// `session` when given. Returns `None` when cancelled.
+    /// Drops the chat replay of `item` that a fetch left in the spool, so its next fetch starts
+    /// from the watch page. For a chat job that ended or was cancelled. Keeps the spool of a
+    /// fetch that runs, as one of a new round may.
+    pub fn discard_chat(&self, item: ItemId) {
+        // Held while removing, so no fetch of the item opens the spool meanwhile.
+        let chats = lock(&self.chats);
+        if !chats.contains(&item) {
+            self.drop_spool(item);
+        }
+    }
+
+    fn drop_spool(&self, item: ItemId) {
+        if let Err(error) = Spool::discard(&self.spool, item) {
+            eprintln!("chat spool: {error}");
+        }
+    }
+
+    /// Writes the full replay to the spool of `id`, signed in as `session` when given, and
+    /// returns the spool's file. Continues from the spool's checkpoint when an earlier fetch in
+    /// the same context left one, and starts over when that checkpoint no longer leads on. Waits
+    /// while another fetch runs in the same context. Returns `None` when cancelled.
+    #[expect(clippy::too_many_arguments, reason = "one fetch's context")]
     fn fetch_chat(
         &self,
         account: &dyn Account,
         session: Option<&Session>,
+        id: ItemId,
         video: &str,
-        path: &Path,
+        duration: Option<u32>,
         cancel: &Cancel,
         report: &mut impl FnMut(&Status),
-    ) -> Result<Option<chat::Summary>, DownloadError> {
-        let mut out = BufWriter::new(File::create(path).map_err(io_error(path))?);
-        let progress = |summary: &chat::Summary| {
-            report(&Status::Downloading {
-                part: Part::Chat,
-                received: summary.bytes,
-                size: None,
-            });
+    ) -> Result<Option<(PathBuf, chat::Summary)>, DownloadError> {
+        let signed_in = session.is_some();
+        let busy = if signed_in {
+            &self.signed_fetching
+        } else {
+            &self.fetching
         };
-        let fetched = match session {
-            None => chat::fetch(
-                self.chat.as_ref(),
-                &self.pace,
-                video,
-                cancel,
-                &mut out,
-                progress,
-            ),
+        let Some(_turn) = exclusive(busy, cancel) else {
+            return Ok(None);
+        };
+        let spool_error = |error| DownloadError::Io {
+            path: self.spool.clone(),
+            source: error,
+        };
+        let (mut spool, mut resume) =
+            Spool::open(&self.spool, id, video, signed_in).map_err(spool_error)?;
+        let transport;
+        let backed;
+        let (transport, pace): (&dyn chat::Transport, _) = match session {
+            None => (self.chat.as_ref(), &self.pace),
             Some(session) => {
-                let transport = (self.signed_chat)(session);
-                let backed = chat::Backed {
+                transport = (self.signed_chat)(session);
+                backed = chat::Backed {
                     transport: transport.as_ref(),
                     backoff: account.backoff(),
                 };
-                chat::fetch(
-                    &backed,
-                    &self.signed_pace,
-                    video,
-                    cancel,
-                    &mut out,
-                    progress,
-                )
+                (&backed, &self.signed_pace)
             }
         };
-        let summary = match fetched {
-            Ok(Some(summary)) => summary,
-            Ok(None) => return Ok(None),
-            Err(chat::Error::Failed { failure, detail }) => {
-                return Err(DownloadError::Chat {
-                    failure,
-                    message: detail,
-                    signed_in: session.is_some(),
-                });
+        let summary = loop {
+            report(&Status::Chat(ChatStep::Began {
+                signed_in,
+                resumed: resume.as_ref().map(|resume| resume.summary),
+            }));
+            let fetched = chat::fetch(
+                transport,
+                pace,
+                video,
+                resume.as_ref(),
+                cancel,
+                &mut spool,
+                |summary| {
+                    report(&Status::Chat(ChatStep::Page {
+                        summary: *summary,
+                        duration,
+                    }));
+                },
+            );
+            match fetched {
+                Ok(Some(summary)) => break summary,
+                Ok(None) => return Ok(None),
+                Err(chat::Error::Stale(_)) => {
+                    let dropped = resume.take().map(|resume| resume.summary);
+                    spool.restart().map_err(spool_error)?;
+                    report(&Status::Chat(ChatStep::Restarted {
+                        dropped: dropped.unwrap_or_default(),
+                    }));
+                }
+                Err(chat::Error::Failed { failure, detail }) => {
+                    return Err(DownloadError::Chat {
+                        failure,
+                        message: detail,
+                        signed_in,
+                    });
+                }
+                Err(chat::Error::Write(error)) => return Err(spool_error(error)),
             }
-            Err(chat::Error::Write(error)) => return Err(io_error(path)(error)),
         };
-        out.into_inner()
-            .map_err(io::IntoInnerError::into_error)
-            .and_then(|file| file.sync_all())
-            .map_err(io_error(path))?;
-        Ok(Some(summary))
+        let path = spool.finish().map_err(spool_error)?;
+        Ok(Some((path, summary)))
     }
 
     /// Runs `run` without cookies first, unless [`Account::starts_signed_in`]. After a
@@ -1054,12 +1159,13 @@ impl Downloader {
         Ok(Some(Fetched { formats, missed }))
     }
 
-    fn claim(&self, item: ItemId) -> Result<Claim<'_>, DownloadError> {
-        if lock(&self.active).insert(item) {
-            Ok(Claim {
-                active: &self.active,
-                item,
-            })
+    fn claim<'a>(
+        &self,
+        active: &'a Mutex<HashSet<ItemId>>,
+        item: ItemId,
+    ) -> Result<Claim<'a>, DownloadError> {
+        if lock(active).insert(item) {
+            Ok(Claim { active, item })
         } else {
             Err(DownloadError::AlreadySaving(item))
         }
@@ -1305,6 +1411,26 @@ struct Claim<'a> {
 impl Drop for Claim<'_> {
     fn drop(&mut self) {
         lock(self.active).remove(&self.item);
+    }
+}
+
+/// Takes `busy` once it is free. `None` when cancelled first.
+fn exclusive<'a>(busy: &'a Mutex<()>, cancel: &Cancel) -> Option<MutexGuard<'a, ()>> {
+    loop {
+        if cancel.is_cancelled() {
+            return None;
+        }
+        match busy.try_lock() {
+            Ok(guard) => return Some(guard),
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => return Some(poisoned.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "another fetch holds the context, and no condition says when it ends"
+                )]
+                std::thread::sleep(POLL);
+            }
+        }
     }
 }
 
