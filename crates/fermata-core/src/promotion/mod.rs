@@ -21,6 +21,7 @@ mod reference;
 mod replay;
 mod run;
 mod sound;
+mod versions;
 pub mod watch;
 
 use std::path::{Path, PathBuf};
@@ -35,7 +36,7 @@ use crate::archive::Span;
 use crate::import::Cancel;
 use crate::process::bundled;
 use audio::{DecodeError, FPS, Track};
-pub use gate::{Analyzing, Applying, Gate, busy, ready};
+pub use gate::{Gate, Held, busy, ready};
 pub use progress::{
     Check, Failures, Height, Lack, MAX_SAVE_FAILURES, Method, Outcome, Pending, Plan, Progress,
     Seen, SettleReason, Settled, Stage,

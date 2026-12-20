@@ -26,6 +26,9 @@ impl Workspace {
         if !manual {
             return self.analysis_ready(record);
         }
+        if record.live != Some(Live::Provisional) {
+            return Ok(true);
+        }
         let progress = self.promotion(record.id())?;
         Ok(!progress.as_ref().is_some_and(promotion::busy))
     }

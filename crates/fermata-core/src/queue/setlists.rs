@@ -16,6 +16,7 @@ use super::{Account, Context, Failure, Result, lock, next_retry};
 use crate::archive::{Archive, ItemId, Tab, order};
 use crate::discovery::Class;
 use crate::index::Workspace;
+use crate::promotion;
 use crate::youtube::Backoff;
 use crate::youtube::setlists::{Failed, Fetch, Stats, collect, suggests_singing};
 
@@ -239,10 +240,11 @@ pub fn sync(archive: &Archive, workspace: &mut Workspace, now: Timestamp) -> Res
         let eligible = explicit == Some(true)
             || !item.versions().is_empty()
             || discovery.as_ref().is_some_and(|d| d.class == Class::New);
-        let recorded = workspace.promotion(*id)?.map(|progress| progress.ended);
+        let progress = workspace.promotion(*id)?;
+        let recorded = progress.as_ref().map(|progress| progress.ended);
         // A capture holds checks until it is ready for analysis. A recording ended its broadcast
         // even when no listing showed that.
-        let airing = !workspace.analysis_ready(item)?
+        let airing = !promotion::ready(item, progress.as_ref())
             || (recorded.is_none() && discovery.as_ref().is_some_and(|d| d.broadcast.is_some()));
         let listed = (dates.of(item))
             .and_then(|date| order::earliest(&date))

@@ -438,6 +438,11 @@ fn detection_starts_on_the_post_live_replay_and_runs_again_on_the_vod() {
         );
     }
     let vod = add(Origin::Vod);
+    {
+        let archive = lock(&library.archive);
+        let record = &archive.catalog().items[&id].record;
+        assert!(!lock(&library.workspace).analysis_ready(record).unwrap());
+    }
     cover(vod, replay, Live::Settled);
     // Detection runs again on the VOD, once.
     assert_eq!(automatic(&library), Some((id, AudioInput::Local(vod))));

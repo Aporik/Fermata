@@ -10,7 +10,7 @@ use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use super::progress::Progress;
-use super::run::uncompared;
+use super::versions::uncompared;
 use crate::archive::{Item, ItemId, Live, Origin};
 use crate::import::Cancel;
 
@@ -40,88 +40,64 @@ pub fn busy(progress: &Progress) -> bool {
 
 /// Keeps one item from being analyzed while its promotion changes the representative. The lane
 /// takes [`Gate::analyze`] around each run and [`super::Promoter`] takes [`Gate::apply`] around
-/// a plan that may replace or discard a version. Neither holds an Archive or Workspace lock while
-/// it waits, and only the lane's check runs under the gate's own lock.
+/// a plan that may replace or discard a version, so one of them holds an item at a time. Neither
+/// holds an Archive or Workspace lock while it waits, and only the lane's check runs under the
+/// gate's own lock.
 #[derive(Debug, Default)]
 pub struct Gate {
-    held: Mutex<Held>,
-    changed: Condvar,
-}
-
-#[derive(Debug, Default)]
-struct Held {
-    analyzing: Vec<ItemId>,
-    applying: Vec<ItemId>,
+    held: Mutex<Vec<ItemId>>,
+    released: Condvar,
 }
 
 impl Gate {
-    /// Marks `item` analyzed until the guard drops, unless a promotion applies a plan to it or
-    /// `allowed` refuses. `allowed` runs under the gate, so it sees a plan written before, and
-    /// [`Gate::apply`] for a plan written after waits for the guard.
-    pub fn analyze(&self, item: ItemId, allowed: impl FnOnce() -> bool) -> Option<Analyzing<'_>> {
+    /// Holds `item` for an analysis run until the guard drops, unless a promotion applies a plan
+    /// to it or `allowed` refuses. `allowed` runs under the gate, so it sees a plan written
+    /// before, and [`Gate::apply`] for a plan written after waits for the guard.
+    pub fn analyze(&self, item: ItemId, allowed: impl FnOnce() -> bool) -> Option<Held<'_>> {
         let mut held = self.lock();
-        if held.applying.contains(&item) || !allowed() {
+        if held.contains(&item) || !allowed() {
             return None;
         }
-        held.analyzing.push(item);
-        Some(Analyzing { gate: self, item })
+        held.push(item);
+        Some(Held { gate: self, item })
     }
 
-    /// Waits until no analysis runs on `item`, then keeps the lane from starting one until the
-    /// guard drops. `None` when `cancel` fires first.
-    pub fn apply(&self, item: ItemId, cancel: &Cancel) -> Option<Applying<'_>> {
+    /// Waits until no analysis runs on `item`, then holds it for the plan until the guard drops.
+    /// `None` when `cancel` fires first.
+    pub fn apply(&self, item: ItemId, cancel: &Cancel) -> Option<Held<'_>> {
         let mut held = self.lock();
-        while held.analyzing.contains(&item) {
+        while held.contains(&item) {
             if cancel.is_cancelled() {
                 return None;
             }
-            held = (self.changed.wait_timeout(held, POLL))
+            held = (self.released.wait_timeout(held, POLL))
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
-        held.applying.push(item);
-        Some(Applying { gate: self, item })
+        held.push(item);
+        Some(Held { gate: self, item })
     }
 
-    fn lock(&self) -> MutexGuard<'_, Held> {
+    fn lock(&self) -> MutexGuard<'_, Vec<ItemId>> {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
 
-    fn release(&self, item: ItemId, side: impl FnOnce(&mut Held) -> &mut Vec<ItemId>) {
-        let mut held = self.lock();
-        let items = side(&mut held);
-        if let Some(index) = items.iter().position(|other| *other == item) {
-            items.swap_remove(index);
+/// An item that an analysis run or a plan holds. See [`Gate`].
+#[derive(Debug)]
+#[must_use = "the item is free again once this drops"]
+pub struct Held<'a> {
+    gate: &'a Gate,
+    item: ItemId,
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        let mut held = self.gate.lock();
+        if let Some(index) = held.iter().position(|other| *other == self.item) {
+            held.swap_remove(index);
         }
         drop(held);
-        self.changed.notify_all();
-    }
-}
-
-/// An analysis run on one item. See [`Gate::analyze`].
-#[derive(Debug)]
-#[must_use = "the item is free again once this drops"]
-pub struct Analyzing<'a> {
-    gate: &'a Gate,
-    item: ItemId,
-}
-
-impl Drop for Analyzing<'_> {
-    fn drop(&mut self) {
-        self.gate.release(self.item, |held| &mut held.analyzing);
-    }
-}
-
-/// A plan being applied to one item. See [`Gate::apply`].
-#[derive(Debug)]
-#[must_use = "the item is free again once this drops"]
-pub struct Applying<'a> {
-    gate: &'a Gate,
-    item: ItemId,
-}
-
-impl Drop for Applying<'_> {
-    fn drop(&mut self) {
-        self.gate.release(self.item, |held| &mut held.applying);
+        self.gate.released.notify_all();
     }
 }

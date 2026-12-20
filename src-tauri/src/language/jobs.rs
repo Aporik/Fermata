@@ -90,10 +90,15 @@ pub(crate) fn next(library: &Library, ready: impl FnOnce() -> bool) -> Option<Su
     if pending.is_empty() {
         return None;
     }
-    // Manual requests also wait until the item is ready.
-    let request = pending
-        .into_iter()
-        .find(|r| library.may_analyze(r.item, false))?;
+    // Manual requests also wait until the item is ready. A request whose item left the Archive
+    // stays until the item returns, as its claim would not spend it.
+    let request = pending.into_iter().find(|r| {
+        let archive = lock(&library.archive);
+        let entry = archive.catalog().items.get(&r.item);
+        entry.is_some_and(|entry| {
+            (lock(&library.workspace).analysis_ready(&entry.record)).unwrap_or(false)
+        })
+    })?;
     ready().then_some(request)
 }
 

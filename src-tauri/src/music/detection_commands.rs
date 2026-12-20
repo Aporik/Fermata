@@ -26,7 +26,7 @@ fn target(
             .analysis_ready(record)
             .map_err(error)?
         {
-            return Err("broadcast has not settled".into());
+            return Err("broadcast is not ready for analysis".into());
         }
         let source = record.youtube_source().ok_or("missing video")?;
         Ok(AudioInput::Remote {

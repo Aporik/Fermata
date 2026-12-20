@@ -469,31 +469,37 @@ impl Worker {
                     .analyzing
                     .analyze(item, || library.may_analyze(item, manual))
             };
-            let started = match first_ready(detection, transcript, summary) {
-                Some(Work::Transcribe(t)) => start(t.item, t.manual).map(|_analyzing| {
-                    if let Some(run) = speech::jobs::Run::claim(library, t, &stop) {
-                        run.execute(library, &*self.speech, || self.downloads.writing());
-                    }
+            // Whether a run started. A refused or stale request rests like an empty lane.
+            let ran = match first_ready(detection, transcript, summary) {
+                Some(Work::Transcribe(t)) => start(t.item, t.manual).is_some_and(|_held| {
+                    let run = speech::jobs::Run::claim(library, t, &stop);
+                    run.map(|run| run.execute(library, &*self.speech, || self.downloads.writing()))
+                        .is_some()
                 }),
                 // A summary waits for readiness even when asked for by hand.
-                Some(Work::Summarize(s)) => start(s.item, false).map(|_analyzing| {
-                    if let Some(run) = summaries::Run::claim(library, s, &stop) {
+                Some(Work::Summarize(s)) => start(s.item, false).is_some_and(|_held| {
+                    let run = summaries::Run::claim(library, s, &stop);
+                    run.map(|run| {
                         run.execute(
                             library,
                             |cancel| summaries::open(&self.summary, cancel),
                             || self.downloads.writing(),
-                        );
-                    }
+                        )
+                    })
+                    .is_some()
                 }),
-                Some(Work::Detect(item, manual)) => start(item, manual).map(|_analyzing| {
-                    if let Some((input, manual, cancel)) = jobs.take(item, &stop) {
-                        let stage = self.detect(item, &input, manual, &cancel);
-                        jobs.update(item, stage);
-                    }
+                Some(Work::Detect(item, manual)) => start(item, manual).is_some_and(|_held| {
+                    let taken = jobs.take(item, &stop);
+                    taken
+                        .map(|(input, manual, cancel)| {
+                            let stage = self.detect(item, &input, manual, &cancel);
+                            jobs.update(item, stage);
+                        })
+                        .is_some()
                 }),
-                None => None,
+                None => false,
             };
-            if started.is_none() {
+            if !ran {
                 thread::park_timeout(Duration::from_millis(200));
                 continue;
             }

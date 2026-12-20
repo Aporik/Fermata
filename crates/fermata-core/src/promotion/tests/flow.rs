@@ -1399,10 +1399,9 @@ fn a_post_live_plan_waits_for_analysis_of_its_item_then_queues_the_transcript() 
         while activity.recv().unwrap() != Activity::Applying(Stage::PostLive) {}
         assert!(fixture.progress().pending.is_some());
         assert_eq!(fixture.representative(), Origin::Recording);
-        // The lane starts nothing more on the item while its plan waits.
+        // The lane starts nothing more on the item while its plan waits, a manual run included.
         let record = fixture.record();
-        let allowed = || lock(&fixture.workspace).may_analyze(&record, true).unwrap();
-        assert!(fixture.gate.analyze(fixture.item, allowed).is_none());
+        assert!(!lock(&fixture.workspace).may_analyze(&record, true).unwrap());
         drop(analyzing);
         assert_eq!(promotion.join().unwrap(), queue::Outcome::Done);
     });
