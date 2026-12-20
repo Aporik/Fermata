@@ -24,6 +24,7 @@ switch (command) {
     writeAppNotices(root);
     break;
   case "notices:sidecars":
+    await fetchSidecars(root);
     writeSidecarNotices(root);
     break;
   case "skills":

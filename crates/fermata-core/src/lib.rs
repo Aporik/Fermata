@@ -14,7 +14,7 @@ pub mod loudness;
 pub mod monitor;
 pub mod music;
 mod pcm;
-mod process;
+pub mod process;
 pub mod promotion;
 pub mod queue;
 pub mod rules;

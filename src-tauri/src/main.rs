@@ -8,6 +8,7 @@ mod chat;
 mod clips;
 mod diagnostics;
 mod ipc;
+pub mod language;
 mod library;
 mod live;
 mod media;

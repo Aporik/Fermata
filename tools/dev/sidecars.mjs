@@ -13,6 +13,7 @@ import { copyFile, link, mkdir, mkdtemp, readdir, rename, rm, stat } from "node:
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { llama } from "./llama.mjs";
 import { devCache } from "./checkout.mjs";
 
 const github = "https://github.com";
@@ -39,6 +40,7 @@ const ffmpegLibraries = [
  */
 const pins = {
   "x86_64-pc-windows-msvc": [
+    llama,
     {
       url: `${github}/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp.exe`,
       sha256: "4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6",
@@ -92,14 +94,16 @@ export async function fetchSidecars(root, env = process.env) {
   for (const download of downloads) {
     const missing = [];
     for (const file of files(download, triple)) {
-      if (!(await exists(join(tools, file.name)))) missing.push(file);
+      const path = join(tools, file.name);
+      const hash = download.hashes?.[file.entry];
+      if (!(await exists(path)) || (hash && (await sha256(path)) !== hash)) missing.push(file);
     }
     if (missing.length) {
       const archive = join(cache, `${download.sha256}-${download.url.split("/").pop()}`);
       if (!(await exists(archive)) || (await sha256(archive)) !== download.sha256) {
         await fetchVerified(download, archive);
       }
-      await extract(archive, missing, tools);
+      await extract(archive, missing, tools, download.hashes);
     }
   }
   const binaries = join(root, "src-tauri", "binaries");
@@ -107,6 +111,7 @@ export async function fetchSidecars(root, env = process.env) {
   const placed = new Set();
   for (const download of downloads) {
     for (const file of files(download, triple)) {
+      if (!file.bundled) continue;
       await place(join(tools, file.name), join(binaries, file.bundled));
       placed.add(file.bundled);
     }
@@ -131,7 +136,8 @@ function files(download, triple) {
     const name = entry.split("/").pop();
     return { entry, name, bundled: name };
   });
-  return [...programs, ...libraries];
+  const notices = (download.notices ?? []).map((entry) => ({ entry, name: entry }));
+  return [...programs, ...libraries, ...notices];
 }
 
 async function fetchVerified({ url, sha256: expected }, file) {
@@ -152,7 +158,7 @@ async function fetchVerified({ url, sha256: expected }, file) {
 }
 
 /** Writes each file under its tools-folder name, through a temporary folder beside the tools. */
-async function extract(archive, files, tools) {
+async function extract(archive, files, tools, hashes) {
   const scratch = await mkdtemp(join(tools, "..", ".extract-"));
   try {
     const entries = files.flatMap(({ entry }) => (entry ? [entry] : []));
@@ -166,6 +172,9 @@ async function extract(archive, files, tools) {
     for (const { entry, name } of files) {
       const staged = join(scratch, name + ".new");
       await copyFile(entry ? join(scratch, entry) : archive, staged);
+      if (hashes && (await sha256(staged)) !== hashes[entry]) {
+        throw new Error(`Unexpected SHA-256 for ${name}`);
+      }
       await rename(staged, join(tools, name));
     }
   } finally {

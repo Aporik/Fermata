@@ -23,7 +23,13 @@
       "licenses/*": "licenses/",
       "binaries/*.dll": ""
     },
-    "externalBin": ["binaries/yt-dlp", "binaries/deno", "binaries/ffmpeg", "binaries/ffprobe"],
+    "externalBin": [
+      "binaries/yt-dlp",
+      "binaries/deno",
+      "binaries/ffmpeg",
+      "binaries/ffprobe",
+      "binaries/llama-server"
+    ],
     "windows": {
       "webviewInstallMode": { "type": "embedBootstrapper" }
     }
