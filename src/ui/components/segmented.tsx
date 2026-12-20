@@ -46,10 +46,10 @@ export function Segmented<T extends string>(props: {
 export function GlassTabs(props: { label: string; tabs: Option<string>[] }) {
   return (
     <TabsList class={styles.glass} aria-label={props.label}>
-      <For each={props.tabs}>
+      <For each={props.tabs} keyed={(tab) => tab.value}>
         {(tab) => (
-          <TabsTab class={styles.item} value={tab.value}>
-            {tab.label}
+          <TabsTab class={styles.item} value={tab().value}>
+            {tab().label}
           </TabsTab>
         )}
       </For>

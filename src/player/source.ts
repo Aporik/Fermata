@@ -6,6 +6,7 @@ import type {
   Exported,
   ItemId,
   Playable,
+  SummaryView,
   VersionId,
 } from "../desktop/bindings";
 import type { ChatSource } from "./chat/source";
@@ -20,6 +21,7 @@ export interface PlayerSource {
   chat: ChatSource;
   setlists: SetlistSource;
   transcripts: TranscriptSource;
+  summary(item: ItemId): Promise<SummaryView>;
   /** Opens the item's representative version in the default player. */
   open(item: ItemId): Promise<void>;
   /** Keeps where playback of the item is, in its clock. */

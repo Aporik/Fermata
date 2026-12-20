@@ -1,4 +1,4 @@
-import type { ItemId, TranscriptOption } from "../../desktop/bindings";
+import type { ItemId, SummaryClaim, SummaryView, TranscriptOption } from "../../desktop/bindings";
 import type { Edit, Row, TranscriptSource, View } from "./source";
 
 /** Made-up speech of a chat stream, with a song the run skipped. */
@@ -107,7 +107,9 @@ function generatedRows(state: State, hidden: boolean): Row[] {
 }
 
 /** A transcript in memory: item `0` with a run and captions, item `1` with nothing yet. */
-export function transcriptFixture(): TranscriptSource {
+export function transcriptFixture(): TranscriptSource & {
+  summary(item: ItemId): Promise<SummaryView>;
+} {
   const states = new Map<ItemId, State>();
   const state = (item: ItemId) => {
     let found = states.get(item);
@@ -120,7 +122,8 @@ export function transcriptFixture(): TranscriptSource {
 
   function view(item: ItemId, shown: string | null, online: boolean): View {
     const found = state(item);
-    if (item !== "0") return { revision: 0, sources: [], shown: null, generated: false, rows: [] };
+    if (item !== "0" && item !== "5")
+      return { revision: 0, sources: [], shown: null, generated: false, rows: [] };
     const listed = online ? sources.slice(1) : sources;
     const key =
       listed.find((source) => source.key === shown)?.key ??
@@ -186,7 +189,30 @@ export function transcriptFixture(): TranscriptSource {
     return true;
   }
 
+  function claim(text: string, from: number, to: number, playable = true): SummaryClaim {
+    const rows = speech.slice(from, to).map(([start, , line]) => ({ start, text: line }));
+    const start = rows[0].start;
+    return { text, start, rows, seek: playable ? { version: null, start } : null };
+  }
+
   return {
+    summary: async (item) => {
+      const found = state(item);
+      return {
+        playable: item === "0" || item === "5",
+        stale: found.edits.size > 0 || found.added.length > 0,
+        claims:
+          item === "0"
+            ? [
+                claim("시청자에게 소리가 잘 들리는지 물었다.", 0, 1),
+                claim("최근 카페에서 먹은 치즈케이크가 맛있어 다시 가고 싶다고 했다.", 2, 4),
+                claim("노래를 마치고 조금 긴장했다고 말했다.", 5, 6, false),
+                claim("다음 방송은 금요일 저녁으로 예정했다.", 6, 8),
+                claim("시청자에게 댓글로 케이크를 추천해 달라고 했다.", 8, 9),
+              ]
+            : [],
+      };
+    },
     view: async (item, clock, shown) => view(item, shown, clock.on === "remote"),
     edit: async (item, revision, edit, clock, shown) => {
       if (revision !== state(item).revision || !apply(item, edit))

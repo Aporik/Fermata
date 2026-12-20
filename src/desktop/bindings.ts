@@ -103,6 +103,7 @@ export const commands = {
 	 *  watch page lacks it.
 	 */
 	placeClip: (item: ItemId, clip: ClipId) => __TAURI_INVOKE<ClipPlace>("place_clip", { item, clip }),
+	itemSummary: (item: ItemId) => __TAURI_INVOKE<SummaryView>("item_summary", { item }),
 	summarize: (item: ItemId, regenerate: boolean) => __TAURI_INVOKE<null>("summarize", { item, regenerate }),
 	summaryJobs: () => __TAURI_INVOKE<SummaryJob[]>("summary_jobs"),
 	cancelSummary: (item: ItemId) => __TAURI_INVOKE<null>("cancel_summary", { item }),
@@ -680,6 +681,20 @@ export type ChoiceDto = {
 	image: string | null,
 	/**  As served to a signed-in account, such as `22%`. */
 	percentage: string | null,
+};
+
+/**
+ *  Where a citation plays. `version` is null on the item's bar, in the bar's seconds, else it
+ *  names a version that plays alone in its own seconds.
+ */
+export type CitationSeek = {
+	version: VersionId | null,
+	start: number | null,
+};
+
+export type CitedRow = {
+	start: number | null,
+	text: string,
 };
 
 /**  A named range of an item, which is a record and never a media file. */
@@ -1718,6 +1733,13 @@ export type Start =
 /**  Seconds on the player's clock. */
 { kind: "at"; seconds: number | null };
 
+export type SummaryClaim = {
+	text: string,
+	start: number | null,
+	rows: CitedRow[],
+	seek: CitationSeek | null,
+};
+
 export type SummaryJob = {
 	item: ItemId,
 	title: string,
@@ -1726,6 +1748,12 @@ export type SummaryJob = {
 };
 
 export type SummaryStage = { state: "queued" } | { state: "model"; retrying: boolean; percent: number | null } | { state: "preparing" } | { state: "running"; chunks: number } | { state: "merging" } | { state: "done"; claims: number } | { state: "failed" } | { state: "cancelled" };
+
+export type SummaryView = {
+	playable: boolean,
+	stale: boolean,
+	claims: SummaryClaim[],
+};
 
 /**  The channel that receives a group. */
 export type Target = { kind: "existing"; channel: ChannelId } | 

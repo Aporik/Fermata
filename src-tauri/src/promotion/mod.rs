@@ -10,8 +10,10 @@ use specta::Type;
 use tauri::State;
 
 use crate::media::{Library, Opened, blocking, lock};
-pub use timeline::ProgramDto;
 use timeline::{BarDto, Versions};
+pub use timeline::{PieceDto, ProgramDto};
+#[cfg(test)]
+pub use timeline::{SoundDto, SourceDto};
 
 /// How a version was made, as the Archive names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]

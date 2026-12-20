@@ -264,7 +264,12 @@ function GenerationJobs<T extends TranscriptJob | SummaryJob>(props: {
                 }
               >
                 <Match when={job().stage.state === "done"}>
-                  <Button size="sm" onClick={() => (location.hash = `play/${job().item}`)}>
+                  <Button
+                    size="sm"
+                    onClick={() =>
+                      (location.hash = `play/${job().item}${"regenerate" in job() ? "/summary" : ""}`)
+                    }
+                  >
                     결과 보기
                   </Button>
                 </Match>

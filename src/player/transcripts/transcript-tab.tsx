@@ -294,6 +294,8 @@ export function TranscriptTab(props: {
             when={!finding()}
             fallback={
               <Finder
+                id="transcript-query"
+                label="스크립트에서 찾기"
                 query={query()}
                 count={foundKeys().length}
                 step={shownStep()}
@@ -399,11 +401,16 @@ function Line(props: {
         disabled={startAt(props.row) === undefined}
         onClick={() => props.onSeek()}
       >
-        <span class={styles.time}>{formatClock(shownTime(props.row))}</span>
-        <Show when={!skipped()} fallback={<SkippedText />}>
-          <span class={styles.text}>
-            <Marked text={props.row.text} marks={props.marks} />
-          </span>
+        <Show
+          when={!skipped()}
+          fallback={
+            <>
+              <span class={styles.time}>{formatClock(shownTime(props.row))}</span>
+              <SkippedText />
+            </>
+          }
+        >
+          <TimedText start={shownTime(props.row)} text={props.row.text} marks={props.marks} />
         </Show>
         <Show when={props.current}>
           <span class={styles.bars} data-playing={props.playing ? "" : undefined}>
@@ -423,6 +430,24 @@ function SkippedText() {
       <Icon name="music" size={14} />
       노래
     </span>
+  );
+}
+
+export function TimedText(props: {
+  start: number | null;
+  text: string;
+  marks?: Range[];
+  unavailable?: boolean;
+}) {
+  return (
+    <>
+      <span class={styles.time} data-unavailable={props.unavailable ? "" : undefined}>
+        {props.start === null ? "" : formatClock(props.start)}
+      </span>
+      <span class={styles.text}>
+        <Marked text={props.text} marks={props.marks} />
+      </span>
+    </>
   );
 }
 
@@ -596,7 +621,9 @@ function AddBar(props: {
 }
 
 /** Finds text in the shown source and steps between the rows that hold it. */
-function Finder(props: {
+export function Finder(props: {
+  id: string;
+  label: string;
   query: string;
   count: number;
   step: number;
@@ -607,7 +634,7 @@ function Finder(props: {
   let back = false;
   return (
     <div
-      id="transcript-query"
+      id={props.id}
       class={styles.find}
       ref={(element: HTMLElement) => {
         // Seen before the field submits, so Shift+Enter steps back.
@@ -622,7 +649,7 @@ function Finder(props: {
       }}
     >
       <SearchField
-        label="스크립트에서 찾기"
+        label={props.label}
         placeholder="찾기"
         value={props.query}
         onInput={props.onQuery}

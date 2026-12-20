@@ -129,6 +129,7 @@ function summary(channel: ChannelDetail): ChannelSummary {
   };
 }
 function fixture(mode: "inline" | "scanning" | "empty") {
+  const transcripts = transcriptFixture();
   const primary: ChannelDetail = {
     id: "studio",
     name: "달빛 작업실",
@@ -284,7 +285,8 @@ function fixture(mode: "inline" | "scanning" | "empty") {
         lines: async () => ({ ...chatWindow, from: chatWindow.to, messages: [] }),
       },
       setlists: setlistFixture(),
-      transcripts: transcriptFixture(),
+      transcripts,
+      summary: (item) => transcripts.summary(item),
       open: async () => {},
       savePosition: async () => {},
       gain: async () => 1,

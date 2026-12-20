@@ -39,6 +39,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             user::save_item_clip,
             user::delete_item_clip,
             clips::place_clip,
+            language::commands::item_summary,
             language::commands::summarize,
             language::commands::summary_jobs,
             language::commands::cancel_summary,

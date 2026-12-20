@@ -13,7 +13,8 @@ import {
 
 /** The transcript of one item, and the edits the panel makes to it. */
 export interface Transcript {
-  view: () => View | undefined;
+  /** Undefined until the first read finishes, null if the transcript could not be read. */
+  view: () => View | null | undefined;
   /** The tab shows: an item with saved media, or captions online. */
   visible: () => boolean;
   /** The shown source is Fermata's transcript on the item's clock, which the person edits. */
@@ -36,7 +37,7 @@ export function createTranscript(options: {
   /** A source to show in place of the person's choice until they choose one, never saved. */
   pick: () => string | undefined;
 }): Transcript {
-  const [view, setView] = createSignal<View>();
+  const [view, setView] = createSignal<View | null>();
   const [editing, setEditing] = createSignal(false);
   /** The source shown in place of the person's choice, which the page never saves. */
   let picked: string | null = null;
@@ -57,7 +58,7 @@ export function createTranscript(options: {
       const found = await options.source.view(item, clock, picked);
       if (asked === generation) show(found);
     } catch {
-      // Keeps what the tab showed, or no tab.
+      if (asked === generation && !latest) setView(null);
     }
   }
 

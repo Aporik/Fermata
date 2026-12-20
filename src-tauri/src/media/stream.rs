@@ -151,7 +151,7 @@ fn playable(library: &Library, item: ItemId) -> Result<Playable, String> {
 
 /// Whether the in-app player can seek a version's file, checked once per run. A file that
 /// cannot be checked, as while ffprobe is missing or the Archive is away, is tried in the app.
-fn seekable(library: &Library, version: VersionId, file: &Path) -> bool {
+pub(crate) fn seekable(library: &Library, version: VersionId, file: &Path) -> bool {
     if let Some(&known) = lock(&library.seekable).get(&version) {
         return known;
     }

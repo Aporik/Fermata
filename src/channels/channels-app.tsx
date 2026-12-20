@@ -79,7 +79,14 @@ type Route =
   | { kind: "downloads" }
   | { kind: "settings" }
   | { kind: "account" }
-  | { kind: "play"; item: ItemId; start?: number; online: boolean; transcript?: string }
+  | {
+      kind: "play";
+      item: ItemId;
+      start?: number;
+      online: boolean;
+      transcript?: string;
+      summary: boolean;
+    }
   | { kind: "listen" }
   | { kind: "multiview" };
 function routeFromHash(initial?: ChannelId): Route {
@@ -105,7 +112,7 @@ function routeFromHash(initial?: ChannelId): Route {
   if (hash === "#multiview") return { kind: "multiview" };
   if (hash === "#listen") return { kind: "listen" };
   const play = hash.match(
-    /^#play\/([\w-]+)(\/online)?(?:@(\d+(?:\.\d+)?))?(?:\/transcript\/([^/]+))?$/,
+    /^#play\/([\w-]+)(\/online)?(?:@(\d+(?:\.\d+)?))?(?:\/transcript\/([^/]+)|(\/summary))?$/,
   );
   if (play?.[1])
     return {
@@ -114,6 +121,7 @@ function routeFromHash(initial?: ChannelId): Route {
       online: play[2] !== undefined,
       start: play[3] === undefined ? undefined : Number(play[3]),
       transcript: play[4] === undefined ? undefined : decodeURIComponent(play[4]),
+      summary: play[5] !== undefined,
     };
   const id = hash ? hash.match(/^#channel\/([\w-]+)$/)?.[1] : initial;
   return id ? { kind: "channel", id } : { kind: "channels" };
@@ -190,6 +198,10 @@ export function ChannelsApp(props: {
   const playTranscript = createMemo(() => {
     const page = route();
     return page.kind === "play" ? page.transcript : undefined;
+  });
+  const playSummary = createMemo(() => {
+    const page = route();
+    return page.kind === "play" && page.summary;
   });
   const songSearch = createMemo(() => {
     const page = route();
@@ -466,6 +478,7 @@ export function ChannelsApp(props: {
               start={playStart()}
               online={playOnline()}
               transcript={playTranscript()}
+              summary={playSummary()}
               source={props.channels.player}
               organizer={organizer}
             />
