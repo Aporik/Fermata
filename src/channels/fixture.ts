@@ -6,6 +6,7 @@ import type {
   ChannelItemView,
   ChannelSummary,
   FeedItem,
+  ProgramDto,
   Published,
   ScanEventDto,
   SourceId,
@@ -58,6 +59,23 @@ chatMessages.splice(4, 0, {
   runs: [{ kind: "text", text: "겨울마다 이 방송이 생각나요" }],
   kind: { kind: "paid", amount: "₩10,000" },
 });
+/** A past stream whose recording started 12:31 in, missed a minute, and ended before the stream. */
+const gapped: ProgramDto = {
+  length: 3805,
+  pieces: [
+    [751, 2000, 0],
+    [2060, 3700, 1249],
+  ].map(([start, end, at]) => ({
+    start,
+    end,
+    version: "preview",
+    at,
+    sound: null,
+    source: "recording",
+    broadcast: start,
+  })),
+};
+
 const chatWindow: ChatWindow = {
   index: 0,
   total: chatLines.length,
@@ -252,7 +270,7 @@ function fixture(mode: "inline" | "scanning" | "empty") {
           channel: channel ? { id: channel.id, name: channel.name } : null,
           published: found?.published ?? null,
           description: item === "0" || item === "5" ? description : null,
-          program: null,
+          program: item === "5" ? gapped : null,
           resume: null,
           youtube: null,
           duration: null,
