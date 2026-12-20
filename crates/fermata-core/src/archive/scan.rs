@@ -322,6 +322,8 @@ fn read_items(root: &Path, folders: &[&str], readers: usize) -> Vec<ReadItem> {
             sidecars.user = sidecars.read(root, folder, record.id(), names);
             sidecars.sources = sidecars.read(root, folder, record.id(), names);
             sidecars.setlist = sidecars.read(root, folder, record.id(), names);
+            // A summary loads on demand. Reading it here only reports an unreadable one.
+            sidecars.read::<super::summary::Summary>(root, folder, record.id(), names);
             sidecars.transcript =
                 match transcript::read_both(&root.join(folder), &record, Some(names)) {
                     Ok(found) => found.map(|(stamp, _, _)| stamp),
