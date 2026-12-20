@@ -9,7 +9,6 @@ const parts: Record<PartDto, string> = {
   video: "영상",
   audio: "오디오",
   captions: "자막",
-  chat: "채팅",
 };
 
 const failures: Record<FailureReason, string> = {
@@ -96,8 +95,8 @@ export function describe(status: DownloadStatusDto): string {
       return "파일 처리 중";
     case "publishing":
       return "Archive에 저장 중";
-    case "mediaSaved":
-      return "영상 저장됨, 채팅 준비 중";
+    case "chat":
+      return "채팅 저장 중";
     case "done":
       return "저장됨";
     case "cancelled":

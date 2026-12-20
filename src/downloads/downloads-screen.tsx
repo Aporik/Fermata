@@ -11,7 +11,7 @@ import {
   useContext,
 } from "solid-js";
 import { toast } from "@ui-sdk/solid/toast";
-import type { SingingJob, SummaryJob, TranscriptJob } from "../desktop/bindings";
+import type { DownloadStatusDto, SingingJob, SummaryJob, TranscriptJob } from "../desktop/bindings";
 import type { OrganizeSource } from "../organize/source";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
@@ -27,6 +27,17 @@ import { Singing } from "./singing";
 import type { DownloadsSource } from "./source";
 import { generationProgress, transcribe } from "./transcripts";
 import styles from "./singing.module.css";
+
+/** How far a chat replay has read through the broadcast, such as `채팅 42:10 / 1:13:56`. */
+function chatProgress(status: DownloadStatusDto) {
+  if (status.state !== "chat") return undefined;
+  const { reached, length } = status;
+  if (length === null) return { label: "채팅 " + formatClock(reached), value: null };
+  return {
+    label: `채팅 ${formatClock(reached)} / ${formatClock(length)}`,
+    value: length > 0 ? Math.min(100, Math.floor((reached * 100) / length)) : null,
+  };
+}
 
 function progress(job: SingingJob) {
   const stage = job.stage;
@@ -82,6 +93,10 @@ export function DownloadsScreen(props: {
   const transcripts = createMemo(() => props.source.transcriptJobs());
   const saves = createMemo(() => {
     const items = props.downloads.items();
+    return items.length ? props.organize.items(items) : [];
+  });
+  const chats = createMemo(() => {
+    const items = props.downloads.chatItems();
     return items.length ? props.organize.items(items) : [];
   });
   onSettled(() => {
@@ -141,7 +156,8 @@ export function DownloadsScreen(props: {
                 hasSinging() ||
                 transcripts().length ||
                 summaries().length ||
-                saves().length
+                saves().length ||
+                chats().length
               }
               fallback={
                 <Empty icon="download" title="진행 중인 작업이 없어요">
@@ -165,6 +181,35 @@ export function DownloadsScreen(props: {
                               <Button
                                 disabled={status().state === "publishing"}
                                 onClick={() => props.downloads.cancel(item.id)}
+                              >
+                                취소
+                              </Button>
+                            </Show>
+                          </div>
+                        )}
+                      </Show>
+                    )}
+                  </For>
+                </section>
+              </Show>
+              <Show when={chats().length}>
+                <section class={styles.content}>
+                  <SectionHead>채팅 저장</SectionHead>
+                  <For each={chats()}>
+                    {(item) => (
+                      <Show when={props.downloads.chat(item.id)}>
+                        {(status) => (
+                          <div class={styles.job}>
+                            <div class={styles.info}>
+                              <strong>{item.title}</strong>
+                              <Show when={chatProgress(status())} fallback={describe(status())}>
+                                {(reading) => <Progress {...reading()} />}
+                              </Show>
+                            </div>
+                            <Show when={status().state !== "failed"}>
+                              <Button
+                                disabled={status().state === "publishing"}
+                                onClick={() => props.downloads.cancelChat(item.id)}
                               >
                                 취소
                               </Button>

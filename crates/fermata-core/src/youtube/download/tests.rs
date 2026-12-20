@@ -208,7 +208,11 @@ impl Fixture {
             .unwrap();
         let fake = dir.path().join("fake-yt-dlp.js");
         fs::write(&fake, FAKE).unwrap();
-        let mut downloader = Downloader::in_folder(&crate::test_tools(), &dir.path().join("temp"));
+        let mut downloader = Downloader::in_folder(
+            &crate::test_tools(),
+            &dir.path().join("temp"),
+            &dir.path().join("chat"),
+        );
         downloader.programs.as_mut().unwrap().fake = Some(fake);
         Self {
             downloader,
@@ -268,6 +272,33 @@ impl Fixture {
             .join(&archive.catalog().items[&self.item].folder)
     }
 
+    /// Runs a chat job, reporting each state to `report`.
+    fn save_chat(&self, cancel: &Cancel, report: impl FnMut(&Status)) -> Status {
+        self.downloader.run(
+            &self.archive,
+            &self.workspace,
+            &SignedOut,
+            self.item,
+            Job::Chat,
+            cancel,
+            report,
+        )
+    }
+
+    /// The files that chat fetches keep outside the Archive, sorted.
+    fn spool(&self) -> Vec<String> {
+        let mut files: Vec<_> = fs::read_dir(self.dir.path().join("chat")).map_or_else(
+            |_| Vec::new(),
+            |entries| {
+                entries
+                    .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                    .collect()
+            },
+        );
+        files.sort();
+        files
+    }
+
     /// Everything a save left in `staging`.
     fn staging(&self) -> Vec<String> {
         let staging = lock(&self.archive).root().join("staging");
@@ -312,7 +343,7 @@ fn a_save_adds_a_version_its_download_and_new_sidecars() {
             "{:?}",
             Status::Done {
                 item: fixture.item,
-                missed: None
+                saved: Saved::default(),
             }
         )),
         "{states:?}"
@@ -590,7 +621,9 @@ fn the_version_is_what_yt_dlp_prints() {
 #[test]
 fn one_item_saves_once_at_a_time() {
     let fixture = Fixture::new();
-    let _claim = fixture.downloader.claim(fixture.item).unwrap();
+    let _claim = (fixture.downloader)
+        .claim(&fixture.downloader.active, fixture.item)
+        .unwrap();
     let status = fixture.downloader.run(
         &fixture.archive,
         &fixture.workspace,
@@ -635,7 +668,7 @@ fn fetched(item: &Item) -> Vec<(String, ChatView)> {
 }
 
 #[test]
-fn a_broadcast_saves_its_full_chat_after_the_media() {
+fn a_broadcast_save_ends_with_its_media_and_leaves_chat_to_its_own_job() {
     let mut fixture = Fixture::new();
     let fake = fixture.chat(public_replay());
     let states = fixture.save(
@@ -643,24 +676,32 @@ fn a_broadcast_saves_its_full_chat_after_the_media() {
         fixture.media(Quality::Best),
         &Cancel::default(),
     );
-    let saved = states
-        .iter()
-        .position(|state| state.starts_with("MediaSaved"));
-    let chat = states
-        .iter()
-        .position(|state| state.starts_with("Downloading { part: Chat"));
-    assert!(saved.is_some() && saved < chat, "{states:?}");
-    assert!(states.last().unwrap().starts_with("Done"), "{states:?}");
-
+    let done = format!(
+        "{:?}",
+        Status::Done {
+            item: fixture.item,
+            saved: Saved {
+                missed: None,
+                chat: true,
+            },
+        }
+    );
+    assert_eq!(states.last(), Some(&done), "{states:?}");
+    assert!(fake.sent().is_empty(), "the save fetches no chat");
     let item = fixture.record();
     assert_eq!(item.versions().len(), 1);
     // info.json's `release_timestamp` gives the broadcast's actual start.
     assert_eq!(item.started(), Timestamp::from_second(1_700_000_600).ok());
+    // yt-dlp's Top chat is never asked for.
+    assert!(fetched(&item).is_empty());
+
+    let states = fixture.save("unused", Job::Chat, &Cancel::default());
+    assert!(states.last().unwrap().starts_with("Done"), "{states:?}");
+    let item = fixture.record();
     assert_eq!(
         kinds(&item).last(),
         Some(&("live_chat.json".to_owned(), AttachmentKind::LiveChat))
     );
-    // yt-dlp's Top chat is never asked for, so the only chat file is Fermata's.
     assert_eq!(
         fetched(&item),
         [("live_chat.json".to_owned(), ChatView::Full)]
@@ -673,67 +714,389 @@ fn a_broadcast_saves_its_full_chat_after_the_media() {
         lines[1]["replayChatItemAction"]["actions"][0]["markChatItemAsDeletedAction"].is_object()
     );
     assert_eq!(fixture.staging(), Vec::<String>::new());
+    assert_eq!(fixture.spool(), Vec::<String>::new());
     assert_eq!(fake.sent().len(), 5);
 
-    // A video that never had chat makes no chat request.
+    // A video that never had chat lists none.
     let mut fixture = Fixture::new();
-    let fake = fixture.chat(public_replay());
     let states = fixture.save("save", fixture.media(Quality::Best), &Cancel::default());
-    assert!(
-        !states.iter().any(|state| state.starts_with("MediaSaved")),
-        "{states:?}"
-    );
-    assert!(fake.sent().is_empty());
+    assert!(states.last().unwrap().contains("chat: false"), "{states:?}");
     assert_eq!(fixture.record().started(), None);
 }
 
 #[test]
-fn a_failed_chat_keeps_the_saved_media() {
+fn a_broadcast_is_due_for_transcription_once_its_media_is_saved() {
     let mut fixture = Fixture::new();
-    fixture.chat(public_replay().status("full-2", 400));
-    let mut last = None;
-    fixture.downloader.url = Some("broadcast".to_owned());
+    {
+        let workspace = &mut lock(&fixture.workspace);
+        workspace.set_automation(true).unwrap();
+        workspace.set_automatic_transcription(true).unwrap();
+    }
+    fixture.chat(public_replay());
+    let states = fixture.save(
+        "broadcast",
+        fixture.media(Quality::Best),
+        &Cancel::default(),
+    );
+    assert!(states.last().unwrap().contains("chat: true"), "{states:?}");
+    // Before any chat request, the transcript waits on the analysis lane.
+    let pending = lock(&fixture.workspace).pending_transcripts().unwrap();
+    assert_eq!(
+        pending
+            .iter()
+            .map(|request| request.item)
+            .collect::<Vec<_>>(),
+        [fixture.item]
+    );
+    assert!(fetched(&fixture.record()).is_empty());
+}
+
+#[test]
+fn chat_progress_reports_the_position_against_the_items_length() {
+    let mut fixture = Fixture::new();
+    fixture.chat(public_replay());
+    fixture.save("save", fixture.media(Quality::Best), &Cancel::default());
+    let mut pages = Vec::new();
     fixture.downloader.run(
         &fixture.archive,
         &fixture.workspace,
         &SignedOut,
         fixture.item,
+        Job::Chat,
+        &Cancel::default(),
+        |status| {
+            if let Status::Chat(ChatStep::Page { summary, duration }) = status {
+                pages.push((summary.reached_ms, *duration));
+            }
+        },
+    );
+    assert_eq!(
+        pages,
+        [(1500, Some(30)), (2500, Some(30)), (2500, Some(30))]
+    );
+}
+
+#[test]
+fn a_failed_chat_keeps_the_saved_media_and_starts_over_next_time() {
+    let mut fixture = Fixture::new();
+    fixture.chat(public_replay().status("full-2", 400));
+    fixture.save(
+        "broadcast",
         fixture.media(Quality::Best),
         &Cancel::default(),
-        |status| last = Some(format!("{status:?}")),
     );
-    let last = last.unwrap();
-    assert!(last.contains("Chat { failure: Rejected"), "{last}");
+    let status = fixture.save_chat(&Cancel::default(), |_| {});
+    assert!(
+        matches!(
+            status,
+            Status::Failed(DownloadError::Chat {
+                failure: chat::Failure::Rejected,
+                ..
+            })
+        ),
+        "{status:?}"
+    );
     let item = fixture.record();
     assert_eq!(item.versions().len(), 1);
     assert!(fetched(&item).is_empty());
     assert_eq!(fixture.staging(), Vec::<String>::new());
+    // A token YouTube refused cannot lead on, so nothing is kept to resume.
+    assert_eq!(fixture.spool(), Vec::<String>::new());
 }
 
 #[test]
-fn cancelling_the_chat_keeps_the_saved_media() {
+fn cancelling_the_chat_keeps_the_saved_media_and_its_progress() {
     let mut fixture = Fixture::new();
     fixture.chat(public_replay());
-    fixture.downloader.url = Some("broadcast".to_owned());
-    let cancel = Cancel::default();
-    let status = fixture.downloader.run(
-        &fixture.archive,
-        &fixture.workspace,
-        &SignedOut,
-        fixture.item,
+    fixture.save(
+        "broadcast",
         fixture.media(Quality::Best),
-        &cancel,
-        |status| {
-            if matches!(status, Status::MediaSaved { .. }) {
-                cancel.cancel();
-            }
-        },
+        &Cancel::default(),
     );
+    let cancel = Cancel::default();
+    let status = fixture.save_chat(&cancel, |status| {
+        if matches!(status, Status::Chat(ChatStep::Page { .. })) {
+            cancel.cancel();
+        }
+    });
     assert!(matches!(status, Status::Cancelled), "{status:?}");
     let item = fixture.record();
     assert_eq!(item.versions().len(), 1);
     assert!(fetched(&item).is_empty());
     assert_eq!(fixture.staging(), Vec::<String>::new());
+    let id = fixture.item;
+    assert_eq!(
+        fixture.spool(),
+        [format!("{id}.json"), format!("{id}.jsonl")]
+    );
+
+    // A chat job that ends for good drops what it kept.
+    fixture.downloader.discard_chat(fixture.item);
+    assert_eq!(fixture.spool(), Vec::<String>::new());
+}
+
+/// What one uninterrupted fetch of [`public_replay`] saves.
+fn uninterrupted() -> Vec<u8> {
+    let mut fixture = Fixture::new();
+    fixture.chat(public_replay());
+    let status = fixture.save_chat(&Cancel::default(), |_| {});
+    assert!(matches!(status, Status::Done { .. }), "{status:?}");
+    fs::read(fixture.item_dir().join("live_chat.json")).unwrap()
+}
+
+#[test]
+fn a_resumed_fetch_saves_the_same_bytes_as_one_that_never_stopped() {
+    let whole = uninterrupted();
+    for stop_after in 1..=2 {
+        let mut fixture = Fixture::new();
+        let fake = fixture.chat(public_replay());
+        let cancel = Cancel::default();
+        let mut pages = 0;
+        let status = fixture.save_chat(&cancel, |status| {
+            if matches!(status, Status::Chat(ChatStep::Page { .. })) {
+                pages += 1;
+                if pages == stop_after {
+                    cancel.cancel();
+                }
+            }
+        });
+        assert!(matches!(status, Status::Cancelled), "{status:?}");
+        // A crash can leave lines past the checkpoint, which the next fetch drops.
+        let id = fixture.item;
+        let mut lines = fs::OpenOptions::new()
+            .append(true)
+            .open(fixture.dir.path().join(format!("chat/{id}.jsonl")))
+            .unwrap();
+        io::Write::write_all(&mut lines, b"{\"partial\":").unwrap();
+        drop(lines);
+
+        let sent = fake.sent().len();
+        let mut steps = Vec::new();
+        let status = fixture.save_chat(&Cancel::default(), |status| {
+            if let Status::Chat(step) = status {
+                steps.push(*step);
+            }
+        });
+        assert!(matches!(status, Status::Done { .. }), "{status:?}");
+        let resumed = match steps.first() {
+            Some(ChatStep::Began {
+                resumed: Some(resumed),
+                signed_in: false,
+            }) => *resumed,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(resumed.pages, u32::try_from(stop_after).unwrap());
+        // No watch page, no view menu, only the pages after the checkpoint.
+        let again: Vec<_> = fake.sent()[sent..].to_vec();
+        assert!(
+            again
+                .iter()
+                .all(|request| matches!(request, chat::Request::Replay { .. })),
+            "{again:?}"
+        );
+        assert_eq!(again.len(), 3 - stop_after);
+        assert_eq!(
+            fs::read(fixture.item_dir().join("live_chat.json")).unwrap(),
+            whole,
+            "stopped after page {stop_after}"
+        );
+        assert_eq!(fixture.spool(), Vec::<String>::new());
+    }
+}
+
+#[test]
+fn a_stale_checkpoint_starts_over_from_the_watch_page() {
+    let whole = uninterrupted();
+    // The first page's next token is refused once when the fetch resumes from it, or a later
+    // one is, which is a failure of its own that a retry starts over.
+    for (fake, stale) in [
+        (public_replay().flaky("full-2", &[403]), true),
+        (public_replay().flaky("full-3", &[400]), false),
+    ] {
+        let mut fixture = Fixture::new();
+        let fake = fixture.chat(fake);
+        let cancel = Cancel::default();
+        let status = fixture.save_chat(&cancel, |status| {
+            if matches!(status, Status::Chat(ChatStep::Page { .. })) {
+                cancel.cancel();
+            }
+        });
+        assert!(matches!(status, Status::Cancelled), "{status:?}");
+        let sent = fake.sent().len();
+        let mut steps = Vec::new();
+        let status = fixture.save_chat(&Cancel::default(), |status| {
+            if let Status::Chat(step) = status {
+                steps.push(*step);
+            }
+        });
+        let restarted = steps
+            .iter()
+            .any(|step| matches!(step, ChatStep::Restarted { dropped } if dropped.pages == 1));
+        assert_eq!(restarted, stale, "{steps:?}");
+        if stale {
+            assert!(matches!(status, Status::Done { .. }), "{status:?}");
+            assert!(
+                matches!(fake.sent()[sent + 1], chat::Request::Watch { .. }),
+                "{:?}",
+                fake.sent()
+            );
+            assert_eq!(
+                fs::read(fixture.item_dir().join("live_chat.json")).unwrap(),
+                whole
+            );
+        } else {
+            assert!(
+                matches!(
+                    status,
+                    Status::Failed(DownloadError::Chat {
+                        failure: chat::Failure::Rejected,
+                        ..
+                    })
+                ),
+                "{status:?}"
+            );
+            assert!(fetched(&fixture.record()).is_empty());
+        }
+        assert_eq!(fixture.spool(), Vec::<String>::new());
+    }
+}
+
+#[test]
+fn a_kept_fetch_continues_only_for_the_same_video_and_context() {
+    let mut fixture = Fixture::new();
+    let Contexts {
+        anonymous, signed, ..
+    } = fixture.chat_as(public_replay(), public_replay());
+    let cancel = Cancel::default();
+    let status = fixture.save_chat(&cancel, |status| {
+        if matches!(status, Status::Chat(ChatStep::Page { .. })) {
+            cancel.cancel();
+        }
+    });
+    assert!(matches!(status, Status::Cancelled), "{status:?}");
+    assert_eq!(anonymous.sent().len(), 3);
+    // The same item fetched signed in starts from the watch page.
+    let account = FakeAccount {
+        starts_signed_in: true,
+        ..FakeAccount::new(&["fresh"], true)
+    };
+    let status = fixture.save_chat_as(&account);
+    assert!(matches!(status, Status::Done { .. }), "{status:?}");
+    assert!(matches!(signed.sent()[0], chat::Request::Watch { .. }));
+    assert_eq!(
+        chat_lines(&fixture.item_dir().join("live_chat.json")).len(),
+        4
+    );
+}
+
+#[test]
+fn chat_saves_while_the_same_item_saves_media() {
+    let mut fixture = Fixture::new();
+    fixture.chat(public_replay());
+    let _claim = (fixture.downloader)
+        .claim(&fixture.downloader.active, fixture.item)
+        .unwrap();
+    let status = fixture.save_chat(&Cancel::default(), |_| {});
+    assert!(matches!(status, Status::Done { .. }), "{status:?}");
+    // Yet one item saves one chat replay at a time.
+    let _chat = (fixture.downloader)
+        .claim(&fixture.downloader.chats, fixture.item)
+        .unwrap();
+    let status = fixture.save_chat(&Cancel::default(), |_| {});
+    assert!(
+        matches!(status, Status::Failed(DownloadError::AlreadySaving(_))),
+        "{status:?}"
+    );
+}
+
+/// Counts requests in flight, and holds each one until another arrives or `hold` passes.
+struct Gate {
+    fake: Fake,
+    flight: Arc<Mutex<(usize, usize)>>,
+    hold: Duration,
+}
+
+impl chat::Transport for Gate {
+    fn send(&self, request: &chat::Request) -> Result<String, chat::TransportError> {
+        {
+            let mut flight = lock(&self.flight);
+            flight.0 += 1;
+            flight.1 = flight.1.max(flight.0);
+        }
+        let until = Instant::now() + self.hold;
+        while Instant::now() < until && lock(&self.flight).1 < 2 {
+            #[expect(clippy::disallowed_methods, reason = "a test waits for another thread")]
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let result = self.fake.send(request);
+        lock(&self.flight).0 -= 1;
+        result
+    }
+
+    fn signed_in(&self) -> bool {
+        chat::Transport::signed_in(&self.fake)
+    }
+}
+
+impl Fixture {
+    /// A second broadcast of the same channel.
+    fn another_item(&self) -> ItemId {
+        let mut archive = lock(&self.archive);
+        let owner = archive.catalog().items[&self.item].owner;
+        let item = Item::new("Another title", Some(SourceId::youtube("bbbbbbbbbbb")));
+        let _ = archive
+            .create_item(owner, &item, None, &[], &mut lock(&self.workspace))
+            .unwrap();
+        item.id()
+    }
+}
+
+#[test]
+fn one_context_fetches_one_replay_at_a_time_and_two_contexts_overlap() {
+    let hold = Duration::from_millis(300);
+    for (signed_second, overlapping) in [(false, 1), (true, 2)] {
+        let mut fixture = Fixture::new();
+        let flight = Arc::new(Mutex::new((0, 0)));
+        let gate = |fake: Fake| Gate {
+            fake,
+            flight: flight.clone(),
+            hold,
+        };
+        fixture.downloader.chat = Arc::new(gate(public_replay()));
+        fixture.downloader.pace = no_pace();
+        let signed = Arc::new(gate(public_replay().signed()));
+        fixture.downloader.signed_chat = Box::new(move |_| {
+            Box::new(SignedChat {
+                fake: signed.clone(),
+            })
+        });
+        fixture.downloader.signed_pace = no_pace();
+        let second = fixture.another_item();
+        let account = FakeAccount {
+            starts_signed_in: signed_second,
+            ..FakeAccount::new(&["fresh"], true)
+        };
+        let fixture = &fixture;
+        let run = |item, account: &dyn Account| {
+            fixture.downloader.run(
+                &fixture.archive,
+                &fixture.workspace,
+                account,
+                item,
+                Job::Chat,
+                &Cancel::default(),
+                |_| {},
+            )
+        };
+        let [first, second] = std::thread::scope(|scope| {
+            let first = scope.spawn(|| run(fixture.item, &SignedOut));
+            let second = scope.spawn(|| run(second, &account));
+            [first.join().unwrap(), second.join().unwrap()]
+        });
+        assert!(matches!(first, Status::Done { .. }), "{first:?}");
+        assert!(matches!(second, Status::Done { .. }), "{second:?}");
+        assert_eq!(lock(&flight).1, overlapping, "signed in: {signed_second}");
+    }
 }
 
 impl Fixture {
@@ -906,7 +1269,8 @@ fn a_name_taken_during_the_fetch_moves_the_chat_to_the_next_one() {
         Job::Chat,
         &Cancel::default(),
         |status| {
-            if matches!(status, Status::Downloading { .. }) && !dir.join("live_chat.json").exists()
+            if matches!(status, Status::Chat(ChatStep::Page { .. }))
+                && !dir.join("live_chat.json").exists()
             {
                 fs::write(dir.join("live_chat.json"), "copied by hand").unwrap();
             }
@@ -1122,7 +1486,7 @@ fn expired_cookies_refresh_once_and_then_fail() {
 /// Hands the signed-in chat requests of every session to one fake, and keeps each session's brand
 /// channel.
 struct SignedChat {
-    fake: Arc<Fake>,
+    fake: Arc<dyn chat::Transport>,
 }
 
 impl chat::Transport for SignedChat {
@@ -1131,7 +1495,7 @@ impl chat::Transport for SignedChat {
     }
 
     fn signed_in(&self) -> bool {
-        chat::Transport::signed_in(&*self.fake)
+        self.fake.signed_in()
     }
 }
 
@@ -1241,6 +1605,49 @@ fn members_only_chat_waits_for_a_sign_in_and_then_resumes() {
     assert!(matches!(status, Status::Done { .. }), "{status:?}");
     assert_eq!(anonymous.sent().len(), 2);
     assert_eq!(fetched(&fixture.record()).len(), 1);
+}
+
+#[test]
+fn a_fetch_that_turned_signed_in_continues_after_its_next_anonymous_probe() {
+    let mut fixture = Fixture::new();
+    let Contexts {
+        anonymous, signed, ..
+    } = fixture.chat_as(
+        public_replay().with("watch", members_only_page()),
+        public_replay(),
+    );
+    let account = FakeAccount::new(&["fresh"], true);
+    let cancel = Cancel::default();
+    let status = fixture.downloader.run(
+        &fixture.archive,
+        &fixture.workspace,
+        &account,
+        fixture.item,
+        Job::Chat,
+        &cancel,
+        |status| {
+            if matches!(status, Status::Chat(ChatStep::Page { .. })) {
+                cancel.cancel();
+            }
+        },
+    );
+    assert!(matches!(status, Status::Cancelled), "{status:?}");
+    let sent = signed.sent().len();
+    // The next attempt starts signed out again, which needs the sign-in before it writes.
+    let status = fixture.save_chat_as(&FakeAccount::new(&["fresh"], true));
+    assert!(matches!(status, Status::Done { .. }), "{status:?}");
+    assert_eq!(anonymous.sent().len(), 2);
+    let again = &signed.sent()[sent..];
+    assert!(
+        again
+            .iter()
+            .all(|request| matches!(request, chat::Request::Replay { .. })),
+        "{again:?}"
+    );
+    assert_eq!(
+        fs::read(fixture.item_dir().join("live_chat.json")).unwrap(),
+        uninterrupted()
+    );
 }
 
 #[test]

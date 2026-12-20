@@ -877,3 +877,5 @@ fn signing_in_again_during_an_attempt_whose_cookies_expired_runs_it_under_the_ne
         }
     }
 }
+
+mod chat;

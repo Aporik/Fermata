@@ -91,7 +91,7 @@ impl Background {
         }
         for job in jobs {
             diagnostics::queued(&job);
-            downloads.ended(&library.workspace, job);
+            downloads.ended(library, job);
         }
         Ok(())
     }

@@ -136,6 +136,7 @@ impl Library {
             .map_err(|error| error.to_string())?;
         let tools = crate::tools::bundled_folder();
         let temp = temp_folder(workspaces, archive.id());
+        let chats = chat_folder(workspaces, archive.id());
         let connected = archive.is_connected();
         Ok(Self {
             connected: AtomicBool::new(connected),
@@ -153,7 +154,7 @@ impl Library {
             archive: Mutex::new(archive),
             workspace: Mutex::new(workspace),
             importer: MediaTool::in_folder(&tools).map(Importer::new),
-            downloader: Arc::new(Downloader::in_folder(&tools, &temp)),
+            downloader: Arc::new(Downloader::in_folder(&tools, &temp, &chats)),
             temp,
             comparator: Comparator::in_folder(&tools),
             lengths: Mutex::default(),
@@ -256,6 +257,11 @@ fn workspace_file(workspaces: &Path, id: ArchiveId) -> PathBuf {
 
 fn temp_folder(workspaces: &Path, id: ArchiveId) -> PathBuf {
     workspaces.join(format!("{id}.temp"))
+}
+
+/// The chat replays that chat jobs are fetching, which outlast a launch so a fetch continues.
+fn chat_folder(workspaces: &Path, id: ArchiveId) -> PathBuf {
+    workspaces.join(format!("{id}.chat"))
 }
 
 /// Threads that write to the Archive, each with the token that cancels it.

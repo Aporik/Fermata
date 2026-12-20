@@ -6,6 +6,9 @@
 //! when that response has none, as for members-only streams. It never stores Top chat, and fails
 //! when neither menu offers the full view.
 //!
+//! A fetch writes through a [`Sink`], which a [`Checkpoint`] after each page lets continue from
+//! the next page when the fetch stops partway.
+//!
 //! [`Http`] sends signed out. [`Http::signed_in`] signs every request as the account, and
 //! [`Backed`] holds those requests back while the signed-in context backs off.
 //!
@@ -168,6 +171,9 @@ pub enum Error {
     Failed { failure: Failure, detail: String },
     #[error(transparent)]
     Write(io::Error),
+    /// The checkpoint a fetch resumed from no longer leads on, so the fetch must start over.
+    #[error("the saved chat replay position is stale: {0}")]
+    Stale(String),
 }
 
 impl Error {
@@ -180,7 +186,7 @@ impl Error {
 }
 
 /// What a fetch has written so far.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Summary {
     pub pages: u32,
     /// Lines written, one for each action that YouTube served.
@@ -188,6 +194,39 @@ pub struct Summary {
     /// Chat items added by those actions. One action can add several.
     pub messages: u64,
     pub bytes: u64,
+    /// The newest `videoOffsetTimeMsec` written, the player position the replay reached.
+    pub reached_ms: u64,
+}
+
+/// Where a fetch continues after the pages it has written.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Checkpoint {
+    /// The token of the next page.
+    pub next: String,
+    /// The title of the view the fetch opened, which a resumed page's menu must still select.
+    pub view: String,
+    /// What the pages before `next` wrote.
+    pub summary: Summary,
+}
+
+/// Where a fetch writes its lines.
+pub trait Sink {
+    fn write_line(&mut self, line: &[u8]) -> io::Result<()>;
+
+    /// Every line before `checkpoint.next` is written. A fetch that stops before its next
+    /// checkpoint resumes from this one, once the lines written after it are dropped.
+    fn checkpoint(&mut self, checkpoint: &Checkpoint) -> io::Result<()>;
+}
+
+/// Writes lines and keeps no checkpoints.
+impl<W: Write> Sink for W {
+    fn write_line(&mut self, line: &[u8]) -> io::Result<()> {
+        self.write_all(line)
+    }
+
+    fn checkpoint(&mut self, _: &Checkpoint) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// Spaces the requests of every fetch that shares one account context. A request waits until
@@ -281,12 +320,18 @@ fn random() -> f64 {
 /// Writes the full replay of `video` to `out`, one served action per line, and reports after
 /// each page. Returns `None` when cancelled. `out` then holds part of the replay, as it does
 /// after an error, so only a returned [`Summary`] means the replay is complete.
+///
+/// With `resume`, the fetch skips the watch page and the view menu, and goes on from the page
+/// that `resume.next` names, after the lines that `resume` counts. A resumed page that YouTube
+/// refuses with a 4xx, that it serves unreadable, or whose menu selects another view fails as
+/// [`Error::Stale`], and the caller starts over without `resume`.
 pub fn fetch(
     transport: &dyn Transport,
     pace: &Pace,
     video: &str,
+    resume: Option<&Checkpoint>,
     cancel: &Cancel,
-    out: &mut impl Write,
+    out: &mut impl Sink,
     mut progress: impl FnMut(&Summary),
 ) -> Result<Option<Summary>, Error> {
     let send = |request: Request| -> Result<Option<String>, Error> {
@@ -315,6 +360,106 @@ pub fn fetch(
             }
         }
     };
+    let (mut page, view, mut summary) = match resume {
+        Some(resume) => {
+            let request = Request::Replay {
+                continuation: resume.next.clone(),
+                offset_ms: resume.summary.reached_ms,
+            };
+            let body = match send(request) {
+                Ok(Some(body)) => body,
+                Ok(None) => return Ok(None),
+                Err(Error::Failed {
+                    failure: Failure::Rejected,
+                    detail,
+                }) => return Err(Error::Stale(detail)),
+                Err(error) => return Err(error),
+            };
+            let page = next_page(&body, transport.signed_in(), Error::Stale)?;
+            if !page.views.is_empty() && !page::shows(&page.views, &resume.view) {
+                return Err(Error::Stale("the page selects another view".into()));
+            }
+            (page, resume.view.clone(), resume.summary)
+        }
+        None => {
+            let Some((page, view)) = open(&send, video, pace, cancel, transport.signed_in())?
+            else {
+                return Ok(None);
+            };
+            (page, view, Summary::default())
+        }
+    };
+    // A resumed page that leads back to itself is a loop too.
+    let mut seen: HashSet<String> = resume
+        .map(|resume| resume.next.clone())
+        .into_iter()
+        .collect();
+    loop {
+        for action in &page.actions {
+            let mut line = serde_json::to_vec(action).expect("a JSON value serializes");
+            line.push(b'\n');
+            out.write_line(&line).map_err(Error::Write)?;
+            summary.actions += 1;
+            summary.messages += messages(action);
+            summary.bytes += line.len() as u64;
+            summary.reached_ms = offset_ms(action)
+                .map_or(summary.reached_ms, |offset| offset.max(summary.reached_ms));
+        }
+        summary.pages += 1;
+        let Some(next) = page.next else {
+            progress(&summary);
+            return Ok(Some(summary));
+        };
+        if !seen.insert(next.clone()) {
+            return Err(Error::failed(
+                Failure::Changed,
+                "a replay page leads back to an earlier one",
+            ));
+        }
+        let checkpoint = Checkpoint {
+            next,
+            view: view.clone(),
+            summary,
+        };
+        out.checkpoint(&checkpoint).map_err(Error::Write)?;
+        progress(&summary);
+        let request = Request::Replay {
+            continuation: checkpoint.next,
+            offset_ms: summary.reached_ms,
+        };
+        let Some(body) = send(request)? else {
+            return Ok(None);
+        };
+        page = next_page(&body, transport.signed_in(), changed)?;
+    }
+}
+
+/// Reads a replay page that a continuation served. One sent signed in that came back signed out
+/// fails as expired, which keeps the fetch's progress for a refreshed session.
+fn next_page(
+    body: &str,
+    signed_in: bool,
+    unreadable: fn(String) -> Error,
+) -> Result<page::Page, Error> {
+    match page::replay_as(body, signed_in) {
+        Ok(Some(page)) => Ok(page),
+        Ok(None) => Err(Error::failed(
+            Failure::Expired,
+            "a replay page came back signed out",
+        )),
+        Err(reason) => Err(unreadable(reason)),
+    }
+}
+
+/// Reads the watch page and opens the full replay view. Returns its first page and the view's
+/// title, or `None` when cancelled.
+fn open(
+    send: &impl Fn(Request) -> Result<Option<String>, Error>,
+    video: &str,
+    pace: &Pace,
+    cancel: &Cancel,
+    signed_in: bool,
+) -> Result<Option<(page::Page, String)>, Error> {
     // YouTube sometimes serves a watch page without its data, so it gets the network retries.
     let mut attempt = 0;
     let watch = loop {
@@ -335,7 +480,7 @@ pub fn fetch(
             Err(reason) => return Err(changed(reason)),
         }
     };
-    if watch.logged_out && transport.signed_in() {
+    if watch.logged_out && signed_in {
         return Err(Error::failed(
             Failure::Expired,
             "the watch page came back signed out",
@@ -362,54 +507,15 @@ pub fn fetch(
             ));
         }
     };
-    let Some(mut page) = open_full_view(&send, &continuation)? else {
-        return Ok(None);
-    };
-    let mut summary = Summary::default();
-    let mut seen = HashSet::new();
-    let mut offset = 0;
-    loop {
-        for action in &page.actions {
-            let mut line = serde_json::to_vec(action).expect("a JSON value serializes");
-            line.push(b'\n');
-            out.write_all(&line).map_err(Error::Write)?;
-            summary.actions += 1;
-            summary.messages += messages(action);
-            summary.bytes += line.len() as u64;
-        }
-        summary.pages += 1;
-        progress(&summary);
-        let Some(next) = page.next else {
-            return Ok(Some(summary));
-        };
-        if !seen.insert(next.clone()) {
-            return Err(Error::failed(
-                Failure::Changed,
-                "a replay page leads back to an earlier one",
-            ));
-        }
-        offset = page
-            .actions
-            .iter()
-            .filter_map(offset_ms)
-            .fold(offset, u64::max);
-        let request = Request::Replay {
-            continuation: next,
-            offset_ms: offset,
-        };
-        let Some(body) = send(request)? else {
-            return Ok(None);
-        };
-        page = page::replay(&body).map_err(changed)?;
-    }
+    open_full_view(send, &continuation)
 }
 
 /// Opens the full replay view from the watch page's Top chat continuation, and returns its first
-/// page. Returns `None` when cancelled.
+/// page with the view's title. Returns `None` when cancelled.
 fn open_full_view(
     send: &impl Fn(Request) -> Result<Option<String>, Error>,
     watch: &str,
-) -> Result<Option<page::Page>, Error> {
+) -> Result<Option<(page::Page, String)>, Error> {
     let Some(top) = send(Request::Replay {
         continuation: watch.to_owned(),
         offset_ms: 0,
@@ -435,7 +541,7 @@ fn open_full_view(
             return Ok(None);
         };
         let first = page::replay(&body).map_err(changed)?;
-        return opened(first, &title).map(Some);
+        return opened(first, title).map(Some);
     }
     let Some(popout) = send(Request::Popout {
         continuation: watch.to_owned(),
@@ -457,13 +563,13 @@ fn open_full_view(
         return Ok(None);
     };
     let first = page::popout(&body).map_err(changed)?;
-    opened(first, &full.title).map(Some)
+    opened(first, full.title.clone()).map(Some)
 }
 
 /// Accepts a page whose menu selects the view named `title`.
-fn opened(page: page::Page, title: &str) -> Result<page::Page, Error> {
-    if page::shows(&page.views, title) {
-        Ok(page)
+fn opened(page: page::Page, title: String) -> Result<(page::Page, String), Error> {
+    if page::shows(&page.views, &title) {
+        Ok((page, title))
     } else {
         Err(Error::failed(
             Failure::Changed,

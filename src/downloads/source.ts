@@ -34,8 +34,11 @@ export interface DownloadsSource {
   save(item: ItemId, quality: QualityDto): Promise<void>;
   /** Saves the full chat replay beside the item's earlier chat files. */
   saveChat(item: ItemId): Promise<void>;
+  /** Stops the item's save and its chat replay. */
   cancel(item: ItemId): Promise<void>;
-  /** The last state of every running save. */
+  /** Stops only the item's chat replay. */
+  cancelChat(item: ItemId): Promise<void>;
+  /** The last state of every running save and chat replay. */
   running(): Promise<DownloadEventDto[]>;
   subscribe(listener: (event: DownloadEventDto) => void): Promise<void>;
 }

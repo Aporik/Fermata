@@ -11,30 +11,48 @@ import type { DownloadsSource } from "./source";
 /** Pretends to download, then fails, because the preview cannot write an Archive. */
 export function downloadsFixture(showProgress: boolean): DownloadsSource {
   let emit: (event: DownloadEventDto) => void = () => {};
-  const timers = new Map<ItemId, number>();
+  const timers = new Map<string, number>();
   const size = 48_000_000;
+  const length = 4436;
+  function fail(item: ItemId, chat: boolean) {
+    emit({
+      item,
+      chat,
+      status: {
+        state: "failed",
+        reason: "storage",
+        detail: "미리보기에서는 Archive에 저장하지 않아요.",
+      },
+    });
+  }
   function pretend(item: ItemId, part: PartDto) {
     let received = 0;
     const timer = window.setInterval(() => {
       received += 6_000_000;
       if (received < size) {
-        // A chat replay's size is unknown until its last page.
-        const known = part === "chat" ? null : size;
-        emit({ item, status: { state: "downloading", part, received, size: known } });
+        emit({ item, chat: false, status: { state: "downloading", part, received, size } });
         return;
       }
       window.clearInterval(timer);
-      timers.delete(item);
-      emit({
-        item,
-        status: {
-          state: "failed",
-          reason: "storage",
-          detail: "미리보기에서는 Archive에 저장하지 않아요.",
-        },
-      });
+      timers.delete("save:" + item);
+      fail(item, false);
     }, 400);
-    timers.set(item, timer);
+    timers.set("save:" + item, timer);
+  }
+  /** A chat replay moves through the broadcast a few minutes a page. */
+  function pretendChat(item: ItemId) {
+    let reached = 0;
+    const timer = window.setInterval(() => {
+      reached += 300;
+      if (reached < length) {
+        emit({ item, chat: true, status: { state: "chat", reached, length } });
+        return;
+      }
+      window.clearInterval(timer);
+      timers.delete("chat:" + item);
+      fail(item, true);
+    }, 400);
+    timers.set("chat:" + item, timer);
   }
   let automatic = true;
   let transcribing = true;
@@ -173,12 +191,21 @@ export function downloadsFixture(showProgress: boolean): DownloadsSource {
       pretend(item, quality.kind === "audio" ? "audio" : "video");
     },
     saveChat: async (item) => {
-      pretend(item, "chat");
+      pretendChat(item);
     },
     cancel: async (item) => {
-      window.clearInterval(timers.get(item));
-      timers.delete(item);
-      emit({ item, status: { state: "cancelled" } });
+      for (const chat of [false, true]) {
+        const key = (chat ? "chat:" : "save:") + item;
+        if (!timers.has(key)) continue;
+        window.clearInterval(timers.get(key));
+        timers.delete(key);
+        emit({ item, chat, status: { state: "cancelled" } });
+      }
+    },
+    cancelChat: async (item) => {
+      window.clearInterval(timers.get("chat:" + item));
+      timers.delete("chat:" + item);
+      emit({ item, chat: true, status: { state: "cancelled" } });
     },
     running: async () => [],
     subscribe: async (listener) => {
