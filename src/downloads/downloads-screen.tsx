@@ -34,7 +34,12 @@ function progress(job: SingingJob) {
     case "queued":
       return <StatusChip status="queued" />;
     case "model":
-      return <Progress label="모델 다운로드 중" value={stage.percent} />;
+      return (
+        <Progress
+          label={stage.percent === null ? "모델 준비 중" : "모델 다운로드 중"}
+          value={stage.percent}
+        />
+      );
     case "preparing":
       return <StatusChip status="collecting" label="분석 준비 중" />;
     case "fetching":
