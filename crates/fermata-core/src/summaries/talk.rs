@@ -151,7 +151,7 @@ fn sentence(value: &Value, passage: &Passage) -> std::result::Result<Sentence, R
 /// 60 seconds never enters a passage, so it is at least `first`.
 pub(super) fn through(passage: &Passage, first: usize) -> usize {
     (first..=passage.rows.len())
-        .take_while(|&last| passage.evidence(first - 1..last).is_some())
+        .take_while(|&last| passage.cites(first - 1..last))
         .last()
         .unwrap_or(first)
 }

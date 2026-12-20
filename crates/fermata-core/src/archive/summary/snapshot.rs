@@ -49,6 +49,12 @@ impl Passage {
     pub fn evidence(&self, range: Range<usize>) -> Option<Evidence> {
         Evidence::new(self.version, self.rows.get(range)?.to_vec())
     }
+
+    /// Whether [`Self::evidence`] accepts `range`, without copying rows.
+    pub fn cites(&self, range: Range<usize>) -> bool {
+        (self.rows.get(range).and_then(bounds))
+            .is_some_and(|(start, end)| within_minute(start, end))
+    }
 }
 
 /// Whether `parts` split each of `whole` between rows, in order, and nothing else.

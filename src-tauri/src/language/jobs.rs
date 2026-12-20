@@ -291,10 +291,10 @@ impl Run {
                                 stage(SummaryStage::Segments { done: 0, total });
                                 return;
                             }
+                            // A retry is another request.
                             Progress::Rejected(rejections) => {
                                 event.rejected += rejections.total();
                                 event.rejections += rejections;
-                                return;
                             }
                             Progress::Segment {
                                 sentences,
