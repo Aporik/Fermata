@@ -11,7 +11,7 @@ import {
   useContext,
 } from "solid-js";
 import type { ItemId, TranscriptJob } from "../../desktop/bindings";
-import { Transcripts as Jobs, transcriptProgress } from "../../downloads/transcripts";
+import { Transcripts as Jobs, generationProgress } from "../../downloads/transcripts";
 import { Button, IconButton } from "../../ui/components/button";
 import { Empty } from "../../ui/components/empty";
 import { SearchField } from "../../ui/components/field";
@@ -232,7 +232,7 @@ export function TranscriptTab(props: {
                     </Button>
                   }
                 >
-                  {(shown) => <div class={styles.progress}>{transcriptProgress(shown())}</div>}
+                  {(shown) => <div class={styles.progress}>{generationProgress(shown())}</div>}
                 </Show>
               </Show>
             }

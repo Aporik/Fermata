@@ -295,3 +295,37 @@ fn manual_detection_goes_first_then_oldest() {
         ["manual", "old", "new"]
     );
 }
+
+#[test]
+fn the_oldest_ready_manual_job_wins_across_all_three_queues() {
+    use fermata_core::index::{SummaryRequest, TranscriptRequest};
+    let item = Item::new("Fixture", None).id();
+    let t = TranscriptRequest {
+        item,
+        manual: true,
+        queued: 4,
+    };
+    let s = SummaryRequest {
+        item,
+        manual: true,
+        regenerate: false,
+        queued: 3,
+    };
+    assert_eq!(
+        first_ready(Some((false, 1)), Some(t), Some(s)),
+        Some(Work::Summarize(s))
+    );
+    assert_eq!(
+        first_ready(Some((true, 2)), Some(t), Some(s)),
+        Some(Work::Detect)
+    );
+    assert_eq!(
+        first_ready(Some((false, 1)), Some(t), None),
+        Some(Work::Transcribe(t))
+    );
+    let s = SummaryRequest { manual: false, ..s };
+    assert_eq!(
+        first_ready(Some((false, 5)), None, Some(s)),
+        Some(Work::Summarize(s))
+    );
+}

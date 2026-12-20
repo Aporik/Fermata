@@ -8,7 +8,7 @@ import {
   useContext,
 } from "solid-js";
 import { toast } from "@ui-sdk/solid/toast";
-import type { ItemId, TranscriptJob } from "../desktop/bindings";
+import type { ItemId, SummaryJob, TranscriptJob } from "../desktop/bindings";
 import { Alert } from "../ui/components/alert";
 import { MenuItem } from "../ui/components/menu";
 import { Progress } from "../ui/components/progress";
@@ -48,7 +48,7 @@ export function TranscriptMenuItem(props: { item: ItemId }) {
   );
 }
 
-export function transcriptProgress(job: TranscriptJob) {
+export function generationProgress(job: TranscriptJob | SummaryJob) {
   const stage = job.stage;
   switch (stage.state) {
     case "queued":
@@ -62,6 +62,11 @@ export function transcriptProgress(job: TranscriptJob) {
     case "preparing":
       return <StatusChip status="collecting" label="준비 중" />;
     case "running": {
+      if ("chunks" in stage) {
+        return (
+          <Progress label={stage.chunks ? stage.chunks + "개 구간 완료" : "요약 중"} value={null} />
+        );
+      }
       const seconds = stage.seconds ?? 0;
       return (
         <Progress
@@ -70,8 +75,15 @@ export function transcriptProgress(job: TranscriptJob) {
         />
       );
     }
+    case "merging":
+      return <StatusChip status="collecting" label="요약 합치는 중" />;
     case "done":
-      return <StatusChip status="saved" label={stage.segments + "줄"} />;
+      return (
+        <StatusChip
+          status="saved"
+          label={"claims" in stage ? stage.claims + "개 항목" : stage.segments + "줄"}
+        />
+      );
     case "failed":
       return <StatusChip status="failed" />;
     case "cancelled":
@@ -79,13 +91,17 @@ export function transcriptProgress(job: TranscriptJob) {
   }
 }
 
-export function TranscriptSwitch(props: { source: DownloadsSource }) {
-  const enabled = createMemo(() => props.source.automaticTranscription());
+export function GenerationSwitch(props: {
+  label: string;
+  read: () => Promise<boolean>;
+  save: (on: boolean) => Promise<void>;
+}) {
+  const enabled = createMemo(() => props.read());
   const [busy, setBusy] = createSignal(false);
   async function change(on: boolean) {
     setBusy(true);
     try {
-      await props.source.setAutomaticTranscription(on);
+      await props.save(on);
       await refresh(enabled);
     } catch {
       toast.error("설정을 저장하지 못했어요.");
@@ -94,14 +110,9 @@ export function TranscriptSwitch(props: { source: DownloadsSource }) {
     }
   }
   return (
-    <Errored fallback={<Alert tone="danger" title="스크립트 설정을 읽지 못했어요." />}>
+    <Errored fallback={<Alert tone="danger" title={props.label + " 설정을 읽지 못했어요."} />}>
       <Loading fallback={<div class={styles.placeholder} />}>
-        <Switch
-          label="스크립트 자동 생성"
-          checked={enabled()}
-          disabled={busy()}
-          onChange={change}
-        />
+        <Switch label={props.label} checked={enabled()} disabled={busy()} onChange={change} />
       </Loading>
     </Errored>
   );

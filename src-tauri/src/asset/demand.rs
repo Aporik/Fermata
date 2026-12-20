@@ -86,6 +86,14 @@ impl OnDemand {
             .ok();
     }
 
+    pub(crate) fn ready_or_request(&self) -> bool {
+        let ready = self.ready();
+        if !ready {
+            self.request();
+        }
+        ready
+    }
+
     pub(crate) fn ready(&self) -> bool {
         self.ready.load(Ordering::Acquire)
     }

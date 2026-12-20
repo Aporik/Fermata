@@ -1,4 +1,4 @@
-//! The analysis lane: one interruptible consumer for song detection and transcription,
+//! The analysis lane: one interruptible consumer for detection, transcription and summaries,
 //! independent of the acquisition queue. One job runs at a time, manual first, then oldest.
 #[cfg(test)]
 #[path = "detection_tests.rs"]
@@ -25,6 +25,7 @@ use tauri::{AppHandle, Manager, State};
 
 use super::{model, package};
 use crate::account::Signing;
+use crate::language::{jobs as summaries, package::SummaryModel};
 use crate::media::{Library, Opened, blocking, lock};
 use crate::speech::{self, Speech};
 use crate::tools::{YtDlp, bundled_folder};
@@ -382,9 +383,33 @@ fn singing(library: &Library, items: &[ItemId]) -> HashSet<ItemId> {
     waiting
 }
 
+#[derive(Debug, PartialEq)]
+enum Work {
+    Detect,
+    Transcribe(fermata_core::index::TranscriptRequest),
+    Summarize(fermata_core::index::SummaryRequest),
+}
+
+fn first_ready(
+    detection: Option<(bool, i64)>,
+    transcript: Option<fermata_core::index::TranscriptRequest>,
+    summary: Option<fermata_core::index::SummaryRequest>,
+) -> Option<Work> {
+    [
+        detection.map(|(manual, queued)| (manual, queued, Work::Detect)),
+        transcript.map(|t| (t.manual, t.queued, Work::Transcribe(t))),
+        summary.map(|s| (s.manual, s.queued, Work::Summarize(s))),
+    ]
+    .into_iter()
+    .flatten()
+    .min_by_key(|(manual, queued, _)| (!manual, *queued))
+    .map(|(_, _, work)| work)
+}
+
 struct Worker {
     library: Arc<Library>,
     speech: Arc<Speech>,
+    summary: Arc<SummaryModel>,
     downloads: Arc<Downloads>,
     tool: Arc<YtDlp>,
     account: Signing,
@@ -393,6 +418,7 @@ struct Worker {
 pub fn start(app: &AppHandle, library: &Arc<Library>) {
     let worker = Worker {
         library: library.clone(),
+        summary: app.state::<Arc<SummaryModel>>().inner().clone(),
         speech: app.state::<Arc<Speech>>().inner().clone(),
         downloads: app.state::<Arc<Downloads>>().inner().clone(),
         tool: app.state::<Arc<YtDlp>>().inner().clone(),
@@ -421,36 +447,40 @@ impl Worker {
                 }
             }
             // Fetch the model when the first run waits for it, and run detection meanwhile.
-            let ready = || {
-                let ready = self.speech.ready();
-                if !ready {
-                    self.speech.request();
+            let transcript = speech::jobs::next(
+                &self.library,
+                || self.speech.ready_or_request(),
+                |items| singing(&self.library, items),
+            );
+            let summary = summaries::next(&self.library, || self.summary.ready_or_request());
+            let detection = jobs.first().filter(|_| !jobs.waits_for_package());
+            match first_ready(detection, transcript, summary) {
+                Some(Work::Transcribe(t)) => {
+                    if let Some(run) = speech::jobs::Run::claim(&self.library, t, &stop) {
+                        run.execute(&self.library, &*self.speech, || self.downloads.writing());
+                    }
                 }
-                ready
-            };
-            let transcript =
-                speech::jobs::next(&self.library, ready, |items| singing(&self.library, items));
-            let detection = jobs.first();
-            let order = |manual: bool, queued: i64| (!manual, queued);
-            let transcribe = match (detection, transcript) {
-                (Some(d), Some(t)) => order(t.manual, t.queued) < order(d.0, d.1),
-                (None, Some(_)) => true,
-                (_, None) => false,
-            };
-            if transcribe {
-                let run =
-                    transcript.and_then(|t| speech::jobs::Run::claim(&self.library, t, &stop));
-                if let Some(run) = run {
-                    run.execute(&self.library, &*self.speech, || self.downloads.writing());
+                Some(Work::Summarize(s)) => {
+                    if let Some(run) = summaries::Run::claim(&self.library, s, &stop) {
+                        run.execute(
+                            &self.library,
+                            |cancel| summaries::open(&self.summary, cancel),
+                            || self.downloads.writing(),
+                        );
+                    }
                 }
-                scan = None;
-            } else if let Some((item, input, manual, cancel)) = jobs.next(&stop) {
-                let stage = self.detect(item, &input, manual, &cancel);
-                jobs.update(item, stage);
-                scan = None;
-            } else {
-                thread::park_timeout(Duration::from_millis(200))
+                Some(Work::Detect) => {
+                    if let Some((item, input, manual, cancel)) = jobs.next(&stop) {
+                        let stage = self.detect(item, &input, manual, &cancel);
+                        jobs.update(item, stage);
+                    }
+                }
+                None => {
+                    thread::park_timeout(Duration::from_millis(200));
+                    continue;
+                }
             }
+            scan = None;
         }
     }
 
@@ -512,12 +542,6 @@ impl Worker {
     ) -> Result<AudioResult, Failure> {
         let library = &self.library;
         let jobs = &library.detection;
-        while jobs.waits_for_package() {
-            if cancel.is_cancelled() {
-                return Err(Failure::Package);
-            }
-            thread::park_timeout(Duration::from_millis(100));
-        }
         let Ok((mut model, model_version)) = package::open(&jobs.folder) else {
             jobs.invalidate();
             return Err(Failure::Package);

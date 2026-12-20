@@ -1,6 +1,6 @@
 import type { DownloadsSource } from "../downloads/source";
 import { DetectionSwitch } from "../downloads/singing";
-import { TranscriptSwitch } from "../downloads/transcripts";
+import { GenerationSwitch } from "../downloads/transcripts";
 import { Match, Show, Switch, createSignal } from "solid-js";
 import type { UpdateFailure, YtDlpChannel, YtDlpCheck } from "../desktop/bindings";
 import type { LiveSource } from "../live/source";
@@ -68,7 +68,16 @@ export function SettingsScreen(props: {
         <section class={styles.section}>
           <div class={styles.switches}>
             <DetectionSwitch source={props.downloads} />
-            <TranscriptSwitch source={props.downloads} />
+            <GenerationSwitch
+              label="스크립트 자동 생성"
+              read={props.downloads.automaticTranscription}
+              save={props.downloads.setAutomaticTranscription}
+            />
+            <GenerationSwitch
+              label="요약 자동 생성"
+              read={props.downloads.automaticSummary}
+              save={props.downloads.setAutomaticSummary}
+            />
           </div>
           <p class={styles.note}>자동 갱신이 켜져 있으면 저장이 끝난 방송에 적용돼요.</p>
         </section>

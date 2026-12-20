@@ -7,6 +7,7 @@ use crate::asset::{
 };
 use ed25519_dalek::VerifyingKey;
 use fermata_core::diagnostics::MusicAsset;
+use fermata_core::import::Cancel;
 use serde::Deserialize;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -83,11 +84,32 @@ fn verified(path: &Path, content: &Content) -> Result<()> {
 
 /// Rechecks every file, so same-size corruption fails before a run.
 fn installed(folder: &Path, key: &VerifyingKey) -> Result<(PathBuf, Manifest)> {
+    check_install(folder, key, &Cancel::default())
+}
+
+/// Check cancellation between the hash reader's 64 KiB blocks.
+struct Cancellable<'a>(File, &'a Cancel);
+
+impl Read for Cancellable<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if self.1.is_cancelled() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        self.0.read(buffer)
+    }
+}
+
+fn check_install(
+    folder: &Path,
+    key: &VerifyingKey,
+    cancel: &Cancel,
+) -> Result<(PathBuf, Manifest)> {
     let slot = asset::active(folder)?.ok_or("no active model")?;
     let path = folder.join(format!("package-{slot}"));
     let m = Manifest::read(File::open(path.join(MANIFEST))?, key)?;
     for file in &m.files {
-        verified(&path.join(&file.name), &file.content)?;
+        let reader = Cancellable(File::open(path.join(&file.name))?, cancel);
+        asset::checked_copy(reader, io::sink(), &file.content)?;
     }
     Ok((std::path::absolute(path)?, m))
 }
@@ -299,7 +321,7 @@ pub(crate) struct Opened {
     pub version: u32,
     pub model: String,
     pub sha256: String,
-    _lease: File,
+    pub(super) _lease: File,
 }
 
 pub(crate) struct SummaryModel(OnDemand);
@@ -317,16 +339,21 @@ impl SummaryModel {
     }
 
     /// Hold the result until the run ends.
-    pub(crate) fn open(&self) -> Result<Opened> {
+    pub(crate) fn open(&self, cancel: &Cancel) -> Result<Option<Opened>> {
         self.0.open(|lease| {
-            let (path, m) = installed(&self.folder, &asset::pinned_key())?;
-            Ok(Opened {
+            let checked = check_install(&self.folder, &asset::pinned_key(), cancel);
+            // Cancellation says nothing about the install. Do not trigger repair.
+            if cancel.is_cancelled() {
+                return Ok(None);
+            }
+            let (path, m) = checked?;
+            Ok(Some(Opened {
                 gguf: path.join(FILES[0]),
                 sha256: m.gguf().sha256.clone(),
                 version: m.version,
                 model: m.model,
                 _lease: lease,
-            })
+            }))
         })
     }
 }

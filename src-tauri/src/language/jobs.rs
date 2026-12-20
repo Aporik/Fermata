@@ -1,0 +1,321 @@
+//! Only requests survive a restart. Snapshot and publish under the Archive lock,
+//! with media probes, model verification and both passes outside it.
+#[cfg(test)]
+#[path = "jobs_tests.rs"]
+mod tests;
+
+use std::collections::VecDeque;
+use std::time::Instant;
+
+use fermata_core::archive::{
+    ItemId, Live,
+    summary::{self, Audio, Save, Summary},
+};
+use fermata_core::diagnostics::{
+    self, DetectionFailure as Failure, DetectionOutcome as Outcome, Event,
+};
+use fermata_core::import::{Cancel, StreamKind};
+use fermata_core::index::{SummaryRequest, Workspace};
+use fermata_core::music::detection::rest;
+use fermata_core::summaries::{self, Progress};
+use jiff::Timestamp;
+use serde::Serialize;
+use specta::Type;
+
+use super::{
+    Runtime,
+    package::{Opened, SummaryModel},
+};
+use crate::media::{Library, lock};
+
+/// Flip only after the R8 heat, playback and capture checks.
+pub(crate) const ACCEPTED: bool = false;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Type)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum SummaryStage {
+    Queued,
+    Model { retrying: bool, percent: Option<u8> },
+    Preparing,
+    Running { chunks: u32 },
+    Merging,
+    Done { claims: u32 },
+    Failed,
+    Cancelled,
+}
+
+#[derive(Default)]
+pub struct Jobs {
+    active: Option<(SummaryRequest, Cancel, SummaryStage)>,
+    pub(super) ended: VecDeque<(SummaryRequest, SummaryStage)>,
+}
+
+impl Jobs {
+    pub(super) fn stage(&self, request: &SummaryRequest) -> Option<SummaryStage> {
+        self.active
+            .as_ref()
+            .filter(|(r, ..)| r == request)
+            .map(|(.., stage)| stage.clone())
+    }
+
+    fn remember(&mut self, request: SummaryRequest, stage: SummaryStage) {
+        self.ended.retain(|(r, _)| r.item != request.item);
+        self.ended.push_front((request, stage));
+        self.ended.truncate(20);
+    }
+
+    pub(super) fn cancel(
+        &mut self,
+        workspace: &mut Workspace,
+        item: ItemId,
+    ) -> fermata_core::index::Result<()> {
+        if let Some(request) = workspace.end_summary(item)? {
+            if let Some((active, cancel, _)) = &self.active
+                && *active == request
+            {
+                cancel.cancel();
+            } else {
+                self.remember(request, SummaryStage::Cancelled);
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn next(library: &Library, ready: impl FnOnce() -> bool) -> Option<SummaryRequest> {
+    if !library.connected() {
+        return None;
+    }
+    let pending = lock(&library.workspace).queued_summaries().ok()?;
+    if pending.is_empty() {
+        return None;
+    }
+    let request = {
+        let archive = lock(&library.archive);
+        pending.into_iter().find(|r| {
+            archive
+                .catalog()
+                .items
+                .get(&r.item)
+                .is_some_and(|entry| entry.record.live != Some(Live::Provisional))
+        })?
+    };
+    ready().then_some(request)
+}
+
+pub(super) fn audio(library: &Library, item: ItemId, cancel: &Cancel) -> Vec<Audio> {
+    let Ok(importer) = &library.importer else {
+        return vec![];
+    };
+    let files: Vec<_> = {
+        let archive = lock(&library.archive);
+        let Some(entry) = archive.catalog().items.get(&item) else {
+            return vec![];
+        };
+        let folder = archive.root().join(&entry.folder);
+        entry
+            .record
+            .versions()
+            .iter()
+            .filter(|v| !entry.missing.contains(&v.id))
+            .map(|v| (v.id, folder.join(v.file_name())))
+            .collect()
+    };
+    files
+        .into_iter()
+        .take_while(|_| !cancel.is_cancelled())
+        .filter_map(|(version, path)| {
+            let probe = importer.tool().probe(&path).ok()?;
+            let length = probe.duration?.as_secs_f64();
+            probe
+                .streams
+                .iter()
+                .any(|s| s.kind == StreamKind::Audio)
+                .then_some(Audio { version, length })
+        })
+        .collect()
+}
+
+/// Open after taking the input snapshot. The lease lasts through both attempts.
+pub(crate) fn open(model: &SummaryModel, cancel: &Cancel) -> Result<(Opened, Runtime), Failure> {
+    let opened = model
+        .open(cancel)
+        .map_err(|_| Failure::Package)?
+        .ok_or(Failure::Package)?;
+    let runtime = Runtime::bundled().map_err(|_| Failure::Tool)?;
+    Ok((opened, runtime))
+}
+
+pub(crate) struct Run {
+    request: SummaryRequest,
+    cancel: Cancel,
+    event: diagnostics::Summary,
+    start: Instant,
+}
+
+impl Run {
+    pub fn claim(library: &Library, request: SummaryRequest, stop: &Cancel) -> Option<Self> {
+        let item = request.item;
+        let archive = lock(&library.archive);
+        let entry = archive.catalog().items.get(&item)?;
+        let mut jobs = lock(&library.summaries);
+        if entry.record.live == Some(Live::Provisional)
+            || !lock(&library.workspace).claim_summary(request).ok()?
+        {
+            return None;
+        }
+        let cancel = stop.child();
+        jobs.active = Some((request, cancel.clone(), SummaryStage::Preparing));
+        Some(Self {
+            request,
+            cancel,
+            start: Instant::now(),
+            event: diagnostics::Summary {
+                item,
+                manual: request.manual,
+                input: entry.record.representative().map(|v| v.id),
+                model_version: None,
+                prompt_version: summaries::PROMPT_VERSION,
+                duration_ms: 0,
+                paused_ms: 0,
+                chunks: 0,
+                accepted: 0,
+                rejected: 0,
+                outcome: Outcome::Cancelled,
+            },
+        })
+    }
+
+    pub fn execute(
+        mut self,
+        library: &Library,
+        open: impl FnOnce(&Cancel) -> Result<(Opened, Runtime), Failure>,
+        writing: impl Fn() -> bool,
+    ) {
+        let result = self.generate(library, open, writing);
+        let sound = if result.is_ok() {
+            audio(library, self.request.item, &self.cancel)
+        } else {
+            vec![]
+        };
+        self.finish(library, result, &sound);
+    }
+
+    fn generate(
+        &mut self,
+        library: &Library,
+        open: impl FnOnce(&Cancel) -> Result<(Opened, Runtime), Failure>,
+        writing: impl Fn() -> bool,
+    ) -> Result<Summary, Failure> {
+        let item = self.request.item;
+        let sound = audio(library, item, &self.cancel);
+        let snapshot = lock(&library.archive)
+            .summary_snapshot(item, &sound)
+            .map_err(|_| Failure::Storage)?
+            .ok_or(Failure::MissingMedia)?;
+        self.event.input = Some(snapshot.input);
+        let (opened, runtime) = open(&self.cancel)?;
+        self.event.model_version = Some(opened.version);
+        let model = summary::Model {
+            id: opened.model,
+            version: opened.version,
+            sha256: opened.sha256,
+        };
+        self.infer(library, &runtime, &opened.gguf, &snapshot, writing)
+            .map(|done| {
+                done.value.record(
+                    model,
+                    summary::Runtime {
+                        tag: super::tag(),
+                        device: done.device,
+                    },
+                    Timestamp::now(),
+                )
+            })
+    }
+
+    fn infer<'a>(
+        &mut self,
+        library: &Library,
+        runtime: &Runtime,
+        gguf: &std::path::Path,
+        snapshot: &'a summary::Snapshot,
+        writing: impl Fn() -> bool,
+    ) -> Result<super::Done<summaries::Complete<'a>>, Failure> {
+        let event = &mut self.event;
+        let stage = |next| {
+            if let Some((.., stage)) = &mut lock(&library.summaries).active {
+                *stage = next;
+            }
+        };
+        runtime
+            .run(
+                gguf,
+                summaries::CONTEXT_TOKENS,
+                &self.cancel,
+                |session, paused| {
+                    // A CPU rerun discards all claims and counters from Vulkan, but not time spent.
+                    event.chunks = 0;
+                    event.accepted = 0;
+                    event.rejected = 0;
+                    stage(SummaryStage::Running { chunks: 0 });
+                    let mut chunk = Instant::now();
+                    summaries::generate_with_progress(snapshot, session, |progress| {
+                        match progress {
+                            Progress::Chunk { accepted, rejected } => {
+                                event.chunks += 1;
+                                event.accepted += accepted;
+                                event.rejected += rejected;
+                                stage(SummaryStage::Running {
+                                    chunks: event.chunks as u32,
+                                });
+                            }
+                            Progress::Merging => {
+                                stage(SummaryStage::Merging);
+                                return;
+                            }
+                            Progress::Batch => {}
+                        }
+                        if writing() {
+                            let duration = rest(chunk.elapsed(), &self.cancel);
+                            *paused += duration;
+                            event.paused_ms += duration.as_millis() as u64;
+                        }
+                        chunk = Instant::now();
+                    })
+                },
+            )
+            .map_err(|_| Failure::Model)
+    }
+
+    fn finish(mut self, library: &Library, result: Result<Summary, Failure>, sound: &[Audio]) {
+        {
+            let mut archive = lock(&library.archive);
+            let mut jobs = lock(&library.summaries);
+            jobs.active = None;
+            let mut stage = SummaryStage::Cancelled;
+            // A user cancel spends the request under this same lock. Quit leaves it running.
+            if !self.cancel.is_cancelled() {
+                let saved = result.and_then(|record| {
+                    let mode = if self.request.manual && self.request.regenerate {
+                        Save::Regenerate
+                    } else {
+                        Save::First
+                    };
+                    archive
+                        .save_summary(&record, mode, sound)
+                        .map_err(|_| Failure::Storage)?;
+                    Ok(record.claims.len() as u32)
+                });
+                let _ = lock(&library.workspace).end_summary(self.request.item);
+                (stage, self.event.outcome) = match saved {
+                    Ok(claims) => (SummaryStage::Done { claims }, Outcome::Done),
+                    Err(failure) => (SummaryStage::Failed, Outcome::Failed { failure }),
+                };
+            }
+            jobs.remember(self.request, stage);
+        }
+        self.event.duration_ms = self.start.elapsed().as_millis() as u64;
+        crate::diagnostics::emit(Event::Summary(self.event));
+    }
+}

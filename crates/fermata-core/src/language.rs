@@ -1,6 +1,6 @@
 //! The contract between language jobs and the bundled llama.cpp runtime that the app runs.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// One completion. The caller formats the prompt and supplies the grammar for this pass.
@@ -17,7 +17,8 @@ pub struct Request<'a> {
 }
 
 /// Never carries model paths, prompts, child logs or generated text, so diagnostics can keep it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Error {
     /// The runtime or the model file is missing or cannot start.
     Unavailable,

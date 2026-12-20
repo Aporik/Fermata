@@ -2,13 +2,17 @@
 //! `run` returns, so every partial result belongs inside the job.
 
 mod child;
+pub(crate) mod commands;
+pub(crate) mod jobs;
 pub(crate) mod package;
 mod protocol;
 #[cfg(test)]
 mod tests;
 
+use fermata_core::archive::summary::Device;
+use fermata_core::diagnostics::{Event, LanguageRuntime, RuntimeOutcome};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fermata_core::import::Cancel;
 use fermata_core::language::Error;
@@ -21,10 +25,8 @@ const BUILD: &str = "b13368-7b923e60a";
 
 type Result<T> = std::result::Result<T, Error>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Device {
-    Vulkan,
-    Cpu,
+fn tag() -> String {
+    BUILD.split_once('-').unwrap().0.into()
 }
 
 #[derive(Debug, PartialEq)]
@@ -79,7 +81,7 @@ impl Runtime {
         model: &Path,
         context: u32,
         cancel: &Cancel,
-        mut job: impl FnMut(&mut Session<'_>) -> Result<T>,
+        mut job: impl FnMut(&mut Session<'_>, &mut Duration) -> Result<T>,
     ) -> Result<Done<T>> {
         check(cancel)?;
         // llama.cpp rounds the context up to a multiple of 256.
@@ -91,18 +93,41 @@ impl Runtime {
         {
             return Err(Error::InvalidInput);
         }
-        let mut attempt = |device| {
+        let mut attempt = |device, fallback| {
             check(cancel)?;
-            let server = self.start(model, context, cancel, device)?;
-            let mut session = Session { server, context };
-            session.verify()?;
-            let value = job(&mut session)?;
-            check(cancel)?;
-            Ok(value)
+            let start = Instant::now();
+            let mut loaded = None;
+            let mut paused = Duration::ZERO;
+            let mut generation = Duration::ZERO;
+            let result = (|| {
+                let server = self.start(model, context, cancel, device)?;
+                let mut session = Session { server, context };
+                session.verify()?;
+                let generating = Instant::now();
+                loaded = Some(generating);
+                let result = job(&mut session, &mut paused);
+                generation = generating.elapsed().saturating_sub(paused);
+                check(cancel)?;
+                result
+            })();
+            let outcome = match &result {
+                Ok(_) => RuntimeOutcome::Done,
+                Err(Error::Cancelled) => RuntimeOutcome::Cancelled,
+                Err(failure) => RuntimeOutcome::Failed { failure: *failure },
+            };
+            crate::diagnostics::emit(Event::LanguageRuntime(LanguageRuntime {
+                tag: tag(),
+                device,
+                fallback,
+                load_ms: (loaded.unwrap_or_else(Instant::now) - start).as_millis() as u64,
+                generation_ms: generation.as_millis() as u64,
+                outcome,
+            }));
+            result
         };
         let fallback = match self.device(cancel) {
             Ok(Device::Cpu) => None,
-            Ok(Device::Vulkan) => match attempt(Device::Vulkan) {
+            Ok(Device::Vulkan) => match attempt(Device::Vulkan, None) {
                 Err(error @ (Error::Backend | Error::Timeout)) => Some(error),
                 result => {
                     return result.map(|value| Done {
@@ -116,7 +141,7 @@ impl Runtime {
             Err(error @ (Error::Backend | Error::Timeout)) => Some(error),
             Err(error) => return Err(error),
         };
-        attempt(Device::Cpu).map(|value| Done {
+        attempt(Device::Cpu, fallback).map(|value| Done {
             value,
             device: Device::Cpu,
             fallback,

@@ -213,6 +213,17 @@ const downloads: DownloadsSource = {
   setAutomaticTranscription: async (on) => {
     await commands.setAutomaticTranscription(on);
   },
+  summarize: async (item, regenerate) => {
+    await commands.summarize(item, regenerate);
+  },
+  summaryJobs: commands.summaryJobs,
+  cancelSummary: async (item) => {
+    await commands.cancelSummary(item);
+  },
+  automaticSummary: commands.automaticSummary,
+  setAutomaticSummary: async (on) => {
+    await commands.setAutomaticSummary(on);
+  },
   save: async (item, quality) => {
     await commands.saveItem(item, quality);
   },

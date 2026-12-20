@@ -8,14 +8,14 @@ use serde_json::{Value, json};
 
 use super::*;
 
-struct Fixture {
+pub(super) struct Fixture {
     folder: tempfile::TempDir,
-    runtime: Runtime,
-    model: PathBuf,
+    pub(super) runtime: Runtime,
+    pub(super) model: PathBuf,
 }
 
 impl Fixture {
-    fn new(scenario: &str) -> Self {
+    pub(super) fn new(scenario: &str) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let script = folder.path().join(format!("{scenario}.mjs"));
         fs::write(&script, include_str!("fake.mjs")).unwrap();
@@ -44,7 +44,7 @@ impl Fixture {
 
     fn run(&self, cancel: &Cancel) -> Result<Done<Vec<Value>>> {
         let chunks = ["chunk1", "chunk2", "merge1", "merge2"];
-        self.runtime.run(&self.model, 256, cancel, |session| {
+        self.runtime.run(&self.model, 256, cancel, |session, _| {
             assert_eq!(session.tokens("Hello")?, 2);
             chunks
                 .iter()
@@ -196,7 +196,9 @@ fn pause() {
 #[test]
 fn a_context_that_llama_cpp_would_round_is_rejected_before_any_child() {
     let f = Fixture::new("cpu");
-    let run = f.runtime.run(&f.model, 300, &Cancel::default(), |_| Ok(()));
+    let run = f
+        .runtime
+        .run(&f.model, 300, &Cancel::default(), |_, _| Ok(()));
     assert_eq!(run, Err(Error::InvalidInput));
     assert_eq!(f.events(), "");
 }

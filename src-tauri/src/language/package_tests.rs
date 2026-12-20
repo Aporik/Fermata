@@ -224,7 +224,9 @@ fn leftovers(folder: &Path) -> Vec<String> {
 fn a_verified_install_holds_the_assembled_files_and_the_signed_manifest() {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path();
-    assert_eq!(install(folder, 1, Fault::None, || {}).unwrap(), asset::DAY);
+    let events = crate::diagnostics::capture(|| {
+        assert_eq!(install(folder, 1, Fault::None, || {}).unwrap(), asset::DAY);
+    });
     let (path, m) = installed(folder, &key().verifying_key()).unwrap();
     assert!(path.is_absolute());
     let files = contents(1, Fault::None);
@@ -234,10 +236,30 @@ fn a_verified_install_holds_the_assembled_files_and_the_signed_manifest() {
     assert_eq!(m.model, MODEL);
     assert_eq!(m.gguf().sha256, hash(&files[0]));
     assert_eq!(m.bytes(), files.concat().len() as u64);
+    assert!(
+        matches!(&events[..], [fermata_core::diagnostics::Event::MusicDownload(
+        fermata_core::diagnostics::MusicDownload::Installed {asset: MusicAsset::Summary,
+        old_version: None, new_version: 1, compressed_bytes, ..}
+    )] if *compressed_bytes == m.bytes())
+    );
     assert!(!folder.join(PARTS).exists());
     // Same-size corruption fails on open.
     fs::write(path.join("NOTICE.txt"), b"Gemma NOTICE").unwrap();
     assert!(installed(folder, &key().verifying_key()).is_err());
+}
+
+#[test]
+fn cancellation_interrupts_hashing_without_invalidating_the_install() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = SummaryModel::start(dir.path().join("summary"));
+    install(&model.folder, 1, Fault::None, || {}).unwrap();
+    model.ready.store(true, Ordering::Release);
+    let cancel = Cancel::default();
+    cancel.cancel();
+    assert!(check_install(&model.folder, &key().verifying_key(), &cancel).is_err());
+    assert!(model.open(&cancel).unwrap().is_none());
+    assert!(model.ready());
+    assert!(installed(&model.folder, &key().verifying_key()).is_ok());
 }
 
 #[test]
@@ -397,7 +419,7 @@ fn request_is_lazy_and_a_failed_open_clears_readiness() {
     let folder = dir.path().join("summary");
     let model = SummaryModel::start(folder.clone());
     assert!(!model.started());
-    assert!(model.open().is_err());
+    assert!(model.open(&Cancel::default()).is_err());
     assert!(!model.ready() && !folder.exists());
     // An offline first use leaves nothing usable.
     let (wait, available) = refresh(
@@ -413,7 +435,7 @@ fn request_is_lazy_and_a_failed_open_clears_readiness() {
     assert!(folder.join("writer.lock").exists());
     // An install that breaks after it was ready fails to open and is no longer ready.
     model.ready.store(true, Ordering::Release);
-    assert!(model.open().is_err());
+    assert!(model.open(&Cancel::default()).is_err());
     assert!(!model.ready());
 }
 
@@ -474,7 +496,7 @@ fn signed_package_loads_in_the_bundled_runtime() {
     assert!(available && model.ready());
     let installed = start.elapsed();
     let start = Instant::now();
-    let opened = model.open().unwrap();
+    let opened = model.open(&Cancel::default()).unwrap().unwrap();
     println!("install {installed:?}, open {:?}", start.elapsed());
     assert_eq!((opened.version, opened.model.as_str()), (1, MODEL));
     // The upstream file at the revision `tools/summary/build.py` pins.
@@ -492,7 +514,7 @@ fn signed_package_loads_in_the_bundled_runtime() {
     let start = Instant::now();
     let done = crate::language::Runtime::bundled()
         .unwrap()
-        .run(&opened.gguf, 4096, &Cancel::default(), |session| {
+        .run(&opened.gguf, 4096, &Cancel::default(), |session, _| {
             let tokens = session.tokens(prompt)?;
             let reply = session.generate(&Request {
                 prompt,
