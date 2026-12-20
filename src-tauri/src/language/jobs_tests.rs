@@ -5,6 +5,28 @@ use fermata_core::archive::{
     Archive, Channel, GeneratedTranscript, Item, Origin, Segment, SpeechModel, TranscriptSpan,
 };
 
+fn tone(path: &std::path::Path) {
+    let ffmpeg = fermata_core::process::bundled(&crate::tools::bundled_folder(), "ffmpeg").unwrap();
+    assert!(
+        fermata_core::process::command(&ffmpeg)
+            .args([
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=duration=5",
+                "-f",
+                "matroska"
+            ])
+            .arg(path)
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
 struct Fixture {
     library: Library,
     item: ItemId,
@@ -27,7 +49,7 @@ impl Fixture {
             let media = archive
                 .stage_media(MediaKind::Audio, Origin::Download)
                 .unwrap();
-            std::fs::write(media.path(), b"synthetic").unwrap();
+            tone(media.path());
             let _ = archive
                 .create_item(channel.id(), &item, Some(&media), &[], &mut workspace)
                 .unwrap();
@@ -38,7 +60,7 @@ impl Fixture {
             item: item.id(),
             sound: [Audio {
                 version,
-                length: 20.,
+                length: 5.,
             }],
             _dir: dir,
         };
@@ -86,36 +108,23 @@ impl Fixture {
     }
 
     fn run(&self, scenario: &str) -> Vec<Event> {
-        let mut run = self.manual(false, &Cancel::default());
+        let run = self.manual(false, &Cancel::default());
         let server = Server::new(scenario);
-        let snapshot = lock(&self.library.archive)
-            .summary_snapshot(self.item, &self.sound)
-            .unwrap()
-            .unwrap();
         crate::diagnostics::capture(|| {
-            let result = run
-                .infer(
-                    &self.library,
-                    &server.runtime,
-                    &server.model,
-                    &snapshot,
-                    || true,
-                )
-                .map(|done| {
-                    done.value.record(
-                        summary::Model {
-                            id: "test".into(),
-                            version: 1,
-                            sha256: "a".repeat(64),
-                        },
-                        summary::Runtime {
-                            tag: "b13368".into(),
-                            device: done.device,
-                        },
-                        Timestamp::now(),
-                    )
-                });
-            run.finish(&self.library, result, &self.sound);
+            run.execute(
+                &self.library,
+                || {
+                    let opened = Opened {
+                        _lease: std::fs::File::open(&server.model).unwrap(),
+                        gguf: server.model,
+                        model: "test".into(),
+                        version: 1,
+                        sha256: "a".repeat(64),
+                    };
+                    Ok((opened, server.runtime))
+                },
+                || true,
+            );
         })
     }
 
@@ -254,26 +263,7 @@ fn manual_demand_requires_saved_sound_but_captions_alone_supply_the_rows() {
         let media = archive
             .stage_media(MediaKind::Audio, Origin::Download)
             .unwrap();
-        let ffmpeg =
-            fermata_core::process::bundled(&crate::tools::bundled_folder(), "ffmpeg").unwrap();
-        assert!(
-            fermata_core::process::command(&ffmpeg)
-                .args([
-                    "-v",
-                    "error",
-                    "-y",
-                    "-f",
-                    "lavfi",
-                    "-i",
-                    "sine=duration=5",
-                    "-f",
-                    "matroska"
-                ])
-                .arg(media.path())
-                .status()
-                .unwrap()
-                .success()
-        );
+        tone(media.path());
         for (item, file) in [(&saved, Some(&media)), (&online, None)] {
             let caption = archive
                 .stage_attachment(Attachment {

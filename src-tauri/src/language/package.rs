@@ -299,7 +299,7 @@ pub(crate) struct Opened {
     pub version: u32,
     pub model: String,
     pub sha256: String,
-    _lease: File,
+    pub(super) _lease: File,
 }
 
 pub(crate) struct SummaryModel(OnDemand);

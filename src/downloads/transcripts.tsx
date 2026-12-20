@@ -110,7 +110,7 @@ export function GenerationSwitch(props: {
     }
   }
   return (
-    <Errored fallback={<Alert tone="danger" title="설정을 읽지 못했어요." />}>
+    <Errored fallback={<Alert tone="danger" title={props.label + " 설정을 읽지 못했어요."} />}>
       <Loading fallback={<div class={styles.placeholder} />}>
         <Switch label={props.label} checked={enabled()} disabled={busy()} onChange={change} />
       </Loading>

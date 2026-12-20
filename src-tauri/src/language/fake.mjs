@@ -48,7 +48,7 @@ Deno.serve(
       });
     const data = await request.json();
     if (path === "/tokenize") return Response.json({ tokens: [1, 2] });
-    if (path === "/completion" && data.n_predict === 512) {
+    if (path === "/completion" && data.json_schema?.type === "array") {
       if (scenario === "child-failure") {
         console.error("private-child", data.prompt);
         Deno.exit(1);

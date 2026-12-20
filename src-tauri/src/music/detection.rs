@@ -447,22 +447,12 @@ impl Worker {
                 }
             }
             // Fetch the model when the first run waits for it, and run detection meanwhile.
-            let ready = || {
-                let ready = self.speech.ready();
-                if !ready {
-                    self.speech.request();
-                }
-                ready
-            };
-            let transcript =
-                speech::jobs::next(&self.library, ready, |items| singing(&self.library, items));
-            let summary = summaries::next(&self.library, || {
-                if self.summary.ready() {
-                    return true;
-                }
-                self.summary.request();
-                false
-            });
+            let transcript = speech::jobs::next(
+                &self.library,
+                || self.speech.ready_or_request(),
+                |items| singing(&self.library, items),
+            );
+            let summary = summaries::next(&self.library, || self.summary.ready_or_request());
             let detection = jobs.first().filter(|_| !jobs.waits_for_package());
             match first_ready(detection, transcript, summary) {
                 Some(Work::Transcribe(t)) => {
@@ -472,7 +462,11 @@ impl Worker {
                 }
                 Some(Work::Summarize(s)) => {
                     if let Some(run) = summaries::Run::claim(&self.library, s, &stop) {
-                        run.execute(&self.library, &self.summary, || self.downloads.writing());
+                        run.execute(
+                            &self.library,
+                            || summaries::open(&self.summary),
+                            || self.downloads.writing(),
+                        );
                     }
                 }
                 Some(Work::Detect) => {

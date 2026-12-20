@@ -22,7 +22,10 @@ use jiff::Timestamp;
 use serde::Serialize;
 use specta::Type;
 
-use super::{Runtime, package::SummaryModel};
+use super::{
+    Runtime,
+    package::{Opened, SummaryModel},
+};
 use crate::media::{Library, lock};
 
 /// Flip only after the R8 heat, playback and capture checks.
@@ -43,15 +46,15 @@ pub enum SummaryStage {
 
 #[derive(Default)]
 pub struct Jobs {
-    active: Option<(ItemId, Cancel, SummaryStage)>,
+    active: Option<(SummaryRequest, Cancel, SummaryStage)>,
     pub(super) ended: VecDeque<(SummaryRequest, SummaryStage)>,
 }
 
 impl Jobs {
-    pub(super) fn stage(&self, item: ItemId) -> Option<SummaryStage> {
+    pub(super) fn stage(&self, request: &SummaryRequest) -> Option<SummaryStage> {
         self.active
             .as_ref()
-            .filter(|(id, ..)| *id == item)
+            .filter(|(r, ..)| r == request)
             .map(|(.., stage)| stage.clone())
     }
 
@@ -66,11 +69,9 @@ impl Jobs {
         workspace: &mut Workspace,
         item: ItemId,
     ) -> fermata_core::index::Result<()> {
-        let pending = workspace.pending_summaries()?;
-        if let Some(request) = pending.into_iter().find(|r| r.item == item) {
-            workspace.end_summary(item)?;
-            if let Some((id, cancel, _)) = &self.active
-                && *id == item
+        if let Some(request) = workspace.end_summary(item)? {
+            if let Some((active, cancel, _)) = &self.active
+                && *active == request
             {
                 cancel.cancel();
             } else {
@@ -135,6 +136,13 @@ pub(super) fn audio(library: &Library, item: ItemId, cancel: &Cancel) -> Vec<Aud
         .collect()
 }
 
+/// Open after taking the input snapshot. The lease lasts through both attempts.
+pub(crate) fn open(model: &SummaryModel) -> Result<(Opened, Runtime), Failure> {
+    let opened = model.open().map_err(|_| Failure::Package)?;
+    let runtime = Runtime::bundled().map_err(|_| Failure::Tool)?;
+    Ok((opened, runtime))
+}
+
 pub(crate) struct Run {
     request: SummaryRequest,
     cancel: Cancel,
@@ -154,7 +162,7 @@ impl Run {
             return None;
         }
         let cancel = stop.child();
-        jobs.active = Some((item, cancel.clone(), SummaryStage::Preparing));
+        jobs.active = Some((request, cancel.clone(), SummaryStage::Preparing));
         Some(Self {
             request,
             cancel,
@@ -175,8 +183,13 @@ impl Run {
         })
     }
 
-    pub fn execute(mut self, library: &Library, model: &SummaryModel, writing: impl Fn() -> bool) {
-        let result = self.generate(library, model, writing);
+    pub fn execute(
+        mut self,
+        library: &Library,
+        open: impl FnOnce() -> Result<(Opened, Runtime), Failure>,
+        writing: impl Fn() -> bool,
+    ) {
+        let result = self.generate(library, open, writing);
         let sound = if result.is_ok() {
             audio(library, self.request.item, &self.cancel)
         } else {
@@ -188,7 +201,7 @@ impl Run {
     fn generate(
         &mut self,
         library: &Library,
-        model: &SummaryModel,
+        open: impl FnOnce() -> Result<(Opened, Runtime), Failure>,
         writing: impl Fn() -> bool,
     ) -> Result<Summary, Failure> {
         let item = self.request.item;
@@ -198,9 +211,8 @@ impl Run {
             .map_err(|_| Failure::Storage)?
             .ok_or(Failure::MissingMedia)?;
         self.event.input = Some(snapshot.input);
-        let opened = model.open().map_err(|_| Failure::Package)?;
+        let (opened, runtime) = open()?;
         self.event.model_version = Some(opened.version);
-        let runtime = Runtime::bundled().map_err(|_| Failure::Tool)?;
         let model = summary::Model {
             id: opened.model,
             version: opened.version,

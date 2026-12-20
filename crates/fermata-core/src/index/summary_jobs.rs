@@ -3,7 +3,7 @@
 use super::{Result, Workspace};
 use crate::archive::{Archive, ItemId, VersionId};
 use jiff::Timestamp;
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 
 pub(super) const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS summary_jobs (
@@ -126,10 +126,23 @@ impl Workspace {
         )? == 1)
     }
 
-    pub fn end_summary(&mut self, item: ItemId) -> Result<bool> {
-        Ok(self.db.execute(
-            "UPDATE summary_jobs SET state = 'spent' WHERE item = ?1 AND state != 'spent'",
-            [item.to_string()],
-        )? == 1)
+    /// Return the request that was spent, including its replacement permission for retry.
+    pub fn end_summary(&mut self, item: ItemId) -> Result<Option<SummaryRequest>> {
+        Ok(self
+            .db
+            .query_row(
+                "UPDATE summary_jobs SET state = 'spent' WHERE item = ?1 AND state != 'spent'
+             RETURNING manual, regenerate, queued",
+                [item.to_string()],
+                |row| {
+                    Ok(SummaryRequest {
+                        item,
+                        manual: row.get(0)?,
+                        regenerate: row.get(1)?,
+                        queued: row.get(2)?,
+                    })
+                },
+            )
+            .optional()?)
     }
 }

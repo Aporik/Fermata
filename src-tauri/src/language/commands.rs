@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use fermata_core::archive::{ItemId, Live};
 use fermata_core::import::Cancel;
+use fermata_core::index::SummaryRequest;
 use serde::Serialize;
 use specta::Type;
 use tauri::State;
@@ -77,37 +78,30 @@ pub async fn summary_jobs(
         let pending = lock(&library.workspace)
             .pending_summaries()
             .map_err(error)?;
-        let mut rows = Vec::new();
-        for request in &pending {
+        let row = |request: &SummaryRequest, stage: Option<SummaryStage>| {
             let item = request.item;
-            let Some(entry) = archive.catalog().items.get(&item) else {
-                continue;
-            };
-            let stage = jobs.stage(item).unwrap_or_else(|| {
+            let entry = archive.catalog().items.get(&item)?;
+            let stage = stage.unwrap_or_else(|| {
                 if entry.record.live == Some(Live::Provisional) {
                     SummaryStage::Queued
                 } else {
                     waiting.clone()
                 }
             });
-            rows.push(SummaryJob {
+            Some(SummaryJob {
                 item,
                 title: entry.record.title.clone(),
                 regenerate: request.regenerate,
                 stage,
-            });
-        }
+            })
+        };
+        let mut rows: Vec<_> = pending
+            .iter()
+            .filter_map(|r| row(r, jobs.stage(r)))
+            .collect();
         for (request, stage) in &jobs.ended {
-            let item = request.item;
-            if !pending.iter().any(|r| r.item == item)
-                && let Some(entry) = archive.catalog().items.get(&item)
-            {
-                rows.push(SummaryJob {
-                    item,
-                    title: entry.record.title.clone(),
-                    regenerate: request.regenerate,
-                    stage: stage.clone(),
-                });
+            if !pending.iter().any(|r| r.item == request.item) {
+                rows.extend(row(request, Some(stage.clone())));
             }
         }
         Ok(rows)
