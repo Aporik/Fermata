@@ -4,7 +4,7 @@ Use PowerShell, uv and the repo toolchain from the checkout root. Keep all input
 
 ## Inputs
 
-Use the [official INT8 export](https://huggingface.co/third-intelligence/Haas-ja-v1.5-ONNX/tree/c456bae7792f550169e40c6141ce311f112795c7/Haas-ja-v1.5-int8). The SHA-256 pins in [build.py](build.py) cover each downloaded file, including the unmodified config and Apache license. The shared [detector builder](../songdb/detector.py) checks the Windows x64 ONNX Runtime 1.31.0 DLL against `0c42dc4e278f0968fdf9ebf1b1e54a74c657a9942e70803e453c91993451cf4c`. Supply its `onnxruntime-LICENSE` and `onnxruntime-ThirdPartyNotices.txt` beside it.
+Use the [official INT8 export](https://huggingface.co/third-intelligence/Haas-ja-v1.5-ONNX/tree/c456bae7792f550169e40c6141ce311f112795c7/Haas-ja-v1.5-int8). The SHA-256 pins in [build.py](build.py) cover each downloaded file, including the unmodified config and Apache license. The shared [package builder](../songdb/sign.py) checks the Windows x64 ONNX Runtime 1.31.0 DLL against `0c42dc4e278f0968fdf9ebf1b1e54a74c657a9942e70803e453c91993451cf4c`. Supply its `onnxruntime-LICENSE` and `onnxruntime-ThirdPartyNotices.txt` beside it.
 
 ```powershell
 $revision = "c456bae7792f550169e40c6141ce311f112795c7"
@@ -20,7 +20,7 @@ uv run tools/speech/build.py --source $source --runtime $runtime --output $out -
 
 ## Verify before publication
 
-The output directory `speech-1` contains `speech.json` and `speech-1.bin.zst`. Schema 1 signs the UTF-8 payload with the [music envelope](../songdb/README.md). Each member, the concatenation and the zstd frame have a size and SHA-256. The member order is the DLL, the nine model files in download order, `Haas-LICENSE`, `Haas-NOTICE.txt`, then the two runtime notices in the order above. The config adds `language` (`ja`) and `timestamp_lag` (0.24 seconds). Use the offline encoder and the ONNX decoder backend.
+The output directory `speech-1` contains `speech.json` and `speech-1.bin.zst`. Schema 1 signs the UTF-8 payload with the [music envelope](../songdb/README.md). The manifest names the payload in `name` and the speech model in `model` (`Haas-ja-v1.5`). Each member, the concatenation and the zstd frame have a size and SHA-256. The member order is the DLL, the nine model files in download order, `Haas-LICENSE`, `Haas-NOTICE.txt`, then the two runtime notices in the order above. The config adds `language` (`ja`) and `timestamp_lag` (0.24 seconds). Use the offline encoder and the ONNX decoder backend.
 
 Set `$detector` to the directory containing the signed detector manifest and compressed package. The test installs into disposable directories and opens the packages in both orders in separate processes.
 
@@ -31,4 +31,4 @@ $env:FERMATA_DETECTOR_PACKAGE = $detector
 node tools/dev/run.mjs cargo nextest run --locked -p fermata --no-capture speech::
 ```
 
-Publishing requires approval. Use the `speech-v1` prerelease, upload the immutable payload first and replace the manifest last. Increase the integer model version for each release.
+Publishing requires approval. Use the `speech-v1` prerelease, upload the immutable payload first and replace the manifest last. For a new model, update the revision, file pins and integer version in the builder before signing.

@@ -44,13 +44,17 @@ struct Manifest {
 
 const SCHEMA: u32 = 1;
 
+fn github() -> impl Fn(&str) -> Result<Box<dyn Read>> {
+    asset::github("music-v1", Duration::from_secs(2 * 60 * 60))
+}
+
 #[cfg_attr(test, expect(dead_code, reason = "only the app starts the worker"))]
 pub fn start(music: PathBuf) {
     let _ = std::thread::Builder::new()
         .name("songdb".into())
         .spawn(move || {
             let folder = music.join("songdb");
-            let fetch = asset::github("music-v1");
+            let fetch = github();
             let key = asset::pinned_key();
             loop {
                 let wait = check(&folder, &key, &fetch).unwrap_or_else(|error| {

@@ -11,7 +11,7 @@ import zstandard
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 import build
-import detector
+import sign
 from sign import describe
 
 
@@ -30,12 +30,13 @@ class SpeechPackage(unittest.TestCase):
             with patch.object(build, "PINS", pins):
                 with self.assertRaisesRegex(ValueError, "unexpected ONNX Runtime"):
                     build.build(src, src, src, key)
-                with patch.object(detector, "RUNTIME", describe(src / "onnxruntime.dll")["sha256"]):
+                with patch.object(sign, "RUNTIME", describe(src / "onnxruntime.dll")["sha256"]):
                     manifest = build.build(src, src, src, key)
             folder = src / "speech-1"
             signed = json.loads((folder / "speech.json").read_bytes())
             key.public_key().verify(base64.b64decode(signed["signature"]), signed["payload"].encode())
             self.assertEqual(json.loads(signed["payload"]), manifest)
+            self.assertEqual(manifest["model"], "Haas-ja-v1.5")
             asset = folder / "speech-1.bin.zst"
             self.assertEqual(describe(asset), manifest["compressed"])
             with zstandard.open(asset, "rb") as stream:

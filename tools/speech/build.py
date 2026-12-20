@@ -11,8 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "songdb"))
-from detector import package, signing_key
-from sign import describe
+from sign import describe, package, signing_key
 
 REVISION = "c456bae7792f550169e40c6141ce311f112795c7"
 PINS = {
@@ -51,7 +50,8 @@ def build(source, runtime, output, key):
             config, source / "Haas-LICENSE", notice,
             runtime / "onnxruntime-LICENSE", runtime / "onnxruntime-ThirdPartyNotices.txt",
         ]
-        return package("speech", 1, paths, output, key)
+        return package("speech", 1, paths, output, key, model=data["model"],
+                       limit=900_000_000, member_limit=800_000_000)
 
 
 if __name__ == "__main__":

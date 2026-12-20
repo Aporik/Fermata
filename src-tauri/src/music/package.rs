@@ -39,15 +39,10 @@ pub(super) fn open(folder: &Path) -> Result<(Detector, u32)> {
 }
 
 pub(super) fn refresh(folder: &Path) -> Result<Duration> {
-    DETECTOR.update(
-        folder,
-        &asset::pinned_key(),
-        asset::github("music-v1"),
-        |path, m| {
-            m.check_runtime()?;
-            Detector::validate(path)
-        },
-    )
+    DETECTOR.update(folder, &asset::pinned_key(), super::github(), |path, m| {
+        m.check_runtime()?;
+        Detector::validate(path)
+    })
 }
 
 #[cfg(test)]

@@ -27,6 +27,7 @@ pub(crate) struct Manifest {
     kind: String,
     schema: u32,
     pub version: u32,
+    pub model: Option<String>,
     name: String,
     compressed: Content,
     expanded: Content,

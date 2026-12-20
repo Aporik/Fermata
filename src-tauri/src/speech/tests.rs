@@ -55,7 +55,7 @@ fn install(folder: &Path, version: u32, fault: Fault, staged: impl FnOnce()) -> 
     let raw = FILES.concat();
     let mut bytes = zstd::encode_all(raw.as_bytes(), 1).unwrap();
     let payload = json!({
-        "kind":"speech", "version":version, "schema": if fault == Fault::Schema { 2 } else { 1 },
+        "kind":"speech", "model":"Haas-ja-v1.5", "version":version, "schema": if fault == Fault::Schema { 2 } else { 1 },
         "name":format!("speech-{version}.bin.zst"), "files":files,
         "compressed":{"size":bytes.len(),"sha256":hash(&bytes)},
         "expanded":{"size":raw.len(),"sha256":hash(raw.as_bytes())},

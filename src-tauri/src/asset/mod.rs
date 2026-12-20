@@ -18,7 +18,10 @@ pub(super) type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const ROOT: &str = "https://github.com/Aporik/Fermata/releases/download";
 
-pub(super) fn github(release: &'static str) -> impl Fn(&str) -> Result<Box<dyn Read>> {
+pub(super) fn github(
+    release: &'static str,
+    body_timeout: Duration,
+) -> impl Fn(&str) -> Result<Box<dyn Read>> {
     let tls = TlsConfig::builder()
         .provider(TlsProvider::NativeTls)
         .root_certs(RootCerts::PlatformVerifier)
@@ -29,11 +32,7 @@ pub(super) fn github(release: &'static str) -> impl Fn(&str) -> Result<Box<dyn R
         .http_status_as_error(false)
         .timeout_connect(Some(Duration::from_secs(30)))
         .timeout_recv_response(Some(Duration::from_secs(30)))
-        .timeout_recv_body(Some(if release == "speech-v1" {
-            DAY
-        } else {
-            Duration::from_secs(2 * 60 * 60)
-        }))
+        .timeout_recv_body(Some(body_timeout))
         .build()
         .into();
     move |name| {

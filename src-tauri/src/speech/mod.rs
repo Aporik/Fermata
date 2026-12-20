@@ -80,13 +80,14 @@ struct Config {
     timestamp_lag: f64,
 }
 
-fn config(path: &Path, version: u32) -> Result<Config> {
+fn config(path: &Path, manifest: &Manifest) -> Result<Config> {
     let config: Config = serde_json::from_reader(File::open(path.join("config.json"))?)?;
     if config.format != 1
         || config.language != "ja"
-        || config.model.is_empty()
+        || config.model.trim().is_empty()
+        || manifest.model.as_ref() != Some(&config.model)
         || !(0.0..=30.0).contains(&config.timestamp_lag)
-        || (version == 1
+        || (manifest.version == 1
             && (config.model != "Haas-ja-v1.5"
                 || config.precision != "int8"
                 || config.timestamp_lag != 0.24))
@@ -98,7 +99,7 @@ fn config(path: &Path, version: u32) -> Result<Config> {
 
 fn validate(path: &Path, manifest: &Manifest) -> Result<File> {
     manifest.check_runtime()?;
-    config(path, manifest.version)?;
+    config(path, manifest)?;
     let env = runtime::environment(path)?;
     for graph in ["encoder.onnx", "decoder_step.onnx", "decoder_joint.onnx"] {
         Session::builder(&env)?.commit_from_file(path.join(graph))?;
@@ -177,7 +178,8 @@ impl Speech {
             .spawn(move || {
                 runtime::lower_priority();
                 let key = asset::pinned_key();
-                let fetch = asset::github("speech-v1");
+                // The body timeout covers the entire transfer, including slow connections.
+                let fetch = asset::github("speech-v1", asset::DAY);
                 while Arc::strong_count(&ready) > 1 {
                     let (delay, available) = refresh(&folder, &key, &fetch, &ready);
                     asset::sleep_until_retry(delay, || {
@@ -208,7 +210,7 @@ impl Speech {
         let gate = lease(&self.folder)?;
         let (path, manifest) = SPEECH.installed(&self.folder, &asset::pinned_key())?;
         manifest.check_runtime()?;
-        let config = config(&path, manifest.version)?;
+        let config = config(&path, &manifest)?;
         Ok(Opened {
             version: manifest.version,
             model: config.model,
@@ -228,8 +230,8 @@ fn refresh(
 ) -> (Duration, bool) {
     let mut status = None;
     let report = |current: Option<(&Path, &Manifest)>| {
-        let available = current
-            .is_some_and(|(path, m)| m.check_runtime().is_ok() && config(path, m.version).is_ok());
+        let available =
+            current.is_some_and(|(path, m)| m.check_runtime().is_ok() && config(path, m).is_ok());
         ready.store(available, Ordering::Release);
         (current.is_some(), available)
     };
