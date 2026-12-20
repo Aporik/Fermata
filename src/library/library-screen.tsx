@@ -799,10 +799,12 @@ function TranscriptRow(props: {
   );
 }
 
-/** Where Watch opens a hit, as a song line's, with the `스크립트` tab on the hit's source. */
+/** Where Watch opens a hit, as a song line's, with `타임라인` on the hit's rows. */
 function transcriptHref(hit: TranscriptHit) {
   const href = watchHref(hit.item, hit);
-  return href && `${href}/transcript/${encodeURIComponent(hit.source)}`;
+  return (
+    href && `${href}/transcript/${encodeURIComponent(hit.source)}${hit.joined ? "/joined" : ""}`
+  );
 }
 
 /** The saved state a thumbnail shows, which metadata-only items lack. */

@@ -7,9 +7,8 @@ import { Icon } from "../../ui/components/icon";
 import { Popover } from "../../ui/components/popover";
 import { Segmented } from "../../ui/components/segmented";
 import { TimeField } from "../../ui/components/time-field";
-import { SidePanelActions } from "../../ui/layout/side-panel";
 import { focusNext } from "./focus-next";
-import { Moments, Songs } from "./moment";
+import { Songs } from "./moment";
 import { sameSong, sent, unlinked, type Playback, type Row, type Setlists } from "./setlists";
 import type { SongLink } from "./source";
 import styles from "./setlist-editor.module.css";
@@ -27,53 +26,16 @@ const pause = 150;
 /** A time field can only reach the end, once the player knows it, or a day without it. */
 const limit = (playback: Playback) => playback.duration() || 86_400;
 
-export function SetlistEditor(props: { setlists: Setlists; playback: Playback }) {
-  const [correcting, setCorrecting] = createSignal<string>();
-  const [bar, setBar] = createSignal<HTMLElement>();
-
-  return (
-    <>
-      <Moments>
-        <For each={props.setlists.rows()} keyed={(row) => rowId(row)}>
-          {(row) => (
-            <EditLine
-              row={row()}
-              setlists={props.setlists}
-              playback={props.playback}
-              correcting={correcting() === rowId(row())}
-              onCorrect={(open) => setCorrecting(open ? rowId(row()) : undefined)}
-            />
-          )}
-        </For>
-      </Moments>
-      <SidePanelActions wide ref={setBar}>
-        <AddBar setlists={props.setlists} playback={props.playback} anchor={bar()} />
-        <Button
-          id="setlist-done"
-          variant="glass"
-          size="lg"
-          icon="check"
-          onClick={() => {
-            props.setlists.finish();
-            focusNext("#setlist-edit");
-          }}
-        >
-          완료
-        </Button>
-      </SidePanelActions>
-    </>
-  );
-}
-
 const songKey = (song: SongLink) => `${song.kind}:${song.id}`;
 
-function rowId(row: Row) {
+export function rowId(row: Row) {
   return row.key.kind === "line"
     ? `setlist-line-${row.key.snapshot.slice(0, 12)}-${row.key.line}`
     : `setlist-row-${row.key.id}`;
 }
 
-function EditLine(props: {
+/** A setlist line with its time, songs and actions to correct, remove or restore it. */
+export function SongEditLine(props: {
   row: Row;
   setlists: Setlists;
   playback: Playback;
@@ -460,7 +422,11 @@ function NewLine(props: {
 }
 
 /** Its time follows the player until typing starts. Leaving the bar drops what it holds. */
-function AddBar(props: { setlists: Setlists; playback: Playback; anchor?: HTMLElement }) {
+export function SongAddBar(props: {
+  setlists: Setlists;
+  playback: Playback;
+  anchor?: HTMLElement;
+}) {
   const [bar, setBar] = createSignal<HTMLElement>();
   const [query, setQuery] = createSignal("");
   const [fixedAt, setFixedAt] = createSignal<number>();

@@ -3,31 +3,26 @@ import type { Candidate, Choice, TextTime } from "../../desktop/bindings";
 import { Button, IconButton } from "../../ui/components/button";
 import { confirm } from "../../ui/components/dialog";
 import { Icon } from "../../ui/components/icon";
-import { Popover, PopoverItem, PopoverSeparator } from "../../ui/components/popover";
+import { PopoverItem, PopoverSeparator } from "../../ui/components/popover";
 import { formatClock } from "../../ui/format";
-import { focusNext } from "./focus-next";
 import { sameChoice, type Playback, type Setlists } from "./setlists";
 import styles from "./setlist-sources.module.css";
 
 const icons = { comment: "comment", chapters: "film", authored: "write" } as const;
 
-function label(candidate: Candidate) {
+export function candidateLabel(candidate: Candidate) {
   const found = candidate.label;
   if (found.kind === "comment") return found.author ?? "댓글";
   return found.kind === "chapters" ? "영상 챕터" : "직접 작성";
 }
 
-/** Lists where setlists come from, and opens one to read, use, or delete it. */
-export function SetlistSources(props: {
-  setlists: Setlists;
-  playback: Playback;
-  anchor?: Element;
-}) {
+/** Where setlists come from, and the one opened to read, use, or delete. */
+export type Candidates = ReturnType<typeof createCandidates>;
+
+export function createCandidates(setlists: Setlists) {
   const [opened, setOpened] = createSignal<Choice>();
-  const candidates = () => props.setlists.view()?.candidates ?? [];
-  const open = () => candidates().find((candidate) => sameChoice(candidate.choice, opened()));
-  const isUsed = (candidate: Candidate) =>
-    sameChoice(candidate.choice, props.setlists.view()?.shown);
+  const candidates = () => setlists.view()?.candidates ?? [];
+  const isUsed = (candidate: Candidate) => sameChoice(candidate.choice, setlists.view()?.shown);
 
   // Asks again when the text changed while the question was open, since that is what goes.
   async function remove(candidate: Candidate) {
@@ -48,7 +43,7 @@ export function SetlistSources(props: {
         danger: true,
       });
       if (!agreed) return;
-      const fresh = await props.setlists.reload();
+      const fresh = await setlists.reload();
       const listed = fresh?.candidates ?? [];
       const now =
         listed.find((found) => sameChoice(found.choice, asked.choice)) ??
@@ -64,99 +59,92 @@ export function SetlistSources(props: {
         setOpened(now.choice);
         continue;
       }
-      if (await props.setlists.apply({ kind: "delete", choice: now.choice })) setOpened(undefined);
+      if (await setlists.apply({ kind: "delete", choice: now.choice })) setOpened(undefined);
       return;
     }
   }
 
+  return {
+    candidates,
+    opened: () => candidates().find((candidate) => sameChoice(candidate.choice, opened())),
+    open: setOpened,
+    close: () => setOpened(undefined),
+    isUsed,
+    remove,
+  };
+}
+
+/** The sources, and `직접 작성`, which starts a new list. */
+export function CandidateItems(props: { candidates: Candidates; onWrite: () => void }) {
   return (
-    <Popover
-      title={open() ? label(open() as Candidate) : "원문"}
-      onBack={open() && (() => setOpened(undefined))}
-      onOpenChange={(shown) => {
-        if (shown) setOpened(undefined);
-      }}
-      side="top"
-      align="end"
-      anchor={props.anchor}
-      action={
-        <Show when={open()}>
-          {(candidate) => (
-            <>
-              <Show
-                when={isUsed(candidate())}
-                fallback={
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    onClick={() =>
-                      void props.setlists.apply({ kind: "choose", choice: candidate().choice })
-                    }
-                  >
-                    사용
-                  </Button>
-                }
-              >
-                <span class={styles.used}>
-                  <Icon name="check" size={14} />
-                  사용 중
-                </span>
-              </Show>
-              <IconButton
-                icon="trash"
-                label="세트리스트 삭제"
-                size="sm"
-                onClick={() => void remove(candidate())}
-              />
-            </>
-          )}
-        </Show>
-      }
-      trigger={(trigger) => (
-        <Button {...trigger} variant="glass" size="lg" icon="fileText" count={candidates().length}>
-          원문
-        </Button>
-      )}
-    >
-      <Show
-        when={open()}
-        fallback={
-          <>
-            <For each={candidates()} keyed={(candidate) => JSON.stringify(candidate.choice)}>
-              {(candidate) => (
-                <PopoverItem
-                  icon={icons[candidate().label.kind]}
-                  label={label(candidate())}
-                  value={isUsed(candidate()) ? "사용 중" : undefined}
-                  checked={isUsed(candidate())}
-                  onSelect={() => setOpened(candidate().choice)}
-                />
-              )}
-            </For>
-            <PopoverSeparator />
-            <PopoverItem
-              icon="write"
-              label="직접 작성"
-              last
-              onSelect={() => {
-                props.setlists.write();
-                focusNext("#setlist-add input");
-              }}
-            />
-          </>
-        }
+    <>
+      <For
+        each={props.candidates.candidates()}
+        keyed={(candidate) => JSON.stringify(candidate.choice)}
       >
         {(candidate) => (
-          <p class={styles.text}>
-            <TimedText
-              text={candidate().text}
-              times={candidate().times}
-              onSeek={props.playback.seek}
-            />
-          </p>
+          <PopoverItem
+            icon={icons[candidate().label.kind]}
+            label={candidateLabel(candidate())}
+            value={props.candidates.isUsed(candidate()) ? "사용 중" : undefined}
+            checked={props.candidates.isUsed(candidate())}
+            onSelect={() => props.candidates.open(candidate().choice)}
+          />
         )}
+      </For>
+      <PopoverSeparator />
+      <PopoverItem icon="write" label="직접 작성" last onSelect={() => props.onWrite()} />
+    </>
+  );
+}
+
+/** Uses or deletes the opened source. */
+export function CandidateActions(props: {
+  setlists: Setlists;
+  candidates: Candidates;
+  candidate: Candidate;
+}) {
+  return (
+    <>
+      <Show
+        when={props.candidates.isUsed(props.candidate)}
+        fallback={
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() =>
+              void props.setlists.apply({ kind: "choose", choice: props.candidate.choice })
+            }
+          >
+            사용
+          </Button>
+        }
+      >
+        <span class={styles.used}>
+          <Icon name="check" size={14} />
+          사용 중
+        </span>
       </Show>
-    </Popover>
+      <IconButton
+        icon="trash"
+        label="세트리스트 삭제"
+        size="sm"
+        onClick={() => void props.candidates.remove(props.candidate)}
+      />
+    </>
+  );
+}
+
+/** The opened source as written, whose times seek. */
+export function CandidateText(props: { candidate: Candidate; playback: Playback }) {
+  return (
+    <p class={styles.text}>
+      <TimedText
+        text={props.candidate.text}
+        times={props.candidate.times}
+        onSeek={props.playback.seek}
+      />
+    </p>
   );
 }
 

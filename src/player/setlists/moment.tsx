@@ -1,20 +1,18 @@
 import type { JSX } from "@solidjs/web";
-import { createEffect, For, Show } from "solid-js";
+import { For, Show } from "solid-js";
 import type { Song } from "../../desktop/bindings";
 import { ContextMenu } from "../../ui/components/menu";
 import styles from "./moment.module.css";
-
-export function Moments(props: { children: JSX.Element }) {
-  return <ol class={styles.moments}>{props.children}</ol>;
-}
 
 /** A line of a setlist that moves the player to its time, when it has one there. */
 export function Moment(props: {
   /** Seconds on the player's bar. */
   at: number | undefined;
   dim?: boolean;
-  /** The line plays now, and the list keeps it in view. */
+  /** The line plays now. */
   current?: boolean;
+  /** Names the line for the list that keeps it in view. */
+  entry?: string;
   /** Moves the bars of the current line. */
   playing?: boolean;
   onSeek: (seconds: number) => void;
@@ -22,22 +20,14 @@ export function Moment(props: {
   menu?: () => JSX.Element;
   children: JSX.Element;
 }) {
-  let line: HTMLElement | undefined;
-  createEffect(
-    () => props.current,
-    (current) => {
-      if (current) line?.scrollIntoView({ block: "nearest" });
-    },
-  );
   return (
     <ContextMenu
       disabled={!props.menu}
       menu={props.menu?.()}
       render={(trigger, content) => (
-        <li {...trigger}>
+        <li {...trigger} data-entry={props.entry}>
           <button
             type="button"
-            ref={(element) => (line = element)}
             class={styles.moment}
             data-dim={props.dim ? "" : undefined}
             aria-current={props.current ? "true" : undefined}

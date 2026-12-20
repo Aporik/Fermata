@@ -1,18 +1,61 @@
-import type { ItemId, SummaryClaim, SummaryView, TranscriptOption } from "../../desktop/bindings";
+import type {
+  ItemId,
+  SummarySentence,
+  SummaryView,
+  TalkSegment,
+  TranscriptOption,
+} from "../../desktop/bindings";
 import type { Edit, Row, TranscriptSource, View } from "./source";
 
-/** Made-up speech of a chat stream, with a song the run skipped. */
-const speech: [start: number, end: number, text: string][] = [
-  [0, 4.2, "こんばんは、みなさん聞こえてますか？"],
-  [4.6, 9.8, "今日は雑談しながらゆっくりやっていきます。"],
-  [10.4, 15, "最近カフェで新しいケーキを食べたんですよ。"],
-  [15.5, 21, "チーズケーキがすごく美味しくて、また行きたいです。"],
-  [21.4, 27, "それじゃあ一曲だけ歌ってみようかな。"],
-  [210, 216, "ありがとうございました！ちょっと緊張しました。"],
-  [216.5, 222, "次は来週の予定についてお話しします。"],
-  [222.4, 229, "金曜日の夜にまた配信する予定です。"],
-  [229.5, 236, "コメントでケーキのおすすめを教えてください。"],
+/** Made-up lines a chat stream repeats between songs. */
+const lines = [
+  "こんばんは、みなさん聞こえてますか？",
+  "今日は雑談しながらゆっくりやっていきます。",
+  "最近カフェで新しいケーキを食べたんですよ。",
+  "チーズケーキがすごく美味しくて、また行きたいです。",
+  "コメントありがとうございます。",
+  "次は来週の予定についてお話しします。",
+  "金曜日の夜にまた配信する予定です。",
+  "コメントでケーキのおすすめを教えてください。",
+  "それじゃあ次の曲いってみようかな。",
+  "またね",
 ];
+
+/** Stretches of talk between the preview setlist's songs, on the item's clock. */
+const talk: [start: number, end: number][] = [
+  [0, 128],
+  [372, 583],
+  [827, 1048],
+  [1292, 1898],
+  [2142, 2400],
+];
+
+/** Singing the run left out, under the preview setlist's songs. */
+const skipped: [start: number, end: number][] = [
+  [130, 370],
+  [585, 825],
+  [1050, 1290],
+  [1900, 2140],
+];
+
+/** Rows every few seconds through each stretch, with a 75-second monologue near the end. */
+const speech: [start: number, end: number, text: string][] = talk.flatMap(([from, to], part) => {
+  const rows: [number, number, string][] = [];
+  let at = from;
+  let index = part * 3;
+  while (at + 4 < to) {
+    if (part === 4 && rows.length === 4) {
+      rows.push([at, at + 75, "ここからはひとりでずっと昔の思い出を話していきますね。"]);
+      at += 77;
+      continue;
+    }
+    const length = 4 + ((index * 7) % 5);
+    rows.push([at, Math.min(at + length, to), lines[index % lines.length] ?? ""]);
+    at += length + 3 + (index % 4);
+    index += 1;
+  }
+  return rows;
+});
 
 const captions: [start: number, end: number, text: string][] = [
   [0, 4, "こんばんは みなさん聞こえてますか"],
@@ -74,15 +117,17 @@ function generatedRows(state: State, hidden: boolean): Row[] {
         edit: key,
       });
   });
-  rows.push({
-    key: "s0",
-    kind: "skipped",
-    start: time(27.5),
-    end: time(208),
-    text: "",
-    target: null,
-    edit: null,
-  });
+  skipped.forEach(([start, end], index) =>
+    rows.push({
+      key: `s${index}`,
+      kind: "skipped",
+      start: time(start),
+      end: time(end),
+      text: "",
+      target: null,
+      edit: null,
+    }),
+  );
   for (const added of state.added)
     rows.push({
       key: `e${added.id}`,
@@ -189,10 +234,77 @@ export function transcriptFixture(): TranscriptSource & {
     return true;
   }
 
-  function claim(text: string, from: number, to: number, playable = true): SummaryClaim {
-    const rows = speech.slice(from, to).map(([start, , line]) => ({ start, text: line }));
-    const start = rows[0].start;
-    return { text, start, rows, seek: playable ? { version: null, start } : null };
+  /** One sentence citing rows `from` to `to` of `speech`, or nowhere to play with `lost`. */
+  function sentence(text: string, from: number, to: number, lost = false): SummarySentence {
+    const rows = speech.slice(from, to + 1).map(([start, , line]) => ({ start, text: line }));
+    const start = rows[0]?.start ?? 0;
+    return { text, rows, seek: lost ? null : { version: null, start } };
+  }
+
+  /** The windows a run would read: each stretch, cut about every four minutes. */
+  function windows(): TalkSegment[] {
+    const found: TalkSegment[] = [];
+    for (const [from, to] of talk) {
+      const rows = speech.filter(([start, end]) => start >= from && end <= to && end - start <= 60);
+      let first = 0;
+      while (first < rows.length) {
+        const start = rows[first]?.[0] ?? 0;
+        let last = first;
+        while (last + 1 < rows.length && (rows[last + 1]?.[0] ?? 0) - start < 240) last += 1;
+        found.push({
+          id: found.length + 1,
+          start,
+          end: rows[last]?.[1] ?? start,
+          heading: null,
+          sentences: [],
+        });
+        first = last + 1;
+      }
+    }
+    return found;
+  }
+
+  const headings = [
+    "인사와 근황",
+    "카페에서 먹은 케이크",
+    "다음 방송 일정",
+    "시청자에게 받은 추천",
+    "다시 인사",
+  ];
+
+  function summary(): Pick<SummaryView, "overview" | "segments"> {
+    const segments = windows().map((window, index) => {
+      const first = speech.findIndex(([start]) => start >= (window.start ?? 0));
+      const last = speech.findLastIndex(([, end]) => end <= (window.end ?? 0));
+      const heading = headings[index % headings.length] ?? "";
+      const sentences = [
+        sentence(`${heading}에 대해 이야기했다.`, first, Math.min(first + 1, last)),
+        index === 1
+          ? sentence("치즈케이크가 맛있었다며 다시 가고 싶다고 했다.", first, first)
+          : sentence(
+              "시청자의 댓글을 읽으며 반응했다.",
+              Math.min(first + 2, last),
+              Math.min(first + 3, last),
+              index === 2,
+            ),
+      ];
+      if (index === 0) sentences.push(sentence("또 만나자고 인사했다.", last, last));
+      return { ...window, heading, sentences };
+    });
+    return {
+      overview: {
+        sentences: [
+          "노래 사이사이에 근황과 카페에서 먹은 케이크 이야기를 했다.",
+          "다음 방송은 금요일 밤으로 예정했고 시청자에게 케이크 추천을 부탁했다.",
+        ],
+        topics: [
+          { label: "케이크", segments: [2, 5, 8] },
+          { label: "방송 일정", segments: [3, 6] },
+          { label: "인사", segments: [1, 10] },
+        ],
+      },
+      segments,
+    };
   }
 
   return {
@@ -200,20 +312,10 @@ export function transcriptFixture(): TranscriptSource & {
       item === "0" && !alone ? captions.map(([start, end, text]) => ({ start, end, text })) : [],
     summary: async (item) => {
       const found = state(item);
-      return {
-        playable: item === "0" || item === "5",
-        stale: found.edits.size > 0 || found.added.length > 0,
-        claims:
-          item === "0"
-            ? [
-                claim("시청자에게 소리가 잘 들리는지 물었다.", 0, 1),
-                claim("최근 카페에서 먹은 치즈케이크가 맛있어 다시 가고 싶다고 했다.", 2, 4),
-                claim("노래를 마치고 조금 긴장했다고 말했다.", 5, 6, false),
-                claim("다음 방송은 금요일 저녁으로 예정했다.", 6, 8),
-                claim("시청자에게 댓글로 케이크를 추천해 달라고 했다.", 8, 9),
-              ]
-            : [],
-      };
+      const stale = found.edits.size > 0 || found.added.length > 0;
+      const playable = item === "0" || item === "5";
+      if (item === "0") return { playable, stale, ...summary() };
+      return { playable, stale: false, overview: null, segments: playable ? windows() : [] };
     },
     view: async (item, clock, shown) => view(item, shown, clock.on === "remote"),
     edit: async (item, revision, edit, clock, shown) => {

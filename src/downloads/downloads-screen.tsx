@@ -312,7 +312,7 @@ function GenerationJobs<T extends TranscriptJob | SummaryJob>(props: {
                   <Button
                     size="sm"
                     onClick={() =>
-                      (location.hash = `play/${job().item}${"regenerate" in job() ? "/summary" : ""}`)
+                      (location.hash = `play/${job().item}${"regenerate" in job() ? "/overview" : "/transcript/generated"}`)
                     }
                   >
                     결과 보기

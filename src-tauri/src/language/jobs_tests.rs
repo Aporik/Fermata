@@ -327,22 +327,49 @@ fn cancel_failure_and_quit_keep_the_result_and_only_quit_resumes() {
     assert!(Run::claim(library, pending, &Cancel::default()).is_some());
 }
 
+/// The first saved sentence of a view, which these fixtures always hold.
+fn first(
+    view: &crate::language::commands::SummaryView,
+) -> &crate::language::commands::SummarySentence {
+    &view.segments[0].sentences[0]
+}
+
 #[test]
 fn watch_reads_the_last_success_and_the_exact_occurrence_it_cited() {
     let f = Fixture::new();
     let view = || crate::language::commands::view(&f.library, f.item).unwrap();
-    assert!(view().playable && view().claims.is_empty());
+    // Before a run the timeline shows where talk lies, without text.
+    let before = view();
+    assert!(before.playable && before.overview.is_none());
+    assert!(!before.segments.is_empty());
+    assert!(
+        before
+            .segments
+            .iter()
+            .all(|s| s.heading.is_none() && s.sentences.is_empty())
+    );
     f.publish();
+    let saved = view();
+    let overview = saved.overview.as_ref().unwrap();
+    assert!(!overview.sentences.is_empty());
+    assert!(
+        overview
+            .topics
+            .iter()
+            .flat_map(|t| &t.segments)
+            .all(|id| { saved.segments.iter().any(|s| s.id == *id) })
+    );
+    assert!(saved.segments[0].heading.is_some());
     // Opened in the default player: still summarized, but no citation seeks in the app.
     lock(&f.library.seekable).insert(f.sound[0].version, false);
-    assert!(view().playable && view().claims[0].seek.is_none());
+    assert!(view().playable && first(&view()).seek.is_none());
     lock(&f.library.seekable).clear();
     let mut replacement = f.read().record;
     let old = replacement.segments[0].sentences[0].text.clone();
     f.segments(&[(0., 1., "またね"), (2., 4., "またね")]);
     let run = f.manual(true, &Cancel::default());
     assert!(view().stale);
-    assert_eq!(view().claims[0].text, old);
+    assert_eq!(first(&view()).text, old);
     let snapshot = f.snapshot();
     replacement.source = snapshot.source.clone();
     replacement.segments[0].start = 0.;
@@ -351,22 +378,24 @@ fn watch_reads_the_last_success_and_the_exact_occurrence_it_cited() {
     run.finish(&f.library, Ok((replacement, f.snapshot())), &f.sound);
     let current = view();
     assert!(!current.stale);
-    let claim = &current.claims[0];
+    // The second of two identical phrases is the one cited.
+    let claim = first(&current);
     assert_eq!(claim.text, "다시 인사한다");
     assert_eq!(claim.rows[0].start, 2.);
     let seek = claim.seek.as_ref().unwrap();
     assert_eq!((seek.version, seek.start), (None, 2.));
 
+    // A failed rerun after an edit keeps the stale result readable.
     f.transcribe("別の話");
     f.manual(true, &Cancel::default())
         .finish(&f.library, Err(Failure::Model), &f.sound);
     let stale = view();
     assert!(stale.stale);
-    assert_eq!(stale.claims[0].text, claim.text);
-    assert_eq!(stale.claims[0].rows[0].text, "またね");
+    assert_eq!(first(&stale).text, claim.text);
+    assert_eq!(first(&stale).rows[0].text, "またね");
     f.transcribe("");
     assert!(!view().playable);
-    assert_eq!(view().claims[0].rows[0].start, 2.);
+    assert_eq!(first(&view()).rows[0].start, 2.);
 }
 
 #[test]
@@ -419,16 +448,16 @@ fn watch_uses_excerpt_seconds_and_keeps_the_quote_when_the_sound_is_gone() {
         )
     };
     let available = view();
-    let claim = &available.claims[0];
+    let claim = first(&available);
     let seek = claim.seek.as_ref().unwrap();
-    assert_eq!(claim.start, 2.);
+    assert_eq!(claim.rows[0].start, 2.);
     // The bar plays the excerpt's sound at 0.25 seconds into it, under the representative.
     assert_eq!((seek.version, seek.start), (None, 2.));
     assert_ne!(version, f.sound[0].version);
     std::fs::remove_file(path).unwrap();
     let missing = view();
-    assert!(missing.claims[0].seek.is_none());
-    assert_eq!(missing.claims[0].rows[0].text, claim.rows[0].text);
+    assert!(first(&missing).seek.is_none());
+    assert_eq!(first(&missing).rows[0].text, claim.rows[0].text);
 }
 
 #[test]

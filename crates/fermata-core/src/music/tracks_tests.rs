@@ -963,5 +963,50 @@ fn online_analysis_applies_within_five_seconds_of_the_embed() {
     );
 }
 
+#[test]
+fn analysed_coverage_follows_the_bar_across_versions_and_past_the_clock() {
+    let recording = new_id::<String>();
+    let vod = new_id::<String>();
+    let item = item(
+        json!([
+            {
+                "id": recording, "kind": "video", "origin": "recording",
+                "map": [{ "at": 0.0, "broadcast": 0.0, "length": 3600.0 }],
+            },
+            { "id": vod, "kind": "video", "origin": "vod" },
+        ]),
+        &recording,
+        true,
+    );
+    let (recording, vod): (VersionId, VersionId) =
+        (recording.parse().unwrap(), vod.parse().unwrap());
+    let bar = Bar {
+        on: On::Item,
+        clock_end: 3600.0,
+        pieces: vec![
+            piece(0.0, 1800.0, recording, 0.0),
+            piece(3600.0, 4200.0, vod, 0.0),
+        ],
+        remote: None,
+    };
+    // Only the first half hour of the recording was analysed, and the unplaced VOD whole.
+    let audio = [
+        (
+            Analyzed::Version(recording),
+            heard(1000.0, &[(100.0, 400.0)]),
+        ),
+        (Analyzed::Version(vod), heard(600.0, &[])),
+    ];
+    let ranges: Vec<_> = (analyzed(&item, &audio, &bar).into_iter())
+        .map(|r| (r.start, r.end))
+        .collect();
+    assert_eq!(ranges, [(0.0, 1000.0), (3600.0, 4200.0)]);
+    // Nothing is known without an analysis, nor from one of another cut of the online video.
+    assert!(analyzed(&item, &[], &bar).is_empty());
+    let online = Bar::online(Some(3000.0));
+    let other_cut = [(Analyzed::Remote, heard(3600.0, &[]))];
+    assert!(analyzed(&item, &other_cut, &online).is_empty());
+}
+
 #[path = "tracks_bar_tests.rs"]
 mod bar;

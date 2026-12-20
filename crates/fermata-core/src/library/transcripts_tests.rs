@@ -168,6 +168,8 @@ fn a_phrase_split_across_two_segments_is_found_once_at_the_first() {
     assert_eq!(bracketed(hit), "今日も[ありがとう] [ございます]");
     assert_eq!((hit.start, hit.play), (Some(10.0), Some(Play::Local)));
     assert_eq!(hit.source, GENERATED);
+    assert!(hit.joined);
+    assert!(!f.search("今日").hits[0].joined);
 
     // Every word must be in one segment or in it joined with the next.
     assert_eq!(

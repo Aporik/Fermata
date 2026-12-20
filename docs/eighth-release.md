@@ -101,9 +101,9 @@ Waits for P57. Owns `crates/fermata-core/src/summaries/`, `src-tauri/src/languag
 
 Waits for P58. Owns `src/player/player-screen.tsx`, `src/player/timeline/`, `src/player/setlists/`, `src/player/transcripts/`, `src/player/summaries/`, `src/library/`, `src/channels/channels-app.tsx` and `src/downloads/`. One fresh agent reviews UI changes. Review changes to persistence or concurrent edits with `thermos`.
 
-- [ ] Replace `세트리스트`, `스크립트` and `요약` with `타임라인`. Test following, filtering without skipping playback, seeking and editing a repeated song. Keep source selection, refresh, correction, restore, song menus and extraction from P38-P40. Check a timeline with no summary, no songs or no transcript.
-- [ ] Expand a talk row to the original Japanese rows. Keep [P48](seventh-release.md#p48--read-and-edit) generation, source choice, find and editing, including adding at the playhead and restoring the last hidden row. Keep rows outside summary ranges reachable. Test typing during a rerun and a stale edit.
-- [ ] Show `한눈에`, topics, headings and paragraphs. Open a sentence's saved evidence separately from editable rows. Test the second identical phrase, a missing excerpt, a stale result during a failed rerun and a changed setlist. Reveal both rows of a split phrase from global search, even across windows. Open Downloads `결과 보기` on the generated rows for transcription and `한눈에` for summaries. Keep `메모` mounted.
+- [x] Replace `세트리스트`, `스크립트` and `요약` with `타임라인`. Test following, filtering without skipping playback, seeking and editing a repeated song. Keep source selection, refresh, correction, restore, song menus and extraction from P38-P40. Check a timeline with no summary, no songs or no transcript.
+- [x] Expand a talk row to the original Japanese rows. Keep [P48](seventh-release.md#p48--read-and-edit) generation, source choice, find and editing, including adding at the playhead and restoring the last hidden row. Keep rows outside summary ranges reachable. Test typing during a rerun and a stale edit.
+- [x] Show `한눈에`, topics, headings and paragraphs. Open a sentence's saved evidence separately from editable rows. Test the second identical phrase, a missing excerpt, a stale result during a failed rerun and a changed setlist. Reveal both rows of a split phrase from global search, even across windows. Open Downloads `결과 보기` on the generated rows for transcription and `한눈에` for summaries. Keep `메모` mounted.
 
 ## P60 · Watch playlist
 
