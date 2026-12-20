@@ -39,8 +39,8 @@ Waits for nothing. Owns new `tools/speech/` and `src-tauri/src/speech/`. Run `in
 
 Waits for P44's package layout. Owns new `crates/fermata-core/src/speech/`. One fresh agent reviews.
 
-- [ ] Generate reference features, token IDs, times and text from the official Python pipeline outside the repo. Commit synthetic audio with its expected output only. Match features within 1e-3 and token IDs exactly on each fixture.
-- [ ] Test chunk cuts, skipped spans at chunk edges, the lag, segment splits, a repetition loop, silence, music without speech and cancellation inside a chunk.
+- [x] Generate reference features, token IDs, times and text from the official Python pipeline outside the repo. Commit synthetic audio with its expected output only. Match features within 1e-3 and token IDs exactly on each fixture.
+- [x] Test chunk cuts, skipped spans at chunk edges, the lag, segment splits, a repetition loop, silence, music without speech and cancellation inside a chunk.
 
 ## P46 · Transcription jobs
 

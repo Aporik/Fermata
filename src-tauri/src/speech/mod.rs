@@ -1,5 +1,8 @@
 //! App-wide, lazy download. A run never holds a lease while waiting for an install.
 #[cfg(test)]
+mod goldens;
+mod model;
+#[cfg(test)]
 mod tests;
 
 use crate::asset::{
@@ -134,7 +137,7 @@ fn lease(folder: &Path) -> Result<File> {
 
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "P45 opens the graphs under this lease")
+    expect(dead_code, reason = "P46 records the model identity")
 )]
 pub(crate) struct Opened {
     pub path: PathBuf,
@@ -195,7 +198,7 @@ impl Speech {
         self.ready.load(Ordering::Acquire)
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "P45 opens a model per run"))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "P46 opens a model per run"))]
     pub(crate) fn open(&self) -> Result<Opened> {
         self.open_installed().inspect_err(|_| {
             if self.ready.swap(false, Ordering::AcqRel)
