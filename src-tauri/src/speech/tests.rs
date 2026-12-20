@@ -221,9 +221,12 @@ fn signed_packages_share_one_environment() {
     let Some(source) = std::env::var_os("FERMATA_SPEECH_PACKAGE") else {
         return;
     };
-    let detector = PathBuf::from(std::env::var_os("FERMATA_DETECTOR_PACKAGE").unwrap());
+    let detector = std::env::var_os("FERMATA_DETECTOR_PACKAGE").map(PathBuf::from);
     let Some(root) = std::env::var_os("FERMATA_TEST_MODEL_ROOT") else {
         for first in ["speech", "detector"] {
+            if first == "detector" && detector.is_none() {
+                continue;
+            }
             let dir = tempfile::tempdir().unwrap();
             let status = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([
@@ -244,7 +247,6 @@ fn signed_packages_share_one_environment() {
     let speech = Speech::start(root.join("speech"));
     assert!(!speech.ready());
     assert!(speech.open().is_err());
-    let detector = || crate::music::stage_detector(&detector, &root.join("detector")).unwrap();
     let install = || {
         let (delay, available) = refresh(
             &speech.folder,
@@ -256,8 +258,15 @@ fn signed_packages_share_one_environment() {
         assert!(available && speech.ready());
         speech.open().unwrap()
     };
+    let Some(detector) = detector else {
+        goldens::verify(&install());
+        return;
+    };
+    let detector = || crate::music::stage_detector(&detector, &root.join("detector")).unwrap();
     let (opened, env) = if std::env::var("FERMATA_TEST_FIRST").unwrap() == "speech" {
-        (install(), detector())
+        let opened = install();
+        goldens::verify(&opened);
+        (opened, detector())
     } else {
         let env = detector();
         (install(), env)

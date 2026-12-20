@@ -22,7 +22,7 @@ uv run tools/speech/build.py --source $source --runtime $runtime --output $out -
 
 The output directory `speech-1` contains `speech.json` and `speech-1.bin.zst`. Schema 1 signs the UTF-8 payload with the [music envelope](../songdb/README.md). The manifest names the payload in `name` and the speech model in `model` (`Haas-ja-v1.5`). Each member, the concatenation and the zstd frame have a size and SHA-256. The member order is the DLL, the nine model files in download order, `Haas-LICENSE`, `Haas-NOTICE.txt`, then the two runtime notices in the order above. The config adds `language` (`ja`) and `timestamp_lag` (0.24 seconds). Use the offline encoder and the ONNX decoder backend.
 
-Set `$detector` to the directory containing the signed detector manifest and compressed package. The test installs into disposable directories and opens the packages in both orders in separate processes.
+The test installs into disposable directories and compares synthetic speech, music and silence against [Haas-ASR](https://github.com/third-intelligence/Haas-ASR/tree/b4c7a4febb51c91ca8ec9d11e1851ae61022866c/ondevice/onnx) with the offline ONNX decoder in verbatim mode. Each WAV has a little-endian float32 log-mel matrix in band order and JSON with token IDs, frame times in milliseconds before lag correction, and text. Set `$detector` to the directory containing the signed detector manifest and compressed package to also check both loading orders in separate processes.
 
 ```powershell
 uv run --no-project --with cryptography==51.0.1 --with zstandard==0.26.0 python -B tools/speech/test_build.py

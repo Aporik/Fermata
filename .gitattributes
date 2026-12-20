@@ -7,4 +7,6 @@ src-tauri/licenses/Fermata-*.txt linguist-generated=true
 src-tauri/licenses/FFmpeg-libraries.txt linguist-generated=true
 src-tauri/licenses/Deno-third-party.txt linguist-generated=true
 *.gpg binary
+*.f32 binary
+*.wav binary
 src-tauri/src/tools/fixtures/** binary
