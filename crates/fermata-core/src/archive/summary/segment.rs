@@ -1,7 +1,8 @@
 use super::{Passage, Row};
 
-/// The boundary is the start of the next row. Overlapping cues do not introduce
-/// pauses while an earlier cue is still active.
+/// The boundary is the start of the next row. A pause counts when any part of it lies
+/// 3-5 minutes from the start. Overlapping cues do not introduce pauses while an earlier
+/// cue is still active.
 fn cut(rows: &[Row]) -> usize {
     use super::snapshot::whole_millis;
     let start = whole_millis(rows[0].start);
@@ -10,7 +11,7 @@ fn cut(rows: &[Row]) -> usize {
     for (i, row) in rows.iter().enumerate().skip(1) {
         let at = whole_millis(row.start);
         let offset = at - start;
-        let pause = if (180_000..=300_000).contains(&offset) {
+        let pause = if offset >= 180_000 && end - start <= 300_000 {
             (at - end).max(0)
         } else {
             0

@@ -169,6 +169,28 @@ fn long_monologue_pauses_ties_and_short_tail() {
 }
 
 #[test]
+fn a_pause_reaching_past_five_minutes_still_splits_there() {
+    let bounds = |spans: &[(f64, f64)]| {
+        let mut show = Show::new(false);
+        show.audio[0].length = 600.;
+        person(&mut show, spans);
+        let snapshot = show.snapshot();
+        (snapshot.passages.iter())
+            .map(|p| p.bounds().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let mut speech: Vec<_> = (0..24)
+        .map(|i| (f64::from(i * 10), f64::from(i * 10 + 10)))
+        .collect();
+    speech.extend([(310., 320.), (320., 330.)]);
+    assert_eq!(bounds(&speech), [(0., 240.), (310., 330.)]);
+    assert_eq!(
+        bounds(&[(0., 5.), (5., 10.), (10., 15.), (500., 505.)]),
+        [(0., 15.), (500., 505.)]
+    );
+}
+
+#[test]
 fn overlapping_cues_use_latest_end_and_an_overlong_quote_stays_whole() {
     let mut show = Show::with_caption(None, AttachmentKind::Subtitles(Some("ja".into())));
     show.generate(&show.run("後"));
@@ -264,7 +286,11 @@ fn nested_citations_and_topics_are_checked_on_scan_and_replacement() {
     citation.end = 60.001;
     let mut mixed = record.clone();
     mixed.segments[0].sentences[5].evidence.version = VersionId::generate();
-    for bad in [duplicate, dangling, repeated, overlong, mixed] {
+    let mut conflicting = record.clone();
+    let mut evidence = record.segments[0].sentences[0].evidence.clone();
+    evidence.rows[0].text = "別".into();
+    conflicting.segments[0].sentences[1].evidence = evidence;
+    for bad in [duplicate, dangling, repeated, overlong, mixed, conflicting] {
         assert!(show.save(&bad, Save::Regenerate).is_err());
         assert_eq!(fs::read(&path).unwrap(), bytes);
         fs::write(&path, serialize(&bad)).unwrap();
