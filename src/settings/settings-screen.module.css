@@ -2,6 +2,12 @@
   margin-top: 24px;
 }
 
+.switches {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+}
+
 .note {
   max-width: 64ch;
   margin-top: 6px;

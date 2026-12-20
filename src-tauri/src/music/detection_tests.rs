@@ -176,3 +176,104 @@ fn a_failed_open_interrupts_the_daily_wait_but_preserves_download_backoff() {
     assert!(!jobs.available.load(Ordering::Acquire));
     assert!(!jobs.backing_off.load(Ordering::Acquire));
 }
+
+#[test]
+fn a_singing_transcript_waits_while_its_detection_is_due_or_running() {
+    let dir = tempfile::tempdir().unwrap();
+    let archive = Archive::create(dir.path().join("archive")).unwrap();
+    let library = Library::new(archive, &dir.path().join("workspaces")).unwrap();
+    let mut item = Item::new("【歌枠】Night", Some(SourceId::youtube("titled00001")));
+    item.live = Some(Live::Settled);
+    let version = {
+        let mut archive = lock(&library.archive);
+        let mut workspace = lock(&library.workspace);
+        let channel = Channel::new("Fixture", vec![]);
+        let _ = archive.create_channel(&channel, &mut workspace).unwrap();
+        let media = archive
+            .stage_media(MediaKind::Audio, Origin::Download)
+            .unwrap();
+        std::fs::write(media.path(), b"synthetic").unwrap();
+        let _ = archive
+            .create_item(channel.id(), &item, Some(&media), &[], &mut workspace)
+            .unwrap();
+        workspace.set_automation(true).unwrap();
+        workspace.transcript_media(item.id()).unwrap();
+        workspace.transcript_due(&archive, item.id()).unwrap();
+        // No setlist sync has run yet, so no setlist check lists the item.
+        media.version().id
+    };
+    let runnable = || {
+        let singing = |items: &[ItemId]| singing(&library, items);
+        crate::speech::jobs::next(&library, || true, singing).map(|r| r.item)
+    };
+    let jobs = &library.detection;
+    // Stand in for the update worker, so no network is used.
+    let (_hold, wait) = std::sync::mpsc::channel::<()>();
+    *lock(&jobs.fetch) = Some(thread::spawn(move || {
+        let _ = wait.recv();
+    }));
+    // The detector downloads, so detection is due.
+    assert_eq!(runnable(), None);
+    // A detector that waits to retry its download holds nothing back.
+    jobs.backing_off.store(true, Ordering::Release);
+    assert_eq!(runnable(), Some(item.id()));
+    jobs.available.store(true, Ordering::Release);
+    assert_eq!(runnable(), None);
+    // Running counts as due until it ends.
+    let input = AudioInput::Local(version);
+    jobs.enqueue(&library, item.id(), input.clone(), false)
+        .unwrap();
+    let _ = jobs.next(&Cancel::default()).unwrap();
+    assert_eq!(runnable(), None);
+    let result = AudioResult {
+        model_version: 2,
+        audio: fermata_core::music::detection::Analysis {
+            duration: 60.0,
+            spans: vec![],
+        },
+    };
+    lock(&library.workspace)
+        .save_audio(&input, &result)
+        .unwrap();
+    jobs.update(item.id(), SingingStage::Done { songs: 0 });
+    assert_eq!(runnable(), Some(item.id()));
+}
+
+#[test]
+fn manual_detection_goes_first_then_oldest() {
+    let jobs = Detection::new(PathBuf::new());
+    let job = |manual, queued, video: &str| Job {
+        manual,
+        queued,
+        input: AudioInput::Remote {
+            video: video.into(),
+            duration: None,
+        },
+        cancel: Cancel::default(),
+        status: SingingJob {
+            item: Item::new(video, None).id(),
+            version: None,
+            title: video.into(),
+            duration: None,
+            stage: SingingStage::Queued,
+        },
+    };
+    lock(&jobs.jobs).extend([
+        job(false, 1, "old"),
+        job(true, 3, "manual"),
+        job(false, 2, "new"),
+    ]);
+    assert_eq!(jobs.first(), Some((true, 3)));
+    let stop = Cancel::default();
+    let order: Vec<_> = std::iter::from_fn(|| jobs.next(&stop))
+        .map(|(_, input, ..)| input)
+        .collect();
+    let video = |input: &AudioInput| match input {
+        AudioInput::Remote { video, .. } => video.clone(),
+        AudioInput::Local(_) => unreachable!(),
+    };
+    assert_eq!(
+        order.iter().map(video).collect::<Vec<_>>(),
+        ["manual", "old", "new"]
+    );
+}

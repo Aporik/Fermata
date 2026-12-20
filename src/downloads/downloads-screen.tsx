@@ -1,6 +1,17 @@
-import { createMemo, Errored, For, Loading, onSettled, refresh, Show, useContext } from "solid-js";
+import {
+  createMemo,
+  Errored,
+  For,
+  Loading,
+  Match,
+  onSettled,
+  refresh,
+  Show,
+  Switch,
+  useContext,
+} from "solid-js";
 import { toast } from "@ui-sdk/solid/toast";
-import type { SingingJob } from "../desktop/bindings";
+import type { SingingJob, TranscriptJob } from "../desktop/bindings";
 import type { OrganizeSource } from "../organize/source";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
@@ -14,6 +25,7 @@ import { describe } from "./describe";
 import type { Downloads } from "./downloads";
 import { Singing } from "./singing";
 import type { DownloadsSource } from "./source";
+import { transcribe, transcriptProgress } from "./transcripts";
 import styles from "./singing.module.css";
 
 function progress(job: SingingJob) {
@@ -57,12 +69,16 @@ export function DownloadsScreen(props: {
 }) {
   const open = useContext(Singing);
   const jobs = createMemo(() => props.source.singingJobs());
+  const transcripts = createMemo(() => props.source.transcriptJobs());
   const saves = createMemo(() => {
     const items = props.downloads.items();
     return items.length ? props.organize.items(items) : [];
   });
   onSettled(() => {
-    const timer = setInterval(() => void refresh(jobs), 1000);
+    const timer = setInterval(() => {
+      void refresh(jobs);
+      void refresh(transcripts);
+    }, 1000);
     return () => clearInterval(timer);
   });
   async function cancel(job: SingingJob) {
@@ -73,6 +89,18 @@ export function DownloadsScreen(props: {
       toast.error("분석을 취소하지 못했어요.");
     }
   }
+  async function cancelTranscript(job: TranscriptJob) {
+    try {
+      await props.source.cancelTranscript(job.item);
+      void refresh(transcripts);
+    } catch {
+      toast.error("스크립트 생성을 취소하지 못했어요.");
+    }
+  }
+  async function retry(job: TranscriptJob) {
+    await transcribe(props.source, job.item);
+    void refresh(transcripts);
+  }
   return (
     <Panel>
       <Page>
@@ -80,10 +108,10 @@ export function DownloadsScreen(props: {
         <Errored fallback={<Alert tone="danger" title="작업을 읽지 못했어요." />}>
           <Loading fallback={<div class={styles.placeholder} />}>
             <Show
-              when={jobs().length + saves().length > 0}
+              when={jobs().length + transcripts().length + saves().length > 0}
               fallback={
                 <Empty icon="download" title="진행 중인 작업이 없어요">
-                  영상 저장과 노래 구간 분석이 여기에 표시돼요.
+                  영상 저장과 분석 작업이 여기에 표시돼요.
                 </Empty>
               }
             >
@@ -136,6 +164,46 @@ export function DownloadsScreen(props: {
                             {job().stage.state === "done" ? "결과 보기" : "다시 분석"}
                           </Button>
                         </Show>
+                      </div>
+                    )}
+                  </For>
+                </section>
+              </Show>
+              <Show when={transcripts().length}>
+                <section class={styles.content}>
+                  <SectionHead>스크립트 생성</SectionHead>
+                  <For each={transcripts()} keyed={(job) => job.item}>
+                    {(job) => (
+                      <div class={styles.job}>
+                        <div class={styles.info}>
+                          <strong>{job().title}</strong>
+                          {transcriptProgress(job())}
+                        </div>
+                        <Switch
+                          fallback={
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => cancelTranscript(job())}
+                            >
+                              취소
+                            </Button>
+                          }
+                        >
+                          <Match when={job().stage.state === "done"}>
+                            <Button
+                              size="sm"
+                              onClick={() => (location.hash = `play/${job().item}`)}
+                            >
+                              결과 보기
+                            </Button>
+                          </Match>
+                          <Match when={["failed", "cancelled"].includes(job().stage.state)}>
+                            <Button size="sm" onClick={() => retry(job())}>
+                              다시 시도
+                            </Button>
+                          </Match>
+                        </Switch>
                       </div>
                     )}
                   </For>

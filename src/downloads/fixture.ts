@@ -1,4 +1,10 @@
-import type { DownloadEventDto, ItemId, PartDto, SingingJob } from "../desktop/bindings";
+import type {
+  DownloadEventDto,
+  ItemId,
+  PartDto,
+  SingingJob,
+  TranscriptJob,
+} from "../desktop/bindings";
 import type { DownloadsSource } from "./source";
 
 /** Pretends to download, then fails, because the preview cannot write an Archive. */
@@ -30,6 +36,8 @@ export function downloadsFixture(): DownloadsSource {
     timers.set(item, timer);
   }
   let automatic = true;
+  let transcribing = true;
+  const transcripts = new Map<ItemId, { job: TranscriptJob; start: number }>();
   const analysis = new Map<ItemId, { job: SingingJob; start: number }>();
   return {
     singingInputs: async (item) => [
@@ -63,6 +71,32 @@ export function downloadsFixture(): DownloadsSource {
     automaticDetection: async () => automatic,
     setAutomaticDetection: async (on) => {
       automatic = on;
+    },
+    transcriptGenerated: async (item) => transcripts.get(item)?.job.stage.state === "done",
+    transcribe: async (item) => {
+      const job: TranscriptJob = { item, title: "잡담 방송", stage: { state: "queued" } };
+      transcripts.set(item, { job, start: Date.now() });
+    },
+    transcriptJobs: async () =>
+      Array.from(transcripts.values(), ({ job, start }) => {
+        // Downloads the model first, then transcribes 600 seconds.
+        const elapsed = (Date.now() - start) / 100;
+        if (job.stage.state !== "cancelled")
+          job.stage =
+            elapsed < 30
+              ? { state: "model", retrying: false }
+              : elapsed >= 630
+                ? { state: "done", segments: 120 }
+                : { state: "running", seconds: elapsed - 30, total: 600 };
+        return structuredClone(job);
+      }),
+    cancelTranscript: async (item) => {
+      const entry = transcripts.get(item);
+      if (entry) entry.job.stage = { state: "cancelled" };
+    },
+    automaticTranscription: async () => transcribing,
+    setAutomaticTranscription: async (on) => {
+      transcribing = on;
     },
     save: async (item, quality) => {
       pretend(item, quality.kind === "audio" ? "audio" : "video");

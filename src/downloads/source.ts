@@ -4,6 +4,7 @@ import type {
   QualityDto,
   SingingInput,
   SingingJob,
+  TranscriptJob,
   VersionId,
 } from "../desktop/bindings";
 
@@ -15,6 +16,13 @@ export interface DownloadsSource {
   cancelSinging(item: ItemId): Promise<void>;
   automaticDetection(): Promise<boolean>;
   setAutomaticDetection(on: boolean): Promise<void>;
+  /** Whether a run succeeded, so the menu offers `다시 생성`. */
+  transcriptGenerated(item: ItemId): Promise<boolean>;
+  transcribe(item: ItemId): Promise<void>;
+  transcriptJobs(): Promise<TranscriptJob[]>;
+  cancelTranscript(item: ItemId): Promise<void>;
+  automaticTranscription(): Promise<boolean>;
+  setAutomaticTranscription(on: boolean): Promise<void>;
   save(item: ItemId, quality: QualityDto): Promise<void>;
   /** Saves the full chat replay beside the item's earlier chat files. */
   saveChat(item: ItemId): Promise<void>;

@@ -1,5 +1,6 @@
 import type { DownloadsSource } from "../downloads/source";
 import { DetectionSwitch } from "../downloads/singing";
+import { TranscriptSwitch } from "../downloads/transcripts";
 import { Match, Show, Switch, createSignal } from "solid-js";
 import type { UpdateFailure, YtDlpChannel, YtDlpCheck } from "../desktop/bindings";
 import type { LiveSource } from "../live/source";
@@ -65,8 +66,11 @@ export function SettingsScreen(props: {
       <Page>
         <PageTitle>설정</PageTitle>
         <section class={styles.section}>
-          <DetectionSwitch source={props.downloads} />
-          <p class={styles.note}>자동 갱신을 켜면 저장이 끝난 노래 방송을 분석해요.</p>
+          <div class={styles.switches}>
+            <DetectionSwitch source={props.downloads} />
+            <TranscriptSwitch source={props.downloads} />
+          </div>
+          <p class={styles.note}>자동 갱신이 켜져 있으면 저장이 끝난 방송에 적용돼요.</p>
         </section>
         <section class={styles.section}>
           <SectionHead

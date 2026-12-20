@@ -4,7 +4,7 @@ use tauri_specta::{Builder, ErrorHandlingMode, collect_commands};
 
 use crate::{
     account, background, channels, chat, clips, diagnostics, library, live, media, music,
-    promotion, rules, tools, user, workspace, youtube,
+    promotion, rules, speech, tools, user, workspace, youtube,
 };
 
 pub fn builder() -> Builder<tauri::Wry> {
@@ -38,6 +38,12 @@ pub fn builder() -> Builder<tauri::Wry> {
             user::save_item_clip,
             user::delete_item_clip,
             clips::place_clip,
+            speech::commands::transcript_generated,
+            speech::commands::transcribe,
+            speech::commands::transcript_jobs,
+            speech::commands::cancel_transcript,
+            speech::commands::automatic_transcription,
+            speech::commands::set_automatic_transcription,
             music::detection::analyze_singing,
             music::detection::singing_jobs,
             music::detection::cancel_singing,

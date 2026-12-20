@@ -1,6 +1,8 @@
 //! App-wide, lazy download. A run never holds a lease while waiting for an install.
+pub(crate) mod commands;
 #[cfg(test)]
 mod goldens;
+pub(crate) mod jobs;
 mod model;
 #[cfg(test)]
 mod tests;
@@ -135,10 +137,6 @@ fn lease(folder: &Path) -> Result<File> {
     Ok(gate)
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "P46 records the model identity")
-)]
 pub(crate) struct Opened {
     pub path: PathBuf,
     pub version: u32,
@@ -152,6 +150,8 @@ pub(crate) struct Speech {
     folder: PathBuf,
     worker: Mutex<Option<thread::JoinHandle<()>>>,
     ready: Arc<AtomicBool>,
+    /// Not installed, and waiting to retry the download.
+    retrying: Arc<AtomicBool>,
 }
 
 impl Speech {
@@ -161,6 +161,7 @@ impl Speech {
             folder,
             worker: Mutex::default(),
             ready: Arc::default(),
+            retrying: Arc::default(),
         };
         if resume {
             speech.request();
@@ -176,6 +177,7 @@ impl Speech {
         }
         let folder = self.folder.clone();
         let ready = self.ready.clone();
+        let retrying = self.retrying.clone();
         *worker = thread::Builder::new()
             .name("speech".into())
             .spawn(move || {
@@ -184,7 +186,9 @@ impl Speech {
                 // The body timeout covers the entire transfer, including slow connections.
                 let fetch = asset::github("speech-v1", asset::DAY);
                 while Arc::strong_count(&ready) > 1 {
+                    retrying.store(false, Ordering::Release);
                     let (delay, available) = refresh(&folder, &key, &fetch, &ready);
+                    retrying.store(!available, Ordering::Release);
                     asset::sleep_until_retry(delay, || {
                         Arc::strong_count(&ready) > 1 && ready.load(Ordering::Acquire) == available
                     });
@@ -193,12 +197,14 @@ impl Speech {
             .ok();
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "P46 waits on readiness"))]
     pub(crate) fn ready(&self) -> bool {
         self.ready.load(Ordering::Acquire)
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "P46 opens a model per run"))]
+    pub(crate) fn retrying(&self) -> bool {
+        self.retrying.load(Ordering::Acquire)
+    }
+
     pub(crate) fn open(&self) -> Result<Opened> {
         self.open_installed().inspect_err(|_| {
             if self.ready.swap(false, Ordering::AcqRel)
