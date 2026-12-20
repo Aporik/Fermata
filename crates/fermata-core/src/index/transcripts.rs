@@ -52,7 +52,7 @@ pub(super) const SCHEMA: &str = "
         grams,
         content = '',
         contentless_delete = 1,
-        tokenize = 'unicode61 remove_diacritics 0',
+        tokenize = 'unicode61 remove_diacritics 0 categories ''L* N* M* So Co''',
         prefix = '1'
     );
 ";
@@ -287,11 +287,9 @@ impl Workspace {
             let source = edits.and_then(|edits| edits.source.clone());
             let (rows, deferred) = pending(read);
             let has_text = |text: &str| !text.trim().is_empty();
-            let fermata = (transcript.generated.iter())
-                .flat_map(|generated| &generated.segments)
-                .any(|segment| has_text(&segment.text))
-                || (edits.iter().flat_map(|edits| &edits.segments))
-                    .any(|segment| has_text(&segment.text));
+            // Rows that may show, when which do waits for the maps.
+            let fermata = (rows.iter())
+                .any(|row| row.caption.is_none() && (row.shown || deferred) && has_text(row.text));
             let captions: Vec<&str> = (read.captions.iter())
                 .filter(|(_, cues)| !cues.is_empty())
                 .map(|(file, _)| file.as_str())
@@ -456,6 +454,9 @@ impl Workspace {
         words: &[&str],
         narrow: bool,
     ) -> Result<HashMap<Source, Vec<SearchRow>>> {
+        if sources.is_empty() {
+            return Ok(HashMap::new());
+        }
         let query = grams_query(words).filter(|_| narrow);
         let at = words.len();
         let mut statement = self.db.prepare_cached(&format!(

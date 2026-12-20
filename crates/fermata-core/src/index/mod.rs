@@ -192,11 +192,11 @@ impl Workspace {
         if version < 17 {
             tx.execute_batch(detection::SCHEMA)?;
         }
-        if version < 20 {
-            tx.execute_batch(transcripts::SCHEMA)?;
-        }
         if version < 19 {
             tx.execute_batch(transcription::SCHEMA)?;
+        }
+        if version < 20 {
+            tx.execute_batch(transcripts::SCHEMA)?;
         }
         if version != SCHEMA_VERSION {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;

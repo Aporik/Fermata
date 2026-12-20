@@ -98,15 +98,24 @@ pub fn search_transcripts(workspace: &Workspace, text: &str) -> index::Result<Tr
             continue;
         };
         let item = &entry.record;
-        let Some(shown) = shown_source(item, head) else {
+        let deferred = (head.deferred && head.fermata)
+            .then(|| workspace.fermata_rows(*id))
+            .transpose()?
+            .map(|rows| deferred_rows(item, rows));
+        let fermata = (deferred.as_ref()).map_or(head.fermata, |rows| {
+            rows.iter().any(|row| !row.text.trim().is_empty())
+        });
+        let Some(shown) = shown_source(item, head, fermata) else {
             continue;
         };
         let caption = match shown {
             TranscriptSource::Generated => None,
             TranscriptSource::Caption(file) => Some(file),
         };
-        let (count, hits) = if caption.is_none() && head.deferred {
-            let hits = deferred_hits(item, workspace.fermata_rows(*id)?, &words);
+        let (count, hits) = if let (None, Some(rows)) = (&caption, &deferred) {
+            let hits: Vec<Hit> = (rows.iter())
+                .filter_map(|row| hit(row, None, &words))
+                .collect();
             (u32::try_from(hits.len()).unwrap_or(u32::MAX), Some(hits))
         } else {
             let count = counts.get(&(*id, caption.clone())).copied();
@@ -182,8 +191,8 @@ pub fn search_transcripts(workspace: &Workspace, text: &str) -> index::Result<Tr
     Ok(TranscriptResults { hits: shown, count })
 }
 
-fn shown_source(item: &Item, head: &TranscriptHead) -> Option<TranscriptSource> {
-    transcripts::shown_source(item, head.source.as_ref(), head.fermata, |file| {
+fn shown_source(item: &Item, head: &TranscriptHead, fermata: bool) -> Option<TranscriptSource> {
+    transcripts::shown_source(item, head.source.as_ref(), fermata, |file| {
         head.captions.iter().any(|held| held == file)
     })
 }
@@ -218,9 +227,9 @@ fn hit(row: &SearchRow, clock: Option<Timebase>, words: &[&str]) -> Option<Hit> 
     })
 }
 
-/// Hits of Fermata's transcript with the person's edits applied, when which segments are shown
-/// and which follow each other depends on the maps.
-fn deferred_hits(item: &Item, rows: Vec<SearchRow>, words: &[&str]) -> Vec<Hit> {
+/// Fermata's shown rows with the person's edits applied, each with the next on its clock, when
+/// which rows show and follow each other depends on the maps.
+fn deferred_rows(item: &Item, rows: Vec<SearchRow>) -> Vec<SearchRow> {
     let (mut generated, mut edits) = (Vec::new(), Vec::new());
     let (mut generated_rows, mut edit_rows) = (Vec::new(), Vec::new());
     for row in rows {
@@ -239,31 +248,33 @@ fn deferred_hits(item: &Item, rows: Vec<SearchRow>, words: &[&str]) -> Vec<Hit> 
         Pick::Generated(at) => &generated_rows[at],
         Pick::Edited(at) => &edit_rows[at],
     };
-    let mut hits = Vec::new();
-    for (pick, next) in transcripts::shown_sequence(item, &generated, &edits) {
-        let (shown, next) = (row(pick), next.map(row));
-        let Some(joined) = judge(words, &shown.folded, next.map(|next| next.folded.as_str()))
-        else {
-            continue;
-        };
-        hits.push(Hit {
-            time: start_of(shown.span),
-            text: shown.text.clone(),
-            joined: joined.then(|| next.map(|next| next.text.clone())).flatten(),
-        });
-    }
-    hits
+    (transcripts::shown_sequence(item, &generated, &edits).into_iter())
+        .map(|(pick, next)| SearchRow {
+            next: next
+                .map(row)
+                .map(|next| (next.text.clone(), next.folded.clone())),
+            ..row(pick).clone()
+        })
+        .collect()
 }
 
 /// `text`, then `joined` after a space, in parts with every folded word's matches marked.
 fn marked(text: &str, joined: Option<&str>, words: &[&str]) -> Vec<TextPart> {
     let whole = format!("{text}{}", joined.unwrap_or(""));
-    // Where each character boundary of `whole` falls in its folded text, in characters.
-    let bounds: Vec<(usize, usize)> = (whole.char_indices().map(|(at, _)| at))
-        .chain(std::iter::once(whole.len()))
-        .map(|at| (at, fold(&whole[..at]).chars().count()))
-        .collect();
-    let folded: Vec<char> = fold(&whole).chars().collect();
+    // Where each character boundary of `whole` falls in its folded text, in characters. Each
+    // segment folds alone, as search matched it.
+    let mut bounds: Vec<(usize, usize)> = Vec::new();
+    let mut folded: Vec<char> = Vec::new();
+    for (piece, from) in std::iter::once((text, 0)).chain(joined.map(|next| (next, text.len()))) {
+        let base = folded.len();
+        bounds.extend(
+            (piece.char_indices().map(|(at, _)| at))
+                .chain(std::iter::once(piece.len()))
+                .map(|at| (from + at, base + fold(&piece[..at]).chars().count())),
+        );
+        folded.extend(fold(piece).chars());
+    }
+    bounds.dedup();
     let mut marks = vec![false; folded.len()];
     for word in words {
         let word: Vec<char> = word.chars().collect();

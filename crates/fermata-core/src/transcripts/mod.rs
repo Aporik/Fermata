@@ -150,7 +150,8 @@ pub(crate) fn start_of(span: TranscriptSpan) -> SetlistTime {
 
 /// Which source an item's `스크립트` tab shows: the person's choice while it has rows, else
 /// Fermata's transcript, else the first publisher captions in the item's list, else the first
-/// automatic captions. `fermata` says whether Fermata's transcript has a segment with text, and
+/// automatic captions. `fermata` says whether Fermata's transcript shows a segment with text
+/// after the person's edits, and
 /// `has_rows` whether a caption file holds rows. `None` when no source has rows.
 pub fn shown_source(
     item: &Item,
@@ -250,7 +251,7 @@ pub(crate) fn sort_by_start<T>(
     keyed.into_iter().map(|(_, _, found)| found).collect()
 }
 
-pub(crate) fn clock_key(clock: Timebase) -> String {
+fn clock_key(clock: Timebase) -> String {
     match clock {
         Timebase::Item => String::new(),
         Timebase::RemoteVod => "remote".to_owned(),

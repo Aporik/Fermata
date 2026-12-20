@@ -311,3 +311,80 @@ fn hits_come_newest_broadcast_first_then_by_start_up_to_the_limit() {
     assert_eq!(f.texts("古い")[0], "[古い]歌");
     assert!(f.search("  ").hits.is_empty());
 }
+
+/// `beyond` keeps one segment past the recording's map, so hiding waits for the maps.
+fn hidden_entirely(beyond: bool) {
+    let mut f = Fixture::new();
+    let captions = srt(&[("00:00:05,000", "00:00:07,000", "字幕のことば")]);
+    let subtitles = (
+        SUBTITLES,
+        AttachmentKind::Subtitles(Some("ja".into())),
+        captions,
+    );
+    let (item, version) = f.broadcast("hidden", 1000, true, &[subtitles]);
+    let version = version.unwrap();
+    let mut segments = vec![(10.0, 11.0, "音声のことば")];
+    if beyond {
+        segments.push((700.0, 701.0, "地図の外のことば"));
+    }
+    f.generate(item, version, &segments);
+    assert!(
+        f.texts("ことば")
+            .iter()
+            .all(|text| !text.starts_with("字幕"))
+    );
+    f.edit(item, |draft| {
+        let hide = |span| EditSegment::new(span, "");
+        draft
+            .segments
+            .push(hide(TranscriptSpan::new(10.0, 11.0, None)));
+        if beyond {
+            let span = TranscriptSpan::new(700.0, 701.0, Some(version));
+            draft.segments.push(hide(span));
+        }
+    });
+    // With every row hidden, the captions show.
+    assert_eq!(f.texts("ことば"), ["字幕の[ことば]"]);
+}
+
+#[test]
+fn a_transcript_with_every_row_hidden_gives_way_to_captions() {
+    hidden_entirely(false);
+}
+
+#[test]
+fn a_transcript_hidden_across_clocks_gives_way_to_captions() {
+    hidden_entirely(true);
+}
+
+#[test]
+fn letters_with_marks_and_enclosed_letters_are_found() {
+    let mut f = Fixture::new();
+    let (item, version) = f.broadcast("marks", 1000, true, &[]);
+    f.generate(
+        item,
+        version.unwrap(),
+        &[
+            (1.0, 2.0, "สวัสดีครับ"),
+            (3.0, 4.0, "नमस्ते दोस्तो"),
+            (5.0, 6.0, "血液型は🅰です"),
+        ],
+    );
+    assert_eq!(f.texts("สวัสดี"), ["[สวัสดี]ครับ"]);
+    assert_eq!(f.texts("ี"), ["สวัสด[ี]ครับ"]);
+    assert_eq!(f.texts("नमस्ते"), ["[नमस्ते] दोस्तो"]);
+    assert_eq!(f.texts("血液型 🅰"), ["[血液型]は[🅰]です"]);
+}
+
+#[test]
+fn a_joined_hit_marks_each_segment_as_it_folds_alone() {
+    let words = ["か", "と"];
+    let parts = marked("か", Some("\u{3099}と"), &words);
+    let text: String = (parts.iter())
+        .map(|part| match part.marked {
+            true => format!("[{}]", part.text),
+            false => part.text.clone(),
+        })
+        .collect();
+    assert_eq!(text, "[か] \u{3099}[と]");
+}
