@@ -45,6 +45,7 @@ pub struct Session<'a> {
     context: u32,
 }
 
+#[derive(Clone)]
 struct Limits {
     detect: Duration,
     /// Cold Vulkan shader compilation alone can take over 100 seconds.
@@ -52,6 +53,7 @@ struct Limits {
     request: Duration,
 }
 
+#[derive(Clone)]
 pub struct Runtime {
     program: PathBuf,
     limits: Limits,

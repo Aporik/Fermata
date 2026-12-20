@@ -169,9 +169,7 @@ fn summary_view(
 #[tauri::command]
 #[specta::specta]
 pub async fn item_summary(item: ItemId, opened: State<'_, Opened>) -> Result<SummaryView, String> {
-    let mut summary = blocking(opened, move |library| view(&library, item)).await?;
-    summary.playable &= super::jobs::GENERATION_READY;
-    Ok(summary)
+    blocking(opened, move |library| view(&library, item)).await
 }
 
 #[tauri::command]
@@ -182,9 +180,6 @@ pub async fn summarize(
     opened: State<'_, Opened>,
     model: State<'_, Arc<SummaryModel>>,
 ) -> Result<(), String> {
-    if !super::jobs::GENERATION_READY {
-        return Err("summary generator unavailable".into());
-    }
     blocking(opened, move |library| enqueue(&library, item, regenerate)).await?;
     model.request();
     Ok(())

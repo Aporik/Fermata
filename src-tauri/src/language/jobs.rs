@@ -32,8 +32,6 @@ use crate::media::{Library, lock};
 /// Flip only after the R8 heat, playback and capture checks.
 pub(crate) const ACCEPTED: bool = false;
 
-/// P53 only selects claims. P58 supplies the first complete format 2 generator.
-pub(crate) const GENERATION_READY: bool = false;
 type Generated = (Summary, summary::Snapshot);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Type)]
@@ -42,9 +40,10 @@ pub enum SummaryStage {
     Queued,
     Model { retrying: bool, percent: Option<u8> },
     Preparing,
-    Running { chunks: u32 },
-    Merging,
-    Done { claims: u32 },
+    // Pass 1 finished `done` of `total` segments.
+    Segments { done: u32, total: u32 },
+    Overview,
+    Done { sentences: u32 },
     Failed,
     Cancelled,
 }
@@ -184,10 +183,12 @@ impl Run {
                 prompt_version: summaries::PROMPT_VERSION,
                 duration_ms: 0,
                 paused_ms: 0,
-                chunks: 0,
+                segments: 0,
                 accepted: 0,
                 rejected: 0,
                 rejections: Rejections::default(),
+                duplicates: 0,
+                near_duplicates: 0,
                 outcome: Outcome::Cancelled,
             },
         })
@@ -236,9 +237,21 @@ impl Run {
             sha256: opened.sha256,
         };
         self.event.model_version = Some(model.version);
-        self.infer(library, &runtime, &opened.gguf, &snapshot, writing)?;
-        // Never publish P53 claims as a format 2 record.
-        Err(Failure::Model)
+        let done = self.infer(library, &runtime, &opened.gguf, &snapshot, writing)?;
+        let complete = done.value;
+        let record = Summary::new(
+            &complete.snapshot,
+            model,
+            summaries::PROMPT_VERSION,
+            summaries::DECODING,
+            summary::Runtime {
+                tag: super::tag(),
+                device: done.device,
+            },
+            jiff::Timestamp::now(),
+            complete.content,
+        );
+        Ok((record, complete.snapshot))
     }
 
     fn infer(
@@ -261,39 +274,54 @@ impl Run {
                 summaries::CONTEXT_TOKENS,
                 &self.cancel,
                 |session, paused| {
-                    // A CPU rerun discards all claims and counters from Vulkan, but not time spent.
-                    event.chunks = 0;
+                    // A CPU rerun discards counts and results from Vulkan, but not time spent.
+                    event.segments = 0;
                     event.accepted = 0;
                     event.rejected = 0;
                     event.rejections = Rejections::default();
-                    stage(SummaryStage::Running { chunks: 0 });
-                    let mut chunk = Instant::now();
-                    summaries::generate_with_progress(snapshot, session, |progress| {
+                    event.duplicates = 0;
+                    event.near_duplicates = 0;
+                    let mut total = 0;
+                    stage(SummaryStage::Preparing);
+                    let mut request = Instant::now();
+                    summaries::generate(snapshot, session, |progress| {
                         match progress {
-                            Progress::Chunk {
-                                accepted,
-                                rejections,
-                            } => {
-                                event.chunks += 1;
-                                event.accepted += accepted;
+                            Progress::Planned(segments) => {
+                                total = segments as u32;
+                                stage(SummaryStage::Segments { done: 0, total });
+                                return;
+                            }
+                            Progress::Rejected(rejections) => {
                                 event.rejected += rejections.total();
                                 event.rejections += rejections;
-                                stage(SummaryStage::Running {
-                                    chunks: event.chunks as u32,
+                                return;
+                            }
+                            Progress::Segment {
+                                sentences,
+                                duplicates,
+                                near_duplicates,
+                            } => {
+                                event.segments += 1;
+                                event.accepted += sentences;
+                                event.duplicates += duplicates;
+                                event.near_duplicates += near_duplicates;
+                                stage(SummaryStage::Segments {
+                                    done: event.segments as u32,
+                                    total,
                                 });
                             }
-                            Progress::Merging => {
-                                stage(SummaryStage::Merging);
+                            Progress::Overview => {
+                                stage(SummaryStage::Overview);
                                 return;
                             }
                             Progress::Batch => {}
                         }
                         if writing() {
-                            let duration = rest(chunk.elapsed(), &self.cancel);
+                            let duration = rest(request.elapsed(), &self.cancel);
                             *paused += duration;
                             event.paused_ms += duration.as_millis() as u64;
                         }
-                        chunk = Instant::now();
+                        request = Instant::now();
                     })
                 },
             )
@@ -334,7 +362,7 @@ impl Run {
                 });
                 let _ = lock(&library.workspace).end_summary(self.request.item);
                 (stage, self.event.outcome) = match saved {
-                    Ok(claims) => (SummaryStage::Done { claims }, Outcome::Done),
+                    Ok(sentences) => (SummaryStage::Done { sentences }, Outcome::Done),
                     Err(failure) => (SummaryStage::Failed, Outcome::Failed { failure }),
                 };
             }

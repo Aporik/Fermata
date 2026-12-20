@@ -38,7 +38,7 @@ impl Fixture {
         }
     }
 
-    fn events(&self) -> String {
+    pub(super) fn events(&self) -> String {
         fs::read_to_string(self.folder.path().join("events")).unwrap_or_default()
     }
 
@@ -201,68 +201,4 @@ fn a_context_that_llama_cpp_would_round_is_rejected_before_any_child() {
         .run(&f.model, 300, &Cancel::default(), |_, _| Ok(()));
     assert_eq!(run, Err(Error::InvalidInput));
     assert_eq!(f.events(), "");
-}
-
-#[test]
-#[ignore = "requires Vulkan and FERMATA_SUMMARY_GGUF pointing to the verified local model"]
-fn summary_citations_match_across_devices() {
-    use fermata_core::archive::summary::{Passage, Row, RowId, Snapshot, Source};
-    use fermata_core::summaries::{CONTEXT_TOKENS, generate};
-    use std::num::NonZeroUsize;
-
-    let path = PathBuf::from(std::env::var_os("FERMATA_SUMMARY_GGUF").unwrap());
-    let runtime = Runtime::bundled().unwrap();
-    let cancel = Cancel::default();
-    let input = "00000000-0000-0000-0000-000000000001".parse().unwrap();
-    let snapshot = Snapshot {
-        item: "00000000-0000-0000-0000-000000000002".parse().unwrap(),
-        input,
-        source: Source::Caption {
-            name: "subtitles.ja.srt".into(),
-            sha256: "a".repeat(64),
-        },
-        songs: vec![],
-        skipped: vec![],
-        passages: vec![Passage {
-            version: input,
-            rows: [
-                "明日の配信は午後三時に始まります。",
-                "新しいアルバムの発売日は五月十日です。",
-            ]
-            .into_iter()
-            .enumerate()
-            .map(|(i, text)| Row {
-                id: RowId::Cue(NonZeroUsize::new(i + 1).unwrap()),
-                start: i as f64,
-                end: (i + 1) as f64,
-                text: text.into(),
-            })
-            .collect(),
-        }],
-    };
-    let run = |device| {
-        let server = runtime
-            .start(&path, CONTEXT_TOKENS, &cancel, device)
-            .unwrap();
-        let mut session = Session {
-            server,
-            context: CONTEXT_TOKENS,
-        };
-        session.verify().unwrap();
-        generate(&snapshot, &mut session)
-            .unwrap()
-            .claims()
-            .iter()
-            .map(|claim| {
-                assert!(claim.text.chars().any(|c| ('가'..='힣').contains(&c)));
-                claim.evidence.clone()
-            })
-            .collect::<Vec<_>>()
-    };
-    let cpu = run(Device::Cpu);
-    assert_eq!(cpu, run(Device::Vulkan));
-    assert_eq!(
-        cpu,
-        [0..1, 1..2].map(|range| snapshot.passages[0].evidence(range).unwrap())
-    );
 }

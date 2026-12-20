@@ -1,25 +1,26 @@
-//! Runs both summary passes on a local caption file with the real runtime and model:
+//! Runs both summary passes on every summarizable item of a disposable Archive copy with the
+//! real runtime and model:
 //!
 //! ```text
-//! FERMATA_SUMMARY_CAPTIONS=<caption file> FERMATA_SUMMARY_MODEL=<model.gguf> \
+//! FERMATA_SUMMARY_ARCHIVE=<Archive copy> FERMATA_SUMMARY_MODEL=<model.gguf> \
+//!   FERMATA_SUMMARY_OUT=<folder outside the repo> \
 //!   node tools/dev/run.mjs cargo test -p fermata language::harness -- --ignored --nocapture
 //! ```
 //!
-//! Set `FERMATA_SUMMARY_DEVICE=cpu` to skip Vulkan. It reads both files and writes nothing. The output
-//! holds generated text and row numbers, so keep it out of commits, issues and logs.
+//! Set `FERMATA_SUMMARY_DEVICE=cpu` to skip Vulkan. Opening the copy takes its lock and may
+//! tidy it, so never point it at an Archive in use. The run ignores R6 analysis, which lives in
+//! a Workspace. It prints counts and timings only. The files under `FERMATA_SUMMARY_OUT` hold
+//! transcript and generated text, so keep them out of commits, issues and logs.
 
-use std::collections::BTreeMap;
-use std::num::NonZeroUsize;
-use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
-use fermata_core::archive::summary::{Passage, Row, RowId, Snapshot, Source};
-use fermata_core::archive::{Attachment, AttachmentKind};
-use fermata_core::import::Cancel;
+use fermata_core::archive::Archive;
+use fermata_core::archive::summary::Audio;
+use fermata_core::import::{Cancel, MediaTool, StreamKind};
 use fermata_core::language::{Model, Request};
 use fermata_core::summaries::{self, Progress, Rejections};
-use fermata_core::transcripts::captions;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{Device, Result, Runtime, Session};
 
@@ -28,95 +29,40 @@ fn path(variable: &str) -> PathBuf {
     std::path::absolute(path).unwrap()
 }
 
-fn snapshot(file: &Path) -> Snapshot {
-    let name = file.file_name().unwrap().to_str().unwrap().to_owned();
-    let bytes = std::fs::read(file).unwrap();
-    let kind = if name.starts_with("automatic_captions") {
-        AttachmentKind::AutomaticCaptions("ja".into())
-    } else {
-        AttachmentKind::Subtitles(Some("ja".into()))
-    };
-    let attachment = Attachment {
-        file: name.clone(),
-        kind,
-        chat: None,
-    };
-    let cues = captions::cues(&attachment, &bytes).expect("a caption file Fermata reads");
-    // Assume every cue plays, as one passage. The app also splits at gaps and skipped singing.
-    let rows = (cues.into_iter().enumerate())
-        .filter(|(_, cue)| !cue.text.trim().is_empty())
-        .map(|(at, cue)| Row {
-            id: RowId::Cue(NonZeroUsize::new(at + 1).unwrap()),
-            start: cue.start,
-            end: cue.end,
-            text: cue.text,
-        })
-        .collect();
-    let input = "00000000-0000-0000-0000-000000000001".parse().unwrap();
-    Snapshot {
-        item: "00000000-0000-0000-0000-000000000002".parse().unwrap(),
-        input,
-        source: Source::Caption {
-            name,
-            // Generation never reads it.
-            sha256: "0".repeat(64),
-        },
-        songs: vec![],
-        skipped: vec![],
-        passages: vec![Passage {
-            version: input,
-            rows,
-        }],
-    }
-}
-
-/// Counts how many rows each extraction proposal asked for, by attempt.
-struct Recorder<'a, M> {
+/// Time spent in each pass's requests.
+struct Timed<'a, M> {
     model: &'a mut M,
-    spans: BTreeMap<(&'static str, i64), usize>,
+    talk: (usize, Duration),
+    overview: (usize, Duration),
 }
 
-impl<M: Model> Model for Recorder<'_, M> {
+impl<M: Model> Model for Timed<'_, M> {
     fn tokens(&mut self, prompt: &str) -> Result<usize> {
         self.model.tokens(prompt)
     }
 
     fn generate(&mut self, request: &Request<'_>) -> Result<Value> {
-        let reply = self.model.generate(request)?;
-        let extraction = request.json_schema["items"]["properties"]["first"].is_object();
-        if extraction && let Some(values) = reply.as_array() {
-            let attempt = if request.prompt.contains("Retry") {
-                "retry"
-            } else {
-                "first"
-            };
-            for value in values {
-                let rows = match (value["first"].as_i64(), value["last"].as_i64()) {
-                    (Some(first), Some(last)) => last - first + 1,
-                    _ => 0,
-                };
-                *self.spans.entry((attempt, rows)).or_default() += 1;
-            }
-        }
-        Ok(reply)
+        let start = Instant::now();
+        let reply = self.model.generate(request);
+        let pass = if request.json_schema["properties"]["heading"].is_object() {
+            &mut self.talk
+        } else {
+            &mut self.overview
+        };
+        pass.0 += 1;
+        pass.1 += start.elapsed();
+        reply
     }
 }
 
 #[test]
-#[ignore = "needs a local caption file and model"]
-fn summarize_a_local_caption_file() {
-    let snapshot = snapshot(&path("FERMATA_SUMMARY_CAPTIONS"));
+#[ignore = "needs a disposable Archive copy and the local model"]
+fn summarize_a_disposable_archive() {
+    let archive = Archive::open(path("FERMATA_SUMMARY_ARCHIVE")).unwrap();
     let model = path("FERMATA_SUMMARY_MODEL");
-    let rows = &snapshot.passages[0].rows;
-    let seconds: f64 = rows.iter().map(|row| row.end - row.start).sum();
-    let letters: usize = rows.iter().map(|row| row.text.chars().count()).sum();
-    println!(
-        "prompt v{}, {} rows, {:.1} s and {:.1} letters per row",
-        summaries::PROMPT_VERSION,
-        rows.len(),
-        seconds / rows.len() as f64,
-        letters as f64 / rows.len() as f64,
-    );
+    let out = path("FERMATA_SUMMARY_OUT");
+    std::fs::create_dir_all(&out).unwrap();
+    let tool = MediaTool::in_folder(&crate::tools::bundled_folder()).unwrap();
     let runtime = Runtime::bundled().unwrap();
     let cancel = Cancel::default();
     let device = match std::env::var("FERMATA_SUMMARY_DEVICE").as_deref() {
@@ -130,40 +76,97 @@ fn summarize_a_local_caption_file() {
         context: summaries::CONTEXT_TOKENS,
     };
     session.verify().unwrap();
-    println!("{device:?} loaded in {:.0?}", start.elapsed());
-    let mut recorder = Recorder {
-        model: &mut session,
-        spans: BTreeMap::new(),
-    };
-    let (mut chunks, mut accepted) = (0, 0);
-    let mut total = Rejections::default();
-    let complete = summaries::generate_with_progress(&snapshot, &mut recorder, |progress| {
-        if let Progress::Chunk {
-            accepted: chunk_accepted,
-            rejections,
-        } = progress
-        {
-            chunks += 1;
-            accepted += chunk_accepted;
-            total += rejections;
-            println!("chunk {chunks}: accepted {chunk_accepted}, {rejections:?}");
-        }
-    });
     println!(
-        "chunks {chunks}, accepted {accepted}, rejected {}",
-        total.total()
+        "prompt v{}, {device:?} loaded in {:.0?}",
+        summaries::PROMPT_VERSION,
+        start.elapsed()
     );
-    println!("{total:?}");
-    println!("rows per proposal (attempt, rows): {:?}", recorder.spans);
-    println!("{device:?} done in {:.0?}", start.elapsed());
-    for claim in complete.unwrap().claims() {
-        let ids: Vec<_> = claim.evidence.rows.iter().map(|row| row.id).collect();
+    for (number, (&id, entry)) in archive.catalog().items.iter().enumerate() {
+        let folder = archive.root().join(&entry.folder);
+        let audio: Vec<_> = (entry.record.versions().iter())
+            .filter_map(|version| {
+                let probe = tool.probe(&folder.join(version.file_name())).ok()?;
+                let length = probe.duration?.as_secs_f64();
+                (probe.streams.iter().any(|s| s.kind == StreamKind::Audio)).then_some(Audio {
+                    version: version.id,
+                    length,
+                })
+            })
+            .collect();
+        let Some(snapshot) = archive.summary_snapshot(id, &audio, &[]).unwrap() else {
+            continue;
+        };
+        let hours = (audio.iter())
+            .find(|a| a.version == snapshot.input)
+            .map_or(0.0, |a| a.length / 3600.0);
+        let rows: usize = snapshot.passages.iter().map(|p| p.rows.len()).sum();
+        let mut timed = Timed {
+            model: &mut session,
+            talk: (0, Duration::ZERO),
+            overview: (0, Duration::ZERO),
+        };
+        let mut rejections = Rejections::default();
+        let (mut duplicates, mut near) = (0, 0);
+        let began = Instant::now();
+        let result = summaries::generate(&snapshot, &mut timed, |progress| match progress {
+            Progress::Rejected(r) => rejections += r,
+            Progress::Segment {
+                duplicates: d,
+                near_duplicates: n,
+                ..
+            } => {
+                duplicates += d;
+                near += n;
+            }
+            _ => {}
+        });
+        let elapsed = began.elapsed();
         println!(
-            "{:>8.1}-{:<8.1} {ids:?} {}",
-            claim.evidence.start, claim.evidence.end, claim.text
+            "item {number}: {:.2} media hours, {} passages, {rows} rows, {:.0?} in total, \
+             {:.0?} per media hour",
+            hours,
+            snapshot.passages.len(),
+            elapsed,
+            elapsed.div_f64(hours.max(f64::EPSILON)),
         );
-        for row in &claim.evidence.rows {
-            println!("{:>20} {}", "", row.text.replace('\n', " "));
-        }
+        println!(
+            "  pass 1: {} requests in {:.0?}; pass 2: {} requests in {:.0?}",
+            timed.talk.0, timed.talk.1, timed.overview.0, timed.overview.1
+        );
+        println!("  rejected {}: {rejections:?}", rejections.total());
+        println!("  duplicates {duplicates}, near duplicates {near}");
+        let complete = match result {
+            Ok(complete) => complete,
+            Err(error) => {
+                println!("  failed: {error:?}");
+                continue;
+            }
+        };
+        let content = &complete.content;
+        let sentences: Vec<_> = content.segments.iter().flat_map(|s| &s.sentences).collect();
+        let cited: usize = sentences.iter().map(|s| s.evidence.rows.len()).sum();
+        let seconds: f64 = sentences
+            .iter()
+            .map(|s| s.evidence.end - s.evidence.start)
+            .sum();
+        println!(
+            "  segments {}, sentences {}, {:.1} rows and {:.1} s per citation, overview {}, \
+             topics {}",
+            content.segments.len(),
+            sentences.len(),
+            cited as f64 / sentences.len() as f64,
+            seconds / sentences.len() as f64,
+            content.overview.len(),
+            content.topics.len(),
+        );
+        let detail = json!({
+            "device": device,
+            "passages": complete.snapshot.passages.iter().map(|p| &p.rows).collect::<Vec<_>>(),
+            "overview": content.overview,
+            "topics": content.topics,
+            "segments": content.segments,
+        });
+        let file = out.join(format!("item-{number}-{device:?}.json").to_lowercase());
+        std::fs::write(file, serde_json::to_vec_pretty(&detail).unwrap()).unwrap();
     }
 }

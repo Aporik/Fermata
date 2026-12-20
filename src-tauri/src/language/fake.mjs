@@ -48,18 +48,24 @@ Deno.serve(
       });
     const data = await request.json();
     if (path === "/tokenize") return Response.json({ tokens: [1, 2] });
-    if (path === "/completion" && data.json_schema?.type === "array") {
+    if (path === "/completion" && data.json_schema?.type === "object") {
       if (scenario === "child-failure") {
         console.error("private-child", data.prompt);
         Deno.exit(1);
       }
-      const claim = { text: "private-reply", first: 1, last: scenario === "invalid" ? 99 : 1 };
+      const overview = "overview" in data.json_schema.properties;
+      record((overview ? "overview " : "segment ") + device);
+      if (scenario === "overview" && overview && device === "Vulkan0") Deno.exit(1);
+      const sentence = { text: "private-reply", first: 1, last: scenario === "invalid" ? 99 : 1 };
+      const reply = overview
+        ? { overview: ["private-a", "private-b"], topics: [{ label: "private-topic", segments: [1] }] }
+        : { heading: "private-heading", sentences: [sentence] };
       return Response.json({
         stop: true,
         stop_type: "eos",
         truncated: false,
         tokens_predicted: 8,
-        content: JSON.stringify(data.json_schema.items.type === "integer" ? [1] : [claim]),
+        content: JSON.stringify(reply),
       });
     }
     if (path !== "/completion" || !data.json_schema || data.n_predict !== 32)

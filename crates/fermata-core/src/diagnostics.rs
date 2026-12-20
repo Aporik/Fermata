@@ -767,11 +767,14 @@ pub struct Summary {
     pub prompt_version: u32,
     pub duration_ms: u64,
     pub paused_ms: u64,
-    pub chunks: usize,
+    pub segments: usize,
+    /// Sentences kept.
     pub accepted: usize,
+    /// Rejected proposals, which `rejections` counts by reason.
     pub rejected: usize,
-    /// `rejected` by reason.
     pub rejections: crate::summaries::Rejections,
+    pub duplicates: usize,
+    pub near_duplicates: usize,
     #[serde(flatten)]
     pub outcome: DetectionOutcome,
 }

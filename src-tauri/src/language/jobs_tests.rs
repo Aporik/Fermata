@@ -117,24 +117,37 @@ impl Fixture {
     }
 
     fn run(&self, scenario: &str) -> Vec<Event> {
+        self.run_logged(scenario).0
+    }
+
+    /// The diagnostics and the requests the fake runtime saw.
+    fn run_logged(&self, scenario: &str) -> (Vec<Event>, String) {
         let run = self.manual(false, &Cancel::default());
         let server = Server::new(scenario);
-        crate::diagnostics::capture(|| {
+        let events = crate::diagnostics::capture(|| {
             run.execute(
                 &self.library,
                 |_| {
                     let opened = Opened {
                         _lease: std::fs::File::open(&server.model).unwrap(),
-                        gguf: server.model,
+                        gguf: server.model.clone(),
                         model: "test".into(),
                         version: 1,
                         sha256: "a".repeat(64),
                     };
-                    Ok((opened, server.runtime))
+                    Ok((opened, server.runtime.clone()))
                 },
                 || true,
             );
-        })
+        });
+        (events, server.events())
+    }
+
+    fn stage(&self) -> SummaryStage {
+        let jobs = lock(&self.library.summaries);
+        let (request, stage) = jobs.ended.front().unwrap();
+        assert_eq!(request.item, self.item);
+        stage.clone()
     }
 
     fn snapshot(&self) -> summary::Snapshot {
@@ -196,7 +209,7 @@ impl Fixture {
 }
 
 #[test]
-fn rejected_claims_and_child_failures_never_log_content() {
+fn rejected_proposals_and_child_failures_never_log_content() {
     for scenario in ["invalid", "child-failure"] {
         let f = Fixture::new();
         let events = f.run(scenario);
@@ -221,20 +234,58 @@ fn rejected_claims_and_child_failures_never_log_content() {
 }
 
 #[test]
-fn claim_inference_rests_during_writes_and_cannot_publish_a_partial_summary() {
-    let f = Fixture::new();
-    let events = f.run("summary");
-    assert!(
-        matches!(events.last(),Some(Event::Summary(diagnostics::Summary {
-        chunks: 1, accepted: 1, rejected: 0, paused_ms, ..
-    })) if *paused_ms > 0)
-    );
-    assert!(
-        lock(&f.library.archive)
-            .read_summary(f.item, &f.sound)
-            .unwrap()
-            .is_none()
-    );
+fn each_device_publishes_after_resting_between_requests() {
+    for (scenario, device, requests) in [
+        (
+            "summary",
+            summary::Device::Vulkan,
+            "segment Vulkan0\noverview Vulkan0\n",
+        ),
+        ("cpu", summary::Device::Cpu, "segment none\noverview none\n"),
+        // A GPU failure in pass 2 discards the Vulkan attempt and reruns both passes on CPU.
+        (
+            "overview",
+            summary::Device::Cpu,
+            "segment Vulkan0\noverview Vulkan0\nsegment none\noverview none\n",
+        ),
+    ] {
+        let f = Fixture::new();
+        let (events, log) = f.run_logged(scenario);
+        let calls: String = (log.lines())
+            .filter(|line| line.starts_with("segment") || line.starts_with("overview"))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        assert_eq!(calls, requests, "{scenario}");
+        let Some(Event::Summary(event)) = events.last() else {
+            panic!("missing summary event")
+        };
+        assert!(event.paused_ms > 0, "{scenario}");
+        assert_eq!(
+            (event.segments, event.accepted, event.rejected),
+            (1, 1, 0),
+            "{scenario}"
+        );
+        assert_eq!(event.outcome, Outcome::Done, "{scenario}");
+        let fallback = (scenario == "overview").then_some(fermata_core::language::Error::Backend);
+        assert!(events.iter().any(|e| matches!(e,
+            Event::LanguageRuntime(diagnostics::LanguageRuntime {
+                device: d,
+                fallback: f,
+                outcome: diagnostics::RuntimeOutcome::Done,
+                ..
+            }) if *d == device && *f == fallback
+        )));
+        let record = f.read().record;
+        assert_eq!(record.runtime.device, device, "{scenario}");
+        assert_eq!(record.prompt, summaries::PROMPT_VERSION);
+        assert_eq!(record.decoding, summaries::DECODING);
+        assert_eq!(record.segments[0].heading, "private-heading");
+        assert_eq!(
+            record.segments[0].sentences[0].evidence.rows[0].text,
+            "private-source"
+        );
+        assert_eq!(f.stage(), SummaryStage::Done { sentences: 1 });
+    }
 }
 
 #[test]

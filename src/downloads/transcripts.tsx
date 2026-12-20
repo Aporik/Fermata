@@ -61,12 +61,16 @@ export function generationProgress(job: TranscriptJob | SummaryJob) {
       );
     case "preparing":
       return <StatusChip status="collecting" label="준비 중" />;
+    case "segments":
+      return (
+        <Progress
+          label={"요약 중 · " + stage.done + "/" + stage.total}
+          value={stage.total ? Math.floor((stage.done * 100) / stage.total) : null}
+        />
+      );
+    case "overview":
+      return <StatusChip status="collecting" label="한눈에 정리 중" />;
     case "running": {
-      if ("chunks" in stage) {
-        return (
-          <Progress label={stage.chunks ? stage.chunks + "개 구간 완료" : "요약 중"} value={null} />
-        );
-      }
       const seconds = stage.seconds ?? 0;
       return (
         <Progress
@@ -75,13 +79,11 @@ export function generationProgress(job: TranscriptJob | SummaryJob) {
         />
       );
     }
-    case "merging":
-      return <StatusChip status="collecting" label="요약 합치는 중" />;
     case "done":
       return (
         <StatusChip
           status="saved"
-          label={"claims" in stage ? stage.claims + "개 항목" : stage.segments + "줄"}
+          label={"sentences" in stage ? stage.sentences + "문장" : stage.segments + "줄"}
         />
       );
     case "failed":
