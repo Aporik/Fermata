@@ -1,15 +1,16 @@
-//! A single interruptible consumer, independent of the acquisition queue.
+//! The analysis lane: one interruptible consumer for song detection and transcription,
+//! independent of the acquisition queue. One job runs at a time, manual first, then oldest.
 #[cfg(test)]
 #[path = "detection_tests.rs"]
 mod tests;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use fermata_core::archive::{ItemId, Live, VersionId};
+use fermata_core::archive::{ItemId, Live, Tab, VersionId};
 use fermata_core::diagnostics::{
     self, DetectionFailure as Failure, DetectionInput, DetectionOutcome, Event, MusicAsset,
 };
@@ -25,6 +26,7 @@ use tauri::{AppHandle, Manager, State};
 use super::{model, package};
 use crate::account::Signing;
 use crate::media::{Library, Opened, blocking, lock};
+use crate::speech::{self, Speech};
 use crate::tools::{YtDlp, bundled_folder};
 use crate::youtube::download::Downloads;
 
@@ -39,6 +41,8 @@ pub struct Detection {
 
 struct Job {
     manual: bool,
+    /// Microseconds since the Unix epoch.
+    queued: i64,
     input: AudioInput,
     status: SingingJob,
     cancel: Cancel,
@@ -186,6 +190,7 @@ impl Detection {
         jobs.retain(|j| j.status.item != item);
         jobs.push_back(Job {
             manual,
+            queued: jiff::Timestamp::now().as_microsecond(),
             input,
             cancel: Cancel::default(),
             status: SingingJob {
@@ -214,11 +219,29 @@ impl Detection {
         }
     }
 
+    /// The order of the first waiting job, as [`next`](Self::next) takes it.
+    fn first(&self) -> Option<(bool, i64)> {
+        let jobs = lock(&self.jobs);
+        let waiting = jobs
+            .iter()
+            .filter(|j| matches!(j.status.stage, SingingStage::Queued));
+        waiting
+            .map(|j| (j.manual, j.queued))
+            .min_by_key(|&(manual, queued)| (!manual, queued))
+    }
+
+    /// Items with a detection that waits or runs.
+    fn unfinished(&self) -> Vec<ItemId> {
+        let jobs = lock(&self.jobs);
+        let unfinished = jobs.iter().filter(|j| !j.status.stage.ended());
+        unfinished.map(|j| j.status.item).collect()
+    }
+
     fn next(&self, stop: &Cancel) -> Option<(ItemId, AudioInput, bool, Cancel)> {
         let mut jobs = lock(&self.jobs);
-        let job = jobs
-            .iter_mut()
-            .find(|j| matches!(j.status.stage, SingingStage::Queued))?;
+        let job = (jobs.iter_mut())
+            .filter(|j| matches!(j.status.stage, SingingStage::Queued))
+            .min_by_key(|j| (!j.manual, j.queued))?;
         job.status.stage = SingingStage::Preparing;
         job.cancel = stop.child();
         Some((
@@ -279,8 +302,52 @@ fn automatic(library: &Library) -> Option<(ItemId, AudioInput)> {
     })
 }
 
+/// The `singing` broadcasts among `items` whose song detection is due or running, which their
+/// transcripts wait for. Reads the tag and the Archive itself, since setlist checks catch up
+/// later. Detection is not due while its package waits to retry a download.
+fn singing(library: &Library, items: &[ItemId]) -> HashSet<ItemId> {
+    let jobs = &library.detection;
+    let mut waiting: HashSet<_> = (jobs.unfinished().into_iter())
+        .filter(|item| items.contains(item))
+        .collect();
+    if !jobs.available.load(Ordering::Acquire) && jobs.backing_off.load(Ordering::Acquire) {
+        return waiting;
+    }
+    let archive = lock(&library.archive);
+    let workspace = lock(&library.workspace);
+    let on = |setting: fermata_core::index::Result<bool>| setting.unwrap_or(false);
+    if !on(workspace.automation()) || !on(workspace.automatic_detection()) {
+        return waiting;
+    }
+    let catalog = archive.catalog();
+    let live_tab: HashSet<&str> = (catalog.channels.values())
+        .flat_map(|channel| channel.record.orders())
+        .filter(|order| order.tab == Tab::Live)
+        .flat_map(|order| order.videos.iter().map(String::as_str))
+        .collect();
+    waiting.extend(items.iter().copied().filter(|item| {
+        let Some(entry) = catalog.items.get(item) else {
+            return false;
+        };
+        let record = &entry.record;
+        let broadcast = (record.youtube_source())
+            .is_some_and(|video| record.live.is_some() || live_tab.contains(video.id.as_str()));
+        let settled = record.live != Some(Live::Provisional);
+        let tagged = (catalog.music.setlists.get(item))
+            .and_then(|setlist| setlist.singing)
+            .unwrap_or_else(|| suggests_singing(&record.title));
+        let untried = record.representative().is_some_and(|version| {
+            !entry.missing.contains(&version.id)
+                && !(workspace.audio_attempted(&AudioInput::Local(version.id))).unwrap_or(true)
+        });
+        broadcast && settled && tagged && untried
+    }));
+    waiting
+}
+
 struct Worker {
     library: Arc<Library>,
+    speech: Arc<Speech>,
     downloads: Arc<Downloads>,
     tool: Arc<YtDlp>,
     account: Signing,
@@ -289,6 +356,7 @@ struct Worker {
 pub fn start(app: &AppHandle, library: &Arc<Library>) {
     let worker = Worker {
         library: library.clone(),
+        speech: app.state::<Arc<Speech>>().inner().clone(),
         downloads: app.state::<Arc<Downloads>>().inner().clone(),
         tool: app.state::<Arc<YtDlp>>().inner().clone(),
         account: Signing::new(app),
@@ -307,15 +375,42 @@ impl Worker {
         }
         let mut scan = None;
         while !stop.is_cancelled() {
-            if let Some((item, input, manual, cancel)) = jobs.next(&stop) {
-                let stage = self.detect(item, &input, manual, &cancel);
-                jobs.update(item, stage);
-                scan = None;
-            } else if scan.is_none_or(|at: Instant| at.elapsed() >= Duration::from_secs(10)) {
+            // Claiming marks an input attempted, so only one automatic detection waits.
+            let scanning = scan.is_none_or(|at: Instant| at.elapsed() >= Duration::from_secs(10));
+            if scanning && jobs.first().is_none() {
                 scan = Some(Instant::now());
                 if let Some((item, input)) = automatic(&self.library) {
                     let _ = jobs.enqueue(&self.library, item, input, false);
                 }
+            }
+            // Fetch the model when the first run waits for it, and run detection meanwhile.
+            let ready = || {
+                let ready = self.speech.ready();
+                if !ready {
+                    self.speech.request();
+                }
+                ready
+            };
+            let transcript =
+                speech::jobs::next(&self.library, ready, |items| singing(&self.library, items));
+            let detection = jobs.first();
+            let order = |manual: bool, queued: i64| (!manual, queued);
+            let transcribe = match (detection, transcript) {
+                (Some(d), Some(t)) => order(t.manual, t.queued) < order(d.0, d.1),
+                (None, Some(_)) => true,
+                (_, None) => false,
+            };
+            if transcribe {
+                let run =
+                    transcript.and_then(|t| speech::jobs::Run::claim(&self.library, t, &stop));
+                if let Some(run) = run {
+                    run.execute(&self.library, &*self.speech, || self.downloads.writing());
+                }
+                scan = None;
+            } else if let Some((item, input, manual, cancel)) = jobs.next(&stop) {
+                let stage = self.detect(item, &input, manual, &cancel);
+                jobs.update(item, stage);
+                scan = None;
             } else {
                 thread::park_timeout(Duration::from_millis(200))
             }

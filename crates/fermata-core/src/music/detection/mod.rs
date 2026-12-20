@@ -55,6 +55,20 @@ pub struct Progress {
     pub paused: Duration,
 }
 
+/// Yield as long as the last inference took while acquisition writes.
+pub fn rest(busy: Duration, cancel: &Cancel) -> Duration {
+    let pause = Instant::now();
+    let until = pause + busy;
+    while !cancel.is_cancelled() && Instant::now() < until {
+        std::thread::park_timeout(
+            until
+                .saturating_duration_since(Instant::now())
+                .min(Duration::from_millis(50)),
+        );
+    }
+    pause.elapsed()
+}
+
 pub fn analyze(
     tools: &Path,
     file: &Path,
@@ -164,16 +178,7 @@ impl<'a> Stream<'a> {
         // Yield once per inference batch, including the final short batch. A busy disk
         // never puts the acquisition thread to sleep or delays cancellation past one poll.
         if (self.writing)() {
-            let pause = Instant::now();
-            let until = pause + start.elapsed();
-            while !cancel.is_cancelled() && Instant::now() < until {
-                std::thread::park_timeout(
-                    until
-                        .saturating_duration_since(Instant::now())
-                        .min(Duration::from_millis(50)),
-                );
-            }
-            self.stats.paused += pause.elapsed();
+            self.stats.paused += rest(start.elapsed(), cancel);
         }
         Ok(())
     }

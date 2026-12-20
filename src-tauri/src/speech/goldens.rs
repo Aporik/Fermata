@@ -49,7 +49,7 @@ pub(super) fn verify(opened: &Opened) {
         assert_eq!(tokens.iter().map(|t| t.ms).collect::<Vec<_>>(), expected.ms);
 
         let rows = recognizer
-            .transcribe(Path::new(&tools), &file, version, &[], &cancel, |_| {})
+            .transcribe(Path::new(&tools), &file, version, &[], &cancel, |_, _| {})
             .unwrap();
         assert_eq!(
             rows.iter().map(|row| row.text.as_str()).collect::<String>(),

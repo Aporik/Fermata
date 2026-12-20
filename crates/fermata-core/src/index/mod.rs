@@ -19,6 +19,8 @@ mod setlists;
 mod songs;
 #[cfg(test)]
 mod tests;
+mod transcription;
+pub use transcription::TranscriptRequest;
 mod transcripts;
 
 use jiff::Timestamp;
@@ -192,6 +194,9 @@ impl Workspace {
         }
         if version < 20 {
             tx.execute_batch(transcripts::SCHEMA)?;
+        }
+        if version < 19 {
+            tx.execute_batch(transcription::SCHEMA)?;
         }
         if version != SCHEMA_VERSION {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;

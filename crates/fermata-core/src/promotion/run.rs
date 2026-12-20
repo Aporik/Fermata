@@ -868,15 +868,12 @@ impl Promoter<'_> {
     fn settle(&self, progress: &mut Progress, reason: SettleReason) -> Result<()> {
         {
             let mut archive = lock(self.archive);
-            let _: archive::Saved = archive.update_item(
-                progress.item,
-                None,
-                &[],
-                &mut lock(self.workspace),
-                |item| {
+            let mut workspace = lock(self.workspace);
+            let _: archive::Saved =
+                archive.update_item(progress.item, None, &[], &mut workspace, |item| {
                     item.live = Some(Live::Settled);
-                },
-            )?;
+                })?;
+            let _ = workspace.transcript_due(&archive, progress.item);
         }
         self.update(progress, |latest| {
             latest.settled = Some(Settled {

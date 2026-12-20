@@ -195,6 +195,18 @@ const downloads: DownloadsSource = {
   setAutomaticDetection: async (on) => {
     await commands.setAutomaticDetection(on);
   },
+  transcriptGenerated: commands.transcriptGenerated,
+  transcribe: async (item) => {
+    await commands.transcribe(item);
+  },
+  transcriptJobs: commands.transcriptJobs,
+  cancelTranscript: async (item) => {
+    await commands.cancelTranscript(item);
+  },
+  automaticTranscription: commands.automaticTranscription,
+  setAutomaticTranscription: async (on) => {
+    await commands.setAutomaticTranscription(on);
+  },
   save: async (item, quality) => {
     await commands.saveItem(item, quality);
   },

@@ -124,13 +124,14 @@ impl<M: Model> Recognizer<M> {
         version: VersionId,
         skipped: &[Range],
         cancel: &Cancel,
-        mut progress: impl FnMut(f64),
+        mut progress: impl FnMut(f64, std::time::Duration),
     ) -> Result<Vec<Segment>, Error> {
         let ffmpeg = bundled(tools, "ffmpeg").ok_or(Error::Decode)?;
         let mut chunks = Chunks::new(skipped);
         let mut segments = Vec::new();
         let mut completed = 0;
         let mut recognize = |offset: usize, audio: &[f32]| {
+            let start = std::time::Instant::now();
             let features = self.features(audio, cancel)?;
             let tokens = self.decode(&features, cancel)?;
             let samples_per_ms = RATE / 1000;
@@ -142,7 +143,7 @@ impl<M: Model> Recognizer<M> {
                 self.lag_ms,
             ));
             completed += audio.len();
-            progress(completed as f64 / RATE as f64);
+            progress(completed as f64 / RATE as f64, start.elapsed());
             check(cancel)
         };
         let mut failure = None;

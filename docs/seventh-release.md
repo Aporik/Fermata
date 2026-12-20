@@ -46,10 +46,10 @@ Waits for P44's package layout. Owns new `crates/fermata-core/src/speech/`. One 
 
 Waits for P43 and P45. Owns the transcription job in `src-tauri/src/speech/`, the shared analysis lane in `src-tauri/src/music/` and `src/downloads/`. Review with `thermos`.
 
-- [ ] Queue automatic runs under the **Transcripts** rule, including a save with automation off, a non-Japanese item, a live item that settles, and a `singing` item whose detection runs first. Fetch the model when the first run waits for it.
-- [ ] Share one lane with detection, manual first. Rest while capture or download writes. Test cancellation, a failure and a quit, each keeping the last result, and a rerun after a model update.
-- [ ] Show `스크립트 생성` in Downloads beside `노래 구간 분석`, with the model download, progress over the seconds left to transcribe, `취소`, `결과 보기` and `다시 시도`. Put `스크립트 자동 생성` beside `노래 구간 자동 분석`.
-- [ ] Log each run as a `transcript` event and the package as a `music_download` event with asset `speech`, without text.
+- [x] Queue automatic runs under the **Transcripts** rule, including a save with automation off, a non-Japanese item, a live item that settles, and a `singing` item whose detection runs first. Fetch the model when the first run waits for it.
+- [x] Share one lane with detection, manual first. Rest while capture or download writes. Test cancellation, a failure and a quit, each keeping the last result, and a rerun after a model update.
+- [x] Show `스크립트 생성` in Downloads beside `노래 구간 분석`, with the model download, progress over the seconds left to transcribe, `취소`, `결과 보기` and `다시 시도`. Put `스크립트 자동 생성` beside `노래 구간 자동 분석`.
+- [x] Log each run as a `transcript` event and the package as a `music_download` event with asset `speech`, without text.
 
 ## P47 · Captions
 

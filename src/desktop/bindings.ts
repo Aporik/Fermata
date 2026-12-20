@@ -103,6 +103,15 @@ export const commands = {
 	 *  watch page lacks it.
 	 */
 	placeClip: (item: ItemId, clip: ClipId) => __TAURI_INVOKE<ClipPlace>("place_clip", { item, clip }),
+	/**  Whether the item has a transcript from a successful run, for `다시 생성`. */
+	transcriptGenerated: (item: ItemId) => __TAURI_INVOKE<boolean>("transcript_generated", { item }),
+	/**  `스크립트 생성` or `다시 생성` for the item's representative. */
+	transcribe: (item: ItemId) => __TAURI_INVOKE<null>("transcribe", { item }),
+	/**  Waiting and running runs in the order they run, then the last ended ones. */
+	transcriptJobs: () => __TAURI_INVOKE<TranscriptJob[]>("transcript_jobs"),
+	cancelTranscript: (item: ItemId) => __TAURI_INVOKE<null>("cancel_transcript", { item }),
+	automaticTranscription: () => __TAURI_INVOKE<boolean>("automatic_transcription"),
+	setAutomaticTranscription: (on: boolean) => __TAURI_INVOKE<null>("set_automatic_transcription", { on }),
 	analyzeSinging: (item: ItemId, version: string | null) => __TAURI_INVOKE<null>("analyze_singing", { item, version }),
 	singingJobs: () => __TAURI_INVOKE<SingingJob[]>("singing_jobs"),
 	cancelSinging: (item: ItemId) => __TAURI_INVOKE<null>("cancel_singing", { item }),
@@ -1720,12 +1729,24 @@ export type TranscriptHit = {
 	play: Play | null,
 };
 
+export type TranscriptJob = {
+	item: ItemId,
+	title: string,
+	stage: TranscriptStage,
+};
+
 export type TranscriptResults = {
 	/**  Newest broadcast first, then by start. At most [`LIMIT`]. */
 	hits: TranscriptHit[],
 	/**  Total matching segments, before the limit. */
 	count: number,
 };
+
+export type TranscriptStage = { state: "queued" } | 
+/**  Waits for the speech model, which downloads unless it waits to retry. */
+{ state: "model"; retrying: boolean } | { state: "preparing" } | 
+/**  `total` counts the seconds to transcribe, without skipped singing. */
+{ state: "running"; seconds: number | null; total: number | null } | { state: "done"; segments: number } | { state: "failed" } | { state: "cancelled" };
 
 export type TrashDto = {
 	size: number | null,
