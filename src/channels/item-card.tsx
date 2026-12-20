@@ -1,4 +1,5 @@
 import { SingingMenuItem } from "../downloads/singing";
+import { TranscriptMenuItem } from "../downloads/transcripts";
 import { createMemo, Match, Show, Switch } from "solid-js";
 import type {
   ChannelId,
@@ -96,6 +97,9 @@ export function ItemCard(props: {
                 </Show>
                 <Show when={props.item.hasMedia || online()}>
                   <SingingMenuItem item={props.item.id} title={props.item.title} />
+                </Show>
+                <Show when={props.item.hasMedia}>
+                  <TranscriptMenuItem item={props.item.id} />
                 </Show>
                 <Show when={saveable() && (playable() || online())}>
                   <MenuSeparator />

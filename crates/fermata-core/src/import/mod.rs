@@ -336,7 +336,12 @@ impl Importer {
                     .map(|_| id)
             }
         };
-        saved.map(Some).map_err(archive_error)
+        let id = saved.map_err(archive_error)?;
+        if probe.streams.iter().any(|s| s.kind == StreamKind::Audio) {
+            let _ = workspace.transcript_media(id);
+            let _ = workspace.transcript_due(&archive, id);
+        }
+        Ok(Some(id))
     }
 
     /// Copies the media and its pictures, and hashes the source meanwhile. Returns the SHA-256

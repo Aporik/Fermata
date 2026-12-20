@@ -36,6 +36,7 @@ pub enum Event {
     Promotion(Promotion),
     Setlist(Setlist),
     Detection(Detection),
+    Transcript(Transcript),
     MusicDownload(MusicDownload),
 }
 
@@ -709,6 +710,23 @@ pub struct Setlist {
     pub attempts: u32,
     /// When the next check runs, as far as automation allows.
     pub next: Option<Timestamp>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Transcript {
+    pub item: ItemId,
+    pub manual: bool,
+    /// The transcribed version, `None` when the item had no saved representative.
+    pub input: Option<crate::archive::VersionId>,
+    pub model_version: Option<u32>,
+    pub start: Timestamp,
+    pub duration_ms: u64,
+    pub paused_ms: u64,
+    pub audio_seconds: f64,
+    pub skipped_seconds: f64,
+    pub segments: usize,
+    #[serde(flatten)]
+    pub outcome: DetectionOutcome,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

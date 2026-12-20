@@ -13,7 +13,6 @@ struct Graphs {
 
 impl Opened {
     /// Borrow the verified package for the lifetime of all three sessions.
-    #[cfg_attr(not(test), expect(dead_code, reason = "P46 runs recognition"))]
     pub(crate) fn recognizer(&self) -> crate::asset::Result<Recognizer<impl Model + '_>> {
         let open = |name: &str| {
             Session::builder(&self.environment)?.commit_from_file(self.path.join(name))

@@ -19,6 +19,8 @@ mod setlists;
 mod songs;
 #[cfg(test)]
 mod tests;
+mod transcription;
+pub use transcription::TranscriptRequest;
 mod transcripts;
 
 use jiff::Timestamp;
@@ -36,7 +38,7 @@ use crate::archive::{
     Provider, RecordError, SourceId, UserWork,
 };
 
-const SCHEMA_VERSION: i64 = 18;
+const SCHEMA_VERSION: i64 = 19;
 /// Added by schema 10.
 const PLAYBACK: &str = "
     CREATE TABLE positions (item TEXT PRIMARY KEY, seconds REAL NOT NULL) STRICT;
@@ -191,6 +193,9 @@ impl Workspace {
         }
         if version < 18 {
             tx.execute_batch(transcripts::SCHEMA)?;
+        }
+        if version < 19 {
+            tx.execute_batch(transcription::SCHEMA)?;
         }
         if version != SCHEMA_VERSION {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;

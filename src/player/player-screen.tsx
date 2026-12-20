@@ -1,4 +1,5 @@
 import { SingingMenuItem } from "../downloads/singing";
+import { TranscriptMenuItem } from "../downloads/transcripts";
 import {
   createEffect,
   createMemo,
@@ -401,6 +402,9 @@ export function PlayerScreen(props: {
                           title={playable().title}
                           version={alone()?.version ?? versionAt(position()) ?? null}
                         />
+                        <Show when={local()}>
+                          <TranscriptMenuItem item={props.item} />
+                        </Show>
                         <Show when={local()}>
                           <MenuSeparator />
                           <MenuItem

@@ -123,6 +123,8 @@ fn finalize_part(
                 item.live.get_or_insert(Live::Provisional);
             })
             .map_err(|error| error.to_string())?;
+        let _ = workspace.transcript_media(item);
+        let _ = workspace.transcript_due(&archive, item);
         Ok(span)
     })();
     match result {

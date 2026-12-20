@@ -22,6 +22,7 @@ import type {
 } from "../desktop/bindings";
 import { DownloadsScreen } from "../downloads/downloads-screen";
 import { Singing, SingingDialog, type Request } from "../downloads/singing";
+import { Transcripts } from "../downloads/transcripts";
 import { createDownloads } from "../downloads/downloads";
 import type { PlansSource } from "../downloads/plans";
 import { FeedScreen } from "../feed/feed-screen";
@@ -603,7 +604,7 @@ function ItemActions(props: {
   return (
     <Organize value={props.organizer}>
       <Singing value={setRequest}>
-        {props.children}
+        <Transcripts value={props.source}>{props.children}</Transcripts>
         <Show when={request()} keyed>
           {(input) => (
             <SingingDialog
