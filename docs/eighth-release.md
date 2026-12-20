@@ -50,8 +50,8 @@ Waits for nothing. Owns new `tools/summary/` and package installation under `src
 
 Waits for P50 and the request types from P51. Owns new `crates/fermata-core/src/summaries/`. One fresh agent reviews the pure rules.
 
-- [ ] Implement the [two passes](#from-transcript-to-claims). Test source choice, edited and hidden rows, rolling captions, repeated phrases, a skipped song at the overlap, a clock gap and transcript text that looks like instructions.
-- [ ] Test reversed, out-of-chunk and overlong ranges, one retry, duplicate claims, invented merge IDs, no evidence and a token limit in each pass. Compare structure and citations across CPU and Vulkan. CPU wording can vary with batch shape.
+- [x] Implement the [two passes](#from-transcript-to-claims). Test source choice, edited and hidden rows, rolling captions, repeated phrases, a skipped song at the overlap, a clock gap and transcript text that looks like instructions.
+- [x] Test reversed, out-of-chunk and overlong ranges, one retry, duplicate claims, invented merge IDs, no evidence and a token limit in each pass. Compare structure and citations across CPU and Vulkan. CPU wording can vary with batch shape.
 
 ## P54 · Summary jobs
 
