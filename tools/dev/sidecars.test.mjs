@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { toolsFolder } from "./sidecars.mjs";
+import { hasSidecars, toolsFolder } from "./sidecars.mjs";
 import { vcRuntimeVersion } from "./vcruntime.mjs";
 
 const vcRuntimeDll = /^(vcruntime|msvcp|concrt|vcomp|vccorlib|vcamp)140/i;
@@ -10,9 +10,10 @@ const vcRuntimeDll = /^(vcruntime|msvcp|concrt|vcomp|vccorlib|vcamp)140/i;
 // A PC without the Visual C++ Redistributable resolves these only from the app's own folder.
 test(
   "every Visual C++ runtime DLL a sidecar imports is bundled and new enough",
-  { skip: process.platform !== "win32" && "no Windows sidecars on this host" },
+  { skip: !hasSidecars() && "no sidecars are pinned for this host" },
   () => {
     const folder = toolsFolder();
+    assert.ok(existsSync(folder), "The pinned sidecars are missing. Run mise run setup.");
     const names = readdirSync(folder);
     const present = new Set(names.map((name) => name.toLowerCase()));
     const [major, minor] = vcRuntimeVersion.split(".").map(Number);
@@ -41,19 +42,22 @@ function peImports(image) {
   const optional = pe + 24;
   assert.equal(image.readUInt16LE(optional), 0x20b, "not PE32+");
   const linker = { major: image[optional + 2], minor: image[optional + 3] };
+  const directories = image.readUInt32LE(optional + 108);
   const table = optional + image.readUInt16LE(pe + 20);
   const offset = (rva) => {
     for (let i = 0; i < sections; i++) {
       const header = table + i * 40;
       const start = image.readUInt32LE(header + 12);
-      const size = Math.max(image.readUInt32LE(header + 8), image.readUInt32LE(header + 16));
+      const size = Math.min(image.readUInt32LE(header + 8), image.readUInt32LE(header + 16));
       if (rva >= start && rva < start + size) return rva - start + image.readUInt32LE(header + 20);
     }
     throw new Error(`RVA ${rva} is outside every section`);
   };
   const name = (rva) => {
     const start = offset(rva);
-    return image.toString("latin1", start, image.indexOf(0, start)).toLowerCase();
+    const end = image.indexOf(0, start);
+    assert.ok(end >= start, "unterminated DLL name");
+    return image.toString("latin1", start, end).toLowerCase();
   };
   const imports = [];
   // Data directory 1 holds 20-byte import descriptors and 13 holds 32-byte delay-load ones.
@@ -61,6 +65,7 @@ function peImports(image) {
     [1, 20, 12],
     [13, 32, 4],
   ]) {
+    if (index >= directories) continue;
     const rva = image.readUInt32LE(optional + 112 + index * 8);
     if (!rva) continue;
     for (let entry = offset(rva); image.readUInt32LE(entry + field); entry += size) {

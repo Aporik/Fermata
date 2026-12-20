@@ -77,13 +77,17 @@ function checkSidecarNotices(root) {
     "llama.cpp.txt": llamaTitle(),
     "FFmpeg-libraries.txt": ffmpegTitle(),
     "Deno-third-party.txt": denoTitle(),
-    "Microsoft-Visual-C++-runtime.txt": vcRuntimeTitle(),
   };
+  const stale = (name) =>
+    new Error(`${name} does not match the pinned build. Run mise run notices:sidecars.`);
   for (const [name, title] of Object.entries(expected)) {
     const first = readFileSync(join(root, folder, name), "utf8").split("\n", 1)[0];
-    if (first !== title) {
-      throw new Error(`${name} does not match the pinned build. Run mise run notices:sidecars.`);
-    }
+    if (first !== title) throw stale(name);
+  }
+  // This notice needs no sources, so the whole text must match.
+  const runtime = "Microsoft-Visual-C++-runtime.txt";
+  if (readFileSync(join(root, folder, runtime), "utf8") !== render(vcRuntimeNotices())) {
+    throw stale(runtime);
   }
 }
 
@@ -436,9 +440,13 @@ function variable(script, name) {
 }
 
 function write(root, name, parts) {
+  writeFileSync(join(root, folder, name), render(parts));
+}
+
+function render(parts) {
   const text = parts
     .join("\n")
     .replace(/\r\n?/g, "\n")
     .replace(/[ \t]+$/gm, "");
-  writeFileSync(join(root, folder, name), text.trimEnd() + "\n");
+  return text.trimEnd() + "\n";
 }

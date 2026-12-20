@@ -73,6 +73,11 @@ function host() {
 
 const extension = process.platform === "win32" ? ".exe" : "";
 
+/** Whether this host has pinned sidecars at all. */
+export function hasSidecars() {
+  return Boolean(pins[host()]);
+}
+
 /** Where the plain-named programs for this host live. Changes whenever a pin changes. */
 export function toolsFolder(env = process.env) {
   const triple = host();
