@@ -23,7 +23,7 @@ use fermata_core::youtube::download::{
     Status,
 };
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use specta::Type;
 use tauri::State;
 use tauri::ipc::Channel as Events;
@@ -35,132 +35,10 @@ use crate::live::{self, Recorder};
 use crate::media::{Library, Opened, lock};
 use crate::tools::YtDlp;
 
-#[derive(Clone, Copy, Serialize, Deserialize, Type)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub enum QualityDto {
-    Best,
-    /// The shorter side of the video is at most `height` pixels.
-    Height {
-        height: u32,
-    },
-    Audio,
-}
+mod dto;
 
-impl From<Quality> for QualityDto {
-    fn from(quality: Quality) -> Self {
-        match quality {
-            Quality::Best => Self::Best,
-            Quality::Height(height) => Self::Height { height },
-            Quality::Audio => Self::Audio,
-        }
-    }
-}
-
-impl From<QualityDto> for Quality {
-    fn from(quality: QualityDto) -> Self {
-        match quality {
-            QualityDto::Best => Self::Best,
-            QualityDto::Height { height } => Self::Height(height),
-            QualityDto::Audio => Self::Audio,
-        }
-    }
-}
-
-#[derive(Clone, Serialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct DownloadEventDto {
-    item: ItemId,
-    /// The state is of the item's chat replay job, not of its save.
-    chat: bool,
-    status: DownloadStatusDto,
-}
-
-#[derive(Clone, Serialize, Type)]
-#[serde(
-    tag = "state",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum DownloadStatusDto {
-    /// Waits for its turn.
-    Queued,
-    /// Waits for the account to change.
-    Blocked {
-        reason: FailureReason,
-        detail: String,
-    },
-    /// Failed and waiting to retry. Only future retries have a time (RFC 3339).
-    Retrying {
-        reason: FailureReason,
-        detail: String,
-        at: Option<String>,
-    },
-    Preparing,
-    Downloading {
-        part: PartDto,
-        // Export a non-null JS number. Keep the actual byte count as u64 for large media.
-        #[specta(type = u32)]
-        received: u64,
-        #[specta(type = Option<u32>)]
-        size: Option<u64>,
-    },
-    Processing,
-    Publishing,
-    /// A chat replay reached `reached` seconds of the item's `length`.
-    Chat {
-        reached: u32,
-        length: Option<u32>,
-    },
-    Done,
-    Cancelled,
-    Failed {
-        reason: FailureReason,
-        detail: String,
-    },
-}
-
-#[derive(Clone, Copy, Serialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub enum PartDto {
-    Video,
-    Audio,
-    Captions,
-}
-
-impl From<&Status> for DownloadStatusDto {
-    fn from(status: &Status) -> Self {
-        match status {
-            Status::Preparing => Self::Preparing,
-            Status::Downloading {
-                part,
-                received,
-                size,
-            } => Self::Downloading {
-                part: match part {
-                    Part::Video => PartDto::Video,
-                    Part::Audio => PartDto::Audio,
-                    Part::Captions => PartDto::Captions,
-                },
-                received: *received,
-                size: *size,
-            },
-            Status::Processing => Self::Processing,
-            Status::Publishing => Self::Publishing,
-            Status::Chat(ChatStep::Page { summary, duration }) => Self::Chat {
-                reached: u32::try_from(summary.reached_ms / 1000).unwrap_or(u32::MAX),
-                length: *duration,
-            },
-            // A resumed fetch shows where it continues once its first page arrives.
-            Status::Chat(ChatStep::Began { .. } | ChatStep::Restarted { .. }) => Self::Preparing,
-            Status::Done { .. } => Self::Done,
-            Status::Cancelled => Self::Cancelled,
-            Status::Failed(error) => Self::Failed {
-                reason: error.reason(),
-                detail: error.to_string(),
-            },
-        }
-    }
-}
+use dto::job_status;
+pub use dto::{DownloadEventDto, DownloadStatusDto, QualityDto};
 
 /// What one attempt used, for the log.
 pub struct Attempt {
@@ -847,31 +725,6 @@ fn outdated(status: &Status) -> bool {
             ..
         })
     )
-}
-
-/// The state a window shows for `job`. `None` for a job that is running, whose own reports win.
-fn job_status(job: &Job, retries: &queue::RetryTimes) -> Option<DownloadStatusDto> {
-    let reason = || job.reason.unwrap_or(FailureReason::Transient);
-    let detail = || job.detail.clone().unwrap_or_default();
-    Some(match job.state {
-        JobState::Running => return None,
-        JobState::Waiting if job.failure.is_none() => DownloadStatusDto::Queued,
-        JobState::Blocked => DownloadStatusDto::Blocked {
-            reason: reason(),
-            detail: detail(),
-        },
-        JobState::Waiting => DownloadStatusDto::Retrying {
-            reason: reason(),
-            detail: detail(),
-            at: retries.next(job).map(|at| at.to_string()),
-        },
-        JobState::Done => DownloadStatusDto::Done,
-        JobState::Cancelled => DownloadStatusDto::Cancelled,
-        JobState::Ended => DownloadStatusDto::Failed {
-            reason: reason(),
-            detail: detail(),
-        },
-    })
 }
 
 /// Queues a save of an item, whose end queues its chat replay when it has one. Its states arrive on
