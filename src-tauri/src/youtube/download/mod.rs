@@ -280,7 +280,7 @@ impl Downloads {
                 cookies: AtomicBool::new(false),
                 signed: AtomicBool::new(starts_signed_in),
             };
-            let save = |job: SaveJob| {
+            let save = |job: SaveJob, cancel: &Cancel| {
                 let media = matches!(job, SaveJob::Media { .. } | SaveJob::Live { .. });
                 if media {
                     running.detection.prefetch(&running);
@@ -291,7 +291,7 @@ impl Downloads {
                     &noted,
                     item,
                     job,
-                    &token,
+                    cancel,
                     |status| {
                         if let Status::Downloading {
                             part,
@@ -340,34 +340,38 @@ impl Downloads {
                 downloads.writing.store(false, Ordering::Relaxed);
                 result
             };
-            let with_yt_dlp = |job: &dyn Fn(PathBuf) -> SaveJob| match tool.resolve() {
-                None => Status::Failed(DownloadError::MissingTool("yt-dlp")),
-                Some(used) => {
-                    *used_tag.borrow_mut() = tool.tag(&used);
-                    match save(job(used.path.clone())) {
-                        status if !outdated(&status) => status,
-                        status => match tool.after_outdated(&used, started, &token) {
-                            _ if token.is_cancelled() => Status::Cancelled,
-                            Some(newer) => {
-                                *used_tag.borrow_mut() = tool.tag(&newer);
-                                save(job(newer.path.clone()))
-                            }
-                            None => status,
-                        },
+            let with_yt_dlp =
+                |job: &dyn Fn(PathBuf) -> SaveJob, cancel: &Cancel| match tool.resolve() {
+                    None => Status::Failed(DownloadError::MissingTool("yt-dlp")),
+                    Some(used) => {
+                        *used_tag.borrow_mut() = tool.tag(&used);
+                        match save(job(used.path.clone()), cancel) {
+                            status if !outdated(&status) => status,
+                            status => match tool.after_outdated(&used, started, cancel) {
+                                _ if cancel.is_cancelled() => Status::Cancelled,
+                                Some(newer) => {
+                                    *used_tag.borrow_mut() = tool.tag(&newer);
+                                    save(job(newer.path.clone()), cancel)
+                                }
+                                None => status,
+                            },
+                        }
                     }
-                }
-            };
+                };
             let status = match purpose {
-                Purpose::Media => with_yt_dlp(&|yt_dlp| SaveJob::Media { yt_dlp, quality }),
-                Purpose::Attachments => with_yt_dlp(&|yt_dlp| SaveJob::Attachments { yt_dlp }),
+                Purpose::Media => with_yt_dlp(&|yt_dlp| SaveJob::Media { yt_dlp, quality }, &token),
+                Purpose::Attachments => {
+                    with_yt_dlp(&|yt_dlp| SaveJob::Attachments { yt_dlp }, &token)
+                }
                 Purpose::Promote => {
                     let saver = LiveSaver {
-                        save: &|stage, quality| {
-                            with_yt_dlp(&|yt_dlp| SaveJob::Live {
+                        save: &|stage, quality, cancel| {
+                            let job = |yt_dlp| SaveJob::Live {
                                 yt_dlp,
                                 quality,
                                 stage,
-                            })
+                            };
+                            with_yt_dlp(&job, cancel)
                         },
                         archive: &running.archive,
                     };
@@ -639,19 +643,19 @@ enum Ended {
 
 /// Saves a live item's later versions through yt-dlp, at the representative's kind.
 struct LiveSaver<'a> {
-    save: &'a dyn Fn(Stage, Quality) -> Status,
+    save: &'a dyn Fn(Stage, Quality, &Cancel) -> Status,
     archive: &'a Mutex<fermata_core::archive::Archive>,
 }
 
 impl Saver for LiveSaver<'_> {
-    fn save(&self, item: ItemId, stage: Stage, _: &Cancel) -> Result<bool, SaveError> {
+    fn save(&self, item: ItemId, stage: Stage, cancel: &Cancel) -> Result<bool, SaveError> {
         let kind = (lock(self.archive).catalog().items.get(&item))
             .and_then(|entry| entry.record.representative().map(|version| version.kind));
         let quality = match kind {
             Some(MediaKind::Audio) => Quality::Audio,
             _ => Quality::Best,
         };
-        match (self.save)(stage, quality) {
+        match (self.save)(stage, quality, cancel) {
             Status::Done { .. } => Ok(true),
             Status::Cancelled => Ok(false),
             Status::Failed(error) => Err(SaveError {

@@ -671,6 +671,13 @@ pub enum Promotion {
         reason: Option<FailureReason>,
         duration_ms: u64,
     },
+    /// A post-live replay's save stopped after `duration_ms` because the watch page showed
+    /// `reason`, so the VOD is saved instead and what the replay received is discarded.
+    Switch {
+        item: ItemId,
+        reason: Watch,
+        duration_ms: u64,
+    },
     /// A comparison with the representative.
     Check {
         item: ItemId,

@@ -1,10 +1,13 @@
 //! Promotion of fabricated live items from end to end: generated media, fake watch pages, and a
 //! fake saver in place of yt-dlp. Every case checks that nothing audible was lost.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use jiff::{SignedDuration, Timestamp};
 use tempfile::TempDir;
@@ -227,19 +230,27 @@ impl Fixture {
     }
 
     fn run_reporting(&self, report: &dyn Fn(Activity)) -> queue::Outcome {
+        self.promote(&FakeSaver(self), &Cancel::default(), report)
+    }
+
+    fn promote(
+        &self,
+        saver: &dyn Saver,
+        cancel: &Cancel,
+        report: &dyn Fn(Activity),
+    ) -> queue::Outcome {
         let comparator = comparator();
-        let saver = FakeSaver(self);
         let log = |event| lock(&self.events).push(event);
         Promoter {
             archive: &self.archive,
             workspace: &self.workspace,
             gate: &self.gate,
             comparator: &comparator,
-            saver: &saver,
+            saver,
             report,
             log: &log,
         }
-        .run(self.item, &Cancel::default())
+        .run(self.item, cancel)
     }
 
     fn record(&self) -> Item {
@@ -374,7 +385,7 @@ fn a_clean_promotion_keeps_only_the_vod() {
         [Purpose::Promote]
     );
     assert_eq!(fixture.progress().probe, Some(fixture.after(15)));
-    let activity = std::cell::RefCell::new(Vec::new());
+    let activity = RefCell::new(Vec::new());
     let report = |step| activity.borrow_mut().push(step);
     assert_eq!(fixture.run_reporting(&report), queue::Outcome::Done);
     assert_eq!(
@@ -759,18 +770,7 @@ impl Fixture {
         cancel: &Cancel,
         hook: &dyn Fn() -> Result<bool, SaveError>,
     ) -> queue::Outcome {
-        let comparator = comparator();
-        let log = |event| lock(&self.events).push(event);
-        Promoter {
-            archive: &self.archive,
-            workspace: &self.workspace,
-            gate: &self.gate,
-            comparator: &comparator,
-            saver: &Hook(hook),
-            report: &|_| {},
-            log: &log,
-        }
-        .run(self.item, cancel)
+        self.promote(&Hook(hook), cancel, &|_| {})
     }
 }
 
@@ -1417,4 +1417,262 @@ fn a_post_live_plan_waits_for_analysis_of_its_item_then_queues_the_transcript() 
             .collect::<Vec<_>>(),
         [fixture.item]
     );
+}
+
+/// A saver that saves the VOD as [`FakeSaver`] does, and runs `replay` with the save's cancel in
+/// place of saving the post-live replay.
+struct Replay<'a> {
+    fixture: &'a Fixture,
+    replay: &'a dyn Fn(&Cancel) -> Result<bool, SaveError>,
+}
+
+impl Saver for Replay<'_> {
+    fn save(&self, item: ItemId, stage: Stage, cancel: &Cancel) -> Result<bool, SaveError> {
+        match stage {
+            Stage::PostLive => (self.replay)(cancel),
+            Stage::Vod => FakeSaver(self.fixture).save(item, stage, cancel),
+        }
+    }
+}
+
+impl Fixture {
+    fn run_replaying(
+        &self,
+        report: &dyn Fn(Activity),
+        replay: &dyn Fn(&Cancel) -> Result<bool, SaveError>,
+    ) -> queue::Outcome {
+        let saver = Replay {
+            fixture: self,
+            replay,
+        };
+        self.promote(&saver, &Cancel::default(), report)
+    }
+
+    fn switches(&self) -> usize {
+        (lock(&self.events).iter())
+            .filter(|event| {
+                matches!(
+                    event,
+                    diagnostics::Promotion::Switch {
+                        reason: Watch::Processed,
+                        ..
+                    }
+                )
+            })
+            .count()
+    }
+
+    fn checked_stages(&self) -> Vec<Stage> {
+        (self.progress().checks.iter())
+            .map(|check| check.stage)
+            .collect()
+    }
+
+    fn leftovers(&self) -> Vec<String> {
+        (lock(&self.archive).leftovers().unwrap().into_iter())
+            .map(|leftover| leftover.name)
+            .collect()
+    }
+}
+
+/// Waits for `cancel` to stop a save, as yt-dlp's process is stopped. `false` after 10 seconds.
+fn stopped(cancel: &Cancel) -> bool {
+    let start = Instant::now();
+    while !cancel.is_cancelled() {
+        if start.elapsed() > Duration::from_secs(10) {
+            return false;
+        }
+        thread::yield_now();
+    }
+    true
+}
+
+#[test]
+fn a_vod_processed_during_the_replays_save_is_saved_in_its_place() {
+    let whole = [Take(0.0, 320.0)];
+    let mut fixture = Fixture::new(&whole);
+    fixture.later(Stage::Vod, &[LEAD, Take(0.0, 320.0)], VOD);
+    let _ = fixture.see(Watch::PostLive, false, fixture.after(5));
+    let activity = RefCell::new(Vec::new());
+    let report = |step| activity.borrow_mut().push(step);
+    let outcome = fixture.run_replaying(&report, &|cancel| {
+        let partial = (lock(&fixture.archive))
+            .stage_media(MediaKind::Video, Origin::PostLive)
+            .unwrap();
+        fs::write(partial.path(), b"partial").unwrap();
+        // The monitor reads the page on its cadence while the replay saves.
+        assert_eq!(
+            fixture.see(Watch::Processed, false, fixture.after(10)),
+            [Purpose::Promote]
+        );
+        assert!(stopped(cancel), "the replay's save was never stopped");
+        // yt-dlp's process ends, and the save removes what it staged.
+        fs::remove_file(partial.path()).unwrap();
+        Ok(false)
+    });
+    assert_eq!(outcome, queue::Outcome::Done);
+    assert_eq!(
+        activity.take(),
+        [
+            Activity::Saving(Stage::PostLive),
+            Activity::Saving(Stage::Vod),
+            Activity::Comparing(Stage::Vod),
+            Activity::Applying(Stage::Vod),
+        ]
+    );
+    assert_eq!(fixture.switches(), 1);
+    assert!(!lock(&fixture.events).iter().any(|event| matches!(
+        event,
+        diagnostics::Promotion::Save {
+            stage: Stage::PostLive,
+            ..
+        }
+    )));
+    // As if the replay had never come: compared once, against the recording.
+    assert_eq!(fixture.checked_stages(), [Stage::Vod]);
+    assert_eq!(fixture.origins(), [Origin::Vod]);
+    assert_eq!(
+        fixture.trashed(),
+        [(Origin::Recording, archive::Reason::Covered)]
+    );
+    let progress = fixture.progress();
+    assert_eq!(progress.failures.post_live, 0);
+    assert_eq!(progress.save, None);
+    assert_eq!(fixture.settled(), SettleReason::VodCompared);
+    assert!(fixture.leftovers().is_empty());
+    fixture.assert_nothing_lost();
+}
+
+#[test]
+fn a_replay_save_that_fails_while_the_vod_waits_lower_counts_a_failure() {
+    let fixture = Fixture::new(&[Take(0.0, 320.0)]);
+    let _ = fixture.see(Watch::PostLive, false, fixture.after(5));
+    let outcome = fixture.run_replaying(&|_| {}, &|_| {
+        let _ = fixture.see(Watch::PostLive, false, fixture.after(10));
+        let _ = fixture.see(Watch::Unprocessed, false, fixture.after(15));
+        // Listed only below the recording's height, the VOD queues no save.
+        let _ = fixture.see_listing(Watch::Processed, false, Some(18), fixture.after(20));
+        failed(FailureReason::Transient)
+    });
+    assert_eq!(outcome, queue::Outcome::Done);
+    assert_eq!(fixture.switches(), 0);
+    let progress = fixture.progress();
+    assert_eq!(progress.failures.post_live, 1);
+    assert_eq!(progress.lower, Some(18));
+    assert_eq!(progress.save, None);
+    assert!(progress.probe.is_some());
+    assert_eq!(fixture.origins(), [Origin::Recording]);
+}
+
+#[test]
+fn a_replay_save_that_fails_once_the_vod_is_queued_gives_way_to_it() {
+    let mut fixture = Fixture::new(&[Take(0.0, 320.0)]);
+    fixture.later(Stage::Vod, &[LEAD, Take(0.0, 320.0)], VOD);
+    let _ = fixture.see(Watch::PostLive, false, fixture.after(5));
+    // The replay's fragments fail as the page turns to the VOD, before the stop arrives.
+    let outcome = fixture.run_replaying(&|_| {}, &|_| {
+        let _ = fixture.see(Watch::Processed, false, fixture.after(10));
+        failed(FailureReason::Transient)
+    });
+    assert_eq!(outcome, queue::Outcome::Done);
+    assert_eq!(fixture.switches(), 1);
+    assert_eq!(fixture.progress().failures.post_live, 0);
+    assert_eq!(fixture.checked_stages(), [Stage::Vod]);
+    assert_eq!(fixture.settled(), SettleReason::VodCompared);
+    fixture.assert_nothing_lost();
+}
+
+#[test]
+fn a_rate_limited_replay_save_backs_off_before_the_queued_vod() {
+    let mut fixture = Fixture::new(&[Take(0.0, 320.0)]);
+    fixture.later(Stage::Vod, &[LEAD, Take(0.0, 320.0)], VOD);
+    let _ = fixture.see(Watch::PostLive, false, fixture.after(5));
+    let outcome = fixture.run_replaying(&|_| {}, &|_| {
+        let _ = fixture.see(Watch::Processed, false, fixture.after(10));
+        failed(FailureReason::Limited)
+    });
+    assert!(matches!(
+        outcome,
+        queue::Outcome::Failed {
+            reason: FailureReason::Limited,
+            ..
+        }
+    ));
+    assert_eq!(fixture.switches(), 0);
+    assert_eq!(fixture.progress().save, Some(Stage::Vod));
+    // The queue runs the job again after its backoff, and it saves the VOD.
+    assert_eq!(fixture.run(), queue::Outcome::Done);
+    assert_eq!(fixture.checked_stages(), [Stage::Vod]);
+    assert_eq!(fixture.origins(), [Origin::Vod]);
+}
+
+#[test]
+fn a_crash_while_switching_saves_only_the_vod_and_reports_the_replays_folder() {
+    let whole = [Take(0.0, 320.0)];
+    let mut fixture = Fixture::new(&whole);
+    fixture.later(Stage::PostLive, &whole, REPLAY);
+    fixture.later(Stage::Vod, &[LEAD, Take(0.0, 320.0)], VOD);
+    let _ = fixture.see(Watch::PostLive, false, fixture.after(5));
+    // The app quit while the replay saved, after a read showed the processed VOD, before the
+    // save's stop removed yt-dlp's folder.
+    let _ = fixture.see(Watch::Processed, false, fixture.after(10));
+    let staging = lock(&fixture.archive).root().join("staging");
+    let work = staging.join("replay-work");
+    fs::create_dir_all(&work).unwrap();
+    fs::write(work.join("media.f399.mp4.part"), b"partial").unwrap();
+    let mut workspace = lock(&fixture.workspace);
+    let mut job = (workspace.job(fixture.item, Purpose::Promote))
+        .unwrap()
+        .unwrap();
+    job.state = queue::State::Done;
+    workspace.put_job(&mut job).unwrap();
+    let resumed = crate::promotion::resume(&mut workspace, fixture.after(11)).unwrap();
+    assert_eq!(resumed.len(), 1);
+    drop(workspace);
+    let activity = RefCell::new(Vec::new());
+    let report = |step| activity.borrow_mut().push(step);
+    assert_eq!(fixture.run_reporting(&report), queue::Outcome::Done);
+    assert_eq!(
+        activity.take(),
+        [
+            Activity::Saving(Stage::Vod),
+            Activity::Comparing(Stage::Vod),
+            Activity::Applying(Stage::Vod),
+        ]
+    );
+    assert_eq!(fixture.checked_stages(), [Stage::Vod]);
+    assert_eq!(fixture.origins(), [Origin::Vod]);
+    assert_eq!(fixture.settled(), SettleReason::VodCompared);
+    // Staging holds only what Fermata can fetch again, so the folder waits for the person.
+    assert_eq!(fixture.leftovers(), ["replay-work"]);
+    fixture.assert_nothing_lost();
+}
+
+#[test]
+fn a_replay_saved_before_its_stop_arrives_is_compared_before_the_vod() {
+    let whole = [Take(0.0, 320.0)];
+    let mut fixture = Fixture::new(&whole);
+    fixture.later(Stage::PostLive, &whole, REPLAY);
+    fixture.later(Stage::Vod, &[LEAD, Take(0.0, 320.0)], VOD);
+    let _ = fixture.see(Watch::PostLive, false, fixture.after(5));
+    let outcome = fixture.run_replaying(&|_| {}, &|cancel| {
+        let saved = FakeSaver(&fixture).save(fixture.item, Stage::PostLive, cancel);
+        // The page shows the VOD after the replay joined the item, before the save returns.
+        let _ = fixture.see(Watch::Processed, false, fixture.after(10));
+        assert!(stopped(cancel));
+        saved
+    });
+    assert_eq!(outcome, queue::Outcome::Done);
+    assert_eq!(fixture.switches(), 0);
+    assert_eq!(fixture.checked_stages(), [Stage::PostLive, Stage::Vod]);
+    assert_eq!(fixture.origins(), [Origin::Vod]);
+    assert_eq!(
+        fixture.trashed(),
+        [
+            (Origin::Recording, archive::Reason::Covered),
+            (Origin::PostLive, archive::Reason::Covered),
+        ]
+    );
+    assert_eq!(fixture.settled(), SettleReason::VodCompared);
+    fixture.assert_nothing_lost();
 }
