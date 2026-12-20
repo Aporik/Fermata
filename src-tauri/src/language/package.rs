@@ -9,7 +9,7 @@ use ed25519_dalek::VerifyingKey;
 use fermata_core::diagnostics::MusicAsset;
 use serde::Deserialize;
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -58,7 +58,7 @@ impl Manifest {
             || m.files
                 .iter()
                 .zip(FILES)
-                .any(|(f, name)| f.name != name || f.content.size == 0)
+                .any(|(f, name)| f.name != name || !(1..=LIMIT).contains(&f.content.size))
             || total > LIMIT
             || m.files.iter().map(|f| f.content.size).sum::<u64>() != total
         {
@@ -165,7 +165,11 @@ fn download(
     for part in missing {
         let path = parts.join(&part.name);
         let partial = path.with_added_extension("tmp");
-        asset::copy(progress.track(fetch(&part.name)?), &partial, &part.content)?;
+        asset::copy(progress.track(fetch(&part.name)?), &partial, &part.content).inspect_err(
+            |_| {
+                let _ = fs::remove_file(&partial);
+            },
+        )?;
         fs::rename(partial, path)?;
     }
     Ok(parts)
@@ -225,7 +229,12 @@ fn update<G>(
             .prefix(&format!("{KIND}.part-"))
             .tempdir_in(folder)?;
         assemble(&parts, &m, staging.path())?;
-        fs::write(staging.path().join(MANIFEST), envelope)?;
+        // The parts go after activation, so a lost manifest would mean a full download.
+        {
+            let mut manifest = File::create(staging.path().join(MANIFEST))?;
+            manifest.write_all(&envelope)?;
+            manifest.sync_all()?;
+        }
         let mut slot = active.unwrap_or_default();
         let target = loop {
             slot = slot.checked_add(1).ok_or("invalid package slot")?;

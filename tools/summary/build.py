@@ -6,6 +6,7 @@
 
 import argparse
 import hashlib
+import io
 import sys
 from pathlib import Path
 
@@ -34,41 +35,47 @@ NOTICE = (
 
 
 def build(source, output, key, part_size=PART_SIZE):
+    pinned = {name: describe(source / name) for name in PINS}
     for name, digest in PINS.items():
-        if describe(source / name)["sha256"] != digest:
+        if pinned[name]["sha256"] != digest:
             raise ValueError(f"{name} differs from the pinned input")
-    folder = output / f"summary-{VERSION}"
-    folder.mkdir(parents=True)
-    notice = folder / "NOTICE.txt"
-    notice.write_bytes(NOTICE.encode())
-    members = [("model.gguf", source / GGUF), ("LICENSE", source / "Gemma-LICENSE"),
-               ("NOTICE.txt", notice)]
-    files = [dict(name=name, **describe(path)) for name, path in members]
+    notice = NOTICE.encode()
+    files = [dict(name="model.gguf", **pinned[GGUF]),
+             dict(name="LICENSE", **pinned["Gemma-LICENSE"]),
+             dict(name="NOTICE.txt", size=len(notice), sha256=hashlib.sha256(notice).hexdigest())]
     if sum(f["size"] for f in files) > LIMIT:
         raise ValueError("oversize summary model")
+    members = [lambda: (source / GGUF).open("rb"), lambda: (source / "Gemma-LICENSE").open("rb"),
+               lambda: io.BytesIO(notice)]
+    folder = output / f"summary-{VERSION}"
+    folder.mkdir(parents=True)
     parts, part, digest = [], None, None
 
     def close():
         parts.append(dict(name=Path(part.name).name, size=part.tell(), sha256=digest.hexdigest()))
         part.close()
 
-    for _, path in members:
-        with path.open("rb") as member:
-            while chunk := member.read(1 << 20):
-                while chunk:
-                    if part is None:
-                        name = f"summary-{VERSION}.gguf.part-{len(parts) + 1}"
-                        part, digest = (folder / name).open("xb"), hashlib.sha256()
-                    taken = chunk[:part_size - part.tell()]
-                    part.write(taken)
-                    digest.update(taken)
-                    chunk = chunk[len(taken):]
-                    if part.tell() == part_size:
-                        close()
-                        part = None
-    if part is not None:
-        close()
-    notice.unlink()
+    try:
+        for member in members:
+            with member() as stream:
+                while chunk := stream.read(1 << 20):
+                    while chunk:
+                        if part is None:
+                            name = f"summary-{VERSION}.gguf.part-{len(parts) + 1}"
+                            part, digest = (folder / name).open("xb"), hashlib.sha256()
+                        taken = chunk[:part_size - part.tell()]
+                        part.write(taken)
+                        digest.update(taken)
+                        chunk = chunk[len(taken):]
+                        if part.tell() == part_size:
+                            close()
+                            part = None
+        if part is not None:
+            close()
+            part = None
+    finally:
+        if part is not None:
+            part.close()
     manifest = dict(kind="summary", schema=1, version=VERSION, model=MODEL, parts=parts,
                     files=files)
     sign(folder / "summary.json", manifest, key)

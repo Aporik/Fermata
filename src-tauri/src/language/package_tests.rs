@@ -291,11 +291,8 @@ fn reconnecting_resumes_after_the_last_verified_part() {
         names.sort();
         names
     };
-    // The partial second part stays as a temporary file until the next attempt.
-    assert_eq!(
-        names(&parts),
-        ["summary-1.gguf.part-1", "summary-1.gguf.part-2.tmp"]
-    );
+    // The partial second part is dropped.
+    assert_eq!(names(&parts), ["summary-1.gguf.part-1"]);
     // A part damaged on disk downloads again.
     fs::write(parts.join("summary-1.gguf.part-1"), b"GGUF wx").unwrap();
     due(folder);
@@ -347,6 +344,9 @@ fn progress_spans_every_part_and_counts_reused_ones() {
     let total: usize = release.parts.iter().map(|(_, b)| b.len()).sum();
     let seen = RefCell::new(Vec::new());
     let m = Manifest::read(release.envelope.as_slice(), &key().verifying_key()).unwrap();
+    let (first, bytes) = &release.parts[0];
+    fs::create_dir(folder.join(PARTS)).unwrap();
+    fs::write(folder.join(PARTS).join(first), bytes).unwrap();
     download(
         folder,
         &m,
@@ -356,17 +356,14 @@ fn progress_spans_every_part_and_counts_reused_ones() {
         },
         &transfer,
         |_, required| {
-            assert_eq!(required, 2 * 32);
+            assert_eq!(required, 32 - 7 + 32);
             Ok(())
         },
     )
     .unwrap();
     assert_eq!(total, 32);
     assert_eq!(transfer.percent(), None);
-    assert_eq!(
-        seen.into_inner(),
-        [Some(0), Some(21), Some(43), Some(65), Some(87)]
-    );
+    assert_eq!(seen.into_inner(), [Some(21), Some(43), Some(65), Some(87)]);
 }
 
 #[test]
@@ -402,7 +399,7 @@ fn request_is_lazy_and_a_failed_open_clears_readiness() {
     assert!(!model.started());
     assert!(model.open().is_err());
     assert!(!model.ready() && !folder.exists());
-    // An unsigned install and an empty release are both unusable.
+    // An offline first use leaves nothing usable.
     let (wait, available) = refresh(
         &folder,
         &asset::pinned_key(),
@@ -414,6 +411,42 @@ fn request_is_lazy_and_a_failed_open_clears_readiness() {
     assert!(wait <= asset::RETRY);
     // A relaunch resumes the first download.
     assert!(folder.join("writer.lock").exists());
+    // An install that breaks after it was ready fails to open and is no longer ready.
+    model.ready.store(true, Ordering::Release);
+    assert!(model.open().is_err());
+    assert!(!model.ready());
+}
+
+#[test]
+fn a_failed_gate_keeps_the_active_version_and_the_staged_parts() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    install(folder, 1, Fault::None, || {}).unwrap();
+    due(folder);
+    let release = release(2, Fault::None);
+    let fetched = RefCell::new(Vec::new());
+    let result = update(
+        folder,
+        &key().verifying_key(),
+        &|name| {
+            fetched.borrow_mut().push(name.to_owned());
+            serve(&release, Fault::None, name)
+        },
+        &Transfer::default(),
+        |_, _| Ok(()),
+        || -> Result<File> { Err("gate".into()) },
+        |_| {},
+    );
+    assert!(result.is_err());
+    assert_eq!(version(folder), Some(1));
+    assert!(!folder.join("package-2").exists());
+    assert_eq!(fs::read_dir(folder.join(PARTS)).unwrap().count(), 5);
+    // The retry reassembles from the staged parts.
+    due(folder);
+    fetched.borrow_mut().clear();
+    install_with(folder, 2, Fault::None, &fetched, || {}).unwrap();
+    assert_eq!(fetched.into_inner(), [MANIFEST]);
+    assert_eq!(version(folder), Some(2));
 }
 
 /// Installs a locally built release and runs one short generation with it. Set
