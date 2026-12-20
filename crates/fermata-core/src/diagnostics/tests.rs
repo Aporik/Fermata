@@ -331,6 +331,11 @@ fn samples() -> Vec<Event> {
             reason: None,
             duration_ms: 60_000,
         }),
+        Event::Promotion(Promotion::Switch {
+            item: id(2),
+            reason: Watch::Processed,
+            duration_ms: 300_000,
+        }),
         Event::Promotion(Promotion::Check {
             item: id(2),
             stage: Stage::PostLive,
@@ -493,6 +498,7 @@ fn shape(event: &Event) -> &'static str {
             Promotion::Begin { .. } => "promotion.begin",
             Promotion::Probe { .. } => "promotion.probe",
             Promotion::Save { .. } => "promotion.save",
+            Promotion::Switch { .. } => "promotion.switch",
             Promotion::Check { .. } => "promotion.check",
             Promotion::Applied { .. } => "promotion.applied",
             Promotion::Settle { .. } => "promotion.settle",

@@ -24,6 +24,7 @@ use super::progress::{
     Check, Height, Lack, MAX_SAVE_FAILURES, Outcome, Pending, Plan, Progress, Seen, SettleReason,
     Settled, Stage,
 };
+use super::switch;
 use super::versions::{estimated_overlap, parts, uncompared};
 use super::watch::{self, ARCHIVED_AT_MOST, Probe, WATCH_WINDOW, Watch};
 use super::{Comparator, DefectKind, Method, Part, Range, Reason, Verdict};
@@ -506,7 +507,22 @@ impl Promoter<'_> {
         cancel: &Cancel,
     ) -> Result<Option<queue::Outcome>> {
         let start = Instant::now();
-        let saved = self.saver.save(progress.item, stage, cancel);
+        let saved = match stage {
+            Stage::PostLive => {
+                switch::save_replay(self.workspace, self.saver, progress.item, cancel)
+            }
+            Stage::Vod => self.saver.save(progress.item, stage, cancel),
+        };
+        if stage == Stage::PostLive
+            && switch::gave_way(self.workspace, progress.item, &saved, cancel)
+        {
+            (self.log)(diagnostics::Promotion::Switch {
+                item: progress.item,
+                reason: Watch::Processed,
+                duration_ms: millis(start),
+            });
+            return Ok(None);
+        }
         let log = |outcome, reason| {
             (self.log)(diagnostics::Promotion::Save {
                 item: progress.item,

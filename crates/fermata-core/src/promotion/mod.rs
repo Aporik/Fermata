@@ -21,6 +21,7 @@ mod reference;
 mod replay;
 mod run;
 mod sound;
+mod switch;
 mod versions;
 pub mod watch;
 
