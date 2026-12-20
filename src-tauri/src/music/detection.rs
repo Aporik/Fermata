@@ -464,7 +464,7 @@ impl Worker {
                     if let Some(run) = summaries::Run::claim(&self.library, s, &stop) {
                         run.execute(
                             &self.library,
-                            || summaries::open(&self.summary),
+                            |cancel| summaries::open(&self.summary, cancel),
                             || self.downloads.writing(),
                         );
                     }

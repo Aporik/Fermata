@@ -86,7 +86,7 @@ pub(crate) fn next(library: &Library, ready: impl FnOnce() -> bool) -> Option<Su
     if !library.connected() {
         return None;
     }
-    let pending = lock(&library.workspace).pending_summaries().ok()?;
+    let pending = lock(&library.workspace).queued_summaries().ok()?;
     if pending.is_empty() {
         return None;
     }
@@ -137,8 +137,11 @@ pub(super) fn audio(library: &Library, item: ItemId, cancel: &Cancel) -> Vec<Aud
 }
 
 /// Open after taking the input snapshot. The lease lasts through both attempts.
-pub(crate) fn open(model: &SummaryModel) -> Result<(Opened, Runtime), Failure> {
-    let opened = model.open().map_err(|_| Failure::Package)?;
+pub(crate) fn open(model: &SummaryModel, cancel: &Cancel) -> Result<(Opened, Runtime), Failure> {
+    let opened = model
+        .open(cancel)
+        .map_err(|_| Failure::Package)?
+        .ok_or(Failure::Package)?;
     let runtime = Runtime::bundled().map_err(|_| Failure::Tool)?;
     Ok((opened, runtime))
 }
@@ -186,7 +189,7 @@ impl Run {
     pub fn execute(
         mut self,
         library: &Library,
-        open: impl FnOnce() -> Result<(Opened, Runtime), Failure>,
+        open: impl FnOnce(&Cancel) -> Result<(Opened, Runtime), Failure>,
         writing: impl Fn() -> bool,
     ) {
         let result = self.generate(library, open, writing);
@@ -201,7 +204,7 @@ impl Run {
     fn generate(
         &mut self,
         library: &Library,
-        open: impl FnOnce() -> Result<(Opened, Runtime), Failure>,
+        open: impl FnOnce(&Cancel) -> Result<(Opened, Runtime), Failure>,
         writing: impl Fn() -> bool,
     ) -> Result<Summary, Failure> {
         let item = self.request.item;
@@ -211,7 +214,7 @@ impl Run {
             .map_err(|_| Failure::Storage)?
             .ok_or(Failure::MissingMedia)?;
         self.event.input = Some(snapshot.input);
-        let (opened, runtime) = open()?;
+        let (opened, runtime) = open(&self.cancel)?;
         self.event.model_version = Some(opened.version);
         let model = summary::Model {
             id: opened.model,
@@ -246,35 +249,42 @@ impl Run {
             }
         };
         runtime
-            .run(gguf, summaries::CONTEXT_TOKENS, &self.cancel, |session| {
-                // A CPU rerun discards all claims and counters from Vulkan, but not time spent.
-                event.chunks = 0;
-                event.accepted = 0;
-                event.rejected = 0;
-                stage(SummaryStage::Running { chunks: 0 });
-                let mut chunk = Instant::now();
-                summaries::generate_with_progress(snapshot, session, |progress| {
-                    match progress {
-                        Progress::Chunk { accepted, rejected } => {
-                            event.chunks += 1;
-                            event.accepted += accepted;
-                            event.rejected += rejected;
-                            stage(SummaryStage::Running {
-                                chunks: event.chunks as u32,
-                            });
+            .run(
+                gguf,
+                summaries::CONTEXT_TOKENS,
+                &self.cancel,
+                |session, paused| {
+                    // A CPU rerun discards all claims and counters from Vulkan, but not time spent.
+                    event.chunks = 0;
+                    event.accepted = 0;
+                    event.rejected = 0;
+                    stage(SummaryStage::Running { chunks: 0 });
+                    let mut chunk = Instant::now();
+                    summaries::generate_with_progress(snapshot, session, |progress| {
+                        match progress {
+                            Progress::Chunk { accepted, rejected } => {
+                                event.chunks += 1;
+                                event.accepted += accepted;
+                                event.rejected += rejected;
+                                stage(SummaryStage::Running {
+                                    chunks: event.chunks as u32,
+                                });
+                            }
+                            Progress::Merging => {
+                                stage(SummaryStage::Merging);
+                                return;
+                            }
+                            Progress::Batch => {}
                         }
-                        Progress::Merging => {
-                            stage(SummaryStage::Merging);
-                            return;
+                        if writing() {
+                            let duration = rest(chunk.elapsed(), &self.cancel);
+                            *paused += duration;
+                            event.paused_ms += duration.as_millis() as u64;
                         }
-                        Progress::Batch => {}
-                    }
-                    if writing() {
-                        event.paused_ms += rest(chunk.elapsed(), &self.cancel).as_millis() as u64;
-                    }
-                    chunk = Instant::now();
-                })
-            })
+                        chunk = Instant::now();
+                    })
+                },
+            )
             .map_err(|_| Failure::Model)
     }
 

@@ -34,6 +34,9 @@ pub(super) fn enqueue(library: &Library, item: ItemId, regenerate: bool) -> Resu
     }
     let sound = audio(library, item, &Cancel::default());
     let archive = lock(&library.archive);
+    if archive.read_summary(item, &[]).map_err(error)?.is_some() != regenerate {
+        return Err("summary changed".into());
+    }
     if archive
         .summary_snapshot(item, &sound)
         .map_err(error)?

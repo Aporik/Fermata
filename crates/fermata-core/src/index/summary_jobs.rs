@@ -75,9 +75,13 @@ impl Workspace {
             && current.is_some_and(|version| version.id == input)
             && matches!(archive.read_summary(item, &[]), Ok(None))
         {
+            // Silence or skipped singing can produce a successful empty transcript.
+            // Keep demand when the person's edits or a caption file still supply text.
             self.db.execute(
-                "INSERT INTO summary_jobs VALUES (?1, 0, 0, 'queued', ?2)
-                ON CONFLICT DO NOTHING",
+                "INSERT INTO summary_jobs
+                 SELECT item, 0, 0, 'queued', ?2 FROM transcripts
+                 WHERE item = ?1 AND (fermata OR captions != '[]')
+                 ON CONFLICT DO NOTHING",
                 params![item.to_string(), Timestamp::now().as_microsecond()],
             )?;
         }
@@ -94,11 +98,21 @@ impl Workspace {
     }
 
     pub fn pending_summaries(&self) -> Result<Vec<SummaryRequest>> {
+        self.summary_requests(true)
+    }
+
+    /// The lane must not select a running row, even if a previous finish failed to write.
+    pub fn queued_summaries(&self) -> Result<Vec<SummaryRequest>> {
+        self.summary_requests(false)
+    }
+
+    fn summary_requests(&self, include_running: bool) -> Result<Vec<SummaryRequest>> {
         let mut statement = self.db.prepare_cached(
             "SELECT item, manual, regenerate, queued FROM summary_jobs
-             WHERE state != 'spent' ORDER BY manual DESC, queued, item",
+             WHERE state = 'queued' OR (?1 AND state = 'running')
+             ORDER BY manual DESC, queued, item",
         )?;
-        let rows = statement.query_map([], |row| {
+        let rows = statement.query_map([include_running], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get(1)?,

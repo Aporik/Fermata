@@ -249,6 +249,20 @@ fn a_verified_install_holds_the_assembled_files_and_the_signed_manifest() {
 }
 
 #[test]
+fn cancellation_interrupts_hashing_without_invalidating_the_install() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = SummaryModel::start(dir.path().join("summary"));
+    install(&model.folder, 1, Fault::None, || {}).unwrap();
+    model.ready.store(true, Ordering::Release);
+    let cancel = Cancel::default();
+    cancel.cancel();
+    assert!(check_install(&model.folder, &key().verifying_key(), &cancel).is_err());
+    assert!(model.open(&cancel).unwrap().is_none());
+    assert!(model.ready());
+    assert!(installed(&model.folder, &key().verifying_key()).is_ok());
+}
+
+#[test]
 fn failures_leave_the_active_version_and_retry_schedule_intact() {
     for fault in FAULTS {
         for installed in [false, true] {
@@ -405,7 +419,7 @@ fn request_is_lazy_and_a_failed_open_clears_readiness() {
     let folder = dir.path().join("summary");
     let model = SummaryModel::start(folder.clone());
     assert!(!model.started());
-    assert!(model.open().is_err());
+    assert!(model.open(&Cancel::default()).is_err());
     assert!(!model.ready() && !folder.exists());
     // An offline first use leaves nothing usable.
     let (wait, available) = refresh(
@@ -421,7 +435,7 @@ fn request_is_lazy_and_a_failed_open_clears_readiness() {
     assert!(folder.join("writer.lock").exists());
     // An install that breaks after it was ready fails to open and is no longer ready.
     model.ready.store(true, Ordering::Release);
-    assert!(model.open().is_err());
+    assert!(model.open(&Cancel::default()).is_err());
     assert!(!model.ready());
 }
 
@@ -482,7 +496,7 @@ fn signed_package_loads_in_the_bundled_runtime() {
     assert!(available && model.ready());
     let installed = start.elapsed();
     let start = Instant::now();
-    let opened = model.open().unwrap();
+    let opened = model.open(&Cancel::default()).unwrap().unwrap();
     println!("install {installed:?}, open {:?}", start.elapsed());
     assert_eq!((opened.version, opened.model.as_str()), (1, MODEL));
     // The upstream file at the revision `tools/summary/build.py` pins.
@@ -500,7 +514,7 @@ fn signed_package_loads_in_the_bundled_runtime() {
     let start = Instant::now();
     let done = crate::language::Runtime::bundled()
         .unwrap()
-        .run(&opened.gguf, 4096, &Cancel::default(), |session| {
+        .run(&opened.gguf, 4096, &Cancel::default(), |session, _| {
             let tokens = session.tokens(prompt)?;
             let reply = session.generate(&Request {
                 prompt,

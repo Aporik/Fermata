@@ -82,9 +82,11 @@ impl Fixture {
             now,
             now,
         );
-        transcript
-            .segments
-            .push(Segment::new(TranscriptSpan::new(2., 4., None), text));
+        if !text.is_empty() {
+            transcript
+                .segments
+                .push(Segment::new(TranscriptSpan::new(2., 4., None), text));
+        }
         let _ = archive
             .save_generated_transcript(&transcript, &mut workspace)
             .unwrap();
@@ -113,7 +115,7 @@ impl Fixture {
         crate::diagnostics::capture(|| {
             run.execute(
                 &self.library,
-                || {
+                |_| {
                     let opened = Opened {
                         _lease: std::fs::File::open(&server.model).unwrap(),
                         gguf: server.model,
@@ -170,6 +172,7 @@ fn cancel_failure_and_quit_keep_the_result_and_only_quit_resumes() {
     })) if *paused_ms > 0)
     );
     let kept = f.read().record;
+    assert!(crate::language::commands::enqueue(&f.library, f.item, false).is_err());
     let mut replacement = kept.clone();
     replacement.claims[0].text = "replacement".into();
     let library = &f.library;
@@ -189,6 +192,7 @@ fn cancel_failure_and_quit_keep_the_result_and_only_quit_resumes() {
     stop.cancel();
     run.finish(library, Ok(replacement), &f.sound);
     assert_eq!(f.read().record, kept);
+    assert!(next(library, || true).is_none(), "running is not queued");
     lock(&library.workspace).resume_summaries(false).unwrap();
     let pending = next(library, || true).unwrap();
     assert!(pending.manual && pending.regenerate);
@@ -202,11 +206,23 @@ fn stale_results_in_a_fresh_workspace_never_queue() {
     f.transcribe("changed");
     assert!(f.read().stale);
     let mut workspace = Workspace::open(f._dir.path().join("fresh.db")).unwrap();
+    lock(&f.library.archive).reindex(&mut workspace).unwrap();
     workspace.set_automation(true).unwrap();
     workspace
         .summary_due(&lock(&f.library.archive), f.item, f.sound[0].version)
         .unwrap();
     assert!(workspace.pending_summaries().unwrap().is_empty());
+}
+
+#[test]
+fn an_empty_transcript_never_requests_the_model() {
+    let f = Fixture::new();
+    f.transcribe("");
+    f.due();
+    assert!(next(&f.library, || panic!("nothing to summarize")).is_none());
+    f.transcribe("speech");
+    f.due();
+    assert!(next(&f.library, || true).is_some());
 }
 
 #[test]

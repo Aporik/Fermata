@@ -81,7 +81,7 @@ impl Runtime {
         model: &Path,
         context: u32,
         cancel: &Cancel,
-        mut job: impl FnMut(&mut Session<'_>) -> Result<T>,
+        mut job: impl FnMut(&mut Session<'_>, &mut Duration) -> Result<T>,
     ) -> Result<Done<T>> {
         check(cancel)?;
         // llama.cpp rounds the context up to a multiple of 256.
@@ -97,14 +97,18 @@ impl Runtime {
             check(cancel)?;
             let start = Instant::now();
             let mut loaded = None;
+            let mut paused = Duration::ZERO;
+            let mut generation = Duration::ZERO;
             let result = (|| {
                 let server = self.start(model, context, cancel, device)?;
                 let mut session = Session { server, context };
                 session.verify()?;
-                loaded = Some(Instant::now());
-                let value = job(&mut session)?;
+                let generating = Instant::now();
+                loaded = Some(generating);
+                let result = job(&mut session, &mut paused);
+                generation = generating.elapsed().saturating_sub(paused);
                 check(cancel)?;
-                Ok(value)
+                result
             })();
             let outcome = match &result {
                 Ok(_) => RuntimeOutcome::Done,
@@ -116,7 +120,7 @@ impl Runtime {
                 device,
                 fallback,
                 load_ms: (loaded.unwrap_or_else(Instant::now) - start).as_millis() as u64,
-                generation_ms: loaded.map_or(0, |time| time.elapsed().as_millis() as u64),
+                generation_ms: generation.as_millis() as u64,
                 outcome,
             }));
             result
