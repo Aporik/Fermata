@@ -97,14 +97,23 @@ function denoTitle() {
 }
 
 function llamaNotices(sources, env) {
+  const repo = "https://github.com/ggml-org/llama.cpp.git";
+  const ref = `refs/tags/${llamaTag}`;
+  // The release statically links the BoringSSL version that cpp-httplib's build fetches.
+  const boringssl = sources
+    .read(repo, ref, "vendor/cpp-httplib/CMakeLists.txt")
+    .match(/set\(BORINGSSL_VERSION "([^"]+)"/)[1];
   return [
     llamaTitle(),
     sidecarsGenerated,
     "",
     librarySection(sources, {
       name: "llama.cpp",
-      repo: "https://github.com/ggml-org/llama.cpp.git",
-      ref: `refs/tags/${llamaTag}`,
+      repo,
+      ref,
+      note:
+        "llama-server-impl.dll also embeds the llama.cpp web UI, which Fermata never serves. " +
+        "ui/apps/chat/package-lock.json at this commit lists the npm packages it was built from.",
       files: [
         "LICENSE",
         "licenses/LICENSE-jsonhpp",
@@ -114,7 +123,21 @@ function llamaNotices(sources, env) {
         "vendor/hash/sha256/LICENSE",
         "vendor/hash/xxhash/LICENSE",
         "vendor/wuffs/LICENSE",
+        "ui/apps/chat/LICENSE",
+        "ui/apps/chat/src/lib/vendors/big-integer/LICENSE",
+        "ui/apps/chat/src/lib/vendors/decimal.js/LICENCE.md",
+        "ui/apps/chat/src/lib/vendors/nerdamer-prime/LICENSE",
+        ...sources
+          .list(repo, ref, "ui/lib/")
+          .filter((path) => /^ui\/lib\/[^/]+\/LICENSE$/.test(path)),
+        "ui/lib/ui/src/lib/assets/fonts/OFL.txt",
       ],
+    }),
+    librarySection(sources, {
+      name: `BoringSSL ${boringssl}`,
+      repo: "https://boringssl.googlesource.com/boringssl",
+      ref: `refs/tags/${boringssl}`,
+      files: ["LICENSE"],
     }),
     section(
       "LLVM OpenMP",

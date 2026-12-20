@@ -92,6 +92,9 @@ impl Runtime {
                 "--threads",
                 "4",
                 "--no-context-shift",
+                // Fermata sets the context and layers, so skip the memory probe.
+                "--fit",
+                "off",
                 "--ctx-size",
             ])
             .arg(context.to_string())
@@ -118,6 +121,8 @@ impl Runtime {
         let agent = ureq::Agent::config_builder()
             .proxy(None)
             .max_redirects(0)
+            // llama-server drops idle connections after 5 seconds, sometimes mid-reuse.
+            .max_idle_connections(0)
             .build()
             .into();
         Ok(Server {
@@ -236,12 +241,18 @@ impl Server<'_> {
                     });
                 let _ = tx.send(result);
             });
-            let result = wait(self.cancel, Instant::now() + self.timeout, rx);
-            if matches!(result, Err(Error::Cancelled | Error::Timeout)) {
-                // Close the peer to end the worker's socket I/O before joining it.
-                self.child.stop();
+            match wait(self.cancel, Instant::now() + self.timeout, rx) {
+                Err(error @ (Error::Cancelled | Error::Timeout)) => {
+                    // End the worker's socket I/O before joining it, even if a stranger
+                    // took the port.
+                    self.child.stop();
+                    self.agent.clone().shutdown();
+                    Err(error)
+                }
+                // A child that died mid-reply can leave any kind of HTTP error.
+                Err(_) if !matches!(self.child.try_wait(), Ok(None)) => Err(Error::Backend),
+                result => result,
             }
-            result
         })
     }
 }

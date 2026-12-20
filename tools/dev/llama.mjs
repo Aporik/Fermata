@@ -1,7 +1,7 @@
 // The official Windows Vulkan archive includes tools Fermata never runs.
 // Keep every CPU variant so ggml can select one on the user's processor.
 export const llamaTag = "b13368";
-export const llamaHashes = {
+const llamaHashes = {
   "llama-server.exe": "489ac235aecb3e3778bc2d42dec27d9eb06079cffbd9471a3d20dc97dd68fae2",
   "llama-server-impl.dll": "31923b72b5b436294df62dc2804ece4bbffc30228166bc0cad6b9e3f63b6703c",
   "llama-common.dll": "953a9c36db72f4edc162a728ef9cb9b02da7d85bbb0d1b0eaeb031a552361ebb",

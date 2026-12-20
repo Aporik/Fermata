@@ -44,7 +44,7 @@ impl Fixture {
 
     fn run(&self, cancel: &Cancel) -> Result<Done<Vec<Value>>> {
         let chunks = ["chunk1", "chunk2", "merge1", "merge2"];
-        self.runtime.run(&self.model, 128, cancel, |session| {
+        self.runtime.run(&self.model, 256, cancel, |session| {
             assert_eq!(session.tokens("Hello")?, 2);
             chunks
                 .iter()
@@ -191,4 +191,12 @@ fn cancel_during_shaders_and_quit_during_generation_do_not_retry() {
 )]
 fn pause() {
     thread::sleep(Duration::from_millis(10));
+}
+
+#[test]
+fn a_context_that_llama_cpp_would_round_is_rejected_before_any_child() {
+    let f = Fixture::new("cpu");
+    let run = f.runtime.run(&f.model, 300, &Cancel::default(), |_| Ok(()));
+    assert_eq!(run, Err(Error::InvalidInput));
+    assert_eq!(f.events(), "");
 }

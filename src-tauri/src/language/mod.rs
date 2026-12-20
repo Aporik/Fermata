@@ -81,7 +81,13 @@ impl Runtime {
         mut job: impl FnMut(&mut Session<'_>) -> Result<T>,
     ) -> Result<Done<T>> {
         check(cancel)?;
-        if !model.is_absolute() || !model.is_file() || context == 0 || context > i32::MAX as u32 {
+        // llama.cpp rounds the context up to a multiple of 256.
+        if !model.is_absolute()
+            || !model.is_file()
+            || context == 0
+            || !context.is_multiple_of(256)
+            || context > i32::MAX as u32
+        {
             return Err(Error::InvalidInput);
         }
         let mut attempt = |device| {
