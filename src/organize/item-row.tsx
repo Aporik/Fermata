@@ -6,6 +6,7 @@ import type { LibrarySource } from "../library/source";
 import { MenuItem, MenuSeparator } from "../ui/components/menu";
 import { formatClock } from "../ui/format";
 import { MultiviewMenuItem } from "../player/multiview/menu-item";
+import { libraryHref, libraryPlay } from "../player/playlist/entries";
 import { VideoRow } from "../ui/layout/video-row";
 import { FavoriteMark, OrganizeMenuItems } from "./menu-items";
 
@@ -16,6 +17,8 @@ export function ItemRow(props: {
   /** The place in the list, with a `DragHandle` when rows can move. */
   lead?: JSX.Element;
   onProblem: (error: unknown) => void;
+  /** Runs before the row opens Watch, which a list that Watch plays through hears. */
+  onFollow?: () => void;
   children?: JSX.Element;
 }) {
   const playable = () => props.item.media === "saved";
@@ -24,7 +27,8 @@ export function ItemRow(props: {
       size="row"
       lead={props.lead}
       title={props.item.title}
-      href={playable() ? `#play/${props.item.id}` : `#channel/${props.item.channel}`}
+      href={libraryHref(props.item)}
+      onFollow={libraryPlay(props.item) ? props.onFollow : undefined}
       image={props.library.thumbnailUrl(props.item)}
       badge={
         props.item.durationSeconds === null ? undefined : formatClock(props.item.durationSeconds)

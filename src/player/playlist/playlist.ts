@@ -1,0 +1,320 @@
+import { createSignal } from "solid-js";
+import type { ItemId } from "../../desktop/bindings";
+
+/** What plays of each item: all of it, its songs, or the talk analysis heard between them. */
+export type Filter = "all" | "songs" | "talk";
+type Repeat = "off" | "list" | "one";
+
+/** Where an occurrence plays: its saved media, else online. */
+export interface Play {
+  item: ItemId;
+  online: boolean;
+}
+
+/** One occurrence in the list Watch was opened from. */
+export interface Entry {
+  /** `null` where it cannot play, which the list dims and playback skips. */
+  play: Play | null;
+  title: string;
+  channel: string | null;
+  image?: string;
+}
+
+/** The ordered list Watch was opened from, as it stood then. */
+export interface Context {
+  kind: "playlist" | "collection" | "channel" | "search";
+  name: string;
+  entries: Entry[];
+}
+
+export interface Playlist extends Context {
+  /** Entry indices in play order. */
+  order: number[];
+  /** Where in `order` the playing occurrence is. */
+  at: number;
+  repeat: Repeat;
+  shuffled: boolean;
+  filter: Filter;
+  /** Entries that failed to play, which this context never plays again. */
+  failed: number[];
+  /** Entries without a range `filter` plays, skipped until the filter changes or one is picked. */
+  empty: number[];
+  /** Names the play under way. Each switch, even to the same item, takes a new one. */
+  turn: number;
+  /** The play under way starts its item over, as repeat does. */
+  restart: boolean;
+}
+
+/** Starts a context at the entry `index`, unless that entry cannot play. */
+export function begin(context: Context, index: number, turn: number): Playlist | undefined {
+  if (!context.entries[index]?.play) return undefined;
+  return {
+    ...context,
+    order: context.entries.map((_, place) => place),
+    at: index,
+    repeat: "off",
+    shuffled: false,
+    filter: "all",
+    failed: [],
+    empty: [],
+    turn,
+    restart: false,
+  };
+}
+
+/** The occurrence at `at`, with where it plays. */
+export function playingEntry(state: Playlist): { index: number; play: Play } | undefined {
+  const index = state.order[state.at];
+  const play = index === undefined ? undefined : state.entries[index]?.play;
+  return index !== undefined && play ? { index, play } : undefined;
+}
+
+/** The occurrence at `at` failed or has nothing the filter plays, and nothing else could play. */
+export function stuck(state: Playlist): "failed" | "empty" | undefined {
+  const index = state.order[state.at];
+  if (index === undefined) return undefined;
+  if (state.failed.includes(index)) return "failed";
+  return state.empty.includes(index) ? "empty" : undefined;
+}
+
+/** An entry that can play now. */
+function open(state: Playlist, index: number) {
+  return (
+    state.entries[index]?.play != null &&
+    !state.failed.includes(index) &&
+    !state.empty.includes(index)
+  );
+}
+
+/** Where in `order` the next occurrence that can play is. `wrap` reaches `at` itself last. */
+function following(state: Playlist, wrap: boolean): number | undefined {
+  const count = state.order.length;
+  for (let moved = 1; moved < count || (wrap && moved <= count); moved++) {
+    const at = state.at + moved;
+    if (!wrap && at >= count) return undefined;
+    const place = at % count;
+    if (open(state, state.order[place])) return place;
+  }
+  return undefined;
+}
+
+function playAt(state: Playlist, at: number): Playlist {
+  return {
+    ...state,
+    at,
+    turn: state.turn + 1,
+    restart: state.order[at] === state.order[state.at],
+  };
+}
+
+/** Switches to the occurrence at `at` in play order, unless it failed or already plays. */
+export function pick(state: Playlist, at: number): Playlist {
+  const index = state.order[at];
+  if (index === undefined || (at === state.at && !stuck(state))) return state;
+  if (!state.entries[index]?.play || state.failed.includes(index)) return state;
+  // The person may have added what the filter looks for since it was skipped.
+  return playAt({ ...state, empty: state.empty.filter((found) => found !== index) }, at);
+}
+
+/** The play `turn` reached its end: the same item again on repeat one, else the next. */
+export function ended(state: Playlist, turn: number): Playlist {
+  if (turn !== state.turn) return state;
+  if (state.repeat === "one" && !stuck(state)) return playAt(state, state.at);
+  const at = following(state, state.repeat === "list");
+  return at === undefined ? state : playAt(state, at);
+}
+
+/**
+ * The play `turn` could not start, as `failed` for the rest of the context or `empty` for the
+ * filter. Moves on, even on repeat, and stays when nothing else can play.
+ */
+export function skipped(state: Playlist, turn: number, why: "failed" | "empty"): Playlist {
+  const index = state.order[state.at];
+  if (turn !== state.turn || index === undefined) return state;
+  const marked =
+    why === "failed"
+      ? { ...state, failed: [...state.failed, index] }
+      : { ...state, empty: [...state.empty, index] };
+  const at = following(marked, marked.repeat !== "off");
+  return at === undefined ? marked : playAt(marked, at);
+}
+
+/** Plays the filter from here on, checking again the entries an earlier one skipped. */
+export function filtered(state: Playlist, filter: Filter): Playlist {
+  return filter === state.filter ? state : { ...state, filter, empty: [] };
+}
+
+/** Off → list → one → off. */
+export function cycled(state: Playlist): Playlist {
+  const next = { off: "list", list: "one", one: "off" } as const;
+  return { ...state, repeat: next[state.repeat] };
+}
+
+/** Shuffles all but the playing entry, which stays first, or restores the original order. */
+export function shuffled(state: Playlist, random = Math.random): Playlist {
+  const playing = state.order[state.at];
+  if (state.shuffled) {
+    const order = state.entries.map((_, index) => index);
+    return { ...state, order, at: order.indexOf(playing), shuffled: false };
+  }
+  const rest = state.order.filter((index) => index !== playing);
+  for (let last = rest.length - 1; last > 0; last--) {
+    const other = Math.floor(random() * (last + 1));
+    [rest[last], rest[other]] = [rest[other], rest[last]];
+  }
+  return { ...state, order: [playing, ...rest], at: 0, shuffled: true };
+}
+
+/** A stretch of an item's clock, start inclusive and end exclusive. */
+export interface Range {
+  start: number;
+  end: number;
+}
+
+/** Talk shorter than this between songs is not worth a seek. */
+const SHORTEST_TALK = 1;
+/** A range ends at the first report this close to its end, which reports may not reach. */
+const END_SLACK = 0.05;
+/** Reports during playback move at most this far, so a longer move past an end is a seek. */
+const CARRY = 2;
+
+/** Sorted, with ranges that overlap or touch joined. */
+function joined(ranges: Range[]): Range[] {
+  const sorted = ranges.filter((range) => range.start < range.end);
+  sorted.sort((a, b) => a.start - b.start);
+  const out: Range[] = [];
+  for (const range of sorted) {
+    const last = out.at(-1);
+    if (last && range.start <= last.end) last.end = Math.max(last.end, range.end);
+    else out.push({ ...range });
+  }
+  return out;
+}
+
+/** The parts of `ranges` outside every range of `cut`, both joined. */
+function without(ranges: Range[], cut: Range[]): Range[] {
+  return ranges.flatMap((range) => {
+    const parts: Range[] = [];
+    let from = range.start;
+    for (const piece of cut) {
+      if (piece.end <= from || piece.start >= range.end) continue;
+      if (piece.start > from) parts.push({ start: from, end: piece.start });
+      from = Math.max(from, piece.end);
+    }
+    if (from < range.end) parts.push({ start: from, end: range.end });
+    return parts;
+  });
+}
+
+/**
+ * What `filter` plays of an item, sorted and apart: its songs, or what analysis heard outside
+ * them, never unknown stretches. `undefined` plays the item whole.
+ */
+export function eligible(filter: Filter, songs: Range[], analyzed: Range[]): Range[] | undefined {
+  if (filter === "all") return undefined;
+  const singing = joined(songs);
+  if (filter === "songs") return singing;
+  return without(joined(analyzed), singing).filter(
+    (range) => range.end - range.start >= SHORTEST_TALK,
+  );
+}
+
+/** Where playback goes on from `seconds`: there inside a range, else the next range's start. */
+export function continueAt(ranges: Range[], seconds: number): number | undefined {
+  for (const range of ranges) {
+    if (seconds < range.start) return range.start;
+    if (seconds < range.end - END_SLACK) return seconds;
+  }
+  return undefined;
+}
+
+/**
+ * Where playback that moved from `before` to `now` goes when it just ran out of a range: the next
+ * range's start, or `end` after the last. `undefined` where it did not run out, as after a seek.
+ */
+export function afterRange(
+  ranges: Range[],
+  before: number,
+  now: number,
+): number | "end" | undefined {
+  const left = ranges.find((range) => range.start <= before && before < range.end - END_SLACK);
+  if (!left || now < left.end - END_SLACK || now > left.end + CARRY) return undefined;
+  return ranges.find((range) => range.start >= left.end)?.start ?? "end";
+}
+
+/** The context Watch plays, from when a list opens it until Watch closes. Reads lag writes. */
+let current: Playlist | undefined;
+const [shown, setShown] = createSignal<Playlist>();
+/** Turns only grow, so a new context never repeats a turn a closed one used. */
+let lastTurn = 0;
+/** The list a click is opening Watch from, until the route changes. */
+let asked: { context: () => Context; index: number } | undefined;
+
+export const playlist = shown;
+
+function commit(next: Playlist | undefined) {
+  if (next === current) return;
+  current = next;
+  if (next) lastTurn = Math.max(lastTurn, next.turn);
+  setShown(next);
+}
+
+/** Changes the context, and moves the route to the occurrence it plays when that changed. */
+function update(next: Playlist) {
+  const before = current?.turn;
+  commit(next);
+  const after = playingEntry(next);
+  if (!after || next.turn === before) return;
+  const hash = `#play/${after.play.item}${after.play.online ? "/online" : ""}`;
+  // In place of the occurrence before, so Back leaves Watch.
+  if (location.hash !== hash) location.replace(hash);
+}
+
+/** Opens Watch on the entry `index` of a list, which a click on its link is about to do. */
+export function follow(context: () => Context, index: number) {
+  asked = { context, index };
+}
+
+/**
+ * The route moved to Watch on `item`, or elsewhere with `undefined`. A list's click starts its
+ * context. Watch on the item the context plays keeps it. Anything else drops it.
+ */
+export function arrive(item: ItemId | undefined) {
+  const opening = asked;
+  asked = undefined;
+  if (item !== undefined && opening) {
+    const context = opening.context();
+    if (context.entries[opening.index]?.play?.item === item)
+      return commit(begin(context, opening.index, lastTurn + 1));
+  }
+  if (item !== undefined && current && playingEntry(current)?.play.item === item) return;
+  commit(undefined);
+}
+
+export function switchTo(at: number) {
+  if (current) update(pick(current, at));
+}
+
+/** The play `turn` reached its end. A play that is no longer under way changes nothing. */
+export function finish(turn: number) {
+  if (current?.turn === turn) update(ended(current, turn));
+}
+
+/** Skips the play `turn`. Returns whether another occurrence plays now. */
+export function skip(turn: number, why: "failed" | "empty"): boolean {
+  if (current?.turn !== turn) return false;
+  update(skipped(current, turn, why));
+  return current.turn !== turn;
+}
+
+export function setFilter(filter: Filter) {
+  if (current) commit(filtered(current, filter));
+}
+
+export function cycleRepeat() {
+  if (current) commit(cycled(current));
+}
+
+export function toggleShuffle() {
+  if (current) commit(shuffled(current));
+}

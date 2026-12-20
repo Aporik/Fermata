@@ -10,6 +10,8 @@ export function ResultRow(
   props: Omit<ComponentProps<typeof Thumbnail>, "shape"> & {
     title: JSX.Element;
     href?: string;
+    /** Runs as the link is followed, before the route changes. */
+    onFollow?: () => void;
     onOpen?: () => void;
     /** Opens from a button and on a right click. */
     menu?: () => JSX.Element;
@@ -36,7 +38,12 @@ export function ResultRow(
               <Switch fallback={props.title}>
                 <Match when={props.href}>
                   {(href) => (
-                    <a class={styles.target} href={href()} draggable="false">
+                    <a
+                      class={styles.target}
+                      href={href()}
+                      draggable="false"
+                      onClick={() => props.onFollow?.()}
+                    >
                       {props.title}
                     </a>
                   )}

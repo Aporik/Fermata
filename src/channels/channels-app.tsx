@@ -54,6 +54,7 @@ import { VideoGridSkeleton } from "../ui/layout/video-grid";
 import { MultiviewScreen } from "../player/multiview/multiview-screen";
 import { multiview } from "../player/multiview/multiview";
 import { PlayerScreen } from "../player/player-screen";
+import { arrive, playingEntry, playlist } from "../player/playlist/playlist";
 import { PlaylistScreen } from "../playlists/playlist-screen";
 import { PlaylistsScreen } from "../playlists/playlists-screen";
 import { SongScreen } from "../songs/song-screen";
@@ -187,25 +188,32 @@ export function ChannelsApp(props: {
     const page = route();
     return page.kind === "channel" ? page.id : undefined;
   });
-  const playing = createMemo(() => {
+  /**
+   * What Watch plays: the playlist's occurrence while one plays, which moves before the route
+   * follows it, else the route's item. A new turn plays the same item again from the start.
+   */
+  const watching = createMemo(
+    () => {
+      const page = route();
+      if (page.kind !== "play") return undefined;
+      const list = playlist();
+      const queued = list && playingEntry(list);
+      return queued
+        ? { item: queued.play.item, online: queued.play.online, turn: list.turn }
+        : { item: page.item, online: page.online, turn: undefined };
+    },
+    { equals: (a, b) => a?.item === b?.item && a?.turn === b?.turn },
+  );
+  /** The route's asks, which hold only for the item it names. */
+  const asked = createMemo(() => {
     const page = route();
-    return page.kind === "play" ? page.item : undefined;
-  });
-  const playStart = createMemo(() => {
-    const page = route();
-    return page.kind === "play" ? page.start : undefined;
+    return page.kind === "play" && page.item === watching()?.item ? page : undefined;
   });
   const playOnline = createMemo(() => {
+    const shown = watching();
+    if (shown?.turn !== undefined) return shown.online;
     const page = route();
     return page.kind === "play" && page.online;
-  });
-  const playTranscript = createMemo(() => {
-    const page = route();
-    return page.kind === "play" ? page.transcript : undefined;
-  });
-  const playOverview = createMemo(() => {
-    const page = route();
-    return page.kind === "play" && page.overview;
   });
   const songSearch = createMemo(() => {
     const page = route();
@@ -299,6 +307,7 @@ export function ChannelsApp(props: {
     let disposed = false;
     function navigate() {
       const next = routeFromHash(props.initialChannel);
+      arrive(next.kind === "play" ? next.item : undefined);
       setRoute(next);
       setRegistering(false);
       live.reload();
@@ -475,14 +484,15 @@ export function ChannelsApp(props: {
             onAutomation={toggleAutomation}
           />
         </Show>
-        <Show when={playing()} keyed>
-          {(item) => (
+        <Show when={watching()} keyed>
+          {(shown) => (
             <PlayerScreen
-              item={item}
-              start={playStart()}
+              item={shown.item}
+              queued={shown.turn}
+              start={asked()?.start}
               online={playOnline()}
-              transcript={playTranscript()}
-              overview={playOverview()}
+              transcript={asked()?.transcript}
+              overview={asked()?.overview}
               source={props.channels.player}
               organizer={organizer}
             />

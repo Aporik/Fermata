@@ -41,6 +41,7 @@ export type Media =
 export interface PlayerControls {
   /** Seeks, for links such as note timestamps. `play` also starts playback. */
   seek: (seconds: number, play?: boolean) => void;
+  pause: () => void;
 }
 
 /** The only stretch of the bar that plays, which the controls show from zero. */
@@ -414,7 +415,7 @@ export function Player(props: {
   };
 
   onSettled(() => {
-    props.onControls?.({ seek });
+    props.onControls?.({ seek, pause: () => engine()?.pause() });
   });
 
   onSettled(() => {

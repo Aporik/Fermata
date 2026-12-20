@@ -54,6 +54,8 @@ export interface Playback {
 export interface Setlists {
   source: SetlistSource;
   view: () => View | undefined;
+  /** The last read failed, so no view comes until another succeeds. */
+  unreadable: () => boolean;
   /** The item is tagged as singing or has a list. */
   visible: () => boolean;
   /** The shown list's rows by start, removed ones included. A new list starts with none. */
@@ -86,6 +88,7 @@ export function createSetlists(options: {
   clock: () => Clock;
 }) {
   const [view, setView] = createSignal<View>();
+  const [unreadable, setUnreadable] = createSignal(false);
   const [mode, setMode] = createSignal<Mode>("view");
   const [refreshing, setRefreshing] = createSignal(false);
   /** Changes with the item and when the page closes, so a check by hand stops being followed. */
@@ -100,6 +103,7 @@ export function createSetlists(options: {
 
   function show(found: View) {
     latest = found;
+    setUnreadable(false);
     setView(found);
   }
 
@@ -120,14 +124,16 @@ export function createSetlists(options: {
         setRefreshing(false);
       }
       setView(undefined);
+      setUnreadable(false);
       enter("view");
       options.source.view(item, clock).then(
         (found) => {
           if (current) show(found);
         },
         (error: unknown) => {
-          if (current)
-            toast.error("세트리스트를 불러오지 못했어요.", { description: String(error) });
+          if (!current) return;
+          setUnreadable(true);
+          toast.error("세트리스트를 불러오지 못했어요.", { description: String(error) });
         },
       );
       return () => {
@@ -213,6 +219,7 @@ export function createSetlists(options: {
   const setlists: Setlists = {
     source: options.source,
     view,
+    unreadable,
     visible: createMemo(() => {
       const found = view();
       return found !== undefined && (found.singing || found.candidates.length > 0);

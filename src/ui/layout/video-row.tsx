@@ -18,6 +18,8 @@ export function VideoRow(props: {
   status?: Status;
   badge?: JSX.Element;
   href?: string;
+  /** Runs as the link is followed, before the route changes. */
+  onFollow?: () => void;
   /** Opens the row in place, where it has no `href`. */
   onOpen?: () => void;
   /** Opens from a button and on a right click. */
@@ -62,7 +64,7 @@ export function VideoRow(props: {
                 }
               >
                 {(href) => (
-                  <a href={href()} draggable="false">
+                  <a href={href()} draggable="false" onClick={() => props.onFollow?.()}>
                     {props.title}
                   </a>
                 )}

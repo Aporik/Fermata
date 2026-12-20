@@ -109,8 +109,8 @@ Waits for P58. Owns `src/player/player-screen.tsx`, `src/player/timeline/`, `src
 
 Waits for P59. Owns `src/player/`, `src/playlists/`, `src/organize/`, `src/channels/`, `src/library/`, `src/desktop/` and `crates/fermata-core/src/music/`. Review with `thermos`.
 
-- [ ] Carry the ordered context into Watch, including two consecutive entries with the same player URL. Keep the occurrence in memory. Switch by occurrence, highlight the playing item and advance through eligible ranges under **Watch playlist**. Test a repeated video, a removed entry, unavailable media, a failed online start and no eligible entries on repeat.
-- [ ] Check all three filters, shuffle then restore, repeat one and all, a direct open, leaving Watch and relaunch. Keep `/listen` independent. Verify a late load or edit from one item cannot change the next.
+- [x] Carry the ordered context into Watch, including two consecutive entries with the same player URL. Keep the occurrence in memory. Switch by occurrence, highlight the playing item and advance through eligible ranges under **Watch playlist**. Test a repeated video, a removed entry, unavailable media, a failed online start and no eligible entries on repeat.
+- [x] Check all three filters, shuffle then restore, repeat one and all, a direct open, leaving Watch and relaunch. Keep `/listen` independent. Verify a late load or edit from one item cannot change the next.
 
 ## P61 · My records
 

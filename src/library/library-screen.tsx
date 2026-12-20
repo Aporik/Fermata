@@ -29,6 +29,8 @@ import { formatPublished } from "../channels/date";
 import { lineEntries, listen } from "../listen/entries";
 import { FavoriteMark, OrganizeMenuItems } from "../organize/menu-items";
 import { MultiviewMenuItem } from "../player/multiview/menu-item";
+import { searchContext } from "../player/playlist/entries";
+import { follow } from "../player/playlist/playlist";
 import { Alert } from "../ui/components/alert";
 import { Avatar } from "../ui/components/avatar";
 import { Button } from "../ui/components/button";
@@ -272,6 +274,7 @@ function ItemResults(props: {
 }) {
   const total = () => props.results.counts[props.filter];
   const empty = () => !props.searched && props.results.counts.all === 0;
+  const context = () => searchContext(props.query, props.results.items, props.thumbnailUrl);
   return (
     <Show
       when={props.results.items.length > 0}
@@ -311,6 +314,7 @@ function ItemResults(props: {
             <ItemRow
               item={item()}
               query={props.query}
+              onWatch={() => follow(context, props.results.items.indexOf(item()))}
               onOpen={props.onOpen}
               onReveal={props.onReveal}
               thumbnailUrl={props.thumbnailUrl}
@@ -325,6 +329,8 @@ function ItemResults(props: {
 function ItemRow(props: {
   item: LibraryItem;
   query: string;
+  /** Runs before the row opens Watch. */
+  onWatch: () => void;
   onOpen: (id: ItemId) => void;
   onReveal: (id: ItemId) => void;
   thumbnailUrl: (item: LibraryItem) => string | undefined;
@@ -350,12 +356,24 @@ function ItemRow(props: {
         <MenuItem icon="play" onSelect={() => props.onOpen(props.item.id)}>
           기본 플레이어로 열기
         </MenuItem>
-        <MenuItem icon="play" onSelect={() => (location.hash = `play/${props.item.id}`)}>
+        <MenuItem
+          icon="play"
+          onSelect={() => {
+            props.onWatch();
+            location.hash = `play/${props.item.id}`;
+          }}
+        >
           앱에서 재생
         </MenuItem>
       </Show>
       <Show when={online()}>
-        <MenuItem icon="play" onSelect={() => (location.hash = `play/${props.item.id}/online`)}>
+        <MenuItem
+          icon="play"
+          onSelect={() => {
+            props.onWatch();
+            location.hash = `play/${props.item.id}/online`;
+          }}
+        >
           온라인으로 재생
         </MenuItem>
       </Show>
@@ -368,6 +386,7 @@ function ItemRow(props: {
     <ResultRow
       title={<Marked text={props.item.title} needle={props.query} />}
       href={online() ? `#play/${props.item.id}/online` : undefined}
+      onFollow={props.onWatch}
       onOpen={playable() ? () => props.onOpen(props.item.id) : undefined}
       image={props.thumbnailUrl(props.item)}
       status={status()}
