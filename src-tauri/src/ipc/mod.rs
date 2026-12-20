@@ -98,6 +98,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             youtube::download::save_item,
             youtube::download::save_chat,
             youtube::download::cancel_save,
+            youtube::download::cancel_chat,
             youtube::download::running_saves,
             youtube::download::running_promotion,
             youtube::download::subscribe_download_events,

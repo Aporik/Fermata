@@ -420,7 +420,7 @@ pub async fn start_batch(
         };
         for job in jobs {
             crate::diagnostics::queued(&job);
-            downloads.ended(&library.workspace, job);
+            downloads.ended(&library, job);
         }
         background.wake();
         plan(&library, channel)
@@ -473,7 +473,7 @@ pub async fn stop_batch(
             (batch.channel, cancelled)
         };
         for job in cancelled {
-            downloads.ended(&library.workspace, job);
+            downloads.ended(&library, job);
         }
         plan(&library, channel)
     })

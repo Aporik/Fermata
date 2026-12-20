@@ -49,7 +49,11 @@ fn run(root: &Path, video: &str) -> Result {
     let _ = archive.create_item(channel.id(), &item, None, &[], &mut workspace)?;
     let archive = Mutex::new(archive);
     let workspace = Mutex::new(workspace);
-    let downloader = Downloader::in_folder(&tools, &root.join("workspace.temp"));
+    let downloader = Downloader::in_folder(
+        &tools,
+        &root.join("workspace.temp"),
+        &root.join("workspace.chat"),
+    );
     let yt_dlp = bundled_yt_dlp(&tools).ok_or("the bundled yt-dlp is missing")?;
 
     for (quality, cancel_early) in [

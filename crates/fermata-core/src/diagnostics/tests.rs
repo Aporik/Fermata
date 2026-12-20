@@ -126,6 +126,9 @@ const FIELDS: &[&str] = &[
     "new_version",
     "compressed_bytes",
     "wait_seconds",
+    // chat replay
+    "actions",
+    "reached_ms",
 ];
 
 /// Parts of names that would hold a secret or name the account.
@@ -427,6 +430,23 @@ fn samples() -> Vec<Event> {
             failure: "signature".into(),
             wait_seconds: 300,
         }),
+        chat_replay(ChatReplayEvent::Start { signed_in: false }),
+        chat_replay(ChatReplayEvent::Resume {
+            signed_in: true,
+            pages: 12,
+            actions: 340,
+            reached_ms: 600_000,
+        }),
+        chat_replay(ChatReplayEvent::Restart { pages: 12 }),
+        chat_replay(ChatReplayEvent::End {
+            outcome: RunOutcome::Failed,
+            reason: Some(FailureReason::ChatNetwork),
+            pages: 30,
+            actions: 900,
+            bytes: 2_000_000,
+            reached_ms: 1_800_000,
+            duration_ms: 75_000,
+        }),
         Event::Setlist(Setlist {
             item: id(2),
             manual: false,
@@ -447,6 +467,10 @@ fn samples() -> Vec<Event> {
             next: Some(at("02T00:30:00")),
         }),
     ]
+}
+
+fn chat_replay(event: ChatReplayEvent) -> Event {
+    Event::ChatReplay(ChatReplay { item: id(2), event })
 }
 
 fn recording(event: RecordingEvent) -> Event {
@@ -503,6 +527,12 @@ fn shape(event: &Event) -> &'static str {
             Promotion::Applied { .. } => "promotion.applied",
             Promotion::Settle { .. } => "promotion.settle",
             Promotion::Trash { .. } => "promotion.trash",
+        },
+        Event::ChatReplay(chat) => match chat.event {
+            ChatReplayEvent::Start { .. } => "chat_replay.start",
+            ChatReplayEvent::Resume { .. } => "chat_replay.resume",
+            ChatReplayEvent::Restart { .. } => "chat_replay.restart",
+            ChatReplayEvent::End { .. } => "chat_replay.end",
         },
         Event::Summary(_) => "summary",
         Event::LanguageRuntime(_) => "language_runtime",

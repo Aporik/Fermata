@@ -329,8 +329,6 @@ pub enum Part {
     Video,
     Audio,
     Captions,
-    /// The full chat replay, which Fermata fetches after yt-dlp.
-    Chat,
 }
 
 /// A line of yt-dlp's output that a save acts on.

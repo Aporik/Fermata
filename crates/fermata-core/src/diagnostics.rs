@@ -34,6 +34,7 @@ pub enum Event {
     Notify(Notify),
     Recording(Recording),
     Promotion(Promotion),
+    ChatReplay(ChatReplay),
     Setlist(Setlist),
     Detection(Detection),
     Transcript(Transcript),
@@ -419,6 +420,42 @@ pub enum Tool {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Notify {
     pub items: usize,
+}
+
+/// What a chat job's fetch of a full replay did. Holds counts only, never chat text, authors, or
+/// IDs from the chat.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatReplay {
+    pub item: ItemId,
+    #[serde(flatten)]
+    pub event: ChatReplayEvent,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum ChatReplayEvent {
+    /// A fetch began from the watch page.
+    Start { signed_in: bool },
+    /// A fetch continued after the pages that an earlier attempt kept.
+    Resume {
+        signed_in: bool,
+        pages: u32,
+        actions: u64,
+        reached_ms: u64,
+    },
+    /// The kept position no longer led on after `pages`, so the fetch started over.
+    Restart { pages: u32 },
+    /// An attempt ended, with what the replay held by then. A stopped attempt keeps it for the
+    /// next.
+    End {
+        outcome: RunOutcome,
+        reason: Option<FailureReason>,
+        pages: u32,
+        actions: u64,
+        bytes: u64,
+        reached_ms: u64,
+        duration_ms: u64,
+    },
 }
 
 /// What a recording did. Parts and spans count seconds on the broadcast clock.

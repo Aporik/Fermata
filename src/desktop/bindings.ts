@@ -247,7 +247,7 @@ export const commands = {
 	 */
 	clearStaging: (names: string[]) => __TAURI_INVOKE<ArchiveStatus>("clear_staging", { names }),
 	/**
-	 *  Queues a save of an item, then of its chat replay when it has one. Its states arrive on
+	 *  Queues a save of an item, whose end queues its chat replay when it has one. Its states arrive on
 	 *  every subscriber, ending with `done`, `cancelled`, or `failed`, and `retrying` between
 	 *  attempts. An item that a Live tab lists as live or upcoming is recorded instead, with its
 	 *  states on the live subscribers.
@@ -259,11 +259,16 @@ export const commands = {
 	 */
 	saveChat: (item: ItemId) => __TAURI_INVOKE<null>("save_chat", { item }),
 	/**
-	 *  Stops the queued or running saves of an item, of its media and of its chat replay. Their
+	 *  Stops the queued or running media save of an item, before it queues the chat replay. Its
 	 *  unpublished files are removed. A version that was already saved stays. A recording ends,
 	 *  keeping what it received as versions.
 	 */
 	cancelSave: (item: ItemId) => __TAURI_INVOKE<null>("cancel_save", { item }),
+	/**
+	 *  Stops the queued or running chat replay of an item, and drops what its fetch received. The
+	 *  saved media stays.
+	 */
+	cancelChat: (item: ItemId) => __TAURI_INVOKE<null>("cancel_chat", { item }),
 	/**
 	 *  The last state of every queued, waiting, and running save. Recordings are in
 	 *  `live_recordings`.
@@ -787,6 +792,8 @@ export type ContentDto = {
 
 export type DownloadEventDto = {
 	item: ItemId,
+	/**  The state is of the item's chat replay job, not of its save. */
+	chat: boolean,
 	status: DownloadStatusDto,
 };
 
@@ -797,8 +804,8 @@ export type DownloadStatusDto =
 { state: "blocked"; reason: FailureReason; detail: string } | 
 /**  Failed and waiting to retry. Only future retries have a time (RFC 3339). */
 { state: "retrying"; reason: FailureReason; detail: string; at: string | null } | { state: "preparing" } | { state: "downloading"; part: PartDto; received: number; size: number | null } | { state: "processing" } | { state: "publishing" } | 
-/**  The new version joined the item, and its chat replay comes next. */
-{ state: "mediaSaved" } | { state: "done" } | { state: "cancelled" } | { state: "failed"; reason: FailureReason; detail: string };
+/**  A chat replay reached `reached` seconds of the item's `length`. */
+{ state: "chat"; reached: number; length: number | null } | { state: "done" } | { state: "cancelled" } | { state: "failed"; reason: FailureReason; detail: string };
 
 /**  The edits the watch panel makes. Each applies to the latest record. */
 export type Edit = Edit_Serialize | Edit_Deserialize;
@@ -1183,7 +1190,7 @@ export type On =
 /**  How a version was made, as the Archive names it. */
 export type OriginDto = "recording" | "postLive" | "vod" | "excerpt" | "download" | "import";
 
-export type PartDto = "video" | "audio" | "captions" | "chat";
+export type PartDto = "video" | "audio" | "captions";
 
 export type Performance = {
 	/**  The line or authored row, which song mode plays by. */

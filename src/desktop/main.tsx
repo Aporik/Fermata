@@ -234,6 +234,9 @@ const downloads: DownloadsSource = {
   cancel: async (item) => {
     await commands.cancelSave(item);
   },
+  cancelChat: async (item) => {
+    await commands.cancelChat(item);
+  },
   running: commands.runningSaves,
   subscribe: async (listener) => {
     const channel = new Channel<DownloadEventDto>();
