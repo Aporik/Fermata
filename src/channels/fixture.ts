@@ -12,6 +12,7 @@ import type {
 } from "../desktop/bindings";
 import { plansFixture } from "../downloads/plans-fixture";
 import { setlistFixture } from "../player/setlists/fixture";
+import { transcriptFixture } from "../player/transcripts/fixture";
 import { fixturePosts, postsFixture } from "../posts/fixture";
 import type { ChannelsSource } from "./source";
 
@@ -265,6 +266,7 @@ function fixture(mode: "inline" | "scanning" | "empty") {
         lines: async () => ({ ...chatWindow, from: chatWindow.to, messages: [] }),
       },
       setlists: setlistFixture(),
+      transcripts: transcriptFixture(),
       open: async () => {},
       savePosition: async () => {},
       gain: async () => 1,
