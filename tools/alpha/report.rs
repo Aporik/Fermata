@@ -458,6 +458,8 @@ pub fn report(inputs: &Inputs) -> Report {
             | Event::Tool(_)
             | Event::Notify(_)
             | Event::Detection(_)
+            | Event::Summary(_)
+            | Event::LanguageRuntime(_)
             | Event::Transcript(_)
             | Event::MusicDownload(_) => {}
         }

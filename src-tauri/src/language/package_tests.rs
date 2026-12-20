@@ -224,7 +224,9 @@ fn leftovers(folder: &Path) -> Vec<String> {
 fn a_verified_install_holds_the_assembled_files_and_the_signed_manifest() {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path();
-    assert_eq!(install(folder, 1, Fault::None, || {}).unwrap(), asset::DAY);
+    let events = crate::diagnostics::capture(|| {
+        assert_eq!(install(folder, 1, Fault::None, || {}).unwrap(), asset::DAY);
+    });
     let (path, m) = installed(folder, &key().verifying_key()).unwrap();
     assert!(path.is_absolute());
     let files = contents(1, Fault::None);
@@ -234,6 +236,12 @@ fn a_verified_install_holds_the_assembled_files_and_the_signed_manifest() {
     assert_eq!(m.model, MODEL);
     assert_eq!(m.gguf().sha256, hash(&files[0]));
     assert_eq!(m.bytes(), files.concat().len() as u64);
+    assert!(
+        matches!(&events[..], [fermata_core::diagnostics::Event::MusicDownload(
+        fermata_core::diagnostics::MusicDownload::Installed {asset: MusicAsset::Summary,
+        old_version: None, new_version: 1, compressed_bytes, ..}
+    )] if *compressed_bytes == m.bytes())
+    );
     assert!(!folder.join(PARTS).exists());
     // Same-size corruption fails on open.
     fs::write(path.join("NOTICE.txt"), b"Gemma NOTICE").unwrap();

@@ -1,0 +1,135 @@
+//! A successful transcription is the only source of automatic demand. Keep spent
+//! requests so a later transcription never retries a cancelled or failed run.
+use super::{Result, Workspace};
+use crate::archive::{Archive, ItemId, VersionId};
+use jiff::Timestamp;
+use rusqlite::params;
+
+pub(super) const SCHEMA: &str = "
+    CREATE TABLE IF NOT EXISTS summary_jobs (
+        item TEXT PRIMARY KEY,
+        manual INTEGER NOT NULL,
+        regenerate INTEGER NOT NULL,
+        state TEXT NOT NULL,
+        queued INTEGER NOT NULL
+    ) STRICT;
+";
+
+const SETTING: &str = "automatic_summary";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SummaryRequest {
+    pub item: ItemId,
+    pub manual: bool,
+    pub regenerate: bool,
+    /// Microseconds since the Unix epoch.
+    pub queued: i64,
+}
+
+impl Workspace {
+    pub fn automatic_summary(&self) -> Result<bool> {
+        Ok(self.setting(SETTING)?.as_deref() != Some("off"))
+    }
+
+    pub fn set_automatic_summary(&mut self, on: bool) -> Result<()> {
+        self.atomically(|workspace| {
+            workspace.set_setting(SETTING, if on { "on" } else { "off" })?;
+            if !on {
+                workspace.drop_automatic_summaries()?;
+            }
+            Ok(())
+        })
+    }
+
+    pub(super) fn drop_automatic_summaries(&mut self) -> Result<()> {
+        self.db.execute(
+            "DELETE FROM summary_jobs WHERE NOT manual AND state = 'queued'",
+            [],
+        )?;
+        Ok(())
+    }
+
+    /// Call once on launch, before any run can start. Quitting leaves a running request.
+    pub fn resume_summaries(&mut self, accepted: bool) -> Result<()> {
+        self.atomically(|workspace| {
+            workspace.db.execute(
+                "UPDATE summary_jobs SET state = 'queued' WHERE state = 'running'",
+                [],
+            )?;
+            if !(accepted && workspace.automation()? && workspace.automatic_summary()?) {
+                workspace.drop_automatic_summaries()?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Called under the Archive lock after either kind of transcription succeeds.
+    pub fn summary_due(&mut self, archive: &Archive, item: ItemId, input: VersionId) -> Result<()> {
+        let current = archive
+            .catalog()
+            .items
+            .get(&item)
+            .and_then(|entry| entry.record.representative());
+        if self.automation()?
+            && self.automatic_summary()?
+            && current.is_some_and(|version| version.id == input)
+            && matches!(archive.read_summary(item, &[]), Ok(None))
+        {
+            self.db.execute(
+                "INSERT INTO summary_jobs VALUES (?1, 0, 0, 'queued', ?2)
+                ON CONFLICT DO NOTHING",
+                params![item.to_string(), Timestamp::now().as_microsecond()],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn request_summary(&mut self, item: ItemId, regenerate: bool) -> Result<bool> {
+        Ok(self.db.execute(
+            "INSERT INTO summary_jobs VALUES (?1, 1, ?2, 'queued', ?3)
+             ON CONFLICT (item) DO UPDATE SET manual = 1, regenerate = ?2, state = 'queued', queued = ?3
+             WHERE state = 'spent' OR (state = 'queued' AND NOT manual)",
+            params![item.to_string(), regenerate, Timestamp::now().as_microsecond()],
+        )? == 1)
+    }
+
+    pub fn pending_summaries(&self) -> Result<Vec<SummaryRequest>> {
+        let mut statement = self.db.prepare_cached(
+            "SELECT item, manual, regenerate, queued FROM summary_jobs
+             WHERE state != 'spent' ORDER BY manual DESC, queued, item",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+            ))
+        })?;
+        rows.map(|row| {
+            let (item, manual, regenerate, queued) = row?;
+            Ok(SummaryRequest {
+                item: item.parse()?,
+                manual,
+                regenerate,
+                queued,
+            })
+        })
+        .collect()
+    }
+
+    pub fn claim_summary(&mut self, request: SummaryRequest) -> Result<bool> {
+        Ok(self.db.execute(
+            "UPDATE summary_jobs SET state = 'running'
+             WHERE item = ?1 AND manual = ?2 AND queued = ?3 AND state = 'queued'",
+            params![request.item.to_string(), request.manual, request.queued],
+        )? == 1)
+    }
+
+    pub fn end_summary(&mut self, item: ItemId) -> Result<bool> {
+        Ok(self.db.execute(
+            "UPDATE summary_jobs SET state = 'spent' WHERE item = ?1 AND state != 'spent'",
+            [item.to_string()],
+        )? == 1)
+    }
+}

@@ -5,6 +5,7 @@ import type {
   SingingInput,
   PromotionJob,
   SingingJobs,
+  SummaryJob,
   TranscriptJob,
   VersionId,
 } from "../desktop/bindings";
@@ -25,6 +26,11 @@ export interface DownloadsSource {
   cancelTranscript(item: ItemId): Promise<void>;
   automaticTranscription(): Promise<boolean>;
   setAutomaticTranscription(on: boolean): Promise<void>;
+  summarize(item: ItemId, regenerate: boolean): Promise<void>;
+  summaryJobs(): Promise<SummaryJob[]>;
+  cancelSummary(item: ItemId): Promise<void>;
+  automaticSummary(): Promise<boolean>;
+  setAutomaticSummary(on: boolean): Promise<void>;
   save(item: ItemId, quality: QualityDto): Promise<void>;
   /** Saves the full chat replay beside the item's earlier chat files. */
   saveChat(item: ItemId): Promise<void>;

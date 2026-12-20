@@ -285,7 +285,7 @@ impl Run {
             record.segments = segments;
             Ok(record)
         });
-        self.finish(library, result, timer);
+        self.finish(library, result, timer, crate::language::jobs::ACCEPTED);
     }
 
     /// Serializes cancellation and publication. Cancelling spent the request under the same
@@ -295,6 +295,7 @@ impl Run {
         library: &Library,
         result: Result<GeneratedTranscript, Failure>,
         timer: Instant,
+        summaries_accepted: bool,
     ) {
         {
             let mut archive = lock(&library.archive);
@@ -311,7 +312,12 @@ impl Run {
                 });
                 let _ = workspace.end_transcript(self.item);
                 self.event.outcome = match saved {
-                    Ok(_) => Outcome::Done,
+                    Ok(_) => {
+                        if summaries_accepted && let Some(input) = self.event.input {
+                            let _ = workspace.summary_due(&archive, self.item, input);
+                        }
+                        Outcome::Done
+                    }
                     Err(failure) => Outcome::Failed { failure },
                 };
             }

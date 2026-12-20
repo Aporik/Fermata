@@ -22,7 +22,7 @@ const CHUNK: usize = 120;
 const OVERLAP: usize = 3;
 const MAX_CLAIMS: usize = 4;
 const BATCH: usize = 48;
-const PROMPT_VERSION: u32 = 1;
+pub const PROMPT_VERSION: u32 = 1;
 
 type Result<T> = std::result::Result<T, Error>;
 
@@ -88,8 +88,25 @@ fn fit(max: usize, mut fits: impl FnMut(usize) -> Result<bool>) -> Result<usize>
     Ok(low)
 }
 
+/// Only validated counts cross the progress boundary. Each completed chunk or merge
+/// batch is a place for the acquisition worker to take priority.
+#[derive(Clone, Copy, Debug)]
+pub enum Progress {
+    Chunk { accepted: usize, rejected: usize },
+    Merging,
+    Batch,
+}
+
 /// Run both passes on the passages returned by [`crate::archive::Archive::summary_snapshot`].
 pub fn generate<'a>(snapshot: &'a Snapshot, model: &mut impl Model) -> Result<Complete<'a>> {
+    generate_with_progress(snapshot, model, |_| {})
+}
+
+pub fn generate_with_progress<'a>(
+    snapshot: &'a Snapshot,
+    model: &mut impl Model,
+    mut progress: impl FnMut(Progress),
+) -> Result<Complete<'a>> {
     let mut candidates = Vec::new();
     for passage in &snapshot.passages {
         let mut next: usize = 0;
@@ -114,11 +131,17 @@ pub fn generate<'a>(snapshot: &'a Snapshot, model: &mut impl Model) -> Result<Co
                 }
                 start += 1;
             };
-            candidates.extend(extract(model, passage, start, end)?);
+            let (claims, rejected) = extract(model, passage, start, end)?;
+            progress(Progress::Chunk {
+                accepted: claims.len(),
+                rejected,
+            });
+            candidates.extend(claims);
             next = end;
         }
     }
-    let claims = merge(model, &candidates)?;
+    progress(Progress::Merging);
+    let claims = merge(model, &candidates, progress)?;
     if claims.is_empty() {
         return Err(Error::Rejected);
     }
@@ -149,7 +172,8 @@ fn extract(
     passage: &Passage,
     start: usize,
     end: usize,
-) -> Result<Vec<Claim>> {
+) -> Result<(Vec<Claim>, usize)> {
+    let mut invalid = 0;
     let rows = &passage.rows[start..end];
     let mut claims = Vec::new();
     let mut rejected = Vec::new();
@@ -169,7 +193,14 @@ fn extract(
         let schema = prompt::claims(rows.len(), limit);
         let values = match ask(model, &input, &schema, CLAIM_TOKENS) {
             Ok(Value::Array(values)) if values.len() <= limit => values,
-            Ok(_) | Err(Error::Rejected) => continue,
+            Ok(value) => {
+                invalid += value.as_array().map_or(1, Vec::len);
+                continue;
+            }
+            Err(Error::Rejected) => {
+                invalid += 1;
+                continue;
+            }
             Err(error) => return Err(error),
         };
         rejected.clear();
@@ -177,6 +208,7 @@ fn extract(
             if let Some(claim) = validate(&value, passage, start, end) {
                 claims.push(claim);
             } else {
+                invalid += 1;
                 rejected.push(value);
             }
         }
@@ -184,10 +216,14 @@ fn extract(
             break;
         }
     }
-    Ok(claims)
+    Ok((claims, invalid))
 }
 
-fn merge(model: &mut impl Model, candidates: &[Claim]) -> Result<Vec<Claim>> {
+fn merge(
+    model: &mut impl Model,
+    candidates: &[Claim],
+    mut progress: impl FnMut(Progress),
+) -> Result<Vec<Claim>> {
     let mut selected = Vec::new();
     let mut start = 0;
     while start < candidates.len() {
@@ -211,6 +247,7 @@ fn merge(model: &mut impl Model, candidates: &[Claim]) -> Result<Vec<Claim>> {
             selected.push(&candidates[id - 1]);
         }
         start += count;
+        progress(Progress::Batch);
     }
     selected.sort_by(|a, b| a.evidence.start.total_cmp(&b.evidence.start));
     // Repeating a phrase later is a separate event. Collapse equal claims only where

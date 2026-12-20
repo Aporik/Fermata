@@ -23,6 +23,7 @@ impl Workspace {
             workspace.set_setting(AUTOMATION, if on { "on" } else { "off" })?;
             if !on {
                 workspace.drop_automatic_transcripts()?;
+                workspace.drop_automatic_summaries()?;
                 workspace
                     .db
                     .execute("UPDATE discoveries SET pending = 0 WHERE pending", [])?;

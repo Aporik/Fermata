@@ -19,6 +19,7 @@ use fermata_core::youtube::download::Downloader;
 pub const ARCHIVE_VARIABLE: &str = "FERMATA_ARCHIVE";
 /// The Archive this window works on, and the saves and imports running against it.
 pub struct Library {
+    pub summaries: Mutex<crate::language::jobs::Jobs>,
     pub transcription: Mutex<crate::speech::jobs::Jobs>,
     pub detection: crate::music::detection::Detection,
     pub cache_dir: PathBuf,
@@ -101,7 +102,7 @@ impl Library {
         // Scratch that only this Workspace uses, never Archive data. The Archive's lock keeps
         // other instances out, so nothing in it is in use yet.
         let _ = fs::remove_dir_all(temp_folder(workspaces, archive.id()));
-        Ok(Self::assemble(archive, workspace, workspaces))
+        Self::assemble(archive, workspace, workspaces)
     }
 
     /// Opens the Workspace of the Archive `id` at the disconnected `root`, for browsing until
@@ -117,18 +118,27 @@ impl Library {
         }
         let workspace = Workspace::open(file).map_err(|error| error.to_string())?;
         let archive = Archive::disconnected(root, &workspace).map_err(|error| error.to_string())?;
-        Ok(archive
+        archive
             .filter(|archive| archive.id() == id)
-            .map(|archive| Self::assemble(archive, workspace, workspaces)))
+            .map(|archive| Self::assemble(archive, workspace, workspaces))
+            .transpose()
     }
 
-    fn assemble(archive: Archive, workspace: Workspace, workspaces: &Path) -> Self {
+    fn assemble(
+        archive: Archive,
+        mut workspace: Workspace,
+        workspaces: &Path,
+    ) -> Result<Self, String> {
+        workspace
+            .resume_summaries(crate::language::jobs::ACCEPTED)
+            .map_err(|error| error.to_string())?;
         let tools = crate::tools::bundled_folder();
         let temp = temp_folder(workspaces, archive.id());
         let connected = archive.is_connected();
-        Self {
+        Ok(Self {
             connected: AtomicBool::new(connected),
             drops: AtomicU64::new(u64::from(!connected)),
+            summaries: Mutex::default(),
             transcription: Mutex::default(),
             detection: crate::music::detection::Detection::new(
                 workspaces
@@ -150,7 +160,7 @@ impl Library {
             exports: Mutex::default(),
             batches: Mutex::default(),
             next_batch: AtomicU32::new(1),
-        }
+        })
     }
 
     /// Whether the Archive was connected when the background threads last looked. Collection

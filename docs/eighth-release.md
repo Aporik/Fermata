@@ -57,9 +57,9 @@ Waits for P50 and the request types from P51. Owns new `crates/fermata-core/src/
 
 Waits for P51-P53. Owns the shared lane in `src-tauri/src/music/`, job orchestration in `src-tauri/src/language/` and `src/downloads/`. Review with `thermos`.
 
-- [ ] Queue under the **Summaries** rule. Keep automatic runs disabled until acceptance. Run one job at a time, manual first, then oldest ready job. Test manual and automatic transcription, a provisional live item, automation off, a pending model download that leaves the lane free, a stale summary and competing manual jobs. Rest as long as the last chunk took while capture or download writes.
-- [ ] Show `요약 자동 생성` beside `스크립트 자동 생성`. In Downloads show `요약 생성` with model transfer progress across parts, preparation, chunks completed, merge, `취소`, `결과 보기` and `다시 시도`. Keep the last result on cancel, failure and quit.
-- [ ] Log package, runtime and summary events under **Diagnostics**. Check that neither a rejected reply nor a child failure puts text in the log.
+- [x] Queue under the **Summaries** rule. Keep automatic runs disabled until acceptance. Run one job at a time, manual first, then oldest ready job. Test manual and automatic transcription, a provisional live item, automation off, a pending model download that leaves the lane free, a stale summary and competing manual jobs. Rest as long as the last chunk took while capture or download writes.
+- [x] Show `요약 자동 생성` beside `스크립트 자동 생성`. In Downloads show `요약 생성` with model transfer progress across parts, preparation, chunks completed, merge, `취소`, `결과 보기` and `다시 시도`. Keep the last result on cancel, failure and quit.
+- [x] Log package, runtime and summary events under **Diagnostics**. Check that neither a rejected reply nor a child failure puts text in the log.
 
 ## P55 · Read and follow citations
 

@@ -3,6 +3,7 @@ import type {
   ItemId,
   PartDto,
   SingingJob,
+  SummaryJob,
   TranscriptJob,
 } from "../desktop/bindings";
 import type { DownloadsSource } from "./source";
@@ -37,8 +38,19 @@ export function downloadsFixture(showProgress: boolean): DownloadsSource {
   }
   let automatic = true;
   let transcribing = true;
+  let summarizing = true;
+  const summaries = new Map<ItemId, { job: SummaryJob; start: number | null }>();
   const transcripts = new Map<ItemId, { job: TranscriptJob; start: number | null }>();
   if (showProgress) {
+    summaries.set("talk", {
+      start: null,
+      job: {
+        item: "talk",
+        title: "주말 잡담 방송",
+        regenerate: false,
+        stage: { state: "running", chunks: 4 },
+      },
+    });
     transcripts.set("talk", {
       start: null,
       job: {
@@ -127,6 +139,35 @@ export function downloadsFixture(showProgress: boolean): DownloadsSource {
     automaticTranscription: async () => transcribing,
     setAutomaticTranscription: async (on) => {
       transcribing = on;
+    },
+    summarize: async (item, regenerate) => {
+      const job: SummaryJob = {
+        item,
+        title: "주말 잡담 방송",
+        regenerate,
+        stage: { state: "preparing" },
+      };
+      summaries.set(item, { job, start: Date.now() });
+    },
+    summaryJobs: async () =>
+      Array.from(summaries.values(), ({ job, start }) => {
+        if (start !== null && job.stage.state !== "cancelled") {
+          const elapsed = Math.floor((Date.now() - start) / 1000);
+          if (elapsed < 4) job.stage = { state: "model", retrying: false, percent: elapsed * 25 };
+          else if (elapsed < 6) job.stage = { state: "preparing" };
+          else if (elapsed < 12) job.stage = { state: "running", chunks: elapsed - 6 };
+          else if (elapsed < 15) job.stage = { state: "merging" };
+          else job.stage = { state: "done", claims: 8 };
+        }
+        return structuredClone(job);
+      }),
+    cancelSummary: async (item) => {
+      const entry = summaries.get(item);
+      if (entry) entry.job.stage = { state: "cancelled" };
+    },
+    automaticSummary: async () => summarizing,
+    setAutomaticSummary: async (on) => {
+      summarizing = on;
     },
     save: async (item, quality) => {
       pretend(item, quality.kind === "audio" ? "audio" : "video");

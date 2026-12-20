@@ -8,14 +8,14 @@ use serde_json::{Value, json};
 
 use super::*;
 
-struct Fixture {
+pub(super) struct Fixture {
     folder: tempfile::TempDir,
-    runtime: Runtime,
-    model: PathBuf,
+    pub(super) runtime: Runtime,
+    pub(super) model: PathBuf,
 }
 
 impl Fixture {
-    fn new(scenario: &str) -> Self {
+    pub(super) fn new(scenario: &str) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let script = folder.path().join(format!("{scenario}.mjs"));
         fs::write(&script, include_str!("fake.mjs")).unwrap();

@@ -48,6 +48,20 @@ Deno.serve(
       });
     const data = await request.json();
     if (path === "/tokenize") return Response.json({ tokens: [1, 2] });
+    if (path === "/completion" && data.n_predict === 512) {
+      if (scenario === "child-failure") {
+        console.error("private-child", data.prompt);
+        Deno.exit(1);
+      }
+      const claim = { text: "private-reply", first: 1, last: scenario === "invalid" ? 99 : 1 };
+      return Response.json({
+        stop: true,
+        stop_type: "eos",
+        truncated: false,
+        tokens_predicted: 8,
+        content: JSON.stringify(data.json_schema.items.type === "integer" ? [1] : [claim]),
+      });
+    }
     if (path !== "/completion" || !data.json_schema || data.n_predict !== 32)
       return new Response("", { status: 400 });
     record(data.prompt);

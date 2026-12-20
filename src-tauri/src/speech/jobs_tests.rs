@@ -326,3 +326,54 @@ fn skipped_singing_comes_from_the_input_else_another_placed_version() {
         [range(1.0, 2.0)]
     );
 }
+
+#[test]
+fn both_kinds_of_success_queue_only_with_acceptance_and_automation() {
+    for (manual, accepted, automation) in [
+        (true, true, true),
+        (false, true, true),
+        (true, false, true),
+        (true, true, false),
+    ] {
+        let f = Fixture::new();
+        let library = &f.library;
+        let request = {
+            let archive = lock(&library.archive);
+            let mut workspace = lock(&library.workspace);
+            assert!(workspace.automatic_summary().unwrap());
+            workspace.set_automation(automation).unwrap();
+            if manual {
+                workspace.request_transcript(f.item).unwrap();
+            } else {
+                workspace.transcript_media(f.item).unwrap();
+                workspace.transcript_due(&archive, f.item).unwrap();
+            }
+            workspace.pending_transcripts().unwrap()[0]
+        };
+        assert_eq!(request.manual, manual);
+        let run = Run::claim(library, request, &Cancel::default()).unwrap();
+        let now = Timestamp::now();
+        let mut record = GeneratedTranscript::new(
+            f.item,
+            SpeechModel {
+                name: "fixture".into(),
+                version: 1,
+            },
+            f.version,
+            now,
+            now,
+        );
+        record
+            .segments
+            .push(Segment::new(TranscriptSpan::new(1., 2., None), "source"));
+        run.finish(library, Ok(record), Instant::now(), accepted);
+        assert_eq!(f.stage(), TranscriptStage::Done { segments: 1 });
+        let mut workspace = lock(&library.workspace);
+        workspace.set_automation(true).unwrap();
+        let pending = workspace.pending_summaries().unwrap();
+        assert_eq!(pending.len(), usize::from(accepted && automation));
+        assert!(pending.iter().all(|r| !r.manual && r.item == f.item));
+        workspace.set_automation(false).unwrap();
+        assert!(workspace.pending_summaries().unwrap().is_empty());
+    }
+}

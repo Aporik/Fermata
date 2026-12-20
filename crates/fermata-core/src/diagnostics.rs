@@ -37,6 +37,8 @@ pub enum Event {
     Setlist(Setlist),
     Detection(Detection),
     Transcript(Transcript),
+    Summary(Summary),
+    LanguageRuntime(LanguageRuntime),
     MusicDownload(MusicDownload),
 }
 
@@ -710,6 +712,41 @@ pub struct Setlist {
     pub attempts: u32,
     /// When the next check runs, as far as automation allows.
     pub next: Option<Timestamp>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Summary {
+    pub item: ItemId,
+    pub manual: bool,
+    pub input: Option<crate::archive::VersionId>,
+    pub model_version: Option<u32>,
+    pub prompt_version: u32,
+    pub duration_ms: u64,
+    pub paused_ms: u64,
+    pub chunks: usize,
+    pub accepted: usize,
+    pub rejected: usize,
+    #[serde(flatten)]
+    pub outcome: DetectionOutcome,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LanguageRuntime {
+    pub tag: String,
+    pub device: crate::archive::summary::Device,
+    pub fallback: Option<crate::language::Error>,
+    pub load_ms: u64,
+    pub generation_ms: u64,
+    #[serde(flatten)]
+    pub outcome: RuntimeOutcome,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum RuntimeOutcome {
+    Done,
+    Cancelled,
+    Failed { failure: crate::language::Error },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

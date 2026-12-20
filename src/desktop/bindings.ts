@@ -103,6 +103,11 @@ export const commands = {
 	 *  watch page lacks it.
 	 */
 	placeClip: (item: ItemId, clip: ClipId) => __TAURI_INVOKE<ClipPlace>("place_clip", { item, clip }),
+	summarize: (item: ItemId, regenerate: boolean) => __TAURI_INVOKE<null>("summarize", { item, regenerate }),
+	summaryJobs: () => __TAURI_INVOKE<SummaryJob[]>("summary_jobs"),
+	cancelSummary: (item: ItemId) => __TAURI_INVOKE<null>("cancel_summary", { item }),
+	automaticSummary: () => __TAURI_INVOKE<boolean>("automatic_summary"),
+	setAutomaticSummary: (on: boolean) => __TAURI_INVOKE<null>("set_automatic_summary", { on }),
 	/**  Whether the item has a transcript from a successful run, for `다시 생성`. */
 	transcriptGenerated: (item: ItemId) => __TAURI_INVOKE<boolean>("transcript_generated", { item }),
 	/**  `스크립트 생성` or `다시 생성` for the item's representative. */
@@ -1712,6 +1717,15 @@ export type Start =
 { kind: "original" } | 
 /**  Seconds on the player's clock. */
 { kind: "at"; seconds: number | null };
+
+export type SummaryJob = {
+	item: ItemId,
+	title: string,
+	regenerate: boolean,
+	stage: SummaryStage,
+};
+
+export type SummaryStage = { state: "queued" } | { state: "model"; retrying: boolean; percent: number | null } | { state: "preparing" } | { state: "running"; chunks: number } | { state: "merging" } | { state: "done"; claims: number } | { state: "failed" } | { state: "cancelled" };
 
 /**  The channel that receives a group. */
 export type Target = { kind: "existing"; channel: ChannelId } | 
