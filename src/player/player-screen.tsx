@@ -41,9 +41,11 @@ import { createSetlists } from "./setlists/setlists";
 import { ITEM_CLOCK, remoteClock, sameClock, type Clock } from "./setlists/source";
 import type { PlayerSource } from "./source";
 import { tracksOf } from "./tracks";
+import { TranscriptTab } from "./transcripts/transcript-tab";
+import { createTranscript } from "./transcripts/transcripts";
 import styles from "./player-screen.module.css";
 
-type PanelTab = "chat" | "setlist" | "clips" | "notes";
+type PanelTab = "chat" | "setlist" | "transcript" | "clips" | "notes";
 
 /** The panel tab last chosen, kept from one item to the next while the item has it. */
 const [chosenTab, setChosenTab] = createSignal<PanelTab>();
@@ -242,6 +244,12 @@ export function PlayerScreen(props: {
     source: props.source.setlists,
     clock,
   });
+  const transcript = createTranscript({
+    item: () => props.item,
+    source: props.source.transcripts,
+    clock,
+    saved: () => local() !== null,
+  });
   /** The `singing` tag, which the setlist holds and Tags shows and sets. */
   const singing = createMemo((): Singing | undefined => {
     const found = setlists.view();
@@ -280,6 +288,7 @@ export function PlayerScreen(props: {
   const tabs = createMemo(() => [
     ...(chat() ? [{ value: "chat", label: "채팅" } as const] : []),
     ...(setlists.visible() ? [{ value: "setlist", label: "세트리스트" } as const] : []),
+    ...(transcript.visible() ? [{ value: "transcript", label: "스크립트" } as const] : []),
     ...(local() === null ? [] : [{ value: "clips", label: "클립" } as const]),
     { value: "notes", label: "메모" } as const,
   ]);
@@ -482,6 +491,16 @@ export function PlayerScreen(props: {
                         }
                       />
                     </SidePanelTab>
+                  </Show>
+                  <Show when={transcript.visible()}>
+                    <TranscriptTab
+                      value="transcript"
+                      item={props.item}
+                      transcript={transcript}
+                      playback={{ position, duration, seek: seekItem }}
+                      playing={playing()}
+                      saved={local() !== null}
+                    />
                   </Show>
                   <Show when={local() !== null}>
                     <SidePanelTab value="clips">

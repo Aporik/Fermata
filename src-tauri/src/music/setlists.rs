@@ -172,8 +172,8 @@ fn bar(library: &Library, record: &archive::Item, folder: &Path) -> Option<Bar> 
 }
 
 /// What the watch page plays of an item on one clock.
-struct Played {
-    record: archive::Item,
+pub(crate) struct Played {
+    pub(crate) record: archive::Item,
     on: On,
     /// `None` where the item has nothing to play.
     bar: Option<Bar>,
@@ -183,14 +183,19 @@ struct Played {
 
 impl Played {
     /// The bar that places times and takes edits, which is the clock alone without a program.
-    fn placing(&self) -> Bar {
+    pub(crate) fn placing(&self) -> Bar {
         self.bar.clone().unwrap_or_else(|| Bar::clock(self.on))
     }
 }
 
 /// `length` is what the embed reports, which `item.json`'s duration stands in for until then.
 /// Reads file lengths outside the Archive's lock.
-fn played(library: &Library, item: ItemId, on: On, length: Option<f64>) -> Result<Played, String> {
+pub(crate) fn played(
+    library: &Library,
+    item: ItemId,
+    on: On,
+    length: Option<f64>,
+) -> Result<Played, String> {
     let (record, folder) = {
         let archive = lock(&library.archive);
         let entry = (archive.catalog().items.get(&item)).ok_or("the item is not in the Archive")?;

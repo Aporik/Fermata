@@ -11,6 +11,7 @@ import type {
 import type { ChatSource } from "./chat/source";
 import type { OnlineSource } from "./online/source";
 import type { SetlistSource } from "./setlists/source";
+import type { TranscriptSource } from "./transcripts/source";
 
 export interface PlayerSource {
   playable(item: ItemId): Promise<Playable>;
@@ -18,6 +19,7 @@ export interface PlayerSource {
   mediaUrl(item: ItemId, version: VersionId): string;
   chat: ChatSource;
   setlists: SetlistSource;
+  transcripts: TranscriptSource;
   /** Opens the item's representative version in the default player. */
   open(item: ItemId): Promise<void>;
   /** Keeps where playback of the item is, in its clock. */

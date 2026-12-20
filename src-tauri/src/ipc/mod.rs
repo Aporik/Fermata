@@ -44,6 +44,8 @@ pub fn builder() -> Builder<tauri::Wry> {
             speech::commands::cancel_transcript,
             speech::commands::automatic_transcription,
             speech::commands::set_automatic_transcription,
+            speech::transcript::item_transcript,
+            speech::transcript::edit_transcript,
             music::detection::analyze_singing,
             music::detection::singing_jobs,
             music::detection::cancel_singing,

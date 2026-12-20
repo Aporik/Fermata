@@ -1,0 +1,254 @@
+.lines {
+  display: grid;
+  gap: 2px;
+  padding-top: 4px;
+}
+
+.line {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: var(--radius-lg);
+  font-size: var(--text-control);
+  line-height: 1.6;
+  text-align: start;
+
+  &:hover:enabled {
+    background: var(--hover);
+  }
+
+  &[aria-current] {
+    background: var(--active);
+  }
+
+  &[data-found] {
+    box-shadow: inset 0 0 0 1.5px var(--fg-3);
+  }
+
+  &[data-dim] {
+    color: var(--fg-3);
+  }
+
+  &:focus-visible {
+    outline-offset: -2px;
+  }
+
+  /* Kept clear of the buttons that float over the list's end. */
+  scroll-margin-block: 8px 64px;
+}
+
+.time {
+  flex: none;
+  min-width: 42px;
+  font-size: var(--text-badge);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-3);
+
+  [data-dim] > & {
+    color: inherit;
+  }
+}
+
+.text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.skipped {
+  display: inline-flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+}
+
+.mark {
+  border-radius: var(--radius-xs);
+  color: inherit;
+  background: var(--match);
+}
+
+/* Three bars that move while the row plays, and rest while it is paused. */
+.bars {
+  display: flex;
+  flex: none;
+  align-self: center;
+  align-items: flex-end;
+  gap: 2px;
+  height: 11px;
+
+  > i {
+    width: 2px;
+    height: 100%;
+    border-radius: var(--radius-xs);
+    background: var(--fg);
+    transform-origin: bottom;
+    scale: 1 0.35;
+  }
+
+  > i:nth-child(2) {
+    scale: 1 0.8;
+  }
+
+  &[data-playing] > i {
+    animation: level 900ms ease-in-out infinite alternate;
+
+    &:nth-child(2) {
+      animation-duration: 650ms;
+    }
+
+    &:nth-child(3) {
+      animation-duration: 1100ms;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      animation: none;
+    }
+  }
+}
+
+@keyframes level {
+  from {
+    scale: 1 0.25;
+  }
+
+  to {
+    scale: 1 1;
+  }
+}
+
+.edit {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 6px 4px 10px;
+  border-radius: var(--radius-lg);
+  font-size: var(--text-control);
+  line-height: 1.6;
+  scroll-margin-block: 8px 64px;
+
+  &[aria-current] {
+    background: var(--active);
+  }
+
+  &[data-dim],
+  &[data-dim] > .input {
+    color: var(--fg-3);
+  }
+
+  > .time {
+    padding-block: 5px;
+    text-align: start;
+
+    &:hover:enabled {
+      color: var(--fg);
+    }
+  }
+
+  > .text,
+  > .skipped {
+    padding: 3px 7px;
+  }
+
+  &[data-hidden] > .text {
+    color: var(--fg-3);
+    text-decoration: line-through;
+  }
+}
+
+.input {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding: 3px 6px;
+  border-radius: var(--radius-md);
+  font: inherit;
+  line-height: inherit;
+  color: var(--fg);
+  background: transparent;
+  resize: none;
+
+  &:hover {
+    background: var(--hover);
+  }
+
+  &:focus-visible {
+    outline: none;
+    background: var(--hover);
+    box-shadow: inset 0 0 0 1.5px var(--fg-3);
+  }
+}
+
+.actions {
+  display: flex;
+  flex: none;
+}
+
+.back {
+  position: absolute;
+  z-index: var(--z-chrome);
+  bottom: 60px;
+  left: 50%;
+  translate: -50%;
+}
+
+.progress {
+  display: flex;
+  justify-content: center;
+  width: 220px;
+}
+
+.add,
+.find {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.add {
+  height: 34px;
+  padding-inline: 14px;
+  border-radius: var(--radius-full);
+  font-size: var(--text-control);
+  color: var(--fg-3);
+  background: var(--control-bg);
+  backdrop-filter: var(--float-blur);
+  box-shadow: var(--shadow-tabs);
+
+  > input {
+    flex: 1;
+    min-width: 0;
+    color: var(--fg);
+    background: transparent;
+    outline: none;
+  }
+
+  &:has(> input:focus-visible) {
+    box-shadow:
+      var(--shadow-tabs),
+      inset 0 0 0 1.5px var(--fg-3);
+  }
+}
+
+.addTime {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.find > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.count {
+  flex: none;
+  padding-inline: 4px;
+  font-size: var(--text-badge);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-2);
+}

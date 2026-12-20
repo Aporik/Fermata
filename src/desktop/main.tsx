@@ -88,6 +88,11 @@ const channels: ChannelsSource = {
       refresh: commands.refreshSetlist,
       check: commands.setlistCheck,
     },
+    transcripts: {
+      view: (item, clock, shown) => commands.itemTranscript(item, clock.on, lengthOf(clock), shown),
+      edit: (item, revision, edit, clock) =>
+        commands.editTranscript(item, revision, edit, clock.on, lengthOf(clock)),
+    },
     open: (item) => source.open(item),
     savePosition: async (item, seconds) => {
       await commands.savePosition(item, seconds);
