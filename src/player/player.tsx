@@ -305,10 +305,10 @@ export function Player(props: {
       show(seconds < 0 ? "backward" : "forward", `${Math.abs(seconds)}초`);
   }
 
-  /** Moves to a track's start, from where the engine is now. */
-  function jump(to: (tracks: Track[], seconds: number) => number | undefined, toward: Toward) {
+  /** Moves to a track's start, from where the engine is now, or to where its sound begins. */
+  function jump(to: (tracks: Track[], seconds: number) => number | undefined) {
     const target = to(props.tracks ?? [], now());
-    if (target !== undefined) move(target, toward);
+    if (target !== undefined) move(target, "forward");
   }
 
   /** A pointer lands beside a gap on its nearer edge, and a key on the side it moves to. */
@@ -316,7 +316,8 @@ export function Player(props: {
     if (!duration()) return;
     const target = origin() + seconds;
     const pointer = reason === "drag" || reason === "track-press";
-    move(target, pointer ? "nearest" : target < now() ? "back" : "forward");
+    // Against the value the key stepped from.
+    move(target, pointer ? "nearest" : target < position() ? "back" : "forward");
   }
 
   const stepping = () => props.steps !== undefined || (props.tracks?.length ?? 0) > 0;
@@ -326,7 +327,7 @@ export function Player(props: {
         go:
           previousStart(props.tracks ?? [], position()) === undefined
             ? undefined
-            : () => jump(previousStart, "back"),
+            : () => jump(previousStart),
       },
   );
   const next = createMemo(
@@ -335,7 +336,7 @@ export function Player(props: {
         go:
           nextStart(props.tracks ?? [], position()) === undefined
             ? undefined
-            : () => jump(nextStart, "forward"),
+            : () => jump(nextStart),
       },
   );
 

@@ -12,9 +12,9 @@ const gaps = gapsOf(pieces, bar);
 
 test("lists the stretches no piece covers, at the start, between pieces, and at the end", () => {
   assert.deepEqual(gaps, [
-    { start: 0, end: 751, at: "start", back: 751 },
+    { start: 0, end: 751, at: "start" },
     { start: 2000, end: 2060, at: "middle", back: 1999 },
-    { start: 3480, end: 3600, at: "end", back: 3479 },
+    { start: 3480, end: 3600, at: "end" },
   ]);
 });
 
@@ -30,8 +30,8 @@ test("leaves out seams under a second and a bar that pieces fill", () => {
 
 test("counts a range's own start and end as the bar's", () => {
   assert.deepEqual(gapsOf([{ start: 751, end: 800 }], { start: 700, end: 900 }), [
-    { start: 700, end: 751, at: "start", back: 751 },
-    { start: 800, end: 900, at: "end", back: 799 },
+    { start: 700, end: 751, at: "start" },
+    { start: 800, end: 900, at: "end" },
   ]);
 });
 
@@ -71,7 +71,5 @@ test("lands a move back before the gap and a move forward after it", () => {
 });
 
 test("lands past the last piece on its end, where playback ends", () => {
-  assert.equal(snap(gaps, 3590, "nearest"), 3480);
-  assert.equal(snap(gaps, 3590, "forward"), 3480);
-  assert.equal(snap(gaps, 3590, "back"), 3479);
+  for (const toward of ["nearest", "back", "forward"]) assert.equal(snap(gaps, 3590, toward), 3480);
 });

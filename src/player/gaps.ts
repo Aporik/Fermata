@@ -4,13 +4,13 @@ interface Span {
   end: number;
 }
 
-/** A stretch of the bar where nothing plays. */
-export interface Gap extends Span {
-  /** Before the first piece, between two, or after the last. */
-  at: "start" | "middle" | "end";
-  /** Where a move back into the gap lands: shortly before the previous piece ends. */
-  back: number;
-}
+/** A stretch of the bar where nothing plays: before the first piece, between two, or after the last. */
+export type Gap = Span &
+  (
+    | { at: "start" | "end" }
+    /** `back` is where a move back into it lands: shortly before the previous piece ends. */
+    | { at: "middle"; back: number }
+  );
 
 /** Which playable second a seek into a gap takes. */
 export type Toward = "nearest" | "back" | "forward";
@@ -31,7 +31,7 @@ export function gapsOf(pieces: readonly Span[], bar: Span): Gap[] {
       gaps.push(
         previous
           ? { start: covered, end: start, at: "middle", back: backOf(previous) }
-          : { start: covered, end: start, at: "start", back: start },
+          : { start: covered, end: start, at: "start" },
       );
     if (piece.end > covered) {
       covered = piece.end;
@@ -39,7 +39,7 @@ export function gapsOf(pieces: readonly Span[], bar: Span): Gap[] {
     }
   }
   if (previous && bar.end - covered >= SHOWN)
-    gaps.push({ start: covered, end: bar.end, at: "end", back: backOf(previous) });
+    gaps.push({ start: covered, end: bar.end, at: "end" });
   return gaps;
 }
 
@@ -59,13 +59,13 @@ export function snap(gaps: readonly Gap[], seconds: number, toward: Toward): num
     case "start":
       return gap.end;
     case "end":
-      return toward === "back" ? gap.back : gap.start;
+      return gap.start;
     case "middle":
       if (toward === "back") return gap.back;
       if (toward === "forward") return gap.end;
       return seconds - gap.start < gap.end - seconds ? gap.back : gap.end;
     default: {
-      const _exhaustive: never = gap.at;
+      const _exhaustive: never = gap;
       return _exhaustive;
     }
   }
