@@ -1,7 +1,7 @@
 use super::*;
 use crate::archive::summary::{
-    Audio, Claim, Decoding, Device, MAX_ROWS, Model, Reading, RowId, Runtime, Save, Seek, Snapshot,
-    Source, Summary,
+    Audio, Content, Decoding, Device, Model, Reading, RowId, Runtime, Save, Seek, Segment as Talk,
+    Sentence, Snapshot, Source, Summary, Topic,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -41,6 +41,10 @@ impl Show {
 
     /// A live recording with `live` as its map, else a download.
     fn with(live: Option<Vec<Span>>) -> Self {
+        Self::with_caption(live, AttachmentKind::AutomaticCaptions("ja".into()))
+    }
+
+    fn with_caption(live: Option<Vec<Span>>, kind: AttachmentKind) -> Self {
         let mut f = Fixture::new();
         let mut item = Item::new("Show", Some(SourceId::youtube("show")));
         let media = if let Some(live) = live {
@@ -55,7 +59,7 @@ impl Show {
             .archive
             .stage_attachment(Attachment {
                 file: CAPTION.to_owned(),
-                kind: AttachmentKind::Subtitles(Some("ja".into())),
+                kind,
                 chat: None,
             })
             .unwrap();
@@ -125,13 +129,16 @@ impl Show {
     fn snapshot(&self) -> Snapshot {
         self.f
             .archive
-            .summary_snapshot(self.id, &self.audio)
+            .summary_snapshot(self.id, &self.audio, &[])
             .unwrap()
             .unwrap()
     }
 
     fn save(&mut self, record: &Summary, mode: Save) -> Result<()> {
-        self.f.archive.save_summary(record, mode, &self.audio)
+        let snapshot = self.snapshot();
+        self.f
+            .archive
+            .save_summary(record, &snapshot, mode, &self.audio, &[])
     }
 
     fn read(&self) -> Reading {
@@ -191,14 +198,24 @@ impl Show {
 }
 
 fn summary(snapshot: &Snapshot) -> Summary {
-    let claims = snapshot
+    let segments = snapshot
         .passages
         .iter()
-        .flat_map(|passage| {
-            (0..passage.rows.len()).map(|i| Claim {
-                text: "방송을 소개한다.".into(),
-                evidence: passage.evidence(i..i + 1).unwrap(),
-            })
+        .enumerate()
+        .map(|(i, passage)| {
+            let (start, end) = passage.bounds().unwrap();
+            Talk {
+                id: i + 1,
+                start,
+                end,
+                heading: "인사".into(),
+                sentences: (0..passage.rows.len())
+                    .map(|i| Sentence {
+                        text: "방송을 소개한다.".into(),
+                        evidence: passage.evidence(i..i + 1).unwrap(),
+                    })
+                    .collect(),
+            }
         })
         .collect();
     Summary::new(
@@ -208,22 +225,21 @@ fn summary(snapshot: &Snapshot) -> Summary {
             version: 1,
             sha256: "a".repeat(64),
         },
-        1,
-        Decoding {
-            temperature: 0.2,
-            top_k: 40,
-            top_p: 0.9,
-            seed: 7,
-            context_tokens: 4096,
-            claim_tokens: 512,
-            merge_tokens: 256,
-        },
+        3,
+        Decoding::default(),
         Runtime {
             tag: "test".into(),
             device: Device::Cpu,
         },
         NOW,
-        claims,
+        Content {
+            overview: vec!["인사한다.".into(), "방송을 소개한다.".into()],
+            topics: vec![Topic {
+                label: "소개".into(),
+                segments: vec![1],
+            }],
+            segments,
+        },
     )
 }
 
@@ -235,7 +251,7 @@ fn copies_reopen_offline_and_source_choice_is_not_a_correction() {
     show.save(&record, Save::First).unwrap();
     let value: Value =
         serde_json::from_slice(&fs::read(show.path(Summary::FILE)).unwrap()).unwrap();
-    assert_eq!(value["format"], 1);
+    assert_eq!(value["format"], 2);
     assert_eq!(
         value["source"],
         json!({
@@ -244,15 +260,12 @@ fn copies_reopen_offline_and_source_choice_is_not_a_correction() {
         })
     );
     assert_eq!(
-        value["claims"][2]["evidence"]["rows"][0],
+        value["segments"][0]["sentences"][2]["evidence"]["rows"][0],
         json!({"kind":"segment","id":3,"start":8.0,"end":9.0,"text":"同じ"})
     );
     show.edit(|draft| draft.source = Some(TranscriptSource::Caption(CAPTION.into())));
     assert!(!show.read().stale);
-    assert_eq!(
-        show.snapshot().source.name(),
-        TranscriptSource::Caption(CAPTION.into())
-    );
+    assert_eq!(show.snapshot().source.name(), TranscriptSource::Generated);
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("copy");
     copy_tree(show.f.archive.root(), &root);
@@ -270,13 +283,20 @@ fn copies_reopen_offline_and_source_choice_is_not_a_correction() {
 fn showing_another_source_during_a_run_keeps_the_run() {
     let mut show = Show::new(false);
     show.generate(&show.run("開始"));
-    let record = summary(&show.snapshot());
+    let frozen = show.snapshot();
+    let record = summary(&frozen);
     show.edit(|draft| draft.source = Some(TranscriptSource::Caption(CAPTION.into())));
-    show.save(&record, Save::First).unwrap();
+    show.f
+        .archive
+        .save_summary(&record, &frozen, Save::First, &show.audio, &[])
+        .unwrap();
     show.edit(|draft| draft.source = Some(TranscriptSource::Generated));
     let mut rerun = record.clone();
     rerun.prompt += 1;
-    show.save(&rerun, Save::Regenerate).unwrap();
+    show.f
+        .archive
+        .save_summary(&rerun, &frozen, Save::Regenerate, &show.audio, &[])
+        .unwrap();
     let read = show.read();
     assert!(!read.stale);
     assert_eq!(read.record.source, record.source);
@@ -293,7 +313,7 @@ fn corrections_hiding_and_same_length_reruns_invalidate_the_named_source() {
     assert!(show.save(&original, Save::Regenerate).is_err());
     let corrected = summary(&show.snapshot());
     assert!(matches!(
-        corrected.claims[0].evidence.rows[0].id,
+        corrected.segments[0].sentences[0].evidence.rows[0].id,
         RowId::Edit(_)
     ));
     assert!(show.save(&corrected, Save::First).is_err());
@@ -303,7 +323,7 @@ fn corrections_hiding_and_same_length_reruns_invalidate_the_named_source() {
     assert!(show.read().stale);
     let hidden = summary(&show.snapshot());
     assert_eq!(
-        hidden.claims[1].evidence.rows[0].id,
+        hidden.segments[0].sentences[1].evidence.rows[0].id,
         RowId::Segment(position(3))
     );
     show.save(&hidden, Save::Regenerate).unwrap();
@@ -352,7 +372,7 @@ fn caption_bytes_matter_even_after_choosing_generated() {
         })
     );
     assert_eq!(
-        record.claims[0].evidence.rows[0].id,
+        record.segments[0].sentences[0].evidence.rows[0].id,
         RowId::Cue(position(1))
     );
     show.save(&record, Save::First).unwrap();
@@ -373,7 +393,17 @@ fn scans_report_bad_files_and_even_manual_runs_leave_them_alone() {
     let path = show.path(Summary::FILE);
     let mut other = record.clone();
     other.item = Item::new("other", None).id();
-    for bytes in [b"{".to_vec(), serialize(&other)] {
+    let old = br#"{"format":1,"claims":[]}"#.to_vec();
+    assert!(matches!(
+        parse::<Summary>(&old),
+        Err(RecordError::UnknownFormat(1))
+    ));
+    for bytes in [
+        b"{".to_vec(),
+        serialize(&other),
+        old,
+        br#"{"format":9}"#.to_vec(),
+    ] {
         fs::write(&path, &bytes).unwrap();
         show.f.archive.rescan().unwrap();
         assert!(show.f.archive.catalog().problems.iter().any(|p| matches!(
@@ -394,44 +424,63 @@ fn rejects_impossible_records_and_invented_evidence() {
     for (pointer, bad, problem) in [
         ("/source/sha256", json!("A".repeat(64)), "lowercase SHA-256"),
         ("/source/name", json!("subtitles.ja.vtt"), "caption source"),
-        ("/source/revision", json!(null), "needs a revision"),
+        ("/source/revision", json!(null), "invalid type"),
         ("/model/version", json!(0), "model"),
         ("/runtime/device", json!("gpu"), "unknown variant"),
-        ("/claims", json!([]), "needs a claim"),
-        ("/claims/0/text", json!(" "), "claim has no text"),
-        ("/claims/0/evidence/start", json!(1.0), "does not bound"),
-        ("/claims/0/evidence/rows/0/id", json!(0), "one-based"),
+        ("/segments", json!([]), "time order"),
+        ("/segments/0/id", json!(2), "segment ID"),
+        ("/segments/0/heading", json!(" "), "heading"),
+        ("/segments/0/start", json!(2.1), "outside"),
+        ("/segments/0/sentences", json!([]), "sentences"),
+        ("/overview", json!(["하나"]), "overview"),
+        ("/topics/0/segments", json!([2]), "topic segment"),
+        ("/topics/0/segments", json!([1, 1]), "topic segment"),
         (
-            "/claims/0/evidence/rows/0/kind",
+            "/topics",
+            json!([{"label":"소개","segments":[1]},{"label":"소개","segments":[1]}]),
+            "duplicate topic",
+        ),
+        (
+            "/segments/0/sentences/0/text",
+            json!(" "),
+            "sentence has no text",
+        ),
+        (
+            "/segments/0/sentences/0/evidence/start",
+            json!(1.0),
+            "does not bound",
+        ),
+        (
+            "/segments/0/sentences/0/evidence/rows/0/id",
+            json!(0),
+            "one-based",
+        ),
+        (
+            "/segments/0/sentences/0/evidence/rows/0/kind",
             json!("edit"),
             "segment ID",
         ),
         (
-            "/claims/0/evidence/rows/0/kind",
+            "/segments/0/sentences/0/evidence/rows/0/kind",
             json!("cue"),
             "cannot hold",
         ),
         (
-            "/claims/0/evidence/rows/0/end",
+            "/segments/0/sentences/0/evidence/rows/0/end",
             json!(2.0001),
             "milliseconds",
         ),
-        ("/claims/0/evidence/rows/0/text", json!(""), "no text"),
+        (
+            "/segments/0/sentences/0/evidence/rows/0/text",
+            json!(""),
+            "no text",
+        ),
     ] {
         let mut value = serde_json::to_value(&record).unwrap();
         *value.pointer_mut(pointer).unwrap() = bad;
         let error = parse::<Summary>(&serde_json::to_vec(&value).unwrap()).unwrap_err();
         assert!(error.to_string().contains(problem), "{pointer}: {error}");
     }
-    // A later build may cite more rows per claim.
-    let mut longer = record.clone();
-    let rows = &mut longer.claims[0].evidence.rows;
-    for n in 0..MAX_ROWS {
-        let mut row = rows[0].clone();
-        row.id = RowId::Segment(position(10 + n));
-        rows.push(row);
-    }
-    parse::<Summary>(&serialize(&longer)).unwrap();
     // Saving checks what reading checks, so a saved record always reads back.
     let mut unreadable = record.clone();
     unreadable.source = Source::Generated {
@@ -442,14 +491,14 @@ fn rejects_impossible_records_and_invented_evidence() {
     assert!(show.save(&unreadable, Save::First).is_err());
     assert!(!show.path(Summary::FILE).exists());
     let mut fake = record.clone();
-    fake.claims[0].evidence.rows[0].text = "別の文".into();
+    fake.segments[0].sentences[0].evidence.rows[0].text = "別の文".into();
     assert!(show.save(&fake, Save::First).is_err());
     let mut gap = record.clone();
-    gap.claims[0]
+    gap.segments[0].sentences[0]
         .evidence
         .rows
-        .push(record.claims[2].evidence.rows[0].clone());
-    gap.claims[0].evidence.end = 9.0;
+        .push(record.segments[0].sentences[2].evidence.rows[0].clone());
+    gap.segments[0].sentences[0].evidence.end = 9.0;
     assert!(show.save(&gap, Save::First).is_err());
     show.edit(|e| {
         e.segments
@@ -521,7 +570,7 @@ fn a_non_live_cut_cannot_bridge_a_citation_even_when_both_ends_map() {
     show.generate(&show.run("開始"));
     let snapshot = show.snapshot();
     let mut record = summary(&snapshot);
-    record.claims[1].evidence = snapshot.passages[0].evidence(1..3).unwrap();
+    record.segments[0].sentences[1].evidence = snapshot.passages[0].evidence(1..3).unwrap();
     show.save(&record, Save::First).unwrap();
     let cut = show.f.staged("cut");
     let version = cut.version().id;
@@ -601,12 +650,12 @@ fn skips_split_ranges_and_unavailable_sound_cannot_be_cited() {
     let snapshot = show.snapshot();
     assert_eq!(snapshot.passages.len(), 2);
     let mut record = summary(&snapshot);
-    let mut evidence = record.claims[1].evidence.clone();
+    let mut evidence = record.segments[0].sentences[1].evidence.clone();
     evidence
         .rows
-        .push(record.claims[2].evidence.rows[0].clone());
+        .push(record.segments[1].sentences[0].evidence.rows[0].clone());
     evidence.end = 9.0;
-    record.claims[1].evidence = evidence;
+    record.segments[0].sentences[1].evidence = evidence;
     assert!(show.save(&record, Save::First).is_err());
     show.audio[0].length = 13.0;
     assert!(show.save(&summary(&snapshot), Save::First).is_err());
@@ -614,7 +663,7 @@ fn skips_split_ranges_and_unavailable_sound_cannot_be_cited() {
     assert!(
         show.f
             .archive
-            .summary_snapshot(show.id, &[])
+            .summary_snapshot(show.id, &[], &[])
             .unwrap()
             .is_none()
     );
@@ -909,3 +958,6 @@ fn a_skip_the_map_only_estimates_splits_rows_and_one_nothing_places_keeps_all_ap
 
 #[path = "summary_replaced.rs"]
 mod replaced;
+
+#[path = "summary_timeline.rs"]
+mod timeline;

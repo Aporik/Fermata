@@ -61,6 +61,8 @@ fn snapshot(file: &Path) -> Snapshot {
             // Generation never reads it.
             sha256: "0".repeat(64),
         },
+        songs: vec![],
+        skipped: vec![],
         passages: vec![Passage {
             version: input,
             rows,

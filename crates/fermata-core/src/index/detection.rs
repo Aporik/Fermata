@@ -2,6 +2,7 @@
 use super::{Result, Workspace};
 use crate::archive::VersionId;
 use crate::music::detection::Analysis;
+use crate::music::tracks::Analyzed;
 use std::collections::HashMap;
 
 use rusqlite::{OptionalExtension, params};
@@ -45,6 +46,34 @@ pub struct AudioResult {
 }
 
 impl Workspace {
+    /// Saved audio results of the item, in order of trust: the representative, the other versions,
+    /// then the online video, where its length is near `remote`.
+    pub fn track_audio(
+        &self,
+        record: &crate::archive::Item,
+        remote: Option<f64>,
+    ) -> Result<Vec<(Analyzed, Analysis)>> {
+        let mut versions: Vec<_> = record.versions().iter().collect();
+        versions.sort_by_key(|v| record.representative().is_none_or(|r| r.id != v.id));
+        let mut found = Vec::new();
+        for version in versions {
+            let input = AudioInput::Local(version.id);
+            if let Some(result) = self.audio_result(&input, None)? {
+                found.push((Analyzed::Version(version.id), result.audio));
+            }
+        }
+        if let Some(source) = record.youtube_source() {
+            let input = AudioInput::Remote {
+                video: source.id.clone(),
+                duration: record.duration,
+            };
+            if let Some(result) = self.audio_result(&input, remote)? {
+                found.push((Analyzed::Remote, result.audio));
+            }
+        }
+        Ok(found)
+    }
+
     pub fn automatic_detection(&self) -> Result<bool> {
         Ok(self.setting("automatic_detection")?.as_deref() != Some("off"))
     }

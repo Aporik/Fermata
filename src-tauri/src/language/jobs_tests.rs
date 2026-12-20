@@ -4,6 +4,7 @@ use fermata_core::MediaKind;
 use fermata_core::archive::{
     Archive, Channel, GeneratedTranscript, Item, Live, Origin, Segment, SpeechModel, TranscriptSpan,
 };
+use jiff::Timestamp;
 
 fn tone(path: &std::path::Path) {
     let ffmpeg = fermata_core::process::bundled(&crate::tools::bundled_folder(), "ffmpeg").unwrap();
@@ -136,6 +137,56 @@ impl Fixture {
         })
     }
 
+    fn snapshot(&self) -> summary::Snapshot {
+        lock(&self.library.archive)
+            .summary_snapshot(self.item, &self.sound, &[])
+            .unwrap()
+            .unwrap()
+    }
+
+    fn publish(&self) {
+        let frozen = self.snapshot();
+        let p = &frozen.passages[0];
+        let (start, end) = p.bounds().unwrap();
+        let record = Summary::new(
+            &frozen,
+            summary::Model {
+                id: "test".into(),
+                version: 1,
+                sha256: "a".repeat(64),
+            },
+            3,
+            summary::Decoding::default(),
+            summary::Runtime {
+                tag: super::super::tag(),
+                device: summary::Device::Cpu,
+            },
+            Timestamp::now(),
+            summary::Content {
+                overview: vec!["인사한다.".into(), "소개한다.".into()],
+                topics: vec![summary::Topic {
+                    label: "인사".into(),
+                    segments: vec![1],
+                }],
+                segments: vec![summary::Segment {
+                    id: 1,
+                    start,
+                    end,
+                    heading: "인사".into(),
+                    sentences: vec![summary::Sentence {
+                        text: "인사한다.".into(),
+                        evidence: p.evidence(0..1).unwrap(),
+                    }],
+                }],
+            },
+        );
+        self.manual(false, &Cancel::default()).finish(
+            &self.library,
+            Ok((record, frozen)),
+            &self.sound,
+        );
+    }
+
     fn read(&self) -> summary::Reading {
         lock(&self.library.archive)
             .read_summary(self.item, &self.sound)
@@ -170,25 +221,44 @@ fn rejected_claims_and_child_failures_never_log_content() {
 }
 
 #[test]
-fn cancel_failure_and_quit_keep_the_result_and_only_quit_resumes() {
+fn claim_inference_rests_during_writes_and_cannot_publish_a_partial_summary() {
     let f = Fixture::new();
     let events = f.run("summary");
     assert!(
-        matches!(events.last(), Some(Event::Summary(diagnostics::Summary {
-        chunks: 1, accepted: 1, rejected: 0, outcome: Outcome::Done, paused_ms, ..
+        matches!(events.last(),Some(Event::Summary(diagnostics::Summary {
+        chunks: 1, accepted: 1, rejected: 0, paused_ms, ..
     })) if *paused_ms > 0)
     );
+    assert!(
+        lock(&f.library.archive)
+            .read_summary(f.item, &f.sound)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn cancel_failure_and_quit_keep_the_result_and_only_quit_resumes() {
+    let f = Fixture::new();
+    let events = crate::diagnostics::capture(|| f.publish());
+    assert!(matches!(
+        events.last(),
+        Some(Event::Summary(diagnostics::Summary {
+            outcome: Outcome::Done,
+            ..
+        }))
+    ));
     let kept = f.read().record;
     assert!(crate::language::commands::enqueue(&f.library, f.item, false).is_err());
     let mut replacement = kept.clone();
-    replacement.claims[0].text = "replacement".into();
+    replacement.segments[0].sentences[0].text = "replacement".into();
     let library = &f.library;
     let stop = Cancel::default();
     let run = f.manual(true, &stop);
     lock(&library.summaries)
         .cancel(&mut lock(&library.workspace), f.item)
         .unwrap();
-    run.finish(library, Ok(replacement.clone()), &f.sound);
+    run.finish(library, Ok((replacement.clone(), f.snapshot())), &f.sound);
     assert_eq!(f.read().record, kept);
     assert!(next(library, || true).is_none());
     f.manual(true, &stop)
@@ -197,7 +267,7 @@ fn cancel_failure_and_quit_keep_the_result_and_only_quit_resumes() {
     assert_eq!(f.read().record, kept);
     let run = f.manual(true, &stop);
     stop.cancel();
-    run.finish(library, Ok(replacement), &f.sound);
+    run.finish(library, Ok((replacement, f.snapshot())), &f.sound);
     assert_eq!(f.read().record, kept);
     assert!(next(library, || true).is_none(), "running is not queued");
     lock(&library.workspace).resume_summaries(false).unwrap();
@@ -211,25 +281,23 @@ fn watch_reads_the_last_success_and_the_exact_occurrence_it_cited() {
     let f = Fixture::new();
     let view = || crate::language::commands::view(&f.library, f.item).unwrap();
     assert!(view().playable && view().claims.is_empty());
-    f.run("summary");
+    f.publish();
     // Opened in the default player: still summarized, but no citation seeks in the app.
     lock(&f.library.seekable).insert(f.sound[0].version, false);
     assert!(view().playable && view().claims[0].seek.is_none());
     lock(&f.library.seekable).clear();
     let mut replacement = f.read().record;
-    let old = replacement.claims[0].text.clone();
+    let old = replacement.segments[0].sentences[0].text.clone();
     f.segments(&[(0., 1., "またね"), (2., 4., "またね")]);
     let run = f.manual(true, &Cancel::default());
     assert!(view().stale);
     assert_eq!(view().claims[0].text, old);
-    let snapshot = lock(&f.library.archive)
-        .summary_snapshot(f.item, &f.sound)
-        .unwrap()
-        .unwrap();
-    replacement.source = snapshot.source;
-    replacement.claims[0].text = "다시 인사한다".into();
-    replacement.claims[0].evidence = snapshot.passages[0].evidence(1..2).unwrap();
-    run.finish(&f.library, Ok(replacement), &f.sound);
+    let snapshot = f.snapshot();
+    replacement.source = snapshot.source.clone();
+    replacement.segments[0].start = 0.;
+    replacement.segments[0].sentences[0].text = "다시 인사한다".into();
+    replacement.segments[0].sentences[0].evidence = snapshot.passages[0].evidence(1..2).unwrap();
+    run.finish(&f.library, Ok((replacement, f.snapshot())), &f.sound);
     let current = view();
     assert!(!current.stale);
     let claim = &current.claims[0];
@@ -255,7 +323,7 @@ fn watch_uses_excerpt_seconds_and_keeps_the_quote_when_the_sound_is_gone() {
     use fermata_core::archive::{DefectKind, Span};
 
     let f = Fixture::new();
-    f.run("summary");
+    f.publish();
     let view = || crate::language::commands::view(&f.library, f.item).unwrap();
     let (version, path) = {
         let mut archive = lock(&f.library.archive);
@@ -315,7 +383,7 @@ fn watch_uses_excerpt_seconds_and_keeps_the_quote_when_the_sound_is_gone() {
 #[test]
 fn stale_results_in_a_fresh_workspace_never_queue() {
     let f = Fixture::new();
-    f.run("summary");
+    f.publish();
     f.transcribe("changed");
     assert!(f.read().stale);
     let mut workspace = Workspace::open(f._dir.path().join("fresh.db")).unwrap();

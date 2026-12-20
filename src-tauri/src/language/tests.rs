@@ -206,7 +206,7 @@ fn a_context_that_llama_cpp_would_round_is_rejected_before_any_child() {
 #[test]
 #[ignore = "requires Vulkan and FERMATA_SUMMARY_GGUF pointing to the verified local model"]
 fn summary_citations_match_across_devices() {
-    use fermata_core::archive::summary::{self, Passage, Row, RowId, Snapshot, Source};
+    use fermata_core::archive::summary::{Passage, Row, RowId, Snapshot, Source};
     use fermata_core::summaries::{CONTEXT_TOKENS, generate};
     use std::num::NonZeroUsize;
 
@@ -221,6 +221,8 @@ fn summary_citations_match_across_devices() {
             name: "subtitles.ja.srt".into(),
             sha256: "a".repeat(64),
         },
+        songs: vec![],
+        skipped: vec![],
         passages: vec![Passage {
             version: input,
             rows: [
@@ -247,27 +249,13 @@ fn summary_citations_match_across_devices() {
             context: CONTEXT_TOKENS,
         };
         session.verify().unwrap();
-        let record = generate(&snapshot, &mut session).unwrap().record(
-            summary::Model {
-                id: "test".into(),
-                version: 1,
-                sha256: "b".repeat(64),
-            },
-            summary::Runtime {
-                tag: BUILD.into(),
-                device: match device {
-                    Device::Cpu => summary::Device::Cpu,
-                    Device::Vulkan => summary::Device::Vulkan,
-                },
-            },
-            jiff::Timestamp::UNIX_EPOCH,
-        );
-        record
-            .claims
-            .into_iter()
+        generate(&snapshot, &mut session)
+            .unwrap()
+            .claims()
+            .iter()
             .map(|claim| {
                 assert!(claim.text.chars().any(|c| ('가'..='힣').contains(&c)));
-                claim.evidence
+                claim.evidence.clone()
             })
             .collect::<Vec<_>>()
     };

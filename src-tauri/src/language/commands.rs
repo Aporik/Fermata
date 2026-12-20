@@ -10,7 +10,9 @@ use tauri::State;
 use super::jobs::{SummaryStage, audio};
 use super::package::SummaryModel;
 use crate::media::{Library, Opened, blocking, lock, stream};
+use crate::music::setlists;
 use crate::promotion::{PieceDto, ProgramDto};
+use fermata_core::music::On;
 
 fn error(e: impl ToString) -> String {
     e.to_string()
@@ -54,10 +56,17 @@ pub(super) fn view(library: &Library, item: ItemId) -> Result<SummaryView, Strin
         let located = stream::locate(&lock(&library.archive), item, file.version);
         located.is_some_and(|(path, _)| stream::seekable(library, file.version, &path))
     });
+    let played = setlists::played(library, item, On::Item, None);
     let (saved, playable, found) = {
         let archive = lock(&library.archive);
         let saved = archive.read_summary(item, &sound).map_err(error)?;
-        let playable = matches!(archive.summary_snapshot(item, &all), Ok(Some(_)));
+        let playable = played
+            .and_then(|played| {
+                played.talk_tracks(&archive, &lock(&library.workspace), &library.songs)
+            })
+            .is_ok_and(|tracks| {
+                matches!(archive.summary_snapshot(item, &all, &tracks), Ok(Some(_)))
+            });
         let found = (archive.catalog().items.get(&item))
             .map(|entry| (entry.record.clone(), archive.root().join(&entry.folder)));
         (saved, playable, found)
@@ -134,8 +143,9 @@ fn summary_view(
         view.stale = reading.stale;
         view.claims = reading
             .record
-            .claims
+            .segments
             .into_iter()
+            .flat_map(|s| s.sentences)
             .zip(reading.seeks)
             .map(|(claim, seek)| SummaryClaim {
                 text: claim.text,
@@ -159,7 +169,9 @@ fn summary_view(
 #[tauri::command]
 #[specta::specta]
 pub async fn item_summary(item: ItemId, opened: State<'_, Opened>) -> Result<SummaryView, String> {
-    blocking(opened, move |library| view(&library, item)).await
+    let mut summary = blocking(opened, move |library| view(&library, item)).await?;
+    summary.playable &= super::jobs::GENERATION_READY;
+    Ok(summary)
 }
 
 #[tauri::command]
@@ -170,6 +182,9 @@ pub async fn summarize(
     opened: State<'_, Opened>,
     model: State<'_, Arc<SummaryModel>>,
 ) -> Result<(), String> {
+    if !super::jobs::GENERATION_READY {
+        return Err("summary generator unavailable".into());
+    }
     blocking(opened, move |library| enqueue(&library, item, regenerate)).await?;
     model.request();
     Ok(())
@@ -180,12 +195,14 @@ pub(super) fn enqueue(library: &Library, item: ItemId, regenerate: bool) -> Resu
         return Err("missing media".into());
     }
     let sound = audio(library, item, &Cancel::default());
+    let played = setlists::played(library, item, On::Item, None)?;
     let archive = lock(&library.archive);
+    let tracks = played.talk_tracks(&archive, &lock(&library.workspace), &library.songs)?;
     if archive.read_summary(item, &[]).map_err(error)?.is_some() != regenerate {
         return Err("summary changed".into());
     }
     if archive
-        .summary_snapshot(item, &sound)
+        .summary_snapshot(item, &sound, &tracks)
         .map_err(error)?
         .is_none()
     {

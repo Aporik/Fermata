@@ -7,9 +7,9 @@ use std::sync::{Arc, MutexGuard};
 
 use fermata_core::archive::music::{SongKind, SongLink, UserSong, UserSongId};
 use fermata_core::archive::{self, ItemId};
-use fermata_core::index::{AudioInput, Workspace};
+use fermata_core::index::Workspace;
 use fermata_core::library::{self, SongResults};
-use fermata_core::music::tracks::{self, Analyzed, Bar, Piece, Track};
+use fermata_core::music::tracks::{self, Bar, Piece, Track};
 use fermata_core::music::{
     self, Cache, Cached, Catalog, Edit, EditError, Installed, Layers, On, UserSongs, View,
 };
@@ -111,34 +111,6 @@ pub struct SetlistView {
     tracks: Vec<Track>,
 }
 
-/// Saved audio results of the item, in order of trust: the representative, the other versions,
-/// then the online video, where its length is near `remote`.
-fn audio(
-    workspace: &Workspace,
-    record: &archive::Item,
-    remote: Option<f64>,
-) -> Result<Vec<(Analyzed, music::detection::Analysis)>, String> {
-    let mut versions: Vec<_> = record.versions().iter().collect();
-    versions.sort_by_key(|v| record.representative().is_none_or(|r| r.id != v.id));
-    let mut found = Vec::new();
-    for version in versions {
-        let input = AudioInput::Local(version.id);
-        if let Some(result) = workspace.audio_result(&input, None).map_err(error)? {
-            found.push((Analyzed::Version(version.id), result.audio));
-        }
-    }
-    if let Some(source) = record.youtube_source() {
-        let input = AudioInput::Remote {
-            video: source.id.clone(),
-            duration: record.duration,
-        };
-        if let Some(result) = workspace.audio_result(&input, remote).map_err(error)? {
-            found.push((Analyzed::Remote, result.audio));
-        }
-    }
-    Ok(found)
-}
-
 /// What the player plays of the item, as [`crate::media`] gives it to the watch page.
 fn bar(library: &Library, record: &archive::Item, folder: &Path) -> Option<Bar> {
     let mut bar = match crate::promotion::program(library, record, folder) {
@@ -217,34 +189,79 @@ pub(crate) fn played(
     })
 }
 
+fn shown(
+    archive: &archive::Archive,
+    db: &SongDb,
+    played: &Played,
+) -> Result<(View, Songs), String> {
+    let catalog = archive.catalog();
+    let item = played.record.id();
+    let songs = db.open(&catalog.music.songs);
+    let view = music::view(
+        &played.record,
+        catalog.music.sources.get(&item),
+        catalog.music.setlists.get(&item),
+        &songs.layers(),
+        &played.placing(),
+    )
+    .map_err(error)?;
+    Ok((view, songs))
+}
+
+impl Played {
+    fn tracks(
+        &self,
+        workspace: &Workspace,
+        view: &View,
+        songs: &Songs,
+    ) -> Result<Vec<Track>, String> {
+        let Some(bar) = &self.bar else {
+            return Ok(Vec::new());
+        };
+        let audio = workspace
+            .track_audio(&self.record, self.remote)
+            .map_err(error)?;
+        tracks::tracks(&self.record, &view.rows, &audio, bar, &songs.layers()).map_err(error)
+    }
+
+    /// Read the latest list and analysis under the publication locks. Appended stretches
+    /// past the item clock cannot bound item-clock transcript rows.
+    pub(crate) fn talk_tracks(
+        &self,
+        archive: &archive::Archive,
+        workspace: &Workspace,
+        db: &SongDb,
+    ) -> Result<Vec<Track>, String> {
+        let entry = archive
+            .catalog()
+            .items
+            .get(&self.record.id())
+            .ok_or(CHANGED)?;
+        if entry.record != self.record {
+            return Err(CHANGED.into());
+        }
+        let (view, songs) = shown(archive, db, self)?;
+        let mut tracks = self.tracks(workspace, &view, &songs)?;
+        tracks.retain(|track| {
+            self.bar
+                .as_ref()
+                .is_some_and(|bar| track.start < bar.clock_end)
+        });
+        Ok(tracks)
+    }
+}
+
 fn view_of(
     library: &Library,
     db: &SongDb,
     item: ItemId,
     played: &Played,
 ) -> Result<SetlistView, String> {
-    let record = &played.record;
     let (mut view, songs) = {
         let archive = lock(&library.archive);
-        let catalog = archive.catalog();
-        let songs = db.open(&catalog.music.songs);
-        let view = music::view(
-            record,
-            catalog.music.sources.get(&item),
-            catalog.music.setlists.get(&item),
-            &songs.layers(),
-            &played.placing(),
-        )
-        .map_err(error)?;
-        (view, songs)
+        shown(&archive, db, played)?
     };
-    let tracks = match &played.bar {
-        Some(bar) => {
-            let audio = audio(&lock(&library.workspace), record, played.remote)?;
-            tracks::tracks(record, &view.rows, &audio, bar, &songs.layers()).map_err(error)?
-        }
-        None => Vec::new(),
-    };
+    let tracks = played.tracks(&lock(&library.workspace), &view, &songs)?;
     // The marks are a nicety. A failed refresh leaves them out.
     let firsts = refresh(&mut lock(&library.workspace), &songs)
         .and_then(|workspace| workspace.first_performances(item));

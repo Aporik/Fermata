@@ -3,6 +3,7 @@ use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::path::Path;
 
+use super::record::{bounds, within_minute};
 use super::sound::Sound;
 use super::{Audio, Evidence, Row, RowId, Source, Summary, digest};
 use crate::archive::music::Timebase;
@@ -11,18 +12,25 @@ use crate::archive::{
     TranscriptSpan, VersionId, read_record, round_millis,
 };
 use crate::music::remote_version;
+use crate::music::tracks::Track;
 use crate::transcripts::{self, Pick, captions};
 
-/// The most rows a generated claim may cite.
-pub const MAX_ROWS: usize = 4;
+/// Placed original rows, including whole quotes that cannot enter generation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Timeline {
+    pub snapshot: Snapshot,
+    pub outside: Vec<Row>,
+}
 
-/// One transcript source's rows, split into passages a claim may cite.
+/// Frozen generation input. Each passage is one talk segment before prompt budgeting.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Snapshot {
     pub item: ItemId,
     pub input: VersionId,
     pub source: Source,
     pub passages: Vec<Passage>,
+    pub songs: Vec<Range<f64>>,
+    pub skipped: Vec<TranscriptSpan>,
 }
 
 /// Consecutive rows that one saved version plays without a break.
@@ -33,31 +41,34 @@ pub struct Passage {
 }
 
 impl Passage {
-    /// Copies a claim's rows from a zero-based, half-open range, never from model text. `None`
-    /// when empty, past the passage or over [`MAX_ROWS`].
+    pub fn bounds(&self) -> Option<(f64, f64)> {
+        bounds(&self.rows)
+    }
+
+    /// Copy a consecutive range, including pauses, from the snapshot alone.
     pub fn evidence(&self, range: Range<usize>) -> Option<Evidence> {
-        let rows = self.rows.get(range)?;
-        if rows.len() > MAX_ROWS {
-            return None;
-        }
-        Evidence::new(self.version, rows.to_vec())
+        Evidence::new(self.version, self.rows.get(range)?.to_vec())
     }
 }
 
 impl Snapshot {
-    /// Whether the run read this content from the same input, and cites only rows that follow
-    /// each other in one passage.
-    pub(super) fn matches(&self, record: &Summary) -> bool {
-        self.input == record.input
+    pub(super) fn matches(&self, record: &Summary, frozen: &Self) -> bool {
+        self.item == frozen.item
+            && self.input == frozen.input
+            && self.input == record.input
+            && frozen.source == record.source
             && self.source.same_content(&record.source)
-            && record.claims.iter().all(|claim| {
-                let evidence = &claim.evidence;
-                !evidence.rows.is_empty()
-                    && self.passages.iter().any(|passage| {
-                        evidence.version == passage.version
-                            && (passage.rows)
-                                .windows(evidence.rows.len())
-                                .any(|rows| rows == evidence.rows)
+            && self.songs == frozen.songs
+            && self.skipped == frozen.skipped
+            && self.passages == frozen.passages
+            && self.passages.len() == record.segments.len()
+            && self.passages.iter().zip(&record.segments).all(|(p, s)| {
+                p.bounds() == Some((s.start, s.end))
+                    && s.sentences.iter().all(|sentence| {
+                        let e = &sentence.evidence;
+                        e.version == p.version
+                            && !e.rows.is_empty()
+                            && p.rows.windows(e.rows.len()).any(|rows| rows == e.rows)
                     })
             })
     }
@@ -87,48 +98,73 @@ pub(super) fn current(dir: &Path, item: &Item, source: &Source) -> bool {
     matches!(read(dir, item, &source.name()), Ok(Some(now)) if now.source.same_content(source))
 }
 
-/// The source the item's `스크립트` tab shows.
-pub(super) fn shown(dir: &Path, item: &Item, audio: &[Audio]) -> Result<Option<Snapshot>> {
-    let (fermata, choice) = generated(dir, item)?;
-    let has_rows = |file: &str| caption(dir, item, file).is_some_and(|read| !read.rows.is_empty());
-    let read = match transcripts::shown_source(
+pub(super) fn original(
+    dir: &Path,
+    item: &Item,
+    audio: &[Audio],
+    tracks: &[Track],
+) -> Result<Option<Timeline>> {
+    let visible = |r: &Read| r.rows.iter().any(Option::is_some);
+    let selected = transcripts::original::select(
         item,
-        choice.as_ref(),
-        !fermata.rows.is_empty(),
-        has_rows,
-    ) {
-        None => None,
-        Some(TranscriptSource::Generated) => Some(fermata),
-        Some(TranscriptSource::Caption(file)) => caption(dir, item, &file),
-    };
-    Ok(read.and_then(|read| snapshot(dir, item, audio, read)))
+        &|a| fs::read(dir.join(&a.file)).ok(),
+        |a| caption(dir, item, &a.file).filter(visible),
+        || -> Result<_> {
+            let r = generated(dir, item)?;
+            Ok((r.input.is_some() || visible(&r)).then_some(r))
+        },
+    )?;
+    Ok(selected.and_then(|read| timeline(dir, item, audio, tracks, read)))
 }
 
-/// The named source, whether or not the item shows it.
+/// Recheck the named source even when the reader changed its choice.
 pub(super) fn of(
     dir: &Path,
     item: &Item,
     name: &TranscriptSource,
     audio: &[Audio],
+    tracks: &[Track],
 ) -> Result<Option<Snapshot>> {
-    Ok(read(dir, item, name)?.and_then(|read| snapshot(dir, item, audio, read)))
+    Ok(read(dir, item, name)?
+        .and_then(|read| timeline(dir, item, audio, tracks, read))
+        .map(|t| t.snapshot))
 }
 
-fn snapshot(dir: &Path, item: &Item, audio: &[Audio], read: Read) -> Option<Snapshot> {
+fn timeline(
+    dir: &Path,
+    item: &Item,
+    audio: &[Audio],
+    tracks: &[Track],
+    mut read: Read,
+) -> Option<Timeline> {
     let input = item.representative()?.id;
     let source = read.source.clone();
-    let passages = split(item, &Sound::new(dir, item, audio), read);
-    (!passages.is_empty()).then(|| Snapshot {
-        item: item.id(),
-        input,
-        source,
-        passages,
+    let songs = crate::music::tracks::barriers(tracks);
+    // A publisher track may include singing the transcription skipped. Keep these
+    // barriers even after the disposable audio analysis is gone.
+    if matches!(source, Source::Caption { .. })
+        && let Ok(Some((_, run))) = read_record::<GeneratedTranscript>(dir, item.id())
+    {
+        read.skipped = run.skipped;
+    }
+    let skipped = read.skipped.clone();
+    let (passages, outside) = split(item, &Sound::new(dir, item, audio), read, &songs);
+    Some(Timeline {
+        snapshot: Snapshot {
+            item: item.id(),
+            input,
+            source,
+            passages,
+            songs,
+            skipped,
+        },
+        outside,
     })
 }
 
 fn read(dir: &Path, item: &Item, name: &TranscriptSource) -> Result<Option<Read>> {
     match name {
-        TranscriptSource::Generated => Ok(Some(generated(dir, item)?.0)),
+        TranscriptSource::Generated => Ok(Some(generated(dir, item)?)),
         TranscriptSource::Caption(file) => Ok(caption(dir, item, file)),
     }
 }
@@ -137,7 +173,7 @@ fn read(dir: &Path, item: &Item, name: &TranscriptSource) -> Result<Option<Read>
     clippy::cast_possible_truncation,
     reason = "transcript times are whole milliseconds far below i64's range"
 )]
-fn whole_millis(seconds: f64) -> i64 {
+pub(super) fn whole_millis(seconds: f64) -> i64 {
     (seconds * 1000.0).round() as i64
 }
 
@@ -145,8 +181,8 @@ fn position(index: usize) -> NonZeroUsize {
     NonZeroUsize::MIN.saturating_add(index)
 }
 
-/// Fermata's transcript with the person's edits, and the person's choice of source.
-fn generated(dir: &Path, item: &Item) -> Result<(Read, Option<TranscriptSource>)> {
+/// Fermata's transcript with the person's edits.
+fn generated(dir: &Path, item: &Item) -> Result<Read> {
     let run = read_record::<GeneratedTranscript>(dir, item.id())?;
     let edits = read_record::<TranscriptEdits>(dir, item.id())?.map(|(_, record)| record);
     let segments = run
@@ -187,17 +223,13 @@ fn generated(dir: &Path, item: &Item) -> Result<(Read, Option<TranscriptSource>)
     }
     let input = run.as_ref().map(|(_, run)| run.input);
     let skipped = run.map_or_else(Vec::new, |(_, run)| run.skipped);
-    let choice = edits.and_then(|edits| edits.source);
-    Ok((
-        Read {
-            source,
-            rows,
-            skipped,
-            unplaced,
-            input,
-        },
-        choice,
-    ))
+    Ok(Read {
+        source,
+        rows,
+        skipped,
+        unplaced,
+        input,
+    })
 }
 
 /// A listed caption attachment Fermata reads. `None` when it is missing or unreadable.
@@ -360,7 +392,9 @@ fn follows(
 /// Joins neighbouring rows into passages where nothing can fall between them: each row
 /// [`follows`] the one before, and the passage's version alone plays all of it. A change of
 /// version starts a passage, and a row in skipped singing is left out.
-fn split(item: &Item, sound: &Sound, read: Read) -> Vec<Passage> {
+fn split(item: &Item, sound: &Sound, read: Read, songs: &[Range<f64>]) -> (Vec<Passage>, Vec<Row>) {
+    let mut outside = Vec::new();
+    let singing = |start: f64, end: f64| songs.iter().any(|r| r.start < end && start < r.end);
     let skipped = barriers(item, &read.skipped);
     let all: Vec<Barrier> = (skipped.iter().copied())
         .chain(barriers(item, &read.unplaced))
@@ -370,18 +404,24 @@ fn split(item: &Item, sound: &Sound, read: Read) -> Vec<Passage> {
     // The last passage's last row, while the next row may join it.
     let mut last: Option<Shown> = None;
     for shown in read.rows {
-        let shown = shown.filter(|s| {
-            let own = (s.own.start(), s.own.end());
-            crosses(item, &skipped, s.own.version(), own, s.placed) != Some(true)
-        });
         let Some(shown) = shown else {
             last = None;
             continue;
         };
+        let own = (shown.own.start(), shown.own.end());
+        if !within_minute(shown.row.start, shown.row.end)
+            || singing(shown.placed.0, shown.placed.1)
+            || crosses(item, &skipped, shown.own.version(), own, shown.placed) == Some(true)
+        {
+            outside.push(shown.row);
+            last = None;
+            continue;
+        }
         let hull = (passages.last()).map(|(_, hull)| (hull.0, hull.1.max(shown.placed.1)));
         let joins = (last.as_ref().zip(passages.last()).zip(hull)).is_some_and(
             |((previous, (passage, _)), hull)| {
                 follows(item, read.input, &all, previous, &shown)
+                    && !singing(hull.0, hull.1)
                     && sound.sole(hull.0, hull.1) == Some(passage.version)
             },
         );
@@ -396,11 +436,16 @@ fn split(item: &Item, sound: &Sound, read: Read) -> Vec<Passage> {
             };
             passages.push((passage, shown.placed));
         } else {
+            outside.push(shown.row);
             last = None;
             continue;
         }
         last = Some(shown);
     }
     passages.sort_by(|a, b| a.1.0.total_cmp(&b.1.0));
-    passages.into_iter().map(|(passage, _)| passage).collect()
+    let windows = passages
+        .into_iter()
+        .flat_map(|(p, _)| super::segment::windows(p))
+        .collect();
+    (windows, outside)
 }
