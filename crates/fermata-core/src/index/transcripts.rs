@@ -2,7 +2,7 @@
 //! the Archive last held them. Disposable: an item whose records' stamp differs is read again.
 //! Placement and hiding apply when the rows are read, since they follow the item's record.
 
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 
 use super::{BTreeMap, Catalog, Result, Transaction, Workspace, require_archive};
 use crate::archive::{
@@ -11,7 +11,12 @@ use crate::archive::{
 
 /// Added by schema 18.
 pub(super) const SCHEMA: &str = "
-    CREATE TABLE IF NOT EXISTS transcripts (item TEXT PRIMARY KEY, stamp TEXT NOT NULL, source TEXT) STRICT;
+    CREATE TABLE IF NOT EXISTS transcripts (
+        item TEXT PRIMARY KEY,
+        stamp TEXT NOT NULL,
+        generated INTEGER NOT NULL,
+        source TEXT
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS transcript_segments (
         item TEXT NOT NULL REFERENCES transcripts (item) ON DELETE CASCADE,
         position INTEGER NOT NULL,
@@ -24,27 +29,15 @@ pub(super) const SCHEMA: &str = "
     ) STRICT;
 ";
 
-/// An item's cached transcript: the generated segments in their order, then the person's.
+/// An item's cached transcript records.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CachedTranscript {
+    /// The person's choice.
     pub source: Option<TranscriptSource>,
-    pub generated: Vec<Segment>,
+    /// The segments of a successful run, in their order, or `None` without one.
+    pub generated: Option<Vec<Segment>>,
+    /// The person's segments.
     pub edits: Vec<EditSegment>,
-}
-
-impl From<&Transcript> for CachedTranscript {
-    fn from(transcript: &Transcript) -> Self {
-        let edits = transcript.edits.as_ref();
-        Self {
-            source: edits.and_then(|edits| edits.source.clone()),
-            generated: (transcript.generated.as_ref())
-                .map(|generated| generated.segments.clone())
-                .unwrap_or_default(),
-            edits: edits
-                .map(|edits| edits.segments.clone())
-                .unwrap_or_default(),
-        }
-    }
 }
 
 /// Drops the rows of items whose records changed or left the catalog since they were cached.
@@ -88,19 +81,26 @@ impl Workspace {
         let id = item.to_string();
         tx.execute("DELETE FROM transcripts WHERE item = ?1", [&id])?;
         if let Some((stamp, transcript)) = read {
-            let cached = CachedTranscript::from(transcript);
+            let edits = transcript.edits.as_ref();
+            let source = edits.and_then(|edits| edits.source.clone());
             tx.execute(
-                "INSERT INTO transcripts (item, stamp, source) VALUES (?1, ?2, ?3)",
-                params![id, stamp, cached.source.map(String::from)],
+                "INSERT INTO transcripts (item, stamp, generated, source) VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    id,
+                    stamp,
+                    transcript.generated.is_some(),
+                    source.map(String::from)
+                ],
             )?;
             let mut insert = tx.prepare_cached(
                 "INSERT INTO transcript_segments
                  (item, position, edit, version, start, finish, text)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             )?;
-            let generated =
-                (cached.generated.iter()).map(|segment| (None, segment.span(), &segment.text));
-            let edits = (cached.edits.iter()).map(|segment| {
+            let generated = (transcript.generated.iter())
+                .flat_map(|generated| &generated.segments)
+                .map(|segment| (None, segment.span(), &segment.text));
+            let edits = (edits.into_iter().flat_map(|edits| &edits.segments)).map(|segment| {
                 (
                     Some(segment.id().to_string()),
                     segment.span(),
@@ -126,21 +126,18 @@ impl Workspace {
     /// Archive held no readable transcript records for it.
     pub fn transcript(&self, item: ItemId) -> Result<Option<CachedTranscript>> {
         let id = item.to_string();
-        let source: Option<Option<String>> = self
+        let found: Option<(bool, Option<String>)> = self
             .db
-            .prepare_cached("SELECT source FROM transcripts WHERE item = ?1")?
-            .query_row([&id], |row| row.get(0))
-            .map(Some)
-            .or_else(|error| match error {
-                rusqlite::Error::QueryReturnedNoRows => Ok(None),
-                error => Err(error),
-            })?;
-        let Some(source) = source else {
+            .prepare_cached("SELECT generated, source FROM transcripts WHERE item = ?1")?
+            .query_row([&id], |row| Ok((row.get(0)?, row.get(1)?)))
+            .optional()?;
+        let Some((generated, source)) = found else {
             return Ok(None);
         };
         let mut cached = CachedTranscript {
             source: source.map(TranscriptSource::from),
-            ..CachedTranscript::default()
+            generated: generated.then(Vec::new),
+            edits: Vec::new(),
         };
         let mut statement = self.db.prepare_cached(
             "SELECT edit, version, start, finish, text FROM transcript_segments
@@ -158,7 +155,7 @@ impl Workspace {
                     let edit: TranscriptSegmentId = edit.parse()?;
                     cached.edits.push(EditSegment::with_id(edit, span, text));
                 }
-                None => cached.generated.push(Segment::new(span, text)),
+                None => (cached.generated.get_or_insert_default()).push(Segment::new(span, text)),
             }
         }
         Ok(Some(cached))

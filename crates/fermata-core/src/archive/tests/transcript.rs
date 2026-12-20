@@ -109,9 +109,14 @@ impl Broadcast {
     /// The shown lines from the Workspace's cache, with times on the item's clock.
     fn shown(&self, workspace: &Workspace, item: &Item) -> Vec<Shown> {
         let cached = workspace.transcript(self.item).unwrap().unwrap();
-        (transcripts::shown(item, &cached.generated, &cached.edits).into_iter())
-            .map(|line| (line.kind, line.placed(item, On::Item), line.text))
-            .collect()
+        (transcripts::shown(
+            item,
+            cached.generated.as_deref().unwrap_or_default(),
+            &cached.edits,
+        )
+        .into_iter())
+        .map(|line| (line.kind, line.placed(item, On::Item), line.text))
+        .collect()
     }
 
     /// Promotes the VOD, whose first second is the broadcast's 30th and which lacks the 300
@@ -142,10 +147,7 @@ impl Broadcast {
 fn assert_cached(b: &Broadcast, workspace: &Workspace) {
     let transcript = b.f.archive.read_transcript(b.item).unwrap();
     let cached = workspace.transcript(b.item).unwrap().unwrap();
-    let generated = transcript
-        .generated
-        .map(|run| run.segments)
-        .unwrap_or_default();
+    let generated = transcript.generated.map(|run| run.segments);
     let edits = transcript
         .edits
         .unwrap_or_else(|| TranscriptEdits::new(b.item));
@@ -244,7 +246,11 @@ fn both_records_save_scan_and_index_before_and_after_promotion() {
         ]
     );
     let cached = b.f.workspace.transcript(b.item).unwrap().unwrap();
-    let lines = transcripts::shown(&item, &cached.generated, &cached.edits);
+    let lines = transcripts::shown(
+        &item,
+        cached.generated.as_deref().unwrap_or_default(),
+        &cached.edits,
+    );
     assert_eq!(lines[1].placed(&item, On::Remote), Some((0.0, 2.0)));
     assert_eq!(lines[3].placed(&item, On::Remote), Some((1990.0, 1991.0)));
 
@@ -300,6 +306,34 @@ fn stale_edits_are_rejected_and_history_groups_edits_10_minutes_apart() {
     assert_eq!(fs::read(&path).unwrap(), bytes);
     assert_eq!(b.edits().revision(), 4);
 
+    for listed_first in [true, false] {
+        let mut draft = b.edits();
+        let stray = VersionId::generate();
+        let mut segments = [
+            EditSegment::new(TranscriptSpan::new(3.0, 4.0, Some(b.recording)), "listed"),
+            EditSegment::new(TranscriptSpan::new(5.0, 6.0, Some(stray)), "stray"),
+        ];
+        if !listed_first {
+            segments.reverse();
+        }
+        draft.segments.extend(segments);
+        assert!(matches!(b.save_edits(draft, 6000), Err(Error::UnknownVersion(id)) if id == stray));
+    }
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    assert_eq!(file_count(&history), 2);
+    for name in ["Transcript.json", "TRANSCRIPT-GENERATED.JSON"] {
+        assert!(!Attachment::is_valid_name(name));
+    }
+    let precise = r#"{"format": 1, "item": "ITEM", "revision": 1, "edited": "2025-01-01T00:00:00Z",
+        "segments": [{"id": "ID", "start": 1.0001, "end": 2.0, "text": ""}]}"#
+        .replace("ITEM", &b.item.to_string())
+        .replace("ID", &uuid::Uuid::new_v4().to_string());
+    assert!(matches!(
+        parse::<TranscriptEdits>(precise.as_bytes()),
+        Err(RecordError::Transcript)
+    ));
+    assert!(parse::<TranscriptEdits>(precise.replace("1.0001", "1.001").as_bytes()).is_ok());
+
     let mut draft = b.edits();
     let stray = VersionId::generate();
     draft.segments.push(EditSegment::new(
@@ -343,9 +377,29 @@ fn an_interrupted_write_keeps_the_generated_file() {
         assert_cached(&b, &b.f.workspace);
         assert_eq!(
             b.f.workspace.transcript(b.item).unwrap().unwrap().generated,
-            second.segments
+            Some(second.segments)
         );
     }
+
+    // A retry on the same Archive after the edit was published brings the index up to it.
+    let mut b = Broadcast::new();
+    let mut draft = b.edits();
+    draft
+        .segments
+        .push(EditSegment::new(TranscriptSpan::new(1.0, 2.0, None), "a"));
+    b.f.archive.interrupt = Some(Step::RecordPublished);
+    assert!(b.save_edits(draft, 0).is_err());
+    b.f.archive.interrupt = None;
+    indexed(b.save_edits(b.edits(), 1));
+    assert_eq!(b.edits().revision(), 1);
+    assert_cached(&b, &b.f.workspace);
+    let stamps = b.f.workspace.transcript_stamps().unwrap();
+    b.f.archive.reindex(&mut b.f.workspace).unwrap();
+    assert_eq!(b.f.workspace.transcript_stamps().unwrap(), stamps);
+    assert_eq!(
+        b.f.workspace.transcript(b.item).unwrap().unwrap().generated,
+        None
+    );
 }
 
 #[test]
@@ -452,7 +506,12 @@ fn a_copied_archive_reads_every_transcript_offline_without_the_model() {
     );
     let cached = workspace.transcript(b.item).unwrap().unwrap();
     assert_eq!(cached.source, None);
-    let lines = transcripts::shown(&item, &cached.generated, &cached.edits);
+    assert_eq!(cached.generated.as_ref().map(Vec::len), Some(4));
+    let lines = transcripts::shown(
+        &item,
+        cached.generated.as_deref().unwrap_or_default(),
+        &cached.edits,
+    );
     assert_eq!(
         lines[3].start.clock,
         crate::archive::music::Timebase::Version(b.recording)

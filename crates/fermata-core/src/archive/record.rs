@@ -546,6 +546,8 @@ impl Attachment {
             super::UserWork::FILE,
             super::music::Setlist::FILE,
             super::music::SetlistSources::FILE,
+            super::GeneratedTranscript::FILE,
+            super::TranscriptEdits::FILE,
             "history",
         ];
         !name.is_empty()

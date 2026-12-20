@@ -80,8 +80,10 @@ impl TranscriptSpan {
         self.version
     }
 
+    /// Times in whole milliseconds, at least 0, with the start first.
     fn valid(&self) -> bool {
-        self.start.is_finite() && self.end.is_finite() && 0.0 <= self.start && self.start < self.end
+        let whole = |seconds: f64| seconds.is_finite() && millis(seconds) == seconds;
+        whole(self.start) && whole(self.end) && 0.0 <= self.start && self.start < self.end
     }
 }
 
@@ -509,15 +511,16 @@ impl Archive {
             return Err(Error::Changed(path));
         }
         if draft.same_edits(before) {
-            return Ok(self.index(workspace, |_, _| Ok(())));
+            // A retry after an interrupted save still brings the catalog and index up to it.
+            return Ok(self.saved_transcript(id, &dir, workspace));
         }
         let kept: BTreeSet<_> = (before.segments.iter())
             .map(|segment| (segment.id, segment.version))
             .collect();
         if let Some(version) = (draft.segments.iter())
             .filter(|segment| !kept.contains(&(segment.id, segment.version)))
-            .find_map(|segment| segment.version)
-            .filter(|&version| !item.versions().iter().any(|v| v.id == version))
+            .filter_map(|segment| segment.version)
+            .find(|&version| !item.versions().iter().any(|v| v.id == version))
         {
             return Err(Error::UnknownVersion(version));
         }

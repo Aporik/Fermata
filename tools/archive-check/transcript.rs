@@ -100,7 +100,7 @@ pub(super) fn check() -> Result {
                 if generated.segments[0].text != text(committed && op == "generated")
                     || edits.segments[0].text != text(edited)
                     || edits.revision() != if edited { 2 } else { 1 }
-                    || cached.generated != generated.segments
+                    || cached.generated.as_ref() != Some(&generated.segments)
                     || cached.edits != edits.segments
                 {
                     return Err(format!("{op} at {step:?} left a mixed transcript").into());

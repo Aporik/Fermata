@@ -92,24 +92,33 @@ pub fn captions(item: &Item, cues: impl IntoIterator<Item = (f64, f64, String)>)
     sorted(item, lines.collect())
 }
 
-/// The clock caption times count on.
+/// The clock caption times count on. An item without saved media has no clock but the online
+/// video's own seconds.
 pub fn caption_clock(item: &Item) -> Timebase {
-    if item.downloads().is_empty() && remote_version(item).is_none() {
+    let saved = !item.versions().is_empty() || !item.trash().is_empty();
+    if saved && item.downloads().is_empty() && remote_version(item).is_none() {
         Timebase::Item
     } else {
         Timebase::RemoteVod
     }
 }
 
+/// Compares in half milliseconds, which hold every middle of millisecond times exactly.
 fn covers(item: &Item, edit: TranscriptSpan, segment: TranscriptSpan) -> bool {
-    let middle = f64::midpoint(segment.start(), segment.end());
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "times are far below i64's range"
+    )]
+    let halves = |seconds: f64| (seconds * 2000.0).round() as i64;
     if edit.version() == segment.version() {
-        return edit.start() <= middle && middle < edit.end();
+        let middle = halves(segment.start()) / 2 + halves(segment.end()) / 2;
+        return halves(edit.start()) <= middle && middle < halves(edit.end());
     }
     let on_item = |seconds, version: Option<_>, end| {
         let clock = version.map_or(Timebase::Item, Timebase::Version);
-        place(item, SetlistTime { clock, seconds }, On::Item, end)
+        place(item, SetlistTime { clock, seconds }, On::Item, end).map(halves)
     };
+    let middle = f64::midpoint(segment.start(), segment.end());
     let placed = (
         on_item(edit.start(), edit.version(), false),
         on_item(edit.end(), edit.version(), true),
