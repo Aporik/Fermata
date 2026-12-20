@@ -81,7 +81,7 @@ Waits for P50 and P54. Owns new `src/player/summaries/` and citation navigation 
 Owns `crates/fermata-core/src/transcripts/`, `src/player/player.tsx`, `src/player/online/` and `src/player/transcripts/`. One fresh agent reviews.
 
 - [ ] Resolve **Captions** independently of the R7 reader choice. Test a translated publisher track before the spoken one, unknown language, a corrected transcript, hidden rows, automatic captions alone and a later transcription. Keep P47 downloads unchanged.
-- [ ] Add the CC popover and timed overlay, including fullscreen. Test seeking, gaps, overlapping cues, a cut VOD, playback on another version alone, the embed and the separate online window. Clear the old cue on a switch. Keep P48 reachable until P59. Ship `끄기 / 원문` first. R9 adds `한국어 / 원문+한국어`.
+- [ ] Add the CC popover and timed overlay, including fullscreen. Test seeking, gaps, overlapping cues, a cut VOD, playback on another version alone and the embed. Clear the old cue on a switch and disable CC when playback moves to the separate signed-in window. Keep P48 reachable until P59. Ship `끄기 / 원문` first. R9 adds `한국어 / 원문+한국어`.
 
 ## P57 · Talk segments and summary records
 
