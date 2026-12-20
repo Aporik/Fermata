@@ -1,4 +1,5 @@
 use super::*;
+use archive::summary::{Audio, Claim, Decoding, Device, Model, Runtime, Save, Summary};
 use archive::{
     EditSegment, GeneratedTranscript, Segment, SpeechModel, TranscriptEdits, TranscriptSpan,
 };
@@ -26,10 +27,50 @@ fn run(item: ItemId, input: VersionId, text: &str) -> GeneratedTranscript {
     run
 }
 
+fn summary(a: &mut Archive, item: ItemId, version: VersionId, prompt: u32, mode: Save) -> Result {
+    let audio = [Audio {
+        version,
+        length: 3.0,
+    }];
+    let snapshot = a.summary_snapshot(item, &audio)?.ok_or("missing rows")?;
+    let claim = Claim {
+        text: "방송을 시작한다.".into(),
+        evidence: snapshot.passages[0]
+            .evidence(0..1)
+            .ok_or("missing evidence")?,
+    };
+    let record = Summary::new(
+        &snapshot,
+        Model {
+            id: "synthetic".into(),
+            version: 1,
+            sha256: "a".repeat(64),
+        },
+        prompt,
+        Decoding {
+            temperature: 0.0,
+            top_k: 1,
+            top_p: 1.0,
+            seed: 1,
+            context_tokens: 1024,
+            claim_tokens: 128,
+            merge_tokens: 64,
+        },
+        Runtime {
+            tag: "test".into(),
+            device: Device::Cpu,
+        },
+        Timestamp::UNIX_EPOCH,
+        vec![claim],
+    );
+    Ok(a.save_summary(&record, mode, &audio)?)
+}
+
 pub(super) fn save(a: &mut Archive, w: &mut Workspace, op: &str) -> Result {
     let (&item, entry) = a.catalog().items.iter().next().ok_or("missing item")?;
     let input = entry.record.versions()[0].id;
     match op {
+        "summary" => summary(a, item, input, 2, Save::Regenerate),
         "generated" => indexed(a.save_generated_transcript(&run(item, input, "second"), w)?),
         "edits" => {
             let mut draft = a.read_transcript(item)?.edits.ok_or("missing edits")?;
@@ -40,14 +81,15 @@ pub(super) fn save(a: &mut Archive, w: &mut Workspace, op: &str) -> Result {
     }
 }
 
-/// Kills a writer at each step of a generated transcript's replacement and of an edit that keeps
+/// Kills a writer at each step of a transcript or summary replacement and of an edit that keeps
 /// the replaced record, and checks that each file holds one complete record and that a retry
 /// finishes.
 pub(super) fn check() -> Result {
     let mut kills = 0;
-    for op in ["generated", "edits"] {
+    for op in ["generated", "edits", "summary"] {
         for &step in STEPS {
-            if op == "generated" && matches!(step, Step::RevisionWritten | Step::RevisionPublished)
+            if matches!(op, "generated" | "summary")
+                && matches!(step, Step::RevisionWritten | Step::RevisionPublished)
             {
                 continue;
             }
@@ -71,6 +113,9 @@ pub(super) fn check() -> Result {
                 "first",
             )];
             indexed(a.save_transcript_edits(draft, Timestamp::UNIX_EPOCH, &mut w)?)?;
+            if op == "summary" {
+                summary(&mut a, id, input, 1, Save::First)?;
+            }
             let dir = root.join(&a.catalog().items[&id].folder);
             let old = fs::read(dir.join("transcript.json"))?;
             drop((a, w));
@@ -92,6 +137,12 @@ pub(super) fn check() -> Result {
                     return Err(format!("{op} at {step:?}: {:?}", a.catalog().problems).into());
                 }
                 let transcript = a.read_transcript(id)?;
+                if op == "summary" {
+                    let read = a.read_summary(id, &[])?.ok_or("missing summary")?;
+                    if read.stale || read.record.prompt != if committed { 2 } else { 1 } {
+                        return Err(format!("summary at {step:?} left the wrong result").into());
+                    }
+                }
                 let generated = transcript.generated.ok_or("missing generated transcript")?;
                 let edits = transcript.edits.ok_or("missing edits")?;
                 let text = |done: bool| if done { "second" } else { "first" };
@@ -115,6 +166,6 @@ pub(super) fn check() -> Result {
             }
         }
     }
-    println!("transcripts: {kills} interrupted saves retried");
+    println!("transcripts and summaries: {kills} interrupted saves retried");
     Ok(())
 }

@@ -11,6 +11,7 @@ use crate::MediaKind;
 mod clock;
 
 use clock::ItemFormat;
+pub(crate) use clock::ROUNDING;
 pub use clock::{Clock, Placement};
 
 macro_rules! permanent_ids {
@@ -548,6 +549,7 @@ impl Attachment {
             super::music::SetlistSources::FILE,
             super::GeneratedTranscript::FILE,
             super::TranscriptEdits::FILE,
+            super::summary::Summary::FILE,
             "history",
         ];
         !name.is_empty()
@@ -609,14 +611,14 @@ pub struct Download {
     pub at: Timestamp,
 }
 
+/// Whether `value` is a SHA-256 digest in lowercase hex.
+pub(crate) fn is_sha256(value: &str) -> bool {
+    value.len() == 64 && (value.bytes()).all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 impl Download {
     fn is_valid(&self) -> bool {
-        !self.formats.is_empty()
-            && self.sha256.len() == 64
-            && self
-                .sha256
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        !self.formats.is_empty() && is_sha256(&self.sha256)
     }
 }
 
@@ -819,6 +821,8 @@ pub enum RecordError {
     Collection,
     #[error("a transcript time, span, segment, model or run time is invalid")]
     Transcript,
+    #[error("invalid summary: {0}")]
+    Summary(String),
 }
 
 /// A JSON file that holds a permanent ID.

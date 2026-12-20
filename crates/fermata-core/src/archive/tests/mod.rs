@@ -11,6 +11,7 @@ mod music;
 mod post_order;
 mod records;
 mod staging;
+mod summary;
 mod transcript;
 mod trash;
 mod user;

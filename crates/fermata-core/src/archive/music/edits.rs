@@ -4,7 +4,9 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::super::record::{FolderRecord, Format, ItemId, Record, RecordError, VersionId};
+use super::super::record::{
+    FolderRecord, Format, ItemId, Record, RecordError, VersionId, is_sha256,
+};
 use super::{AuthoredListId, AuthoredRowId, SetlistSources};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -291,13 +293,6 @@ impl FolderRecord for Setlist {
     const HISTORY: &str = "history/setlist";
 }
 
-fn valid_hash(hash: &str) -> bool {
-    hash.len() == 64
-        && hash
-            .bytes()
-            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-}
-
 impl Record for Setlist {
     type Id = ItemId;
 
@@ -325,7 +320,7 @@ impl Record for Setlist {
         }
         let mut lines = BTreeSet::new();
         for c in &self.corrections {
-            if !valid_hash(&c.snapshot)
+            if !is_sha256(&c.snapshot)
                 || c.line == 0
                 || !lines.insert((&c.snapshot, c.line))
                 || !c.start.is_none_or(SetlistTime::valid)
@@ -340,11 +335,10 @@ impl Record for Setlist {
         }
         let choice_valid = match &self.choice {
             None => true,
-            Some(Choice::Snapshot(hash)) => valid_hash(hash) && !self.deleted.contains(hash),
+            Some(Choice::Snapshot(hash)) => is_sha256(hash) && !self.deleted.contains(hash),
             Some(Choice::Authored(id)) => lists.contains(id),
         };
-        if self.revision == 0 || !choice_valid || !self.deleted.iter().all(|hash| valid_hash(hash))
-        {
+        if self.revision == 0 || !choice_valid || !self.deleted.iter().all(|hash| is_sha256(hash)) {
             return Err(RecordError::Setlist);
         }
         Ok(())

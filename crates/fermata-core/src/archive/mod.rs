@@ -19,6 +19,7 @@
 //! channels/<folder>/items/<folder>/transcript-generated.json
 //! channels/<folder>/items/<folder>/transcript.json
 //! channels/<folder>/items/<folder>/history/transcript/000001.json
+//! channels/<folder>/items/<folder>/summary-generated.json
 //! channels/<folder>/posts/<post-id>/post.json
 //! channels/<folder>/posts/<post-id>/history/000001.json
 //! playlists/<folder>/playlist.json
@@ -39,6 +40,7 @@ mod record;
 mod save_records;
 mod scan;
 mod staging;
+pub mod summary;
 #[cfg(test)]
 mod tests;
 mod transcript;
@@ -66,11 +68,11 @@ pub use record::{
     Span, Tab, TabOrder, TimeUnit, Trashed, Version, VersionId,
 };
 use record::{FolderRecord, Marker, parse, serialize};
-pub(crate) use record::{Record, upgrade_item};
+pub(crate) use record::{ROUNDING, Record, is_sha256, upgrade_item};
 pub use scan::{Catalog, ChannelEntry, ItemEntry, PlaylistEntry, PostEntry, Problem, ProblemKind};
 use staging::{Hold, Holds, STAGING};
 pub use staging::{Leftover, LeftoverKind};
-pub(crate) use transcript::Cached;
+pub(crate) use transcript::{Cached, round_millis};
 pub use transcript::{
     EditSegment, GeneratedTranscript, Segment, SpeechModel, Transcript, TranscriptEdits,
     TranscriptSource, TranscriptSpan,

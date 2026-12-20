@@ -27,8 +27,8 @@ Each item can have one `summary-generated.json` beside `item.json`. Reserve the 
 
 Owns `crates/fermata-core/src/archive/` and `src/index/` in that crate. Review with `thermos` and run `mise run check:archive`.
 
-- [ ] Save, scan and reopen the approved record. Test a name collision, a malformed record, a mismatched item, a source edit during a run, an interrupted replacement and a copied Archive without models.
-- [ ] Check stale detection after a correction, a hidden row, a rerun with the same row count and a replaced caption file. Promote a live recording and replace a non-live representative with a cut version. Check each citation against the original sound and a missing range.
+- [x] Save, scan and reopen the approved record. Test a name collision, a malformed record, a mismatched item, a source edit during a run, an interrupted replacement and a copied Archive without models.
+- [x] Check stale detection after a correction, a hidden row, a rerun with the same row count and a replaced caption file. Promote a live recording and replace a non-live representative with a cut version. Check each citation against the original sound and a missing range.
 
 ## P51 · Local runtime
 

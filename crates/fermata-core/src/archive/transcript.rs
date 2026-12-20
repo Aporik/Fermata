@@ -49,8 +49,8 @@ impl TranscriptSpan {
     /// Rounds both ends to milliseconds.
     pub fn new(start: f64, end: f64, version: Option<VersionId>) -> Self {
         Self {
-            start: millis(start),
-            end: millis(end),
+            start: round_millis(start),
+            end: round_millis(end),
             version,
         }
     }
@@ -83,12 +83,13 @@ impl TranscriptSpan {
 
     /// Times in whole milliseconds, at least 0, with the start first.
     fn valid(&self) -> bool {
-        let whole = |seconds: f64| seconds.is_finite() && millis(seconds) == seconds;
+        let whole = |seconds: f64| seconds.is_finite() && round_millis(seconds) == seconds;
         whole(self.start) && whole(self.end) && 0.0 <= self.start && self.start < self.end
     }
 }
 
-fn millis(seconds: f64) -> f64 {
+/// Rounds to whole milliseconds, as transcript times are kept.
+pub(crate) fn round_millis(seconds: f64) -> f64 {
     (seconds * 1000.0).round() / 1000.0
 }
 

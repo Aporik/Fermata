@@ -9,7 +9,7 @@
 //! - `user` kills a writer at each step of a `user.json` edit, with and without keeping the
 //!   replaced record, and of a collection's creation, edit, and deletion, and checks that one
 //!   complete record stays and that a retry finishes.
-//! - `records` checks posts, playlists, music and transcript records at every publication step.
+//! - `records` checks posts, playlists, music, transcripts and summaries at every publication step.
 //! - `place` kills a writer at each step of a redownload placed on its item's clock, and checks
 //!   that the item keeps its old record or holds the whole placement, and that a retry finishes.
 
