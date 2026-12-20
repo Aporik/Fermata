@@ -365,6 +365,18 @@ impl Evidence {
             self.rows.is_sorted_by(|a, b| a.start <= b.start),
             "sentence's rows are out of order",
         )?;
+        // Parsed cues have no hidden edits. A missing cue breaks a passage, while
+        // generated row numbers can skip segments covered by the person's edits.
+        if matches!(source, Source::Caption { .. }) {
+            ensure(
+                self.rows.windows(2).all(|rows| {
+                    matches!((rows[0].id,rows[1].id),
+                        (RowId::Cue(a),RowId::Cue(b)) if a.get().checked_add(1)==Some(b.get())
+                    )
+                }),
+                "nonconsecutive caption cues",
+            )?;
+        }
         for row in &self.rows {
             row.check()?;
             ensure(ids.insert(row.id), "sentence cites a row twice")?;
@@ -542,16 +554,18 @@ impl Summary {
                 !segment.heading.trim().is_empty() && !segment.sentences.is_empty(),
                 "needs a heading and sentences",
             )?;
+            let version = segment.sentences[0].evidence.version;
             for sentence in &segment.sentences {
                 ensure(!sentence.text.trim().is_empty(), "sentence has no text")?;
                 let evidence = &sentence.evidence;
                 evidence.check(&self.source)?;
+                ensure(evidence.version == version, "segment changes sound version")?;
                 ensure(
                     segment.start <= evidence.start && evidence.end <= segment.end,
                     "citation outside segment",
                 )?;
                 for row in &evidence.rows {
-                    let identity = (segment.id, evidence.version, row);
+                    let identity = (segment.id, row);
                     ensure(
                         cited
                             .insert(row.id, identity)

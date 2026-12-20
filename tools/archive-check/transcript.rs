@@ -38,11 +38,11 @@ fn summary(a: &mut Archive, item: ItemId, version: VersionId, prompt: u32, mode:
     let snapshot = a
         .summary_snapshot(item, &audio, &[])?
         .ok_or("missing rows")?;
-    let claim = Sentence {
+    let passage = &snapshot.passages[0];
+    let (start, end) = passage.bounds().ok_or("missing bounds")?;
+    let sentence = Sentence {
         text: "방송을 시작한다.".into(),
-        evidence: snapshot.passages[0]
-            .evidence(0..1)
-            .ok_or("missing evidence")?,
+        evidence: passage.evidence(0..1).ok_or("missing evidence")?,
     };
     let record = Summary::new(
         &snapshot,
@@ -52,15 +52,7 @@ fn summary(a: &mut Archive, item: ItemId, version: VersionId, prompt: u32, mode:
             sha256: "a".repeat(64),
         },
         prompt,
-        Decoding {
-            temperature: 0.0,
-            top_k: 1,
-            top_p: 1.0,
-            seed: 1,
-            context_tokens: 1024,
-            segment_tokens: 128,
-            overview_tokens: 64,
-        },
+        Decoding::default(),
         Runtime {
             tag: "test".into(),
             device: Device::Cpu,
@@ -74,10 +66,10 @@ fn summary(a: &mut Archive, item: ItemId, version: VersionId, prompt: u32, mode:
             }],
             segments: vec![Talk {
                 id: 1,
-                start: snapshot.passages[0].bounds().unwrap().0,
-                end: snapshot.passages[0].bounds().unwrap().1,
+                start,
+                end,
                 heading: "인사".into(),
-                sentences: vec![claim],
+                sentences: vec![sentence],
             }],
         },
     );
@@ -88,7 +80,7 @@ pub(super) fn save(a: &mut Archive, w: &mut Workspace, op: &str) -> Result {
     let (&item, entry) = a.catalog().items.iter().next().ok_or("missing item")?;
     let input = entry.record.versions()[0].id;
     match op {
-        "summary" => summary(a, item, input, 2, Save::Regenerate),
+        "summary" => summary(a, item, input, 4, Save::Regenerate),
         "generated" => indexed(a.save_generated_transcript(&run(item, input, "second"), w)?),
         "edits" => {
             let mut draft = a.read_transcript(item)?.edits.ok_or("missing edits")?;
@@ -132,7 +124,7 @@ pub(super) fn check() -> Result {
             )];
             indexed(a.save_transcript_edits(draft, Timestamp::UNIX_EPOCH, &mut w)?)?;
             if op == "summary" {
-                summary(&mut a, id, input, 1, Save::First)?;
+                summary(&mut a, id, input, 3, Save::First)?;
             }
             let dir = root.join(&a.catalog().items[&id].folder);
             let old = fs::read(dir.join("transcript.json"))?;
@@ -157,7 +149,7 @@ pub(super) fn check() -> Result {
                 let transcript = a.read_transcript(id)?;
                 if op == "summary" {
                     let read = a.read_summary(id, &[])?.ok_or("missing summary")?;
-                    if read.stale || read.record.prompt != if committed { 2 } else { 1 } {
+                    if read.stale || read.record.prompt != if committed { 4 } else { 3 } {
                         return Err(format!("summary at {step:?} left the wrong result").into());
                     }
                 }

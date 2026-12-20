@@ -192,6 +192,11 @@ fn overlapping_cues_use_latest_end_and_an_overlong_quote_stays_whole() {
         (12., 87., "長い話")
     );
     let mut record = summary(frozen);
+    let mut gap = record.clone();
+    let mut evidence = frozen.passages[0].evidence(0..2).unwrap();
+    evidence.rows[1].id = RowId::Cue(position(3));
+    gap.segments[0].sentences[0].evidence = evidence;
+    assert!(parse::<Summary>(&serialize(&gap)).is_err());
     record.segments[0].sentences.remove(0);
     show.save(&record, Save::First).unwrap();
     let mut cropped = record.clone();
@@ -257,7 +262,9 @@ fn nested_citations_and_topics_are_checked_on_scan_and_replacement() {
     let citation = &mut overlong.segments[0].sentences[0].evidence;
     citation.rows.push(p.rows[5].clone());
     citation.end = 60.001;
-    for bad in [duplicate, dangling, repeated, overlong] {
+    let mut mixed = record.clone();
+    mixed.segments[0].sentences[5].evidence.version = VersionId::generate();
+    for bad in [duplicate, dangling, repeated, overlong, mixed] {
         assert!(show.save(&bad, Save::Regenerate).is_err());
         assert_eq!(fs::read(&path).unwrap(), bytes);
         fs::write(&path, serialize(&bad)).unwrap();
@@ -295,4 +302,28 @@ fn publisher_captions_also_respect_skipped_singing_without_analysis() {
             .save_summary(&record, &frozen, Save::First, &show.audio, &[])
             .is_err()
     );
+}
+
+#[test]
+fn an_uncited_source_edit_during_generation_preserves_the_saved_record() {
+    let mut show = Show::new(false);
+    show.generate(&show.run("最初"));
+    let frozen = show.snapshot();
+    let mut record = summary(&frozen);
+    record.segments[0].sentences.remove(0);
+    show.f
+        .archive
+        .save_summary(&record, &frozen, Save::First, &show.audio, &[])
+        .unwrap();
+    show.generate(&show.run("変更"));
+    let mut next = record.clone();
+    next.overview[0] = "바뀌었다.".into();
+    assert!(matches!(
+        show.f
+            .archive
+            .save_summary(&next, &frozen, Save::Regenerate, &show.audio, &[]),
+        Err(Error::Changed(_))
+    ));
+    assert_eq!(show.read().record, record);
+    assert!(show.read().stale);
 }
