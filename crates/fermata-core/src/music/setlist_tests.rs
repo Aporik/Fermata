@@ -195,6 +195,34 @@ fn a_saved_vod_places_remote_times_on_the_item_clock() {
 }
 
 #[test]
+fn a_correction_can_restore_a_song_in_a_rewound_talk_list() {
+    let (_dir, db) = catalog();
+    let item = item(false);
+    let source = comment(
+        "list",
+        "SETLIST\n10:00 Sora / Kumo\n15:00 Two / Band\n20:00 Three / Band\n\n\
+         1:00 Greeting\n2:00 Sorairo\n3:00 Plans",
+    );
+    let sources = sources(&item, &[source]);
+    let bar = Bar::clock(On::Item);
+    let before = view(&item, Some(&sources), None, &db, &bar).unwrap();
+    let topic = &before.rows[1];
+    assert!(topic.non_song && topic.links.is_empty());
+    let edit = Edit::Change {
+        row: topic.key.clone(),
+        change: Change {
+            non_song: Some(false),
+            ..Change::default()
+        },
+    };
+    let corrected = apply(&item, Some(&sources), None, &db, edit, &bar).unwrap();
+    let after = view(&item, Some(&sources), Some(&corrected), &db, &bar).unwrap();
+    assert!(!after.rows[1].non_song);
+    assert_eq!(after.rows[1].songs[0].title, "Sorairo");
+    assert!(after.rows[0].non_song && after.rows[2].non_song);
+}
+
+#[test]
 fn corrections_override_lines_and_survive_a_changed_source() {
     let (_dir, db) = catalog();
     let item = item(false);
