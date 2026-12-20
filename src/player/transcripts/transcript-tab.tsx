@@ -59,7 +59,8 @@ export function TranscriptTab(props: {
   const [query, setQuery] = createSignal("");
   const [step, setStep] = createSignal(0);
   const [bar, setBar] = createSignal<HTMLElement>();
-  let scroller: HTMLElement | undefined;
+  /** Mounted while the tab is open. */
+  const [scroller, setScroller] = createSignal<HTMLElement>();
   let intentAt = 0;
   let previous: number | undefined;
 
@@ -92,22 +93,21 @@ export function TranscriptTab(props: {
   const shownStep = () => Math.min(step(), Math.max(foundKeys().length - 1, 0));
 
   function follow(on: boolean) {
+    // The scroll that follows is the tab's own.
+    if (on) intentAt = 0;
     setFollowing(on);
   }
 
-  function lineOf(key: string) {
-    return scroller?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`);
+  function reveal(key: string, list: HTMLElement | undefined) {
+    list?.querySelector(`[data-key="${CSS.escape(key)}"]`)?.scrollIntoView({ block: "center" });
   }
 
-  function reveal(key: string) {
-    lineOf(key)?.scrollIntoView({ block: "center" });
-  }
-
-  // Keeps the playing row in view, also when a rerun or an edit replaces the rows.
+  // Keeps the playing row in view, also when a rerun or an edit replaces the rows, or the tab
+  // opens again.
   createEffect(
-    () => ({ key: current(), on: following() && !typing(), rows: rows() }),
-    ({ key, on }) => {
-      if (on && key) reveal(key);
+    () => ({ key: current(), on: following() && !typing(), rows: rows(), list: scroller() }),
+    ({ key, on, list }) => {
+      if (on && key) reveal(key, list);
     },
   );
 
@@ -130,7 +130,8 @@ export function TranscriptTab(props: {
       const was = job()?.stage.state;
       setJob(mine);
       const now = mine?.stage.state;
-      if (was && running.has(was) && now === "done") void props.transcript.reload();
+      // Also a run that ended between two looks.
+      if (was !== "done" && now === "done") void props.transcript.reload();
       if (was && running.has(was) && now === "failed") toast.error("스크립트를 만들지 못했어요.");
     } catch {
       // The next look tries again.
@@ -148,6 +149,8 @@ export function TranscriptTab(props: {
     if (!jobs) return;
     try {
       await jobs.transcribe(props.item);
+      // An earlier run's result counts as new once this one ends.
+      setJob(undefined);
       await poll();
     } catch {
       toast.error("스크립트 생성을 시작하지 못했어요.");
@@ -168,7 +171,7 @@ export function TranscriptTab(props: {
     setStep(next);
     follow(false);
     const key = keys[next];
-    if (key) reveal(key);
+    if (key) reveal(key, scroller());
   }
 
   function search(value: string) {
@@ -190,7 +193,7 @@ export function TranscriptTab(props: {
   }
 
   function watchIntent(element: HTMLElement) {
-    scroller = element;
+    setScroller(element);
     const mark = () => (intentAt = Date.now());
     element.addEventListener("wheel", mark, { passive: true });
     element.addEventListener("touchmove", mark, { passive: true });
@@ -278,7 +281,7 @@ export function TranscriptTab(props: {
             onClick={() => {
               follow(true);
               const key = current();
-              if (key) reveal(key);
+              if (key) reveal(key, scroller());
             }}
           >
             현재 재생 위치로
@@ -448,8 +451,9 @@ function EditLine(props: {
 }) {
   const kind = () => props.row.kind;
   const label = () => `${formatClock(shownTime(props.row))} 문장`;
-  // Typing stays in the field, which a saved or reloaded row replaces.
-  const [draft, setDraft] = createSignal(() => props.row.text);
+  // Typing stays in the field until the saved text itself changes.
+  const saved = createMemo(() => props.row.text);
+  const [draft, setDraft] = createSignal(() => saved());
 
   function save(text: string) {
     const target = props.row.target;
@@ -457,9 +461,15 @@ function EditLine(props: {
     props.onEdit({ kind: "text", target, text });
   }
 
+  /** An action drops what was typed, which a later blur would otherwise save over it. */
+  function act(edit: Edit) {
+    setDraft(saved());
+    props.onEdit(edit);
+  }
+
   function restore() {
     const id = props.row.edit;
-    if (id) props.onEdit({ kind: "restore", id });
+    if (id) act({ kind: "restore", id });
   }
 
   return (
@@ -509,7 +519,8 @@ function EditLine(props: {
           onBlur={() => save(draft())}
         />
       </Show>
-      <div class={styles.actions}>
+      {/* Keeps the field focused, so a pending text edit does not race the button's own. */}
+      <div class={styles.actions} onMouseDown={(event) => event.preventDefault()}>
         <Show when={kind() === "edited"}>
           <IconButton icon="reset" label="원래대로" size="sm" onClick={restore} />
         </Show>
@@ -523,7 +534,7 @@ function EditLine(props: {
             size="sm"
             onClick={() => {
               const target = props.row.target;
-              if (target) props.onEdit({ kind: "text", target, text: "" });
+              if (target) act({ kind: "text", target, text: "" });
             }}
           />
         </Show>

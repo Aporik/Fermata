@@ -283,8 +283,10 @@ pub fn apply(
             text,
         } => {
             let span = TranscriptSpan::new(start, end, version);
+            // A row the person already changed is no longer the generated one the edit saw.
             let segment = (generated.iter())
                 .find(|segment| segment.span() == span)
+                .filter(|_| !(draft.segments.iter()).any(|edit| covers(item, edit.span(), span)))
                 .ok_or(TranscriptEditError::Changed)?;
             let text = text.trim();
             if text != segment.text.trim() {

@@ -59,14 +59,19 @@ export function createTranscript(options: {
     }
   }
 
+  let shown: { item: ItemId; on: Clock["on"] } | undefined;
   createEffect(
     () => ({ item: options.item(), clock: options.clock() }),
     ({ item, clock }) => {
       generation += 1;
-      latest = undefined;
-      setView(undefined);
-      setEditing(false);
-      picked = null;
+      // A length the online player reports later keeps the rows and the source picked.
+      if (shown?.item !== item || shown.on !== clock.on) {
+        shown = { item, on: clock.on };
+        latest = undefined;
+        setView(undefined);
+        setEditing(false);
+        picked = null;
+      }
       void load(item, clock);
     },
   );

@@ -202,6 +202,18 @@ fn edits_replace_hide_restore_and_add_rows_of_the_transcript_only() {
     assert!(same.unwrap().segments.is_empty());
 
     let transcript = saved(transcript, text(target(&view, 0), "A"), &item);
+    // The row the edit saw is the person's now, so a second edit made on it reloads.
+    let sources = super::view::sources(&item, &transcript, On::Item);
+    assert_eq!(
+        apply(
+            &item,
+            &transcript,
+            &sources,
+            text(target(&view, 0), ""),
+            &bar()
+        ),
+        Err(TranscriptEditError::Changed)
+    );
     let transcript = saved(transcript, text(target(&view, 1), ""), &item);
     let view = shown_view(&item, &transcript);
     assert_eq!(view.revision, 2);
