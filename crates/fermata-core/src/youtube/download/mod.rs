@@ -470,9 +470,15 @@ impl Downloader {
         let reset = || staged.clear_work();
         let Some((formats, missed)) =
             self.signed_in_if_needed(reset, account, cancel, report, |session, report| {
-                self.download(
+                let Some((formats, missed)) = self.download(
                     yt_dlp, &url, quality, live, &staged, session, cancel, report,
-                )
+                )?
+                else {
+                    return Ok(None);
+                };
+                let missed =
+                    self.automatic(yt_dlp, &staged, account, session, missed, cancel, report)?;
+                Ok(missed.map(|missed| (formats, missed)))
             })?
         else {
             return Ok(Media::Cancelled);
@@ -561,15 +567,26 @@ impl Downloader {
         let mut staged = Staged::new(media, &self.temp)?;
         let url = self.url(video);
         let reset = || staged.clear_work();
-        let Some(fetched) =
+        let Some(missed) =
             self.signed_in_if_needed(reset, account, cancel, report, |session, report| {
-                let fetch = Fetch::Attachments;
-                self.attempt(
+                let Some(fetched) = self.attempt(
                     yt_dlp,
                     &url,
-                    fetch,
+                    Fetch::Attachments,
                     (&staged.work, &staged.temp),
                     session,
+                    cancel,
+                    report,
+                )?
+                else {
+                    return Ok(None);
+                };
+                self.automatic(
+                    yt_dlp,
+                    &staged,
+                    account,
+                    session,
+                    fetched.missed,
                     cancel,
                     report,
                 )
@@ -577,6 +594,13 @@ impl Downloader {
         else {
             return Ok(false);
         };
+        // Only the automatic captions' run reads this info.json, which still holds signed URLs.
+        let info = staged.work.join(INFO);
+        if let Err(error) = fs::remove_file(&info)
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            return Err(io_error(&info)(error));
+        }
         report(&Status::Processing);
         stage_sidecars(archive, id, &mut staged, cancel)?;
         if cancel.is_cancelled() {
@@ -588,7 +612,7 @@ impl Downloader {
                 .update_item(id, None, &staged.attachments, &mut lock(workspace), |_| {})
                 .map_err(DownloadError::Archive)?;
         }
-        match fetched.missed {
+        match missed {
             Some(missed) => Err(DownloadError::MissingAttachments(missed)),
             None => Ok(true),
         }
@@ -835,6 +859,54 @@ impl Downloader {
         Ok(Some((formats.ok_or(DownloadError::NoMedia)?, missed)))
     }
 
+    /// Saves the original-language automatic captions in a yt-dlp run of their own, from the
+    /// signed caption URLs in this save's info.json before it is scrubbed. The run asks for no
+    /// publisher captions, so a publisher track of the same language never takes the track's
+    /// place. After the first run was limited, no further request goes out. A failed run keeps the
+    /// first run's files. Returns what [`Status::Done`] reports as missed, the first run's
+    /// `missed` before this run's, or `None` when cancelled.
+    #[expect(clippy::too_many_arguments, reason = "one save's context")]
+    fn automatic(
+        &self,
+        yt_dlp: &Path,
+        staged: &Staged,
+        account: &dyn Account,
+        session: Option<&Session>,
+        missed: Option<String>,
+        cancel: &Cancel,
+        report: &mut impl FnMut(&Status),
+    ) -> Result<Option<Option<String>>, DownloadError> {
+        if missed.as_deref().is_some_and(|message| {
+            matches!(
+                ytdlp::classify(message),
+                Failure::RateLimited | Failure::BotCheck
+            )
+        }) {
+            return Ok(Some(missed));
+        }
+        let Some(track) = fs::read(staged.work.join(INFO))
+            .ok()
+            .and_then(|info| info::original(&info))
+        else {
+            return Ok(Some(missed));
+        };
+        if session.is_some()
+            && let Some(until) = lock(account.backoff()).until(Timestamp::now())
+        {
+            return Ok(Some(
+                missed.or_else(|| Some(DownloadError::HeldBack(until).to_string())),
+            ));
+        }
+        let fetch = Fetch::Automatic(&track);
+        let work = (staged.work.as_path(), staged.temp.as_path());
+        match self.attempt(yt_dlp, "", fetch, work, session, cancel, report) {
+            Ok(None) => Ok(None),
+            Ok(Some(fetched)) => Ok(Some(missed.or(fetched.missed))),
+            Err(DownloadError::YtDlp { message, .. }) => Ok(Some(missed.or(Some(message)))),
+            Err(error) => Ok(Some(missed.or_else(|| Some(error.to_string())))),
+        }
+    }
+
     fn url(&self, video: &str) -> String {
         let url = format!("https://www.youtube.com/watch?v={video}");
         #[cfg(test)]
@@ -888,7 +960,7 @@ impl Downloader {
         &self,
         yt_dlp: &Path,
         url: &str,
-        fetch: Fetch,
+        fetch: Fetch<'_>,
         (work, temp): (&Path, &Path),
         session: Option<&Session>,
         cancel: &Cancel,
@@ -915,7 +987,7 @@ impl Downloader {
         &self,
         yt_dlp: &Path,
         url: &str,
-        fetch: Fetch,
+        fetch: Fetch<'_>,
         (work, temp): (&Path, &Path),
         account: Option<ytdlp::SignedIn<'_>>,
         cancel: &Cancel,
@@ -1080,9 +1152,16 @@ fn stage_sidecars(
     for entry in fs::read_dir(&work).map_err(io_error(&work))? {
         let entry = entry.map_err(io_error(&work))?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        let Some((_, kind)) = sidecar::sidecar_stems(&name)
+        let Some(kind) = sidecar::sidecar_stems(&name)
             .into_iter()
-            .find(|(stem, _)| stem == STEM)
+            .find_map(|(stem, kind)| match (stem.as_str(), kind) {
+                (STEM, kind) => Some(kind),
+                // `automatic.<lang>-orig.<ext>`, kept under the spoken language.
+                (ytdlp::AUTOMATIC, AttachmentKind::Subtitles(Some(tag))) => tag
+                    .strip_suffix("-orig")
+                    .map(|lang| AttachmentKind::AutomaticCaptions(lang.to_owned())),
+                _ => None,
+            })
         else {
             continue;
         };

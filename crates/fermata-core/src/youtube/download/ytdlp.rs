@@ -21,6 +21,8 @@ use crate::timestamps;
 
 /// The media file's name in the working folder, before its extension.
 pub(super) const STEM: &str = "media";
+/// The automatic captions' name in the working folder, before the track's key and extension.
+pub(super) const AUTOMATIC: &str = "automatic";
 
 /// How much of stderr a failure is classified from.
 const KEPT_ERRORS: usize = 256 * 1024;
@@ -48,9 +50,9 @@ const POST_LIVE: [&str; 4] = [
     "--abort-on-unavailable-fragments",
 ];
 
-/// What one run of yt-dlp saves besides captions and the thumbnail.
+/// What one run of yt-dlp saves.
 #[derive(Clone, Copy, Debug)]
-pub(super) enum Fetch {
+pub(super) enum Fetch<'a> {
     /// The media at `quality` and info.json. Without `hls`, formats that come over HLS are
     /// left out.
     Media {
@@ -59,8 +61,10 @@ pub(super) enum Fetch {
         /// A live item's later version. The post-live replay replaces the not-ready filter.
         live: Option<Stage>,
     },
-    /// Nothing else.
+    /// Publisher captions, the thumbnail, and an info.json that only [`Fetch::Automatic`] reads.
     Attachments,
+    /// The automatic captions track with this yt-dlp key, from the info.json in `work`.
+    Automatic(&'a str),
     Analysis,
 }
 
@@ -133,7 +137,7 @@ impl Programs {
         &self,
         yt_dlp: &Path,
         url: &str,
-        fetch: Fetch,
+        fetch: Fetch<'_>,
         work: &Path,
         temp: &Path,
         account: Option<SignedIn<'_>>,
@@ -179,12 +183,18 @@ impl Programs {
             .args(["--progress-template", PROGRESS])
             .args(["--progress-template", POSTPROCESS]);
         match fetch {
+            // Reads the save's info.json and asks YouTube for nothing but the captions.
+            Fetch::Automatic(_) => {}
             Fetch::Media {
                 live: Some(Stage::PostLive),
                 ..
-            } => command.args(POST_LIVE),
-            _ => command.args(["--match-filters", NOT_READY]),
-        };
+            } => {
+                command.args(POST_LIVE);
+            }
+            _ => {
+                command.args(["--match-filters", NOT_READY]);
+            }
+        }
         match fetch {
             Fetch::Media { quality, hls, .. } => {
                 let container = quality.kind().extension();
@@ -213,30 +223,37 @@ impl Programs {
                 ]);
             }
             Fetch::Attachments => {
-                command.arg("--skip-download");
+                command.args(["--skip-download", "--write-info-json"]);
+            }
+            Fetch::Automatic(track) => {
+                command
+                    .args(["--skip-download", "--write-auto-subs", "--sub-langs", track])
+                    .arg("--load-info-json")
+                    .arg(work.join(super::INFO));
             }
         }
+        let stem = match fetch {
+            Fetch::Automatic(_) => AUTOMATIC,
+            _ => STEM,
+        };
         command
             .arg("--paths")
             .arg(work)
-            .args(["--output", &format!("{STEM}.%(ext)s")]);
-        if !matches!(fetch, Fetch::Analysis) {
+            .args(["--output", &format!("{stem}.%(ext)s")]);
+        if matches!(fetch, Fetch::Media { .. } | Fetch::Attachments) {
             command
                 .arg("--write-thumbnail")
-                // Publisher captions. Automatic captions need `--write-auto-subs`. `live_chat` is
-                // Top chat, so Fermata fetches the full replay itself.
-                .args([
-                    "--write-subs",
-                    "--sub-langs",
-                    "all,-live_chat",
-                    "--sub-format",
-                    "srv3/best",
-                ])
-                .args(["--sleep-subtitles", "3"]);
+                // Publisher captions only. `live_chat` is Top chat, so Fermata fetches the full
+                // replay itself.
+                .args(["--write-subs", "--sub-langs", "all,-live_chat"]);
+        }
+        if !matches!(fetch, Fetch::Analysis) {
+            command.args(["--sub-format", "srv3/best", "--sleep-subtitles", "3"]);
+        }
+        if !matches!(fetch, Fetch::Automatic(_)) {
+            command.arg("--").arg(url);
         }
         command
-            .arg("--")
-            .arg(url)
             .current_dir(work)
             .env("TEMP", temp)
             .env("TMP", temp)

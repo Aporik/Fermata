@@ -520,10 +520,10 @@ fn a_copied_archive_reads_every_transcript_offline_without_the_model() {
 
     // Captions count the VOD's own seconds, which its map moves past the cut.
     let cues = [
-        (100.0, 102.0, "字幕".to_owned()),
-        (1500.0, 1501.0, "後半".to_owned()),
+        transcripts::tests::cue(100.0, 102.0, "字幕"),
+        transcripts::tests::cue(1500.0, 1501.0, "後半"),
     ];
-    let captions = transcripts::captions(&item, cues);
+    let captions = transcripts::captions::rows(&item, cues);
     let placed: Vec<_> = (captions.iter())
         .map(|line| line.placed(&item, On::Item))
         .collect();

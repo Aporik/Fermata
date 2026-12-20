@@ -107,6 +107,7 @@ impl Names {
             AttachmentKind::Thumbnail => "thumbnail".to_owned(),
             AttachmentKind::Subtitles(Some(language)) => format!("subtitles.{language}"),
             AttachmentKind::Subtitles(None) => "subtitles".to_owned(),
+            AttachmentKind::AutomaticCaptions(language) => format!("automatic_captions.{language}"),
         };
         self.next_named(&base, extension)
     }
@@ -130,7 +131,9 @@ pub(crate) fn extension(sidecar: &Sidecar) -> String {
         AttachmentKind::Info | AttachmentKind::LiveChat => "json".to_owned(),
         AttachmentKind::Annotations => "xml".to_owned(),
         AttachmentKind::Description => "txt".to_owned(),
-        AttachmentKind::Thumbnail | AttachmentKind::Subtitles(_) => sidecar
+        AttachmentKind::Thumbnail
+        | AttachmentKind::Subtitles(_)
+        | AttachmentKind::AutomaticCaptions(_) => sidecar
             .path
             .extension()
             .map_or_else(String::new, |e| e.to_string_lossy().to_lowercase()),

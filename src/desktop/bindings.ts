@@ -377,7 +377,9 @@ export type AttachmentKind =
 /**  A provider's metadata as yt-dlp wrote it, kept unchanged. */
 "info" | "description" | "thumbnail" | 
 /**  Subtitles or lyrics, with the language from the file name when it had one. */
-{ subtitles: string | null } | 
+({ subtitles: string | null }) & { automatic_captions?: never } | 
+/**  YouTube's automatic captions in the original language. */
+({ automatic_captions: string }) & { subtitles?: never } | 
 /**  One served chat action per line, as yt-dlp writes `live_chat.json`. */
 "live_chat" | "annotations";
 
