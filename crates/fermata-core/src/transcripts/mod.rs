@@ -1,8 +1,9 @@
 //! What a transcript shows, read without the model: Fermata's segments with the person's edits
 //! applied, and caption rows. Times place as setlist rows do.
 
+pub mod captions;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::cmp::Ordering;
 
@@ -70,26 +71,6 @@ pub fn shown(item: &Item, generated: &[Segment], edits: &[EditSegment]) -> Vec<L
         .filter(|edit| !edit.text.trim().is_empty())
         .map(|edit| Line::new(LineKind::Edited(edit.id()), edit.span(), &edit.text));
     sorted(item, visible.chain(added).collect())
-}
-
-/// Caption rows from cues `(start, end, text)` in their file's seconds. Those count the online
-/// video's own seconds and place through R6's remote VOD rule, except on an item Fermata never
-/// downloaded, where they count the item's clock.
-pub fn captions(item: &Item, cues: impl IntoIterator<Item = (f64, f64, String)>) -> Vec<Line> {
-    let clock = caption_clock(item);
-    let lines = cues.into_iter().map(|(start, end, text)| Line {
-        kind: LineKind::Caption,
-        start: SetlistTime {
-            clock,
-            seconds: start,
-        },
-        end: SetlistTime {
-            clock,
-            seconds: end,
-        },
-        text,
-    });
-    sorted(item, lines.collect())
 }
 
 /// The clock caption times count on. An item without saved media has no clock but the online

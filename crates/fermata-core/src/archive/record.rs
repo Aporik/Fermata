@@ -575,6 +575,8 @@ pub enum AttachmentKind {
     Thumbnail,
     /// Subtitles or lyrics, with the language from the file name when it had one.
     Subtitles(Option<String>),
+    /// YouTube's automatic captions in the original language.
+    AutomaticCaptions(String),
     /// One served chat action per line, as yt-dlp writes `live_chat.json`.
     LiveChat,
     Annotations,

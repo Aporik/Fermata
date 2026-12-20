@@ -1,6 +1,7 @@
 use serde_json::json;
 use uuid::Uuid;
 
+use super::captions::Cue;
 use super::*;
 use crate::archive::{ItemId, VersionId};
 
@@ -30,6 +31,14 @@ fn redownloaded() -> (Item, VersionId) {
     }))
     .unwrap();
     (item, later.parse().unwrap())
+}
+
+pub(crate) fn cue(start: f64, end: f64, text: &str) -> Cue {
+    Cue {
+        start,
+        end,
+        text: text.to_owned(),
+    }
 }
 
 fn texts(lines: &[Line]) -> Vec<&str> {
@@ -101,18 +110,18 @@ fn captions_count_the_items_clock_where_nothing_was_downloaded() {
     }))
     .unwrap();
     assert_eq!(caption_clock(&item), Timebase::Item);
-    let lines = captions(&item, [(3.0, 4.0, "b".into()), (1.0, 2.0, "a".into())]);
+    let lines = captions::rows(&item, [cue(3.0, 4.0, "b"), cue(1.0, 2.0, "a")]);
     assert_eq!(texts(&lines), ["a", "b"]);
     assert_eq!(lines[0].placed(&item, On::Item), Some((1.0, 2.0)));
 
     // Without saved media, only the online video plays them.
     let online = crate::archive::Item::new("Online", None);
     assert_eq!(caption_clock(&online), Timebase::RemoteVod);
-    let lines = captions(&online, [(1.0, 2.0, "a".into())]);
+    let lines = captions::rows(&online, [cue(1.0, 2.0, "a")]);
     assert_eq!(lines[0].placed(&online, On::Remote), Some((1.0, 2.0)));
 
     let (item, _) = redownloaded();
     assert_eq!(caption_clock(&item), Timebase::RemoteVod);
-    let lines = captions(&item, [(20.0, 21.0, "c".into())]);
+    let lines = captions::rows(&item, [cue(20.0, 21.0, "c")]);
     assert_eq!(lines[0].placed(&item, On::Item), Some((25.0, 26.0)));
 }

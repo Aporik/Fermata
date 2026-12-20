@@ -85,7 +85,10 @@ impl<'a> Sidecars<'a> {
                     None => true,
                 }
             }
-            AttachmentKind::Info | AttachmentKind::LiveChat | AttachmentKind::Annotations => true,
+            AttachmentKind::Info
+            | AttachmentKind::LiveChat
+            | AttachmentKind::Annotations
+            | AttachmentKind::AutomaticCaptions(_) => true,
         })
     }
 

@@ -17,6 +17,30 @@ const CAPTIONS: [&str; 3] = ["subtitles", "automatic_captions", "requested_subti
 /// Query parameters of a signed URL.
 const SIGNED: [&str; 4] = ["?ip=", "&ip=", "?expire=", "&expire="];
 
+/// yt-dlp's key for the automatic captions in the spoken language, `<lang>-orig`. A bare
+/// language key can be a machine translation even when it names the spoken language, and every
+/// other key is one. Refuses a key that `--sub-langs`, a comma-separated list of regexes in which
+/// a leading `-` excludes, would read as more than the key, and a track whose URL asks for a
+/// translation.
+pub(super) fn original(info: &[u8]) -> Option<String> {
+    let info = serde_json::from_slice::<Value>(info).ok()?;
+    let tracks = info.get("automatic_captions")?.as_object()?;
+    tracks.iter().find_map(|(key, formats)| {
+        let language = key.strip_suffix("-orig")?;
+        let plain = key.len() <= 40
+            && language.split('-').all(|part| {
+                !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_alphanumeric())
+            });
+        let formats = formats.as_array()?;
+        let untranslated = formats.iter().all(|format| {
+            format["url"]
+                .as_str()
+                .is_some_and(|url| !url.split(['?', '&']).any(|part| part.starts_with("tlang=")))
+        });
+        (plain && !formats.is_empty() && untranslated).then(|| key.clone())
+    })
+}
+
 /// Whether yt-dlp found a chat replay, which it lists as the `live_chat` subtitles even when the
 /// save leaves them out.
 pub(super) fn lists_chat(info: &[u8]) -> bool {

@@ -34,6 +34,11 @@ const info = (formats, protocol = "https+https") => write("media.info.json", JSO
   webpage_url: "https://www.youtube.com/watch?v=aaaaaaaaaaa",
   requested_formats: [{ format_id: "137", url: signed, fragments: [{ url: signed }] }],
   subtitles: { en: [{ ext: "srv3", url: `https://www.youtube.com/api/timedtext?v=aaaaaaaaaaa&ip=203.0.113.7&expire=1700003600` }], ...chat },
+  automatic_captions: scenario.startsWith("auto") || scenario === "throttled" ? {
+    ja: [{ url: signed + "&tlang=ja" }], live_chat: [{ url: signed }],
+    "en-orig": [{ ext: "srv3", url: signed + "&kind=asr&lang=en" }],
+  } : {},
+  scenario,
 }));
 const progress = (vcodec, acodec) =>
   console.log(`fermata-progress downloading 512 1024 NA ${vcodec} ${acodec}`);
@@ -45,8 +50,8 @@ const save = (captions = true) => {
   write("media.ja.srv3", "");
   // Top chat, which a save must not ask for.
   if (!value("--sub-langs").split(",").includes("-live_chat")) write("media.live_chat.json", "{}\n");
+  if (args.includes("--write-info-json")) info([]);
   if (skip) return;
-  info([]);
   progress("avc1", "none");
   progress("none", "opus");
   console.log("fermata-postprocess started Merger");
@@ -64,7 +69,30 @@ Deno.writeTextFileSync(new URL("runs.txt", import.meta.url),
 // yt-dlp writes rotated cookies back into the file it was given.
 if (cookies !== null) Deno.writeTextFileSync(value("--cookies"), "rotated\n");
 
-switch (scenario) {
+if (args.includes("--load-info-json")) {
+  const source = JSON.parse(Deno.readTextFileSync(value("--load-info-json")));
+  if (!skip || !args.includes("--write-auto-subs") || args.includes("--write-subs")
+      || args.includes("--write-thumbnail") || args.includes("--write-info-json") || args.includes("--")
+      || value("--sub-langs") !== "en-orig" || value("--sub-format") !== "srv3/best"
+      || value("--sleep-subtitles") !== "3" || value("--output") !== "automatic.%(ext)s"
+      || !source.automatic_captions["en-orig"][0].url.includes("kind=asr")) Deno.exit(1);
+  if (source.scenario === "auto-limit") {
+    // A bot check or limit on stderr ends the run at once.
+    console.error("ERROR: Unable to download video subtitles for 'en-orig': HTTP Error 429: Too Many Requests");
+    hold();
+  } else if (source.scenario === "auto-warned") {
+    // `--ignore-errors` leaves the track out with a warning.
+    console.error("WARNING: Unable to download video subtitles for 'en-orig': HTTP Error 429: Too Many Requests");
+  } else {
+    write("automatic.en-orig.srv3", source.scenario === "auto-empty" ? "" : "<timedtext>auto</timedtext>");
+  }
+} else switch (scenario) {
+  case "auto":
+  case "auto-empty":
+  case "auto-limit":
+  case "auto-warned":
+    save();
+    break;
   case "temporary-audio":
     if (format !== "ba" || !args.includes("--match-filters") || args.includes("--write-subs")
         || args.includes("--write-thumbnail") || args.includes("--write-info-json")) Deno.exit(1);
@@ -372,6 +400,7 @@ fn a_missed_caption_does_not_stop_the_save_and_retries_without_the_media() {
             "{scenario}: {last}"
         );
         let saved = fixture.record();
+        assert_eq!(fixture.runs(), 1, "no further request after a 429");
         assert!(!files(&saved).contains(&"subtitles.en.srv3".to_owned()));
 
         let job = Job::Attachments {
@@ -384,11 +413,109 @@ fn a_missed_caption_does_not_stop_the_save_and_retries_without_the_media() {
         assert_eq!(item.downloads(), saved.downloads());
         let mut expected = files(&saved);
         expected.push("subtitles.en.srv3".into());
+        if scenario == "throttled" {
+            expected.push("automatic_captions.en.srv3".into());
+            assert_eq!(fixture.runs(), 3);
+        }
         expected.sort();
         assert_eq!(files(&item), expected, "{scenario}");
         assert_eq!(fixture.staging(), Vec::<String>::new());
         assert!(last.contains("missed: None"), "{scenario}: {states:?}");
     }
+}
+
+impl Fixture {
+    fn runs(&self) -> usize {
+        fs::read_to_string(self.dir.path().join("runs.txt"))
+            .unwrap()
+            .lines()
+            .count()
+    }
+}
+
+#[test]
+fn original_automatic_captions_stay_separate_and_retries_keep_one_copy() {
+    let mut f = Fixture::new();
+    let states = f.save("auto", f.media(Quality::Best), &Cancel::default());
+    assert!(
+        states.last().unwrap().contains("missed: None"),
+        "{states:?}"
+    );
+    assert_eq!(f.runs(), 2);
+    let item = f.record();
+    let file = "automatic_captions.en.srv3";
+    assert!(kinds(&item).contains(&(file.into(), AttachmentKind::AutomaticCaptions("en".into()))));
+    assert_eq!(
+        fs::read(f.item_dir().join(file)).unwrap(),
+        b"<timedtext>auto</timedtext>"
+    );
+    assert_eq!(
+        fs::read(f.item_dir().join("subtitles.en.srv3")).unwrap(),
+        b"<timedtext/>"
+    );
+    let job = Job::Attachments {
+        yt_dlp: f.yt_dlp.clone(),
+    };
+    let states = f.save("auto", job, &Cancel::default());
+    assert!(
+        states.last().unwrap().contains("missed: None"),
+        "{states:?}"
+    );
+    assert_eq!(f.runs(), 4);
+    assert_eq!(kinds(&f.record()), kinds(&item));
+    assert!(f.staging().is_empty());
+}
+
+#[test]
+fn absent_empty_and_limited_automatic_tracks_keep_the_media_and_publisher_track() {
+    for (scenario, runs) in [
+        ("save", 1),
+        ("auto-empty", 2),
+        ("auto-limit", 2),
+        ("auto-warned", 2),
+    ] {
+        let mut f = Fixture::new();
+        let states = f.save(scenario, f.media(Quality::Best), &Cancel::default());
+        let last = states.last().unwrap();
+        assert!(last.starts_with("Done"), "{states:?}");
+        let missed = matches!(scenario, "auto-limit" | "auto-warned");
+        assert_eq!(last.contains("HTTP Error 429"), missed, "{states:?}");
+        assert_eq!(f.runs(), runs);
+        let saved = f.record();
+        assert_eq!(saved.versions().len(), 1);
+        assert!(f.item_dir().join("subtitles.en.srv3").is_file());
+        assert!(!f.item_dir().join("automatic_captions.en.srv3").exists());
+        assert!(f.staging().is_empty());
+        if missed {
+            // The retry keeps the publisher track it already has and misses the automatic one
+            // again, without adding its own info.json.
+            let job = Job::Attachments {
+                yt_dlp: f.yt_dlp.clone(),
+            };
+            let states = f.save(scenario, job, &Cancel::default());
+            let last = states.last().unwrap();
+            assert!(last.contains("MissingAttachments"), "{states:?}");
+            assert_eq!(f.runs(), 4);
+            assert_eq!(kinds(&f.record()), kinds(&saved));
+            assert!(f.staging().is_empty());
+        }
+    }
+}
+
+#[test]
+fn never_guess_the_language_or_pass_a_pattern_to_yt_dlp() {
+    let track = |key: &str, url: &str| {
+        let info = json!({"language": "ja", "automatic_captions": {key: [{"url": url}]}});
+        info::original(&serde_json::to_vec(&info).unwrap())
+    };
+    for key in ["ja", "live_chat", ".*-orig", "all,en-orig", "-ja-orig"] {
+        assert_eq!(track(key, "test"), None);
+    }
+    assert_eq!(track("ja-orig", "test?lang=en&tlang=ja"), None);
+    assert_eq!(
+        track("zh-Hans-orig", "test?lang=zh-Hans").as_deref(),
+        Some("zh-Hans-orig")
+    );
 }
 
 #[test]
