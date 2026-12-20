@@ -20,6 +20,9 @@ import type {
   LibraryResults,
   SongHit,
   SongResults,
+  TextPart,
+  TranscriptHit,
+  TranscriptResults,
 } from "../desktop/bindings";
 import { formatPublished } from "../channels/date";
 import { lineEntries, listen } from "../listen/entries";
@@ -43,8 +46,8 @@ import { ResultRow, ResultRowsSkeleton } from "../ui/layout/result-row";
 import type { LibrarySource } from "./source";
 import styles from "./library-screen.module.css";
 
-type SearchTab = "items" | "posts" | "playlists" | "songs";
-const searchTabs: SearchTab[] = ["items", "posts", "playlists", "songs"];
+type SearchTab = "items" | "posts" | "playlists" | "songs" | "transcripts";
+const searchTabs: SearchTab[] = ["items", "posts", "playlists", "songs", "transcripts"];
 
 const filters: { value: LibraryFilter; label: string }[] = [
   { value: "all", label: "전체" },
@@ -76,6 +79,7 @@ export function LibraryScreen(props: {
   const [problem, setProblem] = createSignal<string>();
   const results = createMemo(() => props.source.search({ text: text(), filter: filter() }));
   const songs = createMemo(() => props.source.songs(text()));
+  const transcripts = createMemo(() => props.source.transcripts(text()));
   createEffect(
     () => props.songs,
     (asked) => {
@@ -104,7 +108,7 @@ export function LibraryScreen(props: {
         <div class={styles.bar}>
           <div class={styles.field}>
             <SearchField
-              label="영상, 게시글, 재생목록, 노래 찾기"
+              label="영상, 게시글, 재생목록, 노래, 스크립트 찾기"
               value={draft()}
               onInput={(value) => {
                 setDraft(value);
@@ -148,6 +152,7 @@ export function LibraryScreen(props: {
             <SearchResults
               results={results()}
               songs={songs()}
+              transcripts={transcripts()}
               tab={tab()}
               onTabChange={setTab}
               filter={filter()}
@@ -167,6 +172,7 @@ export function LibraryScreen(props: {
 function SearchResults(props: {
   results: LibraryResults;
   songs: SongResults;
+  transcripts: TranscriptResults;
   tab: SearchTab;
   onTabChange: (tab: SearchTab) => void;
   filter: LibraryFilter;
@@ -194,6 +200,7 @@ function SearchResults(props: {
             { value: "posts", label: "게시글", count: props.results.postCount },
             { value: "playlists", label: "재생목록", count: props.results.playlistCount },
             { value: "songs", label: "노래", count: props.songs.count },
+            { value: "transcripts", label: "스크립트", count: props.transcripts.count },
           ]}
         />
       </div>
@@ -237,6 +244,13 @@ function SearchResults(props: {
         <SongResultList
           songs={props.songs}
           query={props.query}
+          searched={searched()}
+          thumbnailUrl={props.thumbnailUrl}
+        />
+      </TabsPanel>
+      <TabsPanel value="transcripts">
+        <TranscriptResultList
+          transcripts={props.transcripts}
           searched={searched()}
           thumbnailUrl={props.thumbnailUrl}
         />
@@ -694,28 +708,13 @@ function SongRow(props: {
   onListen: () => void;
 }) {
   const item = () => props.hit.item;
-  const status = () => {
-    const media = props.hit.item.media;
-    return media === "metadataOnly" ? undefined : media;
-  };
-  const time = () => {
-    const at = lineTime(props.hit);
-    return at === null ? undefined : formatClock(at);
-  };
   return (
     <ResultRow
       title={<Marked text={songText(props.hit)} needle={props.query} />}
       href={watchHref(item(), props.hit)}
       image={props.thumbnailUrl(item())}
-      status={status()}
-      badge={
-        time() === undefined ? undefined : (
-          <>
-            <Icon name="play" size={13} />
-            {time()}
-          </>
-        )
-      }
+      status={savedStatus(item())}
+      badge={timeBadge(props.hit)}
       menu={() => (
         <>
           <MenuItem icon="music" onSelect={props.onListen}>
@@ -734,13 +733,108 @@ function SongRow(props: {
         </>
       )}
     >
-      <p class={styles.meta}>{item().title}</p>
-      <p class={styles.channel}>
-        <Avatar name={item().channelName} size="sm" />
-        <span>{item().channelName}</span>
-      </p>
-      <p class={styles.meta}>{formatPublished(item().published).label}</p>
+      <LineSource item={item()} />
     </ResultRow>
+  );
+}
+
+function TranscriptResultList(props: {
+  transcripts: TranscriptResults;
+  searched: boolean;
+  thumbnailUrl: (item: LibraryItem) => string | undefined;
+}) {
+  return (
+    <Show
+      when={props.transcripts.hits.length > 0}
+      fallback={
+        <Show
+          when={props.searched}
+          fallback={
+            <Empty icon="captions" title="말한 내용을 찾아요">
+              스크립트와 자막에서 찾을 수 있어요.
+            </Empty>
+          }
+        >
+          <Empty icon="search" title="찾은 스크립트가 없어요">
+            다른 말로 찾거나 글자를 줄여 보세요.
+          </Empty>
+        </Show>
+      }
+    >
+      <p class={styles.summary}>
+        스크립트 {props.transcripts.count}개
+        <Show when={props.transcripts.count > props.transcripts.hits.length}>
+          {" "}
+          · 앞의 {props.transcripts.hits.length}개만 보여요. 검색어를 더 입력해 보세요.
+        </Show>
+      </p>
+      <ul class={styles.rows}>
+        <For each={props.transcripts.hits}>
+          {(hit) => <TranscriptRow hit={hit} thumbnailUrl={props.thumbnailUrl} />}
+        </For>
+      </ul>
+    </Show>
+  );
+}
+
+function TranscriptRow(props: {
+  hit: TranscriptHit;
+  thumbnailUrl: (item: LibraryItem) => string | undefined;
+}) {
+  const item = () => props.hit.item;
+  return (
+    <ResultRow
+      title={<Parts parts={props.hit.text} />}
+      href={watchHref(item(), props.hit)}
+      image={props.thumbnailUrl(item())}
+      status={savedStatus(item())}
+      badge={timeBadge(props.hit)}
+    >
+      <LineSource item={item()} />
+    </ResultRow>
+  );
+}
+
+/** The saved state a thumbnail shows, which metadata-only items lack. */
+function savedStatus(item: LibraryItem) {
+  return item.media === "metadataOnly" ? undefined : item.media;
+}
+
+/** Where a line plays from, when it plays anywhere. */
+function timeBadge(line: Parameters<typeof lineTime>[0]) {
+  const at = lineTime(line);
+  return at === null ? undefined : (
+    <>
+      <Icon name="play" size={13} />
+      {formatClock(at)}
+    </>
+  );
+}
+
+/** The item, channel and date of a found line. */
+function LineSource(props: { item: LibraryItem }) {
+  return (
+    <>
+      <p class={styles.meta}>{props.item.title}</p>
+      <p class={styles.channel}>
+        <Avatar name={props.item.channelName} size="sm" />
+        <span>{props.item.channelName}</span>
+      </p>
+      <p class={styles.meta}>{formatPublished(props.item.published).label}</p>
+    </>
+  );
+}
+
+/** Text whose matches the search marked. */
+function Parts(props: { parts: TextPart[] }) {
+  return (
+    <For each={props.parts} keyed={false}>
+      {(part) => (
+        <Show when={part().marked} fallback={part().text}>
+          <mark class={styles.match}>{part().text}</mark>
+        </Show>
+      )}
+    </For>
   );
 }
 

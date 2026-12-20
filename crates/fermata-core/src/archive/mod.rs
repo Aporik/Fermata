@@ -70,6 +70,7 @@ pub(crate) use record::{Record, upgrade_item};
 pub use scan::{Catalog, ChannelEntry, ItemEntry, PlaylistEntry, PostEntry, Problem, ProblemKind};
 use staging::{Hold, Holds, STAGING};
 pub use staging::{Leftover, LeftoverKind};
+pub(crate) use transcript::Cached;
 pub use transcript::{
     EditSegment, GeneratedTranscript, Segment, SpeechModel, Transcript, TranscriptEdits,
     TranscriptSource, TranscriptSpan,
@@ -835,6 +836,12 @@ impl Archive {
     ) -> Saved {
         let id = record.id();
         let dir = self.root.join(&folder);
+        let captions = |item: &Item| -> Vec<Attachment> {
+            crate::transcripts::caption_files(item).cloned().collect()
+        };
+        let captioned = (self.catalog.items.get(&id))
+            .map_or_else(Vec::new, |known| captions(&known.record))
+            != captions(&record);
         let entry = ItemEntry {
             owner,
             folder,
@@ -842,8 +849,14 @@ impl Archive {
             record,
         };
         self.catalog.items.insert(id, entry);
+        // Caption files change what the item's transcript cache holds.
+        let transcript = captioned.then(|| self.cache_transcript(id, &dir));
         self.index(workspace, |workspace, archive| {
-            workspace.save_item(archive.id, &archive.catalog.items[&id])
+            workspace.save_item(archive.id, &archive.catalog.items[&id])?;
+            match transcript {
+                Some(read) => workspace.save_transcript(archive.id, id, read.as_ref()),
+                None => Ok(()),
+            }
         })
     }
 

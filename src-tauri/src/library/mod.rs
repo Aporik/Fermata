@@ -4,6 +4,7 @@ use fermata_core::archive::{ItemId, PlaylistId};
 use fermata_core::index::{self, Workspace};
 use fermata_core::library::{
     self, LibraryItem, LibraryPlaylist, LibraryQuery, LibraryResults, PlaylistDetail,
+    TranscriptResults,
 };
 use tauri::State;
 
@@ -17,6 +18,19 @@ pub async fn search_library(
     opened: State<'_, Opened>,
 ) -> Result<LibraryResults, String> {
     read(opened, move |workspace| library::search(workspace, &query)).await
+}
+
+/// Segments of each item's shown transcript that hold every word of `text`.
+#[tauri::command]
+#[specta::specta]
+pub async fn search_transcripts(
+    text: String,
+    opened: State<'_, Opened>,
+) -> Result<TranscriptResults, String> {
+    read(opened, move |workspace| {
+        library::search_transcripts(workspace, &text)
+    })
+    .await
 }
 
 /// Reads the Workspace, so it answers while the Archive is disconnected.

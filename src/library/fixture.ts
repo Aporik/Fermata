@@ -9,6 +9,8 @@ import type {
   Song,
   SongHit,
   SourceId,
+  TextPart,
+  TranscriptHit,
 } from "../desktop/bindings";
 import { fold } from "../organize/fold";
 import { artwork } from "../preview/artwork";
@@ -282,6 +284,34 @@ const sung: [number, number | null, Song[]][] = [
   [5, null, [previewSong("Morning Static", null)]],
 ];
 
+/** Made-up transcript segments of some of the items, by item index and start. */
+const spoken: [number, number | null, string][] = [
+  [0, 42, "오늘도 와 주셔서 고마워요"],
+  [0, 615, "첫눈이 오면 이 노래를 꼭 부르고 싶었어요"],
+  [0, 2410, "다음 방송에서도 첫눈 이야기를 해 볼게요"],
+  [1, 75, "연습은 천천히, 첫 소절부터 다시"],
+  [3, 30, "리허설이라 조명이 아직 어두워요"],
+  [5, null, "지도 밖의 첫 인사"],
+];
+
+/** `text` in parts, each folded word's matches marked. */
+function marked(text: string, words: string[]): TextPart[] {
+  const folded = fold(text);
+  const marks = Array.from({ length: text.length }, () => false);
+  for (const word of words) {
+    for (let at = folded.indexOf(word); at !== -1; at = folded.indexOf(word, at + 1))
+      marks.fill(true, at, at + word.length);
+  }
+  const parts: TextPart[] = [];
+  for (let index = 0; index < text.length; index += 1) {
+    const last = parts.at(-1);
+    const mark = marks[index] ?? false;
+    if (last && last.marked === mark) last.text += text.charAt(index);
+    else parts.push({ text: text.charAt(index), marked: mark });
+  }
+  return parts;
+}
+
 function source(
   all: LibraryItem[],
   allPosts: LibraryPost[],
@@ -363,6 +393,21 @@ function source(
       }
       return { lines, count: lines.length };
     },
+    transcripts: async (text) => {
+      const words = [...new Set(fold(text.trim()).split(/\s+/).filter(Boolean))].slice(0, 8);
+      if (words.length === 0) return { hits: [], count: 0 };
+      const hits: TranscriptHit[] = [];
+      for (const [index, start, line] of spoken) {
+        const item = all[index];
+        if (item && words.every((word) => fold(line).includes(word)))
+          hits.push({
+            item: structuredClone(item),
+            text: marked(line, words),
+            ...placed(item, start),
+          });
+      }
+      return { hits, count: hits.length };
+    },
     playlists: async () => structuredClone(allPlaylists.map((detail) => detail.playlist)),
     playlist: async (id) =>
       structuredClone(allPlaylists.find((detail) => detail.playlist.id === id) ?? null),
@@ -390,6 +435,7 @@ export const libraryFixtures: Record<string, () => LibrarySource> = {
     ...source(items, posts, playlistDetails),
     search: () => new Promise(() => {}),
     songs: () => new Promise(() => {}),
+    transcripts: () => new Promise(() => {}),
     playlists: () => new Promise(() => {}),
     playlist: () => new Promise(() => {}),
     song: () => new Promise(() => {}),

@@ -2,7 +2,7 @@
 //!
 //! Settings, subscriptions, scan completion, discoveries, broadcast times, watched sources, jobs,
 //! promotions, setlist checks, rules, batches, resume positions, loudness, audio analyses, and derived song lines
-//! survive index rebuilds. Cached transcript segments survive while their records' stamps do. Channels, items, user
+//! survive index rebuilds. Cached transcript segments and caption cues survive while their stamps do. Channels, items, user
 //! work, collections, music, posts, and playlists are copies of Archive records that a rebuild replaces.
 
 mod detection;
@@ -30,13 +30,14 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 
 pub use songs::SongLine;
 pub use transcripts::CachedTranscript;
+pub(crate) use transcripts::{SearchRow, Source, TranscriptHead};
 
 use crate::archive::{
     self, ArchiveId, Catalog, ChannelEntry, ChannelId, Collection, CollectionId, ItemEntry, ItemId,
     Provider, RecordError, SourceId, UserWork,
 };
 
-const SCHEMA_VERSION: i64 = 18;
+const SCHEMA_VERSION: i64 = 20;
 /// Added by schema 10.
 const PLAYBACK: &str = "
     CREATE TABLE positions (item TEXT PRIMARY KEY, seconds REAL NOT NULL) STRICT;
@@ -189,7 +190,7 @@ impl Workspace {
         if version < 17 {
             tx.execute_batch(detection::SCHEMA)?;
         }
-        if version < 18 {
+        if version < 20 {
             tx.execute_batch(transcripts::SCHEMA)?;
         }
         if version != SCHEMA_VERSION {

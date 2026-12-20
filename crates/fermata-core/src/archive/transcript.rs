@@ -16,14 +16,15 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::record::{
-    AttachmentKind, FolderRecord, Format, Item, ItemId, Record, RecordError, TranscriptSegmentId,
-    VersionId, parse, serialize,
+    Attachment, AttachmentKind, FolderRecord, Format, Item, ItemId, Record, RecordError,
+    TranscriptSegmentId, VersionId, parse, serialize,
 };
 use super::{Archive, Error, JOINED_EDITS, ProblemKind, Result, Saved, read_record};
 use crate::index::Workspace;
+use crate::transcripts::{self, captions::Cue};
 
 /// Names how [`stamp`] reads the records into the Workspace's cache.
-const DERIVATION: &str = "1";
+const DERIVATION: &str = "2";
 
 /// The speech model of a run, as its package manifest names it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -410,47 +411,131 @@ pub(super) fn read_file<R: FolderRecord<Id = ItemId>>(
 /// Each unusable file's name and why.
 pub(super) type Problems = Vec<(String, ProblemKind)>;
 
-/// Both records in `dir` with the stamp of their bytes. `None` when the item has neither.
-pub(super) fn read_both(
-    dir: &Path,
-    item: ItemId,
-    names: Option<&BTreeSet<String>>,
-) -> std::result::Result<Option<(String, Transcript)>, Problems> {
-    let generated = read_file::<GeneratedTranscript>(dir, item, names);
-    let edits = read_file::<TranscriptEdits>(dir, item, names);
-    match (generated, edits) {
-        (Ok(None), Ok(None)) => Ok(None),
-        (Ok(generated), Ok(edits)) => {
-            let stamp = stamp(
-                generated.as_ref().map(|(bytes, _)| bytes.as_slice()),
-                edits.as_ref().map(|(bytes, _)| bytes.as_slice()),
-            );
-            Ok(Some((
-                stamp,
-                Transcript {
-                    generated: generated.map(|(_, record)| record),
-                    edits: edits.map(|(_, record)| record),
-                },
-            )))
-        }
-        (generated, edits) => Err([generated.err(), edits.err()]
-            .into_iter()
-            .flatten()
-            .collect()),
-    }
+/// An item's transcript records and the cues of its caption files in the item's order, as the
+/// Workspace caches them under `stamp`.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Cached {
+    pub stamp: String,
+    /// The item's record as read with them.
+    pub item: Item,
+    pub transcript: Transcript,
+    /// Each caption file's name and cues on its own seconds.
+    pub captions: Vec<(String, Vec<Cue>)>,
 }
 
-/// Names the records' bytes, so the Workspace reads only items whose records changed.
-fn stamp(generated: Option<&[u8]>, edits: Option<&[u8]>) -> String {
+/// The stamp, both records, and the caption files that [`read_both`] finds.
+pub(super) type Listed<'a> = (String, Transcript, Vec<&'a Attachment>);
+
+/// Both records in `dir` and the item's caption files there, with the stamp of the records'
+/// bytes and the caption files' names, sizes and modification times. Caption bytes are not read,
+/// so a scan stays quick. `None` when the item has neither record nor caption file.
+pub(super) fn read_both<'a>(
+    dir: &Path,
+    item: &'a Item,
+    names: Option<&BTreeSet<String>>,
+) -> std::result::Result<Option<Listed<'a>>, Problems> {
+    let id = item.id();
+    let generated = read_file::<GeneratedTranscript>(dir, id, names);
+    let edits = read_file::<TranscriptEdits>(dir, id, names);
+    let (generated, edits) = match (generated, edits) {
+        (Ok(generated), Ok(edits)) => (generated, edits),
+        (generated, edits) => {
+            return Err([generated.err(), edits.err()]
+                .into_iter()
+                .flatten()
+                .collect());
+        }
+    };
+    let captions: Vec<(&Attachment, Option<(u64, u128)>)> = (transcripts::caption_files(item))
+        .filter(|attachment| names.is_none_or(|names| names.contains(&attachment.file)))
+        .filter_map(
+            |attachment| match fs::metadata(dir.join(&attachment.file)) {
+                Ok(found) => Some((attachment, Some(file_stamp(&found)))),
+                Err(error) if error.kind() == ErrorKind::NotFound => None,
+                Err(_) => Some((attachment, None)),
+            },
+        )
+        .collect();
+    if generated.is_none() && edits.is_none() && captions.is_empty() {
+        return Ok(None);
+    }
+    let stamp = stamp(
+        generated.as_ref().map(|(bytes, _)| bytes.as_slice()),
+        edits.as_ref().map(|(bytes, _)| bytes.as_slice()),
+        &captions,
+    );
+    Ok(Some((
+        stamp,
+        Transcript {
+            generated: generated.map(|(_, record)| record),
+            edits: edits.map(|(_, record)| record),
+        },
+        captions
+            .into_iter()
+            .map(|(attachment, _)| attachment)
+            .collect(),
+    )))
+}
+
+/// What the Workspace caches of the item in `dir`: [`read_both`] and the cues of each caption
+/// file. `Ok(None)` when the item has none. `Err` when a file cannot be read now.
+fn read_cached(dir: &Path, item: &Item) -> std::result::Result<Option<Cached>, ()> {
+    let Some((stamp, transcript, files)) = read_both(dir, item, None).map_err(|_| ())? else {
+        return Ok(None);
+    };
+    let mut captions = Vec::new();
+    for attachment in files {
+        let bytes = fs::read(dir.join(&attachment.file)).map_err(|_| ())?;
+        let cues = transcripts::captions::cues(attachment, &bytes).unwrap_or_default();
+        captions.push((attachment.file.clone(), cues));
+    }
+    Ok(Some(Cached {
+        stamp,
+        item: item.clone(),
+        transcript,
+        captions,
+    }))
+}
+
+/// A caption file's size and modification time in nanoseconds, which change when it does.
+fn file_stamp(found: &fs::Metadata) -> (u64, u128) {
+    let modified = (found.modified().ok())
+        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |since| since.as_nanos());
+    (found.len(), modified)
+}
+
+/// Names the records' bytes and the caption files, so the Workspace reads only items whose
+/// transcripts changed.
+fn stamp(
+    generated: Option<&[u8]>,
+    edits: Option<&[u8]>,
+    captions: &[(&Attachment, Option<(u64, u128)>)],
+) -> String {
     let mut hash = Sha256::new();
     hash.update(DERIVATION.as_bytes());
-    for part in [generated, edits] {
-        match part {
-            Some(bytes) => {
-                hash.update((bytes.len() as u64).to_be_bytes());
-                hash.update(bytes);
+    let mut part = |bytes: Option<&[u8]>| match bytes {
+        Some(bytes) => {
+            hash.update((bytes.len() as u64).to_be_bytes());
+            hash.update(bytes);
+        }
+        None => hash.update(u64::MAX.to_be_bytes()),
+    };
+    part(generated);
+    part(edits);
+    for (attachment, file) in captions {
+        part(Some(attachment.file.as_bytes()));
+        part(Some(
+            serde_json::to_string(&attachment.kind)
+                .unwrap_or_default()
+                .as_bytes(),
+        ));
+        match file {
+            Some((size, modified)) => {
+                part(Some(&size.to_be_bytes()));
+                part(Some(&modified.to_be_bytes()));
             }
-            None => hash.update(u64::MAX.to_be_bytes()),
+            None => part(None),
         }
     }
     format!("{:x}", hash.finalize())
@@ -558,21 +643,30 @@ impl Archive {
         })
     }
 
-    /// Reads both records again after a save and puts them in the catalog and the index. An
-    /// unreadable record leaves the item out of the index, as a scan does.
+    /// Reads the item's transcripts again after a save and puts them in the catalog and the
+    /// index. An unreadable record or caption file leaves the item out of the index, as a scan
+    /// does.
     fn saved_transcript(&mut self, id: ItemId, dir: &Path, workspace: &mut Workspace) -> Saved {
-        let read = read_both(dir, id, None).ok().flatten();
-        match &read {
-            Some((stamp, _)) => self.catalog.transcripts.insert(id, stamp.clone()),
-            None => self.catalog.transcripts.remove(&id),
-        };
+        let read = self.cache_transcript(id, dir);
         self.index(workspace, |workspace, archive| {
             workspace.save_transcript(archive.id, id, read.as_ref())
         })
     }
 
-    /// Reads the records of items whose cached transcript rows are stale. A record that cannot
-    /// be read now stays out of the index until the next scan finds it readable.
+    /// Reads the item's transcripts in `dir` and keeps their stamp in the catalog, or drops it
+    /// when they cannot be read or the item has none.
+    pub(super) fn cache_transcript(&mut self, id: ItemId, dir: &Path) -> Option<Cached> {
+        let read = (self.catalog.items.get(&id))
+            .and_then(|entry| read_cached(dir, &entry.record).ok().flatten());
+        match &read {
+            Some(read) => self.catalog.transcripts.insert(id, read.stamp.clone()),
+            None => self.catalog.transcripts.remove(&id),
+        };
+        read
+    }
+
+    /// Reads the transcripts of items whose cached rows are stale. A record or caption file that
+    /// cannot be read now stays out of the index until the next scan finds it readable.
     pub(super) fn index_transcripts(
         &mut self,
         workspace: &mut Workspace,
@@ -587,9 +681,9 @@ impl Archive {
                 continue;
             };
             let dir = self.root.join(&entry.folder);
-            if let Ok(Some((stamp, transcript))) = read_both(&dir, id, None) {
-                workspace.save_transcript(self.id, id, Some(&(stamp.clone(), transcript)))?;
-                self.catalog.transcripts.insert(id, stamp);
+            if let Ok(Some(read)) = read_cached(&dir, &entry.record) {
+                workspace.save_transcript(self.id, id, Some(&read))?;
+                self.catalog.transcripts.insert(id, read.stamp);
             }
         }
         Ok(())

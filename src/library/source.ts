@@ -11,6 +11,7 @@ import type {
   PlaylistId,
   SongPage,
   SongResults,
+  TranscriptResults,
 } from "../desktop/bindings";
 
 /** What the library and playlist screens ask of the desktop app, or of a preview fixture. */
@@ -18,6 +19,8 @@ export interface LibrarySource {
   search(query: LibraryQuery): Promise<LibraryResults>;
   /** Song lines of shown setlists that hold every word. */
   songs(text: string): Promise<SongResults>;
+  /** Segments of shown transcripts that hold every word. */
+  transcripts(text: string): Promise<TranscriptResults>;
   /** Every performance of the song `key`, or `null` when none is left. */
   song(key: string): Promise<SongPage | null>;
   /** Songs, artists and singing across the Archive. */

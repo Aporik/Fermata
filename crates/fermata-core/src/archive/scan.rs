@@ -26,7 +26,8 @@ pub struct Catalog {
     pub user_work: BTreeMap<ItemId, UserWork>,
     pub collections: BTreeMap<CollectionId, Collection>,
     pub music: Music,
-    /// The stamp of each item's transcript records, for items whose records are all readable.
+    /// The stamp of each item's transcript records and caption files, for items whose records are
+    /// all readable.
     /// The Workspace's cache holds their segments.
     pub transcripts: BTreeMap<ItemId, String>,
     /// Findings of the last scan. A later write does not remove them.
@@ -322,8 +323,8 @@ fn read_items(root: &Path, folders: &[&str], readers: usize) -> Vec<ReadItem> {
             sidecars.sources = sidecars.read(root, folder, record.id(), names);
             sidecars.setlist = sidecars.read(root, folder, record.id(), names);
             sidecars.transcript =
-                match transcript::read_both(&root.join(folder), record.id(), Some(names)) {
-                    Ok(found) => found.map(|(stamp, _)| stamp),
+                match transcript::read_both(&root.join(folder), &record, Some(names)) {
+                    Ok(found) => found.map(|(stamp, _, _)| stamp),
                     Err(problems) => {
                         for (file, kind) in problems {
                             sidecars

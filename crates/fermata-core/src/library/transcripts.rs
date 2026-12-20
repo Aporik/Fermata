@@ -1,0 +1,306 @@
+//! Finds segments of each item's shown transcript. Reads only the Workspace's cache.
+
+use std::collections::HashMap;
+
+use serde::Serialize;
+
+use super::{LIMIT, LibraryItem, fold, library_item, query_words};
+use crate::archive::music::{SetlistTime, Timebase};
+use crate::archive::order;
+use crate::archive::{EditSegment, Item, ItemEntry, Segment, TranscriptSource};
+use crate::index::{self, SearchRow, Source, TranscriptHead, Workspace};
+use crate::music::stats::{Play, play_at};
+use crate::music::{On, place};
+use crate::transcripts::{self, Pick, caption_clock, sort_by_start, start_of};
+
+#[derive(Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptResults {
+    /// Newest broadcast first, then by start. At most [`LIMIT`].
+    pub hits: Vec<TranscriptHit>,
+    /// Total matching segments, before the limit.
+    pub count: u32,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptHit {
+    pub item: LibraryItem,
+    /// The segment's text, followed by the next segment's when only both hold every word, in
+    /// parts with the matches marked.
+    pub text: Vec<TextPart>,
+    /// On the item's clock, where placed.
+    pub start: Option<f64>,
+    /// On the online video's own seconds, where placed.
+    pub remote: Option<f64>,
+    /// Where it can play, if anywhere.
+    pub play: Option<Play>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct TextPart {
+    pub text: String,
+    pub marked: bool,
+}
+
+/// Hits read through the index cost about as much as this many rows read without it, about
+/// what an hour of speech holds. Common words read the items that the limit reaches in full.
+const ROWS_PER_ITEM: usize = 1000;
+
+/// An item whose shown source holds hits.
+struct Found<'a> {
+    entry: &'a ItemEntry,
+    channel: &'a str,
+    /// The shown caption file, or `None` for Fermata's transcript.
+    caption: Option<String>,
+    count: u32,
+    /// The hits, when they had to be worked out to be counted.
+    hits: Option<Vec<Hit>>,
+}
+
+/// A hit before it is shown.
+struct Hit {
+    time: SetlistTime,
+    text: String,
+    /// The next segment's text, when only both hold every word.
+    joined: Option<String>,
+}
+
+/// Segments of each item's shown transcript that hold every word, alone or joined with the next
+/// segment of the same source on its clock. Blank finds nothing.
+pub fn search_transcripts(workspace: &Workspace, text: &str) -> index::Result<TranscriptResults> {
+    let folded = fold(text);
+    let words = query_words(&folded);
+    if words.is_empty() {
+        return Ok(TranscriptResults {
+            hits: Vec::new(),
+            count: 0,
+        });
+    }
+    let heads = workspace.transcript_heads()?;
+    let mut counts: HashMap<Source, u32> = HashMap::new();
+    for (item, caption, count) in workspace.transcript_hit_counts(&words)? {
+        counts.insert((item, caption), count);
+    }
+    let channels = workspace.channels()?;
+    let items = workspace.items()?;
+    let dates = workspace.dates()?;
+    let mut found = Vec::new();
+    for (id, head) in &heads {
+        let Some(entry) = items.get(id) else {
+            continue;
+        };
+        let Some(channel) = channels.get(&entry.owner) else {
+            continue;
+        };
+        let item = &entry.record;
+        let Some(shown) = shown_source(item, head) else {
+            continue;
+        };
+        let caption = match shown {
+            TranscriptSource::Generated => None,
+            TranscriptSource::Caption(file) => Some(file),
+        };
+        let (count, hits) = if caption.is_none() && head.deferred {
+            let hits = deferred_hits(item, workspace.fermata_rows(*id)?, &words);
+            (u32::try_from(hits.len()).unwrap_or(u32::MAX), Some(hits))
+        } else {
+            let count = counts.get(&(*id, caption.clone())).copied();
+            (count.unwrap_or(0), None)
+        };
+        if count > 0 {
+            found.push(Found {
+                entry,
+                channel: &channel.record.name,
+                caption,
+                count,
+                hits,
+            });
+        }
+    }
+    let at = |entry: &ItemEntry| {
+        dates
+            .of(&entry.record)
+            .and_then(|date| order::earliest(&date))
+    };
+    found.sort_by(|a, b| {
+        (std::cmp::Reverse(at(a.entry)), a.entry.record.id())
+            .cmp(&(std::cmp::Reverse(at(b.entry)), b.entry.record.id()))
+    });
+    let count = found
+        .iter()
+        .map(|found| found.count)
+        .fold(0, u32::saturating_add);
+    // Only the items that the limit reaches are read again.
+    let mut reached = 0;
+    let found: Vec<Found> = (found.into_iter())
+        .take_while(|found| {
+            let more = reached < LIMIT;
+            reached += found.count as usize;
+            more
+        })
+        .collect();
+    let unread: Vec<Source> = (found.iter())
+        .filter(|found| found.hits.is_none())
+        .map(|found| (found.entry.record.id(), found.caption.clone()))
+        .collect();
+    let narrow = (count as usize) < unread.len() * ROWS_PER_ITEM;
+    let mut rows = workspace.transcript_hits(&unread, &words, narrow)?;
+    let mut shown = Vec::new();
+    for found in found {
+        let item = &found.entry.record;
+        let hits = match found.hits {
+            Some(hits) => hits,
+            None => {
+                let clock = found.caption.as_ref().map(|_| caption_clock(item));
+                let source = (item.id(), found.caption);
+                (rows.remove(&source).unwrap_or_default().iter())
+                    .filter_map(|row| hit(row, clock, &words))
+                    .collect()
+            }
+        };
+        let summary = library_item(found.entry, found.entry.owner, found.channel, &dates);
+        for hit in sort_by_start(item, hits, |hit| hit.time) {
+            if shown.len() == LIMIT {
+                break;
+            }
+            let start = place(item, hit.time, On::Item, false);
+            let remote = place(item, hit.time, On::Remote, false);
+            shown.push(TranscriptHit {
+                item: summary.clone(),
+                text: marked(&hit.text, hit.joined.as_deref(), &words),
+                start,
+                remote,
+                play: play_at(found.entry, start, remote),
+            });
+        }
+    }
+    Ok(TranscriptResults { hits: shown, count })
+}
+
+fn shown_source(item: &Item, head: &TranscriptHead) -> Option<TranscriptSource> {
+    transcripts::shown_source(item, head.source.as_ref(), head.fermata, |file| {
+        head.captions.iter().any(|held| held == file)
+    })
+}
+
+/// Whether `folded` alone holds every word, or only joined with `next` while `next` alone does
+/// not, which would make that segment the hit. `None` when neither.
+fn judge(words: &[&str], folded: &str, next: Option<&str>) -> Option<bool> {
+    let holds = |text: &str| words.iter().all(|word| text.contains(word));
+    if holds(folded) {
+        return Some(false);
+    }
+    let next = next?;
+    (holds(&format!("{folded}{next}")) && !holds(next)).then_some(true)
+}
+
+/// A row that the Workspace found as a hit. `clock` is the captions' clock, or `None` for
+/// Fermata's transcript, whose rows name theirs.
+fn hit(row: &SearchRow, clock: Option<Timebase>, words: &[&str]) -> Option<Hit> {
+    let next = row.next.as_ref();
+    let joined = judge(words, &row.folded, next.map(|(_, folded)| folded.as_str()))?;
+    let time = match clock {
+        Some(clock) => SetlistTime {
+            clock,
+            seconds: row.span.start(),
+        },
+        None => start_of(row.span),
+    };
+    Some(Hit {
+        time,
+        text: row.text.clone(),
+        joined: joined.then(|| next.map(|(text, _)| text.clone())).flatten(),
+    })
+}
+
+/// Hits of Fermata's transcript with the person's edits applied, when which segments are shown
+/// and which follow each other depends on the maps.
+fn deferred_hits(item: &Item, rows: Vec<SearchRow>, words: &[&str]) -> Vec<Hit> {
+    let (mut generated, mut edits) = (Vec::new(), Vec::new());
+    let (mut generated_rows, mut edit_rows) = (Vec::new(), Vec::new());
+    for row in rows {
+        match row.edit {
+            Some(id) => {
+                edits.push(EditSegment::with_id(id, row.span, row.text.clone()));
+                edit_rows.push(row);
+            }
+            None => {
+                generated.push(Segment::new(row.span, row.text.clone()));
+                generated_rows.push(row);
+            }
+        }
+    }
+    let row = |pick| match pick {
+        Pick::Generated(at) => &generated_rows[at],
+        Pick::Edited(at) => &edit_rows[at],
+    };
+    let mut hits = Vec::new();
+    for (pick, next) in transcripts::shown_sequence(item, &generated, &edits) {
+        let (shown, next) = (row(pick), next.map(row));
+        let Some(joined) = judge(words, &shown.folded, next.map(|next| next.folded.as_str()))
+        else {
+            continue;
+        };
+        hits.push(Hit {
+            time: start_of(shown.span),
+            text: shown.text.clone(),
+            joined: joined.then(|| next.map(|next| next.text.clone())).flatten(),
+        });
+    }
+    hits
+}
+
+/// `text`, then `joined` after a space, in parts with every folded word's matches marked.
+fn marked(text: &str, joined: Option<&str>, words: &[&str]) -> Vec<TextPart> {
+    let whole = format!("{text}{}", joined.unwrap_or(""));
+    // Where each character boundary of `whole` falls in its folded text, in characters.
+    let bounds: Vec<(usize, usize)> = (whole.char_indices().map(|(at, _)| at))
+        .chain(std::iter::once(whole.len()))
+        .map(|at| (at, fold(&whole[..at]).chars().count()))
+        .collect();
+    let folded: Vec<char> = fold(&whole).chars().collect();
+    let mut marks = vec![false; folded.len()];
+    for word in words {
+        let word: Vec<char> = word.chars().collect();
+        for start in 0..folded.len().saturating_sub(word.len() - 1) {
+            if folded[start..].starts_with(&word) {
+                marks[start..start + word.len()].fill(true);
+            }
+        }
+    }
+    let mut parts: Vec<TextPart> = Vec::new();
+    let mut push = |piece: &str, marked: bool| {
+        if piece.is_empty() {
+            return;
+        }
+        match parts.last_mut() {
+            Some(last) if last.marked == marked => last.text.push_str(piece),
+            _ => parts.push(TextPart {
+                text: piece.to_owned(),
+                marked,
+            }),
+        }
+    };
+    // A character that folds into the one before it, such as a combining mark, goes with it.
+    let mut marked = false;
+    for pair in bounds.windows(2) {
+        let [(from, folded_from), (to, folded_to)] = [pair[0], pair[1]];
+        if joined.is_some() && from == text.len() {
+            push(" ", false);
+        }
+        if folded_from < folded_to {
+            marked = (marks.get(folded_from..folded_to)).is_some_and(|marks| marks.contains(&true));
+        }
+        push(&whole[from..to], marked);
+    }
+    parts
+}
+
+#[cfg(test)]
+#[path = "transcripts_tests.rs"]
+mod tests;

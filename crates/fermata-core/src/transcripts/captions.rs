@@ -49,13 +49,19 @@ pub struct Cue {
 /// The rows of a caption attachment from its file's bytes. `None` for an attachment that holds
 /// no captions or a format Fermata does not read.
 pub fn read(item: &Item, attachment: &Attachment, bytes: &[u8]) -> Option<Vec<Line>> {
+    Some(rows(item, cues(attachment, bytes)?))
+}
+
+/// The cues of a caption attachment from its file's bytes, as [`parse`] reads them. `None` for an
+/// attachment that holds no captions or a format Fermata does not read.
+pub fn cues(attachment: &Attachment, bytes: &[u8]) -> Option<Vec<Cue>> {
     let automatic = match attachment.kind {
         AttachmentKind::Subtitles(_) => false,
         AttachmentKind::AutomaticCaptions(_) => true,
         _ => return None,
     };
     let format = Format::of(&attachment.file)?;
-    Some(rows(item, parse(format, &decode(bytes), automatic)))
+    Some(parse(format, &decode(bytes), automatic))
 }
 
 /// Caption rows from cues on their file's seconds. Those count the online video's own seconds

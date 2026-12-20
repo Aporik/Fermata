@@ -139,6 +139,7 @@ const offset = () => -new Date().getTimezoneOffset();
 const library: LibrarySource = {
   search: commands.searchLibrary,
   songs: commands.searchSongLines,
+  transcripts: commands.searchTranscripts,
   song: (key) => commands.songPage(key, offset()),
   insights: () => commands.songInsights(offset()),
   channelSongs: (channel) => commands.channelSongStats(channel, offset()),

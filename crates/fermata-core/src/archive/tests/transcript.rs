@@ -532,3 +532,64 @@ fn a_copied_archive_reads_every_transcript_offline_without_the_model() {
     assert!(item.versions().iter().any(|version| version.id == vod));
     drop((offline, workspace));
 }
+
+#[test]
+fn caption_files_join_the_cache_when_listed_and_when_they_change() {
+    let b = Broadcast::new();
+    let mut f = b.f;
+    // An empty caption file holds no rows.
+    let cached = f.workspace.transcript(b.item).unwrap().unwrap();
+    assert_eq!((cached.generated, cached.captions), (None, Vec::new()));
+
+    let automatic = Attachment {
+        file: "automatic_captions.ja.vtt".into(),
+        kind: AttachmentKind::AutomaticCaptions("ja".into()),
+        chat: None,
+    };
+    let staged = f.archive.stage_attachment(automatic).unwrap();
+    fs::write(
+        staged.path(),
+        "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n自動\n",
+    )
+    .unwrap();
+    indexed(
+        f.archive
+            .update_item(b.item, None, &[staged], &mut f.workspace, |_| {}),
+    );
+    let captions = |workspace: &Workspace| workspace.transcript(b.item).unwrap().unwrap().captions;
+    let automatic = (
+        "automatic_captions.ja.vtt".to_owned(),
+        vec![transcripts::tests::cue(1.0, 2.0, "自動")],
+    );
+    assert_eq!(captions(&f.workspace), std::slice::from_ref(&automatic));
+
+    // A file changed outside the app is read again by the next scan, in the item's order.
+    let dir = f.item_dir(b.item);
+    fs::write(
+        dir.join(CAPTIONS),
+        r#"<timedtext><body><p t="3000" d="1500">字幕</p></body></timedtext>"#,
+    )
+    .unwrap();
+    let mut f = f.reopen();
+    f.archive.reindex(&mut f.workspace).unwrap();
+    let publisher = (
+        CAPTIONS.to_owned(),
+        vec![transcripts::tests::cue(3.0, 4.5, "字幕")],
+    );
+    assert_eq!(
+        captions(&f.workspace),
+        [publisher.clone(), automatic.clone()]
+    );
+    let stamps = f.workspace.transcript_stamps().unwrap();
+    f.archive.reindex(&mut f.workspace).unwrap();
+    assert_eq!(f.workspace.transcript_stamps().unwrap(), stamps);
+
+    // A fresh Workspace on a copy reads every caption file.
+    let copy = f.dir.path().join("copy");
+    copy_tree(f.archive.root(), &copy);
+    let mut archive = Archive::open(&copy).unwrap();
+    let mut workspace = Workspace::open(f.dir.path().join("fresh.db")).unwrap();
+    archive.reindex(&mut workspace).unwrap();
+    assert_eq!(captions(&workspace), [publisher, automatic]);
+    drop((archive, workspace));
+}

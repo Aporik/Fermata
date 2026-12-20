@@ -278,9 +278,15 @@ fn ago(on: Option<Date>, today: Date) -> Option<i32> {
 /// Where a line can play: from saved media where its start places on the item's clock, else
 /// online where it places on the video's own seconds.
 pub(crate) fn play(entry: &ItemEntry, line: &SongLine) -> Option<Play> {
-    if MediaState::of(entry) == MediaState::Saved && line.start.is_some() {
+    play_at(entry, line.start, line.remote)
+}
+
+/// Where a time plays: from saved media where it places on the item's clock, else in the online
+/// video where it places on its own seconds.
+pub(crate) fn play_at(entry: &ItemEntry, start: Option<f64>, remote: Option<f64>) -> Option<Play> {
+    if MediaState::of(entry) == MediaState::Saved && start.is_some() {
         Some(Play::Local)
-    } else if entry.record.youtube_source().is_some() && line.remote.is_some() {
+    } else if entry.record.youtube_source().is_some() && remote.is_some() {
         Some(Play::Online)
     } else {
         None

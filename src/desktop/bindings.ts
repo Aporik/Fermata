@@ -59,6 +59,8 @@ export const commands = {
 	itemChatLines: (item: ItemId, from: number, to: number) => __TAURI_INVOKE<ChatWindow>("item_chat_lines", { item, from, to }),
 	/**  Searches the Workspace. */
 	searchLibrary: (query: LibraryQuery) => __TAURI_INVOKE<LibraryResults>("search_library", { query }),
+	/**  Segments of each item's shown transcript that hold every word of `text`. */
+	searchTranscripts: (text: string) => __TAURI_INVOKE<TranscriptResults>("search_transcripts", { text }),
 	/**  The items with these IDs, in this order. An ID the Workspace does not hold is left out. */
 	libraryItems: (items: ItemId[]) => __TAURI_INVOKE<LibraryItem[]>("library_items", { items }),
 	/**  The items marked as favorites. Channels go by name, and each lists its items newest first. */
@@ -1668,6 +1670,11 @@ export type Target = { kind: "existing"; channel: ChannelId } |
 /**  Creating it starts no subscription, even with a YouTube source. */
 { kind: "new"; name: string; source: SourceId | null } | { kind: "unassigned" };
 
+export type TextPart = {
+	text: string,
+	marked: boolean,
+};
+
 /**  A time written in a candidate's text, as a half-open range of UTF-16 code units. */
 export type TextTime = {
 	start: number,
@@ -1696,6 +1703,28 @@ export type Track = {
 	estimated: boolean,
 	/**  For a track that no row names, the singing it plays. */
 	audio: Heard | null,
+};
+
+export type TranscriptHit = {
+	item: LibraryItem,
+	/**
+	 *  The segment's text, followed by the next segment's when only both hold every word, in
+	 *  parts with the matches marked.
+	 */
+	text: TextPart[],
+	/**  On the item's clock, where placed. */
+	start: number | null,
+	/**  On the online video's own seconds, where placed. */
+	remote: number | null,
+	/**  Where it can play, if anywhere. */
+	play: Play | null,
+};
+
+export type TranscriptResults = {
+	/**  Newest broadcast first, then by start. At most [`LIMIT`]. */
+	hits: TranscriptHit[],
+	/**  Total matching segments, before the limit. */
+	count: number,
 };
 
 export type TrashDto = {
