@@ -669,3 +669,40 @@ fn a_backed_off_context_sends_nothing_until_its_backoff_ends() {
     assert!(fetch().unwrap().is_some());
     assert!(backed.signed_in());
 }
+
+#[test]
+fn a_signed_in_page_that_came_back_signed_out_fails_as_expired_and_writes_nothing() {
+    let signed_out = json!({
+        "responseContext": { "mainAppWebResponseContext": { "loggedOut": true } }
+    })
+    .to_string();
+    let resume = Checkpoint {
+        next: "full-2".to_owned(),
+        view: "Live chat replay".to_owned(),
+        summary: Summary::default(),
+    };
+    for (fake, resume) in [
+        // A resumed first page, and a page after the first.
+        (
+            public_replay().with("full-2", signed_out.clone()),
+            Some(&resume),
+        ),
+        (public_replay().with("full-3", signed_out.clone()), None),
+    ] {
+        let fake = fake.signed();
+        let mut out = Vec::new();
+        let result = fetch(
+            &fake,
+            &no_pace(),
+            "aaaaaaaaaaa",
+            resume,
+            &Cancel::default(),
+            &mut out,
+            |_| {},
+        );
+        assert_eq!(failure(result), Failure::Expired);
+        if resume.is_some() {
+            assert!(out.is_empty());
+        }
+    }
+}

@@ -107,6 +107,7 @@ impl Spool {
         let (lines, state) = paths(folder, item);
         // The state goes first, so a spool is never left pointing past its lines.
         remove(&state)?;
+        remove(&state.with_extension("json.part"))?;
         remove(&lines)
     }
 }

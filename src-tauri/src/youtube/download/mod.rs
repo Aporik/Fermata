@@ -579,6 +579,10 @@ impl Downloads {
         match job {
             Ok(job) => {
                 diagnostics::queued(&job);
+                // Attachments jobs report no states.
+                if job.purpose == Purpose::Attachments {
+                    return;
+                }
                 if let Some(status) = job_status(&job, &self.retry_times()) {
                     self.emit(job.item, job.purpose == Purpose::Chat, status);
                 }
@@ -702,9 +706,23 @@ impl Downloads {
             return;
         }
         let chat = job.purpose == Purpose::Chat;
+        let mut workspace = lock(workspace);
+        // Another runner, a cancel, or a new save may have moved the job on since this state.
+        let job = match workspace.job(job.item, job.purpose) {
+            Ok(Some(current)) => current,
+            // A media save that became a recording, which the cancel below still ends.
+            Ok(None) => job,
+            Err(error) => {
+                eprintln!("queue: {error}");
+                job
+            }
+        };
+        // A running attempt applies its own cancel and reports its own states.
+        if job.state == JobState::Running {
+            return;
+        }
         let cancelled = lock(&self.slot).cancelled.remove(&(job.item, chat));
         let job = if cancelled && job.state.is_open() {
-            let mut workspace = lock(workspace);
             match queue::cancel_save(&mut workspace, job.item, job.purpose) {
                 Ok(Some(record)) if record.purpose == Purpose::Record => {
                     // Under the lock, so the recording is still open when told to end.
@@ -725,6 +743,7 @@ impl Downloads {
         } else {
             job
         };
+        drop(workspace);
         if chat && !job.state.is_open() {
             library.downloader.discard_chat(job.item);
         }

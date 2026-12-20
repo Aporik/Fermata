@@ -375,7 +375,7 @@ pub fn fetch(
                 }) => return Err(Error::Stale(detail)),
                 Err(error) => return Err(error),
             };
-            let page = page::replay(&body).map_err(Error::Stale)?;
+            let page = next_page(&body, transport.signed_in(), Error::Stale)?;
             if !page.views.is_empty() && !page::shows(&page.views, &resume.view) {
                 return Err(Error::Stale("the page selects another view".into()));
             }
@@ -389,7 +389,11 @@ pub fn fetch(
             (page, view, Summary::default())
         }
     };
-    let mut seen = HashSet::new();
+    // A resumed page that leads back to itself is a loop too.
+    let mut seen: HashSet<String> = resume
+        .map(|resume| resume.next.clone())
+        .into_iter()
+        .collect();
     loop {
         for action in &page.actions {
             let mut line = serde_json::to_vec(action).expect("a JSON value serializes");
@@ -426,7 +430,24 @@ pub fn fetch(
         let Some(body) = send(request)? else {
             return Ok(None);
         };
-        page = page::replay(&body).map_err(changed)?;
+        page = next_page(&body, transport.signed_in(), changed)?;
+    }
+}
+
+/// Reads a replay page that a continuation served. One sent signed in that came back signed out
+/// fails as expired, which keeps the fetch's progress for a refreshed session.
+fn next_page(
+    body: &str,
+    signed_in: bool,
+    unreadable: fn(String) -> Error,
+) -> Result<page::Page, Error> {
+    match page::replay_as(body, signed_in) {
+        Ok(Some(page)) => Ok(page),
+        Ok(None) => Err(Error::failed(
+            Failure::Expired,
+            "a replay page came back signed out",
+        )),
+        Err(reason) => Err(unreadable(reason)),
     }
 }
 
