@@ -91,18 +91,18 @@ function stream() {
 test("songs and talk interleave by time, and a repeated song keeps one line per occurrence", () => {
   const entries = timeline(stream());
   assert.deepEqual(kinds(entries), [
-    "talk:talk:1:0",
+    "talk:talk:1",
     "song:song:line:s:1",
-    "talk:talk:2:310000",
+    "talk:talk:2",
     "song:song:line:s:2",
-    "talk:talk:3:600000",
+    "talk:talk:3",
     // The 70-second row stays readable outside the saved segments.
-    "range:range:e",
+    "range:range:610000",
   ]);
   // Skipped singing under a song is the song itself.
   assert.equal(entryOf(entries, "s"), undefined);
   assert.deepEqual(
-    entries.find((entry) => entry.key === "talk:1:0").rows.map((found) => found.key),
+    entries.find((entry) => entry.key === "talk:1").rows.map((found) => found.key),
     ["a", "b"],
   );
 });
@@ -110,10 +110,10 @@ test("songs and talk interleave by time, and a repeated song keeps one line per 
 test("following highlights the occurrence that plays and clears in an unknown gap", () => {
   const { songs, tracks, rows, talk, analyzed } = stream();
   const entries = timeline({ songs, tracks, rows, talk, analyzed });
-  assert.equal(playingEntry(entries, tracks, 5), "talk:1:0");
+  assert.equal(playingEntry(entries, tracks, 5), "talk:1");
   assert.equal(playingEntry(entries, tracks, 130), "song:line:s:1");
   assert.equal(playingEntry(entries, tracks, 450), "song:line:s:2");
-  assert.equal(playingEntry(entries, tracks, 650), "range:e");
+  assert.equal(playingEntry(entries, tracks, 650), "range:610000");
   assert.equal(playingEntry(entries, tracks, 50), undefined);
 });
 
@@ -157,7 +157,7 @@ test("a later song edit over a saved paragraph keeps the paragraph and highlight
   const songs = [song(1, "Silver Rain", 120), song(2, "Silver Rain", 305)];
   const tracks = [track(1, 120, 300), track(2, 305, 580)];
   const entries = timeline({ songs, tracks, rows, talk, analyzed: [] });
-  const moved = entries.find((entry) => entry.key === "talk:2:310000");
+  const moved = entries.find((entry) => entry.key === "talk:2");
   assert.equal(moved.start, 310);
   assert.equal(playingEntry(entries, tracks, 315), "song:line:s:2");
 });
@@ -174,7 +174,41 @@ test("a rerun or a stale edit's reload keeps a typed row in the same open entry"
   const after = timeline({ ...rest, rows: rerun });
   assert.deepEqual(kinds(after), kinds(before));
   for (const key of ["b", "c", "e"]) assert.equal(entryOf(after, key), entryOf(before, key));
-  assert.equal(entryOf(after, "f"), "talk:1:0");
+  assert.equal(entryOf(after, "f"), "talk:1");
+});
+
+test("editing or hiding a range's first row, or moving a window's bounds, keeps entry keys", () => {
+  const input = (first, start) => ({
+    songs: [],
+    tracks: [],
+    rows: [first, row("g1", 10, 20, "二"), row("g2", 400, 405, "三")],
+    talk: [segment(1, start, 20)],
+    analyzed: [],
+  });
+  const before = timeline(input(row("g0", 0, 10, "一"), 0));
+  // Hiding the first row moves the window past it, and the hidden row gets its own range.
+  const hidden = timeline(input(row("h0", 0, 10, "一", "hidden"), 10));
+  assert.deepEqual(kinds(before), ["talk:talk:1", "range:range:400000"]);
+  assert.deepEqual(kinds(hidden), ["range:range:0", "talk:talk:1", "range:range:400000"]);
+  const edited = timeline({ ...input(row("g0", 0, 10, "一"), 0), talk: [] });
+  const renamed = timeline({ ...input(row("e9", 0, 10, "いち", "edited"), 0), talk: [] });
+  assert.deepEqual(kinds(renamed), kinds(edited));
+});
+
+test("a saved bound rounded up past its first row, and overlapping segments, claim each row once", () => {
+  const rows = [row("a", 12.3456, 20, "一"), row("b", 300, 320, "二"), row("c", 310, 330, "三")];
+  const entries = timeline({
+    songs: [],
+    tracks: [],
+    rows,
+    talk: [segment(1, 12.346, 315), segment(2, 310, 330)],
+    analyzed: [],
+  });
+  assert.deepEqual(kinds(entries), ["talk:talk:1", "talk:talk:2"]);
+  assert.deepEqual(
+    entries.map((entry) => entry.rows.map((found) => found.key)),
+    [["a", "b", "c"], []],
+  );
 });
 
 test("a timeline without a summary shows talk windows and keeps every row reachable", () => {
@@ -197,7 +231,7 @@ test("a timeline without songs groups rows between talk segments", () => {
     talk: [segment(1, 0, 5, "처음", [sentence("시작했다.", [[0, "一"]])])],
     analyzed: [],
   });
-  assert.deepEqual(kinds(entries), ["talk:talk:1:0", "range:range:b"]);
+  assert.deepEqual(kinds(entries), ["talk:talk:1", "range:range:400000"]);
   assert.deepEqual(
     entries[1].rows.map((found) => found.key),
     ["b", "c"],
@@ -234,7 +268,7 @@ test("a timeline without text shows analysed sound outside songs and never unkno
     talk: [],
     analyzed: [{ start: 0, end: 600 }],
   });
-  assert.deepEqual(kinds(spoken), ["range:range:a"]);
+  assert.deepEqual(kinds(spoken), ["range:range:0"]);
 });
 
 test("unplaced rows gather at the end, and a hidden row shown while editing stays reachable", () => {
@@ -251,24 +285,22 @@ test("unplaced rows gather at the end, and a hidden row shown while editing stay
     talk: [segment(1, 0, 5)],
     analyzed: [],
   });
-  assert.deepEqual(kinds(entries), ["talk:talk:1:0", "range:range:h", "untimed:untimed"]);
-  assert.equal(entryOf(entries, "h"), "range:h");
+  assert.deepEqual(kinds(entries), ["talk:talk:1", "range:range:300000", "untimed:untimed"]);
+  assert.equal(entryOf(entries, "h"), "range:300000");
 });
 
 test("find steps through headings and paragraphs with every word, then rows", () => {
   const entries = timeline(stream());
-  assert.deepEqual(find(entries, queryWords("한 번 더")), [
-    { entry: "talk:2:310000", row: undefined },
-  ]);
+  assert.deepEqual(find(entries, queryWords("한 번 더")), [{ entry: "talk:2", row: undefined }]);
   // Words may lie across the heading and the paragraph, but every one must appear.
   assert.deepEqual(find(entries, queryWords("다시 부른다고")), [
-    { entry: "talk:2:310000", row: undefined },
+    { entry: "talk:2", row: undefined },
   ]);
   assert.deepEqual(find(entries, queryWords("다시 고맙다고")), []);
   // Rows fold as global search does.
-  assert.deepEqual(find(entries, queryWords("ケーキ")), [{ entry: "talk:1:0", row: "b" }]);
+  assert.deepEqual(find(entries, queryWords("ケーキ")), [{ entry: "talk:1", row: "b" }]);
   assert.deepEqual(find(entries, queryWords("ケーキ 一人")), []);
-  assert.deepEqual(find(entries, queryWords("語り")), [{ entry: "range:e", row: "e" }]);
+  assert.deepEqual(find(entries, queryWords("語り")), [{ entry: "range:610000", row: "e" }]);
 });
 
 test("a split phrase from search reveals both rows, even across segments", () => {
@@ -289,7 +321,7 @@ test("a split phrase from search reveals both rows, even across segments", () =>
   });
   assert.deepEqual(
     keys.map((key) => entryOf(entries, key)),
-    ["talk:1:0", "talk:2:300000"],
+    ["talk:1", "talk:2"],
   );
   assert.deepEqual(hitRows(rows, 300, false), ["b"]);
   assert.deepEqual(hitRows(rows, 42, true), []);

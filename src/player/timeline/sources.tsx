@@ -145,10 +145,13 @@ export function Sources(props: {
             when={options().length > 0}
             fallback={
               <PopoverItem
-                icon="captions"
+                icon={props.generating ? "loading" : "captions"}
                 label="스크립트 생성"
                 last
-                onSelect={() => props.onGenerate()}
+                // A run on its way shows its progress here and is not asked for twice.
+                onSelect={() => {
+                  if (!props.generating) props.onGenerate();
+                }}
               />
             }
           >

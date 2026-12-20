@@ -21,6 +21,7 @@ import type { Playback, Setlists } from "../setlists/setlists";
 import { SongLine, type BarSongs } from "../setlists/song-line";
 import { queryWords } from "../transcripts/find";
 import { Finder, isField, SentenceAddBar } from "../transcripts/rows";
+import type { Row } from "../transcripts/source";
 import { playingRow, type Transcript } from "../transcripts/transcripts";
 import { Evidence } from "./evidence";
 import { Generate, Overview } from "./overview";
@@ -40,6 +41,11 @@ import {
   type Filter,
 } from "./timeline";
 import styles from "./timeline.module.css";
+
+/** Where a row lies, which outlasts its key when an edit replaces or hides it. */
+function anchor(row: Row) {
+  return row.start.at != null ? `at:${Math.round(row.start.at * 1000)}` : `row:${row.key}`;
+}
 
 /** A jump of the position larger than this, or any jump back, is a seek. */
 const SEEK_SECONDS = 5;
@@ -138,12 +144,18 @@ export function TimelineTab(props: {
         props.playback.position(),
       )?.key,
   );
-  /** Opened by hand, or holding a search hit, which stays open while regrouping moves it. */
+  /**
+   * Opened by hand, or holding a search hit. Rows keep their entry open when an edit, a rerun or a
+   * summary regroups them.
+   */
   const open = createMemo(() => {
-    const keys = new Set(expanded());
-    for (const key of hit()) {
-      const entry = entryOf(entries(), key);
-      if (entry) keys.add(entry);
+    const marks = expanded();
+    const found = hit();
+    const keys = new Set<string>();
+    for (const entry of entries()) {
+      const rows = "rows" in entry ? entry.rows : [];
+      if (marks.has(entry.key) || rows.some((row) => marks.has(anchor(row)) || found.has(row.key)))
+        keys.add(entry.key);
     }
     return keys;
   });
@@ -171,13 +183,18 @@ export function TimelineTab(props: {
   }
 
   function expand(keys: (string | undefined)[], open = true) {
+    const all = entries();
     setExpanded((now) => {
       const next = new Set(now);
-      for (const key of keys)
-        if (key) {
-          if (open) next.add(key);
-          else next.delete(key);
+      for (const key of keys) {
+        const entry = all.find((found) => found.key === key);
+        if (!entry) continue;
+        const marks = [entry.key, ...("rows" in entry ? entry.rows.map(anchor) : [])];
+        for (const mark of marks) {
+          if (open) next.add(mark);
+          else next.delete(mark);
         }
+      }
       return next;
     });
   }
@@ -219,6 +236,8 @@ export function TimelineTab(props: {
   createEffect(
     () => props.playback.position(),
     (seconds) => {
+      // 0 until the player reports where it starts, and that first report is no seek.
+      if (previous === undefined && seconds === 0) return;
       const last = previous;
       previous = seconds;
       if (last !== undefined && (seconds < last - 1 || seconds > last + SEEK_SECONDS)) follow(true);
@@ -321,8 +340,14 @@ export function TimelineTab(props: {
     }
     if (props.transcript.editable()) props.transcript.setEditing(true);
     const sentence = filter() === "talk" && props.transcript.editable();
-    setAdding(sentence || !props.setlists.view() ? "sentence" : "song");
-    focusNext(sentence ? "#transcript-add input" : "#setlist-add input");
+    add(sentence || !props.setlists.view() ? "sentence" : "song");
+  }
+
+  /** Adds this kind next, and shows it where the filter would hide what it adds. */
+  function add(kind: "song" | "sentence") {
+    setAdding(kind);
+    if (filter() === (kind === "song" ? "talk" : "songs")) setFilter("all");
+    focusNext(kind === "sentence" ? "#transcript-add input" : "#setlist-add input");
   }
 
   function finishEditing() {
@@ -461,17 +486,21 @@ export function TimelineTab(props: {
                 </ol>
               </Show>
             </Show>
-            <Show when={!following() && current() && !finding() && !editing()}>
+            <Show
+              when={
+                !following() &&
+                shown().some((entry) => entry.key === current()) &&
+                !finding() &&
+                !editing()
+              }
+            >
               <div class={styles.back}>
                 <Button
                   variant="glass"
                   size="sm"
                   icon="position"
-                  onClick={() => {
-                    follow(true);
-                    const key = current();
-                    if (key) reveal(`[data-entry="${CSS.escape(key)}"]`);
-                  }}
+                  // Following scrolls to the playing row, or its entry while closed.
+                  onClick={() => follow(true)}
                 >
                   현재 재생 위치로
                 </Button>
@@ -503,7 +532,7 @@ export function TimelineTab(props: {
                           label={adding() === "song" ? "문장 추가로 바꾸기" : "노래 추가로 바꾸기"}
                           variant="glass"
                           size="lg"
-                          onClick={() => setAdding(adding() === "song" ? "sentence" : "song")}
+                          onClick={() => add(adding() === "song" ? "sentence" : "song")}
                         />
                       </Show>
                       <Show
@@ -561,8 +590,7 @@ export function TimelineTab(props: {
                     onGenerate={() => void transcribe()}
                     onWrite={() => {
                       props.setlists.write();
-                      setAdding("song");
-                      focusNext("#setlist-add input");
+                      add("song");
                     }}
                     anchor={bar()}
                   />

@@ -90,16 +90,21 @@ export function timeline(input: {
   const talk = [...input.talk].sort((a, b) => a.start - b.start);
   const claimed = new Set<string>();
   for (const segment of talk) {
+    // Saved bounds are whole milliseconds, and a row overlapping the previous segment stays there.
+    const from = millis(segment.start);
+    const to = millis(segment.end);
     const rows = input.rows.filter((row) => {
       const at = row.start.at;
-      return at != null && segment.start <= at && at < segment.end && row.kind !== "skipped";
+      if (at == null || row.kind === "skipped" || claimed.has(row.key)) return false;
+      return from <= millis(at) && millis(at) < to;
     });
     for (const row of rows) claimed.add(row.key);
     placed.push({
       order: segment.start,
       entry: {
         kind: "talk",
-        key: `talk:${segment.id}:${Math.round(segment.start * 1000)}`,
+        // By ID alone, so an open segment stays open when an edit moves its bounds.
+        key: `talk:${segment.id}`,
         start: segment.start,
         end: segment.end,
         segment,
@@ -127,7 +132,8 @@ export function timeline(input: {
       order: start,
       entry: {
         kind: "range",
-        key: `range:${first.key}`,
+        // By time, so editing or hiding the first row keeps the range open.
+        key: `range:${millis(start)}`,
         start,
         end: Math.max(...rows.map((row) => row.end.at ?? row.start.at ?? start)),
         rows,
@@ -141,7 +147,7 @@ export function timeline(input: {
         order: range.start,
         entry: {
           kind: "quiet",
-          key: `quiet:${Math.round(range.start * 1000)}`,
+          key: `quiet:${millis(range.start)}`,
           start: range.start,
           end: range.end,
         },
@@ -201,6 +207,15 @@ function paragraph(segment: TalkSegment) {
   return segment.sentences.map((sentence) => sentence.text).join(" ");
 }
 
+/** The segment's heading and paragraph hold every word, so find stops there and marks them. */
+export function segmentHolds(segment: TalkSegment, words: string[]) {
+  return segment.heading !== null && holdsAll(`${segment.heading}\n${paragraph(segment)}`, words);
+}
+
+function millis(seconds: number) {
+  return Math.round(seconds * 1000);
+}
+
 /** What find steps through, in timeline order: a segment's heading and paragraph, or a row. */
 export type Found = { entry: string; row: string | undefined };
 
@@ -208,10 +223,8 @@ export function find(entries: Entry[], words: string[]): Found[] {
   if (words.length === 0) return [];
   const found: Found[] = [];
   for (const entry of entries) {
-    if (entry.kind === "talk" && entry.segment.heading !== null) {
-      const text = `${entry.segment.heading}\n${paragraph(entry.segment)}`;
-      if (holdsAll(text, words)) found.push({ entry: entry.key, row: undefined });
-    }
+    if (entry.kind === "talk" && segmentHolds(entry.segment, words))
+      found.push({ entry: entry.key, row: undefined });
     if (!("rows" in entry)) continue;
     for (const row of entry.rows)
       if (row.kind !== "skipped" && matches(row.text, words))

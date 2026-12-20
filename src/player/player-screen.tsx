@@ -268,6 +268,7 @@ export function PlayerScreen(props: {
     item: () => props.item,
     saved: () => local() !== null || playback()?.on === "outside",
     transcript,
+    songs: () => setlists.view(),
     read: async (item) => {
       const found = await props.source.summary(item);
       if (seekable()) return found;
@@ -318,8 +319,8 @@ export function PlayerScreen(props: {
       ),
     );
   }
-  /** The page plays the saved item, whose clock summary times count. */
-  const itemClock = () => local() !== null;
+  /** The page counts the item's seconds, as summary times do, also where another player plays it. */
+  const itemClock = () => clock().on === "item";
   const timelineShown = createMemo(
     () =>
       setlists.visible() ||

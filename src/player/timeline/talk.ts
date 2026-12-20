@@ -19,12 +19,14 @@ export interface Talk {
   runnable: () => boolean;
 }
 
-/** Reads again after a transcript edit or rerun, and when a run of the item ends. */
+/** Reads again after a transcript or setlist edit, a rerun, and when a run of the item ends. */
 export function createTalk(options: {
   item: () => ItemId;
   /** The page plays the saved item, whose clock summaries count. */
   saved: () => boolean;
   transcript: Transcript;
+  /** The setlist, whose songs bound the talk windows before a summary. */
+  songs: () => unknown;
   read: (item: ItemId) => Promise<SummaryView>;
 }): Talk {
   const jobs = useContext(Jobs);
@@ -53,6 +55,7 @@ export function createTalk(options: {
       item: options.item(),
       saved: options.saved(),
       transcript: options.transcript.view(),
+      songs: options.songs(),
     }),
     ({ saved, transcript }) => {
       request += 1;

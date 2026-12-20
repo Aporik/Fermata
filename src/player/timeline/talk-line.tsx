@@ -6,7 +6,7 @@ import { formatClock } from "../../ui/format";
 import { marks, matches, parts, type Range } from "../transcripts/find";
 import { EditLine, Line } from "../transcripts/rows";
 import type { Edit, Row } from "../transcripts/source";
-import type { Entry } from "./timeline";
+import { segmentHolds, type Entry } from "./timeline";
 import styles from "./timeline.module.css";
 
 type Talk = Exclude<Entry, { kind: "song" }>;
@@ -40,7 +40,12 @@ export function TalkLine(props: {
   const heading = () => segment()?.heading ?? undefined;
   const preview = () => rows().find((row) => row.kind !== "skipped" && row.text.trim())?.text;
   const at = () => start() ?? rows().find((row) => row.start.at != null)?.start.at ?? undefined;
-  const mark = (text: string) => (props.words.length > 0 ? marks(text, props.words) : undefined);
+  // Only a segment that holds every word, as find counts it, marks its heading and paragraph.
+  const holds = () => {
+    const found = segment();
+    return found !== undefined && props.words.length > 0 && segmentHolds(found, props.words);
+  };
+  const mark = (text: string) => (holds() ? marks(text, props.words) : undefined);
 
   return (
     <li
