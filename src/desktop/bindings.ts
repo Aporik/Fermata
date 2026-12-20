@@ -1198,6 +1198,11 @@ export type On =
 /**  How a version was made, as the Archive names it. */
 export type OriginDto = "recording" | "postLive" | "vod" | "excerpt" | "download" | "import";
 
+export type Overview = {
+	sentences: string[],
+	topics: Topic[],
+};
+
 export type PartDto = "video" | "audio" | "captions";
 
 export type Performance = {
@@ -1571,6 +1576,8 @@ export type SetlistView = SetlistView_Serialize | SetlistView_Deserialize;
 export type SetlistView_Deserialize = {
 	/**  By the shown list where it places songs, else by spans of singing. */
 	tracks: Track[],
+	/**  Sorted stretches of the bar that an analysis heard, singing or not. */
+	analyzed: Range[],
 } & View_Deserialize;
 
 /**
@@ -1580,6 +1587,8 @@ export type SetlistView_Deserialize = {
 export type SetlistView_Serialize = {
 	/**  By the shown list where it places songs, else by spans of singing. */
 	tracks: Track[],
+	/**  Sorted stretches of the bar that an analysis heard, singing or not. */
+	analyzed: Range[],
 } & View_Serialize;
 
 /**  A file that belongs to a media file because it shares the media file's stem. */
@@ -1748,13 +1757,6 @@ export type Start =
 /**  Seconds on the player's clock. */
 { kind: "at"; seconds: number | null };
 
-export type SummaryClaim = {
-	text: string,
-	start: number | null,
-	rows: CitedRow[],
-	seek: CitationSeek | null,
-};
-
 export type SummaryJob = {
 	item: ItemId,
 	title: string,
@@ -1762,12 +1764,35 @@ export type SummaryJob = {
 	stage: SummaryStage,
 };
 
+export type SummarySentence = {
+	text: string,
+	/**  The saved rows, which later edits never change. */
+	rows: CitedRow[],
+	seek: CitationSeek | null,
+};
+
 export type SummaryStage = { state: "queued" } | { state: "model"; retrying: boolean; percent: number | null } | { state: "preparing" } | { state: "segments"; done: number; total: number } | { state: "overview" } | { state: "done"; sentences: number } | { state: "failed" } | { state: "cancelled" };
 
+/**  What `타임라인` shows of an item's talk. */
 export type SummaryView = {
+	/**  The original source holds rows a run can read now. */
 	playable: boolean,
 	stale: boolean,
-	claims: SummaryClaim[],
+	/**  The saved result's overview and topics. */
+	overview: Overview | null,
+	/**  The saved segments by time, else those a run would make now, without text. */
+	segments: TalkSegment[],
+};
+
+/**  Talk between songs, on the item's clock. */
+export type TalkSegment = {
+	/**  The saved segment's ID, or the position before generation, from 1. */
+	id: number,
+	start: number | null,
+	end: number | null,
+	/**  Null before generation. */
+	heading: string | null,
+	sentences: SummarySentence[],
 };
 
 /**  The channel that receives a group. */
@@ -1795,6 +1820,12 @@ export type TimeUnit = "second" | "minute" | "hour" | "day" | "week" | "month" |
 export type TimelineDto = {
 	item: ItemId,
 	bar: BarDto,
+};
+
+export type Topic = {
+	label: string,
+	/**  IDs of [`TalkSegment`]s, in timeline order. */
+	segments: number[],
 };
 
 export type Track = {
@@ -1839,6 +1870,8 @@ export type TranscriptHit = {
 	 *  attachment's file name.
 	 */
 	source: string,
+	/**  The words span this segment and the next, which the watch panel reveals together. */
+	joined: boolean,
 };
 
 export type TranscriptJob = {

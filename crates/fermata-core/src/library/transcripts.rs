@@ -41,6 +41,8 @@ pub struct TranscriptHit {
     /// The source it was found in, as the watch panel names it: [`GENERATED`] or the caption
     /// attachment's file name.
     pub source: String,
+    /// The words span this segment and the next, which the watch panel reveals together.
+    pub joined: bool,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -191,6 +193,7 @@ pub fn search_transcripts(workspace: &Workspace, text: &str) -> index::Result<Tr
                 remote,
                 play: play_at(found.entry, start, remote),
                 source: key.clone(),
+                joined: hit.joined.is_some(),
             });
         }
     }

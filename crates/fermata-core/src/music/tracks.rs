@@ -223,16 +223,7 @@ pub fn tracks(
     catalog: &dyn Catalog,
 ) -> rusqlite::Result<Vec<Track>> {
     let sections = sections(bar);
-    let audio: Vec<(Analyzed, &Analysis)> = (audio.iter())
-        .filter(|(analyzed, analysis)| match analyzed {
-            Analyzed::Version(_) => true,
-            // A different length means another cut of the video, whose seconds differ.
-            Analyzed::Remote => {
-                (bar.remote).is_some_and(|l| (l - analysis.duration).abs() <= EMBED_DRIFT)
-            }
-        })
-        .map(|(analyzed, analysis)| (*analyzed, analysis))
-        .collect();
+    let audio = applicable(audio, bar);
     let lines: Vec<Vec<Line<'_>>> = (sections.iter())
         .map(|section| section.lines(item, rows))
         .collect();
@@ -256,6 +247,44 @@ pub fn tracks(
         number(&mut tracks);
     }
     Ok(tracks)
+}
+
+/// Analyses that describe what the bar plays.
+fn applicable<'a>(audio: &'a [(Analyzed, Analysis)], bar: &Bar) -> Vec<(Analyzed, &'a Analysis)> {
+    (audio.iter())
+        .filter(|(analyzed, analysis)| match analyzed {
+            Analyzed::Version(_) => true,
+            // A different length means another cut of the video, whose seconds differ.
+            Analyzed::Remote => {
+                (bar.remote).is_some_and(|l| (l - analysis.duration).abs() <= EMBED_DRIFT)
+            }
+        })
+        .map(|(analyzed, analysis)| (*analyzed, analysis))
+        .collect()
+}
+
+/// Stretches of the bar that some applicable analysis heard, sorted and joined, whether or not
+/// they hold singing. Outside them nothing is known about singing.
+pub fn analyzed(item: &Item, audio: &[(Analyzed, Analysis)], bar: &Bar) -> Vec<Range> {
+    let audio = applicable(audio, bar);
+    let mut found: Vec<Range> = (sections(bar).iter())
+        .flat_map(|section| {
+            let shift = section.bar - section.from;
+            (section.reach(item, &audio).into_iter()).map(move |range| Range {
+                start: range.start + shift,
+                end: range.end + shift,
+            })
+        })
+        .collect();
+    found.sort_by(|a, b| a.start.total_cmp(&b.start));
+    let mut joined: Vec<Range> = Vec::new();
+    for range in found {
+        match joined.last_mut() {
+            Some(last) if range.start <= last.end + 1e-3 => last.end = last.end.max(range.end),
+            _ => joined.push(range),
+        }
+    }
+    joined
 }
 
 /// Keep tracks separate for display. Only their union bounds talk.
@@ -437,6 +466,24 @@ impl Section {
             .collect();
         lines.sort_by(|a, b| a.start.total_cmp(&b.start));
         lines
+    }
+
+    /// Where the analyses reach on this clock within what plays, unsorted.
+    fn reach(&self, item: &Item, audio: &[(Analyzed, &Analysis)]) -> Vec<Range> {
+        let mut found = Vec::new();
+        for &(start, end, _) in &self.plays {
+            for &(analyzed, analysis) in audio {
+                found.extend(
+                    (self.map(item, analyzed, analysis.duration).iter())
+                        .map(|span| Range {
+                            start: span.broadcast.max(start),
+                            end: (span.broadcast + span.length).min(end),
+                        })
+                        .filter(|range| range.start < range.end),
+                );
+            }
+        }
+        found
     }
 
     /// Spans of singing on this clock, sorted. Each second takes the analysis of the version

@@ -9,6 +9,7 @@ use fermata_core::archive::music::{SongKind, SongLink, UserSong, UserSongId};
 use fermata_core::archive::{self, ItemId};
 use fermata_core::index::Workspace;
 use fermata_core::library::{self, SongResults};
+use fermata_core::music::detection::Range;
 use fermata_core::music::tracks::{self, Bar, Piece, Track};
 use fermata_core::music::{
     self, Cache, Cached, Catalog, Edit, EditError, Installed, Layers, On, UserSongs, View,
@@ -109,6 +110,8 @@ pub struct SetlistView {
     view: View,
     /// By the shown list where it places songs, else by spans of singing.
     tracks: Vec<Track>,
+    /// Sorted stretches of the bar that an analysis heard, singing or not.
+    analyzed: Vec<Range>,
 }
 
 /// What the player plays of the item, as [`crate::media`] gives it to the watch page.
@@ -215,13 +218,27 @@ impl Played {
         view: &View,
         songs: &Songs,
     ) -> Result<Vec<Track>, String> {
+        Ok(self.heard(workspace, view, songs)?.0)
+    }
+
+    /// The tracks and where any analysis heard the bar.
+    fn heard(
+        &self,
+        workspace: &Workspace,
+        view: &View,
+        songs: &Songs,
+    ) -> Result<(Vec<Track>, Vec<Range>), String> {
         let Some(bar) = &self.bar else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), Vec::new()));
         };
         let audio = workspace
             .track_audio(&self.record, self.remote)
             .map_err(error)?;
-        tracks::tracks(&self.record, &view.rows, &audio, bar, &songs.layers()).map_err(error)
+        let found = tracks::tracks(&self.record, &view.rows, &audio, bar, &songs.layers());
+        Ok((
+            found.map_err(error)?,
+            tracks::analyzed(&self.record, &audio, bar),
+        ))
     }
 
     /// Read the latest list and analysis under the publication locks. Appended stretches
@@ -261,7 +278,7 @@ fn view_of(
         let archive = lock(&library.archive);
         shown(&archive, db, played)?
     };
-    let tracks = played.tracks(&lock(&library.workspace), &view, &songs)?;
+    let (tracks, analyzed) = played.heard(&lock(&library.workspace), &view, &songs)?;
     // The marks are a nicety. A failed refresh leaves them out.
     let firsts = refresh(&mut lock(&library.workspace), &songs)
         .and_then(|workspace| workspace.first_performances(item));
@@ -273,7 +290,11 @@ fn view_of(
         }
         Err(error) => eprintln!("setlists: {error}"),
     }
-    Ok(SetlistView { view, tracks })
+    Ok(SetlistView {
+        view,
+        tracks,
+        analyzed,
+    })
 }
 
 pub(super) fn refresh<'a>(

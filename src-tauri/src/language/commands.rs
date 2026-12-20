@@ -18,17 +18,47 @@ fn error(e: impl ToString) -> String {
     e.to_string()
 }
 
+/// What `타임라인` shows of an item's talk.
 #[derive(Serialize, Type)]
 pub struct SummaryView {
+    /// The original source holds rows a run can read now.
     pub playable: bool,
     pub stale: bool,
-    pub claims: Vec<SummaryClaim>,
+    /// The saved result's overview and topics.
+    pub overview: Option<Overview>,
+    /// The saved segments by time, else those a run would make now, without text.
+    pub segments: Vec<TalkSegment>,
 }
 
 #[derive(Serialize, Type)]
-pub struct SummaryClaim {
-    pub text: String,
+pub struct Overview {
+    pub sentences: Vec<String>,
+    pub topics: Vec<Topic>,
+}
+
+#[derive(Serialize, Type)]
+pub struct Topic {
+    pub label: String,
+    /// IDs of [`TalkSegment`]s, in timeline order.
+    pub segments: Vec<u32>,
+}
+
+/// Talk between songs, on the item's clock.
+#[derive(Serialize, Type)]
+pub struct TalkSegment {
+    /// The saved segment's ID, or the position before generation, from 1.
+    pub id: u32,
     pub start: f64,
+    pub end: f64,
+    /// Null before generation.
+    pub heading: Option<String>,
+    pub sentences: Vec<SummarySentence>,
+}
+
+#[derive(Serialize, Type)]
+pub struct SummarySentence {
+    pub text: String,
+    /// The saved rows, which later edits never change.
     pub rows: Vec<CitedRow>,
     pub seek: Option<CitationSeek>,
 }
@@ -57,19 +87,24 @@ pub(super) fn view(library: &Library, item: ItemId) -> Result<SummaryView, Strin
         located.is_some_and(|(path, _)| stream::seekable(library, file.version, &path))
     });
     let played = setlists::played(library, item, On::Item, None);
-    let (saved, playable, found) = {
+    let (saved, windows, found) = {
         let archive = lock(&library.archive);
         let saved = archive.read_summary(item, &sound).map_err(error)?;
-        let playable = played
+        let windows: Vec<(f64, f64)> = played
             .and_then(|played| {
                 played.talk_tracks(&archive, &lock(&library.workspace), &library.songs)
             })
-            .is_ok_and(|tracks| {
-                matches!(archive.summary_snapshot(item, &all, &tracks), Ok(Some(_)))
-            });
+            .ok()
+            .and_then(|tracks| archive.talk_timeline(item, &all, &tracks).ok().flatten())
+            .map(|timeline| {
+                (timeline.snapshot.passages.iter())
+                    .filter_map(summary::Passage::bounds)
+                    .collect()
+            })
+            .unwrap_or_default();
         let found = (archive.catalog().items.get(&item))
             .map(|entry| (entry.record.clone(), archive.root().join(&entry.folder)));
-        (saved, playable, found)
+        (saved, windows, found)
     };
     let program = (found.as_ref())
         .and_then(|(record, folder)| crate::promotion::program(library, record, folder));
@@ -91,7 +126,7 @@ pub(super) fn view(library: &Library, item: ItemId) -> Result<SummaryView, Strin
             start: seek.start,
         },
     };
-    Ok(summary_view(saved, playable, place))
+    Ok(summary_view(saved, &windows, place))
 }
 
 /// Where the bar plays the whole cited stretch of `seek`'s file without a break, so the page
@@ -129,41 +164,69 @@ fn on_bar(program: &ProgramDto, seek: &summary::Seek) -> Option<f64> {
     (reached >= end - SLACK).then_some(start)
 }
 
+fn id(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+/// The saved result where there is one, else the bounds a run would use now.
 fn summary_view(
     saved: Option<summary::Reading>,
-    playable: bool,
+    windows: &[(f64, f64)],
     place: impl Fn(summary::Seek) -> CitationSeek,
 ) -> SummaryView {
-    let mut view = SummaryView {
-        playable,
-        stale: false,
-        claims: Vec::new(),
+    let playable = !windows.is_empty();
+    let Some(reading) = saved else {
+        return SummaryView {
+            playable,
+            stale: false,
+            overview: None,
+            segments: (windows.iter().enumerate())
+                .map(|(at, &(start, end))| TalkSegment {
+                    id: id(at + 1),
+                    start,
+                    end,
+                    heading: None,
+                    sentences: Vec::new(),
+                })
+                .collect(),
+        };
     };
-    if let Some(reading) = saved {
-        view.stale = reading.stale;
-        view.claims = reading
-            .record
-            .segments
-            .into_iter()
-            .flat_map(|s| s.sentences)
-            .zip(reading.seeks)
-            .map(|(claim, seek)| SummaryClaim {
-                text: claim.text,
-                start: claim.evidence.start,
-                rows: claim
-                    .evidence
-                    .rows
-                    .into_iter()
-                    .map(|row| CitedRow {
-                        start: row.start,
-                        text: row.text,
-                    })
-                    .collect(),
-                seek: seek.map(&place),
-            })
-            .collect();
+    let record = reading.record;
+    let mut seeks = reading.seeks.into_iter();
+    let segments = (record.segments.into_iter())
+        .map(|segment| TalkSegment {
+            id: id(segment.id),
+            start: segment.start,
+            end: segment.end,
+            heading: Some(segment.heading),
+            sentences: (segment.sentences.into_iter())
+                .map(|sentence| SummarySentence {
+                    text: sentence.text,
+                    rows: (sentence.evidence.rows.into_iter())
+                        .map(|row| CitedRow {
+                            start: row.start,
+                            text: row.text,
+                        })
+                        .collect(),
+                    seek: seeks.next().flatten().map(&place),
+                })
+                .collect(),
+        })
+        .collect();
+    SummaryView {
+        playable,
+        stale: reading.stale,
+        overview: Some(Overview {
+            sentences: record.overview,
+            topics: (record.topics.into_iter())
+                .map(|topic| Topic {
+                    label: topic.label,
+                    segments: topic.segments.into_iter().map(id).collect(),
+                })
+                .collect(),
+        }),
+        segments,
     }
-    view
 }
 
 #[tauri::command]

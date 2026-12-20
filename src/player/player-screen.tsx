@@ -11,7 +11,7 @@ import {
 } from "solid-js";
 import { toast } from "@ui-sdk/solid/toast";
 import { formatPublished } from "../channels/date";
-import type { Clip, ItemId, SummaryClaim, VersionId } from "../desktop/bindings";
+import type { Clip, ItemId, SummarySentence, VersionId } from "../desktop/bindings";
 import { listen as startListening, trackEntries } from "../listen/entries";
 import { createItemWork, type ItemWork } from "../organize/item-work";
 import { SaveToCollection } from "../organize/new-collection";
@@ -36,19 +36,16 @@ import { heardLength } from "./online/heard";
 import { playbackOf } from "./playback";
 import { Player, type Media, type PlayerControls } from "./player";
 import { chatMap } from "./program";
-import { SetlistTab } from "./setlists/setlist-tab";
 import { createSetlists } from "./setlists/setlists";
 import { ITEM_CLOCK, remoteClock, sameClock, type Clock } from "./setlists/source";
 import type { PlayerSource } from "./source";
-import { createSummary } from "./summaries/summaries";
-import { SummaryTab } from "./summaries/summary-tab";
+import { createTalk } from "./timeline/talk";
+import { TimelineTab } from "./timeline/timeline-tab";
 import { tracksOf } from "./tracks";
-import { Citation } from "./transcripts/citation";
-import { TranscriptTab } from "./transcripts/transcript-tab";
 import { createTranscript } from "./transcripts/transcripts";
 import styles from "./player-screen.module.css";
 
-type PanelTab = "chat" | "setlist" | "transcript" | "summary" | "clips" | "notes";
+type PanelTab = "chat" | "timeline" | "clips" | "notes";
 
 /** The panel tab last chosen, kept from one item to the next while the item has it. */
 const [chosenTab, setChosenTab] = createSignal<PanelTab>();
@@ -64,11 +61,13 @@ export function PlayerScreen(props: {
   /** Plays the online video even where the item has media, from `start` in its seconds. */
   online?: boolean;
   /**
-   * Opens the `스크립트` tab on this transcript source, which shows in place of the person's
-   * choice for this visit without being saved, as a script search hit asks.
+   * Opens `타임라인` on the rows of this transcript source at `start`, which shows in place of the
+   * person's choice for this visit without being saved, as a script search hit asks. `joined`
+   * also reveals the next row, which holds the rest of the hit.
    */
-  transcript?: string;
-  summary?: boolean;
+  transcript?: { source: string; joined: boolean };
+  /** Opens `타임라인` on `한눈에`, as Downloads asks for a finished summary. */
+  overview?: boolean;
   source: PlayerSource;
   organizer: Organizer;
 }) {
@@ -263,26 +262,28 @@ export function PlayerScreen(props: {
     source: props.source.transcripts,
     clock,
     saved: () => local() !== null,
-    pick: () => props.transcript,
+    pick: () => props.transcript?.source,
   });
-  const summary = createSummary({
+  const talk = createTalk({
+    item: () => props.item,
     saved: () => local() !== null || playback()?.on === "outside",
     transcript,
-    read: async () => {
-      const found = await props.source.summary(props.item);
-      return seekable()
-        ? found
-        : { ...found, claims: found.claims.map((claim) => ({ ...claim, seek: null })) };
+    songs: () => setlists.view(),
+    read: async (item) => {
+      const found = await props.source.summary(item);
+      if (seekable()) return found;
+      const segments = found.segments.map((segment) => ({
+        ...segment,
+        sentences: segment.sentences.map((sentence) => ({ ...sentence, seek: null })),
+      }));
+      return { ...found, segments };
     },
   });
-  const [citation, setCitation] = createSignal<{ claim: SummaryClaim; stale: boolean }>();
 
-  function playCitation(claim: SummaryClaim) {
-    const target = claim.seek;
+  function playCitation(sentence: SummarySentence) {
+    const target = sentence.seek;
     if (target?.start != null) playAt(target.version, target.start);
   }
-  /** The citation shown, while the page plays the saved item it belongs to. */
-  const opened = () => (summary.visible() ? citation() : undefined);
   /** The `singing` tag, which the setlist holds and Tags shows and sets. */
   const singing = createMemo((): Singing | undefined => {
     const found = setlists.view();
@@ -318,30 +319,35 @@ export function PlayerScreen(props: {
       ),
     );
   }
+  /** The page counts the item's seconds, as summary times do, also where another player plays it. */
+  const itemClock = () => clock().on === "item";
+  const timelineShown = createMemo(
+    () =>
+      setlists.visible() ||
+      tracks().length > 0 ||
+      (setlists.view()?.analyzed.length ?? 0) > 0 ||
+      transcript.visible() ||
+      (talk.view()?.segments.length ?? 0) > 0 ||
+      local() !== null,
+  );
   const tabs = createMemo(() => [
     ...(chat() ? [{ value: "chat", label: "채팅" } as const] : []),
-    ...(setlists.visible() ? [{ value: "setlist", label: "세트리스트" } as const] : []),
-    ...(transcript.visible() || opened()
-      ? [{ value: "transcript", label: "스크립트" } as const]
-      : []),
-    ...(summary.visible() ? [{ value: "summary", label: "요약" } as const] : []),
+    ...(timelineShown() ? [{ value: "timeline", label: "타임라인" } as const] : []),
     ...(local() === null ? [] : [{ value: "clips", label: "클립" } as const]),
     { value: "notes", label: "메모" } as const,
   ]);
   /** Honor search and Downloads links until the person picks a tab. */
   const [asked, setAsked] = createSignal(() =>
-    props.summary ? "summary" : props.transcript !== undefined ? "transcript" : undefined,
+    props.overview || props.transcript !== undefined ? "timeline" : undefined,
   );
   const tab = createMemo(
     () =>
       tabs().find(({ value }) => value === asked())?.value ??
       tabs().find(({ value }) => value === chosenTab())?.value ??
-      (chat() ? "chat" : setlists.visible() ? "setlist" : "notes"),
+      tabs()[0]?.value ??
+      "notes",
   );
   function chooseTab(value: PanelTab) {
-    // Swapping the transcript's panel while it leaves would leave it stuck on screen, so a
-    // citation lasts until the person comes back to `스크립트`.
-    if ((value === "transcript") === transcript.visible()) setCitation(undefined);
     setAsked(undefined);
     setChosenTab(value);
   }
@@ -523,62 +529,35 @@ export function PlayerScreen(props: {
                       />
                     )}
                   </Show>
-                  <Show when={setlists.visible()}>
-                    <SidePanelTab value="setlist">
-                      <SetlistTab
-                        setlists={setlists}
-                        playback={{ position, duration, seek: seekItem }}
-                        songs={{
-                          tracks: tracks(),
-                          playing: playing(),
-                          onExtract: local()
-                            ? (row, track) => setExtracting({ row, track })
-                            : undefined,
-                        }}
-                        onSearch={(text) =>
-                          (location.hash = `library/songs/${encodeURIComponent(text)}`)
+                  <Show when={timelineShown()}>
+                    <TimelineTab
+                      item={props.item}
+                      setlists={setlists}
+                      transcript={transcript}
+                      talk={talk}
+                      playback={{ position, duration, seek: seekItem }}
+                      songs={{
+                        tracks: tracks(),
+                        playing: playing(),
+                        onExtract: local()
+                          ? (row, track) => setExtracting({ row, track })
+                          : undefined,
+                      }}
+                      analyzed={alone() ? [] : (setlists.view()?.analyzed ?? [])}
+                      itemClock={itemClock()}
+                      saved={local() !== null}
+                      reveal={
+                        props.transcript && {
+                          at: props.start,
+                          joined: props.transcript.joined,
                         }
-                      />
-                    </SidePanelTab>
-                  </Show>
-                  <Show
-                    when={opened()}
-                    fallback={
-                      <Show when={transcript.visible()}>
-                        <TranscriptTab
-                          value="transcript"
-                          item={props.item}
-                          transcript={transcript}
-                          playback={{ position, duration, seek: seekItem }}
-                          playing={playing()}
-                          saved={local() !== null}
-                        />
-                      </Show>
-                    }
-                  >
-                    {(shown) => (
-                      <Citation
-                        claim={shown().claim}
-                        stale={shown().stale}
-                        onPlay={() => playCitation(shown().claim)}
-                        onClose={() => chooseTab(transcript.visible() ? "transcript" : "summary")}
-                        hasTranscript={transcript.visible()}
-                      />
-                    )}
-                  </Show>
-                  <Show when={summary.visible() && summary.view()}>
-                    {(view) => (
-                      <SummaryTab
-                        item={props.item}
-                        view={view()}
-                        reload={summary.reload}
-                        onOpen={(claim) => {
-                          chooseTab("transcript");
-                          setCitation({ claim, stale: view().stale });
-                          playCitation(claim);
-                        }}
-                      />
-                    )}
+                      }
+                      overview={props.overview ?? false}
+                      onSearch={(text) =>
+                        (location.hash = `library/songs/${encodeURIComponent(text)}`)
+                      }
+                      onCitation={playCitation}
+                    />
                   </Show>
                   <Show when={local() !== null}>
                     <SidePanelTab value="clips">

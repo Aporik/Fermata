@@ -23,6 +23,21 @@ const graphemes = new Intl.Segmenter("ja", { granularity: "grapheme" });
  */
 export function matches(text: string, words: string[]): Range[] | undefined {
   if (words.length === 0) return undefined;
+  return ranges(text, words, true);
+}
+
+/** Where any of the words appear in `text`, merged and in order. */
+export function marks(text: string, words: string[]): Range[] {
+  return ranges(text, words, false) ?? [];
+}
+
+/** `text` holds every word, folded as search folds them. */
+export function holdsAll(text: string, words: string[]): boolean {
+  const folded = fold(text);
+  return words.length > 0 && words.every((word) => folded.includes(word));
+}
+
+function ranges(text: string, words: string[], every: boolean): Range[] | undefined {
   let folded = "";
   const starts: number[] = [];
   const ends: number[] = [];
@@ -37,7 +52,7 @@ export function matches(text: string, words: string[]): Range[] | undefined {
   const found: Range[] = [];
   for (const word of words) {
     let from = folded.indexOf(word);
-    if (from < 0) return undefined;
+    if (from < 0 && every) return undefined;
     while (from >= 0) {
       found.push({ start: starts[from] ?? 0, end: ends[from + word.length - 1] ?? text.length });
       from = folded.indexOf(word, from + 1);

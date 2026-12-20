@@ -95,12 +95,12 @@ function textOf(rows: Row[]) {
     .join("\n");
 }
 
-/** Each placed song runs to the next placed row, as if the audio ended it there. */
+/** Each placed song runs four minutes or to the next placed row, as if the audio ended it. */
 function tracksOf(rows: Row[]): Track[] {
   const placed = rows.filter((row) => !row.removed && row.start?.at != null);
   return placed.flatMap((row, index) => {
     const start = row.start?.at ?? 0;
-    const end = placed[index + 1]?.start?.at ?? start + 360;
+    const end = Math.min(placed[index + 1]?.start?.at ?? Infinity, start + 240);
     if (row.nonSong) return [];
     const title = row.songs.map((song) => song.title).join(" + ");
     return [{ row: row.key, title, start, end, estimated: row.links.length === 0, audio: null }];
@@ -169,6 +169,13 @@ export function setlistFixture(): SetlistSource {
           shown,
           rows: [],
           tracks: [],
+          // Item `1` has analysed sound and no list, so its singing goes unnamed.
+          analyzed:
+            item === "1"
+              ? [{ start: 0, end: 1500 }]
+              : item === "0"
+                ? [{ start: 0, end: 2400 }]
+                : [],
         },
         rows,
       };
@@ -187,7 +194,17 @@ export function setlistFixture(): SetlistSource {
       candidate.rows = list.length;
     }
     view.rows = view.shown ? [...(rows.get(key(view.shown)) ?? [])].sort(byStart) : [];
-    view.tracks = tracksOf(view.rows);
+    view.tracks =
+      item === "1"
+        ? [300, 900].map((start, index) => ({
+            row: null,
+            title: `노래 ${index + 1}`,
+            start,
+            end: start + 240,
+            estimated: false,
+            audio: { version: "preview", start },
+          }))
+        : tracksOf(view.rows);
     return structuredClone(view);
   }
 
