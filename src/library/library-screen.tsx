@@ -789,7 +789,7 @@ function TranscriptRow(props: {
   return (
     <ResultRow
       title={<Parts parts={props.hit.text} />}
-      href={watchHref(item(), props.hit)}
+      href={transcriptHref(props.hit)}
       image={props.thumbnailUrl(item())}
       status={savedStatus(item())}
       badge={timeBadge(props.hit)}
@@ -797,6 +797,12 @@ function TranscriptRow(props: {
       <LineSource item={item()} />
     </ResultRow>
   );
+}
+
+/** Where Watch opens a hit, as a song line's, with the `스크립트` tab on the hit's source. */
+function transcriptHref(hit: TranscriptHit) {
+  const href = watchHref(hit.item, hit);
+  return href && `${href}/transcript/${encodeURIComponent(hit.source)}`;
 }
 
 /** The saved state a thumbnail shows, which metadata-only items lack. */

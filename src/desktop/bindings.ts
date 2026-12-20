@@ -119,10 +119,11 @@ export const commands = {
 	 */
 	itemTranscript: (item: ItemId, on: On, length: number | null, shown: string | null) => __TAURI_INVOKE<TranscriptView>("item_transcript", { item, on, length, shown }),
 	/**
-	 *  Applies one edit made on `revision` and returns the transcript as saved. Fails with `changed`
-	 *  when the edits or the row they name changed meanwhile.
+	 *  Applies one edit made on `revision` and returns the transcript as saved, showing `shown` as
+	 *  [`item_transcript`] does. Fails with `changed` when the edits or the row they name changed
+	 *  meanwhile.
 	 */
-	editTranscript: (item: ItemId, revision: number, change: TranscriptEdit, on: On, length: number | null) => __TAURI_INVOKE<TranscriptView>("edit_transcript", { item, revision, change, on, length }),
+	editTranscript: (item: ItemId, revision: number, change: TranscriptEdit, on: On, length: number | null, shown: string | null) => __TAURI_INVOKE<TranscriptView>("edit_transcript", { item, revision, change, on, length, shown }),
 	analyzeSinging: (item: ItemId, version: string | null) => __TAURI_INVOKE<null>("analyze_singing", { item, version }),
 	singingJobs: () => __TAURI_INVOKE<SingingJob[]>("singing_jobs"),
 	cancelSinging: (item: ItemId) => __TAURI_INVOKE<null>("cancel_singing", { item }),
@@ -1749,6 +1750,11 @@ export type TranscriptHit = {
 	remote: number | null,
 	/**  Where it can play, if anywhere. */
 	play: Play | null,
+	/**
+	 *  The source it was found in, as the watch panel names it: [`GENERATED`] or the caption
+	 *  attachment's file name.
+	 */
+	source: string,
 };
 
 export type TranscriptJob = {

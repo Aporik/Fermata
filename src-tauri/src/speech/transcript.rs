@@ -59,6 +59,7 @@ fn edit(
     change: TranscriptEdit,
     on: On,
     length: Option<f64>,
+    pick: Option<&str>,
 ) -> Result<TranscriptView, String> {
     let played = played(library, item, on, length)?;
     {
@@ -82,7 +83,7 @@ fn edit(
                 other => other.to_string(),
             })?;
     }
-    view_of(library, item, &played, None)
+    view_of(library, item, &played, pick)
 }
 
 /// The item's transcript sources and the rows of the shown one, on the clock `on` plays.
@@ -104,8 +105,9 @@ pub async fn item_transcript(
     .await
 }
 
-/// Applies one edit made on `revision` and returns the transcript as saved. Fails with `changed`
-/// when the edits or the row they name changed meanwhile.
+/// Applies one edit made on `revision` and returns the transcript as saved, showing `shown` as
+/// [`item_transcript`] does. Fails with `changed` when the edits or the row they name changed
+/// meanwhile.
 #[tauri::command]
 #[specta::specta]
 pub async fn edit_transcript(
@@ -114,10 +116,19 @@ pub async fn edit_transcript(
     change: TranscriptEdit,
     on: On,
     length: Option<f64>,
+    shown: Option<String>,
     opened: State<'_, Opened>,
 ) -> Result<TranscriptView, String> {
     blocking(opened, move |library| {
-        edit(&library, item, revision, change, on, length)
+        edit(
+            &library,
+            item,
+            revision,
+            change,
+            on,
+            length,
+            shown.as_deref(),
+        )
     })
     .await
 }

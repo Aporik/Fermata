@@ -11,6 +11,7 @@ use crate::archive::{EditSegment, Item, ItemEntry, Segment, TranscriptSource};
 use crate::index::{self, SearchRow, Source, TranscriptHead, Workspace};
 use crate::music::stats::{Play, play_at};
 use crate::music::{On, place};
+use crate::transcripts::view::GENERATED;
 use crate::transcripts::{self, Pick, caption_clock, sort_by_start, start_of};
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -37,6 +38,9 @@ pub struct TranscriptHit {
     pub remote: Option<f64>,
     /// Where it can play, if anywhere.
     pub play: Option<Play>,
+    /// The source it was found in, as the watch panel names it: [`GENERATED`] or the caption
+    /// attachment's file name.
+    pub source: String,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -162,6 +166,7 @@ pub fn search_transcripts(workspace: &Workspace, text: &str) -> index::Result<Tr
     let mut shown = Vec::new();
     for found in found {
         let item = &found.entry.record;
+        let key = (found.caption.clone()).unwrap_or_else(|| GENERATED.to_owned());
         let hits = match found.hits {
             Some(hits) => hits,
             None => {
@@ -185,6 +190,7 @@ pub fn search_transcripts(workspace: &Workspace, text: &str) -> index::Result<Tr
                 start,
                 remote,
                 play: play_at(found.entry, start, remote),
+                source: key.clone(),
             });
         }
     }

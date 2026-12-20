@@ -90,8 +90,8 @@ const channels: ChannelsSource = {
     },
     transcripts: {
       view: (item, clock, shown) => commands.itemTranscript(item, clock.on, lengthOf(clock), shown),
-      edit: (item, revision, edit, clock) =>
-        commands.editTranscript(item, revision, edit, clock.on, lengthOf(clock)),
+      edit: (item, revision, edit, clock, shown) =>
+        commands.editTranscript(item, revision, edit, clock.on, lengthOf(clock), shown),
     },
     open: (item) => source.open(item),
     savePosition: async (item, seconds) => {

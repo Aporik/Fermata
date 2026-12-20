@@ -167,6 +167,7 @@ fn a_phrase_split_across_two_segments_is_found_once_at_the_first() {
     let hit = &found.hits[0];
     assert_eq!(bracketed(hit), "今日も[ありがとう] [ございます]");
     assert_eq!((hit.start, hit.play), (Some(10.0), Some(Play::Local)));
+    assert_eq!(hit.source, GENERATED);
 
     // Every word must be in one segment or in it joined with the next.
     assert_eq!(
@@ -233,6 +234,7 @@ fn captions_are_found_when_shown_and_place_on_their_clock() {
     let (item, version) = f.broadcast("captioned", 1000, true, &[subtitles]);
     let found = f.search("ことば");
     assert_eq!(found.count, 2);
+    assert!(found.hits.iter().all(|hit| hit.source == SUBTITLES));
     let placed: Vec<_> = (found.hits.iter())
         .map(|hit| (bracketed(hit), hit.start, hit.play))
         .collect();
@@ -252,10 +254,13 @@ fn captions_are_found_when_shown_and_place_on_their_clock() {
     // Fermata's transcript shows over captions, unless the person chose the captions.
     f.generate(item, version.unwrap(), &[(1.0, 2.0, "音声のことば")]);
     assert_eq!(f.texts("ことば"), ["音声の[ことば]"]);
+    assert_eq!(f.search("ことば").hits[0].source, GENERATED);
     f.edit(item, |draft| {
         draft.source = Some(TranscriptSource::Caption(SUBTITLES.into()));
     });
-    assert_eq!(f.search("ことば").count, 2);
+    let found = f.search("ことば");
+    assert_eq!(found.count, 2);
+    assert!(found.hits.iter().all(|hit| hit.source == SUBTITLES));
 }
 
 #[test]
@@ -283,6 +288,7 @@ fn an_item_without_saved_media_plays_its_captions_online() {
         (None, Some(100.0), Some(Play::Online))
     );
     assert_eq!(hit.item.media, super::super::MediaState::MetadataOnly);
+    assert_eq!(hit.source, AUTOMATIC);
 }
 
 #[test]
@@ -343,8 +349,9 @@ fn hidden_entirely(beyond: bool) {
             draft.segments.push(hide(span));
         }
     });
-    // With every row hidden, the captions show.
+    // With every row hidden, the captions show, though the panel would list the transcript first.
     assert_eq!(f.texts("ことば"), ["字幕の[ことば]"]);
+    assert_eq!(f.search("ことば").hits[0].source, SUBTITLES);
 }
 
 #[test]

@@ -284,14 +284,16 @@ const sung: [number, number | null, Song[]][] = [
   [5, null, [previewSong("Morning Static", null)]],
 ];
 
-/** Made-up transcript segments of some of the items, by item index and start. */
-const spoken: [number, number | null, string][] = [
-  [0, 42, "오늘도 와 주셔서 고마워요"],
-  [0, 615, "첫눈이 오면 이 노래를 꼭 부르고 싶었어요"],
-  [0, 2410, "다음 방송에서도 첫눈 이야기를 해 볼게요"],
-  [1, 75, "연습은 천천히, 첫 소절부터 다시"],
-  [3, 30, "리허설이라 조명이 아직 어두워요"],
-  [5, null, "지도 밖의 첫 인사"],
+/**
+ * Made-up transcript segments of some of the items, by item index, start and source. Item 0's
+ * are rows of the watch panel's preview transcript.
+ */
+const spoken: [number, number | null, string, string][] = [
+  [0, 10.4, "最近カフェで新しいケーキを食べたんですよ。", "generated"],
+  [0, 229.5, "コメントでケーキのおすすめを教えてください。", "generated"],
+  [1, 75, "연습은 천천히, 첫 소절부터 다시", "generated"],
+  [3, 30, "리허설이라 조명이 아직 어두워요", "subtitles.ko.vtt"],
+  [5, null, "지도 밖의 첫 인사", "generated"],
 ];
 
 /** `text` in parts, each folded word's matches marked. */
@@ -397,13 +399,14 @@ function source(
       const words = [...new Set(fold(text.trim()).split(/\s+/).filter(Boolean))].slice(0, 8);
       if (words.length === 0) return { hits: [], count: 0 };
       const hits: TranscriptHit[] = [];
-      for (const [index, start, line] of spoken) {
+      for (const [index, start, line, from] of spoken) {
         const item = all[index];
         if (item && words.every((word) => fold(line).includes(word)))
           hits.push({
             item: structuredClone(item),
             text: marked(line, words),
             ...placed(item, start),
+            source: from,
           });
       }
       return { hits, count: hits.length };

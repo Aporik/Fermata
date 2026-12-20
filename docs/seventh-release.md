@@ -77,7 +77,7 @@ Waits for P43 and P47. Owns transcript search in `crates/fermata-core/src/index/
 
 Run once before tagging R7 on a packaged build with a fresh profile and a disposable Archive.
 
-- [ ] Publish `speech-v1` on GitHub Releases after the user approves, before installing a build for acceptance or alpha use.
+- [x] Publish `speech-v1` on GitHub Releases after the user approves, before installing a build for acceptance or alpha use.
 - [ ] Ask for a transcript offline, then reconnect. After the first download succeeds, interrupt an update and check the installed model still transcribes. Copy the Archive into a fresh offline Workspace without the model and read and search every transcript and edit.
 - [ ] Transcribe a long singing broadcast with and without R6 analysis. Repeat during playback and during a recording, and add elapsed time per media hour, peak memory, disk use and missed capture segments to the [evidence row](roadmap.md#evidence-to-gather-before-expanding-scope).
 - [ ] Cancel and retry. Edit, rerun with a newer model version, then promote the media. The edits keep their times and generated text stays distinct from publisher and automatic captions.
