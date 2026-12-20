@@ -156,6 +156,7 @@ fn rejected_claims_and_child_failures_never_log_content() {
         };
         assert!(matches!(event.outcome, Outcome::Failed { .. }));
         assert_eq!(event.rejected, if scenario == "invalid" { 2 } else { 0 });
+        assert_eq!(event.rejections.bounds, event.rejected);
         assert!(matches!(
             events[0],
             Event::LanguageRuntime(diagnostics::LanguageRuntime {

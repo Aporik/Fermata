@@ -770,6 +770,8 @@ pub struct Summary {
     pub chunks: usize,
     pub accepted: usize,
     pub rejected: usize,
+    /// `rejected` by reason.
+    pub rejections: crate::summaries::Rejections,
     #[serde(flatten)]
     pub outcome: DetectionOutcome,
 }
