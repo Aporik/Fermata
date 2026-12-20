@@ -49,9 +49,36 @@ impl Passage {
     pub fn evidence(&self, range: Range<usize>) -> Option<Evidence> {
         Evidence::new(self.version, self.rows.get(range)?.to_vec())
     }
+
+    /// Whether [`Self::evidence`] accepts `range`, without copying rows.
+    pub fn cites(&self, range: Range<usize>) -> bool {
+        (self.rows.get(range).and_then(bounds))
+            .is_some_and(|(start, end)| within_minute(start, end))
+    }
+}
+
+/// Whether `parts` split each of `whole` between rows, in order, and nothing else.
+fn refines(parts: &[Passage], whole: &[Passage]) -> bool {
+    let mut parts = parts.iter();
+    whole.iter().all(|passage| {
+        let mut rows = passage.rows.as_slice();
+        while !rows.is_empty() {
+            let rest = parts
+                .next()
+                .filter(|part| !part.rows.is_empty() && part.version == passage.version)
+                .and_then(|part| rows.strip_prefix(part.rows.as_slice()));
+            let Some(rest) = rest else {
+                return false;
+            };
+            rows = rest;
+        }
+        true
+    }) && parts.next().is_none()
 }
 
 impl Snapshot {
+    /// `frozen` may split a passage between rows when one prompt cannot hold it. Each of its
+    /// passages is one segment of the record.
     pub(super) fn matches(&self, record: &Summary, frozen: &Self) -> bool {
         self.item == frozen.item
             && self.input == frozen.input
@@ -60,9 +87,9 @@ impl Snapshot {
             && self.source.same_content(&record.source)
             && self.songs == frozen.songs
             && self.skipped == frozen.skipped
-            && self.passages == frozen.passages
-            && self.passages.len() == record.segments.len()
-            && self.passages.iter().zip(&record.segments).all(|(p, s)| {
+            && refines(&frozen.passages, &self.passages)
+            && frozen.passages.len() == record.segments.len()
+            && frozen.passages.iter().zip(&record.segments).all(|(p, s)| {
                 p.bounds() == Some((s.start, s.end))
                     && s.sentences.iter().all(|sentence| {
                         let e = &sentence.evidence;

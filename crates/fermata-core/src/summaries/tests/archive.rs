@@ -2,36 +2,30 @@ use std::fs;
 
 use super::*;
 use crate::MediaKind;
-use crate::archive::summary::Audio;
+use crate::archive::summary::{Audio, Device, Runtime, Save, Summary};
 use crate::archive::{
-    Archive, Attachment, AttachmentKind, Channel, EditSegment, GeneratedTranscript, Item, Live,
-    Origin, Saved, Segment, SourceId, Span, SpeechModel, TranscriptEdits, TranscriptSource,
-    TranscriptSpan,
+    Archive, Attachment, AttachmentKind, Channel, Item, ItemId, Live, Origin, Saved, SourceId, Span,
 };
 use crate::index::Workspace;
+use crate::music::tracks::Track;
 use jiff::Timestamp;
 
 const NOW: Timestamp = Timestamp::UNIX_EPOCH;
-const CAPTION: &str = "automatic.ja.vtt";
 
 fn indexed(result: crate::archive::Result<Saved>) {
     assert!(matches!(result, Ok(Saved::Indexed)), "{result:?}");
 }
 
-fn span(start: u32) -> TranscriptSpan {
-    TranscriptSpan::new(f64::from(start), f64::from(start + 1), None)
-}
-
+/// A recording with automatic captions, its only transcript.
 struct Show {
     archive: Archive,
-    workspace: Workspace,
-    run: GeneratedTranscript,
+    item: ItemId,
     audio: [Audio; 1],
     _dir: tempfile::TempDir,
 }
 
 impl Show {
-    fn new() -> Self {
+    fn new(cues: &[(&str, &str, &str)]) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let mut archive = Archive::create(dir.path().join("archive")).unwrap();
         let mut workspace = Workspace::open(dir.path().join("workspace.db")).unwrap();
@@ -43,28 +37,24 @@ impl Show {
             .stage_media(MediaKind::Video, Origin::Recording)
             .unwrap();
         fs::write(media.path(), "media").unwrap();
-        media.set_map(vec![
-            Span {
-                at: 0.,
-                broadcast: 0.,
-                length: 130.,
-                estimated: false,
-            },
-            Span {
-                at: 130.,
-                broadcast: 140.,
-                length: 10.,
-                estimated: false,
-            },
-        ]);
+        media.set_map(vec![Span {
+            at: 0.,
+            broadcast: 0.,
+            length: 140.,
+            estimated: false,
+        }]);
         let caption = archive
             .stage_attachment(Attachment {
-                file: CAPTION.into(),
+                file: "automatic.ja.vtt".into(),
                 kind: AttachmentKind::AutomaticCaptions("ja".into()),
                 chat: None,
             })
             .unwrap();
-        fs::write(caption.path(), "WEBVTT\n\n00:01.000 --> 00:02.000\n朝\n\n00:02.000 --> 00:03.000\n朝\n昼\n\n00:03.000 --> 00:04.000\n昼\n昼\n").unwrap();
+        let mut vtt = String::from("WEBVTT\n");
+        for (start, end, text) in cues {
+            vtt += &format!("\n{start} --> {end}\n{text}\n");
+        }
+        fs::write(caption.path(), vtt).unwrap();
         indexed(archive.create_item(
             channel.id(),
             &item,
@@ -72,129 +62,113 @@ impl Show {
             &[caption],
             &mut workspace,
         ));
-        let version = media.version().id;
-        let run = GeneratedTranscript::new(
-            item.id(),
-            SpeechModel {
-                name: "test".into(),
-                version: 1,
-            },
-            version,
-            NOW,
-            NOW,
-        );
         Self {
             archive,
-            workspace,
-            run,
+            item: item.id(),
             audio: [Audio {
-                version,
+                version: media.version().id,
                 length: 140.,
             }],
             _dir: dir,
         }
     }
 
-    fn snapshot(&self) -> Snapshot {
-        self.archive
-            .summary_snapshot(self.run.item(), &self.audio, &[])
-            .unwrap()
+    fn snapshot(&self, tracks: &[Track]) -> Option<Snapshot> {
+        (self.archive)
+            .summary_snapshot(self.item, &self.audio, tracks)
             .unwrap()
     }
 
-    fn edit(&mut self, change: impl FnOnce(&mut TranscriptEdits)) {
-        let mut edits = self
-            .archive
-            .read_transcript(self.run.item())
-            .unwrap()
-            .edits
-            .unwrap_or_else(|| TranscriptEdits::new(self.run.item()));
-        change(&mut edits);
-        indexed(
-            self.archive
-                .save_transcript_edits(edits, NOW, &mut self.workspace),
-        );
+    fn save(&mut self, record: &Summary, frozen: &Snapshot, tracks: &[Track]) -> bool {
+        (self.archive)
+            .save_summary(record, frozen, Save::First, &self.audio, tracks)
+            .is_ok()
     }
 }
 
-#[test]
-fn original_edits_and_rolling_cues_ignore_reader_choice() {
-    let mut show = Show::new();
-    show.run.segments = vec![
-        Segment::new(span(1), "元"),
-        Segment::new(span(2), "隠す"),
-        Segment::new(span(3), "最後"),
-    ];
-    indexed(
-        show.archive
-            .save_generated_transcript(&show.run, &mut show.workspace),
-    );
-    show.edit(|edits| {
-        edits.segments = vec![
-            EditSegment::new(span(1), "訂正"),
-            EditSegment::new(span(2), ""),
-            EditSegment::new(span(4), "追加"),
-        ]
-    });
-    let mut fake = Fake::new([json!([claim(1, 3)]), json!([1])]);
-    let generated = generate(&show.snapshot(), &mut fake).unwrap();
-    assert_eq!(
-        pairs(&fake.prompts[0]),
-        [(1, "訂正".into()), (2, "最後".into()), (3, "追加".into())]
-    );
-    assert!(matches!(
-        generated.claims[0].evidence.rows[0].id,
-        RowId::Edit(_)
-    ));
-    assert_eq!(
-        generated.claims[0].evidence.rows[1].id,
-        RowId::Segment(position(3))
-    );
-    show.edit(|edits| edits.source = Some(TranscriptSource::Caption(CAPTION.into())));
-    assert!(matches!(show.snapshot().source, Source::Generated { .. }));
-    let show = Show::new();
-    let mut fake = Fake::new([json!([claim(3, 3)]), json!([1])]);
-    let caption = generate(&show.snapshot(), &mut fake).unwrap();
-    assert_eq!(
-        pairs(&fake.prompts[0]),
-        [(1, "朝".into()), (2, "昼".into()), (3, "昼".into())]
-    );
-    let citation = &caption.claims[0].evidence;
-    assert_eq!(citation.rows[0].id, RowId::Cue(position(3)));
-    assert_eq!((citation.start, citation.end), (3., 4.));
+fn song(start: f64, end: f64) -> Track {
+    Track {
+        row: None,
+        title: "song".into(),
+        start,
+        end,
+        estimated: false,
+        audio: None,
+    }
+}
+
+fn record(complete: &Complete) -> Summary {
+    Summary::new(
+        &complete.snapshot,
+        crate::archive::summary::Model {
+            id: "test".into(),
+            version: 1,
+            sha256: "a".repeat(64),
+        },
+        PROMPT_VERSION,
+        DECODING,
+        Runtime {
+            tag: "b1".into(),
+            device: Device::Cpu,
+        },
+        NOW,
+        complete.content.clone(),
+    )
 }
 
 #[test]
-fn skipped_song_at_the_overlap_and_a_clock_cut_restart_local_numbering() {
-    let mut show = Show::new();
-    show.run.segments = (0..120)
-        .chain([125, 129, 140])
-        .map(|i| Segment::new(span(i), format!("行{i}")))
-        .collect();
-    show.run.skipped = vec![TranscriptSpan::new(120., 125., None)];
-    indexed(
-        show.archive
-            .save_generated_transcript(&show.run, &mut show.workspace),
-    );
-    let mut fake = Fake::new([
-        json!([claim(120, 120)]),
-        json!([claim(1, 2)]),
-        json!([claim(1, 1)]),
-        json!([3, 1, 2]),
+fn a_lone_long_cue_between_songs_stays_out_while_other_talk_is_summarized() {
+    let long = ("00:12.000", "01:27.000", "長い独り言");
+    let mut show = Show::new(&[
+        ("00:01.000", "00:02.000", "朝"),
+        long,
+        ("01:41.000", "01:42.000", "夜"),
     ]);
-    let result = generate(&show.snapshot(), &mut fake).unwrap();
-    assert_eq!(pairs(&fake.prompts[0]).len(), 120);
-    assert_eq!(
-        pairs(&fake.prompts[1]),
-        [(1, "行125".into()), (2, "行129".into())]
-    );
-    assert_eq!(pairs(&fake.prompts[2]), [(1, "行140".into())]);
-    assert_eq!(
-        result
-            .claims
-            .iter()
-            .map(|c| (c.evidence.start, c.evidence.end))
-            .collect::<Vec<_>>(),
-        [(119., 120.), (125., 130.), (140., 141.)]
-    );
+    let tracks = [song(5., 10.), song(90., 100.)];
+    let snapshot = show.snapshot(&tracks).unwrap();
+    let mut fake = Fake::new([said(1, 1), said(1, 1), overview(&[("인사", &[1, 2])])]);
+    let complete = fake.run(&snapshot).0.unwrap();
+    assert_eq!(data(&fake.prompts[0]), json!([[1, 0, "朝"]]));
+    assert_eq!(data(&fake.prompts[1]), json!([[1, 0, "夜"]]));
+    let summary = record(&complete);
+    let bounds: Vec<_> = (summary.segments.iter())
+        .map(|s| (s.start, s.end))
+        .collect();
+    assert_eq!(bounds, [(1., 2.), (101., 102.)]);
+    assert!(show.save(&summary, &complete.snapshot, &tracks));
+    let read = show.archive.read_summary(show.item, &show.audio).unwrap();
+    assert_eq!(read.unwrap().record, summary);
+    // Without other eligible talk, generation never starts.
+    assert!(Show::new(&[long]).snapshot(&tracks).is_none());
+}
+
+#[test]
+fn a_dense_passage_saves_as_consecutive_segments_and_only_as_split() {
+    let mut show = Show::new(&[
+        ("00:01.000", "00:02.000", "一"),
+        ("00:02.000", "00:03.000", "二"),
+        ("00:03.000", "00:04.000", "三"),
+        ("00:04.000", "00:05.000", "四"),
+    ]);
+    let snapshot = show.snapshot(&[]).unwrap();
+    assert_eq!(snapshot.passages.len(), 1);
+    let mut fake = Fake::new([said(1, 2), said(2, 2), overview(&[("인사", &[1, 2])])]);
+    fake.cost = (CONTEXT_TOKENS - DECODING.segment_tokens) as usize / 2;
+    let complete = fake.run(&snapshot).0.unwrap();
+    assert_eq!(complete.snapshot.passages.len(), 2);
+    let summary = record(&complete);
+    // Neither the unsplit input nor a split that drops a row matches the record.
+    assert!(!show.save(&summary, &snapshot, &[]));
+    let mut dropped = complete.snapshot.clone();
+    dropped.passages[1].rows.pop();
+    assert!(!show.save(&summary, &dropped, &[]));
+    let mut moved = complete.snapshot.clone();
+    let row = moved.passages[1].rows.remove(0);
+    moved.passages[0].rows.push(row);
+    assert!(!show.save(&summary, &moved, &[]));
+    assert!(show.save(&summary, &complete.snapshot, &[]));
+    let read = show.archive.read_summary(show.item, &show.audio).unwrap();
+    let saved = read.unwrap().record;
+    assert_eq!(saved.segments[1].sentences[0].evidence.rows[0].text, "四");
+    assert_eq!((saved.segments[1].start, saved.segments[1].end), (3., 5.));
 }

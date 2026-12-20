@@ -66,7 +66,7 @@ export function downloadsFixture(showProgress: boolean): DownloadsSource {
         item: "talk",
         title: "주말 잡담 방송",
         regenerate: false,
-        stage: { state: "running", chunks: 4 },
+        stage: { state: "segments", done: 4, total: 9 },
       },
     });
     transcripts.set("talk", {
@@ -173,9 +173,9 @@ export function downloadsFixture(showProgress: boolean): DownloadsSource {
           const elapsed = Math.floor((Date.now() - start) / 1000);
           if (elapsed < 4) job.stage = { state: "model", retrying: false, percent: elapsed * 25 };
           else if (elapsed < 6) job.stage = { state: "preparing" };
-          else if (elapsed < 12) job.stage = { state: "running", chunks: elapsed - 6 };
-          else if (elapsed < 15) job.stage = { state: "merging" };
-          else job.stage = { state: "done", claims: 8 };
+          else if (elapsed < 12) job.stage = { state: "segments", done: elapsed - 6, total: 6 };
+          else if (elapsed < 15) job.stage = { state: "overview" };
+          else job.stage = { state: "done", sentences: 24 };
         }
         return structuredClone(job);
       }),

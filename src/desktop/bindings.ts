@@ -1762,7 +1762,7 @@ export type SummaryJob = {
 	stage: SummaryStage,
 };
 
-export type SummaryStage = { state: "queued" } | { state: "model"; retrying: boolean; percent: number | null } | { state: "preparing" } | { state: "running"; chunks: number } | { state: "merging" } | { state: "done"; claims: number } | { state: "failed" } | { state: "cancelled" };
+export type SummaryStage = { state: "queued" } | { state: "model"; retrying: boolean; percent: number | null } | { state: "preparing" } | { state: "segments"; done: number; total: number } | { state: "overview" } | { state: "done"; sentences: number } | { state: "failed" } | { state: "cancelled" };
 
 export type SummaryView = {
 	playable: boolean,
