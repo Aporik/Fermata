@@ -36,6 +36,7 @@ pub struct Detection {
     // A missing package must not spend every saved broadcast's one automatic attempt.
     available: Arc<AtomicBool>,
     backing_off: Arc<AtomicBool>,
+    transfer: Arc<crate::asset::package::Transfer>,
     jobs: Mutex<VecDeque<Job>>,
 }
 
@@ -46,6 +47,13 @@ struct Job {
     input: AudioInput,
     status: SingingJob,
     cancel: Cancel,
+}
+
+#[derive(Serialize, Type)]
+pub struct SingingJobs {
+    jobs: Vec<SingingJob>,
+    /// A detector transfer with no analysis waiting on it, e.g. during a media save.
+    prefetch: Option<u8>,
 }
 
 #[derive(Clone, Serialize, Type)]
@@ -62,6 +70,7 @@ pub struct SingingJob {
 #[serde(tag = "state", rename_all = "camelCase")]
 enum SingingStage {
     Queued,
+    Model { percent: Option<u8> },
     Preparing,
     Fetching { fraction: Option<f64> },
     Running { seconds: f64 },
@@ -82,6 +91,7 @@ impl Detection {
             fetch: Mutex::default(),
             available: Arc::default(),
             backing_off: Arc::default(),
+            transfer: Arc::default(),
             jobs: Mutex::default(),
         }
     }
@@ -103,13 +113,14 @@ impl Detection {
         let folder = self.folder.clone();
         let available = self.available.clone();
         let backing_off = self.backing_off.clone();
+        let transfer = self.transfer.clone();
         *fetch = Some(thread::spawn(move || {
             model::lower_priority();
             maintain(
                 &available,
                 &backing_off,
                 || {
-                    let result = package::refresh(&folder);
+                    let result = package::refresh(&folder, &transfer);
                     let ready = package::availability(&folder);
                     let delay = result.unwrap_or_else(|error| {
                         super::failed_download(
@@ -139,6 +150,32 @@ impl Detection {
                 task.thread().unpark();
             }
         }
+    }
+
+    fn waits_for_package(&self) -> bool {
+        !self.available.load(Ordering::Acquire)
+            && !self.backing_off.load(Ordering::Acquire)
+            && lock(&self.fetch)
+                .as_ref()
+                .is_some_and(|task| !task.is_finished())
+    }
+
+    fn snapshot(&self) -> SingingJobs {
+        let waiting = self.waits_for_package();
+        let percent = self.transfer.percent();
+        let mut rows = SingingJobs {
+            jobs: Vec::new(),
+            prefetch: percent,
+        };
+        for job in lock(&self.jobs).iter() {
+            let mut status = job.status.clone();
+            if waiting && matches!(status.stage, SingingStage::Queued | SingingStage::Preparing) {
+                status.stage = SingingStage::Model { percent };
+                rows.prefetch = None;
+            }
+            rows.jobs.push(status);
+        }
+        rows
     }
 
     fn enqueue(
@@ -475,12 +512,7 @@ impl Worker {
     ) -> Result<AudioResult, Failure> {
         let library = &self.library;
         let jobs = &library.detection;
-        while !jobs.available.load(Ordering::Acquire)
-            && !jobs.backing_off.load(Ordering::Acquire)
-            && lock(&jobs.fetch)
-                .as_ref()
-                .is_some_and(|task| !task.is_finished())
-        {
+        while jobs.waits_for_package() {
             if cancel.is_cancelled() {
                 return Err(Failure::Package);
             }

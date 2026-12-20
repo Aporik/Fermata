@@ -1,5 +1,6 @@
 //! Signed zstd bundles of concatenated files. Only fixed member names reach disk.
 use crate::asset::{self, Content, Result, active};
+use crate::media::lock;
 use ed25519_dalek::VerifyingKey;
 use fermata_core::diagnostics::MusicAsset;
 use serde::Deserialize;
@@ -8,6 +9,49 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
+
+/// Only bytes from the compressed response count, never local verification or extraction.
+#[derive(Default)]
+pub(crate) struct Transfer(Mutex<Option<u8>>);
+
+impl Transfer {
+    pub(crate) fn percent(&self) -> Option<u8> {
+        *lock(&self.0)
+    }
+
+    fn track(&self, input: impl Read, total: u64) -> impl Read {
+        *lock(&self.0) = Some(0);
+        Download {
+            input,
+            total,
+            received: 0,
+            progress: self,
+        }
+    }
+}
+
+struct Download<'a, R> {
+    input: R,
+    total: u64,
+    received: u64,
+    progress: &'a Transfer,
+}
+
+impl<R: Read> Read for Download<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.input.read(buf)?;
+        self.received += n as u64;
+        // The verified manifest bounds total to 1..=Spec::limit.
+        *lock(&self.progress.0) = Some((100 * self.received.min(self.total) / self.total) as u8);
+        Ok(n)
+    }
+}
+
+impl<R> Drop for Download<'_, R> {
+    fn drop(&mut self) {
+        *lock(&self.progress.0) = None;
+    }
+}
 
 pub(crate) struct Spec {
     pub kind: &'static str,
@@ -123,6 +167,7 @@ impl Spec {
 
     // Keep the validation guard through activation and cleanup. Only speech waits for
     // runs, and only after the download, extraction and session checks have finished.
+    #[cfg(test)]
     pub(crate) fn update<G>(
         &self,
         folder: &Path,
@@ -130,7 +175,7 @@ impl Spec {
         fetch: impl Fn(&str) -> Result<Box<dyn Read>>,
         validate: impl FnOnce(&Path, &Manifest) -> Result<G>,
     ) -> Result<Duration> {
-        self.update_with_status(folder, key, fetch, validate, |_| {})
+        self.update_with_status(folder, key, fetch, validate, &Transfer::default(), |_| {})
     }
 
     pub(crate) fn update_with_status<G>(
@@ -139,6 +184,7 @@ impl Spec {
         key: &VerifyingKey,
         fetch: impl Fn(&str) -> Result<Box<dyn Read>>,
         validate: impl FnOnce(&Path, &Manifest) -> Result<G>,
+        transfer: &Transfer,
         mut report: impl FnMut(Option<(&Path, &Manifest)>),
     ) -> Result<Duration> {
         let _lock = asset::writer(folder)?;
@@ -166,7 +212,8 @@ impl Spec {
                 .prefix(&format!("{}.part-", self.kind))
                 .tempdir_in(folder)?;
             let bundle = staging.path().join("bundle");
-            asset::stage(fetch(&m.name)?, &m.compressed, &m.expanded, &bundle)?;
+            let input = transfer.track(fetch(&m.name)?, m.compressed.size);
+            asset::stage(input, &m.compressed, &m.expanded, &bundle)?;
             let mut payload = File::open(&bundle)?;
             for member in &m.files {
                 let mut dest = File::create(staging.path().join(&member.name))?;
@@ -211,4 +258,23 @@ impl Manifest {
         }
         Ok(())
     }
+}
+
+#[test]
+fn model_progress_counts_response_bytes_and_clears_between_attempts() {
+    let transfer = Transfer::default();
+    assert_eq!(transfer.percent(), None);
+    let mut input = transfer.track(&b"abc"[..], 6);
+    assert_eq!(transfer.percent(), Some(0));
+    input.read_exact(&mut [0; 3]).unwrap();
+    assert_eq!(transfer.percent(), Some(50));
+    assert!(input.read_exact(&mut [0]).is_err());
+    drop(input);
+    assert_eq!(transfer.percent(), None);
+    let mut retry = transfer.track(&b"xy"[..], 2);
+    assert_eq!(transfer.percent(), Some(0));
+    retry.read_exact(&mut [0; 2]).unwrap();
+    assert_eq!(transfer.percent(), Some(100));
+    drop(retry);
+    assert_eq!(transfer.percent(), None);
 }

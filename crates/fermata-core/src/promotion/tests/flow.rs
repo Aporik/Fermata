@@ -21,8 +21,8 @@ use crate::promotion::audio::{self, Track};
 use crate::promotion::reference::{AUDIBLE, Reference};
 use crate::promotion::watch::{Probe, WATCH_WINDOW, Watch};
 use crate::promotion::{
-    Budget, Outcome, Part, Promoter, SaveError, Saver, SettleReason, Stage, Verdict, begin, frames,
-    observe, settle_now, time,
+    Activity, Budget, Outcome, Part, Promoter, SaveError, Saver, SettleReason, Stage, Verdict,
+    begin, frames, observe, settle_now, time,
 };
 use crate::queue::{self, Purpose};
 use crate::test_media::synth::{Encoding, Sound, encode, render};
@@ -221,6 +221,10 @@ impl Fixture {
     }
 
     fn run(&self) -> queue::Outcome {
+        self.run_reporting(&|_| {})
+    }
+
+    fn run_reporting(&self, report: &dyn Fn(Activity)) -> queue::Outcome {
         let comparator = comparator();
         let saver = FakeSaver(self);
         let log = |event| lock(&self.events).push(event);
@@ -229,6 +233,7 @@ impl Fixture {
             workspace: &self.workspace,
             comparator: &comparator,
             saver: &saver,
+            report,
             log: &log,
         }
         .run(self.item, &Cancel::default())
@@ -366,7 +371,19 @@ fn a_clean_promotion_keeps_only_the_vod() {
         [Purpose::Promote]
     );
     assert_eq!(fixture.progress().probe, Some(fixture.after(15)));
-    assert_eq!(fixture.run(), queue::Outcome::Done);
+    let activity = std::cell::RefCell::new(Vec::new());
+    let report = |step| activity.borrow_mut().push(step);
+    assert_eq!(fixture.run_reporting(&report), queue::Outcome::Done);
+    assert_eq!(
+        activity.take(),
+        [
+            Activity::Saving(Stage::PostLive),
+            Activity::Comparing(Stage::PostLive),
+            Activity::Applying(Stage::PostLive),
+        ]
+    );
+    assert_eq!(fixture.run_reporting(&report), queue::Outcome::Done);
+    assert!(activity.take().is_empty());
     let check = &fixture.progress().checks[0];
     assert_eq!(check.stage, Stage::PostLive);
     assert_eq!(check.verdict, Verdict::Equivalent);
@@ -746,6 +763,7 @@ impl Fixture {
             workspace: &self.workspace,
             comparator: &comparator,
             saver: &Hook(hook),
+            report: &|_| {},
             log: &log,
         }
         .run(self.item, cancel)
@@ -1047,6 +1065,7 @@ fn the_first_run_of_a_handed_off_job_begins_watching() {
         workspace: &fixture.workspace,
         comparator: &comparator,
         saver: &FakeSaver(&fixture),
+        report: &|_| {},
         log: &log,
     };
     assert_eq!(

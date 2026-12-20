@@ -192,6 +192,7 @@ const downloads: DownloadsSource = {
   analyzeSinging: async (item, version) => {
     await commands.analyzeSinging(item, version);
   },
+  runningPromotion: commands.runningPromotion,
   singingJobs: commands.singingJobs,
   cancelSinging: async (item) => {
     await commands.cancelSinging(item);

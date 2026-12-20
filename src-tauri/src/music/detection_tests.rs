@@ -240,6 +240,24 @@ fn a_singing_transcript_waits_while_its_detection_is_due_or_running() {
 }
 
 #[test]
+fn only_a_running_fetch_can_hold_a_job_for_the_model() {
+    let detection = Detection::new(PathBuf::new());
+    assert!(!detection.waits_for_package());
+    let (send, receive) = std::sync::mpsc::channel();
+    *lock(&detection.fetch) = Some(thread::spawn(move || {
+        let _ = receive.recv();
+    }));
+    assert!(detection.waits_for_package());
+    detection.backing_off.store(true, Ordering::Release);
+    assert!(!detection.waits_for_package());
+    detection.backing_off.store(false, Ordering::Release);
+    detection.available.store(true, Ordering::Release);
+    assert!(!detection.waits_for_package());
+    send.send(()).unwrap();
+    lock(&detection.fetch).take().unwrap().join().unwrap();
+}
+
+#[test]
 fn manual_detection_goes_first_then_oldest() {
     let jobs = Detection::new(PathBuf::new());
     let job = |manual, queued, video: &str| Job {

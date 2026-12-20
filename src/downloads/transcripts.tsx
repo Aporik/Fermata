@@ -57,7 +57,7 @@ export function transcriptProgress(job: TranscriptJob) {
       return stage.retrying ? (
         <StatusChip status="queued" label="모델 다운로드 대기" />
       ) : (
-        <StatusChip status="downloading" label="모델 다운로드 중" />
+        <Progress label="모델 다운로드 중" value={stage.percent} />
       );
     case "preparing":
       return <StatusChip status="collecting" label="준비 중" />;

@@ -10,7 +10,7 @@ pub(crate) mod transcript;
 
 use crate::asset::{
     self, Result,
-    package::{Manifest, Spec},
+    package::{Manifest, Spec, Transfer},
     runtime,
 };
 use crate::media::lock;
@@ -153,6 +153,7 @@ pub(crate) struct Speech {
     ready: Arc<AtomicBool>,
     /// Not installed, and waiting to retry the download.
     retrying: Arc<AtomicBool>,
+    transfer: Arc<Transfer>,
 }
 
 impl Speech {
@@ -163,6 +164,7 @@ impl Speech {
             worker: Mutex::default(),
             ready: Arc::default(),
             retrying: Arc::default(),
+            transfer: Arc::default(),
         };
         if resume {
             speech.request();
@@ -179,6 +181,7 @@ impl Speech {
         let folder = self.folder.clone();
         let ready = self.ready.clone();
         let retrying = self.retrying.clone();
+        let transfer = self.transfer.clone();
         *worker = thread::Builder::new()
             .name("speech".into())
             .spawn(move || {
@@ -188,7 +191,7 @@ impl Speech {
                 let fetch = asset::github("speech-v1", asset::DAY);
                 while Arc::strong_count(&ready) > 1 {
                     retrying.store(false, Ordering::Release);
-                    let (delay, available) = refresh(&folder, &key, &fetch, &ready);
+                    let (delay, available) = refresh(&folder, &key, &fetch, &ready, &transfer);
                     retrying.store(!available, Ordering::Release);
                     asset::sleep_until_retry(delay, || {
                         Arc::strong_count(&ready) > 1 && ready.load(Ordering::Acquire) == available
@@ -237,6 +240,7 @@ fn refresh(
     key: &ed25519_dalek::VerifyingKey,
     fetch: impl Fn(&str) -> Result<Box<dyn Read>>,
     ready: &AtomicBool,
+    transfer: &Transfer,
 ) -> (Duration, bool) {
     let mut status = None;
     let report = |current: Option<(&Path, &Manifest)>| {
@@ -245,7 +249,7 @@ fn refresh(
         ready.store(available, Ordering::Release);
         (current.is_some(), available)
     };
-    let result = SPEECH.update_with_status(folder, key, fetch, validate, |current| {
+    let result = SPEECH.update_with_status(folder, key, fetch, validate, transfer, |current| {
         status = Some(report(current))
     });
     // Even if the writer lock or cleanup failed, an intact install can still run.

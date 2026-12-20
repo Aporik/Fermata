@@ -307,12 +307,21 @@ fn uncompared<'a>(record: &'a Item, progress: &Progress) -> Option<(&'a Version,
     found.into_iter().next()
 }
 
+/// Work currently running, excluding watch probes and waits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Activity {
+    Saving(Stage),
+    Comparing(Stage),
+    Applying(Stage),
+}
+
 /// Runs promotion jobs. It holds no lock while it saves or compares.
 pub struct Promoter<'a> {
     pub archive: &'a Mutex<Archive>,
     pub workspace: &'a Mutex<Workspace>,
     pub comparator: &'a Comparator,
     pub saver: &'a dyn Saver,
+    pub report: &'a dyn Fn(Activity),
     pub log: &'a dyn Fn(diagnostics::Promotion),
 }
 
@@ -344,6 +353,7 @@ impl Promoter<'_> {
                 continue;
             };
             if let Some(pending) = progress.pending.take() {
+                (self.report)(Activity::Applying(pending.check.stage));
                 if !self.apply(&mut progress, pending, cancel)? {
                     return self.cancelled(item);
                 }
@@ -360,6 +370,7 @@ impl Promoter<'_> {
             self.measure(&mut progress, &record)?;
             if let Some((candidate, stage)) = uncompared(&record, &progress) {
                 let candidate = candidate.clone();
+                (self.report)(Activity::Comparing(stage));
                 if !self.check(&mut progress, &record, &candidate, stage, cancel)? {
                     return self.cancelled(item);
                 }
@@ -370,6 +381,7 @@ impl Promoter<'_> {
                 continue;
             }
             if let Some(stage) = progress.save {
+                (self.report)(Activity::Saving(stage));
                 if let Some(outcome) = self.save(&mut progress, stage, cancel)? {
                     return Ok(outcome);
                 }

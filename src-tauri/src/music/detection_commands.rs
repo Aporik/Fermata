@@ -109,14 +109,8 @@ pub async fn singing_inputs(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn singing_jobs(opened: State<'_, Opened>) -> Result<Vec<SingingJob>, String> {
-    blocking(opened, |library| {
-        Ok(lock(&library.detection.jobs)
-            .iter()
-            .map(|j| j.status.clone())
-            .collect())
-    })
-    .await
+pub async fn singing_jobs(opened: State<'_, Opened>) -> Result<SingingJobs, String> {
+    blocking(opened, |library| Ok(library.detection.snapshot())).await
 }
 
 #[tauri::command]

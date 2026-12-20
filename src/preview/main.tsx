@@ -47,7 +47,7 @@ mount(() => {
   if (variant === "components") return <Gallery />;
   const fixture = variant ? channelFixtures[variant]?.() : undefined;
   // JSX reads a prop each time, so a fixture made inline would differ between reads.
-  const downloads = downloadsFixture();
+  const downloads = downloadsFixture(variant === "downloads");
   const ytDlpSource = ytDlpFixture();
   const account = accountFixture();
   const live = liveFixture();

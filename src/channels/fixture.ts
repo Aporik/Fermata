@@ -316,6 +316,7 @@ function fixture(mode: "inline" | "scanning" | "empty") {
 }
 export const channelFixtures: Record<string, () => ReturnType<typeof fixture>> = {
   channels: () => fixture("inline"),
+  downloads: () => fixture("inline"),
   "channels-scanning": () => fixture("scanning"),
   "channels-empty": () => fixture("empty"),
 };

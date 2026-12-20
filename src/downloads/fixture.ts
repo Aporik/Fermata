@@ -8,7 +8,7 @@ import type {
 import type { DownloadsSource } from "./source";
 
 /** Pretends to download, then fails, because the preview cannot write an Archive. */
-export function downloadsFixture(): DownloadsSource {
+export function downloadsFixture(showProgress: boolean): DownloadsSource {
   let emit: (event: DownloadEventDto) => void = () => {};
   const timers = new Map<ItemId, number>();
   const size = 48_000_000;
@@ -37,7 +37,17 @@ export function downloadsFixture(): DownloadsSource {
   }
   let automatic = true;
   let transcribing = true;
-  const transcripts = new Map<ItemId, { job: TranscriptJob; start: number }>();
+  const transcripts = new Map<ItemId, { job: TranscriptJob; start: number | null }>();
+  if (showProgress) {
+    transcripts.set("talk", {
+      start: null,
+      job: {
+        item: "talk",
+        title: "주말 잡담 방송",
+        stage: { state: "model", retrying: false, percent: 62 },
+      },
+    });
+  }
   const analysis = new Map<ItemId, { job: SingingJob; start: number }>();
   return {
     singingInputs: async (item) => [
@@ -57,13 +67,32 @@ export function downloadsFixture(): DownloadsSource {
         job: { item, version, title: "노래 방송", duration: 240, stage: { state: "queued" } },
       });
     },
-    singingJobs: async () =>
-      Array.from(analysis.values(), ({ job, start }) => {
+    runningPromotion: async () =>
+      showProgress
+        ? {
+            item: "live",
+            title: "겨울 라이브 콘서트",
+            stage: {
+              state: "saving",
+              version: "vod",
+              status: {
+                state: "downloading",
+                part: "video",
+                received: 1_037_400_000,
+                size: 2_470_000_000,
+              },
+            },
+          }
+        : null,
+    singingJobs: async () => ({
+      prefetch: showProgress ? 34 : null,
+      jobs: Array.from(analysis.values(), ({ job, start }) => {
         const seconds = Math.floor((Date.now() - start) / 100);
         if (job.stage.state !== "cancelled")
           job.stage = seconds >= 240 ? { state: "done", songs: 1 } : { state: "running", seconds };
         return structuredClone(job);
       }),
+    }),
     cancelSinging: async (item) => {
       const entry = analysis.get(item);
       if (entry) entry.job.stage = { state: "cancelled" };
@@ -79,12 +108,13 @@ export function downloadsFixture(): DownloadsSource {
     },
     transcriptJobs: async () =>
       Array.from(transcripts.values(), ({ job, start }) => {
+        if (start === null) return structuredClone(job);
         // Downloads the model first, then transcribes 600 seconds.
         const elapsed = (Date.now() - start) / 100;
         if (job.stage.state !== "cancelled")
           job.stage =
             elapsed < 30
-              ? { state: "model", retrying: false }
+              ? { state: "model", retrying: false, percent: Math.floor((elapsed * 100) / 30) }
               : elapsed >= 630
                 ? { state: "done", segments: 120 }
                 : { state: "running", seconds: elapsed - 30, total: 600 };

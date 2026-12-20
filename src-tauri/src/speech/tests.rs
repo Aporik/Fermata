@@ -168,7 +168,13 @@ fn request_is_lazy_and_an_offline_restart_preserves_backoff() {
     assert!(!speech.ready() && !folder.exists());
     assert!(install(&folder, 1, Fault::Offline, || {}).is_err());
     let key = asset::pinned_key();
-    let (wait, available) = refresh(&folder, &key, |_| panic!("early fetch"), &speech.ready);
+    let (wait, available) = refresh(
+        &folder,
+        &key,
+        |_| panic!("early fetch"),
+        &speech.ready,
+        &speech.transfer,
+    );
     assert!(!available && !speech.ready());
     assert!(wait <= asset::RETRY);
     due(&folder);
@@ -253,6 +259,7 @@ fn signed_packages_share_one_environment() {
             &asset::pinned_key(),
             |name| Ok(Box::new(File::open(Path::new(&source).join(name))?)),
             &speech.ready,
+            &speech.transfer,
         );
         assert_eq!(delay, asset::DAY);
         assert!(available && speech.ready());
