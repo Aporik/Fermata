@@ -32,7 +32,7 @@ Owns `crates/fermata-core/src/archive/` and `src/index/` in that crate. Review w
 
 ## P51 · Local runtime
 
-Waits for nothing. Owns the sidecar pins, installer, notices and new `src-tauri/src/language/`. Run `interrogate` on the process boundary first and `thermos` on the diff.
+Waits for nothing. Owns the sidecar pins, installer, notices, new `src-tauri/src/language/` and the request contract in `crates/fermata-core/src/language.rs`. Run `interrogate` on the process boundary first and `thermos` on the diff.
 
 - [x] Use the official llama.cpp Windows x64 Vulkan build. Pin [`b13368`](https://github.com/ggml-org/llama.cpp/releases/tag/b13368) and the [asset and file hashes](../tools/dev/llama.mjs). Ship the executable and required DLLs with the app. Include the MIT license and bundled notices through `mise run notices:sidecars`.
 - [x] Start one version-checked child per job with a local GGUF. Keep it across chunks, send typed requests, validate replies and stop it on success, error, cancellation or quit. Test offline, a wrong version, malformed output, a crash, a hung child and cancellation during shader compilation.

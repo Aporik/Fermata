@@ -1,20 +1,8 @@
+use fermata_core::language::{Error, Model, Request};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
-use super::{BUILD, Error, Result, Session};
-
-/// The caller supplies a formatted prompt and the grammar for this pass.
-#[derive(Serialize)]
-pub struct Request<'a> {
-    pub prompt: &'a str,
-    pub json_schema: &'a Value,
-    pub temperature: f32,
-    pub top_k: u32,
-    pub top_p: f32,
-    pub seed: u32,
-    #[serde(rename = "n_predict")]
-    pub output_tokens: u32,
-}
+use super::{BUILD, Result, Session};
 
 #[derive(Deserialize)]
 struct Properties {
@@ -42,14 +30,16 @@ impl Session<'_> {
         if props.build_info != BUILD {
             return Err(Error::WrongVersion);
         }
+        // The server caps the context at what the model was trained on.
         if props.default_generation_settings.n_ctx != self.context {
             return Err(Error::InvalidInput);
         }
         Ok(())
     }
+}
 
-    /// Count the exact formatted prompt, including the model's automatic special tokens.
-    pub fn tokens(&mut self, prompt: &str) -> Result<usize> {
+impl Model for Session<'_> {
+    fn tokens(&mut self, prompt: &str) -> Result<usize> {
         #[derive(Deserialize)]
         struct Tokens {
             tokens: Vec<u32>,
@@ -59,9 +49,7 @@ impl Session<'_> {
         Ok(tokens.tokens.len())
     }
 
-    /// A schema narrows generation. Deserialize independently and leave domain
-    /// checks (such as citation bounds) to the caller.
-    pub fn generate<T: DeserializeOwned>(&mut self, request: &Request<'_>) -> Result<T> {
+    fn generate(&mut self, request: &Request<'_>) -> Result<Value> {
         if request.output_tokens == 0
             || request.output_tokens >= self.context
             || !request.json_schema.is_object()
@@ -70,6 +58,7 @@ impl Session<'_> {
             || request.temperature < 0.
             || !(0.0..=1.0).contains(&request.top_p)
             || request.top_k > i32::MAX as u32
+            // llama.cpp reads this seed as "pick one at random".
             || request.seed == u32::MAX
         {
             return Err(Error::InvalidInput);

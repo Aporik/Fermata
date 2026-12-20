@@ -8,6 +8,7 @@ pub mod discovery;
 pub mod files;
 pub mod import;
 pub mod index;
+pub mod language;
 pub mod library;
 pub mod live;
 pub mod loudness;

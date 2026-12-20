@@ -43,7 +43,7 @@ Deno.serve(
     const path = new URL(request.url).pathname;
     if (path === "/props")
       return Response.json({
-        build_info: scenario === "version" ? "b13367" : "b13368-7b923e60a",
+        build_info: scenario === "version" ? "b1-0000000" : Deno.env.get("FAKE_BUILD"),
         default_generation_settings: { n_ctx: Number(value("--ctx-size")) },
       });
     const data = await request.json();
@@ -59,7 +59,7 @@ Deno.serve(
       stop_type: scenario === "limit" ? "limit" : "eos",
       truncated: false,
       tokens_predicted: scenario === "cap" ? 32 : 4,
-      content: scenario === "reject" ? "[]" : JSON.stringify(device),
+      content: scenario === "reject" ? "{" : JSON.stringify(device),
     });
   },
 );

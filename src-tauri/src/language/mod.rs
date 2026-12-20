@@ -1,22 +1,24 @@
-//! One model server per attempt. The caller owns the immutable input and publishes
-//! only the value returned by run. All partial results belong inside the callback.
+//! One llama.cpp server per job attempt. The caller publishes only the value that
+//! `run` returns, so every partial result belongs inside the job.
 
 mod child;
 mod protocol;
 #[cfg(test)]
 mod tests;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use fermata_core::import::Cancel;
+use fermata_core::language::Error;
 use fermata_core::process;
 
 use child::Server;
-pub use protocol::Request;
 
-pub const TAG: &str = "b13368";
+/// What `/props` reports for the pinned `tools/dev/llama.mjs` release.
 const BUILD: &str = "b13368-7b923e60a";
+
+type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Device {
@@ -24,32 +26,32 @@ pub enum Device {
     Cpu,
 }
 
-/// Never carry model paths, prompts, child logs or generated text into diagnostics.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Error {
-    Unavailable,
-    WrongVersion,
-    Cancelled,
-    Timeout,
-    Backend,
-    Protocol,
-    InvalidInput,
-    Rejected,
-    OutputLimit,
+#[derive(Debug, PartialEq)]
+pub struct Done<T> {
+    pub value: T,
+    pub device: Device,
+    /// Why detection or the Vulkan attempt failed before the CPU run, if it did.
+    pub fallback: Option<Error>,
 }
 
-pub type Result<T> = std::result::Result<T, Error>;
-
+/// The model a job sees. It implements [`fermata_core::language::Model`].
 pub struct Session<'a> {
     server: Server<'a>,
     context: u32,
 }
 
+struct Limits {
+    detect: Duration,
+    /// Cold Vulkan shader compilation alone can take over 100 seconds.
+    start: Duration,
+    request: Duration,
+}
+
 pub struct Runtime {
-    program: std::path::PathBuf,
-    timeout: Duration,
+    program: PathBuf,
+    limits: Limits,
     #[cfg(test)]
-    fake: Option<std::path::PathBuf>,
+    fake: Option<PathBuf>,
 }
 
 impl Runtime {
@@ -58,47 +60,60 @@ impl Runtime {
             .ok_or(Error::Unavailable)?;
         Ok(Self {
             program,
-            // Cold Vulkan shader compilation alone can take over 100 seconds.
-            timeout: Duration::from_secs(300),
+            limits: Limits {
+                detect: Duration::from_secs(30),
+                start: Duration::from_secs(300),
+                request: Duration::from_secs(300),
+            },
             #[cfg(test)]
             fake: None,
         })
     }
 
-    /// Pass a child of the app's quit token. Hold the verified model lease across
-    /// both attempts. A callback starts at the first chunk even after a failed merge.
-    pub fn run<S: ?Sized, T>(
+    /// Pass a child of the app's quit token and hold the verified model lease until
+    /// this returns. The job starts from scratch on CPU when the Vulkan attempt fails
+    /// with `Backend` or `Timeout`, including when the job itself returns one.
+    pub fn run<T>(
         &self,
         model: &Path,
         context: u32,
         cancel: &Cancel,
-        snapshot: &S,
-        job: impl Fn(&S, &mut Session<'_>) -> Result<T>,
-    ) -> Result<(Device, T)> {
+        mut job: impl FnMut(&mut Session<'_>) -> Result<T>,
+    ) -> Result<Done<T>> {
         check(cancel)?;
         if !model.is_absolute() || !model.is_file() || context == 0 || context > i32::MAX as u32 {
             return Err(Error::InvalidInput);
         }
-        let attempt = |device| {
+        let mut attempt = |device| {
             check(cancel)?;
             let server = self.start(model, context, cancel, device)?;
             let mut session = Session { server, context };
             session.verify()?;
-            let result = job(snapshot, &mut session);
+            let value = job(&mut session)?;
             check(cancel)?;
-            result.map(|value| (device, value))
+            Ok(value)
         };
-        match self.device(cancel) {
-            Ok(Device::Cpu) => (),
+        let fallback = match self.device(cancel) {
+            Ok(Device::Cpu) => None,
             Ok(Device::Vulkan) => match attempt(Device::Vulkan) {
-                Err(Error::Backend | Error::Timeout) => (),
-                result => return result,
+                Err(error @ (Error::Backend | Error::Timeout)) => Some(error),
+                result => {
+                    return result.map(|value| Done {
+                        value,
+                        device: Device::Vulkan,
+                        fallback: None,
+                    });
+                }
             },
             // A driver can crash or hang even during enumeration.
-            Err(Error::Backend | Error::Timeout) => (),
+            Err(error @ (Error::Backend | Error::Timeout)) => Some(error),
             Err(error) => return Err(error),
-        }
-        attempt(Device::Cpu)
+        };
+        attempt(Device::Cpu).map(|value| Done {
+            value,
+            device: Device::Cpu,
+            fallback,
+        })
     }
 }
 

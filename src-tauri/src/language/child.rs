@@ -9,7 +9,9 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use fermata_core::import::Cancel;
 use fermata_core::process::{self, Process};
 
-use super::{Device, Error, Result, Runtime, check};
+use fermata_core::language::Error;
+
+use super::{Device, Result, Runtime, check};
 
 const POLL: Duration = Duration::from_millis(40);
 
@@ -27,10 +29,11 @@ impl Runtime {
                 "--no-config",
                 "--no-prompt",
                 "--allow-net=127.0.0.1",
-                "--allow-env=LLAMA_API_KEY,VK_DRIVER_FILES",
+                "--allow-env=LLAMA_API_KEY,VK_DRIVER_FILES,FAKE_BUILD",
                 "--allow-write",
             ])
-            .arg(script);
+            .arg(script)
+            .env("FAKE_BUILD", super::BUILD);
         }
         cmd
     }
@@ -46,7 +49,7 @@ impl Runtime {
             let read = stdout.take(65536).read_to_end(&mut output);
             let _ = tx.send(read.map(|_| output).map_err(|_| Error::Backend));
         });
-        let deadline = Instant::now() + self.timeout.min(Duration::from_secs(30));
+        let deadline = Instant::now() + self.limits.detect;
         let bytes = wait(cancel, deadline, rx)?;
         // Anything else means enumeration failed partway, which the CPU attempt survives.
         let text = String::from_utf8_lossy(&bytes);
@@ -111,11 +114,10 @@ impl Runtime {
             // Keep draining without retaining or logging any of the child's output.
             let _ = io::copy(&mut reader, &mut io::sink());
         });
-        let port = wait(cancel, Instant::now() + self.timeout, rx)?;
+        let port = wait(cancel, Instant::now() + self.limits.start, rx)?;
         let agent = ureq::Agent::config_builder()
             .proxy(None)
             .max_redirects(0)
-            .timeout_global(Some(self.timeout))
             .build()
             .into();
         Ok(Server {
@@ -124,7 +126,7 @@ impl Runtime {
             agent,
             port,
             key,
-            timeout: self.timeout,
+            timeout: self.limits.request,
         })
     }
 }
@@ -225,18 +227,18 @@ impl Server<'_> {
                             .read_to_vec()
                     })
                     .map_err(|error| match error {
-                        ureq::Error::StatusCode(400..=499) => Error::InvalidInput,
+                        // Includes a prompt over the context.
+                        ureq::Error::StatusCode(400) => Error::InvalidInput,
                         ureq::Error::StatusCode(500..=599)
                         | ureq::Error::Io(_)
                         | ureq::Error::ConnectionFailed => Error::Backend,
-                        ureq::Error::Timeout(_) => Error::Timeout,
                         _ => Error::Protocol,
                     });
                 let _ = tx.send(result);
             });
             let result = wait(self.cancel, Instant::now() + self.timeout, rx);
             if matches!(result, Err(Error::Cancelled | Error::Timeout)) {
-                // Close the peer before joining a worker blocked in socket I/O.
+                // Close the peer to end the worker's socket I/O before joining it.
                 self.child.stop();
             }
             result

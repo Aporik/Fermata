@@ -8,7 +8,8 @@ mod chat;
 mod clips;
 mod diagnostics;
 mod ipc;
-pub mod language;
+#[cfg_attr(not(test), expect(dead_code, reason = "P53 and P54 call it"))]
+mod language;
 mod library;
 mod live;
 mod media;

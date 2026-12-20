@@ -95,7 +95,7 @@ export async function fetchSidecars(root, env = process.env) {
     const missing = [];
     for (const file of files(download, triple)) {
       const path = join(tools, file.name);
-      const hash = download.hashes?.[file.entry];
+      const hash = expectedHash(download, file);
       if (!(await exists(path)) || (hash && (await sha256(path)) !== hash)) missing.push(file);
     }
     if (missing.length) {
@@ -103,7 +103,7 @@ export async function fetchSidecars(root, env = process.env) {
       if (!(await exists(archive)) || (await sha256(archive)) !== download.sha256) {
         await fetchVerified(download, archive);
       }
-      await extract(archive, missing, tools, download.hashes);
+      await extract(archive, missing, tools, download);
     }
   }
   const binaries = join(root, "src-tauri", "binaries");
@@ -140,6 +140,14 @@ function files(download, triple) {
   return [...programs, ...libraries, ...notices];
 }
 
+/** A download that pins file hashes must pin every file Fermata takes from it. */
+function expectedHash(download, { entry, name }) {
+  if (!download.hashes) return undefined;
+  const hash = download.hashes[entry];
+  if (!hash) throw new Error(`No pinned SHA-256 for ${name}`);
+  return hash;
+}
+
 async function fetchVerified({ url, sha256: expected }, file) {
   console.log(`Downloading ${url}`);
   const response = await fetch(url);
@@ -158,7 +166,7 @@ async function fetchVerified({ url, sha256: expected }, file) {
 }
 
 /** Writes each file under its tools-folder name, through a temporary folder beside the tools. */
-async function extract(archive, files, tools, hashes) {
+async function extract(archive, files, tools, download) {
   const scratch = await mkdtemp(join(tools, "..", ".extract-"));
   try {
     const entries = files.flatMap(({ entry }) => (entry ? [entry] : []));
@@ -172,9 +180,9 @@ async function extract(archive, files, tools, hashes) {
     for (const { entry, name } of files) {
       const staged = join(scratch, name + ".new");
       await copyFile(entry ? join(scratch, entry) : archive, staged);
-      if (hashes && (await sha256(staged)) !== hashes[entry]) {
+      const hash = expectedHash(download, { entry, name });
+      if (hash && (await sha256(staged)) !== hash)
         throw new Error(`Unexpected SHA-256 for ${name}`);
-      }
       await rename(staged, join(tools, name));
     }
   } finally {

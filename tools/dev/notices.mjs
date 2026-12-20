@@ -64,31 +64,7 @@ export function writeAppNotices(root, env = process.env) {
 
 export function writeSidecarNotices(root, env = process.env) {
   const sources = new Sources(join(devCache(env), "notices"));
-  write(root, "llama.cpp.txt", [
-    llamaTitle(),
-    sidecarsGenerated,
-    "",
-    librarySection(sources, {
-      name: "llama.cpp",
-      repo: "https://github.com/ggml-org/llama.cpp.git",
-      ref: `refs/tags/${llamaTag}`,
-      files: [
-        "LICENSE",
-        "licenses/LICENSE-jsonhpp",
-        "licenses/LICENSE-shaderc",
-        "vendor/cpp-httplib/LICENSE",
-        "vendor/hash/rotate-bits/LICENSE.md",
-        "vendor/hash/sha256/LICENSE",
-        "vendor/hash/xxhash/LICENSE",
-        "vendor/wuffs/LICENSE",
-      ],
-    }),
-    section(
-      "LLVM OpenMP",
-      ["LICENSE-LLVM-OpenMP from the Windows Vulkan release"],
-      readFileSync(join(toolsFolder(env), "LICENSE-LLVM-OpenMP"), "utf8"),
-    ),
-  ]);
+  write(root, "llama.cpp.txt", llamaNotices(sources, env));
   write(root, "FFmpeg-libraries.txt", ffmpegNotices(sources));
   write(root, "Deno-third-party.txt", denoNotices(sources));
 }
@@ -118,6 +94,34 @@ function ffmpegTitle() {
 
 function denoTitle() {
   return `Third-party code inside Deno ${denoVersion}`;
+}
+
+function llamaNotices(sources, env) {
+  return [
+    llamaTitle(),
+    sidecarsGenerated,
+    "",
+    librarySection(sources, {
+      name: "llama.cpp",
+      repo: "https://github.com/ggml-org/llama.cpp.git",
+      ref: `refs/tags/${llamaTag}`,
+      files: [
+        "LICENSE",
+        "licenses/LICENSE-jsonhpp",
+        "licenses/LICENSE-shaderc",
+        "vendor/cpp-httplib/LICENSE",
+        "vendor/hash/rotate-bits/LICENSE.md",
+        "vendor/hash/sha256/LICENSE",
+        "vendor/hash/xxhash/LICENSE",
+        "vendor/wuffs/LICENSE",
+      ],
+    }),
+    section(
+      "LLVM OpenMP",
+      ["LICENSE-LLVM-OpenMP from the Windows Vulkan release"],
+      readFileSync(join(toolsFolder(env), "LICENSE-LLVM-OpenMP"), "utf8"),
+    ),
+  ];
 }
 
 function ffmpegNotices(sources) {
