@@ -33,10 +33,12 @@ export function createTranscript(options: {
   clock: () => Clock;
   /** The page plays saved media, which Fermata transcribes. */
   saved: () => boolean;
+  /** A source to show in place of the person's choice until they choose one, never saved. */
+  pick: () => string | undefined;
 }): Transcript {
   const [view, setView] = createSignal<View>();
   const [editing, setEditing] = createSignal(false);
-  /** The source online Watch shows, which it never saves. */
+  /** The source shown in place of the person's choice, which the page never saves. */
   let picked: string | null = null;
   // What edits are made on, which a read right after a write would not see yet.
   let latest: View | undefined;
@@ -59,18 +61,18 @@ export function createTranscript(options: {
     }
   }
 
-  let shown: { item: ItemId; on: Clock["on"] } | undefined;
+  let shown: { item: ItemId; on: Clock["on"]; pick: string | undefined } | undefined;
   createEffect(
-    () => ({ item: options.item(), clock: options.clock() }),
-    ({ item, clock }) => {
+    () => ({ item: options.item(), clock: options.clock(), pick: options.pick() }),
+    ({ item, clock, pick }) => {
       generation += 1;
       // A length the online player reports later keeps the rows and the source picked.
-      if (shown?.item !== item || shown.on !== clock.on) {
-        shown = { item, on: clock.on };
+      if (shown?.item !== item || shown.on !== clock.on || shown.pick !== pick) {
+        shown = { item, on: clock.on, pick };
         latest = undefined;
         setView(undefined);
         setEditing(false);
-        picked = null;
+        picked = pick ?? null;
       }
       void load(item, clock);
     },
@@ -88,14 +90,20 @@ export function createTranscript(options: {
       const now = latest;
       if (!now) return false;
       const asked = generation;
+      // A choice the person saves shows in place of the source picked for the page.
+      const choosing = edit.kind === "choose";
       try {
         const found = await options.source.edit(
           options.item(),
           now.revision,
           edit,
           options.clock(),
+          choosing ? null : picked,
         );
-        if (asked === generation) show(found);
+        if (asked === generation) {
+          if (choosing) picked = null;
+          show(found);
+        }
         return true;
       } catch (error) {
         if (String(error) === CHANGED) {

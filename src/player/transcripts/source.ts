@@ -18,6 +18,12 @@ export const CHANGED = "changed";
 export interface TranscriptSource {
   /** `shown` names a source to show in place of the person's choice, without saving it. */
   view(item: ItemId, clock: Clock, shown: string | null): Promise<View>;
-  /** Applies an edit made on `revision`, and returns the transcript as saved. */
-  edit(item: ItemId, revision: number, edit: Edit, clock: Clock): Promise<View>;
+  /** Applies an edit made on `revision`, and returns the transcript as saved, showing `shown`. */
+  edit(
+    item: ItemId,
+    revision: number,
+    edit: Edit,
+    clock: Clock,
+    shown: string | null,
+  ): Promise<View>;
 }

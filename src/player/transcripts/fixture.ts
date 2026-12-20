@@ -188,10 +188,10 @@ export function transcriptFixture(): TranscriptSource {
 
   return {
     view: async (item, clock, shown) => view(item, shown, clock.on === "remote"),
-    edit: async (item, revision, edit, clock) => {
+    edit: async (item, revision, edit, clock, shown) => {
       if (revision !== state(item).revision || !apply(item, edit))
         throw new Error("미리보기의 스크립트가 바뀌었어요.");
-      return view(item, null, clock.on === "remote");
+      return view(item, shown, clock.on === "remote");
     },
   };
 }

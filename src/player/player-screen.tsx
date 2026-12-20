@@ -60,6 +60,11 @@ export function PlayerScreen(props: {
   start?: number;
   /** Plays the online video even where the item has media, from `start` in its seconds. */
   online?: boolean;
+  /**
+   * Opens the `스크립트` tab on this transcript source, which shows in place of the person's
+   * choice for this visit without being saved, as a script search hit asks.
+   */
+  transcript?: string;
   source: PlayerSource;
   organizer: Organizer;
 }) {
@@ -249,6 +254,7 @@ export function PlayerScreen(props: {
     source: props.source.transcripts,
     clock,
     saved: () => local() !== null,
+    pick: () => props.transcript,
   });
   /** The `singing` tag, which the setlist holds and Tags shows and sets. */
   const singing = createMemo((): Singing | undefined => {
@@ -292,11 +298,18 @@ export function PlayerScreen(props: {
     ...(local() === null ? [] : [{ value: "clips", label: "클립" } as const]),
     { value: "notes", label: "메모" } as const,
   ]);
+  /** The route asks for the `스크립트` tab, until the person picks a tab. */
+  const [asked, setAsked] = createSignal(() => props.transcript !== undefined);
   const tab = createMemo(
     () =>
+      (asked() ? tabs().find(({ value }) => value === "transcript")?.value : undefined) ??
       tabs().find(({ value }) => value === chosenTab())?.value ??
       (chat() ? "chat" : setlists.visible() ? "setlist" : "notes"),
   );
+  function chooseTab(value: PanelTab) {
+    setAsked(false);
+    setChosenTab(value);
+  }
 
   return (
     <Panel fixed>
@@ -459,7 +472,7 @@ export function PlayerScreen(props: {
                   value={tab()}
                   onChange={(value) => {
                     const found = tabs().find((option) => option.value === value);
-                    if (found) setChosenTab(found.value);
+                    if (found) chooseTab(found.value);
                   }}
                 >
                   <Show when={chat()}>
@@ -539,7 +552,7 @@ export function PlayerScreen(props: {
                         onChange={work.writeNotes}
                         onDone={work.saveNotes}
                         onSeek={seekItem}
-                        onReveal={() => setChosenTab("notes")}
+                        onReveal={() => chooseTab("notes")}
                       />
                     </Show>
                   </SidePanelTab>
