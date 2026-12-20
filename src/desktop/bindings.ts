@@ -124,6 +124,8 @@ export const commands = {
 	 *  the saved choice, which online Watch picks without saving.
 	 */
 	itemTranscript: (item: ItemId, on: On, length: number | null, shown: string | null) => __TAURI_INVOKE<TranscriptView>("item_transcript", { item, on, length, shown }),
+	/**  Original captions on the playing bar or a single version's own seconds. */
+	originalCaptions: (item: ItemId, on: On, length: number | null, alone: string | null) => __TAURI_INVOKE<CaptionCue[]>("original_captions", { item, on, length, alone }),
 	/**
 	 *  Applies one edit made on `revision` and returns the transcript as saved, showing `shown` as
 	 *  [`item_transcript`] does. Fails with `changed` when the edits or the row they name changed
@@ -481,6 +483,12 @@ export type Candidate = {
 	times: TextTime[],
 	/**  Rows of an authored list. */
 	rows: number,
+};
+
+export type CaptionCue = {
+	start: number | null,
+	end: number | null,
+	text: string,
 };
 
 export type Change = Change_Serialize | Change_Deserialize;

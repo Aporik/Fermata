@@ -12,6 +12,9 @@ use crate::music::tracks::Bar;
 use crate::transcripts::captions;
 use crate::transcripts::tests::cue;
 
+#[path = "original_tests.rs"]
+mod original;
+
 const SUBTITLES: &str = "subtitles.ja.srv3";
 const AUTOMATIC: &str = "automatic_captions.ja.vtt";
 

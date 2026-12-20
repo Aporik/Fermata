@@ -90,6 +90,8 @@ const channels: ChannelsSource = {
     },
     summary: commands.itemSummary,
     transcripts: {
+      captions: (item, clock, alone) =>
+        commands.originalCaptions(item, clock.on, lengthOf(clock), alone),
       view: (item, clock, shown) => commands.itemTranscript(item, clock.on, lengthOf(clock), shown),
       edit: (item, revision, edit, clock, shown) =>
         commands.editTranscript(item, revision, edit, clock.on, lengthOf(clock), shown),

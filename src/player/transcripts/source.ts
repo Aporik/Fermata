@@ -1,9 +1,11 @@
 import type {
+  CaptionCue,
   ItemId,
   TranscriptEdit,
   TranscriptOption,
   TranscriptRow,
   TranscriptView,
+  VersionId,
 } from "../../desktop/bindings";
 import type { Clock } from "../setlists/source";
 
@@ -16,6 +18,7 @@ export type Option = TranscriptOption;
 export const CHANGED = "changed";
 
 export interface TranscriptSource {
+  captions(item: ItemId, clock: Clock, alone: VersionId | null): Promise<CaptionCue[]>;
   /** `shown` names a source to show in place of the person's choice, without saving it. */
   view(item: ItemId, clock: Clock, shown: string | null): Promise<View>;
   /** Applies an edit made on `revision`, and returns the transcript as saved, showing `shown`. */

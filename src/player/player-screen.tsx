@@ -257,6 +257,8 @@ export function PlayerScreen(props: {
     clock,
   });
   const transcript = createTranscript({
+    alone: () => alone()?.version ?? null,
+    hasMedia: () => playable().version !== null,
     item: () => props.item,
     source: props.source.transcripts,
     clock,
@@ -379,6 +381,7 @@ export function PlayerScreen(props: {
                 >
                   <Player
                     media={media()}
+                    captions={transcript.captions()}
                     start={
                       alone()?.start ?? back() ?? props.start ?? playable().resume ?? undefined
                     }

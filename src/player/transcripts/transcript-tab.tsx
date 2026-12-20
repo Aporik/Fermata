@@ -1,15 +1,6 @@
 import { Textarea } from "@ui-sdk/solid/textarea";
 import { toast } from "@ui-sdk/solid/toast";
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  flush,
-  For,
-  onSettled,
-  Show,
-  useContext,
-} from "solid-js";
+import { createEffect, createMemo, createSignal, flush, For, Show, useContext } from "solid-js";
 import type { ItemId, TranscriptJob } from "../../desktop/bindings";
 import { Transcripts as Jobs, generationProgress } from "../../downloads/transcripts";
 import { Button, IconButton } from "../../ui/components/button";
@@ -30,8 +21,6 @@ import styles from "./transcript-tab.module.css";
 const SEEK_SECONDS = 5;
 /** A scroll this soon after the person's wheel, touch or keys is theirs. */
 const INTENT_MS = 800;
-/** How often the tab looks at its run while it is open. */
-const POLL_MS = 1000;
 
 const running = new Set<TranscriptJob["stage"]["state"]>([
   "queued",
@@ -52,7 +41,7 @@ export function TranscriptTab(props: {
   saved: boolean;
 }) {
   const jobs = useContext(Jobs);
-  const [job, setJob] = createSignal<TranscriptJob>();
+  const job = () => props.transcript.job();
   const [following, setFollowing] = createSignal(true);
   const [typing, setTyping] = createSignal(false);
   const [finding, setFinding] = createSignal(false);
@@ -121,37 +110,12 @@ export function TranscriptTab(props: {
     },
   );
 
-  async function poll() {
-    if (!jobs || !props.saved) return;
-    const item = props.item;
-    try {
-      const mine = (await jobs.transcriptJobs()).find((found) => found.item === item);
-      if (item !== props.item) return;
-      const was = job()?.stage.state;
-      setJob(mine);
-      const now = mine?.stage.state;
-      // Also a run that ended between two looks.
-      if (was !== "done" && now === "done") void props.transcript.reload();
-      if (was && running.has(was) && now === "failed") toast.error("스크립트를 만들지 못했어요.");
-    } catch {
-      // The next look tries again.
-    }
-  }
-
-  onSettled(() => {
-    void props.transcript.reload();
-    void poll();
-    const timer = setInterval(() => void poll(), POLL_MS);
-    return () => clearInterval(timer);
-  });
-
   async function generate() {
     if (!jobs) return;
     try {
       await jobs.transcribe(props.item);
       // An earlier run's result counts as new once this one ends.
-      setJob(undefined);
-      await poll();
+      await props.transcript.poll();
     } catch {
       toast.error("스크립트 생성을 시작하지 못했어요.");
     }
