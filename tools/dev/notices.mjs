@@ -1,7 +1,7 @@
 // The license notices that the installer ships under `licenses/`, generated from their sources.
 //
 // `writeAppNotices` covers Fermata's own Rust crates and bundled npm packages, from the lockfiles.
-// `writeSidecarNotices` covers the libraries inside the pinned FFmpeg and Deno builds, read from
+// `writeSidecarNotices` covers the libraries inside the pinned sidecar builds, read from
 // upstream sources at the commits those builds used.
 
 import { execFileSync } from "node:child_process";
@@ -19,7 +19,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { devCache } from "./checkout.mjs";
 import { ffmpegSources } from "./ffmpeg-sources.mjs";
-import { denoVersion, ffmpegBuild } from "./sidecars.mjs";
+import { llamaTag } from "./llama.mjs";
+import { denoVersion, ffmpegBuild, toolsFolder } from "./sidecars.mjs";
 import { Sources } from "./sources.mjs";
 
 const folder = join("src-tauri", "licenses");
@@ -63,6 +64,7 @@ export function writeAppNotices(root, env = process.env) {
 
 export function writeSidecarNotices(root, env = process.env) {
   const sources = new Sources(join(devCache(env), "notices"));
+  write(root, "llama.cpp.txt", llamaNotices(sources, env));
   write(root, "FFmpeg-libraries.txt", ffmpegNotices(sources));
   write(root, "Deno-third-party.txt", denoNotices(sources));
 }
@@ -70,6 +72,7 @@ export function writeSidecarNotices(root, env = process.env) {
 /** Fails when a sidecar pin changed without its notices. Runs offline. */
 function checkSidecarNotices(root) {
   const expected = {
+    "llama.cpp.txt": llamaTitle(),
     "FFmpeg-libraries.txt": ffmpegTitle(),
     "Deno-third-party.txt": denoTitle(),
   };
@@ -81,12 +84,67 @@ function checkSidecarNotices(root) {
   }
 }
 
+function llamaTitle() {
+  return `llama.cpp ${llamaTag} for Windows x64 Vulkan`;
+}
+
 function ffmpegTitle() {
   return `Libraries inside ${ffmpegBuild.name} from BtbN release ${ffmpegBuild.release}`;
 }
 
 function denoTitle() {
   return `Third-party code inside Deno ${denoVersion}`;
+}
+
+function llamaNotices(sources, env) {
+  const repo = "https://github.com/ggml-org/llama.cpp.git";
+  const ref = `refs/tags/${llamaTag}`;
+  // The release statically links the BoringSSL version that cpp-httplib's build fetches.
+  const boringssl = sources
+    .read(repo, ref, "vendor/cpp-httplib/CMakeLists.txt")
+    .match(/set\(BORINGSSL_VERSION "([^"]+)"/)[1];
+  return [
+    llamaTitle(),
+    sidecarsGenerated,
+    "",
+    librarySection(sources, {
+      name: "llama.cpp",
+      repo,
+      ref,
+      note:
+        "llama-server-impl.dll also embeds the llama.cpp web UI, which Fermata never serves. " +
+        "ui/apps/chat/package-lock.json at this commit lists the npm packages it was built from.",
+      files: [
+        "LICENSE",
+        "licenses/LICENSE-jsonhpp",
+        "licenses/LICENSE-shaderc",
+        "vendor/cpp-httplib/LICENSE",
+        "vendor/hash/rotate-bits/LICENSE.md",
+        "vendor/hash/sha256/LICENSE",
+        "vendor/hash/xxhash/LICENSE",
+        "vendor/wuffs/LICENSE",
+        "ui/apps/chat/LICENSE",
+        "ui/apps/chat/src/lib/vendors/big-integer/LICENSE",
+        "ui/apps/chat/src/lib/vendors/decimal.js/LICENCE.md",
+        "ui/apps/chat/src/lib/vendors/nerdamer-prime/LICENSE",
+        ...sources
+          .list(repo, ref, "ui/lib/")
+          .filter((path) => /^ui\/lib\/[^/]+\/LICENSE$/.test(path)),
+        "ui/lib/ui/src/lib/assets/fonts/OFL.txt",
+      ],
+    }),
+    librarySection(sources, {
+      name: `BoringSSL ${boringssl}`,
+      repo: "https://boringssl.googlesource.com/boringssl",
+      ref: `refs/tags/${boringssl}`,
+      files: ["LICENSE"],
+    }),
+    section(
+      "LLVM OpenMP",
+      ["LICENSE-LLVM-OpenMP from the Windows Vulkan release"],
+      readFileSync(join(toolsFolder(env), "LICENSE-LLVM-OpenMP"), "utf8"),
+    ),
+  ];
 }
 
 function ffmpegNotices(sources) {

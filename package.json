@@ -14,7 +14,8 @@
       "tools/live-study/*.test.mjs"
     ],
     "ignore": [
-      ".agents/**"
+      ".agents/**",
+      "src-tauri/src/language/fake.mjs"
     ],
     "ignoreBinaries": [
       "cargo-about",

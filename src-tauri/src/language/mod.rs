@@ -1,0 +1,132 @@
+//! One llama.cpp server per job attempt. The caller publishes only the value that
+//! `run` returns, so every partial result belongs inside the job.
+
+mod child;
+mod protocol;
+#[cfg(test)]
+mod tests;
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use fermata_core::import::Cancel;
+use fermata_core::language::Error;
+use fermata_core::process;
+
+use child::Server;
+
+/// What `/props` reports for the pinned `tools/dev/llama.mjs` release.
+const BUILD: &str = "b13368-7b923e60a";
+
+type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Device {
+    Vulkan,
+    Cpu,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Done<T> {
+    pub value: T,
+    pub device: Device,
+    /// Why detection or the Vulkan attempt failed before the CPU run, if it did.
+    pub fallback: Option<Error>,
+}
+
+/// The model a job sees. It implements [`fermata_core::language::Model`].
+pub struct Session<'a> {
+    server: Server<'a>,
+    context: u32,
+}
+
+struct Limits {
+    detect: Duration,
+    /// Cold Vulkan shader compilation alone can take over 100 seconds.
+    start: Duration,
+    request: Duration,
+}
+
+pub struct Runtime {
+    program: PathBuf,
+    limits: Limits,
+    #[cfg(test)]
+    fake: Option<PathBuf>,
+}
+
+impl Runtime {
+    pub fn bundled() -> Result<Self> {
+        let program = process::bundled(&crate::tools::bundled_folder(), "llama-server")
+            .ok_or(Error::Unavailable)?;
+        Ok(Self {
+            program,
+            limits: Limits {
+                detect: Duration::from_secs(30),
+                start: Duration::from_secs(300),
+                request: Duration::from_secs(300),
+            },
+            #[cfg(test)]
+            fake: None,
+        })
+    }
+
+    /// Pass a child of the app's quit token and hold the verified model lease until
+    /// this returns. The job starts from scratch on CPU when the Vulkan attempt fails
+    /// with `Backend` or `Timeout`, including when the job itself returns one.
+    pub fn run<T>(
+        &self,
+        model: &Path,
+        context: u32,
+        cancel: &Cancel,
+        mut job: impl FnMut(&mut Session<'_>) -> Result<T>,
+    ) -> Result<Done<T>> {
+        check(cancel)?;
+        // llama.cpp rounds the context up to a multiple of 256.
+        if !model.is_absolute()
+            || !model.is_file()
+            || context == 0
+            || !context.is_multiple_of(256)
+            || context > i32::MAX as u32
+        {
+            return Err(Error::InvalidInput);
+        }
+        let mut attempt = |device| {
+            check(cancel)?;
+            let server = self.start(model, context, cancel, device)?;
+            let mut session = Session { server, context };
+            session.verify()?;
+            let value = job(&mut session)?;
+            check(cancel)?;
+            Ok(value)
+        };
+        let fallback = match self.device(cancel) {
+            Ok(Device::Cpu) => None,
+            Ok(Device::Vulkan) => match attempt(Device::Vulkan) {
+                Err(error @ (Error::Backend | Error::Timeout)) => Some(error),
+                result => {
+                    return result.map(|value| Done {
+                        value,
+                        device: Device::Vulkan,
+                        fallback: None,
+                    });
+                }
+            },
+            // A driver can crash or hang even during enumeration.
+            Err(error @ (Error::Backend | Error::Timeout)) => Some(error),
+            Err(error) => return Err(error),
+        };
+        attempt(Device::Cpu).map(|value| Done {
+            value,
+            device: Device::Cpu,
+            fallback,
+        })
+    }
+}
+
+fn check(cancel: &Cancel) -> Result<()> {
+    if cancel.is_cancelled() {
+        Err(Error::Cancelled)
+    } else {
+        Ok(())
+    }
+}

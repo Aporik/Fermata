@@ -1093,6 +1093,7 @@ dependencies = [
  "base64 0.23.1",
  "ed25519-dalek",
  "fermata-core",
+ "getrandom 0.4.3",
  "httpdate",
  "jiff",
  "ort",

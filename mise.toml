@@ -52,7 +52,7 @@ tools = { "github:EmbarkStudios/cargo-about" = "0.9.3" }
 run = "node tools/dev/run.mjs notices"
 
 [tasks."notices:sidecars"]
-description = "Regenerate the license notices for the libraries inside the pinned FFmpeg and Deno builds"
+description = "Regenerate the license notices for the pinned sidecars and their libraries"
 tools = { "github:EmbarkStudios/cargo-about" = "0.9.3" }
 run = "node tools/dev/run.mjs notices:sidecars"
 

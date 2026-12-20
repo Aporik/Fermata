@@ -28,7 +28,7 @@ const TRASH_KEPT: [&str; 8] = [
 const TRASH_KEPT: [&str; 4] = ["HOME", "TMPDIR", "LANG", "LC_ALL"];
 
 /// A program that Fermata bundles, such as `ffmpeg`, under its plain name in `folder`.
-pub(crate) fn bundled(folder: &Path, name: &str) -> Option<PathBuf> {
+pub fn bundled(folder: &Path, name: &str) -> Option<PathBuf> {
     let path = std::path::absolute(folder)
         .ok()?
         .join(format!("{name}{}", env::consts::EXE_SUFFIX));
@@ -36,7 +36,7 @@ pub(crate) fn bundled(folder: &Path, name: &str) -> Option<PathBuf> {
 }
 
 /// A command for `program` that sees only the kept variables and a `PATH` of system folders.
-pub(crate) fn command(program: &Path) -> Command {
+pub fn command(program: &Path) -> Command {
     let mut command = Command::new(program);
     command.env_clear();
     for name in TRASH_KEPT {
@@ -61,10 +61,10 @@ fn system_path() -> OsString {
 }
 
 /// A running program and the processes it started. Dropping it stops all of them.
-pub(crate) struct Process(Box<dyn ChildWrapper>);
+pub struct Process(Box<dyn ChildWrapper>);
 
 impl Process {
-    pub(crate) fn spawn(command: Command) -> io::Result<Self> {
+    pub fn spawn(command: Command) -> io::Result<Self> {
         let mut wrapped = CommandWrap::from(command);
         #[cfg(windows)]
         {
@@ -83,7 +83,7 @@ impl Process {
         wrapped.spawn().map(Self)
     }
 
-    pub(crate) fn stdout(&mut self) -> Option<ChildStdout> {
+    pub fn stdout(&mut self) -> Option<ChildStdout> {
         self.0.stdout().take()
     }
 
@@ -92,10 +92,15 @@ impl Process {
     }
 
     /// Stops the program and everything it started, and waits for them.
-    pub(crate) fn stop(&mut self) {
+    pub fn stop(&mut self) {
         if self.0.start_kill().is_ok() {
             let _ = self.0.wait();
         }
+    }
+
+    /// Checks for exit without blocking cancellation.
+    pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        self.0.try_wait()
     }
 
     /// Waits for the program and everything it started.
