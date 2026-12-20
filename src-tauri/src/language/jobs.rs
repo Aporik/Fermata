@@ -33,7 +33,7 @@ use crate::media::{Library, lock};
 pub(crate) const ACCEPTED: bool = false;
 
 /// P53 only selects claims. P58 supplies the first complete format 2 generator.
-pub(crate) const GENERATION_READY: bool = summaries::PROMPT_VERSION >= 3;
+pub(crate) const GENERATION_READY: bool = false;
 type Generated = (Summary, summary::Snapshot);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Type)]

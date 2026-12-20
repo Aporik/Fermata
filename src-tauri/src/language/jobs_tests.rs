@@ -221,6 +221,23 @@ fn rejected_claims_and_child_failures_never_log_content() {
 }
 
 #[test]
+fn claim_inference_rests_during_writes_and_cannot_publish_a_partial_summary() {
+    let f = Fixture::new();
+    let events = f.run("summary");
+    assert!(
+        matches!(events.last(),Some(Event::Summary(diagnostics::Summary {
+        chunks: 1, accepted: 1, rejected: 0, paused_ms, ..
+    })) if *paused_ms > 0)
+    );
+    assert!(
+        lock(&f.library.archive)
+            .read_summary(f.item, &f.sound)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
 fn cancel_failure_and_quit_keep_the_result_and_only_quit_resumes() {
     let f = Fixture::new();
     let events = crate::diagnostics::capture(|| f.publish());

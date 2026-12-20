@@ -327,3 +327,21 @@ fn an_uncited_source_edit_during_generation_preserves_the_saved_record() {
     assert_eq!(show.read().record, record);
     assert!(show.read().stale);
 }
+
+#[test]
+fn an_unmapped_skip_keeps_publisher_cues_readable_but_separate() {
+    let mut show = Show::with_caption(None, AttachmentKind::Subtitles(Some("ja".into())));
+    fs::write(
+        show.path(CAPTION),
+        format!("{SUBS}\n2\n00:00:04,000 --> 00:00:05,000\n次\n"),
+    )
+    .unwrap();
+    let other = show.f.staged_from(Origin::Import, "unmapped");
+    show.add(&other);
+    assert_eq!(starts(&show), [vec![2., 4.]]);
+    show.generate_segments(
+        vec![],
+        vec![TranscriptSpan::new(1., 2., Some(other.version().id))],
+    );
+    assert_eq!(starts(&show), [vec![2.], vec![4.]]);
+}
