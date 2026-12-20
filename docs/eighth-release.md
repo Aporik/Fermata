@@ -42,8 +42,8 @@ Waits for nothing. Owns the sidecar pins, installer, notices, new `src-tauri/src
 
 Waits for nothing. Owns new `tools/summary/` and package installation under `src-tauri/src/language/`. Review with `thermos`.
 
-- [ ] Follow the [speech publication procedure](../tools/speech/README.md#verify-before-publication). Pin the upstream revision and hashes of Gemma 4 E2B QAT Q4_0 GGUF. Split the GGUF into immutable parts under 2 GiB each. Include Apache-2.0 and all Gemma notices. Sign `summary.json` with the music key. Cover schema, model ID, integer version, ordered part names, every part's size and SHA-256, and the size and SHA-256 of each assembled file.
-- [ ] Download on first demand. Verify the signed manifest and each part before assembly in app-local staging, then verify the assembled model before atomic activation under the **Language model** rule. Test offline first use, reconnect, a missing, reordered or truncated part, bad signature or hash, incompatible schema, low disk, interruption and an update during a run.
+- [x] Follow the [speech publication procedure](../tools/speech/README.md#verify-before-publication). Pin the upstream revision and hashes of Gemma 4 E2B QAT Q4_0 GGUF. Split the GGUF into immutable parts under 2 GiB each. Include Apache-2.0 and all Gemma notices. Sign `summary.json` with the music key. Cover schema, model ID, integer version, ordered part names, every part's size and SHA-256, and the size and SHA-256 of each assembled file.
+- [x] Download on first demand. Verify the signed manifest and each part before assembly in app-local staging, then verify the assembled model before atomic activation under the **Language model** rule. Test offline first use, reconnect, a missing, reordered or truncated part, bad signature or hash, incompatible schema, low disk, interruption and an update during a run.
 
 ## P53 · Generate and cite
 
