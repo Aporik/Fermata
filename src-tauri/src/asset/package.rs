@@ -4,6 +4,8 @@ use crate::media::lock;
 use ed25519_dalek::VerifyingKey;
 use fermata_core::diagnostics::MusicAsset;
 use serde::Deserialize;
+use std::borrow::Borrow;
+use std::cell::Cell;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -19,37 +21,63 @@ impl Transfer {
         *lock(&self.0)
     }
 
+    /// Counts responses toward `total` bytes, `received` of which are already on disk,
+    /// until the guard drops.
+    pub(crate) fn start(&self, total: u64, received: u64) -> Progress<'_> {
+        let progress = Progress {
+            transfer: self,
+            total: total.max(1),
+            received: Cell::new(received),
+        };
+        progress.add(0);
+        progress
+    }
+
     fn track(&self, input: impl Read, total: u64) -> impl Read {
-        *lock(&self.0) = Some(0);
-        Download {
+        Counted {
             input,
-            total,
-            received: 0,
+            progress: self.start(total, 0),
+        }
+    }
+}
+
+pub(crate) struct Progress<'a> {
+    transfer: &'a Transfer,
+    total: u64,
+    received: Cell<u64>,
+}
+
+impl Progress<'_> {
+    fn add(&self, n: usize) {
+        let received = self.received.get() + n as u64;
+        self.received.set(received);
+        *lock(&self.transfer.0) = Some((100 * received.min(self.total) / self.total) as u8);
+    }
+
+    pub(crate) fn track<R: Read>(&self, input: R) -> impl Read {
+        Counted {
+            input,
             progress: self,
         }
     }
 }
 
-struct Download<'a, R> {
-    input: R,
-    total: u64,
-    received: u64,
-    progress: &'a Transfer,
-}
-
-impl<R: Read> Read for Download<'_, R> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let n = self.input.read(buf)?;
-        self.received += n as u64;
-        // The verified manifest bounds total to 1..=Spec::limit.
-        *lock(&self.progress.0) = Some((100 * self.received.min(self.total) / self.total) as u8);
-        Ok(n)
+impl Drop for Progress<'_> {
+    fn drop(&mut self) {
+        *lock(&self.transfer.0) = None;
     }
 }
 
-impl<R> Drop for Download<'_, R> {
-    fn drop(&mut self) {
-        *lock(&self.progress.0) = None;
+struct Counted<R, P> {
+    input: R,
+    progress: P,
+}
+
+impl<'a, R: Read, P: Borrow<Progress<'a>>> Read for Counted<R, P> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.input.read(buf)?;
+        self.progress.borrow().add(n);
+        Ok(n)
     }
 }
 
@@ -276,5 +304,13 @@ fn model_progress_counts_response_bytes_and_clears_between_attempts() {
     retry.read_exact(&mut [0; 2]).unwrap();
     assert_eq!(transfer.percent(), Some(100));
     drop(retry);
+    assert_eq!(transfer.percent(), None);
+    let parts = transfer.start(10, 4);
+    assert_eq!(transfer.percent(), Some(40));
+    parts.track(&b"abc"[..]).read_exact(&mut [0; 3]).unwrap();
+    assert_eq!(transfer.percent(), Some(70));
+    parts.track(&b"xyz"[..]).read_exact(&mut [0; 3]).unwrap();
+    assert_eq!(transfer.percent(), Some(100));
+    drop(parts);
     assert_eq!(transfer.percent(), None);
 }

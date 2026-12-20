@@ -1,4 +1,5 @@
 use super::*;
+use crate::asset::demand::lease;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use ed25519_dalek::{Signer, SigningKey};
 use ort::AsPointer;
@@ -7,6 +8,7 @@ use serde_json::json;
 use std::fs;
 use std::io::{Cursor, Read};
 use std::time::{Duration, SystemTime};
+use std::{io, thread};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Fault {
@@ -163,7 +165,7 @@ fn request_is_lazy_and_an_offline_restart_preserves_backoff() {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join("speech");
     let speech = Speech::start(folder.clone());
-    assert!(lock(&speech.worker).is_none());
+    assert!(!speech.started());
     assert!(speech.open().is_err());
     assert!(!speech.ready() && !folder.exists());
     assert!(install(&folder, 1, Fault::Offline, || {}).is_err());
@@ -171,7 +173,7 @@ fn request_is_lazy_and_an_offline_restart_preserves_backoff() {
     let (wait, available) = refresh(
         &folder,
         &key,
-        |_| panic!("early fetch"),
+        &|_| panic!("early fetch"),
         &speech.ready,
         &speech.transfer,
     );
@@ -257,7 +259,7 @@ fn signed_packages_share_one_environment() {
         let (delay, available) = refresh(
             &speech.folder,
             &asset::pinned_key(),
-            |name| Ok(Box::new(File::open(Path::new(&source).join(name))?)),
+            &|name| Ok(Box::new(File::open(Path::new(&source).join(name))?)),
             &speech.ready,
             &speech.transfer,
         );

@@ -2,6 +2,7 @@
 //! `run` returns, so every partial result belongs inside the job.
 
 mod child;
+pub(crate) mod package;
 mod protocol;
 #[cfg(test)]
 mod tests;

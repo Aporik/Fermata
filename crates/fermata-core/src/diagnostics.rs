@@ -778,6 +778,7 @@ pub enum MusicAsset {
     Songdb,
     Detector,
     Speech,
+    Summary,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

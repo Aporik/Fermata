@@ -50,6 +50,9 @@ fn main() {
             app.manage(Arc::new(speech::Speech::start(
                 home.music_folder().with_file_name("speech"),
             )));
+            app.manage(Arc::new(language::package::SummaryModel::start(
+                home.music_folder().with_file_name("summary"),
+            )));
             app.manage(Arc::new(music::setlists::SongDb::new(home.music_folder())));
             let yt_dlp = tools::YtDlp::start(home.yt_dlp_folder(), &tools::bundled_folder());
             diagnostics::emit(Event::App(App::Start {

@@ -1,4 +1,5 @@
 //! Signed release transport. The caller checks the kind, name and schema before staging.
+pub(crate) mod demand;
 pub(crate) mod package;
 pub(crate) mod runtime;
 use fermata_core::diagnostics::{Event, MusicAsset, MusicDownload};
@@ -96,7 +97,7 @@ pub(super) fn verify<T: serde::de::DeserializeOwned>(
     Ok(serde_json::from_str(&envelope.payload)?)
 }
 
-fn copy(source: impl Read, path: &Path, expected: &Content) -> Result<()> {
+pub(super) fn copy(source: impl Read, path: &Path, expected: &Content) -> Result<()> {
     let mut file = File::create(path)?;
     checked_copy(source, &mut file, expected)?;
     file.sync_all()?;

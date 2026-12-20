@@ -1,4 +1,4 @@
-//! App-wide, lazy download. A run never holds a lease while waiting for an install.
+//! The speech model, downloaded on first demand.
 pub(crate) mod commands;
 #[cfg(test)]
 mod goldens;
@@ -10,20 +10,18 @@ pub(crate) mod transcript;
 
 use crate::asset::{
     self, Result,
+    demand::{Fetch, OnDemand, check_space, exclusive},
     package::{Manifest, Spec, Transfer},
     runtime,
 };
-use crate::media::lock;
 use fermata_core::diagnostics::MusicAsset;
 use ort::{environment::Environment, session::Session};
 use std::fs::File;
-use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{
-    Arc, Mutex,
+    Mutex,
     atomic::{AtomicBool, Ordering},
 };
-use std::thread;
 use std::time::Duration;
 
 const FILES: &[&str] = &[
@@ -56,25 +54,6 @@ const fn spec() -> Spec {
         check_space,
         readers: Mutex::new(()),
     }
-}
-
-#[cfg(windows)]
-fn check_space(folder: &Path, required: u64) -> io::Result<()> {
-    use windows::{Win32::Storage::FileSystem::GetDiskFreeSpaceExW, core::HSTRING};
-    let path = HSTRING::from(folder.as_os_str());
-    let mut free = 0;
-    // SAFETY: the path and the output variable live through the call.
-    unsafe { GetDiskFreeSpaceExW(&path, Some(&mut free), None, None) }.map_err(io::Error::other)?;
-    if free < required {
-        return Err(io::ErrorKind::StorageFull.into());
-    }
-    Ok(())
-}
-
-#[cfg(not(windows))]
-fn check_space(_: &Path, _: u64) -> io::Result<()> {
-    // The Windows package is only installed on Windows. Writes still fail closed.
-    Ok(())
 }
 
 #[derive(serde::Deserialize)]
@@ -113,31 +92,6 @@ fn validate(path: &Path, manifest: &Manifest) -> Result<File> {
     exclusive(path.parent().expect("package under speech folder"))
 }
 
-fn exclusive(folder: &Path) -> Result<File> {
-    let gate = File::options()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(folder.join("runs.lock"))?;
-    gate.lock()?;
-    Ok(gate)
-}
-
-fn lease(folder: &Path) -> Result<File> {
-    let path = folder.join("runs.lock");
-    let gate = match File::open(&path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(path)?,
-        other => other?,
-    };
-    gate.lock_shared()?;
-    Ok(gate)
-}
-
 pub(crate) struct Opened {
     pub path: PathBuf,
     pub version: u32,
@@ -147,90 +101,33 @@ pub(crate) struct Opened {
     _lease: File,
 }
 
-pub(crate) struct Speech {
-    folder: PathBuf,
-    worker: Mutex<Option<thread::JoinHandle<()>>>,
-    ready: Arc<AtomicBool>,
-    /// Not installed, and waiting to retry the download.
-    retrying: Arc<AtomicBool>,
-    transfer: Arc<Transfer>,
+pub(crate) struct Speech(OnDemand);
+
+impl std::ops::Deref for Speech {
+    type Target = OnDemand;
+    fn deref(&self) -> &OnDemand {
+        &self.0
+    }
 }
 
 impl Speech {
     pub(crate) fn start(folder: PathBuf) -> Self {
-        let resume = folder.join("active").is_file() || folder.join("writer.lock").is_file();
-        let speech = Self {
-            folder,
-            worker: Mutex::default(),
-            ready: Arc::default(),
-            retrying: Arc::default(),
-            transfer: Arc::default(),
-        };
-        if resume {
-            speech.request();
-        }
-        speech
-    }
-
-    /// Called for either kind of transcript request. Repeated requests respect backoff.
-    pub(crate) fn request(&self) {
-        let mut worker = lock(&self.worker);
-        if worker.as_ref().is_some_and(|task| !task.is_finished()) {
-            return;
-        }
-        let folder = self.folder.clone();
-        let ready = self.ready.clone();
-        let retrying = self.retrying.clone();
-        let transfer = self.transfer.clone();
-        *worker = thread::Builder::new()
-            .name("speech".into())
-            .spawn(move || {
-                runtime::lower_priority();
-                let key = asset::pinned_key();
-                // The body timeout covers the entire transfer, including slow connections.
-                let fetch = asset::github("speech-v1", asset::DAY);
-                while Arc::strong_count(&ready) > 1 {
-                    retrying.store(false, Ordering::Release);
-                    let (delay, available) = refresh(&folder, &key, &fetch, &ready, &transfer);
-                    retrying.store(!available, Ordering::Release);
-                    asset::sleep_until_retry(delay, || {
-                        Arc::strong_count(&ready) > 1 && ready.load(Ordering::Acquire) == available
-                    });
-                }
-            })
-            .ok();
-    }
-
-    pub(crate) fn ready(&self) -> bool {
-        self.ready.load(Ordering::Acquire)
-    }
-
-    pub(crate) fn retrying(&self) -> bool {
-        self.retrying.load(Ordering::Acquire)
+        Self(OnDemand::start(folder, "speech", "speech-v1", refresh))
     }
 
     pub(crate) fn open(&self) -> Result<Opened> {
-        self.open_installed().inspect_err(|_| {
-            if self.ready.swap(false, Ordering::AcqRel)
-                && let Some(task) = lock(&self.worker).as_ref()
-            {
-                task.thread().unpark();
-            }
-        })
-    }
-
-    fn open_installed(&self) -> Result<Opened> {
-        let gate = lease(&self.folder)?;
-        let (path, manifest) = SPEECH.installed(&self.folder, &asset::pinned_key())?;
-        manifest.check_runtime()?;
-        let config = config(&path, &manifest)?;
-        Ok(Opened {
-            version: manifest.version,
-            model: config.model,
-            timestamp_lag: config.timestamp_lag,
-            environment: runtime::environment(&path)?,
-            path,
-            _lease: gate,
+        self.0.open(|gate| {
+            let (path, manifest) = SPEECH.installed(&self.folder, &asset::pinned_key())?;
+            manifest.check_runtime()?;
+            let config = config(&path, &manifest)?;
+            Ok(Opened {
+                version: manifest.version,
+                model: config.model,
+                timestamp_lag: config.timestamp_lag,
+                environment: runtime::environment(&path)?,
+                path,
+                _lease: gate,
+            })
         })
     }
 }
@@ -238,7 +135,7 @@ impl Speech {
 fn refresh(
     folder: &Path,
     key: &ed25519_dalek::VerifyingKey,
-    fetch: impl Fn(&str) -> Result<Box<dyn Read>>,
+    fetch: Fetch<'_>,
     ready: &AtomicBool,
     transfer: &Transfer,
 ) -> (Duration, bool) {
