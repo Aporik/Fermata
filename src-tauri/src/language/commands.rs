@@ -8,7 +8,7 @@ use tauri::State;
 
 use super::jobs::{SummaryStage, audio};
 use super::package::SummaryModel;
-use crate::media::{Opened, blocking, lock};
+use crate::media::{Library, Opened, blocking, lock};
 
 fn error(e: impl ToString) -> String {
     e.to_string()
@@ -22,29 +22,30 @@ pub async fn summarize(
     opened: State<'_, Opened>,
     model: State<'_, Arc<SummaryModel>>,
 ) -> Result<(), String> {
-    blocking(opened, move |library| {
-        if !library.connected() {
-            return Err("missing media".into());
-        }
-        let sound = audio(&library, item, &Cancel::default());
-        let archive = lock(&library.archive);
-        if archive
-            .summary_snapshot(item, &sound)
-            .map_err(error)?
-            .is_none()
-        {
-            return Err("no playable transcript".into());
-        }
-        if !lock(&library.workspace)
-            .request_summary(item, regenerate)
-            .map_err(error)?
-        {
-            return Err("summary already queued".into());
-        }
-        Ok(())
-    })
-    .await?;
+    blocking(opened, move |library| enqueue(&library, item, regenerate)).await?;
     model.request();
+    Ok(())
+}
+
+pub(super) fn enqueue(library: &Library, item: ItemId, regenerate: bool) -> Result<(), String> {
+    if !library.connected() {
+        return Err("missing media".into());
+    }
+    let sound = audio(library, item, &Cancel::default());
+    let archive = lock(&library.archive);
+    if archive
+        .summary_snapshot(item, &sound)
+        .map_err(error)?
+        .is_none()
+    {
+        return Err("no playable transcript".into());
+    }
+    if !lock(&library.workspace)
+        .request_summary(item, regenerate)
+        .map_err(error)?
+    {
+        return Err("summary already queued".into());
+    }
     Ok(())
 }
 

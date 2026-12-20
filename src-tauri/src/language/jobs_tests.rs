@@ -237,3 +237,61 @@ fn provisional_media_and_model_downloads_leave_the_lane_free() {
     workspace.resume_summaries(true).unwrap();
     assert!(workspace.pending_summaries().unwrap().is_empty());
 }
+
+#[test]
+fn manual_demand_requires_saved_sound_but_captions_alone_supply_the_rows() {
+    use crate::language::commands::enqueue;
+    use fermata_core::archive::{Attachment, AttachmentKind};
+    let f = Fixture::new();
+    let library = &f.library;
+    let saved = Item::new("captions", None);
+    let online = Item::new("online", None);
+    {
+        let mut archive = lock(&library.archive);
+        let mut workspace = lock(&library.workspace);
+        let channel = Channel::new("Fixture", vec![]);
+        let _ = archive.create_channel(&channel, &mut workspace).unwrap();
+        let media = archive
+            .stage_media(MediaKind::Audio, Origin::Download)
+            .unwrap();
+        let ffmpeg =
+            fermata_core::process::bundled(&crate::tools::bundled_folder(), "ffmpeg").unwrap();
+        assert!(
+            fermata_core::process::command(&ffmpeg)
+                .args([
+                    "-v",
+                    "error",
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "sine=duration=5",
+                    "-f",
+                    "matroska"
+                ])
+                .arg(media.path())
+                .status()
+                .unwrap()
+                .success()
+        );
+        for (item, file) in [(&saved, Some(&media)), (&online, None)] {
+            let caption = archive
+                .stage_attachment(Attachment {
+                    file: "subtitles.ja.srt".into(),
+                    kind: AttachmentKind::Subtitles(Some("ja".into())),
+                    chat: None,
+                })
+                .unwrap();
+            std::fs::write(caption.path(), "1\n00:00:01,000 --> 00:00:02,000\n字幕\n").unwrap();
+            let _ = archive
+                .create_item(channel.id(), item, file, &[caption], &mut workspace)
+                .unwrap();
+        }
+    }
+    assert!(enqueue(library, online.id(), false).is_err());
+    enqueue(library, saved.id(), false).unwrap();
+    assert!(next(library, || false).is_none());
+    let request = next(library, || true).unwrap();
+    assert!(request.manual && !request.regenerate);
+    assert_eq!(request.item, saved.id());
+}
