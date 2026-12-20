@@ -438,9 +438,7 @@ impl Background {
                         Outcome::Failed { reason, .. }
                             if !matches!(
                                 reason,
-                                FailureReason::Limited
-                                    | FailureReason::BotCheck
-                                    | FailureReason::ChatLimited
+                                FailureReason::Limited | FailureReason::BotCheck
                             ) && (!library.refresh_connection() || library.drops() != drops) =>
                         {
                             Some(Outcome::Interrupted)
@@ -488,7 +486,8 @@ impl Background {
 
     /// Runs due chat replays that start in `context`, one at a time, beside the job runner,
     /// whether automation is on or not. They wait while the Archive is disconnected, and spend
-    /// nothing when it went away during an attempt.
+    /// nothing when it went away during an attempt. A chat replay that waited for a sign-in
+    /// runs once the session changes, even while the job runner saves.
     fn run_chats(
         &self,
         context: Context,
@@ -496,6 +495,7 @@ impl Background {
         account: &Arc<Account>,
         signed_in: &Arc<SignedIn>,
     ) {
+        let mut session = None;
         while !self.is_stopping() {
             let (state, generation) = self.snapshot();
             let library = state.library.clone();
@@ -504,10 +504,20 @@ impl Background {
                 self.wait(generation, None);
                 continue;
             };
-            // The job runner looks for the root, which rescans it once it returns.
-            if !library.connected() {
+            if !library.refresh_connection() {
                 self.wait(generation, Some(Timestamp::now() + RECONNECT));
                 continue;
+            }
+            let current = queue::Account::session(&**account);
+            if session != Some(current) {
+                session = Some(current);
+                if let Err(error) = queue::account_changed(
+                    &mut lock(&library.workspace),
+                    &**account,
+                    Timestamp::now(),
+                ) {
+                    eprintln!("queue: {error}");
+                }
             }
             let mut attempt = None;
             let next = queue::run_chat(
@@ -526,7 +536,7 @@ impl Background {
                         Outcome::Cancelled if self.is_stopping() => None,
                         Outcome::Failed { reason, .. }
                             if reason != FailureReason::ChatLimited
-                                && (!library.connected() || library.drops() != drops) =>
+                                && (!library.refresh_connection() || library.drops() != drops) =>
                         {
                             Some(Outcome::Interrupted)
                         }

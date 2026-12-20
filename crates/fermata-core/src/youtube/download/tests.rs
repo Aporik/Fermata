@@ -1608,6 +1608,49 @@ fn members_only_chat_waits_for_a_sign_in_and_then_resumes() {
 }
 
 #[test]
+fn a_fetch_that_turned_signed_in_continues_after_its_next_anonymous_probe() {
+    let mut fixture = Fixture::new();
+    let Contexts {
+        anonymous, signed, ..
+    } = fixture.chat_as(
+        public_replay().with("watch", members_only_page()),
+        public_replay(),
+    );
+    let account = FakeAccount::new(&["fresh"], true);
+    let cancel = Cancel::default();
+    let status = fixture.downloader.run(
+        &fixture.archive,
+        &fixture.workspace,
+        &account,
+        fixture.item,
+        Job::Chat,
+        &cancel,
+        |status| {
+            if matches!(status, Status::Chat(ChatStep::Page { .. })) {
+                cancel.cancel();
+            }
+        },
+    );
+    assert!(matches!(status, Status::Cancelled), "{status:?}");
+    let sent = signed.sent().len();
+    // The next attempt starts signed out again, which needs the sign-in before it writes.
+    let status = fixture.save_chat_as(&FakeAccount::new(&["fresh"], true));
+    assert!(matches!(status, Status::Done { .. }), "{status:?}");
+    assert_eq!(anonymous.sent().len(), 2);
+    let again = &signed.sent()[sent..];
+    assert!(
+        again
+            .iter()
+            .all(|request| matches!(request, chat::Request::Replay { .. })),
+        "{again:?}"
+    );
+    assert_eq!(
+        fs::read(fixture.item_dir().join("live_chat.json")).unwrap(),
+        uninterrupted()
+    );
+}
+
+#[test]
 fn a_member_of_no_such_channel_gets_no_chat() {
     let mut fixture = Fixture::new();
     let Contexts { signed, .. } = fixture.chat_as(

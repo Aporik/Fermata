@@ -832,7 +832,7 @@ impl Downloader {
                 Ok(None) => return Ok(None),
                 Err(chat::Error::Stale(_)) => {
                     let dropped = resume.take().map(|resume| resume.summary);
-                    spool.restart().map_err(spool_error)?;
+                    spool.restart();
                     report(&Status::Chat(ChatStep::Restarted {
                         dropped: dropped.unwrap_or_default(),
                     }));

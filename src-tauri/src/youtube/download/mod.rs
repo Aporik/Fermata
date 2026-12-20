@@ -956,7 +956,7 @@ async fn enqueue(
     .map_err(|error| error.to_string())?
 }
 
-/// Stops the queued or running saves of an item, of its media and of its chat replay. Their
+/// Stops the queued or running media save of an item, before it queues the chat replay. Its
 /// unpublished files are removed. A version that was already saved stays. A recording ends,
 /// keeping what it received as versions.
 #[tauri::command]
@@ -971,12 +971,12 @@ pub async fn cancel_save(
     let downloads = downloads.inner().clone();
     let recorder = recorder.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let cancelled = downloads.cancel(&library, item, &[Purpose::Media, Purpose::Chat])?;
+        let cancelled = downloads.cancel(&library, item, Purpose::Media)?;
         // Also ends a recording queued apart from the media save.
         live::cancel(&library, &recorder, item)?;
         // Not through `ended`, which would take the cancel noted for a running save.
-        for chat in cancelled {
-            downloads.emit(item, chat, DownloadStatusDto::Cancelled);
+        if cancelled {
+            downloads.emit(item, false, DownloadStatusDto::Cancelled);
         }
         Ok(())
     })
@@ -996,8 +996,8 @@ pub async fn cancel_chat(
     let library = opened.inner().clone()?;
     let downloads = downloads.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        for chat in downloads.cancel(&library, item, &[Purpose::Chat])? {
-            downloads.emit(item, chat, DownloadStatusDto::Cancelled);
+        if downloads.cancel(&library, item, Purpose::Chat)? {
+            downloads.emit(item, true, DownloadStatusDto::Cancelled);
         }
         Ok(())
     })
@@ -1006,46 +1006,34 @@ pub async fn cancel_chat(
 }
 
 impl Downloads {
-    /// Cancels the open jobs of `item` for `purposes`, and returns whether each one that was
-    /// waiting is the chat job. A running one stops, and reports its cancel once it ends.
-    fn cancel(
-        &self,
-        library: &Library,
-        item: ItemId,
-        purposes: &[Purpose],
-    ) -> Result<Vec<bool>, String> {
-        let mut cancelled = Vec::new();
+    /// Cancels the open job of `item` for `purpose`, and returns whether it was waiting and is
+    /// now cancelled. A running one stops, and reports its cancel once it ends.
+    fn cancel(&self, library: &Library, item: ItemId, purpose: Purpose) -> Result<bool, String> {
+        let chat = purpose == Purpose::Chat;
         // One lock, so a running save cannot end and be reported before its cancel is noted.
         let mut workspace = lock(&library.workspace);
-        for &purpose in purposes {
-            let chat = purpose == Purpose::Chat;
-            let job = queue::cancel_save(&mut workspace, item, purpose)
-                .map_err(|error| error.to_string())?;
-            match job {
-                // The media save became this recording, which `live::cancel` ends. One that has
-                // begun reports its end on the live subscribers.
-                Some(job) if job.purpose == Purpose::Record => {
-                    if job.state == JobState::Waiting {
-                        cancelled.push(false);
-                    }
+        let job =
+            queue::cancel_save(&mut workspace, item, purpose).map_err(|error| error.to_string())?;
+        Ok(match job {
+            // The media save became this recording, which `live::cancel` ends. One that has
+            // begun reports its end on the live subscribers.
+            Some(job) if job.purpose == Purpose::Record => job.state == JobState::Waiting,
+            Some(job) if job.state == JobState::Running => {
+                let mut slot = lock(&self.slot);
+                slot.cancelled.insert((item, chat));
+                if let Some(running) = slot.running(item, chat) {
+                    running.cancel.cancel();
                 }
-                Some(job) if job.state == JobState::Running => {
-                    let mut slot = lock(&self.slot);
-                    slot.cancelled.insert((item, chat));
-                    if let Some(running) = slot.running(item, chat) {
-                        running.cancel.cancel();
-                    }
-                }
-                Some(job) if job.state == JobState::Cancelled => {
-                    if chat {
-                        library.downloader.discard_chat(item);
-                    }
-                    cancelled.push(chat);
-                }
-                _ => {}
+                false
             }
-        }
-        Ok(cancelled)
+            Some(job) if job.state == JobState::Cancelled => {
+                if chat {
+                    library.downloader.discard_chat(item);
+                }
+                true
+            }
+            _ => false,
+        })
     }
 }
 

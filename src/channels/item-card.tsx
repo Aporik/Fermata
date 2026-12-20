@@ -85,7 +85,11 @@ export function ItemCard(props: {
                         chat={offersChat(props.item.broadcast, job())}
                         onSave={(quality) => props.downloads.save(props.item.id, quality)}
                         onSaveChat={() => props.downloads.saveChat(props.item.id)}
-                        onCancel={() => props.downloads.cancel(props.item.id)}
+                        onCancel={() =>
+                          download()
+                            ? props.downloads.cancel(props.item.id)
+                            : props.downloads.cancelChat(props.item.id)
+                        }
                       />
                     }
                   >

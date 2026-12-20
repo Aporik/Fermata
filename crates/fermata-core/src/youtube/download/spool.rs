@@ -32,12 +32,15 @@ pub(super) struct Spool {
     out: BufWriter<File>,
     video: String,
     signed_in: bool,
+    /// Whether what the spool holds belongs to another fetch, which it keeps until this one
+    /// writes, so a fetch that fails before its first page leaves it for the next attempt.
+    stale: bool,
 }
 
 impl Spool {
     /// Opens the spool of `item` in `folder` for a fetch of `video`, and returns the checkpoint
     /// to continue from when an earlier fetch of the same video in the same context left one.
-    /// Otherwise the spool starts empty.
+    /// Otherwise the spool starts empty once the fetch writes.
     pub(super) fn open(
         folder: &Path,
         item: ItemId,
@@ -57,9 +60,8 @@ impl Spool {
             .open(&lines)?;
         let length = file.metadata()?.len();
         let resume = kept.filter(|kept| kept.bytes <= length);
-        file.set_len(resume.as_ref().map_or(0, |kept| kept.bytes))?;
-        if resume.is_none() {
-            remove(&state)?;
+        if let Some(kept) = &resume {
+            file.set_len(kept.bytes)?;
         }
         let mut out = BufWriter::new(file);
         // Appends after what the checkpoint counted.
@@ -70,21 +72,31 @@ impl Spool {
             out,
             video: video.to_owned(),
             signed_in,
+            stale: resume.is_none(),
         };
         Ok((spool, resume.map(|kept| kept.checkpoint)))
     }
 
     /// Drops everything fetched, for a fetch that starts over.
-    pub(super) fn restart(&mut self) -> io::Result<()> {
-        remove(&self.state)?;
-        self.out.flush()?;
-        self.out.get_mut().set_len(0)?;
-        io::Seek::seek(&mut self.out, io::SeekFrom::Start(0))?;
+    pub(super) fn restart(&mut self) {
+        self.stale = true;
+    }
+
+    /// Empties a spool that holds another fetch's lines, before this fetch writes.
+    fn claim(&mut self) -> io::Result<()> {
+        if self.stale {
+            remove(&self.state)?;
+            self.out.flush()?;
+            self.out.get_mut().set_len(0)?;
+            io::Seek::seek(&mut self.out, io::SeekFrom::Start(0))?;
+            self.stale = false;
+        }
         Ok(())
     }
 
     /// Writes out every line, and returns the file that holds them.
     pub(super) fn finish(mut self) -> io::Result<PathBuf> {
+        self.claim()?;
         self.out.flush()?;
         self.out.get_ref().sync_all()?;
         Ok(self.lines.clone())
@@ -101,10 +113,12 @@ impl Spool {
 
 impl Sink for Spool {
     fn write_line(&mut self, line: &[u8]) -> io::Result<()> {
+        self.claim()?;
         self.out.write_all(line)
     }
 
     fn checkpoint(&mut self, checkpoint: &Checkpoint) -> io::Result<()> {
+        self.claim()?;
         self.out.flush()?;
         let file = self.out.get_ref();
         file.sync_data()?;

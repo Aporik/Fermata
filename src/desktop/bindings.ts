@@ -259,7 +259,7 @@ export const commands = {
 	 */
 	saveChat: (item: ItemId) => __TAURI_INVOKE<null>("save_chat", { item }),
 	/**
-	 *  Stops the queued or running saves of an item, of its media and of its chat replay. Their
+	 *  Stops the queued or running media save of an item, before it queues the chat replay. Its
 	 *  unpublished files are removed. A version that was already saved stays. A recording ends,
 	 *  keeping what it received as versions.
 	 */
