@@ -107,31 +107,127 @@ fn rows_at(snapshot: &Snapshot, index: usize) -> &[Row] {
     &snapshot.passages[0].rows[index..=index]
 }
 
+fn rejections(fake: &mut Fake, snapshot: &Snapshot) -> (Result<Vec<Claim>>, Rejections) {
+    let mut total = Rejections::default();
+    let result = generate_with_progress(snapshot, fake, |progress| {
+        if let Progress::Chunk { rejections, .. } = progress {
+            total += rejections;
+        }
+    });
+    (result.map(|complete| complete.claims), total)
+}
+
 #[test]
 fn invalid_ranges_and_shapes_get_exactly_one_retry() {
-    for invalid in [
-        claim(3, 2),
-        claim(0, 1),
-        claim(1, 7),
-        claim(1, 5),
-        json!(["말", 1, 1]),
-        json!({"text":"  ", "first":1,"last":1}),
-        json!({"text":"말", "first":1.5,"last":2}),
-        json!({"text":"말", "first":"1","last":2}),
-        json!({"text":"말", "first":1,"last":1,"rows":[]}),
-        Value::Null,
+    let reasons: [fn(&mut Rejections) -> &mut usize; 5] = [
+        |r| &mut r.reversed,
+        |r| &mut r.bounds,
+        |r| &mut r.overlong,
+        |r| &mut r.shape,
+        |r| &mut r.blank,
+    ];
+    let [reversed, bounds, overlong, shape, blank] = reasons;
+    for (invalid, reason) in [
+        (claim(3, 2), reversed),
+        (claim(0, 1), bounds),
+        (claim(1, 7), bounds),
+        (claim(1, 5), overlong),
+        (json!(["말", 1, 1]), shape),
+        (json!({"text":"  ", "first":1,"last":1}), blank),
+        (json!({"text":"말", "first":1.5,"last":2}), shape),
+        (json!({"text":"말", "first":"1","last":2}), shape),
+        (json!({"text":"말", "first":1,"last":1,"rows":[]}), shape),
+        (Value::Null, shape),
     ] {
         let mut fake = Fake::new([json!([claim(3, 6), invalid]), json!([invalid]), json!([1])]);
         let snapshot = snapshot(6);
-        let result = generate(&snapshot, &mut fake).unwrap();
-        assert_eq!(result.claims.len(), 1);
-        assert_eq!(
-            result.claims[0].evidence.rows,
-            snapshot.passages[0].rows[2..6]
-        );
+        let (claims, counted) = rejections(&mut fake, &snapshot);
+        let claims = claims.unwrap();
+        assert_eq!(claims.len(), 1);
+        assert_eq!(claims[0].evidence.rows, snapshot.passages[0].rows[2..6]);
         assert!(fake.prompts[1].contains("Retry"));
         assert!(fake.replies.is_empty());
+        let mut expected = Rejections::default();
+        *reason(&mut expected) = 2;
+        assert_eq!(counted, expected);
+        assert_eq!(counted.total(), 2);
     }
+}
+
+#[test]
+fn unparsed_and_excess_replies_count_once_and_per_proposal() {
+    let snapshot = snapshot(4);
+    let mut fake = Fake::new([json!({})]);
+    fake.replies.push_front(Err(Error::Rejected));
+    let (claims, counted) = rejections(&mut fake, &snapshot);
+    assert_eq!(claims.unwrap_err(), Error::Rejected);
+    assert_eq!(
+        counted,
+        Rejections {
+            unparsed: 2,
+            ..Default::default()
+        }
+    );
+    let five = json!([
+        claim(1, 1),
+        claim(1, 1),
+        claim(1, 1),
+        claim(1, 1),
+        claim(1, 1)
+    ]);
+    let mut fake = Fake::new([json!([claim(1, 1), claim(1, 0)]), five, json!([1])]);
+    let (claims, counted) = rejections(&mut fake, &snapshot);
+    assert_eq!(claims.unwrap().len(), 1);
+    assert_eq!(
+        counted,
+        Rejections {
+            excess: 5,
+            reversed: 1,
+            ..Default::default()
+        }
+    );
+}
+
+#[test]
+fn equal_rows_or_shared_rows_with_similar_wording_keep_the_first_claim() {
+    let snapshot = snapshot(12);
+    let passage = &snapshot.passages[0];
+    let candidates: Vec<_> = [
+        ("시청자에게 새 의상을 공개했다.", 2, 3),
+        ("새로운 의상을 처음으로 보여 주었다.", 2, 3),
+        ("다음 주 토요일에 합동 방송을 한다.", 5, 6),
+        ("다음 주 토요일 합동 방송을 한다", 6, 8),
+        ("새 앨범을 발매한다.", 10, 11),
+        ("다음 주 토요일에 합동 방송을 한다.", 11, 12),
+    ]
+    .into_iter()
+    .map(|(text, first, last)| Claim {
+        text: text.into(),
+        evidence: passage.evidence(first - 1..last).unwrap(),
+    })
+    .collect();
+    let mut fake = Fake::new([json!([6, 5, 4, 3, 2, 1])]);
+    let claims = merge(&mut fake, &candidates, |_| {}).unwrap();
+    let kept: Vec<_> = claims.iter().map(|claim| claim.text.as_str()).collect();
+    assert_eq!(
+        kept,
+        [
+            "시청자에게 새 의상을 공개했다.",
+            "다음 주 토요일에 합동 방송을 한다.",
+            "새 앨범을 발매한다.",
+            "다음 주 토요일에 합동 방송을 한다.",
+        ]
+    );
+}
+
+#[test]
+fn similarity_ignores_spacing_punctuation_and_case() {
+    assert_eq!(similarity("내일 방송한다.", "내일방송한다"), 1.0);
+    assert_eq!(similarity("New Song!", "new song"), 1.0);
+    assert_eq!(similarity("가", "가"), 1.0);
+    assert_eq!(similarity("...", "!"), 1.0);
+    assert_eq!(similarity("가", "나"), 0.0);
+    assert!(similarity("새 앨범을 발매한다.", "내일 방송한다.") < SAME_WORDING);
 }
 
 #[test]

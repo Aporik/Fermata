@@ -17,7 +17,7 @@ use fermata_core::diagnostics::{
 use fermata_core::import::{Cancel, StreamKind};
 use fermata_core::index::{SummaryRequest, Workspace};
 use fermata_core::music::detection::rest;
-use fermata_core::summaries::{self, Progress};
+use fermata_core::summaries::{self, Progress, Rejections};
 use jiff::Timestamp;
 use serde::Serialize;
 use specta::Type;
@@ -182,6 +182,7 @@ impl Run {
                 chunks: 0,
                 accepted: 0,
                 rejected: 0,
+                rejections: Rejections::default(),
                 outcome: Outcome::Cancelled,
             },
         })
@@ -259,14 +260,19 @@ impl Run {
                     event.chunks = 0;
                     event.accepted = 0;
                     event.rejected = 0;
+                    event.rejections = Rejections::default();
                     stage(SummaryStage::Running { chunks: 0 });
                     let mut chunk = Instant::now();
                     summaries::generate_with_progress(snapshot, session, |progress| {
                         match progress {
-                            Progress::Chunk { accepted, rejected } => {
+                            Progress::Chunk {
+                                accepted,
+                                rejections,
+                            } => {
                                 event.chunks += 1;
                                 event.accepted += accepted;
-                                event.rejected += rejected;
+                                event.rejected += rejections.total();
+                                event.rejections += rejections;
                                 stage(SummaryStage::Running {
                                     chunks: event.chunks as u32,
                                 });

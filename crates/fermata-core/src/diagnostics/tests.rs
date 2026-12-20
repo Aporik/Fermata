@@ -117,6 +117,14 @@ const FIELDS: &[&str] = &[
     "chunks",
     "accepted",
     "rejected",
+    "rejections",
+    "unparsed",
+    "excess",
+    "shape",
+    "blank",
+    "reversed",
+    "bounds",
+    "overlong",
     "device",
     "fallback",
     "load_ms",
@@ -371,6 +379,10 @@ fn samples() -> Vec<Event> {
             chunks: 2,
             accepted: 4,
             rejected: 1,
+            rejections: crate::summaries::Rejections {
+                overlong: 1,
+                ..Default::default()
+            },
             outcome: DetectionOutcome::Done,
         }),
         Event::LanguageRuntime(LanguageRuntime {

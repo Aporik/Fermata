@@ -3,6 +3,8 @@
 
 mod child;
 pub(crate) mod commands;
+#[cfg(test)]
+mod harness;
 pub(crate) mod jobs;
 pub(crate) mod package;
 mod protocol;
