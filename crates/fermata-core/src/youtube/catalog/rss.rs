@@ -42,6 +42,7 @@ fn observation(entry: Node, seen: Timestamp) -> Result<Observation, String> {
             .filter(|title| !title.trim().is_empty())
             .unwrap_or_default()
             .to_owned(),
+        original_title: true,
         description: group
             .and_then(|group| text(group, (MEDIA, "description")))
             .map(str::to_owned),

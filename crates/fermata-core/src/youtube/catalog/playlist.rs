@@ -173,6 +173,7 @@ fn observation(video: &Value, seen: Timestamp) -> Result<Observation, String> {
     Ok(Observation {
         video: SourceId::youtube(id),
         title,
+        original_title: false,
         description: None,
         published: array(video.pointer("/videoInfo/runs"))
             .iter()

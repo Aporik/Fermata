@@ -143,6 +143,7 @@ pub(super) fn video(lockup: &Value, seen: Timestamp) -> Result<Option<Observatio
     Ok(Some(Observation {
         video: SourceId::youtube(id),
         title: string(metadata, "/title/content")?.to_owned(),
+        original_title: false,
         description: None,
         published: parts
             .iter()
@@ -169,6 +170,7 @@ fn short(lockup: &Value, seen: Timestamp) -> Result<Observation, String> {
             "/onTap/innertubeCommand/reelWatchEndpoint/videoId",
         )?),
         title: string(lockup, "/overlayMetadata/primaryText/content")?.to_owned(),
+        original_title: false,
         description: None,
         published: None,
         duration: None,

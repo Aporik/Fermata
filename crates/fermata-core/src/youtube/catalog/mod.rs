@@ -145,6 +145,9 @@ impl<T: Transport + ?Sized> Transport for Box<T> {
 pub(crate) struct Observation {
     pub video: SourceId,
     pub title: String,
+    /// Whether `title` is the creator's own. Tabs and playlists, read in English, show a title
+    /// translation instead when the creator set one, and the feed shows the original.
+    pub original_title: bool,
     pub description: Option<String>,
     pub published: Option<Published>,
     /// Whole seconds.
@@ -206,6 +209,7 @@ pub struct Page {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sighted {
     pub item: ItemId,
+    /// The stored title, which a translated listing title does not replace.
     pub title: String,
     pub published: Option<Published>,
     pub recorded: Recorded,
@@ -590,14 +594,14 @@ impl Target {
         };
         let listing = workspace.listing(self.owner, &self.source)?;
         for seen in observations {
-            let id = match archive.catalog().item_by_source(&seen.video) {
+            let (id, title) = match archive.catalog().item_by_source(&seen.video) {
                 None => {
                     let mut item = Item::new("", Some(seen.video.clone()));
                     merge(&mut item, seen);
                     page.created += 1;
                     let saved = archive.create_item(self.owner, &item, None, &[], workspace)?;
                     page.index_stale = matches!(saved, Saved::IndexStale(_));
-                    item.id()
+                    (item.id(), item.title)
                 }
                 Some(id) => match archive.catalog().items.get(&id) {
                     None => {
@@ -613,7 +617,7 @@ impl Target {
                                 .update_item(id, None, &[], workspace, |item| merge(item, seen))?;
                             page.index_stale = matches!(saved, Saved::IndexStale(_));
                         }
-                        id
+                        (id, candidate.title)
                     }
                 },
             };
@@ -637,7 +641,7 @@ impl Target {
                 if recorded.changed() {
                     page.sightings.push(Sighted {
                         item: id,
-                        title: seen.title.clone(),
+                        title,
                         published: seen.published.clone(),
                         recorded,
                     });
