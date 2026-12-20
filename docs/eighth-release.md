@@ -65,8 +65,8 @@ Waits for P51-P53. Owns the shared lane in `src-tauri/src/music/`, job orchestra
 
 Waits for P50 and P54. Owns new `src/player/summaries/` and citation navigation in `src/player/transcripts/`. One fresh agent reviews.
 
-- [ ] Show `요약` after `스크립트` under the **Summaries** rule. Offer `요약 생성` and find within claims. Mark a stale summary `스크립트 변경됨` and offer `다시 생성`. Test manual replacement and a failed rerun. Keep the old summary readable during a run.
-- [ ] Open a citation on the original rows without changing the person's source choice. Test the second of two identical phrases, an excerpt, a source replaced since generation and a range no longer playable.
+- [x] Show `요약` after `스크립트` under the **Summaries** rule. Offer `요약 생성` and find within claims. Mark a stale summary `스크립트 변경됨` and offer `다시 생성`. Test manual replacement and a failed rerun. Keep the old summary readable during a run.
+- [x] Open a citation on the original rows without changing the person's source choice. Test the second of two identical phrases, an excerpt, a source replaced since generation and a range no longer playable.
 
 ## R8 acceptance
 

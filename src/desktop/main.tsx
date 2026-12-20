@@ -88,6 +88,7 @@ const channels: ChannelsSource = {
       refresh: commands.refreshSetlist,
       check: commands.setlistCheck,
     },
+    summary: commands.itemSummary,
     transcripts: {
       view: (item, clock, shown) => commands.itemTranscript(item, clock.on, lengthOf(clock), shown),
       edit: (item, revision, edit, clock, shown) =>

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use fermata_core::archive::{ItemId, Live};
+use fermata_core::archive::{ItemId, Live, VersionId, summary};
 use fermata_core::import::Cancel;
 use fermata_core::index::SummaryRequest;
 use serde::Serialize;
@@ -9,10 +9,157 @@ use tauri::State;
 
 use super::jobs::{SummaryStage, audio};
 use super::package::SummaryModel;
-use crate::media::{Library, Opened, blocking, lock};
+use crate::media::{Library, Opened, blocking, lock, stream};
+use crate::promotion::{PieceDto, ProgramDto};
 
 fn error(e: impl ToString) -> String {
     e.to_string()
+}
+
+#[derive(Serialize, Type)]
+pub struct SummaryView {
+    pub playable: bool,
+    pub stale: bool,
+    pub claims: Vec<SummaryClaim>,
+}
+
+#[derive(Serialize, Type)]
+pub struct SummaryClaim {
+    pub text: String,
+    pub start: f64,
+    pub rows: Vec<CitedRow>,
+    pub seek: Option<CitationSeek>,
+}
+
+#[derive(Serialize, Type)]
+pub struct CitedRow {
+    pub start: f64,
+    pub text: String,
+}
+
+/// Where a citation plays. `version` is null on the item's bar, in the bar's seconds, else it
+/// names a version that plays alone in its own seconds.
+#[derive(Serialize, Type)]
+pub struct CitationSeek {
+    pub version: Option<VersionId>,
+    pub start: f64,
+}
+
+/// A broken or missing transcript can prevent a new run, but never hides saved evidence.
+pub(super) fn view(library: &Library, item: ItemId) -> Result<SummaryView, String> {
+    let all = audio(library, item, &Cancel::default());
+    let mut sound = all.clone();
+    // A citation can use a version the player's initial program never checked.
+    sound.retain(|file| {
+        let located = stream::locate(&lock(&library.archive), item, file.version);
+        located.is_some_and(|(path, _)| stream::seekable(library, file.version, &path))
+    });
+    let (saved, playable, found) = {
+        let archive = lock(&library.archive);
+        let saved = archive.read_summary(item, &sound).map_err(error)?;
+        let playable = matches!(archive.summary_snapshot(item, &all), Ok(Some(_)));
+        let found = (archive.catalog().items.get(&item))
+            .map(|entry| (entry.record.clone(), archive.root().join(&entry.folder)));
+        (saved, playable, found)
+    };
+    let program = (found.as_ref())
+        .and_then(|(record, folder)| crate::promotion::program(library, record, folder));
+    let representative =
+        (found.as_ref()).and_then(|(record, _)| record.representative().map(|version| version.id));
+    let place = |seek: summary::Seek| match &program {
+        Some(program) => match on_bar(program, &seek) {
+            Some(start) => CitationSeek {
+                version: None,
+                start,
+            },
+            None => CitationSeek {
+                version: Some(seek.version),
+                start: seek.start,
+            },
+        },
+        None => CitationSeek {
+            version: (Some(seek.version) != representative).then_some(seek.version),
+            start: seek.start,
+        },
+    };
+    Ok(summary_view(saved, playable, place))
+}
+
+/// Where the bar plays the whole cited stretch of `seek`'s file without a break, so the page
+/// keeps its picture, chat and clock.
+fn on_bar(program: &ProgramDto, seek: &summary::Seek) -> Option<f64> {
+    const SLACK: f64 = 0.05;
+    let heard = |piece: &PieceDto| match &piece.sound {
+        Some(sound) => (sound.version, sound.at),
+        None => (piece.version, piece.at),
+    };
+    let first = program.pieces.iter().position(|piece| {
+        let (version, at) = heard(piece);
+        version == seek.version
+            && at - SLACK <= seek.start
+            && seek.start < at + (piece.end - piece.start)
+    })?;
+    let (_, at) = heard(&program.pieces[first]);
+    let start = program.pieces[first].start + (seek.start - at);
+    let end = start + (seek.end - seek.start);
+    let mut reached = start;
+    for piece in &program.pieces[first..] {
+        if reached >= end - SLACK {
+            break;
+        }
+        let (version, at) = heard(piece);
+        let offset = at - piece.start;
+        if piece.start > reached + SLACK
+            || version != seek.version
+            || (offset - (seek.start - start)).abs() > SLACK
+        {
+            return None;
+        }
+        reached = piece.end;
+    }
+    (reached >= end - SLACK).then_some(start)
+}
+
+fn summary_view(
+    saved: Option<summary::Reading>,
+    playable: bool,
+    place: impl Fn(summary::Seek) -> CitationSeek,
+) -> SummaryView {
+    let mut view = SummaryView {
+        playable,
+        stale: false,
+        claims: Vec::new(),
+    };
+    if let Some(reading) = saved {
+        view.stale = reading.stale;
+        view.claims = reading
+            .record
+            .claims
+            .into_iter()
+            .zip(reading.seeks)
+            .map(|(claim, seek)| SummaryClaim {
+                text: claim.text,
+                start: claim.evidence.start,
+                rows: claim
+                    .evidence
+                    .rows
+                    .into_iter()
+                    .map(|row| CitedRow {
+                        start: row.start,
+                        text: row.text,
+                    })
+                    .collect(),
+                seek: seek.map(&place),
+            })
+            .collect();
+    }
+    view
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn item_summary(item: ItemId, opened: State<'_, Opened>) -> Result<SummaryView, String> {
+    blocking(opened, move |library| view(&library, item)).await
 }
 
 #[tauri::command]
@@ -141,4 +288,60 @@ pub async fn set_automatic_summary(on: bool, opened: State<'_, Opened>) -> Resul
             .map_err(error)
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use fermata_core::archive::VersionId;
+    use fermata_core::archive::summary::Seek;
+
+    use super::on_bar;
+    use crate::promotion::{PieceDto, ProgramDto, SoundDto, SourceDto};
+
+    fn piece(start: f64, end: f64, version: VersionId, at: f64) -> PieceDto {
+        PieceDto {
+            start,
+            end,
+            version,
+            at,
+            sound: None,
+            source: SourceDto::Recording,
+            broadcast: start,
+        }
+    }
+
+    fn program(pieces: Vec<PieceDto>) -> ProgramDto {
+        ProgramDto {
+            clock_end: 100.,
+            length: 100.,
+            pieces,
+        }
+    }
+
+    #[test]
+    fn the_bar_holds_a_citation_only_where_it_plays_that_file_without_a_break() {
+        let id = |n: u8| format!("00000000-0000-4000-8000-00000000000{n}").parse::<VersionId>();
+        let (a, b) = (id(1).unwrap(), id(2).unwrap());
+        let seek = |version, start: f64, end: f64| Seek {
+            version,
+            start,
+            end,
+        };
+        // A recording that starts 12 seconds into the broadcast, cut once at a reconnect.
+        let bar = program(vec![piece(12., 40., a, 0.), piece(40., 60., a, 28.)]);
+        assert_eq!(on_bar(&bar, &seek(a, 20., 35.)), Some(32.));
+        // A file that skips ahead at the cut is not one stretch on the bar.
+        let skipped = program(vec![piece(12., 40., a, 0.), piece(40., 60., a, 30.)]);
+        assert_eq!(on_bar(&skipped, &seek(a, 20., 35.)), None);
+        // Another version takes over before the range ends, or nothing plays.
+        let mixed = program(vec![piece(12., 40., a, 0.), piece(40., 60., b, 0.)]);
+        assert_eq!(on_bar(&mixed, &seek(a, 20., 35.)), None);
+        let gap = program(vec![piece(12., 30., a, 0.), piece(35., 60., a, 23.)]);
+        assert_eq!(on_bar(&gap, &seek(a, 10., 20.)), None);
+        assert_eq!(on_bar(&bar, &seek(b, 0., 5.)), None);
+        // A silence excerpt heard under another version's picture.
+        let mut over = piece(12., 20., a, 0.);
+        over.sound = Some(SoundDto { version: b, at: 3. });
+        assert_eq!(on_bar(&program(vec![over]), &seek(b, 4., 6.)), Some(13.));
+    }
 }

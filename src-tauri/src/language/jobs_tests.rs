@@ -69,6 +69,10 @@ impl Fixture {
     }
 
     fn transcribe(&self, text: &str) {
+        self.segments(&[(2., 4., text)]);
+    }
+
+    fn segments(&self, rows: &[(f64, f64, &str)]) {
         let mut archive = lock(&self.library.archive);
         let mut workspace = lock(&self.library.workspace);
         let now = Timestamp::now();
@@ -82,10 +86,12 @@ impl Fixture {
             now,
             now,
         );
-        if !text.is_empty() {
-            transcript
-                .segments
-                .push(Segment::new(TranscriptSpan::new(2., 4., None), text));
+        for &(start, end, text) in rows {
+            if !text.is_empty() {
+                transcript
+                    .segments
+                    .push(Segment::new(TranscriptSpan::new(start, end, None), text));
+            }
         }
         let _ = archive
             .save_generated_transcript(&transcript, &mut workspace)
@@ -197,6 +203,112 @@ fn cancel_failure_and_quit_keep_the_result_and_only_quit_resumes() {
     let pending = next(library, || true).unwrap();
     assert!(pending.manual && pending.regenerate);
     assert!(Run::claim(library, pending, &Cancel::default()).is_some());
+}
+
+#[test]
+fn watch_reads_the_last_success_and_the_exact_occurrence_it_cited() {
+    let f = Fixture::new();
+    let view = || crate::language::commands::view(&f.library, f.item).unwrap();
+    assert!(view().playable && view().claims.is_empty());
+    f.run("summary");
+    // Opened in the default player: still summarized, but no citation seeks in the app.
+    lock(&f.library.seekable).insert(f.sound[0].version, false);
+    assert!(view().playable && view().claims[0].seek.is_none());
+    lock(&f.library.seekable).clear();
+    let mut replacement = f.read().record;
+    let old = replacement.claims[0].text.clone();
+    f.segments(&[(0., 1., "またね"), (2., 4., "またね")]);
+    let run = f.manual(true, &Cancel::default());
+    assert!(view().stale);
+    assert_eq!(view().claims[0].text, old);
+    let snapshot = lock(&f.library.archive)
+        .summary_snapshot(f.item, &f.sound)
+        .unwrap()
+        .unwrap();
+    replacement.source = snapshot.source;
+    replacement.claims[0].text = "다시 인사한다".into();
+    replacement.claims[0].evidence = snapshot.passages[0].evidence(1..2).unwrap();
+    run.finish(&f.library, Ok(replacement), &f.sound);
+    let current = view();
+    assert!(!current.stale);
+    let claim = &current.claims[0];
+    assert_eq!(claim.text, "다시 인사한다");
+    assert_eq!(claim.rows[0].start, 2.);
+    let seek = claim.seek.as_ref().unwrap();
+    assert_eq!((seek.version, seek.start), (None, 2.));
+
+    f.transcribe("別の話");
+    f.manual(true, &Cancel::default())
+        .finish(&f.library, Err(Failure::Model), &f.sound);
+    let stale = view();
+    assert!(stale.stale);
+    assert_eq!(stale.claims[0].text, claim.text);
+    assert_eq!(stale.claims[0].rows[0].text, "またね");
+    f.transcribe("");
+    assert!(!view().playable);
+    assert_eq!(view().claims[0].rows[0].start, 2.);
+}
+
+#[test]
+fn watch_uses_excerpt_seconds_and_keeps_the_quote_when_the_sound_is_gone() {
+    use fermata_core::archive::{DefectKind, Span};
+
+    let f = Fixture::new();
+    f.run("summary");
+    let view = || crate::language::commands::view(&f.library, f.item).unwrap();
+    let (version, path) = {
+        let mut archive = lock(&f.library.archive);
+        let mut excerpt = archive
+            .stage_media(MediaKind::Audio, Origin::Excerpt)
+            .unwrap();
+        tone(excerpt.path());
+        excerpt.set_defect(DefectKind::Silence);
+        excerpt.set_map(vec![Span {
+            at: 0.25,
+            broadcast: 2.,
+            length: 2.,
+            estimated: false,
+        }]);
+        let _ = archive
+            .update_item(
+                f.item,
+                Some(&excerpt),
+                &[],
+                &mut lock(&f.library.workspace),
+                |item| {
+                    item.live = Some(Live::Settled);
+                    assert!(item.set_map(
+                        f.sound[0].version,
+                        vec![Span {
+                            at: 0.,
+                            broadcast: 0.,
+                            length: 5.,
+                            estimated: false,
+                        }]
+                    ));
+                },
+            )
+            .unwrap();
+        let folder = &archive.catalog().items[&f.item].folder;
+        (
+            excerpt.version().id,
+            archive
+                .root()
+                .join(folder)
+                .join(excerpt.version().file_name()),
+        )
+    };
+    let available = view();
+    let claim = &available.claims[0];
+    let seek = claim.seek.as_ref().unwrap();
+    assert_eq!(claim.start, 2.);
+    // The bar plays the excerpt's sound at 0.25 seconds into it, under the representative.
+    assert_eq!((seek.version, seek.start), (None, 2.));
+    assert_ne!(version, f.sound[0].version);
+    std::fs::remove_file(path).unwrap();
+    let missing = view();
+    assert!(missing.claims[0].seek.is_none());
+    assert_eq!(missing.claims[0].rows[0].text, claim.rows[0].text);
 }
 
 #[test]
