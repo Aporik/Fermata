@@ -1,0 +1,67 @@
+import { fold } from "../../organize/fold";
+
+/** As many words of a query as search uses. */
+const MOST_WORDS = 8;
+
+/** A half-open range of UTF-16 code units in the original text. */
+export interface Range {
+  start: number;
+  end: number;
+}
+
+/** The first distinct words of a query, folded as search folds them. */
+export function queryWords(query: string) {
+  const words = query.split(/\s+/).map(fold).filter(Boolean);
+  return [...new Set(words)].slice(0, MOST_WORDS);
+}
+
+const graphemes = new Intl.Segmenter("ja", { granularity: "grapheme" });
+
+/**
+ * Where each word appears in `text`, merged and in order, or `undefined` when a word is missing.
+ * Each character folds on its own, so a match maps back to the characters it came from.
+ */
+export function matches(text: string, words: string[]): Range[] | undefined {
+  if (words.length === 0) return undefined;
+  let folded = "";
+  const starts: number[] = [];
+  const ends: number[] = [];
+  for (const { segment, index } of graphemes.segment(text)) {
+    const part = fold(segment);
+    folded += part;
+    for (let unit = 0; unit < part.length; unit += 1) {
+      starts.push(index);
+      ends.push(index + segment.length);
+    }
+  }
+  const found: Range[] = [];
+  for (const word of words) {
+    let from = folded.indexOf(word);
+    if (from < 0) return undefined;
+    while (from >= 0) {
+      found.push({ start: starts[from] ?? 0, end: ends[from + word.length - 1] ?? text.length });
+      from = folded.indexOf(word, from + 1);
+    }
+  }
+  found.sort((a, b) => a.start - b.start);
+  const merged: Range[] = [];
+  for (const range of found) {
+    const last = merged.at(-1);
+    if (last && range.start <= last.end) last.end = Math.max(last.end, range.end);
+    else merged.push({ ...range });
+  }
+  return merged;
+}
+
+/** `text` cut into plain and marked parts. */
+export function parts(text: string, ranges: Range[]) {
+  const found: { text: string; marked: boolean }[] = [];
+  let from = 0;
+  for (const range of ranges) {
+    if (range.start > from) found.push({ text: text.slice(from, range.start), marked: false });
+    found.push({ text: text.slice(range.start, range.end), marked: true });
+    from = range.end;
+  }
+  if (from < text.length) found.push({ text: text.slice(from), marked: false });
+  return found;
+}

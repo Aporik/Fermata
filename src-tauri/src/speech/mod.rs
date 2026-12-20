@@ -6,6 +6,7 @@ pub(crate) mod jobs;
 mod model;
 #[cfg(test)]
 mod tests;
+pub(crate) mod transcript;
 
 use crate::asset::{
     self, Result,

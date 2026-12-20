@@ -112,6 +112,17 @@ export const commands = {
 	cancelTranscript: (item: ItemId) => __TAURI_INVOKE<null>("cancel_transcript", { item }),
 	automaticTranscription: () => __TAURI_INVOKE<boolean>("automatic_transcription"),
 	setAutomaticTranscription: (on: boolean) => __TAURI_INVOKE<null>("set_automatic_transcription", { on }),
+	/**
+	 *  The item's transcript sources and the rows of the shown one, on the clock `on` plays.
+	 *  `length` is an embed's length, for `on` remote. `shown` names a source to show in place of
+	 *  the saved choice, which online Watch picks without saving.
+	 */
+	itemTranscript: (item: ItemId, on: On, length: number | null, shown: string | null) => __TAURI_INVOKE<TranscriptView>("item_transcript", { item, on, length, shown }),
+	/**
+	 *  Applies one edit made on `revision` and returns the transcript as saved. Fails with `changed`
+	 *  when the edits or the row they name changed meanwhile.
+	 */
+	editTranscript: (item: ItemId, revision: number, change: TranscriptEdit, on: On, length: number | null) => __TAURI_INVOKE<TranscriptView>("edit_transcript", { item, revision, change, on, length }),
 	analyzeSinging: (item: ItemId, version: string | null) => __TAURI_INVOKE<null>("analyze_singing", { item, version }),
 	singingJobs: () => __TAURI_INVOKE<SingingJob[]>("singing_jobs"),
 	cancelSinging: (item: ItemId) => __TAURI_INVOKE<null>("cancel_singing", { item }),
@@ -1714,6 +1725,17 @@ export type Track = {
 	audio: Heard | null,
 };
 
+/**  One edit of the person's. */
+export type TranscriptEdit = 
+/**  Replaces a row's text. Empty text hides the row. */
+{ kind: "text"; target: TranscriptTarget; text: string } | 
+/**  Removes the person's segment, which restores what it hid. */
+{ kind: "restore"; id: TranscriptSegmentId } | 
+/**  Adds a row at `at` seconds on the bar, ending at the next row, at most 10 seconds later. */
+{ kind: "add"; at: number | null; text: string } | 
+/**  Shows [`GENERATED`] or a caption attachment by its file name. */
+{ kind: "choose"; source: string };
+
 export type TranscriptHit = {
 	item: LibraryItem,
 	/**
@@ -1735,6 +1757,15 @@ export type TranscriptJob = {
 	stage: TranscriptStage,
 };
 
+/**  One source the tab can show. */
+export type TranscriptOption = {
+	/**  [`GENERATED`], or the caption attachment's file name. */
+	key: string,
+	kind: TranscriptSourceKind,
+	/**  The captions' language, where their file name gives one. */
+	language: string | null,
+};
+
 export type TranscriptResults = {
 	/**  Newest broadcast first, then by start. At most [`LIMIT`]. */
 	hits: TranscriptHit[],
@@ -1742,11 +1773,74 @@ export type TranscriptResults = {
 	count: number,
 };
 
+export type TranscriptRow = {
+	/**  Unique in the view. */
+	key: string,
+	kind: TranscriptRowKind,
+	start: TranscriptTime,
+	end: TranscriptTime,
+	text: string,
+	/**  What a text edit of the row changes. Only rows of Fermata's transcript have one. */
+	target: TranscriptTarget | null,
+	/**  The person's segment that `restore` removes: the row's own, or the one that hides it. */
+	edit: TranscriptSegmentId | null,
+};
+
+export type TranscriptRowKind = "generated" | 
+/**  The person's text in place of generated segments. */
+"edited" | 
+/**  The person's segment that covers no generated one. */
+"added" | 
+/**  A generated segment that the person hid. */
+"hidden" | 
+/**  Singing that the run left out. */
+"skipped" | "caption";
+
+export type TranscriptSegmentId = string;
+
+export type TranscriptSourceKind = 
+/**  Fermata's transcript with the person's edits. */
+"generated" | 
+/**  Publisher captions. */
+"subtitles" | 
+/**  YouTube's automatic captions. */
+"automatic";
+
 export type TranscriptStage = { state: "queued" } | 
 /**  Waits for the speech model, which downloads unless it waits to retry. */
 { state: "model"; retrying: boolean } | { state: "preparing" } | 
 /**  `total` counts the seconds to transcribe, without skipped singing. */
 { state: "running"; seconds: number | null; total: number | null } | { state: "done"; segments: number } | { state: "failed" } | { state: "cancelled" };
+
+/**  What a text edit changes. */
+export type TranscriptTarget = 
+/**  A generated segment, by its times as written. */
+{ kind: "generated"; start: number | null; end: number | null; version: VersionId | null } | 
+/**  One of the person's segments. */
+{ kind: "edited"; id: TranscriptSegmentId };
+
+export type TranscriptTime = {
+	/**  As written, on its own clock. */
+	seconds: number | null,
+	/**  On the bar the player plays, where something places it. */
+	at: number | null,
+};
+
+export type TranscriptView = {
+	/**  The edit record's revision, which the next edit names. 0 before the first edit. */
+	revision: number,
+	/**
+	 *  In the order the tab falls back through them: Fermata's transcript, publisher captions,
+	 *  then automatic captions. Online, captions only.
+	 */
+	sources: TranscriptOption[],
+	/**  The key of the shown source, `None` without any. */
+	shown: string | null,
+	/**  A run succeeded, so `다시 생성` replaces its result. */
+	generated: boolean,
+	/**  The shown source's rows by their start on the bar, then unplaced ones. */
+	rows: TranscriptRow[],
+};
 
 export type TrashDto = {
 	size: number | null,

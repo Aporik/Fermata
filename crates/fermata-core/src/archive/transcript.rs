@@ -577,7 +577,8 @@ impl Archive {
     /// edit fails with [`Error::Changed`]. Reload after a stale or interrupted edit. Keeps the
     /// replaced record in `history/transcript/` unless it was saved within [`JOINED_EDITS`] of
     /// `at`. A segment that is new or moves to another version must name a version the item
-    /// lists, and a newly chosen caption an attachment it lists. An edit that changes nothing
+    /// lists, and a newly chosen caption a `subtitles` or `automatic_captions` attachment it
+    /// lists. An edit that changes nothing
     /// writes nothing.
     pub fn save_transcript_edits(
         &mut self,
@@ -611,8 +612,13 @@ impl Archive {
         }
         if draft.source != before.source
             && let Some(TranscriptSource::Caption(file)) = &draft.source
-            && !(item.attachments().iter())
-                .any(|a| a.file == *file && matches!(a.kind, AttachmentKind::Subtitles(_)))
+            && !(item.attachments().iter()).any(|a| {
+                a.file == *file
+                    && matches!(
+                        a.kind,
+                        AttachmentKind::Subtitles(_) | AttachmentKind::AutomaticCaptions(_)
+                    )
+            })
         {
             return Err(Error::AttachmentName(file.clone()));
         }

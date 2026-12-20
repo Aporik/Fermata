@@ -4,6 +4,9 @@
 pub mod captions;
 #[cfg(test)]
 pub(crate) mod tests;
+pub mod view;
+#[cfg(test)]
+mod view_tests;
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};

@@ -5,6 +5,7 @@ use crate::music::On;
 use crate::transcripts::{self, LineKind};
 
 const CAPTIONS: &str = "subtitles.ja.srv3";
+const AUTOMATIC: &str = "automatic_captions.ja.srv3";
 
 /// A shown line's kind, its times on the item's clock where placed, and its text.
 type Shown = (LineKind, Option<(f64, f64)>, String);
@@ -44,11 +45,18 @@ impl Broadcast {
         };
         let staged = f.archive.stage_attachment(captions).unwrap();
         fs::write(staged.path(), "<timedtext/>").unwrap();
+        let automatic = Attachment {
+            file: AUTOMATIC.into(),
+            kind: AttachmentKind::AutomaticCaptions("ja".into()),
+            chat: None,
+        };
+        let automatic = f.archive.stage_attachment(automatic).unwrap();
+        fs::write(automatic.path(), "<timedtext/>").unwrap();
         indexed(f.archive.create_item(
             f.channel,
             &item,
             Some(&recording),
-            &[staged],
+            &[staged, automatic],
             &mut f.workspace,
         ));
         Self {
@@ -347,7 +355,22 @@ fn stale_edits_are_rejected_and_history_groups_edits_10_minutes_apart() {
         b.save_edits(draft, 6000),
         Err(Error::AttachmentName(_))
     ));
+    let mut draft = b.edits();
+    draft.source = Some(TranscriptSource::Caption("info.json".into()));
+    assert!(matches!(
+        b.save_edits(draft, 6000),
+        Err(Error::AttachmentName(_))
+    ));
     assert_eq!(fs::read(&path).unwrap(), bytes);
+
+    // Automatic captions are a source the person may choose too.
+    let mut draft = b.edits();
+    draft.source = Some(TranscriptSource::Caption(AUTOMATIC.into()));
+    indexed(b.save_edits(draft, 6000));
+    assert_eq!(
+        b.edits().source,
+        Some(TranscriptSource::Caption(AUTOMATIC.into()))
+    );
 }
 
 #[test]
