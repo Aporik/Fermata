@@ -32,6 +32,7 @@ pub enum TranscriptStage {
     /// Waits for the speech model, which downloads unless it waits to retry.
     Model {
         retrying: bool,
+        percent: Option<u8>,
     },
     Preparing,
     /// `total` counts the seconds to transcribe, without skipped singing.
@@ -92,6 +93,7 @@ pub(crate) fn waiting(speech: &Speech) -> TranscriptStage {
     } else {
         TranscriptStage::Model {
             retrying: speech.retrying(),
+            percent: speech.transfer.percent(),
         }
     }
 }

@@ -1,4 +1,9 @@
-import type { FailureReason, DownloadStatusDto, PartDto } from "../desktop/bindings";
+import type {
+  FailureReason,
+  DownloadStatusDto,
+  PartDto,
+  PromotionStage,
+} from "../desktop/bindings";
 
 const parts: Record<PartDto, string> = {
   video: "영상",
@@ -44,6 +49,29 @@ function clock(at: string) {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+export function promotionProgress(stage: PromotionStage) {
+  const version = stage.version === "post_live" ? "다시보기" : "VOD";
+  switch (stage.state) {
+    case "comparing":
+      return { label: version + " 비교 중", value: null };
+    case "applying":
+      return { label: version + " 적용 중", value: null };
+    case "saving": {
+      const { status } = stage;
+      if (status.state === "processing" || status.state === "publishing")
+        return { label: version + " " + describe(status), value: null };
+      const label = version + " 다운로드 중";
+      if (status.state !== "downloading") return { label, value: null };
+      return {
+        label: label + " · " + (status.size ? parts[status.part] : describe(status)),
+        value: status.size
+          ? Math.min(100, Math.floor((status.received / status.size) * 100))
+          : null,
+      };
+    }
+  }
 }
 
 /** One short line for a video card. */

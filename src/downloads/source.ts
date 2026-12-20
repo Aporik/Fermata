@@ -3,7 +3,8 @@ import type {
   ItemId,
   QualityDto,
   SingingInput,
-  SingingJob,
+  PromotionJob,
+  SingingJobs,
   TranscriptJob,
   VersionId,
 } from "../desktop/bindings";
@@ -12,7 +13,8 @@ import type {
 export interface DownloadsSource {
   singingInputs(item: ItemId): Promise<SingingInput[]>;
   analyzeSinging(item: ItemId, version: VersionId | null): Promise<void>;
-  singingJobs(): Promise<SingingJob[]>;
+  runningPromotion(): Promise<PromotionJob | null>;
+  singingJobs(): Promise<SingingJobs>;
   cancelSinging(item: ItemId): Promise<void>;
   automaticDetection(): Promise<boolean>;
   setAutomaticDetection(on: boolean): Promise<void>;

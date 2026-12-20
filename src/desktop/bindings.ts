@@ -125,7 +125,7 @@ export const commands = {
 	 */
 	editTranscript: (item: ItemId, revision: number, change: TranscriptEdit, on: On, length: number | null, shown: string | null) => __TAURI_INVOKE<TranscriptView>("edit_transcript", { item, revision, change, on, length, shown }),
 	analyzeSinging: (item: ItemId, version: string | null) => __TAURI_INVOKE<null>("analyze_singing", { item, version }),
-	singingJobs: () => __TAURI_INVOKE<SingingJob[]>("singing_jobs"),
+	singingJobs: () => __TAURI_INVOKE<SingingJobs>("singing_jobs"),
 	cancelSinging: (item: ItemId) => __TAURI_INVOKE<null>("cancel_singing", { item }),
 	/**  Results remain readable offline, even if no runtime or media is installed. */
 	singingInputs: (item: ItemId) => __TAURI_INVOKE<SingingInput[]>("singing_inputs", { item }),
@@ -263,6 +263,12 @@ export const commands = {
 	 *  `live_recordings`.
 	 */
 	runningSaves: () => __TAURI_INVOKE<DownloadEventDto[]>("running_saves"),
+	/**  The acquisition queue runs one attempt at a time. Probes never enter this slot. */
+	runningPromotion: () => __TAURI_INVOKE<{
+	item: ItemId,
+	title: string,
+	stage: PromotionStage,
+} | null>("running_promotion"),
 	subscribeDownloadEvents: (onEvent: Channel<DownloadEventDto>) => __TAURI_INVOKE<null>("subscribe_download_events", { onEvent }),
 	/**  The state of every open recording and of every stream that a recording waits for. */
 	liveRecordings: () => __TAURI_INVOKE<RecordingDto[]>("live_recordings"),
@@ -1335,6 +1341,14 @@ export type ProgramDto = {
 	pieces: PieceDto[],
 };
 
+export type PromotionJob = {
+	item: ItemId,
+	title: string,
+	stage: PromotionStage,
+};
+
+export type PromotionStage = { state: "saving"; version: Stage; status: DownloadStatusDto } | { state: "comparing"; version: Stage } | { state: "applying"; version: Stage };
+
 export type Provider = "youtube";
 
 /**  When the provider published an item, only as precisely as a source stated it. */
@@ -1554,7 +1568,13 @@ export type SingingJob = {
 	stage: SingingStage,
 };
 
-export type SingingStage = { state: "queued" } | { state: "preparing" } | { state: "fetching"; fraction: number | null } | { state: "running"; seconds: number | null } | { state: "done"; songs: number } | { state: "failed" } | { state: "cancelled" };
+export type SingingJobs = {
+	jobs: SingingJob[],
+	/**  A detector transfer with no analysis waiting on it, e.g. during a media save. */
+	prefetch: number | null,
+};
+
+export type SingingStage = { state: "queued" } | { state: "model"; percent: number | null } | { state: "preparing" } | { state: "fetching"; fraction: number | null } | { state: "running"; seconds: number | null } | { state: "done"; songs: number } | { state: "failed" } | { state: "cancelled" };
 
 export type Song = {
 	title: string,
@@ -1671,6 +1691,13 @@ export type SourceId = {
 	provider: Provider,
 	id: string,
 };
+
+/**  A version that promotion saves after the broadcast ends. */
+export type Stage = 
+/**  The replay YouTube serves right after the end. */
+"post_live" | 
+/**  The processed archive. */
+"vod";
 
 /**
  *  What a crash left in the Archive's `staging/`, without the files of running saves and
@@ -1814,7 +1841,7 @@ export type TranscriptSourceKind =
 
 export type TranscriptStage = { state: "queued" } | 
 /**  Waits for the speech model, which downloads unless it waits to retry. */
-{ state: "model"; retrying: boolean } | { state: "preparing" } | 
+{ state: "model"; retrying: boolean; percent: number | null } | { state: "preparing" } | 
 /**  `total` counts the seconds to transcribe, without skipped singing. */
 { state: "running"; seconds: number | null; total: number | null } | { state: "done"; segments: number } | { state: "failed" } | { state: "cancelled" };
 

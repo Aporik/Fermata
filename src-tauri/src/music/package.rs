@@ -38,11 +38,18 @@ pub(super) fn open(folder: &Path) -> Result<(Detector, u32)> {
     Ok((Detector::load(&path)?, m.version))
 }
 
-pub(super) fn refresh(folder: &Path) -> Result<Duration> {
-    DETECTOR.update(folder, &asset::pinned_key(), super::github(), |path, m| {
-        m.check_runtime()?;
-        Detector::validate(path)
-    })
+pub(super) fn refresh(folder: &Path, transfer: &asset::package::Transfer) -> Result<Duration> {
+    DETECTOR.update_with_status(
+        folder,
+        &asset::pinned_key(),
+        super::github(),
+        |path, m| {
+            m.check_runtime()?;
+            Detector::validate(path)
+        },
+        transfer,
+        |_| {},
+    )
 }
 
 #[cfg(test)]

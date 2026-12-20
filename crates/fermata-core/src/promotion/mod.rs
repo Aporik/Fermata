@@ -39,7 +39,9 @@ pub use progress::{
     Seen, SettleReason, Settled, Stage,
 };
 use reference::Reference;
-pub use run::{Error, Observed, Promoter, SaveError, Saver, begin, observe, resume, settle_now};
+pub use run::{
+    Activity, Error, Observed, Promoter, SaveError, Saver, begin, observe, resume, settle_now,
+};
 pub use watch::{Probe, Watch};
 
 /// A candidate may be this many seconds shorter than the recorded audio, with overlap between

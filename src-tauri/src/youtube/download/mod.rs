@@ -13,7 +13,7 @@ use fermata_core::archive::ItemId;
 use fermata_core::diagnostics::Event;
 use fermata_core::import::Cancel;
 use fermata_core::index::Workspace;
-use fermata_core::promotion::{Promoter, SaveError, Saver, Stage};
+use fermata_core::promotion::{Activity, Promoter, SaveError, Saver, Stage};
 use fermata_core::queue::{self, Context, Job, Origin, Outcome, Purpose, State as JobState};
 use fermata_core::youtube::Backoff;
 use fermata_core::youtube::account::{Account as SaveAccount, Session};
@@ -224,9 +224,52 @@ pub struct Downloads {
 #[derive(Default)]
 struct Slot {
     running: Option<Running>,
+    promotion: Option<PromotionJob>,
     /// Items whose running job the person cancelled. The queue records the cancel once the
     /// attempt ends, even if it ended another way.
     cancelled: HashSet<ItemId>,
+}
+
+#[derive(Clone, Serialize, Type)]
+pub struct PromotionJob {
+    item: ItemId,
+    title: String,
+    stage: PromotionStage,
+}
+
+#[derive(Clone, Serialize, Type)]
+#[serde(tag = "state", rename_all = "camelCase")]
+enum PromotionStage {
+    Saving {
+        version: Stage,
+        status: DownloadStatusDto,
+    },
+    Comparing {
+        version: Stage,
+    },
+    Applying {
+        version: Stage,
+    },
+}
+
+impl From<Activity> for PromotionStage {
+    fn from(activity: Activity) -> Self {
+        match activity {
+            Activity::Saving(version) => Self::Saving {
+                version,
+                status: DownloadStatusDto::Preparing,
+            },
+            Activity::Comparing(version) => Self::Comparing { version },
+            Activity::Applying(version) => Self::Applying { version },
+        }
+    }
+}
+
+/// The acquisition queue runs one attempt at a time. Probes never enter this slot.
+#[tauri::command]
+#[specta::specta]
+pub fn running_promotion(downloads: State<'_, Arc<Downloads>>) -> Option<PromotionJob> {
+    lock(&downloads.slot).promotion.clone()
 }
 
 struct Running {
@@ -366,6 +409,16 @@ impl Downloads {
                                 ),
                             Ordering::Relaxed,
                         );
+                        if purpose == Purpose::Promote {
+                            if let Some(PromotionJob {
+                                stage: PromotionStage::Saving { status: last, .. },
+                                ..
+                            }) = &mut lock(&downloads.slot).promotion
+                            {
+                                *last = status.into();
+                            }
+                            return;
+                        }
                         if !visible {
                             return;
                         }
@@ -411,7 +464,20 @@ impl Downloads {
                         },
                         archive: &running.archive,
                     };
-                    let outcome = promote(&running, &saver, item, &token);
+                    let title = lock(&running.archive)
+                        .catalog()
+                        .items
+                        .get(&item)
+                        .map(|entry| entry.record.title.clone())
+                        .unwrap_or_default();
+                    let report = |activity| {
+                        lock(&downloads.slot).promotion = Some(PromotionJob {
+                            item,
+                            title: title.clone(),
+                            stage: PromotionStage::from(activity),
+                        });
+                    };
+                    let outcome = promote(&running, &saver, item, &token, &report);
                     let attempt = Attempt {
                         yt_dlp: used_tag.take(),
                         cookies: noted.cookies.load(Ordering::Relaxed),
@@ -436,6 +502,8 @@ impl Downloads {
         let ended = started.then(|| ended.recv().ok()).flatten();
         if visible {
             lock(&self.slot).running = None;
+        } else if purpose == Purpose::Promote {
+            lock(&self.slot).promotion = None;
         }
         let (status, media_saved, attempt) = ended?;
         let status = match status {
@@ -588,7 +656,13 @@ impl Saver for LiveSaver<'_> {
 
 /// Runs a promotion job of `item`. The runner holds promotions while the Archive was opened
 /// without the bundled ffmpeg, so the failure here only guards that hold.
-fn promote(library: &Library, saver: &dyn Saver, item: ItemId, cancel: &Cancel) -> Outcome {
+fn promote(
+    library: &Library,
+    saver: &dyn Saver,
+    item: ItemId,
+    cancel: &Cancel,
+    report: &dyn Fn(Activity),
+) -> Outcome {
     let Some(comparator) = &library.comparator else {
         return Outcome::Failed {
             reason: FailureReason::MissingTool,
@@ -601,6 +675,7 @@ fn promote(library: &Library, saver: &dyn Saver, item: ItemId, cancel: &Cancel) 
         workspace: &library.workspace,
         comparator,
         saver,
+        report,
         log: &log,
     }
     .run(item, cancel)

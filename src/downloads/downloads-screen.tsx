@@ -21,7 +21,7 @@ import { Progress } from "../ui/components/progress";
 import { StatusChip } from "../ui/components/status";
 import { formatClock } from "../ui/format";
 import { Page, Panel } from "../ui/layout/panel";
-import { describe } from "./describe";
+import { describe, promotionProgress } from "./describe";
 import type { Downloads } from "./downloads";
 import { Singing } from "./singing";
 import type { DownloadsSource } from "./source";
@@ -33,6 +33,8 @@ function progress(job: SingingJob) {
   switch (stage.state) {
     case "queued":
       return <StatusChip status="queued" />;
+    case "model":
+      return <Progress label="모델 다운로드 중" value={stage.percent} />;
     case "preparing":
       return <StatusChip status="collecting" label="분석 준비 중" />;
     case "fetching":
@@ -68,7 +70,9 @@ export function DownloadsScreen(props: {
   organize: OrganizeSource;
 }) {
   const open = useContext(Singing);
-  const jobs = createMemo(() => props.source.singingJobs());
+  const promotion = createMemo(() => props.source.runningPromotion());
+  const singing = createMemo(() => props.source.singingJobs());
+  const hasSinging = () => singing().jobs.length > 0 || singing().prefetch !== null;
   const transcripts = createMemo(() => props.source.transcriptJobs());
   const saves = createMemo(() => {
     const items = props.downloads.items();
@@ -76,15 +80,16 @@ export function DownloadsScreen(props: {
   });
   onSettled(() => {
     const timer = setInterval(() => {
-      void refresh(jobs);
+      void refresh(singing);
       void refresh(transcripts);
+      void refresh(promotion);
     }, 1000);
     return () => clearInterval(timer);
   });
   async function cancel(job: SingingJob) {
     try {
       await props.source.cancelSinging(job.item);
-      void refresh(jobs);
+      void refresh(singing);
     } catch {
       toast.error("분석을 취소하지 못했어요.");
     }
@@ -108,7 +113,7 @@ export function DownloadsScreen(props: {
         <Errored fallback={<Alert tone="danger" title="작업을 읽지 못했어요." />}>
           <Loading fallback={<div class={styles.placeholder} />}>
             <Show
-              when={jobs().length + transcripts().length + saves().length > 0}
+              when={promotion() || hasSinging() || transcripts().length || saves().length}
               fallback={
                 <Empty icon="download" title="진행 중인 작업이 없어요">
                   영상 저장과 분석 작업이 여기에 표시돼요.
@@ -142,10 +147,26 @@ export function DownloadsScreen(props: {
                   </For>
                 </section>
               </Show>
-              <Show when={jobs().length}>
+              <Show when={promotion()}>
+                {(job) => (
+                  <section class={styles.content}>
+                    <SectionHead>녹화본 갱신</SectionHead>
+                    <div class={styles.job}>
+                      <div class={styles.info}>
+                        <strong>{job().title}</strong>
+                        <Progress {...promotionProgress(job().stage)} />
+                      </div>
+                    </div>
+                  </section>
+                )}
+              </Show>
+              <Show when={hasSinging()}>
                 <section class={styles.content}>
                   <SectionHead>노래 구간 분석</SectionHead>
-                  <For each={jobs()} keyed={(job) => job.item}>
+                  <Show when={singing().prefetch !== null}>
+                    <Progress label="모델 다운로드 중" value={singing().prefetch} />
+                  </Show>
+                  <For each={singing().jobs} keyed={(job) => job.item}>
                     {(job) => (
                       <div class={styles.job}>
                         <div class={styles.info}>

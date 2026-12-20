@@ -36,6 +36,7 @@ pub struct Detection {
     // A missing package must not spend every saved broadcast's one automatic attempt.
     available: Arc<AtomicBool>,
     backing_off: Arc<AtomicBool>,
+    transfer: Arc<crate::asset::package::Transfer>,
     jobs: Mutex<VecDeque<Job>>,
 }
 
@@ -62,6 +63,7 @@ pub struct SingingJob {
 #[serde(tag = "state", rename_all = "camelCase")]
 enum SingingStage {
     Queued,
+    Model { percent: Option<u8> },
     Preparing,
     Fetching { fraction: Option<f64> },
     Running { seconds: f64 },
@@ -82,6 +84,7 @@ impl Detection {
             fetch: Mutex::default(),
             available: Arc::default(),
             backing_off: Arc::default(),
+            transfer: Arc::default(),
             jobs: Mutex::default(),
         }
     }
@@ -103,13 +106,14 @@ impl Detection {
         let folder = self.folder.clone();
         let available = self.available.clone();
         let backing_off = self.backing_off.clone();
+        let transfer = self.transfer.clone();
         *fetch = Some(thread::spawn(move || {
             model::lower_priority();
             maintain(
                 &available,
                 &backing_off,
                 || {
-                    let result = package::refresh(&folder);
+                    let result = package::refresh(&folder, &transfer);
                     let ready = package::availability(&folder);
                     let delay = result.unwrap_or_else(|error| {
                         super::failed_download(
