@@ -1,6 +1,8 @@
 import { toast } from "@ui-sdk/solid/toast";
-import { createEffect, createMemo, createSignal } from "solid-js";
-import type { ItemId } from "../../desktop/bindings";
+import { createEffect, createMemo, createSignal, useContext } from "solid-js";
+import { Transcripts as Jobs } from "../../downloads/transcripts";
+import type { CaptionCue, ItemId, TranscriptJob, VersionId } from "../../desktop/bindings";
+import { createCaptions } from "./captions";
 import type { Clock } from "../setlists/source";
 import {
   CHANGED,
@@ -25,7 +27,9 @@ export interface Transcript {
   apply: (edit: Edit) => Promise<boolean>;
   /** Shows another source: saved as the person's choice, or online only for this page. */
   choose: (key: string) => void;
-  reload: () => Promise<void>;
+  captions: () => CaptionCue[];
+  job: () => TranscriptJob | undefined;
+  poll: () => Promise<void>;
 }
 
 export function createTranscript(options: {
@@ -34,11 +38,15 @@ export function createTranscript(options: {
   clock: () => Clock;
   /** The page plays saved media, which Fermata transcribes. */
   saved: () => boolean;
+  hasMedia: () => boolean;
+  alone: () => VersionId | null;
   /** A source to show in place of the person's choice until they choose one, never saved. */
   pick: () => string | undefined;
 }): Transcript {
   const [view, setView] = createSignal<View | null>();
   const [editing, setEditing] = createSignal(false);
+  const [changes, setChanges] = createSignal(0);
+  const refreshCaptions = () => setChanges((count) => count + 1);
   /** The source shown in place of the person's choice, which the page never saves. */
   let picked: string | null = null;
   // What edits are made on, which a read right after a write would not see yet.
@@ -103,11 +111,13 @@ export function createTranscript(options: {
         );
         if (asked === generation) {
           if (choosing) picked = null;
+          else refreshCaptions();
           show(found);
         }
         return true;
       } catch (error) {
         if (String(error) === CHANGED) {
+          refreshCaptions();
           await load();
           toast.error("스크립트가 바뀌어 다시 불러왔어요.");
         } else toast.error("스크립트를 저장하지 못했어요.", { description: String(error) });
@@ -115,6 +125,50 @@ export function createTranscript(options: {
       }
     });
   }
+
+  const jobs = useContext(Jobs);
+  const [job, setJob] = createSignal<TranscriptJob>();
+  const reload = () => queued(() => load());
+
+  // Watch for a completed run even with the reader closed or a saved item playing online.
+  async function poll(item: ItemId) {
+    if (!jobs) return;
+    try {
+      const mine = (await jobs.transcriptJobs()).find((found) => found.item === item);
+      if (item !== options.item()) return;
+      const was = job()?.stage.state;
+      setJob(mine);
+      const now = mine?.stage.state;
+      if (was !== "done" && now === "done") {
+        refreshCaptions();
+        void reload();
+      }
+      if (was && was !== "failed" && was !== "done" && was !== "cancelled" && now === "failed")
+        toast.error("스크립트를 만들지 못했어요.");
+    } catch {
+      // The next look tries again.
+    }
+  }
+
+  createEffect(
+    () => (options.hasMedia() ? options.item() : undefined),
+    (item) => {
+      if (!item || !jobs) return;
+      void poll(item);
+      const timer = setInterval(() => void poll(item), 1000);
+      return () => clearInterval(timer);
+    },
+  );
+
+  const captions = createCaptions(
+    () => ({
+      item: options.item(),
+      clock: options.clock(),
+      alone: options.alone(),
+      changes: changes(),
+    }),
+    options.source,
+  );
 
   const online = () => options.clock().on === "remote";
 
@@ -135,7 +189,12 @@ export function createTranscript(options: {
         void queued(() => load());
       } else void apply({ kind: "choose", source: key });
     },
-    reload: () => queued(() => load()),
+    captions,
+    job,
+    poll: () => {
+      setJob(undefined);
+      return poll(options.item());
+    },
   };
 }
 

@@ -196,6 +196,8 @@ export function transcriptFixture(): TranscriptSource & {
   }
 
   return {
+    captions: async (item, _clock, alone) =>
+      item === "0" && !alone ? captions.map(([start, end, text]) => ({ start, end, text })) : [],
     summary: async (item) => {
       const found = state(item);
       return {

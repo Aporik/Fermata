@@ -2,6 +2,7 @@
 //! applied, and caption rows. Times place as setlist rows do.
 
 pub mod captions;
+pub mod original;
 #[cfg(test)]
 pub(crate) mod tests;
 pub mod view;

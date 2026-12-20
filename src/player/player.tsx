@@ -3,6 +3,9 @@ import { toast } from "@ui-sdk/solid/toast";
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import { IconButton } from "../ui/components/button";
 import { Icon, type IconName } from "../ui/components/icon";
+import { Popover, PopoverRadio } from "../ui/components/popover";
+import type { CaptionCue } from "../desktop/bindings";
+import { captionTrack } from "./transcripts/captions";
 import { Slider } from "../ui/components/slider";
 import type { Tone } from "../ui/components/status";
 import { formatClock } from "../ui/format";
@@ -18,6 +21,7 @@ import styles from "./player.module.css";
 // The person's volume carries from one item to the next. In percent.
 const [volume, setVolume] = createSignal(100);
 const [muted, setMuted] = createSignal(false);
+const [captionMode, setCaptionMode] = createSignal<"off" | "original">("off");
 
 /** One bar played across files, such as a live item's broadcast. */
 export interface Program {
@@ -80,6 +84,8 @@ const END_SLACK = 0.05;
  */
 export function Player(props: {
   media: Media | undefined;
+  /** Watch supplies an empty track while no original captions are available. */
+  captions?: CaptionCue[];
   /** Seconds where playback starts, as a saved position. */
   start?: number;
   /** Plays only this stretch, and ends at its end. */
@@ -119,6 +125,8 @@ export function Player(props: {
   );
   /** Playing in a window of its own, which the frame stands in for. */
   const [elsewhere, setElsewhere] = createSignal(false);
+  const captions = createMemo(() => captionTrack(props.captions, elsewhere()));
+  const cue = createMemo(() => captionMode() === "original" && captions()?.(position()));
   const [playing, setPlaying] = createSignal(false);
   /** In percent. */
   const [requestedSpeed, setSpeed] = createSignal(100);
@@ -208,6 +216,7 @@ export function Player(props: {
       setEmbedSpeed(undefined);
       ended = false;
       const from = range ? Math.min(Math.max(start ?? range.start, range.start), range.end) : start;
+      setPosition(from ?? 0);
       let created: Engine;
       if (media.kind === "online") {
         created = new Online(to, styles.frame, media.online, from ?? 0, {
@@ -448,6 +457,13 @@ export function Player(props: {
         </Show>
         {/* The play button does the same for the keyboard. */}
         <div class={styles.surface} onClick={togglePlaying} onDblClick={toggleFullscreen} />
+        <Show when={cue()}>
+          {(text) => (
+            <div class={styles.captions}>
+              <span>{text()}</span>
+            </div>
+          )}
+        </Show>
         <Show when={feedback()} keyed>
           {(shown) => (
             <p class={styles.feedback} role="status">
@@ -593,6 +609,14 @@ export function Player(props: {
                   />
                 )}
               </Show>
+              <Show when={props.captions}>
+                <Show
+                  when={captions()}
+                  fallback={<IconButton icon="languages" label="자막" shape="player" disabled />}
+                >
+                  <CaptionButton anchor={row()} />
+                </Show>
+              </Show>
               <SpeedButton anchor={row()} speed={speed()} onChange={setSpeed} />
               <IconButton
                 icon="fullscreen"
@@ -608,6 +632,43 @@ export function Player(props: {
       {/* Outside the player, so it follows the theme. */}
       <KeyboardHelp open={helpOpen()} onOpenChange={setHelpOpen} />
     </>
+  );
+}
+
+function CaptionButton(props: { anchor?: Element }) {
+  const [open, setOpen] = createSignal(false);
+  return (
+    <Popover
+      open={open()}
+      onOpenChange={setOpen}
+      title="자막"
+      titleLook="hidden"
+      side="top"
+      align="end"
+      anchor={props.anchor}
+      sideOffset={30}
+      trigger={(trigger) => (
+        <IconButton
+          {...trigger}
+          icon={captionMode() === "original" ? "captions" : "languages"}
+          label="자막"
+          shape="player"
+        />
+      )}
+    >
+      <PopoverRadio
+        label="자막"
+        value={captionMode()}
+        options={[
+          { value: "off", label: "끄기" },
+          { value: "original", label: "원문" },
+        ]}
+        onChange={(mode) => {
+          setCaptionMode(mode);
+          setOpen(false);
+        }}
+      />
+    </Popover>
   );
 }
 

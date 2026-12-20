@@ -102,6 +102,30 @@
   }
 }
 
+.captions {
+  position: absolute;
+  inset: auto 6% 82px;
+  pointer-events: none;
+  text-align: center;
+  font-size: clamp(16px, 3.1cqw, 52px);
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+
+  > span {
+    padding: 0.08em 0.36em;
+    border-radius: var(--radius-xs);
+    background: rgb(0 0 0 / 80%);
+    box-decoration-break: clone;
+  }
+
+  .player[data-playing]:not(:hover, :has(:focus-visible, [aria-expanded="true"])) & {
+    bottom: 6%;
+  }
+}
+
 .controls {
   position: absolute;
   inset: auto 0 0;

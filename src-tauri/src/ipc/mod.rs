@@ -52,6 +52,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             speech::commands::automatic_transcription,
             speech::commands::set_automatic_transcription,
             speech::transcript::item_transcript,
+            speech::transcript::original_captions,
             speech::transcript::edit_transcript,
             music::detection::analyze_singing,
             music::detection::singing_jobs,
