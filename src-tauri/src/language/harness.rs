@@ -34,6 +34,8 @@ struct Timed<'a, M> {
     model: &'a mut M,
     talk: (usize, Duration),
     overview: (usize, Duration),
+    /// The last two requests and replies, kept for a failure.
+    last: Vec<Value>,
 }
 
 impl<M: Model> Model for Timed<'_, M> {
@@ -51,6 +53,12 @@ impl<M: Model> Model for Timed<'_, M> {
         };
         pass.0 += 1;
         pass.1 += start.elapsed();
+        let seen = reply.as_ref().map_or(Value::Null, Clone::clone);
+        self.last
+            .push(json!({"prompt": request.prompt, "reply": seen}));
+        if self.last.len() > 2 {
+            self.last.remove(0);
+        }
         reply
     }
 }
@@ -104,6 +112,7 @@ fn summarize_a_disposable_archive() {
             model: &mut session,
             talk: (0, Duration::ZERO),
             overview: (0, Duration::ZERO),
+            last: Vec::new(),
         };
         let mut rejections = Rejections::default();
         let (mut duplicates, mut near) = (0, 0);
@@ -139,19 +148,24 @@ fn summarize_a_disposable_archive() {
             Ok(complete) => complete,
             Err(error) => {
                 println!("  failed: {error:?}");
+                let file = out.join(format!("item-{number}-{device:?}-failed.json").to_lowercase());
+                std::fs::write(file, serde_json::to_vec_pretty(&timed.last).unwrap()).unwrap();
                 continue;
             }
         };
         let content = &complete.content;
         let sentences: Vec<_> = content.segments.iter().flat_map(|s| &s.sentences).collect();
         let cited: usize = sentences.iter().map(|s| s.evidence.rows.len()).sum();
+        let at_cap = (content.segments.iter())
+            .filter(|s| s.sentences.len() == 12)
+            .count();
         let seconds: f64 = sentences
             .iter()
             .map(|s| s.evidence.end - s.evidence.start)
             .sum();
         println!(
-            "  segments {}, sentences {}, {:.1} rows and {:.1} s per citation, overview {}, \
-             topics {}",
+            "  segments {} ({at_cap} at the sentence cap), sentences {}, {cited} of {rows} rows \
+             cited, {:.1} rows and {:.1} s per citation, overview {}, topics {}",
             content.segments.len(),
             sentences.len(),
             cited as f64 / sentences.len() as f64,

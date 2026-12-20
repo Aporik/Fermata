@@ -121,6 +121,7 @@ const FIELDS: &[&str] = &[
     "excess",
     "shape",
     "blank",
+    "korean",
     "reversed",
     "bounds",
     "overlong",

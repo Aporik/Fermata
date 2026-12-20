@@ -56,10 +56,10 @@ Deno.serve(
       const overview = "overview" in data.json_schema.properties;
       record((overview ? "overview " : "segment ") + device);
       if (scenario === "overview" && overview && device === "Vulkan0") Deno.exit(1);
-      const sentence = { text: "private-reply", first: 1, last: scenario === "invalid" ? 99 : 1 };
+      const sentence = { first: 1, last: scenario === "invalid" ? 99 : 1, text: "private-문장" };
       const reply = overview
-        ? { overview: ["private-a", "private-b"], topics: [{ label: "private-topic", segments: [1] }] }
-        : { heading: "private-heading", sentences: [sentence] };
+        ? { overview: ["private-가", "private-나"], topics: [{ label: "private-주제", segments: [1] }] }
+        : { heading: "private-제목", sentences: [sentence] };
       return Response.json({
         stop: true,
         stop_type: "eos",

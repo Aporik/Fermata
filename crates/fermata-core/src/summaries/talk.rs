@@ -5,7 +5,10 @@ use std::collections::HashMap;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{DECODING, Progress, Rejections, Result, ask, fit, fits, named, prompt, text};
+use super::{
+    DECODING, Note, Progress, Reason, Rejected, Rejections, Result, ask, fit, fits, named, prompt,
+    text,
+};
 use crate::archive::summary::{Passage, Segment, Sentence};
 use crate::language::{Error, Model};
 
@@ -22,7 +25,12 @@ pub(super) fn plan(model: &mut impl Model, passages: &[Passage]) -> Result<Vec<P
         let mut rows = passage.rows.as_slice();
         while !rows.is_empty() {
             let count = fit(rows.len(), |n| {
-                fits(model, &prompt::talk(&rows[..n]), DECODING.segment_tokens)
+                let part = Passage {
+                    version: passage.version,
+                    rows: rows[..n].to_vec(),
+                };
+                let prompts = [prompt::talk(&part, None), prompt::talk_worst(&part)];
+                fits(model, &prompts, DECODING.segment_tokens)
             })?;
             if count == 0 {
                 return Err(Error::InvalidInput);
@@ -45,10 +53,10 @@ pub(super) fn write(
     progress: &mut impl FnMut(Progress),
 ) -> Result<Segment> {
     let (start, end) = passage.bounds().ok_or(Error::InvalidInput)?;
-    let schema = prompt::talk_schema(passage.rows.len());
+    let schema = prompt::talk_schema(passage);
     let (heading, proposed) = ask(
         model,
-        &prompt::talk(&passage.rows),
+        |notes| prompt::talk(passage, notes),
         &schema,
         DECODING.segment_tokens,
         progress,
@@ -88,68 +96,63 @@ struct Proposed {
 fn validate(
     value: &Value,
     passage: &Passage,
-) -> std::result::Result<(String, Vec<Sentence>), Rejections> {
-    let mut rejected = Rejections::default();
+) -> std::result::Result<(String, Vec<Sentence>), Rejected> {
+    let mut counts = Rejections::default();
     let Some(Reply { heading, sentences }) = named(value) else {
-        rejected.shape = 1;
-        return Err(rejected);
+        counts.shape = 1;
+        return Err(counts.into());
     };
     if sentences.len() > MAX_SENTENCES {
-        rejected.excess = sentences.len();
-        return Err(rejected);
+        counts.excess = sentences.len();
+        return Err(counts.into());
     }
     if sentences.is_empty() {
-        rejected.shape = 1;
+        counts.shape = 1;
     }
-    let heading = text(&heading);
-    if heading.is_none() {
-        rejected.blank += 1;
-    }
+    let mut notes = Vec::new();
+    let mut reject = |note: Note| {
+        let (Note::Heading(reason) | Note::Sentence(_, reason)) = note;
+        counts.count(reason);
+        notes.push(note);
+    };
+    let heading = text(&heading).map_err(|reason| reject(Note::Heading(reason)));
     let mut valid = Vec::new();
-    for value in &sentences {
+    for (i, value) in sentences.iter().enumerate() {
         match sentence(value, passage) {
             Ok(sentence) => valid.push(sentence),
-            Err(reason) => rejected.count(reason),
+            Err(reason) => reject(Note::Sentence(i + 1, reason)),
         }
     }
     match heading {
-        Some(heading) if rejected.total() == 0 => Ok((heading, valid)),
-        _ => Err(rejected),
-    }
-}
-
-enum Reason {
-    Shape,
-    Blank,
-    Reversed,
-    Bounds,
-    Overlong,
-}
-
-impl Rejections {
-    fn count(&mut self, reason: Reason) {
-        *match reason {
-            Reason::Shape => &mut self.shape,
-            Reason::Blank => &mut self.blank,
-            Reason::Reversed => &mut self.reversed,
-            Reason::Bounds => &mut self.bounds,
-            Reason::Overlong => &mut self.overlong,
-        } += 1;
+        Ok(heading) if counts.total() == 0 => Ok((heading, valid)),
+        _ => Err(Rejected { counts, notes }),
     }
 }
 
 /// Copies the cited rows from the snapshot. Only the row numbers come from the model.
 fn sentence(value: &Value, passage: &Passage) -> std::result::Result<Sentence, Reason> {
     let Proposed { text, first, last } = named(value).ok_or(Reason::Shape)?;
-    let text = super::text(&text).ok_or(Reason::Blank)?;
+    let text = super::text(&text)?;
     if first == 0 || last > passage.rows.len() {
         return Err(Reason::Bounds);
     }
     if first > last {
         return Err(Reason::Reversed);
     }
-    let evidence = passage.evidence(first - 1..last).ok_or(Reason::Overlong)?;
+    let evidence = (passage.evidence(first - 1..last)).ok_or_else(|| Reason::Overlong {
+        first,
+        through: through(passage, first),
+    })?;
     Ok(Sentence { text, evidence })
+}
+
+/// The last row number that row `first` can cite through within 60 seconds. A row longer than
+/// 60 seconds never enters a passage, so it is at least `first`.
+pub(super) fn through(passage: &Passage, first: usize) -> usize {
+    (first..=passage.rows.len())
+        .take_while(|&last| passage.evidence(first - 1..last).is_some())
+        .last()
+        .unwrap_or(first)
 }
 
 /// Letters and digits in lowercase, without spaces or punctuation.

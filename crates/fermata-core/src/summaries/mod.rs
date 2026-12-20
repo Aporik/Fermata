@@ -53,6 +53,8 @@ pub struct Rejections {
     pub shape: usize,
     /// A blank heading, sentence, overview sentence or topic label.
     pub blank: usize,
+    /// Such text without a Korean letter, as when the model copies the Japanese.
+    pub korean: usize,
     /// `first` after `last`.
     pub reversed: usize,
     /// A row number outside the segment.
@@ -70,13 +72,40 @@ impl Rejections {
             excess,
             shape,
             blank,
+            korean,
             reversed,
             bounds,
             overlong,
             topic,
         } = *self;
-        unparsed + excess + shape + blank + reversed + bounds + overlong + topic
+        unparsed + excess + shape + blank + korean + reversed + bounds + overlong + topic
     }
+
+    fn count(&mut self, reason: Reason) {
+        *match reason {
+            Reason::Shape => &mut self.shape,
+            Reason::Blank => &mut self.blank,
+            Reason::Korean => &mut self.korean,
+            Reason::Reversed => &mut self.reversed,
+            Reason::Bounds => &mut self.bounds,
+            Reason::Overlong { .. } => &mut self.overlong,
+        } += 1;
+    }
+}
+
+/// Why one proposal was rejected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reason {
+    Shape,
+    Blank,
+    Korean,
+    Reversed,
+    Bounds,
+    /// More than 60 seconds from row `first`, where the range through row `through` fits.
+    Overlong {
+        first: usize,
+        through: usize,
+    },
 }
 
 impl AddAssign for Rejections {
@@ -85,6 +114,7 @@ impl AddAssign for Rejections {
         self.excess += other.excess;
         self.shape += other.shape;
         self.blank += other.blank;
+        self.korean += other.korean;
         self.reversed += other.reversed;
         self.bounds += other.bounds;
         self.overlong += other.overlong;
@@ -143,8 +173,9 @@ pub fn generate(
     })
 }
 
-/// Whether the prompt and its retry each leave room for the whole output budget.
-fn fits(model: &mut impl Model, prompts: &[String; 2], output: u32) -> Result<bool> {
+/// Whether each prompt leaves room for the whole output budget. Pass the first prompt and the
+/// longest retry.
+fn fits(model: &mut impl Model, prompts: &[String], output: u32) -> Result<bool> {
     for prompt in prompts {
         if model.tokens(prompt)? + output as usize > CONTEXT_TOKENS as usize {
             return Ok(false);
@@ -170,19 +201,45 @@ fn fit(max: usize, mut fits: impl FnMut(usize) -> Result<bool>) -> Result<usize>
     Ok(low)
 }
 
+/// A rejected reply: what diagnostics count and what the retry names.
+struct Rejected {
+    counts: Rejections,
+    notes: Vec<Note>,
+}
+
+impl From<Rejections> for Rejected {
+    fn from(counts: Rejections) -> Self {
+        Self {
+            counts,
+            notes: Vec::new(),
+        }
+    }
+}
+
+/// One rejected part of a pass 1 reply, which the retry names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Note {
+    Heading(Reason),
+    /// The one-based sentence.
+    Sentence(usize, Reason),
+}
+
 /// Asks once, and once more with the same data and numbering when the reply breaks a rule.
-/// Any other failure, including an output limit, ends the job.
+/// `prompt` gives the retry what was wrong. Any other failure, including an output limit,
+/// ends the job.
 fn ask<T>(
     model: &mut impl Model,
-    prompts: &[String; 2],
+    prompt: impl Fn(Option<&[Note]>) -> String,
     schema: &Value,
     output_tokens: u32,
     progress: &mut impl FnMut(Progress),
-    validate: impl Fn(&Value) -> std::result::Result<T, Rejections>,
+    validate: impl Fn(&Value) -> std::result::Result<T, Rejected>,
 ) -> Result<T> {
-    for prompt in prompts {
+    let mut notes = None;
+    for _ in 0..2 {
+        let prompt = prompt(notes.as_deref());
         let reply = model.generate(&Request {
-            prompt,
+            prompt: &prompt,
             json_schema: schema,
             temperature: DECODING.temperature as f32,
             top_k: DECODING.top_k,
@@ -195,13 +252,14 @@ fn ask<T>(
                 Ok(valid) => return Ok(valid),
                 Err(rejected) => rejected,
             },
-            Err(Error::Rejected) => Rejections {
+            Err(Error::Rejected) => Rejected::from(Rejections {
                 unparsed: 1,
                 ..Rejections::default()
-            },
+            }),
             Err(error) => return Err(error),
         };
-        progress(Progress::Rejected(rejected));
+        progress(Progress::Rejected(rejected.counts));
+        notes = Some(rejected.notes);
     }
     Err(Error::Rejected)
 }
@@ -211,8 +269,14 @@ fn named<T: for<'de> Deserialize<'de>>(value: &Value) -> Option<T> {
     value.as_object().and_then(|_| T::deserialize(value).ok())
 }
 
-/// Nonblank text without surrounding space.
-fn text(value: &str) -> Option<String> {
+/// Nonblank text with a Korean letter, without surrounding space.
+fn text(value: &str) -> std::result::Result<String, Reason> {
     let trimmed = value.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    if trimmed.is_empty() {
+        Err(Reason::Blank)
+    } else if !trimmed.chars().any(|c| ('가'..='힣').contains(&c)) {
+        Err(Reason::Korean)
+    } else {
+        Ok(trimmed.to_owned())
+    }
 }

@@ -7,7 +7,9 @@ use std::collections::BTreeSet;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{DECODING, Progress, Rejections, Result, ask, fit, fits, named, prompt, text};
+use super::{
+    DECODING, Note, Progress, Rejected, Rejections, Result, ask, fit, fits, named, prompt, text,
+};
 use crate::archive::summary::{Segment, Topic};
 use crate::language::{Error, Model};
 
@@ -36,18 +38,16 @@ pub(super) fn write(
     let mut rest = parts.as_slice();
     while !rest.is_empty() {
         let count = fit(rest.len(), |n| {
-            fits(
-                model,
-                &prompt::overview(&rest[..n]),
-                DECODING.overview_tokens,
-            )
+            let prompts = [false, true].map(|retry| prompt::overview(&rest[..n], retry));
+            fits(model, &prompts, DECODING.overview_tokens)
         })?;
         if count == 0 {
             return Err(Error::InvalidInput);
         }
         let (batch, later) = rest.split_at(count);
         let ids = batch.iter().map(|(id, ..)| *id).collect();
-        drafts.push(request(model, &prompt::overview(batch), &ids, progress)?);
+        let prompt = |notes: Option<&[Note]>| prompt::overview(batch, notes.is_some());
+        drafts.push(request(model, prompt, &ids, progress)?);
         rest = later;
     }
     while drafts.len() > 1 {
@@ -71,11 +71,8 @@ fn reduce(
             1
         } else {
             fit(rest.len(), |n| {
-                fits(
-                    model,
-                    &prompt::combine(&rest[..n]),
-                    DECODING.overview_tokens,
-                )
+                let prompts = [false, true].map(|retry| prompt::combine(&rest[..n], retry));
+                fits(model, &prompts, DECODING.overview_tokens)
             })?
         };
         if count <= 1 {
@@ -88,7 +85,8 @@ fn reduce(
             .flat_map(|draft| &draft.topics)
             .flat_map(|topic| topic.segments.iter().copied())
             .collect();
-        combined.push(request(model, &prompt::combine(batch), &ids, progress)?);
+        let prompt = |notes: Option<&[Note]>| prompt::combine(batch, notes.is_some());
+        combined.push(request(model, prompt, &ids, progress)?);
         rest = later;
     }
     if combined.len() >= drafts.len() {
@@ -99,14 +97,14 @@ fn reduce(
 
 fn request(
     model: &mut impl Model,
-    prompts: &[String; 2],
+    prompt: impl Fn(Option<&[Note]>) -> String,
     ids: &BTreeSet<usize>,
     progress: &mut impl FnMut(Progress),
 ) -> Result<Draft> {
     let schema = prompt::overview_schema(ids);
     let draft = ask(
         model,
-        prompts,
+        prompt,
         &schema,
         DECODING.overview_tokens,
         progress,
@@ -132,15 +130,15 @@ struct Proposed {
 
 /// The whole reply passes or none of it does. Fermata puts each topic's links in timeline
 /// order, which is their ID order.
-fn validate(value: &Value, ids: &BTreeSet<usize>) -> std::result::Result<Draft, Rejections> {
+fn validate(value: &Value, ids: &BTreeSet<usize>) -> std::result::Result<Draft, Rejected> {
     let mut rejected = Rejections::default();
     let Some(Reply { overview, topics }) = named(value) else {
         rejected.shape = 1;
-        return Err(rejected);
+        return Err(rejected.into());
     };
     if overview.len() > *OVERVIEW.end() || topics.len() > MAX_TOPICS {
         rejected.excess = overview.len() + topics.len();
-        return Err(rejected);
+        return Err(rejected.into());
     }
     if overview.len() < *OVERVIEW.start() || topics.is_empty() {
         rejected.shape += 1;
@@ -148,8 +146,8 @@ fn validate(value: &Value, ids: &BTreeSet<usize>) -> std::result::Result<Draft, 
     let mut sentences = Vec::new();
     for sentence in &overview {
         match sentence.as_str().map(text) {
-            Some(Some(sentence)) => sentences.push(sentence),
-            Some(None) => rejected.blank += 1,
+            Some(Ok(sentence)) => sentences.push(sentence),
+            Some(Err(reason)) => rejected.count(reason),
             None => rejected.shape += 1,
         }
     }
@@ -160,9 +158,12 @@ fn validate(value: &Value, ids: &BTreeSet<usize>) -> std::result::Result<Draft, 
             rejected.shape += 1;
             continue;
         };
-        let Some(label) = text(&label) else {
-            rejected.blank += 1;
-            continue;
+        let label = match text(&label) {
+            Ok(label) => label,
+            Err(reason) => {
+                rejected.count(reason);
+                continue;
+            }
         };
         let mut linked = BTreeSet::new();
         let links = segments
@@ -178,7 +179,7 @@ fn validate(value: &Value, ids: &BTreeSet<usize>) -> std::result::Result<Draft, 
         });
     }
     if rejected.total() > 0 {
-        return Err(rejected);
+        return Err(rejected.into());
     }
     Ok(Draft {
         overview: sentences,

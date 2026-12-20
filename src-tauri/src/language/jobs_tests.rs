@@ -279,7 +279,7 @@ fn each_device_publishes_after_resting_between_requests() {
         assert_eq!(record.runtime.device, device, "{scenario}");
         assert_eq!(record.prompt, summaries::PROMPT_VERSION);
         assert_eq!(record.decoding, summaries::DECODING);
-        assert_eq!(record.segments[0].heading, "private-heading");
+        assert_eq!(record.segments[0].heading, "private-제목");
         assert_eq!(
             record.segments[0].sentences[0].evidence.rows[0].text,
             "private-source"
