@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use fermata_core::archive::{ItemId, Live, Tab, VersionId};
+use fermata_core::archive::{ItemId, Tab, VersionId};
 use fermata_core::diagnostics::{
     self, DetectionFailure as Failure, DetectionInput, DetectionOutcome, Event, MusicAsset,
 };
@@ -257,15 +257,27 @@ impl Detection {
         }
     }
 
-    /// The order of the first waiting job, as [`next`](Self::next) takes it.
-    fn first(&self) -> Option<(bool, i64)> {
+    /// The item and order of the first waiting job outside `held`, manual first, then oldest.
+    fn first(&self, held: &HashSet<ItemId>) -> Option<(ItemId, bool, i64)> {
         let jobs = lock(&self.jobs);
-        let waiting = jobs
-            .iter()
-            .filter(|j| matches!(j.status.stage, SingingStage::Queued));
+        let waiting = jobs.iter().filter(|j| {
+            matches!(j.status.stage, SingingStage::Queued) && !held.contains(&j.status.item)
+        });
         waiting
-            .map(|j| (j.manual, j.queued))
-            .min_by_key(|&(manual, queued)| (!manual, queued))
+            .map(|j| (j.status.item, j.manual, j.queued))
+            .min_by_key(|&(_, manual, queued)| (!manual, queued))
+    }
+
+    /// Items whose waiting job the lane may not start now, as their promotion holds them.
+    fn held(&self, library: &Library) -> HashSet<ItemId> {
+        let waiting: Vec<(ItemId, bool)> = (lock(&self.jobs).iter())
+            .filter(|j| matches!(j.status.stage, SingingStage::Queued))
+            .map(|j| (j.status.item, j.manual))
+            .collect();
+        (waiting.into_iter())
+            .filter(|&(item, manual)| !library.may_analyze(item, manual))
+            .map(|(item, _)| item)
+            .collect()
     }
 
     /// Items with a detection that waits or runs.
@@ -275,19 +287,14 @@ impl Detection {
         unfinished.map(|j| j.status.item).collect()
     }
 
-    fn next(&self, stop: &Cancel) -> Option<(ItemId, AudioInput, bool, Cancel)> {
+    /// Starts `item`'s waiting job. `None` when it no longer waits.
+    fn take(&self, item: ItemId, stop: &Cancel) -> Option<(AudioInput, bool, Cancel)> {
         let mut jobs = lock(&self.jobs);
         let job = (jobs.iter_mut())
-            .filter(|j| matches!(j.status.stage, SingingStage::Queued))
-            .min_by_key(|j| (!j.manual, j.queued))?;
+            .find(|j| j.status.item == item && matches!(j.status.stage, SingingStage::Queued))?;
         job.status.stage = SingingStage::Preparing;
         job.cancel = stop.child();
-        Some((
-            job.status.item,
-            job.input.clone(),
-            job.manual,
-            job.cancel.clone(),
-        ))
+        Some((job.input.clone(), job.manual, job.cancel.clone()))
     }
 }
 
@@ -313,14 +320,12 @@ fn automatic(library: &Library) -> Option<(ItemId, AudioInput)> {
     if !library.connected() {
         return None;
     }
-    let pending = {
-        let workspace = lock(&library.workspace);
-        if !workspace.automation().ok()? || !workspace.automatic_detection().ok()? {
-            return None;
-        }
-        workspace.pending_audio().ok()?
-    };
     let archive = lock(&library.archive);
+    let workspace = lock(&library.workspace);
+    if !workspace.automation().ok()? || !workspace.automatic_detection().ok()? {
+        return None;
+    }
+    let pending = workspace.pending_audio().ok()?;
     let catalog = archive.catalog();
     pending.into_iter().find_map(|item| {
         let entry = catalog.items.get(&item)?;
@@ -331,7 +336,7 @@ fn automatic(library: &Library) -> Option<(ItemId, AudioInput)> {
             .get(&item)
             .and_then(|s| s.singing)
             .unwrap_or_else(|| suggests_singing(&record.title));
-        if !tagged || record.live == Some(Live::Provisional) {
+        if !tagged || !workspace.analysis_ready(record).ok()? {
             return None;
         }
         let version = record.representative()?.id;
@@ -370,7 +375,7 @@ fn singing(library: &Library, items: &[ItemId]) -> HashSet<ItemId> {
         let record = &entry.record;
         let broadcast = (record.youtube_source())
             .is_some_and(|video| record.live.is_some() || live_tab.contains(video.id.as_str()));
-        let settled = record.live != Some(Live::Provisional);
+        let ready = workspace.analysis_ready(record).unwrap_or(false);
         let tagged = (catalog.music.setlists.get(item))
             .and_then(|setlist| setlist.singing)
             .unwrap_or_else(|| suggests_singing(&record.title));
@@ -378,25 +383,25 @@ fn singing(library: &Library, items: &[ItemId]) -> HashSet<ItemId> {
             !entry.missing.contains(&version.id)
                 && !(workspace.audio_attempted(&AudioInput::Local(version.id))).unwrap_or(true)
         });
-        broadcast && settled && tagged && untried
+        broadcast && ready && tagged && untried
     }));
     waiting
 }
 
 #[derive(Debug, PartialEq)]
 enum Work {
-    Detect,
+    Detect(ItemId, bool),
     Transcribe(fermata_core::index::TranscriptRequest),
     Summarize(fermata_core::index::SummaryRequest),
 }
 
 fn first_ready(
-    detection: Option<(bool, i64)>,
+    detection: Option<(ItemId, bool, i64)>,
     transcript: Option<fermata_core::index::TranscriptRequest>,
     summary: Option<fermata_core::index::SummaryRequest>,
 ) -> Option<Work> {
     [
-        detection.map(|(manual, queued)| (manual, queued, Work::Detect)),
+        detection.map(|(item, manual, queued)| (manual, queued, Work::Detect(item, manual))),
         transcript.map(|t| (t.manual, t.queued, Work::Transcribe(t))),
         summary.map(|s| (s.manual, s.queued, Work::Summarize(s))),
     ]
@@ -440,7 +445,9 @@ impl Worker {
         while !stop.is_cancelled() {
             // Claiming marks an input attempted, so only one automatic detection waits.
             let scanning = scan.is_none_or(|at: Instant| at.elapsed() >= Duration::from_secs(10));
-            if scanning && jobs.first().is_none() {
+            // A promotion that saves or applies a plan holds its item's jobs, not the others.
+            let held = jobs.held(&self.library);
+            if scanning && jobs.first(&held).is_none() {
                 scan = Some(Instant::now());
                 if let Some((item, input)) = automatic(&self.library) {
                     let _ = jobs.enqueue(&self.library, item, input, false);
@@ -453,32 +460,42 @@ impl Worker {
                 |items| singing(&self.library, items),
             );
             let summary = summaries::next(&self.library, || self.summary.ready_or_request());
-            let detection = jobs.first().filter(|_| !jobs.waits_for_package());
-            match first_ready(detection, transcript, summary) {
-                Some(Work::Transcribe(t)) => {
-                    if let Some(run) = speech::jobs::Run::claim(&self.library, t, &stop) {
-                        run.execute(&self.library, &*self.speech, || self.downloads.writing());
+            let detection = jobs.first(&held).filter(|_| !jobs.waits_for_package());
+            let library = &self.library;
+            // Checked again under the gate, so a promotion's plan never replaces the input
+            // while a run reads it.
+            let start = |item, manual| {
+                library
+                    .analyzing
+                    .analyze(item, || library.may_analyze(item, manual))
+            };
+            let started = match first_ready(detection, transcript, summary) {
+                Some(Work::Transcribe(t)) => start(t.item, t.manual).map(|_analyzing| {
+                    if let Some(run) = speech::jobs::Run::claim(library, t, &stop) {
+                        run.execute(library, &*self.speech, || self.downloads.writing());
                     }
-                }
-                Some(Work::Summarize(s)) => {
-                    if let Some(run) = summaries::Run::claim(&self.library, s, &stop) {
+                }),
+                // A summary waits for readiness even when asked for by hand.
+                Some(Work::Summarize(s)) => start(s.item, false).map(|_analyzing| {
+                    if let Some(run) = summaries::Run::claim(library, s, &stop) {
                         run.execute(
-                            &self.library,
+                            library,
                             |cancel| summaries::open(&self.summary, cancel),
                             || self.downloads.writing(),
                         );
                     }
-                }
-                Some(Work::Detect) => {
-                    if let Some((item, input, manual, cancel)) = jobs.next(&stop) {
+                }),
+                Some(Work::Detect(item, manual)) => start(item, manual).map(|_analyzing| {
+                    if let Some((input, manual, cancel)) = jobs.take(item, &stop) {
                         let stage = self.detect(item, &input, manual, &cancel);
                         jobs.update(item, stage);
                     }
-                }
-                None => {
-                    thread::park_timeout(Duration::from_millis(200));
-                    continue;
-                }
+                }),
+                None => None,
+            };
+            if started.is_none() {
+                thread::park_timeout(Duration::from_millis(200));
+                continue;
             }
             scan = None;
         }

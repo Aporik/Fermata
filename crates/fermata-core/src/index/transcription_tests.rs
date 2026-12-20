@@ -4,7 +4,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::MediaKind;
-use crate::archive::{Attachment, Channel, ChannelId, Item, Origin};
+use crate::archive::{Attachment, Channel, ChannelId, Item, Live, Origin};
 
 struct Fixture {
     archive: Archive,

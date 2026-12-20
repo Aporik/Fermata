@@ -15,6 +15,7 @@ mod audio;
 mod decide;
 mod defects;
 mod excerpt;
+mod gate;
 mod progress;
 mod reference;
 mod replay;
@@ -34,6 +35,7 @@ use crate::archive::Span;
 use crate::import::Cancel;
 use crate::process::bundled;
 use audio::{DecodeError, FPS, Track};
+pub use gate::{Analyzing, Applying, Gate, busy, ready};
 pub use progress::{
     Check, Failures, Height, Lack, MAX_SAVE_FAILURES, Method, Outcome, Pending, Plan, Progress,
     Seen, SettleReason, Settled, Stage,

@@ -119,7 +119,9 @@ pub(crate) fn next(
     }
     let items: Vec<_> = pending.iter().map(|request| request.item).collect();
     let singing = singing(&items);
-    pending.into_iter().find(|r| !singing.contains(&r.item))
+    pending
+        .into_iter()
+        .find(|r| !singing.contains(&r.item) && library.may_analyze(r.item, r.manual))
 }
 
 /// The recognizer behind a run, which tests replace.

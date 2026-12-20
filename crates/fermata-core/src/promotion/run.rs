@@ -19,6 +19,7 @@ use jiff::Timestamp;
 
 use super::decide::{Prefer, decide};
 use super::excerpt::{own_ranges, slice};
+use super::gate::Gate;
 use super::progress::{
     Check, Height, Lack, MAX_SAVE_FAILURES, Outcome, Pending, Plan, Progress, Seen, SettleReason,
     Settled, Stage,
@@ -297,7 +298,10 @@ fn has_full_replay(record: &Item) -> bool {
 }
 
 /// The next later version to compare: the post-live replay before the VOD.
-fn uncompared<'a>(record: &'a Item, progress: &Progress) -> Option<(&'a Version, Stage)> {
+pub(super) fn uncompared<'a>(
+    record: &'a Item,
+    progress: &Progress,
+) -> Option<(&'a Version, Stage)> {
     let representative = record.representative().map(|version| version.id);
     let mut found: Vec<_> = (record.versions().iter())
         .filter(|version| Some(version.id) != representative && !progress.checked(version.id))
@@ -319,6 +323,8 @@ pub enum Activity {
 pub struct Promoter<'a> {
     pub archive: &'a Mutex<Archive>,
     pub workspace: &'a Mutex<Workspace>,
+    /// Shared with the analysis lane, so a plan never replaces what a run reads.
+    pub gate: &'a Gate,
     pub comparator: &'a Comparator,
     pub saver: &'a dyn Saver,
     pub report: &'a dyn Fn(Activity),
@@ -328,7 +334,14 @@ pub struct Promoter<'a> {
 impl Promoter<'_> {
     /// Does everything `item`'s promotion is waiting on.
     pub fn run(&self, item: ItemId, cancel: &Cancel) -> queue::Outcome {
-        match self.steps(item, cancel) {
+        let outcome = self.steps(item, cancel);
+        // A post-live replay that became the representative, or a save that ended, may have
+        // made the item ready for its held transcript.
+        {
+            let archive = lock(self.archive);
+            let _ = lock(self.workspace).transcript_due(&archive, item);
+        }
+        match outcome {
             Ok(outcome) => outcome,
             Err(Error::Archive(error)) if !lock(self.archive).is_connected() => {
                 let _ = error;
@@ -684,10 +697,19 @@ impl Promoter<'_> {
     }
 
     /// Makes the Archive hold what `pending` planned, then records the check. Each step can run
-    /// again after an interruption. Returns `false` when cancelled, leaving the plan pending.
+    /// again after an interruption. A plan that may replace or discard a version first waits
+    /// for an analysis run of the item to end. Returns `false` when cancelled, leaving the plan
+    /// pending.
     fn apply(&self, progress: &mut Progress, pending: Pending, cancel: &Cancel) -> Result<bool> {
-        let start = Instant::now();
         let id = progress.item;
+        let _applying = match pending.plan {
+            Plan::Cover { .. } | Plan::Excerpt { .. } => match self.gate.apply(id, cancel) {
+                Some(applying) => Some(applying),
+                None => return Ok(false),
+            },
+            Plan::Keep { .. } => None,
+        };
+        let start = Instant::now();
         let Pending { mut check, plan } = pending;
         let outcome = match plan {
             Plan::Cover {

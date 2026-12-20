@@ -2,7 +2,7 @@ use super::*;
 use crate::language::tests::Fixture as Server;
 use fermata_core::MediaKind;
 use fermata_core::archive::{
-    Archive, Channel, GeneratedTranscript, Item, Origin, Segment, SpeechModel, TranscriptSpan,
+    Archive, Channel, GeneratedTranscript, Item, Live, Origin, Segment, SpeechModel, TranscriptSpan,
 };
 
 fn tone(path: &std::path::Path) {

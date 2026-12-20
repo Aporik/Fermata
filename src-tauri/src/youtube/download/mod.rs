@@ -673,6 +673,7 @@ fn promote(
     Promoter {
         archive: &library.archive,
         workspace: &library.workspace,
+        gate: &library.analyzing,
         comparator,
         saver,
         report,

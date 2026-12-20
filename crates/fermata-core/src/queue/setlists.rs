@@ -13,7 +13,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use super::{Account, Context, Failure, Result, lock, next_retry};
-use crate::archive::{Archive, ItemId, Live, Tab, order};
+use crate::archive::{Archive, ItemId, Tab, order};
 use crate::discovery::Class;
 use crate::index::Workspace;
 use crate::youtube::Backoff;
@@ -240,9 +240,9 @@ pub fn sync(archive: &Archive, workspace: &mut Workspace, now: Timestamp) -> Res
             || !item.versions().is_empty()
             || discovery.as_ref().is_some_and(|d| d.class == Class::New);
         let recorded = workspace.promotion(*id)?.map(|progress| progress.ended);
-        // A capture holds checks until it settles. A recording ended its broadcast even when no
-        // listing showed that.
-        let airing = item.live == Some(Live::Provisional)
+        // A capture holds checks until it is ready for analysis. A recording ended its broadcast
+        // even when no listing showed that.
+        let airing = !workspace.analysis_ready(item)?
             || (recorded.is_none() && discovery.as_ref().is_some_and(|d| d.broadcast.is_some()));
         let listed = (dates.of(item))
             .and_then(|date| order::earliest(&date))
