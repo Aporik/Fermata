@@ -1,5 +1,8 @@
 use super::*;
-use archive::summary::{Audio, Claim, Decoding, Device, Model, Runtime, Save, Summary};
+use archive::summary::{
+    Audio, Content, Decoding, Device, Model, Runtime, Save, Segment as Talk, Sentence, Summary,
+    Topic,
+};
 use archive::{
     EditSegment, GeneratedTranscript, Segment, SpeechModel, TranscriptEdits, TranscriptSpan,
 };
@@ -32,8 +35,10 @@ fn summary(a: &mut Archive, item: ItemId, version: VersionId, prompt: u32, mode:
         version,
         length: 3.0,
     }];
-    let snapshot = a.summary_snapshot(item, &audio)?.ok_or("missing rows")?;
-    let claim = Claim {
+    let snapshot = a
+        .summary_snapshot(item, &audio, &[])?
+        .ok_or("missing rows")?;
+    let claim = Sentence {
         text: "방송을 시작한다.".into(),
         evidence: snapshot.passages[0]
             .evidence(0..1)
@@ -53,17 +58,30 @@ fn summary(a: &mut Archive, item: ItemId, version: VersionId, prompt: u32, mode:
             top_p: 1.0,
             seed: 1,
             context_tokens: 1024,
-            claim_tokens: 128,
-            merge_tokens: 64,
+            segment_tokens: 128,
+            overview_tokens: 64,
         },
         Runtime {
             tag: "test".into(),
             device: Device::Cpu,
         },
         Timestamp::UNIX_EPOCH,
-        vec![claim],
+        Content {
+            overview: vec!["인사한다.".into(), "방송을 시작한다.".into()],
+            topics: vec![Topic {
+                label: "인사".into(),
+                segments: vec![1],
+            }],
+            segments: vec![Talk {
+                id: 1,
+                start: snapshot.passages[0].bounds().unwrap().0,
+                end: snapshot.passages[0].bounds().unwrap().1,
+                heading: "인사".into(),
+                sentences: vec![claim],
+            }],
+        },
     );
-    Ok(a.save_summary(&record, mode, &audio)?)
+    Ok(a.save_summary(&record, &snapshot, mode, &audio, &[])?)
 }
 
 pub(super) fn save(a: &mut Archive, w: &mut Workspace, op: &str) -> Result {

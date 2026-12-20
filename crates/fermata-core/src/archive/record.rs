@@ -787,6 +787,8 @@ impl From<Format> for u32 {
 pub enum RecordError {
     #[error("written by a newer version of Fermata, in record format {0}")]
     Newer(u64),
+    #[error("unknown record format {0}")]
+    UnknownFormat(u64),
     #[error("unknown publication unit requires zero count")]
     UnknownCount,
     #[error("duplicate channel source")]
@@ -830,6 +832,7 @@ pub(crate) trait Record: Serialize + DeserializeOwned {
     type Id: Copy + Eq + Ord;
     /// The newest `format` this build reads.
     const FORMAT: u64 = 1;
+    const MIN_FORMAT: u64 = 0;
 
     fn id(&self) -> Self::Id;
 
@@ -1002,10 +1005,13 @@ impl Record for Item {
 
 pub(super) fn parse<R: Record>(bytes: &[u8]) -> Result<R, RecordError> {
     let mut value: serde_json::Value = serde_json::from_slice(bytes)?;
-    if let Some(format) = value.get("format").and_then(serde_json::Value::as_u64)
-        && format > R::FORMAT
-    {
-        return Err(RecordError::Newer(format));
+    if let Some(format) = value.get("format").and_then(serde_json::Value::as_u64) {
+        if format < R::MIN_FORMAT {
+            return Err(RecordError::UnknownFormat(format));
+        }
+        if format > R::FORMAT {
+            return Err(RecordError::Newer(format));
+        }
     }
     R::upgrade(&mut value);
     let record: R = serde_json::from_value(value)?;

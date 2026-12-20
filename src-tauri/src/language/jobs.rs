@@ -7,6 +7,7 @@ mod tests;
 use std::collections::VecDeque;
 use std::time::Instant;
 
+use crate::music::setlists;
 use fermata_core::archive::{
     ItemId,
     summary::{self, Audio, Save, Summary},
@@ -16,9 +17,9 @@ use fermata_core::diagnostics::{
 };
 use fermata_core::import::{Cancel, StreamKind};
 use fermata_core::index::{SummaryRequest, Workspace};
+use fermata_core::music::On;
 use fermata_core::music::detection::rest;
 use fermata_core::summaries::{self, Progress, Rejections};
-use jiff::Timestamp;
 use serde::Serialize;
 use specta::Type;
 
@@ -30,6 +31,10 @@ use crate::media::{Library, lock};
 
 /// Flip only after the R8 heat, playback and capture checks.
 pub(crate) const ACCEPTED: bool = false;
+
+/// P53 only selects claims. P58 supplies the first complete format 2 generator.
+pub(crate) const GENERATION_READY: bool = summaries::PROMPT_VERSION >= 3;
+type Generated = (Summary, summary::Snapshot);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Type)]
 #[serde(tag = "state", rename_all = "camelCase")]
@@ -208,42 +213,42 @@ impl Run {
         library: &Library,
         open: impl FnOnce(&Cancel) -> Result<(Opened, Runtime), Failure>,
         writing: impl Fn() -> bool,
-    ) -> Result<Summary, Failure> {
+    ) -> Result<Generated, Failure> {
         let item = self.request.item;
         let sound = audio(library, item, &self.cancel);
-        let snapshot = lock(&library.archive)
-            .summary_snapshot(item, &sound)
-            .map_err(|_| Failure::Storage)?
-            .ok_or(Failure::MissingMedia)?;
+        let played =
+            setlists::played(library, item, On::Item, None).map_err(|_| Failure::Storage)?;
+        let snapshot = {
+            let archive = lock(&library.archive);
+            let tracks = played
+                .talk_tracks(&archive, &lock(&library.workspace), &library.songs)
+                .map_err(|_| Failure::Storage)?;
+            archive
+                .summary_snapshot(item, &sound, &tracks)
+                .map_err(|_| Failure::Storage)?
+                .ok_or(Failure::MissingMedia)?
+        };
         self.event.input = Some(snapshot.input);
         let (opened, runtime) = open(&self.cancel)?;
-        self.event.model_version = Some(opened.version);
         let model = summary::Model {
             id: opened.model,
             version: opened.version,
             sha256: opened.sha256,
         };
-        self.infer(library, &runtime, &opened.gguf, &snapshot, writing)
-            .map(|done| {
-                done.value.record(
-                    model,
-                    summary::Runtime {
-                        tag: super::tag(),
-                        device: done.device,
-                    },
-                    Timestamp::now(),
-                )
-            })
+        self.event.model_version = Some(model.version);
+        self.infer(library, &runtime, &opened.gguf, &snapshot, writing)?;
+        // Never publish P53 claims as a format 2 record.
+        Err(Failure::Model)
     }
 
-    fn infer<'a>(
+    fn infer(
         &mut self,
         library: &Library,
         runtime: &Runtime,
         gguf: &std::path::Path,
-        snapshot: &'a summary::Snapshot,
+        snapshot: &summary::Snapshot,
         writing: impl Fn() -> bool,
-    ) -> Result<super::Done<summaries::Complete<'a>>, Failure> {
+    ) -> Result<super::Done<summaries::Complete>, Failure> {
         let event = &mut self.event;
         let stage = |next| {
             if let Some((.., stage)) = &mut lock(&library.summaries).active {
@@ -295,7 +300,12 @@ impl Run {
             .map_err(|_| Failure::Model)
     }
 
-    fn finish(mut self, library: &Library, result: Result<Summary, Failure>, sound: &[Audio]) {
+    fn finish(mut self, library: &Library, result: Result<Generated, Failure>, sound: &[Audio]) {
+        let result = result.and_then(|generated| {
+            let played = setlists::played(library, self.request.item, On::Item, None)
+                .map_err(|_| Failure::Storage)?;
+            Ok((generated, played))
+        });
         {
             let mut archive = lock(&library.archive);
             let mut jobs = lock(&library.summaries);
@@ -303,16 +313,24 @@ impl Run {
             let mut stage = SummaryStage::Cancelled;
             // A user cancel spends the request under this same lock. Quit leaves it running.
             if !self.cancel.is_cancelled() {
-                let saved = result.and_then(|record| {
+                let saved = result.and_then(|((record, frozen), played)| {
                     let mode = if self.request.manual && self.request.regenerate {
                         Save::Regenerate
                     } else {
                         Save::First
                     };
-                    archive
-                        .save_summary(&record, mode, sound)
+                    let workspace = lock(&library.workspace);
+                    let tracks = played
+                        .talk_tracks(&archive, &workspace, &library.songs)
                         .map_err(|_| Failure::Storage)?;
-                    Ok(record.claims.len() as u32)
+                    archive
+                        .save_summary(&record, &frozen, mode, sound, &tracks)
+                        .map_err(|_| Failure::Storage)?;
+                    Ok(record
+                        .segments
+                        .iter()
+                        .map(|s| s.sentences.len() as u32)
+                        .sum())
                 });
                 let _ = lock(&library.workspace).end_summary(self.request.item);
                 (stage, self.event.outcome) = match saved {

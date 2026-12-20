@@ -476,7 +476,9 @@ impl Worker {
                 || self.speech.ready_or_request(),
                 |items| singing(&self.library, items),
             );
-            let summary = summaries::next(&self.library, || self.summary.ready_or_request());
+            let summary = summaries::next(&self.library, || {
+                summaries::GENERATION_READY && self.summary.ready_or_request()
+            });
             let detection = jobs.first(&held).filter(|_| !jobs.waits_for_package());
             let library = &self.library;
             // Checked again under the gate, so a promotion's plan never replaces the input

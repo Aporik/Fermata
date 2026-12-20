@@ -81,18 +81,6 @@ pub fn resolve(
         let cues = place(lines);
         (!cues.is_empty()).then_some(cues)
     };
-    let spoken = spoken(item, &read);
-    let mut files = caption_files(item);
-    if let Some(cues) = files.find_map(|a| match &a.kind {
-        AttachmentKind::Subtitles(Some(language))
-            if primary(language).as_ref() == Some(&spoken) =>
-        {
-            track(a)
-        }
-        _ => None,
-    }) {
-        return cues;
-    }
     let segments = transcript
         .generated
         .as_ref()
@@ -101,14 +89,41 @@ pub fn resolve(
         .edits
         .as_ref()
         .map_or(&[][..], |e| &e.segments[..]);
-    let cues = place(shown(item, segments, edits));
-    if transcript.generated.is_some() || !cues.is_empty() {
-        return cues;
+    select(item, &read, track, || {
+        let cues = place(shown(item, segments, edits));
+        Ok::<_, std::convert::Infallible>(
+            (transcript.generated.is_some() || !cues.is_empty()).then_some(cues),
+        )
+    })
+    .unwrap()
+    .unwrap_or_default()
+}
+
+/// Both CC and summaries use this priority. Each consumer places whole tracks on its clock.
+/// A present but hidden generated transcript stops the fallback to automatic captions.
+pub(crate) fn select<T, E>(
+    item: &Item,
+    read: &impl Fn(&Attachment) -> Option<Vec<u8>>,
+    track: impl Fn(&Attachment) -> Option<T>,
+    generated: impl FnOnce() -> Result<Option<T>, E>,
+) -> Result<Option<T>, E> {
+    let spoken = spoken(item, read);
+    if let Some(found) = caption_files(item).find_map(|a| match &a.kind {
+        AttachmentKind::Subtitles(Some(language))
+            if primary(language).as_ref() == Some(&spoken) =>
+        {
+            track(a)
+        }
+        _ => None,
+    }) {
+        return Ok(Some(found));
     }
-    caption_files(item)
+    if let Some(found) = generated()? {
+        return Ok(Some(found));
+    }
+    Ok(caption_files(item)
         .filter(|a| matches!(a.kind, AttachmentKind::AutomaticCaptions(_)))
-        .find_map(track)
-        .unwrap_or_default()
+        .find_map(track))
 }
 
 /// Split at cuts instead of stretching a cue across missing seconds.

@@ -8,11 +8,10 @@ mod tests;
 use std::collections::{BTreeSet, HashMap};
 use std::ops::AddAssign;
 
-use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::archive::summary::{self, Claim, Passage, Runtime, Snapshot, Summary};
+use crate::archive::summary::{self, Passage, Sentence as Claim, Snapshot};
 use crate::language::{Error, Model, Request};
 
 /// Start the language runtime with this context for both passes.
@@ -30,39 +29,25 @@ const SAME_WORDING: f64 = 0.5;
 type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug)]
-pub struct Complete<'a> {
-    snapshot: &'a Snapshot,
+pub struct Complete {
     claims: Vec<Claim>,
 }
 
-impl Complete<'_> {
+impl Complete {
     pub fn claims(&self) -> &[Claim] {
         &self.claims
     }
-
-    /// Pass this to [`crate::archive::Archive::save_summary`] with current sound measurements.
-    /// That write rechecks the input, named source and all citations against the item.
-    pub fn record(self, model: summary::Model, runtime: Runtime, created: Timestamp) -> Summary {
-        Summary::new(
-            self.snapshot,
-            model,
-            PROMPT_VERSION,
-            DECODING,
-            runtime,
-            created,
-            self.claims,
-        )
-    }
 }
 
+const MAX_ROWS: usize = 4;
 const DECODING: summary::Decoding = summary::Decoding {
     temperature: 0.0,
     top_k: 1,
     top_p: 1.0,
     seed: 42,
     context_tokens: CONTEXT_TOKENS,
-    claim_tokens: CLAIM_TOKENS,
-    merge_tokens: MERGE_TOKENS,
+    segment_tokens: CLAIM_TOKENS,
+    overview_tokens: MERGE_TOKENS,
 };
 
 fn ask(model: &mut impl Model, prompt: &str, schema: &Value, output_tokens: u32) -> Result<Value> {
@@ -110,7 +95,7 @@ pub struct Rejections {
     pub reversed: usize,
     /// `first` of 0 or `last` past the chunk.
     pub bounds: usize,
-    /// More than [`summary::MAX_ROWS`] rows.
+    /// More than [`MAX_ROWS`] rows.
     pub overlong: usize,
 }
 
@@ -164,15 +149,15 @@ pub enum Progress {
 }
 
 /// Run both passes on the passages returned by [`crate::archive::Archive::summary_snapshot`].
-pub fn generate<'a>(snapshot: &'a Snapshot, model: &mut impl Model) -> Result<Complete<'a>> {
+pub fn generate(snapshot: &Snapshot, model: &mut impl Model) -> Result<Complete> {
     generate_with_progress(snapshot, model, |_| {})
 }
 
-pub fn generate_with_progress<'a>(
-    snapshot: &'a Snapshot,
+pub fn generate_with_progress(
+    snapshot: &Snapshot,
     model: &mut impl Model,
     mut progress: impl FnMut(Progress),
-) -> Result<Complete<'a>> {
+) -> Result<Complete> {
     let mut candidates = Vec::new();
     for passage in &snapshot.passages {
         let mut next: usize = 0;
@@ -211,7 +196,7 @@ pub fn generate_with_progress<'a>(
     if claims.is_empty() {
         return Err(Error::Rejected);
     }
-    Ok(Complete { snapshot, claims })
+    Ok(Complete { claims })
 }
 
 #[derive(Deserialize)]
@@ -250,7 +235,7 @@ fn validate(
     if first > last {
         return Err(Reason::Reversed);
     }
-    if last - first >= summary::MAX_ROWS {
+    if last - first >= MAX_ROWS {
         return Err(Reason::Overlong);
     }
     let evidence = passage

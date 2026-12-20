@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
-use super::MAX_CLAIMS;
-use crate::archive::summary::{Claim, MAX_ROWS, Row};
+use super::{Claim, MAX_CLAIMS, MAX_ROWS};
+use crate::archive::summary::Row;
 
 /// The runtime parses special tokens. Keep turn delimiters out of both kinds of data.
 fn escaped(data: impl serde::Serialize) -> String {

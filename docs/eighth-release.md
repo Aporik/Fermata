@@ -87,8 +87,8 @@ Owns `crates/fermata-core/src/transcripts/`, `src/player/player.tsx`, `src/playe
 
 Waits for P56. Owns `crates/fermata-core/src/archive/summary/`, `src/music/` and `src/index/` in that crate. Review with `thermos` and run `mise run check:archive`.
 
-- [ ] Share the [segmentation rules](#from-rows-to-a-timeline) between the timeline before generation and the generation snapshot. Test a medley, estimated end, a late setlist correction, short breaks, a long monologue, overlapping cues, a skipped song and a change of clock. Keep the reader usable without the model.
-- [ ] Validate [format 2](#archive-records) on scan and write. Exercise P50's safeguards with nested evidence, duplicate IDs, dangling topics, a source or boundary edit during generation, promotion and interruption during replacement.
+- [x] Share the [segmentation rules](#from-rows-to-a-timeline) between the timeline before generation and the generation snapshot. Test a medley, estimated end, a late setlist correction, short breaks, a long monologue, overlapping cues, a skipped song and a change of clock. Keep the reader usable without the model.
+- [x] Validate [format 2](#archive-records) on scan and write. Exercise P50's safeguards with nested evidence, duplicate IDs, dangling topics, a source or boundary edit during generation, promotion and interruption during replacement.
 
 ## P58 · Two-pass summaries
 

@@ -20,6 +20,8 @@ fn snapshot(len: u32) -> Snapshot {
             name: "test.ja.vtt".into(),
             sha256: "a".repeat(64),
         },
+        songs: vec![],
+        skipped: vec![],
         passages: vec![Passage {
             version: input,
             rows: (1..=len)

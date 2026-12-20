@@ -1,11 +1,11 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::{EMPTY_EDITS, Snapshot};
-use crate::archive::record::{FolderRecord, Format, Record, RecordError};
+use crate::archive::record::{FolderRecord, Record, RecordError};
 use crate::archive::{
     Attachment, ItemId, TranscriptSegmentId, TranscriptSource, VersionId, is_sha256, round_millis,
 };
@@ -14,7 +14,7 @@ use crate::transcripts::captions;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Summary {
-    format: Format,
+    format: u64,
     pub item: ItemId,
     pub input: VersionId,
     pub source: Source,
@@ -22,8 +22,27 @@ pub struct Summary {
     pub prompt: u32,
     pub decoding: Decoding,
     pub runtime: Runtime,
+    #[serde(deserialize_with = "utc")]
     pub created: Timestamp,
-    pub claims: Vec<Claim>,
+    pub overview: Vec<String>,
+    pub topics: Vec<Topic>,
+    pub segments: Vec<Segment>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Content {
+    pub overview: Vec<String>,
+    pub topics: Vec<Topic>,
+    pub segments: Vec<Segment>,
+}
+
+fn utc<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Timestamp, D::Error> {
+    use serde::de::Error;
+    let text = String::deserialize(deserializer)?;
+    if !(text.ends_with('Z') || text.ends_with("+00:00")) {
+        return Err(D::Error::custom("created must be UTC"));
+    }
+    text.parse().map_err(D::Error::custom)
 }
 
 impl Summary {
@@ -34,10 +53,10 @@ impl Summary {
         decoding: Decoding,
         runtime: Runtime,
         created: Timestamp,
-        claims: Vec<Claim>,
+        content: Content,
     ) -> Self {
         Self {
-            format: Format,
+            format: Self::FORMAT,
             item: snapshot.item,
             input: snapshot.input,
             source: snapshot.source.clone(),
@@ -46,7 +65,9 @@ impl Summary {
             decoding,
             runtime,
             created,
-            claims,
+            overview: content.overview,
+            topics: content.topics,
+            segments: content.segments,
         }
     }
 }
@@ -148,10 +169,24 @@ struct RawSource {
     name: TranscriptSource,
     #[serde(deserialize_with = "Deserialize::deserialize")]
     sha256: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     revision: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     edits: Option<String>,
+}
+
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
 }
 
 impl TryFrom<RawSource> for Source {
@@ -219,8 +254,22 @@ pub struct Decoding {
     pub top_p: f64,
     pub seed: u32,
     pub context_tokens: u32,
-    pub claim_tokens: u32,
-    pub merge_tokens: u32,
+    pub segment_tokens: u32,
+    pub overview_tokens: u32,
+}
+
+impl Default for Decoding {
+    fn default() -> Self {
+        Self {
+            temperature: 0.0,
+            top_k: 1,
+            top_p: 1.0,
+            seed: 42,
+            context_tokens: 8192,
+            segment_tokens: 1000,
+            overview_tokens: 1000,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -239,7 +288,24 @@ pub enum Device {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Claim {
+pub struct Topic {
+    pub label: String,
+    pub segments: Vec<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Segment {
+    pub id: usize,
+    pub start: f64,
+    pub end: f64,
+    pub heading: String,
+    pub sentences: Vec<Sentence>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sentence {
     pub text: String,
     pub evidence: Evidence,
 }
@@ -255,16 +321,28 @@ pub struct Evidence {
 }
 
 /// The earliest start and the latest end. `None` without rows.
-fn bounds(rows: &[Row]) -> Option<(f64, f64)> {
+pub(super) fn bounds(rows: &[Row]) -> Option<(f64, f64)> {
     let start = rows.iter().map(|row| row.start).reduce(f64::min)?;
     let end = rows.iter().map(|row| row.end).reduce(f64::max)?;
     Some((start, end))
 }
 
+pub(super) fn within_minute(start: f64, end: f64) -> bool {
+    end <= round_millis(start + 60.0)
+}
+
+fn valid_range(start: f64, end: f64) -> bool {
+    let whole = |seconds: f64| seconds.is_finite() && round_millis(seconds) == seconds;
+    whole(start) && whole(end) && 0.0 <= start && start < end
+}
+
 impl Evidence {
-    /// `None` without rows. [`super::Passage::evidence`] also caps the rows a claim cites.
+    /// Includes pauses and the full extent of overlapping cues.
     pub(super) fn new(version: VersionId, rows: Vec<Row>) -> Option<Self> {
         let (start, end) = bounds(&rows)?;
+        if !within_minute(start, end) {
+            return None;
+        }
         Some(Self {
             version,
             start,
@@ -276,19 +354,23 @@ impl Evidence {
     fn check(&self, source: &Source) -> Result<(), String> {
         let mut ids = BTreeSet::new();
         ensure(
+            within_minute(self.start, self.end),
+            "citation exceeds 60 seconds",
+        )?;
+        ensure(
             bounds(&self.rows) == Some((self.start, self.end)),
-            "claim's range does not bound its rows",
+            "sentence's range does not bound its rows",
         )?;
         ensure(
             self.rows.is_sorted_by(|a, b| a.start <= b.start),
-            "claim's rows are out of order",
+            "sentence's rows are out of order",
         )?;
         for row in &self.rows {
             row.check()?;
-            ensure(ids.insert(row.id), "claim cites a row twice")?;
+            ensure(ids.insert(row.id), "sentence cites a row twice")?;
             ensure(
                 source.cites(row.id),
-                "claim cites a row its source cannot hold",
+                "sentence cites a row its source cannot hold",
             )?;
         }
         Ok(())
@@ -308,9 +390,8 @@ pub struct Row {
 impl Row {
     /// Times in whole milliseconds from 0 with the start first, and visible text.
     pub(super) fn check(&self) -> Result<(), String> {
-        let whole = |seconds: f64| seconds.is_finite() && round_millis(seconds) == seconds;
         ensure(
-            whole(self.start) && whole(self.end) && 0.0 <= self.start && self.start < self.end,
+            valid_range(self.start, self.end),
             format!(
                 "row times {} to {} are not whole milliseconds from 0 with the start first",
                 self.start, self.end
@@ -405,6 +486,7 @@ impl FolderRecord for Summary {
 
 impl Summary {
     fn check(&self) -> Result<(), String> {
+        ensure(self.format == Self::FORMAT, "unknown format")?;
         let d = &self.decoding;
         self.source.check()?;
         ensure(
@@ -421,19 +503,63 @@ impl Summary {
             d.temperature.is_finite()
                 && d.temperature >= 0.0
                 && (0.0..=1.0).contains(&d.top_p)
-                && (1..d.context_tokens).contains(&d.claim_tokens)
-                && (1..d.context_tokens).contains(&d.merge_tokens),
+                && (1..d.context_tokens).contains(&d.segment_tokens)
+                && (1..d.context_tokens).contains(&d.overview_tokens),
             "decoding settings are out of range",
         )?;
-        ensure(!self.claims.is_empty(), "needs a claim")?;
         ensure(
-            (self.claims).is_sorted_by(|a, b| a.evidence.start <= b.evidence.start),
-            "claims are out of time order",
+            (2..=4).contains(&self.overview.len())
+                && self.overview.iter().all(|s| !s.trim().is_empty()),
+            "overview needs two to four sentences",
         )?;
-        for claim in &self.claims {
-            ensure(!claim.text.trim().is_empty(), "claim has no text")?;
-            ensure(!claim.evidence.rows.is_empty(), "claim cites no rows")?;
-            claim.evidence.check(&self.source)?;
+        ensure(
+            !self.segments.is_empty() && self.segments.is_sorted_by(|a, b| a.start <= b.start),
+            "needs segments in time order",
+        )?;
+        let mut labels = BTreeSet::new();
+        ensure(!self.topics.is_empty(), "needs topics")?;
+        for topic in &self.topics {
+            let label = topic.label.trim();
+            ensure(
+                !label.is_empty() && labels.insert(label),
+                "blank or duplicate topic",
+            )?;
+            let ids = &topic.segments;
+            ensure(
+                !ids.is_empty()
+                    && ids.iter().all(|id| (1..=self.segments.len()).contains(id))
+                    && ids.windows(2).all(|w| w[0] < w[1]),
+                "invalid topic segment IDs",
+            )?;
+        }
+        let mut cited = BTreeMap::new();
+        for (i, segment) in self.segments.iter().enumerate() {
+            ensure(
+                segment.id == i + 1 && valid_range(segment.start, segment.end),
+                "invalid segment ID or range",
+            )?;
+            ensure(
+                !segment.heading.trim().is_empty() && !segment.sentences.is_empty(),
+                "needs a heading and sentences",
+            )?;
+            for sentence in &segment.sentences {
+                ensure(!sentence.text.trim().is_empty(), "sentence has no text")?;
+                let evidence = &sentence.evidence;
+                evidence.check(&self.source)?;
+                ensure(
+                    segment.start <= evidence.start && evidence.end <= segment.end,
+                    "citation outside segment",
+                )?;
+                for row in &evidence.rows {
+                    let identity = (segment.id, evidence.version, row);
+                    ensure(
+                        cited
+                            .insert(row.id, identity)
+                            .is_none_or(|old| old == identity),
+                        "conflicting cited row",
+                    )?;
+                }
+            }
         }
         Ok(())
     }
@@ -441,13 +567,13 @@ impl Summary {
 
 impl Record for Summary {
     type Id = ItemId;
+    const FORMAT: u64 = 2;
+    const MIN_FORMAT: u64 = 2;
 
     fn id(&self) -> ItemId {
         self.item
     }
 
-    /// Everything [`TryFrom`] checks on read, so a saved record always reads back. Generation
-    /// caps the rows per claim, and reading leaves that cap to the build that wrote it.
     fn validate(&self) -> Result<(), RecordError> {
         self.check().map_err(RecordError::Summary)
     }

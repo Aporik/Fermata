@@ -258,6 +258,23 @@ pub fn tracks(
     Ok(tracks)
 }
 
+/// Keep tracks separate for display. Only their union bounds talk.
+pub(crate) fn barriers(tracks: &[Track]) -> Vec<std::ops::Range<f64>> {
+    let mut ranges: Vec<_> = tracks.iter().map(|t| t.start..t.end).collect();
+    ranges.sort_by(|a, b| a.start.total_cmp(&b.start));
+    let mut joined: Vec<std::ops::Range<f64>> = Vec::new();
+    for range in ranges {
+        if let Some(last) = joined.last_mut()
+            && range.start <= last.end
+        {
+            last.end = last.end.max(range.end);
+        } else {
+            joined.push(range);
+        }
+    }
+    joined
+}
+
 /// One track per span of singing, named once all are known.
 fn unnamed(spans: Vec<(Range, Heard)>) -> Vec<Track> {
     (spans.into_iter())

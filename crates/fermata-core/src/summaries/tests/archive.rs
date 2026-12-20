@@ -2,13 +2,14 @@ use std::fs;
 
 use super::*;
 use crate::MediaKind;
-use crate::archive::summary::{Audio, Device, Save};
+use crate::archive::summary::Audio;
 use crate::archive::{
     Archive, Attachment, AttachmentKind, Channel, EditSegment, GeneratedTranscript, Item, Live,
     Origin, Saved, Segment, SourceId, Span, SpeechModel, TranscriptEdits, TranscriptSource,
     TranscriptSpan,
 };
 use crate::index::Workspace;
+use jiff::Timestamp;
 
 const NOW: Timestamp = Timestamp::UNIX_EPOCH;
 const CAPTION: &str = "automatic.ja.vtt";
@@ -96,7 +97,7 @@ impl Show {
 
     fn snapshot(&self) -> Snapshot {
         self.archive
-            .summary_snapshot(self.run.item(), &self.audio)
+            .summary_snapshot(self.run.item(), &self.audio, &[])
             .unwrap()
             .unwrap()
     }
@@ -116,23 +117,8 @@ impl Show {
     }
 }
 
-fn record(snapshot: &Snapshot, fake: &mut Fake) -> Summary {
-    generate(snapshot, fake).unwrap().record(
-        summary::Model {
-            id: "synthetic".into(),
-            version: 1,
-            sha256: "a".repeat(64),
-        },
-        Runtime {
-            tag: "test".into(),
-            device: Device::Cpu,
-        },
-        NOW,
-    )
-}
-
 #[test]
-fn shown_edits_and_rolling_cues_survive_source_switches_but_changed_inputs_cannot_publish() {
+fn original_edits_and_rolling_cues_ignore_reader_choice() {
     let mut show = Show::new();
     show.run.segments = vec![
         Segment::new(span(1), "元"),
@@ -151,7 +137,7 @@ fn shown_edits_and_rolling_cues_survive_source_switches_but_changed_inputs_canno
         ]
     });
     let mut fake = Fake::new([json!([claim(1, 3)]), json!([1])]);
-    let generated = record(&show.snapshot(), &mut fake);
+    let generated = generate(&show.snapshot(), &mut fake).unwrap();
     assert_eq!(
         pairs(&fake.prompts[0]),
         [(1, "訂正".into()), (2, "最後".into()), (3, "追加".into())]
@@ -165,11 +151,10 @@ fn shown_edits_and_rolling_cues_survive_source_switches_but_changed_inputs_canno
         RowId::Segment(position(3))
     );
     show.edit(|edits| edits.source = Some(TranscriptSource::Caption(CAPTION.into())));
-    show.archive
-        .save_summary(&generated, Save::First, &show.audio)
-        .unwrap();
+    assert!(matches!(show.snapshot().source, Source::Generated { .. }));
+    let show = Show::new();
     let mut fake = Fake::new([json!([claim(3, 3)]), json!([1])]);
-    let caption = record(&show.snapshot(), &mut fake);
+    let caption = generate(&show.snapshot(), &mut fake).unwrap();
     assert_eq!(
         pairs(&fake.prompts[0]),
         [(1, "朝".into()), (2, "昼".into()), (3, "昼".into())]
@@ -177,26 +162,6 @@ fn shown_edits_and_rolling_cues_survive_source_switches_but_changed_inputs_canno
     let citation = &caption.claims[0].evidence;
     assert_eq!(citation.rows[0].id, RowId::Cue(position(3)));
     assert_eq!((citation.start, citation.end), (3., 4.));
-    show.archive
-        .save_summary(&caption, Save::Regenerate, &show.audio)
-        .unwrap();
-    show.edit(|edits| edits.segments.push(EditSegment::new(span(5), "変更")));
-    assert!(
-        show.archive
-            .save_summary(&generated, Save::Regenerate, &show.audio)
-            .is_err()
-    );
-    assert!(
-        show.archive
-            .save_summary(&caption, Save::Regenerate, &[])
-            .is_err()
-    );
-    let saved = show
-        .archive
-        .read_summary(show.run.item(), &show.audio)
-        .unwrap()
-        .unwrap();
-    assert_eq!(saved.record, caption);
 }
 
 #[test]
@@ -217,7 +182,7 @@ fn skipped_song_at_the_overlap_and_a_clock_cut_restart_local_numbering() {
         json!([claim(1, 1)]),
         json!([3, 1, 2]),
     ]);
-    let result = record(&show.snapshot(), &mut fake);
+    let result = generate(&show.snapshot(), &mut fake).unwrap();
     assert_eq!(pairs(&fake.prompts[0]).len(), 120);
     assert_eq!(
         pairs(&fake.prompts[1]),
@@ -232,7 +197,4 @@ fn skipped_song_at_the_overlap_and_a_clock_cut_restart_local_numbering() {
             .collect::<Vec<_>>(),
         [(119., 120.), (125., 130.), (140., 141.)]
     );
-    show.archive
-        .save_summary(&result, Save::First, &show.audio)
-        .unwrap();
 }

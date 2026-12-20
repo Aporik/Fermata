@@ -19,6 +19,7 @@ use fermata_core::youtube::download::Downloader;
 pub const ARCHIVE_VARIABLE: &str = "FERMATA_ARCHIVE";
 /// The Archive this window works on, and the saves and imports running against it.
 pub struct Library {
+    pub songs: crate::music::setlists::SongDb,
     pub summaries: Mutex<crate::language::jobs::Jobs>,
     pub transcription: Mutex<crate::speech::jobs::Jobs>,
     pub detection: crate::music::detection::Detection,
@@ -141,6 +142,9 @@ impl Library {
         Ok(Self {
             connected: AtomicBool::new(connected),
             drops: AtomicU64::new(u64::from(!connected)),
+            songs: crate::music::setlists::SongDb::new(
+                workspaces.parent().unwrap_or(workspaces).join("music"),
+            ),
             summaries: Mutex::default(),
             transcription: Mutex::default(),
             detection: crate::music::detection::Detection::new(
