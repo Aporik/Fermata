@@ -19,10 +19,12 @@ use jiff::Timestamp;
 
 use super::decide::{Prefer, decide};
 use super::excerpt::{own_ranges, slice};
+use super::gate::Gate;
 use super::progress::{
     Check, Height, Lack, MAX_SAVE_FAILURES, Outcome, Pending, Plan, Progress, Seen, SettleReason,
     Settled, Stage,
 };
+use super::versions::{estimated_overlap, parts, uncompared};
 use super::watch::{self, ARCHIVED_AT_MOST, Probe, WATCH_WINDOW, Watch};
 use super::{Comparator, DefectKind, Method, Part, Range, Reason, Verdict};
 use crate::MediaKind;
@@ -296,17 +298,6 @@ fn has_full_replay(record: &Item) -> bool {
     })
 }
 
-/// The next later version to compare: the post-live replay before the VOD.
-fn uncompared<'a>(record: &'a Item, progress: &Progress) -> Option<(&'a Version, Stage)> {
-    let representative = record.representative().map(|version| version.id);
-    let mut found: Vec<_> = (record.versions().iter())
-        .filter(|version| Some(version.id) != representative && !progress.checked(version.id))
-        .filter_map(|version| Some((version, Stage::of(version.origin)?)))
-        .collect();
-    found.sort_by_key(|(_, stage)| *stage);
-    found.into_iter().next()
-}
-
 /// Work currently running, excluding watch probes and waits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Activity {
@@ -319,6 +310,8 @@ pub enum Activity {
 pub struct Promoter<'a> {
     pub archive: &'a Mutex<Archive>,
     pub workspace: &'a Mutex<Workspace>,
+    /// Shared with the analysis lane, so a plan never replaces what a run reads.
+    pub gate: &'a Gate,
     pub comparator: &'a Comparator,
     pub saver: &'a dyn Saver,
     pub report: &'a dyn Fn(Activity),
@@ -328,7 +321,16 @@ pub struct Promoter<'a> {
 impl Promoter<'_> {
     /// Does everything `item`'s promotion is waiting on.
     pub fn run(&self, item: ItemId, cancel: &Cancel) -> queue::Outcome {
-        match self.steps(item, cancel) {
+        let outcome = self.steps(item, cancel);
+        // Settling, a post-live replay that became the representative, or a save that ended may
+        // have made the item ready for its held transcript. A disconnected Archive cannot show
+        // the language its info.json names.
+        let archive = lock(self.archive);
+        if archive.is_connected() {
+            let _ = lock(self.workspace).transcript_due(&archive, item);
+        }
+        drop(archive);
+        match outcome {
             Ok(outcome) => outcome,
             Err(Error::Archive(error)) if !lock(self.archive).is_connected() => {
                 let _ = error;
@@ -684,10 +686,19 @@ impl Promoter<'_> {
     }
 
     /// Makes the Archive hold what `pending` planned, then records the check. Each step can run
-    /// again after an interruption. Returns `false` when cancelled, leaving the plan pending.
+    /// again after an interruption. A plan that may replace or discard a version first waits
+    /// for an analysis run of the item to end. Returns `false` when cancelled, leaving the plan
+    /// pending.
     fn apply(&self, progress: &mut Progress, pending: Pending, cancel: &Cancel) -> Result<bool> {
-        let start = Instant::now();
         let id = progress.item;
+        let _applying = match pending.plan {
+            Plan::Cover { .. } | Plan::Excerpt { .. } => match self.gate.apply(id, cancel) {
+                Some(applying) => Some(applying),
+                None => return Ok(false),
+            },
+            Plan::Keep { .. } => None,
+        };
+        let start = Instant::now();
         let Pending { mut check, plan } = pending;
         let outcome = match plan {
             Plan::Cover {
@@ -880,12 +891,15 @@ impl Promoter<'_> {
     fn settle(&self, progress: &mut Progress, reason: SettleReason) -> Result<()> {
         {
             let mut archive = lock(self.archive);
-            let mut workspace = lock(self.workspace);
-            let _: archive::Saved =
-                archive.update_item(progress.item, None, &[], &mut workspace, |item| {
+            let _: archive::Saved = archive.update_item(
+                progress.item,
+                None,
+                &[],
+                &mut lock(self.workspace),
+                |item| {
                     item.live = Some(Live::Settled);
-                })?;
-            let _ = workspace.transcript_due(&archive, progress.item);
+                },
+            )?;
         }
         self.update(progress, |latest| {
             latest.settled = Some(Settled {
@@ -910,48 +924,6 @@ enum Excerpts {
     Cut(Vec<VersionId>),
     Failed { why: String, made: Vec<VersionId> },
     Cancelled,
-}
-
-/// The versions a candidate is compared with: every mapped version but the candidate, later
-/// versions not compared yet, and those a check kept whole, representative first. A
-/// version kept whole is never compared again, so no later check discards it, and
-/// [`Promoter::check`] keeps both whole rather than discard a version the person restored.
-fn parts<'a>(record: &'a Item, candidate: VersionId, progress: &Progress) -> Vec<&'a Version> {
-    let representative = record.representative().map(|version| version.id);
-    let kept_whole = |id: VersionId| {
-        (progress.checks.iter())
-            .filter(|check| check.candidate == id)
-            .any(|check| {
-                check.verdict == Verdict::Uncertain
-                    || matches!(check.outcome, Some(Outcome::KeptBoth { .. }))
-            })
-    };
-    let mut parts: Vec<&Version> = (record.versions().iter())
-        .filter(|version| version.id != candidate && !version.map.is_empty())
-        .filter(|version| {
-            Some(version.id) == representative
-                || Stage::of(version.origin).is_none()
-                || (progress.checked(version.id) && !kept_whole(version.id))
-        })
-        .collect();
-    parts.sort_by_key(|version| Some(version.id) != representative);
-    parts
-}
-
-/// Whether two compared versions overlap in broadcast time where either map is estimated. One
-/// may then hide the other's sound, so no comparison proves what either holds.
-fn estimated_overlap(parts: &[&Version]) -> bool {
-    parts.iter().enumerate().any(|(index, version)| {
-        parts[index + 1..].iter().any(|other| {
-            version.map.iter().any(|span| {
-                other.map.iter().any(|theirs| {
-                    (span.estimated || theirs.estimated)
-                        && span.broadcast < theirs.broadcast + theirs.length
-                        && theirs.broadcast < span.broadcast + span.length
-                })
-            })
-        })
-    })
 }
 
 /// A check of a candidate that nothing could be compared with.

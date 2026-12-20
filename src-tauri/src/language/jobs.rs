@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 use std::time::Instant;
 
 use fermata_core::archive::{
-    ItemId, Live,
+    ItemId,
     summary::{self, Audio, Save, Summary},
 };
 use fermata_core::diagnostics::{
@@ -90,16 +90,15 @@ pub(crate) fn next(library: &Library, ready: impl FnOnce() -> bool) -> Option<Su
     if pending.is_empty() {
         return None;
     }
-    let request = {
+    // Manual requests also wait until the item is ready. A request whose item left the Archive
+    // stays until the item returns, as its claim would not spend it.
+    let request = pending.into_iter().find(|r| {
         let archive = lock(&library.archive);
-        pending.into_iter().find(|r| {
-            archive
-                .catalog()
-                .items
-                .get(&r.item)
-                .is_some_and(|entry| entry.record.live != Some(Live::Provisional))
-        })?
-    };
+        let entry = archive.catalog().items.get(&r.item);
+        entry.is_some_and(|entry| {
+            (lock(&library.workspace).analysis_ready(&entry.record)).unwrap_or(false)
+        })
+    })?;
     ready().then_some(request)
 }
 
@@ -159,11 +158,13 @@ impl Run {
         let archive = lock(&library.archive);
         let entry = archive.catalog().items.get(&item)?;
         let mut jobs = lock(&library.summaries);
-        if entry.record.live == Some(Live::Provisional)
-            || !lock(&library.workspace).claim_summary(request).ok()?
+        let mut workspace = lock(&library.workspace);
+        if !workspace.analysis_ready(&entry.record).ok()?
+            || !workspace.claim_summary(request).ok()?
         {
             return None;
         }
+        drop(workspace);
         let cancel = stop.child();
         jobs.active = Some((request, cancel.clone(), SummaryStage::Preparing));
         Some(Self {

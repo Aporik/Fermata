@@ -7,11 +7,11 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 
-use fermata_core::archive::{self, Archive, ArchiveId, ClipId, Connection, VersionId};
+use fermata_core::archive::{self, Archive, ArchiveId, ClipId, Connection, ItemId, VersionId};
 use fermata_core::diagnostics::{App, Event};
 use fermata_core::import::{Batch, Cancel, EntryId, ImportError, Importer, MediaTool};
 use fermata_core::index::Workspace;
-use fermata_core::promotion::Comparator;
+use fermata_core::promotion::{Comparator, Gate};
 use fermata_core::youtube::chat::live::Store;
 use fermata_core::youtube::download::Downloader;
 
@@ -22,6 +22,8 @@ pub struct Library {
     pub summaries: Mutex<crate::language::jobs::Jobs>,
     pub transcription: Mutex<crate::speech::jobs::Jobs>,
     pub detection: crate::music::detection::Detection,
+    /// Keeps the analysis lane and a promotion's change of representative off the same item.
+    pub analyzing: Gate,
     pub cache_dir: PathBuf,
     pub archive: Mutex<Archive>,
     pub workspace: Mutex<Workspace>,
@@ -146,6 +148,7 @@ impl Library {
                     .unwrap_or(workspaces)
                     .join("music/detector"),
             ),
+            analyzing: Gate::default(),
             cache_dir: workspaces.join(format!("{}.cache", archive.id())),
             archive: Mutex::new(archive),
             workspace: Mutex::new(workspace),
@@ -161,6 +164,19 @@ impl Library {
             batches: Mutex::default(),
             next_batch: AtomicU32::new(1),
         })
+    }
+
+    /// Whether the analysis lane may start a run on `item` now. An item that left the Archive is
+    /// left to the run, which ends on its own.
+    pub fn may_analyze(&self, item: ItemId, manual: bool) -> bool {
+        let archive = lock(&self.archive);
+        let Some(entry) = archive.catalog().items.get(&item) else {
+            return true;
+        };
+        let workspace = lock(&self.workspace);
+        workspace
+            .may_analyze(&entry.record, manual)
+            .unwrap_or(false)
     }
 
     /// Whether the Archive was connected when the background threads last looked. Collection

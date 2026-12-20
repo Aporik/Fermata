@@ -21,8 +21,8 @@ use crate::promotion::audio::{self, Track};
 use crate::promotion::reference::{AUDIBLE, Reference};
 use crate::promotion::watch::{Probe, WATCH_WINDOW, Watch};
 use crate::promotion::{
-    Activity, Budget, Outcome, Part, Promoter, SaveError, Saver, SettleReason, Stage, Verdict,
-    begin, frames, observe, settle_now, time,
+    Activity, Budget, Gate, Outcome, Part, Promoter, SaveError, Saver, SettleReason, Stage,
+    Verdict, begin, frames, observe, settle_now, time,
 };
 use crate::queue::{self, Purpose};
 use crate::test_media::synth::{Encoding, Sound, encode, render};
@@ -74,6 +74,7 @@ struct Fixture {
     /// A failure the fake saver reports instead.
     fail: Option<FailureReason>,
     events: Mutex<Vec<diagnostics::Promotion>>,
+    gate: Gate,
     /// Last, because Windows cannot delete files that the fields above hold open.
     dir: TempDir,
 }
@@ -173,6 +174,7 @@ impl Fixture {
             files: HashMap::new(),
             fail: None,
             events: Mutex::new(Vec::new()),
+            gate: Gate::default(),
             dir,
         }
     }
@@ -231,6 +233,7 @@ impl Fixture {
         Promoter {
             archive: &self.archive,
             workspace: &self.workspace,
+            gate: &self.gate,
             comparator: &comparator,
             saver: &saver,
             report,
@@ -761,6 +764,7 @@ impl Fixture {
         Promoter {
             archive: &self.archive,
             workspace: &self.workspace,
+            gate: &self.gate,
             comparator: &comparator,
             saver: &Hook(hook),
             report: &|_| {},
@@ -1063,6 +1067,7 @@ fn the_first_run_of_a_handed_off_job_begins_watching() {
     let promoter = Promoter {
         archive: &fixture.archive,
         workspace: &fixture.workspace,
+        gate: &fixture.gate,
         comparator: &comparator,
         saver: &FakeSaver(&fixture),
         report: &|_| {},
@@ -1363,4 +1368,53 @@ fn a_plan_that_keeps_both_whole_leaves_a_representative_named_outside_the_app() 
     );
     assert!(fixture.trashed().is_empty());
     assert_eq!(fixture.settled(), SettleReason::VodCompared);
+}
+
+#[test]
+fn a_post_live_plan_waits_for_analysis_of_its_item_then_queues_the_transcript() {
+    let whole = [Take(0.0, 320.0)];
+    let mut fixture = Fixture::new(&whole);
+    fixture.later(Stage::PostLive, &whole, REPLAY);
+    {
+        let archive = lock(&fixture.archive);
+        let mut workspace = lock(&fixture.workspace);
+        workspace.set_automation(true).unwrap();
+        workspace.transcript_media(fixture.item).unwrap();
+        // The recording at the stream's end holds the run.
+        workspace.transcript_due(&archive, fixture.item).unwrap();
+        assert!(workspace.pending_transcripts().unwrap().is_empty());
+    }
+    let _ = fixture.see(Watch::PostLive, false, fixture.after(10));
+    // A manual run on the recording is in the lane.
+    let analyzing = fixture.gate.analyze(fixture.item, || true).unwrap();
+    std::thread::scope(|scope| {
+        let (sent, activity) = std::sync::mpsc::channel();
+        let fixture = &fixture;
+        let promotion = scope.spawn(move || {
+            fixture.run_reporting(&|step| {
+                let _ = sent.send(step);
+            })
+        });
+        // The plan is written before it applies, and nothing changes until the gate lets it.
+        while activity.recv().unwrap() != Activity::Applying(Stage::PostLive) {}
+        assert!(fixture.progress().pending.is_some());
+        assert_eq!(fixture.representative(), Origin::Recording);
+        // The lane starts nothing more on the item while its plan waits, a manual run included.
+        let record = fixture.record();
+        assert!(!lock(&fixture.workspace).may_analyze(&record, true).unwrap());
+        drop(analyzing);
+        assert_eq!(promotion.join().unwrap(), queue::Outcome::Done);
+    });
+    assert_eq!(fixture.representative(), Origin::PostLive);
+    assert_eq!(fixture.record().live, Some(Live::Provisional));
+    let workspace = lock(&fixture.workspace);
+    assert!(workspace.analysis_ready(&fixture.record()).unwrap());
+    let pending = workspace.pending_transcripts().unwrap();
+    assert_eq!(
+        pending
+            .iter()
+            .map(|request| request.item)
+            .collect::<Vec<_>>(),
+        [fixture.item]
+    );
 }

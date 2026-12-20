@@ -906,3 +906,6 @@ fn a_skip_the_map_only_estimates_splits_rows_and_one_nothing_places_keeps_all_ap
         vec![vec![2.0], vec![8.0], vec![25.0], vec![30.0]]
     );
 }
+
+#[path = "summary_replaced.rs"]
+mod replaced;

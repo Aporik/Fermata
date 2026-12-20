@@ -44,7 +44,7 @@ A live item moves through three versions. Each later version is compared with th
 - **Check failed or cancelled:** nothing is discarded.
 - **Never automatic:** a redownload the person started is never discarded without asking.
 
-A live item is `provisional` until it settles. It settles when the VOD comparison ends, or when no VOD can come: the video turns private or deleted, it is still unprocessed 7 days after the stream ended, or YouTube did not archive a stream over 12 hours. Clips may be made at any time. Automatic setlist, transcript, and summary work waits until the item settles, so it never runs twice. Because settling has a deadline, it never waits forever.
+A live item is `provisional` until it settles. It settles when the VOD comparison ends, or when no VOD can come: the video turns private or deleted, it is still unprocessed 7 days after the stream ended, or YouTube did not archive a stream over 12 hours. Clips may be made at any time. Automatic setlist checks, song detection, transcripts, and summaries start once the item settles or, sooner, once its post-live replay is the representative and its promotion has nothing left to save, apply, or compare, as the roadmap's `Analysis` row says. A VOD that later replaces the replay keeps the transcript and summary, which play through the maps and excerpts, and song detection runs once more on it. Because settling has a deadline, it never waits forever.
 
 ## P17 · Live capture study
 

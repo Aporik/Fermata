@@ -1,5 +1,6 @@
 //! Transcription requests. An item gets one automatic run, `held` from when a save, recording
-//! or import brings its media until that save ends or the live item settles, then `queued`.
+//! or import brings its media until that save ends or the live item is ready for analysis, then
+//! `queued`.
 //! A run that ends any way but quitting leaves the row `spent`, which only a manual request
 //! replaces. A `running` row stays runnable, so a run that quitting interrupted starts over.
 use std::path::Path;
@@ -8,7 +9,7 @@ use jiff::Timestamp;
 use rusqlite::params;
 
 use super::{Result, Workspace};
-use crate::archive::{Archive, AttachmentKind, ItemId, Live};
+use crate::archive::{Archive, AttachmentKind, ItemId};
 
 /// Added by schema 19.
 pub(super) const SCHEMA: &str = "
@@ -94,9 +95,10 @@ impl Workspace {
         Ok(())
     }
 
-    /// The save that brought `item`'s media ended, or the item settled. Queues its held run if
-    /// automation and the setting are on, and its info.json names no spoken language other
-    /// than Japanese, and drops it otherwise. A provisional item keeps holding.
+    /// The save that brought `item`'s media ended, or its promotion moved on. Queues its held
+    /// run if automation and the setting are on, and its info.json names no spoken language
+    /// other than Japanese, and drops it otherwise. A live item keeps holding until
+    /// [`Self::analysis_ready`].
     pub fn transcript_due(&mut self, archive: &Archive, item: ItemId) -> Result<()> {
         let held: bool = self.db.query_one(
             "SELECT EXISTS(SELECT 1 FROM transcript_jobs WHERE item = ?1 AND state = 'held')",
@@ -106,7 +108,7 @@ impl Workspace {
         let Some(entry) = archive.catalog().items.get(&item) else {
             return Ok(());
         };
-        if !held || entry.record.live == Some(Live::Provisional) {
+        if !held || !self.analysis_ready(&entry.record)? {
             return Ok(());
         }
         let info = (entry.record.attachments().iter().rev())

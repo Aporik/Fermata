@@ -1,5 +1,6 @@
 mod corpus;
 mod flow;
+mod gate;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;

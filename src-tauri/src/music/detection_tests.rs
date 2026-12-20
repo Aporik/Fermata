@@ -1,8 +1,9 @@
 use super::*;
 use fermata_core::MediaKind;
-use fermata_core::archive::{Archive, Channel, Item, Origin, SourceId};
+use fermata_core::archive::{Archive, Channel, Item, Live, Origin, SourceId};
 use fermata_core::queue::setlists;
 use jiff::Timestamp;
+use std::collections::HashMap;
 
 #[test]
 fn automatic_only_after_settlement_and_never_after_cancellation() {
@@ -61,10 +62,10 @@ fn automatic_only_after_settlement_and_never_after_cancellation() {
     jobs.available.store(true, Ordering::Release);
     jobs.enqueue(&library, id, input.clone(), false).unwrap();
     let stop = Cancel::default();
-    let (_, _, false, cancel) = jobs.next(&stop).unwrap() else {
+    let (_, false, cancel) = jobs.take(id, &stop).unwrap() else {
         panic!("expected automatic job")
     };
-    assert!(jobs.next(&stop).is_none());
+    assert!(jobs.take(id, &stop).is_none());
     stop.cancel();
     assert!(cancel.is_cancelled());
     jobs.update(id, SingingStage::Cancelled);
@@ -223,7 +224,7 @@ fn a_singing_transcript_waits_while_its_detection_is_due_or_running() {
     let input = AudioInput::Local(version);
     jobs.enqueue(&library, item.id(), input.clone(), false)
         .unwrap();
-    let _ = jobs.next(&Cancel::default()).unwrap();
+    let _ = jobs.take(item.id(), &Cancel::default()).unwrap();
     assert_eq!(runnable(), None);
     let result = AudioResult {
         model_version: 2,
@@ -260,6 +261,10 @@ fn only_a_running_fetch_can_hold_a_job_for_the_model() {
 #[test]
 fn manual_detection_goes_first_then_oldest() {
     let jobs = Detection::new(PathBuf::new());
+    let ids: HashMap<&str, ItemId> = ["old", "manual", "new"]
+        .into_iter()
+        .map(|video| (video, Item::new(video, None).id()))
+        .collect();
     let job = |manual, queued, video: &str| Job {
         manual,
         queued,
@@ -269,7 +274,7 @@ fn manual_detection_goes_first_then_oldest() {
         },
         cancel: Cancel::default(),
         status: SingingJob {
-            item: Item::new(video, None).id(),
+            item: ids[video],
             version: None,
             title: video.into(),
             duration: None,
@@ -281,10 +286,14 @@ fn manual_detection_goes_first_then_oldest() {
         job(true, 3, "manual"),
         job(false, 2, "new"),
     ]);
-    assert_eq!(jobs.first(), Some((true, 3)));
+    let none = HashSet::new();
+    assert_eq!(jobs.first(&none), Some((ids["manual"], true, 3)));
+    // A held item waits while the others go first.
+    let held = HashSet::from([ids["manual"]]);
+    assert_eq!(jobs.first(&held), Some((ids["old"], false, 1)));
     let stop = Cancel::default();
-    let order: Vec<_> = std::iter::from_fn(|| jobs.next(&stop))
-        .map(|(_, input, ..)| input)
+    let order: Vec<_> = std::iter::from_fn(|| jobs.take(jobs.first(&none)?.0, &stop))
+        .map(|(input, ..)| input)
         .collect();
     let video = |input: &AudioInput| match input {
         AudioInput::Remote { video, .. } => video.clone(),
@@ -312,20 +321,145 @@ fn the_oldest_ready_manual_job_wins_across_all_three_queues() {
         queued: 3,
     };
     assert_eq!(
-        first_ready(Some((false, 1)), Some(t), Some(s)),
+        first_ready(Some((item, false, 1)), Some(t), Some(s)),
         Some(Work::Summarize(s))
     );
     assert_eq!(
-        first_ready(Some((true, 2)), Some(t), Some(s)),
-        Some(Work::Detect)
+        first_ready(Some((item, true, 2)), Some(t), Some(s)),
+        Some(Work::Detect(item, true))
     );
     assert_eq!(
-        first_ready(Some((false, 1)), Some(t), None),
+        first_ready(Some((item, false, 1)), Some(t), None),
         Some(Work::Transcribe(t))
     );
     let s = SummaryRequest { manual: false, ..s };
     assert_eq!(
-        first_ready(Some((false, 5)), None, Some(s)),
+        first_ready(Some((item, false, 5)), None, Some(s)),
         Some(Work::Summarize(s))
     );
+}
+
+#[test]
+fn detection_starts_on_the_post_live_replay_and_runs_again_on_the_vod() {
+    use fermata_core::archive::{Reason, Span};
+    use fermata_core::promotion::{self, Probe, Watch};
+
+    let dir = tempfile::tempdir().unwrap();
+    let archive = Archive::create(dir.path().join("archive")).unwrap();
+    let library = Library::new(archive, &dir.path().join("workspaces")).unwrap();
+    let mut item = Item::new("【歌枠】Night", Some(SourceId::youtube("synthetic02")));
+    item.live = Some(Live::Provisional);
+    let id = item.id();
+    let whole = vec![Span {
+        at: 0.0,
+        broadcast: 0.0,
+        length: 60.0,
+        estimated: false,
+    }];
+    let add = |origin| {
+        let mut archive = lock(&library.archive);
+        let mut workspace = lock(&library.workspace);
+        let mut media = archive.stage_media(MediaKind::Audio, origin).unwrap();
+        std::fs::write(media.path(), format!("{origin:?}")).unwrap();
+        media.set_map(whole.clone());
+        let _ = archive
+            .update_item(id, Some(&media), &[], &mut workspace, |_| {})
+            .unwrap();
+        media.version().id
+    };
+    // Replaces `old` with `new`, as a covering plan does.
+    let cover = |new, old, live| {
+        let mut archive = lock(&library.archive);
+        let mut workspace = lock(&library.workspace);
+        let _ = archive
+            .discard(id, &[old], Reason::Covered, &mut workspace, |record| {
+                assert!(record.set_representative(new));
+                record.live = Some(live);
+            })
+            .unwrap();
+        setlists::sync(&archive, &mut workspace, Timestamp::now()).unwrap();
+    };
+    {
+        let mut archive = lock(&library.archive);
+        let mut workspace = lock(&library.workspace);
+        let channel = Channel::new("Fixture", vec![]);
+        let _ = archive.create_channel(&channel, &mut workspace).unwrap();
+        let _ = archive
+            .create_item(channel.id(), &item, None, &[], &mut workspace)
+            .unwrap();
+        workspace.set_automation(true).unwrap();
+    }
+    let recording = add(Origin::Recording);
+    {
+        let archive = lock(&library.archive);
+        let mut workspace = lock(&library.workspace);
+        let now = Timestamp::now();
+        let _ = promotion::begin(&archive, &mut workspace, id, now, now).unwrap();
+        setlists::sync(&archive, &mut workspace, now).unwrap();
+    }
+    library.detection.available.store(true, Ordering::Release);
+    // Never on the recording at the stream's end.
+    assert!(automatic(&library).is_none());
+    assert!(singing(&library, &[id]).is_empty());
+
+    let replay = add(Origin::PostLive);
+    // Saved, not compared yet.
+    assert!(automatic(&library).is_none());
+    cover(replay, recording, Live::Provisional);
+    assert_eq!(automatic(&library), Some((id, AudioInput::Local(replay))));
+    assert_eq!(singing(&library, &[id]), HashSet::from([id]));
+    let result = AudioResult {
+        model_version: 2,
+        audio: fermata_core::music::detection::Analysis {
+            duration: 60.0,
+            spans: vec![],
+        },
+    };
+    lock(&library.workspace)
+        .save_audio(&AudioInput::Local(replay), &result)
+        .unwrap();
+    assert!(automatic(&library).is_none());
+
+    // The processed VOD's save holds the next run, as does its comparison.
+    {
+        let archive = lock(&library.archive);
+        let mut workspace = lock(&library.workspace);
+        let probe = Probe {
+            watch: Watch::Processed,
+            chat_replay: false,
+            height: None,
+        };
+        let now = Timestamp::now();
+        let _ = promotion::observe(&archive, &mut workspace, id, Some(probe), now).unwrap();
+        assert!(
+            !workspace
+                .may_analyze(&archive.catalog().items[&id].record, true)
+                .unwrap()
+        );
+    }
+    // An automatic run queued on the replay that the VOD replaces before it starts is dropped.
+    lock(&library.detection.jobs).push_back(Job {
+        manual: false,
+        queued: 1,
+        input: AudioInput::Local(replay),
+        cancel: Cancel::default(),
+        status: SingingJob {
+            item: id,
+            version: Some(replay),
+            title: item.title.clone(),
+            duration: None,
+            stage: SingingStage::Queued,
+        },
+    });
+    let vod = add(Origin::Vod);
+    {
+        let archive = lock(&library.archive);
+        let record = &archive.catalog().items[&id].record;
+        assert!(!lock(&library.workspace).analysis_ready(record).unwrap());
+    }
+    cover(vod, replay, Live::Settled);
+    library.detection.prune(&library);
+    assert!(lock(&library.detection.jobs).is_empty());
+    // Detection runs again on the VOD, once.
+    assert_eq!(automatic(&library), Some((id, AudioInput::Local(vod))));
 }

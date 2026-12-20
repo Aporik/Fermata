@@ -21,8 +21,12 @@ fn target(
         }
         Ok(AudioInput::Local(id))
     } else {
-        if record.live == Some(Live::Provisional) {
-            return Err("broadcast has not settled".into());
+        // The online video is the replay or the VOD the item waits for until then.
+        if !lock(&library.workspace)
+            .analysis_ready(record)
+            .map_err(error)?
+        {
+            return Err("broadcast is not ready for analysis".into());
         }
         let source = record.youtube_source().ok_or("missing video")?;
         Ok(AudioInput::Remote {
@@ -90,7 +94,7 @@ pub async fn singing_inputs(
                 video: source.id.clone(),
                 duration: record.duration,
             };
-            let available = record.live != Some(Live::Provisional)
+            let available = workspace.analysis_ready(record).map_err(error)?
                 && !workspace
                     .discovery(item)
                     .map_err(error)?

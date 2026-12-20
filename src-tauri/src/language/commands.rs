@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use fermata_core::archive::{ItemId, Live, VersionId, summary};
+use fermata_core::archive::{ItemId, VersionId, summary};
 use fermata_core::import::Cancel;
 use fermata_core::index::SummaryRequest;
 use serde::Serialize;
@@ -225,14 +225,13 @@ pub async fn summary_jobs(
     blocking(opened, move |library| {
         let archive = lock(&library.archive);
         let jobs = lock(&library.summaries);
-        let pending = lock(&library.workspace)
-            .pending_summaries()
-            .map_err(error)?;
+        let workspace = lock(&library.workspace);
+        let pending = workspace.pending_summaries().map_err(error)?;
         let row = |request: &SummaryRequest, stage: Option<SummaryStage>| {
             let item = request.item;
             let entry = archive.catalog().items.get(&item)?;
             let stage = stage.unwrap_or_else(|| {
-                if entry.record.live == Some(Live::Provisional) {
+                if !workspace.analysis_ready(&entry.record).unwrap_or(false) {
                     SummaryStage::Queued
                 } else {
                     waiting.clone()
