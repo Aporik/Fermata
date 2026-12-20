@@ -25,12 +25,18 @@ def build(source, output, version, key):
         "onnxruntime.dll", "ced-mini-encoder.onnx", "b-mini2.onnx",
         "onnxruntime-LICENSE", "onnxruntime-ThirdPartyNotices.txt",
     )] + [Path(__file__).with_name("CED-Mini-NOTICE.txt")]
+    if any(not 0 < p.stat().st_size <= 64_000_000 for p in paths):
+        raise ValueError("unexpected detector file size")
+    return package("detector", version, paths, output, key)
+
+
+def package(kind, version, paths, output, key):
     files = [dict(name=p.name, **describe(p)) for p in paths]
-    if files[0]["sha256"] != RUNTIME or any(not 0 < f["size"] <= 64_000_000 for f in files):
-        raise ValueError("unexpected runtime or detector file size")
-    folder = output / f"detector-{version}"
+    if files[0]["sha256"] != RUNTIME:
+        raise ValueError("unexpected ONNX Runtime")
+    folder = output / f"{kind}-{version}"
     folder.mkdir(parents=True)
-    asset = folder / f"detector-{version}.bin.zst"
+    asset = folder / f"{kind}-{version}.bin.zst"
     with TemporaryDirectory(dir=folder) as tmp:
         raw = Path(tmp) / "bundle"
         with raw.open("xb") as dest:
@@ -40,10 +46,18 @@ def build(source, output, version, key):
         expanded = describe(raw)
         with raw.open("rb") as src, asset.open("xb") as dest:
             zstandard.ZstdCompressor(level=12).copy_stream(src, dest)
-    manifest = dict(kind="detector", version=version, schema=1, name=asset.name,
+    manifest = dict(kind=kind, version=version, schema=1, name=asset.name,
                     files=files, compressed=describe(asset), expanded=expanded)
-    sign(folder / "detector.json", manifest, key)
+    sign(folder / f"{kind}.json", manifest, key)
     return manifest
+
+
+def signing_key(path):
+    key = Ed25519PrivateKey.from_private_bytes(path.read_bytes())
+    pin = Path(__file__).resolve().parents[2] / "src-tauri/src/music/public.key"
+    if key.public_key().public_bytes_raw() != base64.b64decode(pin.read_text("ascii")):
+        raise ValueError("Signing key does not match the app's public key")
+    return key
 
 
 if __name__ == "__main__":
@@ -53,9 +67,6 @@ if __name__ == "__main__":
     parser.add_argument("--version", required=True, type=int)
     parser.add_argument("--key", required=True, type=Path)
     args = parser.parse_args()
-    key = Ed25519PrivateKey.from_private_bytes(args.key.read_bytes())
-    pin = Path(__file__).resolve().parents[2] / "src-tauri/src/music/public.key"
-    if key.public_key().public_bytes_raw() != base64.b64decode(pin.read_text("ascii")):
-        raise ValueError("Signing key does not match the app's public key")
+    key = signing_key(args.key)
     result = build(args.source, args.output, args.version, key)
     print(result["name"], result["compressed"]["size"])

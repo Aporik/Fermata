@@ -1,5 +1,6 @@
 //! Signed release transport. The caller checks the kind, name and schema before staging.
-use super::{DAY, RETRY};
+pub(crate) mod package;
+pub(crate) mod runtime;
 use fermata_core::diagnostics::{Event, MusicAsset, MusicDownload};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -15,9 +16,9 @@ use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 pub(super) type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const ROOT: &str = "https://github.com/Aporik/Fermata/releases/download/music-v1";
+const ROOT: &str = "https://github.com/Aporik/Fermata/releases/download";
 
-pub(super) fn github() -> impl Fn(&str) -> Result<Box<dyn Read>> {
+pub(super) fn github(release: &'static str) -> impl Fn(&str) -> Result<Box<dyn Read>> {
     let tls = TlsConfig::builder()
         .provider(TlsProvider::NativeTls)
         .root_certs(RootCerts::PlatformVerifier)
@@ -28,11 +29,15 @@ pub(super) fn github() -> impl Fn(&str) -> Result<Box<dyn Read>> {
         .http_status_as_error(false)
         .timeout_connect(Some(Duration::from_secs(30)))
         .timeout_recv_response(Some(Duration::from_secs(30)))
-        .timeout_recv_body(Some(Duration::from_secs(2 * 60 * 60)))
+        .timeout_recv_body(Some(if release == "speech-v1" {
+            DAY
+        } else {
+            Duration::from_secs(2 * 60 * 60)
+        }))
         .build()
         .into();
     move |name| {
-        let response = agent.get(format!("{ROOT}/{name}")).call()?;
+        let response = agent.get(format!("{ROOT}/{release}/{name}")).call()?;
         check_status(&response, SystemTime::now())?;
         Ok(Box::new(response.into_body().into_reader()))
     }
@@ -55,7 +60,7 @@ fn check_status<T>(response: &ureq::http::Response<T>, now: SystemTime) -> Resul
 
 pub(super) fn pinned_key() -> VerifyingKey {
     let bytes = STANDARD
-        .decode(include_str!("public.key").trim())
+        .decode(include_str!("../music/public.key").trim())
         .expect("base64 music key");
     VerifyingKey::try_from(bytes.as_slice()).expect("Ed25519 music key")
 }
@@ -84,7 +89,7 @@ pub(super) fn verify<T: serde::de::DeserializeOwned>(
         .read_to_end(&mut bytes)
         .map_err(ureq::Error::Io)?;
     if bytes.len() as u64 > LIMIT {
-        return Err("oversize music manifest".into());
+        return Err("oversize release manifest".into());
     }
     let envelope: Envelope = serde_json::from_slice(&bytes)?;
     let signature = Signature::from_slice(&STANDARD.decode(envelope.signature)?)?;
@@ -111,7 +116,7 @@ pub(super) fn checked_copy(
         let limit = left.min(buffer.len() as u64) as usize;
         let n = source.read(&mut buffer[..limit]).map_err(ureq::Error::Io)?;
         if n == 0 {
-            return Err("truncated music asset".into());
+            return Err("truncated release asset".into());
         }
         digest.update(&buffer[..n]);
         file.write_all(&buffer[..n])?;
@@ -120,7 +125,7 @@ pub(super) fn checked_copy(
     if source.read(&mut [0]).map_err(ureq::Error::Io)? != 0
         || hex(&digest.finalize()) != expected.sha256
     {
-        return Err("wrong music asset size or digest".into());
+        return Err("wrong release asset size or digest".into());
     }
     Ok(())
 }
@@ -292,6 +297,57 @@ pub(super) fn retry_delay(
             Check::load(folder).failed(error).delay
         }
     })
+}
+
+pub(crate) const DAY: Duration = Duration::from_secs(86400);
+pub(crate) const RETRY: Duration = Duration::from_secs(60);
+pub(crate) fn failed_download(
+    asset: MusicAsset,
+    folder: &Path,
+    installed: bool,
+    error: &(dyn std::error::Error + 'static),
+) -> Duration {
+    let wait = retry_delay(folder, installed, error);
+    crate::diagnostics::emit(Event::MusicDownload(MusicDownload::Failed {
+        asset,
+        failure: failure_kind(error).into(),
+        wait_seconds: wait.as_secs_f64().ceil() as u64,
+    }));
+    wait
+}
+
+pub(crate) fn sleep_until_retry(wait: Duration, active: impl Fn() -> bool) {
+    // Recheck the wall clock after resume, even on systems whose timers pause.
+    let due = std::time::SystemTime::now() + wait;
+    while let Ok(left) = due.duration_since(std::time::SystemTime::now()) {
+        if !active() || left > wait {
+            break;
+        }
+        std::thread::park_timeout(left.min(RETRY));
+    }
+}
+
+// Errors may include a local path or a signed download URL. Log only the category.
+fn failure_kind(error: &(dyn std::error::Error + 'static)) -> &'static str {
+    if error.is::<ureq::Error>() || error.is::<RateLimit>() {
+        "network"
+    } else if error.is::<ed25519_dalek::SignatureError>() {
+        "signature"
+    } else if error.is::<io::Error>() || error.is::<fs::TryLockError>() {
+        "io"
+    } else if error.is::<rusqlite::Error>() {
+        "sqlite"
+    } else {
+        "invalid_asset"
+    }
+}
+
+pub(crate) fn active(folder: &Path) -> Result<Option<i64>> {
+    match fs::read_to_string(folder.join("active")) {
+        Ok(text) => Ok(text.trim().parse().ok()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
 }
 
 #[cfg(test)]

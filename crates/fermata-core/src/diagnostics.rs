@@ -759,6 +759,7 @@ pub enum DetectionFailure {
 pub enum MusicAsset {
     Songdb,
     Detector,
+    Speech,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
