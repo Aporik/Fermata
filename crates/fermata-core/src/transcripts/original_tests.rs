@@ -75,6 +75,14 @@ fn spoken_publisher_wins_in_attachment_order_regardless_of_reader() {
         (a.file != "info.json").then(|| read(a)).flatten()
     });
     assert_eq!(cues[0].text, "original.vtt");
+    let cues = resolve(&item, &transcript, &bar(), None, |a| {
+        if a.file == "info.json" {
+            Some(br#"{"automatic_captions":{"ja":[{}],"en-orig":[{}]}}"#.to_vec())
+        } else {
+            read(a)
+        }
+    });
+    assert_eq!(cues[0].text, "translation.vtt");
 }
 
 #[test]
@@ -132,6 +140,20 @@ fn embed_uses_direct_captions_and_only_measured_generated_ranges() {
     let (item, first) = upload();
     let t = run(&item, first, &[(11.0, 12.0, "unmapped")]);
     assert!(resolve(&item, &t, &online, None, |_| None).is_empty());
+}
+
+#[test]
+fn the_download_that_defines_the_clock_needs_no_conversion_online() {
+    let id = Uuid::new_v4().to_string();
+    let item = serde_json::from_value(json!({
+        "format": 2, "id": Uuid::new_v4().to_string(), "title": "Test",
+        "versions": [{"id":id, "kind":"video", "origin":"download"}],
+        "representative": id,
+    }))
+    .unwrap();
+    let t = run(&item, id.parse().unwrap(), &[(1.0, 2.0, "same clock")]);
+    let cues = resolve(&item, &t, &Bar::online(Some(10.0)), None, |_| None);
+    assert_eq!(times(&cues), [(1.0, 2.0)]);
 }
 
 #[test]

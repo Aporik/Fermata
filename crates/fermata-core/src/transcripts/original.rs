@@ -20,6 +20,7 @@ pub struct CaptionCue {
 #[derive(Deserialize)]
 struct Info {
     language: Option<String>,
+    automatic_captions: Option<serde_json::Value>,
 }
 
 fn primary(language: &str) -> Option<String> {
@@ -36,17 +37,30 @@ fn primary(language: &str) -> Option<String> {
 }
 
 fn spoken(item: &Item, read: &impl Fn(&Attachment) -> Option<Vec<u8>>) -> String {
-    item.attachments()
+    let info = item
+        .attachments()
         .iter()
         .rev()
         .find(|a| a.kind == AttachmentKind::Info)
         .and_then(read)
-        .and_then(|bytes| serde_json::from_slice::<Info>(&bytes).ok())
-        .and_then(|info| primary(&info.language?))
+        .and_then(|bytes| serde_json::from_slice::<Info>(&bytes).ok());
+    info.as_ref()
+        .and_then(|info| primary(info.language.as_deref()?))
         .or_else(|| {
             item.attachments().iter().find_map(|a| match &a.kind {
                 AttachmentKind::AutomaticCaptions(language) => primary(language),
                 _ => None,
+            })
+        })
+        .or_else(|| {
+            // A missed automatic download can still leave the original language in info.json.
+            let tracks = info.as_ref()?.automatic_captions.as_ref()?.as_object()?;
+            tracks.iter().find_map(|(key, formats)| {
+                let language = key.strip_suffix("-orig")?;
+                if formats.as_array()?.is_empty() {
+                    return None;
+                }
+                primary(language)
             })
         })
         .unwrap_or_else(|| "ja".into())
@@ -161,9 +175,7 @@ fn placed(item: &Item, bar: &Bar, alone: Option<VersionId>, lines: Vec<Line>) ->
         };
         if bar.on == On::Remote || alone.is_some() {
             let target = clock(alone.or(remote));
-            if bar.on == On::Remote && !matches!(target, Clock::Mapped(_)) {
-                continue;
-            }
+            // When the download itself defines the clock, its seconds already agree.
             for part in on_item {
                 for local in project(target, part, false) {
                     push(local.start, local.end.min(bar.clock_end));

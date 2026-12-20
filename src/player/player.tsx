@@ -548,7 +548,7 @@ export function Player(props: {
               }
             />
           </div>
-          <div class={styles.row} ref={setRow}>
+          <div class={styles.row} ref={setRow} data-cc={props.captions ? "" : undefined}>
             <div class={styles.group}>
               <Show when={stepping()}>
                 <StepButton

@@ -50,6 +50,7 @@ test("a switch clears the old cue and only the latest clock can supply the embed
   assert.equal(captionTrack(cues(), false)(1), "automatic");
   switchTo({ ...request(), changes: 1 });
   flush();
+  assert.equal(captionTrack(cues(), false)(1), "automatic");
   await reply(1, "transcribed");
   assert.equal(captionTrack(cues(), false)(1), "transcribed");
   switchTo({ ...request(), alone: "other" });

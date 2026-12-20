@@ -9,14 +9,20 @@ export function createCaptions(
   source: Pick<TranscriptSource, "captions">,
 ) {
   const [cues, setCues] = createSignal<CaptionCue[]>([]);
-  createEffect(request, ({ item, clock, alone }) => {
-    setCues([]);
+  let previous: ReturnType<typeof request> | undefined;
+  createEffect(request, (next) => {
+    const { item, clock, alone } = next;
+    if (previous?.item !== item || previous.clock.on !== clock.on || previous.alone !== alone)
+      setCues([]);
+    previous = next;
     let current = true;
     void source.captions(item, clock, alone).then(
       (found) => {
         if (current) setCues(found);
       },
-      () => undefined,
+      () => {
+        if (current) setCues([]);
+      },
     );
     return () => {
       current = false;
