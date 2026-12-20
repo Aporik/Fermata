@@ -49,6 +49,13 @@ struct Job {
     cancel: Cancel,
 }
 
+#[derive(Serialize, Type)]
+pub struct SingingJobs {
+    jobs: Vec<SingingJob>,
+    /// A detector transfer with no analysis waiting on it, e.g. during a media save.
+    prefetch: Option<u8>,
+}
+
 #[derive(Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SingingJob {
@@ -143,6 +150,32 @@ impl Detection {
                 task.thread().unpark();
             }
         }
+    }
+
+    fn waits_for_package(&self) -> bool {
+        !self.available.load(Ordering::Acquire)
+            && !self.backing_off.load(Ordering::Acquire)
+            && lock(&self.fetch)
+                .as_ref()
+                .is_some_and(|task| !task.is_finished())
+    }
+
+    fn snapshot(&self) -> SingingJobs {
+        let waiting = self.waits_for_package();
+        let percent = self.transfer.percent();
+        let mut rows = SingingJobs {
+            jobs: Vec::new(),
+            prefetch: percent,
+        };
+        for job in lock(&self.jobs).iter() {
+            let mut status = job.status.clone();
+            if waiting && matches!(status.stage, SingingStage::Queued | SingingStage::Preparing) {
+                status.stage = SingingStage::Model { percent };
+                rows.prefetch = None;
+            }
+            rows.jobs.push(status);
+        }
+        rows
     }
 
     fn enqueue(
@@ -479,12 +512,7 @@ impl Worker {
     ) -> Result<AudioResult, Failure> {
         let library = &self.library;
         let jobs = &library.detection;
-        while !jobs.available.load(Ordering::Acquire)
-            && !jobs.backing_off.load(Ordering::Acquire)
-            && lock(&jobs.fetch)
-                .as_ref()
-                .is_some_and(|task| !task.is_finished())
-        {
+        while jobs.waits_for_package() {
             if cancel.is_cancelled() {
                 return Err(Failure::Package);
             }

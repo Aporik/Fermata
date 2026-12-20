@@ -107,37 +107,10 @@ pub async fn singing_inputs(
     .await
 }
 
-#[derive(Serialize, Type)]
-pub struct SingingJobs {
-    jobs: Vec<SingingJob>,
-    /// A detector transfer with no analysis waiting on it, e.g. during a media save.
-    prefetch: Option<u8>,
-}
-
 #[tauri::command]
 #[specta::specta]
 pub async fn singing_jobs(opened: State<'_, Opened>) -> Result<SingingJobs, String> {
-    blocking(opened, |library| {
-        let detection = &library.detection;
-        let waiting = !detection.available.load(Ordering::Acquire)
-            && !detection.backing_off.load(Ordering::Acquire);
-        let percent = detection.transfer.percent();
-        let mut prefetch = percent;
-        let jobs = lock(&detection.jobs)
-            .iter()
-            .map(|j| {
-                let mut status = j.status.clone();
-                if waiting && matches!(status.stage, SingingStage::Queued | SingingStage::Preparing)
-                {
-                    prefetch = None;
-                    status.stage = SingingStage::Model { percent };
-                }
-                status
-            })
-            .collect();
-        Ok(SingingJobs { jobs, prefetch })
-    })
-    .await
+    blocking(opened, |library| Ok(library.detection.snapshot())).await
 }
 
 #[tauri::command]

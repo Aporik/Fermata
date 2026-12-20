@@ -45,9 +45,7 @@ if (theme === "light" || theme === "dark") document.documentElement.style.colorS
 
 mount(() => {
   if (variant === "components") return <Gallery />;
-  const fixture = variant
-    ? channelFixtures[variant === "downloads" ? "channels" : variant]?.()
-    : undefined;
+  const fixture = variant ? channelFixtures[variant]?.() : undefined;
   // JSX reads a prop each time, so a fixture made inline would differ between reads.
   const downloads = downloadsFixture(variant === "downloads");
   const ytDlpSource = ytDlpFixture();
