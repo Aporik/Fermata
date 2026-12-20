@@ -12,6 +12,7 @@ Fermata ships the following third-party components. The installer places each fu
 | Deno 2.9.9 (`deno.exe`)                                                                                                                      | MIT. It contains V8, ICU, TypeScript, code adapted from Node.js, and Rust crates under their own licenses | `licenses/Deno-MIT.txt`, `licenses/Deno-third-party.txt`                                   |
 | llama.cpp b13368 for Windows x64 Vulkan (`llama-server.exe` and its DLLs)                                                                    | MIT, with notices for BoringSSL, LLVM OpenMP and the embedded web UI                                      | `licenses/llama.cpp.txt`                                                                   |
 | FFmpeg n8.1.3-1018-g945159fc5b, shared LGPL build by BtbN (`ffmpeg.exe`, `ffprobe.exe`, and the `av*.dll` and `sw*.dll` libraries they load) | LGPL-3.0-or-later. The DLLs link libraries under LGPL, BSD, MIT, Apache, ISC, MPL, and similar licenses   | `licenses/FFmpeg-LGPL-3.0.txt`, `licenses/FFmpeg-libraries.txt`, `licenses/GPL-3.0.txt`    |
+| Microsoft Visual C++ runtime 14.52.37029 (`vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll`, `msvcp140_1.dll`)                        | Distributable Code under the Microsoft Visual Studio license terms                                        | `licenses/Microsoft-Visual-C++-runtime.txt`                                                |
 
 yt-dlp, Deno, `llama-server`, `ffmpeg`, and `ffprobe` are unmodified upstream programs that Fermata runs as separate processes. `ffmpeg` and `ffprobe` load the unmodified FFmpeg DLLs installed beside them. Their source code is available here:
 
@@ -19,5 +20,7 @@ yt-dlp, Deno, `llama-server`, `ffmpeg`, and `ffprobe` are unmodified upstream pr
 - llama.cpp: https://github.com/ggml-org/llama.cpp/tree/b13368.
 - Deno: https://github.com/denoland/deno/tree/v2.9.9.
 - FFmpeg: https://github.com/FFmpeg/FFmpeg/commit/945159fc5b, built by the scripts at https://github.com/BtbN/FFmpeg-Builds with the `win64-lgpl-shared-8.1` target of release `autobuild-2026-11-30-12-45`. `licenses/FFmpeg-libraries.txt` names the source repository and commit of each library inside the DLLs.
+
+The unmodified Microsoft Visual C++ runtime DLLs are installed beside `Fermata.exe` and `llama-server.exe`, so `llama-server` and the ONNX Runtime that speech and singing detection download run on a PC without the Visual C++ Redistributable.
 
 Fermata may run a newer yt-dlp than the bundled one. It downloads the unmodified `yt-dlp.exe` of a nightly or stable release, checks its signature, and runs it as a separate process. Settings names the version in use and opens its release page, which links its source and license notices: `https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/tag/<version>` for nightly and `https://github.com/yt-dlp/yt-dlp/releases/tag/<version>` for stable.

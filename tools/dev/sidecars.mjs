@@ -4,7 +4,8 @@
 // the programs under their plain names into `toolsFolder()`, where tests and checks run them, and
 // copies them into `src-tauri/binaries/` under the names that Tauri's `externalBin` expects. The
 // DLLs that `ffmpeg` and `ffprobe` share keep their names in both folders, and `bundle.resources`
-// installs them beside the programs.
+// installs them beside the programs. So do the Visual C++ runtime DLLs, which also serve the ONNX
+// Runtime that Fermata.exe loads, because Windows looks for a DLL's imports beside the executable.
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -15,6 +16,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { llama } from "./llama.mjs";
 import { devCache } from "./checkout.mjs";
+import { vcRuntime } from "./vcruntime.mjs";
 
 const github = "https://github.com";
 export const denoVersion = "2.9.9";
@@ -41,6 +43,7 @@ const ffmpegLibraries = [
 const pins = {
   "x86_64-pc-windows-msvc": [
     llama,
+    vcRuntime,
     {
       url: `${github}/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp.exe`,
       sha256: "4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6",
