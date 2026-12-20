@@ -4,10 +4,11 @@ use super::Observation;
 
 /// Applies an observation to a stored item. Merging the same observation again changes nothing.
 ///
-/// Blank titles and absent fields keep their stored values, thumbnails
-/// accumulate, and the first observation time stays.
+/// An original title replaces the stored one, and any other title only fills a blank one, so a
+/// translation never replaces what the feed or a save wrote. Blank titles and absent fields keep
+/// their stored values, thumbnails accumulate, and the first observation time stays.
 pub(crate) fn merge(item: &mut Item, seen: &Observation) {
-    if !seen.title.trim().is_empty() {
+    if !seen.title.trim().is_empty() && (seen.original_title || item.title.trim().is_empty()) {
         item.title.clone_from(&seen.title);
     }
     if seen.description.is_some() {
@@ -65,6 +66,7 @@ mod tests {
         Observation {
             video: SourceId::youtube("video"),
             title: "Title".to_owned(),
+            original_title: true,
             description: None,
             published,
             duration: None,
@@ -173,5 +175,30 @@ mod tests {
         seen.title = "  ".into();
         merge(&mut item, &seen);
         assert_eq!(item, expected);
+    }
+
+    #[test]
+    fn only_an_original_title_replaces_a_stored_one() {
+        let rows = [
+            // (stored, observed, original, kept)
+            ("Original", "Translated", false, "Original"),
+            ("", "Translated", false, "Translated"),
+            (" ", "Translated", false, "Translated"),
+            ("Original", "Renamed", true, "Renamed"),
+            ("", "Original", true, "Original"),
+            ("Original", " ", true, "Original"),
+            ("Original", "", false, "Original"),
+        ];
+        for (stored, observed, original, kept) in rows {
+            let mut item = Item::new(stored, Some(SourceId::youtube("video")));
+            let mut seen = observation(None);
+            seen.title = observed.to_owned();
+            seen.original_title = original;
+            merge(&mut item, &seen);
+            assert_eq!(item.title, kept, "stored {stored:?}, observed {observed:?}");
+            let again = item.clone();
+            merge(&mut item, &seen);
+            assert_eq!(item, again);
+        }
     }
 }

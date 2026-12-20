@@ -313,7 +313,70 @@ fn a_second_pass_writes_nothing_and_sends_the_same_list_requests() {
 }
 
 #[test]
-fn a_rename_and_a_new_thumbnail_keep_the_previous_record_as_history() {
+fn a_tab_title_never_replaces_a_stored_one_and_only_the_feed_renames() {
+    let mut fixture = Fixture::new();
+    fixture.scan(&mut Replay::upstream()).unwrap();
+    // Only the tabs list this video, so their title is the one it has.
+    assert_eq!(fixture.item("vid-older2").record.title, "Older two");
+
+    let mut upstream = Replay::upstream();
+    let videos = Request::BrowseFirst {
+        channel: CHANNEL.to_owned(),
+        tab: Tab::Videos,
+    };
+    let feed = Request::Rss {
+        channel: CHANNEL.to_owned(),
+        feed: Feed::Uploads,
+    };
+    upstream.edit(&videos, "Recent & upcoming", "Translated recent");
+    upstream.edit(&videos, "Older two", "Translated two");
+    let pages = fixture.scan(&mut upstream).unwrap();
+    assert!(pages.iter().all(|page| page.updated == 0));
+    assert_eq!(
+        fixture.item("vid-recent1").record.title,
+        "Recent & upcoming"
+    );
+    assert_eq!(fixture.item("vid-older2").record.title, "Older two");
+
+    upstream.edit(&feed, "Recent &amp; upcoming", "Renamed recent");
+    fixture.scan(&mut upstream).unwrap();
+    assert_eq!(fixture.item("vid-recent1").record.title, "Renamed recent");
+    let files = fixture.files();
+    let pages = fixture.scan(&mut upstream).unwrap();
+    assert!(pages.iter().all(|page| page.created + page.updated == 0));
+    assert_eq!(fixture.files(), files);
+}
+
+#[test]
+fn a_tab_titles_a_new_item_and_the_feed_corrects_it() {
+    let mut fixture = Fixture::new();
+    let mut upstream = Replay::upstream();
+    let feed = Request::Rss {
+        channel: CHANNEL.to_owned(),
+        feed: Feed::Uploads,
+    };
+    let videos = Request::BrowseFirst {
+        channel: CHANNEL.to_owned(),
+        tab: Tab::Videos,
+    };
+    let body = upstream.responses.remove(&feed).unwrap();
+    upstream.edit(&videos, "Recent & upcoming", "Translated recent");
+    fixture.scan(&mut upstream).unwrap();
+    assert_eq!(
+        fixture.item("vid-recent1").record.title,
+        "Translated recent"
+    );
+
+    upstream.responses.insert(feed, body);
+    fixture.scan(&mut upstream).unwrap();
+    assert_eq!(
+        fixture.item("vid-recent1").record.title,
+        "Recent & upcoming"
+    );
+}
+
+#[test]
+fn a_new_thumbnail_keeps_the_previous_record_as_history() {
     let mut fixture = Fixture::new();
     fixture.scan(&mut Replay::upstream()).unwrap();
     let id = fixture.id("vid-older2");
@@ -323,7 +386,6 @@ fn a_rename_and_a_new_thumbnail_keep_the_previous_record_as_history() {
         channel: CHANNEL.to_owned(),
         tab: Tab::Videos,
     };
-    upstream.edit(&videos, "Older two", "Renamed two");
     upstream.edit(
         &videos,
         "vid-older2/hq720.jpg",
@@ -333,7 +395,6 @@ fn a_rename_and_a_new_thumbnail_keep_the_previous_record_as_history() {
 
     let item = &fixture.item("vid-older2").record;
     assert_eq!(item.id(), id);
-    assert_eq!(item.title, "Renamed two");
     assert_eq!(
         item.thumbnails,
         [
@@ -690,6 +751,7 @@ fn an_empty_page_ends_a_playlist_only_after_a_short_first_page_or_at_its_count()
                 Observation {
                     video: SourceId::youtube("video"),
                     title: String::new(),
+                    original_title: false,
                     description: None,
                     published: None,
                     duration: None,

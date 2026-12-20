@@ -1379,3 +1379,15 @@ fn temporary_audio_never_adds_a_version_or_sidecar() {
     assert!(!file.exists());
     assert_eq!(fixture.record(), before);
 }
+
+#[test]
+fn a_save_titles_the_item_from_info_json_unless_that_title_is_blank() {
+    let titled = |info: serde_json::Value| {
+        let mut item = Item::new("Listed title", Some(SourceId::youtube("aaaaaaaaaaa")));
+        apply(&metadata::info_json(info.to_string().as_bytes()), &mut item);
+        item.title
+    };
+    assert_eq!(titled(json!({"title": "Original title"})), "Original title");
+    assert_eq!(titled(json!({"title": "  "})), "Listed title");
+    assert_eq!(titled(json!({})), "Listed title");
+}
