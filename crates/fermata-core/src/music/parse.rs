@@ -19,6 +19,9 @@ pub struct Entry {
     pub end: Option<u32>,
     pub body: String,
     pub talk: Option<Talk>,
+    pub(super) song_header: Option<usize>,
+    pub(super) after_blank: bool,
+    pub(super) performance: bool,
 }
 
 /// Why an entry is not a song.
@@ -28,6 +31,8 @@ pub enum Talk {
     Marker,
     /// A non-song word. A unique title and artist match overrides it.
     Word,
+    /// A numbered MC or opening label. Counts toward the size of a possible talk list.
+    Label,
     /// Inside a talk section. A unique title and artist match overrides it.
     Section,
 }
@@ -61,6 +66,7 @@ enum Section {
 
 /// Parse one source. Stamps are removed by their UTF-16 spans first, except talk markers.
 pub fn parse(text: &str, stamps: &[Stamp], kind: SourceKind) -> Vec<Entry> {
+    let raw: Vec<_> = text.split('\n').collect();
     let text = strip_stamps(text, stamps);
     let mut lines: Vec<Line> = text
         .split('\n')
@@ -126,6 +132,9 @@ pub fn parse(text: &str, stamps: &[Stamp], kind: SourceKind) -> Vec<Entry> {
             end,
             body: clean(&residue),
             talk: None,
+            song_header: None,
+            after_blank: false,
+            performance: false,
         };
         if line.kind == Kind::TimeOnly {
             let body = if backward { previous(i) } else { forward(i) };
@@ -155,6 +164,9 @@ pub fn parse(text: &str, stamps: &[Stamp], kind: SourceKind) -> Vec<Entry> {
                     end: None,
                     body: body.clone(),
                     talk: None,
+                    song_header: None,
+                    after_blank: false,
+                    performance: false,
                 });
             }
         }
@@ -172,6 +184,8 @@ pub fn parse(text: &str, stamps: &[Stamp], kind: SourceKind) -> Vec<Entry> {
     }
 
     let mut section = Section::Song;
+    let mut song_header = None;
+    let mut after_blank = false;
     let mut entries = entries.into_iter().peekable();
     let mut out = Vec::new();
     for (i, line) in lines.iter().enumerate() {
@@ -180,9 +194,26 @@ pub fn parse(text: &str, stamps: &[Stamp], kind: SourceKind) -> Vec<Entry> {
             && let Some(next) = header(&line.chars)
         {
             section = next;
+            song_header = (next == Section::Song).then_some(i + 1);
+            after_blank = false;
         }
+        after_blank |= raw[i].trim().is_empty();
         while let Some(mut entry) = entries.next_if(|e| e.line == i + 1) {
-            entry.talk = talk(&entry.body).or((section == Section::Talk).then_some(Talk::Section));
+            // Classify new labels after pairing, so a label above its time cannot
+            // change which side of the times the entire list reads its titles from.
+            entry.talk = talk(&entry.body)
+                .or_else(|| words::talk_label(&entry.body).then_some(Talk::Label))
+                .or((section == Section::Talk).then_some(Talk::Section));
+            entry.song_header = song_header;
+            entry.after_blank = after_blank;
+            after_blank = false;
+            if song_header.is_some() {
+                // Cleanup strips singing emoji and ordinals from either line.
+                entry.performance = words::performance(raw[i])
+                    || entry
+                        .body_line
+                        .is_some_and(|n| words::performance(raw[n - 1]));
+            }
             out.push(entry);
         }
     }

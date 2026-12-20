@@ -303,7 +303,13 @@ impl Written {
 
 /// Match one body against all layers.
 pub fn match_body(body: &str, catalog: &dyn Catalog) -> rusqlite::Result<Match> {
-    let interpretations = interpretations(body);
+    match_readings(&interpretations(body), catalog)
+}
+
+pub(super) fn match_readings(
+    interpretations: &[Interpretation],
+    catalog: &dyn Catalog,
+) -> rusqlite::Result<Match> {
     let mut candidates = Vec::new();
     for (n, interpretation) in interpretations.iter().enumerate() {
         let Some(artist) = &interpretation.artist else {

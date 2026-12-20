@@ -1,8 +1,77 @@
 //! Parsing and matching vocabulary. Non-song words stay conservative: when unsure, keep the song.
-//! Word lists compare by `super::key`.
+//! The shared word lists below compare by `super::key`.
 
 use std::collections::HashSet;
 use std::sync::LazyLock;
+
+use icu_normalizer::ComposingNormalizerBorrowed;
+
+/// Keep punctuation inside these labels, including the bilingual opening's slash.
+pub(super) fn talk_label(body: &str) -> bool {
+    let mut label = ComposingNormalizerBorrowed::new_nfkc()
+        .normalize(body)
+        .to_ascii_lowercase();
+    label.retain(|c| !c.is_whitespace());
+    let label = label.trim_end_matches(':');
+    matches!(
+        label,
+        "配信開始/streamstart"
+            | "声入り"
+            | "枠start"
+            | "opstart"
+            | "画面入り&声入り"
+            | "音声開始"
+            | "開幕"
+    ) || label
+        .strip_prefix("mc")
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Protect individual performances inside an otherwise unlabelled talk list.
+pub(super) fn performance(line: &str) -> bool {
+    let mut line = ComposingNormalizerBorrowed::new_nfkc()
+        .normalize(line)
+        .to_ascii_lowercase();
+    if [
+        "🎶",
+        "🎤",
+        "🎵",
+        "アカペラ",
+        "あかぺら",
+        "替え歌",
+        "一節",
+        "歌唱",
+        "弾き語り",
+        "曲目",
+        "サビ",
+        "リテイク",
+        "歌い直し",
+    ]
+    .iter()
+    .any(|cue| line.contains(cue))
+    {
+        return true;
+    }
+    let boundary = |c: char| !c.is_alphanumeric();
+    if line
+        .split(boundary)
+        .any(|word| matches!(word, "chorus" | "retake"))
+        || ["take", "retake"].iter().any(|cue| {
+            line.match_indices(cue).any(|(at, _)| {
+                !line[..at].ends_with(char::is_alphanumeric)
+                    && line[at + cue.len()..]
+                        .trim_start()
+                        .starts_with(|c: char| c.is_ascii_digit())
+            })
+        })
+    {
+        return true;
+    }
+    line.retain(|c| !c.is_whitespace());
+    ["acapella", "acappella", "acapela", "acappela"]
+        .iter()
+        .any(|cue| line.contains(cue))
+}
 
 /// Whole bodies that are never songs, compared after removing outer arrows and bracketed parts.
 pub const NON_SONGS: &[&str] = &[

@@ -258,6 +258,23 @@ fn korean_and_english_words() {
 }
 
 #[test]
+fn numbered_mc_and_opening_labels_match_only_the_whole_normalized_body() {
+    assert_eq!(
+        songs(
+            "0:00 MC1\n1:00 MC 2\n2:00 MC①\n3:00 ｍｃ１０：\n4:00 配信開始\n\
+             5:00 配信開始 ／ Stream Start\n6:00 声入り\n7:00 枠 START\n8:00 OP Start\n\
+             9:00 画面入り ＆ 声入り\n10:00 音声開始\n11:00 開幕\n\
+             12:00 MC1 Song\n13:00 開幕の歌\n14:00 MC-2\n15:00 声入り (live)"
+        ),
+        vec!["MC1 Song", "開幕の歌", "MC-2", "声入り (live)"]
+    );
+    let entries = parsed("MC1\n0:00\nFirst / Band\n1:00\nSecond / Band\n2:00");
+    assert_eq!(entries[0].talk, Some(Talk::Label));
+    assert_eq!(entries[1].body, "First / Band");
+    assert_eq!(entries[2].body, "Second / Band");
+}
+
+#[test]
 fn encores() {
     let entries =
         parsed("雑談\n0:00 Topic\n【アンコール】\n50:00 Encore Song / Artist\n55:00 アンコール");
