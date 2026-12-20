@@ -268,6 +268,22 @@ impl Detection {
             .min_by_key(|&(_, manual, queued)| (!manual, queued))
     }
 
+    /// Drops waiting automatic jobs of a version that is no longer its item's representative, as
+    /// when a VOD replaced the post-live replay. Detection is then due on the new one.
+    fn prune(&self, library: &Library) {
+        let archive = lock(&library.archive);
+        let representative = |item| {
+            let entry = archive.catalog().items.get(&item);
+            entry.and_then(|entry| entry.record.representative().map(|version| version.id))
+        };
+        lock(&self.jobs).retain(|j| match (&j.input, &j.status.stage) {
+            (AudioInput::Local(version), SingingStage::Queued) if !j.manual => {
+                representative(j.status.item) == Some(*version)
+            }
+            _ => true,
+        });
+    }
+
     /// Items whose waiting job the lane may not start now, as their promotion holds them.
     fn held(&self, library: &Library) -> HashSet<ItemId> {
         let waiting: Vec<(ItemId, bool)> = (lock(&self.jobs).iter())
@@ -446,6 +462,7 @@ impl Worker {
             // Claiming marks an input attempted, so only one automatic detection waits.
             let scanning = scan.is_none_or(|at: Instant| at.elapsed() >= Duration::from_secs(10));
             // A promotion that saves or applies a plan holds its item's jobs, not the others.
+            jobs.prune(&self.library);
             let held = jobs.held(&self.library);
             if scanning && jobs.first(&held).is_none() {
                 scan = Some(Instant::now());

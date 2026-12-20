@@ -437,6 +437,20 @@ fn detection_starts_on_the_post_live_replay_and_runs_again_on_the_vod() {
                 .unwrap()
         );
     }
+    // An automatic run queued on the replay that the VOD replaces before it starts is dropped.
+    lock(&library.detection.jobs).push_back(Job {
+        manual: false,
+        queued: 1,
+        input: AudioInput::Local(replay),
+        cancel: Cancel::default(),
+        status: SingingJob {
+            item: id,
+            version: Some(replay),
+            title: item.title.clone(),
+            duration: None,
+            stage: SingingStage::Queued,
+        },
+    });
     let vod = add(Origin::Vod);
     {
         let archive = lock(&library.archive);
@@ -444,6 +458,8 @@ fn detection_starts_on_the_post_live_replay_and_runs_again_on_the_vod() {
         assert!(!lock(&library.workspace).analysis_ready(record).unwrap());
     }
     cover(vod, replay, Live::Settled);
+    library.detection.prune(&library);
+    assert!(lock(&library.detection.jobs).is_empty());
     // Detection runs again on the VOD, once.
     assert_eq!(automatic(&library), Some((id, AudioInput::Local(vod))));
 }
