@@ -73,20 +73,18 @@ pub fn remote_version(item: &Item) -> Option<&Version> {
 
 /// Seconds on the item's clock at `seconds` into a version `clock` places.
 fn to_item(clock: Clock, seconds: f64, end: bool) -> Option<f64> {
-    match clock {
-        Clock::Mapped(map) if end => (map.iter().filter(|span| !span.estimated))
-            .find(|span| span.at < seconds && seconds <= span.at + span.length)
-            .map(|span| span.broadcast + seconds - span.at),
-        clock => clock.to_item(seconds),
+    if end {
+        clock.end_to_item(seconds)
+    } else {
+        clock.to_item(seconds)
     }
 }
 
 /// Seconds into a version `clock` places at `seconds` on the item's clock.
 fn to_version(clock: Clock, seconds: f64, end: bool) -> Option<f64> {
-    match clock {
-        Clock::Mapped(map) if end => (map.iter().filter(|span| !span.estimated))
-            .find(|span| span.broadcast < seconds && seconds <= span.broadcast + span.length)
-            .map(|span| span.at + seconds - span.broadcast),
-        clock => clock.to_version(seconds),
+    if end {
+        clock.end_to_version(seconds)
+    } else {
+        clock.to_version(seconds)
     }
 }

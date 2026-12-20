@@ -16,6 +16,9 @@
 //! channels/<folder>/items/<folder>/history/setlist/000001.json
 //! channels/<folder>/items/<folder>/user.json
 //! channels/<folder>/items/<folder>/history/user/000001.json
+//! channels/<folder>/items/<folder>/transcript-generated.json
+//! channels/<folder>/items/<folder>/transcript.json
+//! channels/<folder>/items/<folder>/history/transcript/000001.json
 //! channels/<folder>/posts/<post-id>/post.json
 //! channels/<folder>/posts/<post-id>/history/000001.json
 //! playlists/<folder>/playlist.json
@@ -38,6 +41,7 @@ mod scan;
 mod staging;
 #[cfg(test)]
 mod tests;
+mod transcript;
 mod trash;
 mod user;
 
@@ -54,6 +58,7 @@ use crate::index::{self, Workspace};
 
 pub use playlist::Playlist;
 pub use post::{Post, image_name};
+pub use record::TranscriptSegmentId;
 pub use record::{
     ArchiveId, Attachment, AttachmentKind, Channel, ChannelId, ChatMode, ChatSource, ChatView,
     ClipId, Clock, CollectionId, DefectKind, Download, Gap, ImportedFile, Item, ItemId, Live,
@@ -65,6 +70,10 @@ pub(crate) use record::{Record, upgrade_item};
 pub use scan::{Catalog, ChannelEntry, ItemEntry, PlaylistEntry, PostEntry, Problem, ProblemKind};
 use staging::{Hold, Holds, STAGING};
 pub use staging::{Leftover, LeftoverKind};
+pub use transcript::{
+    EditSegment, GeneratedTranscript, Segment, SpeechModel, Transcript, TranscriptEdits,
+    TranscriptSource, TranscriptSpan,
+};
 pub use trash::{TRASH_KEPT, TrashEntry, TrashOrigin};
 pub use user::{Clip, Collection, JOINED_EDITS, UserWork};
 
@@ -292,18 +301,20 @@ impl Archive {
         let Some(id) = workspace.indexed_archive()? else {
             return Ok(None);
         };
+        let mut catalog = Catalog::indexed(
+            workspace.channels()?,
+            workspace.items()?,
+            workspace.post_map()?,
+            workspace.playlists()?,
+            workspace.user_work()?,
+            workspace.collections()?,
+            workspace.music()?,
+        );
+        catalog.transcripts = workspace.transcript_stamps()?;
         Ok(Some(Self {
             root: std::path::absolute(root.as_ref()).unwrap_or_else(|_| root.as_ref().to_owned()),
             id,
-            catalog: Catalog::indexed(
-                workspace.channels()?,
-                workspace.items()?,
-                workspace.post_map()?,
-                workspace.playlists()?,
-                workspace.user_work()?,
-                workspace.collections()?,
-                workspace.music()?,
-            ),
+            catalog,
             indexed: true,
             holds: Holds::default(),
             lock: None,
@@ -367,11 +378,17 @@ impl Archive {
         Ok(())
     }
 
-    /// Replaces the indexed rows with the current catalog. Does not read the Archive.
+    /// Replaces the indexed rows with the current catalog. Reads only the transcript records
+    /// whose cached rows are stale.
     pub fn reindex(&mut self, workspace: &mut Workspace) -> index::Result<()> {
-        let result = workspace.rebuild(self.id, &self.catalog);
+        let result = self.rebuild(workspace);
         self.indexed = result.is_ok();
         result
+    }
+
+    fn rebuild(&mut self, workspace: &mut Workspace) -> index::Result<()> {
+        workspace.rebuild(self.id, &self.catalog)?;
+        self.index_transcripts(workspace)
     }
 
     /// Saves a new channel. After an error, retry with the same `channel`.
@@ -839,7 +856,7 @@ impl Archive {
         let result = if self.indexed {
             save_row(workspace, self)
         } else {
-            workspace.rebuild(self.id, &self.catalog)
+            self.rebuild(workspace)
         };
         self.indexed = result.is_ok();
         match result {

@@ -1,0 +1,80 @@
+use serde_json::json;
+use uuid::Uuid;
+
+use super::*;
+use crate::archive::{ItemId, VersionId};
+
+fn new_id<T: std::str::FromStr<Err: std::fmt::Debug>>() -> T {
+    Uuid::new_v4().to_string().parse().unwrap()
+}
+
+/// An upload saved once and then again, the second copy starting 5 seconds in.
+fn redownloaded() -> (Item, VersionId) {
+    let first = new_id::<String>();
+    let later = new_id::<String>();
+    let item = serde_json::from_value(json!({
+        "format": 2,
+        "id": new_id::<ItemId>(),
+        "title": "Upload",
+        "versions": [
+            {
+                "id": first, "kind": "video", "origin": "download",
+                "map": [{ "at": 0.0, "broadcast": 0.0, "length": 600.0 }],
+            },
+            {
+                "id": later, "kind": "video", "origin": "download",
+                "map": [{ "at": 0.0, "broadcast": 5.0, "length": 100.0 }],
+            },
+        ],
+        "representative": first,
+    }))
+    .unwrap();
+    (item, later.parse().unwrap())
+}
+
+fn texts(lines: &[Line]) -> Vec<&str> {
+    lines.iter().map(|line| line.text.as_str()).collect()
+}
+
+#[test]
+fn an_edit_hides_what_it_covers_on_a_shared_clock_or_the_items() {
+    let (item, later) = redownloaded();
+    // Kept on the later copy's own seconds by a run that ended before a map placed it.
+    let generated = [
+        Segment::new(TranscriptSpan::new(10.0, 12.0, Some(later)), "copy"),
+        Segment::new(TranscriptSpan::new(30.0, 31.0, None), "clock"),
+    ];
+    let on_item = EditSegment::new(TranscriptSpan::new(15.0, 17.0, None), "fixed");
+    let lines = shown(&item, &generated, std::slice::from_ref(&on_item));
+    assert_eq!(texts(&lines), ["fixed", "clock"]);
+    assert_eq!(lines[0].kind, LineKind::Edited(on_item.id()));
+
+    // The middle, 16 on the item's clock, is where the edit ends.
+    let short = EditSegment::new(TranscriptSpan::new(15.0, 16.0, None), "short");
+    assert_eq!(
+        texts(&shown(&item, &generated, &[short])),
+        ["copy", "short", "clock"]
+    );
+
+    let hide = EditSegment::new(TranscriptSpan::new(10.5, 11.5, Some(later)), " ");
+    let lines = shown(&item, &generated, std::slice::from_ref(&hide));
+    assert_eq!(texts(&lines), ["clock"]);
+    assert_eq!(shown(&item, &generated, &[]).len(), 2);
+
+    let placed = Line::new(LineKind::Generated, generated[0].span(), "");
+    assert_eq!(placed.placed(&item, On::Item), Some((15.0, 17.0)));
+}
+
+#[test]
+fn captions_count_the_items_clock_where_nothing_was_downloaded() {
+    let item = crate::archive::Item::new("Online", None);
+    assert_eq!(caption_clock(&item), Timebase::Item);
+    let lines = captions(&item, [(3.0, 4.0, "b".into()), (1.0, 2.0, "a".into())]);
+    assert_eq!(texts(&lines), ["a", "b"]);
+    assert_eq!(lines[0].placed(&item, On::Item), Some((1.0, 2.0)));
+
+    let (item, _) = redownloaded();
+    assert_eq!(caption_clock(&item), Timebase::RemoteVod);
+    let lines = captions(&item, [(20.0, 21.0, "c".into())]);
+    assert_eq!(lines[0].placed(&item, On::Item), Some((25.0, 26.0)));
+}
