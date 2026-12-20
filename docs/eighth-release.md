@@ -12,7 +12,7 @@ Reserve `summary-generated.json` beside `item.json` against attachment names. Wr
 - **Source.** `source` is `{name, sha256, revision, edits}`. When `name` is `generated`, `sha256` covers the bytes of `transcript-generated.json` (null for the person's rows alone), `revision` is the integer revision of `transcript.json` (0 before the first edit) and `edits` the SHA-256 of the person's segments. Hash a compact UTF-8 JSON array of `[id, start_ms, end_ms, version, text]` in file order, with integer milliseconds, null for the item clock and `[]` without edits. Use the revision for provenance and both hashes for staleness so choosing another source alone changes nothing. For captions, `name` is the attachment file name and `sha256` covers its bytes. Omit `revision` and `edits` for captions.
 - **Run.** `model` is `{id, version, sha256}` from the signed manifest with the integer package version and assembled GGUF hash. `prompt` is the integer version of both prompts and schemas, initially 3. `decoding` is `{temperature, top_k, top_p, seed, context_tokens, segment_tokens, overview_tokens}` with actual settings, initially `0, 1, 1, 42, 8192, 1000, 1000` respectively. `runtime` is `{tag, device}` with the llama.cpp release tag and `vulkan` or `cpu` for the successful attempt.
 - **Talk.** `segments` is a nonempty array in time order. Each `{id, start, end, heading, sentences}` has its one-based array position as integer `id`, a short Korean heading and a nonempty array of `{text, evidence}`. Join the Korean sentences in order as one detailed paragraph. Segment bounds span the first start through the latest end of its input rows, including uncited rows. All ranges use item-clock seconds at millisecond precision, start inclusive and end exclusive, with `0 ≤ start < end`.
-- **Citation.** Each sentence has one `evidence` object `{version, start, end, rows}`. The named saved version played the entire range at generation. The range runs from the earliest start to the latest end of the nonempty consecutive rows, within the segment, at most 60 seconds including pauses.
+- **Citation.** Each sentence has one `evidence` object `{version, start, end, rows}`. The named saved version covered the entire range at generation. The range runs from the earliest start to the latest end of the nonempty consecutive rows, within the segment, at most 60 seconds including pauses.
 - **Rows.** `rows` holds the cited rows in order, each `{kind, id, start, end, text}` with the same clock and the exact original text. For `segment` and `cue`, `id` is the one-based position in that source's generated segments or parsed R7 cues before hiding or placement. For `edit` it is the person's segment UUID. Resolve these IDs only within the recorded source revision and hashes.
 - **Overview.** `overview` is an array of 2-4 Korean sentence strings. `topics` is a nonempty ordered array of `{label, segments}` with distinct Korean labels and a nonempty list of distinct segment IDs in timeline order. IDs are local to this result. All text must be nonblank. Keep no model row indexes, prompts, intermediate drafts, song rows or translations.
 - **Workspace only.** Keep settings, jobs, progress, model transfer state and disposable R6 analysis here. A copied Archive needs none of them to read the saved timeline and evidence.
@@ -27,9 +27,9 @@ Reserve `summary-generated.json` beside `item.json` against attachment names. Wr
 6. Keep the first repeated sentence when wording and evidence match. Flag near duplicates sharing a row at P53's Dice threshold of 0.5 over adjacent letter and digit pairs ignoring case, spaces and punctuation. Count them for review. Distinct sentences can cite the same rows, and a repeated phrase elsewhere can be a separate event.
 7. Before saving, recheck the input, named source content, song barriers, segment coverage and every citation against the current item. Discard changed input. On later reads check the recorded source for staleness and resolve each citation independently under **Summaries**. Keep saved segment bounds and topic targets even if R6 analysis disappears or the setlist changes. Never attach old prose to newly computed windows by ordinal.
 
-## Completed foundations
+## Delivery order
 
-P50-P55 describe the first implementation. P57 replaces P50's record shape. P58 supersedes P53's claim extraction and selection and updates P54 progress. P59 supersedes the P55 tabs. Keep the runtime, package, lane, publication safeguards and sound checks below.
+P50-P55 describe the first implementation. P57 replaces P50's record shape. P58 supersedes P53's claim extraction and selection and updates P54 progress. P59 replaces the P55 tabs and keeps citation playback. P60 and P61 ship together so the playlist never adds a fifth tab in a release. Keep the runtime, package, lane, publication safeguards and sound checks below.
 
 ## P50 · Summary records
 
@@ -92,10 +92,10 @@ Waits for P56. Owns `crates/fermata-core/src/archive/summary/`, `src/music/` and
 
 ## P58 · Two-pass summaries
 
-Waits for P57. Owns `crates/fermata-core/src/summaries/`, `src-tauri/src/language/`, `src-tauri/src/music/` and `src/downloads/`. Review with `thermos`.
+Waits for P57. Owns `crates/fermata-core/src/summaries/`, `src-tauri/src/language/`, `src-tauri/src/music/`, `src-tauri/src/diagnostics/` and `src/downloads/`. Review with `thermos`.
 
 - [ ] Replace the P53 prompts and validators. Test five short rows, exactly 60 seconds, 60.001 seconds, reversed and foreign indexes, duplicate wording, prompt injection, an invalid retry, a dense passage, multiple overview batches and token limits in both passes.
-- [ ] Report completed segments then overview progress. Keep P54 cancellation, rest between requests, retry, diagnostic privacy and automation gate. Exercise CPU, Vulkan and a full CPU restart after a GPU failure during pass 2. Compare citation structure and coverage across devices, allowing wording to vary.
+- [ ] Update summary IPC, generated bindings and Downloads together. Report completed segments then overview progress. Keep P54 cancellation, rest between requests, retry, diagnostic privacy and automation gate. Exercise CPU, Vulkan and a full CPU restart after a GPU failure during pass 2. Compare citation structure and coverage across devices, allowing wording to vary.
 
 ## P59 · One broadcast timeline
 
@@ -103,20 +103,20 @@ Waits for P58. Owns `src/player/player-screen.tsx`, `src/player/timeline/`, `src
 
 - [ ] Replace `세트리스트`, `스크립트` and `요약` with `타임라인`. Test following, filtering without skipping playback, seeking and editing a repeated song. Keep source selection, refresh, correction, restore, song menus and extraction from P38-P40. Check a timeline with no summary, no songs or no transcript.
 - [ ] Expand a talk row to the original Japanese rows. Keep [P48](seventh-release.md#p48--read-and-edit) generation, source choice, find and editing, including adding at the playhead and restoring the last hidden row. Keep rows outside summary ranges reachable. Test typing during a rerun and a stale edit.
-- [ ] Show `한눈에`, topics, headings and paragraphs. Open a sentence's saved evidence separately from editable rows. Test the second identical phrase, a missing excerpt, a stale result during a failed rerun and a changed setlist. Route global transcript hits and both Downloads result actions here. Keep `메모` mounted.
+- [ ] Show `한눈에`, topics, headings and paragraphs. Open a sentence's saved evidence separately from editable rows. Test the second identical phrase, a missing excerpt, a stale result during a failed rerun and a changed setlist. Reveal both rows of a split phrase from global search, even across windows. Open Downloads `결과 보기` on the generated rows for transcription and `한눈에` for summaries. Keep `메모` mounted.
 
 ## P60 · Watch playlist
 
-Waits for P59. Owns `src/player/`, `src/playlists/`, `src/organize/`, `src/channels/`, `src/library/` and `src/desktop/`. One fresh agent reviews.
+Waits for P59. Owns `src/player/`, `src/playlists/`, `src/organize/`, `src/channels/`, `src/library/`, `src/desktop/` and `crates/fermata-core/src/music/`. Review with `thermos`.
 
-- [ ] Carry the ordered context into Watch. Switch by occurrence, highlight the playing item and advance through eligible ranges under **Watch playlist**. Test a repeated video, a removed entry, unavailable media, a failed online start and no eligible entries on repeat.
+- [ ] Carry the ordered context into Watch, including two consecutive entries with the same player URL. Keep the occurrence in memory. Switch by occurrence, highlight the playing item and advance through eligible ranges under **Watch playlist**. Test a repeated video, a removed entry, unavailable media, a failed online start and no eligible entries on repeat.
 - [ ] Check all three filters, shuffle then restore, repeat one and all, a direct open, leaving Watch and relaunch. Keep `/listen` independent. Verify a late load or edit from one item cannot change the next.
 
 ## P61 · My records
 
-Waits for P60. Owns `src/organize/`, `src/player/clips/`, `src/player/player-screen.tsx`, `src/desktop/`, `src/channels/channels-app.tsx`, `src/ui/layout/`, `src-tauri/src/media/` and `crates/fermata-core/src/index/`. Review with `thermos`.
+Waits for P60. Owns `src/organize/`, `src/player/clips/`, `src/player/player-screen.tsx`, `src/desktop/`, `src/channels/channels-app.tsx`, `src/ui/layout/`, `src-tauri/src/media/`, `src-tauri/src/user/` and `crates/fermata-core/src/index/`. Review with `thermos`.
 
-- [ ] Add `내 기록` in the left sidebar. Check two identically titled items, a screenshot name collision, a version playing alone, a missing PNG, a clip after promotion, multiple note links and a note without a time. Reopen a copied Archive in a fresh Workspace.
+- [ ] Add `내 기록` in the left sidebar. Capture the clock and item with the frame before the asynchronous PNG save. Check two identically titled items, a screenshot name collision, a version playing alone, a missing PNG, a clip after promotion, multiple note links and a note without a time. Reopen a copied Archive in a fresh Workspace.
 - [ ] Move clip open, rename, export and confirmed deletion here before removing `클립`. Keep the player's mark and rename flow. Verify no action relies on the removed tab and at most four tabs remain.
 
 ## R8 acceptance
