@@ -1,22 +1,31 @@
 //! App-wide catalog. No Workspace, Archive or automation setting is needed.
-mod asset;
+use crate::asset;
 pub(crate) use asset::backoff;
+#[cfg(test)]
+use asset::{DAY, RETRY};
+use asset::{active, failed_download, sleep_until_retry};
 pub mod detection;
 pub mod lookup;
 mod model;
 mod package;
+#[cfg(test)]
+pub(crate) use package::stage_detector;
 pub mod setlists;
 pub mod songs;
 #[cfg(test)]
 mod tests;
 
 use std::fs;
-use std::io::{self, Read};
+#[cfg(test)]
+use std::io;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ed25519_dalek::VerifyingKey;
-use fermata_core::diagnostics::{Event, MusicAsset, MusicDownload};
+use fermata_core::diagnostics::MusicAsset;
+#[cfg(test)]
+use fermata_core::diagnostics::{Event, MusicDownload};
 use rusqlite::{Connection, OpenFlags};
 
 use asset::{Content, Result};
@@ -33,9 +42,11 @@ struct Manifest {
     expanded: Content,
 }
 
-const DAY: Duration = Duration::from_secs(86400);
-const RETRY: Duration = Duration::from_secs(60);
 const SCHEMA: u32 = 1;
+
+fn github() -> impl Fn(&str) -> Result<Box<dyn Read>> {
+    asset::github("music-v1", Duration::from_secs(2 * 60 * 60))
+}
 
 #[cfg_attr(test, expect(dead_code, reason = "only the app starts the worker"))]
 pub fn start(music: PathBuf) {
@@ -43,7 +54,7 @@ pub fn start(music: PathBuf) {
         .name("songdb".into())
         .spawn(move || {
             let folder = music.join("songdb");
-            let fetch = asset::github();
+            let fetch = github();
             let key = asset::pinned_key();
             loop {
                 let wait = check(&folder, &key, &fetch).unwrap_or_else(|error| {
@@ -58,57 +69,8 @@ pub fn start(music: PathBuf) {
         });
 }
 
-fn failed_download(
-    asset: MusicAsset,
-    folder: &Path,
-    installed: bool,
-    error: &(dyn std::error::Error + 'static),
-) -> Duration {
-    let wait = asset::retry_delay(folder, installed, error);
-    crate::diagnostics::emit(Event::MusicDownload(MusicDownload::Failed {
-        asset,
-        failure: failure_kind(error).into(),
-        wait_seconds: wait.as_secs_f64().ceil() as u64,
-    }));
-    wait
-}
-
-fn sleep_until_retry(wait: Duration, active: impl Fn() -> bool) {
-    // Recheck the wall clock after resume, even on systems whose timers pause.
-    let due = std::time::SystemTime::now() + wait;
-    while let Ok(left) = due.duration_since(std::time::SystemTime::now()) {
-        if !active() || left > wait {
-            break;
-        }
-        std::thread::park_timeout(left.min(RETRY));
-    }
-}
-
-// Errors may include a local path or a signed download URL. Log only the category.
-fn failure_kind(error: &(dyn std::error::Error + 'static)) -> &'static str {
-    if error.is::<ureq::Error>() || error.is::<asset::RateLimit>() {
-        "network"
-    } else if error.is::<ed25519_dalek::SignatureError>() {
-        "signature"
-    } else if error.is::<io::Error>() || error.is::<fs::TryLockError>() {
-        "io"
-    } else if error.is::<rusqlite::Error>() {
-        "sqlite"
-    } else {
-        "invalid_asset"
-    }
-}
-
 fn database(folder: &Path, version: i64) -> PathBuf {
     folder.join(format!("songdb-{version}.sqlite"))
-}
-
-fn active(folder: &Path) -> Result<Option<i64>> {
-    match fs::read_to_string(folder.join("active")) {
-        Ok(text) => Ok(text.trim().parse().ok()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.into()),
-    }
 }
 
 fn check(

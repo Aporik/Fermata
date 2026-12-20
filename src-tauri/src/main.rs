@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod account;
+mod asset;
 mod background;
 mod channels;
 mod chat;
@@ -13,6 +14,7 @@ mod media;
 mod music;
 mod promotion;
 mod rules;
+mod speech;
 mod tools;
 #[cfg(not(test))]
 mod tray;
@@ -43,6 +45,9 @@ fn main() {
             let home = workspace::Home::new(&app.path().app_local_data_dir()?);
             diagnostics::start(home.logs());
             music::start(home.music_folder());
+            app.manage(speech::Speech::start(
+                home.music_folder().with_file_name("speech"),
+            ));
             app.manage(Arc::new(music::setlists::SongDb::new(home.music_folder())));
             let yt_dlp = tools::YtDlp::start(home.yt_dlp_folder(), &tools::bundled_folder());
             diagnostics::emit(Event::App(App::Start {

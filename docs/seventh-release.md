@@ -31,9 +31,9 @@ Waits for the user's approval of the records. Owns `crates/fermata-core/src/arch
 
 Waits for nothing. Owns new `tools/speech/` and `src-tauri/src/speech/`. Run `interrogate` on sharing R6's download code and runtime first and `thermos` on the diff.
 
-- [ ] Build a signed `speech.json` and `speech-<model-version>.bin.zst` with the music key. List each member's size and SHA-256: `onnxruntime.dll`, the Haas encoder and decoder graphs, the tokenizer, a config with the timestamp lag and language, Haas's license and notices, and ONNX Runtime's license and notices. Refuse a runtime whose SHA-256 differs from the detector's pin.
-- [ ] Download under the roadmap's **Speech model** rule. Test the first request offline, interruption, a wrong signature, truncation, a bad hash, an incompatible schema, too little disk for staging and an update during a run.
-- [ ] Load the runtime once per process from whichever verified package comes first. A bad or missing package stops new transcription only.
+- [x] Build a signed `speech.json` and `speech-<model-version>.bin.zst` with the music key. List each member's size and SHA-256: `onnxruntime.dll`, the Haas encoder and decoder graphs, the tokenizer, a config with the timestamp lag and language, Haas's license and notices, and ONNX Runtime's license and notices. Refuse a runtime whose SHA-256 differs from the detector's pin.
+- [x] Download under the roadmap's **Speech model** rule. Test the first request offline, interruption, a wrong signature, truncation, a bad hash, an incompatible schema, too little disk for staging and an update during a run.
+- [x] Load the runtime once per process from whichever verified package comes first. A bad or missing package stops new transcription only.
 
 ## P45 · Recognition
 
