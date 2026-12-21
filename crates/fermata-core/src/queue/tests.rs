@@ -125,7 +125,7 @@ impl Queue {
             .unwrap();
             self.now = now.get();
             match next {
-                Next::Ran(_) | Next::Abandoned(_) => {}
+                Next::Ran(_) | Next::Recording { .. } | Next::Abandoned(_) => {}
                 Next::At(at) => self.now = at,
                 Next::Idle => break,
             }
@@ -281,6 +281,110 @@ fn not_ready_waits_for_the_scheduled_start_then_checks_hourly_for_7_days() {
     assert_eq!(*queue.ran.last().unwrap(), scheduled + hours(7 * 24));
     let job = queue.job(item(5));
     assert_eq!((job.state, job.attempts), (State::Ended, 0));
+}
+
+fn live() -> Outcome {
+    Outcome::Live {
+        detail: "live".into(),
+    }
+}
+
+#[test]
+fn a_save_that_finds_its_stream_live_joins_the_open_recording() {
+    let mut queue = Queue::new();
+    let record = enqueue(
+        &mut lock(&queue.workspace),
+        item(20),
+        Purpose::Record,
+        Quality::Audio,
+        Origin::User,
+        start(),
+    )
+    .unwrap();
+    crate::live::jobs::running(&mut lock(&queue.workspace), item(20)).unwrap();
+    queue.enqueue(item(20), Origin::User);
+    queue.run(queue.now, |_| live());
+
+    let open = open_jobs(&lock(&queue.workspace)).unwrap();
+    let kept: Vec<_> = (open.iter())
+        .map(|job| (job.id, job.purpose, job.state, job.quality))
+        .collect();
+    assert_eq!(
+        kept,
+        [(record.id, Purpose::Record, State::Running, Quality::Audio)]
+    );
+}
+
+#[test]
+fn only_a_save_by_hand_records_a_live_stream_again() {
+    let rule = Origin::Rule(RuleId(1));
+    for (origin, recorded, records) in [
+        (Origin::User, true, true),
+        (rule, true, false),
+        (rule, false, true),
+        // A batch keeps its saves.
+        (Origin::Batch(BatchId(1)), false, false),
+    ] {
+        let mut queue = Queue::new();
+        if recorded {
+            let workspace = &mut lock(&queue.workspace);
+            let ended = crate::live::jobs::Ending::Missed {
+                detail: "ended".into(),
+            };
+            enqueue(
+                workspace,
+                item(21),
+                Purpose::Record,
+                Quality::Best,
+                rule,
+                start(),
+            )
+            .unwrap();
+            crate::live::jobs::end(workspace, item(21), ended, start()).unwrap();
+            cancel(workspace, item(21), Purpose::Promote).unwrap();
+        }
+        queue.enqueue(item(21), origin);
+        queue.run(queue.now, |_| live());
+
+        let open = open_jobs(&lock(&queue.workspace)).unwrap();
+        let [job] = &open[..] else {
+            panic!("{origin:?}: {open:?}");
+        };
+        let expected = if records {
+            (Purpose::Record, 1 + u32::from(recorded), start(), None)
+        } else {
+            let failure = Some(Failure::NotReady);
+            (Purpose::Media, 1, start() + hours(1), failure)
+        };
+        assert_eq!(
+            (job.purpose, job.round, job.at.unwrap(), job.failure),
+            expected,
+            "{origin:?}"
+        );
+        assert_eq!((job.origin, job.attempts), (origin, 0));
+    }
+}
+
+#[test]
+fn a_cancel_that_arrives_as_a_save_finds_its_stream_live_ends_the_recording() {
+    let mut queue = Queue::new();
+    queue.enqueue(item(22), Origin::User);
+    let next = run_next(
+        &queue.workspace,
+        &queue.anonymous,
+        &queue.signed_in,
+        &queue.account,
+        &[],
+        start,
+        |job| Some((live(), job.context)),
+    );
+    let Next::Recording { save, record } = next.unwrap() else {
+        panic!("the save became no recording");
+    };
+    assert!(save.state.is_open(), "{save:?}");
+    // The app applies the cancel it noted to a save that ended open.
+    let found = cancel_save(&mut lock(&queue.workspace), save.item, save.purpose).unwrap();
+    assert_eq!(found, Some(record));
 }
 
 #[test]

@@ -26,7 +26,7 @@ use crate::index::{self, Workspace};
 use crate::rules::{BatchId, RuleId};
 use crate::youtube::Backoff;
 use crate::youtube::catalog::Broadcast;
-use crate::youtube::download::{FailureReason, Quality};
+use crate::youtube::download::{self, DownloadError, FailureReason, Quality};
 
 const UNAVAILABLE: [SignedDuration; 3] = [
     SignedDuration::from_hours(1),
@@ -278,6 +278,11 @@ pub enum Outcome {
         reason: FailureReason,
         detail: String,
     },
+    /// The item is a stream that is live now. A media save becomes a recording at once, unless a
+    /// batch owns it. Any other job waits as not ready.
+    Live {
+        detail: String,
+    },
     /// YouTube limited the signed-in context, which already backs off until `until`. Spends no
     /// attempt, waits for that backoff, and leaves the anonymous context's backoff alone.
     SignedInLimited {
@@ -285,6 +290,24 @@ pub enum Outcome {
         reason: FailureReason,
         detail: String,
     },
+}
+
+impl From<&DownloadError> for Outcome {
+    fn from(error: &DownloadError) -> Self {
+        let (reason, detail) = (error.reason(), error.to_string());
+        match error {
+            DownloadError::HeldBack(until) => Self::SignedInLimited {
+                until: *until,
+                reason,
+                detail,
+            },
+            DownloadError::YtDlp {
+                failure: download::Failure::Live,
+                ..
+            } => Self::Live { detail },
+            _ => Self::Failed { reason, detail },
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -578,9 +601,28 @@ pub fn record_instead(workspace: &mut Workspace, job: &Job, now: Timestamp) -> R
     if workspace.job(job.item, Purpose::Record)?.is_some() {
         return Ok(None);
     }
+    record_live(workspace, job, now)
+}
+
+/// Turns `job`, a media save, into a recording with the same quality and origin, due now, or
+/// drops it for the item's open recording. As in [`enqueue`], only a save by hand records an item
+/// again whose recording ended. Otherwise returns `None` and keeps `job`.
+fn record_live(workspace: &mut Workspace, job: &Job, now: Timestamp) -> Result<Option<Job>> {
+    let record = match workspace.job(job.item, Purpose::Record)? {
+        Some(record) if record.state.is_open() => record,
+        _ => enqueue(
+            workspace,
+            job.item,
+            Purpose::Record,
+            job.quality,
+            job.origin,
+            now,
+        )?,
+    };
+    if !record.state.is_open() {
+        return Ok(None);
+    }
     workspace.delete_job(job.id)?;
-    let mut record = fresh(job.item, Purpose::Record, job.quality, job.origin, now);
-    workspace.put_job(&mut record)?;
     Ok(Some(record))
 }
 
@@ -638,6 +680,9 @@ pub fn open_jobs(workspace: &Workspace) -> Result<Vec<Job>> {
 pub enum Next {
     /// A job ran and ended in this state. Call again at once.
     Ran(Job),
+    /// The media save `save` found its stream live, so the open recording job `record` replaced
+    /// it in the Workspace. Call again at once.
+    Recording { save: Job, record: Job },
     /// `work` gave up on the job, which stays running until [`recover`].
     Abandoned(Job),
     /// Nothing is due before this time.
@@ -746,7 +791,18 @@ fn run(
         },
         None => None,
     };
+    let records = matches!(outcome, Outcome::Live { .. })
+        && job.purpose == Purpose::Media
+        && !matches!(job.origin, Origin::Batch(_));
     let mut job = finish(job, outcome, context, account, scheduled, now);
+    if records
+        && let Some(record) = workspace.atomically(|workspace| record_live(workspace, &job, now))?
+    {
+        // The wait for another attempt that `finish` set never happens.
+        job.state = State::Waiting;
+        job.at = None;
+        return Ok(Next::Recording { save: job, record });
+    }
     workspace.put_job(&mut job)?;
     Ok(Next::Ran(job))
 }
@@ -765,6 +821,7 @@ fn finish(
     job.context = context;
     let outcome_reason = match &outcome {
         Outcome::Failed { reason, .. } | Outcome::SignedInLimited { reason, .. } => Some(*reason),
+        Outcome::Live { .. } => Some(FailureReason::NotReady),
         Outcome::Done | Outcome::Cancelled | Outcome::Interrupted => None,
     };
     let (failure, detail) = match outcome {
@@ -786,6 +843,7 @@ fn finish(
             return job;
         }
         Outcome::Failed { reason, detail } => (Failure::from(reason), detail),
+        Outcome::Live { detail } => (Failure::NotReady, detail),
         Outcome::SignedInLimited {
             until,
             reason,

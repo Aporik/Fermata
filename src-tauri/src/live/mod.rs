@@ -127,6 +127,14 @@ impl Recorder {
         });
     }
 
+    /// Makes the supervisor probe the item's stream again at once, since a save just found it
+    /// live, unless its Live tab lists a later start.
+    pub(crate) fn airs(&self, item: ItemId) {
+        self.change(|state| {
+            state.watches.remove(&item);
+        });
+    }
+
     /// Makes the supervisor look again, as after a new job.
     pub fn wake(&self) {
         self.change(|_| {});
