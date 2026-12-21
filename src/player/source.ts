@@ -32,6 +32,8 @@ export interface PlayerSource {
   summary(item: ItemId): Promise<SummaryView>;
   /** Opens the item's representative version in the default player. */
   open(item: ItemId): Promise<void>;
+  /** Opens a web address in the browser. */
+  openLink(url: string): Promise<void>;
   /** Keeps where playback of the item is, in its clock. */
   savePosition(item: ItemId, seconds: number): Promise<void>;
   /** The factor that turns a loud version down. Measured on the first ask, which takes a while. */

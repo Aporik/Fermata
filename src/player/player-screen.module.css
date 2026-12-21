@@ -67,6 +67,15 @@
   font-weight: 600;
 }
 
+.quality {
+  padding-inline: 6px;
+  border-radius: var(--radius-md);
+  font-size: var(--text-xs);
+  line-height: 19px;
+  color: var(--fg-2);
+  background: var(--active);
+}
+
 .text {
   white-space: pre-line;
   overflow-wrap: anywhere;

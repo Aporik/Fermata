@@ -120,6 +120,8 @@ export function Player(props: {
   steps?: { previous: Step; next: Step };
   /** The videos beside this one in the list that Watch plays. */
   videos?: { previous?: () => void; next?: () => void };
+  /** Whether playback goes on through a channel's or a search's list, which a button switches. */
+  autoplay?: { on: boolean; toggle: () => void };
   /** Playback reached the end of the media or of `range`. */
   onEnded?: () => void;
   /** The range's end is a guess, which the time says. */
@@ -781,6 +783,17 @@ export function Player(props: {
               </p>
             </Show>
             <div class={[styles.group, styles.end]}>
+              <Show when={props.autoplay}>
+                {(autoplay) => (
+                  <IconButton
+                    icon="autoplay"
+                    label={`자동 재생 ${autoplay().on ? "끄기" : "켜기"}`}
+                    shape="player"
+                    aria-pressed={autoplay().on ? "true" : "false"}
+                    onClick={() => autoplay().toggle()}
+                  />
+                )}
+              </Show>
               <Show when={props.media?.kind !== "online" && props.onScreenshot}>
                 {(save) => (
                   <IconButton

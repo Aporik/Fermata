@@ -21,12 +21,12 @@ export function UnseenBroadcast(props: { onBrowse: () => void }) {
   );
 }
 
-/** Nothing in the list has a range its filter plays. */
-export function NoRanges() {
+/** Neither the video nor another in its list has a range the filter plays. */
+export function NoRanges(props: { list: boolean }) {
   return (
     <WatchPlaceholder>
       <Empty icon="playlist" title="재생할 구간이 없어요">
-        재생목록에서 다른 구간이나 영상을 골라 보세요.
+        {props.list ? "다른 구간이나 영상을 골라 보세요." : "다른 구간을 골라 보세요."}
       </Empty>
     </WatchPlaceholder>
   );

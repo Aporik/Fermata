@@ -1,7 +1,8 @@
 import type { DownloadsSource } from "../downloads/source";
 import { DetectionSwitch } from "../downloads/singing";
 import { GenerationSwitch } from "../downloads/transcripts";
-import { Match, Show, Switch, createSignal } from "solid-js";
+import { autoplay, setAutoplay } from "../player/playlist/autoplay";
+import { Match, Show, Switch as Cases, createSignal } from "solid-js";
 import type { UpdateFailure, YtDlpChannel, YtDlpCheck } from "../desktop/bindings";
 import type { LiveSource } from "../live/source";
 import { Alert } from "../ui/components/alert";
@@ -9,6 +10,7 @@ import { Button } from "../ui/components/button";
 import { PageTitle, SectionHead } from "../ui/components/heading";
 import { Segmented } from "../ui/components/segmented";
 import { StatusChip } from "../ui/components/status";
+import { Switch } from "../ui/components/switch";
 import { Page, Panel } from "../ui/layout/panel";
 import { ModelsSection } from "./models";
 import { TrashSection } from "./trash-section";
@@ -66,6 +68,11 @@ export function SettingsScreen(props: {
     <Panel>
       <Page>
         <PageTitle>설정</PageTitle>
+        <section class={styles.section}>
+          <div class={styles.switches}>
+            <Switch label="채널·검색 목록 자동 재생" checked={autoplay()} onChange={setAutoplay} />
+          </div>
+        </section>
         <section class={styles.section}>
           <div class={styles.switches}>
             <DetectionSwitch source={props.downloads} />
@@ -175,7 +182,7 @@ export function SettingsScreen(props: {
                 <Show when={updates()}>
                   <dt>마지막 확인</dt>
                   <dd>
-                    <Switch fallback={<span class={styles.meta}>아직 확인하지 않았어요</span>}>
+                    <Cases fallback={<span class={styles.meta}>아직 확인하지 않았어요</span>}>
                       <Match when={status().checking}>
                         <StatusChip status="collecting" label="확인하는 중" />
                       </Match>
@@ -192,7 +199,7 @@ export function SettingsScreen(props: {
                           </>
                         )}
                       </Match>
-                    </Switch>
+                    </Cases>
                   </dd>
                 </Show>
               </dl>
