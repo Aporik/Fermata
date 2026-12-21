@@ -3,8 +3,9 @@
 //! Settings, subscriptions, scan completion, discoveries, broadcast times, watched sources, jobs,
 //! promotions, setlist checks, rules, batches, resume positions, loudness, screenshot links, audio
 //! analyses, and derived song lines survive index rebuilds. Cached transcript segments and caption
-//! cues survive while their stamps do. Channels, items, user
-//! work, collections, music, posts, and playlists are copies of Archive records that a rebuild replaces.
+//! cues survive while their stamps do. Saved translations stay until newer ones replace them.
+//! Channels, items, user work, collections, music, posts, and playlists are copies of Archive
+//! records that a rebuild replaces.
 
 mod detection;
 pub use detection::{AudioInput, AudioResult, AudioResults};
@@ -27,6 +28,7 @@ pub use summary_jobs::SummaryRequest;
 mod transcription;
 pub use transcription::TranscriptRequest;
 mod transcripts;
+mod translations;
 
 use jiff::Timestamp;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -44,7 +46,7 @@ use crate::archive::{
     Provider, RecordError, SourceId, UserWork,
 };
 
-const SCHEMA_VERSION: i64 = 22;
+const SCHEMA_VERSION: i64 = 23;
 /// Added by schema 10.
 const PLAYBACK: &str = "
     CREATE TABLE positions (item TEXT PRIMARY KEY, seconds REAL NOT NULL) STRICT;
@@ -208,6 +210,9 @@ impl Workspace {
         }
         if version < 22 {
             tx.execute_batch(screenshots::SCHEMA)?;
+        }
+        if version < 23 {
+            tx.execute_batch(translations::SCHEMA)?;
         }
         if version != SCHEMA_VERSION {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;

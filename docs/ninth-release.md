@@ -33,11 +33,11 @@ The original is always there first. Korean arrives without a spinner, badge or t
 
 ## What stays as it is
 
-Apply in this order. In the sample, 9,521 of 20,603 messages (46%) needed translation, and only 5,610 of those were distinct.
+Apply in this order. In the sample, 9,427 of 20,603 messages (46%) needed translation, and only 5,342 texts among them were distinct.
 
 - **Around the text.** Never translate author names, badges, amounts, membership headlines or `@` mentions. Translate the message in a Super Chat, since it is the longest and most deliberate text in chat.
-- **Emoji.** Never send a channel's own emoji. Detach emoji at either end and put them back in order. Split the text at one inside it and translate each side. Only 3 of 9,521 messages need that.
-- **Laughter.** Turn a line of only `w`, `ｗ` and `草` into `ㅋㅋㅋ`. Turn the same characters at the end of a line into 2-5 `ㅋ` before the model sees the rest, except a `草` that follows another kanji, as in `薬草`. The model read `草` as grass.
+- **Emoji.** Never send a channel's own emoji or a standard one. Detach emoji at either end and put them back in order. Split the text at one inside it and translate each side. Only 10 of 9,427 messages need that. Symbols that show as text, such as `♪` and `☆`, are part of titles and stay in the text.
+- **Laughter.** Turn a line of only `w`, `ｗ` and `草` into `ㅋㅋㅋ`. Turn the same characters at the end of a line into 2-5 `ㅋ` before the model sees the rest, except a `草` that follows another kanji, as in `薬草`. A caption row that ends this way ends its sentence. The model read `草` as grass.
 - **Not Japanese.** Leave other chat without a kana letter or a kanji, which covers Korean, Latin, numbers, URLs, kaomoji and `888`. Prolonged sound and voicing marks are not kana letters. Leave a caption row with Hangul and translate any other row that has letters, since the spoken language can be English.
 - **Repeats.** Normalize with NFKC, turn line breaks into spaces and trim, then translate each distinct text once. Do not collapse stretched letters. That would save only 3% more.
 
@@ -45,12 +45,12 @@ Apply in this order. In the sample, 9,521 of 20,603 messages (46%) needed transl
 
 The study below found that context lines, the usual remedy, make this model worse. Of 300 chat lines sent with the 3 lines before them, 24 (8%) came back with extra lines copied or invented. Without context, none did. Use these instead.
 
-- **Whole sentences.** 266 of 690 transcript rows ended mid-sentence. Join a row that does not end in `。！？!?` with the next one when that starts within 1.5 seconds, up to 80 characters and 12 seconds. In a track where fewer than 1 in 10 rows end that way, as in automatic captions, stop at 40 characters or 6 seconds, so Korean neither covers the picture nor runs ahead of the voice. Never join overlapping cues or across a cut or a skipped song. This is the only context a caption gets. Chat gets none.
-- **Prompt.** Use the publisher's style template in English through its chat template, without a system prompt. Ask for casual `반말` in chat and friendly `해요체` in captions. Tokenize source text without special tokens, or escape the model's `<｜hy_` markers.
+- **Whole sentences.** 266 of 690 transcript rows ended mid-sentence. Join a row that does not end in `。！？!?` with the next one when that starts within 1.5 seconds, up to 80 characters and 12 seconds. In a track where fewer than 1 in 10 rows end that way, stop at 40 characters or 6 seconds, so Korean neither covers the picture nor runs ahead of the voice. Automatic captions can go either way. In the sample 276 of their 922 rows ended a sentence. Never join overlapping cues or across a cut or a skipped song. This is the only context a caption gets. Chat gets none.
+- **Prompt.** Use the publisher's style template in English through its chat template, without a system prompt. Ask for casual `반말` in chat and friendly `해요체` in captions. Put a space into anything in the source text that either model would read as a special token.
 - **Decoding.** Greedy with temperature 0, so the same text gives the same Korean on one device. The publisher recommends sampling at 0.7.
-- **Host's name.** The transcript wrote the host's name in kanji, and the model translated it as a common noun in 19 of 19 rows. With the name's Korean reading in the prompt, 19 of 19 were right. Take the introduced words as R8 does and match them with the channel's name by script first. For a kanji word, sample 24 romanizations with fixed seeds and accept only one that equals a Latin word in the channel's name. In the sample 1 of 24 did. A reading that the channel's name does not hold never passes. Do this once per item, for at most 3 words, after on-screen work. Turn the kana or Latin reading into Hangul with a fixed table. Without a match or a transcript, add nothing. A guest's name stays a known gap.
+- **Host's name.** The transcript wrote the host's name in kanji, and the model translated it as a common noun in 19 of 19 rows. With the name's Korean reading in the prompt, 19 of 19 were right. Take the introduced words as R8 does and match them with the channel's name by script first. For a kanji word, have the model translate `初めまして、<word>です。` into English with up to 24 fixed seeds and accept only a name that reads the same as a Latin or kana word in the channel's name, or as two neighbours of it. 1.8B wrote the sample's name in 26 of 100 tries at temperature 1. 7B insists on a commoner reading and did in 2, so sample it at temperature 2, where it did in 8. An API lists the readings it knows in one request. A reading that the channel's name does not hold never passes. Do this once per item, for at most 3 words, after on-screen work. Turn the kana or Latin reading into Hangul with a fixed table. Without a match or a transcript, add nothing. A guest's name stays a known gap.
 - **Song titles.** Replace a title of at least 3 characters from the item's shown setlist with a token such as `S1`, the first one the line does not already hold, and restore it. A glossary line kept 16 of 24 titles. A token kept 6 of 6.
-- **Fixed terms.** Add a term from a short table in code, such as `初見`, `きちゃ`, `歌枠`, `歌ってみた`, `スパチャ`, `同接` or `推し`, only when the line holds it, with the publisher's terminology template.
+- **Fixed terms.** Add a term from a short table in code, such as `こんばんは`, `初見`, `きちゃ`, `歌枠`, `歌ってみた`, `スパチャ`, `同接` or `推し`, only when the line holds it, with the publisher's terminology template.
 - **No viewer nicknames.** Only 4 chat lines and 2 transcript rows named one of 818 viewers.
 - **Checks.** Reject output that has a kana letter outside a kept title, no Hangul, a line break, more than 3 times the source's characters plus 20, a missing or doubled token, or an output limit hit. Also reject a lost number of 3 or more digits, ignoring commas and runs of `8`, which are applause. Allow 4 output tokens per source character plus 32, at most 512. Retry once with the publisher's plain template, then keep the original.
 
@@ -87,7 +87,7 @@ One table in the Workspace, outside the Archive and backups.
 
 - **Key.** SHA-256 of the kind (`chat` or `talk`), the normalized source, every name, term and title applied to it, the model's SHA-256 and the integer prompt version. Position, item and device are not part of it. A repeated message or a second viewing costs nothing, and a corrected row, setlist or name misses by itself.
 - **Value.** The Korean, or null for a rejected line, which is not tried again until the key changes. Never store a timeout or a crash.
-- **Bound.** 500,000 rows, roughly 80 MB or 90 broadcasts like the sample. Drop the oldest 10% when it is full. Reading writes nothing.
+- **Bound.** 500,000 rows, roughly 60 MB or 90 broadcasts like the sample. Drop the oldest 10% when it is full. Reading writes nothing.
 - **Rebuild.** Deleting it or starting a fresh Workspace loses nothing. Text turns Korean again as it is watched.
 
 ## What was measured
@@ -109,6 +109,18 @@ On 2026-12-21 with the pinned llama.cpp `b13368`, a Ryzen 7 5700X (4 threads) an
 - **Beside a summary.** While the summary model generated on the same GPU, a chat line took 54 / 113 ms and the summary fell from about 205 to 135 tokens a second. All VRAM in use was 4.1 GB, the desktop's 1.1 GB included.
 - **Chat quality.** One reader, an AI model, read 150 of the 300 translations with laughter and terms applied. 21 (14%) had a wrong or misleading meaning, mostly slang, nicknames and very short lines.
 - **Caption quality.** The same reader found 17 of 100 rows wrong, 3 of them the host's name and several caused by broken rows or recognition errors. Of 40 joined sentences, 21 read better than their separate rows, 16 the same and 3 worse.
+
+**Shipped rules.** P64 reran both sets the same day. Counts are one AI reader's, who knew the model.
+
+| | 1.8B | 7B |
+| --- | --- | --- |
+| Rejected chat lines / caption rows | 0 of 298 / 0 of 100 | 0 of 298 / 0 of 100 |
+| Chat, wrong or misleading | 20 of 150 | not read |
+| Captions, wrong or misleading | 10 of 100 | not read |
+| Rows with the host's name right | 19 of 19 | 19 of 19 |
+| Title tokens kept | 48 of 48 | 48 of 48 |
+
+Of 40 joined sentences by 1.8B, 24 read better than their separate rows, 16 the same and none worse. `こんばんは` came back as "it is evening" in every line until it became a term.
 
 So this model gives the gist of chat well and of talk fairly. It is no substitute for a human translation. Heat, dropped frames, weaker GPUs, CPUs with fewer than 8 cores and a cold shader cache were not measured.
 
@@ -153,11 +165,11 @@ Waits for P62's catalog and P68's connection. Owns `src-tauri/src/language/`, `c
 
 Waits for P63's plain-text request. Owns new `crates/fermata-core/src/translation/`, `crates/fermata-core/src/transcripts/` and `crates/fermata-core/src/index/`. Review with `thermos`, since it adds a Workspace table.
 
-- [ ] Implement [what stays](#what-stays-as-it-is), sentence joining, names, titles, terms, prompts and checks as pure functions over synthetic fixtures. Cover half-width kana, `草w`, `薬草`, applause, a kaomoji with a voicing mark, emoji at both ends and inside, a title inside another title, text with model markers and a lone `草`.
-- [ ] Carry cuts and skipped songs out of CC's cue resolution, which drops them today. Join and place units on the playing clock the way CC places cues. Test a cut, a skipped song, overlapping cues and rolling automatic captions.
-- [ ] Derive the host's name once per item and cache it by its inputs. Test a kana name, a Latin name with a kanji form, a guest, an item without a transcript and a channel name of ordinary words.
-- [ ] Add the cache with its key and bound. Test eviction, a prompt version change, a corrected setlist, two channels whose hosts' names share a word, a rejected line, and a Workspace opened without the table.
-- [ ] Rerun the sample above with the shipped rules and report the same counts in the PR.
+- [x] Implement [what stays](#what-stays-as-it-is), sentence joining, names, titles, terms, prompts and checks as pure functions over synthetic fixtures. Cover half-width kana, `草w`, `薬草`, applause, a kaomoji with a voicing mark, emoji at both ends and inside, a title inside another title, text with model markers and a lone `草`.
+- [x] Carry cuts and skipped songs out of CC's cue resolution, which drops them today. Join and place units on the playing clock the way CC places cues. Test a cut, a skipped song, overlapping cues and rolling automatic captions.
+- [x] Derive the host's name once per item and cache it by its inputs. Test a kana name, a Latin name with a kanji form, a guest, an item without a transcript and a channel name of ordinary words.
+- [x] Add the cache with its key and bound. Test eviction, a prompt version change, a corrected setlist, two channels whose hosts' names share a word, a rejected line, and a Workspace opened without the table.
+- [x] Rerun the sample above with the shipped rules and report the same counts in the PR.
 
 ## P65 · Korean captions
 

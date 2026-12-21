@@ -25,6 +25,7 @@ pub mod summaries;
 mod test_media;
 pub mod timestamps;
 pub mod transcripts;
+pub mod translation;
 pub mod youtube;
 
 use serde::{Deserialize, Serialize};
