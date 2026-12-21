@@ -135,6 +135,18 @@ impl Downloads {
         self.writing.load(Ordering::Relaxed) || self.recorder.writing()
     }
 
+    /// The items whose media, chat replay, or replay after a recording is being saved.
+    #[cfg_attr(test, expect(dead_code, reason = "only the tray calls it"))]
+    pub(crate) fn saving(&self) -> HashSet<ItemId> {
+        let slot = lock(&self.slot);
+        let promoted = (slot.promotion.iter())
+            .filter(|(_, state)| matches!(state, PromotionStateDto::Saving { .. }))
+            .map(|(item, _)| *item);
+        (slot.running.iter().map(|running| running.item))
+            .chain(promoted)
+            .collect()
+    }
+
     #[cfg_attr(test, expect(dead_code, reason = "only the app calls it"))]
     pub fn new(
         recorder: Arc<Recorder>,

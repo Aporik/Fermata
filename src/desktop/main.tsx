@@ -25,10 +25,12 @@ import {
   type PlayerEvent,
   type PromotionDto,
   type RecordingDto,
+  type RunningWorkDto,
   type ScanEventDto,
   type TranslationEvent,
   type YtDlpStatus,
 } from "./bindings";
+import { QuitDialog } from "./quit-dialog";
 
 const source: ImportSource = {
   library: commands.importLibrary,
@@ -420,6 +422,16 @@ mount(() => (
       />
     </FirstRun>
     <ConfirmDialog />
+    <QuitDialog
+      subscribe={async (listener) => {
+        const channel = new Channel<RunningWorkDto>();
+        channel.onmessage = listener;
+        await commands.subscribeQuitRequests(channel);
+      }}
+      quit={async () => {
+        await commands.quitApp();
+      }}
+    />
     <ToastHost />
   </>
 ));

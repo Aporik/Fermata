@@ -1,7 +1,9 @@
 //! The tray icon. Closing the window hides it, and monitoring and saves keep running at the
-//! tray's rates until the window opens again or the person quits from the tray.
+//! tray's rates until the window opens again or the person quits from the tray. Quitting asks in
+//! the window first while a recording, a save, or an import runs.
 
 use std::sync::Arc;
+use std::thread;
 
 use fermata_core::monitor::Mode;
 use tauri::menu::{Menu, MenuItem};
@@ -9,6 +11,10 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Manager, Window, WindowEvent};
 
 use crate::background::Background;
+use crate::live::Recorder;
+use crate::media::Opened;
+use crate::quit::{Quit, Running};
+use crate::youtube::download::Downloads;
 
 const OPEN: &str = "open";
 const QUIT: &str = "quit";
@@ -25,7 +31,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             OPEN => show(app),
-            QUIT => app.exit(0),
+            QUIT => request_quit(app),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -43,6 +49,27 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     }
     tray.build(app)?;
     Ok(())
+}
+
+fn request_quit(app: &AppHandle) {
+    let opened = app.try_state::<Opened>();
+    let Some(Ok(library)) = opened.as_deref() else {
+        app.exit(0);
+        return;
+    };
+    let recorder = app.state::<Arc<Recorder>>();
+    let Some(running) = Running::now(library, &recorder, &app.state::<Arc<Downloads>>()) else {
+        app.exit(0);
+        return;
+    };
+    show(app);
+    let (app, library) = (app.clone(), library.clone());
+    // Off the main thread, which must not wait for a save to let go of the Archive.
+    thread::spawn(move || {
+        if !app.state::<Arc<Quit>>().ask(&library, running) {
+            app.exit(0);
+        }
+    });
 }
 
 /// Hides the main window instead of closing it.

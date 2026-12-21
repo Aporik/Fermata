@@ -399,6 +399,9 @@ export const commands = {
 	subscribeYtDlpEvents: (onEvent: Channel<YtDlpStatus>) => __TAURI_INVOKE<null>("subscribe_yt_dlp_events", { onEvent }),
 	/**  Opens the folder of the open Archive's log, or of every log before an Archive opens. */
 	openLogFolder: () => __TAURI_INVOKE<null>("open_log_folder"),
+	subscribeQuitRequests: (onRequest: Channel<RunningWorkDto>) => __TAURI_INVOKE<null>("subscribe_quit_requests", { onRequest }),
+	/**  Quits after the person agreed to stop what runs. */
+	quitApp: () => __TAURI_INVOKE<null>("quit_app"),
 	accountStatus: () => __TAURI_INVOKE<AccountDto>("account_status"),
 	/**  Sends the account every time its status changes. */
 	subscribeAccountEvents: (onEvent: Channel<AccountDto>) => __TAURI_INVOKE<null>("subscribe_account_events", { onEvent }),
@@ -1755,6 +1758,15 @@ export type RunDto = {
 	bold: boolean,
 	italic: boolean,
 	link: LinkDto | null,
+};
+
+/**  What quitting now would stop. */
+export type RunningWorkDto = {
+	/**  The titles of the items being recorded. */
+	recordings: string[],
+	/**  How many items are being saved. */
+	saves: number,
+	importing: boolean,
 };
 
 export type ScanEventDto = { state: "started"; channelId: ChannelId; source: SourceId; full: boolean } | { state: "progress"; channelId: ChannelId; source: SourceId; pages: number; observed: number; created: number; updated: number; skipped: number; feedError: string | null; indexStale: boolean } | { state: "finished"; continuing: boolean; channelId: ChannelId; source: SourceId } | { state: "failed"; continuing: boolean; channelId: ChannelId; source: SourceId; error: string } | 

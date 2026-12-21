@@ -240,6 +240,11 @@ impl Library {
         lock(&self.batches).remove(&id);
     }
 
+    #[cfg_attr(test, expect(dead_code, reason = "only the tray calls it"))]
+    pub fn importing(&self) -> bool {
+        !lock(&self.batches).is_empty()
+    }
+
     pub fn cancel(&self, batch: u32, entry: Option<EntryId>) {
         let batches = lock(&self.batches);
         let Some(cancels) = batches.get(&batch) else {

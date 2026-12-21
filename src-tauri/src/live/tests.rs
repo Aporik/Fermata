@@ -69,6 +69,28 @@ impl Fixture {
 }
 
 #[test]
+fn only_a_stream_being_captured_counts_as_recording() {
+    let fixture = Fixture::new();
+    assert!(fixture.recorder.recording().is_empty());
+    let capturing = RecordingStateDto::Recording {
+        started: String::new(),
+        delay: None,
+        part: 1,
+        bytes: 0,
+        gaps: Vec::new(),
+        signed_in: false,
+    };
+    for state in [capturing, RecordingStateDto::Finalizing] {
+        fixture.recorder.emit(fixture.item, state);
+        assert_eq!(fixture.recorder.recording(), [fixture.item]);
+    }
+    fixture
+        .recorder
+        .emit(fixture.item, RecordingStateDto::Cancelled);
+    assert!(fixture.recorder.recording().is_empty());
+}
+
+#[test]
 fn a_cancel_while_a_missed_recording_concludes_leaves_no_save() {
     let fixture = Fixture::new();
     // The concluding thread, which no longer looks at its control.

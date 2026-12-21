@@ -16,6 +16,7 @@ mod live;
 mod media;
 mod music;
 mod promotion;
+mod quit;
 mod rules;
 mod speech;
 mod tools;
@@ -89,6 +90,7 @@ fn main() {
             )));
             let launcher = workspace::Launcher::start(app.handle(), home);
             app.manage(launcher);
+            app.manage(Arc::new(quit::Quit::default()));
             tray::install(app.handle())?;
             #[cfg(debug_assertions)]
             if let Ok(spike) = std::env::var(account::spike::VARIABLE) {

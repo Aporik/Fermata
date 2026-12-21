@@ -73,12 +73,20 @@ struct Active {
 
 impl Recorder {
     pub(crate) fn writing(&self) -> bool {
-        lock(&self.state).states.values().any(|state| {
-            matches!(
-                state,
-                RecordingStateDto::Recording { .. } | RecordingStateDto::Finalizing
-            )
-        })
+        !self.recording().is_empty()
+    }
+
+    /// The items whose stream is being recorded, or whose parts become versions.
+    pub(crate) fn recording(&self) -> Vec<ItemId> {
+        (lock(&self.state).states.iter())
+            .filter(|(_, state)| {
+                matches!(
+                    state,
+                    RecordingStateDto::Recording { .. } | RecordingStateDto::Finalizing
+                )
+            })
+            .map(|(item, _)| *item)
+            .collect()
     }
 
     /// Starts the supervisor for `library`, the Archive this run opened.

@@ -17,7 +17,7 @@ import {
   DialogTrigger,
 } from "@ui-sdk/solid/dialog";
 import type { JSX } from "@solidjs/web";
-import { Show, type ComponentProps } from "solid-js";
+import { For, Show, type ComponentProps } from "solid-js";
 import { Button, IconButton } from "./button";
 import styles from "./dialog.module.css";
 
@@ -77,11 +77,13 @@ export function CancelButton() {
   );
 }
 
-interface Question {
+export interface Question {
   title: string;
-  description: string;
+  description?: string;
   /** A fact to weigh, such as how much space the files take. */
   detail?: string;
+  /** What agreeing stops or removes, by name. */
+  items?: string[];
   confirmLabel: string;
   danger?: boolean;
 }
@@ -89,19 +91,31 @@ interface Question {
 /** Resolves `true` when the user agrees. Needs one `ConfirmDialog` near the app's root. */
 export const confirm = createConfirm<Question>();
 
-export function ConfirmDialog() {
+/** Shows the questions of `asker`, or of [`confirm`]. */
+export function ConfirmDialog(props: { asker?: typeof confirm }) {
   return (
-    <AlertDialog controller={confirm.controller}>
+    <AlertDialog controller={(props.asker ?? confirm).controller}>
       <AlertDialogBackdrop class={styles.backdrop} />
       <AlertDialogContent<Question> class={styles.dialog}>
         {(state) => (
           <div class={styles.body}>
             <AlertDialogTitle class={styles.title}>{state.payload?.title}</AlertDialogTitle>
-            <AlertDialogDescription class={styles.description}>
-              {state.payload?.description}
-            </AlertDialogDescription>
+            <Show when={state.payload?.description}>
+              {(description) => (
+                <AlertDialogDescription class={styles.description}>
+                  {description()}
+                </AlertDialogDescription>
+              )}
+            </Show>
             <Show when={state.payload?.detail}>
               {(detail) => <p class={styles.detail}>{detail()}</p>}
+            </Show>
+            <Show when={state.payload?.items}>
+              {(items) => (
+                <ul class={styles.items}>
+                  <For each={items()}>{(item) => <li>{item}</li>}</For>
+                </ul>
+              )}
             </Show>
             <div class={styles.actions}>
               <AlertDialogClose
