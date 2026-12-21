@@ -1,6 +1,7 @@
 import type { CollectionDto, LibraryItem, ScreenshotDto, UserWorkDto } from "../desktop/bindings";
 import { artwork } from "../preview/artwork";
 import { fold } from "./fold";
+import { builtInTags, withTag } from "./tags";
 import type { OrganizeSource } from "./source";
 
 // The items of the channels preview, under the same IDs.
@@ -27,6 +28,8 @@ const items: LibraryItem[] = titles.map((title, index) => ({
   media: index === 4 ? "fileMissing" : saved.has(index) ? "saved" : "metadataOnly",
   hasThumbnail: true,
 }));
+
+const broadcast = builtInTags.slice(0, 4);
 
 /** A screenshot of each kind: beside a twin title, alone, without its PNG, and without its media. */
 const taken: ScreenshotDto[] = [
@@ -56,14 +59,15 @@ export function organizeFixture(records: "some" | "long" | "empty" = "some"): Or
       "5",
       {
         notes: "0:42 오프닝\n12:34 첫 사연\n1:02:10 마지막 곡, 다시 듣기",
-        tags: ["라디오", "사연"],
+        tags: ["chat", "라디오", "사연"],
+        offered: broadcast,
         clips: [
           { id: "clip1", name: "오프닝", version: "preview", start: 42, end: 95 },
           { id: "clip2", name: "첫 사연", version: "preview", start: 754, end: 1012 },
         ],
       },
     ],
-    ["1", { notes: "", tags: ["피아노"], clips: [] }],
+    ["1", { notes: "", tags: ["cover", "피아노"], offered: ["mv", "cover"], clips: [] }],
   ]);
   if (records === "empty") work.clear();
   else {
@@ -73,14 +77,16 @@ export function organizeFixture(records: "some" | "long" | "empty" = "some"): Or
         (_, index) => `${index}:0${index % 6} ${index + 1}번째 곡`,
       ).join("\n"),
       tags: [],
+      offered: broadcast,
       clips: [{ id: "clip3", name: "앙코르", version: "preview", start: 3600, end: 3725 }],
     });
     work.set("4", {
       notes: "0:30 이 파일은 지금 없어요",
       tags: [],
+      offered: broadcast,
       clips: [{ id: "clip4", name: "무대 인사", version: "preview", start: 0, end: 30 }],
     });
-    work.set("2", { notes: "다음에 다시 듣기", tags: [], clips: [] });
+    work.set("2", { notes: "다음에 다시 듣기", tags: [], offered: broadcast, clips: [] });
   }
   if (records === "long")
     work.get("5")?.clips.push(
@@ -110,7 +116,8 @@ export function organizeFixture(records: "some" | "long" | "empty" = "some"): Or
         ];
   let next = 3;
   const wait = () => new Promise((resolve) => setTimeout(resolve, 120));
-  const of = (item: string) => work.get(item) ?? { notes: "", tags: [], clips: [] };
+  const of = (item: string) =>
+    work.get(item) ?? { notes: "", tags: [], offered: broadcast, clips: [] };
   async function edit(item: string, change: (draft: UserWorkDto) => void) {
     await wait();
     const draft = structuredClone(of(item));
@@ -122,13 +129,8 @@ export function organizeFixture(records: "some" | "long" | "empty" = "some"): Or
   return {
     userWork: async (item) => structuredClone(of(item)),
     setNotes: (item, notes) => edit(item, (draft) => void (draft.notes = notes)),
-    setTags: (item, tags) =>
-      edit(item, (draft) => {
-        const seen = new Set<string>();
-        draft.tags = tags
-          .map((tag) => tag.trim())
-          .filter((tag) => tag && !seen.has(fold(tag)) && seen.add(fold(tag)));
-      }),
+    setTag: (item, tag, on) =>
+      edit(item, (draft) => void (draft.tags = withTag(draft.tags, tag, on))),
     saveClip: (item, clip) =>
       edit(item, (draft) => {
         const saved = { ...clip, id: clip.id ?? `clip${next++}` };
@@ -150,9 +152,9 @@ export function organizeFixture(records: "some" | "long" | "empty" = "some"): Or
     },
     screenshotUrl: (id) => artwork(Number(id.slice(4)) + 20),
     tags: async () =>
-      [...new Set([...work.values()].flatMap((found) => found.tags))].sort((a, b) =>
-        fold(a).localeCompare(fold(b)),
-      ),
+      [...new Set([...work.values()].flatMap((found) => found.tags))]
+        .filter((tag) => !builtInTags.includes(tag))
+        .sort((a, b) => fold(a).localeCompare(fold(b))),
     items: async (ids) =>
       structuredClone(
         ids.flatMap((id) => {

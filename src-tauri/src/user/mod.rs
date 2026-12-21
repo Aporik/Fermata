@@ -8,7 +8,10 @@ mod tests;
 use fermata_core::archive::{
     self, Archive, Clip, ClipId, Collection, CollectionId, ItemId, UserWork, VersionId,
 };
+use fermata_core::channels::kind_of;
+use fermata_core::index::Workspace;
 use fermata_core::library::fold;
+use fermata_core::tags::{SINGING, Tags, offered};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -22,8 +25,12 @@ use crate::media::{Library, Opened, blocking, lock};
 pub struct UserWorkDto {
     /// Plain text.
     notes: String,
-    /// In the person's order.
+    /// Built-in tags by their keys, then the person's own in their order. Without `singing`,
+    /// which the setlist holds.
     tags: Vec<String>,
+    /// Keys of the built-in tags for what the item is, on or off. `singing` is one of a
+    /// broadcast's.
+    offered: Vec<String>,
     /// In the order they were made.
     clips: Vec<Clip>,
 }
@@ -48,25 +55,6 @@ pub struct CollectionDto {
     items: Vec<ItemId>,
 }
 
-/// The `singing` tag lives in the item's setlist record, so the person's own tags never hold it.
-/// Compared as saving cleans a tag, with control characters as spaces and trimmed.
-pub(crate) fn is_singing(tag: &str) -> bool {
-    fold(tag.replace(char::is_control, " ").trim()) == "singing"
-}
-
-impl From<&UserWork> for UserWorkDto {
-    fn from(work: &UserWork) -> Self {
-        Self {
-            notes: work.notes.clone(),
-            tags: (work.tags().iter())
-                .filter(|tag| !is_singing(tag))
-                .cloned()
-                .collect(),
-            clips: work.clips().to_vec(),
-        }
-    }
-}
-
 impl From<&Collection> for CollectionDto {
     fn from(collection: &Collection) -> Self {
         Self {
@@ -77,16 +65,27 @@ impl From<&Collection> for CollectionDto {
     }
 }
 
-fn user_work_of(archive: &Archive, item: ItemId) -> Result<UserWorkDto, String> {
-    if !archive.catalog().items.contains_key(&item) {
-        return Err(archive::Error::UnknownItem(item).to_string());
-    }
-    Ok(archive
-        .catalog()
-        .user_work
-        .get(&item)
-        .map(UserWorkDto::from)
-        .unwrap_or_default())
+fn user_work_of(
+    archive: &Archive,
+    workspace: &Workspace,
+    item: ItemId,
+) -> Result<UserWorkDto, String> {
+    let catalog = archive.catalog();
+    let entry =
+        (catalog.items.get(&item)).ok_or_else(|| archive::Error::UnknownItem(item).to_string())?;
+    let error = |error: fermata_core::index::Error| error.to_string();
+    let kind = kind_of(archive, workspace, entry).map_err(error)?;
+    let mut tags = Tags::of_archive(archive, workspace)
+        .map_err(error)?
+        .of(&entry.record, kind);
+    tags.retain(|tag| tag != SINGING);
+    let work = catalog.user_work.get(&item);
+    Ok(UserWorkDto {
+        notes: work.map(|work| work.notes.clone()).unwrap_or_default(),
+        tags,
+        offered: (offered(kind).iter()).map(ToString::to_string).collect(),
+        clips: work.map_or_else(Vec::new, |work| work.clips().to_vec()),
+    })
 }
 
 /// Edits the item's user work now and returns it as saved.
@@ -96,16 +95,11 @@ fn edit_user_work(
     edit: impl FnOnce(&mut UserWork),
 ) -> Result<UserWorkDto, String> {
     let mut archive = lock(&library.archive);
+    let mut workspace = lock(&library.workspace);
     let _: archive::Saved = archive
-        .edit_user_work(item, Timestamp::now(), &mut lock(&library.workspace), edit)
+        .edit_user_work(item, Timestamp::now(), &mut workspace, edit)
         .map_err(|error| error.to_string())?;
-    user_work_of(&archive, item)
-}
-
-fn set_tags(library: &Library, item: ItemId, tags: Vec<String>) -> Result<UserWorkDto, String> {
-    edit_user_work(library, item, |work| {
-        work.set_tags(tags.into_iter().filter(|tag| !is_singing(tag)));
-    })
+    user_work_of(&archive, &workspace, item)
 }
 
 fn save_clip(library: &Library, item: ItemId, input: ClipInput) -> Result<UserWorkDto, String> {
@@ -180,7 +174,7 @@ pub async fn item_user_work(
     opened: State<'_, Opened>,
 ) -> Result<UserWorkDto, String> {
     blocking(opened, move |library| {
-        user_work_of(&lock(&library.archive), item)
+        user_work_of(&lock(&library.archive), &lock(&library.workspace), item)
     })
     .await
 }
@@ -199,16 +193,20 @@ pub async fn set_item_notes(
     .await
 }
 
-/// Replaces the item's tags, keeping each once, trimmed, in the given order, without `singing`,
-/// which the setlist sets.
+/// Puts a tag on the item or takes it off, a built-in one by its key. Leaves out `singing`, which
+/// the setlist holds.
 #[tauri::command]
 #[specta::specta]
-pub async fn set_item_tags(
+pub async fn set_item_tag(
     item: ItemId,
-    tags: Vec<String>,
+    tag: String,
+    on: bool,
     opened: State<'_, Opened>,
 ) -> Result<UserWorkDto, String> {
-    blocking(opened, move |library| set_tags(&library, item, tags)).await
+    blocking(opened, move |library| {
+        edit_user_work(&library, item, |work| work.set_tag(&tag, on))
+    })
+    .await
 }
 
 /// Adds a clip, or replaces the one with the same ID. A clip that is new or moves to another

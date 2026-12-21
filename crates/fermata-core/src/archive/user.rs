@@ -23,6 +23,7 @@ use super::record::{
 use super::{Archive, At, Error, Result, Saved, Step, ensure_dir, read_record, read_record_at};
 use crate::index::Workspace;
 use crate::library::fold;
+use crate::tags;
 
 pub(super) const COLLECTIONS: &str = "collections";
 
@@ -40,9 +41,12 @@ pub struct UserWork {
     /// Plain text.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub notes: String,
-    /// As the person typed them, in their order.
+    /// As the person typed them, in their order. A built-in tag goes by its key.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     tags: Vec<String>,
+    /// Keys of the built-in tags the person took off, which stay off whatever suggests them.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    removed_tags: BTreeSet<String>,
     /// A mark that earlier builds saved. Read so their records stay valid, and never written.
     #[serde(default, rename = "favorite", skip_serializing)]
     _favorite: IgnoredAny,
@@ -90,6 +94,7 @@ impl UserWork {
             edited,
             notes: String::new(),
             tags: Vec::new(),
+            removed_tags: BTreeSet::new(),
             _favorite: IgnoredAny,
             clips: Vec::new(),
         }
@@ -107,16 +112,55 @@ impl UserWork {
         &self.tags
     }
 
-    /// Keeps each tag once, trimmed, in the given order, with control characters as spaces.
-    /// Drops blank tags and tags that differ from an earlier one only in case, width, or kana
-    /// script.
-    pub fn set_tags(&mut self, tags: impl IntoIterator<Item = String>) {
-        let mut seen = BTreeSet::new();
-        self.tags = tags
-            .into_iter()
-            .map(|tag| tag.replace(char::is_control, " ").trim().to_owned())
-            .filter(|tag| !tag.is_empty() && seen.insert(fold(tag)))
-            .collect();
+    /// Whether the person put the built-in tag `key` on or took it off, as putting on one that
+    /// excludes it does. `None` leaves it to what suggests it.
+    pub(crate) fn choice(&self, key: &str) -> Option<bool> {
+        let holds = |key| {
+            self.tags
+                .iter()
+                .any(|kept| tags::built_in(kept) == Some(key))
+        };
+        if holds(key) {
+            return Some(true);
+        }
+        let off = self.removed_tags.contains(key) || tags::excluded(key).is_some_and(holds);
+        off.then_some(false)
+    }
+
+    /// Puts the tag on the item or takes it off, trimmed, with control characters as spaces. Tags
+    /// that differ only in case, width, or kana script are one. A built-in tag takes the place
+    /// of the one it excludes. Does nothing for a blank tag or `singing`, which the setlist holds,
+    /// and drops one that an earlier build saved.
+    pub fn set_tag(&mut self, tag: &str, on: bool) {
+        let tag = tag.replace(char::is_control, " ").trim().to_owned();
+        if tag.is_empty() {
+            return;
+        }
+        let key = tags::built_in(&tag);
+        self.tags
+            .retain(|kept| tags::built_in(kept) != Some(tags::SINGING));
+        if key == Some(tags::SINGING) {
+            return;
+        }
+        let folded = fold(&tag);
+        let same = |kept: &String| match key {
+            Some(_) => tags::built_in(kept) == key,
+            None => fold(kept) == folded,
+        };
+        if on {
+            if !self.tags.iter().any(same) {
+                self.tags.push(key.map_or(tag, str::to_owned));
+            }
+            if let Some(key) = key {
+                self.removed_tags.remove(key);
+                if let Some(other) = tags::excluded(key) {
+                    self.set_tag(other, false);
+                }
+            }
+        } else {
+            self.tags.retain(|kept| !same(kept));
+            self.removed_tags.extend(key.map(str::to_owned));
+        }
     }
 
     pub fn clips(&self) -> &[Clip] {
@@ -140,7 +184,10 @@ impl UserWork {
 
     /// Whether it holds nothing the person made, as before their first edit.
     pub fn is_empty(&self) -> bool {
-        self.notes.is_empty() && self.tags.is_empty() && self.clips.is_empty()
+        self.notes.is_empty()
+            && self.tags.is_empty()
+            && self.removed_tags.is_empty()
+            && self.clips.is_empty()
     }
 
     /// The same work, ignoring when it was saved.

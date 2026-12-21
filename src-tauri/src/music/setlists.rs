@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, MutexGuard};
 
 use fermata_core::archive::music::{SongKind, SongLink, UserSong, UserSongId};
-use fermata_core::archive::{self, ItemId};
+use fermata_core::archive::{self, ItemId, Tab};
+use fermata_core::channels::kind_of;
 use fermata_core::index::Workspace;
 use fermata_core::library::{self, SongResults};
 use fermata_core::music::detection::Range;
@@ -294,7 +295,16 @@ fn view_of(
 ) -> Result<SetlistView, String> {
     let (mut view, songs) = {
         let archive = lock(&library.archive);
-        shown(&archive, db, played)?
+        let (mut view, songs) = shown(&archive, db, played)?;
+        let catalog = archive.catalog();
+        // The title suggests the tag only on a broadcast.
+        if let Some(entry) = catalog.items.get(&item)
+            && (catalog.music.setlists.get(&item)).is_none_or(|setlist| setlist.singing.is_none())
+        {
+            let kind = kind_of(&archive, &lock(&library.workspace), entry).map_err(error)?;
+            view.singing &= kind == Tab::Live;
+        }
+        (view, songs)
     };
     let Heard {
         tracks,

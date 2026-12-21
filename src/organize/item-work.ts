@@ -1,6 +1,7 @@
 import { createSignal, onSettled } from "solid-js";
 import type { Clip, ClipInput, ItemId, UserWorkDto, VersionId } from "../desktop/bindings";
 import { fail, type Organizer } from "./organizer";
+import { withTag } from "./tags";
 
 /** Notes are saved this long after typing stops, and when writing ends. */
 const PAUSE_MS = 1000;
@@ -86,12 +87,12 @@ export function createItemWork(options: {
     timer = setTimeout(saveNotes, PAUSE_MS);
   }
 
-  function setTags(tags: string[]) {
+  function setTag(tag: string, on: boolean) {
     const edit = ++tagEdits;
     const item = options.item();
-    setWork((current) => current && { ...current, tags });
+    setWork((current) => current && { ...current, tags: withTag(current.tags, tag, on) });
     organizer
-      .enqueue(() => organizer.source().setTags(item, tags))
+      .enqueue(() => organizer.source().setTag(item, tag, on))
       .then(
         (saved) => {
           if (edit === tagEdits) setWork((current) => current && { ...current, tags: saved.tags });
@@ -133,7 +134,7 @@ export function createItemWork(options: {
     notes,
     writeNotes,
     saveNotes,
-    setTags,
+    setTag,
     marking,
     mark,
     renaming,

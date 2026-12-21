@@ -125,6 +125,7 @@ export function MenuCheckbox(props: {
   /** Sits before the mark, such as a number of videos. */
   value?: string;
   checked: boolean;
+  closeOnSelect?: boolean;
   onChange: (checked: boolean) => void;
 }) {
   return (
@@ -132,6 +133,7 @@ export function MenuCheckbox(props: {
       class={styles.item}
       value={props.label}
       checked={props.checked}
+      closeOnSelect={props.closeOnSelect}
       onCheckedChange={(checked) => props.onChange(checked)}
     >
       {props.label}

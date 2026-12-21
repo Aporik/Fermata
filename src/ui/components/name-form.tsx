@@ -9,6 +9,7 @@ export function NameForm(props: {
   label: string;
   placeholder: string;
   submitLabel: string;
+  maxLength?: number;
   /** Takes the focus when it appears. Leave it out where the form is not the first thing to do. */
   focused?: boolean;
   onSubmit: (name: string) => void;
@@ -35,6 +36,7 @@ export function NameForm(props: {
         class={field.input}
         aria-label={props.label}
         placeholder={props.placeholder}
+        maxlength={props.maxLength}
         value={name()}
         onValueChange={(value) => setName(value)}
       />

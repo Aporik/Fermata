@@ -24,6 +24,7 @@ use fermata_core::diagnostics::{App, Event, Promotion, Run, StepOutcome};
 use fermata_core::monitor::{Mode, Monitor};
 use fermata_core::promotion;
 use fermata_core::queue::{self, Context, Outcome, Purpose};
+use fermata_core::tags;
 use fermata_core::youtube::account::Account as SaveAccount;
 use fermata_core::youtube::catalog::Http;
 use fermata_core::youtube::catalog::members::SignedIn;
@@ -47,6 +48,8 @@ const SLEPT: SignedDuration = SignedDuration::from_mins(2);
 const RETRY: SignedDuration = SignedDuration::from_mins(1);
 /// How often a thread looks for a disconnected Archive to return.
 const RECONNECT: SignedDuration = SignedDuration::from_secs(30);
+/// How long the category reader waits at most before it looks for new files.
+const CATEGORIES: SignedDuration = SignedDuration::from_mins(1);
 /// The longest single wait, so time asleep, which a wait may not count, delays nothing long.
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
 /// How often the trash is swept for versions discarded 7 days ago, and stalled promotions resume.
@@ -143,6 +146,9 @@ impl Background {
         thread::spawn(move || {
             setlists.run_setlists(&setlist_account, &signing, &setlist_signed_in);
         });
+        let categories = background.clone();
+        let tagged = library.clone();
+        thread::spawn(move || categories.read_categories(&tagged));
         let lookups = background.clone();
         let songs = app.state::<Arc<SongDb>>().inner().clone();
         thread::spawn(move || lookups.run_musicbrainz(&songs));
@@ -244,6 +250,23 @@ impl Background {
         let state = lock(&self.state);
         let generation = state.generation;
         (state, generation)
+    }
+
+    /// Reads the YouTube category of saved broadcasts, which suggests a tag, soon after each save.
+    fn read_categories(&self, library: &Library) {
+        while !self.is_stopping() {
+            let (state, generation) = self.snapshot();
+            drop(state);
+            if library.refresh_connection()
+                && let Err(error) =
+                    tags::read_categories(&library.archive, &library.workspace, || {
+                        self.is_stopping()
+                    })
+            {
+                eprintln!("tags: {error}");
+            }
+            self.wait(generation, Some(Timestamp::now() + CATEGORIES));
+        }
     }
 
     fn poll(

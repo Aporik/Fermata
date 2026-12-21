@@ -28,6 +28,9 @@ import { ChannelStatsTab } from "./channel-stats";
 import { ItemCard } from "./item-card";
 import { channelContext } from "../player/playlist/entries";
 import { follow } from "../player/playlist/playlist";
+import { TagMenu } from "../organize/tag-menu";
+import { fold } from "../organize/fold";
+import { builtInTags, distinct } from "../organize/tags";
 import { RenameDialog } from "./rename-dialog";
 import { LinkSourceDialog } from "./link-source-dialog";
 import styles from "./channel-view.module.css";
@@ -290,6 +293,22 @@ function ChannelItems(props: {
   onRefresh: () => void;
   onOpen: (id: ItemId) => void;
 }) {
+  const [chosen, setChosen] = createSignal<string>();
+  const own = createMemo(() =>
+    distinct(Object.values(props.channel.tags).flat())
+      .filter((tag) => !builtInTags.includes(tag))
+      .sort((a, b) => a.localeCompare(b)),
+  );
+  /** A tag that no item has any more narrows nothing. */
+  const tag = createMemo(() =>
+    [...builtInTags, ...own()].find((candidate) => candidate === chosen()),
+  );
+  const items = createMemo(() => {
+    const wanted = tag();
+    if (wanted === undefined) return props.channel.items;
+    const has = (other: string) => fold(other) === fold(wanted);
+    return props.channel.items.filter((item) => props.channel.tags[item.id]?.some(has));
+  });
   return (
     <Switch>
       <Match when={!props.channel.items.length && props.active}>
@@ -313,14 +332,30 @@ function ChannelItems(props: {
         </Empty>
       </Match>
       <Match when={true}>
-        <ChannelItemsGrid
-          name={props.channel.name}
-          items={props.channel.items}
-          source={props.source}
-          downloads={props.downloads}
-          live={props.live}
-          onOpen={props.onOpen}
-        />
+        <div class={styles.filters}>
+          <TagMenu own={own()} tag={tag()} onChange={setChosen} />
+        </div>
+        <Show
+          when={items().length}
+          fallback={
+            <Empty
+              icon="film"
+              title="조건에 맞는 항목이 없어요"
+              action={<Button onClick={() => setChosen(undefined)}>전체 보기</Button>}
+            >
+              다른 태그를 골라 보세요.
+            </Empty>
+          }
+        >
+          <ChannelItemsGrid
+            name={props.channel.name}
+            items={items()}
+            source={props.source}
+            downloads={props.downloads}
+            live={props.live}
+            onOpen={props.onOpen}
+          />
+        </Show>
       </Match>
     </Switch>
   );

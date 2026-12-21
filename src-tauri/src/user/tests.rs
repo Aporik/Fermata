@@ -34,16 +34,24 @@ fn library() -> (tempfile::TempDir, Library, ItemId, VersionId) {
     (dir, library, item, version)
 }
 
+fn work_of(library: &Library, item: ItemId) -> UserWorkDto {
+    user_work_of(&lock(&library.archive), &lock(&library.workspace), item).unwrap()
+}
+
 #[test]
 fn edits_return_the_saved_user_work() {
     let (_dir, library, item, version) = library();
     assert_eq!(
-        user_work_of(&lock(&library.archive), item),
-        Ok(UserWorkDto::default())
+        work_of(&library, item),
+        UserWorkDto {
+            offered: vec!["mv".into(), "cover".into()],
+            ..UserWorkDto::default()
+        }
     );
     edit_user_work(&library, item, |work| work.notes = "12:34 chorus".into()).unwrap();
     edit_user_work(&library, item, |work| {
-        work.set_tags(vec![" live ".into(), "LIVE".into()]);
+        work.set_tag(" live ", true);
+        work.set_tag("LIVE", true);
     })
     .unwrap();
     let input = |id, name: &str| ClipInput {
@@ -62,35 +70,28 @@ fn edits_return_the_saved_user_work() {
     assert_eq!(saved.clips[0].name, "Opening");
     let gone: ClipId = "00000000-0000-4000-8000-000000000000".parse().unwrap();
     assert!(save_clip(&library, item, input(Some(gone), "Lost")).is_err());
-    assert_eq!(user_work_of(&lock(&library.archive), item), Ok(saved));
+    assert_eq!(work_of(&library, item), saved);
 }
 
 #[test]
-fn tags_never_hold_singing_which_the_setlist_sets() {
+fn tags_come_with_the_built_in_ones_the_title_suggests() {
     let (_dir, library, item, _) = library();
-    let tags = vec![
-        "live".into(),
-        "Singing".into(),
-        "ｓｉｎｇｉｎｇ".into(),
-        " singing\t".into(),
-    ];
-    assert_eq!(set_tags(&library, item, tags).unwrap().tags, ["live"]);
-    // One saved before the rule stays out of sight, and the next edit drops it.
-    edit_user_work(&library, item, |work| {
-        work.set_tags(vec!["singing".into(), "live".into()]);
-    })
-    .unwrap();
-    assert_eq!(
-        user_work_of(&lock(&library.archive), item).unwrap().tags,
-        ["live"]
-    );
-    let tags = vec!["live".into(), "acoustic".into()];
-    let _ = set_tags(&library, item, tags).unwrap();
-    let catalog = lock(&library.archive);
-    assert_eq!(
-        catalog.catalog().user_work[&item].tags(),
-        ["live", "acoustic"]
-    );
+    let _: archive::Saved = lock(&library.archive)
+        .update_item(item, None, &[], &mut lock(&library.workspace), |item| {
+            item.title = "【MV】Night".into();
+        })
+        .unwrap();
+    assert_eq!(work_of(&library, item).tags, ["mv"]);
+    let set = |tag, on| {
+        edit_user_work(&library, item, |work| work.set_tag(tag, on))
+            .unwrap()
+            .tags
+    };
+    assert_eq!(set("night", true), ["mv", "night"]);
+    assert_eq!(set("Cover", true), ["cover", "night"]);
+    assert_eq!(set("cover", false), ["night"]);
+    // The setlist holds this one.
+    assert_eq!(set(" ｓｉｎｇｉｎｇ\t", true), ["night"]);
 }
 
 #[test]

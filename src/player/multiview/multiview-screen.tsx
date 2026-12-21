@@ -157,7 +157,9 @@ function Label(props: { children: JSX.Element }) {
 function AddItems(props: { library: LibrarySource }) {
   const [draft, setDraft] = createSignal("");
   const [text, setText] = createSignal("");
-  const results = createMemo(() => props.library.search({ text: text(), filter: "saved" }));
+  const results = createMemo(() =>
+    props.library.search({ text: text(), filter: "saved", tag: null }),
+  );
   // The filter also finds items whose file is missing, which cannot play.
   const playable = () => results().items.filter((item) => item.media === "saved");
   let timer: number | undefined;

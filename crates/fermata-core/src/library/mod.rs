@@ -14,13 +14,12 @@ use icu_normalizer::ComposingNormalizerBorrowed;
 use serde::{Deserialize, Serialize};
 
 use crate::archive::order::{self, Dates};
-use crate::archive::{ChannelEntry, ChannelId, ItemEntry, ItemId, Provider, Published, SourceId};
-use crate::channels::local_thumbnail_file;
+use crate::archive::{
+    ChannelEntry, ChannelId, ItemEntry, ItemId, Provider, Published, SourceId, UserWork,
+};
+use crate::channels::{Listed, airings, local_thumbnail_file};
 use crate::index::{self, Workspace};
-use crate::youtube::setlists::suggests_singing;
-
-/// The tag the setlist holds, folded.
-const SINGING: &str = "singing";
+use crate::tags::{self, Tags};
 
 pub use playlists::{
     LibraryPlaylist, PlaylistAvailability, PlaylistDetail, PlaylistItemEntry, PlaylistRemovedEntry,
@@ -47,6 +46,9 @@ pub struct LibraryQuery {
     /// item. Blank matches every item.
     pub text: String,
     pub filter: LibraryFilter,
+    /// Takes only items with this tag, ignoring case, width, and kana script. Posts and
+    /// playlists have none, so it leaves them alone.
+    pub tag: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -160,14 +162,14 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
     let items = workspace.items()?;
     let posts_index = workspace.posts()?;
     let playlists_index = workspace.playlists()?;
-    // The `singing` tag is the setlist's, as Tags shows it, never one of the person's own.
-    let setlists = workspace.setlists()?;
-    let tags: HashMap<ItemId, Vec<String>> = (workspace.tags()?.into_iter())
-        .map(|(item, tags)| {
-            let folded = tags.iter().map(|tag| fold(tag));
-            (item, folded.filter(|tag| tag != SINGING).collect())
-        })
+    let (work, setlists) = (workspace.user_work()?, workspace.setlists()?);
+    let tags = Tags::new(&work, &setlists, workspace)?;
+    let airings = airings(workspace)?;
+    let listed: HashMap<ChannelId, Listed> = channels
+        .iter()
+        .map(|(&id, entry)| (id, Listed::index(&entry.record)))
         .collect();
+    let narrowed = query.tag.as_deref().map(fold);
     let folded = fold(&query.text);
     let words = query_words(&folded);
     let video = query.text.trim();
@@ -192,19 +194,21 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
                 .record
                 .source()
                 .is_some_and(|source| source.id == video);
-        let tags = tags.get(&entry.record.id()).map_or(&[][..], Vec::as_slice);
-        let singing = (setlists.get(&entry.record.id()))
-            .and_then(|setlist| setlist.singing)
-            .unwrap_or_else(|| suggests_singing(&entry.record.title));
-        if !by_title
-            && !words.iter().all(|word| {
-                title.contains(word)
-                    || folded_name.contains(word)
-                    || tags.iter().any(|tag| tag.contains(word))
-                    || (singing && SINGING.contains(word))
-            })
-        {
-            continue;
+        if !by_title || narrowed.is_some() {
+            let airing = airings.get(&entry.record.id()).copied();
+            let kind = listed[&entry.owner].kind(&entry.record, airing);
+            let tags = tags.of(&entry.record, kind);
+            let found = by_title
+                || words.iter().all(|word| {
+                    title.contains(word)
+                        || folded_name.contains(word)
+                        || (tags.iter().flat_map(|tag| tags::searched(tag)))
+                            .any(|tag| tag.contains(word))
+                });
+            let wanted = |wanted: &String| tags.iter().any(|tag| fold(tag) == *wanted);
+            if !found || !narrowed.as_ref().is_none_or(wanted) {
+                continue;
+            }
         }
         let media = MediaState::of(entry);
         counts.all += 1;
@@ -300,13 +304,15 @@ pub fn items(workspace: &Workspace, ids: &[ItemId]) -> index::Result<Vec<Library
         .collect())
 }
 
-/// Every tag on an item, once ignoring case, width, and kana script, sorted that way. Of tags
-/// that fold alike, the one on the item with the lowest ID is kept.
-pub fn tags(workspace: &Workspace) -> index::Result<Vec<String>> {
-    let by_item: BTreeMap<ItemId, Vec<String>> = workspace.tags()?.into_iter().collect();
+/// Every tag of the person's own on an item, once ignoring case, width, and kana script, sorted
+/// that way. Of tags that fold alike, the one on the item with the lowest ID is kept.
+pub fn own_tags(workspace: &Workspace) -> index::Result<Vec<String>> {
+    let work = workspace.user_work()?;
     let mut found = BTreeMap::new();
-    for tag in by_item.into_values().flatten() {
-        found.entry(fold(&tag)).or_insert(tag);
+    for tag in work.values().flat_map(UserWork::tags) {
+        if tags::built_in(tag).is_none() {
+            found.entry(fold(tag)).or_insert_with(|| tag.clone());
+        }
     }
     Ok(found.into_values().collect())
 }

@@ -800,9 +800,10 @@ export function PlayerScreen(props: {
                         {(found) => (
                           <TagsButton
                             tags={found().tags}
+                            offered={found().offered}
                             singing={singing()}
                             known={() => props.organizer.source().tags()}
-                            onChange={work.setTags}
+                            onChange={work.setTag}
                           />
                         )}
                       </Show>
