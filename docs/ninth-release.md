@@ -1,6 +1,6 @@
 # R9 delivery checklist
 
-Draft. Read a Japanese broadcast's captions and chat in Korean while it plays, with or without the originals. The [feature map](roadmap.md) holds the settled decisions under `Chat translation`, `Captions` and `Language model`. This plan proposes [changes to them](#decisions-for-the-user), so start no phase before the user approves. Deliver P62-P64, then captions in P65 and chat in P66. P67 adds chat of a broadcast that is still being recorded. R9 can ship without it.
+Read a Japanese broadcast's captions and chat in Korean while it plays, with or without the originals. The [feature map](roadmap.md) holds the settled decisions under `Chat translation`, `Captions` and `Language model`. Deliver P62-P64, then captions in P65 and chat in P66. P67 adds chat of a broadcast that is still being recorded.
 
 Follow the [design rules](design.md). Use synthetic text in the repo. Run checks on real text only in a disposable Archive and Workspace, and report aggregates only. No phase changes the Archive.
 
@@ -100,31 +100,21 @@ On 2026-12-21 with the pinned llama.cpp `b13368`, a Ryzen 7 5700X (4 threads) an
 
 So this model gives the gist of chat well and of talk fairly. It is no substitute for a human translation. Heat, dropped frames, weaker GPUs, CPUs with fewer than 8 cores and a cold shader cache were not measured.
 
-## Decisions for the user
+## P62 · Models from Hugging Face
 
-Each one changes or extends a settled row, or settles an open part of the request. Update the rows once approved.
+Waits for nothing. Owns `src-tauri/src/language/package.rs` and its successor, `src-tauri/src/asset/`, `src-tauri/src/main.rs`, `src-tauri/src/ipc/`, `src/desktop/`, `src/settings/`, `tools/summary/` and `crates/fermata-core/src/diagnostics.rs`. Review with `thermos`.
 
-1. **Remember the choice.** Keep both Korean modes across launches. Today CC resets on quit. A viewer who needs Korean needs it every day. The cost is that Fermata loads 1.5 GB into the GPU when such a video opens.
-2. **Drop context lines.** The `Chat translation` row asks for context. Use whole sentences, names and terms instead, for the reason above. An ambiguous short line then stays ambiguous.
-3. **Live chat needs a new screen.** Fermata collects chat while it records, but a broadcast that airs or records cannot be opened, so no live chat is visible today. P67 opens it for broadcasts Fermata records, with YouTube's own player beside the chat already being collected. It sends no new chat requests. A broadcast that is not being recorded stays closed. Opening those too would mean polling YouTube for every stream watched. It touches capture and playback more than translation, so it comes last. Without it, R9 ships sooner and such chat is readable once the recording ends.
-4. **Download on the first choice.** Picking Korean starts the 1.35 GB download and shows its size, as transcripts and summaries do. The alternative is a separate confirm button, one more step that prevents a surprise on a metered connection.
-5. **Translate Super Chat text**, and leave its amount and author.
-6. **Leave non-Japanese chat alone**, English included. It was 0.5% of the sample.
-7. **Publish `translation-v1`** on Fermata Releases. This is public and [separate](#publish-the-model) from every phase.
-
-## P62 · Translation model package
-
-Waits for nothing. Owns new `tools/translation/`, `src-tauri/src/language/package.rs`, `src-tauri/src/asset/`, `src-tauri/src/main.rs` and `crates/fermata-core/src/diagnostics.rs`. Review with `thermos`.
-
-- [ ] Make the summary package's installer serve two packages that differ in kind, manifest name, model ID and release tag. Keep `summary-v1` byte-compatible and its tests unchanged.
-- [ ] Build version 1 from the revision and file above, SHA-256 `bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942`, with the upstream `LICENSE.txt` as `LICENSE` and a Fermata `NOTICE.txt` naming the source. Use 1 GiB parts, `translation-<version>.gguf.part-<number>`, a manifest `translation.json` of kind `translation`, schema 1 and model ID `Hy-MT3-1.8B-Q4_K_M`, signed with the music key. Install into app-local `translation/`.
-- [ ] Add `Translation` to the download diagnostics. Test an offline first request, a reconnect, a bad part, low disk, and an update that waits while the translator holds its lease.
-- [ ] Let `다시 시도` skip the saved backoff, for this package only. Resume an unfinished download at launch only while a Korean mode is on. Test a retry during backoff and a relaunch after going back to the original.
-- [ ] Install the local build and load it with the bundled runtime on Vulkan and on CPU.
+- [ ] Replace the signed multi-part summary package with a catalog in the app, as the `Language model` row describes. Pin repository, revision, file, size and SHA-256 of the three summary models and the translation model. Delete the manifest, part and assembly code and `tools/summary/`. Leave the signed music and speech packages alone.
+- [ ] Resume an interrupted file with a range request against the same revision. Hash the whole file before activation. Test an offline first request, a break at the middle and at the last byte, a server that ignores the range, a wrong hash, a 404, a 429 with `Retry-After`, low disk and a relaunch.
+- [ ] Offer the summary model in Settings with its size and the memory it needs, and mark the one recommended for this PC. Test each side of the recommendation's bounds, a PC without Vulkan and a device list that fails.
+- [ ] Change the model while its download runs, while a summary runs and while another file is half done. A run keeps the model it opened. Delete the replaced file once the new one is installed and no run holds it.
+- [ ] Let `다시 시도` skip the saved backoff for the translation model. Resume its unfinished download at launch only while a Korean mode is on. Test a retry during backoff and a relaunch after going back to the original.
+- [ ] Add `Translation` to the download diagnostics.
+- [ ] Download each of the four files from Hugging Face into a disposable profile and load it with the bundled runtime on Vulkan. Load E4B and the translation model on CPU too.
 
 ## P63 · Translator process
 
-Waits for P62's package type. Owns `src-tauri/src/language/`, `crates/fermata-core/src/language.rs`, `crates/fermata-core/src/diagnostics.rs`, the lane in `src-tauri/src/music/detection.rs`, the rests in `src-tauri/src/speech/jobs.rs` and quit handling in `src-tauri/src/media/`. Run `interrogate` on the process and lane boundary first and `thermos` on the diff.
+Waits for P62's catalog. Owns `src-tauri/src/language/`, `crates/fermata-core/src/language.rs`, `crates/fermata-core/src/diagnostics.rs`, the lane in `src-tauri/src/music/detection.rs`, the rests in `src-tauri/src/speech/jobs.rs` and quit handling in `src-tauri/src/media/`. Run `interrogate` on the process and lane boundary first and `thermos` on the diff.
 
 - [ ] Split the runtime so a process can outlive one job. Summaries keep their restart-from-scratch rule. Add a plain-text request beside the JSON one.
 - [ ] Run one translator with the replaceable wanted list, its order, the 60-second unload and the [failure rules](#scheduling). Test a list replaced mid-request, 1,000 replacements in a second, quitting during a load, a crash, a hang, a wrong version and no Vulkan device.
@@ -146,7 +136,7 @@ Waits for P63's plain-text request. Owns new `crates/fermata-core/src/translatio
 
 Waits for P63 and P64. Owns `src/player/player.tsx`, `src/player/player-screen.tsx`, `src/player/transcripts/`, `src-tauri/src/speech/`, `src-tauri/src/ipc/`, `src/desktop/` and the mode setting in `crates/fermata-core/src/index/`. One fresh agent reviews.
 
-- [ ] Add `한국어 / 원문+한국어` to CC with the progress, `번역 준비 중` and `다시 시도` in the same popover, which stays open while the model is missing. Show `번역 멈춤` on the button. Keep the mode in the Workspace once decision 1 is approved.
+- [ ] Add `한국어 / 원문+한국어` to CC with the progress, `번역 준비 중` and `다시 시도` in the same popover, which stays open while the model is missing. Show `번역 멈춤` on the button. Keep the mode in the Workspace.
 - [ ] Show joined Korean over its rows. Check fullscreen, a long two-line pair at the smallest player size, a seek into the middle of a joined sentence, a cut and overlapping cues.
 - [ ] Test a seek during a request, a source replaced after transcription, a corrected row, the signed-in window, online Watch, a switch in `재생목록` and speed 2x.
 - [ ] Confirm that `끄기` and `원문` never start the model or its download.
@@ -162,20 +152,13 @@ Waits for P65. Owns `src/player/chat/`, `src/player/player-screen.tsx`, `src-tau
 
 ## P67 · Chat while recording
 
-Waits for P66 and decision 3. Owns `src/player/`, `src/channels/`, `src-tauri/src/chat/`, `src-tauri/src/account/player.rs`, `src-tauri/src/ipc/` and `crates/fermata-core/src/youtube/chat/playback/`. Review with `thermos`, since it reads a file that capture is writing.
+Waits for P66. Owns `src/player/`, `src/channels/`, `src-tauri/src/chat/`, `src-tauri/src/account/player.rs`, `src-tauri/src/ipc/` and `crates/fermata-core/src/youtube/chat/playback/`. Review with `thermos`, since it reads a file that capture is writing.
 
 - [ ] First check that the public embed plays a stream while it airs, with a permitted sample. Send no start time to it or to the signed-in window, since both seek to 0 today and would leave the live edge. If it does not, use the signed-in window as online Watch does. If neither works, show the chat alone with `YouTube에서 보기`.
 - [ ] Open a card that shows `녹화 중` in Watch with the `채팅` and `메모` tabs. Disable CC and the seek-based features.
 - [ ] Follow the newest collected message instead of the playback clock, since the embed's delay is unknown. Fermata receives chat about every 10 seconds, so release each batch over at most 10 seconds, and a longer catch-up at once.
 - [ ] Read appended lines with their own tail reader in arrival order, up to the last line break. Keep the saved chat's index as it is, since it sorts by time and would renumber lines. Open before the item has a version or the chat a file. Test a torn last line, a gap, a reopened view with older messages, a disconnected Archive and the hand-over to the saved item when recording ends.
 - [ ] Record a stream with and without this screen open, and compare missed chat and media segments.
-
-## Publish the model
-
-Not part of any phase. Ask the user first, since a release is public and other installs start to depend on it.
-
-- [ ] After P62 passes with the local build, create the prerelease `translation-v1` on [Fermata Releases](https://github.com/Aporik/Fermata/releases). Upload the parts first and `translation.json` last. Never replace a published part.
-- [ ] Install it on a fresh profile. P65 can merge before this. Until then the popover shows the failed download.
 
 ## R9 acceptance
 
@@ -189,6 +172,7 @@ Run once before tagging R9 on a packaged build with a fresh profile and a dispos
 - [ ] Hash every Archive file before and after a full session, a cache deletion and a rebuild. Nothing changes.
 - [ ] Read 200 chat lines and 100 caption sentences from two broadcasts by two different hosts against the originals. Report wrong meanings, wrong names, lost numbers and invented text separately, for the user to judge. Require no text from another line, and no host name translated as a word where the channel's name gives its reading.
 - [ ] Search the logs for sample text and names. None appear.
+- [ ] Compare E4B with E2B on two or three talk-heavy broadcasts by other hosts. The [first comparison](roadmap.md#evidence-to-gather-before-expanding-scope) read one singing broadcast.
 
 Only the user can check these.
 
