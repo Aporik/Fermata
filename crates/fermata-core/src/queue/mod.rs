@@ -681,7 +681,8 @@ pub enum Next {
     Ran(Job),
     /// The media save `save` found its stream live, so the open job `record` records it. The save
     /// waits as not ready until [`crate::live::jobs::running`] drops it, so a stream that ends
-    /// first is still saved. It is gone already when `record` runs. Call again at once.
+    /// first is still saved. It is gone already when `record` runs, which any save that would
+    /// have tried again also leaves the item to. Call again at once.
     Recording { save: Job, record: Job },
     /// `work` gave up on the job, which stays running until [`recover`].
     Abandoned(Job),
@@ -791,13 +792,17 @@ fn run(
         },
         None => None,
     };
-    let records = matches!(outcome, Outcome::Live { .. })
-        && job.purpose == Purpose::Media
-        && !matches!(job.origin, Origin::Batch(_));
+    let live = matches!(outcome, Outcome::Live { .. });
     let mut job = finish(job, outcome, context, account, scheduled, now);
+    let recordable = job.purpose == Purpose::Media && !matches!(job.origin, Origin::Batch(_));
     workspace.atomically(|workspace| {
-        let record = if records {
+        let record = if recordable && live {
             record_live(workspace, &job, now)?
+        } else if recordable && job.state.is_open() {
+            // The recording may have started during the attempt, which kept it from dropping the
+            // save.
+            (workspace.job(job.item, Purpose::Record)?)
+                .filter(|record| record.state == State::Running)
         } else {
             None
         };

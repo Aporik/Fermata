@@ -167,8 +167,9 @@ export function ChannelsApp(props: {
   const fail = (error: unknown) => setProblem(String(error));
   const downloads = createDownloads({
     source: () => props.downloads,
-    onSaved: () => {
+    onSaved: (item) => {
       setSaves((count) => count + 1);
+      live.saved(item);
       reload();
       live.reload();
     },
@@ -178,7 +179,10 @@ export function ChannelsApp(props: {
     source: () => props.live,
     onRecording: (item) => downloads.forget(item),
     onCapturing: () => reload(),
-    onEnded: () => reload(),
+    onEnded: (item) => {
+      downloads.resume(item);
+      reload();
+    },
     onError: fail,
   });
   const ytDlp = createYtDlp({ source: () => props.ytDlpSource });

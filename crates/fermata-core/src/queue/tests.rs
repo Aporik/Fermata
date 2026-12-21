@@ -290,7 +290,17 @@ fn live() -> Outcome {
 }
 
 #[test]
-fn a_save_that_finds_its_stream_live_leaves_it_to_the_running_recording() {
+fn a_save_that_would_try_again_leaves_its_item_to_the_running_recording() {
+    for outcome in [
+        live(),
+        failed(FailureReason::NotReady),
+        Outcome::Interrupted,
+    ] {
+        leaves_its_item_to_the_running_recording(&outcome);
+    }
+}
+
+fn leaves_its_item_to_the_running_recording(outcome: &Outcome) {
     let mut queue = Queue::new();
     let record = enqueue(
         &mut lock(&queue.workspace),
@@ -303,7 +313,7 @@ fn a_save_that_finds_its_stream_live_leaves_it_to_the_running_recording() {
     .unwrap();
     crate::live::jobs::running(&mut lock(&queue.workspace), item(20)).unwrap();
     queue.enqueue(item(20), Origin::User);
-    queue.run(queue.now, |_| live());
+    queue.run(queue.now, |_| outcome.clone());
 
     let open = open_jobs(&lock(&queue.workspace)).unwrap();
     let kept: Vec<_> = (open.iter())
