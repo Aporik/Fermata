@@ -1,20 +1,3 @@
-.window {
-  height: 100%;
-  padding: 8px;
-}
-
-.content {
-  display: grid;
-  justify-items: center;
-  align-content: center;
-  gap: 16px;
-  min-height: 100%;
-  max-width: 560px;
-  margin-inline: auto;
-  padding: 48px 24px;
-  text-align: center;
-}
-
 .title {
   font-size: var(--text-xl);
   font-weight: 700;
@@ -23,6 +6,20 @@
 
 .lead {
   color: var(--fg-2);
+  overflow-wrap: anywhere;
+}
+
+.chosen {
+  font-weight: 600;
+  color: var(--fg);
+  user-select: text;
+}
+
+.detail {
+  margin-top: 4px;
+  font-size: var(--text-meta);
+  color: var(--fg-3);
+  user-select: text;
 }
 
 .banner {

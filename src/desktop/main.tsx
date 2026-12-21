@@ -207,8 +207,9 @@ const archive: ArchiveSource = {
   status: commands.archiveStatus,
   pick: commands.pickArchiveFolder,
   choose: commands.chooseArchive,
+  reopen: commands.reopenArchive,
   clear: commands.clearStaging,
-  connected: commands.archiveConnected,
+  connection: commands.archiveConnection,
   relocate: async (folder) => {
     await commands.relocateArchive(folder);
   },
@@ -407,7 +408,7 @@ const account: AccountSource = {
 
 mount(() => (
   <>
-    <FirstRun source={archive}>
+    <FirstRun source={archive} account={account} channels={channels} plans={plans}>
       <ChannelsApp
         channels={channels}
         imports={source}

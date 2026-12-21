@@ -7,6 +7,7 @@ const opened: ArchiveStatus = {
   kind: "open",
   root: picked,
   connected: true,
+  away: null,
   conflicts: [],
   staging: { kind: "read", leftovers: [] },
 };
@@ -38,12 +39,15 @@ const leftovers: Leftover[] = [
 
 const delay = <T>(value: T) => new Promise<T>((done) => setTimeout(() => done(value), 400));
 
-/** Creating succeeds. Opening refuses the picked folder, which is not an Archive. */
+/**
+ * Creating succeeds. Opening refuses the picked folder, which is not an Archive, and the chosen
+ * one stays as it was.
+ */
 function fixture(initial: ArchiveStatus): ArchiveSource {
   let current = initial;
   return {
     status: async () => current,
-    connected: async () => current.kind !== "open" || current.connected,
+    connection: async () => (current.kind === "open" ? current : { connected: true, away: null }),
     relocate: (folder) => Promise.reject(new Error(`${folder} is not a Fermata Archive`)),
     pick: async () => picked,
     choose: (folder, intent) =>
@@ -53,10 +57,15 @@ function fixture(initial: ArchiveStatus): ArchiveSource {
           : {
               kind: "closed",
               chosen: initial.kind === "closed" ? initial.chosen : null,
-              disconnected: initial.kind === "closed" && initial.disconnected,
-              problem: { folder, detail: `${folder} is not a Fermata Archive` },
+              problem: initial.kind === "closed" ? initial.problem : null,
+              refused: {
+                folder,
+                cause: "notAnArchive",
+                detail: `${folder} is not a Fermata Archive`,
+              },
             },
       ),
+    reopen: () => delay(initial),
     clear: (names) => {
       if (current.kind === "open" && current.staging.kind === "read") {
         const left = current.staging.leftovers.filter((leftover) => !names.includes(leftover.name));
@@ -68,18 +77,31 @@ function fixture(initial: ArchiveStatus): ArchiveSource {
 }
 
 export const onboardingFixtures: Record<string, () => ArchiveSource> = {
-  "first-run": () => fixture({ kind: "closed", chosen: null, disconnected: false, problem: null }),
+  "first-run": () => fixture({ kind: "closed", chosen: null, problem: null, refused: null }),
   "first-run-missing": () =>
     fixture({
       kind: "closed",
       chosen: "E:\\Fermata Archive",
-      disconnected: true,
+      refused: null,
       problem: {
         folder: "E:\\Fermata Archive",
-        detail: "E:\\Fermata Archive: 지정된 경로를 찾을 수 없습니다. (os error 3)",
+        cause: "noDrive",
+        detail: "E:\\Fermata Archive is disconnected",
+      },
+    }),
+  "first-run-damaged": () =>
+    fixture({
+      kind: "closed",
+      chosen: "E:\\Fermata Archive",
+      refused: null,
+      problem: {
+        folder: "E:\\Fermata Archive",
+        cause: "damaged",
+        detail:
+          "E:\\Fermata Archive\\archive.json cannot be read: EOF while parsing an object at line 1 column 1",
       },
     }),
   "first-run-conflicts": () => fixture(conflicted),
   "first-run-leftovers": () => fixture({ ...opened, staging: { kind: "read", leftovers } }),
-  "archive-disconnected": () => fixture({ ...opened, connected: false }),
+  "archive-disconnected": () => fixture({ ...opened, connected: false, away: "noDrive" }),
 };

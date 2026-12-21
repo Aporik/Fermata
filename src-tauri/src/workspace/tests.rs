@@ -45,9 +45,12 @@ fn a_folder_that_is_not_an_archive_is_refused_and_left_alone() {
     let home = home(dir.path(), "workspaces", &folder);
 
     let open = home.choose(&folder, ArchiveIntent::Open).err().unwrap();
-    assert!(open.contains("is not a Fermata Archive"), "{open}");
+    assert!(open.detail.contains("is not a Fermata Archive"), "{open:?}");
     let create = home.choose(&folder, ArchiveIntent::Create).err().unwrap();
-    assert!(create.contains("already contains files"), "{create}");
+    assert!(
+        create.detail.contains("already contains files"),
+        "{create:?}"
+    );
 
     let names: Vec<_> = fs::read_dir(&folder)
         .unwrap()
@@ -109,6 +112,7 @@ fn an_absent_chosen_root_opens_its_index_without_creating_it() {
         open_status(&library),
         ArchiveStatus::Open {
             connected: false,
+            away: Some(Cause::NoFolder),
             ..
         }
     ));
@@ -151,7 +155,67 @@ fn an_absent_chosen_root_opens_its_index_without_creating_it() {
         refusal.folder,
         Some(std::path::absolute(&root).unwrap().display().to_string())
     );
+    assert_eq!(refusal.cause, Cause::NoFolder);
     assert!(!root.exists());
+}
+
+#[test]
+fn a_refusal_names_its_cause() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = release(dir.path());
+    let refused = |root: &Path, intent| home.choose(root, intent).err().unwrap().cause;
+    let folder = |name: &str| {
+        let folder = dir.path().join(name);
+        fs::create_dir(&folder).unwrap();
+        folder
+    };
+
+    let missing = dir.path().join("missing");
+    assert_eq!(refused(&missing, ArchiveIntent::Open), Cause::NoFolder);
+    let drive = ('A'..='Z')
+        .map(|letter| PathBuf::from(format!(r"{letter}:\")))
+        .find(|drive| drive.try_exists().is_ok_and(|exists| !exists))
+        .unwrap();
+    assert_eq!(
+        refused(&drive.join("archive"), ArchiveIntent::Open),
+        Cause::NoDrive
+    );
+
+    let other = folder("other");
+    fs::write(other.join("notes.txt"), "mine").unwrap();
+    assert_eq!(refused(&other, ArchiveIntent::Open), Cause::NotAnArchive);
+    assert_eq!(refused(&other, ArchiveIntent::Create), Cause::NotEmpty);
+
+    let marker = other.join("archive.json");
+    fs::write(&marker, "{").unwrap();
+    assert_eq!(refused(&other, ArchiveIntent::Open), Cause::Damaged);
+    fs::write(&marker, r#"{"format": 99}"#).unwrap();
+    assert_eq!(refused(&other, ArchiveIntent::Open), Cause::Newer);
+
+    let first = folder("first");
+    let library = home.choose(&first, ArchiveIntent::Create).unwrap();
+    let id = lock(&library.archive).id();
+    assert_eq!(refused(&first, ArchiveIntent::Open), Cause::InUse);
+    assert_eq!(Cause::away(&first, id), None);
+    let second = folder("second");
+    drop(home.choose(&second, ArchiveIntent::Create).unwrap());
+    assert_eq!(Cause::away(&second, id), Some(Cause::AnotherArchive));
+    drop(library);
+
+    // Reopening never takes another Archive found at the chosen root for the chosen one.
+    fs::rename(&second, dir.path().join("away")).unwrap();
+    fs::rename(&first, &second).unwrap();
+    for entry in fs::read_dir(&home.workspaces).unwrap() {
+        let path = entry.unwrap().path();
+        if path
+            .extension()
+            .is_some_and(|extension| extension == "sqlite")
+        {
+            fs::remove_file(path).unwrap();
+        }
+    }
+    let refusal = home.reopen().err().unwrap();
+    assert_eq!(refusal.cause, Cause::AnotherArchive);
 }
 
 #[test]

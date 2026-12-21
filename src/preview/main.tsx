@@ -83,12 +83,18 @@ mount(() => {
       </>
     );
   const onboarding = variant ? onboardingFixtures[variant]?.() : undefined;
-  if (onboarding)
+  if (onboarding) {
+    const channels = channelFixtures.channels();
     return (
       <>
-        <FirstRun source={onboarding}>
+        <FirstRun
+          source={onboarding}
+          account={account}
+          channels={channels.channels}
+          plans={channels.plans}
+        >
           <ChannelsApp
-            {...channelFixtures.channels()}
+            {...channels}
             imports={importFixtures.import()}
             library={libraryFixtures.library()}
             downloads={downloads}
@@ -104,6 +110,7 @@ mount(() => {
         <ToastHost />
       </>
     );
+  }
   const library = variant ? libraryFixtures[variant]?.() : undefined;
   if (library || variant?.startsWith("playlist")) {
     const loading = variant?.endsWith("-loading");

@@ -1,6 +1,7 @@
 .alert {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
   padding: 12px 14px;
   border: 1px solid var(--border);
@@ -19,7 +20,8 @@
 }
 
 .text {
-  flex: 1;
+  /* Leaves an action no room beside it in a narrow place such as the sidebar, so it wraps. */
+  flex: 1 1 140px;
   min-width: 0;
 }
 

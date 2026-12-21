@@ -1,0 +1,16 @@
+.window {
+  height: 100%;
+  padding: 8px;
+}
+
+.content {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 16px;
+  min-height: 100%;
+  max-width: 560px;
+  margin-inline: auto;
+  padding: 48px 24px;
+  text-align: center;
+}
