@@ -240,3 +240,33 @@ fn marks_drop_before_matching_and_names_keep_their_punctuation() {
         ]
     );
 }
+
+#[test]
+fn first_marks_and_wrapping_brackets_stay_out_of_the_title_and_artist() {
+    let (_dir, catalog) = catalog();
+    let rows = refined(
+        "0:00 Song C ／ Artist C【初】\n1:00 Song D ／ Artist D (初披露)\n2:00 「Song E／Artist E」\n\
+         3:00 【初夏】 ／ Artist F\n4:00 [初]Sora ／ Kumo",
+        &catalog,
+    );
+    assert_eq!(
+        shown(&rows),
+        vec![
+            row("Song C", Some("Artist C"), "parsed"),
+            row("Song D", Some("Artist D"), "parsed"),
+            row("Song E", Some("Artist E"), "parsed"),
+            row("【初夏】", Some("Artist F"), "parsed"),
+            row("Sora", Some("Kumo"), "song"),
+        ]
+    );
+}
+
+#[test]
+fn named_parts_of_a_broadcast_count_toward_a_talk_list() {
+    let (_dir, catalog) = catalog();
+    let rows = refined(
+        &format!("{LIST}\n\n1:00 おまけ\n2:00 Plans\n3:00 Recap"),
+        &catalog,
+    );
+    assert!(rows[3..].iter().all(|r| r.status == Status::NonSong));
+}

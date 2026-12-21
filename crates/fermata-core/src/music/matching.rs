@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use super::catalog::{Basis, Catalog, Recording};
 use super::parse::without_brackets;
-use super::{artist_pieces, key, split_labels, strip_labels};
+use super::{artist_pieces, credit_boundary, key, split_labels, strip_labels};
 use crate::archive::music::{SongKind, SongLink};
 
 /// How a body separates title and artist.
@@ -177,9 +177,11 @@ pub(crate) fn variants(title: &str, artist: bool) -> Vec<(String, bool)> {
     let unfeatured = without_feat(title);
     let mut shortened = vec![strip_labels(title), unfeatured, strip_labels(unfeatured)];
     let bare = without_brackets(title);
+    let base = without_subtitle(&bare);
     if artist {
         shortened.push(&bare);
         shortened.push(strip_labels(&bare));
+        shortened.push(base);
     }
     for text in shortened {
         let k = key(text);
@@ -191,19 +193,26 @@ pub(crate) fn variants(title: &str, artist: bool) -> Vec<(String, bool)> {
     out
 }
 
+/// The title before a trailing `～subtitle～`.
+fn without_subtitle(title: &str) -> &str {
+    let wave = ['~', '～', '〜'];
+    title
+        .trim_end()
+        .strip_suffix(wave)
+        .and_then(|inner| Some(&inner[..inner.rfind(wave)?]))
+        .unwrap_or(title)
+}
+
 /// The title before a `feat.` or `ft.` credit.
 fn without_feat(title: &str) -> &str {
     let lower = title.to_ascii_lowercase();
     let cut = ["feat.", "feat ", "ft.", "featuring "]
         .iter()
         .filter_map(|word| {
-            lower.match_indices(word).map(|(at, _)| at).find(|&at| {
-                at > 0
-                    && lower[..at]
-                        .chars()
-                        .next_back()
-                        .is_some_and(|c| c.is_whitespace() || "([（【".contains(c))
-            })
+            lower
+                .match_indices(word)
+                .map(|(at, _)| at)
+                .find(|&at| at > 0 && lower[..at].chars().next_back().is_some_and(credit_boundary))
         })
         .min();
     match cut {

@@ -417,3 +417,164 @@ fn stamps_keep_title_symbols() {
     );
     assert_eq!(entries[0].body, "愛❤ / Artist");
 }
+
+#[test]
+fn an_ordinal_before_a_time_range_leaves_the_tree_line_as_the_song() {
+    let text = "SETLIST 【012】──────── 3 Songs\nLive Singing | Some Theme Name\n\
+                ～ a subtitle line ～\nStart 0:01:57\n\n01. 0:07:02 ~ 0:11:32\n\
+                \u{3000}┗ Song A ／ Artist A\n02. 0:16:05 ~ 0:21:07\n\u{3000}┗ Song B ／ Artist B\n\
+                03. 1:03:16 ~ 1:06:26\n\u{3000}┗ Song C ／ Artist C【初】\n\n───────────────────\n\
+                0:35:27 【告知】Some announcement text"
+        .replace('\n', "\r\n");
+    let entries = parsed(&text);
+    let rows: Vec<_> = entries
+        .iter()
+        .map(|e| (e.start, e.end, e.body.as_str(), e.talk))
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            (Some(117), None, "Start", Some(Talk::Word)),
+            (Some(422), Some(692), "Song A ／ Artist A", None),
+            (Some(965), Some(1267), "Song B ／ Artist B", None),
+            (Some(3796), Some(3986), "Song C ／ Artist C【初】", None),
+            (
+                Some(2127),
+                None,
+                "【告知】Some announcement text",
+                Some(Talk::Word)
+            ),
+        ]
+    );
+    assert!(entries.iter().all(|e| e.aux.is_empty()));
+}
+
+#[test]
+fn every_kind_of_ordinal_or_tag_leaves_the_tree_line_as_the_song() {
+    for lead in [
+        "3. 0:10",
+        "3 . 0:10",
+        "３．0:10",
+        "③ 0:10",
+        "㉑ 0:10",
+        "#3 0:10",
+        "No.3 0:10",
+        "十三. 0:10",
+        "3曲目 0:10",
+        "0:10 『3曲目 / 3rd Song 』",
+        "0:10 《10/2》",
+        "0:10 ※【new MV】",
+        "0:10 （初披露）",
+        "0:10 『アンコール / Encore』",
+    ] {
+        let entries = parsed(&format!("{lead}\n┗ Song / Artist\n5:00 Next / Artist"));
+        assert_eq!(entries[0].body, "Song / Artist", "{lead}");
+        assert_eq!(entries[0].body_line, Some(2), "{lead}");
+    }
+    // A title keeps its note.
+    for (title, below) in [
+        ("1/2", "┗ (half)"),
+        ("22", "┗ (twenty two)"),
+        ("1925", "┗ note"),
+        ("「Song」", "┗ note"),
+        ("【Song / Artist】", "┗ note"),
+    ] {
+        let entries = parsed(&format!("0:10 {title}\n{below}\n5:00 Next / Artist"));
+        assert_eq!((entries[0].body.as_str(), entries[0].aux.len()), (title, 1));
+    }
+}
+
+#[test]
+fn an_ordinal_before_a_time_leaves_the_body() {
+    assert_eq!(
+        songs(
+            "01. 0:10 - First\n05 1:00 Second\n3 . 2:00 Third\n７７：3:00：Fourth\n\
+             05. 4:00 ~ Fifth\n十三. 5:00 Sixth\n(7) 6:00) Seventh\n39 7:00 / Artist"
+        ),
+        vec![
+            "First",
+            "Second",
+            "Third",
+            "Fourth",
+            "Fifth",
+            "Sixth",
+            "Seventh",
+            "39 / Artist"
+        ]
+    );
+}
+
+#[test]
+fn ordinals_after_a_time() {
+    assert_eq!(
+        songs(
+            "0:00 3 . First\n1:00 ３：Second\n2:00 十三.Third\n3:00 ㉑Fourth\n4:00 05. ~ Fifth\n\
+             5:00 05. ～Sixth～\n6:00 14.一輪花\n7:00 一、二、三\n8:00 三日月"
+        ),
+        vec![
+            "First",
+            "Second",
+            "Third",
+            "Fourth",
+            "Fifth",
+            "～Sixth～",
+            "一輪花",
+            "一、二、三",
+            "三日月",
+        ]
+    );
+}
+
+#[test]
+fn separators_before_a_title_go_and_its_own_punctuation_stays() {
+    assert_eq!(
+        songs(
+            "0:00 - First\n1:00- Second\n2:00 -ERROR\n3:00 ■ Third\n4:00 *Fourth\n\
+             5:00 \u{200b}Fifth\u{feff}\n6:00 】Sixth"
+        ),
+        vec![
+            "First", "Second", "-ERROR", "Third", "*Fourth", "Fifth", "Sixth"
+        ]
+    );
+}
+
+#[test]
+fn a_time_after_a_bar_is_no_wall_clock() {
+    let mut text: String = (0..5).map(|n| format!("{n}:00 Song {n}\n")).collect();
+    text.push_str("A rather long title / Artist | 20:00 with note");
+    assert_eq!(rows(&text)[5].1, Some(1200));
+}
+
+#[test]
+fn a_song_named_like_a_header_is_paired_with_its_time() {
+    let entries = parsed("0:00\nアンコール / Band\n4:00\n┗ Encore\n8:00\n【アンコール】\nLast");
+    let bodies: Vec<_> = entries.iter().map(|e| e.body.as_str()).collect();
+    assert_eq!(bodies, vec!["アンコール / Band", "Encore", ""]);
+}
+
+#[test]
+fn parts_of_a_broadcast_are_talk_labels_only_as_the_whole_body() {
+    let entries = parsed(
+        "0:00 開幕～\n1:00 ED雑談\n2:00 【おまけ】\n3:00 お疲れ様！\n4:00 おまけの歌\n5:00 感想 / Band",
+    );
+    let talk: Vec<_> = entries.iter().map(|e| e.talk).collect();
+    assert_eq!(
+        talk,
+        vec![
+            Some(Talk::Label),
+            Some(Talk::Label),
+            Some(Talk::Label),
+            Some(Talk::Label),
+            None,
+            None
+        ]
+    );
+}
+
+#[test]
+fn a_talk_header_may_be_ruled_and_noted() {
+    for header in ["ーーー Talk ーーー", "── Talk (time is rough) ──"] {
+        let entries = parsed(&format!("0:00 Song / Artist\n{header}\n5:00 Topic"));
+        assert_eq!(entries[1].talk, Some(Talk::Section), "{header}");
+    }
+}

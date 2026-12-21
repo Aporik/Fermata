@@ -12,7 +12,7 @@ pub(super) fn talk_label(body: &str) -> bool {
         .normalize(body)
         .to_ascii_lowercase();
     label.retain(|c| !c.is_whitespace());
-    let label = label.trim_end_matches(':');
+    let label = label.trim_matches(['~', ':']);
     matches!(
         label,
         "配信開始/streamstart"
@@ -153,6 +153,40 @@ pub const NON_SONGS: &[&str] = &[
     "superchatreading",
 ];
 
+/// Whole bodies that name a part of the broadcast, compared as [`NON_SONGS`] are. A possible talk
+/// list still counts them as lines, unlike [`NON_SONGS`].
+pub const TALK_LABELS: &[&str] = &[
+    "OP雑談",
+    "ED雑談",
+    "OPトーク",
+    "EDトーク",
+    "MCトーク",
+    "OPスタート",
+    "枠スタート",
+    "配信スタート",
+    "歌枠スタート",
+    "配信start",
+    "歌枠start",
+    "画面入り",
+    "告知タイム",
+    "お知らせタイム",
+    "スパチャタイム",
+    "スパチャ読みタイム",
+    "メン限告知",
+    "宣伝",
+    "あいさつ",
+    "はじまり",
+    "おまけ",
+    "準備",
+    "チューニング",
+    "アンケート",
+    "感想",
+    "反省会",
+    "お疲れ様",
+    "おつかれさま",
+    "ご視聴ありがとうございました",
+];
+
 /// Phrases that make any body a non-song.
 pub const NON_SONG_PARTS: &[&str] = &["スクショタイム", "じゃんけんタイム"];
 
@@ -206,10 +240,13 @@ pub const SONG_HEADERS: &[&str] = &[
     "앵콜",
     "앙코르",
 ];
+/// Bracketed tags on a time whose song is on the tree line below.
+pub const ENCORES: &[&str] = &["アンコール", "encore", "アンコール / Encore"];
 /// Contains a song header word but lists songs not sung.
 pub const NOT_SONG_HEADERS: &[&str] = &["セトリ外"];
 
-/// Raw-line headers that start a talk section. Matched exactly, so decoration may surround them.
+/// Raw-line headers that start a talk section. Matched whole, but decoration may surround them and a
+/// note in parentheses may follow.
 pub const TALK_HEADERS: &[&str] = &[
     "talk",
     "talks",
@@ -279,16 +316,8 @@ pub const PERFORMANCE_LABELS: &[&str] = &[
     "オフボーカル",
 ];
 
-/// First-time and similar marks dropped before display.
-pub const DISPLAY_MARKS: &[&str] = &[
-    "【初】",
-    "【オケ初】",
-    "【初見】",
-    "【初歌唱】",
-    "（初）",
-    "(初)",
-    "[初]",
-];
+/// First-time marks, dropped before display with the brackets around them.
+pub const FIRST_MARKS: &[&str] = &["初", "オケ初", "初見", "初歌唱", "初披露"];
 
 /// Bracket pairs. Body cleanup, labels and promotion share them.
 pub const BRACKETS: &[(char, char)] = &[
@@ -327,16 +356,18 @@ pub const TITLE_SYMBOLS: &[char] = &[
 /// Decoration skipped before an ordinal prefix.
 pub const ORDINAL_DECORATION: &[char] = &['★', '☆', '♪', '♫', '♬', '♡', '♥', '❤', '♀', '♂'];
 
-/// Separators of an artist into credited pieces. `+` stays inside names like `livetune+`.
+/// Separators of an artist into credited pieces. `+` stays inside names like `livetune+`. `・` both
+/// separates names and joins one, so pieces are read either way.
 pub const ARTIST_MARKS: &[char] = &[
-    '×', '✕', ',', '，', '、', '・', '&', '＆', '／', '/', '=', '＝', '(', ')', '（', '）', '[',
-    ']', '【', '】', '「', '」',
+    '×', '✕', ',', '，', '、', '·', '&', '＆', '／', '/', '=', '＝', '(', ')', '（', '）', '[',
+    ']', '【', '】', '「', '」', '『', '』', '〈', '〉', '《', '》',
 ];
 pub const ARTIST_WORDS: &[&str] = &["featuring", "feat", "ft", "starring", "with", "from", "cv"];
 
 /// Word lists as comparison keys.
 pub struct Keys {
     pub non_songs: HashSet<String>,
+    pub talk_labels: HashSet<String>,
     pub non_song_parts: Vec<String>,
     pub header_words: HashSet<String>,
     pub announced: Vec<String>,
@@ -346,6 +377,8 @@ pub struct Keys {
     pub talk_headers: HashSet<String>,
     pub version_labels: HashSet<String>,
     pub performance_labels: Vec<String>,
+    pub first_marks: HashSet<String>,
+    pub encores: HashSet<String>,
 }
 
 pub static KEYS: LazyLock<Keys> = LazyLock::new(|| {
@@ -354,6 +387,7 @@ pub static KEYS: LazyLock<Keys> = LazyLock::new(|| {
     }
     Keys {
         non_songs: keys(NON_SONGS),
+        talk_labels: keys(TALK_LABELS),
         non_song_parts: keys(NON_SONG_PARTS),
         header_words: keys(HEADER_WORDS),
         announced: keys(ANNOUNCED),
@@ -363,5 +397,7 @@ pub static KEYS: LazyLock<Keys> = LazyLock::new(|| {
         talk_headers: keys(TALK_HEADERS),
         version_labels: keys(VERSION_LABELS),
         performance_labels: keys(PERFORMANCE_LABELS),
+        first_marks: keys(FIRST_MARKS),
+        encores: keys(ENCORES),
     }
 });

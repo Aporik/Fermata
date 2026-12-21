@@ -117,6 +117,11 @@ fn strip_label(text: &str) -> Option<(&str, String)> {
     (!key(base).is_empty()).then_some((base, label))
 }
 
+/// Whether a credit word such as `feat.` may follow. Japanese and Korean names take one unspaced.
+pub(crate) fn credit_boundary(before: char) -> bool {
+    !before.is_alphanumeric() || !before.is_ascii()
+}
+
 /// Artist pieces of a written artist, without the whole text. Each key has two or more chars.
 pub(crate) fn artist_pieces(artist: &str) -> Vec<String> {
     let lower = ComposingNormalizerBorrowed::new_nfkc()
@@ -132,7 +137,7 @@ pub(crate) fn artist_pieces(artist: &str) -> Vec<String> {
             i += 1;
             continue;
         }
-        let boundary = i == 0 || !chars[i - 1].is_alphanumeric();
+        let boundary = i == 0 || credit_boundary(chars[i - 1]);
         let word = boundary
             .then(|| {
                 words::ARTIST_WORDS.iter().find(|word| {
@@ -154,8 +159,11 @@ pub(crate) fn artist_pieces(artist: &str) -> Vec<String> {
     }
     let whole = key(artist);
     let mut keys: Vec<String> = Vec::new();
-    for piece in pieces {
-        let piece = key(&piece);
+    let names = pieces
+        .iter()
+        .flat_map(|piece| std::iter::once(piece.as_str()).chain(piece.split('・')));
+    for piece in names {
+        let piece = key(piece);
         if piece.chars().count() >= 2 && piece != whole && !keys.contains(&piece) {
             keys.push(piece);
         }
