@@ -10,6 +10,8 @@
 //! channels/<folder>/history/000001.json
 //! channels/<folder>/avatar.<ext>
 //! channels/<folder>/history/avatar/000001.<ext>
+//! channels/<folder>/chat-pictures/index.json
+//! channels/<folder>/chat-pictures/<hash>.<ext>
 //! channels/<folder>/items/<folder>/item.json
 //! channels/<folder>/items/<folder>/<version-id>.mkv
 //! channels/<folder>/items/<folder>/<attachment>
@@ -36,6 +38,7 @@
 //! [`trash`] deletions, and [`Archive::delete_collection`] delete files.
 
 mod avatar;
+mod chat_pictures;
 pub mod music;
 pub mod order;
 pub mod playlist;

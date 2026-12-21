@@ -1,4 +1,10 @@
-import type { ChatBadge, ChatMessage, ChatWindow, LiveChatPage } from "../../desktop/bindings";
+import type {
+  ChatBadge,
+  ChatColors,
+  ChatMessage,
+  ChatWindow,
+  LiveChatPage,
+} from "../../desktop/bindings";
 import type { ChatSource } from "./source";
 
 const chatLines: [string, ChatBadge | null, string][] = [
@@ -21,20 +27,33 @@ const chatMessages: ChatMessage[] = chatLines.map(([author, badge, text], line) 
   at: (line - chatLines.length) * 5000,
   author,
   badge,
+  memberBadge: badge === "member" ? { id: "badge" } : null,
   runs: [{ kind: "text", text }],
   kind: { kind: "text" },
 }));
 const paid = (
   after: number,
   message: Pick<ChatMessage, "id" | "author" | "runs" | "kind">,
-): ChatMessage => ({ line: after, at: chatMessages[after].at, badge: null, ...message });
+): ChatMessage => ({
+  line: after,
+  at: chatMessages[after].at,
+  badge: null,
+  memberBadge: null,
+  ...message,
+});
+const colors = (background: string): ChatColors => ({
+  background,
+  text: "#000000",
+  author: "#0000008a",
+  amount: "#000000",
+});
 chatMessages.push(
   paid(8, {
     id: "membership",
     author: "minato",
     runs: [
       { kind: "text", text: "ずっと応援してます" },
-      { kind: "emoji", name: ":_heart:" },
+      { kind: "emoji", name: ":_heart:", picture: { id: "heart" } },
     ],
     kind: { kind: "membership", headline: "Member for 6 months" },
   }),
@@ -42,13 +61,13 @@ chatMessages.push(
     id: "superchat",
     author: "umi",
     runs: [{ kind: "text", text: "誕生日おめでとう！ これでおいしいもの食べてください" }],
-    kind: { kind: "paid", amount: "¥1,000" },
+    kind: { kind: "paid", amount: "¥1,000", colors: colors("#ffca28"), sticker: { id: "sticker" } },
   }),
   paid(3, {
     id: "paid",
     author: "종이배",
     runs: [{ kind: "text", text: "겨울마다 이 방송이 생각나요" }],
-    kind: { kind: "paid", amount: "₩10,000" },
+    kind: { kind: "paid", amount: "₩10,000", colors: colors("#1de9b6"), sticker: null },
   }),
 );
 chatMessages.sort((a, b) => a.line - b.line);
@@ -81,6 +100,16 @@ function livePage(from: number, to: number): LiveChatPage {
   return { from: from * LINE, to: to * LINE, messages };
 }
 
+const picture = (fill: string) =>
+  `data:image/svg+xml,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="${fill}"/></svg>`,
+  )}`;
+const pictures: Record<string, string> = {
+  badge: picture("#0f9d58"),
+  heart: picture("#e2557b"),
+  sticker: picture("#6a5acd"),
+};
+
 /** Saved chat for the past stream alone, and chat that goes on for a recording. */
 export function chatFixture(): ChatSource {
   const opened = Date.now();
@@ -92,6 +121,14 @@ export function chatFixture(): ChatSource {
     lines: async () => ({ ...chatWindow, from: chatWindow.to, messages: [] }),
     activity: async (_item, _map, _length, slices) =>
       Array.from({ length: slices }, (_, slice) => Math.round(20 * (1 + Math.sin(slice / 6)))),
+    pictures: {
+      kept: async () => ({
+        channel: "",
+        kept: Object.keys(pictures).map((id) => ({ id, file: id })),
+      }),
+      listen: () => () => undefined,
+      url: (_channel, file) => pictures[file],
+    },
     live: {
       last: async (_, before, lines) => {
         const to = before === null ? collected() : before / LINE;

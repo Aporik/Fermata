@@ -651,6 +651,9 @@ impl Downloads {
             job
         };
         drop(workspace);
+        if chat && job.state == JobState::Done {
+            library.pictures.collect(job.item);
+        }
         if chat && !job.state.is_open() {
             library.downloader.discard_chat(job.item);
         }

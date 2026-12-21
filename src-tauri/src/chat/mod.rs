@@ -2,6 +2,7 @@
 //! windows of it, so a 12-hour chat never crosses into the page whole.
 
 pub mod live;
+pub mod pictures;
 #[cfg(test)]
 mod tests;
 
@@ -85,7 +86,11 @@ pub fn open_item_chat(
 ) -> Result<Option<ChatOpened>, String> {
     let library = opened.inner().clone()?;
     let archive = lock(&library.archive);
-    Ok((!chat_files(&archive, item)?.is_empty()).then(|| clock(&archive, item, version)))
+    let found = !chat_files(&archive, item)?.is_empty();
+    if found {
+        library.pictures.collect(item);
+    }
+    Ok(found.then(|| clock(&archive, item, version)))
 }
 
 /// Lines around broadcast millisecond `at`: `before` lines at or before it and `after` lines
@@ -103,11 +108,8 @@ pub async fn item_chat_window(
         let kept = index_of(&library, item)?;
         let position = u32::try_from(kept.index.position(at)).unwrap_or(u32::MAX);
         let from = position.saturating_sub(before.min(MOST_LINES / 2));
-        window(
-            &kept,
-            from,
-            position.saturating_add(after.min(MOST_LINES / 2)),
-        )
+        let to = position.saturating_add(after.min(MOST_LINES / 2));
+        shown(&library, item, window(&kept, from, to)?)
     })
     .await
 }
@@ -123,7 +125,8 @@ pub async fn item_chat_lines(
 ) -> Result<ChatWindow, String> {
     blocking(opened, move |library| {
         let kept = index_of(&library, item)?;
-        window(&kept, from, to.min(from.saturating_add(MOST_LINES)))
+        let to = to.min(from.saturating_add(MOST_LINES));
+        shown(&library, item, window(&kept, from, to)?)
     })
     .await
 }
@@ -180,6 +183,12 @@ fn activity(index: &ChatIndex, map: &[ClockSpan], length: i32, slices: u32) -> V
             u32::try_from(lines).unwrap_or(u32::MAX)
         })
         .collect()
+}
+
+/// `window`, whose pictures are fetched before others.
+fn shown(library: &Library, item: ItemId, window: ChatWindow) -> Result<ChatWindow, String> {
+    library.pictures.show(library, item, &window.messages);
+    Ok(window)
 }
 
 fn window(kept: &Kept, from: u32, to: u32) -> Result<ChatWindow, String> {

@@ -678,6 +678,7 @@ export function PlayerScreen(props: {
                     value="chat"
                     item={props.item}
                     source={props.source.chat.live}
+                    pictures={props.source.chat.pictures}
                     onSpot={(found) => {
                       spot = found;
                     }}

@@ -9,7 +9,10 @@ fn text(text: &str) -> ChatRun {
 }
 
 fn emoji(name: &str) -> ChatRun {
-    ChatRun::Emoji { name: name.into() }
+    ChatRun::Emoji {
+        name: name.into(),
+        picture: None,
+    }
 }
 
 fn glossary(titles: &[&str]) -> Glossary {

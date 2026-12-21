@@ -6,6 +6,7 @@ use tempfile::TempDir;
 use super::*;
 
 mod avatar;
+mod chat_pictures;
 mod clock;
 mod downloads;
 mod music;

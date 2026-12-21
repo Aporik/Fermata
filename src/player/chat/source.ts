@@ -7,6 +7,7 @@ import type {
   LiveChatPage,
   VersionId,
 } from "../../desktop/bindings";
+import type { ChatPictureSource } from "./pictures";
 
 /** Lines read before the position on a jump, and after the last read line on each read. */
 export const BEFORE = 150;
@@ -29,6 +30,7 @@ export interface ChatSource {
    */
   activity(item: ItemId, map: ClockSpan[], length: number, slices: number): Promise<number[]>;
   live: LiveChatSource;
+  pictures: ChatPictureSource;
 }
 
 /** Chat of a broadcast while it is recorded, in the order it arrived. */

@@ -18,6 +18,7 @@ import { ToastHost } from "../ui/components/toast";
 import { mount } from "../ui/mount";
 import {
   type AccountDto,
+  type ChatPictures,
   commands,
   type DownloadEventDto,
   type EntryStatus,
@@ -53,6 +54,22 @@ const source: ImportSource = {
   },
 };
 
+const pictureListeners = new Set<(added: ChatPictures) => void>();
+let hearsPictures = false;
+
+function listenToPictures(listener: (added: ChatPictures) => void) {
+  pictureListeners.add(listener);
+  if (!hearsPictures) {
+    hearsPictures = true;
+    const channel = new Channel<ChatPictures>();
+    channel.onmessage = (added) => pictureListeners.forEach((listener) => listener(added));
+    commands.subscribeChatPictures(channel).catch(() => {
+      hearsPictures = false;
+    });
+  }
+  return () => pictureListeners.delete(listener);
+}
+
 const channels: ChannelsSource = {
   list: commands.listChannels,
   get: commands.getChannel,
@@ -86,6 +103,11 @@ const channels: ChannelsSource = {
       lines: commands.itemChatLines,
       activity: commands.itemChatActivity,
       live: { last: commands.liveChatLast, after: commands.liveChatAfter },
+      pictures: {
+        kept: commands.chatPictures,
+        listen: listenToPictures,
+        url: (channel, file) => `${convertFileSrc("chat", "thumb")}/${channel}/${file}`,
+      },
     },
     setlists: {
       view: (item, clock) => commands.itemSetlist(item, clock.on, lengthOf(clock)),

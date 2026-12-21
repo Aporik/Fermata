@@ -1,4 +1,5 @@
 use super::avatar::{self, Avatar};
+use super::chat_pictures;
 use super::music::{self, Music, Setlist, SetlistSources};
 use super::{Playlist, PlaylistId, Post, PostId, post};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -241,6 +242,20 @@ pub(super) fn scan_with(root: &Path, readers: usize) -> io::Result<Catalog> {
         steps.extend(items.into_iter().map(|item| Step::Item(owner, item)));
         if let Some(record) = channel {
             let avatar = avatar::find(&root.join(&folder));
+            let pictures = format!("{folder}/{}", chat_pictures::FOLDER);
+            let unusable = match read_record_kind::<chat_pictures::Index>(root, &pictures) {
+                Ok(index) if index.id() == record.id() => None,
+                Ok(index) => Some(ProblemKind::InvalidRecord(format!(
+                    "it belongs to channel {}",
+                    index.id()
+                ))),
+                Err(ProblemKind::MissingRecord) => None,
+                Err(kind) => Some(kind),
+            };
+            if let Some(kind) = unusable {
+                let index = format!("{pictures}/{}", chat_pictures::Index::FILE);
+                steps.push(Step::Problem(Problem::new(kind, &index)));
+            }
             steps.push(Step::Channel(ChannelEntry {
                 folder,
                 record,

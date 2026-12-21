@@ -48,7 +48,7 @@ fn read_image(path: &Path) -> Option<(Vec<u8>, &'static str)> {
     Some((bytes, mime))
 }
 
-/// A post image under `/post/`, or a channel's avatar under `/channel/`. Else an item's own thumbnail, else its cached or fetched YouTube
+/// A post image under `/post/`, a channel's avatar under `/channel/`, or a picture of its chat under `/chat/`. Else an item's own thumbnail, else its cached or fetched YouTube
 /// one, else a frame of its representative video, which only the Workspace cache keeps.
 fn resolve(library: &Library, path: &str) -> Option<(Vec<u8>, &'static str)> {
     if let Some(post) = path.strip_prefix("/post/") {
@@ -62,6 +62,11 @@ fn resolve(library: &Library, path: &str) -> Option<(Vec<u8>, &'static str)> {
             let folder = archive.root().join(&entry.folder);
             folder.join(&entry.avatar.as_ref()?.file)
         };
+        return read_image(&path);
+    }
+    if let Some(picture) = path.strip_prefix("/chat/") {
+        let (channel, file) = picture.split_once('/')?;
+        let path = lock(&library.archive).chat_picture_file(channel.parse().ok()?, file)?;
         return read_image(&path);
     }
     let id = path.strip_prefix('/')?.parse::<ItemId>().ok()?;
