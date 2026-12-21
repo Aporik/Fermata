@@ -604,16 +604,14 @@ impl Target {
         };
         let listing = workspace.listing(self.owner, &self.source)?;
         for seen in observations {
-            let created = page.created;
-            let updated = page.updated;
-            let (id, title) = match archive.catalog().item_by_source(&seen.video) {
+            let (id, title, counted) = match archive.catalog().item_by_source(&seen.video) {
                 None => {
                     let mut item = Item::new("", Some(seen.video.clone()));
                     merge(&mut item, seen);
                     page.created += 1;
                     let saved = archive.create_item(self.owner, &item, None, &[], workspace)?;
                     page.index_stale = matches!(saved, Saved::IndexStale(_));
-                    (item.id(), item.title)
+                    (item.id(), item.title, true)
                 }
                 Some(id) => match archive.catalog().items.get(&id) {
                     None => {
@@ -623,20 +621,18 @@ impl Target {
                     Some(entry) => {
                         let mut candidate = entry.record.clone();
                         merge(&mut candidate, seen);
-                        if candidate != entry.record {
+                        let changed = candidate != entry.record;
+                        if changed {
                             page.updated += 1;
                             let saved = archive
                                 .update_item(id, None, &[], workspace, |item| merge(item, seen))?;
                             page.index_stale = matches!(saved, Saved::IndexStale(_));
                         }
-                        (id, candidate.title)
+                        (id, candidate.title, changed)
                     }
                 },
             };
-            if workspace.note_marks(id, seen.marks)?
-                && page.created == created
-                && page.updated == updated
-            {
+            if workspace.note_marks(id, seen.marks)? && !counted {
                 page.updated += 1;
             }
             if tabs

@@ -127,6 +127,13 @@ mod tests {
     }
 
     #[test]
+    fn info_tells_a_video_for_members() {
+        assert!(parse(br#"{"availability":"subscriber_only"}"#).members);
+        assert!(!parse(br#"{"availability":"public"}"#).members);
+        assert!(!parse(b"{}").members);
+    }
+
+    #[test]
     fn an_unlisted_item_takes_the_tab_of_its_saved_info() {
         let dir = tempfile::tempdir().unwrap();
         let mut archive = Archive::create(dir.path().join("archive")).unwrap();

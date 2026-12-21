@@ -183,11 +183,14 @@ export function ChannelItems(props: {
                     checked={!!view().members}
                     onChange={(checked) => change({ members: checked || undefined })}
                   />
-                  <MenuCheckbox
-                    label="콜라보"
-                    checked={!!view().collaboration}
-                    onChange={(checked) => change({ collaboration: checked || undefined })}
-                  />
+                  {/* YouTube does not name the other channels of Shorts. */}
+                  <Show when={props.tab !== "shorts"}>
+                    <MenuCheckbox
+                      label="콜라보"
+                      checked={!!view().collaboration}
+                      onChange={(checked) => change({ collaboration: checked || undefined })}
+                    />
+                  </Show>
                   <MenuSeparator />
                   <MenuCheckbox
                     label="다운로드"

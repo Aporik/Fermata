@@ -1,5 +1,5 @@
 use super::*;
-use fermata_core::archive::SourceId;
+use fermata_core::archive::{ChannelId, SourceId};
 use fermata_core::rules::Condition;
 use fermata_core::youtube::{
     catalog::{Request, Throttled, Transport, TransportError},
@@ -63,7 +63,7 @@ impl Background {
         downloads: &Downloads,
         id: &str,
         batch: Option<&Condition>,
-    ) -> Result<(), String> {
+    ) -> Result<Option<ChannelId>, String> {
         let source = SourceId::youtube(id);
         let old = playlists::current(&lock(&library.archive), &source).cloned();
         let mut transport = self.playlist_transport(batch.is_none().then_some((library, id)));
@@ -74,7 +74,7 @@ impl Background {
             if batch.is_none()
                 && !playlists::following(&workspace, id).map_err(|e| e.to_string())?
             {
-                return Ok(());
+                return Ok(None);
             }
             if playlists::current(&archive, &source) != old.as_ref() {
                 return Err("playlist changed during read".into());
@@ -93,10 +93,21 @@ impl Background {
             diagnostics::queued(&job);
             downloads.ended(library, job);
         }
-        Ok(())
+        let publisher = (playlist.publisher.as_deref())
+            .filter(|_| old.as_ref() != Some(&playlist))
+            .and_then(|id| {
+                let archive = lock(&library.archive);
+                archive.catalog().channel_by_source(&SourceId::youtube(id))
+            });
+        Ok(publisher)
     }
 
-    pub(super) fn follow(&self, library: &Library, downloads: &Downloads) {
+    pub(super) fn follow(
+        &self,
+        library: &Library,
+        downloads: &Downloads,
+        runtime: &ChannelRuntime,
+    ) {
         let mut retries = HashMap::new();
         while !self.is_stopping() {
             let (state, generation) = self.snapshot();
@@ -123,11 +134,17 @@ impl Background {
                         self.wait(generation, Some(now + RECONNECT));
                         continue;
                     }
-                    if let Err(e) = self.read_playlist(library, downloads, &id, None) {
-                        eprintln!("playlist: {e}");
-                        retries.insert(id, Timestamp::now() + SignedDuration::from_hours(1));
-                    } else {
-                        retries.remove(&id);
+                    match self.read_playlist(library, downloads, &id, None) {
+                        Err(e) => {
+                            eprintln!("playlist: {e}");
+                            retries.insert(id, Timestamp::now() + SignedDuration::from_hours(1));
+                        }
+                        Ok(publisher) => {
+                            retries.remove(&id);
+                            if let Some(channel_id) = publisher {
+                                runtime.emit(ScanEventDto::Discovered { channel_id });
+                            }
+                        }
                     }
                 }
                 Ok(next) => self.wait(generation, next.map(|(at, _)| at)),

@@ -64,41 +64,21 @@ impl Workspace {
         Ok(found)
     }
 
-    /// Keeps what a listing showed of `item`. Returns whether that changed one of its marks.
+    /// Keeps what a listing showed of `item`. Returns whether it told anything new.
     pub(crate) fn note_marks(&mut self, item: ItemId, seen: Seen) -> Result<bool> {
         if seen == Seen::default() {
             return Ok(false);
         }
-        let id = item.to_string();
-        let tx = self.write()?;
-        let stored = {
-            let mut statement =
-                tx.prepare_cached("SELECT members, collaboration FROM marks WHERE item = ?1")?;
-            let mut rows = statement.query([&id])?;
-            match rows.next()? {
-                Some(row) => Seen {
-                    members: row.get(0)?,
-                    collaboration: row.get(1)?,
-                },
-                None => Seen::default(),
-            }
-        };
-        let next = Seen {
-            members: seen.members.or(stored.members),
-            collaboration: seen.collaboration.or(stored.collaboration),
-        };
-        if next == stored {
-            return Ok(false);
-        }
-        tx.execute(
+        let changed = self.db.execute(
             "INSERT INTO marks (item, members, collaboration) VALUES (?1, ?2, ?3)
              ON CONFLICT (item) DO UPDATE SET
-                members = excluded.members, collaboration = excluded.collaboration",
-            params![id, next.members, next.collaboration],
+                members = COALESCE(excluded.members, members),
+                collaboration = COALESCE(excluded.collaboration, collaboration)
+             WHERE members IS NOT COALESCE(excluded.members, members)
+                OR collaboration IS NOT COALESCE(excluded.collaboration, collaboration)",
+            params![item.to_string(), seen.members, seen.collaboration],
         )?;
-        tx.commit()?;
-        let shown = |seen: Seen| (seen.members == Some(true), seen.collaboration == Some(true));
-        Ok(shown(next) != shown(stored))
+        Ok(changed > 0)
     }
 }
 
@@ -145,7 +125,7 @@ mod tests {
         assert!(!workspace.note_marks(id, seen(None, None)).unwrap());
         assert!(!workspace.note_marks(id, seen(None, Some(true))).unwrap());
 
-        workspace.note_marks(id, seen(Some(false), None)).unwrap();
+        assert!(workspace.note_marks(id, seen(Some(false), None)).unwrap());
         assert_eq!(marks(&workspace), Some((false, true)));
         assert!(workspace.note_marks(id, seen(Some(true), None)).unwrap());
 
