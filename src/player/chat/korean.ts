@@ -72,6 +72,8 @@ export function createChatKorean(options: {
   );
   /** The same as `on`, outside rendering. */
   let runs = false;
+  /** Tells this tab's wish from those of other chats on the page. */
+  const tab = {};
   /** What the translator was told last. */
   let told = "";
   let telling: ReturnType<typeof setTimeout> | undefined;
@@ -138,11 +140,7 @@ export function createChatKorean(options: {
     const next = JSON.stringify(wanted);
     if (next === told) return;
     told = next;
-    // Without it the originals stay.
-    translation
-      .source()
-      .wantChat(wanted)
-      .catch(() => undefined);
+    translation.wantChat(tab, wanted);
   }
 
   /** What the tab shows changed. */

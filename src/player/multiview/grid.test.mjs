@@ -33,6 +33,7 @@ test("a cell in the way takes the old place or the nearest free one", () => {
 
 test("a stage without room stays as it was, or trades the cell under the middle", () => {
   assert.equal(put(halves, "a", box(0, 0, 30, 48)), halves);
+  assert.equal(put(halves, "a", box(0, 0, 48, 48)), halves);
   assert.equal(drop(halves, "a", box(6, 0, 24, 48)), halves);
   assert.deepEqual(drop(halves, "a", box(20, 0, 24, 48)), { a: halves.b, b: halves.a });
 });

@@ -19,8 +19,9 @@ use tauri::State;
 
 use crate::media::{Library, Opened, blocking, lock};
 
-/// Indexes kept for the items played last, so going back to one opens at once.
-const KEPT: usize = 2;
+/// Indexes kept for the items played last, so going back to one opens at once and the chats of a
+/// multiview do not index their files in turns.
+const KEPT: usize = 8;
 /// Most lines one window reads.
 pub(crate) const MOST_LINES: u32 = 1_000;
 /// Most slices the activity of a bar is counted in.

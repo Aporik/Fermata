@@ -5,11 +5,15 @@ import type {
   ChatMode,
   TranslationEvent,
   TranslationState,
+  WantedChat,
 } from "../../desktop/bindings";
 import type { TranslationSource } from "./source";
 
 /** Korean as it arrives. */
 export type Korean = Exclude<TranslationEvent, { kind: "state" }>;
+
+/** How long one of several chats is translated before the next one's turn. */
+const TURN_MS = 3_000;
 
 export type Translation = ReturnType<typeof createTranslation>;
 
@@ -29,6 +33,36 @@ export function createTranslation(options: { source: () => TranslationSource }) 
   function showCaptions(mode: CaptionMode) {
     if (mode !== "off") shown = mode;
     setCaptionMode(mode);
+  }
+
+  /** What each chat tab on the page shows, the one that changed last at the end. */
+  const chats = new Map<object, WantedChat>();
+  let turns: ReturnType<typeof setInterval> | undefined;
+
+  function translateChat(wanted: WantedChat | null) {
+    // Without it the originals stay.
+    options
+      .source()
+      .wantChat(wanted)
+      .catch(() => undefined);
+  }
+
+  /** The translator takes one chat at a time, so several take turns, also while they are paused. */
+  function wantChat(tab: object, wanted: WantedChat | null) {
+    const wanting = chats.delete(tab);
+    if (wanted) chats.set(tab, wanted);
+    else if (!wanting) return;
+    translateChat([...chats.values()].at(-1) ?? null);
+    if (chats.size < 2) {
+      clearInterval(turns);
+      turns = undefined;
+    } else
+      turns ??= setInterval(() => {
+        const [[next, waiting]] = chats;
+        chats.delete(next);
+        chats.set(next, waiting);
+        translateChat(waiting);
+      }, TURN_MS);
   }
 
   async function launch() {
@@ -92,6 +126,8 @@ export function createTranslation(options: { source: () => TranslationSource }) 
       setChatMode(mode);
       return chosen(mode, options.source().setChatMode(mode));
     },
+    /** Replaces the chat that `tab` wants in Korean. `null` when it shows none. */
+    wantChat,
     /** Hears Korean as it arrives, until the returned function runs. */
     listen(listener: (korean: Korean) => void) {
       listeners.add(listener);

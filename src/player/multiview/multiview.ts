@@ -6,6 +6,7 @@ import {
   drop,
   newBox,
   nudged,
+  put,
   rectOf,
   swapped,
   VIDEO_SIZES,
@@ -165,6 +166,8 @@ export const multiview = {
   dragged,
   drag: setDragged,
   drop: (id: string, box: Box) => change((before) => drop(before, id, box)),
+  /** Unlike a move, a resize never trades places. */
+  resize: (id: string, box: Box) => change((before) => put(before, id, box)),
   nudge: (id: string, dx: number, dy: number) => change((before) => nudged(before, id, dx, dy)),
   /** Whether turning one item's sound on turns the others off. */
   solo,

@@ -117,6 +117,12 @@
   display: flex;
   align-items: center;
   padding-inline: 4px;
+
+  /* Over the edges that resize the cell. */
+  > :not(.handle) {
+    position: relative;
+    z-index: 1;
+  }
 }
 
 /* All of the bar that holds no button. */

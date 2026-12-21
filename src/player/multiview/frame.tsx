@@ -1,5 +1,5 @@
 import type { JSX } from "@solidjs/web";
-import { For } from "solid-js";
+import { For, onCleanup } from "solid-js";
 import { GRID, moved, resized, type Box, type Edges } from "./grid";
 import { multiview } from "./multiview";
 import styles from "./multiview-screen.module.css";
@@ -46,6 +46,9 @@ export function Frame(props: {
     };
   }
 
+  let endDrag: (() => void) | undefined;
+  onCleanup(() => endDrag?.());
+
   /** Follows the pointer from a press until its release. Escape puts the cell back. */
   function drag(event: PointerEvent & { currentTarget: HTMLElement }, edges?: Edges) {
     const from = multiview.box(props.id);
@@ -60,7 +63,9 @@ export function Frame(props: {
     const end = () => {
       over.abort();
       multiview.drag(undefined);
+      endDrag = undefined;
     };
+    endDrag = end;
     handle.setPointerCapture(event.pointerId);
     handle.addEventListener(
       "pointermove",
@@ -78,12 +83,14 @@ export function Frame(props: {
       "pointerup",
       () => {
         end();
-        if (wanted) multiview.drop(id, wanted);
+        if (wanted) multiview[edges ? "resize" : "drop"](id, wanted);
       },
       { signal },
     );
     handle.addEventListener("lostpointercapture", end, { signal });
     addEventListener("blur", end, { signal });
+    // The stage has another size then, such as in fullscreen.
+    addEventListener("resize", end, { signal });
     addEventListener(
       "keydown",
       (key) => {
@@ -103,7 +110,7 @@ export function Frame(props: {
     event.preventDefault();
     if (event.shiftKey) {
       const { least } = stage(event.currentTarget);
-      multiview.drop(props.id, resized(from, { x: "end", y: "end" }, ...arrow, least));
+      multiview.resize(props.id, resized(from, { x: "end", y: "end" }, ...arrow, least));
     } else multiview.nudge(props.id, ...arrow);
   }
 
