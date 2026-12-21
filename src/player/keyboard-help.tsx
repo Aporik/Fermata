@@ -32,11 +32,21 @@ const groups = [
   },
 ];
 
+const notes = {
+  name: "메모",
+  rows: [{ label: "재생 위치 넣기", keys: ["Ctrl", ";"] }],
+};
+
 /** The player's shortcuts. */
-export function KeyboardHelp(props: { open: boolean; onOpenChange: (open: boolean) => void }) {
+export function KeyboardHelp(props: {
+  open: boolean;
+  /** The page has notes, which take the playback time. */
+  notes: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
   return (
     <Dialog title="단축키" open={props.open} onOpenChange={props.onOpenChange}>
-      <For each={groups}>
+      <For each={props.notes ? [...groups, notes] : groups}>
         {(group) => (
           <section class={styles.group}>
             <h3>{group.name}</h3>

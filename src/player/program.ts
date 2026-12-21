@@ -1,4 +1,4 @@
-import type { ClockSpan, ItemId, ProgramDto, SourceDto } from "../desktop/bindings";
+import type { ClockSpan, ItemId, Playable, ProgramDto, SourceDto } from "../desktop/bindings";
 import type { Tone } from "../ui/components/status";
 import type { Piece } from "./deck";
 import type { Program } from "./player";
@@ -34,6 +34,19 @@ export function liveProgram(
       broadcast: piece.broadcast ?? piece.start ?? 0,
     })),
   };
+}
+
+/**
+ * Where `seconds` of the online video fall on the clock of its `saved` item. The save holds the
+ * video as it plays online, but on a live item other files can come before it on the bar.
+ */
+export function barSeconds(saved: Pick<Playable, "program" | "version">, seconds: number): number {
+  const pieces = saved.program?.pieces.filter((piece) => piece.version === saved.version) ?? [];
+  const from = (piece: (typeof pieces)[number]) => piece.at ?? 0;
+  const piece = pieces.findLast((found) => from(found) <= seconds) ?? pieces[0];
+  if (!piece) return seconds;
+  const start = piece.start ?? 0;
+  return Math.min(start + Math.max(seconds - from(piece), 0), piece.end ?? Infinity);
 }
 
 /** Where seconds on the bar fall on the broadcast clock, as chat reads it. */

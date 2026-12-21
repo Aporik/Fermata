@@ -84,6 +84,7 @@ const channels: ChannelsSource = {
       open: commands.openItemChat,
       window: commands.itemChatWindow,
       lines: commands.itemChatLines,
+      activity: commands.itemChatActivity,
       live: { last: commands.liveChatLast, after: commands.liveChatAfter },
     },
     setlists: {

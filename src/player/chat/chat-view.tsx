@@ -12,7 +12,9 @@ import {
 import { SidePanelActions, SidePanelTab } from "../../ui/layout/side-panel";
 import { ModePopover } from "../translation/mode-popover";
 import { TranslationContext } from "../translation/translation";
+import { splitEmoji } from "./emoji";
 import type { Follow } from "./follow";
+import { noticeInKorean } from "./notice";
 import styles from "./chat.module.css";
 
 const chatModes: { value: ChatMode; label: string }[] = [
@@ -37,10 +39,13 @@ export function ChatView(props: {
   latest: string;
   onLatest: () => void;
 }) {
+  let rows: HTMLUListElement | undefined;
   createEffect(
     () => ({ on: props.follow.following(), list: props.messages, ready: props.ready }),
-    ({ on }) => {
-      if (on) props.follow.settle();
+    ({ on }, before) => {
+      if (!on) return;
+      props.follow.settle();
+      if (rows && before?.on) props.follow.arrive(rows, before.list.at(-1)?.id);
     },
   );
   const translation = useContext(TranslationContext);
@@ -66,18 +71,20 @@ export function ChatView(props: {
         }
       >
         <Show when={props.messages.length > 0} fallback={props.empty}>
-          <ul class={styles.chat}>
-            <For each={props.messages} keyed={(message) => `${message.line}/${message.id}`}>
-              {(message) => (
-                <Message
-                  message={message()}
-                  korean={mode() === "original" ? undefined : props.korean(message())}
-                  both={mode() === "both"}
-                  originals={originals}
-                />
-              )}
-            </For>
-          </ul>
+          <div class={styles.view}>
+            <ul ref={(element) => (rows = element)} class={styles.chat}>
+              <For each={props.messages} keyed={(message) => `${message.line}/${message.id}`}>
+                {(message) => (
+                  <Message
+                    message={message()}
+                    korean={mode() === "original" ? undefined : props.korean(message())}
+                    both={mode() === "both"}
+                    originals={originals}
+                  />
+                )}
+              </For>
+            </ul>
+          </div>
         </Show>
       </Show>
       <SharedTooltipContent tooltip={originals} />
@@ -113,11 +120,13 @@ function Message(props: Translated & { message: ChatMessage }) {
   const kind = () => props.message.kind;
   return (
     <Show
-      when={kind().kind !== "text"}
+      when={kind().kind === "paid" || kind().kind === "membership"}
       fallback={
         <li data-message={props.message.id}>
           <Author name={props.message.author} badge={props.message.badge} />
-          <Text {...props} />
+          <Show when={received(kind())} fallback={<Text {...props} />}>
+            {(text) => <span class={styles.received}>{noticeInKorean(text())}</span>}
+          </Show>
         </li>
       }
     >
@@ -126,7 +135,9 @@ function Message(props: Translated & { message: ChatMessage }) {
           {props.message.author}
           <Show when={amount(kind())}>{(paid) => <span>{paid()}</span>}</Show>
         </p>
-        <Show when={headline(kind())}>{(text) => <p class={styles.note}>{text()}</p>}</Show>
+        <Show when={headline(kind())}>
+          {(text) => <p class={styles.note}>{noticeInKorean(text())}</p>}
+        </Show>
         <Show when={props.message.runs.length > 0}>
           <p>
             <Text {...props} />
@@ -143,6 +154,10 @@ function amount(kind: ChatMessage["kind"]) {
 
 function headline(kind: ChatMessage["kind"]) {
   return kind.kind === "membership" ? kind.headline : undefined;
+}
+
+function received(kind: ChatMessage["kind"]) {
+  return kind.kind === "giftReceived" ? kind.headline : undefined;
 }
 
 function Author(props: { name: string; badge: ChatBadge | null }) {
@@ -198,7 +213,15 @@ const textOf = (runs: ChatRun[]) =>
 function Runs(props: { runs: ChatRun[] }) {
   return (
     <For each={props.runs}>
-      {(run) => (run.kind === "text" ? run.text : <span class={styles.emoji}>{run.name}</span>)}
+      {(run) =>
+        run.kind === "text" ? (
+          splitEmoji(run.text).map((part, index) =>
+            index % 2 ? <span class={styles.glyph}>{part}</span> : part,
+          )
+        ) : (
+          <span class={styles.emoji}>{run.name}</span>
+        )
+      }
     </For>
   );
 }

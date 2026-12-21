@@ -13,6 +13,9 @@ export interface Reading {
   top: number;
 }
 
+/** New rows of a followed chat take this long to slide up. */
+const SLIDE_MS = 180;
+
 export type Follow = ReturnType<typeof createFollow>;
 
 /**
@@ -81,6 +84,33 @@ export function createFollow(options: {
     if (moved) scroller.scrollTop += moved;
   }
 
+  let sliding: Animation | undefined;
+
+  /**
+   * Slides `list` up by the rows that came after the message `last`, from where it is now. More
+   * than a view of them is a jump, which shows at once.
+   */
+  function arrive(list: HTMLElement, last: string | undefined) {
+    const view = scroller;
+    if (!view?.clientHeight || last === undefined) return;
+    const all = rows();
+    const end = all[all.length - 1];
+    const before = [...all].findLast((row) => row.dataset.message === last);
+    if (!before || before === end) return;
+    const left =
+      sliding?.playState === "running" ? new DOMMatrix(getComputedStyle(list).transform).m42 : 0;
+    sliding?.cancel();
+    const added = end.getBoundingClientRect().bottom - before.getBoundingClientRect().bottom;
+    // Rows that still fit in the view moved nothing.
+    const by = left + Math.min(added, view.scrollHeight - view.clientHeight);
+    if (by <= 0 || by > view.clientHeight || matchMedia("(prefers-reduced-motion: reduce)").matches)
+      return;
+    sliding = list.animate(
+      { transform: [`translateY(${by}px)`, "none"] },
+      { duration: SLIDE_MS, easing: "ease-out" },
+    );
+  }
+
   onSettled(() => {
     if (!scroller) return;
     const resized = new ResizeObserver(settle);
@@ -97,6 +127,7 @@ export function createFollow(options: {
       scroller = element;
     },
     settle,
+    arrive,
     /** Runs `change`, which adds, drops or grows rows, without moving what the person reads. */
     keep(change: () => void) {
       read();

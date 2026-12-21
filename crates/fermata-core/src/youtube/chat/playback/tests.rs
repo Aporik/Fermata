@@ -186,6 +186,14 @@ fn renders_text_emoji_badges_paid_messages_and_memberships() {
             "authorBadges": [badge(Some("VERIFIED"))],
         }},
     }});
+    let received = json!({ "liveChatSponsorshipsGiftRedemptionAnnouncementRenderer": {
+        "id": "received",
+        "authorName": { "simpleText": "Lucky" },
+        "message": { "runs": [
+            { "text": "received a gift membership by " },
+            { "text": "Giver", "bold": true },
+        ] },
+    }});
     let (_dir, path) = write(&[line(
         1_000,
         &[
@@ -195,6 +203,7 @@ fn renders_text_emoji_badges_paid_messages_and_memberships() {
             add(joined),
             add(milestone),
             add(gift),
+            add(received),
             add(json!({ "liveChatPlaceholderItemRenderer": { "id": "placeholder" } })),
             add(json!({ "unknownRenderer": { "id": "unknown" } })),
         ],
@@ -271,6 +280,17 @@ fn renders_text_emoji_badges_paid_messages_and_memberships() {
                 runs: vec![],
                 kind: ChatKind::Membership {
                     headline: "Gifted 5 memberships".into()
+                },
+            },
+            ChatMessage {
+                line: 0,
+                id: "received".into(),
+                at: 1_000,
+                author: "Lucky".into(),
+                badge: None,
+                runs: vec![],
+                kind: ChatKind::GiftReceived {
+                    headline: "received a gift membership by Giver".into()
                 },
             },
         ]

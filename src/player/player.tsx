@@ -11,8 +11,10 @@ import { Slider } from "../ui/components/slider";
 import type { Tone } from "../ui/components/status";
 import { formatClock } from "../ui/format";
 import { Deck, pictureAt, type Piece } from "./deck";
+import { activityPath } from "./activity";
 import type { Engine, EngineEvents, PictureSize } from "./engine";
 import { gapAt, gapsOf, snap, type Gap, type Toward } from "./gaps";
+import type { Glow } from "./glow";
 import { KeyboardHelp } from "./keyboard-help";
 import { Online, type OnlineMedia } from "./online/online";
 import { Scenes } from "./scenes";
@@ -111,8 +113,14 @@ export function Player(props: {
   range?: Range;
   /** Songs on the bar, by start. Previous and Next move between them. */
   tracks?: Track[];
+  /** How much chat each equal part of the bar has, from 0 to 1, drawn above it. */
+  activity?: readonly number[];
+  /** Takes its light from a saved file's picture. */
+  glow?: Glow;
   /** The panel beside the player, which the `T` key and a button open and close. */
   panel?: { open: boolean; label: string; toggle: () => void };
+  /** The page has notes, whose shortcut the list of shortcuts then shows. */
+  notes?: boolean;
   /** Goes to fullscreen and back with more than the player. */
   onFullscreen?: () => void;
   /** The size of the picture shown, or `undefined` where nothing tells it. */
@@ -293,6 +301,18 @@ export function Player(props: {
     props.onEnded?.();
   }
 
+  /** The element whose picture shows, once its size is known. */
+  const [picture, setPicture] = createSignal<HTMLVideoElement>();
+  createEffect(
+    () => ({ glow: props.glow, shown: picture() }),
+    ({ glow, shown }) => glow?.follow(shown),
+  );
+  // The light goes out with the player.
+  createEffect(
+    () => props.glow,
+    (glow) => () => glow?.follow(undefined),
+  );
+
   /** Engines report where a seek lands while it runs. */
   let seeking = false;
   const events: EngineEvents = {
@@ -306,7 +326,10 @@ export function Player(props: {
     onLength: setFileLength,
     onWaiting: setStalled,
     onScrubbed: (picture, seconds) => scenes.take(picture, seconds),
-    onPicture: (size) => props.onPicture?.(size),
+    onPicture: (size) => {
+      setPicture(size && running?.picture);
+      props.onPicture?.(size);
+    },
     onPlaying: (now) => {
       // An ended file starts over on Play, and ends again.
       if (now && !props.range) ended = false;
@@ -353,6 +376,7 @@ export function Player(props: {
         if (running === created) running = undefined;
         created.dispose();
         scenes.close();
+        setPicture(undefined);
       };
     },
   );
@@ -611,6 +635,7 @@ export function Player(props: {
         onPointerDown={wake}
         aria-label="플레이어"
       >
+        {props.glow?.bars}
         <div ref={setHost} class={styles.deck} />
         <Show when={elsewhere()}>
           <div class={styles.elsewhere} role="status">
@@ -686,6 +711,18 @@ export function Player(props: {
                     </Show>
                   </span>
                 </div>
+              </Show>
+              <Show when={props.activity}>
+                {(parts) => (
+                  <svg
+                    class={styles.activity}
+                    viewBox={`0 0 ${parts().length} 1`}
+                    preserveAspectRatio="none"
+                    aria-hidden="true"
+                  >
+                    <path d={activityPath(parts())} />
+                  </svg>
+                )}
               </Show>
               <Show when={sources().length > 0}>
                 <div class={styles.sources} aria-hidden="true">
@@ -863,7 +900,7 @@ export function Player(props: {
         </div>
       </section>
       {/* Outside the player, so it follows the theme. */}
-      <KeyboardHelp open={helpOpen()} onOpenChange={setHelpOpen} />
+      <KeyboardHelp open={helpOpen()} notes={props.notes ?? false} onOpenChange={setHelpOpen} />
     </>
   );
 }

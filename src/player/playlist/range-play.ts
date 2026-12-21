@@ -134,6 +134,11 @@ export function createRangePlay(options: {
     startAt(seconds: number) {
       at = seconds;
     },
+    /** The same, for other media of an item that may have failed before. */
+    retryAt(seconds: number) {
+      at = seconds;
+      recheck(turn);
+    },
     /** The saved item takes over from a broadcast at `seconds`, and plays whole for now. */
     takeOver(seconds: number) {
       at = seconds;

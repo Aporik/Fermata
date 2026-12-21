@@ -2,6 +2,7 @@ import type {
   ChatOpened,
   ChatPlace,
   ChatWindow,
+  ClockSpan,
   ItemId,
   LiveChatPage,
   VersionId,
@@ -22,6 +23,11 @@ export interface ChatSource {
   window(item: ItemId, at: number, before: number, after: number): Promise<ChatWindow>;
   /** Lines `from` up to but not including `to`. */
   lines(item: ItemId, from: number, to: number): Promise<ChatWindow>;
+  /**
+   * How many lines fall in each of `slices` equal parts of a bar of `length` milliseconds, whose
+   * time falls on the broadcast clock as `map` tells.
+   */
+  activity(item: ItemId, map: ClockSpan[], length: number, slices: number): Promise<number[]>;
   live: LiveChatSource;
 }
 

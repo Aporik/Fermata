@@ -1,0 +1,50 @@
+.around,
+.bars {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-slow) var(--ease-out);
+
+  @media (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce) {
+    display: none;
+  }
+
+  /* Set by the app while the window is minimized or in the tray. */
+  :root[data-unseen] & {
+    display: none;
+  }
+}
+
+/* Follows the player's place as the page scrolls. The copy is 32 pixels wide and `--rows` high,
+   with 7 pixels of room on every side. */
+.around {
+  --rows: 18;
+  --room-x: calc(anchor-size(width) * 7 / 32);
+  --room-y: calc(anchor-size(height) * 7 / var(--rows));
+
+  position-anchor: --stage;
+  z-index: var(--z-behind);
+  top: calc(anchor(top) - var(--room-y));
+  left: calc(anchor(left) - var(--room-x));
+  width: calc(anchor-size(width) + 2 * var(--room-x));
+  height: calc(anchor-size(height) + 2 * var(--room-y));
+
+  &[data-on] {
+    opacity: 0.7;
+  }
+
+  /* On a light page the light would look like a stain. */
+  @media (prefers-color-scheme: light) {
+    display: none;
+  }
+}
+
+.bars {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+
+  &[data-on] {
+    opacity: 0.15;
+  }
+}
