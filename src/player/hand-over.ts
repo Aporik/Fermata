@@ -43,7 +43,10 @@ export async function handOver(
   const length = program?.length ?? playable.duration;
   const end = length === null ? Infinity : Math.max(length - 1, 0);
   const map = program ? chatMap(program) : (chat?.map ?? []);
-  const seconds = Math.min(left?.at === undefined ? end : secondsAt(map, left.at), end);
+  const place = Math.min(left?.at === undefined ? end : secondsAt(map, left.at), end);
+  // In a gap the player moves on to the next piece, which chat would take for a seek.
+  const piece = program?.pieces.find((found) => found.end > place);
+  const seconds = Math.max(place, piece?.start ?? 0);
   // Where the person scrolled on past the lines read, they find what they read before.
   const now = spot()?.reading;
   const reading = now && (window?.messages.some(({ id }) => id === now.id) ? now : left?.reading);

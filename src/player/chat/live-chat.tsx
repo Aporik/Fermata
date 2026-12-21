@@ -69,9 +69,7 @@ export function LiveChatTab(props: {
 
   function arrive(found: ChatMessage[]) {
     release(true);
-    // A write that failed halfway is repeated whole.
-    const known = new Set(shown.map(({ id }) => id));
-    const fresh = found.filter(({ id }) => !known.has(id) && known.add(id));
+    const fresh = unseen(found, shown);
     if (!fresh.length) return;
     const now = performance.now();
     const delays = pace(
@@ -87,7 +85,7 @@ export function LiveChatTab(props: {
     waiting = [];
     held = { from: page.from, to: page.to };
     arrivedAt = performance.now();
-    show(page.messages);
+    show(unseen(page.messages, []));
   }
 
   /** Reads what was collected since the last read, over several pages after a long while. */
@@ -135,8 +133,7 @@ export function LiveChatTab(props: {
         held.from = page.from;
         found = page.messages;
       }
-      const known = new Set(shown.map(({ id }) => id));
-      follow.keep(() => show([...found.filter(({ id }) => !known.has(id)), ...shown]));
+      follow.keep(() => show([...unseen(found, shown), ...shown]));
     } catch {
       // Scrolling on asks again.
     } finally {
@@ -189,4 +186,10 @@ export function LiveChatTab(props: {
       onLatest={showLatest}
     />
   );
+}
+
+/** Drops repeats from `found`, since a write that failed halfway is repeated whole. */
+function unseen(found: ChatMessage[], shown: ChatMessage[]) {
+  const known = new Set(shown.map(({ id }) => id));
+  return found.filter(({ id }) => !known.has(id) && known.add(id));
 }

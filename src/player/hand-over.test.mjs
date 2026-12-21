@@ -69,6 +69,15 @@ test("a message being read stays, or the one before when the reads left it out",
   assert.equal(moved.start.reading, reading);
 });
 
+test("a place in a gap moves on to where the player goes", async () => {
+  const pieces = [
+    { start: 0, end: 280, version: "v", at: 0, sound: null, broadcast: 0 },
+    { start: 320, end: 660, version: "v", at: 280, sound: null, broadcast: 320 },
+  ];
+  const source = saved({ playable: { program: { length: 660, pieces } } });
+  assert.equal((await handOver("item", source, () => ({ at: 300_000 }))).seconds, 320);
+});
+
 test("without a time from chat the item stands before its end", async () => {
   const none = await handOver("item", saved({ chat: null }), () => ({ at: undefined }));
   assert.deepEqual([none.seconds, none.chat, none.start], [659, null, undefined]);
