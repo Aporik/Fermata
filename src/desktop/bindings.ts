@@ -134,20 +134,55 @@ export const commands = {
 	cancelSummary: (item: ItemId) => __TAURI_INVOKE<null>("cancel_summary", { item }),
 	automaticSummary: () => __TAURI_INVOKE<boolean>("automatic_summary"),
 	setAutomaticSummary: (on: boolean) => __TAURI_INVOKE<null>("set_automatic_summary", { on }),
-	summaryModels: () => __TAURI_INVOKE<SummaryModels>("summary_models"),
+	languageModels: (purpose: ModelPurpose) => __TAURI_INVOKE<LanguageModels>("language_models", { purpose }),
 	/**  Uses the model on this PC from now on. */
-	chooseSummaryModel: (id: string) => __TAURI_INVOKE<null>("choose_summary_model", { id }),
-	/**  Runs summaries through the saved connection from now on. */
-	chooseSummaryApi: () => __TAURI_INVOKE<null>("choose_summary_api"),
+	chooseLanguageModel: (purpose: ModelPurpose, id: string) => __TAURI_INVOKE<null>("choose_language_model", { purpose, id }),
+	/**  Works through the saved connection from now on. It has to be checked for the purpose first. */
+	chooseLanguageApi: (purpose: ModelPurpose) => __TAURI_INVOKE<null>("choose_language_api", { purpose }),
 	/**
-	 *  Checks a connection, then saves it and runs summaries through it. A null key means the saved
-	 *  one, which goes only to the server it was entered for.
+	 *  Checks a connection, then saves it and works through it. A null key means the saved one,
+	 *  which goes only to the server it was entered for.
 	 */
-	connectSummaryApi: (address: string, key: string | null, name: string) => __TAURI_INVOKE<ApiCheck>("connect_summary_api", { address, key, name }),
+	connectLanguageApi: (purpose: ModelPurpose, address: string, key: string | null, name: string) => __TAURI_INVOKE<ApiCheck>("connect_language_api", { purpose, address, key, name }),
 	/**  Stops a check under way, which then changes nothing. */
-	stopSummaryApiCheck: () => __TAURI_INVOKE<null>("stop_summary_api_check"),
+	stopApiCheck: () => __TAURI_INVOKE<null>("stop_api_check"),
 	/**  Deletes the saved address and key, which nothing may be using. */
-	forgetSummaryApi: () => __TAURI_INVOKE<null>("forget_summary_api"),
+	forgetApi: () => __TAURI_INVOKE<null>("forget_api"),
+	/**  Reports to the latest subscriber alone, beginning with the state. */
+	subscribeTranslation: (listener: Channel<TranslationEvent>) => __TAURI_INVOKE<void>("subscribe_translation", { listener }),
+	/**  `original_captions` with the Korean that is already saved. */
+	translatedCaptions: (item: ItemId, on: On, length: number | null, alone: string | null) => __TAURI_INVOKE<TranslatedCaptions>("translated_captions", { item, on, length, alone }),
+	/**
+	 *  The Korean already saved for the chat lines `from` up to but not including `to` of an index.
+	 *  Lines without it are left out. Empty once the index is another.
+	 */
+	translatedChat: (item: ItemId, index: number, from: number, to: number) => __TAURI_INVOKE<KoreanMessage[]>("translated_chat", { item, index, from, to }),
+	/**
+	 *  Replaces the captions to translate. Null when no Korean captions show. Downloads the chosen
+	 *  model if it is missing.
+	 */
+	wantCaptions: (wanted: {
+	revision: string,
+	/**  Seconds of the clock that the captions were read for. */
+	at: number | null,
+} | null) => __TAURI_INVOKE<void>("want_captions", { wanted }),
+	/**
+	 *  Replaces the chat to translate. Null when no Korean chat shows. Downloads the chosen model if
+	 *  it is missing.
+	 */
+	wantChat: (wanted: {
+	item: ItemId,
+	/**  The index that the lines were read from, as `item_chat_lines` names it. */
+	index: number,
+	from: number,
+	to: number,
+	/**  Milliseconds on the broadcast clock. */
+	at: number,
+} | null) => __TAURI_INVOKE<void>("want_chat", { wanted }),
+	/**  Downloads the chosen model if it is missing, for a Korean mode that is on at launch. */
+	prepareTranslation: () => __TAURI_INVOKE<void>("prepare_translation"),
+	/**  Tries again now after a stop. */
+	retryTranslation: () => __TAURI_INVOKE<null>("retry_translation"),
 	/**  Whether the item has a transcript from a successful run, for `다시 생성`. */
 	transcriptGenerated: (item: ItemId) => __TAURI_INVOKE<boolean>("transcript_generated", { item }),
 	/**  `스크립트 생성` or `다시 생성` for the item's representative. */
@@ -430,9 +465,9 @@ export type ApiConnection = {
 	keyed: boolean,
 	/**  Something runs through it, so it cannot be deleted. */
 	used: boolean,
-	/**  Null until a check for summaries. */
+	/**  Null until a check for this purpose. */
 	model: string | null,
-	/**  Summaries run through it. */
+	/**  This purpose runs through it. */
 	selected: boolean,
 };
 
@@ -557,6 +592,16 @@ export type CaptionCue = {
 	start: number | null,
 	end: number | null,
 	text: string,
+};
+
+export type CaptionSentence = {
+	/**  The cues `from` up to but not including `to`. */
+	from: number,
+	to: number,
+	start: number | null,
+	end: number | null,
+	/**  Null until it is translated, or when the original stays. */
+	korean: string | null,
 };
 
 export type Change = Change_Serialize | Change_Deserialize;
@@ -1093,7 +1138,42 @@ export type ItemRecordsDto = {
 
 export type KindDto = "videos" | "shorts" | "live" | "posts";
 
+/**  What replaces the runs of the message `id` on chat line `line`. */
+export type KoreanMessage = {
+	line: number,
+	id: string,
+	runs: ChatRun[],
+};
+
+export type KoreanSentence = {
+	/**  Among [`TranslatedCaptions::sentences`]. */
+	index: number,
+	text: string,
+};
+
 export type Label = { kind: "comment"; author: string | null } | { kind: "chapters" } | { kind: "authored" };
+
+export type LanguageModel = {
+	id: string,
+	name: string,
+	/**  The size of the download in bytes. */
+	size: number,
+	/**  Video memory in use while it runs on a GPU, in bytes. */
+	memory: number,
+	recommended: boolean,
+	/**  The PC's GPU can run it, or it needs none. */
+	usable: boolean,
+};
+
+/**  The models that can do one purpose's work on this PC, in no Archive. */
+export type LanguageModels = {
+	models: LanguageModel[],
+	/**  The person's choice, else the recommended one. Null while the API is chosen. */
+	selected: string | null,
+	download: ModelDownload | null,
+	/**  The last connection that answered. */
+	api: ApiConnection | null,
+};
 
 export type Leftover = {
 	/**  The file or folder name in `staging/`. */
@@ -1267,6 +1347,9 @@ export type ModelDownload = {
 	/**  Null before the transfer and while the file is checked. */
 	percent: number | null,
 };
+
+/**  What models are for. Each purpose has its own choice on this PC. */
+export type ModelPurpose = "summary" | "translation";
 
 export type NewRow = NewRow_Serialize | NewRow_Deserialize;
 
@@ -1894,26 +1977,6 @@ export type SummaryJob = {
 	stage: SummaryStage,
 };
 
-export type SummaryModelDto = {
-	id: string,
-	name: string,
-	/**  The size of the download in bytes. */
-	size: number,
-	/**  Video memory in use while it runs on a GPU, in bytes. */
-	memory: number,
-	recommended: boolean,
-};
-
-/**  The models that can write summaries on this PC, in no Archive. */
-export type SummaryModels = {
-	models: SummaryModelDto[],
-	/**  The person's choice, else the recommended one. Null while the API is chosen. */
-	selected: string | null,
-	download: ModelDownload | null,
-	/**  The last connection that answered. */
-	api: ApiConnection | null,
-};
-
 export type SummarySentence = {
 	text: string,
 	/**  The saved rows, which later edits never change. */
@@ -2117,6 +2180,50 @@ export type TranscriptView = {
 	rows: TranscriptRow[],
 };
 
+/**  The original captions, and the sentences that Korean is shown by. */
+export type TranslatedCaptions = {
+	/**  Names this list in [`want_captions`] and in events. */
+	revision: string,
+	/**  As `original_captions` gives them. */
+	cues: CaptionCue[],
+	/**  Cues that stay as they are belong to none. */
+	sentences: CaptionSentence[],
+};
+
+export type TranslationEvent = 
+/**  Sent on subscribing and on every change. */
+{ kind: "state"; state: TranslationState } | 
+/**  Korean for the captions of that revision. Another revision's no longer applies. */
+{ kind: "captions"; revision: string; sentences: KoreanSentence[] } | 
+/**  Korean for the chat lines of that index. */
+{ kind: "chat"; index: number; messages: KoreanMessage[] };
+
+/**  What the page tells a person whose Korean does not arrive. */
+export type TranslationState = 
+/**  The model is on its way. */
+{ state: "model"; 
+/**  Null before the transfer and while the file is checked. */
+percent: number | null; 
+/**  The size of the download in bytes. */
+size: number } | 
+/**  The model loads. */
+{ state: "preparing" } | 
+/**
+ *  Nothing is translated until `retry_translation` or another choice, except that a service
+ *  which fails for a while is asked again by itself.
+ */
+{ state: "stopped"; reason: TranslationStop } | { state: "ready" };
+
+export type TranslationStop = 
+/**  The download failed. It goes on by itself later. */
+{ kind: "download" } | 
+/**  The runtime failed. */
+{ kind: "start" } | 
+/**  The model runs only on a GPU, which has too little free memory. */
+{ kind: "memory" } | 
+/**  The model runs only on a GPU, and there is none. */
+{ kind: "gpu" } | { kind: "api"; problem: ApiProblem };
+
 export type TrashDto = {
 	size: number | null,
 	entries: TrashEntryDto[],
@@ -2232,6 +2339,24 @@ export type View_Serialize = {
 	shown: Choice | null,
 	/**  The shown candidate's rows by start, removed ones included. */
 	rows: Row_Serialize[],
+};
+
+/**  The captions on the screen and those that come next. */
+export type WantedCaptions = {
+	revision: string,
+	/**  Seconds of the clock that the captions were read for. */
+	at: number | null,
+};
+
+/**  The chat lines on the screen, `from` up to but not including `to`, and those after `at`. */
+export type WantedChat = {
+	item: ItemId,
+	/**  The index that the lines were read from, as `item_chat_lines` names it. */
+	index: number,
+	from: number,
+	to: number,
+	/**  Milliseconds on the broadcast clock. */
+	at: number,
 };
 
 /**  A channel the account can act as. Its name is shown only in the account screen. */

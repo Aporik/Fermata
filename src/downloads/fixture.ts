@@ -13,7 +13,7 @@ const summaryModels = [
   { id: "e2b", name: "Gemma 4 E2B", size: 3_349_516_256, memory: 3.3e9, recommended: false },
   { id: "e4b", name: "Gemma 4 E4B", size: 5_154_941_280, memory: 5.3e9, recommended: true },
   { id: "12b", name: "Gemma 4 12B", size: 6_975_879_296, memory: 9e9, recommended: false },
-];
+].map((model) => ({ ...model, usable: true }));
 
 /** Pretends to download, then fails, because the preview cannot write an Archive. */
 export function downloadsFixture(showProgress: boolean): DownloadsSource {

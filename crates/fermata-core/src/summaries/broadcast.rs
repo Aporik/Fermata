@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::Result;
 use super::prompt;
 use crate::archive::summary::{Decoding, Snapshot};
+use crate::introductions::{COPULAS, ORDINARY};
 use crate::language::{Error, Model, Request};
 use serde_json::Value;
 
@@ -16,29 +17,6 @@ const INTRO: f64 = 300.0;
 /// The model reads at most this many introduced words aloud.
 const WORDS: usize = 8;
 const READING_TOKENS: u32 = 300;
-/// Parts of channel names that are ordinary words elsewhere, so never the host's name.
-const ORDINARY: [&str; 20] = [
-    "ちゃん",
-    "ちゃんねる",
-    "チャンネル",
-    "ライブ",
-    "ラジオ",
-    "ゲーム",
-    "ゲームズ",
-    "ゲーミング",
-    "ミュージック",
-    "スタジオ",
-    "カフェ",
-    "アニメ",
-    "部屋",
-    "配信",
-    "音楽",
-    "実況",
-    "公式",
-    "日記",
-    "日常",
-    "料理",
-];
 /// Words the model mistranslates, with ones it knows.
 const TERMS: [(&str, &str); 3] = [
     ("歌ってみた", "カバー動画"),
@@ -216,14 +194,6 @@ fn named(word: &str) -> bool {
 
 /// Words introduced as "I am X" where the talk opens, each a whole clause.
 fn introduced(snapshot: &Snapshot) -> Vec<String> {
-    const COPULAS: [&str; 6] = [
-        "と申します",
-        "といいます",
-        "でございます",
-        "でした",
-        "です",
-        "だよ",
-    ];
     let rows = || snapshot.passages.iter().flat_map(|passage| &passage.rows);
     let start = rows().next().map_or(0.0, |row| row.start);
     let mut words = Vec::new();

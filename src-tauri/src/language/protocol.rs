@@ -1,4 +1,5 @@
 use fermata_core::language::{Error, Model, Request};
+use fermata_core::translation::{self, Answer};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
@@ -35,6 +36,41 @@ impl Session<'_> {
             return Err(Error::InvalidInput);
         }
         Ok(())
+    }
+}
+
+impl translation::Writer for Session<'_> {
+    fn write(&mut self, request: &translation::Request) -> Result<Answer> {
+        let body = json!({
+            "prompt": request.prompt,
+            "n_predict": request.output_tokens,
+            "temperature": request.temperature,
+            "top_k": request.top_k,
+            "top_p": request.top_p,
+            "min_p": request.min_p,
+            "seed": request.seed,
+        });
+        let reply = match self.server.send("completion", Some(encode(&body)?)) {
+            Ok(reply) => decode::<Completion>(&reply)?,
+            // A line that no context holds. Every other argument is a constant.
+            Err(Error::InvalidInput) => return Ok(unanswered()),
+            Err(error) => return Err(error),
+        };
+        if !reply.stop {
+            return Err(Error::Protocol);
+        }
+        Ok(Answer {
+            cut: reply.truncated || reply.stop_type != "eos",
+            text: reply.content,
+        })
+    }
+}
+
+/// An answer that no check accepts.
+pub(super) fn unanswered() -> Answer {
+    Answer {
+        text: String::new(),
+        cut: true,
     }
 }
 

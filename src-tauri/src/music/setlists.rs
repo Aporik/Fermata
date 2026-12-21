@@ -213,6 +213,17 @@ fn shown(
     Ok((view, songs))
 }
 
+/// The song titles that the item's shown setlist names.
+pub(crate) fn titles(library: &Library, item: ItemId) -> Result<Vec<String>, String> {
+    let played = played(library, item, On::Item, None)?;
+    let (view, _) = shown(&lock(&library.archive), &library.songs, &played)?;
+    let rows = view.rows.into_iter();
+    Ok(rows
+        .filter(|row| !row.removed && !row.non_song)
+        .flat_map(|row| row.songs.into_iter().map(|song| song.title))
+        .collect())
+}
+
 /// What analysis found on the bar an item plays.
 #[derive(Default)]
 struct Heard {

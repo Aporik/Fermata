@@ -1,6 +1,7 @@
 //! One original track for the whole playback, independent of the reader's choice.
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::ops::Range;
 
 use super::{Line, LineKind, caption_files, captions, shown, start_of};
@@ -25,6 +26,16 @@ pub struct Track {
     pub cues: Vec<CaptionCue>,
     /// For each cue, whether a cut or a skipped song parts it from the one before.
     pub parted: Vec<bool>,
+}
+
+impl Track {
+    /// Another one for a list whose sentences or rows can differ.
+    pub fn revision(&self) -> String {
+        let shape = serde_json::to_vec(&(&self.cues, &self.parted)).expect("captions serialize");
+        (Sha256::digest(shape)[..8].iter())
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
 }
 
 #[derive(Deserialize)]
@@ -76,6 +87,7 @@ fn spoken(item: &Item, read: &impl Fn(&Attachment) -> Option<Vec<u8>>) -> String
         .unwrap_or_else(|| "ja".into())
 }
 
+#[cfg(test)]
 /// Read only as far as the first track with visible text on the playing clock.
 /// A generated record, even one hidden in full, rules out automatic captions.
 pub fn resolve(

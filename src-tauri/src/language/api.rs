@@ -38,6 +38,8 @@ const CHECK: Duration = Duration::from_secs(180);
 const REQUEST: Duration = Duration::from_secs(600);
 /// Waits of 2 to 32 seconds together outlast a limit per minute.
 const RETRIES: u32 = 5;
+/// For a few lines of translation, with room for a model that reasons first.
+const LINES: Duration = Duration::from_secs(120);
 /// The model names a check offers.
 const LISTED: usize = 1000;
 
@@ -110,6 +112,8 @@ struct State {
     saved: Option<Saved>,
     /// The check under way. A newer wish cancels it, so its result changes nothing.
     checking: Cancel,
+    /// Counts the changes of `saved`.
+    revision: u64,
 }
 
 impl State {
@@ -223,7 +227,13 @@ impl Api {
             },
         }
         state.saved = saved;
+        state.revision += 1;
         Ok(())
+    }
+
+    /// Another number once the saved connection changed.
+    pub(crate) fn revision(&self) -> u64 {
+        lock(&self.state).revision
     }
 
     /// Asks the service for its models and one short answer, and learns what it accepts. Without
@@ -307,6 +317,26 @@ impl Api {
 
     /// The connection of one run, as it is now.
     pub(crate) fn open(&self, purpose: &Purpose, cancel: &Cancel) -> Result<Session, Error> {
+        self.session(purpose, cancel, REQUEST, RETRIES)
+    }
+
+    /// The connection for one translation request, as it is now. The caller waits between tries,
+    /// since what it wants changes meanwhile.
+    pub(crate) fn open_for_lines(
+        &self,
+        purpose: &Purpose,
+        cancel: &Cancel,
+    ) -> Result<Session, Error> {
+        self.session(purpose, cancel, LINES, 0)
+    }
+
+    fn session(
+        &self,
+        purpose: &Purpose,
+        cancel: &Cancel,
+        timeout: Duration,
+        retries: u32,
+    ) -> Result<Session, Error> {
         let saved = lock(&self.state).saved.clone().ok_or(Error::Unavailable)?;
         let model = (saved.models.get(purpose.folder)).ok_or(Error::Unavailable)?;
         let address = Address::parse(&saved.address).map_err(|_| Error::NotFound)?;
@@ -314,7 +344,7 @@ impl Api {
             Some(sealed) => Some(open(sealed).ok_or(Error::KeyRefused)?),
             None => None,
         };
-        let client = Client::new(address, key, cancel.clone(), REQUEST, RETRIES);
+        let client = Client::new(address, key, cancel.clone(), timeout, retries);
         Ok(Session::new(client, model.name.clone(), model.dialect))
     }
 }

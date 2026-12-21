@@ -84,7 +84,8 @@ impl Drop for Hold {
 }
 
 /// What Settings shows of a purpose.
-pub(crate) struct Overview {
+pub(crate) struct Overview<'a> {
+    pub pc: &'a Pc,
     pub models: &'static [Entry],
     pub recommended: &'static Entry,
     pub wanted: &'static Entry,
@@ -177,7 +178,6 @@ impl Models {
     }
 
     /// Tries a failed download again without waiting for its turn.
-    #[cfg_attr(not(test), expect(dead_code, reason = "R9 P65 offers it"))]
     pub(crate) fn retry(&self) -> io::Result<()> {
         let wanted = self.shared.wanted();
         asset::skip_wait(&self.shared.folder(wanted))?;
@@ -192,7 +192,7 @@ impl Models {
 
     /// Reads the PC before continuing, as it can suit another model than the one an earlier
     /// launch installed.
-    pub(crate) fn current(&self) -> Overview {
+    pub(crate) fn current(&self) -> Overview<'_> {
         self.shared.pc();
         self.resume();
         self.overview()
@@ -221,12 +221,13 @@ impl Models {
     }
 
     /// Can take as long as the device list on the first call.
-    pub(crate) fn overview(&self) -> Overview {
+    pub(crate) fn overview(&self) -> Overview<'_> {
         let shared = &self.shared;
         let wanted = shared.wanted();
         let coming =
             lock(&self.worker).is_some() && !lock(&shared.state).idle && !shared.has(wanted);
         Overview {
+            pc: shared.pc(),
             models: shared.purpose.models,
             recommended: shared.purpose.recommended(shared.pc()),
             wanted,
@@ -235,7 +236,12 @@ impl Models {
     }
 
     pub(crate) fn ready(&self) -> bool {
-        lock(&self.shared.state).installed.is_some()
+        self.installed().is_some()
+    }
+
+    /// The model that [`Models::open`] opens.
+    pub(crate) fn installed(&self) -> Option<&'static Entry> {
+        lock(&self.shared.state).installed
     }
 
     /// How the wanted model's download goes. Never waits for the device list.
