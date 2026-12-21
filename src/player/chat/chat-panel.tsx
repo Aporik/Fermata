@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal } from "solid-js";
+import { createEffect, createMemo, createSignal, untrack } from "solid-js";
 import type {
   ChatMessage,
   ChatOpened,
@@ -105,6 +105,7 @@ export function ChatTab(props: {
   const [ready, setReady] = createSignal(() => props.start !== undefined);
   const shownCount = createMemo(() => countUntil(messages(), now()));
   const shown = createMemo(() => messages().slice(0, shownCount()));
+  let held: Held | undefined = untrack(() => props.start?.window);
   const follow = createFollow({ onTop: () => older(props.item), onView: () => korean.look() });
   const korean = createChatKorean({
     follow,
@@ -112,22 +113,22 @@ export function ChatTab(props: {
     held: () => held && { item: props.item, ...held },
     shows: () => {
       const sight = follow.sight();
-      const first = sight && shown()[sight.from];
-      const last = sight && shown()[sight.to - 1];
-      if (!held || !first || !last) return undefined;
+      if (!held || !sight) return undefined;
+      const rows = shown().slice(sight.from, sight.to);
+      const last = rows.at(-1);
       return {
         item: props.item,
         lines: {
           kind: "saved",
           index: held.index,
-          from: first.line,
-          to: last.line + 1,
+          // Before the first message only what comes next is wanted.
+          from: rows[0]?.line ?? 0,
+          to: last ? last.line + 1 : 0,
           at: second(),
         },
       };
     },
   });
-  let held: Held | undefined;
   let heldItem: ItemId | undefined;
   // Each jump starts a generation, and answers to an older one are dropped.
   let generation = 0;
@@ -138,7 +139,7 @@ export function ChatTab(props: {
   function hold(next: Held) {
     held = next;
     setMessages(next.messages);
-    korean.prune(next.from);
+    korean.prune(next);
   }
 
   /** Lines that show together with their Korean. */

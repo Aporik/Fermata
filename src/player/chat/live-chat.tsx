@@ -71,7 +71,7 @@ export function LiveChatTab(props: {
     }
     shown = next;
     setMessages(next);
-    if (held) korean.prune(held.from);
+    if (held) korean.prune(held);
   }
 
   /** Shows what is due, or everything that waits. */

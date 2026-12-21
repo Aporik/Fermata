@@ -37,7 +37,7 @@ export function troubleOf(state: TranslationState): { label: string; icon?: Icon
 }
 
 /** Problems that pass or that the person solves elsewhere, after which the same request works. */
-const passing: ApiProblem[] = ["unpaid", "busy", "timeout", "server"];
+const passing: ApiProblem[] = ["unpaid", "busy", "timeout", "server", "unreachable"];
 
 /** What went wrong, and whether trying again can fix it or another choice in Settings does. */
 function stopOf(reason: TranslationStop): { text: string; fix: "retry" | "settings" } {

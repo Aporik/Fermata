@@ -105,14 +105,14 @@ export function createFollow(options: {
       settle();
     },
     reading: () => reading,
-    /** The rows in sight, `from` up to but not including `to`, or nothing while it is hidden. */
+    /** The rows in sight, `from` up to but not including `to`. `undefined` while hidden. */
     sight() {
       const view = scroller;
       if (!view?.clientHeight) return undefined;
       const all = rows();
       const from = firstInSight(all, view);
       const to = first(all, (row) => topOf(row, view) >= view.clientHeight);
-      return from < to ? { from, to } : undefined;
+      return { from, to: Math.max(from, to) };
     },
     /** Stops where the person was reading in the chat this one takes over from. */
     hold(found: Reading) {

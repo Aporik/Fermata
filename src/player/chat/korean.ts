@@ -62,7 +62,7 @@ export function createChatKorean(options: {
   /** Korean of the chat that the tab begins with. */
   start?: () => readonly KoreanMessage[] | undefined;
   held: () => HeldChat | undefined;
-  /** What the tab shows and what comes next. `undefined` while nothing is in sight. */
+  /** What the tab shows and what comes next. `undefined` while it is hidden or empty. */
   shows: () => WantedChat | undefined;
 }) {
   const translation = useContext(TranslationContext);
@@ -75,6 +75,8 @@ export function createChatKorean(options: {
   /** What the translator was told last. */
   let told = "";
   let telling: ReturnType<typeof setTimeout> | undefined;
+  /** Outside these lines nothing is kept. */
+  let kept: Lines = { from: 0, to: Infinity };
 
   function add(messages: readonly KoreanMessage[]) {
     if (!runs || !messages.length) return;
@@ -85,10 +87,16 @@ export function createChatKorean(options: {
     );
   }
 
-  /** Drops what lies before `line`, which the tab no longer holds. */
-  function prune(line: number) {
+  /** Drops what lies outside `from` and `to`, which the tab reads again when it comes back. */
+  function prune({ from, to }: Lines) {
+    const grew = from === kept.from && to >= kept.to;
+    kept = { from, to };
+    if (grew) return;
     setKorean((draft) => {
-      for (const key of Object.keys(draft)) if (Number.parseInt(key) < line) delete draft[key];
+      for (const key of Object.keys(draft)) {
+        const line = Number.parseInt(key);
+        if (line < from || line >= to) delete draft[key];
+      }
     });
   }
 
@@ -116,7 +124,10 @@ export function createChatKorean(options: {
     let { to } = held;
     for (let end = messages.length; end > 0 && runs; end -= CHUNK) {
       const from = messages[Math.max(end - CHUNK, 0)].line;
-      add(await read(item, index, { from, to }));
+      const found = await read(item, index, { from, to });
+      const now = options.held();
+      if (now?.item !== item || now.index !== index) return;
+      add(found);
       to = from;
     }
   }
@@ -158,7 +169,7 @@ export function createChatKorean(options: {
   onCleanup(
     translation.listen((event) => {
       const held = options.held();
-      if (event.kind === "chat" && event.index === (held?.index ?? null)) add(event.messages);
+      if (event.kind === "chat" && held && event.index === held.index) add(event.messages);
     }),
   );
 

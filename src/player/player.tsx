@@ -3,7 +3,6 @@ import { toast } from "@ui-sdk/solid/toast";
 import { createEffect, createMemo, createSignal, For, onSettled, Show, useContext } from "solid-js";
 import { IconButton } from "../ui/components/button";
 import { Icon, type IconName } from "../ui/components/icon";
-import { Popover, PopoverRadio } from "../ui/components/popover";
 import type { CaptionMode } from "../desktop/bindings";
 import { captionTrack, type Captions } from "./transcripts/captions";
 import { ModePopover } from "./translation/mode-popover";

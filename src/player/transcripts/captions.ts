@@ -1,11 +1,5 @@
 import { createEffect, createSignal, onSettled } from "solid-js";
-import type {
-  CaptionCue,
-  CaptionMode,
-  ItemId,
-  TranslatedCaptions,
-  VersionId,
-} from "../../desktop/bindings";
+import type { CaptionMode, ItemId, TranslatedCaptions, VersionId } from "../../desktop/bindings";
 import type { Clock } from "../setlists/source";
 import type { Korean } from "../translation/translation";
 import type { TranscriptSource } from "./source";

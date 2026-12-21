@@ -103,6 +103,9 @@ pub(crate) fn between(
     from: ChatPlace,
     to: ChatPlace,
 ) -> Vec<ChatMessage> {
+    if from.0 >= to.0 {
+        return Vec::new();
+    }
     let Ok(Some(path)) = file(library, item) else {
         return Vec::new();
     };
