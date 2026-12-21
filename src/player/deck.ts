@@ -17,6 +17,8 @@ export interface Piece {
 const DRIFT = 0.25;
 /** A file that goes on within this many seconds of where the next piece starts plays on. */
 const FLOWS = 0.05;
+/** A drag let go at the end plays this much, since an element started at its end starts over. */
+const LAST = 0.1;
 
 /**
  * Plays a bar of pieces in `<video>` elements it keeps in `host`: the current piece's files, and
@@ -32,6 +34,11 @@ export class Deck implements Engine {
   /** What the person asked for. The elements follow it. */
   #playing = false;
   #ended = false;
+  /** A drag holds the elements still, whatever the person asked for. */
+  #held = false;
+  /** Where the drag went while the picture was still seeking. */
+  #wanted: number | undefined;
+  #waiting = false;
   #volume = 1;
   #muted = false;
   /** What turns a loud item down, on top of the person's volume. */
@@ -51,6 +58,7 @@ export class Deck implements Engine {
     for (const src of this.#elements.keys()) this.#drop(src);
     this.#pieces = pieces;
     this.#ended = false;
+    this.#letGo();
     this.#playing = pieces.length > 0 && !paused;
     this.#events.onPlaying(this.#playing);
     const first = pieces[0];
@@ -93,6 +101,35 @@ export class Deck implements Engine {
   seek(seconds: number) {
     const last = this.#pieces.at(-1);
     if (!last || !Number.isFinite(seconds)) return;
+    if (this.#held && this.#playing) {
+      const end = Number.isFinite(last.end) ? last.end : (this.picture?.duration ?? NaN);
+      if (seconds > end - LAST) seconds = Math.max(end - LAST, 0);
+    }
+    this.#letGo();
+    this.#go(seconds, last);
+  }
+
+  /** One seek at a time, since a new one cancels the one before it reaches its picture. */
+  scrub(seconds: number) {
+    this.#held = true;
+    this.#wanted = seconds;
+    this.#run();
+    if (!this.picture?.seeking) this.#step();
+  }
+
+  #step() {
+    const last = this.#pieces.at(-1);
+    const seconds = this.#wanted;
+    this.#wanted = undefined;
+    if (last && seconds !== undefined) this.#go(seconds, last);
+  }
+
+  #letGo() {
+    this.#held = false;
+    this.#wanted = undefined;
+  }
+
+  #go(seconds: number, last: Piece) {
     let index = this.#pieces.findIndex((piece) => piece.end > seconds);
     if (index < 0) {
       // Past the end: show the last frame, ended.
@@ -126,6 +163,19 @@ export class Deck implements Engine {
     cancelAnimationFrame(this.#frame);
     for (const src of this.#elements.keys()) this.#drop(src);
     this.#pieces = [];
+    this.#letGo();
+  }
+
+  /** The person's play goes on now, neither ended nor held by a drag. */
+  get #moving() {
+    return this.#playing && !this.#ended && !this.#held;
+  }
+
+  /** Tells when the picture lacks the data to go on, which a failed file never gets. */
+  #tell(waiting = this.#moving && !this.picture?.error && (this.picture?.readyState ?? 0) < 3) {
+    if (this.#waiting === waiting) return;
+    this.#waiting = waiting;
+    this.#events.onWaiting?.(waiting);
   }
 
   #want(playing: boolean) {
@@ -142,7 +192,7 @@ export class Deck implements Engine {
     if (!piece) return;
     const active = files(piece);
     for (const [src, element] of this.#elements) {
-      if (this.#playing && !this.#ended && active.has(src)) {
+      if (this.#moving && active.has(src)) {
         element.play().catch((error: unknown) => {
           // The webview refused, as autoplay can. A pause or a new source also rejects a play
           // still starting, which the person did not ask to stop.
@@ -153,20 +203,21 @@ export class Deck implements Engine {
         element.pause();
       }
     }
+    this.#tell();
     cancelAnimationFrame(this.#frame);
-    if (this.#playing && !this.#ended) this.#frame = requestAnimationFrame(() => this.#tick());
+    if (this.#moving) this.#frame = requestAnimationFrame(() => this.#tick());
   }
 
   /** Watches for the piece's end more often than `timeupdate` does. */
   #tick() {
     this.#follow();
-    if (this.#playing && !this.#ended) this.#frame = requestAnimationFrame(() => this.#tick());
+    if (this.#moving) this.#frame = requestAnimationFrame(() => this.#tick());
   }
 
   /** Moves on at the piece's end, and keeps a sound over the picture in step with it. */
   #follow() {
     const piece = this.#pieces[this.#index];
-    if (!piece || this.#ended) return;
+    if (!piece || this.#ended || this.#held) return;
     const position = this.position;
     if (position >= piece.end) {
       this.#advance();
@@ -274,7 +325,7 @@ export class Deck implements Engine {
     element.src = src;
     const isPicture = () => this.#isPicture(element);
     element.addEventListener("timeupdate", () => {
-      if (!isPicture()) return;
+      if (!isPicture() || this.#held) return;
       this.#follow();
       if (!this.#ended) this.#events.onTime(this.position);
     });
@@ -284,19 +335,28 @@ export class Deck implements Engine {
     });
     // Not once a switch at the piece's end already moved the element elsewhere.
     element.addEventListener("ended", () => {
-      if (isPicture() && element.ended) this.#advance();
+      if (isPicture() && element.ended && !this.#held) this.#advance();
     });
     // Media keys and the system can pause or play the picture without the player. An event the
     // element has since left behind asks for nothing, or a quick play and pause would alternate.
     element.addEventListener("pause", () => {
-      if (isPicture() && element.paused && !element.ended && this.#playing) this.#want(false);
+      if (isPicture() && element.paused && !element.ended && this.#moving) this.#want(false);
     });
     element.addEventListener("play", () => {
       if (isPicture() && !element.paused && !this.#playing) this.#want(true);
     });
     element.addEventListener("error", () => {
-      if (this.#elements.get(src) === element) this.#events.onError();
+      if (this.#elements.get(src) !== element) return;
+      if (isPicture()) this.#tell(false);
+      this.#events.onError();
     });
+    element.addEventListener("seeked", () => {
+      if (isPicture()) this.#step();
+    });
+    for (const type of ["waiting", "seeking", "seeked", "canplay", "playing"])
+      element.addEventListener(type, () => {
+        if (isPicture()) this.#tell();
+      });
     this.#elements.set(src, element);
     this.#host.append(element);
     return element;

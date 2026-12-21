@@ -23,6 +23,7 @@ const groups = [
   {
     name: "화면",
     rows: [
+      { label: "자막 켜기 · 끄기", keys: ["C"] },
       { label: "전체 화면", keys: ["F"] },
       { label: "전체 화면 나가기", keys: ["Esc"] },
       { label: "단축키 보기", keys: ["?"] },

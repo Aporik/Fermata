@@ -18,11 +18,25 @@ import { Online, type OnlineMedia } from "./online/online";
 import { takeScreenshot } from "./screenshot";
 import { clampSpeed, formatSpeed, SpeedButton } from "./speed";
 import { nextStart, playingAt, previousStart, type Track } from "./tracks";
+import { setVolume, sound, toggleMuted as toggleSound } from "./volume";
 import styles from "./player.module.css";
 
-// The person's volume carries from one item to the next. In percent.
-const [volume, setVolume] = createSignal(100);
-const [muted, setMuted] = createSignal(false);
+const volume = () => sound().volume;
+const muted = () => sound().muted;
+
+const captionModes: { value: CaptionMode; label: string }[] = [
+  { value: "off", label: "끄기" },
+  { value: "original", label: "원문" },
+  { value: "korean", label: "한국어" },
+  { value: "both", label: "원문+한국어" },
+];
+
+/** Playback stands still this long before it says so, since a short stop would only flicker. */
+const STALL_MS = 400;
+/** The pointer rests this long before it and the controls hide. */
+const IDLE_MS = 2500;
+/** The slider also ends a drag when the window loses the focus or the release went unseen. */
+const DRAG_ENDS = ["pointerup", "pointercancel", "lostpointercapture", "blur"] as const;
 
 /** One bar played across files, such as a live item's broadcast. */
 export interface Program {
@@ -98,6 +112,8 @@ export function Player(props: {
   tracks?: Track[];
   /** What Previous and Next do in place of moving between `tracks`. */
   steps?: { previous: Step; next: Step };
+  /** The videos beside this one in the list that Watch plays. */
+  videos?: { previous?: () => void; next?: () => void };
   /** Playback reached the end of the media or of `range`. */
   onEnded?: () => void;
   /** The range's end is a guess, which the time says. */
@@ -203,6 +219,26 @@ export function Player(props: {
     const bar = { start: origin(), end: origin() + duration() };
     return media.kind === "local" ? gapsOf(media.pieces, bar) : [];
   });
+  const [stalled, setStalled] = createSignal(false);
+  const [buffering, setBuffering] = createSignal(false);
+  createEffect(stalled, (still) => {
+    if (!still) return;
+    const wait = setTimeout(() => setBuffering(true), STALL_MS);
+    return () => {
+      clearTimeout(wait);
+      setBuffering(false);
+    };
+  });
+  const [idle, setIdle] = createSignal(false);
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Shows the pointer and the controls until the pointer rests again. */
+  function wake() {
+    clearTimeout(idleTimer);
+    setIdle(false);
+    idleTimer = setTimeout(() => setIdle(true), IDLE_MS);
+  }
+  /** Where a drag along the seek bar holds playback. */
+  let dragged: number | undefined;
   /** Seconds on the bar under the pointer. */
   const hovered = () => origin() + (hoverAt() ?? 0) * duration();
   /** The range ended and has not moved since. */
@@ -239,11 +275,14 @@ export function Player(props: {
   let seeking = false;
   const events: EngineEvents = {
     onTime: (seconds) => {
+      // The drag tells where it is itself, ahead of the picture.
+      if (dragged !== undefined) return;
       setPosition(seconds);
       props.onPosition?.(seconds, seeking);
       if (props.range && seconds >= props.range.end - END_SLACK) end();
     },
     onLength: setFileLength,
+    onWaiting: setStalled,
     onPlaying: (now) => {
       setPlaying(now);
       props.onPlaying?.(now);
@@ -260,7 +299,9 @@ export function Player(props: {
       setFileLength(0);
       setElsewhere(false);
       setEmbedSpeed(undefined);
+      setStalled(false);
       ended = false;
+      dragged = undefined;
       const from = range ? Math.min(Math.max(start ?? range.start, range.start), range.end) : start;
       setPosition(from ?? 0);
       let created: Engine;
@@ -337,6 +378,7 @@ export function Player(props: {
 
   function seek(seconds: number, play = false) {
     ended = false;
+    dragged = undefined;
     // A lone file's element stops at its end, which a file without a duration does not tell.
     seeking = true;
     try {
@@ -351,16 +393,40 @@ export function Player(props: {
    * Seeks where the person moved, or beside the gap the target falls in, as `toward` picks.
    * Returns whether it landed beside a gap.
    */
-  function move(seconds: number, toward: Toward): boolean {
+  function move(seconds: number, toward: Toward, go = seek): boolean {
     const target = inside(seconds);
     const landed = snap(gaps(), target, toward);
     if (landed === undefined) {
-      seek(target);
+      go(target);
       return false;
     }
     bounce(target, landed);
-    seek(landed);
+    go(landed);
     return true;
+  }
+
+  /** Holds playback at `seconds` while the pointer is down on the seek bar. */
+  function drag(seconds: number) {
+    if (dragged === undefined) for (const type of DRAG_ENDS) addEventListener(type, letGo);
+    dragged = seconds;
+    ended = false;
+    running?.scrub?.(seconds);
+    setPosition(seconds);
+    props.onPosition?.(seconds, true);
+  }
+
+  /** Goes on from where the drag ended, as it played before. */
+  function letGo() {
+    for (const type of DRAG_ENDS) removeEventListener(type, letGo);
+    leaveSlider();
+    if (dragged !== undefined) seek(dragged);
+  }
+
+  /** A slider takes the focus on its own when pressed. */
+  function leaveSlider() {
+    const slider = document.activeElement;
+    if (!(slider instanceof HTMLInputElement) || slider.closest("[popover]")) return;
+    if (player?.contains(slider)) slider.blur();
   }
 
   /** The engine's own position, since the shown one lags behind keys pressed in a row. */
@@ -382,16 +448,21 @@ export function Player(props: {
     if (!duration()) return;
     const target = origin() + seconds;
     const pointer = reason === "drag" || reason === "track-press";
+    if (pointer) move(target, "nearest", drag);
     // Against the value the key stepped from.
-    move(target, pointer ? "nearest" : target < position() ? "back" : "forward");
+    else move(target, target < position() ? "back" : "forward");
   }
 
-  const stepping = () => props.steps !== undefined || (props.tracks?.length ?? 0) > 0;
+  /** Previous and Next move between songs, not between videos. */
+  const bySong = () => props.steps !== undefined || (props.tracks?.length ?? 0) > 0;
+  const stepping = () => bySong() || props.videos !== undefined;
   const previous = createMemo(
     (): Step =>
       props.steps?.previous ?? {
-        go:
-          previousStart(props.tracks ?? [], position()) === undefined
+        video: bySong() ? props.videos?.previous : undefined,
+        go: !bySong()
+          ? props.videos?.previous
+          : previousStart(props.tracks ?? [], position()) === undefined
             ? undefined
             : () => jump(previousStart),
       },
@@ -399,27 +470,31 @@ export function Player(props: {
   const next = createMemo(
     (): Step =>
       props.steps?.next ?? {
-        go:
-          nextStart(props.tracks ?? [], position()) === undefined
+        video: bySong() ? props.videos?.next : undefined,
+        go: !bySong()
+          ? props.videos?.next
+          : nextStart(props.tracks ?? [], position()) === undefined
             ? undefined
             : () => jump(nextStart),
       },
   );
 
-  function setLevel(percent: number) {
-    setMuted(false);
-    setVolume(percent);
-  }
-
   function changeVolume(step: number) {
     const next = Math.min(Math.max((muted() ? 0 : volume()) + step, 0), 100);
-    setLevel(next);
+    setVolume(next);
     show(next === 0 ? "muted" : "volume", `${next}%`);
   }
 
   function toggleMuted() {
     show(muted() ? "volume" : "muted");
-    setMuted(!muted());
+    toggleSound();
+  }
+
+  function toggleCaptions() {
+    if (!captions()) return show("languages", "자막 없음");
+    const mode = translation.toggleCaptions();
+    if (mode === "off") show("languages", "자막 끔");
+    else show("captions", captionModes.find(({ value }) => value === mode)?.label);
   }
 
   function changeSpeed(step: number) {
@@ -447,6 +522,7 @@ export function Player(props: {
     ArrowUp: () => changeVolume(5),
     ArrowDown: () => changeVolume(-5),
     KeyM: toggleMuted,
+    KeyC: toggleCaptions,
     KeyF: toggleFullscreen,
     "Shift+Slash": () => setHelpOpen(true),
   };
@@ -479,11 +555,16 @@ export function Player(props: {
       if (!run) return;
       event.preventDefault();
       run();
+      wake();
     };
+    wake();
     addEventListener("keydown", press);
     return () => {
       clearTimeout(timer);
       clearTimeout(bumpTimer);
+      clearTimeout(idleTimer);
+      dragged = undefined;
+      letGo();
       removeEventListener("keydown", press);
     };
   });
@@ -493,7 +574,9 @@ export function Player(props: {
       <section
         ref={(element) => (player = element)}
         class={styles.player}
-        data-playing={playing() ? "" : undefined}
+        data-idle={playing() && idle() ? "" : undefined}
+        onPointerMove={wake}
+        onPointerDown={wake}
         aria-label="플레이어"
       >
         <div ref={setHost} class={styles.deck} />
@@ -524,6 +607,11 @@ export function Player(props: {
             </Show>
           </div>
         </Show>
+        <Show when={buffering() && !feedback()}>
+          <p class={styles.disc} role="status" aria-label="불러오는 중">
+            <Icon name="loading" size={30} />
+          </p>
+        </Show>
         <Show when={feedback()} keyed>
           {(shown) => (
             <p class={styles.feedback} role="status">
@@ -532,7 +620,12 @@ export function Player(props: {
             </p>
           )}
         </Show>
-        <div class={styles.controls}>
+        {/* A press leaves no focus behind, or the shortcuts would work the pressed control. */}
+        <div
+          class={styles.controls}
+          onMouseDown={(event) => event.preventDefault()}
+          onPointerUp={leaveSlider}
+        >
           <Show when={!live()}>
             <div
               class={styles.seek}
@@ -615,7 +708,7 @@ export function Player(props: {
               <Show when={stepping()}>
                 <StepButton
                   icon="previous"
-                  label="이전 곡"
+                  label={bySong() ? "이전 곡" : "이전 영상"}
                   videoLabel="이전 영상"
                   step={previous()}
                 />
@@ -628,7 +721,22 @@ export function Player(props: {
                 onClick={toggle}
               />
               <Show when={stepping()}>
-                <StepButton icon="next" label="다음 곡" videoLabel="다음 영상" step={next()} />
+                <StepButton
+                  icon="next"
+                  label={bySong() ? "다음 곡" : "다음 영상"}
+                  videoLabel="다음 영상"
+                  step={next()}
+                />
+              </Show>
+              <Show when={bySong() && props.videos}>
+                {(videos) => (
+                  <StepButton
+                    icon="nextVideo"
+                    label="다음 영상"
+                    videoLabel="다음 영상"
+                    step={{ go: videos().next }}
+                  />
+                )}
               </Show>
             </div>
             <div class={[styles.group, styles.volume]}>
@@ -637,7 +745,7 @@ export function Player(props: {
                 label={muted() ? "음소거 해제" : "음소거"}
                 keys="M"
                 shape="player"
-                onClick={() => setMuted(!muted())}
+                onClick={toggleSound}
               />
               <div class={styles.level}>
                 <Slider
@@ -646,7 +754,7 @@ export function Player(props: {
                   value={muted() ? 0 : volume()}
                   max={100}
                   format={(value) => `${value}%`}
-                  onChange={setLevel}
+                  onChange={setVolume}
                 />
               </div>
             </div>
@@ -703,13 +811,6 @@ export function Player(props: {
     </>
   );
 }
-
-const captionModes: { value: CaptionMode; label: string }[] = [
-  { value: "off", label: "끄기" },
-  { value: "original", label: "원문" },
-  { value: "korean", label: "한국어" },
-  { value: "both", label: "원문+한국어" },
-];
 
 function CaptionButton(props: { anchor?: Element }) {
   const translation = useContext(TranslationContext);
