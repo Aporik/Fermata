@@ -90,6 +90,8 @@ export function Player(props: {
   captions?: CaptionCue[];
   /** Seconds where playback starts, as a saved position. */
   start?: number;
+  /** Shows the picture at `start` and waits for Play. Read as the media loads. */
+  paused?: boolean;
   /** Plays only this stretch, and ends at its end. */
   range?: Range;
   /** Songs on the bar, by start. Previous and Next move between them. */
@@ -121,6 +123,8 @@ export function Player(props: {
   const [position, setPosition] = createSignal(0);
   const [fileLength, setFileLength] = createSignal(0);
   const program = () => (props.media?.kind === "program" ? props.media.program : undefined);
+  /** A broadcast at its live edge, which has no bar to move along and no other speed. */
+  const live = () => props.media?.kind === "online" && props.media.online.live === true;
   const length = createMemo(() => program()?.length ?? fileLength());
   createEffect(length, (seconds) => {
     props.onLength?.(seconds);
@@ -239,7 +243,7 @@ export function Player(props: {
         });
       } else {
         const local = new Deck(to, styles.video, events);
-        local.load(media.pieces, from);
+        local.load(media.pieces, from, props.paused);
         created = local;
         // A range where no file plays, such as a gap in a broadcast, cannot play at all.
         if (range && media.pieces.length === 0) props.onError();
@@ -410,17 +414,20 @@ export function Player(props: {
   const shortcuts: Record<string, () => void> = {
     KeyK: togglePlaying,
     Space: togglePlaying,
-    ArrowLeft: () => skip(-5),
-    ArrowRight: () => skip(5),
-    KeyJ: () => skip(-10),
-    KeyL: () => skip(10),
     ArrowUp: () => changeVolume(5),
     ArrowDown: () => changeVolume(-5),
     KeyM: toggleMuted,
     KeyF: toggleFullscreen,
+    "Shift+Slash": () => setHelpOpen(true),
+  };
+  /** These need a bar to move along. */
+  const moves: Record<string, () => void> = {
+    ArrowLeft: () => skip(-5),
+    ArrowRight: () => skip(5),
+    KeyJ: () => skip(-10),
+    KeyL: () => skip(10),
     "Shift+Comma": () => changeSpeed(-25),
     "Shift+Period": () => changeSpeed(25),
-    "Shift+Slash": () => setHelpOpen(true),
   };
 
   onSettled(() => {
@@ -437,7 +444,8 @@ export function Player(props: {
       // A focused control keeps the keys that work it.
       if (event.code === "Space" && target.closest("button, a, [role='tab']")) return;
       if (event.code.startsWith("Arrow") && target.closest("[role='slider']")) return;
-      const run = shortcuts[(event.shiftKey ? "Shift+" : "") + event.code];
+      const key = (event.shiftKey ? "Shift+" : "") + event.code;
+      const run = shortcuts[key] ?? (live() ? undefined : moves[key]);
       if (!run) return;
       event.preventDefault();
       run();
@@ -483,81 +491,83 @@ export function Player(props: {
           )}
         </Show>
         <div class={styles.controls}>
-          <div
-            class={styles.seek}
-            onPointerMove={(event) => {
-              const bar = event.currentTarget.getBoundingClientRect();
-              const part = Math.min(Math.max((event.clientX - bar.left) / bar.width, 0), 1);
-              setHoverAt(part);
-            }}
-            onPointerLeave={() => setHoverAt(undefined)}
-          >
-            <Show when={duration() > 0 && hoverAt() !== undefined}>
-              <div class={styles.hover} style={{ "--at": hoverAt() }} aria-hidden="true">
-                <Show when={playingAt(props.tracks ?? [], hovered())}>
-                  {(track) => <span class={styles.hoverSong}>{track().title}</span>}
-                </Show>
-                <span class={styles.hoverTime}>
-                  <Show
-                    when={gapAt(gaps(), hovered())}
-                    keyed
-                    fallback={formatClock(hovered() - origin())}
-                  >
-                    {(gap) =>
-                      `${formatClock(gap.start - origin())} – ${formatClock(gap.end - origin())}`
-                    }
+          <Show when={!live()}>
+            <div
+              class={styles.seek}
+              onPointerMove={(event) => {
+                const bar = event.currentTarget.getBoundingClientRect();
+                const part = Math.min(Math.max((event.clientX - bar.left) / bar.width, 0), 1);
+                setHoverAt(part);
+              }}
+              onPointerLeave={() => setHoverAt(undefined)}
+            >
+              <Show when={duration() > 0 && hoverAt() !== undefined}>
+                <div class={styles.hover} style={{ "--at": hoverAt() }} aria-hidden="true">
+                  <Show when={playingAt(props.tracks ?? [], hovered())}>
+                    {(track) => <span class={styles.hoverSong}>{track().title}</span>}
                   </Show>
-                </span>
-              </div>
-            </Show>
-            <Show when={sources().length > 0}>
-              <div class={styles.sources} aria-hidden="true">
-                <For each={sources()}>
-                  {(piece) => (
-                    <span
-                      data-tone={piece.tone}
-                      style={{
-                        left: `${(piece.start / duration()) * 100}%`,
-                        width: `${((piece.end - piece.start) / duration()) * 100}%`,
-                      }}
-                    />
-                  )}
-                </For>
-              </div>
-            </Show>
-            <Slider
-              kind="seek"
-              label="재생 위치"
-              value={Math.max(position() - origin(), 0)}
-              max={duration()}
-              format={(value) => `${formatClock(value)} / ${formatClock(duration())}`}
-              onChange={slide}
-              marks={
-                <div class={styles.gaps} aria-hidden="true">
-                  <For each={gaps()}>
-                    {(gap) => (
+                  <span class={styles.hoverTime}>
+                    <Show
+                      when={gapAt(gaps(), hovered())}
+                      keyed
+                      fallback={formatClock(hovered() - origin())}
+                    >
+                      {(gap) =>
+                        `${formatClock(gap.start - origin())} – ${formatClock(gap.end - origin())}`
+                      }
+                    </Show>
+                  </span>
+                </div>
+              </Show>
+              <Show when={sources().length > 0}>
+                <div class={styles.sources} aria-hidden="true">
+                  <For each={sources()}>
+                    {(piece) => (
                       <span
-                        class={styles.gap}
+                        data-tone={piece.tone}
                         style={{
-                          left: `${((gap.start - origin()) / duration()) * 100}%`,
-                          width: `${((gap.end - gap.start) / duration()) * 100}%`,
+                          left: `${(piece.start / duration()) * 100}%`,
+                          width: `${((piece.end - piece.start) / duration()) * 100}%`,
                         }}
                       />
                     )}
                   </For>
-                  <Show when={bump()} keyed>
-                    {(shown) => (
-                      <span
-                        class={styles.bump}
-                        data-after={shown.after ? "" : undefined}
-                        style={{ left: `${((shown.at - origin()) / duration()) * 100}%` }}
-                      />
-                    )}
-                  </Show>
                 </div>
-              }
-            />
-          </div>
+              </Show>
+              <Slider
+                kind="seek"
+                label="재생 위치"
+                value={Math.max(position() - origin(), 0)}
+                max={duration()}
+                format={(value) => `${formatClock(value)} / ${formatClock(duration())}`}
+                onChange={slide}
+                marks={
+                  <div class={styles.gaps} aria-hidden="true">
+                    <For each={gaps()}>
+                      {(gap) => (
+                        <span
+                          class={styles.gap}
+                          style={{
+                            left: `${((gap.start - origin()) / duration()) * 100}%`,
+                            width: `${((gap.end - gap.start) / duration()) * 100}%`,
+                          }}
+                        />
+                      )}
+                    </For>
+                    <Show when={bump()} keyed>
+                      {(shown) => (
+                        <span
+                          class={styles.bump}
+                          data-after={shown.after ? "" : undefined}
+                          style={{ left: `${((shown.at - origin()) / duration()) * 100}%` }}
+                        />
+                      )}
+                    </Show>
+                  </div>
+                }
+              />
+            </div>
+          </Show>
           <div class={styles.row} ref={setRow} data-cc={props.captions ? "" : undefined}>
             <div class={styles.group}>
               <Show when={stepping()}>
@@ -598,16 +608,18 @@ export function Player(props: {
                 />
               </div>
             </div>
-            <p class={[styles.group, styles.time]}>
-              {formatClock(Math.max(position() - origin(), 0))}{" "}
-              <span>/ {formatClock(duration())}</span>
-              <Show when={props.estimated}>
-                <span title="곡 길이를 추정했어요"> 추정</span>
-              </Show>
-              <Show when={speed() !== 100}>
-                <span>· {formatSpeed(speed())}</span>
-              </Show>
-            </p>
+            <Show when={!live()}>
+              <p class={[styles.group, styles.time]}>
+                {formatClock(Math.max(position() - origin(), 0))}{" "}
+                <span>/ {formatClock(duration())}</span>
+                <Show when={props.estimated}>
+                  <span title="곡 길이를 추정했어요"> 추정</span>
+                </Show>
+                <Show when={speed() !== 100}>
+                  <span>· {formatSpeed(speed())}</span>
+                </Show>
+              </p>
+            </Show>
             <div class={[styles.group, styles.end]}>
               <Show when={props.media?.kind !== "online" && props.onScreenshot}>
                 {(save) => (
@@ -627,7 +639,12 @@ export function Player(props: {
                   <CaptionButton anchor={row()} />
                 </Show>
               </Show>
-              <SpeedButton anchor={row()} speed={speed()} onChange={setSpeed} />
+              <Show
+                when={!live()}
+                fallback={<IconButton icon="speed" label="재생 속도" shape="player" disabled />}
+              >
+                <SpeedButton anchor={row()} speed={speed()} onChange={setSpeed} />
+              </Show>
               <IconButton
                 icon="fullscreen"
                 label="전체 화면"

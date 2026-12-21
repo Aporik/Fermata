@@ -5,6 +5,9 @@
 //! line. Lines are ordered by their clock, since a realtime collection appends a reopened view's
 //! older messages after newer ones. [`ChatIndex::read`] then parses only the lines asked for.
 //! Lines that add nothing, such as tickers and deletions, and lines it cannot read are skipped.
+//! [`tail`] reads a chat that is still being collected.
+
+pub mod tail;
 
 use std::fs::{File, Metadata};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
@@ -52,7 +55,8 @@ impl Identity {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ChatMessage {
-    /// The line's place in the index. Messages of one line share it.
+    /// The line's place in the index, or its first byte while the chat is still collected.
+    /// Messages of one line share it.
     pub line: u32,
     pub id: String,
     /// Milliseconds on the broadcast clock.

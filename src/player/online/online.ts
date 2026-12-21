@@ -10,6 +10,8 @@ export interface OnlineMedia {
   /** Names the signed-in window. */
   title: string;
   source: OnlineSource;
+  /** Plays a broadcast at its live edge, which has no place to seek to and no known length. */
+  live?: boolean;
 }
 
 type OnlineEvents = EngineEvents & {
@@ -42,11 +44,12 @@ export class Online implements Engine {
     this.#events = {
       ...events,
       onLength: (seconds) => {
+        if (media.live) return;
         hear(media.video, seconds);
         events.onLength(seconds);
       },
     };
-    this.#engine = new Embed(host, frameClass, media.video, start, {
+    this.#engine = new Embed(host, frameClass, media.video, media.live ? undefined : start, {
       ...this.#events,
       onPlaying: (playing) => this.#onPlaying(playing),
       onError: () => void this.#fallBack(),
@@ -104,7 +107,7 @@ export class Online implements Engine {
       this.#media.source,
       this.#media.video,
       this.#media.title,
-      position,
+      this.#media.live ? undefined : position,
       {
         ...this.#events,
         onPlaying: (now) => this.#onPlaying(now),

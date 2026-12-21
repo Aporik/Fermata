@@ -1,0 +1,79 @@
+import type { ChatBadge, ChatMessage, ChatWindow, LiveChatPage } from "../../desktop/bindings";
+import type { ChatSource } from "./source";
+
+const chatLines: [string, ChatBadge | null, string][] = [
+  ["창가자리", null, "안녕하세요!"],
+  ["mokuren", null, "こんばんは！"],
+  ["따뜻한우유", "member", "오늘도 기다렸어요"],
+  ["달빛 작업실", "owner", "다들 어서 오세요. 소리 괜찮나요?"],
+  ["느린걸음", null, "소리 딱 좋아요"],
+  ["녹음실지기", "moderator", "신청곡은 게시글 댓글로 부탁드려요"],
+  ["밤산책", null, "첫 곡부터 벌써 눈물이 나요"],
+  ["tsukimi", null, "声がきれい"],
+];
+const chatMessages: ChatMessage[] = chatLines.map(([author, badge, text], line) => ({
+  line,
+  id: String(line),
+  at: (line - chatLines.length) * 5000,
+  author,
+  badge,
+  runs: [{ kind: "text", text }],
+  kind: { kind: "text" },
+}));
+chatMessages.splice(4, 0, {
+  line: 3,
+  id: "paid",
+  at: chatMessages[3].at,
+  author: "종이배",
+  badge: null,
+  runs: [{ kind: "text", text: "겨울마다 이 방송이 생각나요" }],
+  kind: { kind: "paid", amount: "₩10,000" },
+});
+const chatWindow: ChatWindow = {
+  index: 0,
+  total: chatLines.length,
+  from: 0,
+  to: chatLines.length,
+  first: chatMessages[0].at,
+  last: chatMessages.at(-1)?.at ?? null,
+  messages: chatMessages,
+};
+
+/** Bytes that stand in for one line of the file being collected. */
+const LINE = 100;
+/** Messages collected before the preview opened, and each batch since. */
+const COLLECTED = 400;
+const BATCH = 7;
+const BATCH_MS = 10_000;
+
+function liveMessage(index: number): ChatMessage {
+  const message = chatMessages[index % chatMessages.length];
+  // A batch covers the seconds since the one before.
+  return { ...message, line: index * LINE, id: `live${index}`, at: index * (BATCH_MS / BATCH) };
+}
+
+/** The lines `from` up to but not including `to`. */
+function livePage(from: number, to: number): LiveChatPage {
+  const messages = Array.from({ length: to - from }, (_, index) => liveMessage(from + index));
+  return { from: from * LINE, to: to * LINE, messages };
+}
+
+/** Saved chat for the past stream alone, and chat that goes on for a recording. */
+export function chatFixture(): ChatSource {
+  const opened = Date.now();
+  const collected = () => COLLECTED + Math.floor((Date.now() - opened) / BATCH_MS) * BATCH;
+  return {
+    // All of it lies before the start, where the preview stays.
+    open: async (item) => (item === "5" ? { map: [] } : null),
+    window: async () => chatWindow,
+    lines: async () => ({ ...chatWindow, from: chatWindow.to, messages: [] }),
+    live: {
+      last: async (_, before, lines) => {
+        const to = before === null ? collected() : before / LINE;
+        return livePage(Math.max(to - lines, 0), to);
+      },
+      after: async (_, from, lines) =>
+        livePage(from / LINE, Math.min(from / LINE + lines, collected())),
+    },
+  };
+}

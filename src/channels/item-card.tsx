@@ -60,7 +60,10 @@ export function ItemCard(props: {
   const saveable = () => props.item.source?.provider === "youtube";
   const play = () => channelPlay(props.item, capturing());
   const online = () => play()?.online === true;
+  /** Watch follows a broadcast while it is recorded, on its own and not within the list. */
+  const recordingNow = () => recording()?.state === "recording";
   const href = () => {
+    if (recordingNow()) return playHref({ item: props.item.id, online: false });
     const found = play();
     return found ? playHref(found) : undefined;
   };
@@ -73,7 +76,7 @@ export function ItemCard(props: {
       badge={duration()}
       status={status()}
       href={href()}
-      onFollow={props.onWatch}
+      onFollow={recordingNow() ? undefined : props.onWatch}
       menu={
         organizer || saveable() || playable()
           ? () => (

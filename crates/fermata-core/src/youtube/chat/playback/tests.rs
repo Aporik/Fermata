@@ -27,7 +27,7 @@ fn line(ms: i64, actions: &[Value]) -> String {
     .to_string()
 }
 
-fn say(id: &str, ms: i64) -> String {
+pub(super) fn say(id: &str, ms: i64) -> String {
     line(ms, &[add(text_item(id, "Viewer", json!([{ "text": id }])))])
 }
 
@@ -38,7 +38,7 @@ fn write(lines: &[String]) -> (tempfile::TempDir, PathBuf) {
     (dir, path)
 }
 
-fn ids(messages: &[ChatMessage]) -> Vec<&str> {
+pub(super) fn ids(messages: &[ChatMessage]) -> Vec<&str> {
     messages.iter().map(|message| message.id.as_str()).collect()
 }
 

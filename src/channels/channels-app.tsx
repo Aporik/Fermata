@@ -422,6 +422,7 @@ export function ChannelsApp(props: {
           {(shown) => (
             <PlayerScreen
               item={shown.item}
+              capture={live.recording(shown.item)}
               queued={shown.turn}
               start={asked()?.start}
               online={playOnline()}

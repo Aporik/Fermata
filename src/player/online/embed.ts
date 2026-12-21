@@ -1,5 +1,5 @@
 import type { Engine, EngineEvents } from "../engine";
-import { Reported, SETTLE_MS } from "./reported";
+import { LIVE_EDGE, Reported, SETTLE_MS } from "./reported";
 
 /** The privacy-enhanced embed, which stores no cookies until the video plays. */
 const EMBED_ORIGIN = "https://www.youtube-nocookie.com";
@@ -22,6 +22,7 @@ export class Embed implements Engine {
   readonly #frame: HTMLIFrameElement;
   readonly #events: EngineEvents & { onRate: (rate: number) => void };
   readonly #clock: Reported;
+  readonly #live: boolean;
   #start: number;
   /** Commands sent before the embed answered, in order. */
   #waiting: { func: string; args: unknown[] }[] = [];
@@ -40,15 +41,17 @@ export class Embed implements Engine {
   #deadline: ReturnType<typeof setTimeout> | undefined;
   #tick: ReturnType<typeof setInterval> | undefined;
 
+  /** Starts at `start`, or a broadcast at its live edge without one. */
   constructor(
     host: HTMLElement,
     frameClass: string,
     video: string,
-    start: number,
+    start: number | undefined,
     events: EngineEvents & { onRate: (rate: number) => void },
   ) {
     this.#events = events;
-    this.#clock = new Reported(start);
+    this.#live = start === undefined;
+    this.#clock = new Reported(start ?? 0);
     this.#start = this.#clock.position;
     const query = new URLSearchParams({
       enablejsapi: "1",
@@ -60,8 +63,9 @@ export class Embed implements Engine {
       iv_load_policy: "3",
       autoplay: "1",
       origin: location.origin,
-      start: String(Math.floor(this.#clock.position)),
     });
+    // A start would put a broadcast that long before its live edge.
+    if (start !== undefined) query.set("start", String(Math.floor(this.#clock.position)));
     const frame = document.createElement("iframe");
     frame.className = frameClass;
     frame.src = `${EMBED_ORIGIN}/embed/${encodeURIComponent(video)}?${query}`;
@@ -92,6 +96,8 @@ export class Embed implements Engine {
   play() {
     this.#ended = false;
     this.#pendingEnd = false;
+    // A paused broadcast goes on from where it stopped, behind the chat.
+    if (this.#live && !this.#playing) this.#command("seekTo", LIVE_EDGE, true);
     this.#want(true);
     this.#command("playVideo");
   }

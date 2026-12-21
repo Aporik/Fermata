@@ -138,27 +138,30 @@ fn valid(video: &str) -> bool {
         && (video.bytes()).all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-fn watch_url(video: &str, start: f64) -> Url {
-    let seconds = if start.is_finite() {
-        start.max(0.0)
-    } else {
-        0.0
-    };
+/// Without `start` the page picks where to play, which is the live edge of a stream that airs.
+fn watch_url(video: &str, start: Option<f64>) -> Url {
     let mut url = Url::parse("https://www.youtube.com/watch").expect("valid URL");
-    (url.query_pairs_mut())
-        .append_pair("v", video)
-        .append_pair("t", &format!("{}s", seconds.floor() as u64));
+    url.query_pairs_mut().append_pair("v", video);
+    if let Some(start) = start {
+        let seconds = if start.is_finite() {
+            start.max(0.0)
+        } else {
+            0.0
+        };
+        (url.query_pairs_mut()).append_pair("t", &format!("{}s", seconds.floor() as u64));
+    }
     url
 }
 
-/// Plays `video` from `start` in the signed-in window, opening it when needed, and sends what
-/// its player does to `events` until another open or the window closes.
+/// Plays `video` from `start`, or a stream that airs from its live edge, in the signed-in window,
+/// opening it when needed, and sends what its player does to `events` until another open or the
+/// window closes.
 #[tauri::command]
 #[specta::specta]
 pub async fn open_youtube_player(
     app: AppHandle,
     video: String,
-    start: f64,
+    start: Option<f64>,
     title: String,
     events: Channel<PlayerEvent>,
 ) -> Result<(), String> {
@@ -291,12 +294,16 @@ mod tests {
             assert!(!valid(bad), "{bad}");
         }
         assert_eq!(
-            watch_url("abcDEF_-123", 61.9).as_str(),
+            watch_url("abcDEF_-123", Some(61.9)).as_str(),
             "https://www.youtube.com/watch?v=abcDEF_-123&t=61s"
         );
         assert_eq!(
-            watch_url("abcDEF_-123", f64::NAN).as_str(),
+            watch_url("abcDEF_-123", Some(f64::NAN)).as_str(),
             "https://www.youtube.com/watch?v=abcDEF_-123&t=0s"
+        );
+        assert_eq!(
+            watch_url("abcDEF_-123", None).as_str(),
+            "https://www.youtube.com/watch?v=abcDEF_-123"
         );
     }
 

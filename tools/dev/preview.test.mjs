@@ -132,3 +132,51 @@ test("the public player follows the requested start, reported speed and final st
     page.player.dispose();
   }
 });
+
+test("a broadcast plays at its live edge, and again after a pause", async () => {
+  const code = await bundle("preview", {
+    entry: `import { Embed } from "./player/online/embed";
+      globalThis.player = new Embed(host, "", "example", undefined, events);`,
+  });
+  const sent = [];
+  const source = {
+    postMessage(data) {
+      const { func, args } = JSON.parse(data);
+      if (func) sent.push([func, ...args]);
+    },
+  };
+  let frame;
+  const page = {
+    performance: { now: () => 0 },
+    location: { origin: "http://localhost" },
+    document: { createElement: () => (frame = { contentWindow: source, remove() {} }) },
+    host: { append() {} },
+    events: { onPlaying() {}, onTime() {}, onRate() {}, onEnded() {}, onLength() {} },
+    addEventListener: (_, receive) => {
+      page.send = (event, info) =>
+        receive({
+          origin: "https://www.youtube-nocookie.com",
+          source,
+          data: JSON.stringify({ event, info }),
+        });
+    },
+    removeEventListener() {},
+    URLSearchParams,
+    setTimeout,
+    clearTimeout,
+    setInterval() {},
+    clearInterval() {},
+  };
+  runInNewContext(code, page);
+  try {
+    assert.equal(new URL(frame.src).searchParams.has("start"), false);
+    page.send("onReady");
+    page.send("infoDelivery", { currentTime: 7200, duration: 7205, playerState: 1 });
+    assert.deepEqual(sent, []);
+    page.player.pause();
+    page.player.play();
+    assert.deepEqual(sent, [["pauseVideo"], ["seekTo", 1e9, true], ["playVideo"]]);
+  } finally {
+    page.player.dispose();
+  }
+});

@@ -193,13 +193,13 @@ Waits for P65. Owns `src/player/chat/`, `src/player/player-screen.tsx`, `src-tau
 
 ## P67 · Chat while recording
 
-Waits for P66. Owns `src/player/`, `src/channels/`, `src-tauri/src/chat/`, `src-tauri/src/account/player.rs`, `src-tauri/src/ipc/` and `crates/fermata-core/src/youtube/chat/playback/`. Review with `thermos`, since it reads a file that capture is writing.
+Built before P66, since it needs no translation. Owns `src/player/`, `src/channels/`, `src-tauri/src/chat/`, `src-tauri/src/account/player.rs`, `src-tauri/src/ipc/` and `crates/fermata-core/src/youtube/chat/playback/`. Review with `thermos`, since it reads a file that capture is writing.
 
-- [ ] First check that the public embed plays a stream while it airs, with a permitted sample. Send no start time to it or to the signed-in window, since both seek to 0 today and would leave the live edge. If it does not, use the signed-in window as online Watch does. If neither works, show the chat alone with `YouTube에서 보기`.
-- [ ] Open a card that shows `녹화 중` in Watch with the `채팅` and `메모` tabs. Disable CC and the seek-based features.
-- [ ] Follow the newest collected message instead of the playback clock, since the embed's delay is unknown. Fermata receives chat about every 10 seconds, so release each batch over at most 10 seconds, and a longer catch-up at once.
-- [ ] Read appended lines with their own tail reader in arrival order, up to the last line break. Keep the saved chat's index as it is, since it sorts by time and would renumber lines. Open before the item has a version or the chat a file. Test a torn last line, a gap, a reopened view with older messages, a disconnected Archive and the hand-over to the saved item when recording ends.
-- [ ] Record a stream with and without this screen open, and compare missed chat and media segments.
+- [x] First check that the public embed plays a stream while it airs, with a permitted sample. Send no start time to it or to the signed-in window, since both seek to 0 today and would leave the live edge. If it does not, use the signed-in window as online Watch does. If neither works, show the chat alone with `YouTube에서 열기`.
+- [x] Open a card that shows `녹화 중` in Watch with the `채팅` and `메모` tabs. Disable CC and the seek-based features.
+- [x] Follow the newest collected message instead of the playback clock, since the embed's delay is unknown. Fermata receives chat about every 10 seconds, so release each batch over at most 10 seconds, and a longer catch-up at once.
+- [x] Read appended lines with their own tail reader in arrival order, up to the last line break. Keep the saved chat's index as it is, since it sorts by time and would renumber lines. Open before the item has a version or the chat a file. Test a torn last line, a gap, a reopened view with older messages, a disconnected Archive and the hand-over to the saved item when recording ends.
+- [x] Record a stream with and without this screen open, and compare missed chat and media segments.
 
 ## P68 · API connection
 
