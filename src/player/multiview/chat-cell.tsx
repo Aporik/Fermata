@@ -4,6 +4,7 @@ import { Button, IconButton } from "../../ui/components/button";
 import { Menu, MenuGroup, MenuRadio } from "../../ui/components/menu";
 import { SidePanel } from "../../ui/layout/side-panel";
 import { ChatTab } from "../chat/chat-panel";
+import { createChatPictures, PictureUrlsContext } from "../chat/pictures";
 import type { PlayerSource } from "../source";
 import { Frame } from "./frame";
 import { multiview, type Chat, type Entry } from "./multiview";
@@ -95,26 +96,32 @@ function SavedChat(props: { entry: Entry; source: PlayerSource; position: number
     const found = version === null ? null : await source.chat.open(item, version);
     return found && { item, map: found.map };
   });
+  const pictures = createChatPictures(() => ({
+    item: props.entry.id,
+    source: props.source.chat.pictures,
+  }));
   const [empty, setEmpty] = createSignal<string>();
   return (
     <Show when={opened()} fallback={<None />}>
       {(chat) => (
         <Show when={empty() !== chat().item} fallback={<None />}>
-          <SidePanel
-            label="채팅"
-            tabs={[{ value: "chat", label: "채팅" }]}
-            value="chat"
-            onChange={() => undefined}
-          >
-            <ChatTab
+          <PictureUrlsContext value={pictures}>
+            <SidePanel
+              label="채팅"
+              tabs={[{ value: "chat", label: "채팅" }]}
               value="chat"
-              item={chat().item}
-              map={chat().map}
-              position={props.position}
-              source={props.source.chat}
-              onEmpty={() => setEmpty(chat().item)}
-            />
-          </SidePanel>
+              onChange={() => undefined}
+            >
+              <ChatTab
+                value="chat"
+                item={chat().item}
+                map={chat().map}
+                position={props.position}
+                source={props.source.chat}
+                onEmpty={() => setEmpty(chat().item)}
+              />
+            </SidePanel>
+          </PictureUrlsContext>
         </Show>
       )}
     </Show>

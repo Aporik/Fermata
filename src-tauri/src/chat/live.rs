@@ -90,9 +90,10 @@ fn read(
     let Some(path) = file(library, item)? else {
         return Ok(None);
     };
-    page(&path, lines.min(MOST_LINES) as usize)
-        .map(|page| Some(page.into()))
-        .map_err(|error| format!("{}: {error}", path.display()))
+    let page = page(&path, lines.min(MOST_LINES) as usize)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    library.pictures.show(library, item, &page.messages);
+    Ok(Some(page.into()))
 }
 
 /// The messages from `from` up to `to`, both where an earlier page or message began or ended.

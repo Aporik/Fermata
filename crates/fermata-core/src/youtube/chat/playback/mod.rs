@@ -5,8 +5,10 @@
 //! line. Lines are ordered by their clock, since a realtime collection appends a reopened view's
 //! older messages after newer ones. [`ChatIndex::read`] then parses only the lines asked for.
 //! Lines that add nothing, such as tickers and deletions, and lines it cannot read are skipped.
-//! [`tail`] reads a chat that is still being collected.
+//! [`tail`] reads a chat that is still being collected, and [`picture`] finds the pictures that a
+//! chat shows.
 
+pub mod picture;
 pub mod tail;
 
 use std::fs::{File, Metadata};
@@ -18,6 +20,8 @@ use std::time::SystemTime;
 use memchr::memmem;
 use serde::Serialize;
 use serde_json::Value;
+
+use picture::ChatPicture;
 
 /// A longer line is skipped, so one broken line never fills memory.
 const MAX_LINE: usize = 1 << 20;
@@ -63,6 +67,8 @@ pub struct ChatMessage {
     pub at: i32,
     pub author: String,
     pub badge: Option<ChatBadge>,
+    /// The channel's own badge of a member, which stands beside another badge too.
+    pub member_badge: Option<ChatPicture>,
     /// Empty for a paid sticker, a membership without a message, or a gift received.
     pub runs: Vec<ChatRun>,
     pub kind: ChatKind,
@@ -86,8 +92,11 @@ pub enum ChatBadge {
 pub enum ChatRun {
     /// Text, with standard emoji as their characters.
     Text { text: String },
-    /// A channel's own emoji, by its shortcut such as `:_wave:`. Its picture is never fetched.
-    Emoji { name: String },
+    /// A channel's own emoji, by its shortcut such as `:_wave:`.
+    Emoji {
+        name: String,
+        picture: Option<ChatPicture>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -98,6 +107,8 @@ pub enum ChatKind {
     /// A paid message or sticker, with its amount as YouTube wrote it, such as `¥1,000`.
     Paid {
         amount: String,
+        colors: Option<ChatColors>,
+        sticker: Option<ChatPicture>,
     },
     /// A new or continuing membership, or memberships gifted, with YouTube's headline.
     Membership {
@@ -107,6 +118,42 @@ pub enum ChatKind {
     GiftReceived {
         headline: String,
     },
+}
+
+/// The colors that YouTube gives a paid message or sticker by its amount, as `#rrggbb` or
+/// `#rrggbbaa`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ChatColors {
+    pub background: String,
+    pub text: String,
+    pub author: String,
+    pub amount: String,
+}
+
+impl ChatColors {
+    /// The colors under the keys of the background, text, author and amount, if all are there.
+    fn read(renderer: &Value, keys: [&str; 4]) -> Option<Self> {
+        let [background, text, author, amount] = keys.map(|key| color(renderer.get(key)?));
+        Some(Self {
+            background: background?,
+            text: text?,
+            author: author?,
+            amount: amount?,
+        })
+    }
+}
+
+/// A color that YouTube writes as the number `0xAARRGGBB`.
+fn color(value: &Value) -> Option<String> {
+    let argb = u32::try_from(value.as_u64()?).ok()?;
+    let (alpha, rgb) = (argb >> 24, argb & 0x00ff_ffff);
+    Some(if alpha == 0xff {
+        format!("#{rgb:06x}")
+    } else {
+        format!("#{rgb:06x}{alpha:02x}")
+    })
 }
 
 impl ChatIndex {
@@ -307,13 +354,29 @@ fn message(item: &Value, line: u32, at: i32) -> Option<ChatMessage> {
     let (name, renderer) = item.as_object()?.iter().next()?;
     let (renderer, kind, runs) = match name.as_str() {
         "liveChatTextMessageRenderer" => (renderer, ChatKind::Text, runs(renderer.get("message"))),
-        "liveChatPaidMessageRenderer" | "liveChatPaidStickerRenderer" => (
-            renderer,
-            ChatKind::Paid {
-                amount: plain(renderer.get("purchaseAmountText")?)?,
-            },
-            runs(renderer.get("message")),
-        ),
+        "liveChatPaidMessageRenderer" => {
+            let colors = [
+                "bodyBackgroundColor",
+                "bodyTextColor",
+                "authorNameTextColor",
+                "bodyTextColor",
+            ];
+            (
+                renderer,
+                paid(renderer, colors, None)?,
+                runs(renderer.get("message")),
+            )
+        }
+        "liveChatPaidStickerRenderer" => {
+            let colors = [
+                "backgroundColor",
+                "moneyChipTextColor",
+                "authorNameTextColor",
+                "moneyChipTextColor",
+            ];
+            let sticker = renderer.get("sticker").and_then(ChatPicture::read);
+            (renderer, paid(renderer, colors, sticker)?, Vec::new())
+        }
         "liveChatMembershipItemRenderer" => {
             let headline = ["headerPrimaryText", "headerSubtext"]
                 .into_iter()
@@ -334,6 +397,7 @@ fn message(item: &Value, line: u32, at: i32) -> Option<ChatMessage> {
                 at,
                 author: plain(header.get("authorName")?).unwrap_or_default(),
                 badge: badge(header),
+                member_badge: member_badge(header),
                 runs: Vec::new(),
                 kind: ChatKind::Membership { headline },
             });
@@ -356,8 +420,18 @@ fn message(item: &Value, line: u32, at: i32) -> Option<ChatMessage> {
             .and_then(plain)
             .unwrap_or_default(),
         badge: badge(renderer),
+        member_badge: member_badge(renderer),
         runs,
         kind,
+    })
+}
+
+/// A paid message or sticker, with the keys of its colors as [`ChatColors::read`] takes them.
+fn paid(renderer: &Value, colors: [&str; 4], sticker: Option<ChatPicture>) -> Option<ChatKind> {
+    Some(ChatKind::Paid {
+        amount: plain(renderer.get("purchaseAmountText")?)?,
+        colors: ChatColors::read(renderer, colors),
+        sticker,
     })
 }
 
@@ -378,6 +452,12 @@ fn badge(renderer: &Value) -> Option<ChatBadge> {
             }
         })
         .min()
+}
+
+fn member_badge(renderer: &Value) -> Option<ChatPicture> {
+    (renderer.get("authorBadges")?.as_array()?.iter())
+        .find_map(|badge| badge.pointer("/liveChatAuthorBadgeRenderer/customThumbnail"))
+        .and_then(ChatPicture::read)
 }
 
 /// The runs of a YouTube text, with adjacent text joined.
@@ -434,6 +514,7 @@ fn emoji_run(emoji: &Value) -> Option<ChatRun> {
         .and_then(Value::as_str)?;
     Some(ChatRun::Emoji {
         name: name.to_owned(),
+        picture: emoji.get("image").and_then(ChatPicture::read),
     })
 }
 
@@ -443,7 +524,7 @@ fn plain(text: &Value) -> Option<String> {
         .into_iter()
         .map(|run| match run {
             ChatRun::Text { text } => text,
-            ChatRun::Emoji { name } => name,
+            ChatRun::Emoji { name, .. } => name,
         })
         .collect();
     (!joined.is_empty()).then_some(joined)

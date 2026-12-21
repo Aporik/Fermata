@@ -1,6 +1,12 @@
 import type { JSX } from "@solidjs/web";
-import { createEffect, For, Repeat, Show, useContext } from "solid-js";
-import type { ChatBadge, ChatMessage, ChatMode, ChatRun } from "../../desktop/bindings";
+import { createEffect, createMemo, createSignal, For, Repeat, Show, useContext } from "solid-js";
+import type {
+  ChatColors,
+  ChatMessage,
+  ChatMode,
+  ChatPicture,
+  ChatRun,
+} from "../../desktop/bindings";
 import { Button } from "../../ui/components/button";
 import { Icon } from "../../ui/components/icon";
 import {
@@ -15,6 +21,7 @@ import { TranslationContext } from "../translation/translation";
 import { splitEmoji } from "./emoji";
 import type { Follow } from "./follow";
 import { noticeInKorean } from "./notice";
+import { PictureUrlsContext } from "./pictures";
 import styles from "./chat.module.css";
 
 const chatModes: { value: ChatMode; label: string }[] = [
@@ -51,6 +58,12 @@ export function ChatView(props: {
   const translation = useContext(TranslationContext);
   const mode = translation.chatMode;
   const originals = createSharedTooltip();
+  const pictures = useContext(PictureUrlsContext);
+  // A picture is taller than what stands for it.
+  createEffect(
+    () => pictures(),
+    () => props.follow.settle(),
+  );
   createEffect(
     () => mode(),
     () => props.follow.settle(),
@@ -118,38 +131,59 @@ interface Translated {
 
 function Message(props: Translated & { message: ChatMessage }) {
   const kind = () => props.message.kind;
+  const paid = () => paidOf(kind());
   return (
     <Show
       when={kind().kind === "paid" || kind().kind === "membership"}
       fallback={
         <li data-message={props.message.id}>
-          <Author name={props.message.author} badge={props.message.badge} />
+          <Author message={props.message} />
           <Show when={received(kind())} fallback={<Text {...props} />}>
             {(text) => <span class={styles.received}>{noticeInKorean(text())}</span>}
           </Show>
         </li>
       }
     >
-      <li class={styles.card} data-kind={kind().kind} data-message={props.message.id}>
-        <p class={styles.headline}>
-          {props.message.author}
-          <Show when={amount(kind())}>{(paid) => <span>{paid()}</span>}</Show>
-        </p>
-        <Show when={headline(kind())}>
-          {(text) => <p class={styles.note}>{noticeInKorean(text())}</p>}
-        </Show>
-        <Show when={props.message.runs.length > 0}>
-          <p>
-            <Text {...props} />
+      <li
+        class={styles.card}
+        data-kind={kind().kind}
+        data-message={props.message.id}
+        style={cardColors(paid()?.colors)}
+      >
+        <div class={styles.lines}>
+          <p class={styles.headline}>
+            <span class={styles.name}>
+              {props.message.author}
+              <Marks message={props.message} />
+            </span>
+            <Show when={paid()}>{(paid) => <b>{paid().amount}</b>}</Show>
           </p>
-        </Show>
+          <Show when={headline(kind())}>
+            {(text) => <p class={styles.note}>{noticeInKorean(text())}</p>}
+          </Show>
+          <Show when={props.message.runs.length > 0}>
+            <p>
+              <Text {...props} />
+            </p>
+          </Show>
+        </div>
+        <Picture picture={paid()?.sticker} label="" class={styles.sticker} />
       </li>
     </Show>
   );
 }
 
-function amount(kind: ChatMessage["kind"]) {
-  return kind.kind === "paid" ? kind.amount : undefined;
+const paidOf = (kind: ChatMessage["kind"]) => (kind.kind === "paid" ? kind : undefined);
+
+/** YouTube's own colors of an amount, the same in light and dark. */
+function cardColors(colors: ChatColors | null | undefined) {
+  if (!colors) return undefined;
+  return {
+    background: colors.background,
+    color: colors.text,
+    "--name": colors.author,
+    "--amount": colors.amount,
+  };
 }
 
 function headline(kind: ChatMessage["kind"]) {
@@ -160,27 +194,70 @@ function received(kind: ChatMessage["kind"]) {
   return kind.kind === "giftReceived" ? kind.headline : undefined;
 }
 
-function Author(props: { name: string; badge: ChatBadge | null }) {
+function Author(props: { message: ChatMessage }) {
+  const badge = () => props.message.badge;
   return (
     <span
       class={styles.author}
-      data-role={props.badge ?? undefined}
-      data-tone={
-        props.badge === "moderator" ? "info" : props.badge === "member" ? "success" : undefined
-      }
+      data-role={badge() ?? undefined}
+      data-tone={badge() === "moderator" ? "info" : badge() === "member" ? "success" : undefined}
     >
-      {props.name}
-      <Show when={props.badge === "moderator"}>
+      {props.message.author}
+      <Marks message={props.message} />
+    </span>
+  );
+}
+
+/** What stands behind an author's name: the moderator's shield and the channel's own badge. */
+function Marks(props: { message: ChatMessage }) {
+  return (
+    <>
+      <Show when={props.message.badge === "moderator"}>
         <span role="img" aria-label="관리자">
           <Icon name="moderator" size={13} />
         </span>
       </Show>
-      <Show when={props.badge === "member"}>
-        <span role="img" aria-label="회원">
-          <Icon name="members" size={13} />
-        </span>
-      </Show>
-    </span>
+      <Picture
+        picture={props.message.memberBadge}
+        label="회원"
+        class={styles.badge}
+        fallback={
+          <Show when={props.message.badge === "member"}>
+            <span role="img" aria-label="회원">
+              <Icon name="members" size={13} />
+            </span>
+          </Show>
+        }
+      />
+    </>
+  );
+}
+
+/** A picture that the Archive keeps, or what stands for it while it does not. */
+function Picture(props: {
+  picture: ChatPicture | null | undefined;
+  label: string;
+  class: string;
+  fallback?: JSX.Element;
+}) {
+  const urls = useContext(PictureUrlsContext);
+  const [broken, setBroken] = createSignal<string>();
+  const shown = createMemo(() => {
+    const found = props.picture ? urls().get(props.picture.id) : undefined;
+    return found === broken() ? undefined : found;
+  });
+  return (
+    <Show when={shown()} fallback={props.fallback}>
+      {(src) => (
+        <img
+          class={props.class}
+          src={src()}
+          alt={props.label}
+          draggable={false}
+          onError={() => setBroken(shown())}
+        />
+      )}
+    </Show>
   );
 }
 
@@ -219,7 +296,12 @@ function Runs(props: { runs: ChatRun[] }) {
             index % 2 ? <span class={styles.glyph}>{part}</span> : part,
           )
         ) : (
-          <span class={styles.emoji}>{run.name}</span>
+          <Picture
+            picture={run.picture}
+            label={run.name}
+            class={styles.picture}
+            fallback={<span class={styles.emoji}>{run.name}</span>}
+          />
         )
       }
     </For>

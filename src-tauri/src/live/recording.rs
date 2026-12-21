@@ -345,6 +345,7 @@ impl Recorder {
             state.watches.remove(&item);
             state.finalizing.remove(&item);
         }
+        library.pictures.collect(item);
         // Before the recording's end, so the window shows no gap between them.
         context.downloads.promotion_changed(library, item);
         self.emit(

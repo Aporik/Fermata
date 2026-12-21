@@ -792,6 +792,8 @@ pub enum RecordError {
     UnknownFormat(u64),
     #[error("unknown publication unit requires zero count")]
     UnknownCount,
+    #[error("a chat picture without a name or a valid file name")]
+    ChatPictures,
     #[error("duplicate channel source")]
     DuplicateSource,
     #[error("invalid channel tab order")]

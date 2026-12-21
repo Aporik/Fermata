@@ -63,6 +63,10 @@ export const commands = {
 	 *  time falls on the broadcast clock as `map` tells.
 	 */
 	itemChatActivity: (item: ItemId, map: ClockSpan[], length: number, slices: number) => __TAURI_INVOKE<number[]>("item_chat_activity", { item, map, length, slices }),
+	/**  The pictures that the Archive keeps for the chat of `item`. */
+	chatPictures: (item: ItemId) => __TAURI_INVOKE<ChatPictures>("chat_pictures", { item }),
+	/**  Tells of each picture once the Archive keeps it. */
+	subscribeChatPictures: (onEvent: Channel<ChatPictures>) => __TAURI_INVOKE<null>("subscribe_chat_pictures", { onEvent }),
 	/**
 	 *  The newest `lines` lines of chat that the item's recording collected, or those that end at
 	 *  `before`. `None` until the first chat arrives.
@@ -840,9 +844,20 @@ export type ChannelSummary = {
  */
 export type ChatBadge = "owner" | "moderator" | "member" | "verified";
 
+/**
+ *  The colors that YouTube gives a paid message or sticker by its amount, as `#rrggbb` or
+ *  `#rrggbbaa`.
+ */
+export type ChatColors = {
+	background: string,
+	text: string,
+	author: string,
+	amount: string,
+};
+
 export type ChatKind = { kind: "text" } | 
 /**  A paid message or sticker, with its amount as YouTube wrote it, such as `¥1,000`. */
-{ kind: "paid"; amount: string } | 
+{ kind: "paid"; amount: string; colors: ChatColors | null; sticker: ChatPicture | null } | 
 /**  A new or continuing membership, or memberships gifted, with YouTube's headline. */
 { kind: "membership"; headline: string } | 
 /**  A membership received as a gift, with YouTube's sentence. */
@@ -860,6 +875,8 @@ export type ChatMessage = {
 	at: number,
 	author: string,
 	badge: ChatBadge | null,
+	/**  The channel's own badge of a member, which stands beside another badge too. */
+	memberBadge: ChatPicture | null,
 	/**  Empty for a paid sticker, a membership without a message, or a gift received. */
 	runs: ChatRun[],
 	kind: ChatKind,
@@ -878,14 +895,29 @@ export type ChatOpened = {
 	map: ClockSpan[],
 };
 
+/**  One picture. The page knows it by `id` and never sees its address. */
+export type ChatPicture = {
+	/**
+	 *  The part of the address that names the picture, without the host and the size, which
+	 *  differ between chats.
+	 */
+	id: string,
+};
+
+/**  Pictures of one channel's chat that the Archive keeps. */
+export type ChatPictures = {
+	channel: ChannelId,
+	kept: KeptPicture[],
+};
+
 /**  A byte in the chat file. */
 export type ChatPlace = number;
 
 export type ChatRun = 
 /**  Text, with standard emoji as their characters. */
 { kind: "text"; text: string } | 
-/**  A channel's own emoji, by its shortcut such as `:_wave:`. Its picture is never fetched. */
-{ kind: "emoji"; name: string };
+/**  A channel's own emoji, by its shortcut such as `:_wave:`. */
+{ kind: "emoji"; name: string; picture: ChatPicture | null };
 
 /**  A run of the chat's lines, ordered by the broadcast clock. */
 export type ChatWindow = {
@@ -1247,6 +1279,13 @@ export type ItemRecordsDto = {
 	notes: string,
 	/**  In the order they were made. */
 	clips: Clip[],
+};
+
+export type KeptPicture = {
+	/**  As a message names it. */
+	id: string,
+	/**  In the channel's `chat-pictures` folder. */
+	file: string,
 };
 
 export type KindDto = "videos" | "shorts" | "live" | "posts";

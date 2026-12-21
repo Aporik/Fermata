@@ -154,6 +154,7 @@ impl Background {
         let songs = app.state::<Arc<SongDb>>().inner().clone();
         thread::spawn(move || lookups.run_musicbrainz(&songs));
         let recorder = app.state::<Arc<Recorder>>().inner().clone();
+        crate::chat::pictures::start(library.clone(), background.backoff.clone());
         crate::music::detection::start(app, &library);
         crate::language::translator::start(app, &library);
         recorder.start(app, &background, library);

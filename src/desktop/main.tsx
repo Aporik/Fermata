@@ -18,7 +18,6 @@ import { ToastHost } from "../ui/components/toast";
 import { type FrameSource, WindowFrame } from "../ui/layout/window-frame";
 import { mount } from "../ui/mount";
 import {
-  type AccountDto,
   commands,
   type DownloadEventDto,
   type EntryStatus,
@@ -54,6 +53,28 @@ const source: ImportSource = {
   },
 };
 
+/** Hands what one event channel brings to every listener, and opens it for the first of them. */
+function shared<T>(subscribe: (channel: Channel<T>) => Promise<null>) {
+  const listeners = new Set<(event: T) => void>();
+  let opened: Promise<null> | undefined;
+  return (listener: (event: T) => void) => {
+    listeners.add(listener);
+    opened ??= (() => {
+      const channel = new Channel<T>();
+      channel.onmessage = (event) => {
+        for (const notify of listeners) notify(event);
+      };
+      return subscribe(channel).catch((error: unknown) => {
+        opened = undefined;
+        throw error;
+      });
+    })();
+    return { opened, stop: () => void listeners.delete(listener) };
+  };
+}
+
+const chatPictures = shared(commands.subscribeChatPictures);
+
 const channels: ChannelsSource = {
   list: commands.listChannels,
   get: commands.getChannel,
@@ -87,6 +108,16 @@ const channels: ChannelsSource = {
       lines: commands.itemChatLines,
       activity: commands.itemChatActivity,
       live: { last: commands.liveChatLast, after: commands.liveChatAfter },
+      pictures: {
+        kept: commands.chatPictures,
+        listen: (listener) => {
+          const { opened, stop } = chatPictures(listener);
+          // Pictures kept from now on show when the chat opens again.
+          opened.catch(() => undefined);
+          return stop;
+        },
+        url: (channel, file) => `${convertFileSrc("chat", "thumb")}/${channel}/${file}`,
+      },
     },
     setlists: {
       view: (item, clock) => commands.itemSetlist(item, clock.on, lengthOf(clock)),
@@ -377,33 +408,20 @@ const ytDlpSource: YtDlpSource = {
   },
 };
 
-const accountListeners = new Set<(account: AccountDto) => void>();
-let accountEvents: Promise<null> | undefined;
+// One channel serves every subscriber, so revisiting the screen adds no listener in the app.
+const accounts = shared(commands.subscribeAccountEvents);
 
 const account: AccountSource = {
   status: commands.accountStatus,
   subscribe: async (listener) => {
-    accountListeners.add(listener);
-    // One channel serves every subscriber, so revisiting the screen adds no listener in the app.
-    accountEvents ??= (() => {
-      const channel = new Channel<AccountDto>();
-      channel.onmessage = (next) => {
-        for (const notify of accountListeners) notify(next);
-      };
-      return commands.subscribeAccountEvents(channel).catch((error: unknown) => {
-        accountEvents = undefined;
-        throw error;
-      });
-    })();
+    const { opened, stop } = accounts(listener);
     try {
-      await accountEvents;
+      await opened;
     } catch (error) {
-      accountListeners.delete(listener);
+      stop();
       throw error;
     }
-    return () => {
-      accountListeners.delete(listener);
-    };
+    return stop;
   },
   signIn: async () => {
     await commands.signIn();

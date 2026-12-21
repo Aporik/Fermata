@@ -25,6 +25,8 @@ pub fn builder() -> Builder<tauri::Wry> {
             chat::item_chat_window,
             chat::item_chat_lines,
             chat::item_chat_activity,
+            chat::pictures::chat_pictures,
+            chat::pictures::subscribe_chat_pictures,
             chat::live::live_chat_last,
             chat::live::live_chat_after,
             library::search_library,

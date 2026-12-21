@@ -219,10 +219,13 @@ fn renders_text_emoji_badges_paid_messages_and_memberships() {
                 at: 1_000,
                 author: "Fan".into(),
                 badge: Some(ChatBadge::Moderator),
+                member_badge: None,
                 runs: vec![
                     text("hello 👋 there "),
                     ChatRun::Emoji {
-                        name: ":_clap:".into()
+                        name: ":_clap:".into(),
+                        // Not one of YouTube's image hosts.
+                        picture: None,
                     },
                 ],
                 kind: ChatKind::Text,
@@ -233,9 +236,12 @@ fn renders_text_emoji_badges_paid_messages_and_memberships() {
                 at: 1_000,
                 author: "Patron".into(),
                 badge: Some(ChatBadge::Owner),
+                member_badge: None,
                 runs: vec![text("thanks")],
                 kind: ChatKind::Paid {
-                    amount: "¥1,000".into()
+                    amount: "¥1,000".into(),
+                    colors: None,
+                    sticker: None,
                 },
             },
             ChatMessage {
@@ -244,9 +250,12 @@ fn renders_text_emoji_badges_paid_messages_and_memberships() {
                 at: 1_000,
                 author: "Patron".into(),
                 badge: None,
+                member_badge: None,
                 runs: vec![],
                 kind: ChatKind::Paid {
-                    amount: "$5.00".into()
+                    amount: "$5.00".into(),
+                    colors: None,
+                    sticker: None,
                 },
             },
             ChatMessage {
@@ -255,6 +264,7 @@ fn renders_text_emoji_badges_paid_messages_and_memberships() {
                 at: 1_000,
                 author: "Newcomer".into(),
                 badge: None,
+                member_badge: None,
                 runs: vec![],
                 kind: ChatKind::Membership {
                     headline: "Welcome to Club".into()
@@ -266,6 +276,7 @@ fn renders_text_emoji_badges_paid_messages_and_memberships() {
                 at: 1_000,
                 author: "Regular".into(),
                 badge: None,
+                member_badge: None,
                 runs: vec![text("still here")],
                 kind: ChatKind::Membership {
                     headline: "Member for 6 months".into()
@@ -277,6 +288,7 @@ fn renders_text_emoji_badges_paid_messages_and_memberships() {
                 at: 1_000,
                 author: "Giver".into(),
                 badge: Some(ChatBadge::Verified),
+                member_badge: None,
                 runs: vec![],
                 kind: ChatKind::Membership {
                     headline: "Gifted 5 memberships".into()
@@ -288,6 +300,7 @@ fn renders_text_emoji_badges_paid_messages_and_memberships() {
                 at: 1_000,
                 author: "Lucky".into(),
                 badge: None,
+                member_badge: None,
                 runs: vec![],
                 kind: ChatKind::GiftReceived {
                     headline: "received a gift membership by Giver".into()
@@ -295,6 +308,105 @@ fn renders_text_emoji_badges_paid_messages_and_memberships() {
             },
         ]
     );
+}
+
+#[test]
+fn finds_each_picture_of_a_chat_once_and_the_colors_of_paid_messages() {
+    use picture::{ChatPicture, pictures};
+
+    let image = |sizes: &[(u64, &str)]| {
+        let sizes: Vec<_> = (sizes.iter())
+            .map(|(width, url)| json!({ "width": width, "url": url }))
+            .collect();
+        json!({ "thumbnails": sizes })
+    };
+    let emoji = |host: &str| {
+        let sizes = image(&[
+            (24, &format!("https://{host}/wave=w24-h24-c-k-nd")),
+            (48, &format!("https://{host}/wave=w48-h48-c-k-nd")),
+        ]);
+        json!([{ "emoji": {
+            "isCustomEmoji": true, "shortcuts": [":_wave:"], "image": sizes,
+        }}])
+    };
+    let mut member = text_item("member", "Fan", emoji("yt3.ggpht.com"));
+    member["liveChatTextMessageRenderer"]["authorBadges"] = json!([
+        { "liveChatAuthorBadgeRenderer": { "icon": { "iconType": "MODERATOR" } } },
+        { "liveChatAuthorBadgeRenderer": { "customThumbnail": image(&[
+            (16, "https://yt3.ggpht.com/ytc/badge=s16-c-k"),
+            (32, "https://yt3.ggpht.com/ytc/badge=s32-c-k"),
+        ]) } },
+    ]);
+    let sticker = json!({ "liveChatPaidStickerRenderer": {
+        "id": "sticker",
+        "purchaseAmountText": { "simpleText": "$5.00" },
+        "backgroundColor": 4_278_239_141_u32,
+        "moneyChipTextColor": 4_278_190_080_u32,
+        "authorNameTextColor": 3_003_121_664_u32,
+        "sticker": image(&[
+            (72, "//lh3.googleusercontent.com/sticker=s72-rwa"),
+            (144, "//lh3.googleusercontent.com/sticker=s144-rwa"),
+            (288, "//lh3.googleusercontent.com/sticker=s288-rwa"),
+        ]),
+    }});
+    let paid = json!({ "liveChatPaidMessageRenderer": {
+        "id": "paid",
+        "purchaseAmountText": { "simpleText": "$5.00" },
+        "bodyBackgroundColor": 4_280_150_454_u32,
+        "bodyTextColor": 4_294_967_295_u32,
+    }});
+    let elsewhere = text_item("elsewhere", "Fan", emoji("example.invalid"));
+    let (_dir, path) = write(&[
+        line(1_000, &[add(member), add(sticker)]),
+        line(2_000, &[add(paid), add(elsewhere)]),
+        // The same emoji from another host.
+        line(
+            3_000,
+            &[add(text_item("again", "Fan", emoji("yt4.ggpht.com")))],
+        ),
+        say("plain", 4_000),
+    ]);
+    let picture = |id: &str, url: &str| ChatPicture {
+        id: id.into(),
+        url: url.into(),
+    };
+    let badge = picture("ytc/badge", "https://yt3.ggpht.com/ytc/badge=s32-c-k");
+    let stuck = picture(
+        "sticker",
+        "https://lh3.googleusercontent.com/sticker=s144-rwa",
+    );
+    let wave = picture("wave", "https://yt3.ggpht.com/wave=w48-h48-c-k-nd");
+    assert_eq!(
+        pictures(&path).unwrap(),
+        [badge.clone(), wave.clone(), stuck.clone()]
+    );
+
+    let messages = ChatIndex::open(&path).unwrap().read(0..4).unwrap();
+    assert_eq!(messages[0].badge, Some(ChatBadge::Moderator));
+    assert_eq!(messages[0].member_badge, Some(badge));
+    let ChatKind::Paid {
+        colors, sticker, ..
+    } = &messages[1].kind
+    else {
+        panic!("{:?}", messages[1].id);
+    };
+    assert_eq!(*sticker, Some(stuck));
+    let colors = colors.as_ref().unwrap();
+    assert_eq!(
+        [
+            &colors.background,
+            &colors.text,
+            &colors.author,
+            &colors.amount
+        ],
+        ["#00bfa5", "#000000", "#000000b3", "#000000"]
+    );
+    // A color is missing.
+    assert!(matches!(
+        messages[2].kind,
+        ChatKind::Paid { colors: None, .. }
+    ));
+    assert_eq!(messages[3].pictures().count(), 0);
 }
 
 #[test]
