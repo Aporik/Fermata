@@ -30,7 +30,7 @@ export async function transcribe(source: DownloadsSource, item: ItemId) {
   }
 }
 
-/** `스크립트 생성`, or `다시 생성` once a run succeeded. */
+/** `스크립트 생성`, or `스크립트 다시 생성` once a run succeeded. */
 export function TranscriptMenuItem(props: { item: ItemId }) {
   const source = useContext(Transcripts);
   const generated = createMemo(() => source?.transcriptGenerated(props.item) ?? false);
@@ -42,7 +42,7 @@ export function TranscriptMenuItem(props: { item: ItemId }) {
   return (
     <Errored fallback={item("스크립트 생성")}>
       <Loading fallback={item("스크립트 생성")}>
-        {item(generated() ? "다시 생성" : "스크립트 생성")}
+        {item(generated() ? "스크립트 다시 생성" : "스크립트 생성")}
       </Loading>
     </Errored>
   );
