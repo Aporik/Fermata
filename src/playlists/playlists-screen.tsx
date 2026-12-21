@@ -45,6 +45,7 @@ function Followed(props: { library: LibrarySource }) {
         </section>
       )}
     >
+      {/* The section only shows once it is known to hold any, so it has no skeleton. */}
       <Loading fallback={null}>
         <Show when={listed().length > 0}>
           <section class={styles.section}>

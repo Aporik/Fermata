@@ -1,6 +1,6 @@
 import type { JSX } from "@solidjs/web";
 import { Show } from "solid-js";
-import { NameInput } from "../components/name-input";
+import { NameInput, type Rename } from "../components/name-input";
 import { Thumbnail } from "../components/thumbnail";
 import styles from "./list-page.module.css";
 
@@ -12,7 +12,7 @@ export function ListPage(props: {
   kind: { label: string; href: string };
   name: string;
   /** Set while the person changes the name in its place. */
-  rename?: { label: string; onEnd: (name: string | undefined) => void };
+  rename?: Rename;
   count: string;
   /** Optional facts below the count, such as publisher or last observation. */
   meta?: JSX.Element;

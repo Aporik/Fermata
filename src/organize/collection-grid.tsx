@@ -3,10 +3,11 @@ import type { CollectionDto, ItemId } from "../desktop/bindings";
 import type { LibrarySource } from "../library/source";
 import { Empty } from "../ui/components/empty";
 import { Icon } from "../ui/components/icon";
-import { MenuItem, MenuSeparator } from "../ui/components/menu";
 import { VideoCard } from "../ui/layout/video-card";
 import { VideoGrid, VideoGridSkeleton } from "../ui/layout/video-grid";
+import { CollectionMenuItems } from "./menu-items";
 import type { Organizer } from "./organizer";
+import { createRename } from "./rename";
 
 /** The person's own lists, as cards. */
 export function CollectionGrid(props: { organizer: Organizer; library: LibrarySource }) {
@@ -72,21 +73,14 @@ function CollectionCard(props: {
   collection: CollectionDto;
   image: string | undefined;
 }) {
-  const [renaming, setRenaming] = createSignal(false);
+  const [rename, startRename] = createRename(
+    () => props.organizer,
+    () => props.collection.id,
+  );
   return (
     <VideoCard
       title={props.collection.name}
-      rename={
-        renaming()
-          ? {
-              label: "재생목록 이름",
-              onEnd: (name) => {
-                setRenaming(false);
-                if (name) props.organizer.rename(props.collection.id, name);
-              },
-            }
-          : undefined
-      }
+      rename={rename()}
       href={`#collection/${props.collection.id}`}
       image={props.image}
       badge={
@@ -100,24 +94,10 @@ function CollectionCard(props: {
       menuLabel="재생목록 메뉴"
       menu={() => (
         <CollectionMenuItems
-          onRename={() => setRenaming(true)}
+          onRename={() => startRename()}
           onDelete={() => void props.organizer.remove(props.collection.id)}
         />
       )}
     />
-  );
-}
-
-export function CollectionMenuItems(props: { onRename: () => void; onDelete: () => void }) {
-  return (
-    <>
-      <MenuItem icon="edit" onSelect={() => props.onRename()}>
-        이름 바꾸기
-      </MenuItem>
-      <MenuSeparator />
-      <MenuItem icon="trash" danger onSelect={() => props.onDelete()}>
-        재생목록 삭제
-      </MenuItem>
-    </>
   );
 }

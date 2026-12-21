@@ -8,11 +8,6 @@ import { Popover, PopoverCheck, PopoverNew, PopoverSeparator } from "../ui/compo
 import type { Organizer } from "./organizer";
 import styles from "./organize.module.css";
 
-async function createWith(organizer: Organizer, name: string, items: ItemId[]) {
-  const created = await organizer.create(name, items);
-  if (created) toast.success("재생목록에 저장했어요.", { description: created.name });
-}
-
 /** Names an empty list, then opens it. */
 export function NewCollectionButton(props: { organizer: Organizer }) {
   const [open, setOpen] = createSignal(false);
@@ -62,7 +57,10 @@ export function NewCollectionDialog(props: { organizer: Organizer }) {
               submitLabel="만들기"
               onSubmit={(name) => {
                 props.organizer.endNaming();
-                void createWith(props.organizer, name, items());
+                void props.organizer.create(name, items()).then((created) => {
+                  if (created)
+                    toast.success("재생목록에 저장했어요.", { description: created.name });
+                });
               }}
             />
           </div>

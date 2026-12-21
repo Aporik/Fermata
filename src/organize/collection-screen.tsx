@@ -10,13 +10,14 @@ import { ListPage } from "../ui/layout/list-page";
 import { Page, Panel } from "../ui/layout/panel";
 import { ResultRowsSkeleton } from "../ui/layout/result-row";
 import { VideoRow } from "../ui/layout/video-row";
-import { publishedTime } from "../channels/date";
 import { collectionContext } from "../player/playlist/entries";
 import { PlayButtons } from "../player/playlist/play-buttons";
 import { follow } from "../player/playlist/playlist";
 import { ItemRow } from "./item-row";
-import { CollectionMenuItems } from "./collection-grid";
-import { fail, type Organizer, type Sort } from "./organizer";
+import { CollectionMenuItems } from "./menu-items";
+import { ordered, type Sort } from "./order";
+import { fail, type Organizer } from "./organizer";
+import { createRename } from "./rename";
 import styles from "./organize.module.css";
 
 const sorts: { value: Sort; label: string }[] = [
@@ -24,19 +25,6 @@ const sorts: { value: Sort; label: string }[] = [
   { value: "newest", label: "게시일 (최신순)" },
   { value: "oldest", label: "게시일 (오래된순)" },
 ];
-
-/** The items in the order `sort` shows them, with those without a date last. */
-function sorted(items: ItemId[], sort: Sort, known: Map<ItemId, LibraryItem>) {
-  if (sort === "manual") return items;
-  const time = (item: ItemId) => publishedTime(known.get(item)?.published ?? null);
-  const missing = sort === "newest" ? -Infinity : Infinity;
-  const sign = sort === "newest" ? -1 : 1;
-  const times = new Map(items.map((item) => [item, time(item) ?? missing]));
-  return [...items].sort((a, b) => {
-    const [before, after] = [times.get(a)!, times.get(b)!];
-    return before === after ? 0 : sign * (before < after ? -1 : 1);
-  });
-}
 
 export function CollectionScreen(props: {
   organizer: Organizer;
@@ -80,7 +68,10 @@ function Collection(props: {
   library: LibrarySource;
   collection: CollectionDto;
 }) {
-  const [renaming, setRenaming] = createSignal(false);
+  const [rename, startRename] = createRename(
+    () => props.organizer,
+    () => props.collection.id,
+  );
   const [details, setDetails] = createSignal<Map<ItemId, LibraryItem>>();
   const [problem, setProblem] = createSignal<string>();
   const [attempt, setAttempt] = createSignal(0);
@@ -110,7 +101,7 @@ function Collection(props: {
   const id = () => props.collection.id;
   const sort = () => props.organizer.sort(id());
   const movable = () => sort() === "manual" && props.collection.items.length > 1;
-  const shown = createMemo(() => sorted(props.collection.items, sort(), details() ?? new Map()));
+  const shown = createMemo(() => ordered(props.collection.items, sort(), details() ?? new Map()));
   const context = createMemo(() => {
     const known = details();
     if (!known) return undefined;
@@ -128,17 +119,7 @@ function Collection(props: {
       image={cover()}
       kind={{ label: "재생목록", href: "#playlists" }}
       name={props.collection.name}
-      rename={
-        renaming()
-          ? {
-              label: "재생목록 이름",
-              onEnd: (name) => {
-                setRenaming(false);
-                if (name) props.organizer.rename(id(), name);
-              },
-            }
-          : undefined
-      }
+      rename={rename()}
       count={`영상 ${props.collection.items.length}개`}
       actions={
         <>
@@ -150,7 +131,7 @@ function Collection(props: {
             )}
           >
             <CollectionMenuItems
-              onRename={() => setRenaming(true)}
+              onRename={() => startRename()}
               onDelete={() =>
                 void props.organizer.remove(id()).then((gone) => {
                   if (gone) location.hash = "playlists";
@@ -224,7 +205,10 @@ function Collection(props: {
                       </>
                     );
                     const takeOut = () => (
-                      <MenuItem icon="close" onSelect={() => props.organizer.takeOut(id(), item)}>
+                      <MenuItem
+                        icon="close"
+                        onSelect={() => props.organizer.put(id(), [item], false)}
+                      >
                         재생목록에서 제거
                       </MenuItem>
                     );

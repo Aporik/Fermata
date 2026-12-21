@@ -1,12 +1,14 @@
 import styles from "./name-input.module.css";
 
-/** Changes a name in its place. Enter or a click elsewhere saves, and Escape keeps the old name. */
-export function NameInput(props: {
+/** A change of a name under way. */
+export interface Rename {
   label: string;
-  value: string;
   /** Gets the new name, or nothing when it stays. */
   onEnd: (name: string | undefined) => void;
-}) {
+}
+
+/** Changes a name in its place. Enter or a click elsewhere saves, and Escape keeps the old name. */
+export function NameInput(props: Rename & { value: string }) {
   let canceled = false;
   return (
     <input

@@ -48,7 +48,7 @@ const taken: ScreenshotDto[] = [
 
 /**
  * Lists, tags, notes and screenshots kept in memory. Edits wait a little, as
- * saving does. `records` picks how many screenshots, clips and notes there are.
+ * saving does. `records` picks how much there is.
  */
 export function organizeFixture(records: "some" | "long" | "empty" = "some"): OrganizeSource {
   const work = new Map<string, UserWorkDto>([
@@ -101,10 +101,13 @@ export function organizeFixture(records: "some" | "long" | "empty" = "some"): Or
             ...taken[index % taken.length],
             id: `shot${index}`,
           }));
-  let collections: CollectionDto[] = [
-    { id: "c1", name: "겨울 플레이리스트", items: ["5", "1", "gone", "6"] },
-    { id: "c2", name: "다시 볼 공연", items: ["6"] },
-  ];
+  let collections: CollectionDto[] =
+    records === "empty"
+      ? []
+      : [
+          { id: "c1", name: "겨울 플레이리스트", items: ["5", "1", "gone", "6"] },
+          { id: "c2", name: "다시 볼 공연", items: ["6"] },
+        ];
   let next = 3;
   const wait = () => new Promise((resolve) => setTimeout(resolve, 120));
   const of = (item: string) => work.get(item) ?? { notes: "", tags: [], clips: [] };

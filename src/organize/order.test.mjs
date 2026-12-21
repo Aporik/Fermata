@@ -1,0 +1,38 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { ordered } from "./order.ts";
+
+const exact = (at) => ({ precision: "exact", at });
+const about = (ago, unit, observed) => ({ precision: "approximate", ago, unit, observed });
+
+function known(dates) {
+  return new Map(Object.entries(dates).map(([id, published]) => [id, { id, published }]));
+}
+
+test("a list sorts by date both ways, with undated and unknown items last", () => {
+  const dates = known({
+    a: { precision: "day", on: "2026-03-02" },
+    b: null,
+    c: exact("2026-03-03T01:00:00Z"),
+    d: exact("2026-03-01T01:00:00Z"),
+    e: about(1, "unknown", "2026-03-03T01:00:00Z"),
+  });
+  const items = ["b", "a", "gone", "d", "e", "c"];
+  assert.deepEqual(ordered(items, "newest", dates), ["c", "a", "d", "b", "gone", "e"]);
+  assert.deepEqual(ordered(items, "oldest", dates), ["d", "a", "c", "b", "gone", "e"]);
+  assert.equal(ordered(items, "manual", dates), items);
+});
+
+test("a rounded date counts as the middle of its range, and one read's equal labels tie", () => {
+  const dates = known({
+    first: about(1, "year", "2026-03-01T10:00:00Z"),
+    // A later page of the same read, which holds older videos.
+    second: about(1, "year", "2026-03-01T10:00:02Z"),
+    exact: exact("2024-12-20T00:00:00Z"),
+  });
+  assert.deepEqual(ordered(["first", "second", "exact"], "newest", dates), [
+    "exact",
+    "first",
+    "second",
+  ]);
+});

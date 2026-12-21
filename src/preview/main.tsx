@@ -1,3 +1,4 @@
+import { Match, Switch } from "solid-js";
 import { accountFixture } from "../account/fixture";
 import { ChannelsApp } from "../channels/channels-app";
 import { channelFixtures } from "../channels/fixture";
@@ -8,7 +9,6 @@ import { importFixtures } from "../import/fixture";
 import { ImportScreen } from "../import/import-screen";
 import { libraryFixtures } from "../library/fixture";
 import { liveFixture } from "../live/fixture";
-import type { LibrarySource } from "../library/source";
 import { LibraryScreen } from "../library/library-screen";
 import { onboardingFixtures } from "../onboarding/fixture";
 import { createOrganizer, Organize } from "../organize/organizer";
@@ -41,16 +41,6 @@ const channels: Record<string, ChannelSource> = {
       return sample;
     },
   },
-};
-
-/** The followed playlists of a library, or one of them. */
-const playlistFixtures: Record<string, { source: LibrarySource; id?: string }> = {
-  playlists: { source: libraryFixtures.library() },
-  "playlists-empty": { source: libraryFixtures["library-empty"]() },
-  "playlists-loading": { source: libraryFixtures["library-loading"]() },
-  playlist: { source: libraryFixtures.library(), id: "pl-winter" },
-  "playlist-loading": { source: libraryFixtures["library-loading"](), id: "pl-winter" },
-  "playlist-missing": { source: libraryFixtures.library(), id: "missing" },
 };
 
 const search = new URLSearchParams(location.search);
@@ -121,20 +111,29 @@ mount(() => {
       </>
     );
   const library = variant ? libraryFixtures[variant]?.() : undefined;
-  const lists = variant ? playlistFixtures[variant] : undefined;
-  if (library || lists) {
-    const organizer = createOrganizer({ source: () => organize });
+  if (library || variant?.startsWith("playlist")) {
+    const loading = variant?.endsWith("-loading");
+    const empty = variant?.endsWith("-empty");
+    const lists = organizeFixture(empty ? "empty" : "some");
+    if (loading) lists.collections = () => new Promise(() => {});
+    const organizer = createOrganizer({ source: () => lists });
     void organizer.load();
-    const source = library ?? lists!.source;
+    const source =
+      library ??
+      libraryFixtures[loading ? "library-loading" : empty ? "library-empty" : "library"]();
     return (
       <Organize value={organizer}>
-        {library ? (
-          <LibraryScreen source={source} />
-        ) : lists!.id ? (
-          <PlaylistScreen library={source} id={lists!.id} />
-        ) : (
-          <PlaylistsScreen organizer={organizer} library={source} />
-        )}
+        <Switch fallback={<LibraryScreen source={source} />}>
+          <Match when={variant?.startsWith("playlists")}>
+            <PlaylistsScreen organizer={organizer} library={source} />
+          </Match>
+          <Match when={variant?.startsWith("playlist")}>
+            <PlaylistScreen
+              library={source}
+              id={variant === "playlist-missing" ? "missing" : "pl-winter"}
+            />
+          </Match>
+        </Switch>
         <NewCollectionDialog organizer={organizer} />
         <ConfirmDialog />
         <ToastHost />

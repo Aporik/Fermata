@@ -3,14 +3,13 @@ import { createContext, createSignal, createStore, reconcile, useContext } from 
 import type { CollectionDto, CollectionId, ItemId } from "../desktop/bindings";
 import { confirm } from "../ui/components/dialog";
 import { fold } from "./fold";
+import type { Sort } from "./order";
 import type { OrganizeSource } from "./source";
 
 /** The person's own lists, shared by every screen that shows an item. */
 export type Organizer = ReturnType<typeof createOrganizer>;
 
 export const Organize = createContext<Organizer>();
-
-export type Sort = "manual" | "newest" | "oldest";
 
 /** The organizer of the app. Screens outside the app, such as previews of one screen, have none. */
 export const useOrganizer = () => useContext(Organize);
@@ -106,6 +105,30 @@ export function createOrganizer(options: { source: () => OrganizeSource }) {
     void enqueue(() => source().updateCollection(id, next.name, next.items)).catch(recover);
   }
 
+  /** Takes items out at once. The toast puts them back where they were. */
+  function takeOut(id: CollectionId, items: ItemId[]) {
+    const collection = find(id);
+    if (!collection) return;
+    const leaving = new Set(items);
+    const taken = [...collection.items.entries()].filter(([, item]) => leaving.has(item));
+    if (taken.length === 0) return;
+    update(id, (draft) => {
+      draft.items = draft.items.filter((item) => !leaving.has(item));
+    });
+    toast.success("재생목록에서 제거했어요.", {
+      description: collection.name,
+      action: {
+        label: "되돌리기",
+        onAction: () =>
+          update(id, (draft) => {
+            const held = new Set(draft.items);
+            for (const [index, item] of taken)
+              if (!held.has(item)) draft.items.splice(Math.min(index, draft.items.length), 0, item);
+          }),
+      },
+    });
+  }
+
   return {
     source,
     enqueue,
@@ -144,31 +167,11 @@ export function createOrganizer(options: { source: () => OrganizeSource }) {
         const [moved] = draft.items.splice(from, 1);
         draft.items.splice(to, 0, moved);
       }),
+    /** Adds the items that are missing at the end, or takes them out. */
     put(id: CollectionId, items: ItemId[], inside: boolean) {
+      if (!inside) return takeOut(id, items);
       update(id, (draft) => {
-        draft.items = inside
-          ? [...draft.items, ...items.filter((item) => !draft.items.includes(item))]
-          : draft.items.filter((item) => !items.includes(item));
-      });
-    },
-    /** Takes an item out at once. The toast puts it back where it was. */
-    takeOut(id: CollectionId, item: ItemId) {
-      const collection = find(id);
-      const index = collection?.items.indexOf(item) ?? -1;
-      if (!collection || index < 0) return;
-      update(id, (draft) => {
-        draft.items.splice(index, 1);
-      });
-      toast.success("재생목록에서 제거했어요.", {
-        description: collection.name,
-        action: {
-          label: "되돌리기",
-          onAction: () =>
-            update(id, (draft) => {
-              if (!draft.items.includes(item))
-                draft.items.splice(Math.min(index, draft.items.length), 0, item);
-            }),
-        },
+        draft.items = [...new Set([...draft.items, ...items])];
       });
     },
     /** Asks first, since a deleted list cannot come back. Resolves `true` once it is gone. */
