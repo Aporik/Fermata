@@ -10,7 +10,7 @@ import { channelContext } from "../player/playlist/entries";
 import { follow } from "../player/playlist/playlist";
 import { Button, IconButton } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
-import { ChoiceMenu, Menu, MenuCheckbox, MenuGroup } from "../ui/components/menu";
+import { ChoiceMenu, Menu, MenuCheckbox, MenuGroup, MenuSeparator } from "../ui/components/menu";
 import { BAR_COVERS, ListArea, ListBar } from "../ui/layout/list-bar";
 import { VideoGridSkeleton } from "../ui/layout/video-grid";
 import { VirtualGrid } from "../ui/layout/virtual-grid";
@@ -25,6 +25,8 @@ const sorts: { value: Sort; label: string }[] = [
   { value: "newest", label: "최신순" },
   { value: "oldest", label: "오래된순" },
 ];
+
+const unfiltered = { members: undefined, collaboration: undefined, saved: undefined };
 
 /** One tab of a channel's items. */
 export function ChannelItems(props: {
@@ -58,16 +60,19 @@ export function ChannelItems(props: {
   /** A tag that no item has any more narrows nothing. */
   const tag = createMemo(() => tags().find((candidate) => candidate === view().tag));
   const shown = createMemo(() => {
-    const { sort, saved } = view();
+    const { sort, saved, members, collaboration } = view();
     const wanted = tag();
     const has = (other: string) => wanted !== undefined && fold(other) === fold(wanted);
     const found = items().filter(
       (item) =>
         (saved === undefined || item.hasMedia === saved) &&
+        (!members || item.members) &&
+        (!collaboration || item.collaboration) &&
         (wanted === undefined || tagsOf(item).some(has)),
     );
     return sort === "newest" ? found : found.toReversed();
   });
+  const filtered = () => view().saved !== undefined || !!view().members || !!view().collaboration;
   const shape = () => (props.tab === "shorts" ? "short" : "card");
   const thumbnailUrl = (item: ChannelItemView) => props.source.thumbnailUrl(item);
   const context = () =>
@@ -81,7 +86,7 @@ export function ChannelItems(props: {
   function change(change: Partial<ListView>) {
     const next = { ...view(), ...change };
     keepBar(() => {
-      if (("saved" in change || "tag" in change) && chosen()) setChosen(new Set<string>());
+      if (!("sort" in change) && chosen()) setChosen(new Set<string>());
       setView(next);
       place = undefined;
       keepView(next);
@@ -101,9 +106,7 @@ export function ChannelItems(props: {
           icon="filter"
           title="맞는 영상이 없어요"
           action={
-            <Button onClick={() => change({ saved: undefined, tag: undefined })}>
-              필터 지우기
-            </Button>
+            <Button onClick={() => change({ ...unfiltered, tag: undefined })}>필터 지우기</Button>
           }
         >
           필터를 바꾸면 다른 영상이 보여요.
@@ -170,16 +173,25 @@ export function ChannelItems(props: {
                     label="필터"
                     variant="float"
                     size="lg"
-                    active={view().saved !== undefined}
+                    active={filtered()}
                   />
                 )}
               >
-                <MenuGroup
-                  label="필터"
-                  onReset={
-                    view().saved === undefined ? undefined : () => change({ saved: undefined })
-                  }
-                >
+                <MenuGroup label="필터" onReset={filtered() ? () => change(unfiltered) : undefined}>
+                  <MenuCheckbox
+                    label="회원 전용"
+                    checked={!!view().members}
+                    onChange={(checked) => change({ members: checked || undefined })}
+                  />
+                  {/* YouTube does not name the other channels of Shorts. */}
+                  <Show when={props.tab !== "shorts"}>
+                    <MenuCheckbox
+                      label="콜라보"
+                      checked={!!view().collaboration}
+                      onChange={(checked) => change({ collaboration: checked || undefined })}
+                    />
+                  </Show>
+                  <MenuSeparator />
                   <MenuCheckbox
                     label="다운로드"
                     checked={view().saved === true}

@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, params};
 
+use super::marks::Marks;
 use super::{Result, Workspace};
 use crate::archive::order::{self, Dates};
 use crate::archive::{Item, ItemId, VersionId};
@@ -29,12 +30,17 @@ pub fn resume_at(seconds: Option<f64>, length: Option<f64>) -> Option<f64> {
 pub struct ItemFacts {
     pub dates: Dates,
     positions: HashMap<ItemId, f64>,
+    marks: HashMap<ItemId, Marks>,
 }
 
 impl ItemFacts {
     /// The earliest time that the item's date allows. Lists across channels sort by it.
     pub(crate) fn at(&self, item: &Item) -> Option<Timestamp> {
         order::earliest(&self.dates.of(item)?)
+    }
+
+    pub fn marks(&self, item: ItemId) -> Marks {
+        self.marks.get(&item).copied().unwrap_or_default()
     }
 
     /// The percentage watched of an item that the next play resumes, by its listed duration.
@@ -62,6 +68,7 @@ impl Workspace {
         Ok(ItemFacts {
             dates: self.dates()?,
             positions,
+            marks: self.marks()?,
         })
     }
 

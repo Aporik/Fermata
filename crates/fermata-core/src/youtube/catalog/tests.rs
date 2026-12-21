@@ -757,6 +757,7 @@ fn an_empty_page_ends_a_playlist_only_after_a_short_first_page_or_at_its_count()
                     duration: None,
                     thumbnails: Vec::new(),
                     broadcast: None,
+                    marks: crate::index::Seen::default(),
                     seen: Timestamp::UNIX_EPOCH,
                 };
                 count - unavailable
@@ -786,4 +787,31 @@ fn an_empty_page_ends_a_playlist_only_after_a_short_first_page_or_at_its_count()
     // Unavailable entries fill the page and count toward the total.
     assert!(ended(playlist::PAGE, 3, None).is_err());
     assert!(matches!(ended(playlist::PAGE, 3, Some(200)), Ok(None)));
+}
+
+#[test]
+fn the_members_feed_marks_its_videos_until_a_tab_shows_one_without_the_badge() {
+    let mut fixture = Fixture::new();
+    let mut upstream = Replay::upstream();
+    let members = Request::Rss {
+        channel: CHANNEL.to_owned(),
+        feed: Feed::Members,
+    };
+    let feed = include_str!("fixtures/feed.xml").to_owned();
+    upstream.responses.insert(members, feed);
+    let source = SourceId::youtube(CHANNEL);
+    let mut scan = Scan::with_mode(fixture.owner, &source, ScanMode::Feed(Feed::Members));
+    let marked = |fixture: &Fixture, video: &str| {
+        let facts = fixture.workspace.item_facts().unwrap();
+        facts.marks(fixture.id(video)).members
+    };
+    scan.step(&mut upstream, &mut fixture.archive, &mut fixture.workspace)
+        .unwrap();
+    assert!(marked(&fixture, "vid-recent1"));
+    assert!(marked(&fixture, "vid-short1"));
+
+    fixture.scan(&mut upstream).unwrap();
+    assert!(!marked(&fixture, "vid-recent1"));
+    // The Shorts tab shows no badges, so it says nothing.
+    assert!(marked(&fixture, "vid-short1"));
 }

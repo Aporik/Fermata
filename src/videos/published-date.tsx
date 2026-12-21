@@ -49,3 +49,15 @@ export function SavedMark(props: { saved: boolean }) {
     </Show>
   );
 }
+
+/** Follows the date of a video that YouTube shows to members only. */
+export function MembersMark(props: { members: boolean }) {
+  return (
+    <Show when={props.members}>
+      <span class={styles.members}>
+        <Icon name="members" size={13} />
+        회원 전용
+      </span>
+    </Show>
+  );
+}

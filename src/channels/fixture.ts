@@ -80,6 +80,9 @@ function sample(index: number): ChannelItemView {
     airing: index === 0 || index === 3 ? "live" : index === 2 ? "upcoming" : null,
     // 5 is a past stream.
     tab: index >= 7 ? "shorts" : [0, 2, 3, 5].includes(index) ? "live" : "videos",
+    // 1 is also a collaboration.
+    members: index === 1 || index === 5,
+    collaboration: index === 1 || index === 3,
     watched: index === 1 ? 35 : null,
   };
 }

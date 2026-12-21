@@ -7,6 +7,9 @@ export interface ListView {
   sort: Sort;
   /** Only items with saved media, or only ones without. */
   saved?: boolean;
+  /** Only videos for members, and only ones made with other channels. */
+  members?: true;
+  collaboration?: true;
   /** Only items with this tag. */
   tag?: string;
 }
@@ -32,6 +35,8 @@ export function keptView(): KeptView {
   return {
     sort: "sort" in state && state.sort === "oldest" ? "oldest" : "newest",
     saved: "saved" in state && typeof state.saved === "boolean" ? state.saved : undefined,
+    members: "members" in state && state.members === true ? true : undefined,
+    collaboration: "collaboration" in state && state.collaboration === true ? true : undefined,
     tag: "tag" in state && typeof state.tag === "string" ? state.tag : undefined,
     place: "place" in state && isPlace(state.place) ? state.place : undefined,
   };

@@ -1,4 +1,4 @@
-//! Reads what `info.json` files tell of tags and tabs into the Workspace.
+//! Reads what `info.json` files tell of tags, tabs and audiences into the Workspace.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -63,6 +63,7 @@ fn parse(info: &[u8]) -> Info {
         media_type: Option<String>,
         webpage_url: Option<String>,
         original_url: Option<String>,
+        availability: Option<String>,
     }
     let Ok(json) = serde_json::from_slice::<Json>(info) else {
         return Info::default();
@@ -85,6 +86,7 @@ fn parse(info: &[u8]) -> Info {
             Some("video") => Some(Tab::Videos),
             _ => None,
         },
+        members: json.availability.as_deref() == Some("subscriber_only"),
     }
 }
 
@@ -122,6 +124,13 @@ mod tests {
         ] {
             assert_eq!(parse(info.as_bytes()).tab, tab, "{info}");
         }
+    }
+
+    #[test]
+    fn info_tells_a_video_for_members() {
+        assert!(parse(br#"{"availability":"subscriber_only"}"#).members);
+        assert!(!parse(br#"{"availability":"public"}"#).members);
+        assert!(!parse(b"{}").members);
     }
 
     #[test]

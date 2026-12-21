@@ -116,7 +116,8 @@ impl Background {
         let followers = background.clone();
         let active = library.clone();
         let saves = downloads.clone();
-        thread::spawn(move || followers.follow(&active, &saves));
+        let publishers = runtime.clone();
+        thread::spawn(move || followers.follow(&active, &saves, &publishers));
         let monitor = background.clone();
         let monitor_runtime = runtime.clone();
         let infos_runtime = runtime.clone();

@@ -125,6 +125,10 @@ pub struct ChannelItemView {
     pub airing: Option<Airing>,
     /// The channel's tab that the item belongs to, as [`Listed::kind`] says.
     pub tab: Tab,
+    /// YouTube shows it to members only.
+    pub members: bool,
+    /// The channel made it with other channels.
+    pub collaboration: bool,
     /// The percentage watched, while the next play resumes there.
     pub watched: Option<u8>,
 }
@@ -338,6 +342,7 @@ pub fn item_view(
     facts: &ItemFacts,
 ) -> ChannelItemView {
     let item = &entry.record;
+    let marks = facts.marks(item.id());
     ChannelItemView {
         id: item.id(),
         title: item.title.clone(),
@@ -349,6 +354,8 @@ pub fn item_view(
         has_thumbnail: local_thumbnail_file(item).is_some() || !item.thumbnails.is_empty(),
         airing,
         tab,
+        members: marks.members,
+        collaboration: marks.collaboration,
         watched: facts.watched(item),
     }
 }

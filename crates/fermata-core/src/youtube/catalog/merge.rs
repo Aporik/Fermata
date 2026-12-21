@@ -72,6 +72,7 @@ mod tests {
             duration: None,
             thumbnails: Vec::new(),
             broadcast: None,
+            marks: crate::index::Seen::default(),
             seen: at("2026-12-01T00:00:00Z"),
         }
     }

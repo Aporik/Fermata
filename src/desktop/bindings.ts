@@ -764,6 +764,10 @@ export type ChannelItemView = {
 	airing: Airing | null,
 	/**  The channel's tab that the item belongs to, as [`Listed::kind`] says. */
 	tab: Tab,
+	/**  YouTube shows it to members only. */
+	members: boolean,
+	/**  The channel made it with other channels. */
+	collaboration: boolean,
 	/**  The percentage watched, while the next play resumes there. */
 	watched: number | null,
 };

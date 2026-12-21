@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use super::{Broadcast, Listing, Observation, Tab, Token, canonical_thumbnail};
 use crate::archive::{Published, SourceId, TimeUnit};
+use crate::index::Seen;
 
 pub(super) fn following(tab: Tab) -> Option<Tab> {
     match tab {
@@ -108,7 +109,10 @@ fn listing<'a>(
             continue;
         };
         let observation = if let Some(lockup) = content.get("lockupViewModel") {
-            video(lockup, seen)?
+            video(lockup, seen)?.map(|video| Observation {
+                marks: marks(lockup),
+                ..video
+            })
         } else if let Some(lockup) = content.get("shortsLockupViewModel") {
             Some(short(lockup, seen)?)
         } else {
@@ -122,6 +126,26 @@ fn listing<'a>(
         listing.observations.extend(observation);
     }
     Ok(listing)
+}
+
+/// What a channel tab shows of a video. A badge marks one for members only, and one made with other
+/// channels names them in a row above its views and date.
+fn marks(lockup: &Value) -> Seen {
+    let rows = array(lockup.pointer(
+        "/metadata/lockupMetadataViewModel/metadata/contentMetadataViewModel/metadataRows",
+    ));
+    let badges = (rows.iter())
+        .flat_map(|row| array(row.get("badges")))
+        .filter_map(|badge| badge.get("badgeViewModel"));
+    let texts = (rows.iter())
+        .filter(|row| !array(row.get("metadataParts")).is_empty())
+        .count();
+    Seen {
+        members: Some(badges.into_iter().any(|badge| {
+            badge["badgeStyle"] == "BADGE_MEMBERS_ONLY" || badge["badgeText"] == "Members only"
+        })),
+        collaboration: Some(texts > 1),
+    }
 }
 
 /// Returns `None` for a lockup of something other than a video, such as a playlist.
@@ -174,6 +198,7 @@ pub(super) fn video(lockup: &Value, seen: Timestamp) -> Result<Option<Observatio
         duration: badges.into_iter().filter_map(clock).next(),
         thumbnails: thumbnails(image),
         broadcast,
+        marks: Seen::default(),
         seen,
     }))
 }
@@ -191,6 +216,7 @@ fn short(lockup: &Value, seen: Timestamp) -> Result<Observation, String> {
         duration: None,
         thumbnails: thumbnails(&lockup["thumbnailViewModel"]["thumbnailViewModel"]),
         broadcast: None,
+        marks: Seen::default(),
         seen,
     })
 }
@@ -321,6 +347,30 @@ mod tests {
             listing.avatar.as_deref(),
             Some("https://yt3.googleusercontent.com/a=s900")
         );
+    }
+
+    #[test]
+    fn a_tab_marks_members_only_videos_and_collaborations() {
+        let row = |text: &str| serde_json::json!({"metadataParts": [{"text": {"content": text}}]});
+        let badge = serde_json::json!({"badges": [
+            {"badgeViewModel": {"badgeText": "Members only", "badgeStyle": "BADGE_MEMBERS_ONLY"}}
+        ]});
+        let views = row("1.2K views");
+        for (rows, members, collaboration) in [
+            (vec![views.clone()], false, false),
+            (vec![views.clone(), badge.clone()], true, false),
+            (vec![row("Creator and 4 more"), views.clone()], false, true),
+            (vec![row("Creator and 4 more"), views, badge], true, true),
+        ] {
+            let lockup = serde_json::json!({"metadata": {"lockupMetadataViewModel": {
+                "metadata": {"contentMetadataViewModel": {"metadataRows": rows}}
+            }}});
+            let expected = Seen {
+                members: Some(members),
+                collaboration: Some(collaboration),
+            };
+            assert_eq!(marks(&lockup), expected, "{lockup}");
+        }
     }
 
     #[test]

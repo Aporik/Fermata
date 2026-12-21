@@ -21,7 +21,7 @@ use jiff::Timestamp;
 
 use crate::archive::{self, Archive, ChannelId, Item, ItemId, Published, Saved, SourceId};
 use crate::discovery::{Recorded, Sighting};
-use crate::index::Workspace;
+use crate::index::{Seen, Workspace};
 
 pub use http::Http;
 use merge::merge;
@@ -156,6 +156,7 @@ pub(crate) struct Observation {
     pub thumbnails: Vec<String>,
     /// Set only by a listing that shows broadcast state.
     pub broadcast: Option<Broadcast>,
+    pub marks: Seen,
     pub seen: Timestamp,
 }
 
@@ -484,10 +485,15 @@ impl FetchedStep {
                     state,
                     request,
                 },
-            listing,
+            mut listing,
             feed_error,
             absent,
         } = self;
+        if matches!(state, State::Rss(Feed::Members) | State::Members(_)) {
+            for seen in &mut listing.observations {
+                seen.marks.members = Some(true);
+            }
+        }
         let channel = target.channel(archive)?;
         let (tab, mut prefix, mut seen_tokens) = match state {
             State::Rss(feed) => {
@@ -533,7 +539,6 @@ impl FetchedStep {
             } => (tab, prefix, seen_tokens),
         };
         prefix.extend(listing.observations.iter().map(|o| o.video.id.as_str()));
-        let mut listing = listing;
         if target.mode == ScanMode::Live
             || target.mode == ScanMode::Recent
                 && (prefix.original.is_empty()
@@ -599,14 +604,14 @@ impl Target {
         };
         let listing = workspace.listing(self.owner, &self.source)?;
         for seen in observations {
-            let (id, title) = match archive.catalog().item_by_source(&seen.video) {
+            let (id, title, counted) = match archive.catalog().item_by_source(&seen.video) {
                 None => {
                     let mut item = Item::new("", Some(seen.video.clone()));
                     merge(&mut item, seen);
                     page.created += 1;
                     let saved = archive.create_item(self.owner, &item, None, &[], workspace)?;
                     page.index_stale = matches!(saved, Saved::IndexStale(_));
-                    (item.id(), item.title)
+                    (item.id(), item.title, true)
                 }
                 Some(id) => match archive.catalog().items.get(&id) {
                     None => {
@@ -616,16 +621,20 @@ impl Target {
                     Some(entry) => {
                         let mut candidate = entry.record.clone();
                         merge(&mut candidate, seen);
-                        if candidate != entry.record {
+                        let changed = candidate != entry.record;
+                        if changed {
                             page.updated += 1;
                             let saved = archive
                                 .update_item(id, None, &[], workspace, |item| merge(item, seen))?;
                             page.index_stale = matches!(saved, Saved::IndexStale(_));
                         }
-                        (id, candidate.title)
+                        (id, candidate.title, changed)
                     }
                 },
             };
+            if workspace.note_marks(id, seen.marks)? && !counted {
+                page.updated += 1;
+            }
             if tabs
                 && let Some(Broadcast::Upcoming {
                     scheduled: Some(at),

@@ -8,6 +8,7 @@ import { DownloadDialog } from "../downloads/download-dialog";
 import type { PlansSource } from "../downloads/plans";
 import type { LibrarySource } from "../library/source";
 import type { Live } from "../live/live";
+import { ChannelPlaylists } from "./channel-playlists";
 import { PostsTab } from "../posts/posts-tab";
 import { LineTabs } from "../ui/components/line-tabs";
 import { Menu, MenuItem, MenuSeparator } from "../ui/components/menu";
@@ -187,6 +188,19 @@ export function ChannelView(props: {
             </TabsPanel>
           )}
         </For>
+        <TabsPanel value="playlists" class={styles.panel}>
+          <Show when={props.tab === "playlists"}>
+            <ChannelPlaylists
+              channel={props.channel}
+              library={props.library}
+              revision={props.revision + closed()}
+              onCollect={() => {
+                setPreset(undefined);
+                setDialog("download");
+              }}
+            />
+          </Show>
+        </TabsPanel>
         <TabsPanel value="posts" class={styles.panel}>
           <Show when={props.tab === "posts"}>
             <PostsTab
