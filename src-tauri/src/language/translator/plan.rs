@@ -1,6 +1,5 @@
 //! What to ask for next, from the newest lists, and what the page was told.
 
-use std::cell::Cell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -11,17 +10,18 @@ use fermata_core::translation::sentences::{Sentence, sentences};
 use fermata_core::translation::{Glossary, Key, Message, Model, Source};
 use fermata_core::youtube::chat::playback::{ChatIndex, ChatMessage, ChatRun};
 
-use super::commands::{KoreanMessage, KoreanSentence, TranslationEvent};
+use super::commands::{
+    KoreanMessage, KoreanSentence, TranslationEvent, WantedCaptions, WantedChat,
+};
 use super::lexicon::Search;
-use super::{Captions, Chat, Engine, Translator};
+use super::{Engine, Translator};
+use crate::chat::MOST_LINES;
 use crate::media::{Library, lock};
 
 /// A cue that starts this soon counts as on the screen, in seconds.
 const SOON: f64 = 10.;
 const CAPTIONS_AHEAD: f64 = 120.;
 const CHAT_AHEAD: i32 = 60_000;
-/// The most chat lines of one plan, shown or ahead.
-const MOST_LINES: usize = 1000;
 /// A corrected setlist or channel name applies after this long.
 pub(super) const FRESH: Duration = Duration::from_secs(30);
 
@@ -38,7 +38,8 @@ impl CaptionTrack {
     pub fn new(item: ItemId, track: Track) -> Self {
         Self {
             item,
-            revision: track.revision(),
+            // Two items can hold the same captions, or none.
+            revision: format!("{item}-{}", track.revision()),
             sentences: sentences(&track),
             track,
         }
@@ -153,10 +154,9 @@ impl Plan {
         let (kind, on_screen) = (first.source.kind(), first.on_screen);
         let fits = |job: &Job| job.source.kind() == kind && job.on_screen == on_screen;
         let mut taken = Vec::new();
-        while taken.len() < most
-            && let Some(at) = self.queue.iter().position(fits)
-        {
-            taken.extend(self.queue.remove(at));
+        // Lines of one kind and place stand together.
+        while taken.len() < most && self.queue.front().is_some_and(fits) {
+            taken.extend(self.queue.pop_front());
         }
         self.busy
             .extend(taken.iter().map(|job| (job.key, job.on_screen)));
@@ -213,13 +213,8 @@ fn korean(
     answers: &HashMap<Key, Option<String>>,
 ) -> Option<Vec<ChatRun>> {
     // It asks for its sources in the order that gave the keys.
-    let next = Cell::new(keys.iter());
-    message.korean(|_| {
-        let mut keys = next.take();
-        let answer = keys.next().and_then(|key| answers.get(key).cloned());
-        next.set(keys);
-        answer.flatten()
-    })
+    let mut keys = keys.iter();
+    message.korean(|_| answers.get(keys.next()?)?.clone())
 }
 
 /// A sentence's Korean, which holds no emoji.
@@ -242,13 +237,16 @@ impl Translator {
         let mut plan = lock(&self.plan);
         let (version, epoch, captions, chat, track) = {
             let desk = lock(&self.desk);
-            let track = desk.track.clone();
+            let track = (desk.captions.as_ref()).and_then(|wanted| {
+                let mut tracks = desk.tracks.iter();
+                tracks.find(|track| track.revision == wanted.revision)
+            });
             (
                 desk.version,
                 desk.epoch,
                 desk.captions.clone(),
                 desk.chat.clone(),
-                track,
+                track.cloned(),
             )
         };
         let old = |made: Instant| made.elapsed() >= FRESH && (captions.is_some() || chat.is_some());
@@ -261,8 +259,6 @@ impl Translator {
             plan.epoch = epoch;
             plan.told.clear();
         }
-        let track = (captions.as_ref())
-            .and_then(|wanted| track.filter(|track| track.revision == wanted.revision));
         plan.item =
             (track.as_ref().map(|track| track.item)).or(chat.as_ref().map(|chat| chat.item));
         let glossary = plan
@@ -274,6 +270,8 @@ impl Translator {
             }
             _ => Wanted::default(),
         };
+        // While the page moves to another item, its two lists can name different ones.
+        let chat = chat.filter(|chat| plan.item == Some(chat.item));
         let [shown, ahead] = match (&chat, &glossary) {
             (Some(wanted), Some(glossary)) => messages_at(library, wanted, glossary, &engine.model),
             _ => Wanted::default(),
@@ -371,7 +369,7 @@ impl Translator {
 
 /// The sentences on the screen or about to be, then those further ahead.
 fn sentences_at(
-    wanted: &Captions,
+    wanted: &WantedCaptions,
     track: &CaptionTrack,
     glossary: &Glossary,
     model: &Model,
@@ -396,13 +394,18 @@ fn sentences_at(
 }
 
 /// The messages that the page shows, newest first, then those that come next.
-fn messages_at(library: &Library, wanted: &Chat, glossary: &Glossary, model: &Model) -> Wanted {
+fn messages_at(
+    library: &Library,
+    wanted: &WantedChat,
+    glossary: &Glossary,
+    model: &Model,
+) -> Wanted {
     let Some(kept) = crate::chat::known(library, wanted.item, wanted.index) else {
         return Wanted::default();
     };
     let chat = &kept.index;
     let (from, to) = (wanted.from as usize, wanted.to as usize);
-    let shown = from.max(to.saturating_sub(MOST_LINES))..to;
+    let shown = from.max(to.saturating_sub(MOST_LINES as usize))..to;
     let next = chat.position(wanted.at).max(to);
     let end = chat.position(wanted.at.saturating_add(CHAT_AHEAD));
     let lines = |on_screen| {
@@ -420,7 +423,7 @@ fn messages_at(library: &Library, wanted: &Chat, glossary: &Glossary, model: &Mo
         .filter_map(lines(true))
         .collect();
     shown.reverse();
-    let ahead = read(chat, next..end.min(next + MOST_LINES));
+    let ahead = read(chat, next..end.min(next + MOST_LINES as usize));
     [shown, ahead.into_iter().filter_map(lines(false)).collect()]
 }
 

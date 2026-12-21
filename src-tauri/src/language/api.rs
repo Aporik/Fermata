@@ -138,6 +138,8 @@ pub(crate) struct View {
     /// `None` until a check for this purpose.
     pub model: Option<String>,
     pub chosen: bool,
+    /// Another number once the saved connection changed.
+    pub revision: u64,
 }
 
 pub(crate) struct Checked {
@@ -176,6 +178,7 @@ impl Api {
             used: saved.used(),
             model: model.map(|model| model.name.clone()),
             chosen: model.is_some_and(|model| model.chosen),
+            revision: state.revision,
         })
     }
 
@@ -229,11 +232,6 @@ impl Api {
         state.saved = saved;
         state.revision += 1;
         Ok(())
-    }
-
-    /// Another number once the saved connection changed.
-    pub(crate) fn revision(&self) -> u64 {
-        lock(&self.state).revision
     }
 
     /// Asks the service for its models and one short answer, and learns what it accepts. Without

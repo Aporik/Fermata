@@ -1,5 +1,6 @@
-//! One llama.cpp server per job attempt, or a service behind an API. The caller publishes only the value that
-//! `run` returns, so every partial result belongs inside the job.
+//! llama.cpp servers, or a service behind an API. [`Runtime::run`] holds one server per job
+//! attempt, whose caller publishes only the value it returns, so every partial result belongs
+//! inside the job. [`Runtime::load`] gives the translator one that outlives its requests.
 
 pub(crate) mod api;
 pub(crate) mod catalog;

@@ -53,7 +53,7 @@ impl translation::Writer for Session<'_> {
         let reply = match self.server.send("completion", Some(encode(&body)?)) {
             Ok(reply) => decode::<Completion>(&reply)?,
             // A line that no context holds. Every other argument is a constant.
-            Err(Error::InvalidInput) => return Ok(unanswered()),
+            Err(Error::InvalidInput) => return Ok(Answer::unanswered()),
             Err(error) => return Err(error),
         };
         if !reply.stop {
@@ -63,14 +63,6 @@ impl translation::Writer for Session<'_> {
             cut: reply.truncated || reply.stop_type != "eos",
             text: reply.content,
         })
-    }
-}
-
-/// An answer that no check accepts.
-pub(super) fn unanswered() -> Answer {
-    Answer {
-        text: String::new(),
-        cut: true,
     }
 }
 

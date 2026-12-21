@@ -8,7 +8,7 @@ if (args.includes("--list-devices")) {
   console.log("Available devices:");
   if (scenario === "enumerate") Deno.exit(1);
   if (scenario === "turns") record("list");
-  const free = scenario.endsWith("low") ? 2000 : 8000;
+  const free = scenario.endsWith("low") ? 2000 : scenario.endsWith("tight") ? 3000 : 8000;
   const card = `Vulkan0: Test (TM) (8192 MiB, ${free} MiB free)`;
   console.log("  " + (scenario.endsWith("cpu") ? "(none)" : card));
   Deno.exit();

@@ -7,8 +7,8 @@ use std::thread;
 
 use fermata_core::MediaKind;
 use fermata_core::archive::{
-    Archive, Attachment, AttachmentKind, Channel, GeneratedTranscript, Item, Origin, Segment,
-    SpeechModel, TranscriptSpan,
+    Archive, Attachment, AttachmentKind, Channel, GeneratedTranscript, Item, ItemId, Origin,
+    Segment, SpeechModel, TranscriptSpan, VersionId,
 };
 use fermata_core::diagnostics::{MusicAsset, RuntimeOutcome};
 use fermata_core::music::On;
@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use tauri::ipc::InvokeResponseBody;
 
 use super::*;
-use crate::asset::hub::Pin;
+use crate::asset::hub::{Hub, Pin};
 use crate::language::api::Api;
 use crate::language::api::tests::{Answer as Reply, Server as Service, refuses, said};
 use crate::language::catalog::{GpuOnly, Purpose, Recommend};
@@ -26,6 +26,7 @@ use crate::language::choice::Engine as Summarizer;
 use crate::language::jobs::tests::tone;
 use crate::language::jobs::{self, SummaryStage};
 use crate::language::models::{Models, Opened};
+use crate::language::pc::Pc;
 use crate::language::tests::Fixture as Server;
 
 fn say(id: &str, ms: i64, text: &str) -> String {
@@ -41,8 +42,7 @@ fn say(id: &str, ms: i64, text: &str) -> String {
 }
 
 fn entry(id: &'static str, translator: translation::Translator, gpu: Option<GpuOnly>) -> Entry {
-    let hash = Sha256::digest(id.as_bytes());
-    let hash: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+    let hash = crate::asset::hex(&Sha256::digest(id.as_bytes()));
     Entry {
         id,
         version: 1,
@@ -65,6 +65,7 @@ struct Fixture {
     translator: Translator,
     library: Library,
     item: ItemId,
+    version: VersionId,
     server: Server,
     events: Arc<Mutex<Vec<Value>>>,
     purpose: &'static Purpose,
@@ -89,6 +90,7 @@ impl Fixture {
         let archive = Archive::create(dir.path().join("archive")).unwrap();
         let library = Library::new(archive, &dir.path().join("workspaces")).unwrap();
         let item = Item::new("private-title", None);
+        let version;
         {
             let mut archive = lock(&library.archive);
             let mut workspace = lock(&library.workspace);
@@ -116,20 +118,7 @@ impl Fixture {
             let _ = archive
                 .create_item(channel.id(), &item, Some(&media), &[chat], &mut workspace)
                 .unwrap();
-            let now = Timestamp::now();
-            let speech = SpeechModel {
-                name: "test".into(),
-                version: 1,
-            };
-            let mut transcript =
-                GeneratedTranscript::new(item.id(), speech, media.version().id, now, now);
-            for &(start, end, text) in talk {
-                let span = TranscriptSpan::new(start, end, None);
-                transcript.segments.push(Segment::new(span, text));
-            }
-            let _ = archive
-                .save_generated_transcript(&transcript, &mut workspace)
-                .unwrap();
+            version = media.version().id;
         }
         let gpu = GpuOnly {
             own: 0,
@@ -154,13 +143,33 @@ impl Fixture {
             translator: open(dir.path(), purpose),
             library,
             item: item.id(),
+            version,
             server,
             events: Arc::default(),
             purpose,
             dir,
         };
+        f.transcribe(talk);
         f.launch();
         f
+    }
+
+    fn transcribe(&self, talk: &[(f64, f64, &str)]) {
+        let now = Timestamp::now();
+        let speech = SpeechModel {
+            name: "test".into(),
+            version: 1,
+        };
+        let mut transcript = GeneratedTranscript::new(self.item, speech, self.version, now, now);
+        for &(start, end, text) in talk {
+            let span = TranscriptSpan::new(start, end, None);
+            transcript.segments.push(Segment::new(span, text));
+        }
+        let mut archive = lock(&self.library.archive);
+        let mut workspace = lock(&self.library.workspace);
+        let _ = archive
+            .save_generated_transcript(&transcript, &mut workspace)
+            .unwrap();
     }
 
     /// The app starts again on the same data.
@@ -207,7 +216,7 @@ impl Fixture {
 
     /// Shows the captions at `at`.
     fn watch(&self, at: f64) {
-        self.translator.want_captions(Some(Captions {
+        self.translator.want_captions(Some(WantedCaptions {
             revision: self.captions()["revision"].as_str().unwrap().into(),
             at,
         }));
@@ -219,7 +228,7 @@ impl Fixture {
 
     /// Shows the chat lines `from..to`, the last of which was just said.
     fn read(&self, from: u32, to: u32) {
-        self.translator.want_chat(Some(Chat {
+        self.translator.want_chat(Some(WantedChat {
             item: self.item,
             index: self.index(),
             from,
@@ -314,7 +323,10 @@ impl Fixture {
 
 fn open(dir: &Path, purpose: &'static Purpose) -> Translator {
     let api = Arc::new(Api::load(dir.join("api")));
-    let local = Models::new(&dir.join("models"), purpose);
+    // Downloads fail, since nothing listens there.
+    let hub = Hub::local("http://127.0.0.1:9".into());
+    let probe = || -> Pc { panic!("the device list can hang") };
+    let local = Models::with(&dir.join("models"), purpose, hub, |_, _| Ok(()), probe);
     let mut translator = Translator::new(ModelChoice::with(purpose, local, api));
     translator.pause = Duration::from_millis(50);
     translator
@@ -402,7 +414,7 @@ fn a_thousand_lists_in_a_second_cost_only_the_last() {
         let start = Instant::now();
         for n in 0..1000 {
             let from = n % 150;
-            f.translator.want_chat(Some(Chat {
+            f.translator.want_chat(Some(WantedChat {
                 item: f.item,
                 index,
                 from,
@@ -602,6 +614,8 @@ fn a_manual_summary_ends_beside_constant_work_and_an_automatic_one_waits() {
         ("line-late", false),
         ("line-late-cpu", true),
         ("line-late-low", true),
+        // It fits, but nothing else does beside it.
+        ("line-late-tight", true),
     ] {
         let f = Fixture::new(scenario);
         f.run(|| {
@@ -609,6 +623,13 @@ fn a_manual_summary_ends_beside_constant_work_and_an_automatic_one_waits() {
             f.turns(&[199]);
             assert_eq!(f.translator.crowds(), crowded, "{scenario}");
             let library = &f.library;
+            {
+                let archive = lock(&library.archive);
+                let mut workspace = lock(&library.workspace);
+                workspace.summary_due(&archive, f.item, f.version).unwrap();
+            }
+            let automatic = jobs::next(library, f.translator.crowds(), || true);
+            assert_eq!(automatic.is_none(), crowded, "{scenario}");
             assert!(
                 lock(&library.workspace)
                     .request_summary(f.item, false)
@@ -681,6 +702,16 @@ fn lines_are_told_again_only_after_the_page_forgot_them() {
         f.read(0, 2);
         until("all of them", || f.turned().len() == 124);
     });
+}
+
+#[test]
+fn a_later_read_of_other_captions_hides_none() {
+    let f = Fixture::new("line");
+    f.watch(0.);
+    let wanted = lock(&f.translator.desk).captions.clone().unwrap().revision;
+    f.transcribe(&TALK[1..]);
+    assert_ne!(f.captions()["revision"], *wanted);
+    f.run(|| until("the sentences", || f.sentences().contains(&0)));
 }
 
 /// The numbered lines of a request to a service.
@@ -851,4 +882,82 @@ fn a_batch_that_nobody_wants_any_more_is_not_asked_for_line_by_line() {
         f.read(180, 200);
         until("the next request", || batches(&service).len() > 1);
     });
+}
+
+#[test]
+fn a_refused_batch_goes_line_by_line_and_a_replaced_list_is_followed() {
+    let f = Fixture::new("line");
+    let service = Service::chat(&["private-model"], |body| match lines(body).len() {
+        0 => said("좋아요"),
+        1 => said("1: 번역이에요"),
+        _ => {
+            pause(200);
+            refuses(400, "private-reason")
+        }
+    });
+    f.connect(&service, None);
+    f.run(|| {
+        f.read(180, 200);
+        until("the batch", || batches(&service) == [19]);
+        f.read(0, 5);
+        f.turns(&[0, 1, 2, 3, 4]);
+    });
+    assert!(batches(&service).contains(&1));
+}
+
+#[test]
+fn a_refusal_ends_the_request_beside_it() {
+    let f = Fixture::new("line");
+    let service = service(|call| {
+        if call == 0 {
+            pause(5000);
+        }
+        Some(refuses(401, "private-reason"))
+    });
+    f.connect(&service, None);
+    let start = Instant::now();
+    f.run(|| {
+        f.read(0, 45);
+        until("the stop", || f.state() == "stopped api key");
+    });
+    assert!(start.elapsed() < Duration::from_secs(4));
+}
+
+#[test]
+fn a_refused_search_for_the_host_s_name_saves_nothing() {
+    let talk = [(60., 63., "初めまして、空音です。")];
+    let f = Fixture::on("line", "small", &talk);
+    let calls = AtomicUsize::new(0);
+    let service = Service::chat(&["private-model"], move |_| {
+        // The connection check, then the name, which goes before the lines ahead.
+        match calls.fetch_add(1, Ordering::Relaxed) {
+            0 => said("좋아요"),
+            _ => refuses(400, "private-reason"),
+        }
+    });
+    f.connect(&service, None);
+    f.run(|| {
+        f.watch(0.);
+        until("the stop", || f.state().starts_with("stopped api"));
+    });
+    let key = lock(&f.translator.lexicon).as_ref().unwrap().key;
+    assert_eq!(lock(&f.library.workspace).host_names(key).unwrap(), None);
+}
+
+#[test]
+fn a_model_chosen_in_place_of_a_service_is_downloaded() {
+    let f = Fixture::new("line");
+    fs::remove_dir_all(f.dir.path().join("models/translation")).unwrap();
+    let mut f = f;
+    f.launch();
+    let service = service(|_| None);
+    f.connect(&service, None);
+    f.run(|| {
+        f.read(0, 1);
+        f.turns(&[0]);
+        f.translator.choice.choose_local("small").unwrap();
+        f.translator.follow();
+        until("the attempt", || f.state() == "stopped download");
+    });
+    assert_eq!(f.server.events(), "");
 }

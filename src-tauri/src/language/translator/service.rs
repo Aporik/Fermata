@@ -5,16 +5,14 @@ use std::time::{Duration, Instant};
 
 use fermata_core::import::Cancel;
 use fermata_core::language::Error;
-use fermata_core::translation::{Answer, Request, Writer};
+use fermata_core::translation::{API_LINES, Answer, Request, Writer};
 
+use super::plan::Work;
 use super::{Engine, TranslationState, TranslationStop as Stop, Translator};
 use crate::language::Result;
 use crate::language::api::Session;
-use crate::language::protocol::unanswered;
 use crate::media::{Library, lock};
 
-/// Lines of one request.
-const LINES: usize = 20;
 const IN_FLIGHT: usize = 2;
 const LONGEST_PAUSE: Duration = Duration::from_secs(60);
 /// A shorter pause passes without a word.
@@ -49,11 +47,13 @@ impl Translator {
             until: Instant::now(),
             stopped: None,
         });
+        // A stop ends the request beside it too.
+        let live = round.child();
         std::thread::scope(|scope| {
             for _ in 1..IN_FLIGHT {
-                scope.spawn(|| self.ask(library, engine, round, &service));
+                scope.spawn(|| self.ask(library, engine, &live, &service));
             }
-            self.ask(library, engine, round, &service);
+            self.ask(library, engine, &live, &service);
         });
         service
             .into_inner()
@@ -61,8 +61,10 @@ impl Translator {
             .and_then(|service| service.stopped)
     }
 
-    fn ask(&self, library: &Library, engine: &Engine, round: &Cancel, service: &Mutex<Service>) {
-        while self.goes_on(Some(engine), round) && lock(service).stopped.is_none() {
+    fn ask(&self, library: &Library, engine: &Engine, live: &Cancel, service: &Mutex<Service>) {
+        // Kept while it works, for its open connection.
+        let mut session = None;
+        while self.goes_on(Some(engine), live) {
             self.report(false);
             let seen = self.refresh(library, engine);
             let paused = lock(service).until > Instant::now();
@@ -71,27 +73,33 @@ impl Translator {
                 continue;
             }
             let start = Instant::now();
-            let session = (self.choice.api).open_for_lines(self.choice.purpose(), round);
-            // The connection of an answer has to be the one it is saved by.
-            if !self.goes_on(Some(engine), round) {
-                return;
-            }
-            let (result, retry_after) = match session {
-                Err(error) => (Err(error), None),
-                Ok(session) => {
-                    let Some(work) = self.take(engine, LINES) else {
+            let (result, retry_after) = match &mut session {
+                None => match self.choice.open_for_lines(live) {
+                    Ok(opened) => {
+                        // It has to be the connection that its answers are saved by, which the
+                        // next look at the round shows.
+                        session = Some(opened);
+                        continue;
+                    }
+                    Err(error) => (Err(error), None),
+                },
+                Some(session) => {
+                    let Some(work) = self.take(engine, API_LINES) else {
                         self.rest(Some(seen));
                         continue;
                     };
                     let mut writer = Lines {
                         translator: self,
+                        batch: matches!(&work, Work::Lines(jobs) if jobs.len() > 1),
                         session,
-                        first: true,
                     };
                     let result = self.perform(library, engine, &mut writer, work);
-                    (result, writer.session.retry_after)
+                    (result, session.retry_after)
                 }
             };
+            if result.is_err() {
+                session = None;
+            }
             match result {
                 Ok(()) => {
                     let mut service = lock(service);
@@ -101,7 +109,13 @@ impl Translator {
                 }
                 // The page went away in the middle of a batch.
                 Err(Error::Cancelled) => {}
-                Err(error) => self.failed(&mut lock(service), error, retry_after, start),
+                Err(error) => {
+                    let mut service = lock(service);
+                    self.failed(&mut service, error, retry_after, start);
+                    if service.stopped.is_some() {
+                        live.cancel();
+                    }
+                }
             }
         }
     }
@@ -141,23 +155,24 @@ impl Translator {
     }
 }
 
-/// The requests of one batch.
+/// The requests of one job.
 struct Lines<'a> {
     translator: &'a Translator,
-    session: Session,
-    first: bool,
+    session: &'a mut Session,
+    /// The next request holds more than one line.
+    batch: bool,
 }
 
 impl Writer for Lines<'_> {
     fn write(&mut self, request: &Request) -> Result<Answer> {
-        let first = std::mem::take(&mut self.first);
+        let batch = std::mem::take(&mut self.batch);
         // A rejected batch is asked for line by line, which nobody may want any more.
-        if !first && !self.translator.wanted() {
+        if !batch && !self.translator.wanted() {
             return Err(Error::Cancelled);
         }
         match self.session.write(request) {
             // The service may only refuse this many lines. A line alone shows whether it does.
-            Err(Error::InvalidInput) if first => Ok(unanswered()),
+            Err(Error::InvalidInput) if batch => Ok(Answer::unanswered()),
             result => result,
         }
     }

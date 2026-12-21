@@ -7,15 +7,17 @@
 //! ```
 //!
 //! `FERMATA_TRANSLATION_MODEL` names a model of the catalog, the small one by default. Set
-//! `FERMATA_TRANSLATION_DEVICE=cpu` to hide the GPU, `FERMATA_SUMMARY_MODEL` to a GGUF that writes
-//! without a rest beside it, and `FERMATA_TRANSLATION_API` to a server on this PC, never to a
-//! service while the copy holds a real broadcast. Give each run a fresh copy, since saved
+//! `FERMATA_SUMMARY_MODEL` to a GGUF that writes without a rest beside it, and
+//! `FERMATA_TRANSLATION_API` to a server on this PC, never to a service while the copy holds a
+//! real broadcast. A copy of the bundled tools without `ggml-vulkan.dll`, named by
+//! `FERMATA_TOOLS` in a debug build, hides the GPU. Give each run a fresh copy, since saved
 //! translations are not asked for again. It prints counts and times only, never text.
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread;
 
-use fermata_core::archive::Archive;
+use fermata_core::archive::{Archive, ItemId};
 use fermata_core::language::{Model as _, Request as Prompt};
 use fermata_core::music::On;
 use serde_json::{Value, json};
@@ -60,13 +62,6 @@ impl Watch {
                 choice.local.installed().map(|entry| entry.id),
                 Some(&*model)
             );
-        }
-        if std::env::var("FERMATA_TRANSLATION_DEVICE").as_deref() == Ok("cpu") {
-            // SAFETY: no other thread runs yet.
-            unsafe {
-                std::env::set_var("VK_DRIVER_FILES", "NUL");
-                std::env::set_var("VK_ICD_FILENAMES", "NUL");
-            }
         }
         let items: Vec<_> = lock(&library.archive)
             .catalog()
@@ -131,7 +126,7 @@ impl Watch {
 
     fn want(&self, from: u32, to: u32, at: i32) -> Instant {
         let start = Instant::now();
-        self.translator.want_chat(Some(Chat {
+        self.translator.want_chat(Some(WantedChat {
             item: self.item,
             index: self.index,
             from,
@@ -139,6 +134,11 @@ impl Watch {
             at,
         }));
         start
+    }
+
+    fn stopped(&self) -> bool {
+        let state = &lock(&self.translator.desk).state;
+        matches!(state, TranslationState::Stopped { .. })
     }
 
     /// Waits until nothing of the newest lists is left, or nothing on the screen. Returns when
@@ -219,14 +219,17 @@ fn report(what: &str, mut times: Vec<Duration>) {
 fn lines_seeks_and_playback() {
     let watch = Watch::open();
     println!("{} chat lines", watch.lines);
-    let captions = (watch.translator)
-        .captions(&watch.library, watch.item, On::Item, None, None)
-        .unwrap();
-    let captions = serde_json::to_value(captions).unwrap();
+    let read = || {
+        let captions = (watch.translator)
+            .captions(&watch.library, watch.item, On::Item, None, None)
+            .unwrap();
+        serde_json::to_value(captions).unwrap()
+    };
+    let captions = read();
     let revision = captions["revision"].as_str().unwrap().to_owned();
     let sentences = captions["sentences"].as_array().unwrap().clone();
     let caption = |at: f64| {
-        watch.translator.want_captions(Some(Captions {
+        watch.translator.want_captions(Some(WantedCaptions {
             revision: revision.clone(),
             at,
         }));
@@ -241,6 +244,7 @@ fn lines_seeks_and_playback() {
         while !watch.translator.waits()
             || lock(&watch.translator.desk).state != TranslationState::Ready
         {
+            assert!(!watch.stopped());
             pause(2);
         }
         println!("loaded after {} ms", start.elapsed().as_millis());
@@ -274,7 +278,12 @@ fn lines_seeks_and_playback() {
         let busiest = (0..watch.lines - 1).max_by_key(|&line| position(time(line) + 60_000) - line);
         let from = f64::from(time(busiest.unwrap())) / 1000.;
         let start = Instant::now();
-        let mut korean = std::collections::HashSet::new();
+        // The seeks can have brought some already.
+        let mut korean: HashSet<u64> = (0..)
+            .zip(read()["sentences"].as_array().unwrap())
+            .filter(|(_, sentence)| !sentence["korean"].is_null())
+            .map(|(index, _)| index)
+            .collect();
         let mut in_time = (0, 0);
         let mut next = 0;
         while start.elapsed() < Duration::from_secs(75) {
@@ -333,12 +342,7 @@ fn kill() {
 #[ignore = "needs a disposable Archive copy and the local models"]
 fn a_killed_server_comes_back_on_the_cpu_and_then_stops() {
     let watch = Watch::open();
-    let stopped = || {
-        matches!(
-            lock(&watch.translator.desk).state,
-            TranslationState::Stopped { .. }
-        )
-    };
+    let stopped = || watch.stopped();
     watch.run(|| {
         watch.want(0, 200, i32::MAX / 2);
         while !watch.translator.on_screen() || watch.translator.crowds() {

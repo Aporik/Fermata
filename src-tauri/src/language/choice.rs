@@ -92,14 +92,15 @@ impl ModelChoice {
         self.local.request();
     }
 
-    pub(super) fn purpose(&self) -> &'static Purpose {
-        self.purpose
+    /// Translates through the service, which has to be the choice.
+    pub(super) fn open_for_lines(&self, cancel: &Cancel) -> std::result::Result<Session, Error> {
+        self.api.open_for_lines(self.purpose, cancel)
     }
 
     /// The address, the model's name and the revision of the connection in use, if one is.
     pub(super) fn connection(&self) -> Option<(String, String, u64)> {
         let api = self.api.view(self.purpose).filter(|api| api.chosen)?;
-        Some((api.address, api.model?, self.api.revision()))
+        Some((api.address, api.model?, api.revision))
     }
 
     pub(super) fn through_api(&self) -> bool {

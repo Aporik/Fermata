@@ -107,7 +107,7 @@ impl Models {
         Self::with(models, purpose, Hub::public(), check_space, probe)
     }
 
-    fn with(
+    pub(super) fn with(
         models: &Path,
         purpose: &'static Purpose,
         hub: Hub,
@@ -218,6 +218,11 @@ impl Models {
             self.request();
         }
         Ok(())
+    }
+
+    /// The model to use once it is installed.
+    pub(crate) fn wanted(&self) -> &'static Entry {
+        self.shared.wanted()
     }
 
     /// Can take as long as the device list on the first call.
@@ -340,7 +345,7 @@ impl Shared {
 
     fn wanted(&self) -> &'static Entry {
         let choice = lock(&self.state).choice;
-        choice.unwrap_or_else(|| {
+        choice.or(self.purpose.everywhere()).unwrap_or_else(|| {
             let pc = self.pc();
             let installed = lock(&self.state).installed;
             match pc.gpu {

@@ -18,12 +18,10 @@ use tauri::State;
 use tauri::ipc::Channel;
 
 use super::plan::{CaptionTrack, known, text};
-use super::{Captions, Chat, TranslationState, Translator};
+use super::{TRACKS, TranslationState, Translator};
+use crate::chat::MOST_LINES;
 use crate::media::{Library, Opened, blocking, lock};
 use crate::speech::transcript::caption_track;
-
-/// The most lines one read of the chat answers for, as in `item_chat_lines`.
-const MOST_LINES: u32 = 1000;
 
 #[derive(Clone, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -80,23 +78,23 @@ pub struct CaptionSentence {
 }
 
 /// The captions on the screen and those that come next.
-#[derive(Deserialize, Type)]
+#[derive(Clone, Deserialize, Type)]
 pub struct WantedCaptions {
-    revision: String,
+    pub(super) revision: String,
     /// Seconds of the clock that the captions were read for.
-    at: f64,
+    pub(super) at: f64,
 }
 
 /// The chat lines on the screen, `from` up to but not including `to`, and those after `at`.
-#[derive(Deserialize, Type)]
+#[derive(Clone, Deserialize, Type)]
 pub struct WantedChat {
-    item: ItemId,
+    pub(super) item: ItemId,
     /// The index that the lines were read from, as `item_chat_lines` names it.
-    index: u32,
-    from: u32,
-    to: u32,
+    pub(super) index: u32,
+    pub(super) from: u32,
+    pub(super) to: u32,
     /// Milliseconds on the broadcast clock.
-    at: i32,
+    pub(super) at: i32,
 }
 
 impl Translator {
@@ -110,7 +108,12 @@ impl Translator {
     ) -> Result<TranslatedCaptions, String> {
         let track = caption_track(library, item, on, length, alone)?;
         let track = Arc::new(CaptionTrack::new(item, track));
-        lock(&self.desk).track = Some(track.clone());
+        {
+            let tracks = &mut lock(&self.desk).tracks;
+            tracks.retain(|kept| kept.revision != track.revision);
+            tracks.push_front(track.clone());
+            tracks.truncate(TRACKS);
+        }
         let mut korean = vec![None; track.sentences.len()];
         if let Some(engine) = self.engine() {
             let glossary = self.glossary(library, &engine, item, Some(&track));
@@ -150,7 +153,9 @@ impl Translator {
         };
         let to = to.clamp(from, from.saturating_add(MOST_LINES));
         let messages = (kept.index.read(from as usize..to as usize)).map_err(|e| e.to_string())?;
-        let track = lock(&self.desk).track.clone();
+        let track = (lock(&self.desk).tracks.iter())
+            .find(|track| track.item == item)
+            .cloned();
         let glossary: Glossary = self.glossary(library, &engine, item, track.as_deref());
         let messages = (messages.into_iter())
             .filter_map(|message| {
@@ -218,10 +223,7 @@ pub async fn translated_chat(
 #[tauri::command]
 #[specta::specta]
 pub fn want_captions(wanted: Option<WantedCaptions>, translator: State<'_, Arc<Translator>>) {
-    translator.want_captions(wanted.map(|wanted| Captions {
-        revision: wanted.revision,
-        at: wanted.at,
-    }));
+    translator.want_captions(wanted);
 }
 
 /// Replaces the chat to translate. Null when no Korean chat shows. Downloads the chosen model if
@@ -229,13 +231,7 @@ pub fn want_captions(wanted: Option<WantedCaptions>, translator: State<'_, Arc<T
 #[tauri::command]
 #[specta::specta]
 pub fn want_chat(wanted: Option<WantedChat>, translator: State<'_, Arc<Translator>>) {
-    translator.want_chat(wanted.map(|wanted| Chat {
-        item: wanted.item,
-        index: wanted.index,
-        from: wanted.from,
-        to: wanted.to,
-        at: wanted.at,
-    }));
+    translator.want_chat(wanted);
 }
 
 /// Downloads the chosen model if it is missing, for a Korean mode that is on at launch.
@@ -250,7 +246,7 @@ pub fn prepare_translation(translator: State<'_, Arc<Translator>>) {
 #[specta::specta]
 pub async fn retry_translation(translator: State<'_, Arc<Translator>>) -> Result<(), String> {
     let translator = translator.inner().clone();
-    // Reads the PC's devices when the model is missing.
+    // Can touch the disk.
     (tauri::async_runtime::spawn_blocking(move || translator.retry()).await)
         .map_err(|error| error.to_string())?
         .map_err(|error| error.to_string())

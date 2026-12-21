@@ -23,7 +23,7 @@ pub use source::{Glossary, Message, Source};
 /// Part of every [`Key`]. Bump it after any change to what this module asks or accepts.
 const PROMPT_VERSION: u32 = 1;
 /// The most lines one request to an API holds.
-const API_LINES: usize = 20;
+pub const API_LINES: usize = 20;
 
 /// Who said the line, which sets the Korean's tone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -63,6 +63,16 @@ pub struct Answer {
     pub text: String,
     /// The answer ended at the output limit.
     pub cut: bool,
+}
+
+impl Answer {
+    /// An answer that no check accepts, for a line that the model refuses.
+    pub fn unanswered() -> Self {
+        Self {
+            text: String::new(),
+            cut: true,
+        }
+    }
 }
 
 /// A loaded or connected translator. An error, unlike a rejected answer, says nothing about the

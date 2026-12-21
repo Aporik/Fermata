@@ -17,7 +17,7 @@ use ureq::http::Response;
 use super::address::Address;
 use super::dialect::{Dialect, Format};
 use crate::asset;
-use crate::language::{Result, child, protocol};
+use crate::language::{Result, child};
 
 const CONNECT: Duration = Duration::from_secs(10);
 /// The longest pause between tries that a run waits out.
@@ -407,7 +407,7 @@ impl translation::Writer for Session {
         };
         match self.client.ask(&self.model, &self.dialect, &request) {
             // The service would not write this text, whatever else it does.
-            Err(refusal) if refusal.error == Error::Rejected => Ok(protocol::unanswered()),
+            Err(refusal) if refusal.error == Error::Rejected => Ok(Answer::unanswered()),
             Err(refusal) => {
                 self.retry_after = refusal.retry_after;
                 Err(refusal.error)
@@ -435,6 +435,10 @@ pub(super) fn learn(client: &mut Client, model: &str, probe: &(String, Value)) -
             .all(|name| name.as_str().is_some_and(|name| value.get(name).is_some()))
     };
     let mut dialect = Dialect::default();
+    if schema.is_null() {
+        // Nothing to simplify, so a refusal is not asked again in the same words.
+        dialect.format = Format::Prompt;
+    }
     loop {
         match client.ask(model, &dialect, &request).and_then(whole) {
             Ok(_) if schema.is_null() => return Ok(dialect),

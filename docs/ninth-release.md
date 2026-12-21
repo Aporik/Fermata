@@ -137,6 +137,20 @@ So this model gives the gist of chat well and of talk fairly. It is no substitut
 
 7B keeps up with the busiest minute even beside a summary, where all VRAM in use was 10.0 GB. It cannot on the CPU. Its prompt uses other special tokens than 1.8B's, and one line ran on to the output limit.
 
+**Through the translator.** P63 timed its lists on a 20,604-line chat with [this harness](../src-tauri/src/language/translator/harness.rs) and a release build: 98 lines one by one, 21 screens of 20 lines and 12 screens' cues after a seek, then 75 seconds of playback from the busiest minute on. The summary model beside it wrote without a rest, which the app never lets it do.
+
+| p95 | Visible line | 20 lines after a seek | Cues after a seek |
+| --- | --- | --- | --- |
+| Target on the GPU / CPU | 300 / 1,000 ms | 1,500 ms / none | none |
+| 1.8B on Vulkan | 86 ms | 849 ms | 349 ms |
+| 1.8B on Vulkan beside E4B | 152 ms | 1,512 ms | 680 ms |
+| 1.8B on the CPU, two runs | 1,072 and 1,116 ms | 8,349 and 8,467 ms | 4,308 and 4,405 ms |
+| 7B on Vulkan | 267 ms | 2,431 ms | 1,139 ms |
+| 7B on Vulkan beside E4B | 403 ms | 3,601 ms | 1,778 ms |
+| E4B behind a loopback API, without reasoning | 151 ms | 2,988 ms | 1,722 ms |
+
+All 8 or 9 cues that started after the first 30 seconds were in Korean in every run. So few cues cannot prove 99%, which R9 acceptance measures. The CPU misses its target for a visible line by 7 to 12%, on long lines. A service whose model reasons first took 1.2 to 3.2 seconds for a median line.
+
 ## P62 · Models from Hugging Face
 
 Waits for nothing. Owns `src-tauri/src/language/package.rs` and its successor, `src-tauri/src/asset/`, `src-tauri/src/main.rs`, `src-tauri/src/ipc/`, `src/desktop/`, `src/settings/`, `tools/summary/` and `crates/fermata-core/src/diagnostics.rs`. Review with `thermos`.

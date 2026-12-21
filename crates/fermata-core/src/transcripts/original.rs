@@ -87,20 +87,10 @@ fn spoken(item: &Item, read: &impl Fn(&Attachment) -> Option<Vec<u8>>) -> String
         .unwrap_or_else(|| "ja".into())
 }
 
-#[cfg(test)]
+/// The original captions, with the cuts and skipped songs between them.
+///
 /// Read only as far as the first track with visible text on the playing clock.
 /// A generated record, even one hidden in full, rules out automatic captions.
-pub fn resolve(
-    item: &Item,
-    transcript: &Transcript,
-    bar: &Bar,
-    alone: Option<VersionId>,
-    read: impl Fn(&Attachment) -> Option<Vec<u8>>,
-) -> Vec<CaptionCue> {
-    track(item, transcript, bar, alone, read).cues
-}
-
-/// [`resolve`] with the cuts and skipped songs between its cues.
 pub fn track(
     item: &Item,
     transcript: &Transcript,

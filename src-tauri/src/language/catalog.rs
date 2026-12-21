@@ -170,6 +170,17 @@ impl Purpose {
         self.models.iter().find(|entry| entry.id == id)
     }
 
+    /// The recommended model where no PC changes it, which spares the device list.
+    pub(crate) fn everywhere(&self) -> Option<&'static Entry> {
+        let depends = |entry: &Entry| matches!(entry.recommend, Recommend::From { .. });
+        if self.models.iter().any(depends) {
+            return None;
+        }
+        self.models
+            .iter()
+            .find(|entry| matches!(entry.recommend, Recommend::Always))
+    }
+
     /// The most demanding model that suits `pc`.
     pub(crate) fn recommended(&self, pc: &Pc) -> &'static Entry {
         let suits = |entry: &&Entry| match entry.recommend {

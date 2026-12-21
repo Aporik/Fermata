@@ -16,11 +16,11 @@ mod service;
 #[cfg(test)]
 mod tests;
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use fermata_core::archive::ItemId;
 use fermata_core::diagnostics::{Event, Translation, TranslationCounts};
 use fermata_core::import::Cancel;
 use fermata_core::language::Error;
@@ -35,12 +35,14 @@ use super::catalog::Entry;
 use super::choice::ModelChoice;
 use super::{Result, Runtime};
 use crate::media::{Library, lock};
-use commands::TranslationEvent;
+use commands::{TranslationEvent, WantedCaptions, WantedChat};
 use lexicon::Lexicon;
 use plan::{CaptionTrack, Job, Plan, Work};
 
 /// How long a loop sleeps before it looks at the quit token again.
 const TICK: Duration = Duration::from_millis(200);
+/// The most caption lists kept for a page that names one.
+const TRACKS: usize = 4;
 const HOUR: Duration = Duration::from_secs(3600);
 
 /// What the page tells a person whose Korean does not arrive.
@@ -99,30 +101,12 @@ impl PartialEq for Engine {
     }
 }
 
-/// The captions that the page wants around `at`, in seconds of the clock it plays.
-#[derive(Clone)]
-struct Captions {
-    revision: String,
-    at: f64,
-}
-
-/// The lines `from` up to but not including `to` that the page shows, and those after `at`, in
-/// milliseconds of the broadcast.
-#[derive(Clone)]
-struct Chat {
-    item: ItemId,
-    index: u32,
-    from: u32,
-    to: u32,
-    at: i32,
-}
-
 /// What the page and the thread tell each other. Never held during a read or a request.
 struct Desk {
-    captions: Option<Captions>,
-    chat: Option<Chat>,
-    /// The captions that the page read last.
-    track: Option<Arc<CaptionTrack>>,
+    captions: Option<WantedCaptions>,
+    chat: Option<WantedChat>,
+    /// The captions that the page read last. Two reads can end in either order.
+    tracks: VecDeque<Arc<CaptionTrack>>,
     /// Counts the changes of the lists.
     version: u64,
     /// Counts what makes the page forget what it was told.
@@ -162,7 +146,7 @@ impl Translator {
             desk: Mutex::new(Desk {
                 captions: None,
                 chat: None,
-                track: None,
+                tracks: VecDeque::new(),
                 version: 0,
                 epoch: 0,
                 asked: false,
@@ -207,12 +191,12 @@ impl Translator {
     }
 
     /// `None` when the page shows no Korean captions.
-    fn want_captions(&self, wanted: Option<Captions>) {
+    fn want_captions(&self, wanted: Option<WantedCaptions>) {
         self.want(wanted.is_some(), |desk| desk.captions = wanted);
     }
 
     /// `None` when the page shows no Korean chat.
-    fn want_chat(&self, wanted: Option<Chat>) {
+    fn want_chat(&self, wanted: Option<WantedChat>) {
         self.want(wanted.is_some(), |desk| desk.chat = wanted);
     }
 
@@ -254,6 +238,10 @@ impl Translator {
 
     /// Ends a load or a request at once whose model is no longer the chosen one.
     pub(super) fn follow(&self) {
+        // Downloads a model that was chosen in place of a service.
+        if lock(&self.desk).asked {
+            self.choice.request();
+        }
         let engine = self.engine();
         let mut desk = lock(&self.desk);
         if desk.engine != engine {
@@ -334,7 +322,7 @@ impl Translator {
                 } else {
                     TranslationState::Model {
                         percent: download.percent,
-                        size: self.choice.local.overview().wanted.pin.size,
+                        size: self.choice.local.wanted().pin.size,
                     }
                 });
             }

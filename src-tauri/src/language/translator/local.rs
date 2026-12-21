@@ -89,11 +89,8 @@ impl Translator {
             if loaded.take().is_some() {
                 self.unloaded();
             }
-            let hopeless = matches!(
-                error,
-                Error::WrongVersion | Error::Unavailable | Error::InvalidInput | Error::Protocol
-            );
-            if hopeless || failed.is_some() || entry.gpu_only.is_some() {
+            let passes = matches!(error, Error::Backend | Error::Timeout);
+            if !passes || failed.is_some() || entry.gpu_only.is_some() {
                 return Some(Stop::Start);
             }
             failed = Some(error);
@@ -118,9 +115,12 @@ impl Translator {
         round: &'a Cancel,
     ) -> std::result::Result<Session<'a>, Refused> {
         let start = Instant::now();
-        let mut device = Device::Cpu;
-        let mut fallback = failed;
-        let result = self.try_load(entry, &mut device, &mut fallback, opened, round);
+        // The one it tries last.
+        let mut device = match failed {
+            None => Device::Vulkan,
+            Some(_) => Device::Cpu,
+        };
+        let result = self.try_load(entry, &mut device, opened, round);
         let outcome = match &result {
             Err(Refused::Failed(error)) => RuntimeOutcome::of::<()>(&Err(*error)),
             Err(Refused::Stop(_)) => RuntimeOutcome::of::<()>(&Err(Error::Unavailable)),
@@ -129,7 +129,7 @@ impl Translator {
         crate::diagnostics::emit(Event::Translation(Translation::Load {
             model: entry.id.into(),
             device,
-            fallback,
+            fallback: failed,
             load_ms: start.elapsed().as_millis() as u64,
             outcome,
         }));
@@ -140,7 +140,6 @@ impl Translator {
         &self,
         entry: &'static Entry,
         device: &mut Device,
-        fallback: &mut Option<Error>,
         opened: &mut Option<Opened>,
         round: &'a Cancel,
     ) -> std::result::Result<Session<'a>, Refused> {
@@ -149,14 +148,17 @@ impl Translator {
             // A damaged file is on its way again, so the next round shows its download.
             *opened = (self.choice.local.open(round)).map_err(|_| Error::Backend)?;
         }
-        let model = &opened.as_ref().ok_or(Error::Cancelled)?.gguf;
+        // Another model can arrive between the plan and the open. The next round is for it.
+        let model = &(opened.as_ref())
+            .filter(|opened| opened.id == entry.id)
+            .ok_or(Error::Cancelled)?
+            .gguf;
         let start = |device| runtime.load(model, CONTEXT_TOKENS, round, device);
-        if fallback.is_none() {
+        if *device == Device::Vulkan {
             let _turn = turn(round)?;
             let least = (entry.gpu_only.as_ref()).map_or(LEAST_FREE, |needs| needs.free);
             match runtime.vulkan(round) {
                 Ok(Some(card)) if card.free >= least => {
-                    *device = Device::Vulkan;
                     let session = start(Device::Vulkan)?;
                     let left = card.free.saturating_sub(entry.memory);
                     self.crowds.store(left < LEAST_FREE, Ordering::Relaxed);
@@ -173,6 +175,7 @@ impl Translator {
                 Err(error) => return Err(error.into()),
             }
         }
+        *device = Device::Cpu;
         start(Device::Cpu).map_err(Refused::from)
     }
 }

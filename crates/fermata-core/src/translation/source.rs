@@ -281,7 +281,10 @@ impl Message {
     }
 
     /// The message with the Korean of each source, or `None` while one is missing or rejected.
-    pub fn korean(&self, answer: impl Fn(&Source) -> Option<String>) -> Option<Vec<ChatRun>> {
+    pub fn korean(
+        &self,
+        mut answer: impl FnMut(&Source) -> Option<String>,
+    ) -> Option<Vec<ChatRun>> {
         let mut runs: Vec<ChatRun> = Vec::new();
         for part in &self.parts {
             let next = match part {

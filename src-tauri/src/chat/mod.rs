@@ -22,7 +22,7 @@ use crate::media::{Library, Opened, blocking, lock};
 /// Indexes kept for the items played last, so going back to one opens at once.
 const KEPT: usize = 2;
 /// Most lines one window reads.
-const MOST_LINES: u32 = 1_000;
+pub(crate) const MOST_LINES: u32 = 1_000;
 
 static INDEXES: Mutex<Vec<Arc<Kept>>> = Mutex::new(Vec::new());
 /// Held while a file is indexed, so requests that miss the kept indexes together scan once.

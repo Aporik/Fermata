@@ -4,9 +4,19 @@ use crate::archive::{
     VersionId,
 };
 use crate::music::tracks::{Bar, Piece};
-use crate::transcripts::original::{CaptionCue, Track, resolve, track};
+use crate::transcripts::original::{CaptionCue, Track, track};
 use serde_json::json;
 use uuid::Uuid;
+
+fn resolve(
+    item: &Item,
+    transcript: &Transcript,
+    bar: &Bar,
+    alone: Option<VersionId>,
+    read: impl Fn(&Attachment) -> Option<Vec<u8>>,
+) -> Vec<CaptionCue> {
+    track(item, transcript, bar, alone, read).cues
+}
 
 fn video() -> (Item, VersionId, VersionId) {
     let first = Uuid::new_v4().to_string();

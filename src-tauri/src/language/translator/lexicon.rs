@@ -23,7 +23,7 @@ pub(super) struct Lexicon {
     names: Vec<Name>,
     glossary: Glossary,
     /// Names the search for the host's names.
-    key: Key,
+    pub(super) key: Key,
     /// A search that has not ended and is not in a request.
     host: Option<Host>,
 }
