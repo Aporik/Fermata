@@ -1,14 +1,17 @@
 /**
- * Lets a middle click scroll over links too. The browser opens a new window there instead, and
- * most cards and rows are links. It checks for a link after the listeners ran, so the link gives up
- * its address until the click is handled.
+ * Lets a middle click scroll over links too, which most cards and rows are. The browser would open
+ * a link in a new window instead of scrolling. It checks for a link after the listeners ran, so the
+ * link gives up its address until the press is handled.
  */
 export function scrollOverLinks() {
+  const pressed = (event: MouseEvent) =>
+    event.button === 1 && event.target instanceof Element
+      ? event.target.closest("a[href]")
+      : undefined;
   document.addEventListener(
     "mousedown",
     (event) => {
-      if (event.button !== 1 || !(event.target instanceof Element)) return;
-      const link = event.target.closest("a[href]");
+      const link = pressed(event);
       const href = link?.getAttribute("href");
       if (!link || !href) return;
       link.removeAttribute("href");
@@ -18,4 +21,8 @@ export function scrollOverLinks() {
     },
     { capture: true },
   );
+  // Where nothing scrolls, the press still ends in a click on the link.
+  document.addEventListener("auxclick", (event) => {
+    if (pressed(event)) event.preventDefault();
+  });
 }
