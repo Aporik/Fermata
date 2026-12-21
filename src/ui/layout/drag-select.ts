@@ -9,6 +9,8 @@ export interface Selecting {
   /** `undefined` outside selection mode. */
   chosen: () => ReadonlySet<string> | undefined;
   onChange: (chosen: ReadonlySet<string>) => void;
+  /** Whether holding a card starts selection mode. It does by default. */
+  holds?: () => boolean;
   keyOf: (card: Element) => string | undefined;
   /** The keys from one card to the other, in either order. None once either left the list. */
   between: (from: string, to: string) => string[];
@@ -101,6 +103,7 @@ export function dragSelect(list: HTMLElement, scroller: HTMLElement, selecting: 
       start(key, !chosen.has(key), chosen, event);
       return;
     }
+    if (selecting.holds?.() === false) return;
     card.dataset.held = "";
     const timer = window.setTimeout(() => {
       release();

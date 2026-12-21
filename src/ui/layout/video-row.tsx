@@ -1,6 +1,7 @@
 import type { JSX } from "@solidjs/web";
-import { For, Show } from "solid-js";
+import { For, Match, Show, Switch } from "solid-js";
 import { IconButton } from "../components/button";
+import { Icon } from "../components/icon";
 import { ContextMenu, Menu } from "../components/menu";
 import type { Status } from "../components/status";
 import { Thumbnail } from "../components/thumbnail";
@@ -31,17 +32,27 @@ export function VideoRow(props: {
   menuLabel?: string;
   current?: boolean;
   dim?: boolean;
+  /**
+   * Set while the list selects. A click then selects the row instead of opening it, or does nothing
+   * without `onToggle`.
+   */
+  selection?: { selected: boolean; onToggle?: () => void };
 }) {
   return (
     <ContextMenu
-      disabled={!props.menu}
+      disabled={!props.menu || props.selection !== undefined}
       menu={props.menu?.()}
       render={(trigger, content) => (
         <li
           {...trigger}
           class={styles.row}
           data-size={props.size}
-          data-interactive={props.href || props.onOpen ? "" : undefined}
+          data-interactive={
+            (props.selection ? props.selection.onToggle : props.href || props.onOpen)
+              ? ""
+              : undefined
+          }
+          data-selected={props.selection?.selected ? "" : undefined}
           data-current={props.current ? "" : undefined}
           aria-current={props.current ? "true" : undefined}
         >
@@ -54,37 +65,60 @@ export function VideoRow(props: {
               badge={props.badge}
               watched={props.watched}
             />
+            <Show when={props.selection?.onToggle}>
+              <span class={styles.mark}>
+                <Show when={props.selection?.selected}>
+                  <Icon name="check" />
+                </Show>
+              </span>
+            </Show>
           </div>
           <div class={[styles.text, { [styles.dim]: props.dim }]}>
             <h2 class={styles.title}>
-              <Show
-                when={props.href}
-                fallback={
-                  <Show when={props.onOpen} fallback={props.title}>
-                    {(open) => (
-                      <button type="button" onClick={() => open()()}>
-                        {props.title}
-                      </button>
-                    )}
-                  </Show>
-                }
-              >
-                {(href) => (
-                  <a
-                    href={href()}
-                    draggable="false"
-                    onClick={(event) => {
-                      if (followsHere(event)) props.onFollow?.();
-                    }}
-                  >
-                    {props.title}
-                  </a>
-                )}
-              </Show>
+              <Switch fallback={props.title}>
+                <Match when={props.selection}>
+                  {(selection) => (
+                    <Show when={selection().onToggle} fallback={props.title}>
+                      {(toggle) => (
+                        <button
+                          type="button"
+                          role="checkbox"
+                          aria-checked={selection().selected ? "true" : "false"}
+                          data-card=""
+                          onClick={() => toggle()()}
+                        >
+                          {props.title}
+                        </button>
+                      )}
+                    </Show>
+                  )}
+                </Match>
+                <Match when={props.href}>
+                  {(href) => (
+                    <a
+                      data-card=""
+                      href={href()}
+                      draggable="false"
+                      onClick={(event) => {
+                        if (followsHere(event)) props.onFollow?.();
+                      }}
+                    >
+                      {props.title}
+                    </a>
+                  )}
+                </Match>
+                <Match when={props.onOpen}>
+                  {(open) => (
+                    <button type="button" onClick={() => open()()}>
+                      {props.title}
+                    </button>
+                  )}
+                </Match>
+              </Switch>
             </h2>
             <div class={styles.meta}>{props.meta}</div>
           </div>
-          <Show when={props.menu}>
+          <Show when={props.selection ? undefined : props.menu}>
             {(menu) => (
               <div class={styles.menu}>
                 <Menu

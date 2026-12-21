@@ -21,7 +21,7 @@ export function ListBar(props: {
   onChoose: (chosen: Chosen) => void;
   /** What to do with the chosen ones. Each action calls `end` once it is done. */
   actions: (end: () => void) => JSX.Element;
-  children: JSX.Element;
+  children?: JSX.Element;
 }) {
   let end: HTMLDivElement | undefined;
   /** The pressed button goes away, so its successor takes the focus. */

@@ -1,13 +1,9 @@
 import { createMemo, createSignal, Match, Show, Switch } from "solid-js";
-import type { ChannelDetail, ChannelItemView, ItemId, QualityDto, Tab } from "../desktop/bindings";
+import type { ChannelDetail, ChannelItemView, ItemId, Tab } from "../desktop/bindings";
 import type { Downloads } from "../downloads/downloads";
-import { QualityItems } from "../downloads/save-menu";
-import { itemStep } from "../downloads/step";
 import { isOpen } from "../live/describe";
 import type { Live } from "../live/live";
-import { SaveToCollection } from "../organize/new-collection";
 import { fold } from "../organize/fold";
-import { useOrganizer } from "../organize/organizer";
 import { TagMenu } from "../organize/tag-menu";
 import { builtInTags, distinct } from "../organize/tags";
 import { channelContext } from "../player/playlist/entries";
@@ -18,6 +14,8 @@ import { Menu, MenuCheckbox, MenuGroup, MenuRadio } from "../ui/components/menu"
 import { BAR_COVERS, ListArea, ListBar } from "../ui/layout/list-bar";
 import { VideoGridSkeleton } from "../ui/layout/video-grid";
 import { VirtualGrid } from "../ui/layout/virtual-grid";
+import { SelectionActions } from "../videos/selection-actions";
+import { channelVideo } from "../videos/video-actions";
 import styles from "./channel-items.module.css";
 import { ItemCard } from "./item-card";
 import { keepView, keptView, type ListView, type Sort } from "./list-view";
@@ -152,9 +150,9 @@ export function ChannelItems(props: {
               onChoose={setChosen}
               actions={(end) => (
                 <SelectionActions
-                  items={shown().filter((item) => chosen()?.has(item.id))}
-                  downloads={props.downloads}
-                  live={props.live}
+                  videos={shown()
+                    .filter((item) => chosen()?.has(item.id))
+                    .map(channelVideo)}
                   onDone={end}
                 />
               )}
@@ -254,61 +252,3 @@ const nothing: Record<Tab, string> = {
   live: "라이브가 없어요",
   shorts: "Shorts가 없어요",
 };
-
-/** What selection mode does with `items`. */
-function SelectionActions(props: {
-  items: ChannelItemView[];
-  downloads: Downloads;
-  live: Live;
-  onDone: () => void;
-}) {
-  const organizer = useOrganizer();
-  /** The ones that a save would fetch: on YouTube, not saved, over, and without a job under way. */
-  const unsaved = createMemo(() =>
-    props.items.filter((item) => {
-      if (item.source?.provider !== "youtube" || item.hasMedia || item.airing) return false;
-      const step = itemStep(props.downloads, props.live, item.id);
-      return !step || step.status === "failed";
-    }),
-  );
-  function save(quality: QualityDto) {
-    for (const item of unsaved()) props.downloads.save(item.id, quality);
-    props.onDone();
-  }
-  return (
-    <>
-      <Menu
-        align="end"
-        trigger={(trigger) => (
-          <IconButton
-            {...trigger}
-            icon="download"
-            label="다운로드"
-            size="sm"
-            disabled={!unsaved().length}
-          />
-        )}
-      >
-        <QualityItems onSave={save} />
-      </Menu>
-      <Show when={organizer}>
-        {(organizer) => (
-          <SaveToCollection
-            organizer={organizer()}
-            items={props.items.map((item) => item.id)}
-            onSaved={props.onDone}
-            trigger={(trigger) => (
-              <IconButton
-                {...trigger}
-                icon="playlistAdd"
-                label="재생목록에 저장"
-                size="sm"
-                disabled={!props.items.length}
-              />
-            )}
-          />
-        )}
-      </Show>
-    </>
-  );
-}

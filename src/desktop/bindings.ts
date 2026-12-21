@@ -303,11 +303,8 @@ export const commands = {
 	listCollections: () => __TAURI_INVOKE<CollectionDto[]>("list_collections"),
 	/**  Saves a new collection. Each item may appear once. */
 	createCollection: (name: string, items: ItemId[]) => __TAURI_INVOKE<CollectionDto>("create_collection", { name, items }),
-	/**
-	 *  Replaces a collection's name, its items in order, and when each was added. Each item may appear
-	 *  once, and one whose time is unknown has none.
-	 */
-	updateCollection: (collection: CollectionId, name: string, items: ItemId[], added: Added) => __TAURI_INVOKE<CollectionDto>("update_collection", { collection, name, items, added }),
+	/**  Replaces the name, items and times of the collection with the same ID. Each item may appear once. */
+	updateCollection: (collection: CollectionDto) => __TAURI_INVOKE<CollectionDto>("update_collection", { collection }),
 	/**  Deletes a collection, as the person asks. Its items stay. */
 	deleteCollection: (collection: CollectionId) => __TAURI_INVOKE<null>("delete_collection", { collection }),
 	listChannels: () => __TAURI_INVOKE<ChannelSummary[]>("list_channels"),
@@ -483,12 +480,6 @@ export type AccountSourceDto =
 export type AccountStatusDto = "signedOut" | "expired" | "signedIn" | "unknown";
 
 export type ActionDto = { kind: "save"; quality: QualityDto } | { kind: "skip" };
-
-/**
- *  When the person added each item of a collection, in UTC. Lacks the items that an earlier build
- *  added.
- */
-export type Added = { [key in ItemId]: string };
 
 export type Airing = "live" | "upcoming";
 
@@ -978,7 +969,8 @@ export type CollectionDto = {
 	name: string,
 	/**  In the person's order. May name an item the Archive no longer holds. */
 	items: ItemId[],
-	added: Added,
+	/**  When the person added each item, in UTC. Lacks the items that an earlier build added. */
+	added: { [key in ItemId]: string },
 };
 
 export type CollectionId = string;
