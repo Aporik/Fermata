@@ -6,7 +6,7 @@ import { Icon, type IconName } from "../ui/components/icon";
 import { Popover, PopoverRadio } from "../ui/components/popover";
 import type { CaptionMode } from "../desktop/bindings";
 import { captionTrack, type Captions } from "./transcripts/captions";
-import { TranslationStatus, troubleOf } from "./translation/status";
+import { ModePopover } from "./translation/mode-popover";
 import { isKorean, TranslationContext } from "./translation/translation";
 import { Slider } from "../ui/components/slider";
 import type { Tone } from "../ui/components/status";
@@ -714,41 +714,17 @@ const captionModes: { value: CaptionMode; label: string }[] = [
 
 function CaptionButton(props: { anchor?: Element }) {
   const translation = useContext(TranslationContext);
-  const [open, setOpen] = createSignal(false);
-  const mode = translation.captionMode;
-  const trouble = createMemo(() => (isKorean(mode()) ? troubleOf(translation.state()) : undefined));
   return (
-    <Popover
-      open={open()}
-      onOpenChange={setOpen}
-      title="자막"
-      titleLook="hidden"
-      side="top"
-      align="end"
+    <ModePopover
+      label="자막"
+      icon={translation.captionMode() === "off" ? "languages" : "captions"}
+      look={{ shape: "player" }}
+      modes={captionModes}
+      mode={translation.captionMode()}
+      onChoose={(mode) => translation.chooseCaptions(mode)}
       anchor={props.anchor}
       sideOffset={30}
-      trigger={(trigger) => (
-        <IconButton
-          {...trigger}
-          icon={trouble()?.icon ?? (mode() === "off" ? "languages" : "captions")}
-          label="자막"
-          hint={trouble()?.label}
-          shape="player"
-        />
-      )}
-    >
-      <TranslationStatus mode={mode()} />
-      <PopoverRadio
-        label="자막"
-        value={mode()}
-        options={captionModes}
-        onChange={(chosen) =>
-          void translation.chooseCaptions(chosen).then((done) => {
-            if (done) setOpen(false);
-          })
-        }
-      />
-    </Popover>
+    />
   );
 }
 

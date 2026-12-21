@@ -303,6 +303,13 @@ const translation: TranslationSource = {
   wantCaptions: async (wanted) => {
     await commands.wantCaptions(wanted);
   },
+  chat: (item, index, from, to) =>
+    index === null
+      ? commands.translatedLiveChat(item, from, to)
+      : commands.translatedChat(item, index, from, to),
+  wantChat: async (wanted) => {
+    await commands.wantChat(wanted);
+  },
 };
 
 const live: LiveSource = {

@@ -7,8 +7,8 @@ use std::thread;
 
 use fermata_core::MediaKind;
 use fermata_core::archive::{
-    Archive, Attachment, AttachmentKind, Channel, GeneratedTranscript, Item, ItemId, Origin,
-    Segment, SpeechModel, TranscriptSpan, VersionId,
+    Archive, Attachment, AttachmentKind, Channel, ChatMode, ChatSource, ChatView,
+    GeneratedTranscript, Item, ItemId, Origin, Segment, SpeechModel, TranscriptSpan, VersionId,
 };
 use fermata_core::diagnostics::{MusicAsset, RuntimeOutcome};
 use fermata_core::music::On;
@@ -17,8 +17,10 @@ use rsa::sha2::{Digest, Sha256};
 use serde_json::{Value, json};
 use tauri::ipc::InvokeResponseBody;
 
+use super::commands::WantedLines;
 use super::*;
 use crate::asset::hub::{Hub, Pin};
+use crate::chat::live::{self, ChatPlace};
 use crate::language::api::Api;
 use crate::language::api::tests::{Answer as Reply, Server as Service, refuses, said};
 use crate::language::catalog::{GpuOnly, Purpose, Recommend};
@@ -101,12 +103,24 @@ impl Fixture {
                 .stage_media(MediaKind::Audio, Origin::Download)
                 .unwrap();
             tone(media.path(), 300);
-            let chat = Attachment {
-                file: "live_chat.json".into(),
-                kind: AttachmentKind::LiveChat,
-                chat: None,
+            let realtime = ChatSource {
+                mode: ChatMode::Realtime,
+                view: ChatView::Full,
+                at: Timestamp::UNIX_EPOCH,
+                gaps: vec![],
             };
-            let chat = archive.stage_attachment(chat).unwrap();
+            let files = [
+                ("live_chat.json", None),
+                ("live_chat.realtime.json", Some(realtime)),
+            ];
+            let chats = files.map(|(file, chat)| {
+                let chat = Attachment {
+                    file: file.into(),
+                    kind: AttachmentKind::LiveChat,
+                    chat,
+                };
+                archive.stage_attachment(chat).unwrap()
+            });
             // A line a second, each of them its own text except every tenth.
             let lines: Vec<_> = (0..200)
                 .map(|n| match n % 10 {
@@ -114,9 +128,11 @@ impl Fixture {
                     _ => say(&format!("m{n}"), n * 1000, &format!("その{n}です")),
                 })
                 .collect();
-            fs::write(chat.path(), lines.join("\n") + "\n").unwrap();
+            for chat in &chats {
+                fs::write(chat.path(), lines.join("\n") + "\n").unwrap();
+            }
             let _ = archive
-                .create_item(channel.id(), &item, Some(&media), &[chat], &mut workspace)
+                .create_item(channel.id(), &item, Some(&media), &chats, &mut workspace)
                 .unwrap();
             version = media.version().id;
         }
@@ -230,10 +246,12 @@ impl Fixture {
     fn read(&self, from: u32, to: u32) {
         self.translator.want_chat(Some(WantedChat {
             item: self.item,
-            index: self.index(),
-            from,
-            to,
-            at: to as i32 * 1000 - 1000,
+            lines: WantedLines::Saved {
+                index: self.index(),
+                from,
+                to,
+                at: to as i32 * 1000 - 1000,
+            },
         }));
     }
 
@@ -386,6 +404,36 @@ fn the_screen_comes_first_and_every_answer_is_kept() {
 }
 
 #[test]
+fn chat_that_is_still_recorded_turns_korean_by_its_place_in_the_file() {
+    let f = Fixture::new("line");
+    let place = |byte: u32| -> ChatPlace { serde_json::from_value(json!(byte)).unwrap() };
+    let messages = live::between(&f.library, f.item, place(0), place(1 << 20));
+    let at = |n: usize| place(messages[n].line);
+    // Three lines show, and two more arrived that wait for their turn.
+    f.translator.want_chat(Some(WantedChat {
+        item: f.item,
+        lines: WantedLines::Live {
+            from: at(100),
+            to: at(103),
+            end: at(105),
+        },
+    }));
+    f.run(|| f.settles(5));
+    assert_eq!(f.asked(), [102, 101, 100, 103, 104].map(chat));
+    let expected = [102, 101, 100, 103, 104].map(|n: usize| u64::from(messages[n].line));
+    assert_eq!(f.turned(), expected);
+    let events = lock(&f.events);
+    let mut chats = events.iter().filter(|event| event["kind"] == "chat");
+    assert!(chats.all(|event| event["index"].is_null()));
+
+    let read = live::between(&f.library, f.item, at(99), at(110));
+    let known = (f.translator).saved(&f.library, f.item, read).unwrap();
+    assert_eq!(known.len(), 5);
+    // The saved chat that takes over holds the same messages.
+    assert_eq!(f.known(99, 110), 5);
+}
+
+#[test]
 fn a_replaced_list_drops_what_was_not_asked_yet() {
     let f = Fixture::new("line-late");
     f.run(|| {
@@ -416,10 +464,12 @@ fn a_thousand_lists_in_a_second_cost_only_the_last() {
             let from = n % 150;
             f.translator.want_chat(Some(WantedChat {
                 item: f.item,
-                index,
-                from,
-                to: from + 3,
-                at: 0,
+                lines: WantedLines::Saved {
+                    index,
+                    from,
+                    to: from + 3,
+                    at: 0,
+                },
             }));
         }
         let took = start.elapsed();

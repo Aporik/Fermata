@@ -5,11 +5,13 @@ import type {
   ChatWindow,
   ClockSpan,
   ItemId,
+  KoreanMessage,
   VersionId,
 } from "../../desktop/bindings";
 import { ChatView } from "./chat-view";
 import { broadcastMs, countUntil } from "./clock";
 import { createFollow, type Reading } from "./follow";
+import { createChatKorean } from "./korean";
 import { AHEAD, BEFORE, KEEP, MOST_HELD, type ChatSource } from "./source";
 
 /** Reads on once the read lines end this close after the position. */
@@ -76,6 +78,8 @@ export function createChat(
 export interface ChatStart {
   /** Lines around where the person was. */
   window: ChatWindow;
+  /** Of those lines, so that they do not show their originals first. */
+  korean?: KoreanMessage[];
   /** Where they were reading back. */
   reading?: Reading;
 }
@@ -93,13 +97,36 @@ export function ChatTab(props: {
   onEmpty: () => void;
 }) {
   const now = createMemo(() => broadcastMs(props.map, props.position));
+  /** Tells the translator what comes next once a second, not at every step of the position. */
+  const second = createMemo(() => Math.floor(now() / 1000) * 1000);
   const [messages, setMessages] = createSignal(
     (): ChatMessage[] => props.start?.window.messages ?? [],
   );
   const [ready, setReady] = createSignal(() => props.start !== undefined);
   const shownCount = createMemo(() => countUntil(messages(), now()));
   const shown = createMemo(() => messages().slice(0, shownCount()));
-  const follow = createFollow({ onTop: () => older(props.item) });
+  const follow = createFollow({ onTop: () => older(props.item), onView: () => korean.look() });
+  const korean = createChatKorean({
+    follow,
+    start: () => props.start?.korean,
+    held: () => held && { item: props.item, ...held },
+    shows: () => {
+      const sight = follow.sight();
+      const first = sight && shown()[sight.from];
+      const last = sight && shown()[sight.to - 1];
+      if (!held || !first || !last) return undefined;
+      return {
+        item: props.item,
+        lines: {
+          kind: "saved",
+          index: held.index,
+          from: first.line,
+          to: last.line + 1,
+          at: second(),
+        },
+      };
+    },
+  });
   let held: Held | undefined;
   let heldItem: ItemId | undefined;
   // Each jump starts a generation, and answers to an older one are dropped.
@@ -111,6 +138,13 @@ export function ChatTab(props: {
   function hold(next: Held) {
     held = next;
     setMessages(next.messages);
+    korean.prune(next.from);
+  }
+
+  /** Lines that show together with their Korean. */
+  async function beside(item: ItemId, reading: Promise<ChatWindow>) {
+    const lines = await reading;
+    return korean.beside(item, lines.index, lines);
   }
 
   function fail(ask: number) {
@@ -123,7 +157,8 @@ export function ChatTab(props: {
   function jump(item: ItemId, at: number) {
     const ask = ++generation;
     busy = true;
-    props.source.window(item, at, BEFORE, AHEAD).then(
+    const window = props.source.window(item, at, BEFORE, AHEAD);
+    beside(item, window).then(
       (answer) => {
         if (ask !== generation) return;
         busy = false;
@@ -142,8 +177,8 @@ export function ChatTab(props: {
   function extend(item: ItemId, current: Held) {
     const ask = generation;
     busy = true;
-    props.source.lines(item, current.to, current.to + AHEAD).then(
-      (answer: ChatWindow) => {
+    beside(item, props.source.lines(item, current.to, current.to + AHEAD)).then(
+      (answer) => {
         if (ask !== generation) return;
         busy = false;
         // A jump or a trim replaced what this read continues.
@@ -171,7 +206,8 @@ export function ChatTab(props: {
     if (!current || busy || current.from === 0 || current.messages.length >= MOST_HELD) return;
     const ask = generation;
     busy = true;
-    props.source.lines(item, Math.max(current.from - BEFORE, 0), current.from).then(
+    const lines = props.source.lines(item, Math.max(current.from - BEFORE, 0), current.from);
+    beside(item, lines).then(
       (answer) => {
         if (ask !== generation) return;
         busy = false;
@@ -255,12 +291,18 @@ export function ChatTab(props: {
     ({ item, at, seconds, start }) => tick(item, at, seconds, start),
   );
 
+  createEffect(
+    () => second(),
+    () => korean.look(),
+  );
+
   return (
     <ChatView
       value={props.value}
       follow={follow}
       ready={ready()}
       messages={shown()}
+      korean={korean.of}
       latest="현재 재생 위치로"
       onLatest={showLatest}
     />

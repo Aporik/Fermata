@@ -157,6 +157,8 @@ export const commands = {
 	 *  Lines without it are left out. Empty once the index is another.
 	 */
 	translatedChat: (item: ItemId, index: number, from: number, to: number) => __TAURI_INVOKE<KoreanMessage[]>("translated_chat", { item, index, from, to }),
+	/**  The same for the chat of a broadcast that is still recorded, from byte `from` up to `to`. */
+	translatedLiveChat: (item: ItemId, from: ChatPlace, to: ChatPlace) => __TAURI_INVOKE<KoreanMessage[]>("translated_live_chat", { item, from, to }),
 	/**
 	 *  Replaces the captions to translate. Null when no Korean captions show. Downloads the chosen
 	 *  model if it is missing.
@@ -172,12 +174,7 @@ export const commands = {
 	 */
 	wantChat: (wanted: {
 	item: ItemId,
-	/**  The index that the lines were read from, as `item_chat_lines` names it. */
-	index: number,
-	from: number,
-	to: number,
-	/**  Milliseconds on the broadcast clock. */
-	at: number,
+	lines: WantedLines,
 } | null) => __TAURI_INVOKE<void>("want_chat", { wanted }),
 	/**
 	 *  Downloads the chosen model if it is missing, for a Korean mode that is on at launch or that the
@@ -2210,8 +2207,8 @@ export type TranslationEvent =
 { kind: "state"; state: TranslationState } | 
 /**  Korean for the captions of that revision. Another revision's no longer applies. */
 { kind: "captions"; revision: string; sentences: KoreanSentence[] } | 
-/**  Korean for the chat lines of that index. */
-{ kind: "chat"; index: number; messages: KoreanMessage[] };
+/**  Korean for the chat lines of that index, or of the chat that is still recorded when null. */
+{ kind: "chat"; index: number | null; messages: KoreanMessage[] };
 
 /**  What the page tells a person whose Korean does not arrive. */
 export type TranslationState = 
@@ -2363,16 +2360,22 @@ export type WantedCaptions = {
 	at: number | null,
 };
 
-/**  The chat lines on the screen, `from` up to but not including `to`, and those after `at`. */
+/**  The chat on the screen and what comes next. */
 export type WantedChat = {
 	item: ItemId,
-	/**  The index that the lines were read from, as `item_chat_lines` names it. */
-	index: number,
-	from: number,
-	to: number,
-	/**  Milliseconds on the broadcast clock. */
-	at: number,
+	lines: WantedLines,
 };
+
+/**  The lines on the screen are `from` up to but not including `to`. */
+export type WantedLines = { kind: "saved"; 
+/**  The index that the lines were read from, as `item_chat_lines` names it. */
+index: number; from: number; to: number; 
+/**  Milliseconds on the broadcast clock, after which more shows. */
+at: number } | 
+/**  Of a broadcast that is still recorded, as `live_chat_after` places them. */
+{ kind: "live"; from: ChatPlace; to: ChatPlace; 
+/**  Where the chat that arrived and shows next ends. */
+end: ChatPlace };
 
 export type WatchModes = {
 	captions: CaptionMode,

@@ -1,7 +1,7 @@
 //! What the captions and the chat of the watch page call.
 //!
 //! The page subscribes once, reads captions with [`translated_captions`] and chat with
-//! [`translated_chat`], and says what it shows with [`want_captions`] and [`want_chat`] whenever
+//! [`translated_chat`] or [`translated_live_chat`], and says what it shows with [`want_captions`] and [`want_chat`] whenever
 //! that changes. Korean that was not saved yet arrives as [`TranslationEvent`]s. A read and an
 //! event can cross, so the page keeps both in one map by the place they name.
 
@@ -12,7 +12,7 @@ use fermata_core::index::{CaptionMode, ChatMode, WatchModes};
 use fermata_core::music::On;
 use fermata_core::transcripts::original::CaptionCue;
 use fermata_core::translation::{Glossary, Message};
-use fermata_core::youtube::chat::playback::ChatRun;
+use fermata_core::youtube::chat::playback::{ChatMessage, ChatRun};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::State;
@@ -21,6 +21,7 @@ use tauri::ipc::Channel;
 use super::plan::{CaptionTrack, known, text};
 use super::{TRACKS, TranslationState, Translator};
 use crate::chat::MOST_LINES;
+use crate::chat::live::{self, ChatPlace};
 use crate::media::{Library, Opened, blocking, lock};
 use crate::speech::transcript::caption_track;
 
@@ -34,9 +35,9 @@ pub enum TranslationEvent {
         revision: String,
         sentences: Vec<KoreanSentence>,
     },
-    /// Korean for the chat lines of that index.
+    /// Korean for the chat lines of that index, or of the chat that is still recorded when null.
     Chat {
-        index: u32,
+        index: Option<u32>,
         messages: Vec<KoreanMessage>,
     },
 }
@@ -86,16 +87,32 @@ pub struct WantedCaptions {
     pub(super) at: f64,
 }
 
-/// The chat lines on the screen, `from` up to but not including `to`, and those after `at`.
+/// The chat on the screen and what comes next.
 #[derive(Clone, Deserialize, Type)]
 pub struct WantedChat {
     pub(super) item: ItemId,
-    /// The index that the lines were read from, as `item_chat_lines` names it.
-    pub(super) index: u32,
-    pub(super) from: u32,
-    pub(super) to: u32,
-    /// Milliseconds on the broadcast clock.
-    pub(super) at: i32,
+    pub(super) lines: WantedLines,
+}
+
+/// The lines on the screen are `from` up to but not including `to`.
+#[derive(Clone, Copy, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum WantedLines {
+    Saved {
+        /// The index that the lines were read from, as `item_chat_lines` names it.
+        index: u32,
+        from: u32,
+        to: u32,
+        /// Milliseconds on the broadcast clock, after which more shows.
+        at: i32,
+    },
+    /// Of a broadcast that is still recorded, as `live_chat_after` places them.
+    Live {
+        from: ChatPlace,
+        to: ChatPlace,
+        /// Where the chat that arrived and shows next ends.
+        end: ChatPlace,
+    },
 }
 
 impl Translator {
@@ -148,12 +165,24 @@ impl Translator {
         from: u32,
         to: u32,
     ) -> Result<Vec<KoreanMessage>, String> {
-        let (Some(kept), Some(engine)) = (crate::chat::known(library, item, index), self.engine())
-        else {
+        let Some(kept) = crate::chat::known(library, item, index) else {
             return Ok(Vec::new());
         };
         let to = to.clamp(from, from.saturating_add(MOST_LINES));
         let messages = (kept.index.read(from as usize..to as usize)).map_err(|e| e.to_string())?;
+        self.saved(library, item, messages)
+    }
+
+    /// The Korean already saved for `messages` of the item's chat.
+    pub(super) fn saved(
+        &self,
+        library: &Library,
+        item: ItemId,
+        messages: Vec<ChatMessage>,
+    ) -> Result<Vec<KoreanMessage>, String> {
+        let Some(engine) = self.engine() else {
+            return Ok(Vec::new());
+        };
         let track = (lock(&self.desk).tracks.iter())
             .find(|track| track.item == item)
             .cloned();
@@ -214,6 +243,24 @@ pub async fn translated_chat(
     let translator = translator.inner().clone();
     blocking(opened, move |library| {
         translator.chat(&library, item, index, from, to)
+    })
+    .await
+}
+
+/// The same for the chat of a broadcast that is still recorded, from byte `from` up to `to`.
+#[tauri::command]
+#[specta::specta]
+pub async fn translated_live_chat(
+    item: ItemId,
+    from: ChatPlace,
+    to: ChatPlace,
+    opened: State<'_, Opened>,
+    translator: State<'_, Arc<Translator>>,
+) -> Result<Vec<KoreanMessage>, String> {
+    let translator = translator.inner().clone();
+    blocking(opened, move |library| {
+        let messages = live::between(&library, item, from, to);
+        translator.saved(&library, item, messages)
     })
     .await
 }

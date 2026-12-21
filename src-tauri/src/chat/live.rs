@@ -87,6 +87,29 @@ fn read(
     page: impl FnOnce(&std::path::Path, usize) -> std::io::Result<Page>,
     lines: u32,
 ) -> Result<Option<LiveChatPage>, String> {
+    let Some(path) = file(library, item)? else {
+        return Ok(None);
+    };
+    page(&path, lines.min(MOST_LINES) as usize)
+        .map(|page| Some(page.into()))
+        .map_err(|error| format!("{}: {error}", path.display()))
+}
+
+/// The messages from `from` up to `to`, both where an earlier page or message began or ended.
+/// None once the file is away.
+pub(crate) fn between(
+    library: &Library,
+    item: ItemId,
+    from: ChatPlace,
+    to: ChatPlace,
+) -> Vec<ChatMessage> {
+    let Ok(Some(path)) = file(library, item) else {
+        return Vec::new();
+    };
+    tail::between(&path, from.0, to.0).unwrap_or_default()
+}
+
+fn file(library: &Library, item: ItemId) -> Result<Option<PathBuf>, String> {
     if !library.connected() {
         return Err("the Archive is disconnected".to_owned());
     }
@@ -94,13 +117,10 @@ fn read(
         let archive = lock(&library.archive);
         (archive.root().to_owned(), collected(&archive, item)?)
     };
-    let Some(path) = path else {
-        return Ok(None);
-    };
-    chat_file(&root, &path)?;
-    page(&path, lines.min(MOST_LINES) as usize)
-        .map(|page| Some(page.into()))
-        .map_err(|error| format!("{}: {error}", path.display()))
+    if let Some(path) = &path {
+        chat_file(&root, path)?;
+    }
+    Ok(path)
 }
 
 /// The file that the item's collection appends to, the first realtime one the record lists, as the

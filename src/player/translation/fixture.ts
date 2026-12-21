@@ -1,11 +1,15 @@
 import type {
   CaptionMode,
   CaptionSentence,
+  ChatMessage,
+  ChatRun,
+  KoreanMessage,
   ChatMode,
   TranslationEvent,
   TranslationState,
 } from "../../desktop/bindings";
 import type { TranscriptSource } from "../transcripts/source";
+import type { ChatSource } from "../chat/source";
 import type { TranslationSource } from "./source";
 
 const korean: Record<string, string> = {
@@ -16,6 +20,24 @@ const korean: Record<string, string> = {
     "오늘은 방송 전에 근처 카페에 다녀와서, 거기서 먹은 새 케이크 이야기부터 천천히 시작하려고 해요.",
   "コメントもたくさんありがとうございます。": "댓글도 많이 남겨 주셔서 고마워요.",
 };
+
+const chatKorean: Record<string, string> = {
+  "こんばんは！": "안녕!",
+  声がきれい: "목소리 예쁘다",
+  "待ってました！ 今日のセトリ楽しみすぎる": "기다렸어! 오늘 셋리스트 너무 기대돼",
+  "最近寒いから のど大事にしてね": "요즘 추우니까 목 관리 잘해",
+  新しいケーキの話もっと聞きたい: "새 케이크 얘기 더 듣고 싶어",
+  ずっと応援してます: "계속 응원할게",
+  "誕生日おめでとう！ これでおいしいもの食べてください": "생일 축하해! 이걸로 맛있는 거 먹어",
+};
+
+function chatOf({ line, id, runs }: ChatMessage): KoreanMessage | undefined {
+  const translated = runs.map((run): ChatRun =>
+    run.kind === "text" ? { kind: "text", text: chatKorean[run.text] ?? run.text } : run,
+  );
+  const known = runs.some((run) => run.kind === "text" && run.text in chatKorean);
+  return known ? { line, id, runs: translated } : undefined;
+}
 
 const model = 1_348_432_160;
 const states: Record<string, TranslationState> = {
@@ -33,6 +55,7 @@ const states: Record<string, TranslationState> = {
 /** Answers a moment after it is asked, unless `state` names why it cannot. */
 export function translationFixture(options: {
   transcripts: Pick<TranscriptSource, "captions">;
+  messages: Pick<ChatSource, "window" | "live">;
   state: string | null;
   captions: string | null;
   chat: string | null;
@@ -43,6 +66,16 @@ export function translationFixture(options: {
   };
   let state = states[options.state ?? ""] ?? { state: "ready" };
   const works = () => state.state === "ready";
+  /** Messages answered before, which later reads find. */
+  const saved = new Set<string>();
+  let queue: ReturnType<typeof setTimeout>[] = [];
+  async function messagesOf(item: string, index: number | null, from: number, to: number) {
+    const page =
+      index === null
+        ? await options.messages.live.after(item, from, Infinity)
+        : await options.messages.window(item, 0, 0, 0);
+    return (page?.messages ?? []).filter(({ line }) => line >= from && line < to);
+  }
   let emit: (event: TranslationEvent) => void = () => {};
   return {
     modes: async () => modes,
@@ -82,5 +115,26 @@ export function translationFixture(options: {
       return { revision: `${item}-preview`, cues, sentences };
     },
     wantCaptions: async () => {},
+    chat: async (item, index, from, to) => {
+      if (!works()) return [];
+      const messages = await messagesOf(item, index, from, to);
+      return messages.filter(({ id }) => saved.has(id)).flatMap((message) => chatOf(message) ?? []);
+    },
+    wantChat: async (wanted) => {
+      for (const timer of queue) clearTimeout(timer);
+      queue = [];
+      if (!wanted || !works()) return;
+      const { lines } = wanted;
+      const index = lines.kind === "saved" ? lines.index : null;
+      const messages = await messagesOf(wanted.item, index, lines.from, lines.to);
+      const missing = messages.filter(({ id }) => !saved.has(id)).reverse();
+      queue = missing.map((message, order) =>
+        setTimeout(() => {
+          saved.add(message.id);
+          const answer = chatOf(message);
+          if (answer) emit({ kind: "chat", index, messages: [answer] });
+        }, order * 60),
+      );
+    },
   };
 }

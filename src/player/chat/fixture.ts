@@ -10,6 +10,10 @@ const chatLines: [string, ChatBadge | null, string][] = [
   ["녹음실지기", "moderator", "신청곡은 게시글 댓글로 부탁드려요"],
   ["밤산책", null, "첫 곡부터 벌써 눈물이 나요"],
   ["tsukimi", null, "声がきれい"],
+  ["komorebi", "member", "待ってました！ 今日のセトリ楽しみすぎる"],
+  ["느린걸음", null, "ㅋㅋㅋ 저도요"],
+  ["yoru", null, "最近寒いから のど大事にしてね"],
+  ["haru_7", null, "新しいケーキの話もっと聞きたい"],
 ];
 const chatMessages: ChatMessage[] = chatLines.map(([author, badge, text], line) => ({
   line,
@@ -20,15 +24,34 @@ const chatMessages: ChatMessage[] = chatLines.map(([author, badge, text], line) 
   runs: [{ kind: "text", text }],
   kind: { kind: "text" },
 }));
-chatMessages.splice(4, 0, {
-  line: 3,
-  id: "paid",
-  at: chatMessages[3].at,
-  author: "종이배",
-  badge: null,
-  runs: [{ kind: "text", text: "겨울마다 이 방송이 생각나요" }],
-  kind: { kind: "paid", amount: "₩10,000" },
-});
+const paid = (
+  after: number,
+  message: Pick<ChatMessage, "id" | "author" | "runs" | "kind">,
+): ChatMessage => ({ line: after, at: chatMessages[after].at, badge: null, ...message });
+chatMessages.push(
+  paid(8, {
+    id: "membership",
+    author: "minato",
+    runs: [
+      { kind: "text", text: "ずっと応援してます" },
+      { kind: "emoji", name: ":_heart:" },
+    ],
+    kind: { kind: "membership", headline: "멤버십 6개월" },
+  }),
+  paid(10, {
+    id: "superchat",
+    author: "umi",
+    runs: [{ kind: "text", text: "誕生日おめでとう！ これでおいしいもの食べてください" }],
+    kind: { kind: "paid", amount: "¥1,000" },
+  }),
+  paid(3, {
+    id: "paid",
+    author: "종이배",
+    runs: [{ kind: "text", text: "겨울마다 이 방송이 생각나요" }],
+    kind: { kind: "paid", amount: "₩10,000" },
+  }),
+);
+chatMessages.sort((a, b) => a.line - b.line);
 const chatWindow: ChatWindow = {
   index: 0,
   total: chatLines.length,

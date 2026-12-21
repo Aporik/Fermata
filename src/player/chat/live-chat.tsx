@@ -3,6 +3,7 @@ import type { ChatMessage, ItemId, LiveChatPage } from "../../desktop/bindings";
 import { Empty } from "../../ui/components/empty";
 import { ChatView } from "./chat-view";
 import { createFollow, type Reading } from "./follow";
+import { createChatKorean } from "./korean";
 import { pace } from "./pace";
 import { BEFORE, KEEP, MOST_HELD, type LiveChatSource } from "./source";
 
@@ -31,7 +32,23 @@ export function LiveChatTab(props: {
 }) {
   const [messages, setMessages] = createSignal<ChatMessage[]>([]);
   const [ready, setReady] = createSignal(false);
-  const follow = createFollow({ onTop: () => void older() });
+  const follow = createFollow({ onTop: () => void older(), onView: () => korean.look() });
+  const korean = createChatKorean({
+    follow,
+    held: () => held && { item: props.item, index: null, to: held.to, messages: shown },
+    shows: () => {
+      const sight = follow.sight();
+      const first = sight && shown[sight.from];
+      const last = sight && shown[sight.to - 1];
+      if (!held || !first || !last) return undefined;
+      const later = ({ line }: ChatMessage) => line > last.line;
+      const next = shown.slice(sight.to).find(later) ?? waiting.map((of) => of.message).find(later);
+      const to = next?.line ?? held.to;
+      // What waits for its turn shows only while the chat follows.
+      const end = follow.follows() ? held.to : to;
+      return { item: props.item, lines: { kind: "live", from: first.line, to, end } };
+    },
+  });
   /** The same as `messages`, outside rendering. */
   let shown: ChatMessage[] = [];
   /** Arrived and not shown yet, with when each shows. */
@@ -54,6 +71,7 @@ export function LiveChatTab(props: {
     }
     shown = next;
     setMessages(next);
+    if (held) korean.prune(held.from);
   }
 
   /** Shows what is due, or everything that waits. */
@@ -88,10 +106,16 @@ export function LiveChatTab(props: {
     show(unseen(page.messages, []));
   }
 
+  /** Lines that show together with their Korean. */
+  async function beside(reading: Promise<LiveChatPage | null>) {
+    const page = await reading;
+    return page && korean.beside(props.item, null, page);
+  }
+
   /** Reads what was collected since the last read, over several pages after a long while. */
   async function readOn(ask: number) {
     if (!held) {
-      const page = await props.source.last(props.item, null, BEFORE);
+      const page = await beside(props.source.last(props.item, null, BEFORE));
       if (disposed || ask !== generation) return;
       if (page) replace(page);
       setReady(true);
@@ -102,7 +126,7 @@ export function LiveChatTab(props: {
     while (follow.follows() || shown.length + found.length < MOST_HELD) {
       const { to } = held;
       // What the pages before a failed read brought still shows.
-      const page = await props.source.after(props.item, to, BEFORE).catch(() => undefined);
+      const page = await beside(props.source.after(props.item, to, BEFORE)).catch(() => undefined);
       if (disposed || ask !== generation || !held) return;
       if (!page) break;
       if (page.from !== to) return replace(page);
@@ -127,7 +151,7 @@ export function LiveChatTab(props: {
       let found: ChatMessage[] = [];
       while (held && held.from > 0 && !found.length) {
         const from: number = held.from;
-        const page: LiveChatPage | null = await props.source.last(props.item, from, BEFORE);
+        const page: LiveChatPage | null = await beside(props.source.last(props.item, from, BEFORE));
         // Following again dropped what this read continues.
         if (disposed || !page || held?.from !== from) return;
         held.from = page.from;
@@ -177,6 +201,7 @@ export function LiveChatTab(props: {
       follow={follow}
       ready={ready()}
       messages={messages()}
+      korean={korean.of}
       empty={
         <Empty icon="talk" title="아직 채팅이 없어요">
           채팅이 올라오면 여기에 보여요.

@@ -88,6 +88,24 @@ pub fn after(path: &Path, from: u64, lines: usize) -> io::Result<Page> {
     })
 }
 
+/// What the lines from byte `from` up to byte `to` add, both where an earlier page began or ended.
+/// Of more than one read holds only the last of it.
+pub fn between(path: &Path, from: u64, to: u64) -> io::Result<Vec<ChatMessage>> {
+    let start = from.max(to.saturating_sub(MOST));
+    let mut file = File::open(path)?;
+    let bytes = read(&mut file, start, to.max(start))?;
+    let skipped = if start == from {
+        0
+    } else {
+        memchr::memchr(b'\n', &bytes).map_or(bytes.len(), |at| at + 1)
+    };
+    let whole = whole(&bytes).max(skipped);
+    Ok(messages(&adding(
+        &bytes[skipped..whole],
+        start + skipped as u64,
+    )))
+}
+
 /// Bytes `from` up to `to`, or fewer when the file ends before.
 fn read(file: &mut File, from: u64, to: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
@@ -172,6 +190,29 @@ mod tests {
         assert_eq!(next.messages[1].at, 3_000);
         assert_ne!(next.messages[0].line, next.messages[1].line);
         assert_eq!(next.to, fs::metadata(&path).unwrap().len());
+    }
+
+    #[test]
+    fn reads_again_what_a_page_held() {
+        let (_dir, path) = chat(&[say("a", 1_000), say("b", 2_000), say("c", 3_000)]);
+        let page = last(&path, None, 10).unwrap();
+        assert_eq!(between(&path, page.from, page.to).unwrap(), page.messages);
+        let places: Vec<_> = page.messages.iter().map(|m| u64::from(m.line)).collect();
+        assert_eq!(
+            between(&path, places[1], places[2]).unwrap(),
+            page.messages[1..2]
+        );
+        // The file became another one that ends before.
+        assert!(between(&path, page.to, page.to + 10).unwrap().is_empty());
+        assert!(between(&path, page.to, page.from).unwrap().is_empty());
+
+        let most = usize::try_from(MOST).unwrap();
+        append(
+            &path,
+            &format!("{}\n{}\n", "x".repeat(most), say("d", 4_000)),
+        );
+        let length = fs::metadata(&path).unwrap().len();
+        assert_eq!(ids(&between(&path, 0, length).unwrap()), ["d"]);
     }
 
     #[test]

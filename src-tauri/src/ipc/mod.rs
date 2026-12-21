@@ -57,6 +57,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             language::translator::commands::subscribe_translation,
             language::translator::commands::translated_captions,
             language::translator::commands::translated_chat,
+            language::translator::commands::translated_live_chat,
             language::translator::commands::want_captions,
             language::translator::commands::want_chat,
             language::translator::commands::prepare_translation,

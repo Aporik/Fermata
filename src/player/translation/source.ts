@@ -2,10 +2,12 @@ import type {
   CaptionMode,
   ChatMode,
   ItemId,
+  KoreanMessage,
   TranslatedCaptions,
   TranslationEvent,
   VersionId,
   WantedCaptions,
+  WantedChat,
   WatchModes,
 } from "../../desktop/bindings";
 import type { Clock } from "../setlists/source";
@@ -24,6 +26,13 @@ export interface TranslationSource {
   retry(): Promise<void>;
   /** The original captions with the Korean known so far. */
   captions(item: ItemId, clock: Clock, alone: VersionId | null): Promise<TranslatedCaptions>;
+  /**
+   * The Korean known so far for the chat lines `from` up to but not including `to` of a saved
+   * chat's `index`, or of the chat that is still recorded without one.
+   */
+  chat(item: ItemId, index: number | null, from: number, to: number): Promise<KoreanMessage[]>;
   /** Replaces the captions to translate. `null` when no Korean captions show. */
   wantCaptions(wanted: WantedCaptions | null): Promise<void>;
+  /** Replaces the chat to translate. `null` when no Korean chat shows. */
+  wantChat(wanted: WantedChat | null): Promise<void>;
 }
