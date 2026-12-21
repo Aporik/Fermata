@@ -1,4 +1,4 @@
-import { createMemo, Errored, For, Loading, Show } from "solid-js";
+import { createMemo, Errored, For, Loading, Show, useContext } from "solid-js";
 import type {
   LibraryItem,
   PlaylistDetail,
@@ -6,11 +6,9 @@ import type {
   PlaylistItemEntry,
   PlaylistRemovedEntry,
 } from "../desktop/bindings";
-import { formatPublished } from "../channels/date";
 import type { LibrarySource } from "../library/source";
-import { OrganizeMenuItems, SaveToCollectionSub } from "../organize/menu-items";
-import { fail, useOrganizer } from "../organize/organizer";
-import { MultiviewMenuItem } from "../player/multiview/menu-item";
+import { SaveToCollectionSub } from "../organize/menu-items";
+import { useOrganizer } from "../organize/organizer";
 import { entryTitle, playlistContext, uploaderOf } from "../player/playlist/entries";
 import { PlayButtons } from "../player/playlist/play-buttons";
 import { follow, playHref, type Play } from "../player/playlist/playlist";
@@ -20,12 +18,15 @@ import { Button, IconButton } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
 import { SectionHead } from "../ui/components/heading";
 import { Icon } from "../ui/components/icon";
-import { Menu, MenuItem } from "../ui/components/menu";
+import { Menu } from "../ui/components/menu";
 import { formatClock } from "../ui/format";
 import { ListPage } from "../ui/layout/list-page";
 import { Page, Panel } from "../ui/layout/panel";
 import { ResultRowsSkeleton } from "../ui/layout/result-row";
 import { VideoRow } from "../ui/layout/video-row";
+import { PublishedDate, SavedMark } from "../videos/published-date";
+import { libraryVideo, Videos, videoStatus, watchedPart } from "../videos/video-actions";
+import { VideoMenuItems } from "../videos/video-menu";
 import styles from "./playlists.module.css";
 
 function formatDay(iso: string) {
@@ -36,41 +37,6 @@ function formatDay(iso: string) {
 function itemHref(item: LibraryItem | null) {
   if (!item) return undefined;
   return item.media === "saved" ? `#play/${item.id}` : `#channel/${item.channel}`;
-}
-
-function itemStatus(item: LibraryItem | null) {
-  if (!item || item.media === "metadataOnly") return undefined;
-  return item.media;
-}
-
-function itemMenu(item: LibraryItem, library: LibrarySource) {
-  const playable = item.media === "saved";
-  return (
-    <>
-      <Show when={playable}>
-        <MultiviewMenuItem item={item.id} title={item.title} />
-      </Show>
-      <OrganizeMenuItems item={item.id} />
-      <Show when={playable}>
-        <MenuItem
-          icon="play"
-          onSelect={() =>
-            void library.open(item.id).catch((error) => fail(error, "열지 못했어요."))
-          }
-        >
-          기본 플레이어로 열기
-        </MenuItem>
-      </Show>
-      <MenuItem
-        icon="folder"
-        onSelect={() =>
-          void library.reveal(item.id).catch((error) => fail(error, "폴더를 열지 못했어요."))
-        }
-      >
-        폴더 열기
-      </MenuItem>
-    </>
-  );
 }
 
 export function PlaylistScreen(props: { library: LibrarySource; id: PlaylistId }) {
@@ -245,6 +211,7 @@ function EntryRow(props: {
   play: Play | null;
   onFollow: () => void;
 }) {
+  const videos = useContext(Videos);
   const unavailable = () => props.entry.availability === "unavailable";
   const item = () => props.entry.item;
   const play = () => props.play;
@@ -262,7 +229,8 @@ function EntryRow(props: {
       href={href()}
       onFollow={play() ? props.onFollow : undefined}
       image={item() ? props.library.thumbnailUrl(item()!) : undefined}
-      status={itemStatus(item())}
+      status={item() ? videoStatus(videos, item()!) : undefined}
+      watched={item() ? watchedPart(item()!) : undefined}
       badge={
         item()?.durationSeconds !== null && item()?.durationSeconds !== undefined
           ? formatClock(item()!.durationSeconds!)
@@ -273,8 +241,9 @@ function EntryRow(props: {
         <>
           <Show when={uploader()}>{(name) => <span>{name()}</span>}</Show>
           <Show when={item()?.published}>
-            {(published) => <span>{formatPublished(published()).label}</span>}
+            {(published) => <PublishedDate published={published()} />}
           </Show>
+          <SavedMark saved={item()?.media === "saved"} />
           <Show when={unavailable()}>
             <span class={styles.unavailable}>
               <Icon name="hide" size={13} />
@@ -283,12 +252,13 @@ function EntryRow(props: {
           </Show>
         </>
       }
-      menu={item() ? () => itemMenu(item()!, props.library) : undefined}
+      menu={item() ? () => <VideoMenuItems video={libraryVideo(item()!)} /> : undefined}
     />
   );
 }
 
 function RemovedRow(props: { entry: PlaylistRemovedEntry; library: LibrarySource }) {
+  const videos = useContext(Videos);
   const item = () => props.entry.item;
   const title = () => props.entry.title ?? item()?.title ?? props.entry.video;
   const uploader = () => uploaderOf(props.entry);
@@ -305,7 +275,8 @@ function RemovedRow(props: { entry: PlaylistRemovedEntry; library: LibrarySource
       title={title()}
       href={itemHref(item())}
       image={item() ? props.library.thumbnailUrl(item()!) : undefined}
-      status={itemStatus(item())}
+      status={item() ? videoStatus(videos, item()!) : undefined}
+      watched={item() ? watchedPart(item()!) : undefined}
       badge={
         item()?.durationSeconds !== null && item()?.durationSeconds !== undefined
           ? formatClock(item()!.durationSeconds!)
@@ -319,9 +290,10 @@ function RemovedRow(props: { entry: PlaylistRemovedEntry; library: LibrarySource
             <span>{props.entry.occurrence}번째 항목</span>
           </Show>
           <span>마지막 확인 {formatDay(props.entry.seen)}</span>
+          <SavedMark saved={item()?.media === "saved"} />
         </>
       }
-      menu={item() ? () => itemMenu(item()!, props.library) : undefined}
+      menu={item() ? () => <VideoMenuItems video={libraryVideo(item()!)} /> : undefined}
     />
   );
 }

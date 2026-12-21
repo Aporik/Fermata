@@ -7,20 +7,6 @@ use tauri::State;
 
 use super::{Library, Opened, blocking, lock};
 
-/// Items shorter than this, in seconds, always start from their start.
-const RESUMED: f64 = 600.0;
-/// An item counts as finished from this part of it on, or within [`FINISHED_LEFT`] of its end.
-const FINISHED_PART: f64 = 0.95;
-const FINISHED_LEFT: f64 = 120.0;
-
-/// Where the next play of an item `length` seconds long starts, given where the last one was.
-/// `None` starts it from its start: a short item, a finished one, or no position.
-pub(super) fn resume_at(seconds: Option<f64>, length: Option<f64>) -> Option<f64> {
-    let (seconds, length) = (seconds?, length?);
-    let unfinished = seconds < length * FINISHED_PART && length - seconds > FINISHED_LEFT;
-    (length >= RESUMED && seconds > 0.0 && unfinished).then_some(seconds)
-}
-
 /// Keeps where playback of an item is, in the item's clock, for its next play.
 #[tauri::command]
 #[specta::specta]
@@ -166,24 +152,5 @@ mod tests {
         assert_eq!(lock(&library.workspace).loudness(version).unwrap(), None);
         fs::rename(&moved, &file).unwrap();
         assert!(gain(&library, item, version) < 1.0);
-    }
-
-    #[test]
-    fn only_unfinished_items_of_ten_minutes_or_longer_resume() {
-        assert_eq!(resume_at(Some(300.0), Some(599.0)), None);
-        assert_eq!(resume_at(Some(300.0), Some(600.0)), Some(300.0));
-        assert_eq!(resume_at(Some(300.0), Some(f64::NAN)), None);
-        assert_eq!(resume_at(Some(300.0), None), None);
-        assert_eq!(resume_at(None, Some(600.0)), None);
-    }
-
-    #[test]
-    fn an_item_is_finished_at_95_percent_or_two_minutes_before_its_end() {
-        // 95% comes first on a long item.
-        assert_eq!(resume_at(Some(9_499.0), Some(10_000.0)), Some(9_499.0));
-        assert_eq!(resume_at(Some(9_500.0), Some(10_000.0)), None);
-        // Two minutes before the end come first on a short one.
-        assert_eq!(resume_at(Some(1_079.0), Some(1_200.0)), Some(1_079.0));
-        assert_eq!(resume_at(Some(1_080.0), Some(1_200.0)), None);
     }
 }

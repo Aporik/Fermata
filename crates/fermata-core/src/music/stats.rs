@@ -13,9 +13,9 @@ use serde::Serialize;
 use super::catalog::Catalog;
 use super::setlist::{RowKey, Song, link_key};
 use crate::archive::music::SongLink;
-use crate::archive::order::{self, Dates};
+use crate::archive::order;
 use crate::archive::{ChannelEntry, ChannelId, ItemEntry, ItemId, Published};
-use crate::index::{self, AudioInput, AudioResults, SongLine, Workspace};
+use crate::index::{self, AudioInput, AudioResults, ItemFacts, SongLine, Workspace};
 use crate::library::{LibraryItem, MediaState, library_item};
 
 /// Days in each period a trend compares.
@@ -182,7 +182,7 @@ pub struct ChannelStats {
 struct Read {
     items: BTreeMap<ItemId, ItemEntry>,
     channels: BTreeMap<ChannelId, ChannelEntry>,
-    dates: Dates,
+    facts: ItemFacts,
     lines: BTreeMap<ItemId, Vec<SongLine>>,
 }
 
@@ -200,7 +200,7 @@ impl Read {
         Ok(Self {
             items: workspace.items()?,
             channels: workspace.channels()?,
-            dates: workspace.dates()?,
+            facts: workspace.item_facts()?,
             lines: workspace.song_lines()?,
         })
     }
@@ -213,7 +213,7 @@ impl Read {
                 if only.is_some_and(|channel| channel != entry.owner) || lines.is_empty() {
                     return None;
                 }
-                let published = self.dates.of(&entry.record);
+                let published = self.facts.dates.of(&entry.record);
                 Some(Stream {
                     entry,
                     channel: self.channels.get(&entry.owner)?,
@@ -228,8 +228,7 @@ impl Read {
     }
 
     fn item(&self, stream: &Stream<'_>) -> LibraryItem {
-        let channel = &stream.channel.record;
-        library_item(stream.entry, channel.id(), &channel.name, &self.dates)
+        library_item(stream.entry, &stream.channel.record, &self.facts)
     }
 }
 

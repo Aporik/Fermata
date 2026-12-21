@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 
 use fermata_core::MediaKind;
 use fermata_core::archive::{Archive, ChannelId, ItemId, Published, VersionId};
+use fermata_core::channels::is_broadcast;
+use fermata_core::index::resume_at;
+use fermata_core::library::MediaState;
 use serde::Serialize;
 use specta::Type;
 use tauri::http::{Request, Response, StatusCode, header};
@@ -49,6 +52,8 @@ pub struct Playable {
     title: String,
     /// The representative version, served under [`SCHEME`]. `None` plays the item online.
     version: Option<VersionId>,
+    /// The state of the representative version's file.
+    media: MediaState,
     video: bool,
     /// The player can seek the file exactly. Otherwise it opens in the default player.
     seekable: bool,
@@ -65,6 +70,8 @@ pub struct Playable {
     youtube: Option<String>,
     /// Seconds the online video lists, until an embed reports its own.
     duration: Option<f64>,
+    /// The item is or was a live broadcast, which can have a chat replay.
+    broadcast: bool,
 }
 
 #[derive(Serialize, Type)]
@@ -99,16 +106,15 @@ fn playable(library: &Library, item: ItemId) -> Result<Playable, String> {
         if representative.is_none() && youtube.is_none() {
             return Err("the item has no media".into());
         }
-        let channel = catalog
-            .channels
-            .get(&entry.owner)
-            .map(|channel| PlayableChannel {
-                id: entry.owner,
-                name: channel.record.name.clone(),
-            });
+        let owner = catalog.channels.get(&entry.owner);
+        let channel = owner.map(|channel| PlayableChannel {
+            id: entry.owner,
+            name: channel.record.name.clone(),
+        });
         let playable = Playable {
             title: record.title.clone(),
             version: representative.map(|version| version.id),
+            media: MediaState::of(entry),
             video: representative.is_none_or(|version| version.kind == MediaKind::Video),
             // Checked below, once the Archive is unlocked. An embed always seeks.
             seekable: representative.is_none(),
@@ -119,6 +125,7 @@ fn playable(library: &Library, item: ItemId) -> Result<Playable, String> {
             resume: None,
             youtube,
             duration: record.duration.map(f64::from),
+            broadcast: owner.is_some_and(|channel| is_broadcast(&channel.record, record)),
         };
         (playable, record.clone(), archive.root().join(&entry.folder))
     };
@@ -145,7 +152,7 @@ fn playable(library: &Library, item: ItemId) -> Result<Playable, String> {
             .and_then(|version| crate::promotion::length(library, &folder, version)),
     };
     let position = lock(&library.workspace).position(item).ok().flatten();
-    playable.resume = super::playback::resume_at(position, length);
+    playable.resume = resume_at(position, length);
     Ok(playable)
 }
 

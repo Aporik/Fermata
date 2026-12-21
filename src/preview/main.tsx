@@ -1,4 +1,3 @@
-import { Match, Switch } from "solid-js";
 import { accountFixture } from "../account/fixture";
 import { ChannelsApp } from "../channels/channels-app";
 import { channelFixtures } from "../channels/fixture";
@@ -9,13 +8,8 @@ import { importFixtures } from "../import/fixture";
 import { ImportScreen } from "../import/import-screen";
 import { libraryFixtures } from "../library/fixture";
 import { liveFixture } from "../live/fixture";
-import { LibraryScreen } from "../library/library-screen";
 import { onboardingFixtures } from "../onboarding/fixture";
-import { createOrganizer, Organize } from "../organize/organizer";
 import { organizeFixture } from "../organize/fixture";
-import { NewCollectionDialog } from "../organize/new-collection";
-import { PlaylistScreen } from "../playlists/playlist-screen";
-import { PlaylistsScreen } from "../playlists/playlists-screen";
 import { transcriptFixture } from "../player/transcripts/fixture";
 import { chatFixture } from "../player/chat/fixture";
 import { translationFixture } from "../player/translation/fixture";
@@ -116,28 +110,33 @@ mount(() => {
     const empty = variant?.endsWith("-empty");
     const lists = organizeFixture(empty ? "empty" : "some");
     if (loading) lists.collections = () => new Promise(() => {});
-    const organizer = createOrganizer({ source: () => lists });
-    void organizer.load();
     const source =
       library ??
       libraryFixtures[loading ? "library-loading" : empty ? "library-empty" : "library"]();
+    const app = channelFixtures.channels();
+    if (!location.hash)
+      location.hash = variant?.startsWith("playlists")
+        ? "playlists"
+        : variant?.startsWith("playlist")
+          ? `playlist/${variant === "playlist-missing" ? "missing" : "pl-winter"}`
+          : "library";
     return (
-      <Organize value={organizer}>
-        <Switch fallback={<LibraryScreen source={source} />}>
-          <Match when={variant?.startsWith("playlists")}>
-            <PlaylistsScreen organizer={organizer} library={source} />
-          </Match>
-          <Match when={variant?.startsWith("playlist")}>
-            <PlaylistScreen
-              library={source}
-              id={variant === "playlist-missing" ? "missing" : "pl-winter"}
-            />
-          </Match>
-        </Switch>
-        <NewCollectionDialog organizer={organizer} />
+      <>
+        <ChannelsApp
+          {...app}
+          imports={importFixtures.import()}
+          library={source}
+          downloads={downloads}
+          ytDlpSource={ytDlpSource}
+          live={live}
+          account={account}
+          organize={lists}
+          translation={translation}
+          openLogs={openLogs}
+        />
         <ConfirmDialog />
         <ToastHost />
-      </Organize>
+      </>
     );
   }
   const imports = variant ? importFixtures[variant]?.() : undefined;

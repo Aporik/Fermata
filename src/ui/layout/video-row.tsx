@@ -18,6 +18,8 @@ export function VideoRow(props: {
   image?: string;
   status?: Status;
   badge?: JSX.Element;
+  /** Watched part, from 0 to 1. */
+  watched?: number;
   href?: string;
   /** Runs as the link is followed, before the route changes. */
   onFollow?: () => void;
@@ -50,6 +52,7 @@ export function VideoRow(props: {
               image={props.image}
               status={props.status}
               badge={props.badge}
+              watched={props.watched}
             />
           </div>
           <div class={[styles.text, { [styles.dim]: props.dim }]}>

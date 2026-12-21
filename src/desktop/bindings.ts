@@ -702,6 +702,8 @@ export type ChannelItemView = {
 	 *  Fermata recorded it, a listing showed it airing, or it holds chat.
 	 */
 	broadcast: boolean,
+	/**  The percentage watched, while the next play resumes there. */
+	watched: number | null,
 };
 
 export type ChannelLookupDto = {
@@ -1246,6 +1248,10 @@ export type LibraryItem = {
 	durationSeconds: number | null,
 	media: MediaState,
 	hasThumbnail: boolean,
+	/**  The item is or was a live broadcast, which can have a chat replay. */
+	broadcast: boolean,
+	/**  The percentage watched, while the next play resumes there. */
+	watched: number | null,
 };
 
 export type LibraryPlaylist = {
@@ -1490,6 +1496,8 @@ export type Playable = {
 	title: string,
 	/**  The representative version, served under [`SCHEME`]. `None` plays the item online. */
 	version: VersionId | null,
+	/**  The state of the representative version's file. */
+	media: MediaState,
 	video: boolean,
 	/**  The player can seek the file exactly. Otherwise it opens in the default player. */
 	seekable: boolean,
@@ -1510,6 +1518,8 @@ export type Playable = {
 	youtube: string | null,
 	/**  Seconds the online video lists, until an embed reports its own. */
 	duration: number | null,
+	/**  The item is or was a live broadcast, which can have a chat replay. */
+	broadcast: boolean,
 };
 
 export type PlayableChannel = {

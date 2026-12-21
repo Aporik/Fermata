@@ -1,11 +1,5 @@
 import type { Published } from "../desktop/bindings";
 
-type FormattedDate = {
-  label: string;
-  tooltip: string;
-  precision: "exact" | "day" | "approximate" | "unknown";
-};
-
 const units = {
   second: "초",
   minute: "분",
@@ -21,43 +15,44 @@ function calendar(date: Date) {
   return `${date.getFullYear()}. ${date.getMonth() + 1}. ${date.getDate()}.`;
 }
 
-export function formatPublished(published: Published | null): FormattedDate {
-  if (!published) {
-    return { label: "날짜 미상", precision: "unknown", tooltip: "게시 날짜 정보가 없어요." };
-  }
-  const { precision } = published;
-  if (precision === "day") {
+/** The local day and time of a moment. */
+export function formatMoment(at: string) {
+  const date = new Date(at);
+  const time = [date.getHours(), date.getMinutes()]
+    .map((n) => String(n).padStart(2, "0"))
+    .join(":");
+  return `${calendar(date)} ${time}`;
+}
+
+/** The month, and the day when given. Names the year only when it is not this one. */
+function short(date: Date, precision: "day" | "month" = "day") {
+  const year = date.getFullYear();
+  const parts = year === new Date().getFullYear() ? [] : [`${year}년`];
+  parts.push(`${date.getMonth() + 1}월`);
+  if (precision === "day") parts.push(`${date.getDate()}일`);
+  return parts.join(" ");
+}
+
+const unknown = { label: "날짜 미상", tooltip: "게시 날짜 정보가 없어요." };
+
+/** A date in short, and in the tooltip its time or how it was estimated. */
+export function formatPublished(published: Published | null): { label: string; tooltip: string } {
+  if (!published) return unknown;
+  if (published.precision === "day") {
     const [year, month, day] = published.on.split("-").map(Number);
-    return {
-      label: `${year}. ${month}. ${day}.`,
-      precision,
-      tooltip: "게시 날짜 확인됨 (시각 정보 없음)",
-    };
+    const date = new Date(year, month - 1, day);
+    return { label: short(date), tooltip: calendar(date) };
   }
-  if (precision === "exact") {
-    const date = new Date(published.at);
-    const day = calendar(date);
-    const time = [date.getHours(), date.getMinutes()]
-      .map((n) => String(n).padStart(2, "0"))
-      .join(":");
-    return {
-      label: `${day} ${time}`,
-      precision,
-      tooltip: "게시 날짜와 시각 확인됨 (현지 시각)",
-    };
-  }
+  if (published.precision === "exact")
+    return { label: short(new Date(published.at)), tooltip: formatMoment(published.at) };
   const { ago, unit, observed } = published;
-  if (unit === "unknown") return formatPublished(null);
+  if (unit === "unknown") return unknown;
   const anchor = new Date(observed);
-  let label: string;
-  if (unit === "year") label = `${anchor.getFullYear() - ago}년경`;
-  else if (unit === "month") {
+  const tooltip = `${calendar(anchor)} 기준 약 ${ago}${units[unit]} 전으로 추정`;
+  if (unit === "year") return { label: `${anchor.getFullYear() - ago}년`, tooltip };
+  if (unit === "month") {
     const month = new Date(anchor.getFullYear(), anchor.getMonth() - ago, 1);
-    label = `${month.getFullYear()}년 ${month.getMonth() + 1}월경`;
-  } else label = calendar(new Date(anchor.getTime() - ago * seconds[unit] * 1000)) + "경";
-  return {
-    label,
-    precision,
-    tooltip: `${calendar(anchor)} 기준 약 ${ago}${units[unit]} 전으로 추정`,
-  };
+    return { label: short(month, "month"), tooltip };
+  }
+  return { label: short(new Date(anchor.getTime() - ago * seconds[unit] * 1000)), tooltip };
 }

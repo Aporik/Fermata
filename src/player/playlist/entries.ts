@@ -6,6 +6,7 @@ import type {
   PlaylistDetail,
   PlaylistItemEntry,
 } from "../../desktop/bindings";
+import { channelVideo, libraryVideo } from "../../videos/video-actions";
 import { playHref, type Context, type Entry, type Play } from "./playlist";
 
 /** Saved media plays first. An unsaved YouTube item plays online. */
@@ -26,6 +27,7 @@ function libraryEntry(item: LibraryItem, image: string | undefined): Entry {
   return {
     play: libraryPlay(item),
     item: item.id,
+    video: libraryVideo(item),
     title: item.title,
     channel: item.channelName,
     image,
@@ -64,6 +66,7 @@ export function playlistContext(detail: PlaylistDetail, image: Image<LibraryItem
   const entries = detail.entries.map((entry): Entry => ({
     play: playlistPlay(entry),
     item: entry.item?.id ?? null,
+    video: entry.item ? libraryVideo(entry.item) : undefined,
     title: entryTitle(entry),
     channel: uploaderOf(entry),
     image: entry.item ? image(entry.item) : undefined,
@@ -81,6 +84,7 @@ export function channelContext(
   const entries = items.map((item): Entry => ({
     play: channelPlay(item, capturing(item.id)),
     item: item.id,
+    video: channelVideo(item),
     title: item.title,
     // The list names the channel once.
     channel: null,

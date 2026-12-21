@@ -7,7 +7,6 @@ import type {
   ChannelLookupDto,
   ChannelSummary,
   FeedItem,
-  ItemId,
   RefreshStatusDto,
   ScanEventDto,
   SourceId,
@@ -29,7 +28,6 @@ export interface ChannelsSource {
   refreshStatus(): Promise<RefreshStatusDto>;
   subscribeEvents(listener: (event: ScanEventDto) => void): Promise<void>;
   thumbnailUrl(item: ChannelItemView): string | undefined;
-  openItem(item: ItemId): Promise<void>;
   player: PlayerSource;
   posts: PostsSource;
 }

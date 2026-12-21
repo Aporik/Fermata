@@ -1,5 +1,6 @@
 import type { JSX } from "@solidjs/web";
-import { Show } from "solid-js";
+import { onCleanup, Show } from "solid-js";
+import { createImageRecovery } from "../image-recovery";
 import { Icon } from "./icon";
 import { statuses, type Status } from "./status";
 import styles from "./thumbnail.module.css";
@@ -16,9 +17,7 @@ export function Thumbnail(props: {
 }) {
   return (
     <div class={styles.thumbnail} data-shape={props.shape ?? "card"}>
-      <Show when={props.image}>
-        {(image) => <img src={image()} alt="" loading="lazy" draggable="false" />}
-      </Show>
+      <Show when={props.image}>{(image) => <Picture src={image()} />}</Show>
       <Show when={props.status && statuses[props.status]}>
         {(status) => (
           <span
@@ -43,4 +42,10 @@ export function Thumbnail(props: {
       </Show>
     </div>
   );
+}
+
+function Picture(props: { src: string }) {
+  const recovery = createImageRecovery();
+  onCleanup(() => recovery.dispose());
+  return <img ref={recovery.attach} src={props.src} alt="" loading="lazy" draggable="false" />;
 }

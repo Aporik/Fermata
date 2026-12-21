@@ -1,12 +1,6 @@
 import { Tabs, TabsPanel } from "@ui-sdk/solid/tabs";
 import { createMemo, createSignal, For, Show, Switch, Match } from "solid-js";
-import type {
-  ChannelDetail,
-  ChannelId,
-  ChannelItemView,
-  ConditionDto,
-  ItemId,
-} from "../desktop/bindings";
+import type { ChannelDetail, ChannelId, ChannelItemView, ConditionDto } from "../desktop/bindings";
 import { Alert } from "../ui/components/alert";
 import { Button, IconButton } from "../ui/components/button";
 import type { Downloads } from "../downloads/downloads";
@@ -68,7 +62,6 @@ export function ChannelView(props: {
     void task.catch((error) => setProblem(String(error)));
   }
   const refresh = () => run(props.source.refresh(props.channel.id, false));
-  const open = (id: ItemId) => run(props.source.openItem(id));
   return (
     <div class={styles.view}>
       <ChannelHeader
@@ -194,7 +187,6 @@ export function ChannelView(props: {
             active={active()}
             linked={linked()}
             onRefresh={refresh}
-            onOpen={open}
           />
         </TabsPanel>
         <TabsPanel value="posts" class={styles.panel}>
@@ -256,7 +248,6 @@ function ChannelItemsGrid(props: {
   source: ChannelsSource;
   downloads: Downloads;
   live: Live;
-  onOpen: (id: ItemId) => void;
 }) {
   const context = () =>
     channelContext(
@@ -274,7 +265,6 @@ function ChannelItemsGrid(props: {
             downloads={props.downloads}
             live={props.live}
             thumbnailUrl={(item) => props.source.thumbnailUrl(item)}
-            onOpen={props.onOpen}
             onWatch={() => follow(context, index())}
           />
         )}
@@ -291,7 +281,6 @@ function ChannelItems(props: {
   active: boolean;
   linked: boolean;
   onRefresh: () => void;
-  onOpen: (id: ItemId) => void;
 }) {
   const [chosen, setChosen] = createSignal<string>();
   const own = createMemo(() =>
@@ -353,7 +342,6 @@ function ChannelItems(props: {
             source={props.source}
             downloads={props.downloads}
             live={props.live}
-            onOpen={props.onOpen}
           />
         </Show>
       </Match>

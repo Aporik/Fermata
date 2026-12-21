@@ -16,7 +16,7 @@ import { follow } from "../player/playlist/playlist";
 import { ItemRow } from "./item-row";
 import { CollectionMenuItems } from "./menu-items";
 import { ordered, type Sort } from "./order";
-import { fail, type Organizer } from "./organizer";
+import { type Organizer } from "./organizer";
 import { createRename } from "./rename";
 import styles from "./organize.module.css";
 
@@ -230,7 +230,6 @@ function Collection(props: {
                             item={found()}
                             library={props.library}
                             lead={lead()}
-                            onProblem={(error) => fail(error, "열지 못했어요.")}
                             onFollow={() => follow(() => context()!, index())}
                           >
                             {takeOut()}

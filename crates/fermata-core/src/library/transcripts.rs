@@ -7,7 +7,7 @@ use serde::Serialize;
 use super::{LIMIT, LibraryItem, fold, library_item, query_words};
 use crate::archive::music::{SetlistTime, Timebase};
 use crate::archive::order;
-use crate::archive::{EditSegment, Item, ItemEntry, Segment, TranscriptSource};
+use crate::archive::{Channel, EditSegment, Item, ItemEntry, Segment, TranscriptSource};
 use crate::index::{self, SearchRow, Source, TranscriptHead, Workspace};
 use crate::music::stats::{Play, play_at};
 use crate::music::{On, place};
@@ -60,7 +60,7 @@ const ROWS_PER_ITEM: usize = 1000;
 /// An item whose shown source holds hits.
 struct Found<'a> {
     entry: &'a ItemEntry,
-    channel: &'a str,
+    channel: &'a Channel,
     /// The shown caption file, or `None` for Fermata's transcript.
     caption: Option<String>,
     count: u32,
@@ -94,7 +94,7 @@ pub fn search_transcripts(workspace: &Workspace, text: &str) -> index::Result<Tr
     }
     let channels = workspace.channels()?;
     let items = workspace.items()?;
-    let dates = workspace.dates()?;
+    let facts = workspace.item_facts()?;
     let mut found = Vec::new();
     for (id, head) in &heads {
         let Some(entry) = items.get(id) else {
@@ -130,7 +130,7 @@ pub fn search_transcripts(workspace: &Workspace, text: &str) -> index::Result<Tr
         if count > 0 {
             found.push(Found {
                 entry,
-                channel: &channel.record.name,
+                channel: &channel.record,
                 caption,
                 count,
                 hits,
@@ -138,7 +138,8 @@ pub fn search_transcripts(workspace: &Workspace, text: &str) -> index::Result<Tr
         }
     }
     let at = |entry: &ItemEntry| {
-        dates
+        facts
+            .dates
             .of(&entry.record)
             .and_then(|date| order::earliest(&date))
     };
@@ -179,7 +180,7 @@ pub fn search_transcripts(workspace: &Workspace, text: &str) -> index::Result<Tr
                     .collect()
             }
         };
-        let summary = library_item(found.entry, found.entry.owner, found.channel, &dates);
+        let summary = library_item(found.entry, found.channel, &facts);
         for hit in sort_by_start(item, hits, |hit| hit.time) {
             if shown.len() == LIMIT {
                 break;

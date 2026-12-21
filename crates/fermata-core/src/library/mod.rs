@@ -13,12 +13,12 @@ use std::collections::{BTreeMap, HashMap};
 use icu_normalizer::ComposingNormalizerBorrowed;
 use serde::{Deserialize, Serialize};
 
-use crate::archive::order::{self, Dates};
+use crate::archive::order;
 use crate::archive::{
-    ChannelEntry, ChannelId, ItemEntry, ItemId, Provider, Published, SourceId, UserWork,
+    Channel, ChannelEntry, ChannelId, ItemEntry, ItemId, Provider, Published, SourceId, UserWork,
 };
-use crate::channels::{Listed, airings, local_thumbnail_file};
-use crate::index::{self, Workspace};
+use crate::channels::{Listed, airings, is_broadcast, local_thumbnail_file};
+use crate::index::{self, ItemFacts, Workspace};
 use crate::tags::{self, Tags};
 
 pub use playlists::{
@@ -107,6 +107,10 @@ pub struct LibraryItem {
     pub duration_seconds: Option<u32>,
     pub media: MediaState,
     pub has_thumbnail: bool,
+    /// The item is or was a live broadcast, which can have a chat replay.
+    pub broadcast: bool,
+    /// The percentage watched, while the next play resumes there.
+    pub watched: Option<u8>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -121,7 +125,7 @@ pub enum MediaState {
 }
 
 impl MediaState {
-    pub(crate) fn of(entry: &ItemEntry) -> Self {
+    pub fn of(entry: &ItemEntry) -> Self {
         match entry.record.representative() {
             None => Self::MetadataOnly,
             Some(version) if entry.missing.contains(&version.id) => Self::FileMissing,
@@ -179,7 +183,7 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
         .collect();
     let by_channel = youtube_channels(&channels);
     let by_video = youtube_items(&channels, &items);
-    let dates = workspace.dates()?;
+    let facts = workspace.item_facts()?;
     let mut counts = LibraryCounts::default();
     let mut matches: BTreeMap<Group, Vec<&ItemEntry>> = BTreeMap::new();
     for entry in items.values() {
@@ -225,20 +229,16 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
         }
     }
     let mut found = Vec::new();
-    for (Group { name, owner, .. }, mut entries) in matches {
-        order::sort_newest_first(
-            &channels[&owner].record,
-            &mut entries,
-            |e| &e.record,
-            &dates,
-        );
+    for (Group { owner, .. }, mut entries) in matches {
+        let channel = &channels[&owner].record;
+        order::sort_newest_first(channel, &mut entries, |e| &e.record, &facts.dates);
         found.extend(
             entries
                 .into_iter()
-                .map(|entry| library_item(entry, owner, name, &dates)),
+                .take(LIMIT - found.len())
+                .map(|entry| library_item(entry, channel, &facts)),
         );
         if found.len() >= LIMIT {
-            found.truncate(LIMIT);
             break;
         }
     }
@@ -256,7 +256,7 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
         &by_channel,
         &by_video,
         &playlists_index,
-        &dates,
+        &facts,
         &words,
         video,
     );
@@ -288,18 +288,13 @@ fn query_words(folded: &str) -> Vec<&str> {
 pub fn items(workspace: &Workspace, ids: &[ItemId]) -> index::Result<Vec<LibraryItem>> {
     let channels = workspace.channels()?;
     let items = workspace.items()?;
-    let dates = workspace.dates()?;
+    let facts = workspace.item_facts()?;
     Ok(ids
         .iter()
         .filter_map(|id| {
             let entry = items.get(id)?;
             let channel = channels.get(&entry.owner)?;
-            Some(library_item(
-                entry,
-                entry.owner,
-                &channel.record.name,
-                &dates,
-            ))
+            Some(library_item(entry, &channel.record, &facts))
         })
         .collect())
 }
@@ -361,23 +356,20 @@ pub(super) fn youtube_items<'a>(
     found
 }
 
-pub(crate) fn library_item(
-    entry: &ItemEntry,
-    owner: ChannelId,
-    channel_name: &str,
-    dates: &Dates,
-) -> LibraryItem {
+pub(crate) fn library_item(entry: &ItemEntry, channel: &Channel, facts: &ItemFacts) -> LibraryItem {
     LibraryItem {
         id: entry.record.id(),
         title: entry.record.title.clone(),
-        channel: owner,
-        channel_name: channel_name.to_owned(),
+        channel: channel.id(),
+        channel_name: channel.name.clone(),
         source: entry.record.source().cloned(),
-        published: dates.of(&entry.record),
+        published: facts.dates.of(&entry.record),
         duration_seconds: entry.record.duration,
         media: MediaState::of(entry),
         has_thumbnail: local_thumbnail_file(&entry.record).is_some()
             || !entry.record.thumbnails.is_empty(),
+        broadcast: is_broadcast(channel, &entry.record),
+        watched: facts.watched(&entry.record),
     }
 }
 

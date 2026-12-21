@@ -1,27 +1,7 @@
 import { For, Show } from "solid-js";
 import type { CollectionDto, ItemId } from "../desktop/bindings";
 import { MenuCheckbox, MenuItem, MenuSeparator, MenuSub } from "../ui/components/menu";
-import { useOrganizer, type Organizer } from "./organizer";
-
-/**
- * Saves an item to the person's lists. Goes first in an item's menu, with a line after it unless
- * it is `alone`, since it gets the item somewhere.
- */
-export function OrganizeMenuItems(props: { item: ItemId; alone?: boolean }) {
-  const organizer = useOrganizer();
-  return (
-    <Show when={organizer}>
-      {(organizer) => (
-        <>
-          <SaveToCollectionSub organizer={organizer()} items={[props.item]} />
-          <Show when={!props.alone}>
-            <MenuSeparator />
-          </Show>
-        </>
-      )}
-    </Show>
-  );
-}
+import type { Organizer } from "./organizer";
 
 export function CollectionMenuItems(props: { onRename: () => void; onDelete: () => void }) {
   return (

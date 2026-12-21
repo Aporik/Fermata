@@ -1,7 +1,7 @@
 import type { JSX } from "@solidjs/web";
 import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js";
 import type { AttachmentDto, LinkDto, PostDto, RunDto } from "../desktop/bindings";
-import { formatPublished } from "../channels/date";
+import { formatMoment, formatPublished } from "../channels/date";
 import { Avatar } from "../ui/components/avatar";
 import { Button, IconButton } from "../ui/components/button";
 import { Icon } from "../ui/components/icon";
@@ -29,8 +29,7 @@ interface Files {
 export function PostCard(props: { post: PostDto; author: string; source: PostsSource }) {
   const [shown, setShown] = createSignal(0);
   const content = () => props.post.revisions[shown()] ?? props.post.revisions[0];
-  const seen = (index: number) =>
-    formatPublished({ precision: "exact", at: props.post.revisions[index].observed }).label;
+  const seen = (index: number) => formatMoment(props.post.revisions[index].observed);
   const files: Files = {
     url: (file) => props.source.imageUrl(props.post.id, file),
     missing: (file) => props.post.missing.includes(file),

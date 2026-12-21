@@ -81,6 +81,7 @@ function sample(index: number): ChannelItemView {
     airing: index === 0 || index === 3 ? "live" : index === 2 ? "upcoming" : null,
     // 5 is a past stream.
     broadcast: index === 0 || index === 2 || index === 3 || index === 5,
+    watched: index === 1 ? 35 : null,
   };
 }
 function summary(channel: ChannelDetail): ChannelSummary {
@@ -234,9 +235,6 @@ function fixture(mode: "inline" | "scanning" | "empty") {
       emit = listener;
     },
     thumbnailUrl: (item) => artwork(Number(item.id)),
-    openItem: async () => {
-      throw new Error("미리보기에서는 실제 파일을 열 수 없어요.");
-    },
     player: {
       // The preview has no file, so the video reports that it cannot play. 0 plays online while it
       // is recorded.
@@ -246,6 +244,7 @@ function fixture(mode: "inline" | "scanning" | "empty") {
         return {
           title: found?.title ?? "",
           version: item === "0" ? null : "preview",
+          media: item === "0" ? "metadataOnly" : "saved",
           video: true,
           seekable: true,
           channel: channel ? { id: channel.id, name: channel.name } : null,
@@ -253,8 +252,9 @@ function fixture(mode: "inline" | "scanning" | "empty") {
           description: item === "0" || item === "5" ? description : null,
           program: item === "5" ? gapped : null,
           resume: null,
-          youtube: item === "0" ? (found?.source?.id ?? null) : null,
+          youtube: found?.source?.id ?? null,
           duration: null,
+          broadcast: found?.broadcast ?? false,
         };
       },
       mediaUrl: () => "",

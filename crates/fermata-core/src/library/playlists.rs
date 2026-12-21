@@ -8,9 +8,9 @@ use serde::Serialize;
 
 use crate::archive::{
     ChannelEntry, ChannelId, ItemEntry, Playlist, PlaylistEntry, PlaylistId, SourceId,
-    order::Dates, playlist::Availability,
+    playlist::Availability,
 };
-use crate::index::{self, Workspace};
+use crate::index::{self, ItemFacts, Workspace};
 
 use super::{LIMIT, LibraryItem, MediaState, fold, library_item, youtube_channels, youtube_items};
 
@@ -97,7 +97,7 @@ pub fn playlists(workspace: &Workspace) -> index::Result<Vec<LibraryPlaylist>> {
     let playlists = workspace.playlists()?;
     let by_channel = youtube_channels(&channels);
     let by_video = youtube_items(&channels, &items);
-    let dates = workspace.dates()?;
+    let facts = workspace.item_facts()?;
     let mut rows: Vec<_> = playlists
         .values()
         .map(|entry| {
@@ -108,7 +108,7 @@ pub fn playlists(workspace: &Workspace) -> index::Result<Vec<LibraryPlaylist>> {
                     &channels,
                     &by_channel,
                     &by_video,
-                    &dates,
+                    &facts,
                     None,
                 ),
             )
@@ -128,14 +128,14 @@ pub fn playlist(workspace: &Workspace, id: PlaylistId) -> index::Result<Option<P
     let items = workspace.items()?;
     let by_channel = youtube_channels(&channels);
     let by_video = youtube_items(&channels, &items);
-    let dates = workspace.dates()?;
+    let facts = workspace.item_facts()?;
     let record = &entry.record;
-    let summary = summarize(record, &channels, &by_channel, &by_video, &dates, None);
+    let summary = summarize(record, &channels, &by_channel, &by_video, &facts, None);
     let entries = record
         .entries()
         .iter()
         .map(|item| {
-            let resolved_item = resolve_item(&item.video, &channels, &by_video, &dates);
+            let resolved_item = resolve_item(&item.video, &channels, &by_video, &facts);
             let (uploader_channel, uploader_name) =
                 resolve_uploader(item.uploader.as_deref(), &by_channel);
             PlaylistItemEntry {
@@ -153,7 +153,7 @@ pub fn playlist(workspace: &Workspace, id: PlaylistId) -> index::Result<Option<P
         .removed()
         .iter()
         .map(|item| {
-            let resolved_item = resolve_item(&item.video, &channels, &by_video, &dates);
+            let resolved_item = resolve_item(&item.video, &channels, &by_video, &facts);
             let (uploader_channel, uploader_name) =
                 resolve_uploader(item.uploader.as_deref(), &by_channel);
             PlaylistRemovedEntry {
@@ -181,7 +181,7 @@ pub(super) fn search_playlists(
     youtube_channels: &HashMap<&str, (ChannelId, &str)>,
     youtube_items: &HashMap<&str, &ItemEntry>,
     playlists: &BTreeMap<PlaylistId, PlaylistEntry>,
-    dates: &Dates,
+    facts: &ItemFacts,
     words: &[&str],
     raw_id: &str,
 ) -> (Vec<LibraryPlaylist>, u32) {
@@ -235,7 +235,7 @@ pub(super) fn search_playlists(
                 channels,
                 youtube_channels,
                 youtube_items,
-                dates,
+                facts,
                 matched_entry,
             )
         })
@@ -312,7 +312,7 @@ fn summarize(
     channels: &BTreeMap<ChannelId, ChannelEntry>,
     youtube_channels: &HashMap<&str, (ChannelId, &str)>,
     youtube_items: &HashMap<&str, &ItemEntry>,
-    dates: &Dates,
+    facts: &ItemFacts,
     matched_entry: Option<String>,
 ) -> LibraryPlaylist {
     let (publisher_channel, publisher_name) =
@@ -327,14 +327,14 @@ fn summarize(
         .entries()
         .iter()
         .find_map(|entry| {
-            let item = resolve_item(&entry.video, channels, youtube_items, dates)?;
+            let item = resolve_item(&entry.video, channels, youtube_items, facts)?;
             (item.has_thumbnail || item.media == MediaState::Saved).then_some(item)
         })
         .or_else(|| {
             record
                 .entries()
                 .iter()
-                .find_map(|entry| resolve_item(&entry.video, channels, youtube_items, dates))
+                .find_map(|entry| resolve_item(&entry.video, channels, youtube_items, facts))
         });
     LibraryPlaylist {
         id: record.id(),
@@ -367,14 +367,9 @@ fn resolve_item(
     video: &str,
     channels: &BTreeMap<ChannelId, ChannelEntry>,
     youtube_items: &HashMap<&str, &ItemEntry>,
-    dates: &Dates,
+    facts: &ItemFacts,
 ) -> Option<LibraryItem> {
     let entry = youtube_items.get(video).copied()?;
     let channel = channels.get(&entry.owner)?;
-    Some(library_item(
-        entry,
-        entry.owner,
-        &channel.record.name,
-        dates,
-    ))
+    Some(library_item(entry, &channel.record, facts))
 }

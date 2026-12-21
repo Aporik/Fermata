@@ -48,7 +48,7 @@ pub fn airings(workspace: &Workspace) -> index::Result<HashMap<ItemId, Airing>> 
 /// [`order::Dates`] gives it, or, when its date is unknown, the time Fermata first listed it.
 pub fn feed(archive: &Archive, workspace: &Workspace) -> Result<Vec<FeedItem>, ChannelError> {
     let catalog = archive.catalog();
-    let dates = workspace.dates()?;
+    let facts = workspace.item_facts()?;
     let mut listed = HashMap::new();
     let mut rows: Vec<(Timestamp, FeedItem)> = workspace
         .discoveries()?
@@ -57,7 +57,7 @@ pub fn feed(archive: &Archive, workspace: &Workspace) -> Result<Vec<FeedItem>, C
         .filter_map(|discovery| {
             let entry = catalog.items.get(&discovery.item)?;
             let channel = catalog.channels.get(&entry.owner)?;
-            let at = (dates.of(&entry.record).as_ref())
+            let at = (facts.dates.of(&entry.record).as_ref())
                 .and_then(order::earliest)
                 .unwrap_or(discovery.first_seen);
             Some((
@@ -70,7 +70,7 @@ pub fn feed(archive: &Archive, workspace: &Workspace) -> Result<Vec<FeedItem>, C
                         (listed.entry(entry.owner))
                             .or_insert_with(|| Listed::index(&channel.record)),
                         discovery.broadcast.map(Airing::from),
-                        &dates,
+                        &facts,
                     ),
                 },
             ))

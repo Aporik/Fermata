@@ -13,6 +13,7 @@ mod jobs;
 mod monitor;
 mod music;
 mod playback;
+pub use playback::{ItemFacts, resume_at};
 pub mod posts;
 mod promotions;
 mod records;

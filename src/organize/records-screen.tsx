@@ -9,7 +9,7 @@ import type {
   RecordsDto,
   ScreenshotDto,
 } from "../desktop/bindings";
-import { formatPublished } from "../channels/date";
+import { PublishedDate } from "../videos/published-date";
 import type { LibrarySource } from "../library/source";
 import { exportTo } from "../player/clips/export";
 import type { PlayerSource } from "../player/source";
@@ -413,7 +413,7 @@ function NoteRow(props: { notes: string; item: LibraryItem | undefined; library:
       <Show when={props.item}>
         {(item) => (
           <p class={styles.source}>
-            {item().channelName} · {formatPublished(item().published).label}
+            {item().channelName} · <PublishedDate published={item().published} />
           </p>
         )}
       </Show>
