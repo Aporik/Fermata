@@ -24,7 +24,8 @@ import { fold } from "../../organize/fold";
 import type { Engine } from "../engine";
 import type { PlayerSource } from "../source";
 import { Cell } from "./cell";
-import { layoutsFor, type Layout, type Rect } from "./layouts";
+import { ChatCell } from "./chat-cell";
+import { place } from "./frame";
 import { linkedVideo } from "./link";
 import { multiview, type Entry } from "./multiview";
 import styles from "./multiview-screen.module.css";
@@ -32,29 +33,17 @@ import styles from "./multiview-screen.module.css";
 /** Typing waits this long before it searches. Enter searches at once. */
 const pause = 150;
 
-const place = (rect: Rect | undefined): JSX.CSSProperties =>
-  rect
-    ? {
-        left: `${rect.x * 100}%`,
-        top: `${rect.y * 100}%`,
-        width: `${rect.width * 100}%`,
-        height: `${rect.height * 100}%`,
-      }
-    : { display: "none" };
-
 const length = (seconds: number | null) => (seconds === null ? undefined : formatClock(seconds));
 
 /** Plays several videos at once, saved ones and ones online, each with its own sound. */
 export function MultiviewScreen(props: { source: PlayerSource; library: LibrarySource }) {
   const entries = multiview.entries;
   const empty = () => entries().length === 0;
-  const layouts = createMemo(() => layoutsFor(Math.max(entries().length, 1)));
-  const layout = () => layouts()[multiview.layoutIndex()] ?? layouts()[0];
   // The cells keep one order in the page, so a swap moves no video and none of them reloads.
   const settled = createMemo(() => entries().toSorted((a, b) => (a.id < b.id ? -1 : 1)));
-  const slot = (id: ItemId) => entries().findIndex((entry) => entry.id === id);
   const engines = new Map<ItemId, Engine>();
   const [playing, setPlaying] = createStore<Record<ItemId, boolean>>({});
+  const [positions, setPositions] = createStore<Record<ItemId, number>>({});
   const anyPlaying = () => entries().some((entry) => playing[entry.id]);
   const [full, setFull] = createSignal(false);
 
@@ -96,13 +85,8 @@ export function MultiviewScreen(props: { source: PlayerSource; library: LibraryS
       <div class={styles.page} data-full={full() ? "" : undefined}>
         <div class={styles.toolbar} role="toolbar" aria-label="멀티뷰">
           <AddItems library={props.library} />
-          <LayoutPicker
-            layouts={layouts()}
-            current={layout()}
-            disabled={layouts().length < 2}
-            onSelect={multiview.setLayoutIndex}
-          />
-          <SwapCells disabled={entries().length < 2} layout={layout()} />
+          <LayoutPicker />
+          <SwapCells />
           <Button
             variant="ghost"
             size="sm"
@@ -142,7 +126,7 @@ export function MultiviewScreen(props: { source: PlayerSource; library: LibraryS
             </Button>
           </span>
         </div>
-        <div class={styles.stage}>
+        <div class={styles.stage} data-stage data-dragging={multiview.dragged() ? "" : undefined}>
           <Show when={empty()}>
             <div class={styles.empty}>
               <Empty icon="multiview" title="넣은 영상이 없어요">
@@ -154,27 +138,34 @@ export function MultiviewScreen(props: { source: PlayerSource; library: LibraryS
             {(entry) => {
               const { id } = untrack(entry);
               return (
-                <div class={styles.cell} style={place(layout()[slot(id)])}>
-                  <Cell
-                    entry={entry()}
-                    source={props.source}
-                    loud={multiview.loud().includes(id)}
-                    onToggleSound={() => multiview.toggleSound(id)}
-                    onRemove={() => multiview.remove(id)}
-                    onTitle={(title) => multiview.rename(id, title)}
-                    onEngine={(engine) => {
-                      if (engine) engines.set(id, engine);
-                      else engines.delete(id);
-                    }}
-                    onPlaying={(on) =>
-                      setPlaying((draft) => {
-                        draft[id] = on;
-                      })
-                    }
-                  />
-                </div>
+                <Cell
+                  entry={entry()}
+                  source={props.source}
+                  loud={multiview.loud().includes(id)}
+                  onToggleSound={() => multiview.toggleSound(id)}
+                  onRemove={() => multiview.remove(id)}
+                  onPosition={(seconds) =>
+                    setPositions((draft) => {
+                      draft[id] = seconds;
+                    })
+                  }
+                  onEngine={(engine) => {
+                    if (engine) engines.set(id, engine);
+                    else engines.delete(id);
+                  }}
+                  onPlaying={(on) =>
+                    setPlaying((draft) => {
+                      draft[id] = on;
+                    })
+                  }
+                />
               );
             }}
+          </For>
+          <For each={multiview.chats()} keyed={(chat) => chat.id}>
+            {(chat) => (
+              <ChatCell chat={chat()} source={props.source} position={positions[chat().of] ?? 0} />
+            )}
           </For>
         </div>
       </div>
@@ -348,12 +339,9 @@ function Result(props: { entry: Entry; image?: string; badge?: string; channel?:
   );
 }
 
-function LayoutPicker(props: {
-  layouts: Layout[];
-  current: Layout;
-  disabled: boolean;
-  onSelect: (index: number) => void;
-}) {
+function LayoutPicker() {
+  const layouts = createMemo(() => multiview.layouts());
+  const disabled = () => layouts().length < 2 && multiview.layoutIndex() !== undefined;
   const [open, setOpen] = createSignal(false);
   return (
     <Popover
@@ -361,21 +349,21 @@ function LayoutPicker(props: {
       open={open()}
       onOpenChange={setOpen}
       trigger={(trigger) => (
-        <Button {...trigger} variant="ghost" size="sm" icon="multiview" disabled={props.disabled}>
+        <Button {...trigger} variant="ghost" size="sm" icon="multiview" disabled={disabled()}>
           <Label>레이아웃</Label>
         </Button>
       )}
     >
       <div class={styles.layouts}>
-        <For each={props.layouts}>
+        <For each={layouts()}>
           {(layout, index) => (
             <button
               type="button"
               class={styles.layout}
               aria-label={`레이아웃 ${index() + 1}`}
-              aria-pressed={props.current === layout ? "true" : "false"}
+              aria-pressed={multiview.layoutIndex() === index() ? "true" : "false"}
               onClick={() => {
-                props.onSelect(index());
+                multiview.setLayoutIndex(index());
                 setOpen(false);
               }}
             >
@@ -390,16 +378,26 @@ function LayoutPicker(props: {
   );
 }
 
-/**
- * Two cells trade places by pressing one after the other. WebView2 in Tauri keeps HTML drag and drop
- * for files, so cells do not drag.
- */
-function SwapCells(props: { disabled: boolean; layout: Layout }) {
-  const [picked, setPicked] = createSignal<number>();
+/** Two cells trade places by pressing one after the other. */
+function SwapCells() {
+  const [picked, setPicked] = createSignal<string>();
+  const disabled = () => multiview.entries().length + multiview.chats().length < 2;
+  const cells = () => [
+    ...multiview.entries().map(({ id, title }) => ({ id, title })),
+    ...multiview.chats().map(({ id, of }) => ({
+      id,
+      title: `채팅 · ${multiview.entries().find((entry) => entry.id === of)?.title}`,
+    })),
+  ];
 
-  function swap(from: number, to: number) {
+  function pick(id: string) {
+    const other = picked();
+    if (other === undefined) {
+      setPicked(id);
+      return;
+    }
     setPicked(undefined);
-    multiview.swap(from, to);
+    if (other !== id) multiview.swap(other, id);
   }
 
   return (
@@ -408,25 +406,21 @@ function SwapCells(props: { disabled: boolean; layout: Layout }) {
       description="두 칸을 차례로 눌러 자리를 바꿔 보세요."
       onOpenChange={() => setPicked(undefined)}
       trigger={(trigger) => (
-        <Button {...trigger} variant="ghost" size="sm" icon="swap" disabled={props.disabled}>
+        <Button {...trigger} variant="ghost" size="sm" icon="swap" disabled={disabled()}>
           <Label>자리 바꾸기</Label>
         </Button>
       )}
     >
       <div class={[styles.preview, styles.swap]}>
-        <For each={multiview.entries()}>
-          {(entry: Entry, index) => (
+        <For each={cells()} keyed={(cell) => cell.id}>
+          {(cell) => (
             <button
               type="button"
-              style={place(props.layout[index()])}
-              aria-pressed={picked() === index() ? "true" : "false"}
-              onClick={() => {
-                const from = picked();
-                if (from === undefined) setPicked(index());
-                else swap(from, index());
-              }}
+              style={place(multiview.rects()[cell().id])}
+              aria-pressed={picked() === cell().id ? "true" : "false"}
+              onClick={() => pick(cell().id)}
             >
-              <span>{entry.title}</span>
+              <span>{cell().title}</span>
             </button>
           )}
         </For>

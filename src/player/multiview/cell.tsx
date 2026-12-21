@@ -18,7 +18,8 @@ import type { Engine, EngineEvents } from "../engine";
 import { Embed } from "../online/embed";
 import type { PlayerSource } from "../source";
 import { File } from "./file";
-import type { Entry } from "./multiview";
+import { Frame } from "./frame";
+import { multiview, type Entry } from "./multiview";
 import styles from "./multiview-screen.module.css";
 
 /** One video on the stage, which plays its saved file, or online, on its own. */
@@ -28,7 +29,8 @@ export function Cell(props: {
   loud: boolean;
   onToggleSound: () => void;
   onRemove: () => void;
-  onTitle: (title: string) => void;
+  /** In the seconds of what plays. */
+  onPosition: (seconds: number) => void;
   /** Hands out the player while it is on the page, so the toolbar can play every cell. */
   onEngine: (engine: Engine | undefined) => void;
   onPlaying: (playing: boolean) => void;
@@ -39,7 +41,7 @@ export function Cell(props: {
   let reached = 0;
   const [volume, setVolume] = createSignal(100);
   const [problem, setProblem] = createSignal<string>();
-  const [live, setLive] = createSignal(false);
+  const live = () => props.entry.live ?? false;
 
   const screen = (mount: Mount, failure: () => JSX.Element) => (
     <Show when={load()} keyed>
@@ -49,7 +51,10 @@ export function Cell(props: {
           title={props.entry.title}
           live={live()}
           muted={!props.loud}
-          onPosition={(seconds) => (reached = seconds)}
+          onPosition={(seconds) => {
+            reached = seconds;
+            props.onPosition(seconds);
+          }}
           volume={volume()}
           onVolume={setVolume}
           onToggleSound={props.onToggleSound}
@@ -101,30 +106,43 @@ export function Cell(props: {
   }
 
   return (
-    <section class={styles.card} aria-label={props.entry.title}>
-      <header class={styles.bar}>
-        <IconButton
-          icon={props.loud ? "volume" : "muted"}
-          label={props.loud ? "소리 끄기" : "소리 켜기"}
-          size="sm"
-          onClick={() => props.onToggleSound()}
-        />
-        <IconButton
-          icon="refresh"
-          label="새로고침"
-          size="sm"
-          onClick={() => {
-            setProblem(undefined);
-            setLoad((count) => count + 1);
-          }}
-        />
-        <IconButton
-          icon="close"
-          label="멀티뷰에서 빼기"
-          size="sm"
-          onClick={() => props.onRemove()}
-        />
-      </header>
+    <Frame
+      id={props.entry.id}
+      title={props.entry.title}
+      buttons={
+        <>
+          <Show when={live() || !props.entry.online}>
+            <IconButton
+              icon="comment"
+              label={multiview.hasChat(props.entry.id) ? "채팅 닫기" : "채팅 열기"}
+              size="sm"
+              onClick={() => multiview.toggleChat(props.entry.id)}
+            />
+          </Show>
+          <IconButton
+            icon={props.loud ? "volume" : "muted"}
+            label={props.loud ? "소리 끄기" : "소리 켜기"}
+            size="sm"
+            onClick={() => props.onToggleSound()}
+          />
+          <IconButton
+            icon="refresh"
+            label="새로고침"
+            size="sm"
+            onClick={() => {
+              setProblem(undefined);
+              setLoad((count) => count + 1);
+            }}
+          />
+          <IconButton
+            icon="close"
+            label="멀티뷰에서 빼기"
+            size="sm"
+            onClick={() => props.onRemove()}
+          />
+        </>
+      }
+    >
       <Errored fallback={(error) => <Notice text={String(error())} />}>
         <Loading fallback={<div class={styles.screen} />}>
           <Show when={props.entry.online} fallback={<Saved />}>
@@ -141,8 +159,8 @@ export function Cell(props: {
                       ...events,
                       onRate: () => undefined,
                       onVideo: (found) => {
-                        setLive(found.live);
-                        if (found.title !== props.entry.title) props.onTitle(found.title);
+                        if (found.title !== props.entry.title || found.live !== live())
+                          multiview.update(props.entry.id, found);
                       },
                     },
                     { muted },
@@ -163,7 +181,7 @@ export function Cell(props: {
           </Show>
         </Loading>
       </Errored>
-    </section>
+    </Frame>
   );
 }
 
