@@ -293,6 +293,8 @@ export function Player(props: {
     onWaiting: setStalled,
     onPicture: (size) => props.onPicture?.(size),
     onPlaying: (now) => {
+      // An ended file starts over on Play, and ends again.
+      if (now && !props.range) ended = false;
       setPlaying(now);
       props.onPlaying?.(now);
     },
