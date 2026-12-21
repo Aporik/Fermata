@@ -1,5 +1,5 @@
 import type { JSX } from "@solidjs/web";
-import { For, onCleanup } from "solid-js";
+import { For, onSettled } from "solid-js";
 import { GRID, moved, resized, type Box, type Edges } from "./grid";
 import { multiview } from "./multiview";
 import styles from "./multiview-screen.module.css";
@@ -47,7 +47,7 @@ export function Frame(props: {
   }
 
   let endDrag: (() => void) | undefined;
-  onCleanup(() => endDrag?.());
+  onSettled(() => () => endDrag?.());
 
   /** Follows the pointer from a press until its release. Escape puts the cell back. */
   function drag(event: PointerEvent & { currentTarget: HTMLElement }, edges?: Edges) {
