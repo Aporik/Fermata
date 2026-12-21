@@ -575,6 +575,25 @@ impl Downloads {
         Some((outcome, attempt))
     }
 
+    /// Reports and logs that the media save `save` found its stream live and left it to `record`,
+    /// and has the recorder probe the stream now. A cancel that arrived while the save ran ends
+    /// both.
+    pub fn recording(&self, library: &Library, save: Job, record: &Job) {
+        if record.state == JobState::Waiting {
+            diagnostics::queued(record);
+        }
+        let item = record.item;
+        // Noted before the save ended. A later cancel finds both jobs itself.
+        let cancelled = lock(&self.slot).cancelled.contains(&(item, false));
+        let signed_in = save.context == Context::SignedIn;
+        self.ended(library, save);
+        if !cancelled {
+            self.recorder.airs(item, signed_in);
+        } else if let Err(error) = live::cancel(library, &self.recorder, item) {
+            eprintln!("queue: {error}");
+        }
+    }
+
     /// Reports the state that `job` reached after an attempt, after applying a cancel that
     /// arrived while it ran. A save that the monitor turned into a recording since then ends
     /// that recording. Recordings report on the live subscribers instead. A chat job that will
@@ -590,10 +609,14 @@ impl Downloads {
         let chat = job.purpose == Purpose::Chat;
         let mut workspace = lock(workspace);
         // Another runner, a cancel, or a new save may have moved the job on since this state.
+        let mut gone = false;
         let job = match workspace.job(job.item, job.purpose) {
             Ok(Some(current)) => current,
             // A media save that became a recording, which the cancel below still ends.
-            Ok(None) => job,
+            Ok(None) => {
+                gone = true;
+                job
+            }
             Err(error) => {
                 eprintln!("queue: {error}");
                 job
@@ -629,7 +652,13 @@ impl Downloads {
         if chat && !job.state.is_open() {
             library.downloader.discard_chat(job.item);
         }
-        if let Some(status) = job_status(&job, &self.retry_times()) {
+        let status = if gone && job.state.is_open() {
+            // The recording shows the item from now on.
+            Some(DownloadStatusDto::Cancelled)
+        } else {
+            job_status(&job, &self.retry_times())
+        };
+        if let Some(status) = status {
             self.emit(job.item, chat, status);
         }
     }
@@ -695,16 +724,9 @@ fn promote(
     .run(item, cancel)
 }
 
-/// The outcome of a failed save. A limit on signed-in chat, and a run held back from taking the
-/// account's cookies, wait for the signed-in backoff.
+/// The outcome of a failed save. A limit on signed-in chat waits for the signed-in backoff.
 fn failed(error: &DownloadError, signed_in: &SignedIn) -> Outcome {
-    let (reason, detail) = (error.reason(), error.to_string());
     match error {
-        DownloadError::HeldBack(until) => Outcome::SignedInLimited {
-            until: *until,
-            reason,
-            detail,
-        },
         DownloadError::Chat {
             failure: chat::Failure::Limited,
             signed_in: true,
@@ -713,11 +735,11 @@ fn failed(error: &DownloadError, signed_in: &SignedIn) -> Outcome {
             let now = Timestamp::now();
             Outcome::SignedInLimited {
                 until: signed_in.until(now).unwrap_or(now),
-                reason,
-                detail,
+                reason: error.reason(),
+                detail: error.to_string(),
             }
         }
-        _ => Outcome::Failed { reason, detail },
+        _ => Outcome::from(error),
     }
 }
 

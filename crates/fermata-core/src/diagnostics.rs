@@ -312,7 +312,9 @@ impl From<&queue::Outcome> for RunOutcome {
     fn from(outcome: &queue::Outcome) -> Self {
         match outcome {
             queue::Outcome::Done => Self::Done,
-            queue::Outcome::Failed { .. } | queue::Outcome::SignedInLimited { .. } => Self::Failed,
+            queue::Outcome::Failed { .. }
+            | queue::Outcome::Live { .. }
+            | queue::Outcome::SignedInLimited { .. } => Self::Failed,
             queue::Outcome::Cancelled => Self::Cancelled,
             queue::Outcome::Interrupted => Self::Interrupted,
         }

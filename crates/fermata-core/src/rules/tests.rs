@@ -258,7 +258,7 @@ fn a_restart_mid_batch_runs_each_remaining_item_once() {
         );
         match next.unwrap() {
             Next::Ran(job) | Next::Abandoned(job) => Some(job),
-            Next::At(_) | Next::Idle => None,
+            Next::Recording { .. } | Next::At(_) | Next::Idle => None,
         }
     };
     // Saves by hand go first, even one queued after the batch.

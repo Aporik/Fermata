@@ -466,6 +466,12 @@ impl Background {
                     // A saved broadcast queued its chat replay for the chat runners.
                     self.wake();
                 }
+                Ok(queue::Next::Recording { save, record }) => {
+                    if let Some(run) = attempt.take() {
+                        diagnostics::ran(&save, run);
+                    }
+                    downloads.recording(&library, save, &record);
+                }
                 Ok(queue::Next::Abandoned(_)) => {}
                 Ok(next @ (queue::Next::At(_) | queue::Next::Idle)) => {
                     let at = match next {
@@ -563,7 +569,8 @@ impl Background {
                     // The job may start in the other context next time.
                     self.wake();
                 }
-                Ok(queue::Next::Abandoned(_)) => {}
+                // Only a media save becomes a recording.
+                Ok(queue::Next::Abandoned(_) | queue::Next::Recording { .. }) => {}
                 Ok(queue::Next::At(at)) => self.wait(generation, Some(at)),
                 Ok(queue::Next::Idle) => self.wait(generation, None),
                 Err(error) => {

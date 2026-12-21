@@ -165,6 +165,8 @@ struct Fetched {
 /// Why yt-dlp could not save an item, read from its error output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Failure {
+    /// The video is a stream that is live now, which only a recording can save.
+    Live,
     /// The video is live, scheduled, or still processing after a stream.
     NotReady,
     /// YouTube limited requests from this address or account.
@@ -191,6 +193,7 @@ pub enum Failure {
 impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::Live => "the video is live now",
             Self::NotReady => "the video is live, scheduled, or still processing",
             Self::RateLimited => "YouTube is limiting requests. Wait before saving more",
             Self::BotCheck => "YouTube asked to confirm this is not a bot. Wait before saving more",
@@ -281,7 +284,7 @@ impl DownloadError {
             Self::AlreadySaving(_) => FailureReason::AlreadySaving,
             Self::HeldBack(_) => FailureReason::Limited,
             Self::YtDlp { failure, .. } => match failure {
-                Failure::NotReady => FailureReason::NotReady,
+                Failure::Live | Failure::NotReady => FailureReason::NotReady,
                 Failure::RateLimited => FailureReason::Limited,
                 Failure::BotCheck => FailureReason::BotCheck,
                 Failure::Expired => FailureReason::Expired,
@@ -1110,6 +1113,7 @@ impl Downloader {
             .map_err(|name| DownloadError::MissingTool(name))?;
         let running = programs.start(yt_dlp, url, fetch, work, temp, account)?;
         let mut formats = None;
+        let mut live = false;
         let mut not_ready = false;
         let mut reported: Option<(Part, Instant)> = None;
         loop {
@@ -1138,6 +1142,7 @@ impl Downloader {
                     }
                     Some(Line::Processing) => report(&Status::Processing),
                     Some(Line::Done(ids)) => formats = Some(ids),
+                    Some(Line::Live) => live = true,
                     Some(Line::NotReady) => not_ready = true,
                     None => {}
                 },
@@ -1152,7 +1157,11 @@ impl Downloader {
         let missed = running.finish(work, formats.is_some())?;
         if not_ready {
             return Err(DownloadError::YtDlp {
-                failure: Failure::NotReady,
+                failure: if live {
+                    Failure::Live
+                } else {
+                    Failure::NotReady
+                },
                 message: "save it after the stream ends and YouTube finishes processing it".into(),
             });
         }

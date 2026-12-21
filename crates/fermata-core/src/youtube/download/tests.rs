@@ -1,10 +1,12 @@
 use std::sync::{Arc, Mutex};
 
+use jiff::SignedDuration;
 use serde_json::json;
 use tempfile::TempDir;
 
 use super::*;
 use crate::archive::{Channel, ChatMode, ChatSource, ChatView, Item, SourceId};
+use crate::queue::{self, Purpose};
 use crate::youtube::Backoff;
 use crate::youtube::account::{Jar, SignedOut};
 use crate::youtube::chat::tests::{
@@ -165,6 +167,18 @@ if (args.includes("--load-info-json")) {
   case "filter":
     console.log("[download] Stream does not pass filter (live_status!=is_live), skipping ..");
     break;
+  case "live":
+  case "premiere":
+  case "processing": {
+    // yt-dlp prints this before the filter skips the video, so it needs no request of its own.
+    const [status, type] = {
+      live: ["is_live", "livestream"], premiere: ["is_live", "video"], processing: ["post_live", "livestream"],
+    }[scenario];
+    const print = args.find((arg) => arg.startsWith("pre_process:"))?.slice("pre_process:".length);
+    if (print) console.log(print.replace("%(live_status)s", status).replace("%(media_type)s", type));
+    console.log("[download] Stream does not pass filter (live_status!=is_live), skipping ..");
+    break;
+  }
   case "merge":
     if (format.includes("m3u8")) {
       // The retry starts without the first attempt's files.
@@ -611,6 +625,91 @@ fn failures_keep_the_item_and_earlier_versions() {
         );
         assert_eq!(fixture.record(), saved, "{scenario}");
         assert_eq!(fixture.staging(), Vec::<String>::new(), "{scenario}");
+    }
+}
+
+/// Runs the item's media save, saved by hand, through the queue at `now`, with yt-dlp in
+/// `scenario`. Returns its open media and recording jobs.
+fn save_by_hand(
+    fixture: &mut Fixture,
+    scenario: &str,
+    now: Timestamp,
+) -> (Option<queue::Job>, Option<queue::Job>) {
+    fixture.downloader.url = Some(scenario.to_owned());
+    let (item, media) = (fixture.item, fixture.media(Quality::Audio));
+    queue::enqueue(
+        &mut lock(&fixture.workspace),
+        item,
+        Purpose::Media,
+        Quality::Audio,
+        queue::Origin::User,
+        now,
+    )
+    .unwrap();
+    let backoff = Mutex::default();
+    queue::run_next(
+        &fixture.workspace,
+        &backoff,
+        &backoff,
+        &queue::NoAccount,
+        &[],
+        || now,
+        |job| {
+            let status = fixture.downloader.run(
+                &fixture.archive,
+                &fixture.workspace,
+                &SignedOut,
+                item,
+                media,
+                &Cancel::default(),
+                |_| {},
+            );
+            let Status::Failed(error) = status else {
+                panic!("{status:?}");
+            };
+            Some((queue::Outcome::from(&error), job.context))
+        },
+    )
+    .unwrap();
+    let workspace = lock(&fixture.workspace);
+    let open = |purpose| {
+        let job = workspace.job(item, purpose).unwrap();
+        job.filter(|job| job.state.is_open())
+    };
+    (open(Purpose::Media), open(Purpose::Record))
+}
+
+#[test]
+fn a_save_that_finds_its_stream_live_records_it_at_once() {
+    let now = Timestamp::now();
+    let mut fixture = Fixture::new();
+    let (media, record) = save_by_hand(&mut fixture, "live", now);
+    let record = record.expect("a recording is queued");
+    // The save waits in case the stream ends before a probe finds it live.
+    let retry = now + SignedDuration::from_hours(1);
+    assert_eq!(media.and_then(|job| job.at), Some(retry));
+    assert_eq!(
+        (record.state, record.at, record.quality, record.origin),
+        (
+            queue::State::Waiting,
+            Some(now),
+            Quality::Audio,
+            queue::Origin::User
+        )
+    );
+}
+
+#[test]
+fn a_save_of_a_premiere_or_a_stream_that_is_not_live_waits_to_check_again() {
+    let now = Timestamp::now();
+    for scenario in ["premiere", "processing", "filter"] {
+        let (media, record) = save_by_hand(&mut Fixture::new(), scenario, now);
+        assert_eq!(record, None, "{scenario}");
+        assert_eq!(
+            media.and_then(|job| job.at),
+            Some(now + SignedDuration::from_hours(1)),
+            "{scenario}"
+        );
     }
 }
 

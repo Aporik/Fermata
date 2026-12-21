@@ -26,7 +26,7 @@ use crate::index::{self, Workspace};
 use crate::rules::{BatchId, RuleId};
 use crate::youtube::Backoff;
 use crate::youtube::catalog::Broadcast;
-use crate::youtube::download::{FailureReason, Quality};
+use crate::youtube::download::{self, DownloadError, FailureReason, Quality};
 
 const UNAVAILABLE: [SignedDuration; 3] = [
     SignedDuration::from_hours(1),
@@ -278,6 +278,11 @@ pub enum Outcome {
         reason: FailureReason,
         detail: String,
     },
+    /// The item is a stream that is live now. A media save queues its recording at once, unless a
+    /// batch owns it, and waits as not ready like any other job.
+    Live {
+        detail: String,
+    },
     /// YouTube limited the signed-in context, which already backs off until `until`. Spends no
     /// attempt, waits for that backoff, and leaves the anonymous context's backoff alone.
     SignedInLimited {
@@ -285,6 +290,24 @@ pub enum Outcome {
         reason: FailureReason,
         detail: String,
     },
+}
+
+impl From<&DownloadError> for Outcome {
+    fn from(error: &DownloadError) -> Self {
+        let (reason, detail) = (error.reason(), error.to_string());
+        match error {
+            DownloadError::HeldBack(until) => Self::SignedInLimited {
+                until: *until,
+                reason,
+                detail,
+            },
+            DownloadError::YtDlp {
+                failure: download::Failure::Live,
+                ..
+            } => Self::Live { detail },
+            _ => Self::Failed { reason, detail },
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -584,6 +607,24 @@ pub fn record_instead(workspace: &mut Workspace, job: &Job, now: Timestamp) -> R
     Ok(Some(record))
 }
 
+/// Queues a recording of the item of `job`, a media save, with the same quality and origin, due
+/// now, or finds its open one. As in [`enqueue`], only a save by hand records an item again whose
+/// recording ended. `None` leaves the item to `job`.
+fn record_live(workspace: &mut Workspace, job: &Job, now: Timestamp) -> Result<Option<Job>> {
+    let record = match workspace.job(job.item, Purpose::Record)? {
+        Some(record) if record.state.is_open() => record,
+        _ => enqueue(
+            workspace,
+            job.item,
+            Purpose::Record,
+            job.quality,
+            job.origin,
+            now,
+        )?,
+    };
+    Ok(Some(record).filter(|record| record.state.is_open()))
+}
+
 /// Puts back every job that a previous run left running. Its attempt stays spent.
 pub fn recover(workspace: &mut Workspace, now: Timestamp) -> Result<()> {
     for mut job in workspace.jobs_in(&[State::Running])? {
@@ -638,6 +679,11 @@ pub fn open_jobs(workspace: &Workspace) -> Result<Vec<Job>> {
 pub enum Next {
     /// A job ran and ended in this state. Call again at once.
     Ran(Job),
+    /// The media save `save` found its stream live, so the open job `record` records it. The save
+    /// waits as not ready until [`crate::live::jobs::running`] drops it, so a stream that ends
+    /// first is still saved. It is gone already when `record` runs, which any save that would
+    /// have tried again also leaves the item to. Call again at once.
+    Recording { save: Job, record: Job },
     /// `work` gave up on the job, which stays running until [`recover`].
     Abandoned(Job),
     /// Nothing is due before this time.
@@ -746,9 +792,31 @@ fn run(
         },
         None => None,
     };
+    let live = matches!(outcome, Outcome::Live { .. });
     let mut job = finish(job, outcome, context, account, scheduled, now);
-    workspace.put_job(&mut job)?;
-    Ok(Next::Ran(job))
+    let recordable = job.purpose == Purpose::Media && !matches!(job.origin, Origin::Batch(_));
+    workspace.atomically(|workspace| {
+        let record = if recordable && live {
+            record_live(workspace, &job, now)?
+        } else if recordable && job.state.is_open() {
+            // The recording may have started during the attempt, which kept it from dropping the
+            // save.
+            (workspace.job(job.item, Purpose::Record)?)
+                .filter(|record| record.state == State::Running)
+        } else {
+            None
+        };
+        let Some(record) = record else {
+            workspace.put_job(&mut job)?;
+            return Ok(Next::Ran(job));
+        };
+        if record.state == State::Running {
+            workspace.delete_job(job.id)?;
+        } else {
+            workspace.put_job(&mut job)?;
+        }
+        Ok(Next::Recording { save: job, record })
+    })
 }
 
 /// The job after one of its attempts, started under [`Job::sign_in`], ended with `outcome` in
@@ -765,6 +833,7 @@ fn finish(
     job.context = context;
     let outcome_reason = match &outcome {
         Outcome::Failed { reason, .. } | Outcome::SignedInLimited { reason, .. } => Some(*reason),
+        Outcome::Live { .. } => Some(FailureReason::NotReady),
         Outcome::Done | Outcome::Cancelled | Outcome::Interrupted => None,
     };
     let (failure, detail) = match outcome {
@@ -786,6 +855,7 @@ fn finish(
             return job;
         }
         Outcome::Failed { reason, detail } => (Failure::from(reason), detail),
+        Outcome::Live { detail } => (Failure::NotReady, detail),
         Outcome::SignedInLimited {
             until,
             reason,

@@ -117,7 +117,17 @@ export function createDownloads(options: {
     cancelChat(item: ItemId) {
       options.source().cancelChat(item).catch(options.onError);
     },
-    /** Drops the state of a save that became a recording, which reports on its own. */
+    /** Shows the save that waits again after a recording of `item` ended without capturing it. */
+    resume(item: ItemId) {
+      async function read() {
+        const running = await options.source().running();
+        const save = running.find((event) => event.item === item && !event.chat);
+        // A state that arrived meanwhile is newer.
+        if (save && !saves[item]) receive(save);
+      }
+      read().catch(options.onError);
+    },
+    /** Drops the state of a save that a recording took over, which reports on its own. */
     forget(item: ItemId) {
       clearRetry({ item, chat: false });
       setSaves((draft) => {

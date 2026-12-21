@@ -41,6 +41,8 @@ const VERSION_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Skips a stream that is live, scheduled, or still being processed after it ended.
 const NOT_READY: &str = "live_status!=is_live & live_status!=is_upcoming & live_status!=post_live";
+/// One line that yt-dlp prints before [`NOT_READY`] can skip the video.
+const BROADCAST: &str = "pre_process:fermata-broadcast %(live_status)s %(media_type)s";
 /// Saves only the replay YouTube serves right after a stream ends, from its first fragment, and
 /// fails rather than leave a fragment out. The P17 study saved each 10-minute replay in 2 minutes.
 /// yt-dlp fetches the replay's video and then its audio, one fragment at a time by default, and
@@ -196,6 +198,9 @@ impl Programs {
             } => {
                 command.args(POST_LIVE);
             }
+            Fetch::Media { live: None, .. } => {
+                command.args(["--match-filters", NOT_READY, "--print", BROADCAST]);
+            }
             _ => {
                 command.args(["--match-filters", NOT_READY]);
             }
@@ -343,6 +348,8 @@ pub(super) enum Line {
     Processing,
     /// The format IDs joined by `+`. Every file is complete and in its final place.
     Done(String),
+    /// The video is a stream that is live now. A Premiere, whose type is `video`, is not one.
+    Live,
     /// The video is live, scheduled, or still processing, so yt-dlp skipped it.
     NotReady,
 }
@@ -354,6 +361,7 @@ impl Line {
         }
         let (tag, rest) = line.trim_end().split_once(' ')?;
         match tag {
+            "fermata-broadcast" => (rest == "is_live livestream").then_some(Self::Live),
             "fermata-done" => Some(Self::Done(rest.to_owned())),
             "fermata-postprocess" => {
                 (rest.split(' ').next() == Some("started")).then_some(Self::Processing)
@@ -731,6 +739,11 @@ mod tests {
             parse("[download] Stream does not pass filter (live_status!=is_live), skipping .."),
             Line::NotReady
         );
+        assert_eq!(parse("fermata-broadcast is_live livestream\r"), Line::Live);
+        for other in ["is_live video", "post_live livestream", "NA NA"] {
+            let line = format!("fermata-broadcast {other}");
+            assert_eq!(Line::parse(&line), None, "{other}");
+        }
         assert_eq!(Line::parse("[download] 5.0% of 9.98MiB"), None);
         assert_eq!(Line::parse("fermata-progress downloading 1"), None);
     }
