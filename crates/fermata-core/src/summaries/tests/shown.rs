@@ -118,6 +118,47 @@ fn a_host_the_channel_names_becomes_the_first_person() {
 }
 
 #[test]
+fn ordinary_words_of_a_channel_name_stay() {
+    for (channel, rows, expected) in [
+        (
+            "ルカちゃん",
+            ["ルカちゃんです", "ちゃんと寝て、おばあちゃんに会った"],
+            ["私です", "ちゃんと寝て、おばあちゃんに会った"],
+        ),
+        (
+            "水瀬チャンネル",
+            ["水瀬チャンネルです", "水瀬のチャンネル登録"],
+            ["私です", "私のチャンネル登録"],
+        ),
+        (
+            "水瀬の部屋",
+            ["部屋です", "部屋の片付け"],
+            ["部屋です", "部屋の片付け"],
+        ),
+        (
+            "水瀬ライブ",
+            ["ライブです", "来月ライブに行く"],
+            ["ライブです", "来月ライブに行く"],
+        ),
+        // Longer words in full-width, half-width and accented letters.
+        (
+            "ＲＥＮ",
+            ["ＲＥＮです", "ＦＲＥＮＤ"],
+            ["私です", "ＦＲＥＮＤ"],
+        ),
+        ("ﾙｶ", ["ﾙｶです", "ｲﾙｶ"], ["私です", "ｲﾙｶ"]),
+        ("Noé", ["Noéです", "Noélia"], ["私です", "Noélia"]),
+    ] {
+        assert_eq!(shown(&spoken(&rows), channel, None), expected, "{channel}");
+    }
+    // Many other clauses before the introduction do not hide it.
+    let mut rows: Vec<_> = (10..20).map(|i| format!("{i}時です")).collect();
+    rows.push("水瀬です".into());
+    let rows: Vec<_> = rows.iter().map(String::as_str).collect();
+    assert_eq!(shown(&spoken(&rows), "水瀬", None)[10], "私です");
+}
+
+#[test]
 fn a_latin_channel_name_matches_how_an_introduced_word_reads() {
     let snapshot = spoken(&["どうも、藤代です", "元気です", "藤代の歌"]);
     for (reading, channel, host) in [
@@ -181,6 +222,16 @@ fn the_title_is_bounded_on_one_line_and_counted_in_the_budget() {
     for prompt in &fake.prompts {
         let shown = data(prompt)["방송 제목"].as_str().unwrap().to_owned();
         assert_eq!(shown, format!("私の カラオケ配信 {}", "長".repeat(93)));
+    }
+    // Two rows fit beside the whole output only without a title.
+    let snapshot = short(2, false);
+    for (title, segments) in [("", 1), ("長い題", 2)] {
+        let replies = (0..segments).map(|_| said(1, 1));
+        let mut fake = Fake::new(replies.chain([overview(&[("내일", &[1])])]));
+        fake.cost = (CONTEXT_TOKENS - DECODING.segment_tokens) as usize / 2;
+        fake.title = 1;
+        let content = fake.run_as(&snapshot, title, "").0.unwrap().content;
+        assert_eq!(content.segments.len(), segments);
     }
 }
 
@@ -262,7 +313,8 @@ fn a_heading_names_what_the_paragraph_mentions() {
         (["콘서트", "수족관"], "수족관"),
         (["펭귄", "펭귄!"], "펭귄"),
         (["노래 방송", "콘서트"], "노래 방송"),
-        // A name can stay Latin.
+        // Case does not matter, and a name can stay Latin.
+        (["Penguin", "콘서트"], "Penguin"),
         (["KARAOKE", "콘서트"], "KARAOKE"),
     ] {
         let mut reply = talk("", &[("진행자는 수족관에서 펭귄을 봤습니다.", 1, 1)]);

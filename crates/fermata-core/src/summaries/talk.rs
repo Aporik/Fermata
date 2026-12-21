@@ -8,8 +8,8 @@ use serde_json::Value;
 
 use super::broadcast::Context;
 use super::{
-    DECODING, Note, Progress, Reason, Rejected, Rejections, Result, ask, fit, fits, idle, label,
-    mentions, named, prompt, vague,
+    DECODING, Note, Progress, Reason, Rejected, Rejections, Result, ask, discard, fit, fits, idle,
+    label, letters, mentions, named, prompt, vague,
 };
 use crate::archive::summary::{Passage, Segment, Sentence};
 use crate::language::{Error, Model};
@@ -190,18 +190,6 @@ fn heading(keywords: &[String], sentences: &[Sentence]) -> String {
     told.join(", ")
 }
 
-/// Drops items from the last that `unwanted` names while more than `least` remain. Returns how
-/// many went.
-pub(super) fn discard<T>(items: &mut Vec<T>, least: usize, unwanted: impl Fn(&T) -> bool) -> usize {
-    let before = items.len();
-    for i in (0..before).rev() {
-        if items.len() > least && unwanted(&items[i]) {
-            items.remove(i);
-        }
-    }
-    before - items.len()
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Reply {
@@ -277,14 +265,6 @@ fn sentence(value: &Value, part: &Part) -> std::result::Result<Sentence, Reason>
             through: part.through(first),
         })?;
     Ok(Sentence { text, evidence })
-}
-
-/// Letters and digits in lowercase, without spaces or punctuation.
-pub(super) fn letters(text: &str) -> Vec<char> {
-    (text.chars())
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect()
 }
 
 /// Keeps the first of sentences with the same wording and rows. The same words on other rows

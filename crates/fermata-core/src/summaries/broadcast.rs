@@ -12,9 +12,32 @@ use crate::language::{Error, Model, Request};
 const TITLE: usize = 100;
 /// The host introduces themselves in the first seconds of talk.
 const INTRO: f64 = 300.0;
-/// At most this many introduced words are read aloud.
+/// The model reads at most this many introduced words aloud.
 const WORDS: usize = 8;
 const READING_TOKENS: u32 = 300;
+/// Parts of channel names that are ordinary words elsewhere, so never the host's name.
+const ORDINARY: [&str; 20] = [
+    "ちゃん",
+    "ちゃんねる",
+    "チャンネル",
+    "ライブ",
+    "ラジオ",
+    "ゲーム",
+    "ゲームズ",
+    "ゲーミング",
+    "ミュージック",
+    "スタジオ",
+    "カフェ",
+    "アニメ",
+    "部屋",
+    "配信",
+    "音楽",
+    "実況",
+    "公式",
+    "日記",
+    "日常",
+    "料理",
+];
 /// Words the model mistranslates, with ones it knows.
 const TERMS: [(&str, &str); 3] = [
     ("歌ってみた", "カバー動画"),
@@ -92,10 +115,10 @@ enum Script {
 
 fn script(c: char) -> Script {
     match c {
-        '一'..='鿿' | '々' | '〆' => Script::Kanji,
+        '㐀'..='䶿' | '一'..='鿿' | '々' | '〆' => Script::Kanji,
         'ぁ'..='ゖ' => Script::Hiragana,
-        'ァ'..='ヺ' | 'ー' => Script::Katakana,
-        c if c.is_ascii_alphanumeric() => Script::Latin,
+        'ァ'..='ヺ' | 'ー' | 'ｦ'..='ﾟ' => Script::Katakana,
+        c if c.is_alphanumeric() => Script::Latin,
         _ => Script::Other,
     }
 }
@@ -137,7 +160,7 @@ fn host(model: &mut impl Model, snapshot: &Snapshot, channel: &str) -> Result<Ve
         .filter(|token| token.len() >= 3)
         .collect();
     if names.is_empty() && !words.is_empty() && !latin.is_empty() {
-        let readings = readings(model, &words)?;
+        let readings = readings(model, &words[..words.len().min(WORDS)])?;
         names = (words.into_iter())
             .filter(|word| readings.get(word).is_some_and(|read| same(read, &latin)))
             .collect();
@@ -152,8 +175,11 @@ fn host(model: &mut impl Model, snapshot: &Snapshot, channel: &str) -> Result<Ve
     Ok(written)
 }
 
-/// Whether a word is long enough to replace. Short hiragana occurs inside other words.
+/// Whether a word can be a name to replace. Short hiragana occurs inside other words.
 fn named(word: &str) -> bool {
+    if ORDINARY.contains(&word) {
+        return false;
+    }
     let hiragana = word.chars().all(|c| script(c) == Script::Hiragana);
     (if hiragana { 3 } else { 2 }..=12).contains(&word.chars().count())
 }
@@ -179,7 +205,6 @@ fn introduced(snapshot: &Snapshot) -> Vec<String> {
             .iter()
             .find_map(|copula| clause.strip_suffix(copula));
         if let Some(word) = word.filter(|word| named(word))
-            && words.len() < WORDS
             && !words.iter().any(|known| known == word)
         {
             words.push(word.to_owned());
@@ -204,9 +229,10 @@ fn runs(word: &str) -> Vec<&str> {
     runs
 }
 
-/// Whether a word of the channel's name is `word`, or ends in it as a given name ends a full one.
+/// Whether a word of the channel's name is `word`, or is a surname in another script before it.
 fn holds(token: &str, word: &str) -> bool {
-    token.to_lowercase() == word.to_lowercase() || runs(token).last() == Some(&word)
+    token.to_lowercase() == word.to_lowercase()
+        || matches!(runs(token)[..], [_, given] if given == word)
 }
 
 /// The words' romaji. An unusable reply only leaves the host unknown.

@@ -295,22 +295,46 @@ fn label(value: &str) -> std::result::Result<String, Reason> {
 /// [`label`] with a Korean letter, and without the host as its subject, which goes unsaid.
 fn sentence(value: &str) -> std::result::Result<String, Reason> {
     let text = label(value)?;
-    if !text.chars().any(|c| ('가'..='힣').contains(&c)) {
-        return Err(Reason::Korean);
-    }
     let host = ["진행자는 ", "진행자가 "];
-    let short = host.iter().find_map(|host| text.strip_prefix(host));
-    Ok(short.map_or_else(|| text.clone(), str::to_owned))
+    let text =
+        (host.iter().find_map(|host| text.strip_prefix(host))).map_or(&*text, str::trim_start);
+    if text.chars().any(|c| ('가'..='힣').contains(&c)) {
+        Ok(text.to_owned())
+    } else {
+        Err(Reason::Korean)
+    }
 }
 
-/// Whether text holds a word of the label, ignoring single letters beside longer words.
+/// Whether text holds a word of the label in any case, ignoring single letters beside longer
+/// words.
 fn mentions(text: &str, label: &str) -> bool {
+    let (text, label) = (text.to_lowercase(), label.to_lowercase());
     let words: Vec<_> = (label.split(|c: char| !c.is_alphanumeric()))
         .filter(|word| !word.is_empty())
         .collect();
     let long = |word: &str| word.chars().nth(1).is_some();
     let any = !words.iter().any(|word| long(word));
     (words.iter()).any(|word| (any || long(word)) && text.contains(word))
+}
+
+/// Letters and digits in lowercase, without spaces or punctuation.
+fn letters(text: &str) -> Vec<char> {
+    (text.chars())
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Drops items from the last that `unwanted` names while more than `least` remain. Returns how
+/// many went.
+fn discard<T>(items: &mut Vec<T>, least: usize, unwanted: impl Fn(&T) -> bool) -> usize {
+    let before = items.len();
+    for i in (0..before).rev() {
+        if items.len() > least && unwanted(&items[i]) {
+            items.remove(i);
+        }
+    }
+    before - items.len()
 }
 
 /// Whether a keyword or topic fits any broadcast.
@@ -362,7 +386,7 @@ fn idle(sentence: &str) -> bool {
     if !sentence.ends_with("니다") {
         return true;
     }
-    if talk::letters(sentence).len() > SHORT {
+    if letters(sentence).len() > SHORT {
         return false;
     }
     let (before, verb) = sentence.rsplit_once(' ').unwrap_or(("", sentence));

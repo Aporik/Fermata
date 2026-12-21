@@ -86,6 +86,8 @@ struct Fake {
     combine: usize,
     /// Tokens per character of retry rules.
     retry: usize,
+    /// Tokens per character of the title.
+    title: usize,
 }
 
 impl Fake {
@@ -98,6 +100,7 @@ impl Fake {
             parts: 1,
             combine: 1,
             retry: 0,
+            title: 0,
         }
     }
 
@@ -146,7 +149,10 @@ impl Model for Fake {
         let rules = instructions
             .split_once(RETRY)
             .map_or(0, |(_, r)| r.split_once('\n').unwrap().0.len() + 1);
-        Ok(items * cost + rules * self.retry)
+        let title = data(prompt)["방송 제목"]
+            .as_str()
+            .map_or(0, |t| t.chars().count());
+        Ok(items * cost + rules * self.retry + title * self.title)
     }
 
     fn generate(&mut self, request: &Request<'_>) -> Result<Value> {
@@ -424,6 +430,11 @@ fn reversed_foreign_and_malformed_proposals_get_exactly_one_retry() {
         (Ok(talk(" ", &[valid])), blank, 1),
         (Ok(talk("アニメ", &[valid])), korean, 1),
         (Ok(talk("인사", &[valid, ("Hello.", 1, 1)])), korean, 1),
+        (
+            Ok(talk("인사", &[valid, ("진행자는 OK.", 1, 1)])),
+            korean,
+            1,
+        ),
         (Ok(talk("인사", &[valid, ("挨拶した。", 1, 1)])), korean, 1),
         (
             Ok(talk("인사", &[valid, ("새 노래イイ.", 1, 1)])),
@@ -654,6 +665,30 @@ fn overview_batches_combine_and_every_part_keeps_topics() {
 }
 
 #[test]
+fn every_batch_keeps_topics_through_several_reductions() {
+    let snapshot = short(9, true);
+    let mut fake = Fake::new((1..=9).map(|_| said(1, 1)));
+    // Three parts or two overviews fit, so three batches take two rounds.
+    fake.parts = (CONTEXT_TOKENS - DECODING.overview_tokens) as usize / 3;
+    fake.combine = (CONTEXT_TOKENS - DECODING.overview_tokens) as usize / 2;
+    let batch = |first: usize| {
+        let ids = [first, first + 1, first + 2];
+        // Each label names a word of the paragraph, and none repeats another batch's.
+        let labels = ["내일", "방송합", "합니다"].map(|word| format!("{word} {first}"));
+        overview(&[
+            (&labels[0], &ids[..1]),
+            (&labels[1], &ids[1..2]),
+            (&labels[2], &ids[2..]),
+        ])
+    };
+    let replies = [batch(1), batch(4), batch(7), combined(), combined()];
+    fake.replies.extend(replies.map(Ok));
+    let content = fake.run(&snapshot).0.unwrap().content;
+    let linked: Vec<_> = content.topics.iter().map(|t| t.segments[0]).collect();
+    assert_eq!(linked, [1, 2, 4, 5, 7, 8]);
+}
+
+#[test]
 fn invalid_overviews_and_reductions_that_cannot_shrink_fail() {
     let snapshot = short(2, true);
     for reply in [
@@ -706,7 +741,7 @@ fn token_limits_in_either_pass_fail_without_a_retry() {
         assert_eq!(result.unwrap_err(), Error::OutputLimit);
         assert_eq!(fake.replies.len(), 1);
     }
-    // One part's heading and paragraph alone cannot fit beside the overview's output.
+    // One part's paragraph alone cannot fit beside the overview's output.
     let mut fake = Fake::new([said(1, 1), said(1, 1)]);
     fake.parts = (CONTEXT_TOKENS - DECODING.overview_tokens) as usize + 1;
     assert_eq!(fake.run(&snapshot).0.unwrap_err(), Error::InvalidInput);

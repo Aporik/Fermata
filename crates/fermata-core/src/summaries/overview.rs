@@ -8,22 +8,19 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::broadcast::Context;
-use super::talk::{discard, letters};
 use super::{
-    DECODING, Progress, Rejected, Rejections, Result, ask, fit, fits, idle, mentions, named,
-    prompt, sentence, vague,
+    DECODING, Progress, Rejected, Rejections, Result, ask, discard, fit, fits, idle, letters,
+    mentions, named, prompt, sentence, vague,
 };
 use crate::archive::summary::{Segment, Topic};
 use crate::language::{Error, Model};
 
-pub(super) const MAX_TOPICS: usize = 6;
+const MAX_TOPICS: usize = 6;
 pub(super) const OVERVIEW: std::ops::RangeInclusive<usize> = 2..=4;
 
-/// An overview of consecutive segments, linking only their IDs.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) struct Draft {
-    pub overview: Vec<String>,
-    pub topics: Vec<Topic>,
+/// How many topics an overview of this many segments can have.
+pub(super) fn most_topics(segments: usize) -> usize {
+    segments.min(MAX_TOPICS)
 }
 
 pub(super) fn write(
@@ -38,7 +35,8 @@ pub(super) fn write(
             (segment.id, paragraph.join(" "))
         })
         .collect();
-    let mut drafts = Vec::new();
+    let mut overviews = Vec::new();
+    let mut topics = Vec::new();
     let mut rest = parts.as_slice();
     while !rest.is_empty() {
         let count = fit(rest.len(), |n| {
@@ -50,7 +48,7 @@ pub(super) fn write(
         }
         let (batch, later) = rest.split_at(count);
         let ids = batch.iter().map(|(id, _)| *id).collect();
-        let Draft { overview, topics } = ask(
+        let reply = ask(
             model,
             |notes| prompt::overview(context, batch, notes.is_some()),
             &prompt::overview_schema(&ids),
@@ -59,29 +57,31 @@ pub(super) fn write(
             |value| validate(value, &ids),
         )?;
         progress(Progress::Batch);
-        drafts.push(Draft {
-            overview: telling(overview),
-            topics: supported(topics, segments),
-        });
+        overviews.push(telling(reply.0));
+        topics.push(supported(reply.1, segments));
         rest = later;
     }
-    while drafts.len() > 1 {
-        drafts = reduce(model, context, &drafts, progress)?;
+    while overviews.len() > 1 {
+        overviews = reduce(model, context, &overviews, progress)?;
     }
-    let Draft { overview, topics } = drafts.pop().ok_or(Error::InvalidInput)?;
+    let overview = overviews.pop().ok_or(Error::InvalidInput)?;
+    let topics = match &mut topics[..] {
+        [only] => std::mem::take(only),
+        batches => interleave(batches),
+    };
     Ok((overview, topics))
 }
 
-/// Combines consecutive drafts in as few requests as fit. A draft that fits with no
-/// neighbour passes through unchanged. Fails unless the count shrinks.
+/// Combines consecutive overviews in as few requests as fit. One that fits with no neighbour
+/// passes through unchanged. Fails unless the count shrinks.
 fn reduce(
     model: &mut impl Model,
     context: &Context,
-    drafts: &[Draft],
+    overviews: &[Vec<String>],
     progress: &mut impl FnMut(Progress),
-) -> Result<Vec<Draft>> {
+) -> Result<Vec<Vec<String>>> {
     let mut combined = Vec::new();
-    let mut rest = drafts;
+    let mut rest = overviews;
     while let [first, later @ ..] = rest {
         let count = if later.is_empty() {
             1
@@ -107,27 +107,20 @@ fn reduce(
             validate_combined,
         )?;
         progress(Progress::Batch);
-        combined.push(Draft {
-            overview: telling(overview),
-            topics: interleave(batch),
-        });
+        combined.push(telling(overview));
         rest = later;
     }
-    if combined.len() >= drafts.len() {
+    if combined.len() >= overviews.len() {
         return Err(Error::InvalidInput);
     }
     Ok(combined)
 }
 
-/// Topics of consecutive drafts, taking each draft's next in turn so every part of the broadcast
-/// keeps some.
-fn interleave(drafts: &[Draft]) -> Vec<Topic> {
-    let most = drafts.iter().map(|draft| draft.topics.len()).max();
-    let turns = (0..most.unwrap_or(0)).flat_map(|turn| {
-        drafts
-            .iter()
-            .filter_map(move |draft| draft.topics.get(turn))
-    });
+/// Topics of every batch, taking each batch's next in turn so each part of the broadcast keeps
+/// some.
+fn interleave(batches: &[Vec<Topic>]) -> Vec<Topic> {
+    let most = batches.iter().map(Vec::len).max().unwrap_or(0);
+    let turns = (0..most).flat_map(|turn| batches.iter().filter_map(move |batch| batch.get(turn)));
     let mut topics = join(turns.cloned());
     topics.truncate(MAX_TOPICS);
     topics.sort_by(|a, b| a.segments.cmp(&b.segments));
@@ -232,13 +225,16 @@ fn validate_combined(value: &Value) -> std::result::Result<Vec<String>, Rejected
 
 /// The whole reply passes or none of it does. Repairs follow. Fermata puts each topic's links in
 /// timeline order, which is their ID order.
-fn validate(value: &Value, ids: &BTreeSet<usize>) -> std::result::Result<Draft, Rejected> {
+fn validate(
+    value: &Value,
+    ids: &BTreeSet<usize>,
+) -> std::result::Result<(Vec<String>, Vec<Topic>), Rejected> {
     let mut rejected = Rejections::default();
     let Some(Reply { overview, topics }) = named(value) else {
         rejected.shape = 1;
         return Err(rejected.into());
     };
-    if overview.len() > *OVERVIEW.end() || topics.len() > prompt::topics(ids) {
+    if overview.len() > *OVERVIEW.end() || topics.len() > most_topics(ids.len()) {
         rejected.excess = overview.len() + topics.len();
         return Err(rejected.into());
     }
@@ -272,8 +268,5 @@ fn validate(value: &Value, ids: &BTreeSet<usize>) -> std::result::Result<Draft, 
     if rejected.total() > 0 {
         return Err(rejected.into());
     }
-    Ok(Draft {
-        overview,
-        topics: valid,
-    })
+    Ok((overview, valid))
 }

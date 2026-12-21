@@ -159,7 +159,7 @@ fn summarize_a_disposable_archive() {
             elapsed.div_f64(hours.max(f64::EPSILON)),
         );
         println!(
-            "  pass 1: {} requests in {:.0?}; pass 2: {} requests in {:.0?}",
+            "  names and pass 1: {} requests in {:.0?}; pass 2: {} requests in {:.0?}",
             timed.talk.0, timed.talk.1, timed.overview.0, timed.overview.1
         );
         println!("  rejected {}: {rejections:?}", rejections.total());
