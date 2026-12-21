@@ -278,8 +278,8 @@ pub enum Outcome {
         reason: FailureReason,
         detail: String,
     },
-    /// The item is a stream that is live now. A media save becomes a recording at once, unless a
-    /// batch owns it. Any other job waits as not ready.
+    /// The item is a stream that is live now. A media save queues its recording at once, unless a
+    /// batch owns it, and waits as not ready like any other job.
     Live {
         detail: String,
     },
@@ -601,12 +601,15 @@ pub fn record_instead(workspace: &mut Workspace, job: &Job, now: Timestamp) -> R
     if workspace.job(job.item, Purpose::Record)?.is_some() {
         return Ok(None);
     }
-    record_live(workspace, job, now)
+    workspace.delete_job(job.id)?;
+    let mut record = fresh(job.item, Purpose::Record, job.quality, job.origin, now);
+    workspace.put_job(&mut record)?;
+    Ok(Some(record))
 }
 
-/// Turns `job`, a media save, into a recording with the same quality and origin, due now, or
-/// drops it for the item's open recording. As in [`enqueue`], only a save by hand records an item
-/// again whose recording ended. Otherwise returns `None` and keeps `job`.
+/// Queues a recording of the item of `job`, a media save, with the same quality and origin, due
+/// now, or finds its open one. As in [`enqueue`], only a save by hand records an item again whose
+/// recording ended. `None` leaves the item to `job`.
 fn record_live(workspace: &mut Workspace, job: &Job, now: Timestamp) -> Result<Option<Job>> {
     let record = match workspace.job(job.item, Purpose::Record)? {
         Some(record) if record.state.is_open() => record,
@@ -619,11 +622,7 @@ fn record_live(workspace: &mut Workspace, job: &Job, now: Timestamp) -> Result<O
             now,
         )?,
     };
-    if !record.state.is_open() {
-        return Ok(None);
-    }
-    workspace.delete_job(job.id)?;
-    Ok(Some(record))
+    Ok(Some(record).filter(|record| record.state.is_open()))
 }
 
 /// Puts back every job that a previous run left running. Its attempt stays spent.
@@ -680,8 +679,9 @@ pub fn open_jobs(workspace: &Workspace) -> Result<Vec<Job>> {
 pub enum Next {
     /// A job ran and ended in this state. Call again at once.
     Ran(Job),
-    /// The media save `save` found its stream live, so the open recording job `record` replaced
-    /// it in the Workspace. Call again at once.
+    /// The media save `save` found its stream live, so the open job `record` records it. The save
+    /// waits as not ready until [`crate::live::jobs::running`] drops it, so a stream that ends
+    /// first is still saved. It is gone already when `record` runs. Call again at once.
     Recording { save: Job, record: Job },
     /// `work` gave up on the job, which stays running until [`recover`].
     Abandoned(Job),
@@ -795,16 +795,23 @@ fn run(
         && job.purpose == Purpose::Media
         && !matches!(job.origin, Origin::Batch(_));
     let mut job = finish(job, outcome, context, account, scheduled, now);
-    if records
-        && let Some(record) = workspace.atomically(|workspace| record_live(workspace, &job, now))?
-    {
-        // The wait for another attempt that `finish` set never happens.
-        job.state = State::Waiting;
-        job.at = None;
-        return Ok(Next::Recording { save: job, record });
-    }
-    workspace.put_job(&mut job)?;
-    Ok(Next::Ran(job))
+    workspace.atomically(|workspace| {
+        let record = if records {
+            record_live(workspace, &job, now)?
+        } else {
+            None
+        };
+        let Some(record) = record else {
+            workspace.put_job(&mut job)?;
+            return Ok(Next::Ran(job));
+        };
+        if record.state == State::Running {
+            workspace.delete_job(job.id)?;
+        } else {
+            workspace.put_job(&mut job)?;
+        }
+        Ok(Next::Recording { save: job, record })
+    })
 }
 
 /// The job after one of its attempts, started under [`Job::sign_in`], ended with `outcome` in

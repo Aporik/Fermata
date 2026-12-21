@@ -575,16 +575,23 @@ impl Downloads {
         Some((outcome, attempt))
     }
 
-    /// Reports and logs that the media save `save` found its stream live and became `record`,
-    /// after applying a cancel that arrived while it ran, and has the recorder probe the stream
-    /// now.
+    /// Reports and logs that the media save `save` found its stream live and left it to `record`,
+    /// and has the recorder probe the stream now. A cancel that arrived while the save ran ends
+    /// both.
     pub fn recording(&self, library: &Library, save: Job, record: &Job) {
         if record.state == JobState::Waiting {
             diagnostics::queued(record);
         }
         let item = record.item;
+        // Noted before the save ended. A later cancel finds both jobs itself.
+        let cancelled = lock(&self.slot).cancelled.contains(&(item, false));
+        let signed_in = save.context == Context::SignedIn;
         self.ended(library, save);
-        self.recorder.airs(item);
+        if !cancelled {
+            self.recorder.airs(item, signed_in);
+        } else if let Err(error) = live::cancel(library, &self.recorder, item) {
+            eprintln!("queue: {error}");
+        }
     }
 
     /// Reports the state that `job` reached after an attempt, after applying a cancel that

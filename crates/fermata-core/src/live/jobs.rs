@@ -5,7 +5,7 @@ use jiff::{SignedDuration, Timestamp};
 
 use crate::archive::ItemId;
 use crate::index::Workspace;
-use crate::queue::{self, Failure, Job, Purpose, Result, State};
+use crate::queue::{self, Failure, Job, Origin, Purpose, Result, State};
 
 /// A recording job that never found its stream live ends this long after it was first watched,
 /// or after its scheduled start.
@@ -28,17 +28,26 @@ pub fn watched(workspace: &mut Workspace, mut job: Job, from: Timestamp) -> Resu
     Ok(job)
 }
 
-/// Marks the item's recording job running, once a probe said live.
+/// Marks the item's recording job running, once a probe said live, and drops the item's waiting
+/// media save, which the recording and its promotion replace. A batch keeps its saves.
 pub fn running(workspace: &mut Workspace, item: ItemId) -> Result<Option<Job>> {
-    let Some(mut job) = workspace.job(item, Purpose::Record)? else {
-        return Ok(None);
-    };
-    if job.state == State::Waiting {
-        job.state = State::Running;
-        job.at = None;
-        workspace.put_job(&mut job)?;
-    }
-    Ok(Some(job))
+    workspace.atomically(|workspace| {
+        let Some(mut job) = workspace.job(item, Purpose::Record)? else {
+            return Ok(None);
+        };
+        if job.state == State::Waiting {
+            job.state = State::Running;
+            job.at = None;
+            workspace.put_job(&mut job)?;
+        }
+        if let Some(save) = workspace.job(item, Purpose::Media)?
+            && matches!(save.state, State::Waiting | State::Blocked)
+            && !matches!(save.origin, Origin::Batch(_))
+        {
+            workspace.delete_job(save.id)?;
+        }
+        Ok(Some(job))
+    })
 }
 
 /// Puts the item's running recording job back to waiting, as when its storage failed, so the

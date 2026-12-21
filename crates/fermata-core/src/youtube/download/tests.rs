@@ -685,7 +685,9 @@ fn a_save_that_finds_its_stream_live_records_it_at_once() {
     let mut fixture = Fixture::new();
     let (media, record) = save_by_hand(&mut fixture, "live", now);
     let record = record.expect("a recording is queued");
-    assert_eq!(media, None);
+    // The save waits in case the stream ends before a probe finds it live.
+    let retry = now + SignedDuration::from_hours(1);
+    assert_eq!(media.and_then(|job| job.at), Some(retry));
     assert_eq!(
         (record.state, record.at, record.quality, record.origin),
         (

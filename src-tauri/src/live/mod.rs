@@ -127,12 +127,14 @@ impl Recorder {
         });
     }
 
-    /// Makes the supervisor probe the item's stream at once, since a save just found it live.
-    pub(crate) fn airs(&self, item: ItemId) {
+    /// Makes the supervisor probe the item's stream at once, since a save just found it live,
+    /// signed in when the save was.
+    pub(crate) fn airs(&self, item: ItemId, signed_in: bool) {
         self.change(|state| {
             let watch = state.watches.entry(item).or_default();
             watch.airs = Some(Timestamp::now());
             watch.verdict = None;
+            watch.signed_in |= signed_in;
         });
     }
 

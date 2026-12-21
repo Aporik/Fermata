@@ -290,7 +290,7 @@ fn live() -> Outcome {
 }
 
 #[test]
-fn a_save_that_finds_its_stream_live_joins_the_open_recording() {
+fn a_save_that_finds_its_stream_live_leaves_it_to_the_running_recording() {
     let mut queue = Queue::new();
     let record = enqueue(
         &mut lock(&queue.workspace),
@@ -347,26 +347,28 @@ fn only_a_save_by_hand_records_a_live_stream_again() {
         queue.run(queue.now, |_| live());
 
         let open = open_jobs(&lock(&queue.workspace)).unwrap();
-        let [job] = &open[..] else {
-            panic!("{origin:?}: {open:?}");
-        };
-        let expected = if records {
-            (Purpose::Record, 1 + u32::from(recorded), start(), None)
-        } else {
-            let failure = Some(Failure::NotReady);
-            (Purpose::Media, 1, start() + hours(1), failure)
-        };
+        let recordings: Vec<_> = (open.iter())
+            .filter(|job| job.purpose == Purpose::Record)
+            .map(|job| (job.round, job.at, job.origin))
+            .collect();
+        let expected = (1 + u32::from(recorded), Some(start()), origin);
+        assert_eq!(recordings, records.then_some(expected).as_slice());
+        let save = queue.job(item(21));
         assert_eq!(
-            (job.purpose, job.round, job.at.unwrap(), job.failure),
-            expected,
+            (save.state, save.at, save.failure, save.attempts),
+            (
+                State::Waiting,
+                Some(start() + hours(1)),
+                Some(Failure::NotReady),
+                0
+            ),
             "{origin:?}"
         );
-        assert_eq!((job.origin, job.attempts), (origin, 0));
     }
 }
 
 #[test]
-fn a_cancel_that_arrives_as_a_save_finds_its_stream_live_ends_the_recording() {
+fn a_save_that_found_its_stream_live_stays_until_the_recording_starts() {
     let mut queue = Queue::new();
     queue.enqueue(item(22), Origin::User);
     let next = run_next(
@@ -379,12 +381,30 @@ fn a_cancel_that_arrives_as_a_save_finds_its_stream_live_ends_the_recording() {
         |job| Some((live(), job.context)),
     );
     let Next::Recording { save, record } = next.unwrap() else {
-        panic!("the save became no recording");
+        panic!("the save queued no recording");
     };
-    assert!(save.state.is_open(), "{save:?}");
-    // The app applies the cancel it noted to a save that ended open.
-    let found = cancel_save(&mut lock(&queue.workspace), save.item, save.purpose).unwrap();
-    assert_eq!(found, Some(record));
+    assert_eq!(queue.job(item(22)), save);
+
+    // The stream ended before a probe found it live, so the save checks for its replay.
+    let ended = crate::live::jobs::Ending::Missed {
+        detail: "ended".into(),
+    };
+    crate::live::jobs::end(&mut lock(&queue.workspace), item(22), ended, start()).unwrap();
+    assert_eq!(queue.job(item(22)), save);
+
+    // It came back, and this time the recording starts.
+    queue.run(start() + hours(1), |job| match job.purpose {
+        Purpose::Media => live(),
+        _ => Outcome::Done,
+    });
+    let workspace = &mut lock(&queue.workspace);
+    let running = crate::live::jobs::running(workspace, item(22)).unwrap();
+    let running = running.unwrap();
+    assert_eq!(
+        (running.id, running.round, running.state),
+        (record.id, 2, State::Running)
+    );
+    assert_eq!(workspace.job(item(22), Purpose::Media).unwrap(), None);
 }
 
 #[test]
