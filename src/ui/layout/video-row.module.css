@@ -123,3 +123,39 @@
     font-size: var(--text-badge);
   }
 }
+
+.skeletons {
+  display: grid;
+  gap: 2px;
+  margin-inline: -8px;
+}
+
+.skeleton {
+  animation: breathe 1.6s ease-in-out infinite alternate;
+
+  > .text > span {
+    display: block;
+    width: 60%;
+    height: 14px;
+    border-radius: var(--radius-full);
+    background: var(--active);
+
+    + span {
+      width: 30%;
+      height: 12px;
+      margin-top: 8px;
+    }
+  }
+}
+
+@keyframes breathe {
+  to {
+    opacity: 0.5;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
+  }
+}

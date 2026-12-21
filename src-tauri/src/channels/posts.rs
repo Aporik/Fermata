@@ -1,6 +1,7 @@
 //! The channel's Posts tab: saved posts with their earlier revisions, and their image files.
 
 use std::fs;
+use std::path::PathBuf;
 
 use fermata_core::archive::post::{Audience, Link, PollKind, PostAttachment, Run};
 use fermata_core::archive::{ChannelId, Post, PostEntry, PostId, Published};
@@ -9,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::State;
 
-use crate::media::{Library, Opened, lock};
+use crate::media::{Library, Opened, blocking, lock};
 
 #[derive(Serialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -22,6 +23,16 @@ pub struct PostDto {
     missing: Vec<String>,
     /// The current revision first, then each earlier one, newest first.
     revisions: Vec<ContentDto>,
+}
+
+/// The newest posts of a channel.
+#[derive(Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PostPage {
+    /// Newest first, each with its earlier revisions.
+    posts: Vec<PostDto>,
+    /// The channel holds older ones.
+    more: bool,
 }
 
 /// One revision of a post as it was read at `observed`.
@@ -186,7 +197,7 @@ fn post(entry: &PostEntry) -> PostDto {
     }
 }
 
-fn channel_posts_of(library: &Library, channel: ChannelId) -> Vec<PostDto> {
+fn channel_posts_of(library: &Library, channel: ChannelId, limit: usize) -> PostPage {
     let archive = lock(&library.archive);
     let mut entries: Vec<&PostEntry> = archive
         .catalog()
@@ -195,20 +206,24 @@ fn channel_posts_of(library: &Library, channel: ChannelId) -> Vec<PostDto> {
         .filter(|entry| entry.owner == channel)
         .collect();
     fermata_core::archive::order::sort_posts_newest_first(&mut entries);
-    entries.into_iter().map(post).collect()
+    PostPage {
+        more: entries.len() > limit,
+        posts: entries.into_iter().take(limit).map(post).collect(),
+    }
 }
 
-/// The channel's saved posts, newest first, each with its earlier revisions.
+/// The channel's newest `limit` saved posts.
 #[tauri::command]
 #[specta::specta]
 pub async fn channel_posts(
     channel: ChannelId,
+    limit: u32,
     opened: State<'_, Opened>,
-) -> Result<Vec<PostDto>, String> {
-    let library = opened.inner().clone()?;
-    tauri::async_runtime::spawn_blocking(move || Ok(channel_posts_of(&library, channel)))
-        .await
-        .map_err(|error| error.to_string())?
+) -> Result<PostPage, String> {
+    blocking(opened, move |library| {
+        Ok(channel_posts_of(&library, channel, limit as usize))
+    })
+    .await
 }
 
 fn is_id(id: &str) -> bool {
@@ -265,21 +280,33 @@ fn is_image_name(name: &str) -> bool {
     })
 }
 
-/// An image file of a post, for `/<post-id>/<file>` under the thumbnail scheme's `post` path.
-pub(super) fn image(library: &Library, path: &str) -> Option<(Vec<u8>, &'static str)> {
-    let (id, name) = path.split_once('/')?;
-    let id = id.parse::<PostId>().ok()?;
+/// Where the image file `name` of a post is, unless the name is none that Fermata gives an image.
+fn image_file(library: &Library, post: PostId, name: &str) -> Option<PathBuf> {
     if !is_image_name(name) {
         return None;
     }
-    let file = {
-        let archive = lock(&library.archive);
-        archive
-            .root()
-            .join(&archive.catalog().posts.get(&id)?.folder)
-            .join(name)
-    };
-    let bytes = fs::read(file).ok()?;
+    let archive = lock(&library.archive);
+    let folder = &archive.catalog().posts.get(&post)?.folder;
+    Some(archive.root().join(folder).join(name))
+}
+
+/// Opens an image of a post in the default app.
+#[tauri::command]
+#[specta::specta]
+pub fn open_post_image(
+    post: PostId,
+    file: String,
+    opened: State<'_, Opened>,
+) -> Result<(), String> {
+    let library = opened.inner().clone()?;
+    let path = image_file(&library, post, &file).ok_or("the post holds no such image")?;
+    tauri_plugin_opener::open_path(path, None::<&str>).map_err(|error| error.to_string())
+}
+
+/// An image file of a post, for `/<post-id>/<file>` under the thumbnail scheme's `post` path.
+pub(super) fn image(library: &Library, path: &str) -> Option<(Vec<u8>, &'static str)> {
+    let (id, name) = path.split_once('/')?;
+    let bytes = fs::read(image_file(library, id.parse().ok()?, name)?).ok()?;
     let mime = detect_image_mime(&bytes)?;
     Some((bytes, mime))
 }
@@ -336,7 +363,13 @@ mod tests {
             }
         }
 
-        let posts = channel_posts_of(&library, channel);
+        let newest = channel_posts_of(&library, channel, 1);
+        assert_eq!(newest.posts.len(), 1);
+        assert_eq!(newest.posts[0].id, newer_id);
+        assert!(newest.more);
+
+        let PostPage { posts, more } = channel_posts_of(&library, channel, 2);
+        assert!(!more);
         assert_eq!(
             posts.iter().map(|post| post.id).collect::<Vec<_>>(),
             [newer_id, older_id]

@@ -48,7 +48,11 @@ const posts: PostDto[] = [
             link: { kind: "video", video: "video5_____" },
           },
         ],
-        attachments: [{ kind: "image", file: "0000000000000001.png" }],
+        attachments: [
+          { kind: "image", file: "0000000000000001.png" },
+          { kind: "image", file: null },
+          { kind: "image", file: "0000000000000009.png" },
+        ],
       }),
       content({
         published: ago(1, "hour"),
@@ -162,11 +166,16 @@ const posts: PostDto[] = [
 /** Posts of the channel `studio`. Others have none. */
 export function postsFixture(artwork: (index: number) => string): PostsSource {
   return {
-    list: async (channel) => {
+    list: async (channel, limit) => {
       await new Promise((resolve) => setTimeout(resolve, 700));
-      return channel === "studio" ? structuredClone(posts) : [];
+      const found = channel === "studio" ? posts : [];
+      return { posts: structuredClone(found.slice(0, limit)), more: found.length > limit };
     },
     imageUrl: (_, file) => artwork(Number.parseInt(file, 16) + 3),
+    openImage: async () => {
+      throw new Error("미리보기에서는 실제 파일을 열 수 없어요.");
+    },
+    item: async () => null,
     open: async () => {},
   };
 }

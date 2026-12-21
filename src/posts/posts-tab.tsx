@@ -1,10 +1,25 @@
-import { createEffect, createMemo, Errored, For, Loading, refresh, Show } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  Errored,
+  For,
+  Loading,
+  onSettled,
+  refresh,
+  Show,
+} from "solid-js";
 import type { ChannelDetail } from "../desktop/bindings";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
 import { PostCard, PostList, PostsSkeleton } from "./post-card";
 import type { PostsSource } from "./source";
+
+/** How many posts the list grows by. */
+const PAGE = 30;
+/** How far below the view the next page starts to load. */
+const AHEAD = "600px";
 
 /** The channel's saved posts, newest first. */
 export function PostsTab(props: {
@@ -15,7 +30,10 @@ export function PostsTab(props: {
   /** Opens the download dialog with posts chosen. */
   onCollect: () => void;
 }) {
-  const posts = createMemo(() => props.source.list(props.channel.id));
+  const [limit, setLimit] = createSignal(PAGE);
+  // Reads the list from the top, so a page never repeats or skips a post when new ones come in.
+  const page = createMemo(() => props.source.list(props.channel.id, limit()));
+  const posts = () => page().posts;
   const linked = () => props.channel.sources.length > 0;
   // The first run only reads the revision the memos already loaded with.
   let loaded = false;
@@ -26,7 +44,7 @@ export function PostsTab(props: {
         loaded = true;
         return;
       }
-      void refresh(posts);
+      void refresh(page);
     },
   );
   return (
@@ -67,8 +85,30 @@ export function PostsTab(props: {
               {(post) => <PostCard post={post()} author={props.channel} source={props.source} />}
             </For>
           </PostList>
+          <Show when={page().more && posts().length} keyed>
+            {(count) => <ListEnd onReach={() => setLimit(count + PAGE)} />}
+          </Show>
         </Show>
       </Loading>
     </Errored>
   );
+}
+
+/** Tells once when the end of the list comes near the view. */
+function ListEnd(props: { onReach: () => void }) {
+  let end: HTMLDivElement | undefined;
+  onSettled(() => {
+    if (!end) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        observer.disconnect();
+        props.onReach();
+      },
+      { root: end.closest("main"), rootMargin: AHEAD },
+    );
+    observer.observe(end);
+    return () => observer.disconnect();
+  });
+  return <div ref={(element) => (end = element)} />;
 }

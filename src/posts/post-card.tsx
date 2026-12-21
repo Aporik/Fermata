@@ -1,8 +1,11 @@
 import type { JSX } from "@solidjs/web";
-import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js";
+import { createMemo, createSignal, flush, For, Match, Show, Switch } from "solid-js";
 import { ChannelAvatar } from "../channels/channel-avatar";
 import type { AttachmentDto, ChannelId, LinkDto, PostDto, RunDto } from "../desktop/bindings";
 import { formatMoment, formatPublished } from "../channels/date";
+import { fail } from "../organize/organizer";
+import { libraryPlay } from "../player/playlist/entries";
+import { playHref } from "../player/playlist/playlist";
 import { Button, IconButton } from "../ui/components/button";
 import { Icon } from "../ui/components/icon";
 import { Menu, MenuGroup, MenuItem, MenuRadio } from "../ui/components/menu";
@@ -23,11 +26,22 @@ type Image = Extract<AttachmentDto, { kind: "image" }>;
 interface Files {
   url: (file: string) => string;
   missing: (file: string) => boolean;
+  openImage: (file: string) => void;
   open: (link: LinkDto) => void;
 }
 
 /** The channel whose posts these are. */
 type Author = { id: ChannelId; name: string };
+
+/** A video that Fermata can play opens Watch. Every other link opens in the browser. */
+async function openLink(source: PostsSource, link: LinkDto) {
+  const from = location.hash;
+  const item = link.kind === "video" ? await source.item(link.video) : null;
+  const play = item && libraryPlay(item);
+  if (!play) return source.open(link);
+  // The person may have left meanwhile.
+  if (location.hash === from) location.hash = playHref(play);
+}
 
 export function PostCard(props: { post: PostDto; author: Author; source: PostsSource }) {
   const [shown, setShown] = createSignal(0);
@@ -36,7 +50,12 @@ export function PostCard(props: { post: PostDto; author: Author; source: PostsSo
   const files: Files = {
     url: (file) => props.source.imageUrl(props.post.id, file),
     missing: (file) => props.post.missing.includes(file),
-    open: (link) => void props.source.open(link),
+    openImage: (file) =>
+      void props.source
+        .openImage(props.post.id, file)
+        .catch((error) => fail(error, "이미지를 열지 못했어요.")),
+    open: (link) =>
+      void openLink(props.source, link).catch((error) => fail(error, "링크를 열지 못했어요.")),
   };
   const date = createMemo(() => formatPublished(content().published));
 
@@ -134,16 +153,89 @@ function Attachments(props: { attachments: AttachmentDto[]; files: Files }) {
   return (
     <>
       <Show when={images().length}>
-        <div class={styles.images} data-count={Math.min(images().length, 3)}>
-          <For each={images()} keyed={false}>
-            {(image) => <PostImage file={image().file} files={props.files} />}
-          </For>
-        </div>
+        <Pictures images={images()} files={props.files} />
       </Show>
       <For each={others()} keyed={false}>
         {(attachment) => <Attachment attachment={attachment()} files={props.files} />}
       </For>
     </>
+  );
+}
+
+/**
+ * One picture at a time in its full shape. They all lie in one place, which the largest sets the
+ * size of, so what follows stays put.
+ */
+function Pictures(props: { images: Image[]; files: Files }) {
+  const [chosen, setChosen] = createSignal(0);
+  let group: HTMLDivElement | undefined;
+  const last = () => props.images.length - 1;
+  /** An earlier revision may hold fewer. */
+  const at = () => Math.min(chosen(), last());
+  function go(to: number) {
+    if (to < 0 || to > last()) return;
+    setChosen(to);
+    flush();
+    // Each picture has arrows of its own, so the pressed one is gone.
+    if (document.activeElement === document.body) group?.focus({ preventScroll: true });
+  }
+  return (
+    <Show
+      when={last() > 0}
+      fallback={
+        <div class={styles.pictures}>
+          <PostImage file={props.images[0]?.file ?? null} files={props.files} />
+        </div>
+      }
+    >
+      <div
+        ref={(element) => (group = element)}
+        class={styles.pictures}
+        role="group"
+        aria-roledescription="carousel"
+        aria-label={`이미지 ${at() + 1} / ${last() + 1}`}
+        tabindex="0"
+        onKeyDown={(event) => {
+          const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+          if (!step) return;
+          event.preventDefault();
+          go(at() + step);
+        }}
+      >
+        <For each={props.images} keyed={false}>
+          {(image, index) => (
+            <div class={styles.picture} data-hidden={index === at() ? undefined : ""}>
+              <PostImage file={image().file} files={props.files} />
+              <Show when={index === at()}>
+                <span class={styles.position} aria-hidden="true">
+                  {index + 1}/{last() + 1}
+                </span>
+                <Show when={index > 0}>
+                  <span class={styles.previous}>
+                    <IconButton
+                      icon="chevronLeft"
+                      label="이전 이미지"
+                      variant="glass"
+                      onClick={() => go(index - 1)}
+                    />
+                  </span>
+                </Show>
+                <Show when={index < last()}>
+                  <span class={styles.next}>
+                    <IconButton
+                      icon="chevronRight"
+                      label="다음 이미지"
+                      variant="glass"
+                      onClick={() => go(index + 1)}
+                    />
+                  </span>
+                </Show>
+              </Show>
+            </div>
+          )}
+        </For>
+      </div>
+    </Show>
   );
 }
 
@@ -259,6 +351,8 @@ function PostImage(props: { file: string | null; files: Files }) {
           src={props.files.url(file())}
           alt=""
           loading="lazy"
+          draggable="false"
+          onDblClick={() => props.files.openImage(file())}
           onError={() => setFailed(true)}
         />
       )}

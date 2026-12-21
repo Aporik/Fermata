@@ -1,5 +1,5 @@
 import type { JSX } from "@solidjs/web";
-import { Show } from "solid-js";
+import { For, Show } from "solid-js";
 import { IconButton } from "../components/button";
 import { ContextMenu, Menu } from "../components/menu";
 import type { Status } from "../components/status";
@@ -107,5 +107,34 @@ export function VideoRow(props: {
         </li>
       )}
     />
+  );
+}
+
+/** As many places as a few screens show, however long the list is. */
+const MOST_PLACES = 50;
+
+/** Holds the places of `row` rows while a first load runs. */
+export function VideoRowsSkeleton(props: {
+  label: string;
+  /** How many rows come, where that is known. */
+  count?: number;
+}) {
+  return (
+    <div class={styles.skeletons} role="status" aria-label={props.label}>
+      <For each={Array.from({ length: Math.min(props.count ?? 6, MOST_PLACES) })}>
+        {() => (
+          <div class={[styles.row, styles.skeleton]}>
+            <span class={styles.lead} />
+            <div class={styles.thumbnail}>
+              <Thumbnail shape="row" />
+            </div>
+            <div class={styles.text}>
+              <span />
+              <span />
+            </div>
+          </div>
+        )}
+      </For>
+    </div>
   );
 }

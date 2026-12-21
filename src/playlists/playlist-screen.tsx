@@ -21,9 +21,8 @@ import { SectionHead } from "../ui/components/heading";
 import { Icon } from "../ui/components/icon";
 import { Menu, MenuItem, MenuSeparator } from "../ui/components/menu";
 import { formatClock } from "../ui/format";
-import { ListPage } from "../ui/layout/list-page";
+import { ListPage, ListPageSkeleton } from "../ui/layout/list-page";
 import { Page, Panel } from "../ui/layout/panel";
-import { ResultRowsSkeleton } from "../ui/layout/result-row";
 import { VideoRow } from "../ui/layout/video-row";
 import { PublishedDate, SavedMark } from "../videos/published-date";
 import { libraryVideo, Videos, videoStatus, watchedPart } from "../videos/video-actions";
@@ -57,14 +56,7 @@ export function PlaylistScreen(props: { library: LibrarySource; id: PlaylistId }
           </Page>
         )}
       >
-        <Loading
-          on={props.id}
-          fallback={
-            <Page>
-              <ResultRowsSkeleton label="재생목록 불러오는 중" />
-            </Page>
-          }
-        >
+        <Loading on={props.id} fallback={<ListPageSkeleton label="재생목록 불러오는 중" />}>
           <Show
             when={detail()}
             fallback={
