@@ -114,7 +114,7 @@ export const commands = {
 	setAutomaticSummary: (on: boolean) => __TAURI_INVOKE<null>("set_automatic_summary", { on }),
 	summaryModels: () => __TAURI_INVOKE<SummaryModels>("summary_models"),
 	/**  Uses the model on this PC from now on. */
-	chooseSummaryModel: (id: string) => __TAURI_INVOKE<SummaryModels>("choose_summary_model", { id }),
+	chooseSummaryModel: (id: string) => __TAURI_INVOKE<null>("choose_summary_model", { id }),
 	/**  Whether the item has a transcript from a successful run, for `다시 생성`. */
 	transcriptGenerated: (item: ItemId) => __TAURI_INVOKE<boolean>("transcript_generated", { item }),
 	/**  `스크립트 생성` or `다시 생성` for the item's representative. */

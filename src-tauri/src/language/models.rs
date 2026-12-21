@@ -69,8 +69,10 @@ struct State {
     held: Vec<&'static Entry>,
     /// The worker has something new to look at.
     news: bool,
-    /// The last attempt failed, and the worker waits for the next.
-    retrying: bool,
+    /// The model of the running attempt, which can be one that is no longer wanted.
+    fetching: Option<&'static Entry>,
+    /// The model whose last attempt failed, while the worker waits for the next.
+    retrying: Option<&'static Entry>,
     stop: bool,
 }
 
@@ -104,6 +106,16 @@ pub(crate) struct Overview {
     pub models: &'static [Entry],
     pub recommended: &'static Entry,
     pub wanted: &'static Entry,
+    /// Set while the wanted model is on its way.
+    pub download: Option<Download>,
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct Download {
+    /// The last attempt failed.
+    pub retrying: bool,
+    /// The share of a running transfer, `None` while the file is hashed.
+    pub percent: Option<u8>,
 }
 
 impl Models {
@@ -174,7 +186,11 @@ impl Models {
     pub(crate) fn retry(&self) -> io::Result<()> {
         let wanted = self.shared.wanted();
         asset::skip_wait(&self.shared.folder(wanted))?;
-        self.shared.notify(&mut lock(&self.shared.state));
+        {
+            let mut state = lock(&self.shared.state);
+            state.retrying = None;
+            self.shared.notify(&mut state);
+        }
         self.request();
         Ok(())
     }
@@ -189,6 +205,7 @@ impl Models {
             fs::create_dir_all(&shared.folder)?;
             asset::replace(&shared.folder.join(CHOICE), entry.id)?;
             state.choice = Some(entry);
+            state.retrying = None;
             state.installed = shared.find(Some(entry));
             let _ = asset::skip_wait(&shared.folder(entry));
             shared.notify(&mut state);
@@ -201,10 +218,14 @@ impl Models {
 
     /// Can take as long as the device list on the first call.
     pub(crate) fn overview(&self) -> Overview {
+        let shared = &self.shared;
+        let wanted = shared.wanted();
+        let coming = lock(&self.worker).is_some() && !shared.has(wanted);
         Overview {
-            models: self.shared.purpose.models,
-            recommended: self.shared.purpose.recommended(self.shared.pc()),
-            wanted: self.shared.wanted(),
+            models: shared.purpose.models,
+            recommended: shared.purpose.recommended(shared.pc()),
+            wanted,
+            download: coming.then(|| self.download()),
         }
     }
 
@@ -217,18 +238,17 @@ impl Models {
         lock(&self.shared.state).installed.is_some()
     }
 
-    /// The wanted model is on its way.
-    pub(crate) fn downloading(&self) -> bool {
-        lock(&self.worker).is_some() && !self.shared.has(self.shared.wanted())
-    }
-
-    pub(crate) fn retrying(&self) -> bool {
-        lock(&self.shared.state).retrying
-    }
-
-    /// The share of a running transfer, `None` while the file is hashed.
-    pub(crate) fn percent(&self) -> Option<u8> {
-        self.shared.transfer.percent()
+    /// How the wanted model's download goes. Never waits for the device list.
+    pub(crate) fn download(&self) -> Download {
+        let state = lock(&self.shared.state);
+        // Without a choice, the worker only ever looks at the wanted model.
+        let wanted = |entry| state.choice.is_none_or(|choice| choice == entry);
+        Download {
+            retrying: state.retrying.is_some_and(wanted),
+            percent: (state.fetching.is_some_and(wanted))
+                .then(|| self.shared.transfer.percent())
+                .flatten(),
+        }
     }
 
     /// Hashes the installed model and holds it for a run. A damaged file is deleted and
@@ -361,11 +381,16 @@ impl Shared {
         let wanted = self.wanted();
         let mut wait = None;
         if !self.has(wanted) {
-            lock(&self.state).retrying = false;
+            {
+                let mut state = lock(&self.state);
+                state.fetching = Some(wanted);
+                state.retrying = None;
+            }
             wait = self.fetch(wanted);
         }
         let mut state = lock(&self.state);
-        state.retrying = wait.is_some();
+        state.fetching = None;
+        state.retrying = wait.map(|_| wanted);
         // Another choice can arrive at any time, and its files must stay.
         if self.has(wanted) && state.choice.is_none_or(|choice| choice == wanted) {
             state.installed = Some(wanted);

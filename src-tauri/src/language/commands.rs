@@ -292,9 +292,10 @@ pub async fn summary_jobs(
     let waiting = if model.ready() {
         SummaryStage::Queued
     } else {
+        let download = model.download();
         SummaryStage::Model {
-            retrying: model.retrying(),
-            percent: model.percent(),
+            retrying: download.retrying,
+            percent: download.percent,
         }
     };
     blocking(opened, move |library| {
@@ -408,9 +409,9 @@ fn models(model: &SummaryModel) -> SummaryModels {
             })
             .collect(),
         selected: overview.wanted.id.into(),
-        download: model.downloading().then(|| ModelDownload {
-            retrying: model.retrying(),
-            percent: model.percent(),
+        download: overview.download.map(|download| ModelDownload {
+            retrying: download.retrying,
+            percent: download.percent,
         }),
     }
 }
@@ -431,14 +432,11 @@ pub async fn summary_models(model: State<'_, Arc<SummaryModel>>) -> Result<Summa
 pub async fn choose_summary_model(
     id: String,
     model: State<'_, Arc<SummaryModel>>,
-) -> Result<SummaryModels, String> {
+) -> Result<(), String> {
     let model = model.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        model.choose(&id).map_err(error)?;
-        Ok(models(&model))
-    })
-    .await
-    .map_err(error)?
+    tauri::async_runtime::spawn_blocking(move || model.choose(&id).map_err(error))
+        .await
+        .map_err(error)?
 }
 
 #[cfg(test)]

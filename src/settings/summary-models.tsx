@@ -20,13 +20,25 @@ import styles from "./settings-screen.module.css";
 
 /** The model that writes this PC's summaries. */
 export function SummaryModelsSection(props: { source: DownloadsSource }) {
-  const found = createMemo(() => props.source.summaryModels());
+  let reading = false;
+  const found = createMemo(async () => {
+    reading = true;
+    try {
+      return await props.source.summaryModels();
+    } finally {
+      reading = false;
+    }
+  });
   const [busy, setBusy] = createSignal(false);
   onSettled(() => {
-    const timer = setInterval(() => void refresh(found), 1000);
+    const timer = setInterval(() => {
+      // The first read waits for the device list, which can take longer than a turn.
+      if (!reading) void refresh(found);
+    }, 1000);
     return () => clearInterval(timer);
   });
   async function choose(id: string) {
+    if (busy() || id === found().selected) return;
     setBusy(true);
     try {
       await props.source.chooseSummaryModel(id);
@@ -41,7 +53,13 @@ export function SummaryModelsSection(props: { source: DownloadsSource }) {
     <section class={styles.section}>
       <SectionHead>요약 모델</SectionHead>
       <Errored fallback={<Alert tone="danger" title="요약 모델을 읽지 못했어요" />}>
-        <Loading>
+        <Loading
+          fallback={
+            <div class={styles.entries} role="status" aria-label="요약 모델 불러오는 중">
+              <For each={Array.from({ length: 3 })}>{() => <div class={styles.place} />}</For>
+            </div>
+          }
+        >
           <ul class={styles.entries}>
             <For each={found().models} keyed={(model) => model.id}>
               {(model) => (
@@ -65,21 +83,16 @@ export function SummaryModelsSection(props: { source: DownloadsSource }) {
                       )}
                     </Show>
                   </div>
-                  <Show
-                    when={model().id === found().selected}
-                    fallback={
-                      <Button
-                        size="sm"
-                        aria-label={model().name + " 선택"}
-                        disabled={busy()}
-                        onClick={() => void choose(model().id)}
-                      >
-                        선택
-                      </Button>
-                    }
+                  <Button
+                    size="sm"
+                    variant={model().id === found().selected ? "ghost" : "secondary"}
+                    icon={model().id === found().selected ? "check" : undefined}
+                    aria-label={model().name + " 선택"}
+                    aria-pressed={model().id === found().selected ? "true" : "false"}
+                    onClick={() => void choose(model().id)}
                   >
-                    <StatusChip status="selected" />
-                  </Show>
+                    {model().id === found().selected ? "선택됨" : "선택"}
+                  </Button>
                 </li>
               )}
             </For>

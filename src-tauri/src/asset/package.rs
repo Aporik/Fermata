@@ -4,15 +4,13 @@ use crate::media::lock;
 use ed25519_dalek::VerifyingKey;
 use fermata_core::diagnostics::MusicAsset;
 use serde::Deserialize;
-use std::borrow::Borrow;
-use std::cell::Cell;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
-/// Only bytes from the compressed response count, never local verification or extraction.
+/// Only bytes of the response count, never local verification or extraction.
 #[derive(Default)]
 pub(crate) struct Transfer(Mutex<Option<u8>>);
 
@@ -21,63 +19,46 @@ impl Transfer {
         *lock(&self.0)
     }
 
-    /// Counts responses toward `total` bytes, `received` of which are already on disk,
-    /// until the guard drops.
-    pub(crate) fn start(&self, total: u64, received: u64) -> Progress<'_> {
-        let progress = Progress {
+    /// Counts `input` toward `total` bytes, `received` of which are already on disk, until the
+    /// reader drops.
+    pub(crate) fn track(&self, input: impl Read, total: u64, received: u64) -> impl Read {
+        let mut counted = Counted {
+            input,
             transfer: self,
             total: total.max(1),
-            received: Cell::new(received),
+            received,
         };
-        progress.add(0);
-        progress
-    }
-
-    fn track(&self, input: impl Read, total: u64) -> impl Read {
-        Counted {
-            input,
-            progress: self.start(total, 0),
-        }
+        counted.add(0);
+        counted
     }
 }
 
-pub(crate) struct Progress<'a> {
+struct Counted<'a, R> {
+    input: R,
     transfer: &'a Transfer,
     total: u64,
-    received: Cell<u64>,
+    received: u64,
 }
 
-impl Progress<'_> {
-    fn add(&self, n: usize) {
-        let received = self.received.get() + n as u64;
-        self.received.set(received);
-        *lock(&self.transfer.0) = Some((100 * received.min(self.total) / self.total) as u8);
-    }
-
-    pub(crate) fn track<R: Read>(&self, input: R) -> impl Read {
-        Counted {
-            input,
-            progress: self,
-        }
+impl<R> Counted<'_, R> {
+    fn add(&mut self, n: usize) {
+        self.received += n as u64;
+        let percent = 100 * self.received.min(self.total) / self.total;
+        *lock(&self.transfer.0) = Some(percent as u8);
     }
 }
 
-impl Drop for Progress<'_> {
-    fn drop(&mut self) {
-        *lock(&self.transfer.0) = None;
-    }
-}
-
-struct Counted<R, P> {
-    input: R,
-    progress: P,
-}
-
-impl<'a, R: Read, P: Borrow<Progress<'a>>> Read for Counted<R, P> {
+impl<R: Read> Read for Counted<'_, R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let n = self.input.read(buf)?;
-        self.progress.borrow().add(n);
+        self.add(n);
         Ok(n)
+    }
+}
+
+impl<R> Drop for Counted<'_, R> {
+    fn drop(&mut self) {
+        *lock(&self.transfer.0) = None;
     }
 }
 
@@ -240,7 +221,7 @@ impl Spec {
                 .prefix(&format!("{}.part-", self.kind))
                 .tempdir_in(folder)?;
             let bundle = staging.path().join("bundle");
-            let input = transfer.track(fetch(&m.name)?, m.compressed.size);
+            let input = transfer.track(fetch(&m.name)?, m.compressed.size, 0);
             asset::stage(input, &m.compressed, &m.expanded, &bundle)?;
             let mut payload = File::open(&bundle)?;
             for member in &m.files {
@@ -292,25 +273,23 @@ impl Manifest {
 fn model_progress_counts_response_bytes_and_clears_between_attempts() {
     let transfer = Transfer::default();
     assert_eq!(transfer.percent(), None);
-    let mut input = transfer.track(&b"abc"[..], 6);
+    let mut input = transfer.track(&b"abc"[..], 6, 0);
     assert_eq!(transfer.percent(), Some(0));
     input.read_exact(&mut [0; 3]).unwrap();
     assert_eq!(transfer.percent(), Some(50));
     assert!(input.read_exact(&mut [0]).is_err());
     drop(input);
     assert_eq!(transfer.percent(), None);
-    let mut retry = transfer.track(&b"xy"[..], 2);
+    let mut retry = transfer.track(&b"xy"[..], 2, 0);
     assert_eq!(transfer.percent(), Some(0));
     retry.read_exact(&mut [0; 2]).unwrap();
     assert_eq!(transfer.percent(), Some(100));
     drop(retry);
     assert_eq!(transfer.percent(), None);
-    let parts = transfer.start(10, 4);
+    let mut rest = transfer.track(&b"abc"[..], 10, 4);
     assert_eq!(transfer.percent(), Some(40));
-    parts.track(&b"abc"[..]).read_exact(&mut [0; 3]).unwrap();
+    rest.read_exact(&mut [0; 3]).unwrap();
     assert_eq!(transfer.percent(), Some(70));
-    parts.track(&b"xyz"[..]).read_exact(&mut [0; 3]).unwrap();
-    assert_eq!(transfer.percent(), Some(100));
-    drop(parts);
+    drop(rest);
     assert_eq!(transfer.percent(), None);
 }

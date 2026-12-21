@@ -105,7 +105,7 @@ pub(super) fn verify<T: serde::de::DeserializeOwned>(
     Ok(serde_json::from_str(&envelope.payload)?)
 }
 
-pub(super) fn copy(source: impl Read, path: &Path, expected: &Content) -> Result<()> {
+fn copy(source: impl Read, path: &Path, expected: &Content) -> Result<()> {
     let mut file = File::create(path)?;
     checked_copy(source, &mut file, expected)?;
     file.sync_all()?;
@@ -319,7 +319,7 @@ pub(super) fn attempt(
     Ok(DAY)
 }
 
-pub(super) fn retry_delay(
+fn retry_delay(
     folder: &Path,
     installed: bool,
     error: &(dyn std::error::Error + 'static),

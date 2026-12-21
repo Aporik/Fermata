@@ -149,14 +149,8 @@ impl Hub {
                 held = start;
             }
             file.seek(SeekFrom::Start(held))?;
-            let progress = transfer.start(pin.size, held);
-            match append(
-                progress.track(body),
-                &mut file,
-                &mut held,
-                pin.size,
-                stopped,
-            ) {
+            let body = transfer.track(body, pin.size, held);
+            match append(body, &mut file, &mut held, pin.size, stopped) {
                 Ok(true) => {}
                 Ok(false) => return Ok(false),
                 Err(error) if error.is::<ureq::Error>() && held >= before + HEADWAY => {}

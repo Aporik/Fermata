@@ -27,7 +27,6 @@ export const statuses = {
   unchecked: { label: "확인 전", icon: "waiting", tone: "neutral" },
   fileMissing: { label: "파일 없음", icon: "fileMissing", tone: "danger" },
   failed: { label: "실패", icon: "error", tone: "danger" },
-  selected: { label: "선택됨", icon: "check", tone: "success" },
   recommended: { label: "추천", icon: "favorite", tone: "info" },
   estimated: { label: "추정", icon: "info", tone: "neutral" },
 } satisfies Record<string, { label: string; icon: IconName; tone: Tone }>;

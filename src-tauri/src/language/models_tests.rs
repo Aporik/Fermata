@@ -255,6 +255,15 @@ impl Fixture {
             .collect()
     }
 
+    /// The state of the wanted model's download, `None` without one.
+    fn download(&self) -> Option<Download> {
+        self.models.overview().download
+    }
+
+    fn retrying(&self) -> bool {
+        self.models.download().retrying
+    }
+
     fn folder(&self, name: &str) -> PathBuf {
         self.models.shared.folder(self.purpose.find(name).unwrap())
     }
@@ -356,7 +365,7 @@ fn a_broken_download_resumes_by_range_across_attempts_and_launches() {
         );
         assert_eq!(f.requests(), [("large.gguf".into(), 0)]);
         assert_eq!(f.failures("large.gguf"), 0);
-        assert!(!f.models.ready() && f.models.retrying());
+        assert!(!f.models.ready() && f.retrying());
         f.relaunch(GPU);
         // The saved wait holds across launches.
         assert!(f.step().is_some_and(|left| left <= asset::RETRY));
@@ -436,15 +445,29 @@ fn low_disk_asks_only_for_the_missing_bytes_and_keeps_them() {
     f.set(Fault::Cut(600));
     f.step();
     let folder = f.folder("large.gguf");
-    let entry = f.purpose.find("large.gguf").unwrap();
+    due(&folder);
+    f.requests();
     let full = |_: &Path, needed| {
         assert_eq!(needed, 401);
         Err(io::ErrorKind::StorageFull.into())
     };
-    let hub = Hub::local(f.root.clone());
-    let transfer = Transfer::default();
-    let failed = hub.install(&entry.pin, &folder, &transfer, full, &|| false);
-    assert!(failed.unwrap_err().is::<io::Error>());
+    let models = Models::with(
+        f.dir.path(),
+        f.purpose,
+        Hub::local(f.root.clone()),
+        full,
+        || GPU,
+    );
+    let events = crate::diagnostics::capture(|| {
+        let left = models.shared.step().unwrap();
+        assert!(left > Duration::from_secs(6 * 3600 - 5));
+    });
+    assert!(matches!(
+        &events[..],
+        [Event::MusicDownload(MusicDownload::Failed { failure, .. })] if failure == "io"
+    ));
+    assert!(models.download().retrying);
+    assert_eq!(f.requests(), []);
     assert_eq!(fs::metadata(f.part("large.gguf")).unwrap().len(), 600);
 }
 
@@ -453,23 +476,29 @@ fn choosing_another_model_leaves_a_running_download_and_replaces_the_installed_f
     let f = Fixture::new(1000, WEAK);
     // Nothing downloads before the first request, whatever is chosen.
     f.models.choose("small.gguf").unwrap();
-    assert!(lock(&f.models.worker).is_none() && !f.models.downloading());
+    assert!(lock(&f.models.worker).is_none() && f.download().is_none());
     f.models.request();
-    until("small", || f.models.ready() && !f.models.downloading());
+    until("small", || f.models.ready() && f.download().is_none());
     assert!(f.models.choose("other").is_err());
     lock(&f.served).paused = true;
     f.models.choose("huge.gguf").unwrap();
     until("half of huge", || {
         fs::metadata(f.part("huge.gguf")).is_ok_and(|m| m.len() > 0)
     });
-    assert!(f.models.downloading() && f.models.percent().is_some());
+    assert!(f.download().unwrap().percent.is_some());
     // The old model serves until the new one is in.
     assert!(f.models.ready() && f.installed() == Some("small.gguf"));
     f.models.choose("large.gguf").unwrap();
+    // The transfer that still unwinds belongs to the other model.
+    let fresh = Download {
+        retrying: false,
+        percent: None,
+    };
+    assert_eq!(f.download(), Some(fresh));
     lock(&f.served).paused = false;
     until("large", || f.installed() == Some("large.gguf"));
     until("cleanup", || f.folders() == ["large.gguf-1"]);
-    assert!(!f.models.downloading() && !f.models.retrying());
+    assert!(f.download().is_none() && !f.retrying());
     let asked: Vec<_> = f.requests().into_iter().map(|(name, _)| name).collect();
     assert_eq!(asked, ["small.gguf", "huge.gguf", "large.gguf"]);
 }
@@ -488,7 +517,8 @@ fn a_run_keeps_the_model_it_opened_until_it_ends() {
     assert!(next.gguf.ends_with("large.gguf"));
     drop(first);
     drop(next);
-    until("the worker to look", || !lock(&f.models.shared.state).news);
+    // One whole look, whatever the worker does meanwhile.
+    f.step();
     assert!(second.gguf.exists());
     let old = second.gguf.clone();
     drop(second);
@@ -504,7 +534,7 @@ fn a_half_done_model_continues_when_chosen_again() {
     // Another model fails too, so neither is installed and both parts stay.
     f.models.choose("large.gguf").unwrap();
     until("the second failure", || {
-        f.models.retrying() && f.part("large.gguf").exists()
+        f.retrying() && f.part("large.gguf").exists()
     });
     assert_eq!(f.folders(), ["large.gguf-1", "small.gguf-1"]);
     f.set(Fault::None);
@@ -545,13 +575,18 @@ fn a_launch_resumes_only_what_was_left_unfinished() {
 fn a_launch_waits_for_the_lock_of_the_process_before_it() {
     let f = Fixture::new(1000, GPU);
     let lock = asset::writer(&f.models.shared.folder).unwrap();
-    f.models.request();
-    until("the worker", || {
-        f.folder("large.gguf").parent().unwrap().exists()
+    thread::scope(|scope| {
+        let step = scope.spawn(|| f.step());
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(200) {
+            assert!(!step.is_finished() && !f.retrying());
+            pause();
+        }
+        assert_eq!(f.requests(), []);
+        drop(lock);
+        assert_eq!(step.join().unwrap(), None);
     });
-    assert!(f.models.downloading() && !f.models.retrying());
-    drop(lock);
-    until("large", || f.models.ready());
+    assert!(f.models.ready());
 }
 
 #[test]
@@ -562,12 +597,11 @@ fn a_retry_skips_the_saved_wait_but_not_its_count() {
     let f = Fixture::new(1000, GPU);
     f.set(Fault::Status(429, "Retry-After: 9999\r\n"));
     f.models.request();
-    until("the wait", || f.models.retrying());
+    until("the wait", || f.retrying());
     f.set(Fault::Status(500, ""));
     f.models.retry().unwrap();
-    until("the second failure", || {
-        f.failures("large.gguf") == 2 && f.models.retrying()
-    });
+    until("the second failure", || f.retrying());
+    assert_eq!(f.failures("large.gguf"), 2);
     let left = asset::wait(&f.folder("large.gguf"), false).unwrap();
     assert!(left > Duration::from_secs(290) && left <= Duration::from_secs(300));
     f.set(Fault::None);
