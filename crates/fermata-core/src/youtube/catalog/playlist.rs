@@ -6,6 +6,7 @@ use serde_json::Value;
 use super::browse::{ago, array, json, non_empty_string, video};
 use super::{Listing, Observation, Token, canonical_thumbnail};
 use crate::archive::{Published, SourceId, TimeUnit};
+use crate::index::Seen;
 
 /// How many entries a full first page lists. A later page may list a few more.
 pub(super) const PAGE: usize = 100;
@@ -192,6 +193,7 @@ fn observation(video: &Value, seen: Timestamp) -> Result<Observation, String> {
             .and_then(|seconds| seconds.parse().ok()),
         thumbnails,
         broadcast: None,
+        marks: Seen::default(),
         seen,
     })
 }

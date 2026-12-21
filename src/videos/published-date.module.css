@@ -9,3 +9,10 @@
   vertical-align: -2px;
   margin-inline-start: 2px;
 }
+
+.members {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}

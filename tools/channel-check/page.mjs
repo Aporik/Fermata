@@ -49,17 +49,14 @@ async function connect() {
   throw new Error("the app did not open its page");
 }
 
-/** Opens the largest channel from the channel list and waits until the first screen shows. */
+/** Opens the seeded channel from the channel list and waits until the first screen shows. */
 async function open() {
   const settle = () => new Promise((done) => setTimeout(done, 400));
   const links = () => [...document.querySelectorAll('main a[href^="#channel/"]')];
   location.hash = "#channels";
   do await settle();
   while (!links().length);
-  const link = links().sort((a, b) => count(b) - count(a))[0];
-  function count(link) {
-    return Number(link.textContent.match(/항목 ([\d,]+)개/)?.[1].replace(",", "") ?? 0);
-  }
+  const link = links().find((link) => link.textContent.includes("벤치마크 채널"));
   let blocked = 0;
   const tasks = new PerformanceObserver((list) => {
     for (const task of list.getEntries()) blocked += task.duration;

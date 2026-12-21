@@ -21,7 +21,7 @@ use jiff::Timestamp;
 
 use crate::archive::{self, Archive, ChannelId, Item, ItemId, Published, Saved, SourceId};
 use crate::discovery::{Recorded, Sighting};
-use crate::index::Workspace;
+use crate::index::{Seen, Workspace};
 
 pub use http::Http;
 use merge::merge;
@@ -156,6 +156,7 @@ pub(crate) struct Observation {
     pub thumbnails: Vec<String>,
     /// Set only by a listing that shows broadcast state.
     pub broadcast: Option<Broadcast>,
+    pub marks: Seen,
     pub seen: Timestamp,
 }
 
@@ -484,10 +485,15 @@ impl FetchedStep {
                     state,
                     request,
                 },
-            listing,
+            mut listing,
             feed_error,
             absent,
         } = self;
+        if matches!(state, State::Rss(Feed::Members) | State::Members(_)) {
+            for seen in &mut listing.observations {
+                seen.marks.members = Some(true);
+            }
+        }
         let channel = target.channel(archive)?;
         let (tab, mut prefix, mut seen_tokens) = match state {
             State::Rss(feed) => {
@@ -533,7 +539,6 @@ impl FetchedStep {
             } => (tab, prefix, seen_tokens),
         };
         prefix.extend(listing.observations.iter().map(|o| o.video.id.as_str()));
-        let mut listing = listing;
         if target.mode == ScanMode::Live
             || target.mode == ScanMode::Recent
                 && (prefix.original.is_empty()
@@ -599,6 +604,8 @@ impl Target {
         };
         let listing = workspace.listing(self.owner, &self.source)?;
         for seen in observations {
+            let created = page.created;
+            let updated = page.updated;
             let (id, title) = match archive.catalog().item_by_source(&seen.video) {
                 None => {
                     let mut item = Item::new("", Some(seen.video.clone()));
@@ -626,6 +633,12 @@ impl Target {
                     }
                 },
             };
+            if workspace.note_marks(id, seen.marks)?
+                && page.created == created
+                && page.updated == updated
+            {
+                page.updated += 1;
+            }
             if tabs
                 && let Some(Broadcast::Upcoming {
                     scheduled: Some(at),

@@ -528,7 +528,14 @@ export function ChannelsApp(props: {
                   <Show
                     when={current()}
                     keyed
-                    fallback={<ChannelsList channels={list()} scans={scans()} onAdd={add} />}
+                    fallback={
+                      <ChannelsList
+                        channels={list()}
+                        scans={scans()}
+                        automation={automation()}
+                        onAdd={add}
+                      />
+                    }
                   >
                     {(id) => (
                       <Show when={detail()}>

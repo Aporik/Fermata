@@ -5,6 +5,7 @@ use roxmltree::{Document, Node};
 
 use super::{Listing, Observation, canonical_thumbnail};
 use crate::archive::{Published, SourceId};
+use crate::index::Seen;
 
 const ATOM: &str = "http://www.w3.org/2005/Atom";
 const YT: &str = "http://www.youtube.com/xml/schemas/2015";
@@ -55,6 +56,7 @@ fn observation(entry: Node, seen: Timestamp) -> Result<Observation, String> {
             .into_iter()
             .collect(),
         broadcast: None,
+        marks: Seen::default(),
         seen,
     })
 }

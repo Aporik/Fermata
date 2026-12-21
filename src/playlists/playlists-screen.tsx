@@ -64,7 +64,7 @@ function Followed(props: { library: LibrarySource }) {
   );
 }
 
-function PlaylistCard(props: { playlist: LibraryPlaylist; library: LibrarySource }) {
+export function PlaylistCard(props: { playlist: LibraryPlaylist; library: LibrarySource }) {
   const cover = () => {
     const item = props.playlist.coverItem;
     return item ? props.library.thumbnailUrl(item) : undefined;

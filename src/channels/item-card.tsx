@@ -11,7 +11,7 @@ import { playHref } from "../player/playlist/playlist";
 import type { Status } from "../ui/components/status";
 import { formatClock } from "../ui/format";
 import { VideoCard } from "../ui/layout/video-card";
-import { PublishedDate, SavedMark } from "../videos/published-date";
+import { MembersMark, PublishedDate, SavedMark } from "../videos/published-date";
 import { channelVideo, watchedPart } from "../videos/video-actions";
 import { VideoMenuItems } from "../videos/video-menu";
 import styles from "./item-card.module.css";
@@ -73,6 +73,7 @@ export function ItemCard(props: {
               )}
             </Show>
             <PublishedDate published={props.item.published} />
+            <MembersMark members={props.item.members} />
             <SavedMark saved={props.item.hasMedia && !props.item.missingMedia} />
           </>
         )

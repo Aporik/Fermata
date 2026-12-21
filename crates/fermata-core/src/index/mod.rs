@@ -11,9 +11,11 @@ mod detection;
 mod infos;
 pub use detection::{AudioInput, AudioResult, AudioResults};
 mod jobs;
+mod marks;
 mod monitor;
 mod music;
 mod playback;
+pub(crate) use marks::Seen;
 pub use playback::{ItemFacts, resume_at};
 pub mod posts;
 mod promotions;
@@ -51,7 +53,7 @@ use crate::archive::{
     Provider, RecordError, SourceId, UserWork,
 };
 
-const SCHEMA_VERSION: i64 = 25;
+const SCHEMA_VERSION: i64 = 26;
 /// Added by schema 10.
 const PLAYBACK: &str = "
     CREATE TABLE positions (item TEXT PRIMARY KEY, seconds REAL NOT NULL) STRICT;
@@ -219,8 +221,9 @@ impl Workspace {
         if version < 23 {
             tx.execute_batch(translations::SCHEMA)?;
         }
-        if version < 25 {
+        if version < 26 {
             tx.execute_batch(infos::SCHEMA)?;
+            tx.execute_batch(marks::SCHEMA)?;
         }
         if version != SCHEMA_VERSION {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -385,6 +388,7 @@ impl Workspace {
             put_item(&tx, entry)?;
         }
         infos::rebuild(&tx)?;
+        marks::rebuild(&tx)?;
         for work in catalog.user_work.values() {
             put_user_work(&tx, work)?;
         }

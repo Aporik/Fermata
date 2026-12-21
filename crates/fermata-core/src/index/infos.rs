@@ -1,4 +1,4 @@
-//! What each item's `info.json` says of its category and kind. Disposable: an item whose newest
+//! What each item's `info.json` says of its category, kind and audience. Disposable: an item whose newest
 //! `info.json` has another name is read again.
 
 use std::collections::{HashMap, HashSet};
@@ -11,7 +11,8 @@ use crate::archive::{ItemId, Tab};
 pub(super) const SCHEMA: &str = "
     DROP TABLE IF EXISTS infos;
     CREATE TABLE infos (
-        item TEXT PRIMARY KEY, file TEXT NOT NULL, gaming INTEGER NOT NULL, tab TEXT
+        item TEXT PRIMARY KEY, file TEXT NOT NULL, gaming INTEGER NOT NULL, tab TEXT,
+        members INTEGER NOT NULL
     ) STRICT;
 ";
 
@@ -21,6 +22,8 @@ pub(crate) struct Info {
     /// YouTube files the video under gaming.
     pub gaming: bool,
     pub tab: Option<Tab>,
+    /// The video was for members only when it was saved.
+    pub members: bool,
 }
 
 /// Forgets items that left the catalog.
@@ -88,10 +91,11 @@ impl Workspace {
             .map(|tab| serde_json::to_string(&tab))
             .transpose()?;
         self.db.execute(
-            "INSERT INTO infos (item, file, gaming, tab) VALUES (?1, ?2, ?3, ?4)
+            "INSERT INTO infos (item, file, gaming, tab, members) VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT (item) DO UPDATE SET
-                file = excluded.file, gaming = excluded.gaming, tab = excluded.tab",
-            params![item.to_string(), file, info.gaming, tab],
+                file = excluded.file, gaming = excluded.gaming, tab = excluded.tab,
+                members = excluded.members",
+            params![item.to_string(), file, info.gaming, tab, info.members],
         )?;
         Ok(())
     }
