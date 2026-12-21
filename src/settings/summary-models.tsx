@@ -100,7 +100,7 @@ export function SummaryModelsSection(props: { source: DownloadsSource }) {
                 </span>
                 <span class={styles.meta}>
                   <Show when={found().api} fallback="OpenAI 호환 서버">
-                    {(api) => <>{api().model + " · " + host(api().address)}</>}
+                    {(api) => <>{[api().model, host(api().address)].filter(Boolean).join(" · ")}</>}
                   </Show>
                 </span>
               </div>
@@ -116,7 +116,7 @@ export function SummaryModelsSection(props: { source: DownloadsSource }) {
                 name="API"
                 chosen={found().api?.selected ?? false}
                 choose={() =>
-                  found().api
+                  found().api?.model
                     ? void choose(() => props.source.chooseSummaryApi())
                     : setConnecting(true)
                 }

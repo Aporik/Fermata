@@ -99,6 +99,12 @@ struct Named {
     chosen: bool,
 }
 
+impl Saved {
+    fn used(&self) -> bool {
+        self.models.values().any(|model| model.chosen)
+    }
+}
+
 #[derive(Default)]
 struct State {
     saved: Option<Saved>,
@@ -119,11 +125,14 @@ pub(crate) struct Api {
     state: Mutex<State>,
 }
 
-/// What Settings shows of the connection. The key never leaves this module.
+/// What Settings shows of the connection to one purpose. The key never leaves this module.
 pub(crate) struct View {
     pub address: String,
     pub keyed: bool,
-    pub model: String,
+    /// Some purpose runs through it, so it cannot be forgotten.
+    pub used: bool,
+    /// `None` until a check for this purpose.
+    pub model: Option<String>,
     pub chosen: bool,
 }
 
@@ -156,12 +165,13 @@ impl Api {
     pub(crate) fn view(&self, purpose: &Purpose) -> Option<View> {
         let state = lock(&self.state);
         let saved = state.saved.as_ref()?;
-        let model = saved.models.get(purpose.folder)?;
+        let model = saved.models.get(purpose.folder);
         Some(View {
             address: saved.address.clone(),
             keyed: saved.key.is_some(),
-            model: model.name.clone(),
-            chosen: model.chosen,
+            used: saved.used(),
+            model: model.map(|model| model.name.clone()),
+            chosen: model.is_some_and(|model| model.chosen),
         })
     }
 
@@ -188,8 +198,7 @@ impl Api {
     /// Deletes the address and the key. Refuses while something runs through them.
     pub(crate) fn forget(&self) -> io::Result<bool> {
         let mut state = lock(&self.state);
-        let used = |saved: &Saved| saved.models.values().any(|model| model.chosen);
-        if state.saved.as_ref().is_some_and(used) {
+        if state.saved.as_ref().is_some_and(Saved::used) {
             return Ok(false);
         }
         state.supersede();
@@ -237,15 +246,16 @@ impl Api {
             Ok(address) => address,
             Err(problem) => return failed(problem),
         };
-        let earlier = (lock(&self.state).saved.clone()).filter(|saved| {
+        let earlier = lock(&self.state).saved.clone();
+        let same = |saved: &&Saved| {
             Address::parse(&saved.address).is_ok_and(|saved| saved.same_server(&address))
-        });
+        };
         let (key, sealed) = match key.map(str::trim).filter(|key| !key.is_empty()) {
             Some(key) => match seal(key) {
                 Some(sealed) => (Some(key.to_owned()), Some(sealed)),
                 None => return failed(ApiProblem::Key),
             },
-            None => match earlier.as_ref().and_then(|saved| saved.key.clone()) {
+            None => match (earlier.as_ref().filter(same)).and_then(|saved| saved.key.clone()) {
                 Some(sealed) => match open(&sealed) {
                     Some(key) => (Some(key), Some(sealed)),
                     None => return failed(ApiProblem::Key),
@@ -256,19 +266,15 @@ impl Api {
         let start = Instant::now();
         let mut client = Client::new(address.clone(), key, check.clone(), CHECK, 0);
         let (models, result) = meet(&mut client, model.trim(), probe);
-        let outcome = match &result {
-            Ok(_) => RuntimeOutcome::Done,
-            Err(Error::Cancelled) => RuntimeOutcome::Cancelled,
-            Err(failure) => RuntimeOutcome::Failed { failure: *failure },
-        };
         crate::diagnostics::emit(Event::LanguageApi(LanguageApi {
             check: true,
             requests: client.requests,
             duration_ms: start.elapsed().as_millis() as u64,
-            outcome,
+            outcome: RuntimeOutcome::of(&result),
         }));
         let result = result.map_err(ApiProblem::from).map(|(name, dialect)| {
-            // Another server's models and refusals say nothing about this one.
+            // Another purpose stays chosen on a new server and fails there until its own check,
+            // since only the person sends it back to a local model.
             let mut models = earlier.map(|saved| saved.models).unwrap_or_default();
             let named = Named {
                 name,
@@ -335,10 +341,15 @@ fn meet(
     model: &str,
     probe: &(String, Value),
 ) -> (Vec<String>, Result<(String, Dialect), Error>) {
-    let (models, refused) = match client.send("models", None) {
+    let (models, refused) = match client.send("models", None, Ok) {
         Ok(reply) => (listed(&reply), None),
         // Whatever follows would fail the same way.
-        Err(refusal) if matches!(refusal.error, Error::Unreachable | Error::Timeout) => {
+        Err(refusal)
+            if matches!(
+                refusal.error,
+                Error::Unreachable | Error::Timeout | Error::Cancelled
+            ) =>
+        {
             return (Vec::new(), Err(refusal.error));
         }
         // Some services list no models, or not to every key.

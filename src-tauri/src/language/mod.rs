@@ -118,11 +118,7 @@ impl Runtime {
                 check(cancel)?;
                 result
             })();
-            let outcome = match &result {
-                Ok(_) => RuntimeOutcome::Done,
-                Err(Error::Cancelled) => RuntimeOutcome::Cancelled,
-                Err(failure) => RuntimeOutcome::Failed { failure: *failure },
-            };
+            let outcome = RuntimeOutcome::of(&result);
             crate::diagnostics::emit(Event::LanguageRuntime(LanguageRuntime {
                 tag: tag(),
                 device,

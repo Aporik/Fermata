@@ -667,6 +667,64 @@ fn an_api_downloads_nothing_and_keeps_what_is_installed() {
 }
 
 #[test]
+fn summaries_switch_between_local_models_and_an_api_only_when_asked() {
+    use crate::language::api::Api;
+    use crate::language::api::tests::{Server, refuses, said};
+    use crate::language::summary_model::{Engine, SummaryModel};
+
+    let f = Fixture::new(LONG, WEAK);
+    f.step();
+    f.requests();
+    let folder = f.dir.path().join("api");
+    let launch = || {
+        let api = Arc::new(Api::load(folder.clone()));
+        SummaryModel::with(open(&f.dir, f.purpose, &f.root, WEAK), api)
+    };
+    let model = launch();
+    assert!(!model.choose_api().unwrap(), "nothing to choose yet");
+    // A failed check leaves the local model at work.
+    let wrong = Server::chat(&["m"], |_| refuses(401, "no"));
+    let (names, problem) = model.connect(&wrong.root, None, "m").unwrap();
+    assert!(names == ["m"] && problem.is_some());
+    let local = |model: &SummaryModel| {
+        let (overview, api) = model.overview();
+        assert!(api.is_none_or(|api| !api.chosen));
+        overview.wanted.name
+    };
+    assert_eq!(local(&model), "small.gguf");
+
+    let answer = r#"{"sentences":[],"keywords":[]}"#;
+    let server = Server::chat(&["m"], move |_| said(answer));
+    lock(&f.served).paused = true;
+    model.choose_local("large.gguf").unwrap();
+    until("the download", || !f.requests().is_empty());
+    assert!(model.connect(&server.root, None, "").unwrap().1.is_none());
+    lock(&f.served).paused = false;
+    let through_api = |model: &SummaryModel| {
+        assert!(model.ready_or_request());
+        let (overview, api) = model.overview();
+        assert!(overview.download.is_none() && api.unwrap().chosen);
+        assert!(matches!(model.open(&Cancel::default()), Ok(Engine::Api(_))));
+    };
+    through_api(&model);
+    // The next launch goes on through it and fetches nothing.
+    let model = launch();
+    through_api(&model);
+    assert_eq!(f.requests(), []);
+    assert!(!model.disconnect().unwrap(), "it is in use");
+    // A choice that fails changes nothing.
+    assert!(model.choose_local("unknown.gguf").is_err());
+    through_api(&model);
+    model.choose_local("small.gguf").unwrap();
+    assert!(model.ready() && local(&model) == "small.gguf");
+    assert!(f.requests().is_empty());
+    assert!(model.choose_api().unwrap());
+    through_api(&model);
+    model.choose_local("small.gguf").unwrap();
+    assert!(model.disconnect().unwrap() && model.overview().1.is_none());
+}
+
+#[test]
 fn a_retry_skips_the_saved_wait_but_not_its_count() {
     let f = Fixture::new(1000, GPU);
     f.models.retry().unwrap();

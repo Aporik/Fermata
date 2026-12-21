@@ -102,6 +102,9 @@ impl Client {
 
     /// One request, stopped at once by a cancel. The thread left behind ends with its socket.
     fn once(&mut self, endpoint: &str, body: Option<Vec<u8>>) -> Reply {
+        if self.cancel.is_cancelled() {
+            return Err(Error::Cancelled.into());
+        }
         self.requests += 1;
         let (agent, url) = (self.agent.clone(), self.address.url(endpoint));
         let auth = self.key.as_ref().map(|key| format!("Bearer {key}"));
@@ -137,11 +140,18 @@ impl Client {
         }
     }
 
-    pub fn send(&mut self, endpoint: &str, body: Option<&Value>) -> Reply {
+    /// Reads each reply with `read`, whose refusals count like the server's own, as gateways put
+    /// some into a successful reply.
+    pub fn send<T>(
+        &mut self,
+        endpoint: &str,
+        body: Option<&Value>,
+        read: impl Fn(Vec<u8>) -> std::result::Result<T, Refusal>,
+    ) -> std::result::Result<T, Refusal> {
         let body = body.map(|body| body.to_string().into_bytes());
         let mut pause = self.pause;
         for left in (0..=self.retries).rev() {
-            let refusal = match self.once(endpoint, body.clone()) {
+            let refusal = match self.once(endpoint, body.clone()).and_then(&read) {
                 Err(refusal) if left > 0 => refusal,
                 reply => return reply,
             };
@@ -167,8 +177,7 @@ impl Client {
         request: &Request<'_>,
     ) -> std::result::Result<String, Refusal> {
         let body = dialect.body(model, request);
-        let reply = self.send("chat/completions", Some(&body))?;
-        answer(&reply)
+        self.send("chat/completions", Some(&body), |reply| answer(&reply))
     }
 }
 
@@ -245,8 +254,7 @@ fn refusal(status: u16, body: &[u8]) -> Refusal {
 
 #[derive(Deserialize)]
 struct Completion {
-    #[serde(default)]
-    choices: Vec<Choice>,
+    choices: Option<Vec<Choice>>,
     /// Gateways report a failure behind them with status 200.
     #[serde(default)]
     error: Option<Value>,
@@ -275,7 +283,7 @@ fn answer(reply: &[u8]) -> std::result::Result<String, Refusal> {
         let status = (error["code"].as_u64()).and_then(|code| u16::try_from(code).ok());
         return Err(refusal(status.unwrap_or(500), error.to_string().as_bytes()));
     }
-    let choice = (completion.choices.into_iter().next()).ok_or(Error::Protocol)?;
+    let choice = (completion.choices.into_iter().flatten().next()).ok_or(Error::Protocol)?;
     match choice.finish_reason.as_deref() {
         Some("length" | "max_tokens" | "model_length") => return Err(Error::OutputLimit.into()),
         Some("content_filter") => return Err(Error::Rejected.into()),
@@ -288,12 +296,15 @@ fn answer(reply: &[u8]) -> std::result::Result<String, Refusal> {
     (content.filter(|text| !text.trim().is_empty())).ok_or_else(|| Error::Rejected.into())
 }
 
+/// What follows the reasoning that some servers leave in the text.
+fn after_reasoning(text: &str) -> &str {
+    (text.rsplit_once("</think>")).map_or(text, |(_, answer)| answer)
+}
+
 /// The answer in a reply that can wrap it in reasoning, prose or a code block: the longest whole
 /// JSON object.
 pub(super) fn object(text: &str) -> Option<Value> {
-    let text = text
-        .rsplit_once("</think>")
-        .map_or(text, |(_, answer)| answer);
+    let text = after_reasoning(text);
     let mut found: Option<(usize, Value)> = None;
     let mut at = 0;
     while let Some(open) = text[at..].find('{') {
@@ -366,25 +377,25 @@ impl Model for Session {
 /// Asks until the service takes a request, dropping what it refuses.
 pub(super) fn learn(client: &mut Client, model: &str, probe: &(String, Value)) -> Result<Dialect> {
     let (prompt, schema) = probe;
+    // Each dialect leaves out what it does not send.
+    let request = Request {
+        prompt,
+        json_schema: schema,
+        temperature: Some(0.0),
+        top_k: Some(1),
+        top_p: Some(1.0),
+        seed: Some(42),
+        output_tokens: 0,
+    };
+    let whole = |value: &Value| {
+        (schema["required"].as_array().into_iter().flatten())
+            .all(|name| name.as_str().is_some_and(|name| value.get(name).is_some()))
+    };
     let mut dialect = Dialect::default();
     loop {
-        let decoding = dialect.decoding();
-        let request = Request {
-            prompt,
-            json_schema: schema,
-            temperature: decoding.temperature.map(|value| value as f32),
-            top_k: decoding.top_k,
-            top_p: decoding.top_p.map(|value| value as f32),
-            seed: decoding.seed,
-            output_tokens: decoding.segment_tokens,
-        };
-        let whole = |value: &Value| {
-            (schema["required"].as_array().into_iter().flatten())
-                .all(|name| name.as_str().is_some_and(|name| value.get(name).is_some()))
-        };
         match client.ask(model, &dialect, &request) {
             Ok(text) => {
-                let bare = serde_json::from_str(text.trim())
+                let bare = serde_json::from_str(after_reasoning(&text).trim())
                     .ok()
                     .filter(|value| whole(value));
                 if bare.is_some() {

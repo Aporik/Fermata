@@ -62,7 +62,7 @@ impl SummaryModel {
         Self::with(Models::new(models, &SUMMARY), api)
     }
 
-    fn with(local: Models, api: Arc<Api>) -> Self {
+    pub(super) fn with(local: Models, api: Arc<Api>) -> Self {
         if api.chosen(&SUMMARY) {
             local.rest();
         }
@@ -100,11 +100,12 @@ impl SummaryModel {
 
     pub(crate) fn choose_local(&self, id: &str) -> Result<()> {
         let _held = lock(&self.switch);
-        if SUMMARY.find(id).is_none() {
-            return Err("unknown model".into());
+        self.local.choose(id)?;
+        if let Err(error) = self.api.choose(&SUMMARY, false) {
+            self.local.rest();
+            return Err(error.into());
         }
-        self.api.choose(&SUMMARY, false)?;
-        self.local.choose(id)
+        Ok(())
     }
 
     /// `false` without a checked connection.

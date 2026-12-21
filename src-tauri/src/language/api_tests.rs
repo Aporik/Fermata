@@ -169,10 +169,10 @@ fn ask(session: &mut Session) -> Result<Value, Error> {
     session.generate(&Request {
         prompt: "질문",
         json_schema: &schema,
-        temperature: decoding.temperature.map(|value| value as f32),
-        top_k: decoding.top_k,
-        top_p: decoding.top_p.map(|value| value as f32),
-        seed: decoding.seed,
+        temperature: Some(0.0),
+        top_k: Some(1),
+        top_p: Some(1.0),
+        seed: Some(42),
         output_tokens: decoding.segment_tokens,
     })
 }
@@ -251,6 +251,18 @@ fn a_check_learns_what_each_service_accepts() {
         said(GOOD)
     };
     assert!(!kept(mute).contains(&"response_format".into()));
+
+    // One that refuses the old limit without naming the new one keeps everything else.
+    let strict = |body: &Value| match body.get("max_tokens") {
+        Some(_) => refuses(400, "Unknown parameter: 'max_tokens'"),
+        None => said(GOOD),
+    };
+    let fields = kept(strict);
+    assert_eq!((fields.len(), &*fields[0]), (6, "max_completion_tokens"));
+
+    // Reasoning in the text does not hide that the format was followed.
+    let thinks = |_: &Value| said(&format!("<think>{{}} well</think>\n{GOOD}"));
+    assert_eq!(kept(thinks), all);
 
     // One that takes `response_format`, ignores it and wraps the answer.
     let chatty = |_: &Value| said(&format!("Here you go:\n```json\n{GOOD}\n```"));
@@ -347,7 +359,7 @@ fn a_missing_name_takes_the_only_model_or_offers_the_list() {
     let f = Fixture::new();
     let one = Server::chat(&["only"], |_| said(GOOD));
     f.connect(&one, None, "");
-    assert_eq!(f.api.view(&SUMMARY).unwrap().model, "only");
+    assert_eq!(f.api.view(&SUMMARY).unwrap().model.unwrap(), "only");
     let many = Server::chat(&["b", "a"], |_| said(GOOD));
     let checked = f.check(&many.root, None, " ");
     assert!(checked.result.err() == Some(ApiProblem::Model));
@@ -437,26 +449,65 @@ fn a_later_choice_outlives_an_earlier_check() {
     assert!(f.api.choose(&SUMMARY, false).unwrap());
     assert!(!f.api.keep(late).unwrap());
     let view = f.api.view(&SUMMARY).unwrap();
-    assert!(!view.chosen && view.model == "m");
+    assert!(!view.chosen && !view.used && view.model.unwrap() == "m");
     assert!(f.api.forget().unwrap());
     assert!(f.api.view(&SUMMARY).is_none() && f.file().is_empty());
 }
 
 #[test]
-fn a_stopped_check_ends_at_once_and_saves_nothing() {
+fn a_stopped_check_ends_at_once_sends_no_more_and_saves_nothing() {
+    for (silent, model) in [("models", ""), ("models", "m"), ("chat/completions", "m")] {
+        let f = Fixture::new();
+        let server = Server::new(move |seen| {
+            (!seen.path.ends_with(silent)).then(|| (404, "", String::new()))
+        });
+        let events = thread::scope(|scope| {
+            scope.spawn(|| {
+                while !(server.seen().iter()).any(|seen| seen.path.ends_with(silent)) {
+                    thread::yield_now();
+                }
+                f.api.stop();
+            });
+            crate::diagnostics::capture(|| {
+                let start = Instant::now();
+                assert!(f.check(&server.root, None, model).result.is_err());
+                assert!(start.elapsed() < Duration::from_secs(20));
+            })
+        });
+        assert!(server.seen().last().unwrap().path.ends_with(silent));
+        let [Event::LanguageApi(event)] = &events[..] else {
+            panic!("{events:?}")
+        };
+        assert_eq!(event.outcome, RuntimeOutcome::Cancelled, "{silent}");
+        assert!(f.api.view(&SUMMARY).is_none());
+    }
+}
+
+#[test]
+fn a_second_purpose_shares_the_connection_and_keeps_its_own_model() {
+    let other = Purpose {
+        folder: "translation",
+        ..SUMMARY
+    };
     let f = Fixture::new();
-    let server = Server::chat(&["m"], |_| None);
-    let start = Instant::now();
-    thread::scope(|scope| {
-        let check = scope.spawn(|| f.check(&server.root, None, "m"));
-        while server.chats().is_empty() {
-            thread::yield_now();
-        }
-        f.api.stop();
-        assert!(check.join().unwrap().result.is_err());
-    });
-    assert!(start.elapsed() < Duration::from_secs(20));
-    assert!(f.api.view(&SUMMARY).is_none());
+    let first = Server::chat(&["m"], |_| said(GOOD));
+    f.connect(&first, Some(KEY), "m");
+    let view = f.api.view(&other).unwrap();
+    assert!(view.keyed && view.used && !view.chosen && view.model.is_none());
+    assert!(!f.api.choose(&other, true).unwrap(), "not checked yet");
+    // It moves to another server, where summaries stay chosen until the person decides.
+    let second = Server::chat(&["n"], |_| said(GOOD));
+    let checked = (f.api).check(&other, &second.root, None, "n", &summaries::probe());
+    assert!(
+        f.api
+            .keep(checked.result.unwrap_or_else(|p| panic!("{p:?}")))
+            .unwrap()
+    );
+    assert_eq!(f.api.view(&other).unwrap().model.unwrap(), "n");
+    let view = f.api.view(&SUMMARY).unwrap();
+    assert!(view.chosen && view.model.unwrap() == "m");
+    f.api.choose(&SUMMARY, false).unwrap();
+    assert!(!f.api.forget().unwrap(), "the other one still uses it");
 }
 
 #[test]
@@ -499,7 +550,7 @@ fn an_answer_counts_only_whole_and_as_json() {
     }
     let filtered = choice("content_filter", json!({"content":"{}"}));
     assert_eq!(after(filtered), Err(Error::Rejected));
-    let behind = json!({"error":{"code":402, "message":"credits"}}).to_string();
+    let behind = json!({"choices":null, "error":{"code":402, "message":"credits"}}).to_string();
     assert_eq!(after(Some((200, "", behind))), Err(Error::Unpaid));
     assert_eq!(after(Some((200, "", "[]".into()))), Err(Error::Protocol));
 }
@@ -528,6 +579,9 @@ fn a_busy_service_is_asked_again_and_a_refusal_is_final() {
     };
     assert_eq!(run(2, refuses(429, "slow down")), (Ok(()), 3));
     assert_eq!(run(1, refuses(503, "loading")), (Ok(()), 2));
+    // Some gateways put it into a successful reply.
+    let inside = json!({"error":{"code":429, "message":"slow down"}}).to_string();
+    assert_eq!(run(1, Some((200, "", inside))), (Ok(()), 2));
     let soon = Some((429, "Retry-After: 0\r\n", String::new()));
     assert_eq!(run(1, soon), (Ok(()), 2));
     assert_eq!(run(99, refuses(500, "down")), (Err(Error::Backend), 6));
@@ -549,6 +603,23 @@ fn a_silent_service_times_out_and_a_cancel_does_not_wait_for_it() {
     let mut session = f.session(&Cancel::default(), Duration::from_millis(300));
     assert_eq!(ask(&mut session), Err(Error::Timeout));
     assert_eq!(session.requests(), 1);
+    // Nor for its `Retry-After`, after which nothing is sent.
+    let busy = Server::chat(&["m"], |_| {
+        Some((429, "Retry-After: 50\r\n", String::new()))
+    });
+    lock(&f.api.state).saved.as_mut().unwrap().address = busy.root.clone();
+    let quit = Cancel::default();
+    let mut session = f.session(&quit.child(), MINUTE);
+    thread::scope(|scope| {
+        let run = scope.spawn(|| ask(&mut session));
+        while busy.chats().is_empty() {
+            thread::yield_now();
+        }
+        quit.cancel();
+        assert_eq!(run.join().unwrap(), Err(Error::Cancelled));
+    });
+    assert_eq!(busy.chats().len(), 1);
+    lock(&f.api.state).saved.as_mut().unwrap().address = silent.root.clone();
     let quit = Cancel::default();
     let mut session = f.session(&quit.child(), MINUTE);
     thread::scope(|scope| {

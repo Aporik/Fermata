@@ -35,6 +35,9 @@ export function SuggestField(props: {
         value={props.value}
         onValueChange={(value) => props.onValueChange(value)}
         filter={(item) => !some() || matches(item.label)}
+        onOpenChange={(open, details) => {
+          if (open && !props.suggestions.length) details.cancel();
+        }}
         openOnFocus
       >
         <AutocompleteInput

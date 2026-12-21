@@ -405,7 +405,10 @@ export type ApiConnection = {
 	address: string,
 	/**  A key is saved. The page never sees it. */
 	keyed: boolean,
-	model: string,
+	/**  Something runs through it, so it cannot be deleted. */
+	used: boolean,
+	/**  Null until a check for summaries. */
+	model: string | null,
 	/**  Summaries run through it. */
 	selected: boolean,
 };

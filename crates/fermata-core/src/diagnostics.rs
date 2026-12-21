@@ -812,6 +812,16 @@ pub enum RuntimeOutcome {
     Failed { failure: crate::language::Error },
 }
 
+impl RuntimeOutcome {
+    pub fn of<T>(result: &Result<T, crate::language::Error>) -> Self {
+        match result {
+            Ok(_) => Self::Done,
+            Err(crate::language::Error::Cancelled) => Self::Cancelled,
+            Err(failure) => Self::Failed { failure: *failure },
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Transcript {
     pub item: ItemId,

@@ -343,11 +343,7 @@ impl Run {
             check: false,
             requests: session.requests(),
             duration_ms: start.elapsed().saturating_sub(paused).as_millis() as u64,
-            outcome: match &result {
-                Ok(_) => RuntimeOutcome::Done,
-                Err(Error::Cancelled) => RuntimeOutcome::Cancelled,
-                Err(failure) => RuntimeOutcome::Failed { failure: *failure },
-            },
+            outcome: RuntimeOutcome::of(&result),
         }));
         result.map_err(Stopped::by_api)
     }

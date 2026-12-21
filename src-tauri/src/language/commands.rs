@@ -382,7 +382,10 @@ pub struct ApiConnection {
     address: String,
     /// A key is saved. The page never sees it.
     keyed: bool,
-    model: String,
+    /// Something runs through it, so it cannot be deleted.
+    used: bool,
+    /// Null until a check for summaries.
+    model: Option<String>,
     /// Summaries run through it.
     selected: bool,
 }
@@ -430,6 +433,7 @@ fn models(model: &SummaryModel) -> SummaryModels {
         api: api.map(|api| ApiConnection {
             address: api.address,
             keyed: api.keyed,
+            used: api.used,
             model: api.model,
             selected: api.chosen,
         }),

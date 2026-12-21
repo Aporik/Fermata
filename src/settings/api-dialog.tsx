@@ -1,5 +1,5 @@
 import { toast } from "@ui-sdk/solid/toast";
-import { createSignal, onSettled, Show, untrack } from "solid-js";
+import { createSignal, onFlush, onSettled, Show, untrack } from "solid-js";
 import type { ApiConnection, ApiProblem } from "../desktop/bindings";
 import { apiProblems } from "../downloads/api-problems";
 import type { DownloadsSource } from "../downloads/source";
@@ -38,14 +38,18 @@ export function ApiDialog(props: {
   const [failure, setFailure] = createSignal<{ place: Place; text: string }>();
   let modelInput: HTMLInputElement | undefined;
   let closed = false;
+  let waiting = false;
+  // Leaving Settings closes the dialog too.
   onSettled(() => () => {
     closed = true;
+    if (waiting) void props.source.stopSummaryApiCheck().catch(() => {});
   });
 
   const errorAt = (place: Place) => (failure()?.place === place ? failure()?.text : undefined);
 
   async function connect() {
     if (checking() || !address().trim()) return;
+    waiting = true;
     setChecking(true);
     setFailure(undefined);
     try {
@@ -62,18 +66,14 @@ export function ApiDialog(props: {
         place: places[problem] ?? "form",
         text: unnamed ? "모델 이름을 넣으세요" : apiProblems[problem],
       });
-      // Focus opens the list of names.
-      if (problem === "model") queueMicrotask(() => modelInput?.focus());
+      // Focus opens the list of names, once the field is enabled again.
+      if (problem === "model") onFlush(() => modelInput?.focus());
     } catch {
       if (!closed) setFailure({ place: "form", text: "설정을 저장하지 못했어요" });
     } finally {
+      waiting = false;
       if (!closed) setChecking(false);
     }
-  }
-
-  function close() {
-    if (checking()) void props.source.stopSummaryApiCheck().catch(() => {});
-    props.onClose();
   }
 
   async function forget() {
@@ -97,7 +97,7 @@ export function ApiDialog(props: {
       open
       title="API 연결"
       onOpenChange={(open) => {
-        if (!open) close();
+        if (!open) props.onClose();
       }}
       actions={
         <>
@@ -107,7 +107,7 @@ export function ApiDialog(props: {
                 <Button
                   variant="ghost"
                   icon="unlink"
-                  disabled={saved().selected || checking()}
+                  disabled={saved().used || checking()}
                   onClick={() => void forget()}
                 >
                   연결 지우기
@@ -150,7 +150,9 @@ export function ApiDialog(props: {
           label="API 키"
           type="password"
           autocomplete="off"
-          placeholder={saved?.keyed && address() === saved.address ? "저장됨" : "필요할 때만"}
+          placeholder={
+            saved?.keyed && origin(address()) === origin(saved.address) ? "저장됨" : "필요할 때만"
+          }
           value={key()}
           error={errorAt("key")}
           disabled={checking()}
@@ -170,4 +172,9 @@ export function ApiDialog(props: {
       </form>
     </Dialog>
   );
+}
+
+/** The saved key goes only to the server it was entered for. */
+function origin(address: string) {
+  return URL.parse(address)?.origin;
 }

@@ -98,7 +98,19 @@ impl Dialect {
     /// once nothing is left to drop.
     pub fn adapt(&mut self, reason: &str) -> bool {
         let names = |words: &[&str]| words.iter().any(|word| reason.contains(word));
-        if self.limit == Limit::MaxTokens && names(&["max_completion_tokens"]) {
+        let unknown = names(&[
+            "unsupported",
+            "not supported",
+            "unknown",
+            "unrecognized",
+            "unexpected",
+            "not permitted",
+            "not allowed",
+            "extra",
+        ]);
+        if self.limit == Limit::MaxTokens
+            && (names(&["max_completion_tokens"]) || unknown && names(&["max_tokens"]))
+        {
             self.limit = Limit::MaxCompletionTokens;
             return true;
         }
@@ -183,13 +195,13 @@ impl Dialect {
         };
         // Reasoning can take any request past the caller's own limit.
         body.insert(limit.into(), json!(self.output_tokens));
-        for (name, value) in [
-            ("temperature", request.temperature.map(|value| json!(value))),
-            ("top_k", request.top_k.map(|value| json!(value))),
-            ("top_p", request.top_p.map(|value| json!(value))),
-            ("seed", request.seed.map(|value| json!(value))),
+        for (name, sent, value) in [
+            ("temperature", self.temperature, json!(request.temperature)),
+            ("top_k", self.top_k, json!(request.top_k)),
+            ("top_p", self.top_p, json!(request.top_p)),
+            ("seed", self.seed, json!(request.seed)),
         ] {
-            if let Some(value) = value {
+            if sent && !value.is_null() {
                 body.insert(name.into(), value);
             }
         }
