@@ -4,7 +4,7 @@ use crate::archive::{
     VersionId,
 };
 use crate::music::tracks::{Bar, Piece};
-use crate::transcripts::original::{CaptionCue, resolve};
+use crate::transcripts::original::{CaptionCue, Track, resolve, track};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -187,4 +187,116 @@ fn a_version_alone_uses_its_own_seconds_and_the_bar_skips_gaps() {
     let cues = resolve(&item, &t, &gapped, None, read);
     assert_eq!(times(&cues), [(12.0, 13.0)]);
     assert_eq!(cues[0].text, "on bar");
+}
+
+fn parted(track: &Track) -> Vec<(f64, bool)> {
+    let starts = track.cues.iter().map(|cue| cue.start);
+    starts.zip(track.parted.iter().copied()).collect()
+}
+
+#[test]
+fn a_cut_parts_the_rows_beside_it() {
+    let (item, first, vod) = video();
+    let rows = [
+        (2.0, 3.0, "one"),
+        (3.0, 5.0, "two"),
+        (10.0, 11.0, "three"),
+        (11.0, 12.0, "four"),
+    ];
+    let t = run(&item, first, &rows);
+    let own = Bar::alone(vod, 15.0);
+    // The file plays on over the five seconds that it lacks.
+    let found = track(&item, &t, &own, Some(vod), |_| None);
+    assert_eq!(
+        parted(&found),
+        [(2.0, false), (3.0, false), (5.0, true), (6.0, false)]
+    );
+    let found = track(&item, &t, &bar(), None, |_| None);
+    assert_eq!(found.parted, [false; 4]);
+
+    // A row across the cut shows on both sides, and only its second part goes on.
+    let t = run(&item, first, &[(4.0, 11.0, "one"), (11.0, 12.0, "two")]);
+    let found = track(&item, &t, &own, Some(vod), |_| None);
+    assert_eq!(parted(&found), [(4.0, false), (5.0, true), (6.0, false)]);
+
+    let mut gapped = bar();
+    gapped.pieces = vec![
+        Piece {
+            start: 0.0,
+            end: 5.0,
+            at: 0.0,
+            version: vod,
+        },
+        Piece {
+            start: 6.0,
+            end: 20.0,
+            at: 6.0,
+            version: first,
+        },
+    ];
+    let t = run(&item, first, &[(4.0, 5.0, "one"), (6.0, 7.0, "two")]);
+    let found = track(&item, &t, &gapped, None, |_| None);
+    assert_eq!(parted(&found), [(4.0, false), (6.0, true)]);
+}
+
+#[test]
+fn a_cut_in_the_playing_file_parts_its_own_captions() {
+    let (item, _, vod) = video();
+    let captions = |a: &Attachment, middle: u32| match a.file.as_str() {
+        "original.vtt" => Some(
+            format!(
+                "WEBVTT\n\n00:03.000 --> 00:04.000\none\n\n00:04.000 --> 00:0{middle}.000\ntwo\n\n\
+                 00:0{middle}.000 --> 00:07.000\nthree\n\n00:07.000 --> 00:08.000\nfour\n"
+            )
+            .into_bytes(),
+        ),
+        "info.json" => read(a),
+        _ => None,
+    };
+    for (bar, alone) in [
+        (Bar::alone(vod, 15.0), Some(vod)),
+        (Bar::online(Some(15.0)), None),
+    ] {
+        let found = |middle| {
+            let read = |a: &Attachment| captions(a, middle);
+            track(&item, &Transcript::default(), &bar, alone, read).parted
+        };
+        assert_eq!(found(5), [false, false, true, false]);
+        // A cue over the cut shows whole, so neither neighbour joins it.
+        assert_eq!(found(6), [false, true, true, false]);
+    }
+}
+
+#[test]
+fn a_skipped_song_parts_only_the_generated_rows_around_it() {
+    let (item, first) = upload();
+    let rows = [(1.0, 2.0, "one"), (2.0, 3.0, "two"), (3.8, 5.0, "three")];
+    let mut t = run(&item, first, &rows);
+    let generated = t.generated.as_mut().unwrap();
+    generated.skipped = vec![TranscriptSpan::new(3.1, 3.7, None)];
+    let found = track(&item, &t, &bar(), None, |_| None);
+    assert_eq!(parted(&found), [(1.0, false), (2.0, false), (3.8, true)]);
+    assert_eq!(
+        resolve(&item, &t, &bar(), None, |_| None),
+        found.cues,
+        "CC shows the same cues"
+    );
+}
+
+#[test]
+fn rolling_automatic_captions_join_without_their_repeats() {
+    let (item, _) = upload();
+    let rolling = |a: &Attachment| {
+        (a.file == super::AUTOMATIC).then(|| {
+            "WEBVTT\n\n00:00.000 --> 00:03.000\n今日は\n\n00:01.500 --> 00:05.000\n今日は\n\
+             とても寒い\n\n00:03.000 --> 00:05.000\nとても寒い\n日です\n"
+                .as_bytes()
+                .to_vec()
+        })
+    };
+    let found = track(&item, &Transcript::default(), &bar(), None, rolling);
+    let sentences = crate::translation::sentences::sentences(&found);
+    assert_eq!(sentences.len(), 1);
+    assert_eq!(sentences[0].text, "今日は とても寒い 日です");
+    assert_eq!((sentences[0].start, sentences[0].end), (0.0, 5.0));
 }
