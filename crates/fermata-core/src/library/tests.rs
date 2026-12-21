@@ -1,12 +1,15 @@
 use std::fs;
 use std::path::PathBuf;
 
+use jiff::Timestamp;
 use jiff::civil::date;
 use tempfile::TempDir;
 
 use super::*;
 use crate::MediaKind;
 use crate::archive::{Archive, Channel, Item, Origin, Tab, UserWork};
+use crate::discovery::{Listing, Sighting};
+use crate::youtube::catalog::Broadcast;
 
 /// Fields drop in order, so the folder goes last, after the files that hold it open.
 struct Fixture {
@@ -936,4 +939,43 @@ fn an_item_a_live_tab_lists_is_a_broadcast() {
     let broadcasts = results.items.iter().filter(|item| item.broadcast);
     let titles: Vec<_> = broadcasts.map(|item| item.title.as_str()).collect();
     assert_eq!(titles, ["겨울밤 라이브"]);
+}
+
+#[test]
+fn only_what_is_listed_as_live_is_on_air() {
+    let mut fixture = library();
+    let owner = fixture
+        .archive
+        .catalog()
+        .channel_by_source(&SourceId::youtube("UC0123456789abcdefghij_-"))
+        .unwrap();
+    let at = Timestamp::UNIX_EPOCH;
+    for (video, broadcast) in [
+        ("aaaaaaaaaaa", Some(Broadcast::Live)),
+        ("bbbbbbbbbbb", Some(Broadcast::Upcoming { scheduled: None })),
+    ] {
+        let item = (fixture.archive.catalog())
+            .item_by_source(&SourceId::youtube(video))
+            .unwrap();
+        let listing = Listing {
+            channel: owner,
+            subscribed: at,
+            scanned: true,
+        };
+        let sighting = Sighting {
+            published: None,
+            broadcast: Some(broadcast),
+            seen: at,
+        };
+        fixture
+            .workspace
+            .record_discovery(&listing, item, &sighting)
+            .unwrap();
+    }
+    let titles = |workspace: &Workspace| -> Vec<_> {
+        (on_air(workspace).unwrap().into_iter())
+            .map(|item| item.title)
+            .collect()
+    };
+    assert_eq!(titles(&fixture.workspace), ["겨울밤 라이브"]);
 }

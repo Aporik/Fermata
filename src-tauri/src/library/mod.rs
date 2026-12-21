@@ -54,6 +54,13 @@ pub async fn library_items(
     read(opened, move |workspace| library::items(workspace, &items)).await
 }
 
+/// The broadcasts that a Live tab last listed as live, sorted by channel name and title.
+#[tauri::command]
+#[specta::specta]
+pub async fn library_on_air(opened: State<'_, Opened>) -> Result<Vec<LibraryItem>, String> {
+    read(opened, library::on_air).await
+}
+
 /// The item of a YouTube video, or `None` when no channel holds it.
 #[tauri::command]
 #[specta::specta]

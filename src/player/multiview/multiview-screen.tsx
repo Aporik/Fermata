@@ -8,8 +8,9 @@ import {
   Loading,
   onSettled,
   Show,
+  untrack,
 } from "solid-js";
-import type { ItemId } from "../../desktop/bindings";
+import type { ItemId, LibraryItem } from "../../desktop/bindings";
 import type { LibrarySource } from "../../library/source";
 import { Button } from "../../ui/components/button";
 import { Dialog } from "../../ui/components/dialog";
@@ -19,9 +20,12 @@ import { Popover } from "../../ui/components/popover";
 import { Thumbnail } from "../../ui/components/thumbnail";
 import { formatClock } from "../../ui/format";
 import { Panel } from "../../ui/layout/panel";
+import { fold } from "../../organize/fold";
+import type { Engine } from "../engine";
 import type { PlayerSource } from "../source";
 import { Cell } from "./cell";
 import { layoutsFor, type Layout, type Rect } from "./layouts";
+import { linkedVideo } from "./link";
 import { multiview, type Entry } from "./multiview";
 import styles from "./multiview-screen.module.css";
 
@@ -40,7 +44,7 @@ const place = (rect: Rect | undefined): JSX.CSSProperties =>
 
 const length = (seconds: number | null) => (seconds === null ? undefined : formatClock(seconds));
 
-/** Plays several saved items at once, each with its own sound. */
+/** Plays several videos at once, saved ones and ones online, each with its own sound. */
 export function MultiviewScreen(props: { source: PlayerSource; library: LibrarySource }) {
   const entries = multiview.entries;
   const empty = () => entries().length === 0;
@@ -49,7 +53,7 @@ export function MultiviewScreen(props: { source: PlayerSource; library: LibraryS
   // The cells keep one order in the page, so a swap moves no video and none of them reloads.
   const settled = createMemo(() => entries().toSorted((a, b) => (a.id < b.id ? -1 : 1)));
   const slot = (id: ItemId) => entries().findIndex((entry) => entry.id === id);
-  const videos = new Map<ItemId, HTMLVideoElement>();
+  const engines = new Map<ItemId, Engine>();
   const [playing, setPlaying] = createStore<Record<ItemId, boolean>>({});
   const anyPlaying = () => entries().some((entry) => playing[entry.id]);
   const [full, setFull] = createSignal(false);
@@ -82,9 +86,9 @@ export function MultiviewScreen(props: { source: PlayerSource; library: LibraryS
 
   function playAll() {
     const on = !anyPlaying();
-    for (const video of videos.values())
-      if (on) void video.play().catch(() => undefined);
-      else video.pause();
+    for (const engine of engines.values())
+      if (on) engine.play();
+      else engine.pause();
   }
 
   return (
@@ -146,27 +150,31 @@ export function MultiviewScreen(props: { source: PlayerSource; library: LibraryS
               </Empty>
             </div>
           </Show>
-          <For each={settled()}>
-            {(entry) => (
-              <div class={styles.cell} style={place(layout()[slot(entry.id)])}>
-                <Cell
-                  entry={entry}
-                  source={props.source}
-                  loud={multiview.loud().includes(entry.id)}
-                  onToggleSound={() => multiview.toggleSound(entry.id)}
-                  onRemove={() => multiview.remove(entry.id)}
-                  onVideo={(video) => {
-                    if (video) videos.set(entry.id, video);
-                    else videos.delete(entry.id);
-                  }}
-                  onPlaying={(on) =>
-                    setPlaying((draft) => {
-                      draft[entry.id] = on;
-                    })
-                  }
-                />
-              </div>
-            )}
+          <For each={settled()} keyed={(entry) => entry.id}>
+            {(entry) => {
+              const { id } = untrack(entry);
+              return (
+                <div class={styles.cell} style={place(layout()[slot(id)])}>
+                  <Cell
+                    entry={entry()}
+                    source={props.source}
+                    loud={multiview.loud().includes(id)}
+                    onToggleSound={() => multiview.toggleSound(id)}
+                    onRemove={() => multiview.remove(id)}
+                    onTitle={(title) => multiview.rename(id, title)}
+                    onEngine={(engine) => {
+                      if (engine) engines.set(id, engine);
+                      else engines.delete(id);
+                    }}
+                    onPlaying={(on) =>
+                      setPlaying((draft) => {
+                        draft[id] = on;
+                      })
+                    }
+                  />
+                </div>
+              );
+            }}
           </For>
         </div>
       </div>
@@ -179,15 +187,10 @@ function Label(props: { children: JSX.Element }) {
   return <span class={styles.label}>{props.children}</span>;
 }
 
-/** Finds saved items and puts them on the stage or takes them off, while the others play on. */
+/** Puts videos on the stage or takes them off, while the others play on. */
 function AddItems(props: { library: LibrarySource }) {
   const [draft, setDraft] = createSignal("");
   const [text, setText] = createSignal("");
-  const results = createMemo(() =>
-    props.library.search({ text: text(), filter: "saved", tag: null }),
-  );
-  // The filter also finds items whose file is missing, which cannot play.
-  const playable = () => results().items.filter((item) => item.media === "saved");
   let timer: number | undefined;
   function search(value: string, delay: number) {
     window.clearTimeout(timer);
@@ -207,7 +210,7 @@ function AddItems(props: { library: LibrarySource }) {
     >
       <div class={styles.find}>
         <SearchField
-          label="제목, 채널 이름, 태그로 찾기"
+          label="제목, 채널 이름, 태그 또는 YouTube 링크"
           value={draft()}
           onInput={(value) => {
             setDraft(value);
@@ -217,47 +220,131 @@ function AddItems(props: { library: LibrarySource }) {
         />
       </div>
       <Errored fallback={(error) => <p class={styles.none}>{String(error())}</p>}>
-        <Loading
-          fallback={
-            <ul class={styles.found} role="status" aria-label="불러오는 중">
-              <For each={[0, 1, 2]}>
-                {() => (
-                  <li>
-                    <Thumbnail />
-                  </li>
-                )}
-              </For>
-            </ul>
-          }
-        >
-          <ul class={styles.found}>
-            <For
-              each={playable()}
-              keyed={(item) => item.id}
-              fallback={<li class={styles.none}>찾은 영상이 없어요.</li>}
-            >
-              {(item) => (
-                <li>
-                  <button
-                    type="button"
-                    class={styles.result}
-                    aria-pressed={multiview.has(item().id) ? "true" : "false"}
-                    onClick={() => multiview.toggle({ id: item().id, title: item().title })}
-                  >
-                    <Thumbnail
-                      image={props.library.thumbnailUrl(item())}
-                      badge={multiview.has(item().id) ? "추가함" : length(item().durationSeconds)}
-                    />
-                    <span class={styles.title}>{item().title}</span>
-                    <span class={styles.channel}>{item().channelName}</span>
-                  </button>
-                </li>
-              )}
-            </For>
-          </ul>
+        <Loading fallback={<FoundSkeleton />}>
+          <Show
+            when={linkedVideo(text())}
+            fallback={<Found library={props.library} text={text()} />}
+          >
+            {(video) => <Linked library={props.library} video={video()} />}
+          </Show>
         </Loading>
       </Errored>
     </Dialog>
+  );
+}
+
+function FoundSkeleton() {
+  return (
+    <ul class={styles.found} role="status" aria-label="불러오는 중">
+      <For each={[0, 1, 2]}>
+        {() => (
+          <li>
+            <Thumbnail />
+          </li>
+        )}
+      </For>
+    </ul>
+  );
+}
+
+/** The video of a link, saved or not. */
+function Linked(props: { library: LibrarySource; video: string }) {
+  const item = createMemo(() => props.library.byVideo(props.video));
+  return (
+    <ul class={styles.found}>
+      <Show
+        when={item()}
+        fallback={
+          <Result entry={{ id: props.video, title: "YouTube 영상", online: props.video }} />
+        }
+      >
+        {(item) => (
+          <ItemResult
+            library={props.library}
+            item={item()}
+            online={item().media === "saved" ? undefined : props.video}
+          />
+        )}
+      </Show>
+    </ul>
+  );
+}
+
+/** What is on air now, then saved items, both as `text` narrows them. */
+function Found(props: { library: LibrarySource; text: string }) {
+  const onAir = createMemo(() => props.library.onAir());
+  const live = () => {
+    const words = fold(props.text).split(/\s+/);
+    return onAir().filter((item) => {
+      const name = fold(`${item.title} ${item.channelName}`);
+      return youtubeId(item) && words.every((word) => name.includes(word));
+    });
+  };
+  const results = createMemo(() =>
+    props.library.search({ text: props.text, filter: "saved", tag: null }),
+  );
+  // The filter also finds items whose file is missing, which cannot play.
+  const saved = () => results().items.filter((item) => item.media === "saved");
+  return (
+    <>
+      <Show when={live().length}>
+        <h3 class={styles.kind}>지금 라이브</h3>
+        <ul class={styles.found}>
+          <For each={live()} keyed={(item) => item.id}>
+            {(item) => (
+              <ItemResult library={props.library} item={item()} online={youtubeId(item())} />
+            )}
+          </For>
+        </ul>
+        <h3 class={styles.kind}>저장한 영상</h3>
+      </Show>
+      <ul class={styles.found}>
+        <For
+          each={saved()}
+          keyed={(item) => item.id}
+          fallback={<li class={styles.none}>찾은 영상이 없어요.</li>}
+        >
+          {(item) => <ItemResult library={props.library} item={item()} />}
+        </For>
+      </ul>
+    </>
+  );
+}
+
+const youtubeId = ({ source }: LibraryItem) =>
+  source?.provider === "youtube" ? source.id : undefined;
+
+/** An item, which plays the YouTube video `online`, or else its saved file. */
+function ItemResult(props: { library: LibrarySource; item: LibraryItem; online?: string }) {
+  return (
+    <Result
+      entry={{
+        id: props.item.id,
+        title: props.item.title,
+        online: props.online,
+      }}
+      image={props.library.thumbnailUrl(props.item)}
+      badge={length(props.item.durationSeconds)}
+      channel={props.item.channelName}
+    />
+  );
+}
+
+function Result(props: { entry: Entry; image?: string; badge?: string; channel?: string }) {
+  const inside = () => multiview.has(props.entry.id);
+  return (
+    <li>
+      <button
+        type="button"
+        class={styles.result}
+        aria-pressed={inside() ? "true" : "false"}
+        onClick={() => multiview.toggle(props.entry)}
+      >
+        <Thumbnail image={props.image} badge={inside() ? "추가함" : props.badge} />
+        <span class={styles.title}>{props.entry.title}</span>
+        <span class={styles.channel}>{props.channel}</span>
+      </button>
+    </li>
   );
 }
 

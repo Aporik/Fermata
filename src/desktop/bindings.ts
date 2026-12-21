@@ -91,6 +91,8 @@ export const commands = {
 	searchTranscripts: (text: string) => __TAURI_INVOKE<TranscriptResults>("search_transcripts", { text }),
 	/**  The items with these IDs, in this order. An ID the Workspace does not hold is left out. */
 	libraryItems: (items: ItemId[]) => __TAURI_INVOKE<LibraryItem[]>("library_items", { items }),
+	/**  The broadcasts that a Live tab last listed as live, sorted by channel name and title. */
+	libraryOnAir: () => __TAURI_INVOKE<LibraryItem[]>("library_on_air"),
 	/**  The item of a YouTube video, or `None` when no channel holds it. */
 	youtubeItem: (video: string) => __TAURI_INVOKE<{
 	id: ItemId,

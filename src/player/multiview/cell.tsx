@@ -5,38 +5,101 @@ import {
   createSignal,
   Errored,
   Loading,
+  Match,
   onSettled,
   Show,
+  Switch,
 } from "solid-js";
 import { Button, IconButton } from "../../ui/components/button";
 import { Icon } from "../../ui/components/icon";
 import { Slider } from "../../ui/components/slider";
 import { formatClock } from "../../ui/format";
+import type { Engine, EngineEvents } from "../engine";
+import { Embed } from "../online/embed";
 import type { PlayerSource } from "../source";
+import { File } from "./file";
 import type { Entry } from "./multiview";
 import styles from "./multiview-screen.module.css";
 
-/** One item on the stage, which plays its representative version on its own. */
+/** One video on the stage, which plays its saved file, or online, on its own. */
 export function Cell(props: {
   entry: Entry;
   source: PlayerSource;
   loud: boolean;
   onToggleSound: () => void;
   onRemove: () => void;
-  /** Hands out the video while it is on the page, so the toolbar can play every cell. */
-  onVideo: (video: HTMLVideoElement | undefined) => void;
+  onTitle: (title: string) => void;
+  /** Hands out the player while it is on the page, so the toolbar can play every cell. */
+  onEngine: (engine: Engine | undefined) => void;
   onPlaying: (playing: boolean) => void;
 }) {
-  /** Counts the loads, so a new one reads the item again and starts a new video. */
+  /** Counts the loads, so a new one reads the item again and starts a new player. */
   const [load, setLoad] = createSignal(1);
-  const playable = createMemo(() => {
-    load();
-    return props.source.playable(props.entry.id);
-  });
-  /** Where the video was, which the next load goes on from. */
+  /** Where the video was, which the next load goes on from. A broadcast that airs has no place. */
   let reached = 0;
   const [volume, setVolume] = createSignal(100);
   const [problem, setProblem] = createSignal<string>();
+  const [live, setLive] = createSignal(false);
+
+  const screen = (mount: Mount, failure: () => JSX.Element) => (
+    <Show when={load()} keyed>
+      {(_load) => (
+        <Screen
+          mount={mount}
+          title={props.entry.title}
+          live={live()}
+          muted={!props.loud}
+          onPosition={(seconds) => (reached = seconds)}
+          volume={volume()}
+          onVolume={setVolume}
+          onToggleSound={props.onToggleSound}
+          onEngine={props.onEngine}
+          onPlaying={props.onPlaying}
+          failure={failure()}
+        />
+      )}
+    </Show>
+  );
+
+  function Saved() {
+    const playable = createMemo(() => {
+      load();
+      return props.source.playable(props.entry.id);
+    });
+    return (
+      <Show when={playable().version} fallback={<Notice text="저장된 파일이 없어요." />}>
+        {(version) => (
+          <Show
+            when={playable().seekable}
+            fallback={
+              <Notice text={problem() ?? "앱에서 정확히 이동할 수 없는 파일이에요."}>
+                <Button
+                  size="sm"
+                  icon="play"
+                  onClick={() =>
+                    props.source.open(props.entry.id).catch((error) => setProblem(String(error)))
+                  }
+                >
+                  기본 플레이어로 열기
+                </Button>
+              </Notice>
+            }
+          >
+            {screen(
+              (host, events) => {
+                const src = props.source.mediaUrl(props.entry.id, version());
+                return new File(host, src, reached, events);
+              },
+              () => (
+                <Notice text="이 파일을 앱에서 재생할 수 없어요." />
+              ),
+            )}
+          </Show>
+        )}
+      </Show>
+    );
+  }
+
   return (
     <section class={styles.card} aria-label={props.entry.title}>
       <header class={styles.bar}>
@@ -64,44 +127,39 @@ export function Cell(props: {
       </header>
       <Errored fallback={(error) => <Notice text={String(error())} />}>
         <Loading fallback={<div class={styles.screen} />}>
-          <Show when={playable().version} fallback={<Notice text="저장된 파일이 없어요." />}>
-            {(version) => (
-              <Show
-                when={playable().seekable}
-                fallback={
-                  <Notice text={problem() ?? "앱에서 정확히 이동할 수 없는 파일이에요."}>
+          <Show when={props.entry.online} fallback={<Saved />}>
+            {(video) =>
+              screen(
+                (host, events, muted) =>
+                  // Only the public embed plays here. The signed-in window cannot join a cell.
+                  new Embed(
+                    host,
+                    "",
+                    video(),
+                    live() ? undefined : reached || undefined,
+                    {
+                      ...events,
+                      onRate: () => undefined,
+                      onVideo: (found) => {
+                        setLive(found.live);
+                        if (found.title !== props.entry.title) props.onTitle(found.title);
+                      },
+                    },
+                    { muted },
+                  ),
+                () => (
+                  <Notice text="여기서는 영상을 볼 수 없어요">
                     <Button
                       size="sm"
-                      icon="play"
-                      onClick={() =>
-                        props.source
-                          .open(props.entry.id)
-                          .catch((error) => setProblem(String(error)))
-                      }
+                      icon="youtube"
+                      onClick={() => void props.source.online.browse(video())}
                     >
-                      기본 플레이어로 열기
+                      YouTube에서 열기
                     </Button>
                   </Notice>
-                }
-              >
-                <Show when={load()} keyed>
-                  {(_load) => (
-                    <Screen
-                      src={props.source.mediaUrl(props.entry.id, version())}
-                      title={props.entry.title}
-                      muted={!props.loud}
-                      start={reached}
-                      onPosition={(seconds) => (reached = seconds)}
-                      volume={volume()}
-                      onVolume={setVolume}
-                      onToggleSound={props.onToggleSound}
-                      onVideo={props.onVideo}
-                      onPlaying={props.onPlaying}
-                    />
-                  )}
-                </Show>
-              </Show>
-            )}
+                ),
+              )
+            }
           </Show>
         </Loading>
       </Errored>
@@ -119,138 +177,138 @@ function Notice(props: { text: string; children?: JSX.Element }) {
   );
 }
 
+/** Puts a player into `host`. */
+type Mount = (host: HTMLElement, events: EngineEvents, muted: boolean) => Engine;
+
 /** The parts of the player that a cell has room for. Keys stay with the watch page. */
 function Screen(props: {
-  src: string;
+  mount: Mount;
   title: string;
+  /** Airs now, so it has no place to seek to. */
+  live: boolean;
   muted: boolean;
-  /** Where it starts, in seconds. */
-  start: number;
   onPosition: (seconds: number) => void;
   /** In percent, for this cell alone. */
   volume: number;
   onVolume: (level: number) => void;
   onToggleSound: () => void;
-  onVideo: (video: HTMLVideoElement | undefined) => void;
+  onEngine: (engine: Engine | undefined) => void;
   onPlaying: (playing: boolean) => void;
+  /** Shows in place of a video that does not play. */
+  failure: JSX.Element;
 }) {
-  const [video, setVideo] = createSignal<HTMLVideoElement>();
+  let host!: HTMLDivElement;
+  const [engine, setEngine] = createSignal<Engine>();
   const [position, setPosition] = createSignal(0);
   const [duration, setDuration] = createSignal(0);
   const [playing, setPlaying] = createSignal(false);
   const [failed, setFailed] = createSignal(false);
-  let started = false;
-  createEffect(
-    () => ({ element: video(), level: props.volume, mute: props.muted }),
-    ({ element, level, mute }) => {
-      if (!element) return;
-      element.volume = level / 100;
-      element.muted = mute;
-      // Starts only once its sound is set, so a muted cell never makes a sound.
-      if (started) return;
-      started = true;
-      void element.play().catch(() => undefined);
-    },
-  );
-  onSettled(() => {
-    props.onVideo(video());
-    return () => props.onVideo(undefined);
-  });
 
   function report(on: boolean) {
     setPlaying(on);
     props.onPlaying(on);
   }
 
-  function toggle() {
-    const element = video();
-    if (!element) return;
-    if (element.paused) void element.play().catch(() => undefined);
-    else element.pause();
-  }
+  onSettled(() => {
+    const mounted = props.mount(
+      host,
+      {
+        onTime: (seconds) => {
+          setPosition(seconds);
+          props.onPosition(seconds);
+        },
+        onLength: setDuration,
+        onPlaying: report,
+        onEnded: () => undefined,
+        onError: () => {
+          report(false);
+          setFailed(true);
+          props.onEngine(undefined);
+        },
+      },
+      props.muted,
+    );
+    setEngine(mounted);
+    props.onEngine(mounted);
+    return () => {
+      mounted.dispose();
+      props.onEngine(undefined);
+      // The next load may find nothing to play, and then no player reports.
+      props.onPlaying(false);
+    };
+  });
+
+  let started = false;
+  createEffect(
+    () => ({ player: engine(), level: props.volume, mute: props.muted }),
+    ({ player, level, mute }) => {
+      if (!player) return;
+      player.setVolume(level / 100, mute);
+      // Starts only once its sound is set, so a muted cell never makes a sound.
+      if (started) return;
+      started = true;
+      player.play();
+    },
+  );
+
+  const toggle = () => (playing() ? engine()?.pause() : engine()?.play());
 
   return (
     <div class={styles.screen} data-playing={playing() ? "" : undefined}>
-      <video
-        ref={setVideo}
-        src={props.src}
-        preload="metadata"
-        onLoadedMetadata={(event) => {
-          if (props.start > 0) event.currentTarget.currentTime = props.start;
-        }}
-        onTimeUpdate={(event) => {
-          const seconds = event.currentTarget.currentTime;
-          setPosition(seconds);
-          props.onPosition(seconds);
-        }}
-        onDurationChange={(event) => {
-          const seconds = event.currentTarget.duration;
-          setDuration(Number.isFinite(seconds) ? seconds : 0);
-        }}
-        onPlay={() => report(true)}
-        onPause={() => report(false)}
-        onError={() => {
-          report(false);
-          setFailed(true);
-        }}
-      />
-      <Show
-        when={!failed()}
-        fallback={
-          <div class={styles.notice} role="status">
-            <Icon name="warning" size={20} />
-            <p>이 파일을 앱에서 재생할 수 없어요.</p>
-          </div>
-        }
-      >
-        {/* The play button does the same for the keyboard. */}
-        <div class={styles.surface} onClick={toggle} />
-        <div class={styles.controls}>
-          <Slider
-            kind="seek"
-            label={`${props.title} 재생 위치`}
-            value={position()}
-            max={duration()}
-            format={(value) => `${formatClock(value)} / ${formatClock(duration())}`}
-            onChange={(seconds) => {
-              const element = video();
-              if (element && duration()) element.currentTime = seconds;
-            }}
-          />
-          <div class={styles.row}>
-            <IconButton
-              icon={playing() ? "pause" : "play"}
-              label={playing() ? "일시정지" : "재생"}
-              shape="player"
-              onClick={toggle}
-            />
-            <span class={styles.volume}>
-              <IconButton
-                icon={props.muted ? "muted" : "volume"}
-                label={props.muted ? "음소거 해제" : "음소거"}
-                shape="player"
-                onClick={() => props.onToggleSound()}
+      <div class={styles.host} ref={(element) => (host = element)} />
+      <Switch>
+        <Match when={failed()}>{props.failure}</Match>
+        <Match when={engine()}>
+          {/* The play button does the same for the keyboard. */}
+          <div class={styles.surface} onClick={toggle} />
+          <div class={styles.controls}>
+            <Show when={!props.live}>
+              <Slider
+                kind="seek"
+                label={`${props.title} 재생 위치`}
+                value={position()}
+                max={duration()}
+                format={(value) => `${formatClock(value)} / ${formatClock(duration())}`}
+                onChange={(seconds) => {
+                  if (duration()) engine()?.seek(seconds);
+                }}
               />
-              <span class={styles.level}>
-                <Slider
-                  kind="volume"
-                  label={`${props.title} 음량`}
-                  value={props.muted ? 0 : props.volume}
-                  max={100}
-                  format={(value) => `${value}%`}
-                  onChange={(value) => {
-                    if (props.muted) props.onToggleSound();
-                    props.onVolume(value);
-                  }}
+            </Show>
+            <div class={styles.row}>
+              <IconButton
+                icon={playing() ? "pause" : "play"}
+                label={playing() ? "일시정지" : "재생"}
+                shape="player"
+                onClick={toggle}
+              />
+              <span class={styles.volume}>
+                <IconButton
+                  icon={props.muted ? "muted" : "volume"}
+                  label={props.muted ? "음소거 해제" : "음소거"}
+                  shape="player"
+                  onClick={() => props.onToggleSound()}
                 />
+                <span class={styles.level}>
+                  <Slider
+                    kind="volume"
+                    label={`${props.title} 음량`}
+                    value={props.muted ? 0 : props.volume}
+                    max={100}
+                    format={(value) => `${value}%`}
+                    onChange={(value) => {
+                      if (props.muted) props.onToggleSound();
+                      props.onVolume(value);
+                    }}
+                  />
+                </span>
               </span>
-            </span>
-            <span class={styles.time}>
-              {formatClock(position())} / {formatClock(duration())}
-            </span>
+              <span class={styles.time}>
+                {props.live ? "라이브" : `${formatClock(position())} / ${formatClock(duration())}`}
+              </span>
+            </div>
           </div>
-        </div>
-      </Show>
+        </Match>
+      </Switch>
     </div>
   );
 }

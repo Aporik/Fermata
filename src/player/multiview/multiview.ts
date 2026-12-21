@@ -1,10 +1,13 @@
 import { createSignal } from "solid-js";
 import type { ItemId } from "../../desktop/bindings";
 
-/** An item on the multiview stage. The title names it before its file is read. */
+/** A video on the multiview stage. The title names it before it is read. */
 export interface Entry {
+  /** The item ID, or the YouTube video ID where Fermata lists no such item. */
   id: ItemId;
   title: string;
+  /** The YouTube video that plays online. Without it, the item plays its saved file. */
+  online?: string;
 }
 
 // The stage outlives the page, so items can be added from any screen until Fermata quits.
@@ -31,6 +34,10 @@ export const multiview = {
     setLayoutIndex(0);
     const chosen = chosenLoud();
     if (chosen) setChosenLoud(chosen.filter((other) => other !== id));
+  },
+  /** Takes the title that the player read. */
+  rename(id: ItemId, title: string) {
+    setEntries(entries().map((entry) => (entry.id === id ? { ...entry, title } : entry)));
   },
   swap(from: number, to: number) {
     const next = [...entries()];

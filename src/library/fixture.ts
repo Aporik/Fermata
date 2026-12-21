@@ -342,6 +342,11 @@ function source(
 ): LibrarySource {
   return {
     tags: async () => ["라디오"],
+    onAir: async () =>
+      all
+        .filter((_, index) => index === 1 || index === 3)
+        .map((item) => ({ ...item, media: "metadataOnly" })),
+    byVideo: async (video) => all.find((item) => item.source?.id === video) ?? null,
     search: async ({ text, filter, tag }): Promise<LibraryResults> => {
       const trimmed = text.trim();
       const words = [...new Set(fold(trimmed).split(/\s+/).filter(Boolean))].slice(0, 8);
