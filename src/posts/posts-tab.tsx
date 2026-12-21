@@ -15,6 +15,7 @@ import { Button } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
 import { PostCard, PostList, PostsSkeleton } from "./post-card";
 import type { PostsSource } from "./source";
+import { ErrorText } from "../ui/components/error-text";
 
 /** How many posts the list grows by. */
 const PAGE = 30;
@@ -55,7 +56,7 @@ export function PostsTab(props: {
           title="게시글을 불러오지 못했어요"
           action={<Button onClick={retry}>다시 시도</Button>}
         >
-          {String(error())}
+          <ErrorText error={error()} />
         </Alert>
       )}
     >

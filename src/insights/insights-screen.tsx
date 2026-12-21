@@ -9,6 +9,7 @@ import { ArtistRanks, SongRankRow, SongRanks } from "../songs/ranks";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
+import { ErrorText } from "../ui/components/error-text";
 import { PageTitle, SectionHead } from "../ui/components/heading";
 import { LineTabs } from "../ui/components/line-tabs";
 import { Page, Panel } from "../ui/layout/panel";
@@ -32,7 +33,7 @@ export function InsightsScreen(props: { library: LibrarySource }) {
               title="인사이트를 불러오지 못했어요"
               action={<Button onClick={retry}>다시 시도</Button>}
             >
-              {String(error())}
+              <ErrorText error={error()} />
             </Alert>
           )}
         >

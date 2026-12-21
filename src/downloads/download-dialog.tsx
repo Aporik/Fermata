@@ -18,6 +18,7 @@ import type {
 import { Alert } from "../ui/components/alert";
 import { Button, IconButton } from "../ui/components/button";
 import { Dialog } from "../ui/components/dialog";
+import { ErrorText } from "../ui/components/error-text";
 import { Menu, MenuItem, MenuSeparator } from "../ui/components/menu";
 import { Progress } from "../ui/components/progress";
 import { ConditionEditor, type Editing } from "./condition-editor";
@@ -101,7 +102,7 @@ export function DownloadDialog(props: {
         {(message) => (
           <div class={styles.notice}>
             <Alert tone="danger" title="요청을 처리하지 못했어요">
-              {message()}
+              <ErrorText error={message()} />
             </Alert>
           </div>
         )}
@@ -113,7 +114,7 @@ export function DownloadDialog(props: {
             title="불러오지 못했어요"
             action={<Button onClick={retry}>다시 시도</Button>}
           >
-            {String(error())}
+            <ErrorText error={error()} />
           </Alert>
         )}
       >

@@ -25,6 +25,7 @@ import { SongPageItems } from "../songs/menu-items";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
+import { ErrorText } from "../ui/components/error-text";
 import { PageTitle } from "../ui/components/heading";
 import { Icon, type IconName } from "../ui/components/icon";
 import { LineTabs } from "../ui/components/line-tabs";
@@ -102,7 +103,7 @@ export function LibraryScreen(props: {
               title="검색하지 못했어요"
               action={<Button onClick={retry}>다시 시도</Button>}
             >
-              {String(error())}
+              <ErrorText error={error()} />
             </Alert>
           )}
         >

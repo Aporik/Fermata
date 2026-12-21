@@ -17,6 +17,7 @@ import {
   type SongLink,
   type View,
 } from "./source";
+import { toastError } from "../../ui/components/error-text";
 
 export type Row = Row_Serialize;
 type NewRow = NewRow_Deserialize;
@@ -133,7 +134,7 @@ export function createSetlists(options: {
         (error: unknown) => {
           if (!current) return;
           setUnreadable(true);
-          toast.error("세트리스트를 불러오지 못했어요.", { description: String(error) });
+          toastError("세트리스트를 불러오지 못했어요.", error);
         },
       );
       return () => {
@@ -155,7 +156,7 @@ export function createSetlists(options: {
       show(found);
       return found;
     } catch (error) {
-      toast.error("세트리스트를 불러오지 못했어요.", { description: String(error) });
+      toastError("세트리스트를 불러오지 못했어요.", error);
       return undefined;
     }
   }
@@ -182,7 +183,7 @@ export function createSetlists(options: {
         if (String(error) === CHANGED) {
           await load();
           toast.error("세트리스트가 바뀌어 다시 불러왔어요.");
-        } else toast.error("세트리스트를 저장하지 못했어요.", { description: String(error) });
+        } else toastError("세트리스트를 저장하지 못했어요.", error);
         return false;
       }
     });
@@ -209,8 +210,7 @@ export function createSetlists(options: {
       const found = await queued(load);
       if (followed() && found?.candidates.length === 0) toast("찾은 세트리스트가 없어요.");
     } catch (error) {
-      if (followed())
-        toast.error("세트리스트를 확인하지 못했어요.", { description: String(error) });
+      if (followed()) toastError("세트리스트를 확인하지 못했어요.", error);
     } finally {
       if (followed()) setRefreshing(false);
     }

@@ -10,6 +10,7 @@ import { artistsOf } from "../player/tracks";
 import { Alert } from "../ui/components/alert";
 import { Button, IconButton } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
+import { ErrorText } from "../ui/components/error-text";
 import { Icon } from "../ui/components/icon";
 import { SongPageItems } from "../songs/menu-items";
 import { Panel } from "../ui/layout/panel";
@@ -166,7 +167,13 @@ function Listening(props: { state: Queue; source: PlayerSource }) {
   return (
     <>
       <WatchLayout side={<QueueList state={props.state} />}>
-        <Errored fallback={(error) => <Alert tone="danger" title={String(error())} />}>
+        <Errored
+          fallback={(error) => (
+            <Alert tone="danger" title="재생하지 못했어요">
+              <ErrorText error={error()} />
+            </Alert>
+          )}
+        >
           <Loading fallback={<WatchSkeleton />}>
             <Show
               when={play()}

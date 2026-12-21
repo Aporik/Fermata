@@ -3,6 +3,7 @@ import type { CollectionDto, CollectionId, ItemId, LibraryItem } from "../deskto
 import type { LibrarySource } from "../library/source";
 import { Alert } from "../ui/components/alert";
 import { Button, IconButton } from "../ui/components/button";
+import { ErrorText } from "../ui/components/error-text";
 import { DragHandle } from "../ui/components/sortable-list";
 import { Empty } from "../ui/components/empty";
 import { Menu, MenuItem, MenuRadio } from "../ui/components/menu";
@@ -182,7 +183,7 @@ function Collection(props: {
                     <Button onClick={() => setAttempt((count) => count + 1)}>다시 시도</Button>
                   }
                 >
-                  {message()}
+                  <ErrorText error={message()} />
                 </Alert>
               )}
             </Show>

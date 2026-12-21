@@ -9,6 +9,7 @@ import type { ChannelId } from "../desktop/bindings";
 import type { PlansSource } from "../downloads/plans";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
+import { ErrorText } from "../ui/components/error-text";
 import { Icon } from "../ui/components/icon";
 import styles from "./setup.module.css";
 import { Window } from "./window";
@@ -184,7 +185,7 @@ function ChannelStep(props: {
       <Show when={failure()}>
         {(message) => (
           <Alert tone="danger" title="요청을 처리하지 못했어요">
-            {message()}
+            <ErrorText error={message()} />
           </Alert>
         )}
       </Show>

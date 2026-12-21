@@ -13,6 +13,7 @@ import {
   type TranscriptSource,
   type View,
 } from "./source";
+import { toastError } from "../../ui/components/error-text";
 
 /** The transcript of one item, and the edits the panel makes to it. */
 export interface Transcript {
@@ -121,7 +122,7 @@ export function createTranscript(options: {
           refreshCaptions();
           await load();
           toast.error("스크립트가 바뀌어 다시 불러왔어요.");
-        } else toast.error("스크립트를 저장하지 못했어요.", { description: String(error) });
+        } else toastError("스크립트를 저장하지 못했어요.", error);
         return false;
       }
     });

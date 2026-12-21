@@ -524,15 +524,22 @@ export const libraryFixtures: Record<string, () => LibrarySource> = {
       playlistDetails,
     ),
   "library-empty": () => source([], [], []),
-  "library-loading": () => ({
-    ...source(items, posts, playlistDetails),
-    search: () => new Promise(() => {}),
-    songs: () => new Promise(() => {}),
-    transcripts: () => new Promise(() => {}),
-    playlists: () => new Promise(() => {}),
-    playlist: () => new Promise(() => {}),
-    song: () => new Promise(() => {}),
-    insights: () => new Promise(() => {}),
-    channelSongs: () => new Promise(() => {}),
-  }),
+  "library-loading": () => answering(() => new Promise(() => {})),
+  "library-fails": () =>
+    answering(() => Promise.reject(new Error("the Archive at D:\\Fermata is disconnected"))),
 };
+
+/** A library whose every read ends as `answer` does. */
+function answering(answer: () => Promise<never>): LibrarySource {
+  return {
+    ...source(items, posts, playlistDetails),
+    search: answer,
+    songs: answer,
+    transcripts: answer,
+    playlists: answer,
+    playlist: answer,
+    song: answer,
+    insights: answer,
+    channelSongs: answer,
+  };
+}

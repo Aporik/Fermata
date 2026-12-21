@@ -10,6 +10,7 @@ import type { UpdateFailure, YtDlpChannel, YtDlpCheck } from "../desktop/binding
 import type { LiveSource } from "../live/source";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
+import { ErrorText } from "../ui/components/error-text";
 import { PageTitle, SectionHead } from "../ui/components/heading";
 import { Segmented } from "../ui/components/segmented";
 import { StatusChip } from "../ui/components/status";
@@ -141,7 +142,7 @@ export function SettingsScreen(props: {
                   title="요청을 처리하지 못했어요"
                   action={<Button onClick={() => props.ytDlp.dismiss()}>닫기</Button>}
                 >
-                  {message()}
+                  <ErrorText error={message()} />
                 </Alert>
               </div>
             )}
@@ -253,7 +254,7 @@ export function SettingsScreen(props: {
                   title="로그 폴더를 열지 못했어요"
                   action={<Button onClick={() => setLogProblem(undefined)}>닫기</Button>}
                 >
-                  {message()}
+                  <ErrorText error={message()} />
                 </Alert>
               </div>
             )}

@@ -10,6 +10,7 @@ import type {
 import { PublishedDate } from "../videos/published-date";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
+import { ErrorText } from "../ui/components/error-text";
 import { Field } from "../ui/components/field";
 import { Icon } from "../ui/components/icon";
 import { Segmented } from "../ui/components/segmented";
@@ -254,12 +255,18 @@ export function ConditionEditor(props: {
       <Show when={problem()}>
         {(message) => (
           <Alert tone="danger" title="저장하지 못했어요">
-            {message()}
+            <ErrorText error={message()} />
           </Alert>
         )}
       </Show>
       <section class={styles.preview} aria-label="맞는 항목">
-        <Errored fallback={(error) => <p class={styles.meta}>{String(error())}</p>}>
+        <Errored
+          fallback={(error) => (
+            <p class={styles.meta}>
+              <ErrorText error={error()} />
+            </p>
+          )}
+        >
           <Loading fallback={<p class={styles.meta}>찾는 중</p>}>
             <Show when={preview()} fallback={<p class={styles.meta}>맞는 항목 없음</p>}>
               {(found) => <Preview found={found()} batch={batch()} onlyPosts={onlyPosts()} />}

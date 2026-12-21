@@ -5,6 +5,7 @@ import { Button } from "../ui/components/button";
 import { Alert } from "../ui/components/alert";
 import { YoutubeLookup } from "./youtube-lookup";
 import type { ChannelsSource } from "./source";
+import { ErrorText } from "../ui/components/error-text";
 import styles from "./channels-app.module.css";
 
 export function LinkSourceDialog(props: {
@@ -58,7 +59,7 @@ export function LinkSourceDialog(props: {
         <Show when={problem()}>
           {(message) => (
             <Alert tone="danger" title="소스를 연결하지 못했어요">
-              {message()}
+              <ErrorText error={message()} />
             </Alert>
           )}
         </Show>
