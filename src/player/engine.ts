@@ -1,9 +1,17 @@
+/** In pixels, as the picture shows. */
+export interface PictureSize {
+  width: number;
+  height: number;
+}
+
 /** What an engine tells the player about the media it plays. */
 export interface EngineEvents {
   /** Seconds on the engine's bar, as playback moves or after a seek. */
   onTime: (seconds: number) => void;
   /** Seconds of the media, once known. */
   onLength: (seconds: number) => void;
+  /** The size of the picture shown now, or `undefined` where it has none. An embed never tells. */
+  onPicture?: (size: PictureSize | undefined) => void;
   onPlaying: (playing: boolean) => void;
   /** Whether playback stands still for data. An embed shows this itself. */
   onWaiting?: (waiting: boolean) => void;

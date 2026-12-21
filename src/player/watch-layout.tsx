@@ -1,0 +1,139 @@
+import type { JSX } from "@solidjs/web";
+import { createSignal, onSettled } from "solid-js";
+import type { PictureSize } from "./engine";
+import styles from "./watch-layout.module.css";
+
+// Kept from one item to the next until Fermata quits.
+const [panelOpen, setPanelOpen] = createSignal(true);
+const [chatOpen, setChatOpen] = createSignal(true);
+
+export type WatchFrame = ReturnType<typeof createWatchFrame>;
+
+/** The panel beside the player, which closes, and in fullscreen holds only the chat. */
+export function createWatchFrame(options: {
+  /** The player is on the page. Without it nothing could open a closed panel. */
+  player: () => boolean;
+  chat: () => boolean;
+}) {
+  const [fullscreen, setFullscreen] = createSignal(false);
+  let layout: HTMLElement | undefined;
+  let main: HTMLElement | undefined;
+  /** Where the page was scrolled to, which its fullscreen layout forgets. */
+  let scrolled: { element: HTMLElement; top: number }[] = [];
+
+  onSettled(() => {
+    const change = () => {
+      const now = layout !== undefined && document.fullscreenElement === layout;
+      setFullscreen(now);
+      if (now) return;
+      for (const { element, top } of scrolled) element.scrollTop = top;
+      scrolled = [];
+    };
+    document.addEventListener("fullscreenchange", change);
+    return () => document.removeEventListener("fullscreenchange", change);
+  });
+
+  return {
+    fullscreen,
+    open: () => (fullscreen() ? options.chat() && chatOpen() : panelOpen() || !options.player()),
+    /** Without a chat, fullscreen has nothing to show beside the player. */
+    canToggle: () => !fullscreen() || options.chat(),
+    toggle() {
+      if (!fullscreen()) setPanelOpen((open) => !open);
+      else if (options.chat()) setChatOpen((open) => !open);
+    },
+    /** Opens the panel for something the person asked to see in it. */
+    reveal: () => setPanelOpen(true),
+    toggleFullscreen() {
+      if (document.fullscreenElement) return void document.exitFullscreen();
+      if (!layout) return;
+      scrolled = [layout, main].flatMap((element) =>
+        element ? [{ element, top: element.scrollTop }] : [],
+      );
+      void layout.requestFullscreen();
+    },
+    attach: (element: HTMLElement) => {
+      layout = element;
+    },
+    attachMain: (element: HTMLElement) => {
+      main = element;
+    },
+  };
+}
+
+/** The same while the item loads, which a closed panel stays closed for. */
+const loadingFrame = { open: panelOpen, attach: () => undefined, attachMain: () => undefined };
+
+/** The player and its details, with a panel beside them, or between them in a narrow window. */
+export function WatchLayout(props: {
+  /** Leaves the panel open and fullscreen to the player where it is absent. */
+  frame?: Pick<WatchFrame, "open" | "attach" | "attachMain">;
+  side: JSX.Element;
+  /** A `WatchStage`, and what goes below it in `WatchDetails`. */
+  children: JSX.Element;
+}) {
+  const open = () => props.frame?.open() ?? true;
+  return (
+    <div class={styles.watch}>
+      <div
+        ref={(element) => props.frame?.attach(element)}
+        class={styles.layout}
+        data-panel={open() ? "" : undefined}
+      >
+        <div ref={(element) => props.frame?.attachMain(element)} class={styles.main}>
+          {props.children}
+        </div>
+        {/* Stays in the page while closed, as the notes' shortcut writes from there. */}
+        <div class={styles.side} hidden={!open()}>
+          {props.side}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Where the player goes. A picture taller than 16:9 gets a taller box while the title still shows. */
+export function WatchStage(props: {
+  /** Once known. */
+  picture?: PictureSize;
+  children: JSX.Element;
+}) {
+  const aspect = () => props.picture && props.picture.width / props.picture.height;
+  return (
+    <div class={styles.stage} style={{ "--aspect": aspect() }}>
+      {props.children}
+    </div>
+  );
+}
+
+/** What stands where the player goes, while it loads or when it plays elsewhere. */
+export function WatchPlaceholder(props: { children?: JSX.Element }) {
+  return <div class={styles.placeholder}>{props.children}</div>;
+}
+
+/** What goes below the player, and below the panel in a narrow window. */
+export function WatchDetails(props: { children: JSX.Element }) {
+  return <div class={styles.details}>{props.children}</div>;
+}
+
+/** Stands in a `WatchLayout` while the item loads. */
+export function WatchSkeleton() {
+  return (
+    <div class={styles.skeleton} role="status" aria-label="불러오는 중">
+      <WatchStage>
+        <WatchPlaceholder />
+      </WatchStage>
+      <span />
+      <span />
+    </div>
+  );
+}
+
+/** The whole watch page while its item loads. */
+export function WatchLoading() {
+  return (
+    <WatchLayout frame={loadingFrame} side={<div class={styles.sideSkeleton} />}>
+      <WatchSkeleton />
+    </WatchLayout>
+  );
+}

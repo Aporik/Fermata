@@ -2,8 +2,8 @@
   position: relative;
   flex: none;
   overflow: hidden;
-  aspect-ratio: 16 / 9;
-  border-radius: var(--radius-panel);
+  height: var(--player-height);
+  border-radius: var(--player-radius, var(--radius-panel));
   /* What opens over the picture stays dark too. */
   color-scheme: dark;
   color: var(--media-fg);

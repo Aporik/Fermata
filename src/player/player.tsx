@@ -11,7 +11,7 @@ import { Slider } from "../ui/components/slider";
 import type { Tone } from "../ui/components/status";
 import { formatClock } from "../ui/format";
 import { Deck, type Piece } from "./deck";
-import type { Engine, EngineEvents } from "./engine";
+import type { Engine, EngineEvents, PictureSize } from "./engine";
 import { gapAt, gapsOf, snap, type Gap, type Toward } from "./gaps";
 import { KeyboardHelp } from "./keyboard-help";
 import { Online, type OnlineMedia } from "./online/online";
@@ -110,6 +110,12 @@ export function Player(props: {
   range?: Range;
   /** Songs on the bar, by start. Previous and Next move between them. */
   tracks?: Track[];
+  /** The panel beside the player, which the `T` key and a button open and close. */
+  panel?: { open: boolean; label: string; toggle: () => void };
+  /** Goes to fullscreen and back with more than the player. */
+  onFullscreen?: () => void;
+  /** The size of the picture shown, or `undefined` where nothing tells it. */
+  onPicture?: (size: PictureSize | undefined) => void;
   /** What Previous and Next do in place of moving between `tracks`. */
   steps?: { previous: Step; next: Step };
   /** The videos beside this one in the list that Watch plays. */
@@ -283,6 +289,7 @@ export function Player(props: {
     },
     onLength: setFileLength,
     onWaiting: setStalled,
+    onPicture: (size) => props.onPicture?.(size),
     onPlaying: (now) => {
       setPlaying(now);
       props.onPlaying?.(now);
@@ -307,6 +314,7 @@ export function Player(props: {
       let created: Engine;
       seeking = true;
       if (media.kind === "online") {
+        props.onPicture?.(undefined);
         created = new Online(to, styles.frame, media.online, from ?? 0, {
           ...events,
           onElsewhere: setElsewhere,
@@ -512,6 +520,7 @@ export function Player(props: {
   }
 
   function toggleFullscreen() {
+    if (props.onFullscreen) return props.onFullscreen();
     void (document.fullscreenElement ? document.exitFullscreen() : player?.requestFullscreen());
   }
 
@@ -524,6 +533,7 @@ export function Player(props: {
     KeyM: toggleMuted,
     KeyC: toggleCaptions,
     KeyF: toggleFullscreen,
+    KeyT: () => props.panel?.toggle(),
     "Shift+Slash": () => setHelpOpen(true),
   };
   /** These need a bar to move along. */
@@ -794,6 +804,18 @@ export function Player(props: {
                 fallback={<IconButton icon="speed" label="재생 속도" shape="player" disabled />}
               >
                 <SpeedButton anchor={row()} speed={speed()} onChange={setSpeed} />
+              </Show>
+              <Show when={props.panel}>
+                {(panel) => (
+                  <IconButton
+                    icon="panelRight"
+                    label={`${panel().label} ${panel().open ? "숨기기" : "보기"}`}
+                    keys="T"
+                    shape="player"
+                    aria-pressed={panel().open ? "true" : "false"}
+                    onClick={() => panel().toggle()}
+                  />
+                )}
               </Show>
               <IconButton
                 icon="fullscreen"
