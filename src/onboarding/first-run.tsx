@@ -58,16 +58,12 @@ export function FirstRun(props: {
   /** Why the chosen Archive did not open. */
   const obstacle = createMemo(() => {
     const current = closed();
-    if (!current?.chosen) return undefined;
-    const { away, chosen, problem } = current;
-    if (problem?.folder === chosen) return { reason: reasonOf(problem), detail: detailOf(problem) };
-    return away && away !== "other" ? { reason: reasons[away], detail: undefined } : undefined;
+    return current?.chosen ? current.problem : undefined;
   });
-  /** Why another folder did not open. */
+  /** Why the folder just picked did not open, or the last choice cannot be read. */
   const refusal = createMemo(() => {
     const current = closed();
-    const problem = current?.problem;
-    return problem && !(current.chosen && problem.folder === current.chosen) ? problem : undefined;
+    return current?.refused ?? (current?.chosen ? undefined : current?.problem);
   });
   /** What the background threads last found, once they looked after the status. */
   const [found, setFound] = createSignal<Connection>();
@@ -118,22 +114,27 @@ export function FirstRun(props: {
     const staging = report()?.staging;
     return staging?.kind === "unreadable" ? staging.detail : undefined;
   });
-  async function choose(intent: ArchiveIntent, folder?: string | null) {
+  async function attempt(run: () => Promise<void>) {
     if (busy()) return;
     setBusy(true);
     setFailure(undefined);
     try {
-      const picked = folder ?? (await props.source.pick());
-      if (!picked) return;
-      const next = await props.source.choose(picked, intent);
-      setStatus(next);
-      setSettingUp(intent === "create" && next.kind === "open");
+      await run();
     } catch (error) {
       setFailure(String(error));
     } finally {
       setBusy(false);
     }
   }
+  const choose = (intent: ArchiveIntent) =>
+    attempt(async () => {
+      const picked = await props.source.pick();
+      if (!picked) return;
+      const next = await props.source.choose(picked, intent);
+      setStatus(next);
+      setSettingUp(intent === "create" && next.kind === "open");
+    });
+  const reopen = () => attempt(async () => void setStatus(await props.source.reopen()));
   /** Deletes the leftovers that the report shows, once the person confirms. */
   async function clear(entries: Leftover[]) {
     if (busy()) return;
@@ -146,16 +147,10 @@ export function FirstRun(props: {
       danger: true,
     });
     if (!agreed) return;
-    setBusy(true);
-    setFailure(undefined);
-    try {
+    await attempt(async () => {
       setStatus(await props.source.clear(entries.map((entry) => entry.name)));
       setCleared(true);
-    } catch (error) {
-      setFailure(String(error));
-    } finally {
-      setBusy(false);
-    }
+    });
   }
   const Create = () => (
     <Choice
@@ -211,9 +206,15 @@ export function FirstRun(props: {
                       <h1 class={styles.title}>아카이브에 연결할 수 없어요</h1>
                       <div class={styles.lead}>
                         <p class={styles.chosen}>{chosen()}</p>
-                        <Show when={obstacle()}>{(found) => <p>{found().reason}</p>}</Show>
-                        <Show when={obstacle()?.detail}>
-                          {(detail) => <p class={styles.detail}>{detail()}</p>}
+                        <Show when={obstacle()}>
+                          {(found) => (
+                            <>
+                              <p>{reasonOf(found())}</p>
+                              <Show when={detailOf(found())}>
+                                {(detail) => <p class={styles.detail}>{detail()}</p>}
+                              </Show>
+                            </>
+                          )}
                         </Show>
                       </div>
                     </>
@@ -271,27 +272,25 @@ export function FirstRun(props: {
                       </>
                     }
                   >
-                    {(chosen) => (
-                      <>
-                        <Choice
-                          icon="refresh"
-                          title="다시 연결"
-                          disabled={busy()}
-                          onClick={() => void choose("open", chosen())}
-                        >
-                          같은 위치를 다시 확인해요.
-                        </Choice>
-                        <Choice
-                          icon="folder"
-                          title="다른 위치에서 열기"
-                          disabled={busy()}
-                          onClick={() => void choose("open")}
-                        >
-                          폴더를 옮겼다면 새 위치를 고르세요.
-                        </Choice>
-                        <Create />
-                      </>
-                    )}
+                    <>
+                      <Choice
+                        icon="refresh"
+                        title="다시 연결"
+                        disabled={busy()}
+                        onClick={() => void reopen()}
+                      >
+                        같은 위치를 다시 확인해요.
+                      </Choice>
+                      <Choice
+                        icon="folder"
+                        title="다른 위치에서 열기"
+                        disabled={busy()}
+                        onClick={() => void choose("open")}
+                      >
+                        폴더를 옮겼다면 새 위치를 고르세요.
+                      </Choice>
+                      <Create />
+                    </>
                   </Show>
                 </div>
               </Window>

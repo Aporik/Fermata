@@ -113,6 +113,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             workspace::relocate_archive,
             workspace::pick_archive_folder,
             workspace::choose_archive,
+            workspace::reopen_archive,
             workspace::clear_staging,
             youtube::download::save_item,
             youtube::download::save_chat,

@@ -208,6 +208,7 @@ const archive: ArchiveSource = {
   status: commands.archiveStatus,
   pick: commands.pickArchiveFolder,
   choose: commands.chooseArchive,
+  reopen: commands.reopenArchive,
   clear: commands.clearStaging,
   connection: commands.archiveConnection,
   relocate: async (folder) => {

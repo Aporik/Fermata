@@ -41,14 +41,13 @@ const delay = <T>(value: T) => new Promise<T>((done) => setTimeout(() => done(va
 
 /**
  * Creating succeeds. Opening refuses the picked folder, which is not an Archive, and the chosen
- * one again.
+ * one stays as it was.
  */
 function fixture(initial: ArchiveStatus): ArchiveSource {
   let current = initial;
   return {
     status: async () => current,
-    connection: async () =>
-      current.kind === "open" ? current : { connected: false, away: current.away },
+    connection: async () => (current.kind === "open" ? current : { connected: true, away: null }),
     relocate: (folder) => Promise.reject(new Error(`${folder} is not a Fermata Archive`)),
     pick: async () => picked,
     choose: (folder, intent) =>
@@ -58,17 +57,15 @@ function fixture(initial: ArchiveStatus): ArchiveSource {
           : {
               kind: "closed",
               chosen: initial.kind === "closed" ? initial.chosen : null,
-              away: initial.kind === "closed" ? initial.away : null,
-              problem:
-                initial.kind === "closed" && initial.problem?.folder === folder
-                  ? initial.problem
-                  : {
-                      folder,
-                      cause: "notAnArchive",
-                      detail: `${folder} is not a Fermata Archive`,
-                    },
+              problem: initial.kind === "closed" ? initial.problem : null,
+              refused: {
+                folder,
+                cause: "notAnArchive",
+                detail: `${folder} is not a Fermata Archive`,
+              },
             },
       ),
+    reopen: () => delay(initial),
     clear: (names) => {
       if (current.kind === "open" && current.staging.kind === "read") {
         const left = current.staging.leftovers.filter((leftover) => !names.includes(leftover.name));
@@ -80,12 +77,12 @@ function fixture(initial: ArchiveStatus): ArchiveSource {
 }
 
 export const onboardingFixtures: Record<string, () => ArchiveSource> = {
-  "first-run": () => fixture({ kind: "closed", chosen: null, away: null, problem: null }),
+  "first-run": () => fixture({ kind: "closed", chosen: null, problem: null, refused: null }),
   "first-run-missing": () =>
     fixture({
       kind: "closed",
       chosen: "E:\\Fermata Archive",
-      away: "noDrive",
+      refused: null,
       problem: {
         folder: "E:\\Fermata Archive",
         cause: "noDrive",
@@ -96,7 +93,7 @@ export const onboardingFixtures: Record<string, () => ArchiveSource> = {
     fixture({
       kind: "closed",
       chosen: "E:\\Fermata Archive",
-      away: "damaged",
+      refused: null,
       problem: {
         folder: "E:\\Fermata Archive",
         cause: "damaged",

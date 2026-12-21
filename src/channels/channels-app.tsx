@@ -244,7 +244,7 @@ export function ChannelsApp(props: {
                   </Button>
                 }
               >
-                <Show when={connection.away()}>{(reason) => `${reason()} `}</Show>
+                <Show when={connection.away()}>{(reason) => <>{reason()} </>}</Show>
                 둘러보기만 할 수 있어요. 다시 연결하면 수집과 저장을 이어 가요. 아카이브를 옮겼다면
                 옮긴 폴더를 선택하세요.
               </Alert>

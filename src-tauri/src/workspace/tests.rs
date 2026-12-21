@@ -47,7 +47,10 @@ fn a_folder_that_is_not_an_archive_is_refused_and_left_alone() {
     let open = home.choose(&folder, ArchiveIntent::Open).err().unwrap();
     assert!(open.detail.contains("is not a Fermata Archive"), "{open:?}");
     let create = home.choose(&folder, ArchiveIntent::Create).err().unwrap();
-    assert!(create.detail.contains("already contains files"), "{create:?}");
+    assert!(
+        create.detail.contains("already contains files"),
+        "{create:?}"
+    );
 
     let names: Vec<_> = fs::read_dir(&folder)
         .unwrap()
@@ -197,6 +200,22 @@ fn a_refusal_names_its_cause() {
     let second = folder("second");
     drop(home.choose(&second, ArchiveIntent::Create).unwrap());
     assert_eq!(Cause::away(&second, id), Some(Cause::AnotherArchive));
+    drop(library);
+
+    // Reopening never takes another Archive found at the chosen root for the chosen one.
+    fs::rename(&second, dir.path().join("away")).unwrap();
+    fs::rename(&first, &second).unwrap();
+    for entry in fs::read_dir(&home.workspaces).unwrap() {
+        let path = entry.unwrap().path();
+        if path
+            .extension()
+            .is_some_and(|extension| extension == "sqlite")
+        {
+            fs::remove_file(path).unwrap();
+        }
+    }
+    let refusal = home.reopen().err().unwrap();
+    assert_eq!(refusal.cause, Cause::AnotherArchive);
 }
 
 #[test]

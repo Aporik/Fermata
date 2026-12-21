@@ -315,9 +315,11 @@ export const commands = {
 	pickArchiveFolder: () => __TAURI_INVOKE<string | null>("pick_archive_folder"),
 	/**
 	 *  Opens or creates the Archive at `folder` for the rest of this run and for later launches.
-	 *  A refusal leaves nothing open and comes back as the `problem` of a closed status.
+	 *  A refusal leaves nothing open and comes back as `refused` of a closed status.
 	 */
 	chooseArchive: (folder: string, intent: ArchiveIntent) => __TAURI_INVOKE<ArchiveStatus>("choose_archive", { folder, intent }),
+	/**  Tries the chosen Archive again, as a launch does. Never opens another Archive found there. */
+	reopenArchive: () => __TAURI_INVOKE<ArchiveStatus>("reopen_archive"),
 	/**
 	 *  Deletes the leftovers in `staging/` that the person chose from the open status, and returns
 	 *  the status again. Skips files that a running save or import holds.
@@ -493,10 +495,14 @@ export type ArchiveIntent =
 "open";
 
 export type ArchiveStatus = 
-/**  Nothing is open yet. `problem` says why the last attempt failed. */
-{ kind: "closed"; chosen: string | null; 
-/**  Why the chosen Archive is not at its root, such as on an unplugged drive. */
-away: Cause | null; problem: Refusal | null } | { kind: "open"; root: string; 
+/**  Nothing is open yet. */
+{ kind: "closed"; 
+/**  The root of the Archive that later launches reopen. */
+chosen: string | null; 
+/**  Why the chosen Archive did not open again. */
+problem: Refusal | null; 
+/**  Why the folder chosen since then did not open. */
+refused: Refusal | null } | { kind: "open"; root: string; 
 /**
  *  The root is reachable. While it is not, the index stays browsable, and collection
  *  and writes wait.

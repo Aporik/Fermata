@@ -292,11 +292,19 @@ impl Home {
     }
 }
 
+/// Why no Archive is open. A refused choice leaves the reason for the chosen Archive in place.
+#[derive(Clone, Default)]
+struct Failures {
+    /// Why the Archive of the last run did not open again.
+    reopening: Option<Refusal>,
+    /// Why the last choice did not open.
+    choosing: Option<Refusal>,
+}
+
 /// Chooses the Archive. Lives for the whole run.
 pub struct Launcher {
     home: Home,
-    /// Why no Archive is open: the launch failed, or the last choice was refused.
-    problem: Mutex<Option<Refusal>>,
+    failures: Mutex<Failures>,
     /// Held while a choice opens an Archive, so two choices cannot both claim the run.
     choosing: Mutex<()>,
 }
@@ -317,7 +325,10 @@ impl Launcher {
         };
         Self {
             home,
-            problem: Mutex::new(problem),
+            failures: Mutex::new(Failures {
+                reopening: problem,
+                choosing: None,
+            }),
             choosing: Mutex::default(),
         }
     }
@@ -330,12 +341,14 @@ impl Launcher {
     rename_all_fields = "camelCase"
 )]
 pub enum ArchiveStatus {
-    /// Nothing is open yet. `problem` says why the last attempt failed.
+    /// Nothing is open yet.
     Closed {
+        /// The root of the Archive that later launches reopen.
         chosen: Option<String>,
-        /// Why the chosen Archive is not at its root, such as on an unplugged drive.
-        away: Option<Cause>,
+        /// Why the chosen Archive did not open again.
         problem: Option<Refusal>,
+        /// Why the folder chosen since then did not open.
+        refused: Option<Refusal>,
     },
     Open {
         root: String,
@@ -501,12 +514,11 @@ fn status(app: &AppHandle, launcher: &Launcher) -> ArchiveStatus {
         Some(Ok(library)) => open_status(library),
         _ => {
             let chosen = launcher.home.chosen().ok().flatten();
+            let failures = lock(&launcher.failures).clone();
             ArchiveStatus::Closed {
-                away: chosen
-                    .as_ref()
-                    .and_then(|chosen| Cause::away(&chosen.root, chosen.archive)),
                 chosen: chosen.map(|chosen| chosen.root.display().to_string()),
-                problem: lock(&launcher.problem).clone(),
+                problem: failures.reopening,
+                refused: failures.choosing,
             }
         }
     }
@@ -580,7 +592,7 @@ pub async fn pick_archive_folder(app: AppHandle) -> Result<Option<String>, Strin
 }
 
 /// Opens or creates the Archive at `folder` for the rest of this run and for later launches.
-/// A refusal leaves nothing open and comes back as the `problem` of a closed status.
+/// A refusal leaves nothing open and comes back as `refused` of a closed status.
 #[tauri::command]
 #[specta::specta]
 pub async fn choose_archive(
@@ -588,21 +600,46 @@ pub async fn choose_archive(
     intent: ArchiveIntent,
     app: AppHandle,
 ) -> Result<ArchiveStatus, String> {
+    attempt(app, move |home, failures| {
+        let choice = home.choose(Path::new(&folder), intent);
+        choice
+            .map_err(|refusal| failures.choosing = Some(refusal))
+            .ok()
+    })
+    .await
+}
+
+/// Tries the chosen Archive again, as a launch does. Never opens another Archive found there.
+#[tauri::command]
+#[specta::specta]
+pub async fn reopen_archive(app: AppHandle) -> Result<ArchiveStatus, String> {
+    attempt(app, |home, failures| {
+        let reopened = home.reopen();
+        *failures = Failures {
+            reopening: reopened.as_ref().err().cloned(),
+            choosing: None,
+        };
+        reopened.ok().flatten()
+    })
+    .await
+}
+
+/// Opens what `run` returns for the rest of this run, unless an Archive is open.
+async fn attempt(
+    app: AppHandle,
+    run: impl FnOnce(&Home, &mut Failures) -> Option<Library> + Send + 'static,
+) -> Result<ArchiveStatus, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let launcher = app.state::<Launcher>();
         let choosing = lock(&launcher.choosing);
         if app.try_state::<Opened>().is_none() {
-            let root = Path::new(&folder);
-            let problem = match launcher.home.choose(root, intent) {
-                Ok(library) => {
-                    let library = Arc::new(library);
-                    app.manage::<Opened>(Ok(library.clone()));
-                    Background::start(&app, library);
-                    None
-                }
-                Err(refusal) => Some(refusal),
-            };
-            *lock(&launcher.problem) = problem;
+            let mut failures = lock(&launcher.failures).clone();
+            if let Some(library) = run(&launcher.home, &mut failures) {
+                let library = Arc::new(library);
+                app.manage::<Opened>(Ok(library.clone()));
+                Background::start(&app, library);
+            }
+            *lock(&launcher.failures) = failures;
         }
         drop(choosing);
         status(&app, &launcher)
