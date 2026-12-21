@@ -80,7 +80,9 @@ impl Recorder {
             }
             let (active, finish) = {
                 let mut state = lock(&self.state);
-                (state.active.contains_key(&item), state.finish.remove(&item))
+                let active = state.active.contains_key(&item);
+                // An active one reads it once it ends.
+                (active, !active && state.finish.remove(&item))
             };
             if active {
                 continue;
@@ -247,11 +249,6 @@ impl Recorder {
                 return;
             }
         }
-        match live::provisional(&**library, item) {
-            Ok(true) => record(item, RecordingEvent::Provisional),
-            Ok(false) => {}
-            Err(error) => eprintln!("live: {error}"),
-        }
         // A relaunch resumes the recording with the parts it had, so it started with them.
         let started = live::part::began(&folder).unwrap_or_else(Timestamp::now);
         let delay = airing
@@ -306,7 +303,7 @@ impl Recorder {
             return;
         }
         // The person cancelled while the probe ran.
-        if state.finish.remove(&item) {
+        if state.finish.contains(&item) {
             control.finish();
         }
         state.active.insert(item, Active { control, thread });

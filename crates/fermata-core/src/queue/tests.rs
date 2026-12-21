@@ -2,6 +2,7 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use super::*;
+use crate::archive::Archive;
 use crate::discovery::{Listing, Sighting};
 
 fn start() -> Timestamp {
@@ -90,6 +91,18 @@ impl Queue {
             self.now,
         )
         .unwrap()
+    }
+
+    /// Ends the recording of an item that the Archive no longer holds, so nothing follows it.
+    fn miss(&self, item: ItemId) {
+        let archive = Archive::create(self._dir.path().join("archive")).unwrap();
+        let ended = crate::live::jobs::Ending::Missed {
+            detail: "ended".into(),
+            context: Context::Anonymous,
+        };
+        let workspace = &mut lock(&self.workspace);
+        let (_, next) = crate::live::jobs::end(&archive, workspace, item, ended, start()).unwrap();
+        assert_eq!(next, None);
     }
 
     fn job(&self, item: ItemId) -> Job {
@@ -337,12 +350,8 @@ fn only_a_save_by_hand_records_a_live_stream_again() {
     ] {
         let mut queue = Queue::new();
         if recorded {
-            let workspace = &mut lock(&queue.workspace);
-            let ended = crate::live::jobs::Ending::Missed {
-                detail: "ended".into(),
-            };
             enqueue(
-                workspace,
+                &mut lock(&queue.workspace),
                 item(21),
                 Purpose::Record,
                 Quality::Best,
@@ -350,8 +359,7 @@ fn only_a_save_by_hand_records_a_live_stream_again() {
                 start(),
             )
             .unwrap();
-            crate::live::jobs::end(workspace, item(21), ended, start()).unwrap();
-            cancel(workspace, item(21), Purpose::Promote).unwrap();
+            queue.miss(item(21));
         }
         queue.enqueue(item(21), origin);
         queue.run(queue.now, |_| live());
@@ -396,10 +404,7 @@ fn a_save_that_found_its_stream_live_stays_until_the_recording_starts() {
     assert_eq!(queue.job(item(22)), save);
 
     // The stream ended before a probe found it live, so the save checks for its replay.
-    let ended = crate::live::jobs::Ending::Missed {
-        detail: "ended".into(),
-    };
-    crate::live::jobs::end(&mut lock(&queue.workspace), item(22), ended, start()).unwrap();
+    queue.miss(item(22));
     assert_eq!(queue.job(item(22)), save);
 
     // It came back, and this time the recording starts.

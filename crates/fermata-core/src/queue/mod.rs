@@ -513,6 +513,22 @@ pub fn retry_alone(
     Ok(job)
 }
 
+/// Queues `job`, a fresh one that follows another job. An open job of the item for its purpose
+/// stays as it is, and an ended one starts a new round.
+fn follow(workspace: &mut Workspace, job: Job) -> Result<Job> {
+    let mut job = match workspace.job(job.item, job.purpose)? {
+        Some(open) if open.state.is_open() => return Ok(open),
+        Some(ended) => Job {
+            id: ended.id,
+            round: ended.round + 1,
+            ..job
+        },
+        None => job,
+    };
+    workspace.put_job(&mut job)?;
+    Ok(job)
+}
+
 /// Queues the chat replay of `media`'s item after `media`'s attempt saved the item's media in
 /// `context`, to start in that context, since a replay of media that needed a sign-in needs one
 /// too. An open chat job stays as it is, and an ended one starts a new round.
@@ -522,22 +538,27 @@ pub fn after_media(
     context: Context,
     now: Timestamp,
 ) -> Result<Job> {
-    let item = media.item;
-    let fresh = || Job {
-        context,
-        ..fresh(item, Purpose::Chat, Quality::Best, media.origin, now)
-    };
-    let mut job = match workspace.job(item, Purpose::Chat)? {
-        Some(job) if job.state.is_open() => return Ok(job),
-        Some(job) => Job {
-            id: job.id,
-            round: job.round + 1,
-            ..fresh()
-        },
-        None => fresh(),
-    };
-    workspace.put_job(&mut job)?;
-    Ok(job)
+    let chat = fresh(media.item, Purpose::Chat, Quality::Best, media.origin, now);
+    follow(workspace, Job { context, ..chat })
+}
+
+/// Queues a media save of `record`'s item after `record`, its recording, received nothing, with the
+/// same quality and origin, to start in `context`. It waits as not ready while YouTube processes
+/// the replay. An open media save stays as it is, and an ended one starts a new round.
+pub fn save_missed(
+    workspace: &mut Workspace,
+    record: &Job,
+    context: Context,
+    now: Timestamp,
+) -> Result<Job> {
+    let media = fresh(
+        record.item,
+        Purpose::Media,
+        record.quality,
+        record.origin,
+        now,
+    );
+    follow(workspace, Job { context, ..media })
 }
 
 /// Queues what follows `item`'s live capture, once the capture ended, for the runner of
@@ -549,18 +570,8 @@ pub fn hand_off(
     origin: Origin,
     now: Timestamp,
 ) -> Result<Job> {
-    let fresh = || fresh(item, Purpose::Promote, Quality::Best, origin, now);
-    let mut job = match workspace.job(item, Purpose::Promote)? {
-        Some(job) if job.state.is_open() => return Ok(job),
-        Some(job) => Job {
-            id: job.id,
-            round: job.round + 1,
-            ..fresh()
-        },
-        None => fresh(),
-    };
-    workspace.put_job(&mut job)?;
-    Ok(job)
+    let promote = fresh(item, Purpose::Promote, Quality::Best, origin, now);
+    follow(workspace, promote)
 }
 
 /// Cancels the open job of `item` for `purpose`. A running job is returned unchanged, so the

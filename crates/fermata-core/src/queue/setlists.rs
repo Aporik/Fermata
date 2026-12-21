@@ -12,7 +12,7 @@ use std::sync::Mutex;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
-use super::{Account, Context, Failure, Result, lock, next_retry};
+use super::{Account, Context, Failure, Purpose, Result, State, lock, next_retry};
 use crate::archive::{Archive, ItemId, Tab, order};
 use crate::discovery::Class;
 use crate::index::Workspace;
@@ -242,9 +242,12 @@ pub fn sync(archive: &Archive, workspace: &mut Workspace, now: Timestamp) -> Res
             || discovery.as_ref().is_some_and(|d| d.class == Class::New);
         let progress = workspace.promotion(*id)?;
         let recorded = progress.as_ref().map(|progress| progress.ended);
+        let recording = (workspace.job(*id, Purpose::Record)?)
+            .is_some_and(|record| record.state == State::Running);
         // A capture holds checks until it is ready for analysis. A recording ended its broadcast
         // even when no listing showed that.
-        let airing = !promotion::ready(item, progress.as_ref())
+        let airing = recording
+            || !promotion::ready(item, progress.as_ref())
             || (recorded.is_none() && discovery.as_ref().is_some_and(|d| d.broadcast.is_some()));
         let listed = (dates.of(item))
             .and_then(|date| order::earliest(&date))

@@ -1,6 +1,7 @@
 //! Recordings of a local live HLS stream, received by ffmpeg as yt-dlp's downloader would.
 
 mod hls;
+mod jobs;
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -16,7 +17,7 @@ use self::hls::{Mode, SEGMENT, Stream};
 use super::capture::{Capture, Ffmpeg, YtDlp};
 use super::probe::{Airing, Probe, Probed, Status, Unknown};
 use super::recorder::{Config, Control, Ended, Event, PartEnd, Target, record};
-use super::{Finalized, finalize, lock, part, provisional};
+use super::{Finalized, finalize, lock, part};
 use crate::MediaKind;
 use crate::archive::{Archive, Channel, Item, ItemId, Live, Origin, SourceId, Span};
 use crate::index::Workspace;
@@ -397,8 +398,6 @@ fn a_late_start_records_from_the_playlist_start() {
     let fixture = Fixture::new();
     let item = fixture.item("late");
     let stream = fixture.stream("late", 40, None);
-    assert!(provisional(&*fixture.shared, item).unwrap());
-    assert!(!provisional(&*fixture.shared, item).unwrap());
     stream.wait_for(6.0);
     let page = Arc::new(Page::new(&stream, true));
     let running = Running::start(&fixture, item, &stream, Arc::clone(&page));

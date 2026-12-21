@@ -80,8 +80,8 @@ export function createLive(options: {
   return {
     recording: (item: ItemId): RecordingStateDto | undefined => recordings[item],
     timeline: (item: ItemId): BarDto | undefined => timelines().get(item),
-    /** Drops a missed recording of `item`, whose replay a save has now brought. */
-    saved(item: ItemId) {
+    /** Drops a missed recording of `item`, whose replay a save waits for or has brought. */
+    leaveToSave(item: ItemId) {
       setRecordings((draft) => {
         if (draft[item]?.state === "missed") delete draft[item];
       });
