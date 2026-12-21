@@ -75,7 +75,6 @@ const channels: ChannelsSource = {
     item.hasThumbnail || (item.hasMedia && !item.missingMedia)
       ? convertFileSrc(item.id, "thumb")
       : undefined,
-  openItem: (item) => source.open(item),
   player: {
     playable: commands.playableItem,
     mediaUrl: (item, version) => `${convertFileSrc(item, "media")}/${version}`,

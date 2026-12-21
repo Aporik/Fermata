@@ -1,14 +1,13 @@
 import type { JSX } from "@solidjs/web";
-import { Show } from "solid-js";
+import { useContext } from "solid-js";
 import type { LibraryItem } from "../desktop/bindings";
-import { formatPublished } from "../channels/date";
 import type { LibrarySource } from "../library/source";
-import { MenuItem, MenuSeparator } from "../ui/components/menu";
 import { formatClock } from "../ui/format";
-import { MultiviewMenuItem } from "../player/multiview/menu-item";
 import { libraryHref, libraryPlay } from "../player/playlist/entries";
 import { VideoRow } from "../ui/layout/video-row";
-import { OrganizeMenuItems } from "./menu-items";
+import { PublishedDate, SavedMark } from "../videos/published-date";
+import { libraryVideo, Videos, videoStatus, watchedPart } from "../videos/video-actions";
+import { VideoMenuItems } from "../videos/video-menu";
 
 /** One item of the person's own list. `children` take it out of that list. */
 export function ItemRow(props: {
@@ -16,12 +15,11 @@ export function ItemRow(props: {
   library: LibrarySource;
   /** The place in the list, with a `DragHandle` when rows can move. */
   lead?: JSX.Element;
-  onProblem: (error: unknown) => void;
   /** Runs before the row opens Watch, which a list that Watch plays through hears. */
   onFollow?: () => void;
   children?: JSX.Element;
 }) {
-  const playable = () => props.item.media === "saved";
+  const videos = useContext(Videos);
   return (
     <VideoRow
       size="row"
@@ -30,40 +28,20 @@ export function ItemRow(props: {
       href={libraryHref(props.item)}
       onFollow={libraryPlay(props.item) ? props.onFollow : undefined}
       image={props.library.thumbnailUrl(props.item)}
+      status={videoStatus(videos, props.item)}
+      watched={watchedPart(props.item)}
       badge={
         props.item.durationSeconds === null ? undefined : formatClock(props.item.durationSeconds)
       }
       meta={
         <>
           <span>{props.item.channelName}</span>
-          <span>{formatPublished(props.item.published).label}</span>
+          <PublishedDate published={props.item.published} />
+          <SavedMark saved={props.item.media === "saved"} />
         </>
       }
       menu={() => (
-        <>
-          <Show when={playable()}>
-            <MultiviewMenuItem item={props.item.id} title={props.item.title} />
-          </Show>
-          <OrganizeMenuItems item={props.item.id} />
-          <Show when={playable()}>
-            <MenuItem
-              icon="play"
-              onSelect={() => void props.library.open(props.item.id).catch(props.onProblem)}
-            >
-              기본 플레이어로 열기
-            </MenuItem>
-          </Show>
-          <MenuItem
-            icon="folder"
-            onSelect={() => void props.library.reveal(props.item.id).catch(props.onProblem)}
-          >
-            폴더 열기
-          </MenuItem>
-          <Show when={props.children}>
-            <MenuSeparator />
-            {props.children}
-          </Show>
-        </>
+        <VideoMenuItems video={libraryVideo(props.item)}>{props.children}</VideoMenuItems>
       )}
     />
   );

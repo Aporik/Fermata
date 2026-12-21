@@ -27,6 +27,8 @@ const items: LibraryItem[] = titles.map((title, index) => ({
   durationSeconds: index >= 7 ? 28 : 1850 + index * 391,
   media: index === 4 ? "fileMissing" : saved.has(index) ? "saved" : "metadataOnly",
   hasThumbnail: true,
+  broadcast: false,
+  watched: null,
 }));
 
 const broadcast = builtInTags.slice(0, 4);

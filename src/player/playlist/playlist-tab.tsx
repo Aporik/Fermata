@@ -1,22 +1,13 @@
 import { createEffect, createMemo, For, Show } from "solid-js";
-import type { ItemId } from "../../desktop/bindings";
-import { OrganizeMenuItems } from "../../organize/menu-items";
 import type { Organizer } from "../../organize/organizer";
 import { IconButton } from "../../ui/components/button";
 import { DragHandle } from "../../ui/components/drag-handle";
 import { Icon, type IconName } from "../../ui/components/icon";
-import { MenuItem, MenuSeparator } from "../../ui/components/menu";
+import { MenuItem } from "../../ui/components/menu";
 import { SidePanelTab } from "../../ui/layout/side-panel";
 import { VideoRow } from "../../ui/layout/video-row";
-import { MultiviewMenuItem } from "../multiview/menu-item";
-import {
-  cycleRepeat,
-  switchTo,
-  toggleShuffle,
-  type Context,
-  type Entry,
-  type Playlist,
-} from "./playlist";
+import { VideoMenuItems } from "../../videos/video-menu";
+import { cycleRepeat, switchTo, toggleShuffle, type Context, type Playlist } from "./playlist";
 import styles from "./playlist.module.css";
 
 const icons: Record<Context["kind"], IconName> = {
@@ -38,8 +29,6 @@ export function PlaylistTab(props: {
   organizer: Organizer;
   /** The panel shows its tabs, which scrolling into view needs. */
   onScreen: boolean;
-  /** Opens an item in the default player. */
-  onOpenOutside: (item: ItemId) => void;
 }) {
   let list: HTMLOListElement | undefined;
   // The playing occurrence stays in sight as playback moves along the list, but not as the person
@@ -95,6 +84,20 @@ export function PlaylistTab(props: {
             const entry = () => props.state.entries[index];
             const failed = () => !entry().play || props.state.failed.includes(index);
             const current = () => place() === props.state.at;
+            /** The item that the row can take out of the person's list. */
+            const removable = () => (props.state.own && !current() ? entry().item : null);
+            const takeOut = () => (
+              <Show when={removable()}>
+                {(item) => (
+                  <MenuItem
+                    icon="close"
+                    onSelect={() => props.organizer.put(props.state.own!.id, [item()], false)}
+                  >
+                    재생목록에서 제거
+                  </MenuItem>
+                )}
+              </Show>
+            );
             return (
               <VideoRow
                 size="compact"
@@ -117,19 +120,17 @@ export function PlaylistTab(props: {
                 image={entry().image}
                 onOpen={failed() ? undefined : () => switchTo(place())}
                 menu={
-                  entry().item === null
-                    ? undefined
-                    : () => (
-                        <EntryMenuItems
-                          entry={entry()}
-                          onOpenOutside={props.onOpenOutside}
-                          onTakeOut={
-                            props.state.own && !current()
-                              ? (item) => props.organizer.put(props.state.own!.id, [item], false)
-                              : undefined
-                          }
-                        />
+                  entry().video || removable()
+                    ? () => (
+                        <Show when={entry().video} fallback={takeOut()}>
+                          {(video) => (
+                            <VideoMenuItems video={video()}>
+                              {removable() ? takeOut() : undefined}
+                            </VideoMenuItems>
+                          )}
+                        </Show>
                       )
+                    : undefined
                 }
               />
             );
@@ -149,40 +150,5 @@ function ListName(props: { state: Playlist }) {
         {props.state.at + 1} / {props.state.order.length}
       </span>
     </>
-  );
-}
-
-function EntryMenuItems(props: {
-  entry: Entry;
-  onOpenOutside: (item: ItemId) => void;
-  /** Takes the item out of the person's list. */
-  onTakeOut?: (item: ItemId) => void;
-}) {
-  return (
-    <Show when={props.entry.item}>
-      {(item) => (
-        <>
-          <Show when={props.entry.play?.online === false}>
-            <MultiviewMenuItem item={item()} title={props.entry.title} />
-          </Show>
-          <OrganizeMenuItems item={item()} alone={!props.entry.play || props.entry.play.online} />
-          <Show when={props.entry.play?.online === false}>
-            <MenuItem icon="play" onSelect={() => props.onOpenOutside(item())}>
-              기본 플레이어로 열기
-            </MenuItem>
-          </Show>
-          <Show when={props.onTakeOut}>
-            {(takeOut) => (
-              <>
-                <MenuSeparator />
-                <MenuItem icon="close" onSelect={() => takeOut()(item())}>
-                  재생목록에서 제거
-                </MenuItem>
-              </>
-            )}
-          </Show>
-        </>
-      )}
-    </Show>
   );
 }

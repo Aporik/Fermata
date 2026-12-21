@@ -1,5 +1,3 @@
-import { SingingMenuItem } from "../downloads/singing";
-import { TranscriptMenuItem } from "../downloads/transcripts";
 import { Tabs, TabsPanel } from "@ui-sdk/solid/tabs";
 import { toast } from "@ui-sdk/solid/toast";
 import {
@@ -11,9 +9,9 @@ import {
   Loading,
   onSettled,
   Show,
+  useContext,
 } from "solid-js";
 import type {
-  ItemId,
   LibraryFilter,
   LibraryItem,
   LibraryPlaylist,
@@ -25,11 +23,8 @@ import type {
   TranscriptHit,
   TranscriptResults,
 } from "../desktop/bindings";
-import { formatPublished } from "../channels/date";
 import { lineEntries, listen } from "../listen/entries";
-import { OrganizeMenuItems } from "../organize/menu-items";
 import { TagMenu } from "../organize/tag-menu";
-import { MultiviewMenuItem } from "../player/multiview/menu-item";
 import { libraryPlay, searchContext } from "../player/playlist/entries";
 import { follow, playHref } from "../player/playlist/playlist";
 import { Alert } from "../ui/components/alert";
@@ -47,6 +42,9 @@ import { SongPageItems } from "../songs/menu-items";
 import { formatClock } from "../ui/format";
 import { Page, Panel } from "../ui/layout/panel";
 import { ResultRow, ResultRowsSkeleton } from "../ui/layout/result-row";
+import { PublishedDate, SavedMark } from "../videos/published-date";
+import { libraryVideo, Videos, videoStatus, watchedPart } from "../videos/video-actions";
+import { VideoMenuItems } from "../videos/video-menu";
 import type { LibrarySource } from "./source";
 import styles from "./library-screen.module.css";
 
@@ -80,7 +78,6 @@ export function LibraryScreen(props: {
   const [text, setText] = createSignal("");
   const [tab, setTab] = createSignal<SearchTab>("items");
   const [filter, setFilter] = createSignal<LibraryFilter>("all");
-  const [problem, setProblem] = createSignal<string>();
   const [tag, setTag] = createSignal<string>();
   const results = createMemo(() =>
     props.source.search({ text: text(), filter: filter(), tag: tag() ?? null }),
@@ -103,12 +100,6 @@ export function LibraryScreen(props: {
     timer = window.setTimeout(() => setText(value.trim()), delay);
   }
   onSettled(() => () => window.clearTimeout(timer));
-  function run(task: Promise<void>) {
-    setProblem(undefined);
-    void task.catch((error) => setProblem(String(error)));
-  }
-  const open = (id: ItemId) => run(props.source.open(id));
-  const reveal = (id: ItemId) => run(props.source.reveal(id));
   return (
     <Panel>
       <Page>
@@ -126,19 +117,6 @@ export function LibraryScreen(props: {
             />
           </div>
         </div>
-        <Show when={problem()}>
-          {(message) => (
-            <div class={styles.problem}>
-              <Alert
-                tone="danger"
-                title="요청을 처리하지 못했어요"
-                action={<Button onClick={() => setProblem(undefined)}>닫기</Button>}
-              >
-                {message()}
-              </Alert>
-            </div>
-          )}
-        </Show>
         <Errored
           fallback={(error, retry) => (
             <Alert
@@ -169,8 +147,6 @@ export function LibraryScreen(props: {
               tag={tag()}
               onTagChange={setTag}
               query={text()}
-              onOpen={open}
-              onReveal={reveal}
               thumbnailUrl={(item) => props.source.thumbnailUrl(item)}
             />
           </Loading>
@@ -193,8 +169,6 @@ function SearchResults(props: {
   tag: string | undefined;
   onTagChange: (tag: string | undefined) => void;
   query: string;
-  onOpen: (id: ItemId) => void;
-  onReveal: (id: ItemId) => void;
   thumbnailUrl: (item: LibraryItem) => string | undefined;
 }) {
   const searched = () => props.query !== "";
@@ -239,8 +213,6 @@ function SearchResults(props: {
             props.onFilterChange("all");
             props.onTagChange(undefined);
           }}
-          onOpen={props.onOpen}
-          onReveal={props.onReveal}
           thumbnailUrl={props.thumbnailUrl}
         />
       </TabsPanel>
@@ -286,8 +258,6 @@ function ItemResults(props: {
   query: string;
   searched: boolean;
   onShowAll: () => void;
-  onOpen: (id: ItemId) => void;
-  onReveal: (id: ItemId) => void;
   thumbnailUrl: (item: LibraryItem) => string | undefined;
 }) {
   const total = () => props.results.counts[props.filter];
@@ -334,8 +304,6 @@ function ItemResults(props: {
               item={item()}
               query={props.query}
               onWatch={() => follow(context, index())}
-              onOpen={props.onOpen}
-              onReveal={props.onReveal}
               thumbnailUrl={props.thumbnailUrl}
             />
           )}
@@ -350,62 +318,25 @@ function ItemRow(props: {
   query: string;
   /** Runs before the row opens Watch. */
   onWatch: () => void;
-  onOpen: (id: ItemId) => void;
-  onReveal: (id: ItemId) => void;
   thumbnailUrl: (item: LibraryItem) => string | undefined;
 }) {
-  const playable = () => props.item.media === "saved";
-  const play = () => libraryPlay(props.item);
-  const online = () => play()?.online === true;
   const href = () => {
-    const found = play();
+    const found = libraryPlay(props.item);
     return found ? playHref(found) : undefined;
   };
-  const status = () => (props.item.media === "metadataOnly" ? undefined : props.item.media);
-  const menu = () => (
-    <>
-      <Show when={playable()}>
-        <MultiviewMenuItem item={props.item.id} title={props.item.title} />
-      </Show>
-      <OrganizeMenuItems item={props.item.id} />
-      <Show when={props.item.media !== "metadataOnly" || props.item.source?.provider === "youtube"}>
-        <SingingMenuItem item={props.item.id} title={props.item.title} />
-      </Show>
-      <Show when={playable()}>
-        <TranscriptMenuItem item={props.item.id} />
-      </Show>
-      <Show when={playable()}>
-        <MenuItem icon="play" onSelect={() => props.onOpen(props.item.id)}>
-          기본 플레이어로 열기
-        </MenuItem>
-      </Show>
-      <Show when={online()}>
-        <MenuItem
-          icon="play"
-          onSelect={() => {
-            props.onWatch();
-            location.hash = `play/${props.item.id}/online`;
-          }}
-        >
-          온라인으로 재생
-        </MenuItem>
-      </Show>
-      <MenuItem icon="folder" onSelect={() => props.onReveal(props.item.id)}>
-        폴더 열기
-      </MenuItem>
-    </>
-  );
+  const videos = useContext(Videos);
   return (
     <ResultRow
       title={<Marked text={props.item.title} needle={props.query} />}
       href={href()}
       onFollow={props.onWatch}
       image={props.thumbnailUrl(props.item)}
-      status={status()}
+      status={videoStatus(videos, props.item)}
+      watched={watchedPart(props.item)}
       badge={
         props.item.durationSeconds === null ? undefined : formatClock(props.item.durationSeconds)
       }
-      menu={menu}
+      menu={() => <VideoMenuItems video={libraryVideo(props.item)} />}
     >
       <p class={styles.channel}>
         <Avatar name={props.item.channelName} size="sm" />
@@ -415,7 +346,8 @@ function ItemRow(props: {
       </p>
       <p class={styles.meta}>
         {props.item.source ? "YouTube" : "로컬 파일"} ·{" "}
-        {formatPublished(props.item.published).label}
+        <PublishedDate published={props.item.published} />{" "}
+        <SavedMark saved={props.item.media === "saved"} />
       </p>
     </ResultRow>
   );
@@ -481,7 +413,9 @@ function PostRow(props: { post: LibraryPost; query: string }) {
               회원 전용
             </span>
           </Show>
-          <span class={styles.postDate}>{formatPublished(props.post.published).label}</span>
+          <span class={styles.postDate}>
+            <PublishedDate published={props.post.published} />
+          </span>
           <Show when={props.post.edited}>
             <span class={styles.postTag}>
               <Icon name="history" size={13} />
@@ -742,12 +676,13 @@ function SongRow(props: {
   onListen: () => void;
 }) {
   const item = () => props.hit.item;
+  const videos = useContext(Videos);
   return (
     <ResultRow
       title={<Marked text={songText(props.hit)} needle={props.query} />}
       href={watchHref(item(), props.hit)}
       image={props.thumbnailUrl(item())}
-      status={savedStatus(item())}
+      status={videoStatus(videos, item())}
       badge={timeBadge(props.hit)}
       menu={() => (
         <>
@@ -816,12 +751,13 @@ function TranscriptRow(props: {
   thumbnailUrl: (item: LibraryItem) => string | undefined;
 }) {
   const item = () => props.hit.item;
+  const videos = useContext(Videos);
   return (
     <ResultRow
       title={<Parts parts={props.hit.text} />}
       href={transcriptHref(props.hit)}
       image={props.thumbnailUrl(item())}
-      status={savedStatus(item())}
+      status={videoStatus(videos, item())}
       badge={timeBadge(props.hit)}
     >
       <LineSource item={item()} />
@@ -835,11 +771,6 @@ function transcriptHref(hit: TranscriptHit) {
   return (
     href && `${href}/transcript/${encodeURIComponent(hit.source)}${hit.joined ? "/joined" : ""}`
   );
-}
-
-/** The saved state a thumbnail shows, which metadata-only items lack. */
-function savedStatus(item: LibraryItem) {
-  return item.media === "metadataOnly" ? undefined : item.media;
 }
 
 /** Where a line plays from, when it plays anywhere. */
@@ -862,7 +793,10 @@ function LineSource(props: { item: LibraryItem }) {
         <Avatar name={props.item.channelName} size="sm" />
         <span>{props.item.channelName}</span>
       </p>
-      <p class={styles.meta}>{formatPublished(props.item.published).label}</p>
+      <p class={styles.meta}>
+        <PublishedDate published={props.item.published} />{" "}
+        <SavedMark saved={props.item.media === "saved"} />
+      </p>
     </>
   );
 }

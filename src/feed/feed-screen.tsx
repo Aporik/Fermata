@@ -1,5 +1,5 @@
-import { createSignal, Errored, For, Loading, Show } from "solid-js";
-import type { ChannelItemView, FeedItem, ItemId } from "../desktop/bindings";
+import { Errored, For, Loading, Show } from "solid-js";
+import type { ChannelItemView, FeedItem } from "../desktop/bindings";
 import { ItemCard } from "../channels/item-card";
 import type { Downloads } from "../downloads/downloads";
 import type { Live } from "../live/live";
@@ -17,32 +17,13 @@ export function FeedScreen(props: {
   downloads: Downloads;
   live: Live;
   thumbnailUrl: (item: ChannelItemView) => string | undefined;
-  open: (item: ItemId) => Promise<void>;
   automation: boolean;
   onAutomation: () => void;
 }) {
-  const [problem, setProblem] = createSignal<string>();
-  function open(id: ItemId) {
-    setProblem(undefined);
-    props.open(id).catch((error: unknown) => setProblem(String(error)));
-  }
   return (
     <Panel>
       <Page>
         <PageTitle>새 항목</PageTitle>
-        <Show when={problem()}>
-          {(message) => (
-            <div class={styles.problem}>
-              <Alert
-                tone="danger"
-                title="요청을 처리하지 못했어요"
-                action={<Button onClick={() => setProblem(undefined)}>닫기</Button>}
-              >
-                {message()}
-              </Alert>
-            </div>
-          )}
-        </Show>
         <div class={styles.list}>
           <Errored
             fallback={(error, retry) => (
@@ -85,7 +66,6 @@ export function FeedScreen(props: {
                         downloads={props.downloads}
                         live={props.live}
                         thumbnailUrl={props.thumbnailUrl}
-                        onOpen={open}
                       />
                     )}
                   </For>

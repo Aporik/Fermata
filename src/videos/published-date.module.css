@@ -1,0 +1,11 @@
+/* Above the link that covers a card, so the tooltip opens. */
+.date {
+  position: relative;
+}
+
+.saved {
+  display: inline-flex;
+  flex: none;
+  vertical-align: -2px;
+  margin-inline-start: 2px;
+}

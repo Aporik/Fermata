@@ -7,7 +7,7 @@ import type {
   RuleDto,
   RuleInputDto,
 } from "../desktop/bindings";
-import { formatPublished } from "../channels/date";
+import { PublishedDate } from "../videos/published-date";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import { Field } from "../ui/components/field";
@@ -318,7 +318,9 @@ function Preview(props: { found: PreviewDto; batch: boolean; onlyPosts: boolean 
                   <Show when={item().hasMedia}>
                     <StatusChip status="saved" />
                   </Show>
-                  <span class={styles.meta}>{formatPublished(item().published).label}</span>
+                  <span class={styles.meta}>
+                    <PublishedDate published={item().published} />
+                  </span>
                 </li>
               )}
             </For>

@@ -20,10 +20,20 @@ const { LibraryScreen } = await load("/src/library/library-screen.tsx");
 const { organizeFixture } = await load("/src/organize/fixture.ts");
 const { createOrganizer, Organize } = await load("/src/organize/organizer.ts");
 const { TalkLine } = await load("/src/player/timeline/talk-line.tsx");
+const { Videos } = await load("/src/videos/video-actions.ts");
 const entries = await load("/src/player/playlist/entries.ts");
 const { begin, playingEntry } = await load("/src/player/playlist/playlist.ts");
 
 const organizer = createOrganizer({ source: () => organizeFixture("some") });
+const nothing = () => undefined;
+const leave = () => assert.fail("rendering opened something outside the app");
+const videos = {
+  downloads: { status: nothing, promotion: nothing, chat: nothing },
+  live: { recording: nothing, timeline: nothing },
+  open: leave,
+  reveal: leave,
+  browse: leave,
+};
 
 /** The markup of `component`, with what the app provides around it. */
 async function render(component, props) {
@@ -31,7 +41,12 @@ async function render(component, props) {
     createComponent(Organize, {
       value: organizer,
       get children() {
-        return createComponent(component, props);
+        return createComponent(Videos, {
+          value: videos,
+          get children() {
+            return createComponent(component, props);
+          },
+        });
       },
     }),
   );
@@ -79,10 +94,9 @@ test("a saved channel card links to Watch and carries the channel's order", asyn
   for (const item of items) {
     const html = await render(ItemCard, {
       item,
-      downloads: { status: () => undefined, promotion: () => undefined, chat: () => undefined },
-      live: { recording: () => undefined, timeline: () => undefined },
+      downloads: videos.downloads,
+      live: videos.live,
       thumbnailUrl: () => undefined,
-      onOpen: () => assert.fail("rendering opened the default player"),
     });
     links.push(linkOf(html, item.title));
   }

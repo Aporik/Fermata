@@ -1,7 +1,6 @@
 import { toast } from "@ui-sdk/solid/toast";
-import { createMemo, createSignal, Errored, For, Loading, Show } from "solid-js";
+import { createMemo, createSignal, Errored, For, Loading, Show, useContext } from "solid-js";
 import type { ItemId, LibraryItem, Performance, SongPage, SongStream } from "../desktop/bindings";
-import { formatPublished } from "../channels/date";
 import type { LibrarySource } from "../library/source";
 import { listen, performanceEntries } from "../listen/entries";
 import { exportTo } from "../player/clips/export";
@@ -20,6 +19,8 @@ import { ListPage } from "../ui/layout/list-page";
 import { Page, Panel } from "../ui/layout/panel";
 import { ResultRowsSkeleton } from "../ui/layout/result-row";
 import { VideoRow } from "../ui/layout/video-row";
+import { PublishedDate, SavedMark } from "../videos/published-date";
+import { Videos, videoStatus } from "../videos/video-actions";
 import { lineTime, watchHref } from "./href";
 import { TrendBars } from "./trend";
 import styles from "./song-screen.module.css";
@@ -121,7 +122,11 @@ function Song(props: { page: SongPage; library: LibrarySource; player: PlayerSou
             {(length) => <span>원곡 {formatClock(length())}</span>}
           </Show>
           <Show when={first()}>
-            {(stream) => <span>첫 공연 {formatPublished(stream().item.published).label}</span>}
+            {(stream) => (
+              <span>
+                첫 공연 <PublishedDate published={stream().item.published} />
+              </span>
+            )}
           </Show>
           <ul class={styles.channels} aria-label="채널별 횟수">
             <For each={props.page.channels}>
@@ -208,17 +213,14 @@ function StreamRow(props: {
   };
   const watch = () => watchHref(item(), performances()[0]);
   const several = () => performances().length > 1;
-  const status = () => {
-    const media = item().media;
-    return media === "metadataOnly" ? undefined : media;
-  };
+  const videos = useContext(Videos);
   return (
     <VideoRow
       size="row"
       lead={<span class={styles.place}>{props.place}</span>}
       title={item().title}
       image={props.image}
-      status={status()}
+      status={videoStatus(videos, item())}
       dim={playable().length === 0}
       badge={
         clock(performances()[0]) === undefined ? undefined : (
@@ -235,7 +237,8 @@ function StreamRow(props: {
       meta={
         <>
           <span>{item().channelName}</span>
-          <span>{formatPublished(item().published).label}</span>
+          <PublishedDate published={item().published} />
+          <SavedMark saved={item().media === "saved"} />
           <Show when={several()}>
             <span class={styles.times}>
               <For each={performances()}>

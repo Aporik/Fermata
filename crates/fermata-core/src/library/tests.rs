@@ -915,3 +915,25 @@ fn reads_and_searches_followed_playlists_from_workspace_index_offline() {
     assert_eq!(by_id.playlist_count, 1);
     assert_eq!(by_id.playlists[0].id, winter_id);
 }
+
+#[test]
+fn an_item_a_live_tab_lists_is_a_broadcast() {
+    let mut fixture = library();
+    let source = SourceId::youtube("UC0123456789abcdefghij_-");
+    let owner = fixture
+        .archive
+        .catalog()
+        .channel_by_source(&source)
+        .unwrap();
+    let _saved = fixture
+        .archive
+        .update_channel(owner, &mut fixture.workspace, |channel| {
+            channel.set_order(source.clone(), Tab::Live, vec!["aaaaaaaaaaa".into()]);
+            channel.set_order(source.clone(), Tab::Videos, vec!["bbbbbbbbbbb".into()]);
+        })
+        .unwrap();
+    let results = fixture.search("", LibraryFilter::All);
+    let broadcasts = results.items.iter().filter(|item| item.broadcast);
+    let titles: Vec<_> = broadcasts.map(|item| item.title.as_str()).collect();
+    assert_eq!(titles, ["겨울밤 라이브"]);
+}

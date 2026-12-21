@@ -1,5 +1,6 @@
 import { createSignal } from "solid-js";
 import type { CollectionId, ItemId } from "../../desktop/bindings";
+import type { Video } from "../../videos/video-actions";
 import { without, type Range } from "../timeline/timeline";
 import { autoplay } from "./autoplay";
 
@@ -27,6 +28,8 @@ export interface Entry {
   play: Play | null;
   /** `null` where the Archive holds no such item. */
   item: ItemId | null;
+  /** What the menu of its row is about. */
+  video?: Video;
   title: string;
   channel: string | null;
   image?: string;

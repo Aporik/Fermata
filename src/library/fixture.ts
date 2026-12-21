@@ -77,6 +77,8 @@ const items: LibraryItem[] = rows.map(
     durationSeconds: 1850 + index * 391,
     media,
     hasThumbnail: linked,
+    broadcast: index === 0,
+    watched: index === 0 ? 60 : null,
   }),
 );
 

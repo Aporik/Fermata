@@ -37,7 +37,7 @@ export function offersChat(broadcast: boolean, status: DownloadStatusDto | undef
   return chatFailures.has(status.reason);
 }
 
-/** The first group of a video menu: saving it or its chat, or cancelling the save that runs. */
+/** Saving a video or its chat, or cancelling the save that runs. */
 export function SaveMenuItems(props: {
   status: DownloadStatusDto | undefined;
   /** Offers saving the full chat. See {@link offersChat}. */

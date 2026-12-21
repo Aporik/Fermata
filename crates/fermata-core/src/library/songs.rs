@@ -46,7 +46,7 @@ pub fn search_songs(workspace: &Workspace, text: &str) -> index::Result<SongResu
     }
     let channels = workspace.channels()?;
     let items = workspace.items()?;
-    let dates = workspace.dates()?;
+    let facts = workspace.item_facts()?;
     let mut found = Vec::new();
     for (id, lines) in workspace.song_lines()? {
         let Some(entry) = items.get(&id) else {
@@ -71,7 +71,8 @@ pub fn search_songs(workspace: &Workspace, text: &str) -> index::Result<SongResu
         }
     }
     let at = |entry: &crate::archive::ItemEntry| {
-        dates
+        facts
+            .dates
             .of(&entry.record)
             .and_then(|date| order::earliest(&date))
     };
@@ -83,7 +84,7 @@ pub fn search_songs(workspace: &Workspace, text: &str) -> index::Result<SongResu
     let count = u32::try_from(found.len()).unwrap_or(u32::MAX);
     let lines = (found.into_iter().take(LIMIT))
         .map(|(entry, channel, _, line)| SongHit {
-            item: library_item(entry, entry.owner, &channel.record.name, &dates),
+            item: library_item(entry, &channel.record, &facts),
             play: play(entry, &line),
             key: line.key,
             start: line.start,

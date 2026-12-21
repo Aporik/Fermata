@@ -1,13 +1,64 @@
 //! Where the person stopped each item, and how loud each version is. Neither is Archive data, so
 //! a copied Archive starts without them.
 
+use std::collections::HashMap;
+
 use rusqlite::{OptionalExtension, params};
 
 use super::{Result, Workspace};
-use crate::archive::{ItemId, VersionId};
+use crate::archive::order::Dates;
+use crate::archive::{Item, ItemId, VersionId};
 use crate::loudness::Loudness;
 
+/// Items shorter than this, in seconds, always start from their start.
+const RESUMED: f64 = 600.0;
+/// An item counts as finished from this part of it on, or within [`FINISHED_LEFT`] of its end.
+const FINISHED_PART: f64 = 0.95;
+const FINISHED_LEFT: f64 = 120.0;
+
+/// Where the next play of an item `length` seconds long starts, given where the last one was.
+/// `None` starts it from its start: a short item, a finished one, or no position.
+pub fn resume_at(seconds: Option<f64>, length: Option<f64>) -> Option<f64> {
+    let (seconds, length) = (seconds?, length?);
+    let unfinished = seconds < length * FINISHED_PART && length - seconds > FINISHED_LEFT;
+    (length >= RESUMED && seconds > 0.0 && unfinished).then_some(seconds)
+}
+
+/// What the Workspace knows of items beside their records, read once for a list of them.
+pub struct ItemFacts {
+    pub dates: Dates,
+    positions: HashMap<ItemId, f64>,
+}
+
+impl ItemFacts {
+    /// The percentage watched of an item that the next play resumes, by its listed duration.
+    pub fn watched(&self, item: &Item) -> Option<u8> {
+        let length = f64::from(item.duration?);
+        let seconds = resume_at(self.positions.get(&item.id()).copied(), Some(length))?;
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "an unfinished item is between 0 and 95 percent"
+        )]
+        Some((seconds / length * 100.0).ceil() as u8)
+    }
+}
+
 impl Workspace {
+    pub fn item_facts(&self) -> Result<ItemFacts> {
+        let mut statement = self.db.prepare("SELECT item, seconds FROM positions")?;
+        let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get(1)?)))?;
+        let mut positions = HashMap::new();
+        for row in rows {
+            let (item, seconds) = row?;
+            positions.insert(item.parse()?, seconds);
+        }
+        Ok(ItemFacts {
+            dates: self.dates()?,
+            positions,
+        })
+    }
+
     /// Seconds in the item's clock where playback last was.
     pub fn position(&self, item: ItemId) -> Result<Option<f64>> {
         Ok(self
@@ -97,6 +148,44 @@ mod tests {
         );
         assert_eq!(workspace.loudness(silent).unwrap(), Some(Loudness::Silent));
         assert_eq!(workspace.loudness(version(3)).unwrap(), None);
+    }
+
+    #[test]
+    fn only_unfinished_items_of_ten_minutes_or_longer_resume() {
+        assert_eq!(resume_at(Some(300.0), Some(599.0)), None);
+        assert_eq!(resume_at(Some(300.0), Some(600.0)), Some(300.0));
+        assert_eq!(resume_at(Some(300.0), Some(f64::NAN)), None);
+        assert_eq!(resume_at(Some(300.0), None), None);
+        assert_eq!(resume_at(None, Some(600.0)), None);
+    }
+
+    #[test]
+    fn an_item_is_finished_at_95_percent_or_two_minutes_before_its_end() {
+        // 95% comes first on a long item.
+        assert_eq!(resume_at(Some(9_499.0), Some(10_000.0)), Some(9_499.0));
+        assert_eq!(resume_at(Some(9_500.0), Some(10_000.0)), None);
+        // Two minutes before the end come first on a short one.
+        assert_eq!(resume_at(Some(1_079.0), Some(1_200.0)), Some(1_079.0));
+        assert_eq!(resume_at(Some(1_080.0), Some(1_200.0)), None);
+    }
+
+    #[test]
+    fn a_list_shows_how_far_an_unfinished_item_was_watched() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(dir.path().join("workspace.db")).unwrap();
+        let mut item = Item::new("Video", None);
+        item.duration = Some(1200);
+        let mut watched = |item: &Item, seconds| {
+            workspace.set_position(item.id(), seconds).unwrap();
+            workspace.item_facts().unwrap().watched(item)
+        };
+        assert_eq!(watched(&item, 0.0), None);
+        assert_eq!(watched(&item, 300.0), Some(25));
+        assert_eq!(watched(&item, 1100.0), None);
+        item.duration = Some(400);
+        assert_eq!(watched(&item, 200.0), None);
+        item.duration = None;
+        assert_eq!(watched(&item, 300.0), None);
     }
 
     #[test]

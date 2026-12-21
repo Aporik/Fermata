@@ -1,5 +1,3 @@
-import { SingingMenuItem } from "../downloads/singing";
-import { TranscriptMenuItem } from "../downloads/transcripts";
 import {
   createEffect,
   createMemo,
@@ -12,7 +10,6 @@ import {
   useContext,
 } from "solid-js";
 import { toast } from "@ui-sdk/solid/toast";
-import { formatPublished } from "../channels/date";
 import type {
   ChatWindow,
   ItemId,
@@ -33,11 +30,14 @@ import { TagsButton, type Singing } from "../organize/tags-button";
 import { Alert } from "../ui/components/alert";
 import { Avatar } from "../ui/components/avatar";
 import { Button, IconButton } from "../ui/components/button";
-import { Menu, MenuItem, MenuSeparator } from "../ui/components/menu";
+import { Menu } from "../ui/components/menu";
 import { StatusChip } from "../ui/components/status";
 import { formatClock } from "../ui/format";
 import { Panel } from "../ui/layout/panel";
 import { SidePanel, SidePanelTab } from "../ui/layout/side-panel";
+import { PublishedDate } from "../videos/published-date";
+import { playableVideo } from "../videos/video-actions";
+import { CopyLinkButton, VideoMenuItems } from "../videos/video-menu";
 import { ChatTab, createChat, type ChatStart } from "./chat/chat-panel";
 import { soon } from "./chat/korean";
 import { LiveChatTab, type LiveSpot } from "./chat/live-chat";
@@ -45,7 +45,6 @@ import { exportTo } from "./clips/export";
 import { SongExportDialog, type Performance } from "./clips/song-export";
 import type { PictureSize } from "./engine";
 import { LinkedText } from "./linked-text";
-import { MultiviewMenuItem } from "./multiview/menu-item";
 import { handOver } from "./hand-over";
 import { heardLength } from "./online/heard";
 import { playbackOf } from "./playback";
@@ -570,9 +569,6 @@ export function PlayerScreen(props: {
     setChosenTab(value);
   }
 
-  const openOutside = (item: ItemId) =>
-    void props.source.open(item).catch((error) => setProblem(String(error)));
-
   /** Opens the video on YouTube in the browser. */
   function browse() {
     const video = playable().youtube;
@@ -667,7 +663,6 @@ export function PlayerScreen(props: {
                       state={state()}
                       organizer={props.organizer}
                       onScreen={frame.showsTabs()}
-                      onOpenOutside={openOutside}
                     />
                   )}
                 </Show>
@@ -790,6 +785,9 @@ export function PlayerScreen(props: {
                   <Show when={local() !== null}>
                     <ClipButton work={work} version={versionAt(position())} />
                   </Show>
+                  <Show when={playable().youtube}>
+                    {(video) => <CopyLinkButton video={video()} />}
+                  </Show>
                   <SaveToCollection organizer={props.organizer} item={props.item} />
                   <Show when={!airing()}>
                     <Menu
@@ -798,23 +796,11 @@ export function PlayerScreen(props: {
                         <IconButton {...trigger} icon="more" label="영상 메뉴" shape="tool" />
                       )}
                     >
-                      <Show when={local()}>
-                        <MultiviewMenuItem item={props.item} title={playable().title} />
-                      </Show>
-                      <SingingMenuItem
-                        item={props.item}
-                        title={playable().title}
+                      <VideoMenuItems
+                        video={playableVideo(props.item, playable())}
+                        withoutPlaylists
                         version={alone()?.version ?? versionAt(position()) ?? null}
                       />
-                      <Show when={local()}>
-                        <TranscriptMenuItem item={props.item} />
-                      </Show>
-                      <Show when={local()}>
-                        <MenuSeparator />
-                        <MenuItem icon="play" onSelect={() => openOutside(props.item)}>
-                          기본 플레이어로 열기
-                        </MenuItem>
-                      </Show>
                     </Menu>
                   </Show>
                 </div>
@@ -823,7 +809,7 @@ export function PlayerScreen(props: {
                 <div class={styles.facts}>
                   <Show when={props.step}>{(step) => <StatusChip status={step().status} />}</Show>
                   <Show when={playable().published}>
-                    {(published) => <span>{formatPublished(published()).label}</span>}
+                    {(published) => <PublishedDate published={published()} />}
                   </Show>
                   <Show when={picture()}>
                     {(size) => (

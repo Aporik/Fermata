@@ -44,6 +44,7 @@ import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import { Page, Panel } from "../ui/layout/panel";
 import { NavItem, NavSection, Shell } from "../ui/layout/shell";
+import { Videos, type VideoActions } from "../videos/video-actions";
 import { VideoGridSkeleton } from "../ui/layout/video-grid";
 import { MultiviewScreen } from "../player/multiview/multiview-screen";
 import { multiview } from "../player/multiview/multiview";
@@ -180,6 +181,13 @@ export function ChannelsApp(props: {
     },
     onError: fail,
   });
+  const videos: VideoActions = {
+    downloads,
+    live,
+    open: (item) => props.library.open(item),
+    reveal: (item) => props.library.reveal(item),
+    browse: (video) => props.channels.player.online.browse(video),
+  };
   const ytDlp = createYtDlp({ source: () => props.ytDlpSource });
   const organizer = createOrganizer({ source: () => props.organize });
   const translation = createTranslation({ source: () => props.translation });
@@ -275,7 +283,12 @@ export function ChannelsApp(props: {
     void props.channels.setAutomation(!automation()).then(setAutomation).catch(fail);
   };
   return (
-    <ItemActions source={props.downloads} organizer={organizer} translation={translation}>
+    <ItemActions
+      source={props.downloads}
+      organizer={organizer}
+      translation={translation}
+      videos={videos}
+    >
       <Shell
         homeHref="#channels"
         compact={route().kind === "play" || route().kind === "multiview"}
@@ -420,7 +433,6 @@ export function ChannelsApp(props: {
             downloads={downloads}
             live={live}
             thumbnailUrl={(item) => props.channels.thumbnailUrl(item)}
-            open={(item) => props.channels.openItem(item)}
             automation={automation()}
             onAutomation={toggleAutomation}
           />
@@ -585,6 +597,7 @@ function ItemActions(props: {
   source: DownloadsSource;
   organizer: Organizer;
   translation: Translation;
+  videos: VideoActions;
   children: JSX.Element;
 }) {
   const [request, setRequest] = createSignal<Request>();
@@ -592,7 +605,9 @@ function ItemActions(props: {
     <Organize value={props.organizer}>
       <Singing value={setRequest}>
         <Transcripts value={props.source}>
-          <TranslationContext value={props.translation}>{props.children}</TranslationContext>
+          <TranslationContext value={props.translation}>
+            <Videos value={props.videos}>{props.children}</Videos>
+          </TranslationContext>
         </Transcripts>
         <Show when={request()} keyed>
           {(input) => (

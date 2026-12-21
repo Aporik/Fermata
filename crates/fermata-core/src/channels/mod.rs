@@ -14,9 +14,9 @@ pub use url::{ChannelInput, parse_channel_input};
 
 use crate::archive::{
     self, Archive, AttachmentKind, Channel, ChannelId, Item, ItemEntry, ItemId, Provider,
-    Published, SourceId, Tab, order::Dates,
+    Published, SourceId, Tab,
 };
-use crate::index::{self, Workspace};
+use crate::index::{self, ItemFacts, Workspace};
 use crate::tags::Tags;
 use jiff::Timestamp;
 use std::collections::{BTreeMap, HashSet};
@@ -121,6 +121,8 @@ pub struct ChannelItemView {
     /// The item is or was a live broadcast, which can have a chat replay: a Live tab lists it,
     /// Fermata recorded it, a listing showed it airing, or it holds chat.
     pub broadcast: bool,
+    /// The percentage watched, while the next play resumes there.
+    pub watched: Option<u8>,
 }
 
 fn name(display_name: &str) -> Result<&str, ChannelError> {
@@ -289,8 +291,8 @@ pub fn channel_detail(
         .values()
         .filter(|e| e.owner == id)
         .collect();
-    let dates = workspace.dates()?;
-    archive::order::sort_newest_first(record, &mut entries, |e| &e.record, &dates);
+    let facts = workspace.item_facts()?;
+    archive::order::sort_newest_first(record, &mut entries, |e| &e.record, &facts.dates);
     let airings = airings(workspace)?;
     let listed = Listed::index(record);
     let known = Tags::of_archive(archive, workspace)?;
@@ -303,7 +305,7 @@ pub fn channel_detail(
             if !found.is_empty() {
                 tags.insert(id, found);
             }
-            item_view(entry, &listed, airing, &dates)
+            item_view(entry, &listed, airing, &facts)
         })
         .collect();
     Ok(ChannelDetail {
@@ -344,11 +346,7 @@ impl<'a> Listed<'a> {
         let on = |tab: &HashSet<&str>| {
             (item.source()).is_some_and(|video| tab.contains(video.id.as_str()))
         };
-        let broadcast = airing.is_some()
-            || item.live.is_some()
-            || on(&self.live)
-            || (item.attachments().iter())
-                .any(|attachment| attachment.kind == AttachmentKind::LiveChat);
+        let broadcast = airing.is_some() || on(&self.live) || holds_broadcast(item);
         if broadcast {
             Tab::Live
         } else if on(&self.shorts) {
@@ -375,14 +373,14 @@ pub fn item_view(
     entry: &ItemEntry,
     listed: &Listed,
     airing: Option<Airing>,
-    dates: &Dates,
+    facts: &ItemFacts,
 ) -> ChannelItemView {
     let item = &entry.record;
     ChannelItemView {
         id: item.id(),
         title: item.title.clone(),
         description: item.description.clone(),
-        published: dates.of(item),
+        published: facts.dates.of(item),
         duration_seconds: item.duration,
         source: item.source().cloned(),
         has_media: !item.versions().is_empty(),
@@ -390,7 +388,25 @@ pub fn item_view(
         has_thumbnail: local_thumbnail_file(item).is_some() || !item.thumbnails.is_empty(),
         airing,
         broadcast: listed.kind(item, airing) == Tab::Live,
+        watched: facts.watched(item),
     }
+}
+
+/// Fermata recorded the item, or it holds chat.
+fn holds_broadcast(item: &Item) -> bool {
+    item.live.is_some()
+        || (item.attachments().iter()).any(|attachment| attachment.kind == AttachmentKind::LiveChat)
+}
+
+/// Whether one item of `channel` is or was a live broadcast, as [`ChannelItemView::broadcast`]
+/// says for a whole channel, but without what listings showed airing.
+pub fn is_broadcast(channel: &Channel, item: &Item) -> bool {
+    holds_broadcast(item)
+        || item.source().is_some_and(|video| {
+            (channel.orders().iter())
+                .filter(|order| order.tab == Tab::Live)
+                .any(|order| order.videos.contains(&video.id))
+        })
 }
 
 pub fn preferred_thumbnail(item: &Item) -> Option<&str> {
