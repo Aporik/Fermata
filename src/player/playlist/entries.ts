@@ -5,7 +5,7 @@ import type {
   PlaylistDetail,
   PlaylistItemEntry,
 } from "../../desktop/bindings";
-import type { Context, Entry, Play } from "./playlist";
+import { playHref, type Context, type Entry, type Play } from "./playlist";
 
 /** Saved media plays first. An unsaved YouTube item plays online. */
 export function libraryPlay(item: LibraryItem): Play | null {
@@ -19,10 +19,6 @@ export function libraryPlay(item: LibraryItem): Play | null {
 export function libraryHref(item: LibraryItem): string {
   const play = libraryPlay(item);
   return play ? playHref(play) : `#channel/${item.channel}`;
-}
-
-export function playHref(play: Play): string {
-  return `#play/${play.item}${play.online ? "/online" : ""}`;
 }
 
 function libraryEntry(item: LibraryItem, image: string | undefined): Entry {
@@ -90,9 +86,11 @@ export function uploaderOf(entry: Pick<PlaylistItemEntry, "item" | "uploaderName
   return entry.item?.channelName ?? entry.uploaderName ?? entry.uploader;
 }
 
-/** A playlist entry the publisher made unavailable cannot play, even when the item could. */
+/** A playlist entry the publisher made unavailable plays only where its media is saved. */
 function playlistPlay(entry: PlaylistItemEntry): Play | null {
-  return entry.availability === "unavailable" || !entry.item ? null : libraryPlay(entry.item);
+  const found = entry.item && libraryPlay(entry.item);
+  if (!found) return null;
+  return entry.availability === "unavailable" && found.online ? null : found;
 }
 
 /**

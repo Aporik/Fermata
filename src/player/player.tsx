@@ -104,8 +104,11 @@ export function Player(props: {
   onError: () => void;
   /** Keeps a PNG of the picture, given as base64, at `seconds`. Shows the screenshot button. */
   onScreenshot?: (png: string, seconds: number) => Promise<void>;
-  /** Seconds into the file, or on the program's bar, as playback moves. */
-  onPosition?: (seconds: number) => void;
+  /**
+   * Seconds into the file, or on the program's bar, as playback moves. `sought` where a seek or
+   * a new engine put playback there, not playback running on.
+   */
+  onPosition?: (seconds: number, sought: boolean) => void;
   /** Seconds of the file or the program, 0 until known. */
   onLength?: (seconds: number) => void;
   onPlaying?: (playing: boolean) => void;
@@ -140,6 +143,8 @@ export function Player(props: {
   const [row, setRow] = createSignal<HTMLElement>();
   const [host, setHost] = createSignal<HTMLElement>();
   const [engine, setEngine] = createSignal<Engine>();
+  /** The same, for seeks that come from outside any tracking scope, as a page's effects do. */
+  let running: Engine | undefined;
   /** What plays, which a new value starts over. A lone file runs to wherever its element ends. */
   const played = createMemo(
     (): { kind: "local"; pieces: Piece[] } | { kind: "online"; online: OnlineMedia } => {
@@ -192,10 +197,12 @@ export function Player(props: {
     props.onEnded?.();
   }
 
+  /** Engines report where a seek lands while it runs. */
+  let seeking = false;
   const events: EngineEvents = {
     onTime: (seconds) => {
       setPosition(seconds);
-      props.onPosition?.(seconds);
+      props.onPosition?.(seconds, seeking);
       if (props.range && seconds >= props.range.end - END_SLACK) end();
     },
     onLength: setFileLength,
@@ -219,6 +226,7 @@ export function Player(props: {
       const from = range ? Math.min(Math.max(start ?? range.start, range.start), range.end) : start;
       setPosition(from ?? 0);
       let created: Engine;
+      seeking = true;
       if (media.kind === "online") {
         created = new Online(to, styles.frame, media.online, from ?? 0, {
           ...events,
@@ -232,8 +240,13 @@ export function Player(props: {
         // A range where no file plays, such as a gap in a broadcast, cannot play at all.
         if (range && media.pieces.length === 0) props.onError();
       }
+      seeking = false;
+      running = created;
       setEngine(created);
-      return () => created.dispose();
+      return () => {
+        if (running === created) running = undefined;
+        created.dispose();
+      };
     },
   );
   createEffect(
@@ -287,8 +300,13 @@ export function Player(props: {
   function seek(seconds: number, play = false) {
     ended = false;
     // A lone file's element stops at its end, which a file without a duration does not tell.
-    engine()?.seek(inside(seconds));
-    if (play) engine()?.play();
+    seeking = true;
+    try {
+      running?.seek(inside(seconds));
+    } finally {
+      seeking = false;
+    }
+    if (play) running?.play();
   }
 
   /**
@@ -415,7 +433,7 @@ export function Player(props: {
   };
 
   onSettled(() => {
-    props.onControls?.({ seek, pause: () => engine()?.pause() });
+    props.onControls?.({ seek, pause: () => running?.pause() });
   });
 
   onSettled(() => {

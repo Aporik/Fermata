@@ -11,14 +11,8 @@ import type { LibrarySource } from "../library/source";
 import { FavoriteMark, OrganizeMenuItems } from "../organize/menu-items";
 import { fail } from "../organize/organizer";
 import { MultiviewMenuItem } from "../player/multiview/menu-item";
-import {
-  entryTitle,
-  libraryHref,
-  playHref,
-  playlistContext,
-  uploaderOf,
-} from "../player/playlist/entries";
-import { follow, type Play } from "../player/playlist/playlist";
+import { entryTitle, playlistContext, uploaderOf } from "../player/playlist/entries";
+import { follow, playHref, type Play } from "../player/playlist/playlist";
 import { Alert } from "../ui/components/alert";
 import { Avatar } from "../ui/components/avatar";
 import { Button } from "../ui/components/button";
@@ -39,7 +33,8 @@ function formatDay(iso: string) {
 }
 
 function itemHref(item: LibraryItem | null) {
-  return item ? libraryHref(item) : undefined;
+  if (!item) return undefined;
+  return item.media === "saved" ? `#play/${item.id}` : `#channel/${item.channel}`;
 }
 
 function itemStatus(item: LibraryItem | null) {

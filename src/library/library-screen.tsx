@@ -29,7 +29,7 @@ import { formatPublished } from "../channels/date";
 import { lineEntries, listen } from "../listen/entries";
 import { FavoriteMark, OrganizeMenuItems } from "../organize/menu-items";
 import { MultiviewMenuItem } from "../player/multiview/menu-item";
-import { searchContext } from "../player/playlist/entries";
+import { libraryPlay, searchContext } from "../player/playlist/entries";
 import { follow } from "../player/playlist/playlist";
 import { Alert } from "../ui/components/alert";
 import { Avatar } from "../ui/components/avatar";
@@ -310,11 +310,11 @@ function ItemResults(props: {
       </p>
       <ul class={styles.rows}>
         <For each={props.results.items} keyed={(item) => item.id}>
-          {(item) => (
+          {(item, index) => (
             <ItemRow
               item={item()}
               query={props.query}
-              onWatch={() => follow(context, props.results.items.indexOf(item()))}
+              onWatch={() => follow(context, index())}
               onOpen={props.onOpen}
               onReveal={props.onReveal}
               thumbnailUrl={props.thumbnailUrl}
@@ -336,9 +336,7 @@ function ItemRow(props: {
   thumbnailUrl: (item: LibraryItem) => string | undefined;
 }) {
   const playable = () => props.item.media === "saved";
-  // An unsaved YouTube item plays online.
-  const online = () =>
-    props.item.media === "metadataOnly" && props.item.source?.provider === "youtube";
+  const online = () => libraryPlay(props.item)?.online === true;
   const status = () => (props.item.media === "metadataOnly" ? undefined : props.item.media);
   const menu = () => (
     <>

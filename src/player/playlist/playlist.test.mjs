@@ -49,6 +49,11 @@ function entry(item, online = false) {
 
 const gone = { play: null, title: "Unavailable", channel: null };
 
+/** A Watch route playing `item`. */
+function watch(item, online = false) {
+  return { item, online };
+}
+
 function context(list, kind = "playlist") {
   return { kind, name: "Night songs", entries: list };
 }
@@ -114,6 +119,8 @@ test("a failed start skips the occurrence for the rest of the context, even on r
   state = skipped(state, state.turn, "failed");
   assert.equal(stuck(state), "failed");
   assert.equal(ended(state, state.turn), state);
+  // Another error from the stuck play marks nothing twice.
+  assert.deepEqual(skipped(state, state.turn, "failed").failed, [0, 1]);
 });
 
 test("nothing eligible stops on repeat instead of going around", () => {
@@ -189,20 +196,28 @@ test("songs play the tracks joined, talk what analysis heard outside them", () =
     { start: 0, end: 300 },
     { start: 350, end: 600 },
   ];
-  assert.equal(eligible("all", songs, analyzed), undefined);
-  assert.deepEqual(eligible("songs", songs, analyzed), [
+  assert.equal(eligible("all", songs, analyzed, []), undefined);
+  assert.deepEqual(eligible("songs", songs, analyzed, []), [
     { start: 100, end: 250 },
     { start: 400, end: 500 },
   ]);
   // Unknown stretches between analyses are never talk, nor slivers between songs.
-  assert.deepEqual(eligible("talk", [...songs, { start: 500.5, end: 520 }], analyzed), [
+  assert.deepEqual(eligible("talk", [...songs, { start: 500.5, end: 520 }], analyzed, []), [
     { start: 0, end: 100 },
     { start: 250, end: 300 },
     { start: 350, end: 400 },
     { start: 520, end: 600 },
   ]);
-  assert.deepEqual(eligible("talk", songs, []), []);
-  assert.deepEqual(eligible("songs", [], analyzed), []);
+  // Singing no song names is not talk either.
+  assert.deepEqual(eligible("talk", songs, analyzed, [{ start: 20, end: 60 }]), [
+    { start: 0, end: 20 },
+    { start: 60, end: 100 },
+    { start: 250, end: 300 },
+    { start: 350, end: 400 },
+    { start: 500, end: 600 },
+  ]);
+  assert.deepEqual(eligible("talk", songs, [], []), []);
+  assert.deepEqual(eligible("songs", [], analyzed, []), []);
 });
 
 test("a filter change continues inside a range or moves to the next", () => {
@@ -217,16 +232,20 @@ test("a filter change continues inside a range or moves to the next", () => {
   assert.equal(continueAt(ranges, 600), undefined);
 });
 
-test("playback that runs out of a range goes to the next, but a seek away does not", () => {
+test("playback that runs out of a range goes to the next, however far it moved", () => {
   const ranges = [
     { start: 100, end: 250 },
     { start: 400, end: 500 },
   ];
-  assert.equal(afterRange(ranges, 249.7, 250.1), 400);
-  assert.equal(afterRange(ranges, 499.8, 500), "end");
-  assert.equal(afterRange(ranges, 200, 200.25), undefined);
-  assert.equal(afterRange(ranges, 200, 320), undefined);
-  assert.equal(afterRange(ranges, 300, 300.25), undefined);
+  assert.equal(afterRange(ranges, 249.7, 250.1, false), 400);
+  assert.equal(afterRange(ranges, 499.8, 500, false), "end");
+  assert.equal(afterRange(ranges, 200, 200.25, false), undefined);
+  assert.equal(afterRange(ranges, 300, 300.25, false), undefined);
+  // Across a gap in a broadcast, or a slow report at high speed.
+  assert.equal(afterRange(ranges, 249.8, 320, false), 400);
+  // Just after a seek, only a short move counts, since a long one may be a stale report.
+  assert.equal(afterRange(ranges, 249.7, 250.1, true), 400);
+  assert.equal(afterRange(ranges, 200, 320, true), undefined);
 });
 
 test("lists keep current entries, repeats and what can play", () => {
@@ -242,11 +261,13 @@ test("lists keep current entries, repeats and what can play", () => {
       { video: "v-b", title: "Listed", availability: "available", item: online },
       { video: "v-x", title: null, availability: "unavailable", item: online },
       { video: "v-y", title: null, availability: "available", item: null },
+      // Saved before the publisher made it unavailable.
+      { video: "v-a", title: null, availability: "unavailable", item: saved },
     ],
     removed: [{ video: "v-r", occurrence: 1, item: saved }],
   };
   const found = entries.playlistContext(detail, () => undefined);
-  assert.equal(found.entries.length, 5);
+  assert.equal(found.entries.length, 6);
   assert.deepEqual(
     found.entries.map((one) => one.play),
     [
@@ -255,6 +276,7 @@ test("lists keep current entries, repeats and what can play", () => {
       { item: "b", online: true },
       null,
       null,
+      { item: "a", online: false },
     ],
   );
   assert.equal(found.entries[2].title, "Listed");
@@ -303,16 +325,16 @@ test("a channel's airing or recording stream does not play online", () => {
 test("Watch keeps the context only from a list's click until it leaves", () => {
   const list = () => context([entry("a"), entry("a"), entry("b")]);
   // A direct open has no playlist.
-  playlist.arrive("a");
+  playlist.arrive(watch("a"));
   flush();
   assert.equal(playlist.playlist(), undefined);
   playlist.follow(list, 1);
-  playlist.arrive("a");
+  playlist.arrive(watch("a"));
   flush();
   const opened = playlist.playlist();
   assert.equal(opened?.at, 1);
   // The route arriving at the playing item keeps it.
-  playlist.arrive("a");
+  playlist.arrive(watch("a"));
   flush();
   assert.equal(playlist.playlist(), opened);
   // The occurrence ends, and the route follows the next.
@@ -326,19 +348,26 @@ test("Watch keeps the context only from a list's click until it leaves", () => {
   playlist.skip(opened.turn, "failed");
   flush();
   assert.equal(playlist.playlist(), now);
+  // The same item opened online in place of its saved media drops it.
+  playlist.arrive(watch("b", true));
+  flush();
+  assert.equal(playlist.playlist(), undefined);
+  playlist.follow(list, 2);
+  playlist.arrive(watch("b"));
+  flush();
   // Another item opened directly drops it.
-  playlist.arrive("c");
+  playlist.arrive(watch("c"));
   flush();
   assert.equal(playlist.playlist(), undefined);
   // So does leaving Watch, and a click that never reached Watch is forgotten.
   playlist.follow(list, 0);
-  playlist.arrive("a");
+  playlist.arrive(watch("a"));
   playlist.arrive(undefined);
   flush();
   assert.equal(playlist.playlist(), undefined);
   playlist.follow(list, 2);
   playlist.arrive(undefined);
-  playlist.arrive("b");
+  playlist.arrive(watch("b"));
   flush();
   assert.equal(playlist.playlist(), undefined);
 });
@@ -346,12 +375,12 @@ test("Watch keeps the context only from a list's click until it leaves", () => {
 test("a new context never repeats a turn of one before", () => {
   const list = () => context([entry("a"), entry("b")]);
   playlist.follow(list, 0);
-  playlist.arrive("a");
+  playlist.arrive(watch("a"));
   flush();
   const first = playlist.playlist().turn;
   playlist.arrive(undefined);
   playlist.follow(list, 0);
-  playlist.arrive("a");
+  playlist.arrive(watch("a"));
   flush();
   assert.ok(playlist.playlist().turn > first);
   playlist.arrive(undefined);
@@ -374,7 +403,7 @@ test("song mode keeps its own queue while Watch plays a list", () => {
   flush();
   const queued = listen.queue();
   playlist.follow(() => context([entry("a"), entry("b")]), 0);
-  playlist.arrive("a");
+  playlist.arrive(watch("a"));
   playlist.setFilter("songs");
   playlist.cycleRepeat();
   playlist.toggleShuffle();

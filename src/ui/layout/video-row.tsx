@@ -5,6 +5,7 @@ import { ContextMenu, Menu } from "../components/menu";
 import type { Status } from "../components/status";
 import { Thumbnail } from "../components/thumbnail";
 import styles from "./video-row.module.css";
+import { followsHere } from "./link";
 
 /** One `li` of a playlist, or of a queue next to the player with `compact`. */
 export function VideoRow(props: {
@@ -64,7 +65,13 @@ export function VideoRow(props: {
                 }
               >
                 {(href) => (
-                  <a href={href()} draggable="false" onClick={() => props.onFollow?.()}>
+                  <a
+                    href={href()}
+                    draggable="false"
+                    onClick={(event) => {
+                      if (followsHere(event)) props.onFollow?.();
+                    }}
+                  >
                     {props.title}
                   </a>
                 )}

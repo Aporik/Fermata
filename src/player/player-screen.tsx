@@ -44,14 +44,13 @@ import {
   skip,
   stuck,
   type Filter,
-  type Range,
 } from "./playlist/playlist";
 import { PlaylistTab } from "./playlist/playlist-tab";
 import { chatMap } from "./program";
 import { createSetlists } from "./setlists/setlists";
 import { ITEM_CLOCK, remoteClock, sameClock, type Clock } from "./setlists/source";
 import type { PlayerSource } from "./source";
-import { boundedRanges } from "./timeline/timeline";
+import { boundedRanges, type Range } from "./timeline/timeline";
 import { createTalk } from "./timeline/talk";
 import { TimelineTab } from "./timeline/timeline-tab";
 import { tracksOf } from "./tracks";
@@ -86,7 +85,13 @@ export function PlayerScreen(props: {
   source: PlayerSource;
   organizer: Organizer;
 }) {
-  const playable = createMemo(() => props.source.playable(props.item));
+  const playable = createMemo(() =>
+    props.source.playable(props.item).catch((error: unknown) => {
+      // A queued occurrence the Archive no longer plays moves on, as a failed start does.
+      if (props.queued !== undefined) skipFailed();
+      throw error;
+    }),
+  );
   /** Online where the item has no media or the route asks for it. */
   const playback = createMemo(() =>
     playbackOf({
@@ -143,9 +148,7 @@ export function PlayerScreen(props: {
   }
   /** Where the page's own playback starts again after a version played alone. */
   const [back, setBack] = createSignal<number>();
-  const [controls, setControls] = createSignal<PlayerControls>();
-  /** The same, for playback events, which arrive outside any tracking scope. */
-  let playerControls: PlayerControls | undefined;
+  let controls: PlayerControls | undefined;
   const work = createItemWork({
     organizer: props.organizer,
     item: () => props.item,
@@ -156,7 +159,9 @@ export function PlayerScreen(props: {
   let savedAt = Date.now();
   let pending: ReturnType<typeof setTimeout> | undefined;
   /** Where the last report put playback, for reads outside any tracking scope. */
-  let at = 0;
+  let at: number | undefined;
+  /** When a seek last moved playback, after which reports may still come from before it. */
+  let soughtAt = -Infinity;
 
   function save() {
     clearTimeout(pending);
@@ -166,13 +171,14 @@ export function PlayerScreen(props: {
     props.source.savePosition(props.item, reported).catch(() => undefined);
   }
 
-  function moved(seconds: number) {
+  function moved(seconds: number, sought: boolean) {
     // A version played alone counts its own seconds, not the item's.
     if (playingAlone) return;
     const before = at;
     at = seconds;
     setPosition(seconds);
-    keepInRanges(before, seconds);
+    if (sought) soughtAt = performance.now();
+    else if (before !== undefined) keepInRanges(before, seconds);
     // Where the item was left is a place on its own clock.
     if (!playingLocal) return;
     reported = seconds;
@@ -184,7 +190,7 @@ export function PlayerScreen(props: {
   onSettled(() => () => save());
 
   function seek(seconds: number, play?: boolean) {
-    controls()?.seek(seconds, play);
+    controls?.seek(seconds, play);
   }
 
   /** Seeks in the item's clock, returning from a version that plays alone. */
@@ -329,14 +335,27 @@ export function PlayerScreen(props: {
     if (shown === "all") return undefined;
     if (setlists.unreadable()) return [];
     const found = setlists.view();
-    return found && eligible(shown, tracksOf(found.tracks), boundedRanges(found.analyzed));
+    return (
+      found &&
+      eligible(
+        shown,
+        tracksOf(found.tracks),
+        boundedRanges(found.analyzed),
+        boundedRanges(found.sung),
+      )
+    );
   });
   /** Where a queued play starts, once its filter's ranges are known. */
   const [opening, setOpening] = createSignal<{ at: number | undefined }>();
   /** The same, for the effect that sets it. */
   let opened = false;
+  /** Where `open` started playback, until a report says where it is. */
+  let openedAt: number | undefined;
   function open(at: number | undefined) {
     opened = true;
+    openedAt = at;
+    // Where playback left the page for a version alone, which this start replaces.
+    setBack(undefined);
     setOpening({ at });
   }
   /** The ranges playback follows, set once it follows a filter, for playback events. */
@@ -353,7 +372,7 @@ export function PlayerScreen(props: {
 
   /** Leaving the filter's last range moves to the next occurrence, or stops after the last. */
   function moveOn(turn: number) {
-    playerControls?.pause();
+    controls?.pause();
     finish(turn);
   }
 
@@ -374,12 +393,13 @@ export function PlayerScreen(props: {
         // Opens again where it was once a filter finds something to play.
         followed = following = undefined;
         opened = false;
+        openedAt = undefined;
         setOpening(undefined);
         return;
       }
       if (shown === "all") {
         followed = following = shown;
-        if (!opened) open(at > 0 ? at : restart ? 0 : resume);
+        if (!opened) open(at ?? (restart ? 0 : resume));
         return;
       }
       if (!found) return;
@@ -390,16 +410,16 @@ export function PlayerScreen(props: {
       const changed = following !== shown;
       followed = found;
       following = shown;
-      const from = at > 0 ? at : restart ? 0 : (resume ?? 0);
+      const from = at ?? openedAt ?? (restart ? 0 : (resume ?? 0));
       if (!opened) {
         open(continueAt(found, from) ?? found[0].start);
         return;
       }
       // An edit that moves a range leaves playback where it is until it runs out.
       if (!changed) return;
-      const next = continueAt(found, at);
+      const next = continueAt(found, from);
       if (next === undefined) moveOn(turn);
-      else if (next !== at) playerControls?.seek(next, true);
+      else if (next !== from) controls?.seek(next, true);
     },
   );
 
@@ -407,9 +427,9 @@ export function PlayerScreen(props: {
   function keepInRanges(before: number, now: number) {
     const turn = props.queued;
     if (turn === undefined || followed === undefined || followed === "all") return;
-    const next = afterRange(followed, before, now);
+    const next = afterRange(followed, before, now, performance.now() - soughtAt < SETTLE_MS);
     if (next === "end") moveOn(turn);
-    else if (next !== undefined) playerControls?.seek(next, true);
+    else if (next !== undefined) controls?.seek(next, true);
   }
   const clips = () => work.work()?.clips ?? [];
   /** What the page plays now: a version alone, else the item as it plays. */
@@ -532,7 +552,7 @@ export function PlayerScreen(props: {
                       gain={gain()}
                       tracks={tracks()}
                       onEnded={() => {
-                        if (props.queued !== undefined) finish(props.queued);
+                        if (props.queued !== undefined && !playingAlone) finish(props.queued);
                       }}
                       onError={() => {
                         if (props.queued !== undefined && !playingAlone) return skipFailed();
@@ -551,8 +571,7 @@ export function PlayerScreen(props: {
                       onLength={setDuration}
                       onPlaying={setPlaying}
                       onControls={(found) => {
-                        playerControls = found;
-                        setControls(found);
+                        controls = found;
                       }}
                     />
                   </Show>
@@ -804,3 +823,4 @@ function ClipButton(props: { work: ItemWork; version: VersionId | undefined }) {
 
 /** Seconds between saves of where playback is. */
 const SAVE_EVERY_MS = 5_000;
+const SETTLE_MS = 1_000;

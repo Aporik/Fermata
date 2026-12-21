@@ -307,7 +307,7 @@ export function ChannelsApp(props: {
     let disposed = false;
     function navigate() {
       const next = routeFromHash(props.initialChannel);
-      arrive(next.kind === "play" ? next.item : undefined);
+      arrive(next.kind === "play" ? { item: next.item, online: next.online } : undefined);
       setRoute(next);
       setRegistering(false);
       live.reload();

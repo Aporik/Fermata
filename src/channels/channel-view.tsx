@@ -264,14 +264,14 @@ function ChannelItemsGrid(props: {
   return (
     <VideoGrid>
       <For each={props.items} keyed={(item) => item.id}>
-        {(item) => (
+        {(item, index) => (
           <ItemCard
             item={item()}
             downloads={props.downloads}
             live={props.live}
             thumbnailUrl={(item) => props.source.thumbnailUrl(item)}
             onOpen={props.onOpen}
-            onWatch={() => follow(context, props.items.indexOf(item()))}
+            onWatch={() => follow(context, index())}
           />
         )}
       </For>

@@ -1578,6 +1578,8 @@ export type SetlistView_Deserialize = {
 	tracks: Track[],
 	/**  Sorted stretches of the bar that an analysis heard, singing or not. */
 	analyzed: Range[],
+	/**  Sorted stretches of the bar where an analysis heard singing, named or not. */
+	sung: Range[],
 } & View_Deserialize;
 
 /**
@@ -1589,6 +1591,8 @@ export type SetlistView_Serialize = {
 	tracks: Track[],
 	/**  Sorted stretches of the bar that an analysis heard, singing or not. */
 	analyzed: Range[],
+	/**  Sorted stretches of the bar where an analysis heard singing, named or not. */
+	sung: Range[],
 } & View_Serialize;
 
 /**  A file that belongs to a media file because it shares the media file's stem. */

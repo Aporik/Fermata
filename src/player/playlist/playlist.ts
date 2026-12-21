@@ -1,5 +1,6 @@
 import { createSignal } from "solid-js";
 import type { ItemId } from "../../desktop/bindings";
+import { without, type Range } from "../timeline/timeline";
 
 /** What plays of each item: all of it, its songs, or the talk analysis heard between them. */
 export type Filter = "all" | "songs" | "talk";
@@ -9,6 +10,14 @@ type Repeat = "off" | "list" | "one";
 export interface Play {
   item: ItemId;
   online: boolean;
+}
+
+export function playHref(play: Play): string {
+  return `#play/${play.item}${play.online ? "/online" : ""}`;
+}
+
+function samePlay(a: Play | null | undefined, b: Play) {
+  return a?.item === b.item && a.online === b.online;
 }
 
 /** One occurrence in the list Watch was opened from. */
@@ -133,8 +142,8 @@ export function skipped(state: Playlist, turn: number, why: "failed" | "empty"):
   if (turn !== state.turn || index === undefined) return state;
   const marked =
     why === "failed"
-      ? { ...state, failed: [...state.failed, index] }
-      : { ...state, empty: [...state.empty, index] };
+      ? { ...state, failed: [...state.failed.filter((one) => one !== index), index] }
+      : { ...state, empty: [...state.empty.filter((one) => one !== index), index] };
   const at = following(marked, marked.repeat !== "off");
   return at === undefined ? marked : playAt(marked, at);
 }
@@ -165,17 +174,11 @@ export function shuffled(state: Playlist, random = Math.random): Playlist {
   return { ...state, order: [playing, ...rest], at: 0, shuffled: true };
 }
 
-/** A stretch of an item's clock, start inclusive and end exclusive. */
-export interface Range {
-  start: number;
-  end: number;
-}
-
 /** Talk shorter than this between songs is not worth a seek. */
 const SHORTEST_TALK = 1;
 /** A range ends at the first report this close to its end, which reports may not reach. */
 const END_SLACK = 0.05;
-/** Reports during playback move at most this far, so a longer move past an end is a seek. */
+/** Reports during playback move at most this far, so a longer move just after a seek is stale. */
 const CARRY = 2;
 
 /** Sorted, with ranges that overlap or touch joined. */
@@ -191,30 +194,19 @@ function joined(ranges: Range[]): Range[] {
   return out;
 }
 
-/** The parts of `ranges` outside every range of `cut`, both joined. */
-function without(ranges: Range[], cut: Range[]): Range[] {
-  return ranges.flatMap((range) => {
-    const parts: Range[] = [];
-    let from = range.start;
-    for (const piece of cut) {
-      if (piece.end <= from || piece.start >= range.end) continue;
-      if (piece.start > from) parts.push({ start: from, end: piece.start });
-      from = Math.max(from, piece.end);
-    }
-    if (from < range.end) parts.push({ start: from, end: range.end });
-    return parts;
-  });
-}
-
 /**
  * What `filter` plays of an item, sorted and apart: its songs, or what analysis heard outside
- * them, never unknown stretches. `undefined` plays the item whole.
+ * them and outside any singing it heard, never unknown stretches. `undefined` plays it whole.
  */
-export function eligible(filter: Filter, songs: Range[], analyzed: Range[]): Range[] | undefined {
+export function eligible(
+  filter: Filter,
+  songs: Range[],
+  analyzed: Range[],
+  sung: Range[],
+): Range[] | undefined {
   if (filter === "all") return undefined;
-  const singing = joined(songs);
-  if (filter === "songs") return singing;
-  return without(joined(analyzed), singing).filter(
+  if (filter === "songs") return joined(songs);
+  return without(joined(analyzed), joined([...songs, ...sung])).filter(
     (range) => range.end - range.start >= SHORTEST_TALK,
   );
 }
@@ -230,15 +222,17 @@ export function continueAt(ranges: Range[], seconds: number): number | undefined
 
 /**
  * Where playback that moved from `before` to `now` goes when it just ran out of a range: the next
- * range's start, or `end` after the last. `undefined` where it did not run out, as after a seek.
+ * range's start, or `end` after the last. `undefined` where it did not run out. Right after a
+ * seek, a report may still come from before it, so only a short move counts.
  */
 export function afterRange(
   ranges: Range[],
   before: number,
   now: number,
+  settling: boolean,
 ): number | "end" | undefined {
   const left = ranges.find((range) => range.start <= before && before < range.end - END_SLACK);
-  if (!left || now < left.end - END_SLACK || now > left.end + CARRY) return undefined;
+  if (!left || now < left.end - END_SLACK || (settling && now > left.end + CARRY)) return undefined;
   return ranges.find((range) => range.start >= left.end)?.start ?? "end";
 }
 
@@ -265,7 +259,7 @@ function update(next: Playlist) {
   commit(next);
   const after = playingEntry(next);
   if (!after || next.turn === before) return;
-  const hash = `#play/${after.play.item}${after.play.online ? "/online" : ""}`;
+  const hash = playHref(after.play);
   // In place of the occurrence before, so Back leaves Watch.
   if (location.hash !== hash) location.replace(hash);
 }
@@ -276,18 +270,18 @@ export function follow(context: () => Context, index: number) {
 }
 
 /**
- * The route moved to Watch on `item`, or elsewhere with `undefined`. A list's click starts its
- * context. Watch on the item the context plays keeps it. Anything else drops it.
+ * The route moved to Watch playing `play`, or elsewhere with `undefined`. A list's click starts
+ * its context. Watch playing the occurrence the context plays keeps it. Anything else drops it.
  */
-export function arrive(item: ItemId | undefined) {
+export function arrive(play: Play | undefined) {
   const opening = asked;
   asked = undefined;
-  if (item !== undefined && opening) {
+  if (play && opening) {
     const context = opening.context();
-    if (context.entries[opening.index]?.play?.item === item)
+    if (samePlay(context.entries[opening.index]?.play, play))
       return commit(begin(context, opening.index, lastTurn + 1));
   }
-  if (item !== undefined && current && playingEntry(current)?.play.item === item) return;
+  if (play && current && samePlay(playingEntry(current)?.play, play)) return;
   commit(undefined);
 }
 

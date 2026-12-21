@@ -4,6 +4,7 @@ import { IconButton } from "../components/button";
 import { ContextMenu, Menu } from "../components/menu";
 import { Thumbnail } from "../components/thumbnail";
 import styles from "./result-row.module.css";
+import { followsHere } from "./link";
 
 /** One `li` of search results. The children say where the video comes from and why it matches. */
 export function ResultRow(
@@ -42,7 +43,9 @@ export function ResultRow(
                       class={styles.target}
                       href={href()}
                       draggable="false"
-                      onClick={() => props.onFollow?.()}
+                      onClick={(event) => {
+                        if (followsHere(event)) props.onFollow?.();
+                      }}
                     >
                       {props.title}
                     </a>

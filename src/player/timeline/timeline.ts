@@ -277,7 +277,7 @@ function ranges(rows: Row[], bounds: number[]): Row[][] {
 }
 
 /** The parts of `ranges` outside every range of `cut`. */
-function without(ranges: Range[], cut: Range[]): Range[] {
+export function without(ranges: Range[], cut: Range[]): Range[] {
   let left = ranges.map((range) => ({ ...range }));
   for (const piece of cut) {
     left = left.flatMap((range) =>

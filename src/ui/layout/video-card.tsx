@@ -5,6 +5,7 @@ import { Icon } from "../components/icon";
 import { ContextMenu, Menu } from "../components/menu";
 import { Thumbnail } from "../components/thumbnail";
 import styles from "./video-card.module.css";
+import { followsHere } from "./link";
 
 /** One cell of a `VideoGrid`. */
 export function VideoCard(
@@ -81,7 +82,9 @@ export function VideoCard(
                       class={styles.target}
                       href={href()}
                       draggable="false"
-                      onClick={() => props.onFollow?.()}
+                      onClick={(event) => {
+                        if (followsHere(event)) props.onFollow?.();
+                      }}
                     >
                       {props.title}
                     </a>
