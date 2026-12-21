@@ -7,7 +7,7 @@ use serde_json::json;
 
 use super::*;
 
-fn say(id: &str, ms: i64) -> String {
+pub(super) fn say(id: &str, ms: i64) -> String {
     json!({ "replayChatItemAction": {
         "actions": [{ "addChatItemAction": { "item": { "liveChatTextMessageRenderer": {
             "id": id,
@@ -19,7 +19,7 @@ fn say(id: &str, ms: i64) -> String {
     .to_string()
 }
 
-fn chat(file: &str, source: Option<(ChatMode, ChatView)>) -> Attachment {
+pub(super) fn chat(file: &str, source: Option<(ChatMode, ChatView)>) -> Attachment {
     Attachment {
         file: file.into(),
         kind: AttachmentKind::LiveChat,
@@ -35,7 +35,7 @@ fn chat(file: &str, source: Option<(ChatMode, ChatView)>) -> Attachment {
 /// A Library over a disposable Archive with a recorded live item that starts 60 seconds into
 /// the broadcast and has `chats`, each written with its lines. The folder comes first, so a
 /// destructuring `let` drops it last, after the Library closes its files.
-fn library(
+pub(super) fn library(
     chats: Vec<(Attachment, Vec<String>)>,
 ) -> (tempfile::TempDir, Library, ItemId, VersionId) {
     let dir = tempfile::tempdir().unwrap();

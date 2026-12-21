@@ -1,6 +1,7 @@
 //! Chat beside the player. An item's chat file is indexed once in Rust, and the page asks for
 //! windows of it, so a 12-hour chat never crosses into the page whole.
 
+pub mod live;
 #[cfg(test)]
 mod tests;
 
@@ -201,8 +202,8 @@ fn keep(kept: &Arc<Kept>) {
     indexes.truncate(KEPT);
 }
 
-/// Indexes the chat file at `path` if it is a regular file that resolves inside `root`.
-fn open(root: &Path, path: &Path) -> Result<ChatIndex, String> {
+/// Refuses `path` unless it is a regular file that resolves inside `root`.
+fn chat_file(root: &Path, path: &Path) -> Result<(), String> {
     let regular = path
         .symlink_metadata()
         .is_ok_and(|metadata| metadata.file_type().is_file());
@@ -210,6 +211,12 @@ fn open(root: &Path, path: &Path) -> Result<ChatIndex, String> {
     if !regular || !inside {
         return Err(format!("{} is not a chat file", path.display()));
     }
+    Ok(())
+}
+
+/// Indexes the chat file at `path` if it is a regular file that resolves inside `root`.
+fn open(root: &Path, path: &Path) -> Result<ChatIndex, String> {
+    chat_file(root, path)?;
     let index = ChatIndex::open(path).map_err(|error| format!("{}: {error}", path.display()))?;
     if index.is_empty() {
         return Err(format!("{} holds no messages", path.display()));
@@ -217,21 +224,27 @@ fn open(root: &Path, path: &Path) -> Result<ChatIndex, String> {
     Ok(index)
 }
 
-/// The item's chat files, the one to show first: the newest full replay, then chat from yt-dlp
-/// or an import, which covers the whole broadcast, then chat collected while it ran.
-fn chat_files(archive: &Archive, item: ItemId) -> Result<Vec<PathBuf>, String> {
+/// The item's folder and the chat its record lists.
+fn item_chats(archive: &Archive, item: ItemId) -> Result<(PathBuf, Vec<&Attachment>), String> {
     let entry = archive
         .catalog()
         .items
         .get(&item)
         .ok_or("the item is not in the Archive")?;
     let folder = archive.root().join(&entry.folder);
-    let mut chats: Vec<&Attachment> = entry
+    let chats = entry
         .record
         .attachments()
         .iter()
         .filter(|attachment| attachment.kind == AttachmentKind::LiveChat)
         .collect();
+    Ok((folder, chats))
+}
+
+/// The item's chat files, the one to show first: the newest full replay, then chat from yt-dlp
+/// or an import, which covers the whole broadcast, then chat collected while it ran.
+fn chat_files(archive: &Archive, item: ItemId) -> Result<Vec<PathBuf>, String> {
+    let (folder, mut chats) = item_chats(archive, item)?;
     // Later files of one rank first, as `live_chat-2.json` is saved after `live_chat.json`.
     chats.reverse();
     chats.sort_by_key(|attachment| match &attachment.chat {

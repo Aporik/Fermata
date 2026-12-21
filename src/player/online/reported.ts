@@ -1,5 +1,7 @@
 import { since } from "../engine";
 
+/** Farther ahead than any broadcast runs. YouTube takes a seek there to the live edge. */
+export const LIVE_EDGE = 1e9;
 /** Reports sent before a seek can arrive this long after it. */
 export const SETTLE_MS = 1_000;
 /** A report this close to where a seek should be by now was made after it. */

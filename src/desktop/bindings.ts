@@ -58,6 +58,28 @@ export const commands = {
 	itemChatWindow: (item: ItemId, at: number, before: number, after: number) => __TAURI_INVOKE<ChatWindow>("item_chat_window", { item, at, before, after }),
 	/**  Lines `from` up to but not including `to`, at most [`MOST_LINES`] of them. */
 	itemChatLines: (item: ItemId, from: number, to: number) => __TAURI_INVOKE<ChatWindow>("item_chat_lines", { item, from, to }),
+	/**
+	 *  The newest `lines` lines of chat that the item's recording collected, or those that end at
+	 *  `before`. `None` until the first chat arrives.
+	 */
+	liveChatLast: (item: ItemId, before: number | null, lines: number) => __TAURI_INVOKE<{
+	/**  Where older chat ends, 0 when nothing is older. */
+	from: ChatPlace,
+	/**  Where the next read continues. */
+	to: ChatPlace,
+	messages: ChatMessage[],
+} | null>("live_chat_last", { item, before, lines }),
+	/**
+	 *  The chat collected since `from`, where an earlier page ended. A page that starts elsewhere
+	 *  replaces what was read before, since the file is another one.
+	 */
+	liveChatAfter: (item: ItemId, from: ChatPlace, lines: number) => __TAURI_INVOKE<{
+	/**  Where older chat ends, 0 when nothing is older. */
+	from: ChatPlace,
+	/**  Where the next read continues. */
+	to: ChatPlace,
+	messages: ChatMessage[],
+} | null>("live_chat_after", { item, from, lines }),
 	/**  Searches the Workspace. */
 	searchLibrary: (query: LibraryQuery) => __TAURI_INVOKE<LibraryResults>("search_library", { query }),
 	/**  Segments of each item's shown transcript that hold every word of `text`. */
@@ -361,8 +383,9 @@ export const commands = {
 	/**  Makes Fermata act as the channel with `page_id`, or the account's own channel for `None`. */
 	chooseYoutubeChannel: (pageId: string | null) => __TAURI_INVOKE<null>("choose_youtube_channel", { pageId }),
 	/**
-	 *  Plays `video` from `start` in the signed-in window, opening it when needed, and sends what
-	 *  its player does to `events` until another open or the window closes.
+	 *  Plays `video` from `start`, or a stream that airs from its live edge, in the signed-in window,
+	 *  opening it when needed, and sends what its player does to `events` until another open or the
+	 *  window closes.
 	 */
 	openYoutubePlayer: (video: string, start: number | null, title: string, events: Channel<PlayerEvent>) => __TAURI_INVOKE<null>("open_youtube_player", { video, start, title, events }),
 	/**  Works the signed-in window's player. Does nothing without the window. */
@@ -685,7 +708,10 @@ export type ChatKind = { kind: "text" } |
 
 /**  One chat message as the player shows it. */
 export type ChatMessage = {
-	/**  The line's place in the index. Messages of one line share it. */
+	/**
+	 *  The line's place in the index, or its first byte while the chat is still collected.
+	 *  Messages of one line share it.
+	 */
 	line: number,
 	id: string,
 	/**  Milliseconds on the broadcast clock. */
@@ -705,6 +731,9 @@ export type ChatOpened = {
 	 */
 	map: ClockSpan[],
 };
+
+/**  A byte in the chat file. */
+export type ChatPlace = number;
 
 export type ChatRun = 
 /**  Text, with standard emoji as their characters. */
@@ -1195,6 +1224,15 @@ export type LibraryResults = {
 
 /**  Where a link of a post leads. Opening it builds the YouTube address. */
 export type LinkDto = { kind: "video"; video: string } | { kind: "channel"; channel: string } | { kind: "hashtag"; hashtag: string } | { kind: "playlist"; playlist: string } | { kind: "post"; post: string } | { kind: "site"; url: string };
+
+/**  Chat in the order it arrived. */
+export type LiveChatPage = {
+	/**  Where older chat ends, 0 when nothing is older. */
+	from: ChatPlace,
+	/**  Where the next read continues. */
+	to: ChatPlace,
+	messages: ChatMessage[],
+};
 
 export type LiveVerdict = "live" | "upcoming" | "ended" | "post_live" | "private" | "deleted" | "sign_in" | "limited" | "network" | "unreadable";
 

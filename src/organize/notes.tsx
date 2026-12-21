@@ -10,8 +10,8 @@ import { TimedText } from "./timed-text";
 /** One plain text per item. Its times seek while nobody is writing. */
 export function Notes(props: {
   text: string;
-  /** Where playback is, in the item's clock. */
-  position: number;
+  /** Where playback is, in the item's clock, or `undefined` while its times lead nowhere. */
+  position: number | undefined;
   onChange: (text: string) => void;
   /** Writing paused, so what was written can be saved now. */
   onDone: () => void;
@@ -31,8 +31,10 @@ export function Notes(props: {
 
   /** Goes where the caret is, apart from a word before it, or on a line of its own at the end. */
   function insertTime() {
+    const position = props.position;
+    if (position === undefined) return;
     props.onReveal();
-    const time = `${formatClock(props.position)} `;
+    const time = `${formatClock(position)} `;
     const at = writing() ? (input?.selectionStart ?? props.text.length) : props.text.length;
     const before = props.text.slice(0, at);
     const gap = !before || /\s$/.test(before) ? "" : writing() ? " " : "\n";
@@ -73,7 +75,11 @@ export function Notes(props: {
             <For each={props.text.split("\n")}>
               {(line) => (
                 <p>
-                  <TimedText text={line} onSeek={props.onSeek} />
+                  <TimedText
+                    text={line}
+                    disabled={props.position === undefined}
+                    onSeek={props.onSeek}
+                  />
                 </p>
               )}
             </For>
@@ -113,11 +119,12 @@ export function Notes(props: {
               variant="glass"
               icon="waiting"
               aria-label="재생 위치 넣기"
+              disabled={props.position === undefined}
               // Keeps the caret where the time should go.
               onMouseDown={(event) => event.preventDefault()}
               onClick={insertTime}
             >
-              {formatClock(props.position)}
+              {formatClock(props.position ?? 0)}
             </Button>
           )}
         />

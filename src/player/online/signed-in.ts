@@ -1,6 +1,6 @@
 import type { PlayerEvent } from "../../desktop/bindings";
 import type { Engine, EngineEvents } from "../engine";
-import { Reported } from "./reported";
+import { LIVE_EDGE, Reported } from "./reported";
 import type { OnlineSource } from "./source";
 
 /** A window silent this long, since it opened or since its last reading, failed. */
@@ -27,6 +27,7 @@ export class SignedIn implements Engine {
   readonly #title: string;
   readonly #events: EngineEvents;
   readonly #clock: Reported;
+  readonly #live: boolean;
   #open = false;
   #disposed = false;
   /** What the person asked for. */
@@ -38,18 +39,20 @@ export class SignedIn implements Engine {
   #deadline: ReturnType<typeof setTimeout> | undefined;
   #tick: ReturnType<typeof setInterval> | undefined;
 
+  /** Starts at `start`, or a broadcast at its live edge without one. */
   constructor(
     source: OnlineSource,
     video: string,
     title: string,
-    start: number,
+    start: number | undefined,
     events: EngineEvents,
   ) {
     this.#source = source;
     this.#video = video;
     this.#title = title;
     this.#events = events;
-    this.#clock = new Reported(start, COAST);
+    this.#live = start === undefined;
+    this.#clock = new Reported(start ?? 0, COAST);
     events.onPlaying(true);
     this.#start();
   }
@@ -60,6 +63,8 @@ export class SignedIn implements Engine {
 
   play() {
     this.#ended = false;
+    // A paused broadcast goes on from where it stopped, behind the chat.
+    if (this.#live && !this.#playing) this.#control({ kind: "seek", seconds: LIVE_EDGE });
     this.#want(true);
     if (this.#open) this.#control({ kind: "play" });
     else this.#start();
@@ -104,7 +109,9 @@ export class SignedIn implements Engine {
     this.#open = false;
     this.#expect();
     this.#source
-      .open(this.#video, this.position, this.#title, (event) => this.#receive(event))
+      .open(this.#video, this.#live ? null : this.position, this.#title, (event) =>
+        this.#receive(event),
+      )
       .catch(() => this.#fail());
   }
 
@@ -169,7 +176,7 @@ export class SignedIn implements Engine {
       // A window that did not start on its own may start when told.
       if (this.#playing !== event.playing)
         this.#control({ kind: this.#playing ? "play" : "pause" });
-      if (Math.abs(seconds - this.position) > 1)
+      if (!this.#live && Math.abs(seconds - this.position) > 1)
         this.#control({ kind: "seek", seconds: this.#clock.seek(this.position) });
       else this.#clock.report(seconds);
       clearInterval(this.#tick);

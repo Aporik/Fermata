@@ -1,34 +1,28 @@
-import { createEffect, createMemo, createSignal, flush, For, Repeat, Show } from "solid-js";
+import { createEffect, createMemo, createSignal } from "solid-js";
 import type {
-  ChatBadge,
   ChatMessage,
   ChatOpened,
-  ChatRun,
   ChatWindow,
   ClockSpan,
   ItemId,
   VersionId,
 } from "../../desktop/bindings";
-import { Button } from "../../ui/components/button";
-import { Icon } from "../../ui/components/icon";
-import { SidePanelTab } from "../../ui/layout/side-panel";
+import { ChatView } from "./chat-view";
 import { broadcastMs, countUntil } from "./clock";
+import { createFollow, type Reading } from "./follow";
 import type { ChatSource } from "./source";
-import styles from "./chat.module.css";
 
 /** Lines read before the position on a jump, and after the last read line on each read. */
-const BEFORE = 150;
-const AHEAD = 300;
+export const BEFORE = 150;
+export const AHEAD = 300;
 /** Messages kept above the position while chat follows playback. */
-const KEEP = 300;
+export const KEEP = 300;
 /** Most messages held while the person reads back, so the page never grows without end. */
-const MOST_HELD = 3_000;
+export const MOST_HELD = 3_000;
 /** Reads on once the read lines end this close after the position. */
 const SOON_MS = 20_000;
 /** A step forward in the file larger than this, or back more than a second, is a seek. */
 const SEEK_SECONDS = 5;
-/** Reads older lines once the person scrolls this close to the top. */
-const TOP_PX = 400;
 /** Waits this long after a failed read before reading on. */
 const RETRY_MS = 5_000;
 
@@ -53,11 +47,14 @@ export function createChat(
   of: () => { item: ItemId; version: VersionId | null; source: ChatSource },
 ) {
   const [chat, setChat] = createSignal<ChatOpened | null>(null);
+  /** The version whose chat `take` already showed. */
+  let taken: VersionId | undefined;
   createEffect(of, ({ item, version, source }) => {
     if (version === null) {
       setChat(null);
       return;
     }
+    if (version === taken) return;
     let current = true;
     source.open(item, version).then(
       (found) => {
@@ -71,7 +68,23 @@ export function createChat(
       current = false;
     };
   });
-  return { chat, close: () => setChat(null) };
+  return {
+    chat,
+    close: () => setChat(null),
+    /** Shows a chat of `version` already opened, so its tab never leaves in between. */
+    take(opened: ChatOpened, version: VersionId) {
+      taken = version;
+      setChat(opened);
+    },
+  };
+}
+
+/** What a chat shows at once in place of one that was followed while it was recorded. */
+export interface ChatStart {
+  /** Lines around where the person was. */
+  window: ChatWindow;
+  /** Where they were reading back. */
+  reading?: Reading;
 }
 
 /** Follows playback, jumps on a seek, and stops following while the person scrolls back. */
@@ -82,18 +95,18 @@ export function ChatTab(props: {
   map: ClockSpan[];
   position: number;
   source: ChatSource;
+  start?: ChatStart;
   /** The chat turned out to hold nothing it can show. */
   onEmpty: () => void;
 }) {
   const now = createMemo(() => broadcastMs(props.map, props.position));
-  const [messages, setMessages] = createSignal<ChatMessage[]>([]);
-  const [ready, setReady] = createSignal(false);
-  const [following, setFollowing] = createSignal(true);
-  // The same, for the reads and writes outside rendering.
-  let follows = true;
+  const [messages, setMessages] = createSignal(
+    (): ChatMessage[] => props.start?.window.messages ?? [],
+  );
+  const [ready, setReady] = createSignal(() => props.start !== undefined);
   const shownCount = createMemo(() => countUntil(messages(), now()));
   const shown = createMemo(() => messages().slice(0, shownCount()));
-  let scroller: HTMLElement | undefined;
+  const follow = createFollow({ onTop: () => older(props.item) });
   let held: Held | undefined;
   let heldItem: ItemId | undefined;
   // Each jump starts a generation, and answers to an older one are dropped.
@@ -101,11 +114,6 @@ export function ChatTab(props: {
   let busy = false;
   let retryAt = 0;
   let previous: number | undefined;
-
-  function follow(value: boolean) {
-    follows = value;
-    setFollowing(value);
-  }
 
   function hold(next: Held) {
     held = next;
@@ -132,7 +140,7 @@ export function ChatTab(props: {
         }
         hold(answer);
         setReady(true);
-        follow(true);
+        follow.set(true);
       },
       () => fail(ask),
     );
@@ -180,17 +188,15 @@ export function ChatTab(props: {
           jump(item, now());
           return;
         }
-        const height = scroller?.scrollHeight ?? 0;
-        hold({
-          ...current,
-          total: answer.total,
-          from: answer.from,
-          first: answer.first ?? current.first,
-          messages: [...answer.messages, ...current.messages],
-        });
-        // Keeps what the person reads in place as older messages come in above it.
-        flush();
-        if (scroller) scroller.scrollTop += scroller.scrollHeight - height;
+        follow.keep(() =>
+          hold({
+            ...current,
+            total: answer.total,
+            from: answer.from,
+            first: answer.first ?? current.first,
+            messages: [...answer.messages, ...current.messages],
+          }),
+        );
       },
       () => fail(ask),
     );
@@ -199,27 +205,31 @@ export function ChatTab(props: {
   /** While following, drops all but the last `KEEP` messages before the position. */
   function trimmed(next: Held): Held {
     const cut = countUntil(next.messages, now()) - KEEP;
-    if (!follows || cut <= 0) return next;
+    if (!follow.follows() || cut <= 0) return next;
     const line = next.messages[cut].line;
     const messages = next.messages.filter((message) => message.line >= line);
     return { ...next, from: line, first: messages[0].at, messages };
   }
 
   /** `seconds` is the position that a seek moves, so a seek shows even across a cut. */
-  function tick(item: ItemId, at: number, seconds: number) {
+  function tick(item: ItemId, at: number, seconds: number, start: ChatStart | undefined) {
     if (item !== heldItem) {
+      const first = heldItem === undefined ? start : undefined;
       heldItem = item;
       generation++;
-      held = undefined;
+      held = first?.window;
       busy = false;
       previous = undefined;
-      setMessages([]);
-      setReady(false);
+      if (first?.reading) follow.hold(first.reading);
+      else if (!first) {
+        setMessages([]);
+        setReady(false);
+      }
     }
     const seeked =
       previous !== undefined && (seconds < previous - 1 || seconds > previous + SEEK_SECONDS);
     previous = seconds;
-    if (seeked) follow(true);
+    if (seeked) follow.set(true);
     const current = held;
     if (!current) {
       if (!busy || seeked) jump(item, at);
@@ -228,17 +238,17 @@ export function ChatTab(props: {
     const outside =
       (current.from > 0 && at < (current.first ?? at)) ||
       (current.to < current.total && at > (current.last ?? at));
-    if (outside && (seeked || (follows && !busy && Date.now() >= retryAt))) {
+    if (outside && (seeked || (follow.follows() && !busy && Date.now() >= retryAt))) {
       jump(item, at);
       return;
     }
     if (busy || Date.now() < retryAt || current.to >= current.total) return;
-    if (!follows && current.messages.length >= MOST_HELD) return;
+    if (!follow.follows() && current.messages.length >= MOST_HELD) return;
     if ((current.last ?? at) - at < SOON_MS) extend(item, current);
   }
 
   function showLatest() {
-    follow(true);
+    follow.set(true);
     const current = held;
     if (current && current.to < current.total && now() > (current.last ?? now())) {
       jump(props.item, now());
@@ -247,120 +257,19 @@ export function ChatTab(props: {
     }
   }
 
-  function look() {
-    if (!scroller) return;
-    const atEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 24;
-    if (atEnd !== follows) follow(atEnd);
-    if (!atEnd && scroller.scrollTop < TOP_PX) older(props.item);
-  }
-
   createEffect(
-    () => ({ item: props.item, at: now(), seconds: props.position }),
-    ({ item, at, seconds }) => tick(item, at, seconds),
-  );
-  createEffect(
-    () => ({ on: following(), list: shown() }),
-    ({ on }) => {
-      if (on && scroller) scroller.scrollTop = scroller.scrollHeight;
-    },
+    () => ({ item: props.item, at: now(), seconds: props.position, start: props.start }),
+    ({ item, at, seconds, start }) => tick(item, at, seconds, start),
   );
 
   return (
-    <SidePanelTab
+    <ChatView
       value={props.value}
-      keepMounted
-      ref={(element) => (scroller = element)}
-      onScroll={look}
-    >
-      <Show
-        when={ready()}
-        fallback={
-          <div class={styles.skeletons} role="status" aria-label="채팅 불러오는 중">
-            <Repeat count={8}>{() => <span />}</Repeat>
-          </div>
-        }
-      >
-        <ul class={styles.chat}>
-          <For each={shown()} keyed={(message) => `${message.line}/${message.id}`}>
-            {(message) => <Message message={message()} />}
-          </For>
-        </ul>
-      </Show>
-      <Show when={!following()}>
-        <div class={styles.back}>
-          <Button variant="glass" size="sm" icon="arrowDown" onClick={showLatest}>
-            현재 재생 위치로
-          </Button>
-        </div>
-      </Show>
-    </SidePanelTab>
-  );
-}
-
-function Message(props: { message: ChatMessage }) {
-  const kind = () => props.message.kind;
-  return (
-    <Show
-      when={kind().kind !== "text"}
-      fallback={
-        <li>
-          <Author name={props.message.author} badge={props.message.badge} />
-          <Runs runs={props.message.runs} />
-        </li>
-      }
-    >
-      <li class={styles.card} data-kind={kind().kind}>
-        <p class={styles.headline}>
-          {props.message.author}
-          <Show when={amount(kind())}>{(paid) => <span>{paid()}</span>}</Show>
-        </p>
-        <Show when={headline(kind())}>{(text) => <p class={styles.note}>{text()}</p>}</Show>
-        <Show when={props.message.runs.length > 0}>
-          <p>
-            <Runs runs={props.message.runs} />
-          </p>
-        </Show>
-      </li>
-    </Show>
-  );
-}
-
-function amount(kind: ChatMessage["kind"]) {
-  return kind.kind === "paid" ? kind.amount : undefined;
-}
-
-function headline(kind: ChatMessage["kind"]) {
-  return kind.kind === "membership" ? kind.headline : undefined;
-}
-
-function Author(props: { name: string; badge: ChatBadge | null }) {
-  return (
-    <span
-      class={styles.author}
-      data-role={props.badge ?? undefined}
-      data-tone={
-        props.badge === "moderator" ? "info" : props.badge === "member" ? "success" : undefined
-      }
-    >
-      {props.name}
-      <Show when={props.badge === "moderator"}>
-        <span role="img" aria-label="관리자">
-          <Icon name="moderator" size={13} />
-        </span>
-      </Show>
-      <Show when={props.badge === "member"}>
-        <span role="img" aria-label="회원">
-          <Icon name="members" size={13} />
-        </span>
-      </Show>
-    </span>
-  );
-}
-
-function Runs(props: { runs: ChatRun[] }) {
-  return (
-    <For each={props.runs}>
-      {(run) => (run.kind === "text" ? run.text : <span class={styles.emoji}>{run.name}</span>)}
-    </For>
+      follow={follow}
+      ready={ready()}
+      messages={shown()}
+      latest="현재 재생 위치로"
+      onLatest={showLatest}
+    />
   );
 }

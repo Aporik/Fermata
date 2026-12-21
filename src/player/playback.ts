@@ -18,23 +18,25 @@ export type Playback =
 
 /**
  * Where an item plays: from its saved media, else online. `online` asks for the online video even
- * where the item has media. `undefined` when the item has neither.
+ * where the item has media, and `live` for the broadcast itself, while it airs. `undefined` when
+ * the item has neither.
  */
 export function playbackOf(options: {
   item: ItemId;
   playable: Playable;
   source: PlayerSource;
   online: boolean;
+  live?: boolean;
 }): Playback | undefined {
   const { item, playable, source } = options;
   const video = playable.youtube;
   const version = playable.version;
-  if (video !== null && (version === null || options.online))
+  if (video !== null && (version === null || options.online || options.live))
     return {
       on: "remote",
       media: {
         kind: "online",
-        online: { video, title: playable.title, source: source.online },
+        online: { video, title: playable.title, source: source.online, live: options.live },
       },
     };
   if (version === null) return undefined;

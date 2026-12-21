@@ -46,12 +46,12 @@ export class Deck implements Engine {
     this.#events = events;
   }
 
-  /** Starts `pieces` playing at `start` on the bar, or from the first. */
-  load(pieces: Piece[], start?: number) {
+  /** Starts `pieces` at `start` on the bar, or from the first, playing unless `paused`. */
+  load(pieces: Piece[], start?: number, paused = false) {
     for (const src of this.#elements.keys()) this.#drop(src);
     this.#pieces = pieces;
     this.#ended = false;
-    this.#playing = pieces.length > 0;
+    this.#playing = pieces.length > 0 && !paused;
     this.#events.onPlaying(this.#playing);
     const first = pieces[0];
     if (!first) return;
@@ -286,12 +286,13 @@ export class Deck implements Engine {
     element.addEventListener("ended", () => {
       if (isPicture() && element.ended) this.#advance();
     });
-    // Media keys and the system can pause or play the picture without the player.
+    // Media keys and the system can pause or play the picture without the player. An event the
+    // element has since left behind asks for nothing, or a quick play and pause would alternate.
     element.addEventListener("pause", () => {
-      if (isPicture() && !element.ended && this.#playing) this.#want(false);
+      if (isPicture() && element.paused && !element.ended && this.#playing) this.#want(false);
     });
     element.addEventListener("play", () => {
-      if (isPicture() && !this.#playing) this.#want(true);
+      if (isPicture() && !element.paused && !this.#playing) this.#want(true);
     });
     element.addEventListener("error", () => {
       if (this.#elements.get(src) === element) this.#events.onError();

@@ -14,6 +14,21 @@ export function broadcastMs(map: readonly ClockSpan[], seconds: number): number 
   return Math.min(Math.max(ms, -MOST_MS), MOST_MS);
 }
 
+/**
+ * Seconds into a version whose time falls as `map` at `ms` on the broadcast clock, or `Infinity`
+ * where the clock stops counting, 24 days into a broadcast.
+ */
+export function secondsAt(map: readonly ClockSpan[], ms: number): number {
+  if (ms >= MOST_MS) return Infinity;
+  let index = 0;
+  for (const [at, span] of map.entries()) if (span.broadcast <= ms) index = at;
+  const span = map[index];
+  if (!span) return Math.max(ms / 1000, 0);
+  // Where the version skips part of the broadcast, the next span starts first.
+  const end = map[index + 1]?.at ?? Infinity;
+  return Math.min(span.at + Math.max(ms - span.broadcast, 0), end) / 1000;
+}
+
 /** How many of `messages`, ordered by time, fall at or before `ms`. */
 export function countUntil(messages: readonly ChatMessage[], ms: number): number {
   let low = 0;

@@ -78,6 +78,7 @@ const channels: ChannelsSource = {
       open: commands.openItemChat,
       window: commands.itemChatWindow,
       lines: commands.itemChatLines,
+      live: { last: commands.liveChatLast, after: commands.liveChatAfter },
     },
     setlists: {
       view: (item, clock) => commands.itemSetlist(item, clock.on, lengthOf(clock)),
@@ -128,6 +129,9 @@ const channels: ChannelsSource = {
       },
       close: async () => {
         await commands.closeYoutubePlayer();
+      },
+      browse: async (video) => {
+        await commands.openLink({ kind: "video", video });
       },
     },
   },

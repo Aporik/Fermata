@@ -11,8 +11,9 @@ import {
 } from "solid-js";
 import { toast } from "@ui-sdk/solid/toast";
 import { formatPublished } from "../channels/date";
-import type { ItemId, SummarySentence, VersionId } from "../desktop/bindings";
+import type { ItemId, RecordingStateDto, SummarySentence, VersionId } from "../desktop/bindings";
 import { listen as startListening, trackEntries } from "../listen/entries";
+import { recordingStatus } from "../live/describe";
 import { createItemWork, type ItemWork } from "../organize/item-work";
 import { SaveToCollection } from "../organize/new-collection";
 import { Notes } from "../organize/notes";
@@ -24,10 +25,13 @@ import { Avatar } from "../ui/components/avatar";
 import { Button, IconButton } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
 import { Menu, MenuItem, MenuSeparator } from "../ui/components/menu";
+import { StatusChip } from "../ui/components/status";
 import { formatClock } from "../ui/format";
 import { Panel } from "../ui/layout/panel";
 import { SidePanel, SidePanelTab } from "../ui/layout/side-panel";
-import { ChatTab, createChat } from "./chat/chat-panel";
+import { AHEAD, BEFORE, ChatTab, createChat, type ChatStart } from "./chat/chat-panel";
+import { secondsAt } from "./chat/clock";
+import { LiveChatTab, type LiveSpot } from "./chat/live-chat";
 import { exportTo } from "./clips/export";
 import { SongExportDialog, type Performance } from "./clips/song-export";
 import { MultiviewMenuItem } from "./multiview/menu-item";
@@ -63,10 +67,13 @@ const [chosenTab, setChosenTab] = createSignal<PanelTab>();
 
 /**
  * The watch page of one item, which plays its representative version, or a live item's bar of
- * broadcast time across its versions.
+ * broadcast time across its versions. While the item's broadcast is recorded it plays on YouTube
+ * beside the chat collected so far, and turns into the saved item once the recording ends.
  */
 export function PlayerScreen(props: {
   item: ItemId;
+  /** The item's recording, while one is open or its outcome is still told. */
+  capture?: RecordingStateDto;
   /**
    * Where playback starts in the item's clock, in place of where it was left, or in `version`'s
    * own seconds.
@@ -91,20 +98,38 @@ export function PlayerScreen(props: {
   source: PlayerSource;
   organizer: Organizer;
 }) {
-  const playable = createMemo(() =>
+  /** Read once, and again when a recording ended. */
+  const [playable, setPlayable] = createSignal(() =>
     props.source.playable(props.item).catch((error: unknown) => {
       // A queued occurrence the Archive no longer plays moves on, as a failed start does.
       if (props.queued !== undefined) skipFailed();
       throw error;
     }),
   );
+  // Told to playback events and to the memo below, which both read it outside tracking.
+  let playingLocal = false;
+  /**
+   * The page follows a broadcast while it is recorded, until the saved item takes over. A
+   * recording that starts behind a saved version leaves it playing.
+   */
+  const [airing, setAiring] = createSignal(
+    (before?: boolean): boolean =>
+      before === true ||
+      (props.capture?.state === "recording" &&
+        props.start === undefined &&
+        props.version === undefined &&
+        !playingLocal),
+  );
+  /** The saved item took over, also from a route that asked for the online video. */
+  const [handed, setHanded] = createSignal(false);
   /** Online where the item has no media or the route asks for it. */
   const playback = createMemo(() =>
     playbackOf({
       item: props.item,
       playable: playable(),
       source: props.source,
-      online: props.online ?? false,
+      online: (props.online ?? false) && !handed(),
+      live: airing(),
     }),
   );
   /**
@@ -115,8 +140,6 @@ export function PlayerScreen(props: {
     const found = playback();
     return found?.on === "item" ? found.version : null;
   });
-  /** The same, for playback events, which arrive outside any tracking scope. */
-  let playingLocal = false;
   createEffect(
     () => local() !== null,
     (now) => {
@@ -159,7 +182,7 @@ export function PlayerScreen(props: {
   /** Where the route starts the item itself. */
   const itemStart = () => (props.version === undefined ? props.start : undefined);
   /** Where the page's own playback starts again after a version played alone. */
-  const [back, setBack] = createSignal<number>();
+  const [back, setBack] = createSignal<{ at: number; paused?: boolean }>();
   let controls: PlayerControls | undefined;
   const work = createItemWork({
     organizer: props.organizer,
@@ -184,8 +207,9 @@ export function PlayerScreen(props: {
   }
 
   function moved(seconds: number, sought: boolean) {
-    // A version played alone counts its own seconds, not the item's.
-    if (playingAlone) return;
+    // A version played alone counts its own seconds, not the item's. A broadcast's say nothing
+    // about where the recording has it.
+    if (playingAlone || airing()) return;
     const before = at;
     at = seconds;
     setPosition(seconds);
@@ -208,7 +232,7 @@ export function PlayerScreen(props: {
   /** Seeks in the item's clock, returning from a version that plays alone. */
   function seekItem(seconds: number) {
     if (!playingAlone) return seek(seconds);
-    setBack(seconds);
+    setBack({ at: seconds });
     setAlone(undefined);
   }
 
@@ -227,12 +251,12 @@ export function PlayerScreen(props: {
     const shown = alone();
     if (version === null) {
       if (!shown) return seek(start, true);
-      setBack(start);
+      setBack({ at: start });
       setAlone(undefined);
     } else if (shown?.version === version) {
       seek(start, true);
     } else {
-      if (!shown) setBack(position());
+      if (!shown) setBack({ at: position() });
       setAlone({ version, start });
     }
   }
@@ -284,11 +308,76 @@ export function PlayerScreen(props: {
     },
   );
 
-  const { chat, close: closeChat } = createChat(() => ({
+  const savedChat = createChat(() => ({
     item: props.item,
     version: local(),
     source: props.source.chat,
   }));
+  const { chat } = savedChat;
+  /** What the saved chat shows first, where the live chat was. */
+  const [chatStart, setChatStart] = createSignal<ChatStart>();
+  /** Neither the embed nor the signed-in window plays the broadcast. */
+  const [unseen, setUnseen] = createSignal(false);
+  let spot: (() => LiveSpot) | undefined;
+  let disposed = false;
+  onSettled(() => () => {
+    disposed = true;
+  });
+
+  /** The recording ended, or waits for a broadcast that broke off, which keeps the page live. */
+  const captured = createMemo(
+    () => !["waiting", "recording", "finalizing"].includes(props.capture?.state ?? ""),
+  );
+  createEffect(
+    () => airing() && captured(),
+    (over) => {
+      if (over) void handOver().catch(() => undefined);
+    },
+  );
+
+  /**
+   * Turns the page into the saved item, paused where the live chat had come to, since the picture
+   * was there too. Without media that plays here the page stays as it is.
+   */
+  async function handOver() {
+    const { item, source } = props;
+    const found = await source.playable(item);
+    const saved = playbackOf({ item, playable: found, source, online: false });
+    if (saved?.on !== "item") return;
+    const { version, media } = saved;
+    const collected = await source.chat.open(item, version).catch(() => null);
+    const left = spot?.();
+    const around = left?.reading?.at ?? left?.at;
+    const window =
+      collected && around !== undefined
+        ? await source.chat.window(item, around, BEFORE, AHEAD).catch(() => undefined)
+        : undefined;
+    // The person may have scrolled, or a new recording may have begun meanwhile.
+    if (disposed || !captured()) return;
+    const program = media.kind === "program" ? media.program : undefined;
+    const end = program ? Math.max(program.length - 1, 0) : Infinity;
+    const map = program ? chatMap(program) : (collected?.map ?? []);
+    const seconds = Math.min(left?.at === undefined ? end : secondsAt(map, left.at), end);
+    if (window?.total) setChatStart({ window, reading: spot?.().reading });
+    if (collected && window?.total !== 0) savedChat.take(collected, version);
+    // The tab last chosen elsewhere does not take over from the chat.
+    if (tab() === "chat") setAsked("chat");
+    if (Number.isFinite(seconds)) {
+      at = seconds;
+      setPosition(seconds);
+      setBack({ at: seconds, paused: true });
+      if (props.queued !== undefined) {
+        opened = true;
+        openedAt = seconds;
+        setOpening({ at: seconds });
+      }
+    }
+    setPlayable(found);
+    setUnseen(false);
+    setHanded(true);
+    setAiring(false);
+  }
+
   /** The clock setlists place on, with the length an online player reported before. */
   const clock = createMemo(
     (): Clock => {
@@ -337,8 +426,10 @@ export function PlayerScreen(props: {
     const found = setlists.view();
     return found && { on: found.singing, set: (on) => void setlists.setSinging(on) };
   });
-  // On the page's own bar, which a version playing alone does not follow.
-  const tracks = createMemo(() => (alone() ? [] : tracksOf(setlists.view()?.tracks ?? [])));
+  // On the page's own bar, which a version playing alone or a broadcast does not follow.
+  const tracks = createMemo(() =>
+    alone() || airing() ? [] : tracksOf(setlists.view()?.tracks ?? []),
+  );
   /** The Watch playlist, while this page plays one of its occurrences. */
   const queue = createMemo(() => (props.queued === undefined ? undefined : playlist()));
   const filter = createMemo((): Filter => queue()?.filter ?? "all");
@@ -400,7 +491,7 @@ export function PlayerScreen(props: {
       shown: filter(),
       found: ranges(),
       stopped: blocked() !== undefined,
-      apart: alone() !== undefined,
+      apart: alone() !== undefined || airing(),
       restart: queue()?.restart ?? false,
       resume: itemStart() ?? playable().resume ?? undefined,
     }),
@@ -453,6 +544,10 @@ export function PlayerScreen(props: {
   const media = (): Media | undefined => {
     const shown = alone();
     if (shown) return { kind: "file", src: props.source.mediaUrl(props.item, shown.version) };
+    if (airing()) {
+      const found = playback();
+      return found?.on === "remote" ? found.media : undefined;
+    }
     // A queued play waits for where its filter starts it.
     if (props.queued !== undefined && (!opening() || blocked())) return undefined;
     const found = playback();
@@ -490,8 +585,8 @@ export function PlayerScreen(props: {
       local() !== null,
   );
   const tabs = createMemo(() => [
-    ...(chat() ? [{ value: "chat", label: "채팅" } as const] : []),
-    ...(timelineShown() ? [{ value: "timeline", label: "타임라인" } as const] : []),
+    ...(airing() || chat() ? [{ value: "chat", label: "채팅" } as const] : []),
+    ...(timelineShown() && !airing() ? [{ value: "timeline", label: "타임라인" } as const] : []),
     ...(queue() ? [{ value: "playlist", label: "재생목록" } as const] : []),
     { value: "notes", label: "메모" } as const,
   ]);
@@ -533,8 +628,32 @@ export function PlayerScreen(props: {
             <div class={styles.layout}>
               <div class={styles.main}>
                 <Show when={problem()}>{(text) => <Alert tone="danger" title={text()} />}</Show>
+                <Show when={airing() && unseen()}>
+                  <div class={styles.frame}>
+                    <Empty
+                      icon="youtube"
+                      title="여기서는 영상을 볼 수 없어요"
+                      action={
+                        <Button
+                          icon="youtube"
+                          onClick={() => {
+                            const video = playable().youtube;
+                            if (video !== null)
+                              void props.source.online
+                                .browse(video)
+                                .catch((error) => setProblem(String(error)));
+                          }}
+                        >
+                          YouTube에서 열기
+                        </Button>
+                      }
+                    >
+                      녹화와 채팅 수집은 계속돼요.
+                    </Empty>
+                  </div>
+                </Show>
                 <Show
-                  when={blocked() !== "empty"}
+                  when={blocked() !== "empty" || airing()}
                   fallback={
                     <div class={styles.frame}>
                       <Empty icon="playlist" title="재생할 구간이 없어요">
@@ -544,9 +663,9 @@ export function PlayerScreen(props: {
                   }
                 >
                   <Show
-                    when={inApp()}
+                    when={inApp() && !(airing() && unseen())}
                     fallback={
-                      <Show when={!problem()}>
+                      <Show when={!problem() && !airing()}>
                         <div class={styles.frame}>
                           <Empty icon="play" title="기본 플레이어에서 열었어요">
                             이 파일은 시간 정보가 어긋나 앱에서 정확히 이동할 수 없어요.
@@ -557,10 +676,11 @@ export function PlayerScreen(props: {
                   >
                     <Player
                       media={media()}
-                      captions={transcript.captions()}
+                      captions={airing() ? [] : transcript.captions()}
+                      paused={!alone() && back()?.paused}
                       start={
                         alone()?.start ??
-                        back() ??
+                        back()?.at ??
                         opening()?.at ??
                         itemStart() ??
                         playable().resume ??
@@ -569,9 +689,11 @@ export function PlayerScreen(props: {
                       gain={gain()}
                       tracks={tracks()}
                       onEnded={() => {
+                        if (airing()) return;
                         if (props.queued !== undefined && !playingAlone) finish(props.queued);
                       }}
                       onError={() => {
+                        if (airing()) return void setUnseen(true);
                         if (props.queued !== undefined && !playingAlone) return skipFailed();
                         setProblem(
                           playsFile()
@@ -608,7 +730,7 @@ export function PlayerScreen(props: {
                       )}
                     </Show>
                     <div class={styles.tools} role="toolbar" aria-label="영상 도구">
-                      <Show when={seekable() && tracks().length > 0}>
+                      <Show when={seekable() && !airing() && tracks().length > 0}>
                         <IconButton icon="music" label="노래 모드" shape="tool" onClick={listen} />
                       </Show>
                       <Show when={local() !== null}>
@@ -630,41 +752,46 @@ export function PlayerScreen(props: {
                         }
                       />
                       <SaveToCollection organizer={props.organizer} item={props.item} />
-                      <Menu
-                        align="end"
-                        trigger={(trigger) => (
-                          <IconButton {...trigger} icon="more" label="영상 메뉴" shape="tool" />
-                        )}
-                      >
-                        <Show when={local()}>
-                          <MultiviewMenuItem item={props.item} title={playable().title} />
-                        </Show>
-                        <SingingMenuItem
-                          item={props.item}
-                          title={playable().title}
-                          version={alone()?.version ?? versionAt(position()) ?? null}
-                        />
-                        <Show when={local()}>
-                          <TranscriptMenuItem item={props.item} />
-                        </Show>
-                        <Show when={local()}>
-                          <MenuSeparator />
-                          <MenuItem
-                            icon="play"
-                            onSelect={() =>
-                              void props.source
-                                .open(props.item)
-                                .catch((error) => setProblem(String(error)))
-                            }
-                          >
-                            기본 플레이어로 열기
-                          </MenuItem>
-                        </Show>
-                      </Menu>
+                      <Show when={!airing()}>
+                        <Menu
+                          align="end"
+                          trigger={(trigger) => (
+                            <IconButton {...trigger} icon="more" label="영상 메뉴" shape="tool" />
+                          )}
+                        >
+                          <Show when={local()}>
+                            <MultiviewMenuItem item={props.item} title={playable().title} />
+                          </Show>
+                          <SingingMenuItem
+                            item={props.item}
+                            title={playable().title}
+                            version={alone()?.version ?? versionAt(position()) ?? null}
+                          />
+                          <Show when={local()}>
+                            <TranscriptMenuItem item={props.item} />
+                          </Show>
+                          <Show when={local()}>
+                            <MenuSeparator />
+                            <MenuItem
+                              icon="play"
+                              onSelect={() =>
+                                void props.source
+                                  .open(props.item)
+                                  .catch((error) => setProblem(String(error)))
+                              }
+                            >
+                              기본 플레이어로 열기
+                            </MenuItem>
+                          </Show>
+                        </Menu>
+                      </Show>
                     </div>
                   </div>
                   <section class={styles.description} aria-label="설명">
                     <div class={styles.facts}>
+                      <Show when={airing() && props.capture && recordingStatus(props.capture)}>
+                        {(status) => <StatusChip status={status()} />}
+                      </Show>
                       <Show when={playable().published}>
                         {(published) => <span>{formatPublished(published()).label}</span>}
                       </Show>
@@ -695,7 +822,17 @@ export function PlayerScreen(props: {
                     if (found) chooseTab(found.value);
                   }}
                 >
-                  <Show when={chat()}>
+                  <Show when={airing()}>
+                    <LiveChatTab
+                      value="chat"
+                      item={props.item}
+                      source={props.source.chat.live}
+                      onSpot={(found) => {
+                        spot = found;
+                      }}
+                    />
+                  </Show>
+                  <Show when={!airing() && chat()}>
                     {(found) => (
                       <ChatTab
                         value="chat"
@@ -703,11 +840,12 @@ export function PlayerScreen(props: {
                         map={chatClock() ?? found().map}
                         position={position()}
                         source={props.source.chat}
-                        onEmpty={closeChat}
+                        start={chatStart()}
+                        onEmpty={savedChat.close}
                       />
                     )}
                   </Show>
-                  <Show when={timelineShown()}>
+                  <Show when={timelineShown() && !airing()}>
                     <TimelineTab
                       item={props.item}
                       setlists={setlists}
@@ -742,7 +880,7 @@ export function PlayerScreen(props: {
                     <Show when={work.work()}>
                       <Notes
                         text={work.notes()}
-                        position={position()}
+                        position={airing() ? undefined : position()}
                         onChange={work.writeNotes}
                         onDone={work.saveNotes}
                         onSeek={seekItem}
