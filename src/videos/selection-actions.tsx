@@ -12,6 +12,8 @@ import { Videos, type Video } from "./video-actions";
 /** What selection mode does with `videos`. `children` go last. */
 export function SelectionActions(props: {
   videos: Video[];
+  /** The person's own list that shows them. */
+  list?: string;
   onDone: () => void;
   children?: JSX.Element;
 }) {
@@ -50,6 +52,7 @@ export function SelectionActions(props: {
           <SaveToCollection
             organizer={organizer()}
             items={props.videos.map((video) => video.id)}
+            except={props.list}
             onSaved={props.onDone}
             trigger={(trigger) => (
               <IconButton

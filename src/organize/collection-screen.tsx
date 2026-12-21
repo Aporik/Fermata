@@ -198,6 +198,7 @@ function Collection(props: {
                   const chosen = () => shown().filter((item) => selection.chosen()?.has(item));
                   return (
                     <SelectionActions
+                      list={id()}
                       videos={chosen().flatMap((item) => {
                         const found = known().get(item);
                         return found ? [libraryVideo(found)] : [];
