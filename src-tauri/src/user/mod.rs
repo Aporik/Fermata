@@ -148,10 +148,7 @@ fn create_collection_in(
     Ok(CollectionDto::from(&collection))
 }
 
-fn update_collection_in(
-    library: &Library,
-    edited: CollectionDto,
-) -> Result<CollectionDto, String> {
+fn update_collection_in(library: &Library, edited: CollectionDto) -> Result<CollectionDto, String> {
     let mut archive = lock(&library.archive);
     let id = edited.id;
     let _: archive::Saved = archive
