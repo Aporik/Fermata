@@ -15,7 +15,7 @@ const models = {
     { id: "e2b", name: "Gemma 4 E2B", size: 3_349_516_256, memory: 3.3e9, recommended: false },
     { id: "e4b", name: "Gemma 4 E4B", size: 5_154_941_280, memory: 5.3e9, recommended: true },
     { id: "12b", name: "Gemma 4 12B", size: 6_975_879_296, memory: 9e9, recommended: false },
-  ].map((model) => ({ ...model, usable: true })),
+  ].map((model) => ({ ...model, lacks: null })),
   translation: [
     {
       id: "small",
@@ -23,7 +23,7 @@ const models = {
       size: 1_348_432_160,
       memory: 1.5e9,
       recommended: true,
-      usable: true,
+      lacks: null,
     },
     // As on a PC whose GPU is too small.
     {
@@ -32,7 +32,7 @@ const models = {
       size: 5_145_531_232,
       memory: 5.3e9,
       recommended: false,
-      usable: false,
+      lacks: 8e9,
     },
   ],
 } satisfies Record<ModelPurpose, LanguageModel[]>;

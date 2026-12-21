@@ -80,6 +80,8 @@
 
 .section {
   display: grid;
+  /* A long channel name ends in an ellipsis instead of widening its row. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   margin-top: 16px;
 
@@ -151,6 +153,7 @@
 }
 
 .count {
+  flex: none;
   margin-left: -5px;
   font-size: var(--text-control);
   font-variant-numeric: tabular-nums;
@@ -159,6 +162,7 @@
 
 .alerts {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 2px;
   margin-left: -6px;
@@ -168,6 +172,7 @@
 }
 
 .live {
+  flex: none;
   width: 7px;
   height: 7px;
   margin-inline: auto 1px;
