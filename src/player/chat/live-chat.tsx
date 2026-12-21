@@ -1,11 +1,10 @@
 import { createSignal, onSettled } from "solid-js";
 import type { ChatMessage, ItemId, LiveChatPage } from "../../desktop/bindings";
 import { Empty } from "../../ui/components/empty";
-import { BEFORE, KEEP, MOST_HELD } from "./chat-panel";
 import { ChatView } from "./chat-view";
 import { createFollow, type Reading } from "./follow";
 import { pace } from "./pace";
-import type { LiveChatSource } from "./source";
+import { BEFORE, KEEP, MOST_HELD, type LiveChatSource } from "./source";
 
 /** How often the collected chat is read on. */
 const POLL_MS = 2_000;
@@ -42,6 +41,8 @@ export function LiveChatTab(props: {
   let arrivedAt = 0;
   let busy = false;
   let disposed = false;
+  // Opening the tail again starts a generation, and reads of an older one are dropped.
+  let generation = 0;
   let polling: ReturnType<typeof setTimeout> | undefined;
   let releasing: ReturnType<typeof setTimeout> | undefined;
 
@@ -90,20 +91,22 @@ export function LiveChatTab(props: {
   }
 
   /** Reads what was collected since the last read, over several pages after a long while. */
-  async function readOn() {
+  async function readOn(ask: number) {
     if (!held) {
       const page = await props.source.last(props.item, null, BEFORE);
-      if (disposed) return;
+      if (disposed || ask !== generation) return;
       if (page) replace(page);
       setReady(true);
       return;
     }
     const found: ChatMessage[] = [];
     // The page never grows without end while the person reads back.
-    while (follow.follows() || shown.length < MOST_HELD) {
+    while (follow.follows() || shown.length + found.length < MOST_HELD) {
       const { to } = held;
-      const page = await props.source.after(props.item, to, BEFORE);
-      if (disposed || !page || !held) return;
+      // What the pages before a failed read brought still shows.
+      const page = await props.source.after(props.item, to, BEFORE).catch(() => undefined);
+      if (disposed || ask !== generation || !held) return;
+      if (!page) break;
       if (page.from !== to) return replace(page);
       if (page.to === to) break;
       held.to = page.to;
@@ -114,8 +117,9 @@ export function LiveChatTab(props: {
 
   async function poll() {
     // While the Archive is away what was read stays, and the next read tries again.
-    await readOn().catch(() => undefined);
-    if (!disposed) polling = setTimeout(() => void poll(), POLL_MS);
+    const ask = generation;
+    await readOn(ask).catch(() => undefined);
+    if (!disposed && ask === generation) polling = setTimeout(() => void poll(), POLL_MS);
   }
 
   async function older() {
@@ -144,8 +148,11 @@ export function LiveChatTab(props: {
     const behind = shown.length >= MOST_HELD;
     follow.set(true);
     if (!behind) return show(shown);
+    generation++;
     held = undefined;
+    waiting = [];
     clearTimeout(polling);
+    clearTimeout(releasing);
     void poll();
   }
 

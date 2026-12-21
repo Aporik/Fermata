@@ -56,7 +56,7 @@ pub fn last(path: &Path, before: Option<u64>, lines: usize) -> io::Result<Page> 
             from: match found.first() {
                 Some(&(at, _)) if cut > 0 => at,
                 // A line longer than one read holds is passed over.
-                _ if whole == skipped => start,
+                _ if skipped == bytes.len() => start,
                 _ => from,
             },
             to: start + whole as u64,
@@ -244,6 +244,26 @@ mod tests {
             back.splice(0..0, page.messages.clone());
         }
         assert_eq!(ids(&back), ["a", "b"]);
+    }
+
+    #[test]
+    fn keeps_the_line_before_one_longer_than_a_read() {
+        // The first read back from the long line's end starts inside `m`.
+        let most = usize::try_from(MOST).unwrap();
+        let earlier = "{\"x\":1}".to_owned();
+        let m = say(&"m".repeat(2_000), 1_000);
+        let long = "x".repeat(most - 1_000);
+        let (_dir, path) = chat(&vec![earlier; 10]);
+        append(&path, &format!("{m}\n{long}"));
+        let mut page = last(&path, None, 10).unwrap();
+        let mut back = page.messages.clone();
+        while page.from > 0 {
+            let older = last(&path, Some(page.from), 10).unwrap();
+            assert!(older.from < page.from);
+            back.splice(0..0, older.messages.clone());
+            page = older;
+        }
+        assert_eq!(back.len(), 1);
     }
 
     #[test]

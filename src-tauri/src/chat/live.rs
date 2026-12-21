@@ -103,7 +103,8 @@ fn read(
         .map_err(|error| format!("{}: {error}", path.display()))
 }
 
-/// The file that the item's collection appends to. It is listed before its first line.
+/// The file that the item's collection appends to, the first realtime one the record lists, as the
+/// collection picks it. It is listed before its first line.
 fn collected(archive: &Archive, item: ItemId) -> Result<Option<PathBuf>, String> {
     let (folder, chats) = item_chats(archive, item)?;
     Ok(chats

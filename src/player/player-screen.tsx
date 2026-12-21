@@ -29,12 +29,12 @@ import { StatusChip } from "../ui/components/status";
 import { formatClock } from "../ui/format";
 import { Panel } from "../ui/layout/panel";
 import { SidePanel, SidePanelTab } from "../ui/layout/side-panel";
-import { AHEAD, BEFORE, ChatTab, createChat, type ChatStart } from "./chat/chat-panel";
-import { secondsAt } from "./chat/clock";
+import { ChatTab, createChat, type ChatStart } from "./chat/chat-panel";
 import { LiveChatTab, type LiveSpot } from "./chat/live-chat";
 import { exportTo } from "./clips/export";
 import { SongExportDialog, type Performance } from "./clips/song-export";
 import { MultiviewMenuItem } from "./multiview/menu-item";
+import { handOver } from "./hand-over";
 import { heardLength } from "./online/heard";
 import { playbackOf } from "./playback";
 import { Player, type Media, type PlayerControls } from "./player";
@@ -106,7 +106,7 @@ export function PlayerScreen(props: {
       throw error;
     }),
   );
-  // Told to playback events and to the memo below, which both read it outside tracking.
+  /** The same as `local() !== null`, for reads outside any tracking scope. */
   let playingLocal = false;
   /**
    * The page follows a broadcast while it is recorded, until the saved item takes over. A
@@ -181,7 +181,7 @@ export function PlayerScreen(props: {
   );
   /** Where the route starts the item itself. */
   const itemStart = () => (props.version === undefined ? props.start : undefined);
-  /** Where the page's own playback starts again after a version played alone. */
+  /** Where the page's own playback starts again, after a version alone or a broadcast. */
   const [back, setBack] = createSignal<{ at: number; paused?: boolean }>();
   let controls: PlayerControls | undefined;
   const work = createItemWork({
@@ -331,48 +331,29 @@ export function PlayerScreen(props: {
   createEffect(
     () => airing() && captured(),
     (over) => {
-      if (over) void handOver().catch(() => undefined);
+      if (over) void takeOver().catch(() => undefined);
     },
   );
 
-  /**
-   * Turns the page into the saved item, paused where the live chat had come to, since the picture
-   * was there too. Without media that plays here the page stays as it is.
-   */
-  async function handOver() {
-    const { item, source } = props;
-    const found = await source.playable(item);
-    const saved = playbackOf({ item, playable: found, source, online: false });
-    if (saved?.on !== "item") return;
-    const { version, media } = saved;
-    const collected = await source.chat.open(item, version).catch(() => null);
-    const left = spot?.();
-    const around = left?.reading?.at ?? left?.at;
-    const window =
-      collected && around !== undefined
-        ? await source.chat.window(item, around, BEFORE, AHEAD).catch(() => undefined)
-        : undefined;
-    // The person may have scrolled, or a new recording may have begun meanwhile.
-    if (disposed || !captured()) return;
-    const program = media.kind === "program" ? media.program : undefined;
-    const end = program ? Math.max(program.length - 1, 0) : Infinity;
-    const map = program ? chatMap(program) : (collected?.map ?? []);
-    const seconds = Math.min(left?.at === undefined ? end : secondsAt(map, left.at), end);
-    if (window?.total) setChatStart({ window, reading: spot?.().reading });
-    if (collected && window?.total !== 0) savedChat.take(collected, version);
+  /** Turns the page into the saved item. Without media that plays here it stays as it is. */
+  async function takeOver() {
+    const saved = await handOver(props.item, props.source, () => spot?.());
+    // A new recording may have begun meanwhile.
+    if (!saved || disposed || !captured()) return;
+    const { seconds } = saved;
+    setChatStart(saved.start);
+    savedChat.take(saved.chat, saved.version);
     // The tab last chosen elsewhere does not take over from the chat.
     if (tab() === "chat") setAsked("chat");
-    if (Number.isFinite(seconds)) {
-      at = seconds;
-      setPosition(seconds);
-      setBack({ at: seconds, paused: true });
-      if (props.queued !== undefined) {
-        opened = true;
-        openedAt = seconds;
-        setOpening({ at: seconds });
-      }
+    at = seconds;
+    setPosition(seconds);
+    setBack({ at: seconds, paused: true });
+    if (props.queued !== undefined) {
+      opened = true;
+      whole = filter();
+      setOpening({ at: seconds });
     }
-    setPlayable(found);
+    setPlayable(saved.playable);
     setUnseen(false);
     setHanded(true);
     setAiring(false);
@@ -467,6 +448,8 @@ export function PlayerScreen(props: {
     setBack(undefined);
     setOpening({ at });
   }
+  /** The filter in place when a broadcast became the saved item, which plays whole until it changes. */
+  let whole: Filter | undefined;
   /** The ranges playback follows, set once it follows a filter, for playback events. */
   let followed: Range[] | "all" | undefined;
   /** The filter `followed` is for. */
@@ -497,7 +480,8 @@ export function PlayerScreen(props: {
     }),
     ({ shown, found, stopped, apart, restart, resume }) => {
       const turn = props.queued;
-      if (turn === undefined || apart) return;
+      if (turn === undefined || apart || shown === whole) return;
+      whole = undefined;
       if (stopped) {
         // Opens again where it was once a filter finds something to play.
         followed = following = undefined;

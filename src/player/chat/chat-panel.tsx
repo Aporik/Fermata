@@ -10,15 +10,8 @@ import type {
 import { ChatView } from "./chat-view";
 import { broadcastMs, countUntil } from "./clock";
 import { createFollow, type Reading } from "./follow";
-import type { ChatSource } from "./source";
+import { AHEAD, BEFORE, KEEP, MOST_HELD, type ChatSource } from "./source";
 
-/** Lines read before the position on a jump, and after the last read line on each read. */
-export const BEFORE = 150;
-export const AHEAD = 300;
-/** Messages kept above the position while chat follows playback. */
-export const KEEP = 300;
-/** Most messages held while the person reads back, so the page never grows without end. */
-export const MOST_HELD = 3_000;
 /** Reads on once the read lines end this close after the position. */
 const SOON_MS = 20_000;
 /** A step forward in the file larger than this, or back more than a second, is a seek. */
@@ -71,8 +64,8 @@ export function createChat(
   return {
     chat,
     close: () => setChat(null),
-    /** Shows a chat of `version` already opened, so its tab never leaves in between. */
-    take(opened: ChatOpened, version: VersionId) {
+    /** Shows what was already opened for `version`, so its tab never leaves in between. */
+    take(opened: ChatOpened | null, version: VersionId) {
       taken = version;
       setChat(opened);
     },

@@ -65,7 +65,7 @@ run = [
   "pnpm exec vp check src vite.config.ts tools/dev tools/live-study",
   "pnpm run check:unused",
   "node --conditions=browser --test src/player/transcripts/captions.test.mjs src/player/playlist/playlist.test.mjs src/organize/moments.test.mjs",
-  "node --test src/downloads/describe.test.mjs src/player/chat/chat.test.mjs src/player/gaps.test.mjs src/player/screenshot.test.mjs src/player/timeline/timeline.test.mjs src/player/playlist/links.test.mjs tools/dev/checkout.test.mjs tools/dev/clean.test.mjs tools/dev/preview.test.mjs tools/dev/sidecars.test.mjs tools/dev/skills.test.mjs tools/live-study/study.test.mjs",
+  "node --test src/downloads/describe.test.mjs src/player/chat/chat.test.mjs src/player/hand-over.test.mjs src/player/gaps.test.mjs src/player/screenshot.test.mjs src/player/timeline/timeline.test.mjs src/player/playlist/links.test.mjs tools/dev/checkout.test.mjs tools/dev/clean.test.mjs tools/dev/preview.test.mjs tools/dev/sidecars.test.mjs tools/dev/skills.test.mjs tools/live-study/study.test.mjs",
 ]
 
 [tasks."check:core"]

@@ -7,6 +7,14 @@ import type {
   VersionId,
 } from "../../desktop/bindings";
 
+/** Lines read before the position on a jump, and after the last read line on each read. */
+export const BEFORE = 150;
+export const AHEAD = 300;
+/** Messages kept above the position while chat follows playback. */
+export const KEEP = 300;
+/** Most messages held while the person reads back, so the page never grows without end. */
+export const MOST_HELD = 3_000;
+
 export interface ChatSource {
   /** `null` when the item has no chat. */
   open(item: ItemId, version: VersionId): Promise<ChatOpened | null>;

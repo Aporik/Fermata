@@ -9,8 +9,9 @@ const CATCH_UP_MS = 15_000;
  * them the last batch came, by when the next one is due. A catch-up shows at once.
  */
 export function pace(sent: readonly number[], since: number): number[] {
-  const first = Math.min(...sent);
-  const span = Math.max(...sent) - first;
+  // Not spread into Math.min, since a catch-up can hold more than a call takes.
+  const first = sent.reduce((least, at) => Math.min(least, at), Infinity);
+  const span = sent.reduce((most, at) => Math.max(most, at), -Infinity) - first;
   if (span > CATCH_UP_MS) return sent.map(() => 0);
   const scale = Math.min(1, Math.min(since, LONGEST_MS) / span);
   let latest = 0;
