@@ -181,14 +181,12 @@ export function organizeFixture(records: "some" | "long" | "empty" = "some"): Or
       collections.push(created);
       return structuredClone(created);
     },
-    updateCollection: async (id, name, ids, added) => {
+    updateCollection: async (edited) => {
       await wait();
-      const found = collections.find((collection) => collection.id === id);
-      if (!found) throw new Error("재생목록을 찾을 수 없어요.");
-      found.name = name;
-      found.items = ids;
-      found.added = added;
-      return structuredClone(found);
+      const index = collections.findIndex((collection) => collection.id === edited.id);
+      if (index < 0) throw new Error("재생목록을 찾을 수 없어요.");
+      collections[index] = structuredClone(edited);
+      return edited;
     },
     deleteCollection: async (id) => {
       await wait();

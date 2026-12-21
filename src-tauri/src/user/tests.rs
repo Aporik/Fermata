@@ -106,15 +106,17 @@ fn collections_list_by_name_and_follow_edits() {
     assert!(create_collection_in(&library, "Twice".into(), vec![item, item]).is_err());
     let renamed = update_collection_in(
         &library,
-        second.id,
-        "Gamma".into(),
-        vec![item],
-        first.added.clone(),
+        CollectionDto {
+            name: "Gamma".into(),
+            items: vec![item],
+            added: first.added.clone(),
+            ..second
+        },
     )
     .unwrap();
     assert_eq!(renamed.items, [item]);
     assert_eq!(renamed.added, first.added);
-    assert!(first.added.0.contains_key(&item));
+    assert!(first.added.contains_key(&item));
     delete_collection_in(&library, first.id).unwrap();
     assert_eq!(collections_of(&lock(&library.archive)), [renamed]);
     assert!(delete_collection_in(&library, first.id).is_err());
