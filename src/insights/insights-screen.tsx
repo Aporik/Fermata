@@ -1,5 +1,5 @@
 import { Tabs, TabsPanel } from "@ui-sdk/solid/tabs";
-import { createMemo, createSignal, Errored, For, Loading, Show } from "solid-js";
+import { createMemo, Errored, For, Loading, Show } from "solid-js";
 import { ChannelAvatar } from "../channels/channel-avatar";
 import type { ChannelSinging, Insights } from "../desktop/bindings";
 import type { LibrarySource } from "../library/source";
@@ -12,6 +12,7 @@ import { Empty } from "../ui/components/empty";
 import { PageTitle, SectionHead } from "../ui/components/heading";
 import { LineTabs } from "../ui/components/line-tabs";
 import { Page, Panel } from "../ui/layout/panel";
+import { createKept } from "../ui/layout/kept-scroll";
 import { ResultRowsSkeleton } from "../ui/layout/result-row";
 import styles from "./insights-screen.module.css";
 
@@ -54,7 +55,7 @@ export function InsightsScreen(props: { library: LibrarySource }) {
 }
 
 function Content(props: { insights: Insights; library: LibrarySource }) {
-  const [tab, setTab] = createSignal<Tab>("songs");
+  const [tab, setTab] = createKept<Tab>("insights tab", "songs");
   const play = (key: string) => void playSong(props.library, key);
   return (
     <div class={styles.content}>

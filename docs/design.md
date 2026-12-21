@@ -30,10 +30,17 @@ The look and the layouts come from OshiArchive. [Tokens](../src/ui/tokens.css) a
 - A right click on a video opens the same menu as its button. It never has an item of its own.
 - Selection mode ends when its action succeeds. A failed or cancelled action keeps the selection.
 
+## Moving around
+
+- Going back returns a screen to where it was scrolled to. A new screen starts at the top.
+- The arrow keys, Home and End move between the cards of a grid.
+- Toasts stand at the bottom right, and in fullscreen above the player's controls.
+
 ## Mouse
 
 - A middle click starts scrolling over anything in a list, links included. It never opens a link.
 - WebView's own menu opens only on text inputs and selected text, with its editing items. A development build opens the developer tools with F12.
+- The mouse wheel eases. Touchpads, Ctrl, text inputs and reduced motion keep the browser's own scrolling.
 
 ## Motion
 

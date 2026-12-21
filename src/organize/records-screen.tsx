@@ -21,6 +21,7 @@ import { PageTitle } from "../ui/components/heading";
 import { LineTabs } from "../ui/components/line-tabs";
 import { MenuItem, MenuSeparator, MenuSub } from "../ui/components/menu";
 import { More } from "../ui/components/more";
+import { createKept } from "../ui/layout/kept-scroll";
 import { formatClock } from "../ui/format";
 import { Page, Panel } from "../ui/layout/panel";
 import { ResultRow } from "../ui/layout/result-row";
@@ -171,7 +172,7 @@ function Screenshots(props: {
   items: Map<ItemId, LibraryItem>;
   imageOf: (shot: ScreenshotDto) => string;
 }) {
-  const [shown, setShown] = createSignal(PAGE);
+  const [shown, setShown] = createKept("shots", PAGE);
   return (
     <Show
       when={props.shots.length > 0}
@@ -201,11 +202,7 @@ function Screenshots(props: {
             }}
           </For>
         </VideoGrid>
-        <More
-          shown={shown()}
-          total={props.shots.length}
-          onMore={() => setShown((count) => count + PAGE)}
-        />
+        <More shown={shown()} total={props.shots.length} onMore={() => setShown(shown() + PAGE)} />
       </div>
     </Show>
   );
@@ -214,7 +211,7 @@ function Screenshots(props: {
 function Clips(
   props: Sources & { clips: ItemClip[]; onSaved: (item: ItemId, clips: Clip[]) => void },
 ) {
-  const [shown, setShown] = createSignal(PAGE);
+  const [shown, setShown] = createKept("clips", PAGE);
   const [renaming, setRenaming] = createSignal<ItemClip>();
   /** The clip last opened, which alone may still move the page. */
   let opening: Clip | undefined;
@@ -284,11 +281,7 @@ function Clips(
             )}
           </For>
         </ul>
-        <More
-          shown={shown()}
-          total={props.clips.length}
-          onMore={() => setShown((count) => count + PAGE)}
-        />
+        <More shown={shown()} total={props.clips.length} onMore={() => setShown(shown() + PAGE)} />
       </Show>
       <RenameDialog
         label="클립 이름"
@@ -367,7 +360,7 @@ function NoteList(props: {
   items: Map<ItemId, LibraryItem>;
   library: LibrarySource;
 }) {
-  const [shown, setShown] = createSignal(PAGE);
+  const [shown, setShown] = createKept("notes", PAGE);
   return (
     <Show
       when={props.notes.length > 0}
@@ -388,11 +381,7 @@ function NoteList(props: {
           )}
         </For>
       </ul>
-      <More
-        shown={shown()}
-        total={props.notes.length}
-        onMore={() => setShown((count) => count + PAGE)}
-      />
+      <More shown={shown()} total={props.notes.length} onMore={() => setShown(shown() + PAGE)} />
     </Show>
   );
 }
