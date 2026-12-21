@@ -23,6 +23,8 @@
 
 .handle {
   position: relative;
+  /* Over the link that covers the row. */
+  z-index: 1;
   border-radius: var(--radius-sm);
   color: var(--fg-3);
   cursor: grab;

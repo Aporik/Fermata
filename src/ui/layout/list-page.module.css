@@ -108,6 +108,14 @@
     > :first-child {
       grid-row: 1 / -1;
     }
+
+    /* The text lies beside the cover, so it needs an even ground from the top. */
+    &::after {
+      background: linear-gradient(
+        color-mix(in srgb, var(--surface) 88%, transparent),
+        var(--raised) 92%
+      );
+    }
   }
 
   .actions {
