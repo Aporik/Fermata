@@ -90,22 +90,25 @@ export function plansFixture(
       await new Promise((resolve) => setTimeout(resolve, 600));
       return playlists.map(({ id, name }) => [id, name]);
     },
-    startBatch: async (id, condition, quality, recent) => {
-      const total = taken(find(id), condition)
-        .slice(0, recent ?? undefined)
-        .filter((item) => !item.hasMedia).length;
-      const batch: BatchDto = {
-        id: next++,
-        condition,
-        quality,
-        created: new Date().toISOString(),
-        total,
-        done: 0,
-        // The preview cannot write an Archive, so every save fails.
-        failed: 0,
-        open: total,
-      };
-      batches.set(id, [batch, ...(batches.get(id) ?? [])]);
+    startBatches: async (id, starting) => {
+      for (const { condition, quality, recent } of starting) {
+        const total = taken(find(id), condition)
+          .slice(0, recent ?? undefined)
+          .filter((item) => !item.hasMedia).length;
+        if (!total && !takesPosts(condition)) continue;
+        const batch: BatchDto = {
+          id: next++,
+          condition,
+          quality,
+          created: new Date().toISOString(),
+          total,
+          done: 0,
+          // The preview cannot write an Archive, so every save fails.
+          failed: 0,
+          open: total,
+        };
+        batches.set(id, [batch, ...(batches.get(id) ?? [])]);
+      }
       return plan(find(id));
     },
     stopBatch: async (batchId) => {

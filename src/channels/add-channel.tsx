@@ -1,4 +1,4 @@
-import { createEffect, createSignal, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, onSettled, Show } from "solid-js";
 import type { ChannelId, ChannelLookupDto, ChannelSummary } from "../desktop/bindings";
 import { nothing, plansFor, takesNew, takesPast } from "../downloads/collect";
 import { CollectTable } from "../downloads/collect-table";
@@ -30,6 +30,7 @@ export function createAddChannel(options: {
   const [collecting, setCollecting] = createSignal(nothing());
   const [busy, setBusy] = createSignal(false);
   const [problem, setProblem] = createSignal<string>();
+  const [rescanProblem, setRescanProblem] = createSignal<string>();
   const scan = () => {
     const added = channel();
     return added && options.scan(added.id);
@@ -85,12 +86,19 @@ export function createAddChannel(options: {
         if (added.sources.length) setChannel(added);
         return added;
       }),
+    /** Why the first scan could not list everything, or start again. */
+    scanProblem: () => rescanProblem() ?? scan()?.error ?? undefined,
     /** Lists the channel again after its first scan failed. */
-    rescan: () =>
-      attempt(async () => {
-        const added = channel();
-        if (added) await options.source().refresh(added.id, true);
-      }),
+    async rescan() {
+      const added = channel();
+      if (!added) return;
+      setRescanProblem(undefined);
+      try {
+        await options.source().refresh(added.id, true);
+      } catch (error) {
+        setRescanProblem(String(error));
+      }
+    },
     // A batch takes what is listed when it starts, so it waits for the scan.
     canFinish: () => !busy() && !(scanning() && takesPast(collecting())),
     /** Saves the choices as the channel's rules and batches. Resolves to whether it did. */
@@ -99,11 +107,7 @@ export function createAddChannel(options: {
       const plans = options.plans();
       const done = await attempt(async () => {
         await plans.setRules(id, rules);
-        for (const { condition, quality, recent } of batches) {
-          // Nothing is left to queue where the channel has none, or a failed attempt got this far.
-          const { queueable } = await plans.preview(id, condition);
-          if (queueable) await plans.startBatch(id, condition, quality, recent);
-        }
+        if (batches.length) await plans.startBatches(id, batches);
         return true;
       });
       return !!done;
@@ -172,36 +176,47 @@ export function ChooseCollecting(props: {
     source: () => props.setup.plans(),
     linked: () => props.channel.sources,
   });
-  // Counts again after each page of the scan.
+  const pages = createMemo(() => props.setup.scan()?.pages);
+  const scanning = createMemo(() => props.setup.scanning());
+  let counting = false;
+  let again = false;
+  let disposed = false;
+  onSettled(() => () => {
+    disposed = true;
+  });
+  /** Counts every kind, and once more if something was listed meanwhile. */
+  async function recount(id: ChannelId, plans: PlansSource) {
+    again = true;
+    if (counting) return;
+    counting = true;
+    while (again && !disposed) {
+      again = false;
+      for (const kind of itemKinds) {
+        try {
+          const { matched } = await plans.preview(id, { sources: null, kinds: [kind], words: [] });
+          if (!disposed) setCounts((known) => ({ ...known, [kind]: matched }));
+        } catch {
+          // The count only helps to choose. Saving reports what fails.
+        }
+      }
+    }
+    counting = false;
+  }
   createEffect(
     () => ({
       id: props.channel.id,
       plans: props.setup.plans(),
-      pages: props.setup.scan()?.pages,
-      active: props.setup.scanning(),
+      pages: pages(),
+      scanning: scanning(),
     }),
-    ({ id, plans }) => {
-      let stale = false;
-      for (const kind of itemKinds)
-        plans.preview(id, { sources: null, kinds: [kind], words: [] }).then(
-          ({ matched }) => {
-            if (!stale) setCounts((known) => ({ ...known, [kind]: matched }));
-          },
-          // The count only helps to choose. Saving reports what fails.
-          () => {},
-        );
-      return () => {
-        stale = true;
-      };
-    },
+    ({ id, plans }) => void recount(id, plans),
   );
   const count = (kind: ItemKind) => {
     const known = counts()[kind];
-    const scanning = props.setup.scanning();
     const failed = !!props.setup.scan()?.error;
     // Nothing listed yet does not mean that the channel has none.
-    if (known === undefined || (!known && (scanning || failed))) return undefined;
-    if (scanning) return `${known}개…`;
+    if (known === undefined || (!known && (scanning() || failed))) return undefined;
+    if (scanning()) return `${known}개…`;
     return failed ? `${known}개 이상` : `${known}개`;
   };
   return (
@@ -218,9 +233,9 @@ export function ChooseCollecting(props: {
         </div>
       </div>
       <Show
-        when={props.setup.scanning()}
+        when={scanning()}
         fallback={
-          <Show when={props.setup.scan()?.error}>
+          <Show when={props.setup.scanProblem()}>
             {(message) => (
               <Alert
                 tone="warning"

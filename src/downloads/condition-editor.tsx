@@ -119,7 +119,9 @@ export function ConditionEditor(props: {
     setProblem(undefined);
     try {
       if (batch()) {
-        await props.source.startBatch(props.plan.id, condition(), qualityOf(quality()), null);
+        await props.source.startBatches(props.plan.id, [
+          { condition: condition(), quality: qualityOf(quality()), recent: null },
+        ]);
       } else {
         const list: RuleInputDto[] = props.plan.rules.map(({ id, condition, action }) => ({
           id,

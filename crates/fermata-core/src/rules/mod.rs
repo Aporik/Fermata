@@ -386,7 +386,7 @@ pub fn preview(
 
 /// Queues every item of `channel` that meets `condition`, has no media, and was never queued,
 /// newest first, in one Workspace transaction. `recent` takes only that many of the newest matches,
-/// queued before or not.
+/// queued before or not. `None` when there is nothing to queue or collect.
 pub fn start_batch(
     archive: &Archive,
     workspace: &mut Workspace,
@@ -395,7 +395,7 @@ pub fn start_batch(
     quality: Quality,
     recent: Option<usize>,
     now: Timestamp,
-) -> Result<(Batch, Vec<Job>)> {
+) -> Result<Option<(Batch, Vec<Job>)>> {
     let found = preview(archive, workspace, channel, &condition)?;
     let mut items = found.queueable;
     if let Some(recent) = recent {
@@ -420,6 +420,9 @@ pub fn start_batch(
     } else {
         Vec::new()
     };
+    if items.is_empty() && post_sources.is_empty() {
+        return Ok(None);
+    }
     let post_ids: Vec<_> = if !post_sources.is_empty() {
         archive
             .catalog()
@@ -453,7 +456,7 @@ pub fn start_batch(
         for post in &post_ids {
             workspace.reopen_post_image_jobs(*post, now)?;
         }
-        Ok((batch, jobs))
+        Ok(Some((batch, jobs)))
     })
 }
 

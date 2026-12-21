@@ -1,4 +1,4 @@
-import type { ConditionDto, KindDto, QualityDto, RuleInputDto } from "../desktop/bindings";
+import type { BatchInputDto, ConditionDto, KindDto, RuleInputDto } from "../desktop/bindings";
 import { itemKinds, qualityOf, type ItemKind, type QualityChoice } from "./plans";
 
 /** How much of what a channel already has to save. A number takes that many of the newest. */
@@ -9,12 +9,6 @@ export interface Collecting {
   kinds: Record<ItemKind, { auto: boolean; past: Past; quality: QualityChoice }>;
   posts: boolean;
   playlists: { auto: boolean; ids: string[]; quality: QualityChoice };
-}
-
-interface Batch {
-  condition: ConditionDto;
-  quality: QualityDto;
-  recent: number | null;
 }
 
 export function nothing(): Collecting {
@@ -53,7 +47,7 @@ function byQuality(kinds: ItemKind[], collecting: Collecting) {
 /** The channel rules and one-time batches that save what `collecting` asks for. */
 export function plansFor(collecting: Collecting): {
   rules: RuleInputDto[];
-  batches: Batch[];
+  batches: BatchInputDto[];
 } {
   const { kinds, posts, playlists } = collecting;
   const rules: RuleInputDto[] = [];
@@ -69,7 +63,7 @@ export function plansFor(collecting: Collecting): {
     rule(taking(group.kinds), group.quality);
   if (posts) rule(taking(["posts"]), "best");
 
-  const batches: Batch[] = byQuality(
+  const batches: BatchInputDto[] = byQuality(
     itemKinds.filter((kind) => kinds[kind].past === "all"),
     collecting,
   ).map((group) => ({

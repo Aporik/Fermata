@@ -132,7 +132,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             rules::channel_playlists,
             rules::set_rules,
             rules::preview_condition,
-            rules::start_batch,
+            rules::start_batches,
             rules::stop_batch,
             rules::remove_batch,
             tools::yt_dlp_status,

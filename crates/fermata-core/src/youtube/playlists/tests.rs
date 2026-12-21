@@ -189,6 +189,7 @@ fn queue_once_and_register_uploader_later() {
         None,
         now,
     )
+    .unwrap()
     .unwrap();
     assert_eq!(jobs.len(), 1);
     assert_eq!(archive.catalog().items.len(), 2);

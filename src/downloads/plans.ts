@@ -1,6 +1,7 @@
 import type {
   ActionDto,
   BatchId,
+  BatchInputDto,
   ChannelId,
   ChannelPlanDto,
   ConditionDto,
@@ -20,13 +21,8 @@ export interface PlansSource {
   preview(channel: ChannelId, condition: ConditionDto): Promise<PreviewDto>;
   /** The public playlists of a linked YouTube channel as `[id, name]`. Reads YouTube. */
   channelPlaylists(source: SourceId): Promise<[string, string][]>;
-  startBatch(
-    channel: ChannelId,
-    condition: ConditionDto,
-    quality: QualityDto,
-    /** Takes only this many of the newest matches. `null` takes them all. */
-    recent: number | null,
-  ): Promise<ChannelPlanDto>;
+  /** Starts the batches that have something to save. */
+  startBatches(channel: ChannelId, batches: BatchInputDto[]): Promise<ChannelPlanDto>;
   /** Cancels the saves of a batch that have not started. */
   stopBatch(batch: BatchId): Promise<ChannelPlanDto>;
   /** Takes a batch off the list. Its saves stay. */

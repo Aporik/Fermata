@@ -1073,6 +1073,7 @@ fn a_full_scan_lists_every_members_only_upload_and_only_a_batch_queues_old_ones(
         None,
         harness.now,
     )
+    .unwrap()
     .unwrap();
     for video in ["member0", "archived"] {
         assert!(batch.items.contains(&harness.item(video)), "{video}");

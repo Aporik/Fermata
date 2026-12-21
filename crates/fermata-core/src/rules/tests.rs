@@ -231,6 +231,7 @@ fn a_restart_mid_batch_runs_each_remaining_item_once() {
         None,
         start(),
     )
+    .unwrap()
     .unwrap();
     assert_eq!(batch.items, shown.queueable);
     let mut queued = batch.items.clone();
@@ -563,6 +564,7 @@ fn posts_condition_opts_in_without_matching_or_delaying_video_items() {
         None,
         start(),
     )
+    .unwrap()
     .unwrap();
     assert!(batch.items.is_empty());
     assert!(jobs.is_empty());
@@ -587,7 +589,7 @@ fn a_batch_of_recent_items_never_reaches_past_the_newest_matches() {
     .unwrap();
     assert_eq!(shown.matched, ids);
     let mut batch = |recent| {
-        let (batch, _) = start_batch(
+        start_batch(
             &fixture.archive,
             &mut fixture.workspace,
             fixture.channel,
@@ -596,12 +598,17 @@ fn a_batch_of_recent_items_never_reaches_past_the_newest_matches() {
             recent,
             start(),
         )
-        .unwrap();
-        batch.items
+        .unwrap()
+        .map(|(batch, _)| batch.items)
     };
-    assert_eq!(batch(Some(2)), ids[..2]);
+    assert_eq!(batch(Some(2)).unwrap(), ids[..2]);
     // The two newest were queued, so asking again never takes older ones in their place.
-    assert_eq!(batch(Some(2)), []);
-    assert_eq!(batch(Some(3)), ids[2..3]);
-    assert_eq!(batch(None), ids[3..]);
+    assert_eq!(batch(Some(2)), None);
+    assert_eq!(batch(Some(3)).unwrap(), ids[2..3]);
+    assert_eq!(batch(None).unwrap(), ids[3..]);
+    assert_eq!(
+        fixture.workspace.batches(fixture.channel).unwrap().len(),
+        3,
+        "one that queues nothing leaves no batch"
+    );
 }

@@ -381,11 +381,11 @@ export const commands = {
 	/**  The items of a channel that meet `condition` now. */
 	previewCondition: (channel: ChannelId, condition: ConditionDto_Deserialize) => __TAURI_INVOKE<PreviewDto>("preview_condition", { channel, condition }),
 	/**
-	 *  Queues every item of a channel that meets `condition`, has no media, and was never queued, or
-	 *  those among the `recent` newest matches.
-	 *  While signed in, first lists the members-only uploads that the account can see.
+	 *  Starts each of `batches` that has something to queue: the items of a channel that meet its
+	 *  condition, have no media, and were never queued. While signed in, first lists the members-only
+	 *  uploads that the account can see, once for all of them.
 	 */
-	startBatch: (channel: ChannelId, condition: ConditionDto_Deserialize, quality: QualityDto, recent: number | null) => __TAURI_INVOKE<ChannelPlanDto_Serialize>("start_batch", { channel, condition, quality, recent }),
+	startBatches: (channel: ChannelId, batches: BatchInputDto_Deserialize[]) => __TAURI_INVOKE<ChannelPlanDto_Serialize>("start_batches", { channel, batches }),
 	/**  Cancels the jobs of a batch that have not started. */
 	stopBatch: (batch: BatchId) => __TAURI_INVOKE<ChannelPlanDto_Serialize>("stop_batch", { batch }),
 	/**  Takes a batch off the list. Its saves stay. */
@@ -581,6 +581,25 @@ export type BatchDto_Serialize = {
 };
 
 export type BatchId = number;
+
+/**  A one-time batch to start. */
+export type BatchInputDto = BatchInputDto_Serialize | BatchInputDto_Deserialize;
+
+/**  A one-time batch to start. */
+export type BatchInputDto_Deserialize = {
+	condition: ConditionDto_Deserialize,
+	quality: QualityDto,
+	/**  Takes only this many of the newest matches. `null` takes them all. */
+	recent: number | null,
+};
+
+/**  A one-time batch to start. */
+export type BatchInputDto_Serialize = {
+	condition: ConditionDto_Serialize,
+	quality: QualityDto,
+	/**  Takes only this many of the newest matches. `null` takes them all. */
+	recent: number | null,
+};
 
 export type Candidate = {
 	choice: Choice,

@@ -344,7 +344,7 @@ const plans: PlansSource = {
   setRules: commands.setRules,
   preview: commands.previewCondition,
   channelPlaylists: commands.channelPlaylists,
-  startBatch: commands.startBatch,
+  startBatches: commands.startBatches,
   stopBatch: commands.stopBatch,
   removeBatch: commands.removeBatch,
 };
