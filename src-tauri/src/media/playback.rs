@@ -1,16 +1,9 @@
-//! What the in-app player keeps across plays: where each item stopped, how loud each version is,
-//! and screenshots of the picture.
+//! What the in-app player keeps across plays: where each item stopped, and how loud each version
+//! is.
 
-use std::fs;
-use std::io::Write;
-use std::path::{Path, PathBuf};
-
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use fermata_core::archive::{ItemId, VersionId};
-use fermata_core::files;
 use fermata_core::loudness::Loudness;
-use tauri::{AppHandle, Manager, State};
+use tauri::State;
 
 use super::{Library, Opened, blocking, lock};
 
@@ -19,10 +12,6 @@ const RESUMED: f64 = 600.0;
 /// An item counts as finished from this part of it on, or within [`FINISHED_LEFT`] of its end.
 const FINISHED_PART: f64 = 0.95;
 const FINISHED_LEFT: f64 = 120.0;
-/// The folder under the person's Pictures that screenshots go to.
-const SCREENSHOTS: &str = "Fermata";
-/// Most characters of an item's title in a screenshot's name.
-const MOST_TITLE: usize = 80;
 
 /// Where the next play of an item `length` seconds long starts, given where the last one was.
 /// `None` starts it from its start: a short item, a finished one, or no position.
@@ -85,63 +74,11 @@ fn measure(library: &Library, item: ItemId, version: VersionId) -> Option<Loudne
     Some(loudness)
 }
 
-/// Saves a PNG of the picture, given as base64, to `Pictures\Fermata`, named by the item's title
-/// and `seconds` in its clock.
-#[tauri::command]
-#[specta::specta]
-pub async fn save_screenshot(
-    item: ItemId,
-    seconds: f64,
-    png: String,
-    opened: State<'_, Opened>,
-    app: AppHandle,
-) -> Result<(), String> {
-    let pictures = app
-        .path()
-        .picture_dir()
-        .map_err(|error| error.to_string())?;
-    blocking(opened, move |library| {
-        let title = (lock(&library.archive).catalog().items.get(&item))
-            .map(|entry| entry.record.title.clone())
-            .unwrap_or_default();
-        let bytes = STANDARD.decode(png).map_err(|error| error.to_string())?;
-        if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-            return Err("the screenshot is not a PNG".to_owned());
-        }
-        let folder = pictures.join(SCREENSHOTS);
-        fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
-        write_new(&folder, &screenshot_name(&title, seconds), &bytes).map(drop)
-    })
-    .await
-}
-
-/// `<title> <h-mm-ss>`, with what Windows refuses in a file name taken out.
-fn screenshot_name(title: &str, seconds: f64) -> String {
-    let title = files::stem(title, MOST_TITLE);
-    let whole = if seconds.is_finite() {
-        seconds.max(0.0) as u64
-    } else {
-        0
-    };
-    let (hours, minutes, rest) = (whole / 3600, whole / 60 % 60, whole % 60);
-    format!("{title} {hours}-{minutes:02}-{rest:02}")
-}
-
-/// Writes `bytes` to `<name>.png` in `folder`, or `<name> (2).png` and on when that exists.
-/// Never replaces a file.
-fn write_new(folder: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
-    let (mut file, path) =
-        files::claim_new(folder, name, "png").map_err(|error| error.to_string())?;
-    if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {
-        drop(file);
-        let _ = fs::remove_file(&path);
-        return Err(error.to_string());
-    }
-    Ok(path)
-}
-
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+
     use fermata_core::MediaKind;
     use fermata_core::archive::{Item, Origin};
 
@@ -248,27 +185,5 @@ mod tests {
         // Two minutes before the end come first on a short one.
         assert_eq!(resume_at(Some(1_079.0), Some(1_200.0)), Some(1_079.0));
         assert_eq!(resume_at(Some(1_080.0), Some(1_200.0)), None);
-    }
-
-    #[test]
-    fn a_screenshot_is_named_by_title_and_time() {
-        assert_eq!(
-            screenshot_name("Song: \"Live\"?", 3723.9),
-            "Song Live 1-02-03"
-        );
-        assert_eq!(screenshot_name(" ... ", 59.0), "Fermata 0-00-59");
-        assert_eq!(screenshot_name("a\u{0}b/c", f64::NAN), "a b c 0-00-00");
-        let long = "가".repeat(200);
-        assert_eq!(screenshot_name(&long, 0.0).chars().count(), MOST_TITLE + 8);
-    }
-
-    #[test]
-    fn a_screenshot_never_replaces_a_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let first = write_new(dir.path(), "Shot", b"one").unwrap();
-        let second = write_new(dir.path(), "Shot", b"two").unwrap();
-        assert_eq!(first.file_name().unwrap(), "Shot.png");
-        assert_eq!(second.file_name().unwrap(), "Shot (2).png");
-        assert_eq!(fs::read(first).unwrap(), b"one");
     }
 }

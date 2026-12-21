@@ -11,7 +11,7 @@ import { followsHere } from "./link";
 export function VideoRow(props: {
   size: "row" | "compact";
   /** The place in the list, with a `DragHandle` when rows can move. */
-  lead: JSX.Element;
+  lead?: JSX.Element;
   title: string;
   /** One element per fact. */
   meta: JSX.Element;
@@ -25,6 +25,8 @@ export function VideoRow(props: {
   onOpen?: () => void;
   /** Opens from a button and on a right click. */
   menu?: () => JSX.Element;
+  /** Names the menu button. */
+  menuLabel?: string;
   current?: boolean;
   dim?: boolean;
 }) {
@@ -41,7 +43,7 @@ export function VideoRow(props: {
           data-current={props.current ? "" : undefined}
           aria-current={props.current ? "true" : undefined}
         >
-          <span class={styles.lead}>{props.lead}</span>
+          <Show when={props.lead}>{(lead) => <span class={styles.lead}>{lead()}</span>}</Show>
           <div class={[styles.thumbnail, { [styles.dim]: props.dim }]}>
             <Thumbnail
               shape={props.size}
@@ -85,7 +87,12 @@ export function VideoRow(props: {
                 <Menu
                   align="end"
                   trigger={(button) => (
-                    <IconButton {...button} icon="moreVertical" label="영상 메뉴" size="sm" />
+                    <IconButton
+                      {...button}
+                      icon="moreVertical"
+                      label={props.menuLabel ?? "영상 메뉴"}
+                      size="sm"
+                    />
                   )}
                 >
                   {menu()()}

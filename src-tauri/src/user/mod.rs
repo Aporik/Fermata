@@ -1,6 +1,7 @@
 //! The person's notes, tags, favorites, clips, and collections, which live in the Archive.
 //! Reads answer from the catalog, so they work while the Archive is disconnected. Edits need it.
 
+pub mod records;
 #[cfg(test)]
 mod tests;
 

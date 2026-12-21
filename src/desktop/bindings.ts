@@ -39,9 +39,10 @@ export const commands = {
 	versionGain: (item: ItemId, version: VersionId) => __TAURI_INVOKE<number | null>("version_gain", { item, version }),
 	/**
 	 *  Saves a PNG of the picture, given as base64, to `Pictures\Fermata`, named by the item's title
-	 *  and `seconds` in its clock.
+	 *  and `seconds`. Those count on the item's clock, or in `version` where it played alone. Returns
+	 *  whether the Workspace now links the file to that moment. The file stays either way.
 	 */
-	saveScreenshot: (item: ItemId, seconds: number | null, png: string) => __TAURI_INVOKE<null>("save_screenshot", { item, seconds, png }),
+	saveScreenshot: (item: ItemId, version: string | null, seconds: number | null, png: string) => __TAURI_INVOKE<boolean>("save_screenshot", { item, version, seconds, png }),
 	/**  Whether the item has chat, and the clock of `version`. Answers from the catalog only. */
 	openItemChat: (item: ItemId, version: VersionId) => __TAURI_INVOKE<{
 	/**
@@ -98,6 +99,8 @@ export const commands = {
 	saveItemClip: (item: ItemId, clip: ClipInput) => __TAURI_INVOKE<UserWorkDto>("save_item_clip", { item, clip }),
 	/**  Deletes a clip. One already gone is not an error. */
 	deleteItemClip: (item: ItemId, clip: ClipId) => __TAURI_INVOKE<UserWorkDto>("delete_item_clip", { item, clip }),
+	/**  The person's screenshots, clips, and notes across every item. */
+	myRecords: () => __TAURI_INVOKE<RecordsDto>("my_records"),
 	/**
 	 *  Where a clip plays now: on the watch page's own clock, or on another version alone where the
 	 *  watch page lacks it.
@@ -1007,6 +1010,16 @@ export type Insights = {
 
 export type ItemId = string;
 
+export type ItemRecordsDto = {
+	item: ItemId,
+	/**  The item has a picture, so its clips export with one. */
+	video: boolean,
+	/**  Plain text. */
+	notes: string,
+	/**  In the order they were made. */
+	clips: Clip[],
+};
+
 export type KindDto = "videos" | "shorts" | "live" | "posts";
 
 export type Label = { kind: "comment"; author: string | null } | { kind: "chapters" } | { kind: "authored" };
@@ -1453,6 +1466,15 @@ unfinalized: number } |
 /**  The stream was never recorded. */
 { state: "missed"; reason: Miss } | { state: "cancelled" };
 
+export type RecordsDto = {
+	/**  Each item a record names, once. One the Archive no longer holds is left out. */
+	items: LibraryItem[],
+	/**  Newest first. */
+	screenshots: ScreenshotDto[],
+	/**  Items with a clip or a note, last edited first. */
+	work: ItemRecordsDto[],
+};
+
 export type RefreshStatusDto = {
 	/**  Background polling and automatic queueing are on. */
 	automation: boolean,
@@ -1555,6 +1577,23 @@ export type RunDto = {
 export type ScanEventDto = { state: "started"; channelId: ChannelId; source: SourceId; full: boolean } | { state: "progress"; channelId: ChannelId; source: SourceId; pages: number; observed: number; created: number; updated: number; skipped: number; feedError: string | null; indexStale: boolean } | { state: "finished"; continuing: boolean; channelId: ChannelId; source: SourceId } | { state: "failed"; continuing: boolean; channelId: ChannelId; source: SourceId; error: string } | 
 /**  A background poll added or changed items of the channel. */
 { state: "discovered"; channelId: ChannelId; source: SourceId };
+
+export type ScreenshotDto = {
+	id: string,
+	/**  The PNG's name as saved. */
+	file: string,
+	item: ItemId,
+	/**
+	 *  The version that played alone, which `seconds` then count in. Else they count on the
+	 *  item's clock.
+	 */
+	version: VersionId | null,
+	seconds: number | null,
+	/**  The PNG is where it was saved. */
+	saved: boolean,
+	/**  The moment still plays from saved media. */
+	playable: boolean,
+};
 
 /**  Broadcast seconds. */
 export type SegmentDto = {

@@ -2,6 +2,7 @@
 
 mod library;
 pub mod playback;
+pub mod screenshots;
 pub mod stream;
 
 use std::collections::HashMap;

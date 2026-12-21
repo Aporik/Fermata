@@ -16,7 +16,9 @@ export function Thumbnail(props: {
 }) {
   return (
     <div class={styles.thumbnail} data-shape={props.shape ?? "card"}>
-      <Show when={props.image}>{(image) => <img src={image()} alt="" draggable="false" />}</Show>
+      <Show when={props.image}>
+        {(image) => <img src={image()} alt="" loading="lazy" draggable="false" />}
+      </Show>
       <Show when={props.status && statuses[props.status]}>
         {(status) => (
           <span

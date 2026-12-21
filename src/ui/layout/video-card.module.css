@@ -3,6 +3,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   column-gap: 4px;
+  align-content: start;
 
   /* The frame reaches into the gap, so the card keeps its place. */
   &[data-selected] {

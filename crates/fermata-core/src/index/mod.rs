@@ -1,8 +1,9 @@
 //! The local Workspace database. It belongs on a local disk, outside the Archive.
 //!
 //! Settings, subscriptions, scan completion, discoveries, broadcast times, watched sources, jobs,
-//! promotions, setlist checks, rules, batches, resume positions, loudness, audio analyses, and derived song lines
-//! survive index rebuilds. Cached transcript segments and caption cues survive while their stamps do. Channels, items, user
+//! promotions, setlist checks, rules, batches, resume positions, loudness, screenshot links, audio
+//! analyses, and derived song lines survive index rebuilds. Cached transcript segments and caption
+//! cues survive while their stamps do. Channels, items, user
 //! work, collections, music, posts, and playlists are copies of Archive records that a rebuild replaces.
 
 mod detection;
@@ -15,6 +16,8 @@ pub mod posts;
 mod promotions;
 mod records;
 mod rules;
+mod screenshots;
+pub use screenshots::{Moment, Screenshot};
 mod setlists;
 mod songs;
 mod summary_jobs;
@@ -41,7 +44,7 @@ use crate::archive::{
     Provider, RecordError, SourceId, UserWork,
 };
 
-const SCHEMA_VERSION: i64 = 21;
+const SCHEMA_VERSION: i64 = 22;
 /// Added by schema 10.
 const PLAYBACK: &str = "
     CREATE TABLE positions (item TEXT PRIMARY KEY, seconds REAL NOT NULL) STRICT;
@@ -202,6 +205,9 @@ impl Workspace {
         }
         if version < 21 {
             tx.execute_batch(summary_jobs::SCHEMA)?;
+        }
+        if version < 22 {
+            tx.execute_batch(screenshots::SCHEMA)?;
         }
         if version != SCHEMA_VERSION {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
