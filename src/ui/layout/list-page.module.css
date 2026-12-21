@@ -90,6 +90,11 @@
 
 .list {
   min-width: 0;
+
+  /* Under the place of the list's bar. */
+  &[data-bar] {
+    margin-top: 56px;
+  }
 }
 
 .skeleton {

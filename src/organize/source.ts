@@ -28,6 +28,6 @@ export interface OrganizeSource {
   items(ids: ItemId[]): Promise<LibraryItem[]>;
   collections(): Promise<CollectionDto[]>;
   createCollection(name: string, items: ItemId[]): Promise<CollectionDto>;
-  updateCollection(id: CollectionId, name: string, items: ItemId[]): Promise<CollectionDto>;
+  updateCollection(collection: CollectionDto): Promise<CollectionDto>;
   deleteCollection(id: CollectionId): Promise<void>;
 }

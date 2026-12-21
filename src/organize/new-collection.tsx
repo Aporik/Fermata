@@ -75,10 +75,14 @@ export function NewCollectionDialog(props: { organizer: Organizer }) {
 export function SaveToCollection(props: {
   organizer: Organizer;
   items: ItemId[];
+  /** The list the items are picked from, left out because unchecking it would drop them. */
+  except?: string;
   trigger: Trigger;
   /** Runs as the popover closes after a change. */
   onSaved?: () => void;
 }) {
+  const collections = () =>
+    props.organizer.collections().filter((collection) => collection.id !== props.except);
   let changed = false;
   function toggle(open: boolean) {
     if (open) changed = false;
@@ -86,7 +90,7 @@ export function SaveToCollection(props: {
   }
   return (
     <Popover title="재생목록에 저장" align="end" onOpenChange={toggle} trigger={props.trigger}>
-      <For each={props.organizer.collections()}>
+      <For each={collections()}>
         {(collection) => (
           <PopoverCheck
             label={collection.name}
@@ -99,7 +103,7 @@ export function SaveToCollection(props: {
           />
         )}
       </For>
-      <Show when={props.organizer.collections().length > 0}>
+      <Show when={collections().length > 0}>
         <PopoverSeparator />
       </Show>
       <PopoverNew

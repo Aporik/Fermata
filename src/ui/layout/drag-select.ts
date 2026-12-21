@@ -9,6 +9,8 @@ export interface Selecting {
   /** `undefined` outside selection mode. */
   chosen: () => ReadonlySet<string> | undefined;
   onChange: (chosen: ReadonlySet<string>) => void;
+  /** Whether holding a card starts selection mode. It does by default. */
+  holds?: () => boolean;
   keyOf: (card: Element) => string | undefined;
   /** The keys from one card to the other, in either order. None once either left the list. */
   between: (from: string, to: string) => string[];
@@ -90,6 +92,8 @@ export function dragSelect(list: HTMLElement, scroller: HTMLElement, selecting: 
     stop();
     eatClick = false;
     if (event.button !== 0 || !(event.target instanceof Element)) return;
+    // An open menu is inside its card.
+    if (event.target.closest("[role='menu']")) return;
     // The menu button lies over the card and keeps its own press. The date passes its press on.
     const control = event.target.closest("a, button");
     const card = !control || control.matches("[data-card]") ? cardAt(event.target) : undefined;
@@ -101,6 +105,7 @@ export function dragSelect(list: HTMLElement, scroller: HTMLElement, selecting: 
       start(key, !chosen.has(key), chosen, event);
       return;
     }
+    if (selecting.holds?.() === false) return;
     card.dataset.held = "";
     const timer = window.setTimeout(() => {
       release();

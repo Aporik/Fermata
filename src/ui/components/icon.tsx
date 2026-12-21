@@ -51,6 +51,7 @@ import saved from "remixicon/icons/System/checkbox-circle-line.svg?raw";
 import select from "remixicon/icons/System/checkbox-line.svg?raw";
 import check from "remixicon/icons/System/check-line.svg?raw";
 import close from "remixicon/icons/System/close-line.svg?raw";
+import takeOut from "remixicon/icons/System/indeterminate-circle-line.svg?raw";
 import trash from "remixicon/icons/System/delete-bin-line.svg?raw";
 import download from "remixicon/icons/System/download-2-line.svg?raw";
 import error from "remixicon/icons/System/error-warning-line.svg?raw";
@@ -180,6 +181,7 @@ export const icons = {
   tag,
   talk,
   translate,
+  takeOut,
   trash,
   unlink,
   volume,

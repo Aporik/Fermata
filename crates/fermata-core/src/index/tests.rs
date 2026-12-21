@@ -203,7 +203,7 @@ fn a_schema_8_workspace_gains_user_work_and_collections_at_the_next_rebuild() {
         work.notes = "First set".into();
     }))
     .unwrap();
-    let collection = Collection::new("Mix", vec![item.id()]);
+    let collection = Collection::new("Mix", vec![item.id()], Timestamp::now());
     let _saved = archive
         .create_collection(&collection, &mut workspace)
         .unwrap();

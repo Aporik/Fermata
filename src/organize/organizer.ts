@@ -1,9 +1,16 @@
 import { toast } from "@ui-sdk/solid/toast";
-import { createContext, createSignal, createStore, reconcile, useContext } from "solid-js";
+import {
+  createContext,
+  createSignal,
+  createStore,
+  reconcile,
+  snapshot,
+  useContext,
+} from "solid-js";
 import type { CollectionDto, CollectionId, ItemId } from "../desktop/bindings";
 import { confirm } from "../ui/components/dialog";
 import { fold } from "./fold";
-import { arranged, type Sort } from "./order";
+import { arranged, excluding, including, restoring, type Sort } from "./order";
 import type { OrganizeSource } from "./source";
 
 /** The person's own lists, shared by every screen that shows an item. */
@@ -95,42 +102,34 @@ export function createOrganizer(options: { source: () => OrganizeSource }) {
 
   const find = (id: CollectionId) => state.collections.find((collection) => collection.id === id);
 
-  /** Saves `edit` of a collection's name and items. A new name changes where it sorts. */
-  function update(id: CollectionId, edit: (draft: { name: string; items: ItemId[] }) => void) {
+  /** Saves what `edit` changes of a collection. A new name changes where it sorts. */
+  function update(id: CollectionId, edit: (current: CollectionDto) => Partial<CollectionDto>) {
     const current = find(id);
     if (!current) return;
-    const next = { name: current.name, items: [...current.items] };
-    edit(next);
+    const next = { ...snapshot(current), ...edit(current) };
+    const renamed = next.name !== current.name;
     setState((draft) => {
       const collection = draft.collections.find((other) => other.id === id);
       if (!collection) return;
       collection.name = next.name;
       collection.items.splice(0, collection.items.length, ...next.items);
+      collection.added = next.added;
     });
-    if (next.name !== current.name) sortCollections();
-    void enqueue(() => source().updateCollection(id, next.name, next.items)).catch(recover);
+    if (renamed) sortCollections();
+    void enqueue(() => source().updateCollection(next)).catch(recover);
   }
 
   /** Takes items out at once. The toast puts them back where they were. */
   function takeOut(id: CollectionId, items: ItemId[]) {
     const collection = find(id);
-    if (!collection) return;
-    const leaving = new Set(items);
-    const taken = [...collection.items.entries()].filter(([, item]) => leaving.has(item));
-    if (taken.length === 0) return;
-    update(id, (draft) => {
-      draft.items = draft.items.filter((item) => !leaving.has(item));
-    });
+    if (!collection || !items.some((item) => collection.items.includes(item))) return;
+    const before = snapshot(collection);
+    update(id, (current) => excluding(current, items));
     toast.success("재생목록에서 제거했어요.", {
-      description: collection.name,
+      description: before.name,
       action: {
         label: "되돌리기",
-        onAction: () =>
-          update(id, (draft) => {
-            const held = new Set(draft.items);
-            for (const [index, item] of taken)
-              if (!held.has(item)) draft.items.splice(Math.min(index, draft.items.length), 0, item);
-          }),
+        onAction: () => update(id, (current) => restoring(current, before, items)),
       },
     });
   }
@@ -164,26 +163,21 @@ export function createOrganizer(options: { source: () => OrganizeSource }) {
         return undefined;
       }
     },
-    rename: (id: CollectionId, name: string) =>
-      update(id, (draft) => {
-        draft.name = name;
-      }),
+    rename: (id: CollectionId, name: string) => update(id, () => ({ name })),
     move: (id: CollectionId, from: number, to: number) =>
-      update(id, (draft) => {
-        const [moved] = draft.items.splice(from, 1);
-        draft.items.splice(to, 0, moved);
+      update(id, (current) => {
+        const items = [...current.items];
+        const [moved] = items.splice(from, 1);
+        items.splice(to, 0, moved);
+        return { items };
       }),
     /** Puts `items` in this order among the places they hold. */
     arrange: (id: CollectionId, items: ItemId[]) =>
-      update(id, (draft) => {
-        draft.items = arranged(draft.items, items);
-      }),
+      update(id, (current) => ({ items: arranged(current.items, items) })),
     /** Adds the items that are missing at the end, or takes them out. */
     put(id: CollectionId, items: ItemId[], inside: boolean) {
       if (!inside) return takeOut(id, items);
-      update(id, (draft) => {
-        draft.items = [...new Set([...draft.items, ...items])];
-      });
+      update(id, (current) => including(current, items, new Date().toISOString()));
     },
     /** Asks first, since a deleted list cannot come back. Resolves `true` once it is gone. */
     async remove(id: CollectionId) {

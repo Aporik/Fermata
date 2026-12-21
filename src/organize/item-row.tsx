@@ -1,4 +1,4 @@
-import type { JSX } from "@solidjs/web";
+import type { ComponentProps, JSX } from "@solidjs/web";
 import { useContext } from "solid-js";
 import type { LibraryItem } from "../desktop/bindings";
 import type { LibrarySource } from "../library/source";
@@ -17,6 +17,7 @@ export function ItemRow(props: {
   lead?: JSX.Element;
   /** Runs before the row opens Watch, which a list that Watch plays through hears. */
   onFollow?: () => void;
+  selection?: ComponentProps<typeof VideoRow>["selection"];
   children?: JSX.Element;
 }) {
   const videos = useContext(Videos);
@@ -24,6 +25,7 @@ export function ItemRow(props: {
     <VideoRow
       size="row"
       lead={props.lead}
+      selection={props.selection}
       title={props.item.title}
       href={libraryHref(props.item)}
       onFollow={libraryPlay(props.item) ? props.onFollow : undefined}

@@ -7,7 +7,7 @@
 //! from before it. Collections keep no replaced records. As with `item.json`, replacing the
 //! record commits an edit, so an interruption leaves the previous record or the new one.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
 
@@ -234,29 +234,63 @@ impl Record for UserWork {
     }
 }
 
+/// `format` of a collection without an `added` time, as every earlier build saved.
+const UNDATED: u32 = 1;
+/// `format` of a collection that knows when some item was added.
+const DATED: u32 = 2;
+
 /// Contents of `collections/<collection-id>.json`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Collection {
-    format: Format,
+    format: u32,
     id: CollectionId,
     pub name: String,
     /// In the person's order, each once. An item that leaves the Archive stays listed.
-    pub items: Vec<ItemId>,
+    items: Vec<ItemId>,
+    /// When the person added each item, in UTC. Lacks the items that an earlier build added.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    added: BTreeMap<ItemId, Timestamp>,
 }
 
 impl Collection {
-    pub fn new(name: impl Into<String>, items: Vec<ItemId>) -> Self {
-        Self {
-            format: Format,
+    /// A new collection of `items`, all added at `at`.
+    pub fn new(name: impl Into<String>, items: Vec<ItemId>, at: Timestamp) -> Self {
+        let added = items.iter().map(|item| (*item, at)).collect();
+        let mut collection = Self {
+            format: UNDATED,
             id: CollectionId::generate(),
             name: name.into(),
-            items,
-        }
+            items: Vec::new(),
+            added: BTreeMap::new(),
+        };
+        collection.set_items(items, added);
+        collection
     }
 
     pub fn id(&self) -> CollectionId {
         self.id
+    }
+
+    pub fn items(&self) -> &[ItemId] {
+        &self.items
+    }
+
+    pub fn added(&self) -> &BTreeMap<ItemId, Timestamp> {
+        &self.added
+    }
+
+    /// Replaces the items and their times. Drops the times of items that are not among them.
+    pub fn set_items(&mut self, items: Vec<ItemId>, mut added: BTreeMap<ItemId, Timestamp>) {
+        let held: BTreeSet<_> = items.iter().collect();
+        added.retain(|item, _| held.contains(item));
+        self.format = Self::format_of(&added);
+        self.items = items;
+        self.added = added;
+    }
+
+    fn format_of(added: &BTreeMap<ItemId, Timestamp>) -> u32 {
+        if added.is_empty() { UNDATED } else { DATED }
     }
 
     fn file_name(id: CollectionId) -> String {
@@ -266,6 +300,7 @@ impl Collection {
 
 impl Record for Collection {
     type Id = CollectionId;
+    const FORMAT: u64 = DATED as u64;
 
     fn id(&self) -> CollectionId {
         self.id
@@ -273,7 +308,10 @@ impl Record for Collection {
 
     fn validate(&self) -> std::result::Result<(), RecordError> {
         let mut items = BTreeSet::new();
-        if self.items.iter().all(|item| items.insert(item)) {
+        if self.format == Self::format_of(&self.added)
+            && self.items.iter().all(|item| items.insert(item))
+            && self.added.keys().all(|item| items.contains(item))
+        {
             Ok(())
         } else {
             Err(RecordError::Collection)

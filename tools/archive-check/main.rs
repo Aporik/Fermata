@@ -514,7 +514,7 @@ impl Work {
                 work.notes = "old".into();
             })?,
         )?;
-        let collection = Collection::new("Old", vec![item.id()]);
+        let collection = Collection::new("Old", vec![item.id()], started());
         fs::write(Self::file(root), serde_json::to_vec(&collection)?)?;
         if operation != "create" {
             indexed(archive.create_collection(&collection, &mut workspace)?)?;
@@ -878,7 +878,8 @@ fn scan(counts: &[usize]) -> Result {
                 )?)?;
             }
             if number % 100 == 0 {
-                let collection = Collection::new(format!("Collection {number}"), vec![item.id()]);
+                let collection =
+                    Collection::new(format!("Collection {number}"), vec![item.id()], started());
                 indexed(archive.create_collection(&collection, &mut workspace)?)?;
             }
         }

@@ -49,7 +49,7 @@ export function ListPage(props: {
 }
 
 /** Holds the places of a `ListPage` and its rows while a first load runs. */
-export function ListPageSkeleton(props: { label: string }) {
+export function ListPageSkeleton(props: { label: string; bar?: boolean }) {
   return (
     <div class={styles.page}>
       <div class={[styles.hero, styles.skeleton]} aria-hidden="true">
@@ -58,7 +58,7 @@ export function ListPageSkeleton(props: { label: string }) {
         <span />
         <span />
       </div>
-      <div class={styles.list}>
+      <div class={styles.list} data-bar={props.bar ? "" : undefined}>
         <VideoRowsSkeleton label={props.label} />
       </div>
     </div>

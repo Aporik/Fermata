@@ -21,10 +21,13 @@ import { SectionHead } from "../ui/components/heading";
 import { Icon } from "../ui/components/icon";
 import { Menu, MenuItem, MenuSeparator } from "../ui/components/menu";
 import { formatClock } from "../ui/format";
+import { ListBar } from "../ui/layout/list-bar";
 import { ListPage, ListPageSkeleton } from "../ui/layout/list-page";
 import { Page, Panel } from "../ui/layout/panel";
+import { createRowSelection, SelectableList, type RowSelection } from "../ui/layout/row-selection";
 import { VideoRow } from "../ui/layout/video-row";
 import { PublishedDate, SavedMark } from "../videos/published-date";
+import { SelectionActions } from "../videos/selection-actions";
 import { libraryVideo, Videos, videoStatus, watchedPart } from "../videos/video-actions";
 import { VideoMenuItems } from "../videos/video-menu";
 import styles from "./playlists.module.css";
@@ -56,7 +59,7 @@ export function PlaylistScreen(props: { library: LibrarySource; id: PlaylistId }
           </Page>
         )}
       >
-        <Loading on={props.id} fallback={<ListPageSkeleton label="재생목록 불러오는 중" />}>
+        <Loading on={props.id} fallback={<ListPageSkeleton bar label="재생목록 불러오는 중" />}>
           <Show
             when={detail()}
             fallback={
@@ -103,6 +106,18 @@ function Detail(props: { detail: PlaylistDetail; library: LibrarySource }) {
       .browsePlaylist(summary().source)
       .catch((error) => fail(error, "YouTube를 열지 못했어요."));
   const hasMeta = () => Boolean(summary().publisherName || summary().observed);
+  /** An entry by its place, since a playlist can hold a video twice. */
+  const keys = createMemo(() => props.detail.entries.map((_, index) => String(index)));
+  const selection = createRowSelection({
+    keys,
+    selectable: (key) => props.detail.entries[Number(key)]?.item !== null,
+  });
+  const selectable = () => keys().filter((key) => props.detail.entries[Number(key)].item);
+  const chosenVideos = () => {
+    const entries = selectable().filter((key) => selection.chosen()?.has(key));
+    const items = entries.flatMap((key) => props.detail.entries[Number(key)].item ?? []);
+    return [...new Map(items.map((item) => [item.id, libraryVideo(item)])).values()];
+  };
   const context = createMemo(() =>
     playlistContext(props.detail, (item) => props.library.thumbnailUrl(item)),
   );
@@ -177,7 +192,13 @@ function Detail(props: { detail: PlaylistDetail; library: LibrarySource }) {
           when={props.detail.entries.length > 0}
           fallback={<p class={styles.emptyNote}>현재 목록에 남은 영상이 없어요.</p>}
         >
-          <ol class={styles.list}>
+          <ListBar
+            chosen={selection.chosen()}
+            all={selectable()}
+            onChoose={selection.setChosen}
+            actions={(end) => <SelectionActions videos={chosenVideos()} onDone={end} />}
+          />
+          <SelectableList class={styles.list} selection={selection}>
             <For each={props.detail.entries}>
               {(entry, index) => (
                 <EntryRow
@@ -186,10 +207,11 @@ function Detail(props: { detail: PlaylistDetail; library: LibrarySource }) {
                   library={props.library}
                   play={context().entries[index()]?.play ?? null}
                   onFollow={() => follow(context, index())}
+                  selection={selection.of(String(index()))}
                 />
               )}
             </For>
-          </ol>
+          </SelectableList>
         </Show>
         <Show when={props.detail.removed.length > 0}>
           <section class={styles.section} aria-label="목록에서 빠진 영상">
@@ -213,6 +235,7 @@ function EntryRow(props: {
   /** Where Watch plays the entry, which `onFollow` opens it on. */
   play: Play | null;
   onFollow: () => void;
+  selection: ReturnType<RowSelection["of"]>;
 }) {
   const videos = useContext(Videos);
   const unavailable = () => props.entry.availability === "unavailable";
@@ -228,6 +251,7 @@ function EntryRow(props: {
     <VideoRow
       size="row"
       lead={<span class={styles.number}>{props.position}</span>}
+      selection={props.selection}
       title={title()}
       href={href()}
       onFollow={play() ? props.onFollow : undefined}

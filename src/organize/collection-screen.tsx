@@ -3,15 +3,19 @@ import type { CollectionDto, CollectionId, ItemId, LibraryItem } from "../deskto
 import type { LibrarySource } from "../library/source";
 import { Alert } from "../ui/components/alert";
 import { Button, IconButton } from "../ui/components/button";
-import { DragHandle, SortableList } from "../ui/components/sortable-list";
+import { DragHandle } from "../ui/components/sortable-list";
 import { Empty } from "../ui/components/empty";
 import { Menu, MenuItem, MenuRadio } from "../ui/components/menu";
+import { ListBar } from "../ui/layout/list-bar";
 import { ListPage, ListPageSkeleton } from "../ui/layout/list-page";
 import { Page, Panel } from "../ui/layout/panel";
+import { createRowSelection, SelectableList } from "../ui/layout/row-selection";
 import { VideoRow, VideoRowsSkeleton } from "../ui/layout/video-row";
 import { collectionContext } from "../player/playlist/entries";
 import { PlayButtons } from "../player/playlist/play-buttons";
 import { follow } from "../player/playlist/playlist";
+import { SelectionActions } from "../videos/selection-actions";
+import { libraryVideo } from "../videos/video-actions";
 import { ItemRow } from "./item-row";
 import { CollectionMenuItems } from "./menu-items";
 import { ordered, type Sort } from "./order";
@@ -21,6 +25,8 @@ import styles from "./organize.module.css";
 
 const sorts: { value: Sort; label: string }[] = [
   { value: "manual", label: "직접 지정" },
+  { value: "addedNewest", label: "추가한 날짜 (최신순)" },
+  { value: "addedOldest", label: "추가한 날짜 (오래된순)" },
   { value: "newest", label: "게시일 (최신순)" },
   { value: "oldest", label: "게시일 (오래된순)" },
 ];
@@ -38,7 +44,7 @@ export function CollectionScreen(props: {
         fallback={
           <Show
             when={props.organizer.loaded()}
-            fallback={<ListPageSkeleton label="재생목록 불러오는 중" />}
+            fallback={<ListPageSkeleton bar label="재생목록 불러오는 중" />}
           >
             <Page>
               <Empty
@@ -99,8 +105,14 @@ function Collection(props: {
   );
   const id = () => props.collection.id;
   const sort = () => props.organizer.sort(id());
-  const movable = () => sort() === "manual" && props.collection.items.length > 1;
-  const shown = createMemo(() => ordered(props.collection.items, sort(), details() ?? new Map()));
+  const selection = createRowSelection({
+    keys: () => shown(),
+    // Holding a row that can move is the start of a drag.
+    holds: () => !movable(),
+  });
+  const movable = () =>
+    sort() === "manual" && props.collection.items.length > 1 && !selection.chosen();
+  const shown = createMemo(() => ordered(props.collection, sort(), details() ?? new Map()));
   const context = createMemo(() => {
     const known = details();
     if (!known) return undefined;
@@ -178,21 +190,52 @@ function Collection(props: {
         >
           {(known) => (
             <>
-              <Menu
-                trigger={(trigger) => (
-                  <Button {...trigger} size="lg" trailingIcon="chevronDown">
-                    {sorts.find((option) => option.value === sort())?.label}
-                  </Button>
-                )}
+              <ListBar
+                chosen={selection.chosen()}
+                all={shown()}
+                onChoose={selection.setChosen}
+                actions={(end) => {
+                  const chosen = () => shown().filter((item) => selection.chosen()?.has(item));
+                  return (
+                    <SelectionActions
+                      list={id()}
+                      videos={chosen().flatMap((item) => {
+                        const found = known().get(item);
+                        return found ? [libraryVideo(found)] : [];
+                      })}
+                      onDone={end}
+                    >
+                      <IconButton
+                        icon="takeOut"
+                        label="재생목록에서 제거"
+                        size="sm"
+                        disabled={!chosen().length}
+                        onClick={() => {
+                          props.organizer.put(id(), chosen(), false);
+                          end();
+                        }}
+                      />
+                    </SelectionActions>
+                  );
+                }}
               >
-                <MenuRadio
-                  value={sort()}
-                  options={sorts}
-                  onChange={(value) => props.organizer.setSort(id(), value)}
-                />
-              </Menu>
-              <SortableList
+                <Menu
+                  trigger={(trigger) => (
+                    <Button {...trigger} variant="float" size="lg" trailingIcon="chevronDown">
+                      {sorts.find((option) => option.value === sort())?.label}
+                    </Button>
+                  )}
+                >
+                  <MenuRadio
+                    value={sort()}
+                    options={sorts}
+                    onChange={(value) => props.organizer.setSort(id(), value)}
+                  />
+                </Menu>
+              </ListBar>
+              <SelectableList
                 class={styles.list}
+                selection={selection}
                 onMove={movable() ? (from, to) => props.organizer.move(id(), from, to) : undefined}
               >
                 <For each={shown()}>
@@ -224,6 +267,7 @@ function Collection(props: {
                             href={`#collection/${id()}`}
                             meta={null}
                             menu={takeOut}
+                            selection={selection.of(item)}
                           />
                         }
                       >
@@ -232,6 +276,7 @@ function Collection(props: {
                             item={found()}
                             library={props.library}
                             lead={lead()}
+                            selection={selection.of(item)}
                             onFollow={() => follow(() => context()!, index())}
                           >
                             {takeOut()}
@@ -241,7 +286,7 @@ function Collection(props: {
                     );
                   }}
                 </For>
-              </SortableList>
+              </SelectableList>
             </>
           )}
         </Show>
