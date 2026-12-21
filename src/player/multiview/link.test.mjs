@@ -9,6 +9,9 @@ test("a link to a YouTube video gives its ID, and other text none", () => {
     "https://youtu.be/abcdefghi-_?si=x",
     "https://m.youtube.com/live/abcdefghi-_",
     "https://www.youtube.com/shorts/abcdefghi-_/",
+    "https://www.youtu.be/abcdefghi-_/",
+    "https://www.youtube.com/watch/?v=abcdefghi-_",
+    "https://www.youtube-nocookie.com/embed/abcdefghi-_",
   ])
     assert.equal(linkedVideo(link), "abcdefghi-_", link);
   for (const text of [

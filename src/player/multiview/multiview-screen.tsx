@@ -258,7 +258,13 @@ function Linked(props: { library: LibrarySource; video: string }) {
           <Result entry={{ id: props.video, title: "YouTube 영상", online: props.video }} />
         }
       >
-        {(item) => <ItemResult library={props.library} item={item()} video={props.video} />}
+        {(item) => (
+          <ItemResult
+            library={props.library}
+            item={item()}
+            online={item().media === "saved" ? undefined : props.video}
+          />
+        )}
       </Show>
     </ul>
   );
@@ -286,7 +292,7 @@ function Found(props: { library: LibrarySource; text: string }) {
         <ul class={styles.found}>
           <For each={live()} keyed={(item) => item.id}>
             {(item) => (
-              <ItemResult library={props.library} item={item()} video={youtubeId(item())} />
+              <ItemResult library={props.library} item={item()} online={youtubeId(item())} />
             )}
           </For>
         </ul>
@@ -308,14 +314,14 @@ function Found(props: { library: LibrarySource; text: string }) {
 const youtubeId = ({ source }: LibraryItem) =>
   source?.provider === "youtube" ? source.id : undefined;
 
-/** An item, which plays `video` online while it has no saved file. */
-function ItemResult(props: { library: LibrarySource; item: LibraryItem; video?: string }) {
+/** An item, which plays the YouTube video `online`, or else its saved file. */
+function ItemResult(props: { library: LibrarySource; item: LibraryItem; online?: string }) {
   return (
     <Result
       entry={{
         id: props.item.id,
         title: props.item.title,
-        online: props.item.media === "saved" ? undefined : props.video,
+        online: props.online,
       }}
       image={props.library.thumbnailUrl(props.item)}
       badge={length(props.item.durationSeconds)}

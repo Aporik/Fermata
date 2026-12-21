@@ -3,24 +3,39 @@ import type { Engine, EngineEvents } from "../engine";
 /** Plays one saved file from `start`, without the program, pictures and loudness that Watch needs. */
 export class File implements Engine {
   readonly #video = document.createElement("video");
+  /** Ends the reports, since unloading the file still sends some. */
+  readonly #over = new AbortController();
 
   constructor(host: HTMLElement, src: string, start: number, events: EngineEvents) {
     const video = this.#video;
+    const { signal } = this.#over;
     video.preload = "metadata";
-    video.addEventListener("loadedmetadata", () => {
-      if (start > 0) video.currentTime = start;
-    });
-    video.addEventListener("timeupdate", () => events.onTime(video.currentTime));
-    video.addEventListener("durationchange", () => {
-      if (Number.isFinite(video.duration)) events.onLength(video.duration);
-    });
-    video.addEventListener("play", () => events.onPlaying(true));
-    video.addEventListener("pause", () => events.onPlaying(false));
-    video.addEventListener("ended", () => events.onEnded());
-    video.addEventListener("error", () => {
-      events.onPlaying(false);
-      events.onError();
-    });
+    video.addEventListener(
+      "loadedmetadata",
+      () => {
+        if (start > 0) video.currentTime = start;
+      },
+      { signal },
+    );
+    video.addEventListener("timeupdate", () => events.onTime(video.currentTime), { signal });
+    video.addEventListener(
+      "durationchange",
+      () => {
+        if (Number.isFinite(video.duration)) events.onLength(video.duration);
+      },
+      { signal },
+    );
+    video.addEventListener("play", () => events.onPlaying(true), { signal });
+    video.addEventListener("pause", () => events.onPlaying(false), { signal });
+    video.addEventListener("ended", () => events.onEnded(), { signal });
+    video.addEventListener(
+      "error",
+      () => {
+        events.onPlaying(false);
+        events.onError();
+      },
+      { signal },
+    );
     video.src = src;
     host.append(video);
   }
@@ -51,6 +66,7 @@ export class File implements Engine {
   }
 
   dispose() {
+    this.#over.abort();
     this.#video.removeAttribute("src");
     this.#video.load();
     this.#video.remove();

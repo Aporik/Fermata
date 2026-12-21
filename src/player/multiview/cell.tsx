@@ -233,6 +233,8 @@ function Screen(props: {
     return () => {
       mounted.dispose();
       props.onEngine(undefined);
+      // The next load may find nothing to play, and then no player reports.
+      props.onPlaying(false);
     };
   });
 
