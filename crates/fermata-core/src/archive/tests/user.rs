@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use jiff::{SignedDuration, Timestamp};
 
 use super::*;
@@ -340,7 +342,7 @@ fn collections_are_saved_edited_and_deleted_in_the_archive_root() {
     let mut fixture = Fixture::new();
     let first = fixture.add_item("First", None);
     let second = fixture.add_item("Second", None);
-    let collection = Collection::new("Mix", vec![first, second]);
+    let collection = Collection::new("Mix", vec![first, second], start());
     let id = collection.id();
     indexed(
         fixture
@@ -357,7 +359,7 @@ fn collections_are_saved_edited_and_deleted_in_the_archive_root() {
             .archive
             .edit_collection(id, &mut fixture.workspace, |collection| {
                 collection.name = "Best".into();
-                collection.items.reverse();
+                collection.set_items(vec![second, first], collection.added().clone());
             }),
     );
     assert!(matches!(
@@ -367,7 +369,7 @@ fn collections_are_saved_edited_and_deleted_in_the_archive_root() {
     let result = fixture
         .archive
         .edit_collection(id, &mut fixture.workspace, |collection| {
-            collection.items.push(first);
+            collection.set_items(vec![second, first, first], BTreeMap::new());
         });
     assert!(
         matches!(result, Err(Error::InvalidRecord { .. })),
@@ -377,12 +379,13 @@ fn collections_are_saved_edited_and_deleted_in_the_archive_root() {
     let mut fixture = fixture.reopen();
     let saved = &fixture.archive.catalog().collections[&id];
     assert_eq!(saved.name, "Best");
-    assert_eq!(saved.items, [second, first]);
+    assert_eq!(saved.items(), [second, first]);
+    assert_eq!(saved.added()[&first], start());
     fixture.archive.reindex(&mut fixture.workspace).unwrap();
     fixture.index_matches();
 
     // Files that hold no collection are reported and left alone.
-    let other = Collection::new("Other", vec![]);
+    let other = Collection::new("Other", vec![], start());
     let misnamed = fixture
         .collection_file(other.id())
         .with_file_name("copy.json");
@@ -390,7 +393,7 @@ fn collections_are_saved_edited_and_deleted_in_the_archive_root() {
     fs::write(fixture.collection_file(other.id()), "{").unwrap();
     fs::write(misnamed.with_file_name("notes.txt"), "kept").unwrap();
     // Only the name Fermata writes counts, so a delete never leaves the record behind.
-    let third = Collection::new("Third", vec![]);
+    let third = Collection::new("Third", vec![], start());
     let upper = format!("{}.json", third.id().to_string().to_uppercase());
     fs::write(misnamed.with_file_name(upper), serialize(&third)).unwrap();
     fixture.archive.rescan().unwrap();
@@ -419,6 +422,67 @@ fn collections_are_saved_edited_and_deleted_in_the_archive_root() {
 }
 
 #[test]
+fn a_collection_from_an_earlier_build_is_dated_only_by_the_edit_that_adds() {
+    let mut fixture = Fixture::new();
+    let old = fixture.add_item("Old", None);
+    let new = fixture.add_item("New", None);
+    let id = Collection::new("", vec![], start()).id();
+    let bytes = format!(
+        "{{\n  \"format\": 1,\n  \"id\": \"{id}\",\n  \"name\": \"Mix\",\n  \"items\": [\n    \"{old}\"\n  ]\n}}\n"
+    );
+    let path = fixture.collection_file(id);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, &bytes).unwrap();
+
+    let mut fixture = fixture.reopen();
+    fixture.archive.reindex(&mut fixture.workspace).unwrap();
+    fixture.index_matches();
+    let mut edit = |change: &dyn Fn(&mut Collection)| {
+        indexed(
+            fixture
+                .archive
+                .edit_collection(id, &mut fixture.workspace, change),
+        );
+        fs::read_to_string(&path).unwrap()
+    };
+    assert_eq!(edit(&|_| {}), bytes);
+    assert_eq!(
+        edit(&|collection| collection.name = "Best".into()),
+        bytes.replace("Mix", "Best")
+    );
+
+    // Only the new item gets a time, and the old one keeps having none.
+    let dated = edit(&|collection| {
+        collection.set_items(vec![old, new], [(new, minutes(1))].into());
+    });
+    let record: serde_json::Value = serde_json::from_str(&dated).unwrap();
+    assert_eq!(record["format"], 2);
+    assert_eq!(
+        record["added"],
+        serde_json::json!({ new.to_string(): "2026-12-01T00:01:00Z" })
+    );
+    // An item that leaves takes its time along.
+    let undated = edit(&|collection| {
+        collection.set_items(vec![old], collection.added().clone());
+    });
+    assert_eq!(undated, bytes.replace("Mix", "Best"));
+    fixture.index_matches();
+
+    let reject = |change: &dyn Fn(&mut serde_json::Value)| {
+        let mut record = record.clone();
+        change(&mut record);
+        assert!(parse::<Collection>(record.to_string().as_bytes()).is_err());
+    };
+    reject(&|record| record["format"] = 1.into());
+    reject(&|record| record["added"] = serde_json::json!({}));
+    reject(&|record| record["items"] = serde_json::json!([old]));
+    assert!(matches!(
+        parse::<Collection>(dated.replace("\"format\": 2", "\"format\": 3").as_bytes()),
+        Err(RecordError::Newer(3))
+    ));
+}
+
+#[test]
 fn an_interrupted_collection_write_leaves_one_complete_record_and_can_be_retried() {
     for (operation, step) in [
         ("create", Step::RecordWritten),
@@ -429,7 +493,7 @@ fn an_interrupted_collection_write_leaves_one_complete_record_and_can_be_retried
     ] {
         let mut fixture = Fixture::new();
         let item = fixture.add_item("Video", None);
-        let collection = Collection::new("Old", vec![item]);
+        let collection = Collection::new("Old", vec![item], start());
         let id = collection.id();
         if operation != "create" {
             indexed(
@@ -488,7 +552,7 @@ fn a_disconnected_archive_browses_user_work_and_collections() {
     let mut fixture = Fixture::new();
     let id = fixture.add_item("Video", None);
     fixture.edit_user(id, start(), |work| work.set_tag("Live", true));
-    let collection = Collection::new("Mix", vec![id]);
+    let collection = Collection::new("Mix", vec![id], start());
     indexed(
         fixture
             .archive

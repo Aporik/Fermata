@@ -95,20 +95,30 @@ export function createOrganizer(options: { source: () => OrganizeSource }) {
 
   const find = (id: CollectionId) => state.collections.find((collection) => collection.id === id);
 
-  /** Saves `edit` of a collection's name and items. A new name changes where it sorts. */
-  function update(id: CollectionId, edit: (draft: { name: string; items: ItemId[] }) => void) {
+  /**
+   * Saves `edit` of a collection's name and items. A new name changes where it sorts.
+   */
+  function update(
+    id: CollectionId,
+    edit: (draft: Pick<CollectionDto, "name" | "items" | "added">) => void,
+  ) {
     const current = find(id);
     if (!current) return;
-    const next = { name: current.name, items: [...current.items] };
+    const next = { name: current.name, items: [...current.items], added: { ...current.added } };
     edit(next);
+    const held = new Set(next.items);
+    for (const item of Object.keys(next.added)) if (!held.has(item)) delete next.added[item];
     setState((draft) => {
       const collection = draft.collections.find((other) => other.id === id);
       if (!collection) return;
       collection.name = next.name;
       collection.items.splice(0, collection.items.length, ...next.items);
+      collection.added = next.added;
     });
     if (next.name !== current.name) sortCollections();
-    void enqueue(() => source().updateCollection(id, next.name, next.items)).catch(recover);
+    void enqueue(() => source().updateCollection(id, next.name, next.items, next.added)).catch(
+      recover,
+    );
   }
 
   /** Takes items out at once. The toast puts them back where they were. */
@@ -117,6 +127,7 @@ export function createOrganizer(options: { source: () => OrganizeSource }) {
     if (!collection) return;
     const leaving = new Set(items);
     const taken = [...collection.items.entries()].filter(([, item]) => leaving.has(item));
+    const added = { ...collection.added };
     if (taken.length === 0) return;
     update(id, (draft) => {
       draft.items = draft.items.filter((item) => !leaving.has(item));
@@ -128,8 +139,12 @@ export function createOrganizer(options: { source: () => OrganizeSource }) {
         onAction: () =>
           update(id, (draft) => {
             const held = new Set(draft.items);
-            for (const [index, item] of taken)
-              if (!held.has(item)) draft.items.splice(Math.min(index, draft.items.length), 0, item);
+            for (const [index, item] of taken) {
+              if (held.has(item)) continue;
+              draft.items.splice(Math.min(index, draft.items.length), 0, item);
+              const at = added[item];
+              if (at) draft.added[item] = at;
+            }
           }),
       },
     });
@@ -182,7 +197,13 @@ export function createOrganizer(options: { source: () => OrganizeSource }) {
     put(id: CollectionId, items: ItemId[], inside: boolean) {
       if (!inside) return takeOut(id, items);
       update(id, (draft) => {
-        draft.items = [...new Set([...draft.items, ...items])];
+        const held = new Set(draft.items);
+        const now = new Date().toISOString();
+        for (const item of new Set(items)) {
+          if (held.has(item)) continue;
+          draft.items.push(item);
+          draft.added[item] = now;
+        }
       });
     },
     /** Asks first, since a deleted list cannot come back. Resolves `true` once it is gone. */

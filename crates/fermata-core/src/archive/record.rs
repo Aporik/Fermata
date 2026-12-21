@@ -820,7 +820,9 @@ pub enum RecordError {
     Setlist,
     #[error("a user song needs a title and artist")]
     UserSong,
-    #[error("an item is listed twice")]
+    #[error(
+        "an item is listed twice, or the times items were added do not match the items or the format"
+    )]
     Collection,
     #[error("a transcript time, span, segment, model or run time is invalid")]
     Transcript,

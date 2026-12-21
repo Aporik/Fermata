@@ -5,6 +5,8 @@ pub mod records;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeMap;
+
 use fermata_core::archive::{
     self, Archive, Clip, ClipId, Collection, CollectionId, ItemId, UserWork, VersionId,
 };
@@ -46,6 +48,11 @@ pub struct ClipInput {
     end: f64,
 }
 
+/// When the person added each item of a collection, in UTC. Lacks the items that an earlier build
+/// added.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+pub struct Added(#[specta(type = BTreeMap<ItemId, String>)] BTreeMap<ItemId, Timestamp>);
+
 #[derive(Clone, Debug, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct CollectionDto {
@@ -53,6 +60,7 @@ pub struct CollectionDto {
     name: String,
     /// In the person's order. May name an item the Archive no longer holds.
     items: Vec<ItemId>,
+    added: Added,
 }
 
 impl From<&Collection> for CollectionDto {
@@ -60,7 +68,8 @@ impl From<&Collection> for CollectionDto {
         Self {
             id: collection.id(),
             name: collection.name.clone(),
-            items: collection.items.clone(),
+            items: collection.items().to_vec(),
+            added: Added(collection.added().clone()),
         }
     }
 }
@@ -135,7 +144,7 @@ fn create_collection_in(
     name: String,
     items: Vec<ItemId>,
 ) -> Result<CollectionDto, String> {
-    let collection = Collection::new(name, items);
+    let collection = Collection::new(name, items, Timestamp::now());
     let _: archive::Saved = lock(&library.archive)
         .create_collection(&collection, &mut lock(&library.workspace))
         .map_err(|error| error.to_string())?;
@@ -147,12 +156,13 @@ fn update_collection_in(
     id: CollectionId,
     name: String,
     items: Vec<ItemId>,
+    added: Added,
 ) -> Result<CollectionDto, String> {
     let mut archive = lock(&library.archive);
     let _: archive::Saved = archive
         .edit_collection(id, &mut lock(&library.workspace), |collection| {
             collection.name = name;
-            collection.items = items;
+            collection.set_items(items, added.0);
         })
         .map_err(|error| error.to_string())?;
     let saved = &archive.catalog().collections[&id];
@@ -261,17 +271,19 @@ pub async fn create_collection(
     .await
 }
 
-/// Replaces a collection's name and items, in order. Each item may appear once.
+/// Replaces a collection's name, its items in order, and when each was added. Each item may appear
+/// once, and one whose time is unknown has none.
 #[tauri::command]
 #[specta::specta]
 pub async fn update_collection(
     collection: CollectionId,
     name: String,
     items: Vec<ItemId>,
+    added: Added,
     opened: State<'_, Opened>,
 ) -> Result<CollectionDto, String> {
     blocking(opened, move |library| {
-        update_collection_in(&library, collection, name, items)
+        update_collection_in(&library, collection, name, items, added)
     })
     .await
 }

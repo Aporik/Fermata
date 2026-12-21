@@ -106,7 +106,7 @@ fn an_archive_recovers_its_index_and_moves_between_workspaces() {
             work.add_clip(Clip::new("Start", media.version().id, 62.0, 90.0));
         }),
     );
-    let collection = Collection::new("Mix", vec![item.id()]);
+    let collection = Collection::new("Mix", vec![item.id()], jiff::Timestamp::now());
     indexed(archive.create_collection(&collection, &mut workspace));
 
     // Rename the item folder and the folder of its channel.

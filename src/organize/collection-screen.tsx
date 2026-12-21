@@ -21,6 +21,8 @@ import styles from "./organize.module.css";
 
 const sorts: { value: Sort; label: string }[] = [
   { value: "manual", label: "직접 지정" },
+  { value: "addedNewest", label: "추가한 날짜 (최신순)" },
+  { value: "addedOldest", label: "추가한 날짜 (오래된순)" },
   { value: "newest", label: "게시일 (최신순)" },
   { value: "oldest", label: "게시일 (오래된순)" },
 ];
@@ -100,7 +102,7 @@ function Collection(props: {
   const id = () => props.collection.id;
   const sort = () => props.organizer.sort(id());
   const movable = () => sort() === "manual" && props.collection.items.length > 1;
-  const shown = createMemo(() => ordered(props.collection.items, sort(), details() ?? new Map()));
+  const shown = createMemo(() => ordered(props.collection, sort(), details() ?? new Map()));
   const context = createMemo(() => {
     const known = details();
     if (!known) return undefined;

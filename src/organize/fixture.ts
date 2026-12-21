@@ -113,8 +113,13 @@ export function organizeFixture(records: "some" | "long" | "empty" = "some"): Or
     records === "empty"
       ? []
       : [
-          { id: "c1", name: "겨울 플레이리스트", items: ["5", "1", "gone", "6"] },
-          { id: "c2", name: "다시 볼 공연", items: ["6"] },
+          {
+            id: "c1",
+            name: "겨울 플레이리스트",
+            items: ["5", "1", "gone", "6"],
+            added: { "1": "2026-12-20T00:00:00Z", "6": "2026-12-19T00:00:00Z" },
+          },
+          { id: "c2", name: "다시 볼 공연", items: ["6"], added: {} },
         ];
   let next = 3;
   const wait = () => new Promise((resolve) => setTimeout(resolve, 120));
@@ -167,16 +172,22 @@ export function organizeFixture(records: "some" | "long" | "empty" = "some"): Or
     collections: async () => structuredClone(sorted()),
     createCollection: async (name, ids) => {
       await wait();
-      const created = { id: `c${next++}`, name, items: ids };
+      const created = {
+        id: `c${next++}`,
+        name,
+        items: ids,
+        added: Object.fromEntries(ids.map((item) => [item, new Date().toISOString()])),
+      };
       collections.push(created);
       return structuredClone(created);
     },
-    updateCollection: async (id, name, ids) => {
+    updateCollection: async (id, name, ids, added) => {
       await wait();
       const found = collections.find((collection) => collection.id === id);
       if (!found) throw new Error("재생목록을 찾을 수 없어요.");
       found.name = name;
       found.items = ids;
+      found.added = added;
       return structuredClone(found);
     },
     deleteCollection: async (id) => {

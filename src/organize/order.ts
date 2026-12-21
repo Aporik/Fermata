@@ -1,7 +1,7 @@
-import type { ItemId, LibraryItem, Published } from "../desktop/bindings";
+import type { CollectionDto, ItemId, LibraryItem, Published } from "../desktop/bindings";
 
 /** How one of the person's lists is ordered. `manual` is the order the list keeps. */
-export type Sort = "manual" | "newest" | "oldest";
+export type Sort = "manual" | "addedNewest" | "addedOldest" | "newest" | "oldest";
 
 const DAY = 86400_000;
 const lengths = {
@@ -27,9 +27,23 @@ function estimate(published: Published): number | undefined {
   return Math.round((Date.parse(observed) - (ago + 0.5) * length) / length) * length;
 }
 
-/** The items as `sort` shows them. Ties keep the list's order, and items without a date go last. */
-export function ordered(items: ItemId[], sort: Sort, known: Map<ItemId, LibraryItem>): ItemId[] {
+/**
+ * The items as `sort` shows them. Ties keep the list's order. Items without a publication date go
+ * last. One without an added time was there before the list kept them, so it counts as the oldest.
+ */
+export function ordered(
+  { items, added }: Pick<CollectionDto, "items" | "added">,
+  sort: Sort,
+  known: Map<ItemId, LibraryItem>,
+): ItemId[] {
   if (sort === "manual") return items;
+  if (sort === "addedNewest" || sort === "addedOldest") {
+    const times = new Map(items.map((item) => [item, Date.parse(added[item] ?? "") || 0]));
+    const time = (item: ItemId) => times.get(item) ?? 0;
+    return [...items].sort((a, b) =>
+      sort === "addedNewest" ? time(b) - time(a) : time(a) - time(b),
+    );
+  }
   const dated = items.map((item) => {
     const published = known.get(item)?.published;
     return { item, time: published ? estimate(published) : undefined };
