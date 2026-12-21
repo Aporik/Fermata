@@ -19,6 +19,8 @@ use tauri::ipc::Channel as Events;
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::background::Background;
+
 pub use library::Library;
 pub(crate) use library::{ARCHIVE_VARIABLE, check_root, lock};
 
@@ -263,6 +265,7 @@ pub fn start_import(
     plan: ImportPlan,
     on_status: Events<EntryStatus>,
     opened: State<'_, Opened>,
+    background: State<'_, Arc<Background>>,
 ) -> Result<u32, String> {
     let library = library(&opened)?;
     if let Err(error) = &library.importer {
@@ -272,6 +275,7 @@ pub fn start_import(
     let id = library.start_batch(&batch);
     let cancel = batch.cancel().clone();
     let running = library.clone();
+    let background = background.inner().clone();
     let started = library.jobs.spawn(cancel, move || {
         running.detection.prefetch(&running);
         if let Ok(importer) = &running.importer {
@@ -286,6 +290,7 @@ pub fn start_import(
             );
         }
         running.end_batch(id);
+        background.wake();
     });
     if !started {
         library.end_batch(id);

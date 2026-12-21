@@ -1,5 +1,6 @@
 import { toast } from "@ui-sdk/solid/toast";
 import { createMemo, createSignal, Errored, For, Loading, Show, useContext } from "solid-js";
+import { ChannelAvatar } from "../channels/channel-avatar";
 import type { ItemId, LibraryItem, Performance, SongPage, SongStream } from "../desktop/bindings";
 import type { LibrarySource } from "../library/source";
 import { listen, performanceEntries } from "../listen/entries";
@@ -9,7 +10,6 @@ import { ITEM_CLOCK } from "../player/setlists/source";
 import type { PlayerSource } from "../player/source";
 import { rowKey, trackKey, tracksOf } from "../player/tracks";
 import { Alert } from "../ui/components/alert";
-import { Avatar } from "../ui/components/avatar";
 import { Button } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
 import { Icon } from "../ui/components/icon";
@@ -133,7 +133,7 @@ function Song(props: { page: SongPage; library: LibrarySource; player: PlayerSou
               {(count) => (
                 <li>
                   <a class={styles.channel} href={`#channel/${count.channel.id}`}>
-                    <Avatar name={count.channel.name} size="sm" />
+                    <ChannelAvatar channel={count.channel.id} name={count.channel.name} size="sm" />
                     <span class={styles.channelName}>{count.channel.name}</span>
                   </a>
                   <span>{count.count}회</span>

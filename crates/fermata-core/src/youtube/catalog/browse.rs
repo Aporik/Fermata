@@ -25,6 +25,21 @@ fn path(tab: Tab) -> &'static str {
 
 pub(super) fn first(body: &str, tab: Tab, seen: Timestamp) -> Result<Listing, String> {
     let response = json(body)?;
+    Ok(Listing {
+        avatar: avatar(&response).map(str::to_owned),
+        ..selected(&response, tab, seen)?
+    })
+}
+
+/// The channel's profile image, which every page of the channel names.
+pub(crate) fn avatar(response: &Value) -> Option<&str> {
+    array(response.pointer("/metadata/channelMetadataRenderer/avatar/thumbnails"))
+        .iter()
+        .rev()
+        .find_map(|image| image["url"].as_str())
+}
+
+fn selected(response: &Value, tab: Tab, seen: Timestamp) -> Result<Listing, String> {
     let selected = response
         .pointer("/contents/twoColumnBrowseResultsRenderer/tabs")
         .and_then(Value::as_array)
@@ -289,6 +304,23 @@ mod tests {
             Some("2027-01-02T00:05:00Z".parse().unwrap())
         );
         assert_eq!(scheduled("Scheduled for tomorrow"), None);
+    }
+
+    #[test]
+    fn a_page_names_the_largest_avatar_even_without_the_tab() {
+        let mut page: Value =
+            serde_json::from_str(include_str!("fixtures/no-live-tab.json")).unwrap();
+        let body = page.to_string();
+        assert_eq!(first(&body, Tab::Live, seen()).unwrap().avatar, None);
+        page["metadata"]["channelMetadataRenderer"]["avatar"]["thumbnails"] = serde_json::json!([
+            { "url": "https://yt3.googleusercontent.com/a=s88" },
+            { "url": "https://yt3.googleusercontent.com/a=s900" },
+        ]);
+        let listing = first(&page.to_string(), Tab::Live, seen()).unwrap();
+        assert_eq!(
+            listing.avatar.as_deref(),
+            Some("https://yt3.googleusercontent.com/a=s900")
+        );
     }
 
     #[test]

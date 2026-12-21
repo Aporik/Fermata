@@ -1,4 +1,6 @@
 import { createMemo, Errored, For, Loading, Show, useContext } from "solid-js";
+import { Avatar } from "../ui/components/avatar";
+import { ChannelAvatar } from "../channels/channel-avatar";
 import type {
   LibraryItem,
   PlaylistDetail,
@@ -13,7 +15,6 @@ import { entryTitle, playlistContext, uploaderOf } from "../player/playlist/entr
 import { PlayButtons } from "../player/playlist/play-buttons";
 import { follow, playHref, type Play } from "../player/playlist/playlist";
 import { Alert } from "../ui/components/alert";
-import { Avatar } from "../ui/components/avatar";
 import { Button, IconButton } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
 import { SectionHead } from "../ui/components/heading";
@@ -148,7 +149,7 @@ function Detail(props: { detail: PlaylistDetail; library: LibrarySource }) {
                 >
                   {(channel) => (
                     <a class={styles.publisher} href={`#channel/${channel()}`}>
-                      <Avatar name={name()} size="sm" />
+                      <ChannelAvatar channel={channel()} name={name()} size="sm" />
                       {name()}
                     </a>
                   )}

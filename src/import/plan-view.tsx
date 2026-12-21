@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, Show, onSettled, flush } from "solid-js";
+import { ChannelAvatar } from "../channels/channel-avatar";
 import type { ImportPlan, Target } from "../desktop/bindings";
-import { Avatar } from "../ui/components/avatar";
 import { Button, IconButton } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
 import { Icon, type IconName } from "../ui/components/icon";
@@ -14,6 +14,7 @@ import {
   channelName,
   rowsOf,
   tally,
+  channelOf,
   targetKey,
   type Category,
   type PlanActions,
@@ -256,7 +257,11 @@ export function PlanView(props: {
                       aria-pressed={active().key === targetKey(group().target) ? "true" : "false"}
                       onClick={() => jump(targetKey(group().target))}
                     >
-                      <Avatar name={name(group().target)} size="xs" />
+                      <ChannelAvatar
+                        channel={channelOf(group().target)}
+                        name={name(group().target)}
+                        size="xs"
+                      />
                       <span class={styles.clip} title={name(group().target)}>
                         {name(group().target)}
                       </span>

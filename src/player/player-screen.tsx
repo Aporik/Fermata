@@ -1,3 +1,4 @@
+import { ChannelAvatar } from "../channels/channel-avatar";
 import {
   createEffect,
   createMemo,
@@ -28,7 +29,6 @@ import type { Organizer } from "../organize/organizer";
 import { RenameDialog } from "../organize/rename-dialog";
 import { TagsButton, type Singing } from "../organize/tags-button";
 import { Alert } from "../ui/components/alert";
-import { Avatar } from "../ui/components/avatar";
 import { Button, IconButton } from "../ui/components/button";
 import { Menu } from "../ui/components/menu";
 import { StatusChip } from "../ui/components/status";
@@ -770,7 +770,7 @@ export function PlayerScreen(props: {
                 <Show when={playable().channel} fallback={<span class={styles.channel} />}>
                   {(channel) => (
                     <a class={styles.channel} href={`#channel/${channel().id}`}>
-                      <Avatar name={channel().name} size="md" />
+                      <ChannelAvatar channel={channel().id} name={channel().name} size="md" />
                       <span>{channel().name}</span>
                     </a>
                   )}
@@ -788,7 +788,18 @@ export function PlayerScreen(props: {
                   <Show when={playable().youtube}>
                     {(video) => <CopyLinkButton video={video()} />}
                   </Show>
-                  <SaveToCollection organizer={props.organizer} item={props.item} />
+                  <SaveToCollection
+                    organizer={props.organizer}
+                    items={[props.item]}
+                    trigger={(trigger) => (
+                      <IconButton
+                        {...trigger}
+                        icon="playlistAdd"
+                        label="재생목록에 저장"
+                        shape="tool"
+                      />
+                    )}
+                  />
                   <Show when={!airing()}>
                     <Menu
                       align="end"

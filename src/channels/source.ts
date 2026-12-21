@@ -28,6 +28,7 @@ export interface ChannelsSource {
   refreshStatus(): Promise<RefreshStatusDto>;
   subscribeEvents(listener: (event: ScanEventDto) => void): Promise<void>;
   thumbnailUrl(item: ChannelItemView): string | undefined;
+  avatarUrl(channel: ChannelSummary): string | undefined;
   player: PlayerSource;
   posts: PostsSource;
 }

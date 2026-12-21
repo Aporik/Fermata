@@ -18,6 +18,11 @@ export interface PlanActions {
   exclude(ids: EntryId[], excluded: boolean): boolean;
 }
 
+/** The channel that a target adds to, where it exists. */
+export function channelOf(target: Target) {
+  return target.kind === "existing" ? target.channel : undefined;
+}
+
 export function targetKey(target: Target) {
   switch (target.kind) {
     case "existing":

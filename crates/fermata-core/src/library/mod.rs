@@ -169,6 +169,7 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
     let (work, setlists) = (workspace.user_work()?, workspace.setlists()?);
     let tags = Tags::new(&work, &setlists, workspace)?;
     let airings = airings(workspace)?;
+    let infos = workspace.info_tabs()?;
     let listed: HashMap<ChannelId, Listed> = channels
         .iter()
         .map(|(&id, entry)| (id, Listed::index(&entry.record)))
@@ -200,7 +201,8 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
                 .is_some_and(|source| source.id == video);
         if !by_title || narrowed.is_some() {
             let airing = airings.get(&entry.record.id()).copied();
-            let kind = listed[&entry.owner].kind(&entry.record, airing);
+            let info = infos.get(&entry.record.id()).copied();
+            let kind = listed[&entry.owner].kind(&entry.record, airing, info);
             let tags = tags.of(&entry.record, kind);
             let found = by_title
                 || words.iter().all(|word| {

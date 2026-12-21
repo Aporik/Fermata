@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use super::url::{ChannelInput, is_address, is_channel_id, parse_channel_input};
 use crate::archive::SourceId;
-use crate::youtube::catalog::{Http, TransportError};
+use crate::youtube::catalog::{Http, TransportError, browse};
 use serde_json::{Value, json};
 
 /// How many channels a name search returns.
@@ -116,10 +116,7 @@ fn metadata(body: &str, id: &str) -> Result<ResolvedChannel, LookupError> {
         .and_then(|url| url.trim_end_matches('/').rsplit('/').next())
         .filter(|s| s.starts_with('@') && s.len() > 1)
         .map(str::to_owned);
-    let avatar_url = channel["avatar"]["thumbnails"]
-        .as_array()
-        .and_then(|images| images.iter().rev().find_map(|v| v["url"].as_str()))
-        .map(str::to_owned);
+    let avatar_url = browse::avatar(&value).map(str::to_owned);
     let header = &value["header"]["pageHeaderRenderer"]["content"]["pageHeaderViewModel"];
     let subscribers = header["metadata"]["contentMetadataViewModel"]["metadataRows"]
         .as_array()

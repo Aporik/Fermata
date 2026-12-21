@@ -1,12 +1,12 @@
 import { Tabs, TabsPanel } from "@ui-sdk/solid/tabs";
 import { createMemo, createSignal, Errored, For, Loading, Show } from "solid-js";
+import { ChannelAvatar } from "../channels/channel-avatar";
 import type { ChannelSinging, Insights } from "../desktop/bindings";
 import type { LibrarySource } from "../library/source";
 import { SingingFacts } from "../songs/facts";
 import { playSong } from "../songs/play";
 import { ArtistRanks, SongRankRow, SongRanks } from "../songs/ranks";
 import { Alert } from "../ui/components/alert";
-import { Avatar } from "../ui/components/avatar";
 import { Button } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
 import { PageTitle, SectionHead } from "../ui/components/heading";
@@ -106,7 +106,11 @@ function ChannelRow(props: { channel: ChannelSinging }) {
   return (
     <li>
       <a class={styles.channel} href={`#channel/${props.channel.channel.id}`}>
-        <Avatar name={props.channel.channel.name} size="md" />
+        <ChannelAvatar
+          channel={props.channel.channel.id}
+          name={props.channel.channel.name}
+          size="md"
+        />
         <span class={styles.channelName}>{props.channel.channel.name}</span>
         <SingingFacts singing={props.channel} />
       </a>

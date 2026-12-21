@@ -12,6 +12,19 @@ const qualities: { label: string; icon: IconName; quality: QualityDto }[] = [
   { label: "오디오만", icon: "music", quality: { kind: "audio" } },
 ];
 
+/** One menu item per quality that a save can ask for. */
+export function QualityItems(props: { onSave: (quality: QualityDto) => void }) {
+  return (
+    <For each={qualities}>
+      {(option) => (
+        <MenuItem icon={option.icon} onSelect={() => props.onSave(option.quality)}>
+          {option.label}
+        </MenuItem>
+      )}
+    </For>
+  );
+}
+
 function isRunning(status: DownloadStatusDto | undefined) {
   return !!status && status.state !== "failed";
 }
@@ -51,13 +64,7 @@ export function SaveMenuItems(props: {
   const saves = () => (
     <>
       <MenuSub icon="download" label="저장" disabled={props.promoting}>
-        <For each={qualities}>
-          {(option) => (
-            <MenuItem icon={option.icon} onSelect={() => props.onSave(option.quality)}>
-              {option.label}
-            </MenuItem>
-          )}
-        </For>
+        <QualityItems onSave={(quality) => props.onSave(quality)} />
       </MenuSub>
       <Show when={props.chat}>
         {/* Keeps every earlier chat file, including the Top chat that R1 saved. */}

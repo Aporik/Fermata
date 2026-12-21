@@ -64,7 +64,13 @@ export function VideoCard(
           </div>
           <div class={styles.text}>
             <h2 class={styles.title}>
-              <Switch fallback={props.title}>
+              <Switch
+                fallback={
+                  <span data-card="" class={styles.target} tabindex={-1}>
+                    {props.title}
+                  </span>
+                }
+              >
                 <Match when={props.rename}>
                   {(rename) => (
                     <NameInput label={rename().label} value={props.title} onEnd={rename().onEnd} />
@@ -76,6 +82,7 @@ export function VideoCard(
                       type="button"
                       role="checkbox"
                       aria-checked={selection().selected ? "true" : "false"}
+                      data-card=""
                       class={styles.target}
                       onClick={() => selection().onToggle()}
                     >
@@ -86,6 +93,7 @@ export function VideoCard(
                 <Match when={props.href}>
                   {(href) => (
                     <a
+                      data-card=""
                       class={styles.target}
                       href={href()}
                       draggable="false"

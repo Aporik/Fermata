@@ -1,3 +1,4 @@
+import { ChannelAvatar } from "../channels/channel-avatar";
 import { Tabs, TabsPanel } from "@ui-sdk/solid/tabs";
 import { toast } from "@ui-sdk/solid/toast";
 import {
@@ -25,10 +26,10 @@ import type {
 } from "../desktop/bindings";
 import { lineEntries, listen } from "../listen/entries";
 import { TagMenu } from "../organize/tag-menu";
+import { builtInTags } from "../organize/tags";
 import { libraryPlay, searchContext } from "../player/playlist/entries";
 import { follow, playHref } from "../player/playlist/playlist";
 import { Alert } from "../ui/components/alert";
-import { Avatar } from "../ui/components/avatar";
 import { Button } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
 import { SearchField } from "../ui/components/field";
@@ -201,7 +202,11 @@ function SearchResults(props: {
             options={filters}
             onChange={props.onFilterChange}
           />
-          <TagMenu own={props.tags} tag={props.tag} onChange={props.onTagChange} />
+          <TagMenu
+            tags={[...builtInTags, ...props.tags]}
+            tag={props.tag}
+            onChange={props.onTagChange}
+          />
         </div>
         <ItemResults
           results={props.results}
@@ -339,7 +344,7 @@ function ItemRow(props: {
       menu={() => <VideoMenuItems video={libraryVideo(props.item)} />}
     >
       <p class={styles.channel}>
-        <Avatar name={props.item.channelName} size="sm" />
+        <ChannelAvatar channel={props.item.channel} name={props.item.channelName} size="sm" />
         <span>
           <Marked text={props.item.channelName} needle={props.query} />
         </span>
@@ -401,7 +406,7 @@ function PostRow(props: { post: LibraryPost; query: string }) {
   };
   return (
     <li class={styles.post}>
-      <Avatar name={props.post.channelName} size="md" />
+      <ChannelAvatar channel={props.post.channel} name={props.post.channelName} size="md" />
       <div class={styles.postBody}>
         <p class={styles.postHead}>
           <a class={styles.postAuthor} href={`#channel/${props.post.channel}`}>
@@ -584,7 +589,7 @@ function PlaylistRow(props: { playlist: LibraryPlaylist; query: string }) {
       <Show when={props.playlist.publisherName}>
         {(name) => (
           <p class={styles.channel}>
-            <Avatar name={name()} size="sm" />
+            <ChannelAvatar channel={props.playlist.publisherChannel} name={name()} size="sm" />
             <span>
               <Marked text={name()} needle={props.query} />
             </span>
@@ -790,7 +795,7 @@ function LineSource(props: { item: LibraryItem }) {
     <>
       <p class={styles.meta}>{props.item.title}</p>
       <p class={styles.channel}>
-        <Avatar name={props.item.channelName} size="sm" />
+        <ChannelAvatar channel={props.item.channel} name={props.item.channelName} size="sm" />
         <span>{props.item.channelName}</span>
       </p>
       <p class={styles.meta}>

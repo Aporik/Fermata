@@ -765,6 +765,7 @@ fn an_empty_page_ends_a_playlist_only_after_a_short_first_page_or_at_its_count()
             next: next.map(|token| Token(token.to_owned())),
             total,
             absent: false,
+            avatar: None,
         };
     // A first page of `first`, then a full page, then an empty one.
     let ended = |first: usize, unavailable: usize, total: Option<usize>| {

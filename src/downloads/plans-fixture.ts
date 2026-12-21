@@ -25,8 +25,7 @@ export function plansFixture(
   const rules = new Map<string, RuleDto[]>();
   const batches = new Map<string, BatchDto[]>();
   let next = 1;
-  const kind = (item: ChannelItemView): KindDto =>
-    item.title.includes("#Shorts") ? "shorts" : item.title.includes("라이브") ? "live" : "videos";
+  const kind = (item: ChannelItemView): KindDto => item.tab;
   const matches = (condition: ConditionDto, item: ChannelItemView) =>
     (!condition.kinds.length || condition.kinds.includes(kind(item))) &&
     (!condition.words.length ||

@@ -1,8 +1,8 @@
 import type { JSX } from "@solidjs/web";
 import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js";
-import type { AttachmentDto, LinkDto, PostDto, RunDto } from "../desktop/bindings";
+import { ChannelAvatar } from "../channels/channel-avatar";
+import type { AttachmentDto, ChannelId, LinkDto, PostDto, RunDto } from "../desktop/bindings";
 import { formatMoment, formatPublished } from "../channels/date";
-import { Avatar } from "../ui/components/avatar";
 import { Button, IconButton } from "../ui/components/button";
 import { Icon } from "../ui/components/icon";
 import { Menu, MenuGroup, MenuItem, MenuRadio } from "../ui/components/menu";
@@ -26,7 +26,10 @@ interface Files {
   open: (link: LinkDto) => void;
 }
 
-export function PostCard(props: { post: PostDto; author: string; source: PostsSource }) {
+/** The channel whose posts these are. */
+type Author = { id: ChannelId; name: string };
+
+export function PostCard(props: { post: PostDto; author: Author; source: PostsSource }) {
   const [shown, setShown] = createSignal(0);
   const content = () => props.post.revisions[shown()] ?? props.post.revisions[0];
   const seen = (index: number) => formatMoment(props.post.revisions[index].observed);
@@ -39,10 +42,10 @@ export function PostCard(props: { post: PostDto; author: string; source: PostsSo
 
   return (
     <li class={styles.post} data-earlier={shown() > 0 ? "" : undefined}>
-      <Avatar name={props.author} size="md" />
+      <ChannelAvatar channel={props.author.id} name={props.author.name} size="md" />
       <div class={styles.body}>
         <div class={styles.head}>
-          <span class={styles.name}>{props.author}</span>
+          <span class={styles.name}>{props.author.name}</span>
           <Show when={props.post.members}>
             <span class={styles.members}>
               <Icon name="members" size={14} />

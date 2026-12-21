@@ -32,7 +32,8 @@ function youtubeId(source: LibraryItem["source"]) {
 }
 
 export function channelVideo(item: ChannelItemView): Video {
-  const { id, title, broadcast } = item;
+  const { id, title } = item;
+  const broadcast = item.tab === "live";
   const media = item.missingMedia ? "fileMissing" : item.hasMedia ? "saved" : "metadataOnly";
   const airing = item.airing !== null;
   return { id, title, media, broadcast, youtube: youtubeId(item.source), airing };

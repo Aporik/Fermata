@@ -1,10 +1,12 @@
 use std::fs;
+use std::sync::{Mutex, MutexGuard};
 
 use jiff::Timestamp;
 use tempfile::TempDir;
 
 use super::*;
-use crate::archive::{Attachment, Channel, ChannelId, Saved, SourceId};
+use crate::archive::{Attachment, AttachmentKind, Channel, ChannelId, Saved, SourceId};
+use crate::channels::{kind_of, read_infos};
 
 #[test]
 fn title_words_and_the_gaming_category_suggest_a_broadcasts_tags() {
@@ -38,6 +40,10 @@ fn an_upload_is_a_cover_or_an_mv_and_a_short_is_neither() {
     assert!(of("discover AMV").is_empty());
     assert!(suggested(Tab::Videos, "【歌枠】雑談 ASMR", true).is_empty());
     assert!(suggested(Tab::Shorts, "【歌枠】MV Cover 雑談", true).is_empty());
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap()
 }
 
 struct Fixture {
@@ -99,15 +105,16 @@ impl Fixture {
     fn tags(&self, item: ItemId) -> Vec<String> {
         let archive = lock(&self.archive);
         let catalog = archive.catalog();
-        let listed = Listed::index(&catalog.channels[&self.channel].record);
-        let record = &catalog.items[&item].record;
-        Tags::of_archive(&archive, &lock(&self.workspace))
+        let workspace = lock(&self.workspace);
+        let entry = &catalog.items[&item];
+        let kind = kind_of(&archive, &workspace, entry).unwrap();
+        Tags::of_archive(&archive, &workspace)
             .unwrap()
-            .of(record, listed.kind(record, None))
+            .of(&entry.record, kind)
     }
 
-    fn read_categories(&self) {
-        read_categories(&self.archive, &self.workspace, || false).unwrap();
+    fn read_infos(&self) {
+        read_infos(&self.archive, &self.workspace, || false).unwrap();
     }
 }
 
@@ -173,7 +180,7 @@ fn reads_the_category_of_each_broadcasts_newest_info_once() {
     let stream = fixture.item("初見プレイ", "stream", Some(gaming));
     let upload = fixture.item("初見プレイ", "upload", Some(gaming));
     assert!(fixture.tags(stream).is_empty());
-    fixture.read_categories();
+    fixture.read_infos();
     assert_eq!(fixture.tags(stream), ["game"]);
     assert!(fixture.tags(upload).is_empty());
 
@@ -185,7 +192,7 @@ fn reads_the_category_of_each_broadcasts_newest_info_once() {
             .join("info.json")
     };
     fs::write(path, "{}").unwrap();
-    fixture.read_categories();
+    fixture.read_infos();
     assert_eq!(fixture.tags(stream), ["game"]);
 
     let newer = {
@@ -203,6 +210,6 @@ fn reads_the_category_of_each_broadcasts_newest_info_once() {
             .unwrap()
     };
     let _: Saved = newer;
-    fixture.read_categories();
+    fixture.read_infos();
     assert!(fixture.tags(stream).is_empty());
 }

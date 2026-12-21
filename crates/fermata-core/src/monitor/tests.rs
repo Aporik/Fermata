@@ -773,13 +773,13 @@ fn the_feed_lists_new_items_newest_first_across_their_dates() {
     let broadcast = |title: &str| {
         (detail.items.iter())
             .find(|item| item.title == title)
-            .map(|item| item.broadcast)
+            .map(|item| item.tab == Tab::Live)
     };
     assert_eq!(broadcast("surprise"), Some(true));
     assert_eq!(broadcast("past"), Some(true));
     assert_eq!(broadcast("older"), Some(false));
     let upload = feed.iter().find(|row| row.item.title == "upload").unwrap();
-    assert!(!upload.item.broadcast);
+    assert_eq!(upload.item.tab, Tab::Videos);
 }
 
 #[test]

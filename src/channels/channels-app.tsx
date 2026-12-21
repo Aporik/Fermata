@@ -1,5 +1,6 @@
 import type { JSX } from "@solidjs/web";
 import {
+  createEffect,
   createMemo,
   createSignal,
   Errored,
@@ -59,6 +60,7 @@ import { PlaylistScreen } from "../playlists/playlist-screen";
 import { PlaylistsScreen } from "../playlists/playlists-screen";
 import { SongScreen } from "../songs/song-screen";
 import { ChannelsList } from "./channels-list";
+import { ChannelAvatars } from "./channel-avatar";
 import { ChannelView } from "./channel-view";
 import { RegisterChannelDialog } from "./register-dialog";
 import { routeFromHash, type Route } from "./route";
@@ -124,7 +126,26 @@ export function ChannelsApp(props: {
     const page = route();
     return page.kind === "song" ? page.key : undefined;
   });
+  const channelTab = createMemo(() => {
+    const page = route();
+    return page.kind === "channel" ? page.tab : "videos";
+  });
   const list = createMemo(() => props.channels.list());
+  const [avatars, setAvatars] = createSignal<ReadonlyMap<ChannelId, string>>(new Map());
+  createEffect(() => list(), {
+    effect: (channels) => {
+      setAvatars(
+        new Map(
+          channels.flatMap((channel) => {
+            const url = props.channels.avatarUrl(channel);
+            return url ? [[channel.id, url]] : [];
+          }),
+        ),
+      );
+    },
+    // The screens that list the channels show it.
+    error: () => {},
+  });
   const detail = createMemo(() => {
     const id = current();
     return id ? props.channels.get(id) : undefined;
@@ -233,6 +254,7 @@ export function ChannelsApp(props: {
       organizer={organizer}
       translation={translation}
       videos={videos}
+      avatars={avatars}
     >
       <Shell
         homeHref="#channels"
@@ -334,7 +356,7 @@ export function ChannelsApp(props: {
                     {(channel) => (
                       <NavItem
                         label={channel().name}
-                        avatar={{}}
+                        avatar={{ image: avatars().get(channel().id) }}
                         count={channel().itemCount}
                         status={scans()[channel().id]?.active ? "collecting" : undefined}
                         href={`#channel/${channel().id}`}
@@ -498,6 +520,7 @@ export function ChannelsApp(props: {
                             revision={saves()}
                             live={live}
                             channel={channel()}
+                            tab={channelTab()}
                             scan={scans()[id]}
                             automation={automation()}
                             onAutomation={toggleAutomation}
@@ -544,6 +567,7 @@ function ItemActions(props: {
   organizer: Organizer;
   translation: Translation;
   videos: VideoActions;
+  avatars: () => ReadonlyMap<ChannelId, string>;
   children: JSX.Element;
 }) {
   const [request, setRequest] = createSignal<Request>();
@@ -552,7 +576,9 @@ function ItemActions(props: {
       <Singing value={setRequest}>
         <Transcripts value={props.source}>
           <TranslationContext value={props.translation}>
-            <Videos value={props.videos}>{props.children}</Videos>
+            <Videos value={props.videos}>
+              <ChannelAvatars value={props.avatars}>{props.children}</ChannelAvatars>
+            </Videos>
           </TranslationContext>
         </Transcripts>
         <Show when={request()} keyed>

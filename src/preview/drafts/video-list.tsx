@@ -1,10 +1,11 @@
 import type { JSX } from "@solidjs/web";
-import { createMemo, createSignal, flush, For, Match, Show, Switch } from "solid-js";
+import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js";
 import { Button, IconButton } from "../../ui/components/button";
 import { Empty } from "../../ui/components/empty";
 import { Icon } from "../../ui/components/icon";
 import { Menu, MenuCheckbox, MenuGroup, MenuRadio, MenuSeparator } from "../../ui/components/menu";
 import { formatClock } from "../../ui/format";
+import { ListBar } from "../../ui/layout/list-bar";
 import { VideoCard } from "../../ui/layout/video-card";
 import { VideoGrid, VideoGridSkeleton } from "../../ui/layout/video-grid";
 import { formatDay, formatTime } from "./day";
@@ -48,15 +49,6 @@ export function VideoList(props: {
   const [tags, setTags] = createSignal<string[]>([]);
   // `undefined` outside selection mode.
   const [selected, setSelected] = createSignal<ReadonlySet<string> | undefined>(undefined);
-
-  let end: HTMLDivElement | undefined;
-
-  /** Starts or ends selection mode. The pressed button goes away, so focus moves to its successor. */
-  function switchMode(next: ReadonlySet<string> | undefined) {
-    setSelected(next);
-    flush();
-    end?.querySelector("button")?.focus();
-  }
 
   const change = (part: Partial<Filter>) => setFilter({ ...filter(), ...part });
   const filtered = () =>
@@ -105,7 +97,12 @@ export function VideoList(props: {
 
   return (
     <>
-      <div class={styles.bar}>
+      <ListBar
+        chosen={selected()}
+        all={shown().map((video) => video.id)}
+        onChoose={setSelected}
+        actions={(end) => <SelectionActions chosen={[...(selected() ?? [])]} onDone={end} />}
+      >
         <Menu
           trigger={(trigger) => (
             <Button {...trigger} variant="float" size="lg" trailingIcon="chevronDown">
@@ -160,30 +157,7 @@ export function VideoList(props: {
         <Show when={props.tags.length > 0}>
           <TagMenu all={props.tags} chosen={tags()} onChange={setTags} />
         </Show>
-        <div class={styles.end} ref={(element) => (end = element)}>
-          <Show
-            when={selected()}
-            fallback={
-              <IconButton
-                icon="select"
-                label="선택"
-                variant="float"
-                size="lg"
-                onClick={() => switchMode(new Set())}
-              />
-            }
-          >
-            {(chosen) => (
-              <SelectionBar
-                chosen={chosen()}
-                all={shown().map((video) => video.id)}
-                onChange={setSelected}
-                onEnd={() => switchMode(undefined)}
-              />
-            )}
-          </Show>
-        </div>
-      </div>
+      </ListBar>
       <div class={styles.list}>
         <Show when={shown().length > 0} fallback={<Nothing />}>
           <VideoGrid shape={props.shape}>
@@ -244,38 +218,21 @@ export function TagMenu(props: {
   );
 }
 
-/** Replaces the select button while the list selects. Every finished action ends the mode. */
-function SelectionBar(props: {
-  chosen: ReadonlySet<string>;
-  all: string[];
-  onChange: (chosen: ReadonlySet<string>) => void;
-  onEnd: () => void;
-}) {
-  const none = () => props.chosen.size === 0;
+/** Every finished action ends the mode. */
+function SelectionActions(props: { chosen: string[]; onDone: () => void }) {
+  const none = () => props.chosen.length === 0;
 
   function run(action: (ids: string[]) => void) {
-    action([...props.chosen]);
-    props.onEnd();
+    action(props.chosen);
+    props.onDone();
   }
 
   async function remove() {
-    if (await deleteFiles([...props.chosen])) props.onEnd();
+    if (await deleteFiles(props.chosen)) props.onDone();
   }
 
   return (
-    <div class={styles.selection} role="toolbar" aria-label="선택한 영상">
-      <span class={styles.count}>{props.chosen.size}개 선택</span>
-      <Button variant="ghost" size="sm" onClick={() => props.onChange(new Set(props.all))}>
-        전체 선택
-      </Button>
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={() => props.onChange(new Set(props.all.filter((id) => !props.chosen.has(id))))}
-      >
-        선택 반전
-      </Button>
-      <span class={styles.divider} />
+    <>
       <IconButton
         icon="download"
         label="다운로드"
@@ -284,7 +241,7 @@ function SelectionBar(props: {
         onClick={() => run(download)}
       />
       <SaveToPlaylist
-        videoIds={[...props.chosen]}
+        videoIds={props.chosen}
         trigger={(trigger) => (
           <IconButton
             {...trigger}
@@ -311,14 +268,7 @@ function SelectionBar(props: {
           onClick={() => void remove()}
         />
       </span>
-      <IconButton
-        icon="close"
-        label="선택 끝내기"
-        variant="secondary"
-        size="sm"
-        onClick={() => props.onEnd()}
-      />
-    </div>
+    </>
   );
 }
 

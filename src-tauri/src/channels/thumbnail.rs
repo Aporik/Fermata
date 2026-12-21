@@ -48,11 +48,21 @@ fn read_image(path: &Path) -> Option<(Vec<u8>, &'static str)> {
     Some((bytes, mime))
 }
 
-/// A post image under `/post/`. Else an item's own thumbnail, else its cached or fetched YouTube
+/// A post image under `/post/`, or a channel's avatar under `/channel/`. Else an item's own thumbnail, else its cached or fetched YouTube
 /// one, else a frame of its representative video, which only the Workspace cache keeps.
 fn resolve(library: &Library, path: &str) -> Option<(Vec<u8>, &'static str)> {
     if let Some(post) = path.strip_prefix("/post/") {
         return super::posts::image(library, post);
+    }
+    if let Some(channel) = path.strip_prefix("/channel/") {
+        let id = channel.parse().ok()?;
+        let path = {
+            let archive = lock(&library.archive);
+            let entry = archive.catalog().channels.get(&id)?;
+            let folder = archive.root().join(&entry.folder);
+            folder.join(&entry.avatar.as_ref()?.file)
+        };
+        return read_image(&path);
     }
     let id = path.strip_prefix('/')?.parse::<ItemId>().ok()?;
     let (local, url, video) = {
@@ -72,19 +82,14 @@ fn resolve(library: &Library, path: &str) -> Option<(Vec<u8>, &'static str)> {
     if let Some(image) = local.as_deref().and_then(read_image) {
         return Some(image);
     }
-    let cache = library.cache_dir.join("thumbnails");
-    if let Some(url) = url {
-        let cache = cache.join(url_cache_key(&url));
-        if let Some(image) = read_image(&cache) {
-            return Some(image);
-        }
-        if let Some(image) = fetch(&url) {
-            let _ = cache_image(&cache, &image.0);
-            return Some(image);
-        }
+    if let Some(image) = url.and_then(|url| cached(library, &url_cache_key(&url), &url)) {
+        return Some(image);
     }
     let (version, file) = video?;
-    let cache = cache.join(format!("frame-{version}"));
+    let cache = library
+        .cache_dir
+        .join("thumbnails")
+        .join(format!("frame-{version}"));
     if let Some(image) = read_image(&cache) {
         return Some(image);
     }
@@ -92,6 +97,17 @@ fn resolve(library: &Library, path: &str) -> Option<(Vec<u8>, &'static str)> {
     let image = (detect_image_mime(&still)?, still);
     let _ = cache_image(&cache, &image.1);
     Some((image.1, image.0))
+}
+
+/// The image of `url` from the Workspace's cache under `key`, or fetched into it.
+pub(super) fn cached(library: &Library, key: &str, url: &str) -> Option<(Vec<u8>, &'static str)> {
+    let cache = library.cache_dir.join("thumbnails").join(key);
+    if let Some(image) = read_image(&cache) {
+        return Some(image);
+    }
+    let image = fetch(url)?;
+    let _ = cache_image(&cache, &image.0);
+    Some(image)
 }
 
 /// Fetches `url`, unless a fetch failed without an answer in the last minute. Offline, each

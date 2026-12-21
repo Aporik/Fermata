@@ -49,6 +49,7 @@ pub fn airings(workspace: &Workspace) -> index::Result<HashMap<ItemId, Airing>> 
 pub fn feed(archive: &Archive, workspace: &Workspace) -> Result<Vec<FeedItem>, ChannelError> {
     let catalog = archive.catalog();
     let facts = workspace.item_facts()?;
+    let infos = workspace.info_tabs()?;
     let mut listed = HashMap::new();
     let mut rows: Vec<(Timestamp, FeedItem)> = workspace
         .discoveries()?
@@ -60,18 +61,17 @@ pub fn feed(archive: &Archive, workspace: &Workspace) -> Result<Vec<FeedItem>, C
             let at = (facts.dates.of(&entry.record).as_ref())
                 .and_then(order::earliest)
                 .unwrap_or(discovery.first_seen);
+            let airing = discovery.broadcast.map(Airing::from);
+            let info = infos.get(&discovery.item).copied();
+            let tab = (listed.entry(entry.owner))
+                .or_insert_with(|| Listed::index(&channel.record))
+                .kind(&entry.record, airing, info);
             Some((
                 at,
                 FeedItem {
                     channel: entry.owner,
                     channel_name: channel.record.name.clone(),
-                    item: item_view(
-                        entry,
-                        (listed.entry(entry.owner))
-                            .or_insert_with(|| Listed::index(&channel.record)),
-                        discovery.broadcast.map(Airing::from),
-                        &facts,
-                    ),
+                    item: item_view(entry, tab, airing, &facts),
                 },
             ))
         })

@@ -1,13 +1,15 @@
 import { For } from "solid-js";
 import { IconButton } from "../ui/components/button";
 import { Menu, MenuCheckbox, MenuGroup } from "../ui/components/menu";
-import { builtInTags, tagLabel } from "./tags";
+import { tagLabel } from "./tags";
 
-/** Narrows a list to one tag, a built-in one or one of the person's `own`. */
+/** Narrows a list to one of `tags`. */
 export function TagMenu(props: {
-  own: string[];
+  tags: string[];
   tag: string | undefined;
   onChange: (tag: string | undefined) => void;
+  /** The bar over a list floats its buttons. */
+  floating?: boolean;
 }) {
   return (
     <Menu
@@ -16,7 +18,8 @@ export function TagMenu(props: {
           {...trigger}
           icon="tag"
           label="태그"
-          variant="secondary"
+          variant={props.floating ? "float" : "secondary"}
+          size={props.floating ? "lg" : undefined}
           active={props.tag !== undefined}
         />
       )}
@@ -25,7 +28,7 @@ export function TagMenu(props: {
         label="태그"
         onReset={props.tag === undefined ? undefined : () => props.onChange(undefined)}
       >
-        <For each={[...builtInTags, ...props.own]}>
+        <For each={props.tags}>
           {(tag) => (
             <MenuCheckbox
               label={tagLabel(tag)}

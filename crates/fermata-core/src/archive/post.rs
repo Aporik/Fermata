@@ -234,10 +234,8 @@ const IMAGE_HASH_LEN: usize = 16;
 /// Extensions by the image's leading bytes. `bin` keeps bytes of an unrecognized format.
 const IMAGE_EXTENSIONS: [&str; 5] = ["jpg", "png", "gif", "webp", "bin"];
 
-/// Names an image file `<first 16 hex digits of SHA-256>.<extension>`, with the extension read
-/// from the bytes, so the same bytes always get the same name.
-pub fn image_name(bytes: &[u8]) -> String {
-    let extension = if bytes.starts_with(b"\xff\xd8\xff") {
+pub(super) fn image_extension(bytes: &[u8]) -> &'static str {
+    if bytes.starts_with(b"\xff\xd8\xff") {
         "jpg"
     } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         "png"
@@ -247,9 +245,14 @@ pub fn image_name(bytes: &[u8]) -> String {
         "webp"
     } else {
         "bin"
-    };
+    }
+}
+
+/// Names an image file `<first 16 hex digits of SHA-256>.<extension>`, with the extension read
+/// from the bytes, so the same bytes always get the same name.
+pub fn image_name(bytes: &[u8]) -> String {
     let hash = format!("{:x}", Sha256::digest(bytes));
-    format!("{}.{extension}", &hash[..IMAGE_HASH_LEN])
+    format!("{}.{}", &hash[..IMAGE_HASH_LEN], image_extension(bytes))
 }
 
 pub(super) fn is_valid_image_name(name: &str) -> bool {

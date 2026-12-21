@@ -9,6 +9,12 @@ import type { OrganizeSource } from "./source";
 /** The person's own lists, shared by every screen that shows an item. */
 export type Organizer = ReturnType<typeof createOrganizer>;
 
+/** Whether every one of `items` is in the list. */
+export function holdsAll(collection: CollectionDto, items: ItemId[]) {
+  const held = new Set(collection.items);
+  return items.every((item) => held.has(item));
+}
+
 export const Organize = createContext<Organizer>();
 
 /** The organizer of the app. Screens outside the app, such as previews of one screen, have none. */
