@@ -273,12 +273,13 @@ export function PlayerScreen(props: {
   const inApp = createMemo(() => seekable() || alone() !== undefined);
   /** What plays in the app is a saved file. A version alone always is, whatever the item plays as. */
   const playsFile = () => alone() !== undefined || local() !== null;
-  // The webview would seek it to the wrong place. A playlist moves on instead of leaving the app.
+  // The webview would seek it to the wrong place. A playlist that reached it on its own moves on
+  // instead of leaving the app.
   createEffect(
     () => inApp(),
     (plays) => {
       if (plays) return;
-      if (props.queued !== undefined) skipFailed();
+      if (props.queued !== undefined && !queue()?.picked) skipFailed();
       else props.source.open(props.item).catch((error) => setProblem(String(error)));
     },
   );
