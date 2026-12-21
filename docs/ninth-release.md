@@ -1,8 +1,8 @@
 # R9 delivery checklist
 
-Read a Japanese broadcast's captions and chat in Korean while it plays, with or without the originals. The [feature map](roadmap.md) holds the settled decisions under `Chat translation`, `Captions` and `Language model`. Deliver P62-P64, then captions in P65 and chat in P66. P67 adds chat of a broadcast that is still being recorded.
+Read a Japanese broadcast's captions and chat in Korean while it plays, with or without the originals. The [feature map](roadmap.md) holds the settled decisions under `Chat translation`, `Captions` and `Language model`. Deliver P62, P68 for summaries through an API, P63 and P64, then captions in P65 and chat in P66. P67 adds chat of a broadcast that is still being recorded.
 
-Follow the [design rules](design.md). Use synthetic text in the repo. Run checks on real text only in a disposable Archive and Workspace, and report aggregates only. No phase changes the Archive.
+Follow the [design rules](design.md). Use synthetic text in the repo. Run checks on real text only in a disposable Archive and Workspace, and report aggregates only. Only P68 changes the Archive, in the summary record's fields for a model behind an API.
 
 ## What the viewer sees
 
@@ -69,6 +69,18 @@ One translation process, separate from the analysis lane, holds the model while 
 
 **Targets.** With a warm model on the test PC's GPU: a visible line within 0.3 seconds at p95, a screen of 20 lines within 1.5 seconds of a seek, and 99% of cues in Korean when they start, from 30 seconds after a seek. On its CPU: a visible line within 1 second at p95 when nothing else waits, and 95% of cues.
 
+## Through an API
+
+Translation can use the [API connection](#p68--api-connection) instead of the local model. The screen, wanted list, order, checks and cache stay the same. These differ.
+
+- **Lines per request.** An answer takes far longer than a local line, so send up to 20 wanted lines at once as numbered data, chat and captions apart, and keep at most 2 requests in flight. Ask for one translation per number. Accept each line on its own. Retry a missing, doubled or rejected line once by itself, then keep the original.
+- **What is sent.** Only the wanted lines after [what stays](#what-stays-as-it-is) is removed, and the names, titles and terms that apply. Never send author names, amounts, item IDs or a whole chat.
+- **Cache key.** Use the SHA-256 of the service address and model name in place of the model's SHA-256.
+- **Rests.** Requests take no lease, video memory or lane time, so analysis and summaries do not rest for them.
+- **Failure.** Wait out `Retry-After` on 429, else back off from 2 seconds to 1 minute. A refused key, an unknown model or an exhausted balance stops until `다시 시도` or a changed connection. Never switch from the API to the local model or back without the person, since one sends text out and the other starts a download.
+
+The speed targets apply to the local model only.
+
 ## Cache
 
 One table in the Workspace, outside the Archive and backups.
@@ -114,12 +126,13 @@ Waits for nothing. Owns `src-tauri/src/language/package.rs` and its successor, `
 
 ## P63 · Translator process
 
-Waits for P62's catalog. Owns `src-tauri/src/language/`, `crates/fermata-core/src/language.rs`, `crates/fermata-core/src/diagnostics.rs`, the lane in `src-tauri/src/music/detection.rs`, the rests in `src-tauri/src/speech/jobs.rs` and quit handling in `src-tauri/src/media/`. Run `interrogate` on the process and lane boundary first and `thermos` on the diff.
+Waits for P62's catalog and P68's connection. Owns `src-tauri/src/language/`, `crates/fermata-core/src/language.rs`, `crates/fermata-core/src/diagnostics.rs`, the lane in `src-tauri/src/music/detection.rs`, the rests in `src-tauri/src/speech/jobs.rs` and quit handling in `src-tauri/src/media/`. Run `interrogate` on the process and lane boundary first and `thermos` on the diff.
 
 - [ ] Split the runtime so a process can outlive one job. Summaries keep their restart-from-scratch rule. Add a plain-text request beside the JSON one.
 - [ ] Run one translator with the replaceable wanted list, its order, the 60-second unload and the [failure rules](#scheduling). Test a list replaced mid-request, 1,000 replacements in a second, quitting during a load, a crash, a hang, a wrong version and no Vulkan device.
 - [ ] Make the lane yield as described. Test that a manual summary still finishes while translation has constant work, on Vulkan, on CPU and below 2 GiB of free VRAM.
 - [ ] Test two starts at once and the 2 GiB rule with a fake device list.
+- [ ] Send the wanted list through the API connection as [described](#through-an-api). Test a list replaced during a request, a missing, doubled and extra number, 401, 429 with `Retry-After`, a lost network and a changed connection. Prove that neither side ever starts the other.
 - [ ] Log each load, device, fallback and unload, and hourly counts of translated, cached, rejected and retried lines. Never log text, keys or names.
 
 ## P64 · Translation rules and cache
@@ -139,7 +152,8 @@ Waits for P63 and P64. Owns `src/player/player.tsx`, `src/player/player-screen.t
 - [ ] Add `한국어 / 원문+한국어` to CC with the progress, `번역 준비 중` and `다시 시도` in the same popover, which stays open while the model is missing. Show `번역 멈춤` on the button. Keep the mode in the Workspace.
 - [ ] Show joined Korean over its rows. Check fullscreen, a long two-line pair at the smallest player size, a seek into the middle of a joined sentence, a cut and overlapping cues.
 - [ ] Test a seek during a request, a source replaced after transcription, a corrected row, the signed-in window, online Watch, a switch in `재생목록` and speed 2x.
-- [ ] Confirm that `끄기` and `원문` never start the model or its download.
+- [ ] Offer `번역 모델` in Settings, the local model or `API`. With `API`, choosing Korean downloads nothing. Without a working connection the popover says so and links to Settings.
+- [ ] Confirm that `끄기` and `원문` never start the model or its download, and send nothing.
 
 ## P66 · Korean chat
 
@@ -160,6 +174,17 @@ Waits for P66. Owns `src/player/`, `src/channels/`, `src-tauri/src/chat/`, `src-
 - [ ] Read appended lines with their own tail reader in arrival order, up to the last line break. Keep the saved chat's index as it is, since it sorts by time and would renumber lines. Open before the item has a version or the chat a file. Test a torn last line, a gap, a reopened view with older messages, a disconnected Archive and the hand-over to the saved item when recording ends.
 - [ ] Record a stream with and without this screen open, and compare missed chat and media segments.
 
+## P68 · API connection
+
+Waits for P62's model choice and comes before P63. Owns new `src-tauri/src/language/api.rs`, `src-tauri/src/language/`, `crates/fermata-core/src/language.rs`, `crates/fermata-core/src/summaries/`, `crates/fermata-core/src/archive/summary/`, `src-tauri/src/ipc/`, `src/desktop/`, `src/settings/` and `crates/fermata-core/src/diagnostics.rs`. Review with `thermos`.
+
+- [ ] Add one connection of address and optional key that speaks OpenAI's chat completions, so hosted services and local servers such as Ollama and LM Studio both work. Keep a model name for each purpose. `연결 확인` lists the server's models, sends one short synthetic request and learns which output limit field and structured output the server accepts. Without structured output, put the schema in the prompt and rely on the existing checks.
+- [ ] Keep the key encrypted for the Windows user in app-local data. Never return it to the page or put it in a log, an error, the Archive or a backup. Require HTTPS except on loopback and private network addresses. Follow no redirect. Test a redirect to another host, an address with credentials, and an error body that repeats the key.
+- [ ] Offer `API` beside the local models under `요약 모델`. Choosing it downloads nothing and deletes no installed model. It is off until the person chooses it.
+- [ ] Run the same prompts, checks, retries and citations as the local model. Size the input without a tokenizer, conservatively, and leave room for a model that reasons before it answers. Test cancellation during a request, a timeout, a cut-off answer, prose around the JSON and a refusal.
+- [ ] Write the [record's API form](eighth-release.md#archive-records). Test that a local record keeps its bytes, that an API record reads in a fresh Workspace without a connection, and that a mixed one is refused. Run `mise run check:archive`.
+- [ ] Summarize one synthetic and one disposable broadcast end to end through a local server that speaks the same protocol, `llama-server` included.
+
 ## R9 acceptance
 
 Run once before tagging R9 on a packaged build with a fresh profile and a disposable Archive.
@@ -176,6 +201,7 @@ Run once before tagging R9 on a packaged build with a fresh profile and a dispos
 
 Only the user can check these.
 
+- [ ] Summarize and translate through a service you use, with your own key. Compare quality, delay and cost with the local models.
 - [ ] Watch a whole broadcast in each Korean mode. Say whether the Korean helps, whether `반말` in chat and `해요체` in captions feel right, and whether the measured share of wrong lines is acceptable.
 - [ ] Watch fast chat and seek often. Say whether text jumps or distracts.
 - [ ] Follow a live broadcast through P67, a members-only one included.
