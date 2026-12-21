@@ -52,6 +52,8 @@ export interface Playlist extends Context {
   turn: number;
   /** The play under way starts its item over, as repeat does. */
   restart: boolean;
+  /** The person chose the play under way, rather than playback reaching it. */
+  picked: boolean;
 }
 
 /** Starts a context at the entry `index`, unless that entry cannot play. */
@@ -68,6 +70,7 @@ export function begin(context: Context, index: number, turn: number): Playlist |
     empty: [],
     turn,
     restart: false,
+    picked: true,
   };
 }
 
@@ -107,12 +110,13 @@ function following(state: Playlist, wrap: boolean): number | undefined {
   return undefined;
 }
 
-function playAt(state: Playlist, at: number): Playlist {
+function playAt(state: Playlist, at: number, picked = false): Playlist {
   return {
     ...state,
     at,
     turn: state.turn + 1,
     restart: state.order[at] === state.order[state.at],
+    picked,
   };
 }
 
@@ -122,7 +126,7 @@ export function pick(state: Playlist, at: number): Playlist {
   if (index === undefined || (at === state.at && !stuck(state))) return state;
   if (!state.entries[index]?.play || state.failed.includes(index)) return state;
   // The person may have added what the filter looks for since it was skipped.
-  return playAt({ ...state, empty: state.empty.filter((found) => found !== index) }, at);
+  return playAt({ ...state, empty: state.empty.filter((found) => found !== index) }, at, true);
 }
 
 /** The play `turn` reached its end: the same item again on repeat one, else the next. */

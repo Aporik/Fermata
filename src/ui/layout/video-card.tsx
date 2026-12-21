@@ -18,7 +18,6 @@ export function VideoCard(
     href?: string;
     /** Runs as the link is followed, before the route changes. */
     onFollow?: () => void;
-    onOpen?: () => void;
     /** Opens from a button and on a right click. A short card has no room for the button. */
     menu?: () => JSX.Element;
     dim?: boolean;
@@ -89,11 +88,6 @@ export function VideoCard(
                       {props.title}
                     </a>
                   )}
-                </Match>
-                <Match when={props.onOpen}>
-                  <button type="button" class={styles.target} onClick={() => props.onOpen?.()}>
-                    {props.title}
-                  </button>
                 </Match>
               </Switch>
             </h2>

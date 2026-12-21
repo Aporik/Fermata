@@ -30,7 +30,7 @@ import { lineEntries, listen } from "../listen/entries";
 import { FavoriteMark, OrganizeMenuItems } from "../organize/menu-items";
 import { MultiviewMenuItem } from "../player/multiview/menu-item";
 import { libraryPlay, searchContext } from "../player/playlist/entries";
-import { follow } from "../player/playlist/playlist";
+import { follow, playHref } from "../player/playlist/playlist";
 import { Alert } from "../ui/components/alert";
 import { Avatar } from "../ui/components/avatar";
 import { Button } from "../ui/components/button";
@@ -336,7 +336,12 @@ function ItemRow(props: {
   thumbnailUrl: (item: LibraryItem) => string | undefined;
 }) {
   const playable = () => props.item.media === "saved";
-  const online = () => libraryPlay(props.item)?.online === true;
+  const play = () => libraryPlay(props.item);
+  const online = () => play()?.online === true;
+  const href = () => {
+    const found = play();
+    return found ? playHref(found) : undefined;
+  };
   const status = () => (props.item.media === "metadataOnly" ? undefined : props.item.media);
   const menu = () => (
     <>
@@ -353,15 +358,6 @@ function ItemRow(props: {
       <Show when={playable()}>
         <MenuItem icon="play" onSelect={() => props.onOpen(props.item.id)}>
           기본 플레이어로 열기
-        </MenuItem>
-        <MenuItem
-          icon="play"
-          onSelect={() => {
-            props.onWatch();
-            location.hash = `play/${props.item.id}`;
-          }}
-        >
-          앱에서 재생
         </MenuItem>
       </Show>
       <Show when={online()}>
@@ -383,9 +379,8 @@ function ItemRow(props: {
   return (
     <ResultRow
       title={<Marked text={props.item.title} needle={props.query} />}
-      href={online() ? `#play/${props.item.id}/online` : undefined}
+      href={href()}
       onFollow={props.onWatch}
-      onOpen={playable() ? () => props.onOpen(props.item.id) : undefined}
       image={props.thumbnailUrl(props.item)}
       status={status()}
       badge={

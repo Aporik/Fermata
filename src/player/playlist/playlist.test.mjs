@@ -105,6 +105,15 @@ test("an occurrence that cannot play is skipped and cannot be picked", () => {
   assert.equal(playing(ended(state, 1)), "b");
 });
 
+test("only a play the person chose counts as picked", () => {
+  const state = begin(context([entry("a"), entry("b"), entry("c")]), 0, 1);
+  assert.equal(state.picked, true);
+  const next = ended(state, 1);
+  assert.equal(next.picked, false);
+  assert.equal(pick(next, 2).picked, true);
+  assert.equal(skipped(pick(next, 0), 3, "failed").picked, false);
+});
+
 test("a failed start skips the occurrence for the rest of the context, even on repeat", () => {
   let state = cycled(begin(context([entry("a", true), entry("b")]), 0, 1));
   assert.equal(state.repeat, "list");

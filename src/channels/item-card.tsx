@@ -17,6 +17,7 @@ import type { Live } from "../live/live";
 import { FavoriteMark, OrganizeMenuItems } from "../organize/menu-items";
 import { MultiviewMenuItem } from "../player/multiview/menu-item";
 import { channelPlay } from "../player/playlist/entries";
+import { playHref } from "../player/playlist/playlist";
 import { useOrganizer } from "../organize/organizer";
 import { MenuItem, MenuSeparator } from "../ui/components/menu";
 import type { Status } from "../ui/components/status";
@@ -32,6 +33,7 @@ export function ItemCard(props: {
   downloads: Downloads;
   live: Live;
   thumbnailUrl: (item: ChannelItemView) => string | undefined;
+  /** Opens the saved file in the default player. */
   onOpen: (id: ItemId) => void;
   /** Runs before the card opens Watch, which a list that Watch plays through hears. */
   onWatch?: () => void;
@@ -56,7 +58,12 @@ export function ItemCard(props: {
   };
   const playable = () => props.item.hasMedia && !props.item.missingMedia;
   const saveable = () => props.item.source?.provider === "youtube";
-  const online = () => channelPlay(props.item, capturing())?.online === true;
+  const play = () => channelPlay(props.item, capturing());
+  const online = () => play()?.online === true;
+  const href = () => {
+    const found = play();
+    return found ? playHref(found) : undefined;
+  };
   const duration = () =>
     props.item.durationSeconds === null ? undefined : formatClock(props.item.durationSeconds);
   return (
@@ -65,9 +72,8 @@ export function ItemCard(props: {
       image={props.thumbnailUrl(props.item)}
       badge={duration()}
       status={status()}
-      href={online() ? `#play/${props.item.id}/online` : undefined}
+      href={href()}
       onFollow={props.onWatch}
-      onOpen={playable() ? () => props.onOpen(props.item.id) : undefined}
       menu={
         organizer || saveable() || playable()
           ? () => (
@@ -123,16 +129,7 @@ export function ItemCard(props: {
                 </Show>
                 <Show when={playable()}>
                   <MenuItem icon="play" onSelect={() => props.onOpen(props.item.id)}>
-                    열기
-                  </MenuItem>
-                  <MenuItem
-                    icon="play"
-                    onSelect={() => {
-                      props.onWatch?.();
-                      location.hash = `play/${props.item.id}`;
-                    }}
-                  >
-                    앱에서 재생
+                    기본 플레이어로 열기
                   </MenuItem>
                 </Show>
               </>
