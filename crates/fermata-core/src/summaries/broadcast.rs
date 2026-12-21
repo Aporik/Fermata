@@ -1,0 +1,283 @@
+//! What both prompts say about the broadcast. Everything here changes only what the model
+//! reads. Evidence keeps the original rows, and none of it decides whether a summary is stale.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::prompt;
+use super::{DECODING, Result};
+use crate::archive::summary::Snapshot;
+use crate::language::{Error, Model, Request};
+
+/// The title keeps at most this many characters.
+const TITLE: usize = 100;
+/// The host introduces themselves in the first seconds of talk.
+const INTRO: f64 = 300.0;
+/// At most this many introduced words are read aloud.
+const WORDS: usize = 8;
+const READING_TOKENS: u32 = 300;
+/// Words the model mistranslates, with ones it knows.
+const TERMS: [(&str, &str); 3] = [
+    ("歌ってみた", "カバー動画"),
+    ("歌枠", "カラオケ配信"),
+    ("スパチャ", "スーパーチャット"),
+];
+
+/// The names the Archive records. Untrusted, like the rows.
+#[derive(Clone, Copy, Debug)]
+pub struct Broadcast<'a> {
+    pub title: &'a str,
+    pub channel: &'a str,
+}
+
+/// The broadcast as the prompts describe it.
+#[derive(Debug)]
+pub(super) struct Context {
+    /// `None` when blank.
+    pub title: Option<String>,
+    pub minutes: u64,
+    /// How the captions write the host's name, longest first.
+    host: Vec<String>,
+}
+
+impl Context {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a broadcast lasts minutes"
+    )]
+    pub fn new(
+        model: &mut impl Model,
+        snapshot: &Snapshot,
+        broadcast: Broadcast<'_>,
+    ) -> Result<Self> {
+        let ends = (snapshot.passages.iter())
+            .filter_map(|passage| Some(passage.bounds()?.1))
+            .chain(snapshot.songs.iter().map(|song| song.end));
+        let mut context = Self {
+            title: None,
+            minutes: (ends.fold(0.0, f64::max) / 60.0).round().max(1.0) as u64,
+            host: host(model, snapshot, broadcast.channel)?,
+        };
+        let title: String = (broadcast.title.split_whitespace().collect::<Vec<_>>())
+            .join(" ")
+            .chars()
+            .take(TITLE)
+            .collect();
+        context.title = (!title.is_empty()).then(|| context.read(&title));
+        Ok(context)
+    }
+
+    /// Text as the prompt shows it. The host becomes "I", so the model neither guesses how the
+    /// name reads nor takes it for someone else.
+    pub fn read(&self, text: &str) -> String {
+        let mut text = text.to_owned();
+        for name in &self.host {
+            text = replace(&text, name);
+        }
+        for (term, known) in TERMS {
+            text = text.replace(term, known);
+        }
+        text
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Script {
+    Kanji,
+    Hiragana,
+    Katakana,
+    Latin,
+    Other,
+}
+
+fn script(c: char) -> Script {
+    match c {
+        '一'..='鿿' | '々' | '〆' => Script::Kanji,
+        'ぁ'..='ゖ' => Script::Hiragana,
+        'ァ'..='ヺ' | 'ー' => Script::Katakana,
+        c if c.is_ascii_alphanumeric() => Script::Latin,
+        _ => Script::Other,
+    }
+}
+
+/// Replaces a name except inside a longer word of its script. Hiragana words have no such edge,
+/// so short names in it never get here.
+fn replace(text: &str, name: &str) -> String {
+    let inside = |outer: Option<char>, edge: Option<char>| {
+        outer.zip(edge).is_some_and(|(outer, edge)| {
+            let edge = script(edge);
+            script(outer) == edge && edge != Script::Hiragana && edge != Script::Other
+        })
+    };
+    let mut replaced = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find(name) {
+        let (before, found) = rest.split_at(at);
+        let after = &found[name.len()..];
+        replaced.push_str(before);
+        let kept = inside(replaced.chars().last(), name.chars().next())
+            || inside(after.chars().next(), name.chars().last());
+        replaced.push_str(if kept { name } else { "私" });
+        rest = after;
+    }
+    replaced + rest
+}
+
+/// How the captions write the host's name: a word introduced as "I am X" that the channel's name
+/// holds, or reads the same as part of it. The model only reads the words aloud.
+fn host(model: &mut impl Model, snapshot: &Snapshot, channel: &str) -> Result<Vec<String>> {
+    let tokens: Vec<_> = (channel.split(|c: char| !c.is_alphanumeric()))
+        .filter(|token| !token.is_empty())
+        .collect();
+    let (mut names, words): (Vec<_>, Vec<_>) = introduced(snapshot)
+        .into_iter()
+        .partition(|word| tokens.iter().any(|token| holds(token, word)));
+    let latin: Vec<_> = (tokens.iter())
+        .map(|token| sound(token))
+        .filter(|token| token.len() >= 3)
+        .collect();
+    if names.is_empty() && !words.is_empty() && !latin.is_empty() {
+        let readings = readings(model, &words)?;
+        names = (words.into_iter())
+            .filter(|word| readings.get(word).is_some_and(|read| same(read, &latin)))
+            .collect();
+    }
+    let mut written: Vec<_> = (names.iter())
+        .flat_map(|name| runs(name).into_iter().filter(|run| named(run)))
+        .chain(names.iter().map(String::as_str))
+        .map(str::to_owned)
+        .collect();
+    written.sort_by(|a, b| b.chars().count().cmp(&a.chars().count()).then(a.cmp(b)));
+    written.dedup();
+    Ok(written)
+}
+
+/// Whether a word is long enough to replace. Short hiragana occurs inside other words.
+fn named(word: &str) -> bool {
+    let hiragana = word.chars().all(|c| script(c) == Script::Hiragana);
+    (if hiragana { 3 } else { 2 }..=12).contains(&word.chars().count())
+}
+
+/// Words introduced as "I am X" where the talk opens, each a whole clause.
+fn introduced(snapshot: &Snapshot) -> Vec<String> {
+    const COPULAS: [&str; 6] = [
+        "と申します",
+        "といいます",
+        "でございます",
+        "でした",
+        "です",
+        "だよ",
+    ];
+    let rows = || snapshot.passages.iter().flat_map(|passage| &passage.rows);
+    let start = rows().next().map_or(0.0, |row| row.start);
+    let mut words = Vec::new();
+    for clause in rows()
+        .take_while(|row| row.start < start + INTRO)
+        .flat_map(|row| row.text.split(|c: char| !c.is_alphanumeric()))
+    {
+        let word = COPULAS
+            .iter()
+            .find_map(|copula| clause.strip_suffix(copula));
+        if let Some(word) = word.filter(|word| named(word))
+            && words.len() < WORDS
+            && !words.iter().any(|known| known == word)
+        {
+            words.push(word.to_owned());
+        }
+    }
+    words
+}
+
+/// The stretches of one script.
+fn runs(word: &str) -> Vec<&str> {
+    let mut runs = Vec::new();
+    let mut start = 0;
+    let mut previous = None;
+    for (at, c) in word.char_indices() {
+        if previous.is_some_and(|p| p != script(c)) {
+            runs.push(&word[start..at]);
+            start = at;
+        }
+        previous = Some(script(c));
+    }
+    runs.push(&word[start..]);
+    runs
+}
+
+/// Whether a word of the channel's name is `word`, or ends in it as a given name ends a full one.
+fn holds(token: &str, word: &str) -> bool {
+    token.to_lowercase() == word.to_lowercase() || runs(token).last() == Some(&word)
+}
+
+/// The words' romaji. An unusable reply only leaves the host unknown.
+fn readings(model: &mut impl Model, words: &[String]) -> Result<BTreeMap<String, String>> {
+    let words: BTreeSet<_> = words.iter().collect();
+    let reply = model.generate(&Request {
+        prompt: &prompt::readings(&words),
+        json_schema: &prompt::readings_schema(&words),
+        temperature: DECODING.temperature as f32,
+        top_k: DECODING.top_k,
+        top_p: DECODING.top_p as f32,
+        seed: DECODING.seed,
+        output_tokens: READING_TOKENS,
+    });
+    match reply {
+        Ok(reply) => Ok(serde_json::from_value(reply).unwrap_or_default()),
+        Err(Error::Rejected | Error::OutputLimit) => Ok(BTreeMap::new()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Latin letters spelled one way across romanizations, empty for other scripts.
+fn sound(text: &str) -> String {
+    if !text.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return String::new();
+    }
+    [
+        ("shi", "si"),
+        ("sh", "sy"),
+        ("chi", "ti"),
+        ("ch", "ty"),
+        ("tsu", "tu"),
+        ("fu", "hu"),
+        ("ji", "zi"),
+        ("j", "zy"),
+        ("l", "r"),
+        ("v", "b"),
+        ("c", "k"),
+        ("ou", "o"),
+        ("uu", "u"),
+    ]
+    .iter()
+    .fold(text.to_lowercase(), |text, (from, to)| {
+        text.replace(from, to)
+    })
+}
+
+/// Whether a reading is a word of the channel's name, or two neighbours in either order. A long
+/// word can differ by one letter, as the model misreads rare names.
+fn same(reading: &str, tokens: &[String]) -> bool {
+    let reading = sound(reading);
+    let one = tokens.iter().any(|token| {
+        reading == *token
+            || (token.len() >= 5 && reading.len() >= 5 && distance(&reading, token) < 2)
+    });
+    one || tokens.windows(2).any(|pair| {
+        reading == format!("{}{}", pair[0], pair[1]) || reading == format!("{}{}", pair[1], pair[0])
+    })
+}
+
+/// Levenshtein distance.
+fn distance(a: &str, b: &str) -> usize {
+    let mut row: Vec<_> = (0..=b.len()).collect();
+    for (i, a) in a.bytes().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, b) in b.bytes().enumerate() {
+            let replaced = diagonal + usize::from(a != b);
+            diagonal = row[j + 1];
+            row[j + 1] = replaced.min(row[j] + 1).min(row[j + 1] + 1);
+        }
+    }
+    row[b.len()]
+}

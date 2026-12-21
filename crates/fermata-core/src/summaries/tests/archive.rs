@@ -128,8 +128,8 @@ fn a_lone_long_cue_between_songs_stays_out_while_other_talk_is_summarized() {
     let snapshot = show.snapshot(&tracks).unwrap();
     let mut fake = Fake::new([said(1, 1), said(1, 1), overview(&[("인사", &[1, 2])])]);
     let complete = fake.run(&snapshot).0.unwrap();
-    assert_eq!(data(&fake.prompts[0]), json!([[1, 0, "朝"]]));
-    assert_eq!(data(&fake.prompts[1]), json!([[1, 0, "夜"]]));
+    assert_eq!(data(&fake.prompts[0]), json!({"rows":[[1, "朝"]]}));
+    assert_eq!(data(&fake.prompts[1]), json!({"rows":[[1, "夜"]]}));
     let summary = record(&complete);
     let bounds: Vec<_> = (summary.segments.iter())
         .map(|s| (s.start, s.end))
@@ -144,11 +144,12 @@ fn a_lone_long_cue_between_songs_stays_out_while_other_talk_is_summarized() {
 
 #[test]
 fn a_dense_passage_saves_as_consecutive_segments_and_only_as_split() {
+    let texts = [1, 2, 3, 4].map(row);
     let mut show = Show::new(&[
-        ("00:01.000", "00:02.000", "一"),
-        ("00:02.000", "00:03.000", "二"),
-        ("00:03.000", "00:04.000", "三"),
-        ("00:04.000", "00:05.000", "四"),
+        ("00:01.000", "00:02.000", &texts[0]),
+        ("00:02.000", "00:03.000", &texts[1]),
+        ("00:03.000", "00:04.000", &texts[2]),
+        ("00:04.000", "00:05.000", &texts[3]),
     ]);
     let snapshot = show.snapshot(&[]).unwrap();
     assert_eq!(snapshot.passages.len(), 1);
@@ -169,6 +170,7 @@ fn a_dense_passage_saves_as_consecutive_segments_and_only_as_split() {
     assert!(show.save(&summary, &complete.snapshot, &[]));
     let read = show.archive.read_summary(show.item, &show.audio).unwrap();
     let saved = read.unwrap().record;
-    assert_eq!(saved.segments[1].sentences[0].evidence.rows[0].text, "四");
+    let evidence = &saved.segments[1].sentences[0].evidence;
+    assert_eq!(evidence.rows[0].text, texts[3]);
     assert_eq!((saved.segments[1].start, saved.segments[1].end), (3., 5.));
 }

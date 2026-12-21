@@ -45,7 +45,7 @@ impl Fixture {
             let mut archive = lock(&library.archive);
             let mut workspace = lock(&library.workspace);
             workspace.set_automation(true).unwrap();
-            let channel = Channel::new("Fixture", vec![]);
+            let channel = Channel::new("private-channel", vec![]);
             let _ = archive.create_channel(&channel, &mut workspace).unwrap();
             let media = archive
                 .stage_media(MediaKind::Audio, Origin::Download)
@@ -214,7 +214,7 @@ fn rejected_proposals_and_child_failures_never_log_content() {
         let f = Fixture::new();
         let events = f.run(scenario);
         let log = serde_json::to_string(&events).unwrap();
-        assert!(!log.contains("private-") && !log.contains("Summarize") && !log.contains("gguf"));
+        assert!(!log.contains("private-") && !log.contains("요약하세요") && !log.contains("gguf"));
         let Some(Event::Summary(event)) = events.last() else {
             panic!("missing summary event")
         };
@@ -535,7 +535,7 @@ fn manual_demand_requires_saved_sound_but_captions_alone_supply_the_rows() {
     {
         let mut archive = lock(&library.archive);
         let mut workspace = lock(&library.workspace);
-        let channel = Channel::new("Fixture", vec![]);
+        let channel = Channel::new("private-channel", vec![]);
         let _ = archive.create_channel(&channel, &mut workspace).unwrap();
         let media = archive
             .stage_media(MediaKind::Audio, Origin::Download)

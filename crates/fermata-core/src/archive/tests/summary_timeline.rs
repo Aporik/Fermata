@@ -371,3 +371,32 @@ fn an_unmapped_skip_keeps_publisher_cues_readable_but_separate() {
     );
     assert_eq!(starts(&show), [vec![2.], vec![4.]]);
 }
+
+#[test]
+fn a_thin_segment_stays_original_text_beside_fuller_talk() {
+    let mut show = Show::new(false);
+    let talk = |letters: usize| {
+        vec![
+            Segment::new(segment(1., 2.), "はい"),
+            Segment::new(segment(10., 11.), "話".repeat(letters - 1)),
+            Segment::new(segment(11., 12.), "、話。"),
+        ]
+    };
+    let skipped = vec![segment(4., 6.)];
+    show.generate_segments(talk(40), skipped.clone());
+    let timeline = |show: &Show| {
+        let timeline = show.f.archive.talk_timeline(show.id, &show.audio, &[]);
+        timeline.unwrap().unwrap()
+    };
+    let shown = timeline(&show);
+    assert_eq!(starts(&show), [vec![10., 11.]]);
+    assert_eq!(shown.outside.len(), 1);
+    assert_eq!(shown.outside[0].text, "はい");
+    let record = summary(&shown.snapshot);
+    show.save(&record, Save::First).unwrap();
+    assert!(!show.read().stale);
+    // Where every segment is thin, all of them stay.
+    show.generate_segments(talk(39), skipped);
+    assert_eq!(starts(&show), [vec![1.], vec![10., 11.]]);
+    assert!(timeline(&show).outside.is_empty());
+}

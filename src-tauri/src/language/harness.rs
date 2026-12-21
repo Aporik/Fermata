@@ -7,22 +7,27 @@
 //!   node tools/dev/run.mjs cargo test -p fermata language::harness -- --ignored --nocapture
 //! ```
 //!
-//! Set `FERMATA_SUMMARY_DEVICE=cpu` to skip Vulkan. Opening the copy takes its lock and may
-//! tidy it, so never point it at an Archive in use. The run ignores R6 analysis, which lives in
-//! a Workspace. It prints counts and timings only. The files under `FERMATA_SUMMARY_OUT` hold
-//! transcript and generated text, so keep them out of commits, issues and logs.
+//! Set `FERMATA_SUMMARY_DEVICE=cpu` to skip Vulkan. Set `FERMATA_SUMMARY_WORKSPACES` to a folder
+//! holding a copy of the Archive's Workspace, `<archive-id>.sqlite`, to bound talk by its R6 songs
+//! as the app does. Without it the run uses a fresh Workspace. Opening the copies takes their
+//! locks and may tidy them, so never point it at an Archive or Workspace in use. It prints counts
+//! and timings only. The files under `FERMATA_SUMMARY_OUT` hold transcript and generated text, so
+//! keep them out of commits, issues and logs.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use fermata_core::archive::Archive;
-use fermata_core::archive::summary::Audio;
-use fermata_core::import::{Cancel, MediaTool, StreamKind};
+use fermata_core::import::Cancel;
 use fermata_core::language::{Model, Request};
-use fermata_core::summaries::{self, Progress, Rejections};
+use fermata_core::music::On;
+use fermata_core::summaries::{self, Broadcast, Progress, Rejections};
 use serde_json::{Value, json};
 
+use super::jobs::{audio, names};
 use super::{Device, Result, Runtime, Session};
+use crate::media::{Library, lock};
+use crate::music::setlists;
 
 fn path(variable: &str) -> PathBuf {
     let path = std::env::var_os(variable).unwrap_or_else(|| panic!("set {variable}"));
@@ -46,7 +51,7 @@ impl<M: Model> Model for Timed<'_, M> {
     fn generate(&mut self, request: &Request<'_>) -> Result<Value> {
         let start = Instant::now();
         let reply = self.model.generate(request);
-        let pass = if request.json_schema["properties"]["heading"].is_object() {
+        let pass = if request.json_schema["properties"]["overview"].is_null() {
             &mut self.talk
         } else {
             &mut self.overview
@@ -70,7 +75,10 @@ fn summarize_a_disposable_archive() {
     let model = path("FERMATA_SUMMARY_MODEL");
     let out = path("FERMATA_SUMMARY_OUT");
     std::fs::create_dir_all(&out).unwrap();
-    let tool = MediaTool::in_folder(&crate::tools::bundled_folder()).unwrap();
+    let fresh = tempfile::tempdir().unwrap();
+    let workspaces = std::env::var_os("FERMATA_SUMMARY_WORKSPACES")
+        .map_or_else(|| fresh.path().to_owned(), PathBuf::from);
+    let library = Library::new(archive, &workspaces).unwrap();
     let runtime = Runtime::bundled().unwrap();
     let cancel = Cancel::default();
     let device = match std::env::var("FERMATA_SUMMARY_DEVICE").as_deref() {
@@ -89,19 +97,20 @@ fn summarize_a_disposable_archive() {
         summaries::PROMPT_VERSION,
         start.elapsed()
     );
-    for (number, (&id, entry)) in archive.catalog().items.iter().enumerate() {
-        let folder = archive.root().join(&entry.folder);
-        let audio: Vec<_> = (entry.record.versions().iter())
-            .filter_map(|version| {
-                let probe = tool.probe(&folder.join(version.file_name())).ok()?;
-                let length = probe.duration?.as_secs_f64();
-                (probe.streams.iter().any(|s| s.kind == StreamKind::Audio)).then_some(Audio {
-                    version: version.id,
-                    length,
-                })
-            })
-            .collect();
-        let Some(snapshot) = archive.summary_snapshot(id, &audio, &[]).unwrap() else {
+    let items: Vec<_> = (lock(&library.archive).catalog().items.keys().copied()).collect();
+    for (number, id) in items.into_iter().enumerate() {
+        let audio = audio(&library, id, &cancel);
+        let played = setlists::played(&library, id, On::Item, None).unwrap();
+        let (snapshot, title, channel) = {
+            let archive = lock(&library.archive);
+            let tracks = played
+                .talk_tracks(&archive, &lock(&library.workspace), &library.songs)
+                .unwrap();
+            let (title, channel) = names(&archive, id).unwrap();
+            let snapshot = archive.summary_snapshot(id, &audio, &tracks).unwrap();
+            (snapshot, title, channel)
+        };
+        let Some(snapshot) = snapshot else {
             continue;
         };
         let hours = (audio.iter())
@@ -115,20 +124,31 @@ fn summarize_a_disposable_archive() {
             last: Vec::new(),
         };
         let mut rejections = Rejections::default();
-        let (mut duplicates, mut near) = (0, 0);
+        let (mut duplicates, mut near, mut filler) = (0, 0, 0);
+        let broadcast = Broadcast {
+            title: &title,
+            channel: &channel,
+        };
         let began = Instant::now();
-        let result = summaries::generate(&snapshot, &mut timed, |progress| match progress {
-            Progress::Rejected(r) => rejections += r,
-            Progress::Segment {
-                duplicates: d,
-                near_duplicates: n,
-                ..
-            } => {
-                duplicates += d;
-                near += n;
-            }
-            _ => {}
-        });
+        let result = summaries::generate(
+            &snapshot,
+            broadcast,
+            &mut timed,
+            |progress| match progress {
+                Progress::Rejected(r) => rejections += r,
+                Progress::Segment {
+                    duplicates: d,
+                    near_duplicates: n,
+                    filler: f,
+                    ..
+                } => {
+                    duplicates += d;
+                    near += n;
+                    filler += f;
+                }
+                _ => {}
+            },
+        );
         let elapsed = began.elapsed();
         println!(
             "item {number}: {:.2} media hours, {} passages, {rows} rows, {:.0?} in total, \
@@ -143,7 +163,7 @@ fn summarize_a_disposable_archive() {
             timed.talk.0, timed.talk.1, timed.overview.0, timed.overview.1
         );
         println!("  rejected {}: {rejections:?}", rejections.total());
-        println!("  duplicates {duplicates}, near duplicates {near}");
+        println!("  duplicates {duplicates}, near duplicates {near}, filler {filler}");
         let complete = match result {
             Ok(complete) => complete,
             Err(error) => {
