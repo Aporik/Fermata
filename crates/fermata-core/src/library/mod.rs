@@ -17,7 +17,7 @@ use crate::archive::order;
 use crate::archive::{
     Channel, ChannelEntry, ChannelId, ItemEntry, ItemId, Provider, Published, SourceId, UserWork,
 };
-use crate::channels::{Listed, airings, is_broadcast, local_thumbnail_file};
+use crate::channels::{Airing, Listed, airings, is_broadcast, local_thumbnail_file};
 use crate::index::{self, ItemFacts, Workspace};
 use crate::tags::{self, Tags};
 
@@ -299,6 +299,16 @@ pub fn items(workspace: &Workspace, ids: &[ItemId]) -> index::Result<Vec<Library
             Some(library_item(entry, &channel.record, &facts))
         })
         .collect())
+}
+
+/// The broadcasts that the last tab listing showed as live, sorted by channel name and title.
+pub fn on_air(workspace: &Workspace) -> index::Result<Vec<LibraryItem>> {
+    let live: Vec<_> = (airings(workspace)?.into_iter())
+        .filter_map(|(item, airing)| (airing == Airing::Live).then_some(item))
+        .collect();
+    let mut found = items(workspace, &live)?;
+    found.sort_by_cached_key(|item| (fold(&item.channel_name), fold(&item.title), item.id));
+    Ok(found)
 }
 
 /// Every tag of the person's own on an item, once ignoring case, width, and kana script, sorted

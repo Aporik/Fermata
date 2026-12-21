@@ -49,11 +49,21 @@ export class Online implements Engine {
         events.onLength(seconds);
       },
     };
-    this.#engine = new Embed(host, frameClass, media.video, media.live ? undefined : start, {
+    const embedEvents = {
       ...this.#events,
-      onPlaying: (playing) => this.#onPlaying(playing),
+      onPlaying: (playing: boolean) => this.#onPlaying(playing),
       onError: () => void this.#fallBack(),
-    });
+    };
+    this.#engine = new Embed(
+      host,
+      frameClass,
+      media.video,
+      media.live ? undefined : start,
+      embedEvents,
+      {
+        live: media.live,
+      },
+    );
   }
 
   get position() {

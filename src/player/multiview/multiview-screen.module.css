@@ -84,15 +84,17 @@
   background: #000;
   container-type: inline-size;
 
-  > video,
-  > .surface {
+  > .surface,
+  > .host,
+  > .host > :is(video, iframe) {
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
+    border: 0;
   }
 
-  > video {
+  > .host > video {
     object-fit: contain;
   }
 }
@@ -212,6 +214,12 @@
 
 .find {
   margin-top: 14px;
+}
+
+.kind {
+  margin-top: 22px;
+  font-size: var(--text-control);
+  font-weight: 600;
 }
 
 .found {

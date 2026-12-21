@@ -30,6 +30,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             library::search_library,
             library::search_transcripts,
             library::library_items,
+            library::library_on_air,
             library::youtube_item,
             library::library_tags,
             library::list_playlists,

@@ -18,6 +18,10 @@ import type {
 /** What the library and playlist screens ask of the desktop app, or of a preview fixture. */
 export interface LibrarySource {
   search(query: LibraryQuery): Promise<LibraryResults>;
+  /** The broadcasts of registered channels that a Live tab last listed as live. */
+  onAir(): Promise<LibraryItem[]>;
+  /** The item of a YouTube video, or `null` when no channel holds it. */
+  byVideo(video: string): Promise<LibraryItem | null>;
   /** Every tag of the person's own on an item, once each. */
   tags(): Promise<string[]>;
   /** Song lines of shown setlists that hold every word. */

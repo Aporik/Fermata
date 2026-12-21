@@ -176,6 +176,8 @@ const offset = () => -new Date().getTimezoneOffset();
 
 const library: LibrarySource = {
   search: commands.searchLibrary,
+  onAir: commands.libraryOnAir,
+  byVideo: commands.youtubeItem,
   tags: commands.libraryTags,
   songs: commands.searchSongLines,
   transcripts: commands.searchTranscripts,

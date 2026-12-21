@@ -13,6 +13,12 @@ const TICK_MS = 250;
 /** YouTube's player states. */
 const State = { ended: 0, playing: 1, paused: 2, buffering: 3 } as const;
 
+type EmbedEvents = EngineEvents & {
+  onRate: (rate: number) => void;
+  /** What the embed says it plays, once it knows. */
+  onVideo?: (video: { title: string; live: boolean }) => void;
+};
+
 /**
  * Plays a YouTube video in the public embed, which the window's own WebView2 profile keeps
  * signed out. Speaks the embed's message protocol, so no YouTube script runs in Fermata's page.
@@ -20,9 +26,10 @@ const State = { ended: 0, playing: 1, paused: 2, buffering: 3 } as const;
  */
 export class Embed implements Engine {
   readonly #frame: HTMLIFrameElement;
-  readonly #events: EngineEvents & { onRate: (rate: number) => void };
+  readonly #events: EmbedEvents;
   readonly #clock: Reported;
-  readonly #live: boolean;
+  /** Airs now, so playing after a pause goes to the live edge. */
+  #live: boolean;
   #start: number;
   /** Commands sent before the embed answered, in order. */
   #waiting: { func: string; args: unknown[] }[] = [];
@@ -41,16 +48,20 @@ export class Embed implements Engine {
   #deadline: ReturnType<typeof setTimeout> | undefined;
   #tick: ReturnType<typeof setInterval> | undefined;
 
-  /** Starts at `start`, or a broadcast at its live edge without one. */
+  /**
+   * Starts at `start`. Without one, a broadcast that airs starts at its live edge and any other
+   * video at its beginning.
+   */
   constructor(
     host: HTMLElement,
     frameClass: string,
     video: string,
     start: number | undefined,
-    events: EngineEvents & { onRate: (rate: number) => void },
+    events: EmbedEvents,
+    options: { live?: boolean; muted?: boolean } = {},
   ) {
     this.#events = events;
-    this.#live = start === undefined;
+    this.#live = options.live ?? false;
     this.#clock = new Reported(start ?? 0);
     this.#start = this.#clock.position;
     const query = new URLSearchParams({
@@ -64,6 +75,8 @@ export class Embed implements Engine {
       autoplay: "1",
       origin: location.origin,
     });
+    // Commands wait for the embed, which would sound until then.
+    if (options.muted) query.set("mute", "1");
     // A start would put a broadcast that long before its live edge.
     if (start !== undefined) query.set("start", String(Math.floor(this.#clock.position)));
     const frame = document.createElement("iframe");
@@ -244,6 +257,7 @@ export class Embed implements Engine {
         if ("duration" in info && typeof info.duration === "number") {
           if (this.#clock.setLength(info.duration)) this.#events.onLength(info.duration);
         }
+        if ("videoData" in info) this.#onVideo(info.videoData);
         // Before the state, so a report that catches up with a seek lets its end through.
         if ("currentTime" in info && typeof info.currentTime === "number") {
           if (this.#clock.report(info.currentTime) && !this.#playing)
@@ -254,6 +268,13 @@ export class Embed implements Engine {
         return;
       }
     }
+  }
+
+  #onVideo(data: unknown) {
+    if (!data || typeof data !== "object") return;
+    if (!("title" in data) || typeof data.title !== "string" || !data.title) return;
+    if ("isLive" in data && typeof data.isLive === "boolean") this.#live = data.isLive;
+    this.#events.onVideo?.({ title: data.title, live: this.#live });
   }
 
   #end() {
