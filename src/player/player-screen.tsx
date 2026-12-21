@@ -45,6 +45,7 @@ import { shares } from "./activity";
 import { ChatTab, createChat, type ChatStart } from "./chat/chat-panel";
 import { soon } from "./chat/korean";
 import { LiveChatTab, type LiveSpot } from "./chat/live-chat";
+import { createChatPictures, PictureUrlsContext } from "./chat/pictures";
 import { exportTo } from "./clips/export";
 import { SongExportDialog, type Performance } from "./clips/song-export";
 import type { PictureSize } from "./engine";
@@ -358,6 +359,10 @@ export function PlayerScreen(props: {
     source: props.source.chat,
   }));
   const { chat } = savedChat;
+  const pictures = createChatPictures(() => ({
+    item: props.item,
+    source: props.source.chat.pictures,
+  }));
   /** What the saved chat shows first, where the live chat was. */
   const [chatStart, setChatStart] = createSignal<ChatStart>();
   /** Neither the embed nor the signed-in window plays the broadcast. */
@@ -664,98 +669,99 @@ export function PlayerScreen(props: {
             frame={frame}
             glow={glow()?.around}
             side={
-              <SidePanel
-                label="보조 패널"
-                tabs={shownTabs()}
-                value={frame.fullscreen() && hasChat() ? "chat" : tab()}
-                onChange={(value) => {
-                  const found = tabs().find((option) => option.value === value);
-                  if (found) chooseTab(found.value);
-                }}
-              >
-                <Show when={airing()}>
-                  <LiveChatTab
-                    value="chat"
-                    item={props.item}
-                    source={props.source.chat.live}
-                    pictures={props.source.chat.pictures}
-                    onSpot={(found) => {
-                      spot = found;
-                    }}
-                  />
-                </Show>
-                <Show when={!airing() && chat()}>
-                  {(found) => (
-                    <ChatTab
+              <PictureUrlsContext value={pictures}>
+                <SidePanel
+                  label="보조 패널"
+                  tabs={shownTabs()}
+                  value={frame.fullscreen() && hasChat() ? "chat" : tab()}
+                  onChange={(value) => {
+                    const found = tabs().find((option) => option.value === value);
+                    if (found) chooseTab(found.value);
+                  }}
+                >
+                  <Show when={airing()}>
+                    <LiveChatTab
                       value="chat"
                       item={props.item}
-                      map={chatClock() ?? found().map}
-                      position={position()}
-                      source={props.source.chat}
-                      start={chatStart()}
-                      onEmpty={savedChat.close}
-                    />
-                  )}
-                </Show>
-                <Show when={timelineShown() && !airing()}>
-                  <TimelineTab
-                    item={props.item}
-                    setlists={setlists}
-                    transcript={transcript}
-                    talk={talk}
-                    playback={{ position, duration, seek: seekItem }}
-                    songs={{
-                      tracks: tracks(),
-                      playing: playing(),
-                      onExtract: local()
-                        ? (row, track) => setExtracting({ row, track })
-                        : undefined,
-                    }}
-                    analyzed={alone() ? [] : (setlists.view()?.analyzed ?? [])}
-                    itemClock={itemClock()}
-                    saved={local() !== null}
-                    reveal={
-                      props.transcript && {
-                        at: props.start,
-                        joined: props.transcript.joined,
-                      }
-                    }
-                    overview={props.overview ?? false}
-                    onScreen={frame.showsTabs()}
-                    keepMounted={frame.fullscreen() && tab() === "timeline"}
-                    onSearch={(text) =>
-                      (location.hash = searchHref({ query: text.trim(), tab: "songs" }))
-                    }
-                    onCitation={playCitation}
-                  />
-                </Show>
-                <Show when={shownList()}>
-                  {(state) => (
-                    <PlaylistTab
-                      state={state()}
-                      organizer={props.organizer}
-                      onScreen={frame.showsTabs()}
-                    />
-                  )}
-                </Show>
-                <SidePanelTab value="notes" keepMounted>
-                  <Show when={work.work()}>
-                    <Notes
-                      text={work.notes()}
-                      position={airing() ? undefined : position()}
-                      onChange={work.writeNotes}
-                      onDone={work.saveNotes}
-                      onSeek={seekItem}
-                      onReveal={() => {
-                        // Fullscreen shows only the chat, so the time goes in out of sight.
-                        if (frame.fullscreen()) return;
-                        chooseTab("notes");
-                        frame.reveal();
+                      source={props.source.chat.live}
+                      onSpot={(found) => {
+                        spot = found;
                       }}
                     />
                   </Show>
-                </SidePanelTab>
-              </SidePanel>
+                  <Show when={!airing() && chat()}>
+                    {(found) => (
+                      <ChatTab
+                        value="chat"
+                        item={props.item}
+                        map={chatClock() ?? found().map}
+                        position={position()}
+                        source={props.source.chat}
+                        start={chatStart()}
+                        onEmpty={savedChat.close}
+                      />
+                    )}
+                  </Show>
+                  <Show when={timelineShown() && !airing()}>
+                    <TimelineTab
+                      item={props.item}
+                      setlists={setlists}
+                      transcript={transcript}
+                      talk={talk}
+                      playback={{ position, duration, seek: seekItem }}
+                      songs={{
+                        tracks: tracks(),
+                        playing: playing(),
+                        onExtract: local()
+                          ? (row, track) => setExtracting({ row, track })
+                          : undefined,
+                      }}
+                      analyzed={alone() ? [] : (setlists.view()?.analyzed ?? [])}
+                      itemClock={itemClock()}
+                      saved={local() !== null}
+                      reveal={
+                        props.transcript && {
+                          at: props.start,
+                          joined: props.transcript.joined,
+                        }
+                      }
+                      overview={props.overview ?? false}
+                      onScreen={frame.showsTabs()}
+                      keepMounted={frame.fullscreen() && tab() === "timeline"}
+                      onSearch={(text) =>
+                        (location.hash = searchHref({ query: text.trim(), tab: "songs" }))
+                      }
+                      onCitation={playCitation}
+                    />
+                  </Show>
+                  <Show when={shownList()}>
+                    {(state) => (
+                      <PlaylistTab
+                        state={state()}
+                        organizer={props.organizer}
+                        onScreen={frame.showsTabs()}
+                      />
+                    )}
+                  </Show>
+                  <SidePanelTab value="notes" keepMounted>
+                    <Show when={work.work()}>
+                      <Notes
+                        text={work.notes()}
+                        position={airing() ? undefined : position()}
+                        onChange={work.writeNotes}
+                        onDone={work.saveNotes}
+                        onSeek={seekItem}
+                        onReveal={() => {
+                          // Fullscreen shows only the chat, so the time goes in out of sight.
+                          if (frame.fullscreen()) return;
+                          chooseTab("notes");
+                          frame.reveal();
+                        }}
+                      />
+                    </Show>
+                  </SidePanelTab>
+                </SidePanel>
+              </PictureUrlsContext>
             }
           >
             <Show when={problem()}>{(text) => <Alert tone="danger" title={text()} />}</Show>

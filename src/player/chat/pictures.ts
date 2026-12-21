@@ -1,6 +1,5 @@
 import { createContext, createEffect, createSignal } from "solid-js";
-import type { ChatPicture, ChatPictures, ItemId } from "../../desktop/bindings";
-import type { Follow } from "./follow";
+import type { ChatPictures, ItemId } from "../../desktop/bindings";
 
 export interface ChatPictureSource {
   /** The pictures that the Archive keeps for the item's chat. */
@@ -10,56 +9,34 @@ export interface ChatPictureSource {
   url(channel: ChatPictures["channel"], file: string): string;
 }
 
-/** The address of a picture that is kept. */
-export type PictureUrl = (picture: ChatPicture | null | undefined) => string | undefined;
+/** The address of each picture that is kept, by its ID. */
+export type PictureUrls = ReadonlyMap<string, string>;
 
-export const PictureUrlContext = createContext<PictureUrl>(() => undefined);
+export const PictureUrlsContext = createContext<() => PictureUrls>(() => new Map());
 
 /** The pictures of the item's chat as they are kept, one after another while it plays. */
-export function createChatPictures(options: {
-  item: () => ItemId;
-  source: () => ChatPictureSource;
-  follow: Follow;
-}): PictureUrl {
-  const [urls, setUrls] = createSignal<ReadonlyMap<string, string>>(new Map());
-  createEffect(
-    () => ({ item: options.item(), source: options.source() }),
-    ({ item, source }) => {
-      let channel: ChatPictures["channel"] | undefined;
-      let current = true;
-      function add({ kept }: ChatPictures) {
-        const of = channel;
-        if (!kept.length || of === undefined) return;
-        // A picture is taller than the name it replaces.
-        options.follow.keep(() =>
-          setUrls((urls) => {
-            const next = new Map(urls);
-            for (const { id, file } of kept) next.set(id, source.url(of, file));
-            return next;
-          }),
-        );
-      }
-      const early: ChatPictures[] = [];
-      const stop = source.listen((added) => {
-        if (channel === undefined) early.push(added);
-        else if (added.channel === channel) add(added);
+export function createChatPictures(
+  of: () => { item: ItemId; source: ChatPictureSource },
+): () => PictureUrls {
+  const [urls, setUrls] = createSignal<PictureUrls>(new Map());
+  createEffect(of, ({ item, source }) => {
+    let current = true;
+    // An ID names the same picture in every channel.
+    function add({ channel, kept }: ChatPictures) {
+      if (!current || !kept.length) return;
+      setUrls((urls) => {
+        const next = new Map(urls);
+        for (const { id, file } of kept) next.set(id, source.url(channel, file));
+        return next;
       });
-      source.kept(item).then(
-        (found) => {
-          if (!current) return;
-          channel = found.channel;
-          add(found);
-          early.filter((added) => added.channel === channel).forEach(add);
-        },
-        // Without them the chat shows names.
-        () => undefined,
-      );
-      return () => {
-        current = false;
-        stop();
-        setUrls(new Map());
-      };
-    },
-  );
-  return (picture) => (picture ? urls().get(picture.id) : undefined);
+    }
+    const stop = source.listen(add);
+    // Without them the chat shows names.
+    source.kept(item).then(add, () => undefined);
+    return () => {
+      current = false;
+      stop();
+    };
+  });
+  return urls;
 }

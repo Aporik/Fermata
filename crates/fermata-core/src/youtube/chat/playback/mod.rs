@@ -354,32 +354,29 @@ fn message(item: &Value, line: u32, at: i32) -> Option<ChatMessage> {
     let (name, renderer) = item.as_object()?.iter().next()?;
     let (renderer, kind, runs) = match name.as_str() {
         "liveChatTextMessageRenderer" => (renderer, ChatKind::Text, runs(renderer.get("message"))),
-        "liveChatPaidMessageRenderer" | "liveChatPaidStickerRenderer" => (
-            renderer,
-            ChatKind::Paid {
-                amount: plain(renderer.get("purchaseAmountText")?)?,
-                colors: ChatColors::read(
-                    renderer,
-                    if name == "liveChatPaidMessageRenderer" {
-                        [
-                            "bodyBackgroundColor",
-                            "bodyTextColor",
-                            "authorNameTextColor",
-                            "bodyTextColor",
-                        ]
-                    } else {
-                        [
-                            "backgroundColor",
-                            "moneyChipTextColor",
-                            "authorNameTextColor",
-                            "moneyChipTextColor",
-                        ]
-                    },
-                ),
-                sticker: renderer.get("sticker").and_then(ChatPicture::read),
-            },
-            runs(renderer.get("message")),
-        ),
+        "liveChatPaidMessageRenderer" => {
+            let colors = [
+                "bodyBackgroundColor",
+                "bodyTextColor",
+                "authorNameTextColor",
+                "bodyTextColor",
+            ];
+            (
+                renderer,
+                paid(renderer, colors, None)?,
+                runs(renderer.get("message")),
+            )
+        }
+        "liveChatPaidStickerRenderer" => {
+            let colors = [
+                "backgroundColor",
+                "moneyChipTextColor",
+                "authorNameTextColor",
+                "moneyChipTextColor",
+            ];
+            let sticker = renderer.get("sticker").and_then(ChatPicture::read);
+            (renderer, paid(renderer, colors, sticker)?, Vec::new())
+        }
         "liveChatMembershipItemRenderer" => {
             let headline = ["headerPrimaryText", "headerSubtext"]
                 .into_iter()
@@ -426,6 +423,15 @@ fn message(item: &Value, line: u32, at: i32) -> Option<ChatMessage> {
         member_badge: member_badge(renderer),
         runs,
         kind,
+    })
+}
+
+/// A paid message or sticker, with the keys of its colors as [`ChatColors::read`] takes them.
+fn paid(renderer: &Value, colors: [&str; 4], sticker: Option<ChatPicture>) -> Option<ChatKind> {
+    Some(ChatKind::Paid {
+        amount: plain(renderer.get("purchaseAmountText")?)?,
+        colors: ChatColors::read(renderer, colors),
+        sticker,
     })
 }
 

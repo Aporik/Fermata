@@ -5,7 +5,6 @@ import { ChatView } from "./chat-view";
 import { createFollow, type Reading } from "./follow";
 import { createChatKorean } from "./korean";
 import { pace } from "./pace";
-import { createChatPictures, type ChatPictureSource } from "./pictures";
 import { BEFORE, KEEP, MOST_HELD, type LiveChatSource } from "./source";
 
 /** How often the collected chat is read on. */
@@ -28,7 +27,6 @@ export function LiveChatTab(props: {
   value: string;
   item: ItemId;
   source: LiveChatSource;
-  pictures: ChatPictureSource;
   /** Hands out what tells where the person is, for the saved chat that takes over. */
   onSpot: (spot: () => LiveSpot) => void;
 }) {
@@ -50,11 +48,6 @@ export function LiveChatTab(props: {
       const end = follow.follows() ? held.to : to;
       return { item: props.item, lines: { kind: "live", from: first.line, to, end } };
     },
-  });
-  const pictures = createChatPictures({
-    item: () => props.item,
-    source: () => props.pictures,
-    follow,
   });
   /** The same as `messages`, outside rendering. */
   let shown: ChatMessage[] = [];
@@ -209,7 +202,6 @@ export function LiveChatTab(props: {
       ready={ready()}
       messages={messages()}
       korean={korean.of}
-      pictures={pictures}
       empty={
         <Empty icon="talk" title="아직 채팅이 없어요">
           채팅이 올라오면 여기에 보여요.

@@ -377,10 +377,9 @@ fn finds_each_picture_of_a_chat_once_and_the_colors_of_paid_messages() {
     );
     let wave = picture("wave", "https://yt3.ggpht.com/wave=w48-h48-c-k-nd");
     assert_eq!(
-        pictures(&path, &|| false).unwrap(),
+        pictures(&path).unwrap(),
         [badge.clone(), wave.clone(), stuck.clone()]
     );
-    assert!(pictures(&path, &|| true).unwrap().is_empty());
 
     let messages = ChatIndex::open(&path).unwrap().read(0..4).unwrap();
     assert_eq!(messages[0].badge, Some(ChatBadge::Moderator));

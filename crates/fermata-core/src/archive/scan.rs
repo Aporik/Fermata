@@ -242,20 +242,8 @@ pub(super) fn scan_with(root: &Path, readers: usize) -> io::Result<Catalog> {
         steps.extend(items.into_iter().map(|item| Step::Item(owner, item)));
         if let Some(record) = channel {
             let avatar = avatar::find(&root.join(&folder));
-            let pictures = format!("{folder}/{}", chat_pictures::FOLDER);
-            let unusable = match read_record_kind::<chat_pictures::Index>(root, &pictures) {
-                Ok(index) if index.id() == record.id() => None,
-                Ok(index) => Some(ProblemKind::InvalidRecord(format!(
-                    "it belongs to channel {}",
-                    index.id()
-                ))),
-                Err(ProblemKind::MissingRecord) => None,
-                Err(kind) => Some(kind),
-            };
-            if let Some(kind) = unusable {
-                let index = format!("{pictures}/{}", chat_pictures::Index::FILE);
-                steps.push(Step::Problem(Problem::new(kind, &index)));
-            }
+            let pictures = chat_pictures_problem(root, &folder, record.id());
+            steps.extend(pictures.map(Step::Problem));
             steps.push(Step::Channel(ChannelEntry {
                 folder,
                 record,
@@ -655,6 +643,19 @@ pub(super) fn missing_media(files: &BTreeSet<String>, item: &Item) -> Vec<Versio
         .filter(|version| !files.contains(&version.file_name()))
         .map(|version| version.id)
         .collect()
+}
+
+/// Why the index of a channel's chat pictures cannot be used. A channel need not have one.
+fn chat_pictures_problem(root: &Path, folder: &str, channel: ChannelId) -> Option<Problem> {
+    let folder = format!("{folder}/{}", chat_pictures::FOLDER);
+    let kind = match read_record_kind::<chat_pictures::Index>(root, &folder) {
+        Ok(index) if index.id() == channel => return None,
+        Ok(index) => ProblemKind::InvalidRecord(format!("it belongs to channel {}", index.id())),
+        Err(ProblemKind::MissingRecord) => return None,
+        Err(kind) => kind,
+    };
+    let index = format!("{folder}/{}", chat_pictures::Index::FILE);
+    Some(Problem::new(kind, &index))
 }
 
 fn read_record<R: FolderRecord>(

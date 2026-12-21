@@ -12,7 +12,6 @@ import { ChatView } from "./chat-view";
 import { broadcastMs, countUntil } from "./clock";
 import { createFollow, type Reading } from "./follow";
 import { createChatKorean } from "./korean";
-import { createChatPictures } from "./pictures";
 import { AHEAD, BEFORE, KEEP, MOST_HELD, type ChatSource } from "./source";
 
 /** Reads on once the read lines end this close after the position. */
@@ -129,11 +128,6 @@ export function ChatTab(props: {
         },
       };
     },
-  });
-  const pictures = createChatPictures({
-    item: () => props.item,
-    source: () => props.source.pictures,
-    follow,
   });
   let heldItem: ItemId | undefined;
   // Each jump starts a generation, and answers to an older one are dropped.
@@ -310,7 +304,6 @@ export function ChatTab(props: {
       ready={ready()}
       messages={shown()}
       korean={korean.of}
-      pictures={pictures}
       latest="현재 재생 위치로"
       onLatest={showLatest}
     />

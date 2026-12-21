@@ -81,9 +81,8 @@ impl ChatMessage {
     }
 }
 
-/// Every picture of the chat file at `path` once, in the order they first show. Stops early with
-/// what it found once `stopped`.
-pub fn pictures(path: &Path, stopped: &dyn Fn() -> bool) -> io::Result<Vec<ChatPicture>> {
+/// Every picture of the chat file at `path` once, in the order they first show.
+pub fn pictures(path: &Path) -> io::Result<Vec<ChatPicture>> {
     let marks =
         ["\"customThumbnail\"", "\"isCustomEmoji\"", "\"sticker\""].map(memmem::Finder::new);
     let mut seen = HashSet::new();
@@ -92,10 +91,7 @@ pub fn pictures(path: &Path, stopped: &dyn Fn() -> bool) -> io::Result<Vec<ChatP
     scan(
         BufReader::with_capacity(1 << 20, File::open(path)?),
         |_, line| {
-            if stopped()
-                || !marks.iter().any(|mark| mark.find(line).is_some())
-                || !adds_messages(line)
-            {
+            if !marks.iter().any(|mark| mark.find(line).is_some()) || !adds_messages(line) {
                 return;
             }
             messages.clear();

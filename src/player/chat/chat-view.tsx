@@ -21,7 +21,7 @@ import { TranslationContext } from "../translation/translation";
 import { splitEmoji } from "./emoji";
 import type { Follow } from "./follow";
 import { noticeInKorean } from "./notice";
-import { PictureUrlContext, type PictureUrl } from "./pictures";
+import { PictureUrlsContext } from "./pictures";
 import styles from "./chat.module.css";
 
 const chatModes: { value: ChatMode; label: string }[] = [
@@ -40,7 +40,6 @@ export function ChatView(props: {
   messages: ChatMessage[];
   /** What replaces the runs of a message, once it is known. */
   korean: (message: ChatMessage) => ChatRun[] | undefined;
-  pictures: PictureUrl;
   /** Shows in place of the list while there are no messages. */
   empty?: JSX.Element;
   /** What the button that follows again leads to. */
@@ -59,6 +58,12 @@ export function ChatView(props: {
   const translation = useContext(TranslationContext);
   const mode = translation.chatMode;
   const originals = createSharedTooltip();
+  const pictures = useContext(PictureUrlsContext);
+  // A picture is taller than what stands for it.
+  createEffect(
+    () => pictures(),
+    () => props.follow.settle(),
+  );
   createEffect(
     () => mode(),
     () => props.follow.settle(),
@@ -80,20 +85,18 @@ export function ChatView(props: {
       >
         <Show when={props.messages.length > 0} fallback={props.empty}>
           <div class={styles.view}>
-            <PictureUrlContext value={(picture) => props.pictures(picture)}>
-              <ul ref={(element) => (rows = element)} class={styles.chat}>
-                <For each={props.messages} keyed={(message) => `${message.line}/${message.id}`}>
-                  {(message) => (
-                    <Message
-                      message={message()}
-                      korean={mode() === "original" ? undefined : props.korean(message())}
-                      both={mode() === "both"}
-                      originals={originals}
-                    />
-                  )}
-                </For>
-              </ul>
-            </PictureUrlContext>
+            <ul ref={(element) => (rows = element)} class={styles.chat}>
+              <For each={props.messages} keyed={(message) => `${message.line}/${message.id}`}>
+                {(message) => (
+                  <Message
+                    message={message()}
+                    korean={mode() === "original" ? undefined : props.korean(message())}
+                    both={mode() === "both"}
+                    originals={originals}
+                  />
+                )}
+              </For>
+            </ul>
           </div>
         </Show>
       </Show>
@@ -237,10 +240,10 @@ function Picture(props: {
   class: string;
   fallback?: JSX.Element;
 }) {
-  const url = useContext(PictureUrlContext);
+  const urls = useContext(PictureUrlsContext);
   const [broken, setBroken] = createSignal<string>();
   const shown = createMemo(() => {
-    const found = url(props.picture);
+    const found = props.picture ? urls().get(props.picture.id) : undefined;
     return found === broken() ? undefined : found;
   });
   return (

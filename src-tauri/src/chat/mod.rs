@@ -109,7 +109,7 @@ pub async fn item_chat_window(
         let position = u32::try_from(kept.index.position(at)).unwrap_or(u32::MAX);
         let from = position.saturating_sub(before.min(MOST_LINES / 2));
         let to = position.saturating_add(after.min(MOST_LINES / 2));
-        shown(&library, item, window(&kept, from, to)?)
+        shown_window(&library, item, &kept, from, to)
     })
     .await
 }
@@ -126,7 +126,7 @@ pub async fn item_chat_lines(
     blocking(opened, move |library| {
         let kept = index_of(&library, item)?;
         let to = to.min(from.saturating_add(MOST_LINES));
-        shown(&library, item, window(&kept, from, to)?)
+        shown_window(&library, item, &kept, from, to)
     })
     .await
 }
@@ -185,8 +185,15 @@ fn activity(index: &ChatIndex, map: &[ClockSpan], length: i32, slices: u32) -> V
         .collect()
 }
 
-/// `window`, whose pictures are fetched before others.
-fn shown(library: &Library, item: ItemId, window: ChatWindow) -> Result<ChatWindow, String> {
+/// A window for a page, whose pictures are fetched before others.
+fn shown_window(
+    library: &Library,
+    item: ItemId,
+    kept: &Kept,
+    from: u32,
+    to: u32,
+) -> Result<ChatWindow, String> {
+    let window = window(kept, from, to)?;
     library.pictures.show(library, item, &window.messages);
     Ok(window)
 }
