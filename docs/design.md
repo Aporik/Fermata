@@ -30,6 +30,11 @@ The look and the layouts come from OshiArchive. [Tokens](../src/ui/tokens.css) a
 - A right click on a video opens the same menu as its button. It never has an item of its own.
 - Selection mode ends when its action succeeds. A failed or cancelled action keeps the selection.
 
+## Mouse
+
+- A middle click starts scrolling over anything in a list, links included. It never opens a link.
+- WebView's own menu opens only on text inputs and selected text, with its editing items. A development build opens the developer tools with F12.
+
 ## Motion
 
 - Nothing a person does a hundred times a day animates, and neither does a keyboard shortcut. Everything else stays under 300 ms.
