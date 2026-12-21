@@ -1,9 +1,23 @@
 import type { ChannelId, CollectionId, ItemId, PlaylistId, VersionId } from "../desktop/bindings";
 
+export const channelTabs = [
+  { value: "videos", label: "동영상" },
+  { value: "live", label: "라이브" },
+  { value: "shorts", label: "Shorts" },
+  { value: "posts", label: "게시글" },
+  { value: "statistics", label: "통계" },
+] as const;
+
+export type ChannelTab = (typeof channelTabs)[number]["value"];
+
+export function channelHref(id: ChannelId, tab: ChannelTab): string {
+  return tab === "videos" ? `#channel/${id}` : `#channel/${id}/${tab}`;
+}
+
 /** The screen the window shows, from the address. */
 export type Route =
   | { kind: "channels" }
-  | { kind: "channel"; id: ChannelId }
+  | { kind: "channel"; id: ChannelId; tab: ChannelTab }
   | { kind: "feed" }
   | { kind: "import" }
   | { kind: "library"; songs?: string }
@@ -71,6 +85,8 @@ export function routeFromHash(hash: string, initial?: ChannelId): Route {
       overview: play[7] !== undefined,
       notes: play[8] !== undefined,
     };
-  const id = hash ? hash.match(/^#channel\/([\w-]+)$/)?.[1] : initial;
-  return id ? { kind: "channel", id } : { kind: "channels" };
+  if (!hash && initial) return { kind: "channel", id: initial, tab: "videos" };
+  const channel = hash.match(/^#channel\/([\w-]+)(?:\/(\w+))?$/);
+  const tab = channelTabs.find(({ value }) => value === (channel?.[2] ?? "videos"))?.value;
+  return channel?.[1] && tab ? { kind: "channel", id: channel[1], tab } : { kind: "channels" };
 }

@@ -1,33 +1,30 @@
 import { Tabs, TabsPanel } from "@ui-sdk/solid/tabs";
-import { createMemo, createSignal, For, Show, Switch, Match } from "solid-js";
-import type { ChannelDetail, ChannelId, ChannelItemView, ConditionDto } from "../desktop/bindings";
+import { createEffect, createMemo, createSignal, For, Show, useContext } from "solid-js";
+import type { ChannelDetail, ChannelId, ConditionDto, Tab } from "../desktop/bindings";
 import { Alert } from "../ui/components/alert";
 import { Button, IconButton } from "../ui/components/button";
 import type { Downloads } from "../downloads/downloads";
 import { DownloadDialog } from "../downloads/download-dialog";
 import type { PlansSource } from "../downloads/plans";
 import type { LibrarySource } from "../library/source";
-import { isOpen } from "../live/describe";
 import type { Live } from "../live/live";
 import { PostsTab } from "../posts/posts-tab";
-import { Empty } from "../ui/components/empty";
 import { LineTabs } from "../ui/components/line-tabs";
 import { Menu, MenuItem, MenuSeparator } from "../ui/components/menu";
 import { Popover } from "../ui/components/popover";
 import { StatusChip } from "../ui/components/status";
 import { ChannelHeader } from "../ui/layout/channel-header";
-import { VideoGrid, VideoGridSkeleton } from "../ui/layout/video-grid";
 import type { ChannelsSource, Scan } from "./source";
+import { ChannelAvatars } from "./channel-avatar";
 import { ChannelStatsTab } from "./channel-stats";
-import { ItemCard } from "./item-card";
-import { channelContext } from "../player/playlist/entries";
-import { follow } from "../player/playlist/playlist";
-import { TagMenu } from "../organize/tag-menu";
-import { fold } from "../organize/fold";
-import { builtInTags, distinct } from "../organize/tags";
+import { ChannelItems } from "./channel-items";
+import { keptView } from "./list-view";
 import { RenameDialog } from "./rename-dialog";
 import { LinkSourceDialog } from "./link-source-dialog";
+import { channelHref, channelTabs, type ChannelTab } from "./route";
 import styles from "./channel-view.module.css";
+
+const itemTabs: Tab[] = ["videos", "live", "shorts"];
 
 export function ChannelView(props: {
   source: ChannelsSource;
@@ -38,13 +35,15 @@ export function ChannelView(props: {
   revision: number;
   live: Live;
   channel: ChannelDetail;
+  tab: ChannelTab;
   scan?: Scan;
   automation: boolean;
   onAutomation: () => void;
   onVisit: (id: ChannelId) => void;
 }) {
   const [dialog, setDialog] = createSignal<"rename" | "link" | "download">();
-  const [tab, setTab] = createSignal<"items" | "posts" | "statistics">("items");
+  const avatars = useContext(ChannelAvatars);
+  let root: HTMLDivElement | undefined;
   /** What a new condition starts from when the download dialog opens. */
   const [preset, setPreset] = createSignal<ConditionDto>();
   /** Counts closed download dialogs, which may have started saving posts. */
@@ -53,6 +52,13 @@ export function ChannelView(props: {
   const saved = createMemo(() => props.channel.items.filter((item) => item.hasMedia).length);
   const linked = () => props.channel.sources.length > 0;
   const active = () => !!props.scan?.active;
+  // The panel stays between channels and tabs, and with it the place it was scrolled to.
+  createEffect(
+    () => props.tab,
+    () => {
+      if (!keptView().place) root?.closest("main")?.scrollTo(0, 0);
+    },
+  );
   function visit(id: ChannelId) {
     setDialog(undefined);
     props.onVisit(id);
@@ -63,12 +69,13 @@ export function ChannelView(props: {
   }
   const refresh = () => run(props.source.refresh(props.channel.id, false));
   return (
-    <div class={styles.view}>
+    <div class={styles.view} ref={(element) => (root = element)}>
       <ChannelHeader
         name={props.channel.name}
+        image={avatars().get(props.channel.id)}
         meta={
           <>
-            <span>항목 {props.channel.items.length}개</span>
+            <span>영상 {props.channel.items.length}개</span>
             <Show when={saved()}>
               <span>·</span>
               <span>보존 {saved()}개</span>
@@ -163,34 +170,34 @@ export function ChannelView(props: {
         )}
       </Show>
       <Tabs
-        value={tab()}
-        onValueChange={(value) =>
-          setTab(value === "posts" || value === "statistics" ? value : "items")
-        }
+        value={props.tab}
+        onValueChange={(value) => {
+          const tab = channelTabs.find((tab) => tab.value === value);
+          if (tab) location.hash = channelHref(props.channel.id, tab.value);
+        }}
       >
         <div class={styles.tabs}>
-          <LineTabs
-            label="채널 내용"
-            tabs={[
-              { value: "items", label: "항목" },
-              { value: "posts", label: "게시글" },
-              { value: "statistics", label: "통계" },
-            ]}
-          />
+          <LineTabs label="채널 내용" tabs={[...channelTabs]} />
         </div>
-        <TabsPanel value="items" class={styles.panel}>
-          <ChannelItems
-            channel={props.channel}
-            source={props.source}
-            downloads={props.downloads}
-            live={props.live}
-            active={active()}
-            linked={linked()}
-            onRefresh={refresh}
-          />
-        </TabsPanel>
+        <For each={itemTabs}>
+          {(tab) => (
+            <TabsPanel value={tab}>
+              <Show when={props.tab === tab}>
+                <ChannelItems
+                  channel={props.channel}
+                  tab={tab}
+                  source={props.source}
+                  downloads={props.downloads}
+                  live={props.live}
+                  collecting={active() && (!!props.scan?.full || !props.channel.items.length)}
+                  onRefresh={refresh}
+                />
+              </Show>
+            </TabsPanel>
+          )}
+        </For>
         <TabsPanel value="posts" class={styles.panel}>
-          <Show when={tab() === "posts"}>
+          <Show when={props.tab === "posts"}>
             <PostsTab
               channel={props.channel}
               source={props.source.posts}
@@ -203,7 +210,7 @@ export function ChannelView(props: {
           </Show>
         </TabsPanel>
         <TabsPanel value="statistics" class={styles.panel}>
-          <Show when={tab() === "statistics"}>
+          <Show when={props.tab === "statistics"}>
             <ChannelStatsTab channel={props.channel.id} library={props.library} />
           </Show>
         </TabsPanel>
@@ -239,112 +246,5 @@ export function ChannelView(props: {
         />
       </Show>
     </div>
-  );
-}
-
-function ChannelItemsGrid(props: {
-  name: string;
-  items: ChannelItemView[];
-  source: ChannelsSource;
-  downloads: Downloads;
-  live: Live;
-}) {
-  const context = () =>
-    channelContext(
-      props.name,
-      props.items,
-      (item) => isOpen(props.live.recording(item)),
-      (item) => props.source.thumbnailUrl(item),
-    );
-  return (
-    <VideoGrid>
-      <For each={props.items} keyed={(item) => item.id}>
-        {(item, index) => (
-          <ItemCard
-            item={item()}
-            downloads={props.downloads}
-            live={props.live}
-            thumbnailUrl={(item) => props.source.thumbnailUrl(item)}
-            onWatch={() => follow(context, index())}
-          />
-        )}
-      </For>
-    </VideoGrid>
-  );
-}
-
-function ChannelItems(props: {
-  channel: ChannelDetail;
-  source: ChannelsSource;
-  downloads: Downloads;
-  live: Live;
-  active: boolean;
-  linked: boolean;
-  onRefresh: () => void;
-}) {
-  const [chosen, setChosen] = createSignal<string>();
-  const own = createMemo(() =>
-    distinct(Object.values(props.channel.tags).flat())
-      .filter((tag) => !builtInTags.includes(tag))
-      .sort((a, b) => a.localeCompare(b)),
-  );
-  /** A tag that no item has any more narrows nothing. */
-  const tag = createMemo(() =>
-    [...builtInTags, ...own()].find((candidate) => candidate === chosen()),
-  );
-  const items = createMemo(() => {
-    const wanted = tag();
-    if (wanted === undefined) return props.channel.items;
-    const has = (other: string) => fold(other) === fold(wanted);
-    return props.channel.items.filter((item) => props.channel.tags[item.id]?.some(has));
-  });
-  return (
-    <Switch>
-      <Match when={!props.channel.items.length && props.active}>
-        <VideoGridSkeleton label="항목 수집 중" />
-      </Match>
-      <Match when={!props.channel.items.length}>
-        <Empty
-          icon="film"
-          title="아직 항목이 없어요"
-          action={
-            <Show when={props.linked}>
-              <Button icon="refresh" onClick={() => props.onRefresh()}>
-                갱신
-              </Button>
-            </Show>
-          }
-        >
-          {props.linked
-            ? "채널을 갱신해 새 항목을 확인해 보세요."
-            : "파일을 가져오면 여기에 표시돼요."}
-        </Empty>
-      </Match>
-      <Match when={true}>
-        <div class={styles.filters}>
-          <TagMenu own={own()} tag={tag()} onChange={setChosen} />
-        </div>
-        <Show
-          when={items().length}
-          fallback={
-            <Empty
-              icon="film"
-              title="조건에 맞는 항목이 없어요"
-              action={<Button onClick={() => setChosen(undefined)}>전체 보기</Button>}
-            >
-              다른 태그를 골라 보세요.
-            </Empty>
-          }
-        >
-          <ChannelItemsGrid
-            name={props.channel.name}
-            items={items()}
-            source={props.source}
-            downloads={props.downloads}
-            live={props.live}
-          />
-        </Show>
-      </Match>
-    </Switch>
   );
 }

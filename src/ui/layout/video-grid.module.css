@@ -7,6 +7,8 @@
   display: grid;
   grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
   gap: 18px 14px;
+  /* It holds the focus for a card that scrolled away. */
+  outline: none;
 
   &[data-shape="short"] {
     --columns: 3;
@@ -70,6 +72,12 @@
   }
 }
 
+/* The browser keeps the place by a card in view. By a space, whose length changes, it would jump. */
+.space:not([hidden]) {
+  grid-column: 1 / -1;
+  overflow-anchor: none;
+}
+
 .skeleton {
   display: grid;
   gap: 10px;
@@ -91,6 +99,10 @@
 
   > :last-child {
     width: 55%;
+  }
+
+  [data-shape="short"] > &::before {
+    aspect-ratio: 9 / 16;
   }
 }
 

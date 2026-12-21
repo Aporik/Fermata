@@ -177,6 +177,8 @@ struct Listing {
     total: Option<usize>,
     /// The playlist showed only an error alert, as to an account that is not a member.
     absent: bool,
+    /// The channel's profile image, on the first page of a tab.
+    avatar: Option<String>,
 }
 
 /// What one response added to the Archive.
@@ -203,6 +205,8 @@ pub struct Page {
     /// The members feed answered HTTP 404, as it does for a channel without a membership program,
     /// or the members listing found no playlist that the account can see.
     pub absent: bool,
+    /// Where YouTube serves the channel's profile image, on the first page of a tab.
+    pub avatar: Option<String>,
 }
 
 /// One item that a response listed for the first time, or whose class or broadcast state changed.
@@ -548,6 +552,7 @@ impl FetchedStep {
         let videos = prefix.merged();
         let changed = videos != channel.record.order(&target.source, tab);
         let mut page = target.save(&listing.observations, true, archive, workspace)?;
+        page.avatar = listing.avatar;
         if changed {
             let saved = archive.update_channel(target.owner, workspace, |channel| {
                 channel.set_order(target.source.clone(), tab, videos);

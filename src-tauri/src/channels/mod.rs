@@ -1,3 +1,4 @@
+mod avatar;
 pub mod posts;
 mod refresh;
 #[cfg(test)]

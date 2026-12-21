@@ -1,11 +1,12 @@
 import { toast } from "@ui-sdk/solid/toast";
 import { createSignal, For, Show } from "solid-js";
 import type { ItemId } from "../desktop/bindings";
-import { Button, IconButton } from "../ui/components/button";
+import { Button } from "../ui/components/button";
 import { Dialog } from "../ui/components/dialog";
+import type { Trigger } from "../ui/components/menu";
 import { NameForm } from "../ui/components/name-form";
 import { Popover, PopoverCheck, PopoverNew, PopoverSeparator } from "../ui/components/popover";
-import type { Organizer } from "./organizer";
+import { holdsAll, type Organizer } from "./organizer";
 import styles from "./organize.module.css";
 
 /** Names an empty list, then opens it. */
@@ -70,23 +71,31 @@ export function NewCollectionDialog(props: { organizer: Organizer }) {
   );
 }
 
-/** Saves one item to the person's lists from a button. A box is checked while the item is inside. */
-export function SaveToCollection(props: { organizer: Organizer; item: ItemId }) {
+/** Saves items to the person's lists from a button. A box is checked while every item is inside. */
+export function SaveToCollection(props: {
+  organizer: Organizer;
+  items: ItemId[];
+  trigger: Trigger;
+  /** Runs as the popover closes after a change. */
+  onSaved?: () => void;
+}) {
+  let changed = false;
+  function toggle(open: boolean) {
+    if (open) changed = false;
+    else if (changed) props.onSaved?.();
+  }
   return (
-    <Popover
-      title="재생목록에 저장"
-      align="end"
-      trigger={(trigger) => (
-        <IconButton {...trigger} icon="playlistAdd" label="재생목록에 저장" shape="tool" />
-      )}
-    >
+    <Popover title="재생목록에 저장" align="end" onOpenChange={toggle} trigger={props.trigger}>
       <For each={props.organizer.collections()}>
         {(collection) => (
           <PopoverCheck
             label={collection.name}
             value={`${collection.items.length}개`}
-            checked={collection.items.includes(props.item)}
-            onChange={(checked) => props.organizer.put(collection.id, [props.item], checked)}
+            checked={holdsAll(collection, props.items)}
+            onChange={(checked) => {
+              changed = true;
+              props.organizer.put(collection.id, props.items, checked);
+            }}
           />
         )}
       </For>
@@ -97,7 +106,10 @@ export function SaveToCollection(props: { organizer: Organizer; item: ItemId }) 
         label="새 재생목록"
         placeholder="재생목록 이름"
         submitLabel="만들기"
-        onSubmit={(name) => void props.organizer.create(name, [props.item])}
+        onSubmit={(name) => {
+          changed = true;
+          void props.organizer.create(name, props.items);
+        }}
       />
     </Popover>
   );

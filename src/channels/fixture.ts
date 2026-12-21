@@ -71,7 +71,6 @@ function sample(index: number): ChannelItemView {
     id: String(index),
     title,
     published,
-    description: null,
     source: { provider: "youtube", id: `video${index}`.padEnd(11, "_") },
     durationSeconds: index >= 7 ? 28 : 1850 + index * 391,
     hasMedia: index === 1 || index === 4 || index === 5 || index === 6,
@@ -80,10 +79,11 @@ function sample(index: number): ChannelItemView {
     // 0 records, 2 waits to record, and 3 is live without a recording.
     airing: index === 0 || index === 3 ? "live" : index === 2 ? "upcoming" : null,
     // 5 is a past stream.
-    broadcast: index === 0 || index === 2 || index === 3 || index === 5,
+    tab: index >= 7 ? "shorts" : [0, 2, 3, 5].includes(index) ? "live" : "videos",
     watched: index === 1 ? 35 : null,
   };
 }
+const avatars: Record<string, string> = { studio: "4", walk: "2" };
 function summary(channel: ChannelDetail): ChannelSummary {
   const { id, name, sources, subscribed, items } = channel;
   return {
@@ -91,18 +91,22 @@ function summary(channel: ChannelDetail): ChannelSummary {
     name,
     sources,
     subscribed,
+    avatar: avatars[id] ?? null,
     itemCount: items.length,
     savedCount: items.filter((item) => item.hasMedia).length,
   };
 }
-function fixture(mode: "inline" | "scanning" | "empty") {
+function fixture(mode: "inline" | "scanning" | "empty" | "long") {
   const transcripts = transcriptFixture();
   const primary: ChannelDetail = {
     id: "studio",
     name: "달빛 작업실",
     subscribed: true,
     sources: [youtube("moonstudio"), youtube("moonradio")],
-    items: examples.map((_, i) => sample(i)),
+    items:
+      mode === "long"
+        ? Array.from({ length: 960 }, (_, i) => ({ ...sample(i % examples.length), id: String(i) }))
+        : examples.map((_, i) => sample(i)),
     tags: tagged,
   };
   const channels: ChannelDetail[] =
@@ -118,7 +122,14 @@ function fixture(mode: "inline" | "scanning" | "empty") {
             items: [],
             tags: {},
           },
-          { id: "local", name: "공연 기록", subscribed: false, sources: [], items: [], tags: {} },
+          {
+            id: "local",
+            name: "공연 기록",
+            subscribed: false,
+            sources: [],
+            items: [],
+            tags: {},
+          },
         ];
   const feed: FeedItem[] =
     mode === "empty"
@@ -235,6 +246,7 @@ function fixture(mode: "inline" | "scanning" | "empty") {
       emit = listener;
     },
     thumbnailUrl: (item) => artwork(Number(item.id)),
+    avatarUrl: ({ avatar }) => (avatar === null ? undefined : artwork(Number(avatar))),
     player: {
       // The preview has no file, so the video reports that it cannot play. 0 plays online while it
       // is recorded.
@@ -254,7 +266,7 @@ function fixture(mode: "inline" | "scanning" | "empty") {
           resume: null,
           youtube: found?.source?.id ?? null,
           duration: null,
-          broadcast: found?.broadcast ?? false,
+          broadcast: found?.tab === "live",
         };
       },
       mediaUrl: () => "",
@@ -298,6 +310,8 @@ function fixture(mode: "inline" | "scanning" | "empty") {
 export const channelFixtures: Record<string, () => ReturnType<typeof fixture>> = {
   channels: () => fixture("inline"),
   downloads: () => fixture("inline"),
+  // As long as the longest channel in real use.
+  "channels-long": () => fixture("long"),
   "channels-scanning": () => fixture("scanning"),
   "records-long": () => fixture("inline"),
   "records-empty": () => fixture("inline"),

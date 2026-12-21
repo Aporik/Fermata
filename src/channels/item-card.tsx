@@ -1,4 +1,4 @@
-import { Match, Show, Switch } from "solid-js";
+import { Match, Show, Switch, type ComponentProps } from "solid-js";
 import type { ChannelId, ChannelItemView, DownloadStatusDto } from "../desktop/bindings";
 import { describe } from "../downloads/describe";
 import type { Downloads } from "../downloads/downloads";
@@ -26,6 +26,10 @@ export function ItemCard(props: {
   onWatch?: () => void;
   /** Names the owner, for lists that mix channels. */
   channel?: { id: ChannelId; name: string };
+  /** A short card leaves out the date and the length. */
+  shape?: "card" | "short";
+  /** Set while the list selects. */
+  selection?: ComponentProps<typeof VideoCard>["selection"];
 }) {
   const step = () => itemStep(props.downloads, props.live, props.item.id);
   // The chat replay runs after the save ended, so it leaves the card saved.
@@ -50,24 +54,28 @@ export function ItemCard(props: {
     <VideoCard
       title={props.item.title}
       image={props.thumbnailUrl(props.item)}
-      badge={duration()}
+      shape={props.shape}
+      selection={props.selection}
+      badge={props.shape === "short" ? undefined : duration()}
       watched={watchedPart(props.item)}
       status={status()}
       href={href()}
       onFollow={recordingNow() ? undefined : props.onWatch}
       menu={() => <VideoMenuItems video={channelVideo(props.item)} />}
       meta={
-        <>
-          <Show when={props.channel}>
-            {(channel) => (
-              <a class={styles.channel} href={`#channel/${channel().id}`}>
-                {channel().name}
-              </a>
-            )}
-          </Show>
-          <PublishedDate published={props.item.published} />
-          <SavedMark saved={props.item.hasMedia && !props.item.missingMedia} />
-        </>
+        props.shape === "short" ? undefined : (
+          <>
+            <Show when={props.channel}>
+              {(channel) => (
+                <a class={styles.channel} href={`#channel/${channel().id}`}>
+                  {channel().name}
+                </a>
+              )}
+            </Show>
+            <PublishedDate published={props.item.published} />
+            <SavedMark saved={props.item.hasMedia && !props.item.missingMedia} />
+          </>
+        )
       }
       detail={
         step() || chat() || props.live.timeline(props.item.id) ? (

@@ -1,15 +1,19 @@
 mod feed;
 mod image;
+mod infos;
 pub mod lookup;
+mod tab;
 #[cfg(test)]
 mod tests;
 pub mod url;
 
 pub use feed::{Airing, FeedItem, airings, feed};
 pub use image::{detect_image_mime, fetch_youtube_image, url_cache_key};
+pub use infos::read_infos;
 pub use lookup::{
     HttpLookup, LookupError, LookupRequest, LookupTransport, ResolvedChannel, find_channels,
 };
+pub use tab::{Listed, kind_of};
 pub use url::{ChannelInput, parse_channel_input};
 
 use crate::archive::{
@@ -19,7 +23,7 @@ use crate::archive::{
 use crate::index::{self, ItemFacts, Workspace};
 use crate::tags::Tags;
 use jiff::Timestamp;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::fmt;
 
 pub fn now() -> Timestamp {
@@ -84,6 +88,8 @@ pub struct ChannelSummary {
     pub name: String,
     pub sources: Vec<SourceId>,
     pub subscribed: bool,
+    /// Names the profile image that the channel has, and changes with it.
+    pub avatar: Option<String>,
     pub item_count: u32,
     pub saved_count: u32,
 }
@@ -107,7 +113,6 @@ pub struct ChannelDetail {
 pub struct ChannelItemView {
     pub id: ItemId,
     pub title: String,
-    pub description: Option<String>,
     /// A broadcast's actual or scheduled start when the Workspace knows one, else the publication
     /// date. The item sorts by it.
     pub published: Option<Published>,
@@ -118,9 +123,8 @@ pub struct ChannelItemView {
     pub has_thumbnail: bool,
     /// The stream's state as the last tab listing showed it.
     pub airing: Option<Airing>,
-    /// The item is or was a live broadcast, which can have a chat replay: a Live tab lists it,
-    /// Fermata recorded it, a listing showed it airing, or it holds chat.
-    pub broadcast: bool,
+    /// The channel's tab that the item belongs to, as [`Listed::kind`] says.
+    pub tab: Tab,
     /// The percentage watched, while the next play resumes there.
     pub watched: Option<u8>,
 }
@@ -140,6 +144,11 @@ fn channel(archive: &Archive, id: ChannelId) -> Result<&Channel, ChannelError> {
         .get(&id)
         .map(|entry| &entry.record)
         .ok_or(ChannelError::NotFound(id))
+}
+
+fn avatar(archive: &Archive, id: ChannelId) -> Option<String> {
+    let entry = archive.catalog().channels.get(&id)?;
+    Some(entry.avatar.as_ref()?.stamp.clone())
 }
 
 fn check_source(archive: &Archive, source: &SourceId) -> Result<(), ChannelError> {
@@ -242,6 +251,7 @@ pub fn channel_summary(
         name: record.name.clone(),
         sources: record.sources().to_vec(),
         subscribed: workspace.is_subscribed(id)?,
+        avatar: avatar(archive, id),
         item_count: 0,
         saved_count: 0,
     };
@@ -271,6 +281,7 @@ pub fn list_channels(
             name: entry.record.name.clone(),
             sources: entry.record.sources().to_vec(),
             subscribed: subscribed.contains(&id),
+            avatar: avatar(archive, id),
             item_count,
             saved_count,
         });
@@ -294,6 +305,7 @@ pub fn channel_detail(
     let facts = workspace.item_facts()?;
     archive::order::sort_newest_first(record, &mut entries, |e| &e.record, &facts.dates);
     let airings = airings(workspace)?;
+    let infos = workspace.info_tabs()?;
     let listed = Listed::index(record);
     let known = Tags::of_archive(archive, workspace)?;
     let mut tags = BTreeMap::new();
@@ -301,11 +313,12 @@ pub fn channel_detail(
         .map(|entry| {
             let id = entry.record.id();
             let airing = airings.get(&id).copied();
-            let found = known.of(&entry.record, listed.kind(&entry.record, airing));
+            let tab = listed.kind(&entry.record, airing, infos.get(&id).copied());
+            let found = known.of(&entry.record, tab);
             if !found.is_empty() {
                 tags.insert(id, found);
             }
-            item_view(entry, &listed, airing, &facts)
+            item_view(entry, tab, airing, &facts)
         })
         .collect();
     Ok(ChannelDetail {
@@ -318,60 +331,9 @@ pub fn channel_detail(
     })
 }
 
-/// The videos that a channel's Live tabs list, its upcoming, live, and past broadcasts, and
-/// those that its Shorts tabs list.
-#[derive(Default)]
-pub struct Listed<'a> {
-    live: HashSet<&'a str>,
-    shorts: HashSet<&'a str>,
-}
-
-impl<'a> Listed<'a> {
-    pub fn index(channel: &'a Channel) -> Self {
-        let videos = |tab| {
-            (channel.orders().iter())
-                .filter(move |order| order.tab == tab)
-                .flat_map(|order| order.videos.iter().map(String::as_str))
-                .collect()
-        };
-        Self {
-            live: videos(Tab::Live),
-            shorts: videos(Tab::Shorts),
-        }
-    }
-
-    /// The tab that `item` belongs to. An item no tab lists counts as an upload, unless it shows
-    /// that it is or was a broadcast.
-    pub fn kind(&self, item: &Item, airing: Option<Airing>) -> Tab {
-        let on = |tab: &HashSet<&str>| {
-            (item.source()).is_some_and(|video| tab.contains(video.id.as_str()))
-        };
-        let broadcast = airing.is_some() || on(&self.live) || holds_broadcast(item);
-        if broadcast {
-            Tab::Live
-        } else if on(&self.shorts) {
-            Tab::Shorts
-        } else {
-            Tab::Videos
-        }
-    }
-}
-
-/// The tab that the item belongs to, as [`Listed::kind`] says.
-pub fn kind_of(archive: &Archive, workspace: &Workspace, entry: &ItemEntry) -> index::Result<Tab> {
-    let airing = (workspace.discovery(entry.record.id())?)
-        .and_then(|discovery| discovery.broadcast)
-        .map(Airing::from);
-    let listed = (archive.catalog().channels.get(&entry.owner))
-        .map(|channel| Listed::index(&channel.record))
-        .unwrap_or_default();
-    Ok(listed.kind(&entry.record, airing))
-}
-
-/// `listed` indexes the channel that owns `entry`.
 pub fn item_view(
     entry: &ItemEntry,
-    listed: &Listed,
+    tab: Tab,
     airing: Option<Airing>,
     facts: &ItemFacts,
 ) -> ChannelItemView {
@@ -379,7 +341,6 @@ pub fn item_view(
     ChannelItemView {
         id: item.id(),
         title: item.title.clone(),
-        description: item.description.clone(),
         published: facts.dates.of(item),
         duration_seconds: item.duration,
         source: item.source().cloned(),
@@ -387,7 +348,7 @@ pub fn item_view(
         missing_media: !entry.missing.is_empty(),
         has_thumbnail: local_thumbnail_file(item).is_some() || !item.thumbnails.is_empty(),
         airing,
-        broadcast: listed.kind(item, airing) == Tab::Live,
+        tab,
         watched: facts.watched(item),
     }
 }
@@ -398,8 +359,8 @@ fn holds_broadcast(item: &Item) -> bool {
         || (item.attachments().iter()).any(|attachment| attachment.kind == AttachmentKind::LiveChat)
 }
 
-/// Whether one item of `channel` is or was a live broadcast, as [`ChannelItemView::broadcast`]
-/// says for a whole channel, but without what listings showed airing.
+/// Whether one item of `channel` is or was a live broadcast, as [`Listed::kind`] says for a whole
+/// channel, but without what listings showed airing and what the info of the item says.
 pub fn is_broadcast(channel: &Channel, item: &Item) -> bool {
     holds_broadcast(item)
         || item.source().is_some_and(|video| {

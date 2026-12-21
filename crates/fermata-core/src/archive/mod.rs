@@ -7,6 +7,9 @@
 //! staging/<version-id>/       yt-dlp's working files while it saves that version
 //! staging/<uuid>-<attachment>
 //! channels/<folder>/channel.json
+//! channels/<folder>/history/000001.json
+//! channels/<folder>/avatar.<ext>
+//! channels/<folder>/history/avatar/000001.<ext>
 //! channels/<folder>/items/<folder>/item.json
 //! channels/<folder>/items/<folder>/<version-id>.mkv
 //! channels/<folder>/items/<folder>/<attachment>
@@ -32,6 +35,7 @@
 //! before that step leaves the previous record readable. Only [`Archive::clear_leftovers`], the
 //! [`trash`] deletions, and [`Archive::delete_collection`] delete files.
 
+mod avatar;
 pub mod music;
 pub mod order;
 pub mod playlist;
@@ -58,6 +62,7 @@ use uuid::Uuid;
 use crate::MediaKind;
 use crate::index::{self, Workspace};
 
+pub use avatar::Avatar;
 pub use playlist::Playlist;
 pub use post::{Post, image_name};
 pub use record::TranscriptSegmentId;
@@ -426,10 +431,12 @@ impl Archive {
         for source in channel.sources() {
             self.catalog.channel_sources.insert(source.clone(), id);
         }
-        let record = channel.clone();
-        self.catalog
-            .channels
-            .insert(id, ChannelEntry { folder, record });
+        let entry = ChannelEntry {
+            avatar: avatar::find(&dir),
+            folder,
+            record: channel.clone(),
+        };
+        self.catalog.channels.insert(id, entry);
         Ok(self.index(workspace, |workspace, archive| {
             workspace.save_channel(archive.id, &archive.catalog.channels[&id])
         }))
@@ -502,9 +509,9 @@ impl Archive {
         if let Some(source) = link {
             self.catalog.channel_sources.insert(source, id);
         }
-        self.catalog
-            .channels
-            .insert(id, ChannelEntry { folder, record });
+        if let Some(entry) = self.catalog.channels.get_mut(&id) {
+            entry.record = record;
+        }
         Ok(self.index(workspace, |workspace, archive| {
             workspace.save_channel(archive.id, &archive.catalog.channels[&id])
         }))
@@ -913,18 +920,7 @@ impl Archive {
     /// Appends a replaced record, unless an interrupted save already did.
     fn keep_revision(&self, history: &Path, bytes: &[u8]) -> Result<()> {
         ensure_dir(history)?;
-        let mut last = 0;
-        for entry in fs::read_dir(history).at(history)? {
-            let path = entry.at(history)?.path();
-            let number = path.file_stem().and_then(|stem| stem.to_str());
-            if path
-                .extension()
-                .is_some_and(|extension| extension == "json")
-                && let Some(number) = number.and_then(|number| number.parse::<u32>().ok())
-            {
-                last = last.max(number);
-            }
-        }
+        let last = avatar::last_revision(history, &["json"])?;
         let revision = |number: u32| history.join(format!("{number:06}.json"));
         if last > 0 && fs::read(revision(last)).at(history)? == bytes {
             return Ok(());

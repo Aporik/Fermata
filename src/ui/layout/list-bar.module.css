@@ -1,0 +1,56 @@
+/* Holds the bar's margin, so the bar sticks where the list starts. */
+.area {
+  display: flow-root;
+}
+
+.bar {
+  position: sticky;
+  z-index: var(--z-sticky);
+  top: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  margin-top: 14px;
+  /* The controls turn into glass while the bar floats over the grid. */
+  container-type: scroll-state;
+  pointer-events: none;
+
+  > * {
+    pointer-events: auto;
+  }
+}
+
+.end {
+  margin-inline-start: auto;
+}
+
+.selection {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 34px;
+  padding-inline: 14px 3px;
+  border-radius: var(--radius-full);
+}
+
+.count {
+  margin-inline-end: 6px;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-2);
+}
+
+.divider {
+  width: 1px;
+  height: 16px;
+  margin-inline: 8px;
+  background: var(--border);
+}
+
+@container scroll-state(stuck: top) {
+  .selection {
+    background: var(--control-bg);
+    backdrop-filter: var(--float-blur);
+    box-shadow: var(--shadow-tabs);
+  }
+}

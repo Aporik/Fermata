@@ -8,6 +8,7 @@
 //! records that a rebuild replaces.
 
 mod detection;
+mod infos;
 pub use detection::{AudioInput, AudioResult, AudioResults};
 mod jobs;
 mod monitor;
@@ -19,11 +20,11 @@ mod promotions;
 mod records;
 mod rules;
 mod screenshots;
+pub(crate) use infos::Info;
 pub use screenshots::{Moment, Screenshot};
 mod setlists;
 mod songs;
 mod summary_jobs;
-mod tags;
 #[cfg(test)]
 mod tests;
 pub use summary_jobs::SummaryRequest;
@@ -50,7 +51,7 @@ use crate::archive::{
     Provider, RecordError, SourceId, UserWork,
 };
 
-const SCHEMA_VERSION: i64 = 24;
+const SCHEMA_VERSION: i64 = 25;
 /// Added by schema 10.
 const PLAYBACK: &str = "
     CREATE TABLE positions (item TEXT PRIMARY KEY, seconds REAL NOT NULL) STRICT;
@@ -218,8 +219,8 @@ impl Workspace {
         if version < 23 {
             tx.execute_batch(translations::SCHEMA)?;
         }
-        if version < 24 {
-            tx.execute_batch(tags::SCHEMA)?;
+        if version < 25 {
+            tx.execute_batch(infos::SCHEMA)?;
         }
         if version != SCHEMA_VERSION {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -312,6 +313,7 @@ impl Workspace {
             let entry = ChannelEntry {
                 folder: row.get(0)?,
                 record: serde_json::from_str(&row.get::<_, String>(1)?)?,
+                avatar: None,
             };
             channels.insert(entry.record.id(), entry);
         }
@@ -382,7 +384,7 @@ impl Workspace {
         for entry in catalog.items.values() {
             put_item(&tx, entry)?;
         }
-        tags::rebuild(&tx)?;
+        infos::rebuild(&tx)?;
         for work in catalog.user_work.values() {
             put_user_work(&tx, work)?;
         }

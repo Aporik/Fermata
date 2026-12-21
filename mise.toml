@@ -62,10 +62,10 @@ depends = ["check:ui", "check:core"]
 
 [tasks."check:ui"]
 run = [
-  "pnpm exec vp check src vite.config.ts tools/dev tools/live-study",
+  "pnpm exec vp check src vite.config.ts tools/channel-check tools/dev tools/live-study",
   "pnpm run check:unused",
   "node --conditions=browser --test src/player/transcripts/captions.test.mjs src/player/playlist/playlist.test.mjs src/organize/moments.test.mjs src/organize/order.test.mjs src/organize/tags.test.mjs",
-  "node --test src/channels/date.test.mjs src/downloads/collect.test.mjs src/downloads/describe.test.mjs src/player/chat/chat.test.mjs src/player/hand-over.test.mjs src/player/deck.test.mjs src/player/gaps.test.mjs src/player/links.test.mjs src/player/screenshot.test.mjs src/player/timeline/timeline.test.mjs src/player/playlist/links.test.mjs tools/dev/checkout.test.mjs tools/dev/clean.test.mjs tools/dev/preview.test.mjs tools/dev/sidecars.test.mjs tools/dev/skills.test.mjs tools/live-study/study.test.mjs",
+  "node --test src/channels/date.test.mjs src/ui/layout/rows.test.mjs src/downloads/collect.test.mjs src/downloads/describe.test.mjs src/player/chat/chat.test.mjs src/player/hand-over.test.mjs src/player/deck.test.mjs src/player/gaps.test.mjs src/player/links.test.mjs src/player/screenshot.test.mjs src/player/timeline/timeline.test.mjs src/player/playlist/links.test.mjs tools/dev/checkout.test.mjs tools/dev/clean.test.mjs tools/dev/preview.test.mjs tools/dev/sidecars.test.mjs tools/dev/skills.test.mjs tools/live-study/study.test.mjs",
 ]
 
 [tasks."check:core"]
@@ -128,6 +128,10 @@ run = "node tools/live-study/main.mjs analyze"
 [tasks."live-study:selftest"]
 description = "Run the live study end to end against a local RTMP server and HLS playlist"
 run = "node tools/live-study/main.mjs selftest"
+
+[tasks."check:channel-page"]
+description = "Time opening a channel that channel-check seeded, given a debug fermata.exe, see tools/channel-check/page.mjs"
+run = "node tools/channel-check/page.mjs"
 
 [tasks."check:catalog"]
 description = "Scan a public YouTube channel into a disposable Archive, kill it, and rescan"

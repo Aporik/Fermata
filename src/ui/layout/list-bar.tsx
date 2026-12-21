@@ -1,0 +1,138 @@
+import type { JSX } from "@solidjs/web";
+import { createSignal, flush, onSettled, Show, untrack } from "solid-js";
+import { Button, IconButton } from "../components/button";
+import styles from "./list-bar.module.css";
+
+/** What the bar covers of the view's top while it sticks, with the same space on both sides. */
+export const BAR_COVERS = 58;
+
+/** The keys of the chosen ones, or `undefined` outside selection mode. */
+type Chosen = ReadonlySet<string> | undefined;
+
+/**
+ * The controls of a list, and a button that starts selection mode. They stay at the top of the view
+ * while the list scrolls under them.
+ */
+export function ListBar(props: {
+  ref?: (element: HTMLDivElement) => void;
+  chosen: Chosen;
+  /** What the list shows, by key. */
+  all: string[];
+  onChoose: (chosen: Chosen) => void;
+  /** What to do with the chosen ones. Each action calls `end` once it is done. */
+  actions: (end: () => void) => JSX.Element;
+  children: JSX.Element;
+}) {
+  let end: HTMLDivElement | undefined;
+  /** The pressed button goes away, so its successor takes the focus. */
+  function switchMode(next: Chosen) {
+    props.onChoose(next);
+    flush();
+    end?.querySelector("button")?.focus();
+  }
+  return (
+    <div class={styles.bar} ref={props.ref}>
+      {props.children}
+      <div class={styles.end} ref={(element) => (end = element)}>
+        <Show
+          when={props.chosen}
+          fallback={
+            <IconButton
+              icon="select"
+              label="선택"
+              variant="float"
+              size="lg"
+              onClick={() => switchMode(new Set())}
+            />
+          }
+        >
+          {(chosen) => {
+            const count = () => props.all.filter((key) => chosen().has(key)).length;
+            const everything = () => props.all.length > 0 && count() === props.all.length;
+            return (
+              <div class={styles.selection} role="toolbar" aria-label="선택한 영상">
+                <span class={styles.count}>{count()}개 선택</span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => props.onChoose(new Set(everything() ? [] : props.all))}
+                >
+                  {everything() ? "전체 해제" : "전체 선택"}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() =>
+                    props.onChoose(new Set(props.all.filter((key) => !chosen().has(key))))
+                  }
+                >
+                  선택 반전
+                </Button>
+                <span class={styles.divider} />
+                {props.actions(() => switchMode(undefined))}
+                <IconButton
+                  icon="close"
+                  label="선택 끝내기"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => switchMode(undefined)}
+                />
+              </div>
+            );
+          }}
+        </Show>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Holds a `ListBar` and its list. A change of the list that runs through `keepBar` leaves a bar that
+ * sticks in place and starts the new list under it, even one shorter than the view.
+ */
+export function ListArea(props: {
+  children: (bar: (element: HTMLDivElement) => void) => JSX.Element;
+  ref: (keepBar: (change: () => void) => void) => void;
+}) {
+  let area: HTMLDivElement | undefined;
+  let bar: HTMLDivElement | undefined;
+  const [least, setLeast] = createSignal(0);
+
+  const margin = () => (bar ? Number.parseFloat(getComputedStyle(bar).marginTop) : 0);
+  /** How far the bar's resting place is above where it sticks. Not negative while it sticks. */
+  function past(scroller: Element) {
+    if (!area || !bar) return 0;
+    const sticks =
+      scroller.getBoundingClientRect().top + Number.parseFloat(getComputedStyle(bar).top);
+    return sticks - area.getBoundingClientRect().top - margin();
+  }
+
+  untrack(() => props.ref)((change) => {
+    const scroller = area?.closest("main");
+    if (!scroller || past(scroller) < 0) return change();
+    setLeast(scroller.clientHeight + margin());
+    change();
+    flush();
+    scroller.scrollTop -= past(scroller);
+  });
+
+  onSettled(() => {
+    const scroller = area?.closest("main");
+    if (!scroller) return;
+    const release = () => {
+      if (least() && past(scroller) < 0) setLeast(0);
+    };
+    scroller.addEventListener("scroll", release, { passive: true });
+    return () => scroller.removeEventListener("scroll", release);
+  });
+
+  return (
+    <div
+      class={styles.area}
+      ref={(element) => (area = element)}
+      style={{ "min-height": `${least()}px` }}
+    >
+      {props.children((element) => (bar = element))}
+    </div>
+  );
+}

@@ -709,7 +709,6 @@ export type ChannelItem = {
 export type ChannelItemView = {
 	id: ItemId,
 	title: string,
-	description: string | null,
 	/**
 	 *  A broadcast's actual or scheduled start when the Workspace knows one, else the publication
 	 *  date. The item sorts by it.
@@ -722,11 +721,8 @@ export type ChannelItemView = {
 	hasThumbnail: boolean,
 	/**  The stream's state as the last tab listing showed it. */
 	airing: Airing | null,
-	/**
-	 *  The item is or was a live broadcast, which can have a chat replay: a Live tab lists it,
-	 *  Fermata recorded it, a listing showed it airing, or it holds chat.
-	 */
-	broadcast: boolean,
+	/**  The channel's tab that the item belongs to, as [`Listed::kind`] says. */
+	tab: Tab,
 	/**  The percentage watched, while the next play resumes there. */
 	watched: number | null,
 };
@@ -795,6 +791,8 @@ export type ChannelSummary = {
 	name: string,
 	sources: SourceId[],
 	subscribed: boolean,
+	/**  Names the profile image that the channel has, and changes with it. */
+	avatar: string | null,
 	itemCount: number,
 	savedCount: number,
 };
@@ -1846,8 +1844,11 @@ export type RunningWorkDto = {
 };
 
 export type ScanEventDto = { state: "started"; channelId: ChannelId; source: SourceId; full: boolean } | { state: "progress"; channelId: ChannelId; source: SourceId; pages: number; observed: number; created: number; updated: number; skipped: number; feedError: string | null; indexStale: boolean } | { state: "finished"; continuing: boolean; channelId: ChannelId; source: SourceId } | { state: "failed"; continuing: boolean; channelId: ChannelId; source: SourceId; error: string } | 
-/**  A background poll added or changed items of the channel. */
-{ state: "discovered"; channelId: ChannelId; source: SourceId };
+/**
+ *  The background added or changed items of the channel or read more of them, or its avatar
+ *  changed.
+ */
+{ state: "discovered"; channelId: ChannelId };
 
 export type ScreenshotDto = {
 	id: string,
@@ -2099,6 +2100,8 @@ export type SummaryView = {
 	/**  The saved segments by time, else those a run would make now, without text. */
 	segments: TalkSegment[],
 };
+
+export type Tab = "videos" | "shorts" | "live";
 
 /**  Talk between songs, on the item's clock. */
 export type TalkSegment = {

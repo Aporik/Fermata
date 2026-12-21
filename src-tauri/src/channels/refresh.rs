@@ -15,7 +15,7 @@ use serde::Serialize;
 use specta::Type;
 use tauri::ipc::Channel as Events;
 
-use super::{count, error};
+use super::{avatar, count, error};
 use crate::diagnostics;
 use crate::media::{Library, lock};
 
@@ -53,11 +53,9 @@ pub enum ScanEventDto {
         source: SourceId,
         error: String,
     },
-    /// A background poll added or changed items of the channel.
-    Discovered {
-        channel_id: ChannelId,
-        source: SourceId,
-    },
+    /// The background added or changed items of the channel or read more of them, or its avatar
+    /// changed.
+    Discovered { channel_id: ChannelId },
 }
 
 impl ScanEventDto {
@@ -143,6 +141,22 @@ impl ChannelRuntime {
 
     fn send(listeners: &mut Vec<Events<ScanEventDto>>, event: ScanEventDto) {
         listeners.retain(|listener| listener.send(event.clone()).is_ok());
+    }
+
+    /// Saves the avatar at `url`, which a page of `source` named, and tells the windows if the
+    /// channel's image changed.
+    pub(crate) fn save_avatar(
+        &self,
+        library: &Library,
+        channel_id: ChannelId,
+        source: &SourceId,
+        url: &str,
+    ) {
+        match avatar::save(library, channel_id, source, url) {
+            Ok(false) => {}
+            Ok(true) => self.emit(ScanEventDto::Discovered { channel_id }),
+            Err(error) => eprintln!("avatar: {error}"),
+        }
     }
 
     pub fn status(&self, automation: bool, background_requests: u64) -> RefreshStatusDto {
@@ -416,6 +430,9 @@ impl Worker {
                 .map_err(error)?;
             scan = next;
             *members_failed |= page.feed == Some(Feed::Members) && page.feed_error.is_some();
+            if let Some(url) = &page.avatar {
+                self.runtime.save_avatar(library, self.id, source, url);
+            }
             *pages += 1;
             self.runtime.emit(ScanEventDto::progress(
                 self.id,

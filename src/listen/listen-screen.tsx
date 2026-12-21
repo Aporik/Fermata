@@ -1,5 +1,6 @@
 import { toast } from "@ui-sdk/solid/toast";
 import { createEffect, createMemo, createSignal, Errored, For, Loading, Show } from "solid-js";
+import { ChannelAvatar } from "../channels/channel-avatar";
 import type { PictureSize } from "../player/engine";
 import { exportTo } from "../player/clips/export";
 import { SongExportDialog, type Performance } from "../player/clips/song-export";
@@ -7,7 +8,6 @@ import { Player, type PlayerControls, type Step } from "../player/player";
 import type { PlayerSource } from "../player/source";
 import { artistsOf } from "../player/tracks";
 import { Alert } from "../ui/components/alert";
-import { Avatar } from "../ui/components/avatar";
 import { Button, IconButton } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
 import { Icon } from "../ui/components/icon";
@@ -286,7 +286,7 @@ function Song(props: {
           <Show when={props.found.playable.channel} fallback={<span class={watch.channel} />}>
             {(channel) => (
               <a class={watch.channel} href={`#channel/${channel().id}`}>
-                <Avatar name={channel().name} size="md" />
+                <ChannelAvatar channel={channel().id} name={channel().name} size="md" />
                 <span>{channel().name}</span>
               </a>
             )}

@@ -192,7 +192,6 @@ impl Runner {
                 if outcome.created + outcome.updated > 0 {
                     runtime.emit(ScanEventDto::Discovered {
                         channel_id: active.owner,
-                        source: active.source.clone(),
                     });
                 }
                 if background.is_stopping() {

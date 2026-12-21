@@ -64,9 +64,7 @@ export function PostsTab(props: {
         >
           <PostList>
             <For each={posts()} keyed={(post) => post.id}>
-              {(post) => (
-                <PostCard post={post()} author={props.channel.name} source={props.source} />
-              )}
+              {(post) => <PostCard post={post()} author={props.channel} source={props.source} />}
             </For>
           </PostList>
         </Show>

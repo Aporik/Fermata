@@ -1,3 +1,4 @@
+use super::avatar::{self, Avatar};
 use super::music::{self, Music, Setlist, SetlistSources};
 use super::{Playlist, PlaylistId, Post, PostId, post};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -69,6 +70,8 @@ pub struct ChannelEntry {
     /// Path relative to the Archive root, separated by `/`.
     pub folder: String,
     pub record: Channel,
+    /// Found by a scan. `None` while the Archive is disconnected.
+    pub avatar: Option<Avatar>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -237,7 +240,12 @@ pub(super) fn scan_with(root: &Path, readers: usize) -> io::Result<Catalog> {
         steps.extend(found.into_iter().map(Step::Problem));
         steps.extend(items.into_iter().map(|item| Step::Item(owner, item)));
         if let Some(record) = channel {
-            steps.push(Step::Channel(ChannelEntry { folder, record }));
+            let avatar = avatar::find(&root.join(&folder));
+            steps.push(Step::Channel(ChannelEntry {
+                folder,
+                record,
+                avatar,
+            }));
         }
     }
 

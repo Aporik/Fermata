@@ -1,10 +1,10 @@
 import { For, Show } from "solid-js";
 import type { ChannelSummary } from "../desktop/bindings";
-import { Avatar } from "../ui/components/avatar";
 import { Button } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
 import { PageTitle } from "../ui/components/heading";
 import { StatusChip } from "../ui/components/status";
+import { ChannelAvatar } from "./channel-avatar";
 import type { Scan } from "./source";
 import styles from "./channels-app.module.css";
 
@@ -35,7 +35,7 @@ export function ChannelsList(props: {
           {(channel) => (
             <li>
               <a href={`#channel/${channel().id}`} class={styles.card}>
-                <Avatar name={channel().name} size="lg" />
+                <ChannelAvatar channel={channel().id} name={channel().name} size="lg" />
                 <div class={styles.text}>
                   <h2>{channel().name}</h2>
                   <p>

@@ -9,13 +9,9 @@
 mod tests;
 
 use std::collections::{BTreeMap, HashSet};
-use std::sync::{Mutex, MutexGuard};
-
-use serde::Deserialize;
 
 use crate::archive::music::Setlist;
-use crate::archive::{Archive, AttachmentKind, Item, ItemId, Tab, UserWork};
-use crate::channels::Listed;
+use crate::archive::{Archive, Item, ItemId, Tab, UserWork};
 use crate::index::{self, Workspace};
 use crate::library::fold;
 use crate::youtube::setlists::suggests_singing;
@@ -182,60 +178,4 @@ impl<'a> Tags<'a> {
             )
             .collect()
     }
-}
-
-/// Reads whether YouTube files each broadcast under gaming from its newest `info.json`, once a
-/// file, and keeps the answer in the Workspace. The category of an upload suggests nothing, so its
-/// file, often several MB, is left alone. Holds neither lock while it reads a file. A file that
-/// cannot be read now waits for the next call.
-pub fn read_categories(
-    archive: &Mutex<Archive>,
-    workspace: &Mutex<Workspace>,
-    stopping: impl Fn() -> bool,
-) -> index::Result<()> {
-    let unread: Vec<_> = {
-        let archive = lock(archive);
-        let read = lock(workspace).info_files()?;
-        let catalog = archive.catalog();
-        let listed: BTreeMap<_, _> = (catalog.channels.iter())
-            .map(|(id, channel)| (id, Listed::index(&channel.record)))
-            .collect();
-        (catalog.items.iter())
-            .filter_map(|(&id, entry)| {
-                let info = (entry.record.attachments().iter().rev())
-                    .find(|attachment| attachment.kind == AttachmentKind::Info)?;
-                let broadcast = listed.get(&entry.owner)?.kind(&entry.record, None) == Tab::Live;
-                (broadcast && read.get(&id) != Some(&info.file)).then(|| {
-                    let path = archive.root().join(&entry.folder).join(&info.file);
-                    (id, info.file.clone(), path)
-                })
-            })
-            .collect()
-    };
-    for (id, file, path) in unread {
-        if stopping() {
-            break;
-        }
-        if let Ok(bytes) = std::fs::read(path) {
-            let gaming = names_gaming(&bytes);
-            lock(workspace).save_info(id, &file, gaming)?;
-        }
-    }
-    Ok(())
-}
-
-/// Damaged JSON names no category.
-fn names_gaming(info: &[u8]) -> bool {
-    #[derive(Deserialize)]
-    struct Info {
-        categories: Option<Vec<String>>,
-    }
-    serde_json::from_slice::<Info>(info)
-        .ok()
-        .and_then(|info| info.categories)
-        .is_some_and(|categories| categories.iter().any(|category| category == "Gaming"))
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().expect("mutex poisoned")
 }
