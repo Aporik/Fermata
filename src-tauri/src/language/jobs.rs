@@ -224,6 +224,7 @@ impl Run {
                 duplicates: 0,
                 near_duplicates: 0,
                 filler: 0,
+                omitted: 0,
                 outcome: Outcome::Cancelled,
             },
         })
@@ -395,6 +396,7 @@ impl Run {
         event.duplicates = 0;
         event.near_duplicates = 0;
         event.filler = 0;
+        event.omitted = 0;
         let mut total = 0;
         stage(SummaryStage::Preparing);
         let mut request = Instant::now();
@@ -422,9 +424,18 @@ impl Run {
                     event.near_duplicates += near_duplicates;
                     event.filler += filler;
                     stage(SummaryStage::Segments {
-                        done: event.segments as u32,
+                        done: (event.segments + event.omitted) as u32,
                         total,
                     });
+                }
+                // Its second reply already counted as a request.
+                Progress::Omitted => {
+                    event.omitted += 1;
+                    stage(SummaryStage::Segments {
+                        done: (event.segments + event.omitted) as u32,
+                        total,
+                    });
+                    return;
                 }
                 Progress::Overview => {
                     stage(SummaryStage::Overview);

@@ -475,6 +475,34 @@ fn a_run_through_an_api_saves_what_wrote_it_and_logs_no_content() {
 }
 
 #[test]
+fn a_segment_the_service_cannot_write_is_counted_and_left_out() {
+    let f = Fixture::with_sound(400);
+    let other = "말".repeat(40);
+    f.segments(&[
+        (2., 4., &"話".repeat(40)),
+        (250., 252., &other),
+        (390., 392., "おわり"),
+    ]);
+    let service = Service::new(move |body| {
+        if body["messages"].to_string().contains(&other) {
+            said(r#"{"sentences":[],"keywords":[]}"#)
+        } else {
+            writes(body)
+        }
+    });
+    let run = f.manual(false, &Cancel::default());
+    let events = service.run(&f, run, || {});
+    let Some(Event::Summary(event)) = events.last() else {
+        panic!("missing summary event")
+    };
+    assert_eq!((event.segments, event.omitted, event.rejected), (1, 1, 2));
+    assert_eq!(event.outcome, Outcome::Done);
+    let segments = f.read().record.segments;
+    let bounds: Vec<_> = segments.iter().map(|s| (s.start, s.end)).collect();
+    assert_eq!(bounds, [(2., 4.)]);
+}
+
+#[test]
 fn a_failed_run_through_an_api_says_what_to_fix_and_uses_nothing_else() {
     let refused: fn(&Value) -> Reply = |_| refuses(401, "private-key is wrong");
     let wrong: fn(&Value) -> Reply =

@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::broadcast::Context;
 use super::{
-    Note, Progress, Reason, Rejected, Rejections, Result, ask, discard, fit, fits, idle, label,
+    Checked, Note, Progress, Reason, Rejections, Result, ask, discard, fit, fits, idle, label,
     letters, mentions, named, prompt, vague,
 };
 use crate::archive::summary::{Passage, Segment, Sentence};
@@ -206,11 +206,9 @@ struct Proposed {
     last: usize,
 }
 
-/// The whole reply passes or none of it does.
-fn validate(
-    value: &Value,
-    part: &Part,
-) -> std::result::Result<(Vec<String>, Vec<Sentence>), Rejected> {
+type Written = (Vec<String>, Vec<Sentence>);
+
+fn validate(value: &Value, part: &Part) -> Checked<Written> {
     let mut counts = Rejections::default();
     let Some(Reply {
         sentences,
@@ -218,11 +216,11 @@ fn validate(
     }) = named(value)
     else {
         counts.shape = 1;
-        return Err(counts.into());
+        return counts.into();
     };
     if sentences.len() > part.quota() || keywords.len() > MAX_KEYWORDS {
         counts.excess = sentences.len() + keywords.len();
-        return Err(counts.into());
+        return counts.into();
     }
     if sentences.is_empty() || keywords.is_empty() {
         counts.shape = 1;
@@ -233,9 +231,17 @@ fn validate(
         counts.count(reason);
         notes.push(note);
     };
-    let keywords: std::result::Result<Vec<_>, _> =
-        keywords.iter().map(|word| label(word)).collect();
-    let keywords = keywords.map_err(|reason| reject(Note::Keywords(reason)));
+    let mut words = Vec::new();
+    let mut unfit = None;
+    for word in &keywords {
+        match label(word) {
+            Ok(word) => words.push(word),
+            Err(reason) => unfit = unfit.or(Some(reason)),
+        }
+    }
+    if let Some(reason) = unfit {
+        reject(Note::Keywords(reason));
+    }
     let mut valid = Vec::new();
     for (i, value) in sentences.iter().enumerate() {
         match sentence(value, part) {
@@ -243,9 +249,11 @@ fn validate(
             Err(reason) => reject(Note::Sentence(i + 1, reason)),
         }
     }
-    match keywords {
-        Ok(keywords) if counts.total() == 0 => Ok((keywords, valid)),
-        _ => Err(Rejected { counts, notes }),
+    let enough = !words.is_empty() && !valid.is_empty();
+    Checked {
+        counts,
+        notes,
+        valid: enough.then_some((words, valid)),
     }
 }
 

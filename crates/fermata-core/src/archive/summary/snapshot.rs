@@ -29,6 +29,8 @@ pub struct Snapshot {
     pub input: VersionId,
     pub source: Source,
     pub passages: Vec<Passage>,
+    /// Passages the model could not summarize, by index. Their rows stay original text.
+    pub omitted: Vec<usize>,
     pub songs: Vec<Range<f64>>,
     pub skipped: Vec<TranscriptSpan>,
 }
@@ -86,8 +88,12 @@ fn refines(parts: &[Passage], whole: &[Passage]) -> bool {
 
 impl Snapshot {
     /// `frozen` may split a passage between rows when one prompt cannot hold it. Each of its
-    /// passages is one segment of the record.
+    /// passages is one segment of the record, unless it is omitted.
     pub(super) fn matches(&self, record: &Summary, frozen: &Self) -> bool {
+        let told: Vec<_> = (frozen.passages.iter().enumerate())
+            .filter(|(i, _)| !frozen.omitted.contains(i))
+            .map(|(_, passage)| passage)
+            .collect();
         self.item == frozen.item
             && self.input == frozen.input
             && self.input == record.input
@@ -96,8 +102,8 @@ impl Snapshot {
             && self.songs == frozen.songs
             && self.skipped == frozen.skipped
             && refines(&frozen.passages, &self.passages)
-            && frozen.passages.len() == record.segments.len()
-            && frozen.passages.iter().zip(&record.segments).all(|(p, s)| {
+            && told.len() == record.segments.len()
+            && told.iter().zip(&record.segments).all(|(p, s)| {
                 p.bounds() == Some((s.start, s.end))
                     && s.sentences.iter().all(|sentence| {
                         let e = &sentence.evidence;
@@ -190,6 +196,7 @@ fn timeline(
             input,
             source,
             passages,
+            omitted: Vec::new(),
             songs,
             skipped,
         },

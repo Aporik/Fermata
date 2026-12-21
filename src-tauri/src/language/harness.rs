@@ -133,7 +133,7 @@ fn summarize_a_disposable_archive() {
             last: Vec::new(),
         };
         let mut rejections = Rejections::default();
-        let (mut duplicates, mut near, mut filler) = (0, 0, 0);
+        let (mut duplicates, mut near, mut filler, mut omitted) = (0, 0, 0, 0);
         let broadcast = Broadcast {
             title: &title,
             channel: &channel,
@@ -156,6 +156,7 @@ fn summarize_a_disposable_archive() {
                     near += n;
                     filler += f;
                 }
+                Progress::Omitted => omitted += 1,
                 _ => {}
             },
         );
@@ -173,7 +174,9 @@ fn summarize_a_disposable_archive() {
             timed.talk.0, timed.talk.1, timed.overview.0, timed.overview.1
         );
         println!("  rejected {}: {rejections:?}", rejections.total());
-        println!("  duplicates {duplicates}, near duplicates {near}, filler {filler}");
+        println!(
+            "  duplicates {duplicates}, near duplicates {near}, filler {filler}, omitted {omitted}"
+        );
         let complete = match result {
             Ok(complete) => complete,
             Err(error) => {
@@ -206,6 +209,7 @@ fn summarize_a_disposable_archive() {
         let detail = json!({
             "device": device,
             "passages": complete.snapshot.passages.iter().map(|p| &p.rows).collect::<Vec<_>>(),
+            "omitted": complete.snapshot.omitted,
             "overview": content.overview,
             "topics": content.topics,
             "segments": content.segments,

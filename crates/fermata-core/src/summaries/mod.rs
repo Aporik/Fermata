@@ -22,7 +22,7 @@ use broadcast::Context;
 /// Start the local runtime with this context for both passes.
 pub const CONTEXT_TOKENS: u32 = 8192;
 /// Every prompt and schema, and the rules that repair a valid reply.
-pub const PROMPT_VERSION: u32 = 4;
+pub const PROMPT_VERSION: u32 = 5;
 /// How the local models run. A service behind an API has limits of its own.
 pub const DECODING: summary::Decoding = summary::Decoding {
     temperature: Some(0.0),
@@ -34,6 +34,9 @@ pub const DECODING: summary::Decoding = summary::Decoding {
     overview_tokens: 1000,
 };
 
+/// One segment, or one in this many, can stay original text before the summary fails.
+const OMITTED_SHARE: usize = 10;
+
 pub use broadcast::Broadcast;
 pub use talk::MAX_SENTENCES;
 
@@ -42,7 +45,8 @@ type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug)]
 pub struct Complete {
     /// The input with each passage that one prompt could not hold split between rows. Each of
-    /// its passages is one segment, so save the record against this snapshot.
+    /// its passages is one segment unless it is omitted, so save the record against this
+    /// snapshot.
     pub snapshot: Snapshot,
     pub content: Content,
 }
@@ -135,7 +139,7 @@ impl AddAssign for Rejections {
 pub enum Progress {
     /// Pass 1 writes this many segments.
     Planned(usize),
-    /// An invalid reply, counted before its retry or the failure.
+    /// An invalid reply, counted before its retry or what follows a second one.
     Rejected(Rejections),
     Segment {
         sentences: usize,
@@ -146,6 +150,8 @@ pub enum Progress {
         /// Sentences dropped for saying nothing about the broadcast.
         filler: usize,
     },
+    /// Neither reply about this segment left enough, so it stays original text.
+    Omitted,
     /// Pass 2 starts.
     Overview,
     /// One overview request passed.
@@ -168,15 +174,28 @@ pub fn generate(
     let context = Context::new(model, snapshot, broadcast, decoding)?;
     let passages = talk::plan(model, &context, &snapshot.passages)?;
     progress(Progress::Planned(passages.len()));
+    let most_omitted = (passages.len() / OMITTED_SHARE).max(1);
     let mut segments = Vec::with_capacity(passages.len());
+    let mut omitted = Vec::new();
     for (i, passage) in passages.iter().enumerate() {
-        segments.push(talk::write(model, &context, passage, i + 1, &mut progress)?);
+        match talk::write(model, &context, passage, segments.len() + 1, &mut progress) {
+            Ok(segment) => segments.push(segment),
+            Err(Error::Rejected) if omitted.len() < most_omitted => {
+                progress(Progress::Omitted);
+                omitted.push(i);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    if segments.is_empty() {
+        return Err(Error::Rejected);
     }
     progress(Progress::Overview);
     let (overview, topics) = overview::write(model, &context, &segments, &mut progress)?;
     Ok(Complete {
         snapshot: Snapshot {
             passages,
+            omitted,
             ..snapshot.clone()
         },
         content: Content {
@@ -231,17 +250,20 @@ fn fit(max: usize, mut fits: impl FnMut(usize) -> Result<bool>) -> Result<usize>
     Ok(low)
 }
 
-/// A rejected reply: what diagnostics count and what the retry names.
-struct Rejected {
+/// A checked reply: what diagnostics count, what the retry names and what passes, where that is
+/// enough to use. A reply without rejections always is.
+struct Checked<T> {
     counts: Rejections,
     notes: Vec<Note>,
+    valid: Option<T>,
 }
 
-impl From<Rejections> for Rejected {
+impl<T> From<Rejections> for Checked<T> {
     fn from(counts: Rejections) -> Self {
         Self {
             counts,
             notes: Vec::new(),
+            valid: None,
         }
     }
 }
@@ -255,7 +277,8 @@ enum Note {
 }
 
 /// Asks once, and once more with the same data and numbering when the reply breaks a rule.
-/// `prompt` gives the retry what was wrong. Any other failure, including an output limit,
+/// `prompt` gives the retry what was wrong. When the retry breaks one too, what passes of it
+/// stands, else what passed of the first reply. Any other failure, including an output limit,
 /// ends the job.
 fn ask<T>(
     model: &mut impl Model,
@@ -264,27 +287,29 @@ fn ask<T>(
     schema: &Value,
     output_tokens: u32,
     progress: &mut impl FnMut(Progress),
-    validate: impl Fn(&Value) -> std::result::Result<T, Rejected>,
+    validate: impl Fn(&Value) -> Checked<T>,
 ) -> Result<T> {
     let mut notes = None;
+    let mut kept = None;
     for _ in 0..2 {
         let prompt = prompt(notes.as_deref());
         let reply = model.generate(&context.request(&prompt, schema, output_tokens));
-        let rejected = match reply {
-            Ok(value) => match validate(&value) {
-                Ok(valid) => return Ok(valid),
-                Err(rejected) => rejected,
-            },
-            Err(Error::Rejected) => Rejected::from(Rejections {
+        let checked = match reply {
+            Ok(value) => validate(&value),
+            Err(Error::Rejected) => Checked::from(Rejections {
                 unparsed: 1,
                 ..Rejections::default()
             }),
             Err(error) => return Err(error),
         };
-        progress(Progress::Rejected(rejected.counts));
-        notes = Some(rejected.notes);
+        kept = checked.valid.or(kept);
+        if checked.counts.total() == 0 {
+            break;
+        }
+        progress(Progress::Rejected(checked.counts));
+        notes = Some(checked.notes);
     }
-    Err(Error::Rejected)
+    kept.ok_or(Error::Rejected)
 }
 
 /// Serde also accepts a positional array for a struct. Require named fields.
