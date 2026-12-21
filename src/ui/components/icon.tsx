@@ -27,6 +27,7 @@ import capture from "remixicon/icons/Media/camera-line.svg?raw";
 import captions from "remixicon/icons/Media/closed-captioning-fill.svg?raw";
 import manage from "remixicon/icons/Media/equalizer-line.svg?raw";
 import fullscreen from "remixicon/icons/Media/fullscreen-line.svg?raw";
+import fullscreenExit from "remixicon/icons/Media/fullscreen-exit-line.svg?raw";
 import music from "remixicon/icons/Media/music-2-line.svg?raw";
 import pause from "remixicon/icons/Media/pause-large-fill.svg?raw";
 import play from "remixicon/icons/Media/play-fill.svg?raw";
@@ -128,6 +129,7 @@ export const icons = {
   folder,
   forward,
   fullscreen,
+  fullscreenExit,
   gift,
   glow,
   hide,

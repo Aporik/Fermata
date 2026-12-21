@@ -3,6 +3,7 @@ import { Show } from "solid-js";
 import { NameInput, type Rename } from "../components/name-input";
 import { Thumbnail } from "../components/thumbnail";
 import styles from "./list-page.module.css";
+import { VideoRowsSkeleton } from "./video-row";
 
 /** A list of videos with its summary beside it, which moves above it in a narrow window. */
 export function ListPage(props: {
@@ -43,6 +44,23 @@ export function ListPage(props: {
         </Show>
       </aside>
       <div class={styles.list}>{props.children}</div>
+    </div>
+  );
+}
+
+/** Holds the places of a `ListPage` and its rows while a first load runs. */
+export function ListPageSkeleton(props: { label: string }) {
+  return (
+    <div class={styles.page}>
+      <div class={[styles.hero, styles.skeleton]} aria-hidden="true">
+        <Thumbnail shape="hero" />
+        <span />
+        <span />
+        <span />
+      </div>
+      <div class={styles.list}>
+        <VideoRowsSkeleton label={props.label} />
+      </div>
     </div>
   );
 }

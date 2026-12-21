@@ -15,9 +15,8 @@ import { Empty } from "../ui/components/empty";
 import { Icon } from "../ui/components/icon";
 import { MenuItem, MenuSeparator } from "../ui/components/menu";
 import { formatClock } from "../ui/format";
-import { ListPage } from "../ui/layout/list-page";
+import { ListPage, ListPageSkeleton } from "../ui/layout/list-page";
 import { Page, Panel } from "../ui/layout/panel";
-import { ResultRowsSkeleton } from "../ui/layout/result-row";
 import { VideoRow } from "../ui/layout/video-row";
 import { PublishedDate, SavedMark } from "../videos/published-date";
 import { Videos, videoStatus } from "../videos/video-actions";
@@ -47,14 +46,7 @@ export function SongScreen(props: {
           </Page>
         )}
       >
-        <Loading
-          on={props.songKey}
-          fallback={
-            <Page>
-              <ResultRowsSkeleton label="노래 불러오는 중" />
-            </Page>
-          }
-        >
+        <Loading on={props.songKey} fallback={<ListPageSkeleton label="노래 불러오는 중" />}>
           <Show
             when={page()}
             fallback={

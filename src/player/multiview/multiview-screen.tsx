@@ -52,7 +52,32 @@ export function MultiviewScreen(props: { source: PlayerSource; library: LibraryS
   const videos = new Map<ItemId, HTMLVideoElement>();
   const [playing, setPlaying] = createStore<Record<ItemId, boolean>>({});
   const anyPlaying = () => entries().some((entry) => playing[entry.id]);
-  let stage: HTMLDivElement | undefined;
+  const [full, setFull] = createSignal(false);
+
+  // The whole page goes to fullscreen, so what the toolbar opens shows over it too.
+  function toggleFull() {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else if (!empty()) void document.documentElement.requestFullscreen();
+  }
+  onSettled(() => {
+    const change = () => setFull(document.fullscreenElement !== null);
+    const press = (event: KeyboardEvent) => {
+      if (event.code !== "KeyF" || event.repeat || event.defaultPrevented) return;
+      if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+      const { target } = event;
+      if (target instanceof Element && target.closest("input, dialog, [role='dialog'], [popover]"))
+        return;
+      event.preventDefault();
+      toggleFull();
+    };
+    document.addEventListener("fullscreenchange", change);
+    addEventListener("keydown", press);
+    return () => {
+      document.removeEventListener("fullscreenchange", change);
+      removeEventListener("keydown", press);
+      if (document.fullscreenElement) void document.exitFullscreen();
+    };
+  });
 
   function playAll() {
     const on = !anyPlaying();
@@ -63,7 +88,7 @@ export function MultiviewScreen(props: { source: PlayerSource; library: LibraryS
 
   return (
     <Panel fixed>
-      <div class={styles.page}>
+      <div class={styles.page} data-full={full() ? "" : undefined}>
         <div class={styles.toolbar} role="toolbar" aria-label="멀티뷰">
           <AddItems library={props.library} />
           <LayoutPicker
@@ -104,15 +129,15 @@ export function MultiviewScreen(props: { source: PlayerSource; library: LibraryS
             <Button
               variant="ghost"
               size="sm"
-              icon="fullscreen"
-              disabled={empty()}
-              onClick={() => void stage?.requestFullscreen()}
+              icon={full() ? "fullscreenExit" : "fullscreen"}
+              disabled={empty() && !full()}
+              onClick={toggleFull}
             >
-              <Label>전체 화면</Label>
+              <Label>{full() ? "전체 화면 종료" : "전체 화면"}</Label>
             </Button>
           </span>
         </div>
-        <div class={styles.stage} ref={(element) => (stage = element)}>
+        <div class={styles.stage}>
           <Show when={empty()}>
             <div class={styles.empty}>
               <Empty icon="multiview" title="넣은 영상이 없어요">

@@ -2,6 +2,14 @@
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   height: 100%;
+
+  /* Over the sidebar and the top bar. */
+  &[data-full] {
+    position: fixed;
+    z-index: var(--z-sticky);
+    inset: 0;
+    background: var(--surface);
+  }
 }
 
 .toolbar {
@@ -36,11 +44,6 @@
 .stage {
   position: relative;
   margin: 0 6px 6px;
-
-  &:fullscreen {
-    margin: 0;
-    background: #000;
-  }
 }
 
 .empty {

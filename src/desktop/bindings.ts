@@ -91,6 +91,27 @@ export const commands = {
 	searchTranscripts: (text: string) => __TAURI_INVOKE<TranscriptResults>("search_transcripts", { text }),
 	/**  The items with these IDs, in this order. An ID the Workspace does not hold is left out. */
 	libraryItems: (items: ItemId[]) => __TAURI_INVOKE<LibraryItem[]>("library_items", { items }),
+	/**  The item of a YouTube video, or `None` when no channel holds it. */
+	youtubeItem: (video: string) => __TAURI_INVOKE<{
+	id: ItemId,
+	title: string,
+	channel: ChannelId,
+	channelName: string,
+	/**  `None` for a local item without a provider identity. */
+	source: SourceId | null,
+	/**
+	 *  A broadcast's actual or scheduled start when the Workspace knows one, else the publication
+	 *  date. The item sorts by it.
+	 */
+	published: Published | null,
+	durationSeconds: number | null,
+	media: MediaState,
+	hasThumbnail: boolean,
+	/**  The item is or was a live broadcast, which can have a chat replay. */
+	broadcast: boolean,
+	/**  The percentage watched, while the next play resumes there. */
+	watched: number | null,
+} | null>("youtube_item", { video }),
 	/**
 	 *  Every tag of the person's own on an item, once ignoring case, width, and kana script, sorted
 	 *  that way.
@@ -290,8 +311,10 @@ export const commands = {
 	getChannel: (id: ChannelId) => __TAURI_INVOKE<ChannelDetail>("get_channel", { id }),
 	/**  New items across channels, newest first. */
 	listFeed: () => __TAURI_INVOKE<FeedItem[]>("list_feed"),
-	/**  The channel's saved posts, newest first, each with its earlier revisions. */
-	channelPosts: (channel: ChannelId) => __TAURI_INVOKE<PostDto[]>("channel_posts", { channel }),
+	/**  The channel's newest `limit` saved posts. */
+	channelPosts: (channel: ChannelId, limit: number) => __TAURI_INVOKE<PostPage>("channel_posts", { channel, limit }),
+	/**  Opens an image of a post in the default app. */
+	openPostImage: (post: PostId, file: string) => __TAURI_INVOKE<null>("open_post_image", { post, file }),
 	/**  Opens a link of a post in the browser. */
 	openLink: (link: LinkDto) => __TAURI_INVOKE<null>("open_link", { link }),
 	/**  The channels that an address, handle, ID or name stands for. A name sends an anonymous search. */
@@ -1635,6 +1658,14 @@ export type PostDto = {
 };
 
 export type PostId = string;
+
+/**  The newest posts of a channel. */
+export type PostPage = {
+	/**  Newest first, each with its earlier revisions. */
+	posts: PostDto[],
+	/**  The channel holds older ones. */
+	more: boolean,
+};
 
 export type PreviewDto = {
 	matched: number,

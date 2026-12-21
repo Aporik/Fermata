@@ -27,7 +27,14 @@ export function Cell(props: {
   onVideo: (video: HTMLVideoElement | undefined) => void;
   onPlaying: (playing: boolean) => void;
 }) {
-  const playable = createMemo(() => props.source.playable(props.entry.id));
+  /** Counts the loads, so a new one reads the item again and starts a new video. */
+  const [load, setLoad] = createSignal(1);
+  const playable = createMemo(() => {
+    load();
+    return props.source.playable(props.entry.id);
+  });
+  /** Where the video was, which the next load goes on from. */
+  let reached = 0;
   const [problem, setProblem] = createSignal<string>();
   return (
     <section class={styles.card} aria-label={props.entry.title}>
@@ -37,6 +44,15 @@ export function Cell(props: {
           label={props.loud ? "소리 끄기" : "소리 켜기"}
           size="sm"
           onClick={() => props.onToggleSound()}
+        />
+        <IconButton
+          icon="refresh"
+          label="새로고침"
+          size="sm"
+          onClick={() => {
+            setProblem(undefined);
+            setLoad((count) => count + 1);
+          }}
         />
         <IconButton
           icon="close"
@@ -67,14 +83,20 @@ export function Cell(props: {
                   </Notice>
                 }
               >
-                <Screen
-                  src={props.source.mediaUrl(props.entry.id, version())}
-                  title={props.entry.title}
-                  muted={!props.loud}
-                  onToggleSound={props.onToggleSound}
-                  onVideo={props.onVideo}
-                  onPlaying={props.onPlaying}
-                />
+                <Show when={load()} keyed>
+                  {(_load) => (
+                    <Screen
+                      src={props.source.mediaUrl(props.entry.id, version())}
+                      title={props.entry.title}
+                      muted={!props.loud}
+                      start={reached}
+                      onPosition={(seconds) => (reached = seconds)}
+                      onToggleSound={props.onToggleSound}
+                      onVideo={props.onVideo}
+                      onPlaying={props.onPlaying}
+                    />
+                  )}
+                </Show>
               </Show>
             )}
           </Show>
@@ -99,6 +121,9 @@ function Screen(props: {
   src: string;
   title: string;
   muted: boolean;
+  /** Where it starts, in seconds. */
+  start: number;
+  onPosition: (seconds: number) => void;
   onToggleSound: () => void;
   onVideo: (video: HTMLVideoElement | undefined) => void;
   onPlaying: (playing: boolean) => void;
@@ -147,7 +172,14 @@ function Screen(props: {
         ref={setVideo}
         src={props.src}
         preload="metadata"
-        onTimeUpdate={(event) => setPosition(event.currentTarget.currentTime)}
+        onLoadedMetadata={(event) => {
+          if (props.start > 0) event.currentTarget.currentTime = props.start;
+        }}
+        onTimeUpdate={(event) => {
+          const seconds = event.currentTarget.currentTime;
+          setPosition(seconds);
+          props.onPosition(seconds);
+        }}
         onDurationChange={(event) => {
           const seconds = event.currentTarget.duration;
           setDuration(Number.isFinite(seconds) ? seconds : 0);

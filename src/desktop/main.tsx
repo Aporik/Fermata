@@ -148,6 +148,10 @@ const channels: ChannelsSource = {
   posts: {
     list: commands.channelPosts,
     imageUrl: (post, file) => `${convertFileSrc("post", "thumb")}/${post}/${file}`,
+    openImage: async (post, file) => {
+      await commands.openPostImage(post, file);
+    },
+    item: commands.youtubeItem,
     open: async (link) => {
       await commands.openLink(link);
     },

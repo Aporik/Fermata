@@ -48,7 +48,7 @@ const gapped: ProgramDto = {
 
 function artwork(index: number) {
   const hue = (208 + index * 43) % 360;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 270">
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="270" viewBox="0 0 480 270">
  <defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="hsl(${hue},45%,38%)"/><stop offset="1" stop-color="hsl(${hue + 45},70%,87%)"/></linearGradient></defs>
  <rect width="480" height="270" fill="url(#sky)"/>
  <circle cx="${110 + ((index * 47) % 280)}" cy="104" r="54" fill="#fff5dc"/>

@@ -6,10 +6,9 @@ import { Button, IconButton } from "../ui/components/button";
 import { DragHandle, SortableList } from "../ui/components/sortable-list";
 import { Empty } from "../ui/components/empty";
 import { Menu, MenuItem, MenuRadio } from "../ui/components/menu";
-import { ListPage } from "../ui/layout/list-page";
+import { ListPage, ListPageSkeleton } from "../ui/layout/list-page";
 import { Page, Panel } from "../ui/layout/panel";
-import { ResultRowsSkeleton } from "../ui/layout/result-row";
-import { VideoRow } from "../ui/layout/video-row";
+import { VideoRow, VideoRowsSkeleton } from "../ui/layout/video-row";
 import { collectionContext } from "../player/playlist/entries";
 import { PlayButtons } from "../player/playlist/play-buttons";
 import { follow } from "../player/playlist/playlist";
@@ -37,11 +36,11 @@ export function CollectionScreen(props: {
       <Show
         when={collection()}
         fallback={
-          <Page>
-            <Show
-              when={props.organizer.loaded()}
-              fallback={<ResultRowsSkeleton label="재생목록 불러오는 중" />}
-            >
+          <Show
+            when={props.organizer.loaded()}
+            fallback={<ListPageSkeleton label="재생목록 불러오는 중" />}
+          >
+            <Page>
               <Empty
                 icon="playlist"
                 title="재생목록을 찾을 수 없어요"
@@ -51,8 +50,8 @@ export function CollectionScreen(props: {
               >
                 삭제된 재생목록이에요.
               </Empty>
-            </Show>
-          </Page>
+            </Page>
+          </Show>
         }
       >
         {(found) => (
@@ -155,8 +154,11 @@ function Collection(props: {
             <Show
               when={problem()}
               fallback={
-                <div class={styles.list}>
-                  <ResultRowsSkeleton label="영상 불러오는 중" />
+                <div class={styles.waiting}>
+                  <VideoRowsSkeleton
+                    label="영상 불러오는 중"
+                    count={props.collection.items.length}
+                  />
                 </div>
               }
             >

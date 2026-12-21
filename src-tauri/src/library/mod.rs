@@ -1,6 +1,6 @@
 //! Finding items across every channel, and showing their folders.
 
-use fermata_core::archive::{ItemId, PlaylistId};
+use fermata_core::archive::{ItemId, PlaylistId, SourceId};
 use fermata_core::index::{self, Workspace};
 use fermata_core::library::{
     self, LibraryItem, LibraryPlaylist, LibraryQuery, LibraryResults, PlaylistDetail,
@@ -52,6 +52,25 @@ pub async fn library_items(
     opened: State<'_, Opened>,
 ) -> Result<Vec<LibraryItem>, String> {
     read(opened, move |workspace| library::items(workspace, &items)).await
+}
+
+/// The item of a YouTube video, or `None` when no channel holds it.
+#[tauri::command]
+#[specta::specta]
+pub async fn youtube_item(
+    video: String,
+    opened: State<'_, Opened>,
+) -> Result<Option<LibraryItem>, String> {
+    blocking(opened, move |library| {
+        let source = SourceId::youtube(video);
+        let Some(item) = lock(&library.archive).catalog().item_by_source(&source) else {
+            return Ok(None);
+        };
+        let mut found = library::items(&lock(&library.workspace), &[item])
+            .map_err(|error| error.to_string())?;
+        Ok(found.pop())
+    })
+    .await
 }
 
 /// Every tag of the person's own on an item, once ignoring case, width, and kana script, sorted

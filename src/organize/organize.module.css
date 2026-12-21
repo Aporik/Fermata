@@ -8,6 +8,11 @@
   margin: 8px -8px 0;
 }
 
+/* Under the place of the sort button. */
+.waiting {
+  margin-top: 42px;
+}
+
 .number {
   min-width: 1.5em;
   text-align: center;
