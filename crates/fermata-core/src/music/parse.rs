@@ -97,12 +97,27 @@ pub fn parse(text: &str, stamps: &[Stamp], kind: SourceKind) -> Vec<Entry> {
     };
     let next = |i: usize| (i + 1..lines.len()).find(|&j| lines[j].kind != Kind::Blank);
     // A note under a time-only title such as `1/2` stays a note. A date tag or an ordinal takes the
-    // tree line, except that a number over a bracketed reading may be a title.
+    // tree line, except that a number over a bracketed reading may be a title, as may a plain number
+    // after its time over a name.
     let own = |i: usize, below: usize| {
         let (_, _, residue) = timed(&lines[i], kind);
         let own = clean(&residue);
-        let reading = || key(&without_brackets(&aux_text(&lines[below].chars))).is_empty();
-        !own.is_empty() && !bracket_tag(&own) && (!ordinal(&residue) || reading())
+        let tree: Vec<String> = lines[below..]
+            .iter()
+            .take_while(|line| line.kind == Kind::Text && aux_line(line))
+            .map(|line| aux_text(&line.chars))
+            .collect();
+        let named = tree.iter().any(|text| names_song(text));
+        let counts = || {
+            let after = &residue[lines[i].tokens[0].start..];
+            !after.iter().any(|c| c.is_alphanumeric())
+                || own.contains('曲')
+                || own.ends_with(['.', '．', '、', ')', '）'])
+                || named
+        };
+        !own.is_empty()
+            && !bracket_tag(&own, named)
+            && !(ordinal(&residue) && !reading(&tree[0]) && counts())
     };
     let forward = |i: usize| {
         next(i).filter(|&j| song_text(j).is_some() && !(aux_line(&lines[j]) && own(i, j)))
@@ -114,13 +129,24 @@ pub fn parse(text: &str, stamps: &[Stamp], kind: SourceKind) -> Vec<Entry> {
             .filter(|&p| song_text(p).is_some())
     };
     // Titles sit above their times only when no line pairs a time with its own text, the first
-    // time has a title above it and the last time has none below it.
+    // time has a title above it and the last time has none below it. When every time has a title
+    // and artist above it, a tree line below is a note.
     let alone: Vec<usize> = (0..lines.len())
         .filter(|&i| lines[i].kind == Kind::TimeOnly)
         .collect();
     let backward = !lines.iter().any(|line| line.kind == Kind::TimeText)
         && alone.first().is_some_and(|&i| previous(i).is_some())
-        && alone.last().is_some_and(|&i| forward(i).is_none());
+        && alone.last().is_some_and(|&i| {
+            forward(i).is_none_or(|j| {
+                aux_line(&lines[j])
+                    && alone.len() > 1
+                    && alone.iter().all(|&i| {
+                        previous(i).is_some_and(|p| {
+                            !aux_line(&lines[p]) && texts[p].as_deref().is_some_and(names_song)
+                        })
+                    })
+            })
+        });
 
     let mut entries = Vec::new();
     for (i, line) in lines.iter().enumerate() {
@@ -185,6 +211,14 @@ pub fn parse(text: &str, stamps: &[Stamp], kind: SourceKind) -> Vec<Entry> {
             entry.aux.push((j + 1, aux_text(&lines[j].chars)));
         }
         promote(entry, &lines);
+        // `39 0:10 (初)` has no title but its number.
+        if entry.start.is_some()
+            && entry.body_line.is_none()
+            && KEYS.first_marks.contains(&key(&entry.body))
+        {
+            let line = &lines[entry.line - 1];
+            entry.body = clean(&residue(line, &line.tokens, range(line).map(|(at, _)| at)));
+        }
     }
 
     let mut section = Section::Song;
@@ -517,12 +551,16 @@ fn range_between(chars: &[char], first: Token, second: Token) -> Option<usize> {
     }
 }
 
+/// The range character after a line's first time, and the seconds it ends at.
+fn range(line: &Line) -> Option<(usize, u32)> {
+    let second = line.tokens.get(1)?;
+    range_between(&line.chars, line.tokens[0], *second).map(|at| (at, second.seconds))
+}
+
 /// Start, written end and the remaining text of a timed line.
 fn timed(line: &Line, kind: SourceKind) -> (u32, Option<u32>, Vec<char>) {
     let first = line.tokens[0];
-    let range = line.tokens.get(1).and_then(|second| {
-        range_between(&line.chars, first, *second).map(|at| (at, second.seconds))
-    });
+    let range = range(line);
     let end = range
         .map(|(_, end)| end)
         .filter(|&end| kind != SourceKind::Chapters && end > first.seconds);
@@ -567,18 +605,18 @@ fn aux_text(chars: &[char]) -> String {
 
 /// A bracketed note above a tree takes the first tree line as its body.
 fn promote(entry: &mut Entry, lines: &[Line]) {
-    if entry.body_line.is_some() || !bracket_tag(&entry.body) {
-        return;
-    }
-    let Some(&(line, _)) = entry.aux.first() else {
+    let Some(&(line, ref below)) = entry.aux.first() else {
         return;
     };
+    let named = entry.aux.iter().any(|(_, text)| names_song(text));
+    if entry.body_line.is_some() || !bracket_tag(&entry.body, named) || reading(below) {
+        return;
+    }
     let chars = &lines[line - 1].chars;
     if chars
         .iter()
         .find(|c| !c.is_whitespace())
         .is_some_and(|c| words::TREE.contains(c))
-        && !key(&without_brackets(&entry.aux[0].1)).is_empty()
     {
         entry.aux.remove(0);
         entry.body_line = Some(line);
@@ -586,9 +624,20 @@ fn promote(entry: &mut Entry, lines: &[Line]) {
     }
 }
 
+/// Whether the text holds a quoted title or a title and artist, in brackets or not.
+fn names_song(text: &str) -> bool {
+    text.contains(['「', '『', '/', '／']) || text.contains(" - ")
+}
+
+/// Nothing but a bracketed reading, such as `(fāsuto)`.
+fn reading(text: &str) -> bool {
+    key(&without_brackets(text)).is_empty() && !names_song(text)
+}
+
 /// Nothing but bracketed notes, such as `《10/2》`, `※【new MV】` or `『アンコール / Encore』`. A
-/// title and artist, or a title in quotes, is no note.
-fn bracket_tag(body: &str) -> bool {
+/// title and artist, or a title in quotes, is no note. Nor are other words, unless the tree below
+/// is `named`, holding a song and not just an artist.
+fn bracket_tag(body: &str, named: bool) -> bool {
     let mut rest = body;
     let mut tagged = false;
     while let Some(c) = rest.chars().next() {
@@ -604,7 +653,7 @@ fn bracket_tag(body: &str) -> bool {
         };
         let inner = &rest[..at];
         let whole = key(inner);
-        let titled = matches!(open, '「' | '『') || inner.contains(['/', '／']);
+        let titled = matches!(open, '「' | '『') || names_song(inner) || !named;
         if titled
             && inner.chars().any(char::is_alphabetic)
             && !KEYS.first_marks.contains(&whole)
@@ -644,14 +693,18 @@ fn header(chars: &[char]) -> Option<Section> {
     }
 }
 
-/// Rules drawn with `ー` are letters to [`key`], so they go first.
+/// A talk header word, perhaps with one note in parentheses after it. Rules drawn with `ー` are
+/// letters to [`key`], so they go first.
 fn talk_header(chars: &[char]) -> bool {
+    let rule = |c: char| c == 'ー' || !(c.is_alphanumeric() || "()（）".contains(c));
     let text: String = chars.iter().collect();
-    let text = text.trim_matches(|c: char| !c.is_alphanumeric() || c == 'ー');
-    let noted = text.find(['(', '（']).map_or(text, |at| {
-        text[..at].trim_end_matches(|c: char| !c.is_alphanumeric())
-    });
-    [text, noted]
+    let text = text.trim_matches(rule);
+    let unnoted = text
+        .strip_suffix([')', '）'])
+        .filter(|inner| !inner.contains([')', '）']))
+        .and_then(|inner| inner.split_once(['(', '（']))
+        .map_or(text, |(word, _)| word.trim_end_matches(rule));
+    [text, unnoted]
         .iter()
         .any(|text| KEYS.talk_headers.contains(&key(text)))
 }
@@ -701,7 +754,7 @@ pub(super) fn talk(body: &str) -> Option<Talk> {
 }
 
 fn label(body: &str) -> bool {
-    words::talk_label(body) || KEYS.talk_labels.contains(&bare_key(body))
+    words::talk_label(body) || (!names_song(body) && KEYS.talk_labels.contains(&bare_key(body)))
 }
 
 /// The key outside brackets, or of everything when nothing is outside.
@@ -820,10 +873,11 @@ pub(super) fn clean(chars: &[char]) -> String {
 /// Drop leading separators. `-ERROR` keeps its hyphen, and a bullet needs a space after it.
 fn trim_lead(text: &str) -> &str {
     let mut rest = text;
+    let mut previous = ' ';
     while let Some(c) = rest.chars().next() {
         let after = &rest[c.len_utf8()..];
         let separates = match c {
-            '-' | '－' => !after.starts_with(char::is_alphabetic),
+            '-' | '－' => c == previous || !after.starts_with(char::is_alphabetic),
             '=' | '＝' | '/' | '／' | '*' | '＊' | '■' | '◆' | '●' | '◉' => {
                 after.starts_with(char::is_whitespace)
             }
@@ -838,6 +892,7 @@ fn trim_lead(text: &str) -> &str {
         if !separates {
             break;
         }
+        previous = c;
         rest = after;
     }
     rest

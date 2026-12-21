@@ -246,7 +246,7 @@ fn first_marks_and_wrapping_brackets_stay_out_of_the_title_and_artist() {
     let (_dir, catalog) = catalog();
     let rows = refined(
         "0:00 Song C ／ Artist C【初】\n1:00 Song D ／ Artist D (初披露)\n2:00 「Song E／Artist E」\n\
-         3:00 【初夏】 ／ Artist F\n4:00 [初]Sora ／ Kumo",
+         3:00 【初夏】 ／ Artist F\n4:00 [初]Sora ／ Kumo\n5:00 「初」 ／ Artist G",
         &catalog,
     );
     assert_eq!(
@@ -257,6 +257,7 @@ fn first_marks_and_wrapping_brackets_stay_out_of_the_title_and_artist() {
             row("Song E", Some("Artist E"), "parsed"),
             row("【初夏】", Some("Artist F"), "parsed"),
             row("Sora", Some("Kumo"), "song"),
+            row("「初」", Some("Artist G"), "parsed"),
         ]
     );
 }

@@ -471,8 +471,22 @@ fn every_kind_of_ordinal_or_tag_leaves_the_tree_line_as_the_song() {
         assert_eq!(entries[0].body, "Song / Artist", "{lead}");
         assert_eq!(entries[0].body_line, Some(2), "{lead}");
     }
+    for song in ["「Song」", "『Song』(Artist)", "【Song / Artist】"] {
+        for lead in ["3. 0:10", "0:10 【初】", "0:10 No.3"] {
+            let entries = parsed(&format!("{lead}\n└ {song}\n5:00 Next / Artist"));
+            assert_eq!(entries[0].body, song, "{lead}");
+        }
+    }
+    // The tree may hold the artist on a line of its own.
+    for lead in ["0:10 【new MV】", "0:10 5"] {
+        let entries = parsed(&format!("{lead}\n┣ Song\n┃／Artist\n5:00 Next / Artist"));
+        assert_eq!(entries[0].body, "Song", "{lead}");
+    }
     // A title keeps its note.
     for (title, below) in [
+        ("39", "└ Artist"),
+        ("No.1", "└ Artist"),
+        ("【Song】", "└ Artist"),
         ("1/2", "┗ (half)"),
         ("22", "┗ (twenty two)"),
         ("1925", "┗ note"),
@@ -489,7 +503,8 @@ fn an_ordinal_before_a_time_leaves_the_body() {
     assert_eq!(
         songs(
             "01. 0:10 - First\n05 1:00 Second\n3 . 2:00 Third\n７７：3:00：Fourth\n\
-             05. 4:00 ~ Fifth\n十三. 5:00 Sixth\n(7) 6:00) Seventh\n39 7:00 / Artist"
+             05. 4:00 ~ Fifth\n十三. 5:00 Sixth\n(7) 6:00) Seventh\n39 7:00 / Artist\n\
+             39 8:00 ~ 9:00 (初)"
         ),
         vec![
             "First",
@@ -499,7 +514,8 @@ fn an_ordinal_before_a_time_leaves_the_body() {
             "Fifth",
             "Sixth",
             "Seventh",
-            "39 / Artist"
+            "39 / Artist",
+            "39 (初)"
         ]
     );
 }
@@ -509,7 +525,7 @@ fn ordinals_after_a_time() {
     assert_eq!(
         songs(
             "0:00 3 . First\n1:00 ３：Second\n2:00 十三.Third\n3:00 ㉑Fourth\n4:00 05. ~ Fifth\n\
-             5:00 05. ～Sixth～\n6:00 14.一輪花\n7:00 一、二、三\n8:00 三日月"
+             5:00 05. ～Sixth～\n6:00 14.一つ星\n7:00 一、二、三\n8:00 三日月"
         ),
         vec![
             "First",
@@ -518,7 +534,7 @@ fn ordinals_after_a_time() {
             "Fourth",
             "Fifth",
             "～Sixth～",
-            "一輪花",
+            "一つ星",
             "一、二、三",
             "三日月",
         ]
@@ -530,10 +546,10 @@ fn separators_before_a_title_go_and_its_own_punctuation_stays() {
     assert_eq!(
         songs(
             "0:00 - First\n1:00- Second\n2:00 -ERROR\n3:00 ■ Third\n4:00 *Fourth\n\
-             5:00 \u{200b}Fifth\u{feff}\n6:00 】Sixth"
+             5:00 \u{200b}Fifth\u{feff}\n6:00 】Sixth\n7:00 --Seventh"
         ),
         vec![
-            "First", "Second", "-ERROR", "Third", "*Fourth", "Fifth", "Sixth"
+            "First", "Second", "-ERROR", "Third", "*Fourth", "Fifth", "Sixth", "Seventh"
         ]
     );
 }
@@ -555,7 +571,8 @@ fn a_song_named_like_a_header_is_paired_with_its_time() {
 #[test]
 fn parts_of_a_broadcast_are_talk_labels_only_as_the_whole_body() {
     let entries = parsed(
-        "0:00 開幕～\n1:00 ED雑談\n2:00 【おまけ】\n3:00 お疲れ様！\n4:00 おまけの歌\n5:00 感想 / Band",
+        "0:00 開幕～\n1:00 〜ED雑談〜\n2:00 【おまけ】\n3:00 〜声入り〜\n4:00 おまけの歌\n\
+         5:00 感想 / Band\n6:00 おまけ「Song」",
     );
     let talk: Vec<_> = entries.iter().map(|e| e.talk).collect();
     assert_eq!(
@@ -565,6 +582,7 @@ fn parts_of_a_broadcast_are_talk_labels_only_as_the_whole_body() {
             Some(Talk::Label),
             Some(Talk::Label),
             Some(Talk::Label),
+            None,
             None,
             None
         ]
@@ -577,4 +595,23 @@ fn a_talk_header_may_be_ruled_and_noted() {
         let entries = parsed(&format!("0:00 Song / Artist\n{header}\n5:00 Topic"));
         assert_eq!(entries[1].talk, Some(Talk::Section), "{header}");
     }
+    // More than a note after the word is no header.
+    for text in ["告知(10/2)のあとも歌います", "Talk (piano ver.) / Artist"] {
+        let entries = parsed(&format!("0:00 Song / Artist\n{text}\n5:00 Next / Artist"));
+        assert_eq!(entries[1].talk, None, "{text}");
+    }
+}
+
+#[test]
+fn titles_above_numbered_times_keep_the_readings_below_as_notes() {
+    let entries =
+        parsed("First / Artist\n01. 0:10\n└ fāsuto\nSecond / Artist\n02. 5:00\n└ sekando");
+    let rows: Vec<_> = entries
+        .iter()
+        .map(|e| (e.body.as_str(), e.aux[0].1.as_str()))
+        .collect();
+    assert_eq!(
+        rows,
+        vec![("First / Artist", "fāsuto"), ("Second / Artist", "sekando")]
+    );
 }

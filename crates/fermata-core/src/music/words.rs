@@ -12,7 +12,7 @@ pub(super) fn talk_label(body: &str) -> bool {
         .normalize(body)
         .to_ascii_lowercase();
     label.retain(|c| !c.is_whitespace());
-    let label = label.trim_matches(['~', ':']);
+    let label = label.trim_matches(['~', '〜', ':']);
     matches!(
         label,
         "配信開始/streamstart"

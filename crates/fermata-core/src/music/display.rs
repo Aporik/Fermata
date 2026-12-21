@@ -112,11 +112,17 @@ fn status(talk: Option<Talk>, found: &Match) -> Status {
 /// Drop first-time and footnote marks, talk emoji and edge rules.
 pub(super) fn tidy(body: &str) -> String {
     let mut text = body.to_owned();
-    for (open, close) in words::BRACKETS {
+    // Quotes hold titles.
+    let brackets = words::BRACKETS
+        .iter()
+        .filter(|(open, _)| !"「『".contains(*open));
+    for (open, close) in brackets {
         let mut from = 0;
         while let Some(at) = text[from..].find(*open).map(|at| at + from) {
             from = at + open.len_utf8();
-            if let Some(len) = text[from..].find(*close)
+            // Every mark is shorter. An unclosed bracket must not scan the rest of a long line.
+            let near = text[from..].char_indices().take(8);
+            if let Some((len, _)) = near.into_iter().find(|(_, c)| c == close)
                 && words::KEYS
                     .first_marks
                     .contains(&key(&text[from..from + len]))
