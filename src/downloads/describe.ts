@@ -1,9 +1,11 @@
 import type {
   FailureReason,
   DownloadStatusDto,
+  LanguageModel,
   PartDto,
   PromotionStage,
 } from "../desktop/bindings";
+import { bytes, modelSize } from "../import/format";
 
 const parts: Record<PartDto, string> = {
   video: "영상",
@@ -48,6 +50,13 @@ function clock(at: string) {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+/** The size of a model, and the memory it uses or the GPU that this PC would need for it. */
+export function modelNeeds({ size, memory, lacks }: LanguageModel) {
+  const needs =
+    lacks === null ? `메모리 ${bytes(memory)}` : `GPU 메모리 ${Math.round(lacks / 1e9)} GB 필요`;
+  return `${modelSize(size)} · ${needs}`;
 }
 
 export function promotionProgress(stage: PromotionStage) {

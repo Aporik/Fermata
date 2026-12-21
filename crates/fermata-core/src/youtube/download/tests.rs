@@ -550,6 +550,29 @@ fn never_guess_the_language_or_pass_a_pattern_to_yt_dlp() {
 }
 
 #[test]
+fn a_dubbed_broadcast_keeps_the_captions_of_its_spoken_language() {
+    // YouTube also captions each dub, and yt-dlp lists all of them as originals.
+    let track = |language: serde_json::Value| {
+        let info = json!({"language": language, "automatic_captions": {
+            "en-orig": [{"url": "test?lang=en"}],
+            "ja-orig": [{"url": "test?lang=ja"}],
+            "und-orig": [{"url": "test?lang=und"}],
+        }});
+        info::original(&serde_json::to_vec(&info).unwrap())
+    };
+    for (language, key) in [
+        (json!("ja"), "ja-orig"),
+        (json!("ja-JP"), "ja-orig"),
+        (json!("en-US"), "en-orig"),
+        (json!("ko"), "en-orig"),
+        (json!(null), "en-orig"),
+        (json!("und"), "en-orig"),
+    ] {
+        assert_eq!(track(language).as_deref(), Some(key));
+    }
+}
+
+#[test]
 fn a_thumbnail_that_fell_back_to_a_smaller_one_is_not_missed() {
     let mut fixture = Fixture::new();
     let states = fixture.save(

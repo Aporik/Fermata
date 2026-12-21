@@ -1173,8 +1173,8 @@ export type LanguageModel = {
 	/**  Video memory in use while it runs on a GPU, in bytes. */
 	memory: number,
 	recommended: boolean,
-	/**  The PC's GPU can run it, or it needs none. */
-	usable: boolean,
+	/**  The GPU's own memory it needs and this PC lacks, in bytes. Null where it runs. */
+	lacks: number | null,
 };
 
 /**  The models that can do one purpose's work on this PC, in no Archive. */

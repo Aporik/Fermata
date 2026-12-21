@@ -609,6 +609,32 @@ fn a_kanji_name_reads_as_the_channels_latin_word() {
 }
 
 #[test]
+fn a_host_who_never_says_the_name_is_read_from_the_channels_kanji() {
+    let mizuno = [("水野".to_owned(), "미즈노".to_owned())];
+    let channel = "【公式】水野花奈 歌枠 / Kana Mizuno";
+    let found = host(channel, &[cue(5.0, "こんばんは。")], &["I'm Mizuno."]);
+    assert_eq!(found, (mizuno.to_vec(), 1));
+
+    // Ordinary words that end like an introduction neither come first nor crowd it out.
+    let talk =
+        ["雑談です。", "大丈夫です。", "最高でした。", "水野です。"].map(|text| cue(5.0, text));
+    let mut answers = vec!["I'm Mizuno."];
+    answers.extend(["Hello."; 72]);
+    assert_eq!(host(channel, &talk, &answers), (mizuno.to_vec(), 73));
+
+    // A surname of three kanji, whose first two read as no word of the name.
+    let mut answers = vec!["I'm Mizuno."; 24];
+    answers.push("I'm Mizunoe.");
+    let (names, _) = host("水野江 / Mizunoe Kana", &[], &answers);
+    assert_eq!(names, [("水野江".to_owned(), "미즈노에".to_owned())]);
+
+    // A lone Latin word can be English that also spells romaji.
+    for channel in ["映画 / Movie", "未来 Future Ch.", "水野花奈"] {
+        assert_eq!(host(channel, &[], &[]), (vec![], 0), "{channel}");
+    }
+}
+
+#[test]
 fn an_api_lists_its_readings_once() {
     let mut host = Host::new("Mizuno Ch.", &[cue(0.0, "水野です")]);
     let mut script = Script::new(&["<think>Mizuna?</think>1. suino\n2. mizuno"]);

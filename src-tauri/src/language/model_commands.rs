@@ -53,8 +53,9 @@ pub struct LanguageModel {
     #[specta(type = u32)]
     memory: u64,
     recommended: bool,
-    /// The PC's GPU can run it, or it needs none.
-    usable: bool,
+    /// The GPU's own memory it needs and this PC lacks, in bytes. Null where it runs.
+    #[specta(type = Option<u32>)]
+    lacks: Option<u64>,
 }
 
 /// The selected model is on its way.
@@ -76,7 +77,7 @@ fn models(choice: &ModelChoice) -> LanguageModels {
                 size: entry.pin.size,
                 memory: entry.memory,
                 recommended: entry == overview.recommended,
-                usable: entry.runs_on(overview.pc),
+                lacks: entry.lacks(overview.pc),
             })
             .collect(),
         selected: local.then(|| overview.wanted.id.into()),

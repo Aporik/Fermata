@@ -44,7 +44,7 @@ struct Info {
     automatic_captions: Option<serde_json::Value>,
 }
 
-fn primary(language: &str) -> Option<String> {
+pub(crate) fn primary(language: &str) -> Option<String> {
     let tag = language
         .trim()
         .split(['-', '_'])

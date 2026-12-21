@@ -198,10 +198,10 @@ impl Purpose {
 }
 
 impl Entry {
-    /// Whether Settings offers it on `pc`.
-    pub(crate) fn runs_on(&self, pc: &Pc) -> bool {
-        (self.gpu_only.as_ref())
-            .is_none_or(|needs| matches!(pc.gpu, Gpu::Vulkan { own } if own >= needs.own))
+    /// The GPU's own memory that Settings asks for and `pc` lacks, in bytes. `None` where it runs.
+    pub(crate) fn lacks(&self, pc: &Pc) -> Option<u64> {
+        let needs = self.gpu_only.as_ref()?.own;
+        (!matches!(pc.gpu, Gpu::Vulkan { own } if own >= needs)).then_some(needs)
     }
 
     /// The folder's name under the purpose's.
@@ -247,15 +247,16 @@ mod tests {
 
     #[test]
     fn only_a_gpu_of_8_gb_runs_the_large_translator() {
-        let runs = |gpu| {
+        let lacks = |gpu| {
             let pc = Pc { gpu, ram: 64 * GB };
-            assert!(TRANSLATION.models[0].runs_on(&pc));
+            assert_eq!(TRANSLATION.models[0].lacks(&pc), None);
             assert_eq!(TRANSLATION.recommended(&pc).name, "Hy-MT3 1.8B");
-            TRANSLATION.models[1].runs_on(&pc)
+            TRANSLATION.models[1].lacks(&pc)
         };
-        assert!(runs(Gpu::Vulkan { own: 8 * GB }));
-        assert!(!runs(Gpu::Vulkan { own: 8 * GB - 1 }));
-        assert!(!runs(Gpu::None) && !runs(Gpu::Unknown));
+        assert_eq!(lacks(Gpu::Vulkan { own: 8 * GB }), None);
+        for gpu in [Gpu::Vulkan { own: 8 * GB - 1 }, Gpu::None, Gpu::Unknown] {
+            assert_eq!(lacks(gpu), Some(8 * GB));
+        }
     }
 
     #[test]

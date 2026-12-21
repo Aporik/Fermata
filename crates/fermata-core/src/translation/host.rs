@@ -10,7 +10,7 @@ use crate::transcripts::original::CaptionCue;
 
 /// The host introduces themselves in the first seconds of talk.
 const INTRODUCTION: f64 = 300.0;
-/// The translator reads at most this many kanji words.
+/// The translator reads at most this many introduced kanji words.
 const MOST_WORDS: usize = 3;
 /// A shorter Latin word of the channel's name equals too many readings.
 const SHORTEST_LATIN: usize = 3;
@@ -30,7 +30,7 @@ pub struct Host {
     readings: Vec<String>,
     /// How many of the names needed no reading.
     known: usize,
-    /// Introduced kanji words to read, in order.
+    /// Kanji words to read: the channel's surname, then introduced words, in order.
     words: Vec<String>,
     /// The word and the seed of the next request.
     word: usize,
@@ -63,6 +63,12 @@ impl Host {
             .filter_map(|pair| Some([hangul(pair[0])?, hangul(pair[1])?]))
             .flat_map(|[a, b]| [format!("{a}{b}"), format!("{b}{a}")])
             .collect();
+        // A host may never say the name. Beside a full name that can be read, the first kanji of
+        // the channel's name are the same name, while a lone Latin word can be English.
+        let surnames = (held.iter())
+            .find(|word| word.chars().all(|c| script(c) == Script::Kanji) && can_name(word))
+            .filter(|_| !full.is_empty())
+            .map_or_else(Vec::new, |run| surnames(run));
         readings.extend(full);
         let mut host = Self {
             names: Vec::new(),
@@ -74,7 +80,9 @@ impl Host {
         };
         for word in introduced(cues) {
             if word.contains(is_kanji) {
-                host.words.push(word);
+                if !surnames.contains(&&*word) {
+                    host.words.push(word);
+                }
                 continue;
             }
             let Some(reading) = hangul(&word) else {
@@ -92,6 +100,7 @@ impl Host {
             host.words.clear();
         }
         host.words.truncate(MOST_WORDS);
+        (host.words).splice(..0, surnames.into_iter().map(str::to_owned));
         host.known = host.names.len();
         host
     }
@@ -188,6 +197,16 @@ fn introduced(cues: &[CaptionCue]) -> Vec<String> {
         }
     }
     words
+}
+
+/// How others can write a host whose name in kanji is `run`: by the surname, mostly two kanji, or
+/// by all of a short name.
+fn surnames(run: &str) -> Vec<&str> {
+    match (run.char_indices().nth(2), run.char_indices().nth(3)) {
+        (None, _) => vec![run],
+        (Some((two, _)), None) => vec![&run[..two], run],
+        (Some((two, _)), Some(_)) => vec![&run[..two]],
+    }
 }
 
 /// Whether a word can stand for the host wherever it is written. Two hiragana occur inside too

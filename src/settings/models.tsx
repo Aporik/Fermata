@@ -10,9 +10,9 @@ import {
   Show,
 } from "solid-js";
 import type { ModelPurpose } from "../desktop/bindings";
+import { modelNeeds } from "../downloads/describe";
 import type { DownloadsSource } from "../downloads/source";
 import { ModelProgress } from "../downloads/transcripts";
-import { bytes, modelSize } from "../import/format";
 import { Alert } from "../ui/components/alert";
 import { Button, IconButton } from "../ui/components/button";
 import { SectionHead } from "../ui/components/heading";
@@ -79,9 +79,7 @@ export function ModelsSection(props: {
                         <StatusChip status="recommended" />
                       </Show>
                     </span>
-                    <span class={styles.meta}>
-                      {modelSize(model().size)} · 메모리 {bytes(model().memory)}
-                    </span>
+                    <span class={styles.meta}>{modelNeeds(model())}</span>
                     <Show when={model().id === found().selected && found().download}>
                       {(download) => (
                         <ModelProgress
@@ -94,7 +92,7 @@ export function ModelsSection(props: {
                   <ChooseButton
                     name={model().name}
                     chosen={model().id === found().selected}
-                    disabled={!model().usable}
+                    disabled={model().lacks !== null}
                     choose={() =>
                       void choose(() => props.source.chooseLanguageModel(props.purpose, model().id))
                     }
