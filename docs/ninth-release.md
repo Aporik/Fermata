@@ -206,11 +206,12 @@ Waits for P63 and P64. Owns `src/player/player.tsx`, `src/player/player-screen.t
 
 ## P66 · Korean chat
 
-Waits for P65. Owns `src/player/chat/`, `src/player/player-screen.tsx`, `src-tauri/src/chat/`, `src-tauri/src/ipc/` and `src/desktop/`. One fresh agent reviews.
+Waits for P65. Owns `src/player/chat/`, `src/player/player-screen.tsx`, `src-tauri/src/chat/`, `src-tauri/src/language/translator/`, `src-tauri/src/ipc/` and `src/desktop/`. One fresh agent reviews.
 
 - [ ] Add the `채팅 번역` button and the three modes. Keep the chat's own `현재 재생 위치로` button clear of it.
 - [ ] Attach Korean without moving what the viewer reads, both while following and while scrolled back. Test a line that grows above, in and below the view.
 - [ ] Send visible rows and the next 60 seconds. Test a hidden `채팅` tab, which stays mounted but asks for nothing, a jump across a chat gap, a replaced chat file and 50 messages in one second.
+- [ ] Translate the chat of a broadcast being recorded too. `wantChat` and `translatedChat` name lines of a saved chat's index, which live chat lacks, so let them take its byte places as well.
 - [ ] Check paid messages, memberships, emoji and the original's tooltip in light and dark, and with a keyboard and a screen reader.
 
 ## P67 · Chat while recording
