@@ -1,9 +1,9 @@
 import { createEffect, createMemo, For, Show } from "solid-js";
 import type { Organizer } from "../../organize/organizer";
 import { IconButton } from "../../ui/components/button";
-import { DragHandle } from "../../ui/components/drag-handle";
 import { Icon, type IconName } from "../../ui/components/icon";
 import { MenuItem } from "../../ui/components/menu";
+import { DragHandle, SortableList } from "../../ui/components/sortable-list";
 import { SidePanelTab } from "../../ui/layout/side-panel";
 import { VideoRow } from "../../ui/layout/video-row";
 import { VideoMenuItems } from "../../videos/video-menu";
@@ -78,7 +78,11 @@ export function PlaylistTab(props: {
           onClick={toggleShuffle}
         />
       </header>
-      <ol ref={(element) => (list = element)} class={styles.rows}>
+      <SortableList
+        ref={(element) => (list = element)}
+        class={styles.rows}
+        onMove={movable() ? move : undefined}
+      >
         <For each={props.state.order}>
           {(index, place) => {
             const entry = () => props.state.entries[index];
@@ -104,7 +108,7 @@ export function PlaylistTab(props: {
                 lead={
                   <>
                     <Show when={movable()}>
-                      <DragHandle label={entry().title} onMove={move} />
+                      <DragHandle label={entry().title} />
                     </Show>
                     <span class={styles.place}>
                       <Show when={current()} fallback={place() + 1}>
@@ -136,7 +140,7 @@ export function PlaylistTab(props: {
             );
           }}
         </For>
-      </ol>
+      </SortableList>
     </SidePanelTab>
   );
 }

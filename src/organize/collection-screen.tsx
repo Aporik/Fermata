@@ -3,9 +3,9 @@ import type { CollectionDto, CollectionId, ItemId, LibraryItem } from "../deskto
 import type { LibrarySource } from "../library/source";
 import { Alert } from "../ui/components/alert";
 import { Button, IconButton } from "../ui/components/button";
-import { DragHandle } from "../ui/components/drag-handle";
 import { Empty } from "../ui/components/empty";
 import { Menu, MenuItem, MenuRadio } from "../ui/components/menu";
+import { DragHandle, SortableList } from "../ui/components/sortable-list";
 import { ListPage } from "../ui/layout/list-page";
 import { Page, Panel } from "../ui/layout/panel";
 import { ResultRowsSkeleton } from "../ui/layout/result-row";
@@ -189,16 +189,16 @@ function Collection(props: {
                   onChange={(value) => props.organizer.setSort(id(), value)}
                 />
               </Menu>
-              <ol class={styles.list}>
+              <SortableList
+                class={styles.list}
+                onMove={movable() ? (from, to) => props.organizer.move(id(), from, to) : undefined}
+              >
                 <For each={shown()}>
                   {(item, index) => {
                     const lead = () => (
                       <>
                         <Show when={movable()}>
-                          <DragHandle
-                            label={known().get(item)?.title ?? "없는 항목"}
-                            onMove={(from, to) => props.organizer.move(id(), from, to)}
-                          />
+                          <DragHandle label={known().get(item)?.title ?? "없는 항목"} />
                         </Show>
                         <span class={styles.number}>{index() + 1}</span>
                       </>
@@ -239,7 +239,7 @@ function Collection(props: {
                     );
                   }}
                 </For>
-              </ol>
+              </SortableList>
             </>
           )}
         </Show>

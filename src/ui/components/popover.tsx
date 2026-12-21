@@ -177,11 +177,17 @@ export function PopoverNew(props: {
   onSubmit: (name: string) => void;
 }) {
   const [naming, setNaming] = createSignal(false);
+  let row: HTMLButtonElement | undefined;
   return (
     <Show
       when={naming()}
       fallback={
-        <button type="button" class={styles.item} onClick={() => setNaming(true)}>
+        <button
+          ref={(element) => (row = element)}
+          type="button"
+          class={styles.item}
+          onClick={() => setNaming(true)}
+        >
           <Icon name="add" />
           <span class={styles.name}>{props.label}</span>
         </button>
@@ -194,6 +200,9 @@ export function PopoverNew(props: {
         submitLabel={props.submitLabel}
         onSubmit={(name) => {
           setNaming(false);
+          flush();
+          // The field that had the focus is gone.
+          row?.focus();
           props.onSubmit(name);
         }}
       />

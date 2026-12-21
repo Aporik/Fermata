@@ -11,6 +11,7 @@ import type {
   PlaylistId,
   SongPage,
   SongResults,
+  SourceId,
   TranscriptResults,
 } from "../desktop/bindings";
 
@@ -33,6 +34,8 @@ export interface LibrarySource {
   playlist(id: PlaylistId): Promise<PlaylistDetail | null>;
   /** Opens the representative version in the default player. */
   open(item: ItemId): Promise<void>;
+  /** Opens a playlist on YouTube in the browser. */
+  browsePlaylist(playlist: SourceId): Promise<void>;
   /** Opens the item folder in the file manager. */
   reveal(item: ItemId): Promise<void>;
   thumbnailUrl(item: LibraryItem): string | undefined;

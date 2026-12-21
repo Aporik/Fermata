@@ -441,6 +441,9 @@ function source(
     open: async () => {
       throw new Error("미리보기에서는 실제 파일을 열 수 없어요.");
     },
+    browsePlaylist: async () => {
+      throw new Error("미리보기에서는 YouTube를 열 수 없어요.");
+    },
     reveal: async () => {
       throw new Error("미리보기에서는 폴더를 열 수 없어요.");
     },

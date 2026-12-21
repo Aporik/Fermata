@@ -38,6 +38,9 @@ export function ListPage(props: {
         <Show when={props.actions}>
           {(actions) => <div class={styles.actions}>{actions()}</div>}
         </Show>
+        <Show when={props.image}>
+          {(image) => <img class={styles.backdrop} src={image()} alt="" draggable="false" />}
+        </Show>
       </aside>
       <div class={styles.list}>{props.children}</div>
     </div>

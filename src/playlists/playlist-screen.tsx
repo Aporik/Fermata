@@ -8,7 +8,7 @@ import type {
 } from "../desktop/bindings";
 import type { LibrarySource } from "../library/source";
 import { SaveToCollectionSub } from "../organize/menu-items";
-import { useOrganizer } from "../organize/organizer";
+import { fail, useOrganizer } from "../organize/organizer";
 import { entryTitle, playlistContext, uploaderOf } from "../player/playlist/entries";
 import { PlayButtons } from "../player/playlist/play-buttons";
 import { follow, playHref, type Play } from "../player/playlist/playlist";
@@ -18,7 +18,7 @@ import { Button, IconButton } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
 import { SectionHead } from "../ui/components/heading";
 import { Icon } from "../ui/components/icon";
-import { Menu } from "../ui/components/menu";
+import { Menu, MenuItem, MenuSeparator } from "../ui/components/menu";
 import { formatClock } from "../ui/format";
 import { ListPage } from "../ui/layout/list-page";
 import { Page, Panel } from "../ui/layout/panel";
@@ -105,6 +105,10 @@ function Detail(props: { detail: PlaylistDetail; library: LibrarySource }) {
   const items = () => [
     ...new Set(props.detail.entries.flatMap(({ item }) => (item ? [item.id] : []))),
   ];
+  const browse = () =>
+    void props.library
+      .browsePlaylist(summary().source)
+      .catch((error) => fail(error, "YouTube를 열지 못했어요."));
   const hasMeta = () => Boolean(summary().publisherName || summary().observed);
   const context = createMemo(() =>
     playlistContext(props.detail, (item) => props.library.thumbnailUrl(item)),
@@ -118,18 +122,24 @@ function Detail(props: { detail: PlaylistDetail; library: LibrarySource }) {
       actions={
         <>
           <PlayButtons list={context()} />
-          <Show when={organizer}>
-            {(organizer) => (
-              <Menu
-                align="end"
-                trigger={(trigger) => (
-                  <IconButton {...trigger} icon="more" label="재생목록 메뉴" variant="secondary" />
-                )}
-              >
-                <SaveToCollectionSub organizer={organizer()} items={items()} />
-              </Menu>
+          <Menu
+            align="end"
+            trigger={(trigger) => (
+              <IconButton {...trigger} icon="more" label="재생목록 메뉴" variant="secondary" />
             )}
-          </Show>
+          >
+            <Show when={organizer}>
+              {(organizer) => (
+                <>
+                  <SaveToCollectionSub organizer={organizer()} items={items()} />
+                  <MenuSeparator />
+                </>
+              )}
+            </Show>
+            <MenuItem icon="youtube" onSelect={browse}>
+              YouTube에서 열기
+            </MenuItem>
+          </Menu>
         </>
       }
       meta={
