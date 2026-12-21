@@ -54,9 +54,11 @@ import {
   afterRange,
   eligible,
   finish,
+  neighbor,
   playlist,
   skip,
   stuck,
+  switchTo,
   type Filter,
 } from "./playlist/playlist";
 import { PlaylistTab } from "./playlist/playlist-tab";
@@ -434,6 +436,15 @@ export function PlayerScreen(props: {
   /** The Watch playlist, while this page plays one of its occurrences. */
   const queue = createMemo(() => (props.queued === undefined ? undefined : playlist()));
   const filter = createMemo((): Filter => queue()?.filter ?? "all");
+  const videos = createMemo(() => {
+    const state = queue();
+    if (!state) return undefined;
+    const to = (step: -1 | 1) => {
+      const at = neighbor(state, step);
+      return at === undefined ? undefined : () => switchTo(at);
+    };
+    return { previous: to(-1), next: to(1) };
+  });
   /** This occurrence failed or has nothing the filter plays, and nothing else could play. */
   const blocked = createMemo(() => {
     const state = queue();
@@ -692,6 +703,7 @@ export function PlayerScreen(props: {
                       }
                       gain={gain()}
                       tracks={tracks()}
+                      videos={videos()}
                       onEnded={() => {
                         if (airing()) return;
                         if (props.queued !== undefined && !playingAlone) finish(props.queued);

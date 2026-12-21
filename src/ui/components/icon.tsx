@@ -77,6 +77,7 @@ import eraser from "remixicon/icons/Design/eraser-line.svg?raw";
 import film from "remixicon/icons/Media/film-line.svg?raw";
 import gift from "remixicon/icons/Finance/gift-line.svg?raw";
 import history from "remixicon/icons/System/history-line.svg?raw";
+import nextVideo from "remixicon/icons/Arrows/skip-right-line.svg?raw";
 import languages from "remixicon/icons/Media/closed-captioning-line.svg?raw";
 import moderator from "remixicon/icons/System/shield-fill.svg?raw";
 import repeatOne from "remixicon/icons/Media/repeat-one-line.svg?raw";
@@ -150,6 +151,7 @@ export const icons = {
   music,
   muted,
   next,
+  nextVideo,
   panelRight,
   pause,
   people,

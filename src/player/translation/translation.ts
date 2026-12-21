@@ -20,9 +20,16 @@ export const isKorean = (mode: CaptionMode | ChatMode) => mode === "korean" || m
 
 export function createTranslation(options: { source: () => TranslationSource }) {
   const [captionMode, setCaptionMode] = createSignal<CaptionMode>("off");
+  /** What turning captions on brings back. */
+  let shown: Exclude<CaptionMode, "off"> = "original";
   const [chatMode, setChatMode] = createSignal<ChatMode>("original");
   const [state, setState] = createSignal<TranslationState>({ state: "ready" });
   const listeners = new Set<(korean: Korean) => void>();
+
+  function showCaptions(mode: CaptionMode) {
+    if (mode !== "off") shown = mode;
+    setCaptionMode(mode);
+  }
 
   async function launch() {
     const source = options.source();
@@ -31,7 +38,7 @@ export function createTranslation(options: { source: () => TranslationSource }) 
       else for (const listener of listeners) listener(event);
     });
     const modes = await source.modes();
-    setCaptionMode(modes.captions);
+    showCaptions(modes.captions);
     setChatMode(modes.chat);
     // An unfinished download goes on only while a Korean mode is on.
     if (isKorean(modes.captions) || isKorean(modes.chat)) await source.prepare();
@@ -63,15 +70,23 @@ export function createTranslation(options: { source: () => TranslationSource }) 
       .catch(() => true);
   }
 
+  function chooseCaptions(mode: CaptionMode) {
+    showCaptions(mode);
+    return chosen(mode, options.source().setCaptionMode(mode));
+  }
+
   return {
     source: options.source,
     captionMode,
     chatMode,
     state,
     retry,
-    chooseCaptions(mode: CaptionMode) {
-      setCaptionMode(mode);
-      return chosen(mode, options.source().setCaptionMode(mode));
+    chooseCaptions,
+    /** Turns captions off, or back to the last mode. Returns the mode now. */
+    toggleCaptions(): CaptionMode {
+      const mode = captionMode() === "off" ? shown : "off";
+      void chooseCaptions(mode);
+      return mode;
     },
     chooseChat(mode: ChatMode) {
       setChatMode(mode);

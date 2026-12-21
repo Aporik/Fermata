@@ -110,6 +110,21 @@ function following(state: Playlist, wrap: boolean): number | undefined {
   return undefined;
 }
 
+/**
+ * Where in `order` the person's previous (-1) or next (1) step goes, past what cannot play. The
+ * list wraps while it repeats.
+ */
+export function neighbor(state: Playlist, step: -1 | 1): number | undefined {
+  const count = state.order.length;
+  for (let moved = 1; moved < count; moved++) {
+    const at = state.at + step * moved;
+    if (state.repeat !== "list" && (at < 0 || at >= count)) return undefined;
+    const place = (at + count) % count;
+    if (open(state, state.order[place])) return place;
+  }
+  return undefined;
+}
+
 function playAt(state: Playlist, at: number, picked = false): Playlist {
   return {
     ...state,

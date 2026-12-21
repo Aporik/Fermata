@@ -13,6 +13,10 @@
   &:fullscreen {
     border-radius: 0;
   }
+
+  &[data-idle]:not(:has(.controls:hover, :focus-visible, [aria-expanded="true"])) {
+    cursor: none;
+  }
 }
 
 .deck,
@@ -55,8 +59,8 @@
   }
 }
 
-/* Grows a little while it fades, so it reads as an answer and not as a control. */
-.feedback {
+/* In the middle of the picture. */
+.disc {
   position: absolute;
   inset: 0;
   display: grid;
@@ -73,6 +77,11 @@
   background: var(--media-control);
   backdrop-filter: var(--media-badge-blur);
   pointer-events: none;
+}
+
+/* Grows a little while it fades, so it reads as an answer and not as a control. */
+.feedback {
+  composes: disc;
   animation: answer 700ms var(--ease-out) forwards;
 
   @media (prefers-reduced-motion: reduce) {
@@ -125,7 +134,7 @@
     }
   }
 
-  .player[data-playing]:not(:hover, :has(:focus-visible, [aria-expanded="true"])) & {
+  .player[data-idle]:not(:has(.controls:hover, :focus-visible, [aria-expanded="true"])) & {
     bottom: 6%;
   }
 }
@@ -145,7 +154,7 @@
   padding: 0 12px 12px;
   transition: opacity var(--dur-base);
 
-  .player[data-playing]:not(:hover, :has(:focus-visible, [aria-expanded="true"])) & {
+  .player[data-idle]:not(:has(.controls:hover, :focus-visible, [aria-expanded="true"])) & {
     opacity: 0;
   }
 }

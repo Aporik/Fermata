@@ -5,6 +5,8 @@ export interface EngineEvents {
   /** Seconds of the media, once known. */
   onLength: (seconds: number) => void;
   onPlaying: (playing: boolean) => void;
+  /** Whether playback stands still for data. An embed shows this itself. */
+  onWaiting?: (waiting: boolean) => void;
   /** The media played to its end. */
   onEnded: () => void;
   /** The media cannot play. */
@@ -20,6 +22,11 @@ export interface Engine {
   play(): void;
   pause(): void;
   seek(seconds: number): void;
+  /**
+   * Shows `seconds` without playing on, while the person drags. The next `seek` goes on as
+   * before. Without it, only the end of a drag seeks.
+   */
+  scrub?(seconds: number): void;
   /** `volume` from 0 to 1. */
   setVolume(volume: number, muted: boolean): void;
   setRate(rate: number): void;

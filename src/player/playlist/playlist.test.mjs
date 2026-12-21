@@ -35,6 +35,7 @@ const {
   eligible,
   ended,
   filtered,
+  neighbor,
   pick,
   playingEntry,
   shuffled,
@@ -103,6 +104,20 @@ test("an occurrence that cannot play is skipped and cannot be picked", () => {
   assert.equal(begin(state, 1, 1), undefined);
   assert.equal(pick(state, 1), state);
   assert.equal(playing(ended(state, 1)), "b");
+});
+
+test("the previous and next videos pass what cannot play, and wrap only while the list repeats", () => {
+  const state = begin(context([entry("a"), gone, entry("b"), entry("c")]), 0, 1);
+  assert.equal(neighbor(state, -1), undefined);
+  assert.equal(neighbor(state, 1), 2);
+  const last = pick(state, 3);
+  assert.equal(neighbor(last, -1), 2);
+  assert.equal(neighbor(last, 1), undefined);
+  assert.equal(neighbor(cycled(last), 1), 0);
+  assert.equal(neighbor(cycled(state), -1), 3);
+  // Repeating one video holds only its own end, not the person's step.
+  assert.equal(neighbor(cycled(cycled(state)), 1), 2);
+  assert.equal(neighbor(cycled(begin(context([entry("a")]), 0, 1)), 1), undefined);
 });
 
 test("only a play the person chose counts as picked", () => {
