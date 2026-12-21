@@ -132,6 +132,8 @@ fn a_line_of_stock_phrases_needs_no_translator() {
         ("おつおつ", "수고했어"),
         ("すごいすごいすごい", "대단해"),
         ("わくわく", "기대된다"),
+        ("あ〜あ", "에휴"),
+        ("かわいーい", "귀여워"),
         ("おつかれ、ありがとう！またね", "수고했어, 고마워! 또 봐"),
         ("おつ!おつ!", "수고했어! 수고했어!"),
         // Laughter.
@@ -173,6 +175,9 @@ fn other_lines_near_a_stock_phrase_are_asked_for() {
         "うーん",
         "ほぇー",
         "きいた",
+        "おぇー",
+        "おぃおぃ",
+        "よかったね",
         "おおめ",
         "スキー",
         "オメー",
@@ -300,6 +305,8 @@ fn terms_and_names_join_only_the_lines_that_hold_them() {
     assert_eq!(references("歌枠だ"), [pair("歌枠", "노래방송")]);
     assert_eq!(references("次の枠は?"), [pair("枠", "방송")]);
     assert_eq!(references("ねむい"), []);
+    assert_eq!(references("神回だ"), [pair("神回", "레전드 방송")]);
+    assert_eq!(references("神回避だ"), []);
     assert_eq!(references("水野さん"), [pair("水野", "미즈노")]);
     assert_eq!(references("清水野原"), []);
 }

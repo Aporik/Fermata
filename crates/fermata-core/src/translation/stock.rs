@@ -24,6 +24,7 @@ pub(super) const PHRASES: [(&str, &[&str]); 68] = [
     ("오오", &["おー"]),
     ("아", &["あ"]),
     ("아~", &["あー"]),
+    ("에휴", &["あーあ"]),
     ("오호", &["ほう", "ほー", "ほほう", "ほほー"]),
     ("흠", &["ふむ", "ふむふむ"]),
     ("예이", &["いえーい", "イエーイ", "いえい"]),
@@ -189,7 +190,6 @@ pub(super) const PHRASES: [(&str, &[&str]); 68] = [
     ("인정", &["それな", "わかりみ"]),
     ("알겠어", &["りょ", "りょうかい", "了解", "了解です"]),
     ("오케이", &["おけ", "おっけー", "オッケー", "オーケー"]),
-    ("잘됐네", &["よかったね", "良かったね"]),
     (
         "어쩔 수 없지",
         &["しょうがない", "しゃーない", "しゃあない", "仕方ない"],
@@ -239,7 +239,16 @@ pub(super) fn korean(line: &str) -> Option<String> {
 /// The Korean of the phrase as it is stretched, or without the marks and small vowels that
 /// stretch it. A whole vowel inside a word stays, since `きいた` is not `きた`.
 fn phrase_in_korean(phrase: &str) -> Option<&'static str> {
-    known(&pressed(phrase)).or_else(|| known(&pressed(&phrase.replace(DRAWN, ""))))
+    let mut before = ' ';
+    let mut bare = phrase.to_owned();
+    bare.retain(|c| {
+        let stays = !(DRAWN.contains(&c) && stretches(before, c));
+        if stays {
+            before = c;
+        }
+        stays
+    });
+    known(&pressed(phrase)).or_else(|| known(&pressed(&bare)))
 }
 
 /// The Korean of the phrase itself, or of the one it repeats.
@@ -278,13 +287,16 @@ fn stretches(before: char, c: char) -> bool {
                 .any(|row| row.contains(before) && row.contains(c)))
 }
 
-/// `phrase` with every stretch as one `ー`, so `おおお` and `おぉ〜` both read `おー`.
+/// `phrase` with every stretch as one `ー`, so `おおお` and `おぉ〜` both read `おー`. A whole
+/// vowel after a `ー` is said anew, as in `あーあ`.
 fn pressed(phrase: &str) -> String {
     let mut pressed = String::new();
     // The kana that the stretch draws out.
     let mut drawn = ' ';
+    let mut before = ' ';
     for c in phrase.chars() {
-        if stretches(drawn, c) {
+        let anew = DRAWN.contains(&before) && !DRAWN.contains(&c);
+        if stretches(drawn, c) && !anew {
             if !pressed.ends_with('ー') {
                 pressed.push('ー');
             }
@@ -292,6 +304,7 @@ fn pressed(phrase: &str) -> String {
             pressed.push(c);
             drawn = c;
         }
+        before = c;
     }
     pressed.truncate(pressed.trim_end_matches(['っ', 'ッ']).len());
     pressed

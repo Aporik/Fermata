@@ -47,6 +47,18 @@ const TERMS: [(&str, Option<&str>, Option<&str>); 31] = [
     ("サムネ", Some("썸네일"), Some("썸네일")),
 ];
 
+/// Other words that hold a term.
+const LOOKALIKES: [&str; 8] = [
+    "神回避",
+    "神回答",
+    "神回復",
+    "リアタイヤ",
+    "コミュート",
+    "中身バレ",
+    "はーいい",
+    "何やったー",
+];
+
 /// NFKC on one line.
 pub(super) fn plain(text: &str) -> String {
     let normal = NFKC.normalize(text);
@@ -109,12 +121,13 @@ impl Source {
         let names = (glossary.names.iter())
             .filter(|name| finds(&text, &name.written, true).next().is_some())
             .map(|name| (name.written.clone(), name.hangul.clone()));
+        let own = (LOOKALIKES.iter()).fold(text.clone(), |text, word| text.replace(word, " "));
         let terms = TERMS.iter().filter_map(|&(term, chat, talk)| {
             let korean = match kind {
                 Kind::Chat => chat,
                 Kind::Talk => talk,
             }?;
-            holds_term(&text, term).then(|| (term.to_owned(), korean.to_owned()))
+            holds_term(&own, term).then(|| (term.to_owned(), korean.to_owned()))
         });
         let references = names.chain(terms).collect();
         Self {

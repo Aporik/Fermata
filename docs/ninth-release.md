@@ -40,7 +40,7 @@ Apply in this order. In the sample, 9,427 of 20,603 messages (46%) needed transl
 - **Laughter.** Turn a line of only `w`, `ｗ` and `草` into `ㅋㅋㅋ`. Turn the same characters at the end of a line into 2-5 `ㅋ` before the model sees the rest, except a `草` that follows another kanji, as in `薬草`. A caption row that ends this way ends its sentence. The model read `草` as grass.
 - **Not Japanese.** Leave other chat without a kana letter or a kanji, which covers Korean, Latin, numbers, URLs, kaomoji and `888`. Prolonged sound and voicing marks are not kana letters. Leave a caption row with Hangul and translate any other row that has letters, since the spoken language can be English.
 - **Repeats.** Normalize with NFKC, turn line breaks into spaces and trim, then translate each distinct text once. Do not collapse stretched letters in what the model gets. That would save only 3% more.
-- **Stock phrases.** Give a chat line of nothing but phrases from a short table in code, such as `おつ`, `はーい` or `やったー`, their fixed `반말` without the model. Read `おつかれーー`, `おつおつ` and `おつ！` as the phrase they stretch, repeat or mark. A line with `?` goes to the model. Take a phrase only when it means the same in any broadcast, so not `はい`, `やばい`, `わかる` or a plain `やった`. Captions have no such table.
+- **Stock phrases.** Give a chat line of nothing but phrases from a short table in code, such as `おつ`, `はーい` or `やったー`, their fixed `반말` without the model. Read `おつかれーー`, `おつおつ` and `おつ！` as the phrase they stretch, repeat or mark. Text with `?` goes to the model. Take a phrase only when it means the same in any broadcast, so not `はい`, `やばい`, `わかる`, `よかったね` or a plain `やった`. Captions have no such table.
 
 ## How a line is translated
 
@@ -182,11 +182,11 @@ E4B took 11.7 minutes per media hour on 4 CPU threads for B. E2B wrote Arabic le
 | --- | --- | --- | --- |
 | 600 random messages, 200 of each broadcast | 114 | 89 | 0 |
 | 240 distinct lines whose handling changed | 74 | 3 | 0 |
-| 80 longer lines that hold a new term | 64 | 8 | 1 |
+| 79 longer lines that hold a new term | 63 | 7 | 1 |
 | 4 caption sentences that hold a new term | 4 | 0 | 0 |
 
 - **What went wrong.** `おつ`, `ただいま`, `おめ`, `はーい` and `やったー` came back as other words, and `ネタバレ` and `ミュート` as sounds. Most errors that remain are names, slang and short lines without a stock phrase.
-- **Without the model.** Of 35,611 chat lines that change in Korean, 28% now need no model, up from 9%. That is 46%, 25% and 15% of A, B and C. In the busiest 10 minutes of B, the lines that need it fell from 2,962 to 2,058 and the distinct texts among them from 2,108 to 1,711. The CPU run was not repeated.
+- **Without the model.** Of 35,611 chat lines that change in Korean, 28% now need no model, up from 9%. That is 46%, 25% and 15% of A, B and C. In the busiest 10 minutes of B, the lines that need it fell from 2,962 to 2,063 and the distinct texts among them from 2,108 to 1,713. The CPU run was not repeated.
 - **Dropped.** `配信者` as a term fixed no wrong line and made one worse.
 
 **Through the translator.** P63 timed its lists on a 20,604-line chat with [this harness](../src-tauri/src/language/translator/harness.rs) and a release build: 98 lines one by one, 21 screens of 20 lines and 12 screens' cues after a seek, then 75 seconds of playback from the busiest minute on. The summary model beside it wrote without a rest, which the app never lets it do.
