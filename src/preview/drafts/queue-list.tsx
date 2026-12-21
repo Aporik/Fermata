@@ -1,6 +1,6 @@
 import { For, Show } from "solid-js";
 import { IconButton } from "../../ui/components/button";
-import { DragHandle } from "../../ui/components/drag-handle";
+import { DragHandle, SortableList } from "../../ui/components/sortable-list";
 import { Icon } from "../../ui/components/icon";
 import { MenuItem } from "../../ui/components/menu";
 import { VideoRow } from "../../ui/layout/video-row";
@@ -64,7 +64,14 @@ export function QueueList(props: { queue: Queue; current: string }) {
           onClick={shuffle}
         />
       </header>
-      <ol class={styles.rows}>
+      <SortableList
+        class={styles.rows}
+        onMove={
+          props.queue.own && !shuffled()
+            ? (from, to) => movePlaylistItem(props.queue.playlist!, from, to)
+            : undefined
+        }
+      >
         <For each={props.queue.videos}>
           {(video, place) => (
             <VideoRow
@@ -72,10 +79,7 @@ export function QueueList(props: { queue: Queue; current: string }) {
               lead={
                 <>
                   <Show when={props.queue.own && !shuffled()}>
-                    <DragHandle
-                      label={video.title}
-                      onMove={(from, to) => movePlaylistItem(props.queue.playlist!, from, to)}
-                    />
+                    <DragHandle label={video.title} />
                   </Show>
                   <span class={styles.place}>
                     <Show when={video.id === props.current} fallback={place() + 1}>
@@ -104,7 +108,7 @@ export function QueueList(props: { queue: Queue; current: string }) {
             />
           )}
         </For>
-      </ol>
+      </SortableList>
     </>
   );
 }

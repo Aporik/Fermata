@@ -1,6 +1,6 @@
 import { createSignal, For, Show } from "solid-js";
 import { Button, IconButton } from "../../ui/components/button";
-import { DragHandle } from "../../ui/components/drag-handle";
+import { DragHandle, SortableList } from "../../ui/components/sortable-list";
 import { Empty } from "../../ui/components/empty";
 import { Icon } from "../../ui/components/icon";
 import { Menu, MenuItem, MenuRadio } from "../../ui/components/menu";
@@ -120,7 +120,14 @@ export function PlaylistPage(props: { id: string }) {
             >
               <MenuRadio value={sort()} options={[...sorts]} onChange={setSort} />
             </Menu>
-            <ol class={styles.rows}>
+            <SortableList
+              class={styles.rows}
+              onMove={
+                own() && sort() === "manual"
+                  ? (from, to) => movePlaylistItem(props.id, from, to)
+                  : undefined
+              }
+            >
               <For each={rows()}>
                 {(video, index) => (
                   <VideoRow
@@ -128,10 +135,7 @@ export function PlaylistPage(props: { id: string }) {
                     lead={
                       <>
                         <Show when={own() && sort() === "manual"}>
-                          <DragHandle
-                            label={video.title}
-                            onMove={(from, to) => movePlaylistItem(props.id, from, to)}
-                          />
+                          <DragHandle label={video.title} />
                         </Show>
                         <span class={styles.number}>{index() + 1}</span>
                       </>
@@ -168,7 +172,7 @@ export function PlaylistPage(props: { id: string }) {
                   />
                 )}
               </For>
-            </ol>
+            </SortableList>
           </div>
         </Show>
       </div>

@@ -180,6 +180,9 @@ const library: LibrarySource = {
   playlists: commands.listPlaylists,
   playlist: commands.getPlaylist,
   open: (item) => source.open(item),
+  browsePlaylist: async ({ id }) => {
+    await commands.openLink({ kind: "playlist", playlist: id });
+  },
   reveal: async (item) => {
     await commands.revealItem(item);
   },
