@@ -9,6 +9,7 @@ pub mod host;
 mod prompt;
 pub mod sentences;
 mod source;
+mod stock;
 #[cfg(test)]
 mod tests;
 
@@ -21,7 +22,7 @@ pub use crate::language::Error;
 pub use source::{Glossary, Message, Source};
 
 /// Part of every [`Key`]. Bump it after any change to what this module asks or accepts.
-const PROMPT_VERSION: u32 = 1;
+const PROMPT_VERSION: u32 = 2;
 /// The most lines one request to an API holds.
 pub const API_LINES: usize = 20;
 

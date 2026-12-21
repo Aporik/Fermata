@@ -124,7 +124,7 @@ impl Fixture {
             // A line a second, each of them its own text except every tenth.
             let lines: Vec<_> = (0..200)
                 .map(|n| match n % 10 {
-                    9 => say(&format!("m{n}"), n * 1000, "すごいね"),
+                    9 => say(&format!("m{n}"), n * 1000, "さむいね"),
                     _ => say(&format!("m{n}"), n * 1000, &format!("その{n}です")),
                 })
                 .collect();
@@ -376,7 +376,7 @@ fn the_screen_comes_first_and_every_answer_is_kept() {
     f.run(|| f.settles(72));
     // The cues on the screen, the visible chat from the newest, then the cues and the chat ahead.
     let mut expected = vec!["今日は歌います。".to_owned(), "空が好きです。".to_owned()];
-    expected.extend([chat(11), chat(10), "すごいね".into()]);
+    expected.extend([chat(11), chat(10), "さむいね".into()]);
     expected.extend((0..9).rev().map(chat));
     expected.push("次はゲームです。".into());
     expected.extend((12..72).filter(|n| n % 10 != 9).map(chat));

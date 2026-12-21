@@ -5,7 +5,7 @@ use serde::Serialize;
 
 use super::host::Name;
 use super::prompt::unmarked;
-use super::{Key, Kind, Model};
+use super::{Key, Kind, Model, stock};
 use crate::youtube::chat::playback::ChatRun;
 
 const NFKC: ComposingNormalizerBorrowed<'static> = ComposingNormalizerBorrowed::new_nfkc();
@@ -13,7 +13,7 @@ const NFKC: ComposingNormalizerBorrowed<'static> = ComposingNormalizerBorrowed::
 const SHORTEST_TITLE: usize = 3;
 
 /// Words the models get wrong, with their Korean in chat and in talk.
-const TERMS: [(&str, Option<&str>, Option<&str>); 14] = [
+const TERMS: [(&str, Option<&str>, Option<&str>); 31] = [
     ("初見", Some("처음 왔어요"), Some("처음 온 분")),
     ("こんばんは", Some("안녕"), Some("안녕하세요")),
     ("きちゃ", Some("왔다"), Some("왔다")),
@@ -28,6 +28,35 @@ const TERMS: [(&str, Option<&str>, Option<&str>); 14] = [
     ("滅", Some("죽겠다"), None),
     ("了解", Some("알겠어"), None),
     ("こちらこそ", Some("나야말로"), None),
+    ("こんばんわ", Some("안녕"), Some("안녕하세요")),
+    ("お疲れ様", Some("수고했어"), Some("수고하셨어요")),
+    ("お疲れさま", Some("수고했어"), Some("수고하셨어요")),
+    ("おつかれ", Some("수고했어"), Some("수고하셨어요")),
+    ("おかえり", Some("어서 와"), Some("어서 오세요")),
+    ("いってらっしゃい", Some("잘 다녀와"), Some("다녀오세요")),
+    ("はーい", Some("응~"), Some("네~")),
+    ("やったー", Some("앗싸"), Some("앗싸")),
+    ("ネタバレ", Some("스포"), Some("스포일러")),
+    ("イケボ", Some("멋진 목소리"), Some("멋진 목소리")),
+    ("神回", Some("레전드 방송"), Some("레전드 방송")),
+    ("身バレ", Some("신상 노출"), Some("신상 노출")),
+    ("飯テロ", Some("음식 테러"), Some("음식 테러")),
+    ("切り抜き", Some("클립"), Some("클립")),
+    ("リアタイ", Some("실시간 시청"), Some("실시간 시청")),
+    ("ミュート", Some("음소거"), Some("음소거")),
+    ("サムネ", Some("썸네일"), Some("썸네일")),
+];
+
+/// Other words that hold a term.
+const LOOKALIKES: [&str; 8] = [
+    "神回避",
+    "神回答",
+    "神回復",
+    "リアタイヤ",
+    "コミュート",
+    "中身バレ",
+    "はーいい",
+    "何やったー",
 ];
 
 /// NFKC on one line.
@@ -92,12 +121,13 @@ impl Source {
         let names = (glossary.names.iter())
             .filter(|name| finds(&text, &name.written, true).next().is_some())
             .map(|name| (name.written.clone(), name.hangul.clone()));
+        let own = (LOOKALIKES.iter()).fold(text.clone(), |text, word| text.replace(word, " "));
         let terms = TERMS.iter().filter_map(|&(term, chat, talk)| {
             let korean = match kind {
                 Kind::Chat => chat,
                 Kind::Talk => talk,
             }?;
-            holds_term(&text, term).then(|| (term.to_owned(), korean.to_owned()))
+            holds_term(&own, term).then(|| (term.to_owned(), korean.to_owned()))
         });
         let references = names.chain(terms).collect();
         Self {
@@ -330,6 +360,12 @@ fn piece_of<'a>(kind: Kind, piece: &'a str, glossary: &Glossary) -> Option<(&'a 
         0 => String::new(),
         count => "ㅋ".repeat(count.clamp(2, 5)),
     };
+    // A title in the line is a token by now, so a song named like a phrase stays.
+    if kind == Kind::Chat
+        && let Some(korean) = stock::korean(&source.text)
+    {
+        return Some((lead, kept(&(korean + &laughs + space))));
+    }
     Some((lead, Part::Asked(source, laughs + space)))
 }
 
