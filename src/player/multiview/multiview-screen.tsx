@@ -65,8 +65,9 @@ export function MultiviewScreen(props: { source: PlayerSource; library: LibraryS
       if (event.code !== "KeyF" || event.repeat || event.defaultPrevented) return;
       if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
       const { target } = event;
-      if (target instanceof Element && target.closest("input, dialog, [role='dialog'], [popover]"))
-        return;
+      // A slider keeps the focus after a press and has no use for the key.
+      const busy = "input:not([type='range']), dialog, [role='dialog'], [popover]";
+      if (target instanceof Element && target.closest(busy)) return;
       event.preventDefault();
       toggleFull();
     };

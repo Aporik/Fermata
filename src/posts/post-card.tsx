@@ -176,8 +176,8 @@ function Pictures(props: { images: Image[]; files: Files }) {
     if (to < 0 || to > last()) return;
     setChosen(to);
     flush();
-    // The pressed arrow is gone at either end.
-    if (document.activeElement === document.body) group?.focus();
+    // Each picture has arrows of its own, so the pressed one is gone.
+    if (document.activeElement === document.body) group?.focus({ preventScroll: true });
   }
   return (
     <Show

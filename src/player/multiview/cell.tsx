@@ -35,6 +35,7 @@ export function Cell(props: {
   });
   /** Where the video was, which the next load goes on from. */
   let reached = 0;
+  const [volume, setVolume] = createSignal(100);
   const [problem, setProblem] = createSignal<string>();
   return (
     <section class={styles.card} aria-label={props.entry.title}>
@@ -91,6 +92,8 @@ export function Cell(props: {
                       muted={!props.loud}
                       start={reached}
                       onPosition={(seconds) => (reached = seconds)}
+                      volume={volume()}
+                      onVolume={setVolume}
                       onToggleSound={props.onToggleSound}
                       onVideo={props.onVideo}
                       onPlaying={props.onPlaying}
@@ -124,6 +127,9 @@ function Screen(props: {
   /** Where it starts, in seconds. */
   start: number;
   onPosition: (seconds: number) => void;
+  /** In percent, for this cell alone. */
+  volume: number;
+  onVolume: (level: number) => void;
   onToggleSound: () => void;
   onVideo: (video: HTMLVideoElement | undefined) => void;
   onPlaying: (playing: boolean) => void;
@@ -133,12 +139,9 @@ function Screen(props: {
   const [duration, setDuration] = createSignal(0);
   const [playing, setPlaying] = createSignal(false);
   const [failed, setFailed] = createSignal(false);
-  /** In percent, for this cell alone. */
-  const [volume, setVolume] = createSignal(100);
-
   let started = false;
   createEffect(
-    () => ({ element: video(), level: volume(), mute: props.muted }),
+    () => ({ element: video(), level: props.volume, mute: props.muted }),
     ({ element, level, mute }) => {
       if (!element) return;
       element.volume = level / 100;
@@ -232,12 +235,12 @@ function Screen(props: {
                 <Slider
                   kind="volume"
                   label={`${props.title} 음량`}
-                  value={props.muted ? 0 : volume()}
+                  value={props.muted ? 0 : props.volume}
                   max={100}
                   format={(value) => `${value}%`}
                   onChange={(value) => {
                     if (props.muted) props.onToggleSound();
-                    setVolume(value);
+                    props.onVolume(value);
                   }}
                 />
               </span>
