@@ -112,9 +112,9 @@ fn digest(value: &impl Serialize) -> [u8; 32] {
     Sha256::digest(bytes).into()
 }
 
-/// Asks for every source and hands each result to `done` by its index as soon as it is known:
+/// Asks for every source in the order given and hands each result to `done` by its index as soon as it is known:
 /// the Korean, or `None` once the retry is rejected too. Stops at the first error, which leaves
-/// the rest unanswered.
+/// the rest unanswered. An API gets neighbours of one kind together.
 pub fn translate(
     writer: &mut impl Writer,
     translator: Translator,
@@ -126,28 +126,26 @@ pub fn translate(
     } else {
         1
     };
-    for kind in [Kind::Chat, Kind::Talk] {
-        let asked: Vec<usize> = (0..sources.len())
-            .filter(|&at| sources[at].kind() == kind)
-            .collect();
-        for batch in asked.chunks(lines) {
-            let batch_sources: Vec<&Source> = batch.iter().map(|&at| sources[at]).collect();
-            let answer = writer.write(&prompt::first(translator, &batch_sources))?;
+    let mut from = 0;
+    for run in sources.chunk_by(|a, b| a.kind() == b.kind()) {
+        for batch in run.chunks(lines) {
+            let answer = writer.write(&prompt::first(translator, batch))?;
             let mut rejected = Vec::new();
-            for (&at, korean) in batch
-                .iter()
-                .zip(check::read(translator, &batch_sources, &answer))
+            for (at, korean) in check::read(translator, batch, &answer)
+                .into_iter()
+                .enumerate()
             {
                 match korean {
-                    Some(korean) => done(at, Some(korean)),
+                    Some(korean) => done(from + at, Some(korean)),
                     None => rejected.push(at),
                 }
             }
             for at in rejected {
-                let answer = writer.write(&prompt::retry(translator, sources[at]))?;
-                let korean = check::read(translator, &[sources[at]], &answer).pop();
-                done(at, korean.flatten());
+                let answer = writer.write(&prompt::retry(translator, batch[at]))?;
+                let korean = check::read(translator, &[batch[at]], &answer).pop();
+                done(from + at, korean.flatten());
             }
+            from += batch.len();
         }
     }
     Ok(())

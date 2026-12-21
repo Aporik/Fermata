@@ -15,9 +15,11 @@ pub(super) fn read(
     }
     let mut found: Vec<Vec<&str>> = vec![Vec::new(); sources.len()];
     let mut last = None;
-    // Some models reason in the answer itself.
-    let text = (answer.text.rsplit_once("</think>")).map_or(&*answer.text, |(_, text)| text);
-    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+    for line in said(&answer.text)
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+    {
         if let Some((number, korean)) = numbered(line) {
             last = (number.checked_sub(1)).filter(|&at| at < sources.len());
             if let Some(at) = last {
@@ -41,10 +43,23 @@ pub(super) fn read(
         .collect()
 }
 
-/// `3: text` as its number and text.
+/// The answer without the reasoning that some models behind an API write before it, which an
+/// output limit can leave open.
+pub(super) fn said(answer: &str) -> &str {
+    match answer.rsplit_once("</think>") {
+        Some((_, said)) => said,
+        None if answer.contains("<think>") => "",
+        None => answer,
+    }
+}
+
+/// `3: text` as its number and text. `3:00` and `1.5` open a text of their own.
 fn numbered(line: &str) -> Option<(usize, &str)> {
     let end = line.find(|c: char| !c.is_ascii_digit())?;
     let text = line[end..].strip_prefix([':', '.', ')', '：'])?;
+    if text.starts_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
     Some((line[..end].parse().ok()?, text.trim()))
 }
 
@@ -52,7 +67,7 @@ fn accept(source: &Source, answer: &str) -> Option<String> {
     let korean = answer.trim();
     let longest = 3 * source.text().chars().count() + 20;
     let broken = korean.contains(['\n', '\r'])
-        || korean.chars().any(is_kana)
+        || plain(korean).contains(is_kana)
         || !korean.chars().any(is_hangul)
         || korean.chars().count() > longest
         || !source.holds_each_token_once(korean);

@@ -97,6 +97,7 @@ fn laughter_is_written_without_the_translator() {
         ("薬草", "薬草", "가"),
         ("薬草w", "薬草", "가ㅋㅋ"),
         ("いいshow", "いいshow", "가"),
+        ("いいshow草", "いいshow", "가ㅋㅋ"),
         ("いいBGMwww", "いいBGM", "가ㅋㅋㅋ"),
     ] {
         let message = chat(line).unwrap();
@@ -282,6 +283,7 @@ fn broken_answers_are_asked_again_once_then_dropped() {
         "すごい 대단해",
         "great",
         "대단해\n정말",
+        "ｽｺﾞｲ 대단해",
         "",
         &"가".repeat(3 * 3 + 21),
     ] {
@@ -337,7 +339,7 @@ fn an_api_gets_numbered_lines_and_each_passes_alone() {
     let mut messages: Vec<Message> = (0..22)
         .map(|n| Message::chat(&[text(&format!("いいね{n}"))], &glossary).unwrap())
         .collect();
-    messages.insert(1, Message::talk("こんばんは。", &glossary).unwrap());
+    messages.insert(0, Message::talk("こんばんは。", &glossary).unwrap());
     let sources: Vec<&Source> = messages.iter().flat_map(Message::sources).collect();
     let mut first = "<think>1: 생각</think>\n좋아요:\n".to_owned();
     for number in 1..=20 {
@@ -352,13 +354,13 @@ fn an_api_gets_numbered_lines_and_each_passes_alone() {
     }
     first += "21: 없는 번호\n";
     let mut script = Script::new(&[
+        "1: 안녕하세요",
         &first,
         "1: 셋",
         "1: 넷",
         "다섯",
         "여섯",
         "1: 이십일\n2: 이십이",
-        "1: 안녕하세요",
     ]);
     let mut found = vec![None; sources.len()];
     translate(&mut script, Translator::Api, &sources, |at, korean| {
@@ -370,13 +372,13 @@ fn an_api_gets_numbered_lines_and_each_passes_alone() {
     let found: Vec<Option<&str>> = found.iter().map(Option::as_deref).collect();
     assert_eq!(
         found[..3],
-        [Some("좋아 1"), Some("안녕하세요"), Some("좋아 2")]
+        [Some("안녕하세요"), Some("좋아 1"), Some("좋아 2")]
     );
     assert_eq!(found[3..7], [Some("셋"), Some("넷"), None, None]);
     assert_eq!(found[21..], [Some("이십일"), Some("이십이")]);
-    assert!(script.prompts[0].contains("\n20: いいね19\n"));
-    assert!(!script.prompts[0].contains("21:") && !script.prompts[0].contains("こんばんは"));
-    assert!(script.prompts[1].ends_with("\n1: いいね2\n"));
+    assert!(script.prompts[1].contains("\n20: いいね19\n"));
+    assert!(!script.prompts[1].contains("21:") && !script.prompts[1].contains("こんばんは"));
+    assert!(script.prompts[2].ends_with("\n1: いいね2\n"));
 }
 
 #[test]
@@ -389,6 +391,19 @@ fn an_api_answer_cut_short_loses_only_its_last_line() {
     };
     let read = check::read(Translator::Api, &sources, &cut);
     assert_eq!(read, [Some("하나".to_owned()), None]);
+    let times = answer("1: 다음은\n3:00이야\n2. 1.5배");
+    let read = check::read(Translator::Api, &sources, &times);
+    assert_eq!(read, [None, Some("1.5배".to_owned())]);
+    assert_eq!(
+        check::read(Translator::Api, &sources[..1], &answer("1.5배 대단해")),
+        [None]
+    );
+    let reasoning = Answer {
+        text: "<think>\n1: 하나\n2: 둘".into(),
+        cut: true,
+    };
+    let read = check::read(Translator::Api, &sources, &reasoning);
+    assert_eq!(read, [None, None]);
 }
 
 #[test]
@@ -594,11 +609,23 @@ fn a_kanji_name_reads_as_the_channels_latin_word() {
 }
 
 #[test]
+fn an_api_lists_its_readings_once() {
+    let mut host = Host::new("Mizuno Ch.", &[cue(0.0, "水野です")]);
+    let mut script = Script::new(&["<think>Mizuna?</think>1. suino\n2. mizuno"]);
+    host.read(&mut script, Translator::Api).unwrap();
+    assert!(!host.pending());
+    assert_eq!(host.names()[0].hangul, "미즈노");
+}
+
+#[test]
 fn a_channel_without_the_reading_asks_nothing() {
     for (channel, words) in [
         ("水野ちゃんねる", "水野です"),
         ("ゲーム部屋", "ゲームです"),
         ("ゲーム部屋", "みずのです"),
+        ("ゲーム ライブ", "水野です"),
+        ("A I", "愛実です"),
+        ("ーーー", "ーーーです"),
         ("Mizuno", ""),
         ("Ai", "愛実です"),
     ] {
@@ -635,5 +662,6 @@ fn a_search_reads_three_words_and_keeps_its_place_after_an_error() {
     assert_eq!(search, before);
     search.read(&mut script, Translator::Small).unwrap();
     assert!(!search.pending());
+    assert_eq!(search.key(&model), key);
     assert_eq!(search.names().len(), 1);
 }

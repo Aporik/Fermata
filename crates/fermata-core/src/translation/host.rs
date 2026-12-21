@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::source::{is_kana, is_kanji, plain};
-use super::{Error, Key, Model, Translator, Writer, prompt};
+use super::{Error, Key, Model, Translator, Writer, check, prompt};
 use crate::transcripts::original::CaptionCue;
 
 /// The host introduces themselves in the first seconds of talk.
@@ -59,9 +59,12 @@ pub struct Host {
     names: Vec<Name>,
     /// What the channel's name can read as, in Hangul.
     readings: Vec<String>,
-    /// Introduced kanji words left to read, the next one last.
-    unread: Vec<String>,
-    /// The next word's next request.
+    /// How many of the names needed no reading.
+    known: usize,
+    /// Introduced kanji words to read, in order.
+    words: Vec<String>,
+    /// The word and the seed of the next request.
+    word: usize,
     seed: u32,
 }
 
@@ -84,6 +87,10 @@ impl Host {
             .collect();
         // A full name is two neighbours in either order.
         let full: Vec<String> = (words.windows(2))
+            .filter(|pair| {
+                pair.iter()
+                    .all(|word| held.contains(word) && word.len() > 1)
+            })
             .filter_map(|pair| Some([hangul(pair[0])?, hangul(pair[1])?]))
             .flat_map(|[a, b]| [format!("{a}{b}"), format!("{b}{a}")])
             .collect();
@@ -91,12 +98,14 @@ impl Host {
         let mut host = Self {
             names: Vec::new(),
             readings,
-            unread: Vec::new(),
+            known: 0,
+            words: Vec::new(),
+            word: 0,
             seed: 0,
         };
         for word in introduced(cues) {
             if word.contains(is_kanji) {
-                host.unread.push(word);
+                host.words.push(word);
                 continue;
             }
             let Some(reading) = hangul(&word) else {
@@ -111,36 +120,47 @@ impl Host {
             }
         }
         if host.readings.is_empty() {
-            host.unread.clear();
+            host.words.clear();
         }
-        host.unread.truncate(MOST_WORDS);
-        host.unread.reverse();
+        host.words.truncate(MOST_WORDS);
+        host.known = host.names.len();
         host
     }
 
     /// Whether [`Self::read`] still has something to ask.
     pub fn pending(&self) -> bool {
-        !self.unread.is_empty()
+        self.word < self.words.len()
     }
 
-    /// Names the result of the whole search, before its first [`Self::read`].
+    /// Names the result of the whole search, at any point of it.
     pub fn key(&self, model: &Model) -> Key {
-        Key::of(model, &("host", &self.names, &self.readings, &self.unread))
+        Key::of(
+            model,
+            &(
+                "host",
+                &self.names[..self.known],
+                &self.readings,
+                &self.words,
+            ),
+        )
     }
 
     /// Sends the next request. An error leaves the search where it was.
     pub fn read(&mut self, writer: &mut impl Writer, translator: Translator) -> Result<(), Error> {
-        let Some(word) = self.unread.last() else {
+        let Some(word) = self.words.get(self.word) else {
             return Ok(());
         };
         let answer = writer.write(&prompt::reading(translator, word, self.seed))?;
-        let found = (answer.text.lines().flat_map(candidates))
+        let listed = translator == Translator::Api;
+        let found = (check::said(&answer.text).lines())
+            .flat_map(|line| candidates(line, listed))
             .find_map(|reading| self.reads_as(&reading).cloned());
         self.seed += 1;
-        if found.is_some() || self.seed == prompt::readings(translator) {
-            self.seed = 0;
-            let written = self.unread.pop().unwrap_or_default();
+        if found.is_some() || self.seed >= prompt::readings(translator) {
+            let written = word.clone();
             (self.names).extend(found.map(|hangul| Name { written, hangul }));
+            self.word += 1;
+            self.seed = 0;
         }
         Ok(())
     }
@@ -158,11 +178,11 @@ impl Host {
 }
 
 /// Readings that a line of an answer can name, in Hangul: the whole line, its capitalized words
-/// and each two of them in a row.
-fn candidates(line: &str) -> Vec<String> {
+/// and each two of them in a row. A `listed` reading need not be capitalized.
+fn candidates(line: &str, listed: bool) -> Vec<String> {
     let names: Vec<Option<String>> = (line.split(|c: char| !c.is_alphabetic()))
         .filter(|word| !word.is_empty())
-        .map(|word| latin(word).filter(|_| word.starts_with(char::is_uppercase)))
+        .map(|word| latin(word).filter(|_| listed || word.starts_with(char::is_uppercase)))
         .collect();
     let full = (names.windows(2)).filter_map(|pair| Some(pair[0].clone()? + pair[1].as_ref()?));
     latin(line)
@@ -326,7 +346,7 @@ fn kana(word: &str) -> Option<String> {
         }
         rest = after;
     }
-    Some(hangul)
+    (!hangul.is_empty()).then_some(hangul)
 }
 
 /// Romaji of any common system, with the words of a full name run together.

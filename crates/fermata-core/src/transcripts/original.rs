@@ -302,7 +302,8 @@ impl Placing<'_> {
             return true;
         }
         if self.plays_own_file(clock, first.kind) {
-            return (cuts(self.clock(self.version(clock)))).any(|cut| gap.contains(&cut));
+            let both = before.start + TOUCH..after.end - TOUCH;
+            return cuts(self.clock(self.version(clock))).any(|cut| both.contains(&cut));
         }
         let both = first.start.seconds..second.end.seconds;
         !(self.stretches(clock, first.kind, both).iter())

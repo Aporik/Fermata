@@ -242,11 +242,13 @@ fn a_cut_parts_the_rows_beside_it() {
 #[test]
 fn a_cut_in_the_playing_file_parts_its_own_captions() {
     let (item, _, vod) = video();
-    let captions = |a: &Attachment| match a.file.as_str() {
+    let captions = |a: &Attachment, middle: u32| match a.file.as_str() {
         "original.vtt" => Some(
-            b"WEBVTT\n\n00:04.000 --> 00:05.000\none\n\n00:05.000 --> 00:06.000\ntwo\n\n\
-              00:06.000 --> 00:07.000\nthree\n"
-                .to_vec(),
+            format!(
+                "WEBVTT\n\n00:03.000 --> 00:04.000\none\n\n00:04.000 --> 00:0{middle}.000\ntwo\n\n\
+                 00:0{middle}.000 --> 00:07.000\nthree\n\n00:07.000 --> 00:08.000\nfour\n"
+            )
+            .into_bytes(),
         ),
         "info.json" => read(a),
         _ => None,
@@ -255,8 +257,13 @@ fn a_cut_in_the_playing_file_parts_its_own_captions() {
         (Bar::alone(vod, 15.0), Some(vod)),
         (Bar::online(Some(15.0)), None),
     ] {
-        let found = track(&item, &Transcript::default(), &bar, alone, captions);
-        assert_eq!(parted(&found), [(4.0, false), (5.0, true), (6.0, false)]);
+        let found = |middle| {
+            let read = |a: &Attachment| captions(a, middle);
+            track(&item, &Transcript::default(), &bar, alone, read).parted
+        };
+        assert_eq!(found(5), [false, false, true, false]);
+        // A cue over the cut shows whole, so neither neighbour joins it.
+        assert_eq!(found(6), [false, true, true, false]);
     }
 }
 

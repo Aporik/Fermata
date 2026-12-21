@@ -63,13 +63,14 @@ pub struct Glossary {
 
 impl Glossary {
     /// `names` are the host's, from [`super::host`], and `titles` those of the shown setlist.
-    pub fn new<'a>(names: Vec<Name>, titles: impl IntoIterator<Item = &'a str>) -> Self {
+    pub fn new<'a>(mut names: Vec<Name>, titles: impl IntoIterator<Item = &'a str>) -> Self {
         let mut titles: Vec<String> = (titles.into_iter())
             .map(|title| unmarked(&plain(title)))
             .filter(|title| title.chars().count() >= SHORTEST_TITLE)
             .collect();
         titles.sort_by(|a, b| (b.chars().count().cmp(&a.chars().count())).then(a.cmp(b)));
         titles.dedup();
+        names.sort_by(|a, b| a.written.cmp(&b.written));
         Self { names, titles }
     }
 }
@@ -240,7 +241,7 @@ enum Part {
 impl Message {
     /// A caption sentence, whose Korean is one run of text. `None` leaves it as it is.
     pub fn talk(text: &str, glossary: &Glossary) -> Option<Self> {
-        let (_, part) = piece_of(Kind::Talk, text, glossary)?;
+        let (_, part) = piece_of(Kind::Talk, text.trim(), glossary)?;
         Some(Self { parts: vec![part] })
     }
 
@@ -338,9 +339,9 @@ pub(super) fn laughter(text: &str) -> usize {
     if before.is_some_and(is_kanji) {
         laughs = laughs.strip_prefix('草').unwrap_or(laughs);
     }
-    let word = before.is_some_and(|c| c.is_ascii_alphabetic());
-    if word && laughs.starts_with(['w', 'W']) && laughs.len() < 3 {
-        return 0;
+    let after = laughs.trim_start_matches(['w', 'W']);
+    if before.is_some_and(|c| c.is_ascii_alphabetic()) && laughs.len() - after.len() < 3 {
+        laughs = after;
     }
     laughs.len()
 }
