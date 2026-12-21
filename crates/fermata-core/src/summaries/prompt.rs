@@ -14,10 +14,9 @@ use super::{Note, Reason};
 const RETRY: &str = "\n앞의 답은 규칙에 맞지 않았습니다. 같은 자료로 다시 답하세요.";
 
 /// One sentence without Japanese letters. The grammar leaves its ending open, because forcing it
-/// made the model run on. A period inside follows a Latin letter or digit, as in `Mrs. Green` or
-/// `3.5`. Without it the sentence ended there.
-const SENTENCE: &str =
-    r#"^'?[가-힣0-9A-Za-z]([^"\\.\x00-\x1Fぁ-ヿ一-鿿]|[0-9A-Za-z]\. ?[가-힣0-9A-Za-z]){1,140}\.$"#;
+/// made the model run on. Periods inside follow a Latin letter or digit, as in `Mrs. Green`,
+/// `T.M.R` or `3.5`. Without them the sentence ended there.
+const SENTENCE: &str = r#"^'?([가-힣0-9A-Za-z]|[0-9A-Za-z](\.[0-9A-Za-z])*\. ?[가-힣0-9A-Za-z])([^"\\.\x00-\x1Fぁ-ヿ一-鿿]|[0-9A-Za-z](\.[0-9A-Za-z])*\. ?[가-힣0-9A-Za-z]){1,140}\.$"#;
 const LABEL: &str = r#"^[가-힣0-9A-Za-z][^"\\\x00-\x1Fぁ-ヿ一-鿿]{1,15}$"#;
 
 /// What a retry says about one rejected part of a pass 1 reply.

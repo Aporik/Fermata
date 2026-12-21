@@ -45,8 +45,8 @@ type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug)]
 pub struct Complete {
     /// The input with each passage that one prompt could not hold split between rows. Each of
-    /// its passages is one segment, and the omitted ones stay original text, so save the record
-    /// against this snapshot.
+    /// its passages is one segment unless it is omitted, so save the record against this
+    /// snapshot.
     pub snapshot: Snapshot,
     pub content: Content,
 }
@@ -139,7 +139,7 @@ impl AddAssign for Rejections {
 pub enum Progress {
     /// Pass 1 writes this many segments.
     Planned(usize),
-    /// An invalid reply, counted before its retry or the failure.
+    /// An invalid reply, counted before its retry or what follows a second one.
     Rejected(Rejections),
     Segment {
         sentences: usize,
@@ -150,7 +150,7 @@ pub enum Progress {
         /// Sentences dropped for saying nothing about the broadcast.
         filler: usize,
     },
-    /// No sentence about this segment passed, so it stays original text.
+    /// Neither reply about this segment left enough, so it stays original text.
     Omitted,
     /// Pass 2 starts.
     Overview,
@@ -176,16 +176,13 @@ pub fn generate(
     progress(Progress::Planned(passages.len()));
     let most_omitted = (passages.len() / OMITTED_SHARE).max(1);
     let mut segments = Vec::with_capacity(passages.len());
-    let (mut told, mut omitted) = (Vec::with_capacity(passages.len()), Vec::new());
-    for passage in passages {
-        match talk::write(model, &context, &passage, segments.len() + 1, &mut progress) {
-            Ok(segment) => {
-                segments.push(segment);
-                told.push(passage);
-            }
+    let mut omitted = Vec::new();
+    for (i, passage) in passages.iter().enumerate() {
+        match talk::write(model, &context, passage, segments.len() + 1, &mut progress) {
+            Ok(segment) => segments.push(segment),
             Err(Error::Rejected) if omitted.len() < most_omitted => {
                 progress(Progress::Omitted);
-                omitted.push(passage);
+                omitted.push(i);
             }
             Err(error) => return Err(error),
         }
@@ -197,7 +194,7 @@ pub fn generate(
     let (overview, topics) = overview::write(model, &context, &segments, &mut progress)?;
     Ok(Complete {
         snapshot: Snapshot {
-            passages: told,
+            passages,
             omitted,
             ..snapshot.clone()
         },
@@ -253,19 +250,20 @@ fn fit(max: usize, mut fits: impl FnMut(usize) -> Result<bool>) -> Result<usize>
     Ok(low)
 }
 
-/// A rejected reply: what diagnostics count, what the retry names and what still passes.
-struct Rejected<T> {
+/// A checked reply: what diagnostics count, what the retry names and what passes, where that is
+/// enough to use. A reply without rejections always is.
+struct Checked<T> {
     counts: Rejections,
     notes: Vec<Note>,
-    rest: Option<Box<T>>,
+    valid: Option<T>,
 }
 
-impl<T> From<Rejections> for Rejected<T> {
+impl<T> From<Rejections> for Checked<T> {
     fn from(counts: Rejections) -> Self {
         Self {
             counts,
             notes: Vec::new(),
-            rest: None,
+            valid: None,
         }
     }
 }
@@ -280,7 +278,8 @@ enum Note {
 
 /// Asks once, and once more with the same data and numbering when the reply breaks a rule.
 /// `prompt` gives the retry what was wrong. When the retry breaks one too, what passes of it
-/// stands. Any other failure, including an output limit, ends the job.
+/// stands, else what passed of the first reply. Any other failure, including an output limit,
+/// ends the job.
 fn ask<T>(
     model: &mut impl Model,
     context: &Context,
@@ -288,29 +287,29 @@ fn ask<T>(
     schema: &Value,
     output_tokens: u32,
     progress: &mut impl FnMut(Progress),
-    validate: impl Fn(&Value) -> std::result::Result<T, Rejected<T>>,
+    validate: impl Fn(&Value) -> Checked<T>,
 ) -> Result<T> {
     let mut notes = None;
-    let mut rest = None;
+    let mut kept = None;
     for _ in 0..2 {
         let prompt = prompt(notes.as_deref());
         let reply = model.generate(&context.request(&prompt, schema, output_tokens));
-        let rejected = match reply {
-            Ok(value) => match validate(&value) {
-                Ok(valid) => return Ok(valid),
-                Err(rejected) => rejected,
-            },
-            Err(Error::Rejected) => Rejected::from(Rejections {
+        let checked = match reply {
+            Ok(value) => validate(&value),
+            Err(Error::Rejected) => Checked::from(Rejections {
                 unparsed: 1,
                 ..Rejections::default()
             }),
             Err(error) => return Err(error),
         };
-        progress(Progress::Rejected(rejected.counts));
-        notes = Some(rejected.notes);
-        rest = rejected.rest;
+        kept = checked.valid.or(kept);
+        if checked.counts.total() == 0 {
+            break;
+        }
+        progress(Progress::Rejected(checked.counts));
+        notes = Some(checked.notes);
     }
-    rest.map(|rest| *rest).ok_or(Error::Rejected)
+    kept.ok_or(Error::Rejected)
 }
 
 /// Serde also accepts a positional array for a struct. Require named fields.

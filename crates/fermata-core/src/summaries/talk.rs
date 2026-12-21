@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::broadcast::Context;
 use super::{
-    Note, Progress, Reason, Rejected, Rejections, Result, ask, discard, fit, fits, idle, label,
+    Checked, Note, Progress, Reason, Rejections, Result, ask, discard, fit, fits, idle, label,
     letters, mentions, named, prompt, vague,
 };
 use crate::archive::summary::{Passage, Segment, Sentence};
@@ -208,7 +208,7 @@ struct Proposed {
 
 type Written = (Vec<String>, Vec<Sentence>);
 
-fn validate(value: &Value, part: &Part) -> std::result::Result<Written, Rejected<Written>> {
+fn validate(value: &Value, part: &Part) -> Checked<Written> {
     let mut counts = Rejections::default();
     let Some(Reply {
         sentences,
@@ -216,11 +216,11 @@ fn validate(value: &Value, part: &Part) -> std::result::Result<Written, Rejected
     }) = named(value)
     else {
         counts.shape = 1;
-        return Err(counts.into());
+        return counts.into();
     };
     if sentences.len() > part.quota() || keywords.len() > MAX_KEYWORDS {
         counts.excess = sentences.len() + keywords.len();
-        return Err(counts.into());
+        return counts.into();
     }
     if sentences.is_empty() || keywords.is_empty() {
         counts.shape = 1;
@@ -249,15 +249,12 @@ fn validate(value: &Value, part: &Part) -> std::result::Result<Written, Rejected
             Err(reason) => reject(Note::Sentence(i + 1, reason)),
         }
     }
-    if counts.total() == 0 {
-        return Ok((words, valid));
-    }
     let enough = !words.is_empty() && !valid.is_empty();
-    Err(Rejected {
+    Checked {
         counts,
         notes,
-        rest: enough.then(|| Box::new((words, valid))),
-    })
+        valid: enough.then_some((words, valid)),
+    }
 }
 
 /// Copies the cited rows from the snapshot. Only the line numbers come from the model.

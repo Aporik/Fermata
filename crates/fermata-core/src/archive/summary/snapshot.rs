@@ -29,8 +29,8 @@ pub struct Snapshot {
     pub input: VersionId,
     pub source: Source,
     pub passages: Vec<Passage>,
-    /// Passages the model could not summarize, by time. Their rows stay original text.
-    pub omitted: Vec<Passage>,
+    /// Passages the model could not summarize, by index. Their rows stay original text.
+    pub omitted: Vec<usize>,
     pub songs: Vec<Range<f64>>,
     pub skipped: Vec<TranscriptSpan>,
 }
@@ -68,8 +68,8 @@ impl Passage {
 }
 
 /// Whether `parts` split each of `whole` between rows, in order, and nothing else.
-fn refines<'a>(parts: impl IntoIterator<Item = &'a Passage>, whole: &[Passage]) -> bool {
-    let mut parts = parts.into_iter();
+fn refines(parts: &[Passage], whole: &[Passage]) -> bool {
+    let mut parts = parts.iter();
     whole.iter().all(|passage| {
         let mut rows = passage.rows.as_slice();
         while !rows.is_empty() {
@@ -88,11 +88,12 @@ fn refines<'a>(parts: impl IntoIterator<Item = &'a Passage>, whole: &[Passage]) 
 
 impl Snapshot {
     /// `frozen` may split a passage between rows when one prompt cannot hold it. Each of its
-    /// passages is one segment of the record, and it accounts for the omitted ones.
+    /// passages is one segment of the record, unless it is omitted.
     pub(super) fn matches(&self, record: &Summary, frozen: &Self) -> bool {
-        let mut read: Vec<_> = frozen.passages.iter().chain(&frozen.omitted).collect();
-        let start = |passage: &Passage| passage.bounds().map_or(0.0, |(start, _)| start);
-        read.sort_by(|a, b| start(a).total_cmp(&start(b)));
+        let told: Vec<_> = (frozen.passages.iter().enumerate())
+            .filter(|(i, _)| !frozen.omitted.contains(i))
+            .map(|(_, passage)| passage)
+            .collect();
         self.item == frozen.item
             && self.input == frozen.input
             && self.input == record.input
@@ -100,9 +101,9 @@ impl Snapshot {
             && self.source.same_content(&record.source)
             && self.songs == frozen.songs
             && self.skipped == frozen.skipped
-            && refines(read, &self.passages)
-            && frozen.passages.len() == record.segments.len()
-            && frozen.passages.iter().zip(&record.segments).all(|(p, s)| {
+            && refines(&frozen.passages, &self.passages)
+            && told.len() == record.segments.len()
+            && told.iter().zip(&record.segments).all(|(p, s)| {
                 p.bounds() == Some((s.start, s.end))
                     && s.sentences.iter().all(|sentence| {
                         let e = &sentence.evidence;

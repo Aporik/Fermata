@@ -9,8 +9,8 @@ use serde_json::Value;
 
 use super::broadcast::Context;
 use super::{
-    Progress, Rejected, Rejections, Result, ask, discard, fit, fits, idle, letters, mentions,
-    named, prompt, sentence, vague,
+    Checked, Progress, Rejections, Result, ask, discard, fit, fits, idle, letters, mentions, named,
+    prompt, sentence, vague,
 };
 use crate::archive::summary::{Segment, Topic};
 use crate::language::{Error, Model};
@@ -210,39 +210,33 @@ fn sentences(proposed: &[Value], rejected: &mut Rejections) -> Vec<String> {
     sentences
 }
 
-fn validate_combined(value: &Value) -> std::result::Result<Vec<String>, Rejected<Vec<String>>> {
+fn validate_combined(value: &Value) -> Checked<Vec<String>> {
     let mut rejected = Rejections::default();
     let Some(Combined { overview }) = named(value) else {
         rejected.shape = 1;
-        return Err(rejected.into());
+        return rejected.into();
     };
     if overview.len() > *OVERVIEW.end() {
         rejected.excess = overview.len();
-        return Err(rejected.into());
+        return rejected.into();
     }
     let sentences = sentences(&overview, &mut rejected);
-    if rejected.total() > 0 {
-        return Err(Rejected {
-            rest: (sentences.len() >= *OVERVIEW.start()).then(|| Box::new(sentences)),
-            ..rejected.into()
-        });
+    Checked {
+        valid: (sentences.len() >= *OVERVIEW.start()).then_some(sentences),
+        ..rejected.into()
     }
-    Ok(sentences)
 }
 
 /// Repairs follow. Fermata puts each topic's links in timeline order, which is their ID order.
-fn validate(
-    value: &Value,
-    ids: &BTreeSet<usize>,
-) -> std::result::Result<Written, Rejected<Written>> {
+fn validate(value: &Value, ids: &BTreeSet<usize>) -> Checked<Written> {
     let mut rejected = Rejections::default();
     let Some(Reply { overview, topics }) = named(value) else {
         rejected.shape = 1;
-        return Err(rejected.into());
+        return rejected.into();
     };
     if overview.len() > *OVERVIEW.end() || topics.len() > most_topics(ids.len()) {
         rejected.excess = overview.len() + topics.len();
-        return Err(rejected.into());
+        return rejected.into();
     }
     if topics.is_empty() {
         rejected.shape += 1;
@@ -271,12 +265,9 @@ fn validate(
             segments: linked.into_iter().collect(),
         });
     }
-    if rejected.total() > 0 {
-        let enough = overview.len() >= *OVERVIEW.start() && !valid.is_empty();
-        return Err(Rejected {
-            rest: enough.then(|| Box::new((overview, valid))),
-            ..rejected.into()
-        });
+    let enough = overview.len() >= *OVERVIEW.start() && !valid.is_empty();
+    Checked {
+        valid: enough.then_some((overview, valid)),
+        ..rejected.into()
     }
-    Ok((overview, valid))
 }
