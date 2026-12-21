@@ -113,6 +113,11 @@
   &.screen {
     position: relative;
   }
+
+  /* In place of a video that failed. */
+  .screen > & {
+    position: absolute;
+  }
 }
 
 .controls {
