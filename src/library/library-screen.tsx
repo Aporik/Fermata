@@ -1,17 +1,7 @@
 import { ChannelAvatar } from "../channels/channel-avatar";
 import { Tabs, TabsPanel } from "@ui-sdk/solid/tabs";
 import { toast } from "@ui-sdk/solid/toast";
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  Errored,
-  For,
-  Loading,
-  onSettled,
-  Show,
-  useContext,
-} from "solid-js";
+import { createMemo, Errored, For, Loading, Show, useContext } from "solid-js";
 import type {
   LibraryFilter,
   LibraryItem,
@@ -32,7 +22,6 @@ import { follow, playHref } from "../player/playlist/playlist";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
-import { SearchField } from "../ui/components/field";
 import { PageTitle } from "../ui/components/heading";
 import { Icon } from "../ui/components/icon";
 import { LineTabs } from "../ui/components/line-tabs";
@@ -46,20 +35,15 @@ import { ResultRow, ResultRowsSkeleton } from "../ui/layout/result-row";
 import { PublishedDate, SavedMark } from "../videos/published-date";
 import { libraryVideo, Videos, videoStatus, watchedPart } from "../videos/video-actions";
 import { VideoMenuItems } from "../videos/video-menu";
+import { searchTabs, type Search } from "./search";
 import type { LibrarySource } from "./source";
 import styles from "./library-screen.module.css";
-
-type SearchTab = "items" | "posts" | "playlists" | "songs" | "transcripts";
-const searchTabs: SearchTab[] = ["items", "posts", "playlists", "songs", "transcripts"];
 
 const filters: { value: LibraryFilter; label: string }[] = [
   { value: "all", label: "전체" },
   { value: "saved", label: "보존됨" },
   { value: "metadataOnly", label: "메타데이터만" },
 ];
-/** Typing waits this long before it searches. Enter searches at once. */
-const pause = 150;
-
 function formatDay(iso: string) {
   const date = new Date(iso);
   return `${date.getFullYear()}. ${date.getMonth() + 1}. ${date.getDate()}.`;
@@ -72,52 +56,22 @@ function pollShare(percentage: string | null) {
 
 export function LibraryScreen(props: {
   source: LibrarySource;
-  /** Searches song lines for this text, as a setlist asks. */
-  songs?: string;
+  search: Search;
+  onChange: (change: Partial<Search>) => void;
 }) {
-  const [draft, setDraft] = createSignal("");
-  const [text, setText] = createSignal("");
-  const [tab, setTab] = createSignal<SearchTab>("items");
-  const [filter, setFilter] = createSignal<LibraryFilter>("all");
-  const [tag, setTag] = createSignal<string>();
+  const text = createMemo(() => props.search.query);
+  const filter = createMemo(() => props.search.filter);
+  const tag = createMemo(() => props.search.tag);
   const results = createMemo(() =>
     props.source.search({ text: text(), filter: filter(), tag: tag() ?? null }),
   );
   const tags = createMemo(() => props.source.tags());
   const songs = createMemo(() => props.source.songs(text()));
   const transcripts = createMemo(() => props.source.transcripts(text()));
-  createEffect(
-    () => props.songs,
-    (asked) => {
-      if (asked === undefined) return;
-      setDraft(asked);
-      setText(asked.trim());
-      setTab("songs");
-    },
-  );
-  let timer: number | undefined;
-  function search(value: string, delay: number) {
-    window.clearTimeout(timer);
-    timer = window.setTimeout(() => setText(value.trim()), delay);
-  }
-  onSettled(() => () => window.clearTimeout(timer));
   return (
     <Panel>
       <Page>
-        <PageTitle>검색</PageTitle>
-        <div class={styles.bar}>
-          <div class={styles.field}>
-            <SearchField
-              label="영상, 게시글, 재생목록, 노래, 스크립트 찾기"
-              value={draft()}
-              onInput={(value) => {
-                setDraft(value);
-                search(value, pause);
-              }}
-              onSubmit={() => search(draft(), 0)}
-            />
-          </div>
-        </div>
+        <PageTitle>{text() ? `“${text()}” 검색 결과` : "검색"}</PageTitle>
         <Errored
           fallback={(error, retry) => (
             <Alert
@@ -140,14 +94,9 @@ export function LibraryScreen(props: {
               results={results()}
               songs={songs()}
               transcripts={transcripts()}
-              tab={tab()}
-              onTabChange={setTab}
-              filter={filter()}
-              onFilterChange={setFilter}
+              search={props.search}
+              onChange={props.onChange}
               tags={tags()}
-              tag={tag()}
-              onTagChange={setTag}
-              query={text()}
               thumbnailUrl={(item) => props.source.thumbnailUrl(item)}
             />
           </Loading>
@@ -161,25 +110,21 @@ function SearchResults(props: {
   results: LibraryResults;
   songs: SongResults;
   transcripts: TranscriptResults;
-  tab: SearchTab;
-  onTabChange: (tab: SearchTab) => void;
-  filter: LibraryFilter;
-  onFilterChange: (filter: LibraryFilter) => void;
+  search: Search;
+  onChange: (change: Partial<Search>) => void;
   /** The person's own, on any item. */
   tags: string[];
-  tag: string | undefined;
-  onTagChange: (tag: string | undefined) => void;
-  query: string;
   thumbnailUrl: (item: LibraryItem) => string | undefined;
 }) {
-  const searched = () => props.query !== "";
-  const itemTotal = () => props.results.counts[props.filter];
+  const query = () => props.search.query;
+  const searched = () => query() !== "";
+  const itemTotal = () => props.results.counts[props.search.filter];
   return (
     <Tabs
-      value={props.tab}
+      value={props.search.tab}
       onValueChange={(next) => {
         const found = searchTabs.find((value) => value === next);
-        if (found) props.onTabChange(found);
+        if (found) props.onChange({ tab: found });
       }}
     >
       <div class={styles.tabs}>
@@ -198,26 +143,23 @@ function SearchResults(props: {
         <div class={styles.filters}>
           <Segmented
             label="보존 상태"
-            value={props.filter}
+            value={props.search.filter}
             options={filters}
-            onChange={props.onFilterChange}
+            onChange={(filter) => props.onChange({ filter })}
           />
           <TagMenu
             tags={[...builtInTags, ...props.tags]}
-            tag={props.tag}
-            onChange={props.onTagChange}
+            tag={props.search.tag}
+            onChange={(tag) => props.onChange({ tag })}
           />
         </div>
         <ItemResults
           results={props.results}
-          filter={props.filter}
-          tag={props.tag}
-          query={props.query}
+          filter={props.search.filter}
+          tag={props.search.tag}
+          query={query()}
           searched={searched()}
-          onShowAll={() => {
-            props.onFilterChange("all");
-            props.onTagChange(undefined);
-          }}
+          onShowAll={() => props.onChange({ filter: "all", tag: undefined })}
           thumbnailUrl={props.thumbnailUrl}
         />
       </TabsPanel>
@@ -225,7 +167,7 @@ function SearchResults(props: {
         <PostResults
           posts={props.results.posts}
           total={props.results.postCount}
-          query={props.query}
+          query={query()}
           searched={searched()}
         />
       </TabsPanel>
@@ -233,14 +175,14 @@ function SearchResults(props: {
         <PlaylistResults
           playlists={props.results.playlists}
           total={props.results.playlistCount}
-          query={props.query}
+          query={query()}
           searched={searched()}
         />
       </TabsPanel>
       <TabsPanel value="songs">
         <SongResultList
           songs={props.songs}
-          query={props.query}
+          query={query()}
           searched={searched()}
           thumbnailUrl={props.thumbnailUrl}
         />

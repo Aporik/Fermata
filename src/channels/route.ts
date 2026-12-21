@@ -1,4 +1,5 @@
 import type { ChannelId, CollectionId, ItemId, PlaylistId, VersionId } from "../desktop/bindings";
+import { searchFromHash, type Search } from "../library/search";
 
 export const channelTabs = [
   { value: "videos", label: "동영상" },
@@ -16,11 +17,11 @@ export function channelHref(id: ChannelId, tab: ChannelTab): string {
 
 /** The screen the window shows, from the address. */
 export type Route =
+  | { kind: "home" }
   | { kind: "channels" }
   | { kind: "channel"; id: ChannelId; tab: ChannelTab }
-  | { kind: "feed" }
   | { kind: "import" }
-  | { kind: "library"; songs?: string }
+  | { kind: "search"; search: Search }
   | { kind: "song"; key: string }
   | { kind: "insights" }
   | { kind: "records" }
@@ -29,7 +30,6 @@ export type Route =
   | { kind: "playlist"; id: PlaylistId }
   | { kind: "downloads" }
   | { kind: "settings" }
-  | { kind: "account" }
   | {
       kind: "play";
       item: ItemId;
@@ -47,13 +47,12 @@ export type Route =
   | { kind: "listen" }
   | { kind: "multiview" };
 
-/** Reads the address `hash`. Without one it opens `initial`. */
+/** Reads the address `hash`. Without one it opens `initial`, and anything unknown leads home. */
 export function routeFromHash(hash: string, initial?: ChannelId): Route {
-  if (hash === "#feed") return { kind: "feed" };
+  if (hash === "#channels") return { kind: "channels" };
   if (hash === "#import") return { kind: "import" };
-  if (hash === "#library") return { kind: "library" };
-  const songs = hash.match(/^#library\/songs\/(.*)$/)?.[1];
-  if (songs !== undefined) return { kind: "library", songs: decodeURIComponent(songs) };
+  const search = searchFromHash(hash);
+  if (search) return { kind: "search", search };
   const song = hash.match(/^#songs\/(.+)$/)?.[1];
   if (song !== undefined) return { kind: "song", key: decodeURIComponent(song) };
   if (hash === "#insights") return { kind: "insights" };
@@ -65,7 +64,6 @@ export function routeFromHash(hash: string, initial?: ChannelId): Route {
   if (playlist) return { kind: "playlist", id: playlist };
   if (hash === "#downloads") return { kind: "downloads" };
   if (hash === "#settings") return { kind: "settings" };
-  if (hash === "#account") return { kind: "account" };
   if (hash === "#multiview") return { kind: "multiview" };
   if (hash === "#listen") return { kind: "listen" };
   const play = hash.match(
@@ -88,5 +86,5 @@ export function routeFromHash(hash: string, initial?: ChannelId): Route {
   if (!hash && initial) return { kind: "channel", id: initial, tab: "videos" };
   const channel = hash.match(/^#channel\/([\w-]+)(?:\/(\w+))?$/);
   const tab = channelTabs.find(({ value }) => value === (channel?.[2] ?? "videos"))?.value;
-  return channel?.[1] && tab ? { kind: "channel", id: channel[1], tab } : { kind: "channels" };
+  return channel?.[1] && tab ? { kind: "channel", id: channel[1], tab } : { kind: "home" };
 }

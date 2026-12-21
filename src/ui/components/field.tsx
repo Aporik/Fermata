@@ -44,6 +44,8 @@ export function SearchField(props: {
   ref?: (input: HTMLInputElement) => void;
   onInput: (value: string) => void;
   onSubmit?: () => void;
+  /** Runs instead of emptying the field. */
+  onEscape?: () => void;
 }) {
   return (
     <InputGroup class={styles.search} role={props.icon ? undefined : "search"}>
@@ -57,7 +59,12 @@ export function SearchField(props: {
         onValueChange={(value) => props.onInput(value)}
         onKeyDown={(event: KeyboardEvent) => {
           // An input method also ends its composition with Enter.
-          if (event.key === "Enter" && !event.isComposing) props.onSubmit?.();
+          if (event.isComposing) return;
+          if (event.key === "Enter") props.onSubmit?.();
+          if (event.key === "Escape" && props.onEscape) {
+            event.preventDefault();
+            props.onEscape();
+          }
         }}
       />
       <InputClear class={styles.clear} aria-label={`${props.label} 지우기`}>

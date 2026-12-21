@@ -21,8 +21,10 @@ const Compact = createContext<() => boolean>(() => false);
 export function Shell(props: {
   homeHref: string;
   search: JSX.Element;
-  sidebar: JSX.Element;
-  /** Stays at the bottom of the sidebar. */
+  /** The pages at the top of the sidebar. */
+  pages: JSX.Element;
+  /** Scrolls between the pages and the footer. */
+  lists: JSX.Element;
   sidebarFooter: JSX.Element;
   /** Collapses the sidebar at any window width. */
   compact: boolean;
@@ -69,7 +71,8 @@ export function Shell(props: {
       </header>
       <Compact value={compact}>
         <nav class={styles.sidebar} aria-label="주 메뉴">
-          {props.sidebar}
+          {props.pages}
+          <div class={styles.lists}>{props.lists}</div>
           <div class={styles.footer}>{props.sidebarFooter}</div>
         </nav>
       </Compact>
@@ -101,6 +104,16 @@ export function NavSection(props: {
         )}
       </Show>
     </div>
+  );
+}
+
+/** Something to act on, in full while there is room. A collapsed sidebar keeps its action. */
+export function NavNotice(props: { label: string; onAct: () => void; children: JSX.Element }) {
+  const compact = useContext(Compact);
+  return (
+    <Show when={compact()} fallback={props.children}>
+      <NavItem label={props.label} icon="warning" onClick={() => props.onAct()} />
+    </Show>
   );
 }
 

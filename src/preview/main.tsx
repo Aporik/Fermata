@@ -126,7 +126,7 @@ mount(() => {
         ? "playlists"
         : variant?.startsWith("playlist")
           ? `playlist/${variant === "playlist-missing" ? "missing" : "pl-winter"}`
-          : "library";
+          : "search";
     return (
       <>
         <ChannelsApp
