@@ -4,6 +4,7 @@ import type { ChannelId, ChannelLookupDto } from "../desktop/bindings";
 import { Alert } from "../ui/components/alert";
 import { Avatar } from "../ui/components/avatar";
 import { Button } from "../ui/components/button";
+import { ErrorText } from "../ui/components/error-text";
 import { Field } from "../ui/components/field";
 import type { ChannelsSource } from "./source";
 import styles from "./youtube-lookup.module.css";
@@ -85,7 +86,7 @@ export function YoutubeLookup(props: {
       <Show when={problem()}>
         {(message) => (
           <Alert tone="danger" title="채널을 찾지 못했어요">
-            {message()}
+            <ErrorText error={message()} />
           </Alert>
         )}
       </Show>

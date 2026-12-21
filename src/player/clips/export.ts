@@ -1,6 +1,7 @@
 import { toast } from "@ui-sdk/solid/toast";
 import type { ExportMode, ExportTarget, Exported, ItemId } from "../../desktop/bindings";
 import type { PlayerSource } from "../source";
+import { toastError } from "../../ui/components/error-text";
 
 /** Where the last export went. The next one starts there until Fermata quits. */
 let lastFolder: string | null = null;
@@ -39,7 +40,7 @@ export async function exportTo(options: {
     tell(result);
   } catch (error) {
     if (toastId !== undefined) toast.dismiss(toastId);
-    toast.error("내보내지 못했어요.", { description: String(error) });
+    toastError("내보내지 못했어요.", error);
   }
 }
 
@@ -62,7 +63,7 @@ function tell(result: Exported) {
       toast.error("내보낼 장면이 없어요.");
       break;
     case "failed":
-      toast.error("내보내지 못했어요.", { description: result.detail });
+      toastError("내보내지 못했어요.", result.detail);
       break;
     default: {
       const _exhaustive: never = result;

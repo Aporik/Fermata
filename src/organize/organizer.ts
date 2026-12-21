@@ -12,6 +12,7 @@ import { confirm } from "../ui/components/dialog";
 import { fold } from "./fold";
 import { arranged, excluding, including, restoring, type Sort } from "./order";
 import type { OrganizeSource } from "./source";
+import { toastError } from "../ui/components/error-text";
 
 /** The person's own lists, shared by every screen that shows an item. */
 export type Organizer = ReturnType<typeof createOrganizer>;
@@ -28,7 +29,7 @@ export const Organize = createContext<Organizer>();
 export const useOrganizer = () => useContext(Organize);
 
 export function fail(error: unknown, title = "저장하지 못했어요.") {
-  toast.error(title, { description: String(error) });
+  toastError(title, error);
 }
 
 export function createOrganizer(options: { source: () => OrganizeSource }) {

@@ -7,6 +7,7 @@ import { itemKinds, type ItemKind, type PlansSource } from "../downloads/plans";
 import { Alert } from "../ui/components/alert";
 import { Avatar } from "../ui/components/avatar";
 import { Button } from "../ui/components/button";
+import { ErrorText } from "../ui/components/error-text";
 import { Field } from "../ui/components/field";
 import { Progress } from "../ui/components/progress";
 import { Segmented } from "../ui/components/segmented";
@@ -156,7 +157,7 @@ export function FindChannel(props: {
       <Show when={props.setup.problem()}>
         {(message) => (
           <Alert tone="danger" title="채널을 등록하지 못했어요">
-            {message()}
+            <ErrorText error={message()} />
           </Alert>
         )}
       </Show>
@@ -246,7 +247,7 @@ export function ChooseCollecting(props: {
                   </Button>
                 }
               >
-                {message()}
+                <ErrorText error={message()} />
               </Alert>
             )}
           </Show>
@@ -271,7 +272,7 @@ export function ChooseCollecting(props: {
       <Show when={props.setup.problem()}>
         {(message) => (
           <Alert tone="danger" title="저장하지 못했어요">
-            {message()}
+            <ErrorText error={message()} />
           </Alert>
         )}
       </Show>

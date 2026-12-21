@@ -13,6 +13,7 @@ import type { AccountDto, AccountSourceDto, AccountStatusDto } from "../desktop/
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import { confirm } from "../ui/components/dialog";
+import { ErrorText } from "../ui/components/error-text";
 import { SectionHead } from "../ui/components/heading";
 import { Select } from "../ui/components/select";
 import { type Status, StatusChip } from "../ui/components/status";
@@ -160,7 +161,7 @@ export function AccountControls(props: { state: ReturnType<typeof createAccount>
               title="요청을 처리하지 못했어요"
               action={<Button onClick={() => props.state.dismiss()}>닫기</Button>}
             >
-              {message()}
+              <ErrorText error={message()} />
             </Alert>
           </div>
         )}
@@ -172,7 +173,7 @@ export function AccountControls(props: { state: ReturnType<typeof createAccount>
             title="계정 상태를 불러오지 못했어요"
             action={<Button onClick={retry}>다시 시도</Button>}
           >
-            {String(error())}
+            <ErrorText error={error()} />
           </Alert>
         )}
       >
@@ -221,7 +222,7 @@ export function AccountControls(props: { state: ReturnType<typeof createAccount>
                             title="채널 목록을 불러오지 못했어요"
                             action={<Button onClick={retry}>다시 시도</Button>}
                           >
-                            {String(error())}
+                            <ErrorText error={error()} />
                           </Alert>
                         )}
                       >

@@ -12,6 +12,7 @@ The look and the layouts come from OshiArchive. [Tokens](../src/ui/tokens.css) a
 ## Saying less
 
 - Show that an action is unavailable by disabling it, not by explaining it. Put what an icon does in its tooltip.
+- An error says in one Korean sentence what happened and what the person can do, never the raw text. Use `ErrorText` or `toastError`, which keep the raw text for copying, and add a row to `src/ui/error-text.ts` for a new cause.
 - An empty state has an icon, a title, and one sentence. Add a button only when there is one obvious next step that is not already underway.
 - While a first load runs, show skeletons in the places the items will take, never an empty state. A refresh shows progress on its own button only.
 

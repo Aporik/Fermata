@@ -11,6 +11,7 @@ import {
   Switch,
 } from "solid-js";
 import { Button, IconButton } from "../../ui/components/button";
+import { ErrorText } from "../../ui/components/error-text";
 import { Icon } from "../../ui/components/icon";
 import { Slider } from "../../ui/components/slider";
 import { formatClock } from "../../ui/format";
@@ -77,7 +78,13 @@ export function Cell(props: {
           <Show
             when={playable().seekable}
             fallback={
-              <Notice text={problem() ?? "앱에서 정확히 이동할 수 없는 파일이에요."}>
+              <Notice
+                text={
+                  <Show when={problem()} fallback="앱에서 정확히 이동할 수 없는 파일이에요.">
+                    {(message) => <ErrorText error={message()} />}
+                  </Show>
+                }
+              >
                 <Button
                   size="sm"
                   icon="play"
@@ -143,7 +150,7 @@ export function Cell(props: {
         </>
       }
     >
-      <Errored fallback={(error) => <Notice text={String(error())} />}>
+      <Errored fallback={(error) => <Notice text={<ErrorText error={error()} />} />}>
         <Loading fallback={<div class={styles.screen} />}>
           <Show when={props.entry.online} fallback={<Saved />}>
             {(video) =>
@@ -185,7 +192,7 @@ export function Cell(props: {
   );
 }
 
-function Notice(props: { text: string; children?: JSX.Element }) {
+function Notice(props: { text: JSX.Element; children?: JSX.Element }) {
   return (
     <div class={[styles.screen, styles.notice]} role="status">
       <Icon name="warning" size={20} />

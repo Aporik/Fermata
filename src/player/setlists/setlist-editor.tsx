@@ -1,7 +1,7 @@
-import { toast } from "@ui-sdk/solid/toast";
 import { createMemo, createSignal, flush, For, onSettled, Show } from "solid-js";
 import { Button, IconButton } from "../../ui/components/button";
 import { Combobox } from "../../ui/components/combobox";
+import { toastError } from "../../ui/components/error-text";
 import { Field, SearchField } from "../../ui/components/field";
 import { Icon } from "../../ui/components/icon";
 import { Popover } from "../../ui/components/popover";
@@ -272,7 +272,7 @@ async function createSong(setlists: Setlists, title: string, artist: string) {
   try {
     return await setlists.source.createSong(title, artist);
   } catch (error) {
-    toast.error("곡을 추가하지 못했어요.", { description: String(error) });
+    toastError("곡을 추가하지 못했어요.", error);
     return undefined;
   }
 }

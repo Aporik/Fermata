@@ -17,6 +17,7 @@ import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import { confirm } from "../ui/components/dialog";
 import { Empty } from "../ui/components/empty";
+import { ErrorText } from "../ui/components/error-text";
 import { PageTitle } from "../ui/components/heading";
 import { LineTabs } from "../ui/components/line-tabs";
 import { MenuItem, MenuSeparator, MenuSub } from "../ui/components/menu";
@@ -75,7 +76,7 @@ export function RecordsScreen(props: Sources) {
               title="내 기록을 불러오지 못했어요"
               action={<Button onClick={retry}>다시 시도</Button>}
             >
-              {String(error())}
+              <ErrorText error={error()} />
             </Alert>
           )}
         >

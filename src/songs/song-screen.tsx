@@ -12,6 +12,7 @@ import { rowKey, trackKey, tracksOf } from "../player/tracks";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
+import { ErrorText, toastError } from "../ui/components/error-text";
 import { Icon } from "../ui/components/icon";
 import { MenuItem, MenuSeparator } from "../ui/components/menu";
 import { formatClock } from "../ui/format";
@@ -41,7 +42,7 @@ export function SongScreen(props: {
               title="노래를 불러오지 못했어요"
               action={<Button onClick={retry}>다시 시도</Button>}
             >
-              {String(error())}
+              <ErrorText error={error()} />
             </Alert>
           </Page>
         )}
@@ -94,10 +95,13 @@ function Song(props: { page: SongPage; library: LibrarySource; player: PlayerSou
       const key = rowKey(performance.key);
       const track = tracksOf(view.tracks).find((candidate) => trackKey(candidate) === key);
       const row = view.rows.find((candidate) => rowKey(candidate.key) === key);
-      if (!track || !row) throw new Error("이 공연을 영상에서 찾지 못했어요.");
+      if (!track || !row) {
+        toast.error("이 공연을 영상에서 찾지 못했어요.");
+        return;
+      }
       setExtracting({ item, video: playable.video, song: { row, track } });
     } catch (error) {
-      toast.error("추출을 준비하지 못했어요.", { description: String(error) });
+      toastError("추출을 준비하지 못했어요.", error);
     }
   }
 

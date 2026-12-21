@@ -15,6 +15,7 @@ import type { LibrarySource } from "../../library/source";
 import { Button } from "../../ui/components/button";
 import { Dialog } from "../../ui/components/dialog";
 import { Empty } from "../../ui/components/empty";
+import { ErrorText } from "../../ui/components/error-text";
 import { SearchField } from "../../ui/components/field";
 import { Popover } from "../../ui/components/popover";
 import { Thumbnail } from "../../ui/components/thumbnail";
@@ -210,7 +211,13 @@ function AddItems(props: { library: LibrarySource }) {
           onSubmit={() => search(draft(), 0)}
         />
       </div>
-      <Errored fallback={(error) => <p class={styles.none}>{String(error())}</p>}>
+      <Errored
+        fallback={(error) => (
+          <p class={styles.none}>
+            <ErrorText error={error()} />
+          </p>
+        )}
+      >
         <Loading fallback={<FoundSkeleton />}>
           <Show
             when={linkedVideo(text())}

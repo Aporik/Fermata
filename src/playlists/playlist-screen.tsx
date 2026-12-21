@@ -17,6 +17,7 @@ import { follow, playHref, type Play } from "../player/playlist/playlist";
 import { Alert } from "../ui/components/alert";
 import { Button, IconButton } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
+import { ErrorText } from "../ui/components/error-text";
 import { SectionHead } from "../ui/components/heading";
 import { Icon } from "../ui/components/icon";
 import { Menu, MenuItem, MenuSeparator } from "../ui/components/menu";
@@ -54,7 +55,7 @@ export function PlaylistScreen(props: { library: LibrarySource; id: PlaylistId }
               title="재생목록을 불러오지 못했어요"
               action={<Button onClick={retry}>다시 시도</Button>}
             >
-              {String(error())}
+              <ErrorText error={error()} />
             </Alert>
           </Page>
         )}

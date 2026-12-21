@@ -16,6 +16,7 @@ import {
 import type { EntryId, ImportLibrary, ImportPlan, ImportStatus, Target } from "../desktop/bindings";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
+import { ErrorText } from "../ui/components/error-text";
 import { Kbd } from "../ui/components/kbd";
 import { Popover } from "../ui/components/popover";
 import { SectionHead } from "../ui/components/heading";
@@ -57,7 +58,7 @@ export function ImportScreen(props: ImportProps) {
                 </Button>
               }
             >
-              {String(error())}
+              <ErrorText error={error()} />
             </Alert>
           )}
         >
@@ -242,7 +243,7 @@ function Importer(props: ImportProps) {
       <Show when={problem()}>
         {(message) => (
           <Alert tone="danger" title="요청을 처리하지 못했어요">
-            {message()}
+            <ErrorText error={message()} />
           </Alert>
         )}
       </Show>
