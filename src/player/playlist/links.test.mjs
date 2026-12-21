@@ -118,7 +118,11 @@ test("a saved channel card links to Watch and carries the channel's order", asyn
 test("a saved search result links to Watch and carries the results' order", async () => {
   const source = libraryFixtures.library();
   const { items } = await source.search({ text: "", filter: "all", tag: null });
-  const html = await render(LibraryScreen, { source });
+  const html = await render(LibraryScreen, {
+    source,
+    search: { query: "", tab: "items", filter: "all" },
+    onChange: () => {},
+  });
   const context = entries.searchContext("", items, () => undefined);
   const saved = items.findIndex((item) => item.media === "saved");
   const missing = items.find((item) => item.media === "fileMissing");

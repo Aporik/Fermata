@@ -48,6 +48,31 @@ export function itemStep(downloads: Downloads, live: Live, item: ItemId) {
   });
 }
 
+/**
+ * How many items `다운로드` works on, and how many of its jobs need a look. Recordings have their own
+ * mark, a promotion that waits has nothing to do yet, and a video without a chat replay lacks none.
+ */
+export function workCounts(downloads: Downloads, live: Live) {
+  const active = new Set<ItemId>();
+  const problems = new Set<ItemId>();
+  const count = (item: ItemId, job: DownloadStatusDto) => {
+    if (job.state === "blocked") problems.add(item);
+    else if (job.state !== "failed") active.add(item);
+    else if (job.reason !== "noChatReplay" && job.reason !== "chatOff") problems.add(item);
+  };
+  for (const item of downloads.items()) {
+    const step = itemStep(downloads, live, item);
+    const save = downloads.status(item);
+    if (step?.from === "save" && save) count(item, save);
+    else if (step?.from === "promotion" && step.status === "downloading") active.add(item);
+  }
+  for (const item of downloads.chatItems()) {
+    const chat = downloads.chat(item);
+    if (chat) count(item, chat);
+  }
+  return { active: active.size, problems: problems.size };
+}
+
 function isWorking({ state }: DownloadStatusDto) {
   return state !== "queued" && state !== "retrying" && state !== "blocked" && state !== "failed";
 }

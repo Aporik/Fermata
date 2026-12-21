@@ -34,7 +34,8 @@ export function Drafts() {
       <Shell
         homeHref={href({ page: "home" })}
         search={<Search />}
-        sidebar={<Sidebar />}
+        pages={<Pages />}
+        lists={<Lists />}
         sidebarFooter={
           <NavItem
             label="설정"
@@ -115,21 +116,26 @@ export function Drafts() {
   );
 }
 
-function Sidebar() {
+function Pages() {
+  return (
+    <For each={pages}>
+      {(item) => (
+        <NavItem
+          label={item.label}
+          icon={item.icon}
+          href={href(item)}
+          current={route().page === item.page}
+          count={item.page === "multiview" ? library.multiview.length : undefined}
+          alerts={item.page === "downloads" ? 2 : undefined}
+        />
+      )}
+    </For>
+  );
+}
+
+function Lists() {
   return (
     <>
-      <For each={pages}>
-        {(item) => (
-          <NavItem
-            label={item.label}
-            icon={item.icon}
-            href={href(item)}
-            current={route().page === item.page}
-            count={item.page === "multiview" ? library.multiview.length : undefined}
-            alerts={item.page === "downloads" ? 2 : undefined}
-          />
-        )}
-      </For>
       <NavSection label="채널" href={href({ page: "channels" })}>
         <For each={registeredChannels()}>
           {(channel) => (

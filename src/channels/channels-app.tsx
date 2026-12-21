@@ -1,4 +1,5 @@
 import type { JSX } from "@solidjs/web";
+import { toast } from "@ui-sdk/solid/toast";
 import {
   createEffect,
   createMemo,
@@ -11,14 +12,13 @@ import {
   Show,
   useContext,
 } from "solid-js";
-import { AccountScreen } from "../account/account-screen";
 import type { AccountSource } from "../account/source";
 import type { ChannelId, ScanEventDto } from "../desktop/bindings";
 import { DownloadsScreen } from "../downloads/downloads-screen";
 import { Singing, SingingDialog, type Request } from "../downloads/singing";
 import { Transcripts } from "../downloads/transcripts";
 import { createDownloads } from "../downloads/downloads";
-import { itemStep } from "../downloads/step";
+import { itemStep, workCounts } from "../downloads/step";
 import type { PlansSource } from "../downloads/plans";
 import { FeedScreen } from "../feed/feed-screen";
 import type { DownloadsSource } from "../downloads/source";
@@ -26,6 +26,8 @@ import { ImportScreen } from "../import/import-screen";
 import { InsightsScreen } from "../insights/insights-screen";
 import type { ImportSource } from "../import/import-source";
 import { LibraryScreen } from "../library/library-screen";
+import { searchFromHash, searchHref, type Search } from "../library/search";
+import { SearchBox } from "../library/search-box";
 import { ListenScreen } from "../listen/listen-screen";
 import { queue } from "../listen/queue";
 import { createLive } from "../live/live";
@@ -43,7 +45,7 @@ import type { OrganizeSource } from "../organize/source";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import { Page, Panel } from "../ui/layout/panel";
-import { NavItem, NavSection, Shell } from "../ui/layout/shell";
+import { NavItem, NavNotice, NavSection, Shell } from "../ui/layout/shell";
 import { Videos, type VideoActions } from "../videos/video-actions";
 import { VideoGridSkeleton } from "../ui/layout/video-grid";
 import { MultiviewScreen } from "../player/multiview/multiview-screen";
@@ -92,7 +94,6 @@ export function ChannelsApp(props: {
   const [allChannels, setAllChannels] = createSignal(false);
   const [importActive, setImportActive] = createSignal(false);
   const [automation, setAutomation] = createSignal(false);
-  const [problem, setProblem] = createSignal<string>();
   const [saves, setSaves] = createSignal(0);
   const { scans, receive: track, resume } = createScans();
   const current = createMemo(() => {
@@ -118,10 +119,17 @@ export function ChannelsApp(props: {
     const page = route();
     return page.kind === "play" && page.item === watching()?.item ? page : undefined;
   });
-  const songSearch = createMemo(() => {
+  const search = createMemo(() => {
     const page = route();
-    return page.kind === "library" ? page.songs : undefined;
+    return page.kind === "search" ? page.search : undefined;
   });
+  /** Changes the open search in place, so Back leaves the search page. */
+  function refine(change: Partial<Search>) {
+    const open = searchFromHash(location.hash);
+    if (!open) return;
+    history.replaceState(history.state, "", searchHref({ ...open, ...change }));
+    setRoute(routeFromHash(location.hash, props.initialChannel));
+  }
   const shownSong = createMemo(() => {
     const page = route();
     return page.kind === "song" ? page.key : undefined;
@@ -150,8 +158,10 @@ export function ChannelsApp(props: {
     const id = current();
     return id ? props.channels.get(id) : undefined;
   });
-  const feed = createMemo(() => (route().kind === "feed" ? props.channels.feed() : []));
-  const fail = (error: unknown) => setProblem(String(error));
+  const feed = createMemo(() => (route().kind === "home" ? props.channels.feed() : []));
+  const fail = (error: unknown) => {
+    toast.error("요청을 처리하지 못했어요.", { description: String(error) });
+  };
   const downloads = createDownloads({
     source: () => props.downloads,
     onSaved: (item) => {
@@ -172,6 +182,35 @@ export function ChannelsApp(props: {
     },
     onError: fail,
   });
+  const work = createMemo(() => workCounts(downloads, live));
+  const recorded = createMemo(() =>
+    live
+      .open()
+      .filter((item) => live.recording(item)?.state === "recording")
+      .sort()
+      .join(" "),
+  );
+  /** The channels whose streams are being recorded. */
+  const [recording, setRecording] = createSignal<ReadonlySet<ChannelId>>(new Set());
+  createEffect(
+    () => recorded(),
+    (items) => {
+      if (!items) {
+        setRecording(new Set<ChannelId>());
+        return;
+      }
+      let stale = false;
+      void props.organize
+        .items(items.split(" "))
+        .then((found) => {
+          if (!stale) setRecording(new Set(found.map((item) => item.channel)));
+        })
+        .catch(fail);
+      return () => {
+        stale = true;
+      };
+    },
+  );
   const videos: VideoActions = {
     downloads,
     live,
@@ -192,7 +231,7 @@ export function ChannelsApp(props: {
   });
   function reload(id?: ChannelId) {
     void refresh(list);
-    if (route().kind === "feed") void refresh(feed);
+    if (route().kind === "home") void refresh(feed);
     if (current() && (!id || current() === id)) void refresh(detail);
   }
   function visit(id: ChannelId) {
@@ -245,6 +284,7 @@ export function ChannelsApp(props: {
     };
   });
   const add = () => setRegistering(true);
+  const relocate = () => void connection.relocate().catch(fail);
   const toggleAutomation = () => {
     void props.channels.setAutomation(!automation()).then(setAutomation).catch(fail);
   };
@@ -257,62 +297,60 @@ export function ChannelsApp(props: {
       avatars={avatars}
     >
       <Shell
-        homeHref="#channels"
+        homeHref="#home"
         compact={route().kind === "play" || route().kind === "multiview"}
-        search={null}
+        search={<SearchBox onQuery={(query) => refine({ query })} />}
         sidebarFooter={
           <>
             <Show when={!connection.connected()}>
-              <Alert
-                tone="warning"
-                title="아카이브 연결이 끊겼어요"
-                action={
-                  <Button
-                    icon="folder"
-                    onClick={() =>
-                      void connection
-                        .relocate()
-                        .catch((error: unknown) => setProblem(String(error)))
-                    }
-                  >
-                    다른 폴더 선택
-                  </Button>
-                }
-              >
-                <Show when={connection.away()}>{(reason) => <>{reason()} </>}</Show>
-                둘러보기만 할 수 있어요. 다시 연결하면 수집과 저장을 이어 가요. 아카이브를 옮겼다면
-                옮긴 폴더를 선택하세요.
-              </Alert>
+              <NavNotice label="아카이브 연결 끊김 · 다른 폴더 선택" onAct={relocate}>
+                <Alert
+                  tone="warning"
+                  title="아카이브 연결이 끊겼어요"
+                  action={
+                    <Button icon="folder" onClick={relocate}>
+                      다른 폴더 선택
+                    </Button>
+                  }
+                >
+                  <Show when={connection.away()}>{(reason) => <>{reason()} </>}</Show>
+                  둘러보기만 할 수 있어요. 다시 연결하면 수집과 저장을 이어 가요. 아카이브를
+                  옮겼다면 옮긴 폴더를 선택하세요.
+                </Alert>
+              </NavNotice>
             </Show>
             <NavItem
-              label="YouTube 계정"
-              icon="youtube"
-              href="#account"
-              current={route().kind === "account"}
+              label="설정"
+              icon="settings"
+              href="#settings"
+              current={route().kind === "settings" || route().kind === "import"}
+            />
+          </>
+        }
+        pages={
+          <>
+            <NavItem label="홈" icon="home" href="#home" current={route().kind === "home"} />
+            <NavItem
+              label="멀티뷰"
+              icon="multiview"
+              href="#multiview"
+              count={multiview.entries().length}
+              current={route().kind === "multiview"}
             />
             <NavItem
               label="다운로드"
               icon="download"
               href="#downloads"
+              count={work().problems ? undefined : work().active}
+              alerts={work().problems}
               current={route().kind === "downloads"}
             />
             <NavItem
-              label="파일 가져오기"
-              icon="folder"
-              href="#import"
-              current={route().kind === "import"}
+              label="인사이트"
+              icon="insights"
+              href="#insights"
+              current={route().kind === "insights" || route().kind === "song"}
             />
-            <NavItem
-              label="설정"
-              icon="settings"
-              href="#settings"
-              current={route().kind === "settings"}
-            />
-          </>
-        }
-        sidebar={
-          <>
-            <NavItem label="새 항목" icon="feed" href="#feed" current={route().kind === "feed"} />
             <Show when={queue()}>
               <NavItem
                 label="노래 모드"
@@ -322,30 +360,15 @@ export function ChannelsApp(props: {
               />
             </Show>
             <NavItem
-              label="멀티뷰"
-              icon="multiview"
-              href="#multiview"
-              count={multiview.entries().length}
-              current={route().kind === "multiview"}
-            />
-            <NavItem
-              label="검색"
-              icon="search"
-              href="#library"
-              current={route().kind === "library"}
-            />
-            <NavItem
-              label="인사이트"
-              icon="insights"
-              href="#insights"
-              current={route().kind === "insights" || route().kind === "song"}
-            />
-            <NavItem
               label="내 기록"
               icon="bookmark"
               href="#records"
               current={route().kind === "records"}
             />
+          </>
+        }
+        lists={
+          <>
             <NavSection label="채널" href="#channels">
               <Errored fallback={() => null}>
                 <Loading fallback={null}>
@@ -357,8 +380,13 @@ export function ChannelsApp(props: {
                       <NavItem
                         label={channel().name}
                         avatar={{ image: avatars().get(channel().id) }}
-                        count={channel().itemCount}
-                        status={scans()[channel().id]?.active ? "collecting" : undefined}
+                        status={
+                          recording().has(channel().id)
+                            ? "recording"
+                            : scans()[channel().id]?.active
+                              ? "collecting"
+                              : undefined
+                        }
                         href={`#channel/${channel().id}`}
                         current={current() === channel().id}
                       />
@@ -395,7 +423,7 @@ export function ChannelsApp(props: {
           </>
         }
       >
-        <Show when={route().kind === "feed"}>
+        <Show when={route().kind === "home"}>
           <FeedScreen
             items={feed()}
             downloads={downloads}
@@ -429,8 +457,8 @@ export function ChannelsApp(props: {
         <Show when={route().kind === "multiview"}>
           <MultiviewScreen source={props.channels.player} library={props.library} />
         </Show>
-        <Show when={route().kind === "library"}>
-          <LibraryScreen source={props.library} songs={songSearch()} />
+        <Show when={search()}>
+          {(search) => <LibraryScreen source={props.library} search={search()} onChange={refine} />}
         </Show>
         <Show when={shownSong()} keyed>
           {(key) => (
@@ -467,31 +495,17 @@ export function ChannelsApp(props: {
         <Show when={route().kind === "settings"}>
           <SettingsScreen
             downloads={props.downloads}
+            account={props.account}
+            importing={importActive()}
             ytDlp={ytDlp}
             trash={props.live}
             onTrashChanged={() => live.reload()}
             openLogs={props.openLogs}
           />
         </Show>
-        <Show when={route().kind === "account"}>
-          <AccountScreen source={props.account} />
-        </Show>
         <Show when={route().kind === "channels" || route().kind === "channel"}>
           <Panel>
             <Page>
-              <Show when={problem()}>
-                {(message) => (
-                  <div class={styles.problem}>
-                    <Alert
-                      tone="danger"
-                      title="요청을 처리하지 못했어요"
-                      action={<Button onClick={() => setProblem(undefined)}>닫기</Button>}
-                    >
-                      {message()}
-                    </Alert>
-                  </div>
-                )}
-              </Show>
               <Errored
                 fallback={(error, retry) => (
                   <Alert

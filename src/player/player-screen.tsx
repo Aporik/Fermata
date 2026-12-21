@@ -22,6 +22,7 @@ import type {
 import { listen as startListening, trackEntries } from "../listen/entries";
 import type { Step } from "../downloads/step";
 import { isOpen } from "../live/describe";
+import { searchHref } from "../library/search";
 import { createItemWork, type ItemWork } from "../organize/item-work";
 import { SaveToCollection } from "../organize/new-collection";
 import { Notes } from "../organize/notes";
@@ -652,7 +653,7 @@ export function PlayerScreen(props: {
                     onScreen={frame.showsTabs()}
                     keepMounted={frame.fullscreen() && tab() === "timeline"}
                     onSearch={(text) =>
-                      (location.hash = `library/songs/${encodeURIComponent(text)}`)
+                      (location.hash = searchHref({ query: text.trim(), tab: "songs" }))
                     }
                     onCitation={playCitation}
                   />

@@ -1,3 +1,5 @@
+import { AccountControls, createAccount } from "../account/account-controls";
+import type { AccountSource } from "../account/source";
 import type { DownloadsSource } from "../downloads/source";
 import { DetectionSwitch } from "../downloads/singing";
 import { GenerationSwitch } from "../downloads/transcripts";
@@ -52,11 +54,15 @@ function outcome(check: YtDlpCheck) {
 
 export function SettingsScreen(props: {
   downloads: DownloadsSource;
+  account: AccountSource;
+  /** An import runs or waits for a decision. */
+  importing: boolean;
   ytDlp: YtDlp;
   trash: LiveSource;
   onTrashChanged: () => void;
   openLogs: () => Promise<void>;
 }) {
+  const account = createAccount(() => props.account);
   const status = () => props.ytDlp.status();
   const updates = () => status()?.channel !== "bundled";
   const [logProblem, setLogProblem] = createSignal<string>();
@@ -88,6 +94,21 @@ export function SettingsScreen(props: {
             />
           </div>
           <p class={styles.note}>자동 갱신이 켜져 있으면 저장이 끝난 방송에 적용돼요.</p>
+        </section>
+        <section class={styles.section}>
+          <SectionHead>YouTube 계정</SectionHead>
+          <AccountControls state={account} />
+        </section>
+        <section class={styles.section}>
+          <SectionHead
+            action={
+              <Button icon="folder" onClick={() => (location.hash = "import")}>
+                {props.importing ? "이어서 보기" : "가져오기"}
+              </Button>
+            }
+          >
+            파일 가져오기
+          </SectionHead>
         </section>
         <ModelsSection purpose="summary" title="요약 모델" source={props.downloads} />
         <ModelsSection purpose="translation" title="번역 모델" source={props.downloads} />
