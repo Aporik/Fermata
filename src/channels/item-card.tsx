@@ -8,6 +8,7 @@ import { isOpen } from "../live/describe";
 import type { Live } from "../live/live";
 import { channelPlay } from "../player/playlist/entries";
 import { playHref } from "../player/playlist/playlist";
+import { shortHref } from "../shorts/channel-shorts";
 import type { Status } from "../ui/components/status";
 import { formatClock } from "../ui/format";
 import { VideoCard } from "../ui/layout/video-card";
@@ -22,11 +23,11 @@ export function ItemCard(props: {
   downloads: Downloads;
   live: Live;
   thumbnailUrl: (item: ChannelItemView) => string | undefined;
-  /** Runs before the card opens Watch, which a list that Watch plays through hears. */
+  /** Runs before the card opens Watch or the Shorts feed, which go through the list. */
   onWatch?: () => void;
   /** Names the owner, for lists that mix channels. */
   channel?: { id: ChannelId; name: string };
-  /** A short card leaves out the date and the length. */
+  /** A short card leaves out the date and the length, and opens the Shorts feed. */
   shape?: "card" | "short";
   /** Set while the list selects. */
   selection?: ComponentProps<typeof VideoCard>["selection"];
@@ -46,7 +47,8 @@ export function ItemCard(props: {
   const href = () => {
     if (recordingNow()) return playHref({ item: props.item.id, online: false });
     const found = channelPlay(props.item, isOpen(recording()));
-    return found ? playHref(found) : undefined;
+    if (!found) return undefined;
+    return props.shape === "short" ? shortHref(found.item) : playHref(found);
   };
   const duration = () =>
     props.item.durationSeconds === null ? undefined : formatClock(props.item.durationSeconds);
@@ -56,7 +58,8 @@ export function ItemCard(props: {
       image={props.thumbnailUrl(props.item)}
       shape={props.shape}
       selection={props.selection}
-      badge={props.shape === "short" ? undefined : duration()}
+      upright={props.item.tab === "shorts"}
+      badge={props.item.tab === "shorts" ? undefined : duration()}
       watched={watchedPart(props.item)}
       status={status()}
       href={href()}

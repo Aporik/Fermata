@@ -60,6 +60,7 @@ import {
 } from "../player/translation/translation";
 import { PlaylistScreen } from "../playlists/playlist-screen";
 import { PlaylistsScreen } from "../playlists/playlists-screen";
+import { ShortsScreen } from "../shorts/shorts-screen";
 import { SongScreen } from "../songs/song-screen";
 import { ChannelsList } from "./channels-list";
 import { ChannelAvatars } from "./channel-avatar";
@@ -133,6 +134,10 @@ export function ChannelsApp(props: {
   const shownSong = createMemo(() => {
     const page = route();
     return page.kind === "song" ? page.key : undefined;
+  });
+  const shownShort = createMemo(() => {
+    const page = route();
+    return page.kind === "short" ? page.item : undefined;
   });
   const channelTab = createMemo(() => {
     const page = route();
@@ -450,6 +455,9 @@ export function ChannelsApp(props: {
               organizer={organizer}
             />
           )}
+        </Show>
+        <Show when={shownShort()} keyed>
+          {(item) => <ShortsScreen item={item} channels={props.channels} />}
         </Show>
         <Show when={route().kind === "listen"}>
           <ListenScreen source={props.channels.player} />

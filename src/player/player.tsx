@@ -119,6 +119,8 @@ export function Player(props: {
   glow?: Glow;
   /** The panel beside the player, which the `T` key and a button open and close. */
   panel?: { open: boolean; label: string; toggle: () => void };
+  /** One of a feed, whose page handles Up and Down in place of the volume. */
+  feed?: boolean;
   /** The page has notes, whose shortcut the list of shortcuts then shows. */
   notes?: boolean;
   /** Goes to fullscreen and back with more than the player. */
@@ -900,7 +902,12 @@ export function Player(props: {
         </div>
       </section>
       {/* Outside the player, so it follows the theme. */}
-      <KeyboardHelp open={helpOpen()} notes={props.notes ?? false} onOpenChange={setHelpOpen} />
+      <KeyboardHelp
+        open={helpOpen()}
+        notes={props.notes ?? false}
+        feed={props.feed ?? false}
+        onOpenChange={setHelpOpen}
+      />
     </>
   );
 }

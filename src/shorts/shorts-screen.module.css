@@ -1,0 +1,223 @@
+.screen {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  height: 100%;
+  background: var(--surface);
+
+  &[data-info] {
+    grid-template-columns: minmax(0, 1fr) min(360px, 50%);
+  }
+
+  &:fullscreen {
+    color-scheme: dark;
+    color: var(--fg);
+    background: #000;
+  }
+}
+
+.feed {
+  position: relative;
+  min-height: 0;
+  container: feed / inline-size;
+}
+
+.scroller {
+  height: 100%;
+  overflow-y: auto;
+  scrollbar-width: none;
+  scroll-snap-type: y mandatory;
+}
+
+/* One Short fills the feed. */
+.place {
+  /* The step buttons, and the actions beside the picture. */
+  --beside: 240px;
+
+  display: grid;
+  place-content: center;
+  height: 100%;
+  padding-block: 18px;
+  scroll-snap-align: center;
+  scroll-snap-stop: always;
+  container-type: size;
+}
+
+.short {
+  display: flex;
+  align-items: end;
+  gap: 14px;
+  height: min(100cqh, (100cqw - var(--beside)) * 16 / 9);
+}
+
+.frame {
+  position: relative;
+  isolation: isolate;
+  height: 100%;
+  aspect-ratio: 9 / 16;
+}
+
+.picture,
+.stage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.picture {
+  border-radius: var(--radius-panel);
+  object-fit: cover;
+  background: var(--active);
+}
+
+.stage {
+  --player-height: 100%;
+
+  anchor-name: --stage;
+
+  &[data-waiting] {
+    opacity: 0;
+  }
+}
+
+/* Over the top of the picture, since the controls are at its bottom. */
+.title {
+  position: absolute;
+  inset: 0 0 auto;
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  padding: 14px 16px 44px;
+  border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+  font-size: var(--text-control);
+  color: var(--media-fg);
+  background: linear-gradient(rgb(0 0 0 / 55%), transparent);
+  pointer-events: none;
+
+  > * {
+    pointer-events: auto;
+  }
+
+  > a {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 600;
+  }
+
+  > button {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    line-height: 1.45;
+    text-align: start;
+  }
+}
+
+.notice {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  padding: 24px;
+  border-radius: var(--radius-panel);
+  font-weight: 600;
+  text-align: center;
+  color-scheme: dark;
+  color: var(--media-fg);
+  background: rgb(0 0 0 / 70%);
+}
+
+.actions {
+  display: grid;
+  gap: 12px;
+  width: 56px;
+  padding-bottom: 20px;
+}
+
+.back,
+.steps {
+  position: absolute;
+}
+
+.back {
+  inset: 14px auto auto 16px;
+}
+
+.steps {
+  inset: 50% 20px auto auto;
+  display: grid;
+  gap: 10px;
+  translate: 0 -50%;
+}
+
+/* The wheel and the keys still step, and the picture gets the room. */
+@container feed (width < 560px) {
+  .place {
+    --beside: 110px;
+  }
+
+  .back,
+  .steps {
+    display: none;
+  }
+}
+
+.info {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
+  margin-block: 14px;
+  margin-inline-end: 16px;
+  border-radius: var(--radius-panel);
+  background: var(--hover);
+
+  > header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 10px 6px 18px;
+
+    > h2 {
+      font-size: var(--text-section);
+      font-weight: 600;
+    }
+  }
+}
+
+.facts {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  overflow: auto;
+  padding: 6px 18px 18px;
+  user-select: text;
+
+  > h1 {
+    font-size: var(--text-section);
+    font-weight: 600;
+    line-height: 1.45;
+  }
+
+  > a {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 600;
+  }
+
+  > section {
+    display: grid;
+    gap: 8px;
+    font-size: var(--text-control);
+    line-height: 1.65;
+
+    > p {
+      overflow-wrap: anywhere;
+      white-space: pre-wrap;
+    }
+  }
+}

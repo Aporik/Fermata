@@ -9,6 +9,8 @@ import styles from "./thumbnail.module.css";
 export function Thumbnail(props: {
   image?: string;
   shape?: "card" | "row" | "compact" | "hero" | "short";
+  /** The picture is a Short's, which a wide frame shows whole over its own blur. */
+  upright?: boolean;
   status?: Status;
   /** Bottom corner, such as the duration. */
   badge?: JSX.Element;
@@ -17,7 +19,23 @@ export function Thumbnail(props: {
 }) {
   return (
     <div class={styles.thumbnail} data-shape={props.shape ?? "card"}>
-      <Show when={props.image}>{(image) => <Picture src={image()} />}</Show>
+      <Show when={props.image}>
+        {(image) => (
+          <Show
+            when={props.upright && props.shape !== "short"}
+            fallback={<Picture src={image()} />}
+          >
+            <span class={styles.blur}>
+              <span class={styles.upright}>
+                <Picture src={image()} />
+              </span>
+            </span>
+            <span class={styles.upright}>
+              <Picture src={image()} />
+            </span>
+          </Show>
+        )}
+      </Show>
       <Show when={props.status && statuses[props.status]}>
         {(status) => (
           <span
