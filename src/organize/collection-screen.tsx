@@ -3,9 +3,9 @@ import type { CollectionDto, CollectionId, ItemId, LibraryItem } from "../deskto
 import type { LibrarySource } from "../library/source";
 import { Alert } from "../ui/components/alert";
 import { Button, IconButton } from "../ui/components/button";
+import { DragHandle, SortableList } from "../ui/components/sortable-list";
 import { Empty } from "../ui/components/empty";
 import { Menu, MenuItem, MenuRadio } from "../ui/components/menu";
-import { DragHandle, SortableList } from "../ui/components/sortable-list";
 import { ListPage } from "../ui/layout/list-page";
 import { Page, Panel } from "../ui/layout/panel";
 import { ResultRowsSkeleton } from "../ui/layout/result-row";
