@@ -360,14 +360,15 @@ export function PlayerScreen(props: {
     source: props.source.chat,
   }));
   const { chat } = savedChat;
-  const online = createOnlineChat(
-    createMemo(() =>
+  const online = createOnlineChat({
+    item: createMemo(() =>
       playback()?.on === "remote" && playable().broadcast && !airing() && !alone()
         ? props.item
         : null,
     ),
-    () => props.source.chat.online,
-  );
+    source: () => props.source.chat.online,
+    visible: () => frame.open(),
+  });
   const pictures = createChatPictures(() => ({
     item: props.item,
     source: props.source.chat.pictures,
@@ -710,6 +711,7 @@ export function PlayerScreen(props: {
                         source={props.source.chat}
                         start={chatStart()}
                         onEmpty={savedChat.close}
+                        onFail={savedChat.close}
                       />
                     )}
                   </Show>

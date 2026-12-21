@@ -25,16 +25,15 @@ use super::{Error, Failure, Pace, Request, Transport, changed, classify, page};
 use crate::import::Cancel;
 
 /// Sends the requests of one video's chat.
-pub struct Sender {
+struct Sender {
     transport: Arc<dyn Transport>,
     pace: Pace,
     cancel: Cancel,
 }
 
 impl Sender {
-    /// Sends nothing more once `cancel` says that the page left. The pace is shorter than a saved
-    /// chat's, since someone waits for the answer.
-    pub fn new(transport: Arc<dyn Transport>, cancel: Cancel) -> Self {
+    /// The pace is shorter than a saved chat's, since someone waits for the answer.
+    fn new(transport: Arc<dyn Transport>, cancel: Cancel) -> Self {
         let pace = Pace::new(
             Duration::from_secs(1),
             Duration::from_millis(500),
@@ -69,16 +68,31 @@ pub enum OnlineChat {
 
 impl OnlineChat {
     /// Finds the chat that `video` has now. `None` when it has none that a signed-out viewer sees,
-    /// as for a members-only one.
-    pub fn open(sender: Sender, video: &str) -> Result<Option<Self>, Error> {
+    /// as for a members-only one. Once `cancel` says that the page left, nothing more is sent.
+    pub fn open(
+        transport: Arc<dyn Transport>,
+        cancel: Cancel,
+        video: &str,
+    ) -> Result<Option<Self>, Error> {
+        Self::open_with(Sender::new(transport, cancel), video)
+    }
+
+    fn open_with(sender: Sender, video: &str) -> Result<Option<Self>, Error> {
         let html = sender.send(&Request::Watch {
             video: video.to_owned(),
         })?;
         match page::watch(&html).map_err(changed)?.chat {
             page::Chat::Live => Ok(LiveChat::open(sender, video)?.map(Self::Live)),
-            page::Chat::Replay(token) => Ok(Some(Self::Replay(ReplayChat::open(sender, &token)?))),
+            page::Chat::Replay(token) => {
+                Ok(Some(Self::Replay(ReplayChat::open(sender, video, &token)?)))
+            }
             page::Chat::None | page::Chat::Off | page::Chat::SignInRequired => Ok(None),
         }
+    }
+
+    /// What numbers its lines now.
+    pub fn index(&self) -> u32 {
+        lock(self.held()).index()
     }
 
     /// Those of `lines`, numbered by `index`, that are held now.

@@ -959,12 +959,15 @@ export type ChatWindow = {
 	 *  read before no longer continue.
 	 */
 	index: number,
-	/**  Lines in the whole chat. */
+	/**  Lines in the whole chat. Of a replay online, more than `to` while more can be read. */
 	total: number,
 	/**  The lines read, `from` up to but not including `to`. */
 	from: number,
 	to: number,
-	/**  Broadcast milliseconds of line `from` and of line `to - 1`. `None` when no line was read. */
+	/**
+	 *  Broadcast milliseconds of line `from` and of line `to - 1`. `None` when no line was read. Of a
+	 *  replay online, the time that the lines cover with the silence around them.
+	 */
 	first: number | null,
 	last: number | null,
 	/**  What those lines add. A line can add several messages or none. */
@@ -2631,7 +2634,9 @@ export type WantedChat = {
 };
 
 /**  The lines on the screen are `from` up to but not including `to`. */
-export type WantedLines = { kind: "saved"; 
+export type WantedLines = 
+/**  Of a saved chat, or one read online. */
+{ kind: "saved"; 
 /**  The index that the lines were read from, as `item_chat_lines` names it. */
 index: number; from: number; to: number; 
 /**  Milliseconds on the broadcast clock, after which more shows. */

@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use super::super::tests::{Fake, members_only_page, watch_page};
 use super::*;
-use crate::youtube::chat::playback::ChatMessage;
+use crate::youtube::chat::playback::{ChatMessage, added};
 
 fn sender(fake: &Arc<Fake>) -> Sender {
     Sender {
@@ -91,7 +91,9 @@ fn ids(messages: &[ChatMessage]) -> Vec<&str> {
 }
 
 fn opened(fake: &Arc<Fake>) -> OnlineChat {
-    OnlineChat::open(sender(fake), "video").unwrap().unwrap()
+    OnlineChat::open_with(sender(fake), "video")
+        .unwrap()
+        .unwrap()
 }
 
 #[test]
@@ -145,38 +147,61 @@ fn reads_a_replay_back_until_nothing_is_older() {
     let sent = fake.sent().len();
     for _ in 0..2 {
         let older = chat.lines(there.from - 10, there.from).unwrap();
-        assert_eq!((older.from, older.messages.len()), (there.from, 0));
+        // 0 tells the page to ask for no more.
+        assert_eq!((older.from, older.messages.len()), (0, 0));
     }
     assert_eq!(fake.sent().len(), sent + 1);
 }
 
 #[test]
+fn opens_a_replay_again_once_its_token_is_refused_and_not_at_once() {
+    let fake = Arc::new(
+        Fake::default()
+            .with("watch", watched(true))
+            .with("top", replay(&[1], None, false))
+            .with("full", replay(&[0], Some("later"), true))
+            .status("seek", 400),
+    );
+    let OnlineChat::Replay(chat) = opened(&fake) else {
+        panic!("not a replay");
+    };
+    let sent = fake.sent().len();
+    for _ in 0..3 {
+        assert!(chat.window(600_000, 10, 10).is_err());
+    }
+    assert_eq!(fake.sent().len(), sent + 1);
+    fake.serve("seek", replay(&[590, 610], None, true));
+    chat.wait_over();
+    assert_eq!(chat.window(600_000, 10, 10).unwrap().messages.len(), 2);
+    assert!(matches!(fake.sent()[sent + 1], Request::Watch { .. }));
+}
+
+#[test]
 fn older_messages_go_in_front_and_keep_the_line_numbers() {
-    let mut held = held::Held::new(100, 600_000);
-    let message = |id: &str, at: i32| replayed_at(&item(id, 0), at);
+    let mut held = held::Held::replay(600_000);
+    let message = |id: &str, at: i32| added(&item(id, 0), 0, at).unwrap();
     held.append([message("b", 590_000), message("c", 610_000)]);
     held.prepend(vec![
         message("a", 580_000),
         message("b", 590_000),
         message("c", 610_000),
     ]);
-    let lines = held.lines(0, 200, false);
+    let lines = held.lines(0, u32::MAX, false);
     assert_eq!(
         (lines.from, ids(&lines.messages)),
-        (99, vec!["a", "b", "c"])
+        ((1 << 30) - 1, vec!["a", "b", "c"])
     );
-    assert_eq!((lines.first, held.position(590_000)), (580_000, 101));
+    assert_eq!(
+        (lines.first, held.position(590_000)),
+        (580_000, (1 << 30) + 1)
+    );
     // A reopened view repeats messages, and brings one that is older than the last.
     held.append([message("c", 610_000), message("late", 605_000)]);
-    let last = held.lines(102, 200, false);
+    let last = held.lines((1 << 30) + 2, u32::MAX, false);
     assert_eq!(
         (ids(&last.messages), last.messages[0].at),
         (vec!["late"], 610_000)
     );
-}
-
-fn replayed_at(action: &Value, at: i32) -> ChatMessage {
-    crate::youtube::chat::playback::added(action, 0, at).unwrap()
 }
 
 #[test]
@@ -228,7 +253,11 @@ fn stops_once_the_broadcast_shows_no_chat() {
             .with("watch", watched(false))
             .with("live popout", over.clone()),
     );
-    assert!(OnlineChat::open(sender(&fake), "video").unwrap().is_none());
+    assert!(
+        OnlineChat::open_with(sender(&fake), "video")
+            .unwrap()
+            .is_none()
+    );
 
     let fake = Arc::new(
         Fake::default()
@@ -252,7 +281,11 @@ fn stops_once_the_broadcast_shows_no_chat() {
 fn has_none_where_a_signed_out_viewer_sees_none() {
     for page in [members_only_page(), watch_page(&json!({}))] {
         let fake = Arc::new(Fake::default().with("watch", page));
-        assert!(OnlineChat::open(sender(&fake), "video").unwrap().is_none());
+        assert!(
+            OnlineChat::open_with(sender(&fake), "video")
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(fake.sent().len(), 1);
     }
 }
@@ -262,6 +295,6 @@ fn sends_nothing_once_the_page_left() {
     let fake = Arc::new(Fake::default().with("watch", watched(true)));
     let sender = sender(&fake);
     sender.cancel.cancel();
-    assert!(OnlineChat::open(sender, "video").is_err());
+    assert!(OnlineChat::open_with(sender, "video").is_err());
     assert_eq!(fake.sent(), []);
 }

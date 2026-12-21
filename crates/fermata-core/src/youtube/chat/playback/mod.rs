@@ -24,6 +24,8 @@ use serde_json::Value;
 
 use picture::ChatPicture;
 
+use super::clock_ms;
+
 /// A longer line is skipped, so one broken line never fills memory.
 const MAX_LINE: usize = 1 << 20;
 
@@ -325,8 +327,7 @@ fn offset_ms(line: &[u8]) -> Option<i32> {
             }
         }
     };
-    #[expect(clippy::cast_possible_truncation, reason = "clamped to i32")]
-    Some(ms.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32)
+    Some(clock_ms(ms))
 }
 
 /// What follows a key's `:` and the spaces around it.

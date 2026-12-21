@@ -93,8 +93,10 @@ export function ChatTab(props: {
   position: number;
   source: ChatLines;
   start?: ChatStart;
-  /** The chat turned out to hold nothing it can show, or its first read `failed`. */
-  onEmpty: (failed: boolean) => void;
+  /** The chat turned out to hold nothing it can show. */
+  onEmpty: () => void;
+  /** The first read failed. Without this it is tried again. */
+  onFail?: () => void;
 }) {
   const now = createMemo(() => broadcastMs(props.map, props.position));
   /** Tells the translator what comes next once a second, not at every step of the position. */
@@ -152,7 +154,7 @@ export function ChatTab(props: {
     if (ask !== generation) return;
     busy = false;
     retryAt = Date.now() + RETRY_MS;
-    if (!held) props.onEmpty(true);
+    if (!held) props.onFail?.();
   }
 
   function jump(item: ItemId, at: number) {
@@ -164,7 +166,7 @@ export function ChatTab(props: {
         if (ask !== generation) return;
         busy = false;
         if (answer.total === 0) {
-          props.onEmpty(false);
+          props.onEmpty();
           return;
         }
         hold(answer);
@@ -267,7 +269,8 @@ export function ChatTab(props: {
     }
     const outside =
       (current.from > 0 && at < (current.first ?? at)) ||
-      (current.to < current.total && at > (current.last ?? at));
+      // What follows closely is read on below.
+      (current.to < current.total && at > (current.last ?? at) + (seeked ? 0 : SOON_MS));
     if (outside && (seeked || (follow.follows() && !busy && Date.now() >= retryAt))) {
       jump(item, at);
       return;

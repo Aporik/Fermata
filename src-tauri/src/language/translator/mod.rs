@@ -390,11 +390,12 @@ impl Translator {
         result
     }
 
-    /// Saves one answer if it may, and shows it where the lists still want it.
+    /// Keeps one answer, and shows it where the lists still want it.
     fn answer(&self, library: &Library, engine: &Engine, job: &Job, korean: Option<String>) {
-        if job.saves
-            && let Err(error) =
-                lock(&library.workspace).save_translations(&[(job.key, korean.clone())])
+        if !job.saves {
+            library.online.keep_korean(job.key, korean.clone());
+        } else if let Err(error) =
+            lock(&library.workspace).save_translations(&[(job.key, korean.clone())])
         {
             eprintln!("translation: {error}");
         }

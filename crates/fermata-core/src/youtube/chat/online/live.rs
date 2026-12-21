@@ -7,22 +7,12 @@ use serde_json::Value;
 
 use super::held::{Held, Lines};
 use super::{Sender, lock};
-use crate::youtube::chat::live::merge::timestamp_usec;
+use crate::youtube::chat::live::{LONGEST, NO_CHAT_TRIES, RETRIES, SHORTEST, USUAL};
 use crate::youtube::chat::playback::{ChatMessage, added};
-use crate::youtube::chat::{Error, Failure, Request, changed, page};
+use crate::youtube::chat::{Error, Failure, Request, changed, clock_ms, page, timestamp_usec};
 
-/// The shortest and longest wait between two requests, whatever YouTube asks.
-const SHORTEST: Duration = Duration::from_secs(2);
-const LONGEST: Duration = Duration::from_secs(30);
-/// The wait when a response asks for none.
-const USUAL: Duration = Duration::from_secs(5);
-/// Waits after each failure in a row. The last one repeats.
-const RETRIES: [u64; 4] = [5, 15, 30, 60];
 /// A token left unused for longer may skip chat, so the view opens again.
 const STALE: Duration = Duration::from_secs(60);
-/// Looks in a row that find no chat before the broadcast counts as over.
-const TRIES: u32 = 3;
-
 pub struct LiveChat {
     sender: Sender,
     video: String,
@@ -59,7 +49,7 @@ impl LiveChat {
                 missing: 0,
                 start: None,
             }),
-            held: Mutex::new(Held::new(0, 0)),
+            held: Mutex::new(Held::live()),
         };
         let first = match chat.view() {
             Err(Error::Failed {
@@ -80,7 +70,7 @@ impl LiveChat {
         }
         let held = lock(&self.held);
         let to = before.unwrap_or(held.to());
-        page_of(&held, to.saturating_sub(lines), to)
+        held.lines(to.saturating_sub(lines), to, false)
     }
 
     /// Up to `lines` lines since `from`, where an earlier page ended. Starts elsewhere when those
@@ -89,7 +79,7 @@ impl LiveChat {
         self.poll(Instant::now());
         let held = lock(&self.held);
         if from < held.from() || from > held.to() {
-            return page_of(&held, held.to().saturating_sub(lines), held.to());
+            return held.lines(held.to().saturating_sub(lines), held.to(), false);
         }
         held.lines(from, from.saturating_add(lines), false)
     }
@@ -98,16 +88,18 @@ impl LiveChat {
     /// longer.
     pub(super) fn poll(&self, now: Instant) {
         let mut cursor = lock(&self.cursor);
-        if now < cursor.due || cursor.missing >= TRIES {
+        if now < cursor.due || cursor.missing >= NO_CHAT_TRIES {
             return;
         }
         if now.duration_since(cursor.answered) > STALE {
             cursor.next = None;
         }
+        let started = Instant::now();
         let response = match &cursor.next {
             None => self.view(),
             Some(token) => self.next(token),
         };
+        let now = now + started.elapsed();
         let failure = match response {
             Ok(response) => return self.accept(&mut cursor, response, now),
             Err(Error::Failed { failure, .. }) => failure,
@@ -121,7 +113,7 @@ impl LiveChat {
         }
         let step = (cursor.failures as usize).min(RETRIES.len() - 1);
         cursor.failures += 1;
-        cursor.due = now + Duration::from_secs(RETRIES[step]);
+        cursor.due = now + RETRIES[step];
     }
 
     /// Opens the full view from the popout page, and returns its first response.
@@ -134,8 +126,7 @@ impl LiveChat {
             .and_then(|popout| page::other_view(&popout.views))
             .ok_or_else(|| Error::failed(Failure::NoReplay, "the stream shows no chat"))?;
         let first = self.next(&full.continuation)?;
-        // A response without a menu cannot say, but one with a menu must select the full view.
-        if first.views.is_empty() || page::shows(&first.views, &full.title) {
+        if first.opened(full) {
             Ok(first)
         } else {
             Err(changed("the full live chat did not open".to_owned()))
@@ -169,15 +160,5 @@ impl LiveChat {
 /// What the action adds, at its time since `start`.
 fn message(action: &Value, start: i64) -> Option<ChatMessage> {
     let ms = timestamp_usec(action).map_or(0, |usec| (usec - start) / 1_000);
-    #[expect(clippy::cast_possible_truncation, reason = "clamped to i32")]
-    let at = ms.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-    added(action, 0, at)
-}
-
-fn page_of(held: &Held, from: u32, to: u32) -> Lines {
-    let mut lines = held.lines(from, to, false);
-    if lines.from == held.from() {
-        lines.from = 0;
-    }
-    lines
+    added(action, 0, clock_ms(ms))
 }

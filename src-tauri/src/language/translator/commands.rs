@@ -98,6 +98,7 @@ pub struct WantedChat {
 #[derive(Clone, Copy, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum WantedLines {
+    /// Of a saved chat, or one read online.
     Saved {
         /// The index that the lines were read from, as `item_chat_lines` names it.
         index: u32,

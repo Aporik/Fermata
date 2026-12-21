@@ -1,14 +1,14 @@
 //! Chat of a video that plays online, read signed out from YouTube while its page asks for it.
 //! Nothing of it is saved.
 
-use std::ops::Range;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use fermata_core::archive::ItemId;
 use fermata_core::import::Cancel;
+use fermata_core::translation::Key;
 use fermata_core::youtube::Backoff;
-use fermata_core::youtube::chat::online::{Lines, LiveChat, OnlineChat, ReplayChat, Sender};
-use fermata_core::youtube::chat::playback::ChatMessage;
+use fermata_core::youtube::chat::online::{Lines, LiveChat, OnlineChat, ReplayChat};
 use fermata_core::youtube::chat::{Backed, Http, Request, Transport, TransportError};
 use jiff::Timestamp;
 use serde::Serialize;
@@ -46,18 +46,19 @@ struct Page {
     item: Option<ItemId>,
     /// Once it opened.
     chat: Option<Arc<OnlineChat>>,
+    /// Its lines in Korean, which no other chat reuses.
+    korean: HashMap<Key, Option<String>>,
 }
 
 impl Online {
-    /// Finds the chat of `video` for a page that replaces the one before.
+    /// Finds the chat of `video` for the page that [`Self::replace`] gave `cancel`.
     fn open(
         &self,
-        item: ItemId,
+        cancel: &Cancel,
         video: &str,
         transport: Arc<dyn Transport>,
     ) -> Result<Option<OnlineChatKind>, String> {
-        let cancel = self.replace(Some(item));
-        let chat = OnlineChat::open(Sender::new(transport, cancel.clone()), video)
+        let chat = OnlineChat::open(transport, cancel.clone(), video)
             .map_err(|error| error.to_string())?;
         let mut page = lock(&self.page);
         let Some(chat) = chat.filter(|_| !cancel.is_cancelled()) else {
@@ -72,20 +73,21 @@ impl Online {
     }
 
     /// Ends the page's chat for one of `item`, and returns what stops that.
-    fn replace(&self, item: Option<ItemId>) -> Cancel {
+    fn replace(&self, item: ItemId) -> Cancel {
         let mut page = lock(&self.page);
         page.cancel.cancel();
         *page = Page {
-            item,
+            item: Some(item),
             ..Page::default()
         };
         page.cancel.clone()
     }
 
     fn close(&self, item: ItemId) {
-        let open = lock(&self.page).item;
-        if open == Some(item) {
-            self.replace(None);
+        let mut page = lock(&self.page);
+        if page.item == Some(item) {
+            page.cancel.cancel();
+            *page = Page::default();
         }
     }
 
@@ -97,28 +99,21 @@ impl Online {
     }
 
     /// The item's chat while its lines are numbered by `index`.
-    pub(super) fn numbered(&self, item: ItemId, index: u32) -> Option<Numbered> {
-        let chat = self.chat(item).ok()?;
-        chat.position(index, 0)?;
-        Some(Numbered { chat, index })
-    }
-}
-
-/// An online chat by one numbering of its lines.
-pub(crate) struct Numbered {
-    chat: Arc<OnlineChat>,
-    index: u32,
-}
-
-impl Numbered {
-    /// The first line after broadcast millisecond `at`.
-    pub(super) fn position(&self, at: i32) -> u32 {
-        self.chat.position(self.index, at).unwrap_or(0)
+    pub(super) fn numbered(&self, item: ItemId, index: u32) -> Option<Arc<OnlineChat>> {
+        self.chat(item).ok().filter(|chat| chat.index() == index)
     }
 
-    /// Those of `lines` that are still held.
-    pub(super) fn read(&self, lines: Range<u32>) -> Vec<ChatMessage> {
-        self.chat.read(self.index, lines)
+    /// Keeps the Korean of a line until the page leaves its chat.
+    pub(crate) fn keep_korean(&self, key: Key, korean: Option<String>) {
+        lock(&self.page).korean.insert(key, korean);
+    }
+
+    /// What of `keys` was kept.
+    pub(crate) fn korean(&self, keys: &[Key]) -> HashMap<Key, Option<String>> {
+        let page = lock(&self.page);
+        (keys.iter())
+            .filter_map(|key| Some((*key, page.korean.get(key)?.clone())))
+            .collect()
     }
 }
 
@@ -146,6 +141,17 @@ impl Transport for Anonymous {
     }
 }
 
+impl From<Lines> for LiveChatPage {
+    fn from(lines: Lines) -> Self {
+        Self {
+            index: Some(lines.index),
+            from: ChatPlace(lines.from.into()),
+            to: ChatPlace(lines.to.into()),
+            messages: lines.messages,
+        }
+    }
+}
+
 impl From<Lines> for ChatWindow {
     fn from(lines: Lines) -> Self {
         Self {
@@ -170,6 +176,8 @@ pub async fn open_online_chat(
     background: State<'_, Arc<Background>>,
 ) -> Result<Option<OnlineChatKind>, String> {
     let (_, context) = background.innertube();
+    // Before any wait, so that a page that leaves meanwhile finds what it closes.
+    let cancel = opened.inner().clone()?.online.replace(item);
     blocking(opened, move |library| {
         let video = (lock(&library.archive).catalog().items.get(&item))
             .and_then(|entry| entry.record.youtube_source())
@@ -180,7 +188,7 @@ pub async fn open_online_chat(
             context,
             limit: library.online.limit.clone(),
         };
-        library.online.open(item, &video, Arc::new(transport))
+        library.online.open(&cancel, &video, Arc::new(transport))
     })
     .await
 }
@@ -348,7 +356,8 @@ pub(crate) mod tests {
 
     /// Opens a replay of two Japanese lines for `item`, and returns its index.
     pub(crate) fn open_replay(library: &Library, item: ItemId) -> u32 {
-        let kind = library.online.open(item, "video", Arc::new(Replay));
+        let cancel = library.online.replace(item);
+        let kind = library.online.open(&cancel, "video", Arc::new(Replay));
         assert_eq!(kind, Ok(Some(OnlineChatKind::Replay)));
         let OnlineChat::Replay(chat) = &*library.online.chat(item).unwrap() else {
             unreachable!("it opened a replay");
@@ -362,18 +371,23 @@ pub(crate) mod tests {
         let index = open_replay(&library, item);
         let chat = super::super::known(&library, item, index).unwrap();
         assert!(!chat.is_saved());
-        assert_eq!((chat.position(0), chat.read(1..9).unwrap().len()), (1, 1));
+        assert_eq!((chat.position(0), chat.read(1..9).unwrap().len()), (Some(1), 1));
 
         let other = fermata_core::archive::Item::new("Other", None).id();
         // A page that already left closes nothing of the next one.
         library.online.close(other);
         assert!(library.online.chat(item).is_ok());
-        assert!((library.online.open(other, "gone", Arc::new(Replay))).is_err());
+        let cancel = library.online.replace(other);
+        assert!((library.online.open(&cancel, "gone", Arc::new(Replay))).is_err());
         assert!(library.online.chat(item).is_err());
 
         open_replay(&library, item);
         library.online.close(item);
         assert!(library.online.chat(item).is_err());
         assert!(super::super::known(&library, item, index).is_none());
+        // A page that left before its chat opened sends nothing for it.
+        let cancel = library.online.replace(item);
+        library.online.close(item);
+        assert!((library.online.open(&cancel, "video", Arc::new(Replay))).is_err());
     }
 }

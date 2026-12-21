@@ -185,6 +185,14 @@ pub(super) struct Live {
     pub logged_out: bool,
 }
 
+impl Live {
+    /// Whether this answers the token of `view`. A response without a menu cannot say, but one with
+    /// a menu must select the view.
+    pub fn opened(&self, view: &View) -> bool {
+        self.views.is_empty() || shows(&self.views, &view.title)
+    }
+}
+
 /// A popout chat page of a live stream, or `None` when it shows no chat.
 pub(super) fn live_popout(html: &str) -> Result<Option<Live>, String> {
     let mut data =

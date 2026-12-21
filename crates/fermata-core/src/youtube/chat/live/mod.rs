@@ -20,7 +20,7 @@
 //! message's sending and its arrival. What the Archive could not save waits in memory, and the
 //! collection ends after 5 failed saves in a row.
 
-pub(super) mod merge;
+mod merge;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -39,7 +39,9 @@ pub use store::{StartError, Store};
 pub(crate) use store::Sink;
 use store::{ArchiveSink, Claim};
 
-use super::{Http, Request, SignedChat, Transport, TransportError, page};
+use super::{
+    Http, Request, SignedChat, Transport, TransportError, offset_ms, page, timestamp_usec,
+};
 use crate::archive::{ChannelId, Gap, ItemId};
 use crate::diagnostics::{Event, Mode, Poll, PollOutcome, Source};
 use crate::youtube::Backoff;
@@ -241,18 +243,29 @@ pub(crate) struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            shortest: Duration::from_secs(2),
-            longest: Duration::from_secs(30),
-            usual: Duration::from_secs(5),
-            retries: [5, 15, 30, 60].map(Duration::from_secs),
+            shortest: SHORTEST,
+            longest: LONGEST,
+            usual: USUAL,
+            retries: RETRIES,
             no_chat: Duration::from_secs(30),
             clock: Arc::new(Timestamp::now),
         }
     }
 }
 
+/// Timing of a live chat that YouTube serves, as [`Config`] names it.
+pub(super) const SHORTEST: Duration = Duration::from_secs(2);
+pub(super) const LONGEST: Duration = Duration::from_secs(30);
+pub(super) const USUAL: Duration = Duration::from_secs(5);
+pub(super) const RETRIES: [Duration; 4] = [
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+];
+
 /// Looks that find no chat before a collection ends.
-const NO_CHAT_TRIES: u32 = 3;
+pub(super) const NO_CHAT_TRIES: u32 = 3;
 /// Saves that fail in a row before a collection ends. What did not reach the Archive waits in
 /// memory until then.
 const STORAGE_TRIES: u32 = 5;
@@ -437,7 +450,7 @@ impl Run<'_> {
             for action in inner_actions(&line) {
                 self.seen.insert(key(action));
             }
-            if let Some(offset) = merge::offset_ms(&line) {
+            if let Some(offset) = offset_ms(&line) {
                 newest = Some(newest.map_or(offset, |newest| newest.max(offset)));
             }
         }
@@ -519,15 +532,14 @@ impl Run<'_> {
         if control.command() == Command::Stop {
             return Ok(None);
         }
-        let title = full.title.clone();
         let (first, received) = self.fetch(Request::Live {
             continuation: full.continuation.clone(),
         })?;
-        // A response without a menu cannot say, but one with a menu must select the full view.
-        if !first.views.is_empty() && !page::shows(&first.views, &title) {
-            return Err(Fail::Rejected);
+        if first.opened(full) {
+            Ok(Some((first, received)))
+        } else {
+            Err(Fail::Rejected)
         }
-        Ok(Some((first, received)))
     }
 
     /// Sends one request, reads its response, and reports both. Returns when the response
@@ -611,7 +623,7 @@ impl Run<'_> {
     /// the next poll.
     fn accept(&mut self, page: page::Live, received: f64, fresh: bool) -> Duration {
         let sent: Vec<f64> = (page.actions.iter())
-            .filter_map(merge::timestamp_usec)
+            .filter_map(timestamp_usec)
             .map(|usec| self.seconds(usec))
             .collect();
         for sent in &sent {
@@ -624,7 +636,7 @@ impl Run<'_> {
             if !self.seen.insert(key(action)) {
                 continue;
             }
-            let offset = merge::timestamp_usec(action).map_or(
+            let offset = timestamp_usec(action).map_or(
                 received * 1000.0,
                 #[expect(clippy::cast_precision_loss, reason = "microseconds of one broadcast")]
                 |usec| (usec - self.target.start.as_microsecond()) as f64 / 1000.0,

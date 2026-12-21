@@ -1,4 +1,4 @@
-import { createEffect, createSignal, Show } from "solid-js";
+import { createEffect, createSignal, Show, untrack } from "solid-js";
 import type { ItemId, OnlineChatKind } from "../../desktop/bindings";
 import { SidePanelTab } from "../../ui/layout/side-panel";
 import { ChatTab } from "./chat-panel";
@@ -11,12 +11,16 @@ const RETRY_MS = 60_000;
 
 /**
  * The chat of the video that plays online, or `null` while none does or it has none. The page keeps
- * it open until `item` changes.
+ * it open until `item` changes. It looks again after a failure only while the panel is `visible`.
  */
-export function createOnlineChat(item: () => ItemId | null, source: () => OnlineChatSource) {
+export function createOnlineChat(options: {
+  item: () => ItemId | null;
+  source: () => OnlineChatSource;
+  visible: () => boolean;
+}) {
   const [chat, setChat] = createSignal<OnlineChatKind | "looking" | null>(null);
   createEffect(
-    () => ({ item: item(), source: source() }),
+    () => ({ item: options.item(), source: options.source() }),
     ({ item, source }) => {
       setChat(item === null ? null : "looking");
       if (item === null) return;
@@ -30,8 +34,14 @@ export function createOnlineChat(item: () => ItemId | null, source: () => Online
           () => {
             if (!current) return;
             setChat(null);
-            retrying = setTimeout(look, RETRY_MS, item);
+            again(item);
           },
+        );
+      }
+      function again(item: ItemId) {
+        retrying = setTimeout(
+          () => (untrack(options.visible) ? look(item) : again(item)),
+          RETRY_MS,
         );
       }
       look(item);
@@ -73,9 +83,7 @@ export function OnlineChatTab(props: {
           map={[]}
           position={props.position}
           source={props.source.replay}
-          onEmpty={(failed) => {
-            if (!failed) props.onEmpty();
-          }}
+          onEmpty={props.onEmpty}
         />
       </Show>
     </>

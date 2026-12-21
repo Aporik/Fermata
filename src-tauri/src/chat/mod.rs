@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use fermata_core::archive::{
     Archive, Attachment, AttachmentKind, ChatMode, ChatView, ItemId, VersionId,
 };
+use fermata_core::youtube::chat::online::OnlineChat;
 use fermata_core::youtube::chat::playback::{ChatIndex, ChatMessage, next_index};
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -64,12 +65,13 @@ pub struct ChatWindow {
     /// The index these line numbers belong to. Another means the chat file changed, and lines
     /// read before no longer continue.
     index: u32,
-    /// Lines in the whole chat.
+    /// Lines in the whole chat. Of a replay online, more than `to` while more can be read.
     total: u32,
     /// The lines read, `from` up to but not including `to`.
     from: u32,
     to: u32,
-    /// Broadcast milliseconds of line `from` and of line `to - 1`. `None` when no line was read.
+    /// Broadcast milliseconds of line `from` and of line `to - 1`. `None` when no line was read. Of a
+    /// replay online, the time that the lines cover with the silence around them.
     first: Option<i32>,
     last: Option<i32>,
     /// What those lines add. A line can add several messages or none.
@@ -225,22 +227,22 @@ fn window(kept: &Kept, from: u32, to: u32) -> Result<ChatWindow, String> {
 /// The chat behind the line numbers that a page has.
 pub(crate) enum Known {
     Saved(Arc<Kept>),
-    Online(online::Numbered),
+    Online { chat: Arc<OnlineChat>, index: u32 },
 }
 
 impl Known {
-    /// The first line after broadcast millisecond `at`.
-    pub(crate) fn position(&self, at: i32) -> u32 {
+    /// The first line after broadcast millisecond `at`. `None` once the lines are others.
+    pub(crate) fn position(&self, at: i32) -> Option<u32> {
         match self {
-            Self::Saved(kept) => u32::try_from(kept.index.position(at)).unwrap_or(u32::MAX),
-            Self::Online(chat) => chat.position(at),
+            Self::Saved(kept) => Some(u32::try_from(kept.index.position(at)).unwrap_or(u32::MAX)),
+            Self::Online { chat, index } => chat.position(*index, at),
         }
     }
 
     pub(crate) fn read(&self, lines: Range<u32>) -> std::io::Result<Vec<ChatMessage>> {
         match self {
             Self::Saved(kept) => kept.index.read(lines.start as usize..lines.end as usize),
-            Self::Online(chat) => Ok(chat.read(lines)),
+            Self::Online { chat, index } => Ok(chat.read(*index, lines)),
         }
     }
 
@@ -253,7 +255,7 @@ impl Known {
 /// The chat whose lines a page knows by the index `id`, unless it changed since.
 pub(crate) fn known(library: &Library, item: ItemId, id: u32) -> Option<Known> {
     if let Some(chat) = library.online.numbered(item, id) {
-        return Some(Known::Online(chat));
+        return Some(Known::Online { chat, index: id });
     }
     index_of(library, item)
         .ok()

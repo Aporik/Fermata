@@ -6,15 +6,18 @@ use crate::youtube::chat::playback::{ChatMessage, next_index};
 
 /// Most messages held. The oldest leave first.
 const MOST: usize = 10_000;
+/// The first line of a run within a chat, which leaves numbers for older ones.
+const WITHIN: u32 = 1 << 30;
 /// A page repeats messages only of the pages just before it, as a view that opens again does.
 const REPEATED: usize = 1_000;
 
-/// Lines `from` up to but not including `to`, as a saved chat's window has them.
+/// Lines `from` up to but not including `to`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lines {
     pub index: u32,
     /// Past `to` while more can be read.
     pub total: u32,
+    /// 0 when nothing older can be read.
     pub from: u32,
     pub to: u32,
     /// Broadcast milliseconds that these lines cover, silence around them included.
@@ -28,6 +31,10 @@ pub(super) struct Held {
     index: u32,
     /// The line of the first message.
     base: u32,
+    /// Nothing older can be read.
+    begins: bool,
+    /// What left can be read again.
+    reads_back: bool,
     messages: VecDeque<ChatMessage>,
     /// Broadcast milliseconds that the run covers.
     start: i32,
@@ -35,11 +42,22 @@ pub(super) struct Held {
 }
 
 impl Held {
-    /// An empty run at broadcast millisecond `at`, whose first line is `base`.
-    pub fn new(base: u32, at: i32) -> Self {
+    /// An empty run of a broadcast that is on, which serves nothing older again.
+    pub fn live() -> Self {
+        Self {
+            reads_back: false,
+            ..Self::replay(0)
+        }
+    }
+
+    /// An empty run at broadcast millisecond `at` of a replay.
+    pub fn replay(at: i32) -> Self {
+        let begins = at <= 0;
         Self {
             index: next_index(),
-            base,
+            base: if begins { 0 } else { WITHIN },
+            begins,
+            reads_back: true,
             messages: VecDeque::new(),
             start: at,
             end: at,
@@ -48,6 +66,10 @@ impl Held {
 
     pub fn index(&self) -> u32 {
         self.index
+    }
+
+    pub fn begins(&self) -> bool {
+        self.begins
     }
 
     pub fn from(&self) -> u32 {
@@ -95,6 +117,7 @@ impl Held {
             let spare = spare as u32;
             self.base += spare;
             self.start = self.messages[0].at;
+            self.begins = !self.reads_back;
         }
     }
 
@@ -107,9 +130,7 @@ impl Held {
         let older: Vec<_> = (found.into_iter())
             .filter(|message| message.at <= self.start && !known.contains(message.id.as_str()))
             .collect();
-        if older.is_empty() {
-            self.start = i32::MIN;
-        }
+        self.begins = older.is_empty();
         for mut message in older.into_iter().rev() {
             if self.base == 0 {
                 break;
@@ -136,7 +157,11 @@ impl Held {
         Lines {
             index: self.index,
             total: self.to() + u32::from(more),
-            from,
+            from: if self.begins && from == self.base {
+                0
+            } else {
+                from
+            },
             to,
             first: if from == self.base {
                 self.start

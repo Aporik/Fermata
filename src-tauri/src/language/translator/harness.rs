@@ -75,7 +75,7 @@ impl Watch {
                 let index = crate::chat::opened(&library, item)?;
                 match crate::chat::known(&library, item, index)? {
                     crate::chat::Known::Saved(chat) => Some((item, index, chat)),
-                    crate::chat::Known::Online(_) => None,
+                    crate::chat::Known::Online { .. } => None,
                 }
             })
             .max_by_key(|(.., chat)| chat.index.len())

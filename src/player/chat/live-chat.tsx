@@ -60,7 +60,7 @@ export function LiveChatTab(props: {
   let shown: ChatMessage[] = [];
   /** Arrived and not shown yet, with when each shows. */
   let waiting: { message: ChatMessage; due: number }[] = [];
-  /** The part of the file read so far, or nothing until chat arrives. */
+  /** The part of the chat read so far, or nothing until chat arrives. */
   let held: Pick<LiveChatPage, "index" | "from" | "to"> | undefined;
   let arrivedAt = 0;
   let busy = false;

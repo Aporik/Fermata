@@ -119,6 +119,7 @@ function SavedChat(props: { entry: Entry; source: PlayerSource; position: number
                 position={props.position}
                 source={props.source.chat}
                 onEmpty={() => setEmpty(chat().item)}
+                onFail={() => setEmpty(chat().item)}
               />
             </SidePanel>
           </PictureUrlsContext>

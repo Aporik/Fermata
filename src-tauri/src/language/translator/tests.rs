@@ -448,8 +448,14 @@ fn chat_read_online_turns_korean_and_saves_none_of_it() {
     }));
     f.run(|| f.settles(2));
     assert_eq!(f.turned(), [0, 1]);
-    let known = (f.translator).chat(&f.library, f.item, index, 0, 2);
-    assert_eq!(known.unwrap().len(), 0);
+    // Lines that the page dropped come back in Korean until it leaves the chat.
+    let known = |index| {
+        let known = (f.translator).chat(&f.library, f.item, index, 0, 2);
+        known.unwrap().len()
+    };
+    assert_eq!(known(index), 2);
+    let again = crate::chat::online::tests::open_replay(&f.library, f.item);
+    assert_eq!(known(again), 0);
 }
 
 #[test]

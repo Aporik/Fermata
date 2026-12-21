@@ -1,9 +1,9 @@
 //! Chat of a broadcast that is still being recorded, read from the file its collection appends to.
+//! [`super::online`] pages the chat of one that plays online the same way.
 
 use std::path::PathBuf;
 
 use fermata_core::archive::{Archive, ChatMode, ItemId};
-use fermata_core::youtube::chat::online::Lines;
 use fermata_core::youtube::chat::playback::ChatMessage;
 use fermata_core::youtube::chat::playback::tail::{self, Page};
 use serde::{Deserialize, Serialize};
@@ -25,12 +25,12 @@ pub struct ChatPlace(#[specta(type = u32)] pub(super) u64);
 pub struct LiveChatPage {
     /// Names the numbering of the places of chat read online, as a saved chat's index does. `None`
     /// for places in the recording's file.
-    index: Option<u32>,
+    pub(super) index: Option<u32>,
     /// Where older chat ends, 0 when nothing is older.
-    from: ChatPlace,
+    pub(super) from: ChatPlace,
     /// Where the next read continues.
-    to: ChatPlace,
-    messages: Vec<ChatMessage>,
+    pub(super) to: ChatPlace,
+    pub(super) messages: Vec<ChatMessage>,
 }
 
 impl From<Page> for LiveChatPage {
@@ -40,17 +40,6 @@ impl From<Page> for LiveChatPage {
             from: ChatPlace(page.from),
             to: ChatPlace(page.to),
             messages: page.messages,
-        }
-    }
-}
-
-impl From<Lines> for LiveChatPage {
-    fn from(lines: Lines) -> Self {
-        Self {
-            index: Some(lines.index),
-            from: ChatPlace(lines.from.into()),
-            to: ChatPlace(lines.to.into()),
-            messages: lines.messages,
         }
     }
 }
