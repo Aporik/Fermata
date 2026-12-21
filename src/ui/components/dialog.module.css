@@ -53,6 +53,26 @@
   color: var(--fg-3);
 }
 
+.items {
+  display: grid;
+  gap: 4px;
+  max-height: 200px;
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border-radius: var(--radius-panel);
+  background: var(--hover);
+  font-size: var(--text-control);
+  font-variant-numeric: tabular-nums;
+  list-style: none;
+
+  & li {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
 .close {
   position: absolute;
   top: 14px;

@@ -1,0 +1,99 @@
+//! Quitting from the tray. It asks first while it would stop a recording, a save, or an import.
+
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
+
+use fermata_core::archive::ItemId;
+use serde::Serialize;
+use specta::Type;
+use tauri::ipc::Channel as Events;
+use tauri::{AppHandle, State};
+
+use crate::live::Recorder;
+use crate::media::{Library, lock};
+use crate::youtube::download::Downloads;
+
+/// The windows that can ask.
+#[derive(Default)]
+pub struct Quit {
+    listeners: Mutex<Vec<Events<RunningWorkDto>>>,
+}
+
+/// What quitting now would stop.
+#[derive(Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RunningWorkDto {
+    /// The titles of the items being recorded.
+    recordings: Vec<String>,
+    /// How many items are being saved.
+    saves: u32,
+    importing: bool,
+}
+
+/// The work that runs now, before its titles are read.
+pub struct Running {
+    recordings: Vec<ItemId>,
+    saves: HashSet<ItemId>,
+    importing: bool,
+}
+
+#[cfg_attr(test, expect(dead_code, reason = "only the tray calls it"))]
+impl Running {
+    /// `None` when quitting would stop nothing.
+    pub fn now(library: &Library, recorder: &Recorder, downloads: &Downloads) -> Option<Self> {
+        let running = Self {
+            recordings: recorder.recording(),
+            saves: downloads.saving(),
+            importing: library.importing(),
+        };
+        let idle = running.recordings.is_empty() && running.saves.is_empty() && !running.importing;
+        (!idle).then_some(running)
+    }
+
+    /// Reads the titles, which waits for the Archive's lock.
+    fn describe(self, library: &Library) -> RunningWorkDto {
+        let archive = lock(&library.archive);
+        let items = &archive.catalog().items;
+        let mut recordings: Vec<_> = (self.recordings.iter())
+            .map(|item| match items.get(item) {
+                Some(entry) => entry.record.title.clone(),
+                None => item.to_string(),
+            })
+            .collect();
+        recordings.sort();
+        RunningWorkDto {
+            recordings,
+            saves: u32::try_from(self.saves.len()).unwrap_or(u32::MAX),
+            importing: self.importing,
+        }
+    }
+}
+
+#[cfg_attr(test, expect(dead_code, reason = "only the tray calls it"))]
+impl Quit {
+    /// Asks in the window whether to stop `running` and quit. `false` when no window can ask.
+    pub fn ask(&self, library: &Library, running: Running) -> bool {
+        let work = running.describe(library);
+        let mut listeners = lock(&self.listeners);
+        listeners.retain(|listener| listener.send(work.clone()).is_ok());
+        !listeners.is_empty()
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn subscribe_quit_requests(
+    on_request: Events<RunningWorkDto>,
+    quit: State<'_, Arc<Quit>>,
+) -> Result<(), String> {
+    lock(&quit.listeners).push(on_request);
+    Ok(())
+}
+
+/// Quits after the person agreed to stop what runs.
+#[tauri::command]
+#[specta::specta]
+pub fn quit_app(app: AppHandle) -> Result<(), String> {
+    app.exit(0);
+    Ok(())
+}
