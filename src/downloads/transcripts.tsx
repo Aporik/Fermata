@@ -5,6 +5,7 @@ import {
   Errored,
   Loading,
   refresh,
+  Show,
   useContext,
 } from "solid-js";
 import { toast } from "@ui-sdk/solid/toast";
@@ -48,17 +49,24 @@ export function TranscriptMenuItem(props: { item: ItemId }) {
   );
 }
 
+export function ModelProgress(props: { retrying: boolean; percent: number | null }) {
+  return (
+    <Show
+      when={props.retrying}
+      fallback={<Progress label="모델 다운로드 중" value={props.percent} />}
+    >
+      <StatusChip status="queued" label="모델 다운로드 대기" />
+    </Show>
+  );
+}
+
 export function generationProgress(job: TranscriptJob | SummaryJob) {
   const stage = job.stage;
   switch (stage.state) {
     case "queued":
       return <StatusChip status="queued" />;
     case "model":
-      return stage.retrying ? (
-        <StatusChip status="queued" label="모델 다운로드 대기" />
-      ) : (
-        <Progress label="모델 다운로드 중" value={stage.percent} />
-      );
+      return <ModelProgress retrying={stage.retrying} percent={stage.percent} />;
     case "preparing":
       return <StatusChip status="collecting" label="준비 중" />;
     case "segments":

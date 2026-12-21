@@ -8,7 +8,7 @@ use specta::Type;
 use tauri::State;
 
 use super::jobs::{SummaryStage, audio};
-use super::package::SummaryModel;
+use super::models::SummaryModel;
 use crate::media::{Library, Opened, blocking, lock, stream};
 use crate::music::setlists;
 use crate::promotion::{PieceDto, ProgramDto};
@@ -294,7 +294,7 @@ pub async fn summary_jobs(
     } else {
         SummaryStage::Model {
             retrying: model.retrying(),
-            percent: model.transfer.percent(),
+            percent: model.percent(),
         }
     };
     blocking(opened, move |library| {
@@ -362,6 +362,83 @@ pub async fn set_automatic_summary(on: bool, opened: State<'_, Opened>) -> Resul
             .map_err(error)
     })
     .await
+}
+
+/// The models that can write summaries on this PC, in no Archive.
+#[derive(Serialize, Type)]
+pub struct SummaryModels {
+    models: Vec<SummaryModelDto>,
+    /// The person's choice, else the recommended one.
+    selected: String,
+    download: Option<ModelDownload>,
+}
+
+#[derive(Serialize, Type)]
+pub struct SummaryModelDto {
+    id: String,
+    name: String,
+    /// The size of the download in bytes.
+    // Export a JS number, as every model is far below 2^53 bytes.
+    #[specta(type = u32)]
+    size: u64,
+    /// Video memory in use while it runs on a GPU, in bytes.
+    #[specta(type = u32)]
+    memory: u64,
+    recommended: bool,
+}
+
+/// The selected model is on its way.
+#[derive(Serialize, Type)]
+pub struct ModelDownload {
+    retrying: bool,
+    /// Null before the transfer and while the file is checked.
+    percent: Option<u8>,
+}
+
+fn models(model: &SummaryModel) -> SummaryModels {
+    let overview = model.overview();
+    SummaryModels {
+        models: (overview.models.iter())
+            .map(|entry| SummaryModelDto {
+                id: entry.id.into(),
+                name: entry.name.into(),
+                size: entry.pin.size,
+                memory: entry.memory,
+                recommended: entry == overview.recommended,
+            })
+            .collect(),
+        selected: overview.wanted.id.into(),
+        download: model.downloading().then(|| ModelDownload {
+            retrying: model.retrying(),
+            percent: model.percent(),
+        }),
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn summary_models(model: State<'_, Arc<SummaryModel>>) -> Result<SummaryModels, String> {
+    let model = model.inner().clone();
+    // The first call lists the PC's devices.
+    tauri::async_runtime::spawn_blocking(move || models(&model))
+        .await
+        .map_err(error)
+}
+
+/// Uses the model on this PC from now on.
+#[tauri::command]
+#[specta::specta]
+pub async fn choose_summary_model(
+    id: String,
+    model: State<'_, Arc<SummaryModel>>,
+) -> Result<SummaryModels, String> {
+    let model = model.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        model.choose(&id).map_err(error)?;
+        Ok(models(&model))
+    })
+    .await
+    .map_err(error)?
 }
 
 #[cfg(test)]

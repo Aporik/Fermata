@@ -112,6 +112,9 @@ export const commands = {
 	cancelSummary: (item: ItemId) => __TAURI_INVOKE<null>("cancel_summary", { item }),
 	automaticSummary: () => __TAURI_INVOKE<boolean>("automatic_summary"),
 	setAutomaticSummary: (on: boolean) => __TAURI_INVOKE<null>("set_automatic_summary", { on }),
+	summaryModels: () => __TAURI_INVOKE<SummaryModels>("summary_models"),
+	/**  Uses the model on this PC from now on. */
+	chooseSummaryModel: (id: string) => __TAURI_INVOKE<SummaryModels>("choose_summary_model", { id }),
 	/**  Whether the item has a transcript from a successful run, for `다시 생성`. */
 	transcriptGenerated: (item: ItemId) => __TAURI_INVOKE<boolean>("transcript_generated", { item }),
 	/**  `스크립트 생성` or `다시 생성` for the item's representative. */
@@ -1181,6 +1184,13 @@ export type Miss =
 /**  Its wait ran out before it aired. */
 "never_aired" | "ended" | "post_live" | "private" | "deleted";
 
+/**  The selected model is on its way. */
+export type ModelDownload = {
+	retrying: boolean,
+	/**  Null before the transfer and while the file is checked. */
+	percent: number | null,
+};
+
 export type NewRow = NewRow_Serialize | NewRow_Deserialize;
 
 export type NewRow_Deserialize = {
@@ -1805,6 +1815,24 @@ export type SummaryJob = {
 	title: string,
 	regenerate: boolean,
 	stage: SummaryStage,
+};
+
+export type SummaryModelDto = {
+	id: string,
+	name: string,
+	/**  The size of the download in bytes. */
+	size: number,
+	/**  Video memory in use while it runs on a GPU, in bytes. */
+	memory: number,
+	recommended: boolean,
+};
+
+/**  The models that can write summaries on this PC, in no Archive. */
+export type SummaryModels = {
+	models: SummaryModelDto[],
+	/**  The person's choice, else the recommended one. */
+	selected: string,
+	download: ModelDownload | null,
 };
 
 export type SummarySentence = {

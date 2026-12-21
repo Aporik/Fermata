@@ -1,5 +1,7 @@
 //! Signed release transport. The caller checks the kind, name and schema before staging.
+//! [`hub`] holds the transport of unsigned files that the app pins itself.
 pub(crate) mod demand;
+pub(crate) mod hub;
 pub(crate) mod package;
 pub(crate) mod runtime;
 use fermata_core::diagnostics::{Event, MusicAsset, MusicDownload};
@@ -13,26 +15,32 @@ use ed25519_dalek::{Signature, VerifyingKey};
 use rsa::sha2::{Digest, Sha256};
 use serde::Deserialize;
 use ureq::Agent;
+use ureq::config::ConfigBuilder;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+use ureq::typestate::AgentScope;
 
 pub(super) type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const ROOT: &str = "https://github.com/Aporik/Fermata/releases/download";
 
-pub(super) fn github(
-    release: &'static str,
-    body_timeout: Duration,
-) -> impl Fn(&str) -> Result<Box<dyn Read>> {
+fn agent() -> ConfigBuilder<AgentScope> {
     let tls = TlsConfig::builder()
         .provider(TlsProvider::NativeTls)
         .root_certs(RootCerts::PlatformVerifier)
         .build();
-    let agent: Agent = Agent::config_builder()
+    Agent::config_builder()
         .tls_config(tls)
-        .https_only(true)
         .http_status_as_error(false)
         .timeout_connect(Some(Duration::from_secs(30)))
         .timeout_recv_response(Some(Duration::from_secs(30)))
+}
+
+pub(super) fn github(
+    release: &'static str,
+    body_timeout: Duration,
+) -> impl Fn(&str) -> Result<Box<dyn Read>> {
+    let agent: Agent = agent()
+        .https_only(true)
         .timeout_recv_body(Some(body_timeout))
         .build()
         .into();
@@ -149,12 +157,17 @@ pub(super) fn stage(
 
 /// The only commit point. Readers can keep the old SQLite file or DLL open on Windows.
 pub(super) fn activate(folder: &Path, version: i64) -> io::Result<()> {
-    let next = folder.join("active.tmp");
+    replace(&folder.join("active"), &version.to_string())
+}
+
+/// A crash leaves the previous text or the new one.
+pub(super) fn replace(path: &Path, text: &str) -> io::Result<()> {
+    let next = path.with_added_extension("tmp");
     let mut file = File::create(&next)?;
-    write!(file, "{version}")?;
+    file.write_all(text.as_bytes())?;
     file.sync_all()?;
     drop(file);
-    fs::rename(next, folder.join("active"))
+    fs::rename(next, path)
 }
 
 pub(super) fn hex(bytes: &[u8]) -> String {
@@ -162,14 +175,25 @@ pub(super) fn hex(bytes: &[u8]) -> String {
 }
 
 pub(super) fn writer(folder: &Path) -> Result<File> {
+    let lock = writer_lock(folder)?;
+    lock.try_lock()?;
+    Ok(lock)
+}
+
+/// Waits for the lock. Windows can keep that of a killed process for some seconds.
+pub(super) fn next_writer(folder: &Path) -> Result<File> {
+    let lock = writer_lock(folder)?;
+    lock.lock()?;
+    Ok(lock)
+}
+
+fn writer_lock(folder: &Path) -> io::Result<File> {
     fs::create_dir_all(folder)?;
-    let lock = File::options()
+    File::options()
         .create(true)
         .truncate(false)
         .write(true)
-        .open(folder.join("writer.lock"))?;
-    lock.try_lock()?;
-    Ok(lock)
+        .open(folder.join("writer.lock"))
 }
 
 const MAX_WAIT: Duration = Duration::from_secs(6 * 3600);
@@ -249,6 +273,18 @@ pub(super) fn wait(folder: &Path, installed: bool) -> Option<Duration> {
         Check::load(folder).delay.min(MAX_WAIT)
     };
     (age < delay).then(|| delay - age)
+}
+
+/// Lets the next [`attempt`] start at once. The failure count stays.
+pub(super) fn skip_wait(folder: &Path) -> io::Result<()> {
+    let state = Check {
+        delay: Duration::ZERO,
+        ..Check::load(folder)
+    };
+    match fs::exists(folder.join("checked"))? {
+        true => fs::write(folder.join("checked"), serde_json::to_vec(&state)?),
+        false => Ok(()),
+    }
 }
 
 pub(super) fn attempt(

@@ -6,6 +6,7 @@ import type {
   PromotionJob,
   SingingJobs,
   SummaryJob,
+  SummaryModels,
   TranscriptJob,
   VersionId,
 } from "../desktop/bindings";
@@ -31,6 +32,9 @@ export interface DownloadsSource {
   cancelSummary(item: ItemId): Promise<void>;
   automaticSummary(): Promise<boolean>;
   setAutomaticSummary(on: boolean): Promise<void>;
+  summaryModels(): Promise<SummaryModels>;
+  /** Uses the model on this PC from now on. */
+  chooseSummaryModel(id: string): Promise<void>;
   save(item: ItemId, quality: QualityDto): Promise<void>;
   /** Saves the full chat replay beside the item's earlier chat files. */
   saveChat(item: ItemId): Promise<void>;

@@ -241,6 +241,10 @@ const downloads: DownloadsSource = {
   setAutomaticSummary: async (on) => {
     await commands.setAutomaticSummary(on);
   },
+  summaryModels: commands.summaryModels,
+  chooseSummaryModel: async (id) => {
+    await commands.chooseSummaryModel(id);
+  },
   save: async (item, quality) => {
     await commands.saveItem(item, quality);
   },

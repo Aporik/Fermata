@@ -7,7 +7,7 @@ const scenario = new URL(import.meta.url).pathname.split("/").pop().split(".")[0
 if (args.includes("--list-devices")) {
   console.log("Available devices:");
   if (scenario === "enumerate") Deno.exit(1);
-  console.log("  " + (scenario === "cpu" ? "(none)" : "Vulkan0: Test"));
+  console.log("  " + (scenario === "cpu" ? "(none)" : "Vulkan0: Test (TM) (8192 MiB, 8000 MiB free)"));
   Deno.exit();
 }
 const device = value("--device");

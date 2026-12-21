@@ -1,12 +1,14 @@
 //! One llama.cpp server per job attempt. The caller publishes only the value that
 //! `run` returns, so every partial result belongs inside the job.
 
+mod catalog;
 mod child;
 pub(crate) mod commands;
 #[cfg(test)]
 mod harness;
 pub(crate) mod jobs;
-pub(crate) mod package;
+pub(crate) mod models;
+mod pc;
 mod protocol;
 #[cfg(test)]
 mod tests;
@@ -77,7 +79,7 @@ impl Runtime {
         })
     }
 
-    /// Pass a child of the app's quit token and hold the verified model lease until
+    /// Pass a child of the app's quit token and hold the verified model until
     /// this returns. The job starts from scratch on CPU when the Vulkan attempt fails
     /// with `Backend` or `Timeout`, including when the job itself returns one.
     pub fn run<T>(

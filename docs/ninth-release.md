@@ -129,13 +129,13 @@ So this model gives the gist of chat well and of talk fairly. It is no substitut
 
 Waits for nothing. Owns `src-tauri/src/language/package.rs` and its successor, `src-tauri/src/asset/`, `src-tauri/src/main.rs`, `src-tauri/src/ipc/`, `src/desktop/`, `src/settings/`, `tools/summary/` and `crates/fermata-core/src/diagnostics.rs`. Review with `thermos`.
 
-- [ ] Replace the signed multi-part summary package with a catalog in the app, as the `Language model` row describes. Pin repository, revision, file, size and SHA-256 of the three summary models and the translation model. Delete the manifest, part and assembly code and `tools/summary/`. Leave the signed music and speech packages alone.
-- [ ] Resume an interrupted file with a range request against the same revision. Hash the whole file before activation. Test an offline first request, a break at the middle and at the last byte, a server that ignores the range, a wrong hash, a 404, a 429 with `Retry-After`, low disk and a relaunch.
-- [ ] Offer the summary model in Settings with its size and the memory it needs, and mark the one recommended for this PC. Test each side of the recommendation's bounds, a PC without Vulkan and a device list that fails.
-- [ ] Change the model while its download runs, while a summary runs and while another file is half done. A run keeps the model it opened. Delete the replaced file once the new one is installed and no run holds it.
-- [ ] Let `다시 시도` skip the saved backoff for the translation model. Resume its unfinished download at launch only while a Korean mode is on. Test a retry during backoff and a relaunch after going back to the original.
-- [ ] Add `Translation` to the download diagnostics.
-- [ ] Download each of the four files from Hugging Face into a disposable profile and load it with the bundled runtime on Vulkan. Load E4B and the translation model on CPU too.
+- [x] Replace the signed multi-part summary package with a catalog in the app, as the `Language model` row describes. Pin repository, revision, file, size and SHA-256 of the three summary models and the translation model. Delete the manifest, part and assembly code and `tools/summary/`. Leave the signed music and speech packages alone.
+- [x] Resume an interrupted file with a range request against the same revision. Hash the whole file before activation. Test an offline first request, a break at the middle and at the last byte, a server that ignores the range, a wrong hash, a 404, a 429 with `Retry-After`, low disk and a relaunch.
+- [x] Offer the summary model in Settings with its size and the memory it needs, and mark the one recommended for this PC. Test each side of the recommendation's bounds, a PC without Vulkan and a device list that fails.
+- [x] Change the model while its download runs, while a summary runs and while another file is half done. A run keeps the model it opened. Delete the replaced file once the new one is installed and no run holds it.
+- [x] Let `다시 시도` skip the saved backoff for the translation model. Resume its unfinished download at launch only while a Korean mode is on. Test a retry during backoff and a relaunch after going back to the original.
+- [x] Add `Translation` to the download diagnostics.
+- [x] Download each of the four files from Hugging Face into a disposable profile and load it with the bundled runtime on Vulkan. Load E4B and the translation model on CPU too.
 
 ## P63 · Translator process
 
@@ -164,6 +164,7 @@ Waits for P63's plain-text request. Owns new `crates/fermata-core/src/translatio
 Waits for P63 and P64. Owns `src/player/player.tsx`, `src/player/player-screen.tsx`, `src/player/transcripts/`, `src-tauri/src/speech/`, `src-tauri/src/ipc/`, `src/desktop/` and the mode setting in `crates/fermata-core/src/index/`. One fresh agent reviews.
 
 - [ ] Add `한국어 / 원문+한국어` to CC with the progress, `번역 준비 중` and `다시 시도` in the same popover, which stays open while the model is missing. Show `번역 멈춤` on the button. Keep the mode in the Workspace.
+- [ ] Ask for the model through `Models` in `src-tauri/src/language/models.rs`. At launch call `resume` only while a Korean mode is on.
 - [ ] Show joined Korean over its rows. Check fullscreen, a long two-line pair at the smallest player size, a seek into the middle of a joined sentence, a cut and overlapping cues.
 - [ ] Test a seek during a request, a source replaced after transcription, a corrected row, the signed-in window, online Watch, a switch in `재생목록` and speed 2x.
 - [ ] Offer `번역 모델` in Settings, Hy-MT3 1.8B, 7B or `API`. Mark 1.8B `추천`. Disable 7B without a Vulkan device of at least 8 GB. With `API`, choosing Korean downloads nothing. Without a working connection the popover says so and links to Settings.

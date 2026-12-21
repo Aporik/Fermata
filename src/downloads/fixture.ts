@@ -8,6 +8,12 @@ import type {
 } from "../desktop/bindings";
 import type { DownloadsSource } from "./source";
 
+const summaryModels = [
+  { id: "e2b", name: "Gemma 4 E2B", size: 3_349_516_256, memory: 3.3e9, recommended: false },
+  { id: "e4b", name: "Gemma 4 E4B", size: 5_154_941_280, memory: 5.3e9, recommended: true },
+  { id: "12b", name: "Gemma 4 12B", size: 6_975_879_296, memory: 9e9, recommended: false },
+];
+
 /** Pretends to download, then fails, because the preview cannot write an Archive. */
 export function downloadsFixture(showProgress: boolean): DownloadsSource {
   let emit: (event: DownloadEventDto) => void = () => {};
@@ -57,6 +63,7 @@ export function downloadsFixture(showProgress: boolean): DownloadsSource {
   let automatic = true;
   let transcribing = true;
   let summarizing = true;
+  let model = { selected: "e4b", chosen: 0 };
   const summaries = new Map<ItemId, { job: SummaryJob; start: number | null }>();
   const transcripts = new Map<ItemId, { job: TranscriptJob; start: number | null }>();
   if (showProgress) {
@@ -186,6 +193,17 @@ export function downloadsFixture(showProgress: boolean): DownloadsSource {
     automaticSummary: async () => summarizing,
     setAutomaticSummary: async (on) => {
       summarizing = on;
+    },
+    summaryModels: async () => {
+      const percent = Math.floor((Date.now() - model.chosen) / 300);
+      return {
+        models: summaryModels,
+        selected: model.selected,
+        download: percent < 100 ? { retrying: false, percent } : null,
+      };
+    },
+    chooseSummaryModel: async (id) => {
+      model = { selected: id, chosen: Date.now() };
     },
     save: async (item, quality) => {
       pretend(item, quality.kind === "audio" ? "audio" : "video");

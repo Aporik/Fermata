@@ -112,6 +112,28 @@ fn no_device_or_failed_enumeration_runs_one_offline_cpu_child_for_all_requests()
 }
 
 #[test]
+fn a_failed_device_list_differs_from_one_without_vulkan() {
+    for (scenario, listed) in [
+        ("merge", Ok(Some("Test (TM)".into()))),
+        ("cpu", Ok(None)),
+        ("enumerate", Err(Error::Backend)),
+    ] {
+        let f = Fixture::new(scenario);
+        assert_eq!(f.runtime.vulkan(&Cancel::default()), listed);
+        let gpu = pc::Pc::read(Some(&f.runtime)).gpu;
+        assert_eq!(
+            gpu,
+            match listed {
+                // Windows knows no adapter of this name.
+                Ok(Some(_)) => pc::Gpu::Vulkan { own: 0 },
+                Ok(None) => pc::Gpu::None,
+                Err(_) => pc::Gpu::Unknown,
+            }
+        );
+    }
+}
+
+#[test]
 fn crash_during_merge_restarts_at_chunk_one_on_cpu() {
     let f = Fixture::new("merge");
     assert_eq!(f.run(&Cancel::default()), on_cpu(Some(Error::Backend)));
