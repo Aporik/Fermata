@@ -20,6 +20,8 @@ pub struct Watch {
     pub found: Option<Timestamp>,
     /// When this run first saw the Live tab not list the stream, which opens a window too.
     pub left: Option<Timestamp>,
+    /// When a save found the stream live, which opens a window too, whatever the listings show.
+    pub airs: Option<Timestamp>,
     /// Probes sign in, after an anonymous one asked for a sign-in.
     pub signed_in: bool,
 }
@@ -125,6 +127,9 @@ pub fn plan(
     if parts {
         let opens = watch.found.unwrap_or(now);
         return watch::next(opens, watch.last).map_or(Plan::Finish, Plan::Probe);
+    }
+    if let Some(at) = watch.airs.and_then(|airs| watch::next(airs, watch.last)) {
+        return Plan::Probe(at);
     }
     let scheduled = match broadcast {
         Some(Broadcast::Upcoming { scheduled }) => *scheduled,
@@ -313,6 +318,40 @@ mod tests {
         assert_eq!(
             plan(&job, None, false, &closed, at(66)),
             Plan::Miss(Miss::Ended)
+        );
+    }
+
+    #[test]
+    fn a_stream_that_a_save_found_live_is_probed_at_once_whatever_the_listings_show() {
+        let week = 7 * 24 * 60;
+        let job = job(Some(at(0)));
+        let airs = Watch {
+            last: Some(at(week - 1)),
+            airs: Some(at(week)),
+            ..Watch::default()
+        };
+        // The last probe came before the save, and the job's wait just ran out.
+        for broadcast in [
+            None,
+            Some(Broadcast::Upcoming { scheduled: None }),
+            Some(Broadcast::Upcoming {
+                scheduled: Some(at(week + 60)),
+            }),
+        ] {
+            assert_eq!(
+                plan(&job, broadcast.as_ref(), false, &airs, at(week)),
+                Plan::Probe(at(week)),
+                "{broadcast:?}"
+            );
+        }
+        // Without a probe that says live, the listings decide again after the window.
+        let closed = Watch {
+            last: Some(at(week + 62)),
+            ..airs
+        };
+        assert_eq!(
+            plan(&job, None, false, &closed, at(week + 62)),
+            Plan::Miss(Miss::NeverAired)
         );
     }
 

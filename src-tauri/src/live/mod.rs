@@ -127,11 +127,12 @@ impl Recorder {
         });
     }
 
-    /// Makes the supervisor probe the item's stream again at once, since a save just found it
-    /// live, unless its Live tab lists a later start.
+    /// Makes the supervisor probe the item's stream at once, since a save just found it live.
     pub(crate) fn airs(&self, item: ItemId) {
         self.change(|state| {
-            state.watches.remove(&item);
+            let watch = state.watches.entry(item).or_default();
+            watch.airs = Some(Timestamp::now());
+            watch.verdict = None;
         });
     }
 
