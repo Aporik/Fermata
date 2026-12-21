@@ -1,5 +1,6 @@
 //! Title and artist for unlinked entries, read in the layout most of the list uses.
 
+use super::key;
 use super::matching::{Layout, Match, Side};
 use super::parse::{Entry, Talk};
 use super::refine::{Display, Refined, Status};
@@ -111,8 +112,25 @@ fn status(talk: Option<Talk>, found: &Match) -> Status {
 /// Drop first-time and footnote marks, talk emoji and edge rules.
 pub(super) fn tidy(body: &str) -> String {
     let mut text = body.to_owned();
-    for mark in words::DISPLAY_MARKS {
-        text = text.replace(mark, " ");
+    // Quotes hold titles.
+    let brackets = words::BRACKETS
+        .iter()
+        .filter(|(open, _)| !"「『".contains(*open));
+    for (open, close) in brackets {
+        let mut from = 0;
+        while let Some(at) = text[from..].find(*open).map(|at| at + from) {
+            from = at + open.len_utf8();
+            // Every mark is shorter. An unclosed bracket must not scan the rest of a long line.
+            let near = text[from..].char_indices().take(8);
+            if let Some((len, _)) = near.into_iter().find(|(_, c)| c == close)
+                && words::KEYS
+                    .first_marks
+                    .contains(&key(&text[from..from + len]))
+            {
+                text.replace_range(at..from + len + close.len_utf8(), " ");
+                from = at;
+            }
+        }
     }
     while let Some(at) = text.find('※') {
         let end = text[at + '※'.len_utf8()..]
@@ -124,10 +142,21 @@ pub(super) fn tidy(body: &str) -> String {
     text.retain(|c| !words::TALK_EMOJI.contains(&c));
     let edge =
         |c: char| c.is_whitespace() || words::TREE.contains(&c) || "─━═―＝=~〜～".contains(c);
-    text.trim_matches(edge)
+    unwrap(text.trim_matches(edge))
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// `「title／artist」` without the brackets around the whole pair.
+fn unwrap(text: &str) -> &str {
+    words::BRACKETS
+        .iter()
+        .find_map(|(open, close)| {
+            let inner = text.strip_prefix(*open)?.strip_suffix(*close)?;
+            (inner.contains(['/', '／']) && !inner.contains([*open, *close])).then_some(inner)
+        })
+        .unwrap_or(text)
 }
 
 fn has(body: &str, layout: Layout) -> bool {

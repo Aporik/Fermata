@@ -373,3 +373,39 @@ fn a_title_with_by_splits_at_the_last_by_too() {
         work.to_string()
     );
 }
+
+#[test]
+fn credits_glued_to_a_name_and_names_joined_by_a_dot_still_match() {
+    let mut db = Db::new();
+    let singer = db.artist("雲の人", &[]);
+    let work = db.work("空の歌", &[]);
+    db.simple("空の歌", (singer, "雲の人"), &[Link::of(work)]);
+    let dotted = db.artist("アメ・フル", &[]);
+    let rain = db.work("Rain", &[]);
+    db.simple("Rain", (dotted, "アメ・フル"), &[Link::of(rain)]);
+    let (_dir, catalog) = db.install();
+    for (body, id) in [
+        ("空の歌 / 雲の人feat.星の人", work),
+        ("空の歌feat.星の人 / 雲の人", work),
+        ("空の歌 / 星の人・雲の人", work),
+        ("空の歌 / 『雲の人』", work),
+        ("Rain / アメ・フル", rain),
+        ("Rain / アメ･フル feat. 星の人", rain),
+    ] {
+        assert_eq!(link(matched(&catalog, body)).id, id.to_string(), "{body}");
+    }
+}
+
+#[test]
+fn a_wave_subtitle_drops_only_with_a_verified_artist() {
+    let mut db = Db::new();
+    let singer = db.artist("Kumo", &[]);
+    let work = db.work("Sora", &[]);
+    db.simple("Sora", (singer, "Kumo"), &[Link::of(work)]);
+    let (_dir, catalog) = db.install();
+    assert_eq!(
+        link(matched(&catalog, "Sora ～blue sky～ / Kumo")).id,
+        work.to_string()
+    );
+    assert_eq!(matched(&catalog, "Sora ～blue sky～"), Match::None);
+}

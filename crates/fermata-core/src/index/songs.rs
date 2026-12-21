@@ -23,7 +23,7 @@ pub(super) const SCHEMA: &str = "
 
 /// Names the shape and derivation of [`SongLine`], including time placement and link
 /// resolution.
-const LINES: &str = "5";
+const LINES: &str = "6";
 
 /// One visible song line.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

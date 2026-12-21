@@ -17,7 +17,7 @@ use super::matching::variants;
 use super::{artist_pieces, key, live_base};
 
 /// Bump when the rules that turn MusicBrainz answers into [`Found`] change. Older entries drop.
-const CACHE_VERSION: u32 = 1;
+const CACHE_VERSION: u32 = 2;
 const SEARCH_LIMIT: usize = 10;
 const ENDPOINT: &str = "https://musicbrainz.org/ws/2/recording";
 
