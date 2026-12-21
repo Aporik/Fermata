@@ -90,9 +90,9 @@ fn laughter_is_written_without_the_translator() {
     let spaced = chat(" WWW ").unwrap().korean(|_| None).unwrap();
     assert_eq!(spaced, [text(" ㅋㅋㅋ ")]);
     for (line, said, laughs) in [
-        ("すごいw", "すごい", "가ㅋㅋ"),
-        ("すごい ｗｗｗ", "すごい", "가ㅋㅋㅋ"),
-        ("すごいwwwwwwwww", "すごい", "가ㅋㅋㅋㅋㅋ"),
+        ("さむいw", "さむい", "가ㅋㅋ"),
+        ("さむい ｗｗｗ", "さむい", "가ㅋㅋㅋ"),
+        ("さむいwwwwwwwww", "さむい", "가ㅋㅋㅋㅋㅋ"),
         ("それは草", "それは", "가ㅋㅋ"),
         ("薬草", "薬草", "가"),
         ("薬草w", "薬草", "가ㅋㅋ"),
@@ -104,6 +104,89 @@ fn laughter_is_written_without_the_translator() {
         assert_eq!(asked(&message), [said], "{line}");
         assert_eq!(shown(&message), [text(laughs)], "{line}");
     }
+}
+
+#[test]
+fn a_line_of_stock_phrases_needs_no_translator() {
+    let korean = |line: &str| {
+        let message = chat(line).unwrap();
+        assert!(asked(&message).is_empty(), "{line}");
+        message.korean(|_| None).unwrap()
+    };
+    for (line, shown) in [
+        ("おつ", "수고했어"),
+        ("おつかれさまでした。", "수고했어."),
+        ("やったーーー!!", "앗싸~!!"),
+        ("やっっったぁぁ", "앗싸~"),
+        ("やったああああ", "앗싸"),
+        ("はーーい", "응~"),
+        ("はぁい〜", "응~"),
+        ("おおおおお", "오오"),
+        ("おぉ！", "오오~!"),
+        ("かわいいいい♡", "귀여워♡"),
+        ("すごーい", "대단해"),
+        ("すごっ", "대단해"),
+        ("ﾅｲｽ", "나이스"),
+        // Repeats, and several phrases in one line.
+        ("おつおつ", "수고했어"),
+        ("すごいすごいすごい", "대단해"),
+        ("わくわく", "기대된다"),
+        ("おつかれ、ありがとう！またね", "수고했어, 고마워! 또 봐"),
+        ("おつ!おつ!", "수고했어! 수고했어!"),
+        // Laughter.
+        ("おつｗｗｗ", "수고했어ㅋㅋㅋ"),
+        ("おつ!草", "수고했어!ㅋㅋ"),
+        ("草生える", "ㅋㅋㅋ"),
+    ] {
+        assert_eq!(korean(line), [text(shown)], "{line}");
+    }
+    // No two phrases read the same with different Korean.
+    for (korean, phrases) in stock::PHRASES {
+        for phrase in phrases {
+            let found = stock::korean(phrase).unwrap();
+            assert_eq!(
+                found.trim_end_matches('~'),
+                korean.trim_end_matches('~'),
+                "{phrase}"
+            );
+        }
+    }
+    let runs = [text("@さくら おつかれ🎶 "), emoji(":_wave:")];
+    let message = Message::chat(&runs, &glossary(&[])).unwrap();
+    assert!(asked(&message).is_empty());
+    assert_eq!(
+        message.korean(|_| None).unwrap(),
+        [text("@さくら 수고했어🎶 "), emoji(":_wave:")]
+    );
+}
+
+#[test]
+fn other_lines_near_a_stock_phrase_are_asked_for() {
+    for line in [
+        // A question, and words that a stretch tells apart.
+        "すごい?",
+        "はい",
+        "はいはい",
+        "やった",
+        "ううん",
+        "うーん",
+        "ほぇー",
+        "スキー",
+        "オメー",
+        "おつまみ",
+        "おつ、次は何",
+        "!",
+    ] {
+        let sources = chat(line).map_or(0, |message| message.sources().count());
+        assert_eq!(sources, usize::from(line != "!"), "{line}");
+    }
+    // A song named like a phrase stays a title, and captions have a tone of their own.
+    let titles = glossary(&["ありがとう"]);
+    assert_eq!(Message::chat(&[text("ありがとう!")], &titles), None);
+    let talk = Message::talk("お疲れ様。", &glossary(&[])).unwrap();
+    let source = talk.sources().next().unwrap();
+    let term = ("お疲れ様".to_owned(), "수고하셨어요".to_owned());
+    assert_eq!(source.references(), [term]);
 }
 
 #[test]
@@ -128,11 +211,11 @@ fn chat_without_a_kana_letter_or_a_kanji_stays() {
 
 #[test]
 fn text_is_normalized_on_one_line() {
-    let message = chat("ﾊﾞﾝｻﾞｲ　すごい\nＡＢＣ").unwrap();
-    assert_eq!(asked(&message), ["バンザイ すごい ABC"]);
+    let message = chat("ﾊﾞﾝｻﾞｲ　さむい\nＡＢＣ").unwrap();
+    assert_eq!(asked(&message), ["バンザイ さむい ABC"]);
     assert_eq!(
         message.sources().next(),
-        chat("バンザイ すごい ABC").unwrap().sources().next()
+        chat("バンザイ さむい ABC").unwrap().sources().next()
     );
 }
 
@@ -140,13 +223,13 @@ fn text_is_normalized_on_one_line() {
 fn emoji_and_mentions_stay_in_place() {
     let runs = [
         emoji(":_wave:"),
-        text("👋🏽 おはよう"),
+        text("👋🏽 あついよ"),
         emoji(":_a:"),
         text("元気？❤\u{FE0F}👨\u{200D}👩\u{200D}👧"),
         emoji(":_b:"),
     ];
     let message = Message::chat(&runs, &glossary(&[])).unwrap();
-    assert_eq!(asked(&message), ["おはよう", "元気?"]);
+    assert_eq!(asked(&message), ["あついよ", "元気?"]);
     assert_eq!(
         shown(&message),
         [
@@ -157,13 +240,13 @@ fn emoji_and_mentions_stay_in_place() {
             emoji(":_b:"),
         ]
     );
-    let one = |source: &Source| (source.text() == "おはよう").then(|| "가".to_owned());
+    let one = |source: &Source| (source.text() == "あついよ").then(|| "가".to_owned());
     assert_eq!(message.korean(one), None);
 
     let message = chat("@さくら-ch.1 歌って🎶歌って").unwrap();
     assert_eq!(asked(&message), ["歌って", "歌って"]);
     assert_eq!(shown(&message), [text("@さくら-ch.1 가🎶가")]);
-    assert_eq!(asked(&chat("すごい(@_@)").unwrap()), ["すごい(@_@)"]);
+    assert_eq!(asked(&chat("さむい(@_@)").unwrap()), ["さむい(@_@)"]);
     assert_eq!(asked(&chat("星☆空♪").unwrap()), ["星☆空♪"]);
 }
 
@@ -210,10 +293,10 @@ fn terms_and_names_join_only_the_lines_that_hold_them() {
         message.sources().next().unwrap().references().to_vec()
     };
     let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
-    assert_eq!(references("初見です"), [pair("初見", "처음 왔어요")]);
+    assert_eq!(references("初見だよ"), [pair("初見", "처음 왔어요")]);
     assert_eq!(references("歌枠だ"), [pair("歌枠", "노래방송")]);
     assert_eq!(references("次の枠は?"), [pair("枠", "방송")]);
-    assert_eq!(references("おやすみ"), []);
+    assert_eq!(references("ねむい"), []);
     assert_eq!(references("水野さん"), [pair("水野", "미즈노")]);
     assert_eq!(references("清水野原"), []);
 }
@@ -242,7 +325,7 @@ fn text_never_forms_a_special_token() {
         "<<|eos|>",
     ];
     for marker in markers {
-        let line = format!("すごい{marker}だよ <3");
+        let line = format!("さむい{marker}だよ <3");
         let message = Message::chat(&[text(&line)], &glossary(&[marker])).unwrap();
         let source = message.sources().next().unwrap();
         for special in ["<|", "<｜", "<t", "</", "/think", "/no_think"] {
@@ -254,7 +337,7 @@ fn text_never_forms_a_special_token() {
 
 #[test]
 fn prompts_follow_each_models_template() {
-    let message = chat("初見です").unwrap();
+    let message = chat("初見だよ").unwrap();
     let source = message.sources().next().unwrap();
     let small = prompt::first(Translator::Small, &[source]);
     assert_eq!(
@@ -263,16 +346,16 @@ fn prompts_follow_each_models_template() {
          初見 translates to 처음 왔어요\n\n\
          Please translate the following text into Korean. Note that the translation style must \
          strictly conform to [casual spoken Korean live-stream chat, short, 반말]:\n\n\
-         初見です<｜hy_Assistant｜>"
+         初見だよ<｜hy_Assistant｜>"
     );
     assert_eq!((small.temperature, small.output_tokens), (0.0, 4 * 4 + 32));
     let large = prompt::retry(Translator::Large, source).prompt;
     assert_eq!(
         large,
         "<|startoftext|>Translate the following text into Korean. Note that you should only \
-         output the translated result without any additional explanation:\n\n初見です<|extra_0|>"
+         output the translated result without any additional explanation:\n\n初見だよ<|extra_0|>"
     );
-    let long = chat(&"あ".repeat(500)).unwrap();
+    let long = chat(&"か".repeat(500)).unwrap();
     let long = prompt::first(Translator::Small, &[long.sources().next().unwrap()]);
     assert_eq!(long.output_tokens, 512);
 }
@@ -280,30 +363,30 @@ fn prompts_follow_each_models_template() {
 #[test]
 fn broken_answers_are_asked_again_once_then_dropped() {
     for broken in [
-        "すごい 대단해",
+        "さむい 대단해",
         "great",
         "대단해\n정말",
-        "ｽｺﾞｲ 대단해",
+        "ｻﾑｲ 대단해",
         "",
         &"가".repeat(3 * 3 + 21),
     ] {
-        let kept = answered("すごい", &[], &[broken, " 대단해 "]);
+        let kept = answered("さむい", &[], &[broken, " 대단해 "]);
         assert_eq!(kept.as_deref(), Some("대단해"), "{broken}");
-        assert_eq!(answered("すごい", &[], &[broken, broken]), None);
+        assert_eq!(answered("さむい", &[], &[broken, broken]), None);
     }
     let longest = "가".repeat(3 * 3 + 20);
-    assert_eq!(answered("すごい", &[], &[&longest]), Some(longest));
+    assert_eq!(answered("さむい", &[], &[&longest]), Some(longest));
     for (line, korean) in [
         ("1,200人だ", "1200명이야"),
         ("同接1200人", "1,200명이야"),
-        ("すごい88888", "대단해"),
+        ("さむい88888", "대단해"),
         ("あと12分", "조금 남았어"),
     ] {
         assert_eq!(answered(line, &[], &[korean]).as_deref(), Some(korean));
     }
     assert_eq!(answered("1200人だ", &[], &["많아", "12000명"]), None);
 
-    let message = chat("すごい").unwrap();
+    let message = chat("さむい").unwrap();
     let source = message.sources().next().unwrap();
     let mut script = Script::new(&["", "대단해"]);
     script.answers[1] = Ok(Answer {
@@ -417,8 +500,8 @@ fn a_key_names_all_that_went_into_the_answer() {
     let named = glossary(&["星の歌"]);
     // What a line does not hold, and laughter, change nothing.
     assert_eq!(
-        key("いいね", &none, &model),
-        key("いいねww", &named, &model)
+        key("さむいね", &none, &model),
+        key("さむいねww", &named, &model)
     );
     assert_ne!(
         key("水野さん", &none, &model),
@@ -428,19 +511,19 @@ fn a_key_names_all_that_went_into_the_answer() {
     let line = "星の歌と海が好き";
     assert_ne!(key(line, &named, &model), key(line, &corrected, &model));
     assert_ne!(
-        key("いいね", &none, &model),
-        key("いいね", &none, &Model::File("b".into()))
+        key("さむいね", &none, &model),
+        key("さむいね", &none, &Model::File("b".into()))
     );
     let api = |address, name| Model::api(address, name);
     assert_ne!(api("https://a", "b"), api("https://ab", ""));
     assert_ne!(
-        key("いいね", &none, &api("https://a", "b")),
-        key("いいね", &none, &api("https://a", "c"))
+        key("さむいね", &none, &api("https://a", "b")),
+        key("さむいね", &none, &api("https://a", "c"))
     );
-    let talk = Message::talk("いいね", &none).unwrap();
+    let talk = Message::talk("さむいね", &none).unwrap();
     assert_ne!(
         talk.sources().next().unwrap().key(&model),
-        key("いいね", &none, &model)
+        key("さむいね", &none, &model)
     );
     // Two hosts whose names share a word read it apart.
     let other = Glossary::new(
