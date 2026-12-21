@@ -1,6 +1,6 @@
 # Fermata
 
-Fermata is a greenfield rewrite of Aporik/OshiArchive, whose backend became too complex because it owned too much.
+Fermata is a greenfield rewrite of Aporik/OshiArchive, whose backend became too complex because it owned too much. The rewrite is for code quality. OshiArchive stays the reference for behavior, UX, and finish in real use.
 
 This file, `docs/roadmap.md`, `docs/design.md`, and host or user rules override vendored skills under `.agents/skills/` when they conflict.
 
@@ -17,9 +17,9 @@ Product decisions live in `docs/roadmap.md`. Read it before changing product beh
 
 ## Constraints
 
-- This repo is public and OshiArchive is private. Keep OshiArchive code, collected data, and personal information out of commits, PRs, and fixtures.
-- Build from OshiArchive's product descriptions, observed behavior, reported failures, and the knowledge cards in the private notes repo `M:\repos\Fermata-notes`. Implementers never open OshiArchive source, patches, or tests.
-- Only a reference researcher reads the read-only clone `M:\repos\OshiArchive-source`. It writes cards in the format of the notes repo's README and copies no code structure. Before building a feature OshiArchive already had, check the notes repo's `cards/INDEX.md`. If no card covers it, start a researcher first.
+- This repo is public and OshiArchive is private. Keep OshiArchive's collected data and personal information out of commits, PRs, and fixtures. Its code may come over.
+- Where both apps have a feature, match OshiArchive's behavior and UX before improving on them. Read the read-only clone `M:\repos\OshiArchive-source` and the knowledge cards in the private notes repo `M:\repos\Fermata-notes`, starting from its `cards/INDEX.md`.
+- Port OshiArchive code that works well and is good code, in parts or whole. Rewrite what is tangled rather than copying its structure, and keep what Fermata owns as small as the [Decisions](#decisions) list requires.
 - Treat the local OshiArchive folder as read-only. It holds the only copy of some data.
 - Run the app and tests only against disposable Archives and Workspaces. Get the user's approval before touching real ones.
 - Until R1 ships, add no migrations or compatibility code for Workspace schemas or internal APIs. Delete what you replace.
