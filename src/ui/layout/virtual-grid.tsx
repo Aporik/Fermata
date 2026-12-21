@@ -2,7 +2,8 @@ import type { JSX } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, flush, For, onSettled, untrack } from "solid-js";
 import { dragSelect } from "./drag-select";
 import { columnsOf, gridStep, isPlainKey } from "./grid-keys";
-import { stopReturning } from "./kept-scroll";
+import { isGliding, shiftScroll } from "../smooth-wheel";
+import { claimScroll } from "./kept-scroll";
 import { topOf, windowOf, type Rows, type Window } from "./rows";
 import { VideoGrid } from "./video-grid";
 import styles from "./video-grid.module.css";
@@ -130,6 +131,24 @@ export function VirtualGrid<T>(props: {
     if (kept) goToSoon(kept);
   }
 
+  /** The first card in view. */
+  const inView = () =>
+    cards().find(
+      (card) =>
+        scroller && card.getBoundingClientRect().bottom > scroller.getBoundingClientRect().top,
+    );
+
+  /** Updates and holds the view still, which the browser does by itself outside a glide. */
+  function updateInPlace() {
+    const card = scroller && isGliding(scroller) ? inView() : undefined;
+    const before = card?.getBoundingClientRect().top;
+    update();
+    if (!scroller || !card || before === undefined) return;
+    flush();
+    const moved = card.isConnected ? card.getBoundingClientRect().top - before : 0;
+    if (Math.abs(moved) >= 1) shiftScroll(scroller, moved);
+  }
+
   /** Scrolls until `row` starts `offset` below the top of the view, and renders what is there. */
   function scrollTo(row: number, offset: number) {
     // The first pass goes by estimates, and the next ones by the rows it rendered.
@@ -144,10 +163,7 @@ export function VirtualGrid<T>(props: {
   }
 
   function place(): Place | undefined {
-    const at = cards().find(
-      (card) =>
-        scroller && card.getBoundingClientRect().bottom > scroller.getBoundingClientRect().top,
-    );
+    const at = inView();
     const key = at && keyOf(at);
     if (!at || key === undefined || !scroller) return undefined;
     const offset = at.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
@@ -162,7 +178,7 @@ export function VirtualGrid<T>(props: {
     queueMicrotask(() => {
       const index = placeOf(key);
       if (index < 0 || !list?.isConnected) return;
-      stopReturning();
+      claimScroll();
       flush();
       measure();
       scrollTo(Math.floor(index / columns), offset);
@@ -203,7 +219,7 @@ export function VirtualGrid<T>(props: {
     update();
     const kept = untrack(() => props.place);
     if (kept) goToSoon(kept);
-    const sizes = new ResizeObserver(update);
+    const sizes = new ResizeObserver(updateInPlace);
     sizes.observe(list);
     sizes.observe(view);
     let resting: number | undefined;
@@ -212,7 +228,7 @@ export function VirtualGrid<T>(props: {
       if (now) props.onPlace?.(now);
     };
     const scrolled = () => {
-      update();
+      updateInPlace();
       clearTimeout(resting);
       resting = window.setTimeout(report, REST);
     };

@@ -1,5 +1,5 @@
 import { createSignal, flush, onSettled } from "solid-js";
-import { glidesUp, shiftScroll } from "../../ui/smooth-wheel";
+import { glidesUp, shiftScroll, stopGlide } from "../../ui/smooth-wheel";
 
 /** Closer to the end than this counts as following. */
 const AT_END_PX = 24;
@@ -124,7 +124,11 @@ export function createFollow(options: {
     following,
     /** The same, outside rendering. */
     follows: () => follows,
-    set,
+    set(value: boolean) {
+      // The person asked for the end, which outweighs where the wheel was going.
+      if (value && scroller) stopGlide(scroller);
+      set(value);
+    },
     attach: (element: HTMLElement) => {
       scroller = element;
     },

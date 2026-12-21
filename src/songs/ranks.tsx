@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createMemo, For, Show } from "solid-js";
 import type { ArtistRank, SongRank } from "../desktop/bindings";
 import { fold } from "../organize/fold";
 import { IconButton } from "../ui/components/button";
@@ -7,6 +7,7 @@ import { SearchField } from "../ui/components/field";
 import { Icon } from "../ui/components/icon";
 import { More } from "../ui/components/more";
 import { Segmented } from "../ui/components/segmented";
+import { createKept } from "../ui/layout/kept-scroll";
 import { songHref } from "./href";
 import styles from "./ranks.module.css";
 
@@ -44,10 +45,10 @@ export function SongRanks(props: {
   scoped?: boolean;
   onPlay: (key: string) => void;
 }) {
-  const [query, setQuery] = createSignal("");
-  const [sort, setSort] = createSignal<Sort>("count");
-  const [scope, setScope] = createSignal<Scope>("all");
-  const [shown, setShown] = createSignal(PAGE);
+  const [query, setQuery] = createKept("songs query", "");
+  const [sort, setSort] = createKept<Sort>("songs sort", "count");
+  const [scope, setScope] = createKept<Scope>("songs scope", "all");
+  const [shown, setShown] = createKept("songs shown", PAGE);
   const found = createMemo(() => {
     const words = wordsOf(query());
     const rows = props.songs.filter(
@@ -102,7 +103,7 @@ export function SongRanks(props: {
             )}
           </For>
         </ol>
-        <More shown={shown()} total={found().length} onMore={() => setShown((n) => n + PAGE)} />
+        <More shown={shown()} total={found().length} onMore={() => setShown(shown() + PAGE)} />
       </Show>
     </div>
   );
@@ -146,8 +147,8 @@ export function SongRankRow(props: {
 
 /** Artists the person can search. */
 export function ArtistRanks(props: { artists: ArtistRank[] }) {
-  const [query, setQuery] = createSignal("");
-  const [shown, setShown] = createSignal(PAGE);
+  const [query, setQuery] = createKept("artists query", "");
+  const [shown, setShown] = createKept("artists shown", PAGE);
   const found = createMemo(() => {
     const words = wordsOf(query());
     return props.artists.filter((artist) => matches(words, artist.name));
@@ -188,7 +189,7 @@ export function ArtistRanks(props: { artists: ArtistRank[] }) {
             )}
           </For>
         </ol>
-        <More shown={shown()} total={found().length} onMore={() => setShown((n) => n + PAGE)} />
+        <More shown={shown()} total={found().length} onMore={() => setShown(shown() + PAGE)} />
       </Show>
     </div>
   );

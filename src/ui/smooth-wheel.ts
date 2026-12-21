@@ -40,10 +40,19 @@ function scrollerAt(start: EventTarget | null, delta: number) {
   return undefined;
 }
 
+/**
+ * Ends the glide of `element`. While one runs, the browser's scroll anchoring is off, since a
+ * glide cannot tell it from someone else's scrolling.
+ */
+export function stopGlide(element: HTMLElement) {
+  if (glides.delete(element)) element.style.overflowAnchor = "";
+}
+
 function step(element: HTMLElement, glide: Glide, now: number) {
+  if (glides.get(element) !== glide) return;
   // The scrollbar, a key or code took over.
   if (Math.abs(element.scrollTop - glide.set) > 1.5) {
-    glides.delete(element);
+    stopGlide(element);
     return;
   }
   const passed = Math.max(0, Math.min(64, now - glide.time));
@@ -53,7 +62,7 @@ function step(element: HTMLElement, glide: Glide, now: number) {
   if (Math.abs(glide.target - glide.at) < 0.5) glide.at = glide.target;
   element.scrollTop = glide.at;
   glide.set = element.scrollTop;
-  if (glide.at === glide.target) glides.delete(element);
+  if (glide.at === glide.target) stopGlide(element);
   else requestAnimationFrame((time) => step(element, glide, time));
 }
 
@@ -79,6 +88,7 @@ export function smoothWheel() {
         const started: Glide = { at, target: at, set: at, time: performance.now() };
         glide = started;
         glides.set(element, started);
+        element.style.overflowAnchor = "none";
         requestAnimationFrame((time) => step(element, started, time));
       }
       glide.target = Math.max(0, Math.min(lowest(element), glide.target + delta));
@@ -96,6 +106,9 @@ export function shiftScroll(element: HTMLElement, delta: number) {
   glide.target += delta;
   glide.set = element.scrollTop;
 }
+
+/** The wheel is moving `element`. */
+export const isGliding = (element: HTMLElement) => glides.has(element);
 
 /** The wheel is taking `element` up. */
 export function glidesUp(element: HTMLElement) {

@@ -1,4 +1,4 @@
-import { createMemo, createSignal, Errored, For, Loading, Match, Show, Switch } from "solid-js";
+import { createMemo, Errored, For, Loading, Match, Show, Switch } from "solid-js";
 import type { ChannelId, ChannelStats } from "../desktop/bindings";
 import type { LibrarySource } from "../library/source";
 import { SingingTiles } from "../songs/facts";
@@ -9,6 +9,7 @@ import { Button } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
 import { SectionHead } from "../ui/components/heading";
 import { Segmented } from "../ui/components/segmented";
+import { createKept } from "../ui/layout/kept-scroll";
 import { ResultRowsSkeleton } from "../ui/layout/result-row";
 import styles from "./channel-stats.module.css";
 
@@ -41,7 +42,7 @@ export function ChannelStatsTab(props: { channel: ChannelId; library: LibrarySou
 }
 
 function Stats(props: { stats: ChannelStats; library: LibrarySource }) {
-  const [list, setList] = createSignal<List>("songs");
+  const [list, setList] = createKept<List>("statistics list", "songs");
   const play = (key: string) => void playSong(props.library, key);
   return (
     <div class={styles.stats}>

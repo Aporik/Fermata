@@ -25,7 +25,9 @@ export function VideoGridSkeleton(props: { label: string; shape?: "card" | "shor
 function moveFocus(event: KeyboardEvent & { currentTarget: HTMLUListElement }) {
   const list = event.currentTarget;
   if (!(event.target instanceof HTMLElement) || !isPlainKey(event)) return;
-  const cards = [...list.querySelectorAll<HTMLElement>("[data-card]")];
+  const cards = [...list.querySelectorAll<HTMLElement>("[data-card]")].filter((card) =>
+    card.checkVisibility(),
+  );
   const from = cards.indexOf(event.target);
   if (from < 0) return;
   const next = gridStep(event.key, from, columnsOf(list), cards.length);

@@ -1,3 +1,5 @@
+import { createSignal } from "solid-js";
+
 /** Where each history entry's screen was scrolled to, until Fermata quits. */
 const kept = new Map<string, number>();
 
@@ -6,10 +8,32 @@ const PATIENCE = 5000;
 
 const entry = () => window.navigation.currentEntry?.key ?? "";
 
-let returning: number | undefined;
+/** What else each history entry had, such as how much of a list was shown. */
+const states = new Map<string, unknown>();
 
-/** Leaves the scrolling to a list that finds its own place. */
-export function stopReturning() {
+/** A signal that starts from what it held when the person left this history entry. */
+export function createKept<T>(name: string, initial: T) {
+  const key = `${entry()} ${name}`;
+  // Only this function writes the key, so the value has the type it was kept with.
+  const [value, setValue] = createSignal<T>(() => (states.get(key) as T | undefined) ?? initial);
+  function keep(next: T) {
+    states.set(key, next);
+    setValue(() => next);
+  }
+  return [value, keep] as const;
+}
+
+let returning: number | undefined;
+/** The history entry whose list finds its own place. */
+let claimed: string | undefined;
+
+/** Leaves the scrolling of this history entry to a list that finds its own place. */
+export function claimScroll() {
+  stopReturning();
+  claimed = entry();
+}
+
+function stopReturning() {
   if (returning !== undefined) cancelAnimationFrame(returning);
   returning = undefined;
 }
@@ -24,6 +48,10 @@ export function keepScroll(scroller: HTMLElement) {
   function arrive() {
     stopReturning();
     shown = entry();
+    // A list in a screen that stayed may have rendered before this.
+    const taken = claimed === shown;
+    claimed = undefined;
+    if (taken) return;
     const wanted = kept.get(shown) ?? 0;
     const until = performance.now() + PATIENCE;
     const go = () => {
