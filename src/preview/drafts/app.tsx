@@ -10,7 +10,6 @@ import { ChannelsPage } from "./channels-page";
 import styles from "./drafts.module.css";
 import { CollaboratorsDialog } from "./collaborators";
 import { HomePage } from "./home-page";
-import { later } from "./later";
 import { findVideo, library, ownPlaylists, registeredChannels } from "./library";
 import { MultiviewPage } from "./multiview-page";
 import { NewPlaylistDialog } from "./new-playlist";
@@ -45,9 +44,6 @@ export function Drafts() {
           />
         }
         compact={route().page === "watch" || route().page === "multiview"}
-        onMinimize={later}
-        onMaximize={later}
-        onClose={later}
       >
         <Switch>
           <Match when={only(route(), "home")}>{(home) => <HomePage list={home().list} />}</Match>

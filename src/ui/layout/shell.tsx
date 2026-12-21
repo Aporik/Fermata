@@ -13,6 +13,7 @@ import { BrandBadge } from "../components/brand";
 import { Icon, type IconName } from "../components/icon";
 import { Tooltip } from "../components/tooltip";
 import { StatusChip } from "../components/status";
+import { useTitleBar, WindowButtons } from "./window-frame";
 import styles from "./shell.module.css";
 
 const Compact = createContext<() => boolean>(() => false);
@@ -28,9 +29,6 @@ export function Shell(props: {
   sidebarFooter: JSX.Element;
   /** Collapses the sidebar at any window width. */
   compact: boolean;
-  onMinimize?: () => void;
-  onMaximize?: () => void;
-  onClose?: () => void;
   children: JSX.Element;
 }) {
   const narrow = matchMedia("(width < 1000px)");
@@ -44,30 +42,13 @@ export function Shell(props: {
 
   return (
     <div class={styles.shell} data-compact={compact() ? "" : undefined}>
-      <header class={styles.top} data-tauri-drag-region>
+      <header class={styles.top} onMouseDown={useTitleBar()}>
         <a class={styles.brand} href={props.homeHref} aria-label="Fermata 홈">
           <BrandBadge />
           <Show when={!compact()}>Fermata</Show>
         </a>
         <div class={styles.search}>{props.search}</div>
-        <Show when={props.onMinimize && props.onMaximize && props.onClose}>
-          <div class={styles.window}>
-            <button type="button" aria-label="최소화" onClick={() => props.onMinimize?.()}>
-              <Icon name="minimize" />
-            </button>
-            <button type="button" aria-label="최대화" onClick={() => props.onMaximize?.()}>
-              <Icon name="maximize" size={14} />
-            </button>
-            <button
-              type="button"
-              aria-label="닫기"
-              data-tone="live"
-              onClick={() => props.onClose?.()}
-            >
-              <Icon name="close" size={18} />
-            </button>
-          </div>
-        </Show>
+        <WindowButtons />
       </header>
       <Compact value={compact}>
         <nav class={styles.sidebar} aria-label="주 메뉴">
