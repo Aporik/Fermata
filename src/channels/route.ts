@@ -1,4 +1,12 @@
-import type { ChannelId, CollectionId, ItemId, PlaylistId, VersionId } from "../desktop/bindings";
+import type {
+  ChannelId,
+  CollectionId,
+  HomeList,
+  ItemId,
+  PlaylistId,
+  VersionId,
+} from "../desktop/bindings";
+import { homeListFromHash } from "../home/lists";
 import { searchFromHash, type Search } from "../library/search";
 
 export const channelTabs = [
@@ -18,7 +26,11 @@ export function channelHref(id: ChannelId, tab: ChannelTab): string {
 
 /** The screen the window shows, from the address. */
 export type Route =
-  | { kind: "home" }
+  | {
+      kind: "home";
+      /** Opens this list whole, on a page under Home. */
+      list?: HomeList;
+    }
   | { kind: "channels" }
   | { kind: "channel"; id: ChannelId; tab: ChannelTab }
   | { kind: "import" }
@@ -91,5 +103,7 @@ export function routeFromHash(hash: string, initial?: ChannelId): Route {
   if (!hash && initial) return { kind: "channel", id: initial, tab: "videos" };
   const channel = hash.match(/^#channel\/([\w-]+)(?:\/(\w+))?$/);
   const tab = channelTabs.find(({ value }) => value === (channel?.[2] ?? "videos"))?.value;
-  return channel?.[1] && tab ? { kind: "channel", id: channel[1], tab } : { kind: "home" };
+  return channel?.[1] && tab
+    ? { kind: "channel", id: channel[1], tab }
+    : { kind: "home", list: homeListFromHash(hash) };
 }

@@ -16,8 +16,11 @@ export function createLive(options: {
   source: () => LiveSource;
   /** A recording started for `item`, so a save that queued it no longer waits. */
   onRecording: (item: ItemId) => void;
-  /** The recording of `item` began capturing, so the item now goes by its broadcast's start. */
-  onCapturing: (item: ItemId) => void;
+  /**
+   * The recording of `item` was planned, was cancelled, or began capturing, from when the item
+   * goes by its broadcast's start.
+   */
+  onPlanned: (item: ItemId) => void;
   /** A recording of `item` ended, so the item may have new versions. */
   onEnded: (item: ItemId) => void;
   onError: (error: unknown) => void;
@@ -38,18 +41,19 @@ export function createLive(options: {
       state.state === "missed" ||
       (state.state === "ended" && (state.ended === "failed" || state.unfinalized > 0)) ||
       isOpen(state);
-    const capturing =
-      !listed && state.state === "recording" && recordings[item]?.state !== "recording";
+    const known = recordings[item];
+    const planned =
+      isOpen(state) !== isOpen(known) ||
+      (state.state === "recording" && known?.state !== "recording");
     setRecordings((draft) => {
       if (kept) draft[item] = state;
       else delete draft[item];
     });
     options.onRecording(item);
-    if (capturing) options.onCapturing(item);
     if (state.state === "ended" || state.state === "missed") {
       options.onEnded(item);
       void reload().catch(options.onError);
-    }
+    } else if (planned && !listed) options.onPlanned(item);
   }
   onSettled(() => {
     let disposed = false;

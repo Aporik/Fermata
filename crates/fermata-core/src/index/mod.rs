@@ -16,7 +16,7 @@ mod monitor;
 mod music;
 mod playback;
 pub(crate) use marks::Seen;
-pub use playback::{ItemFacts, resume_at};
+pub use playback::{ItemFacts, length, resume_at};
 pub mod posts;
 mod promotions;
 mod records;

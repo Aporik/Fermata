@@ -15,13 +15,14 @@ function calendar(date: Date) {
   return `${date.getFullYear()}. ${date.getMonth() + 1}. ${date.getDate()}.`;
 }
 
+function clock(date: Date) {
+  return [date.getHours(), date.getMinutes()].map((n) => String(n).padStart(2, "0")).join(":");
+}
+
 /** The local day and time of a moment. */
 export function formatMoment(at: string) {
   const date = new Date(at);
-  const time = [date.getHours(), date.getMinutes()]
-    .map((n) => String(n).padStart(2, "0"))
-    .join(":");
-  return `${calendar(date)} ${time}`;
+  return `${calendar(date)} ${clock(date)}`;
 }
 
 /** The month, and the day when given. Names the year only when it is not this one. */
@@ -35,16 +36,25 @@ function short(date: Date, precision: "day" | "month" = "day") {
 
 const unknown = { label: "날짜 미상", tooltip: "게시 날짜 정보가 없어요." };
 
-/** A date in short, and in the tooltip its time or how it was estimated. */
-export function formatPublished(published: Published | null): { label: string; tooltip: string } {
+/**
+ * A date in short, with the time of an exact one when `timed`, and in the tooltip its time or how
+ * it was estimated.
+ */
+export function formatPublished(
+  published: Published | null,
+  timed = false,
+): { label: string; tooltip: string } {
   if (!published) return unknown;
   if (published.precision === "day") {
     const [year, month, day] = published.on.split("-").map(Number);
     const date = new Date(year, month - 1, day);
     return { label: short(date), tooltip: calendar(date) };
   }
-  if (published.precision === "exact")
-    return { label: short(new Date(published.at)), tooltip: formatMoment(published.at) };
+  if (published.precision === "exact") {
+    const date = new Date(published.at);
+    const label = timed ? `${short(date)} ${clock(date)}` : short(date);
+    return { label, tooltip: formatMoment(published.at) };
+  }
   const { ago, unit, observed } = published;
   if (unit === "unknown") return unknown;
   const anchor = new Date(observed);

@@ -315,8 +315,10 @@ export const commands = {
 	deleteCollection: (collection: CollectionId) => __TAURI_INVOKE<null>("delete_collection", { collection }),
 	listChannels: () => __TAURI_INVOKE<ChannelSummary[]>("list_channels"),
 	getChannel: (id: ChannelId) => __TAURI_INVOKE<ChannelDetail>("get_channel", { id }),
-	/**  New items across channels, newest first. */
-	listFeed: () => __TAURI_INVOKE<FeedItem[]>("list_feed"),
+	/**  The first items of each list that Home shows. */
+	home: () => __TAURI_INVOKE<Home>("home"),
+	/**  One list of Home, whole. */
+	homeList: (list: HomeList) => __TAURI_INVOKE<HomeItem[]>("home_list", { list }),
 	/**  The channel's newest `limit` saved posts. */
 	channelPosts: (channel: ChannelId, limit: number) => __TAURI_INVOKE<PostPage>("channel_posts", { channel, limit }),
 	/**  Opens an image of a post in the default app. */
@@ -1190,12 +1192,6 @@ export type FailureReason = "missingTool" | "notYoutube" | "alreadySaving" | "no
 /**  YouTube's chat replay no longer offers what Fermata reads, such as the full view. */
 "chatChanged";
 
-export type FeedItem = {
-	channel: ChannelId,
-	channelName: string,
-	item: ChannelItemView,
-};
-
 /**  What planning found, reported as soon as it is known. */
 export type Found = { kind: "entry"; target: Target; entry: PlanEntry } | { kind: "orphan"; sidecar: Sidecar };
 
@@ -1214,6 +1210,41 @@ export type Heard = {
 	 */
 	start: number | null,
 };
+
+/**  The first screen. Each list but `airing` holds its first items, and [`home_list`] gives all. */
+export type Home = {
+	/**
+	 *  Live streams, then upcoming ones, each by start. A stream that waits without a schedule is
+	 *  left out unless a recording of it is open.
+	 */
+	airing: HomeItem[],
+	unfinished: HomeItem[],
+	/**  New items that `airing` does not hold. */
+	new: HomeItem[],
+	saved: HomeItem[],
+};
+
+export type HomeItem = {
+	channel: ChannelId,
+	channelName: string,
+	item: ChannelItemView,
+	/**  Seconds left of an item that the next play resumes. */
+	secondsLeft: number | null,
+	/**  When its media was saved, as [`saved_at`] knows it. */
+	savedAt: string | null,
+};
+
+/**  A list of Home that has a page of its own. */
+export type HomeList = 
+/**  Saved items left halfway, the one played last first. */
+"unfinished" | 
+/**
+ *  Every new item, newest first. An item is as new as the earliest time its date allows, as
+ *  `ItemFacts::at` gives it, or, when its date is unknown, the time Fermata first listed it.
+ */
+"new" | 
+/**  Saved videos and broadcasts, the one saved last first. Shorts are left out. */
+"saved";
 
 /**
  *  Records that claim one identity. Records that share a permanent ID stay out of the index

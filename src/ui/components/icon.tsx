@@ -5,7 +5,6 @@ import chevronRight from "remixicon/icons/Arrows/arrow-right-s-line.svg?raw";
 import downloading from "remixicon/icons/Arrows/arrow-down-circle-line.svg?raw";
 import home from "remixicon/icons/Buildings/home-5-line.svg?raw";
 import insights from "remixicon/icons/Business/bar-chart-2-line.svg?raw";
-import feed from "remixicon/icons/Business/inbox-line.svg?raw";
 import bookmark from "remixicon/icons/Business/bookmark-line.svg?raw";
 import calendar from "remixicon/icons/Business/calendar-schedule-line.svg?raw";
 import talk from "remixicon/icons/Communication/chat-smile-2-line.svg?raw";
@@ -123,7 +122,6 @@ export const icons = {
   enter,
   eraser,
   error,
-  feed,
   fileMissing,
   fileText,
   film,

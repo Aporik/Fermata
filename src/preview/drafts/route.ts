@@ -12,8 +12,6 @@ export const channelTabs = [
 
 export type ChannelTab = (typeof channelTabs)[number]["value"];
 
-export const homeLists = { continue: "이어보기", recent: "최근 저장" };
-
 const plainPages = [
   "multiview",
   "downloads",
@@ -25,7 +23,6 @@ const plainPages = [
 
 export type Route =
   | { page: (typeof plainPages)[number] }
-  | { page: "home"; list?: keyof typeof homeLists }
   | { page: "search"; query: string }
   | { page: "channel"; id: string; tab: ChannelTab }
   | { page: "playlist"; id: string }
@@ -33,8 +30,6 @@ export type Route =
 
 export function href(route: Route) {
   switch (route.page) {
-    case "home":
-      return route.list ? `#/home/${route.list}` : "#/home";
     case "search":
       return `#/search/${encodeURIComponent(route.query)}`;
     case "channel":
@@ -48,10 +43,9 @@ export function href(route: Route) {
   }
 }
 
-/** Anything unknown leads home, and a missing channel or playlist to the list of them. */
+/** Anything unknown leads to the channels, and a missing playlist to the list of them. */
 function parse(hash: string): Route {
   const [page, id, rest, time] = hash.replace(/^#\//, "").split("/");
-  if (page === "home" && id in homeLists) return { page, list: id as keyof typeof homeLists };
   if (page === "search" && id) return { page, query: decodeURIComponent(id) };
   const has = (items: { id: string }[]) => items.some((item) => item.id === id);
   if (page === "channel" && has(registeredChannels())) {
@@ -64,7 +58,7 @@ function parse(hash: string): Route {
     const playlist = library.playlists.find((list) => list.id === rest);
     return { page, id, playlist: playlist?.id, at: time ? Number(time) : undefined };
   }
-  return { page: plainPages.find((plain) => plain === page) ?? "home" };
+  return { page: plainPages.find((plain) => plain === page) ?? "channels" };
 }
 
 const [hash, setHash] = createSignal(location.hash);

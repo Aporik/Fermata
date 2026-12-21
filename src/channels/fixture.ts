@@ -2,7 +2,8 @@ import type {
   ChannelDetail,
   ChannelItemView,
   ChannelSummary,
-  FeedItem,
+  HomeItem,
+  HomeList,
   ProgramDto,
   Published,
   ScanEventDto,
@@ -67,17 +68,18 @@ const tagged: Record<string, string[]> = {
 };
 function sample(index: number): ChannelItemView {
   const [title, published] = examples[index];
+  // 0 records, 2 waits to record, and 3 is live without a recording.
+  const airing = index === 0 || index === 3 ? "live" : index === 2 ? "upcoming" : null;
   return {
     id: String(index),
     title,
     published,
     source: { provider: "youtube", id: `video${index}`.padEnd(11, "_") },
-    durationSeconds: index >= 7 ? 28 : 1850 + index * 391,
+    durationSeconds: airing ? null : index >= 7 ? 28 : 1850 + index * 391,
     hasMedia: index === 1 || index === 4 || index === 5 || index === 6,
     missingMedia: index === 4,
     hasThumbnail: true,
-    // 0 records, 2 waits to record, and 3 is live without a recording.
-    airing: index === 0 || index === 3 ? "live" : index === 2 ? "upcoming" : null,
+    airing,
     // 5 is a past stream.
     tab: index >= 7 ? "shorts" : [0, 2, 3, 5].includes(index) ? "live" : "videos",
     // 1 is also a collaboration.
@@ -134,15 +136,29 @@ function fixture(mode: "inline" | "scanning" | "empty" | "long") {
             tags: {},
           },
         ];
-  const feed: FeedItem[] =
-    mode === "empty"
-      ? []
-      : [
-          { ...primary, item: sample(0) },
-          { ...primary, item: sample(1) },
-          { ...primary, item: sample(2) },
-          { ...primary, item: sample(3) },
-        ].map(({ id, name, item }) => ({ channel: id, channelName: name, item }));
+  /** `now` and later days back, as saved items go by them. */
+  const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+  const row = (index: number, more: Partial<HomeItem> = {}): HomeItem => ({
+    channel: primary.id,
+    channelName: primary.name,
+    item: primary.items[index],
+    secondsLeft: null,
+    savedAt: null,
+    ...more,
+  });
+  const lists = (): Record<HomeList, HomeItem[]> => {
+    if (mode === "empty") return { unfinished: [], new: [], saved: [] };
+    const saved = primary.items.flatMap(({ hasMedia, missingMedia, tab }, index) =>
+      hasMedia && !missingMedia && tab !== "shorts"
+        ? [row(index, { savedAt: index % 7 === 6 ? null : daysAgo(index / 4) })]
+        : [],
+    );
+    return {
+      unfinished: [row(1, { secondsLeft: 1457 })],
+      new: primary.items.slice(0, mode === "long" ? 40 : 4).map((_, index) => row(index)),
+      saved: saved.sort((a, b) => (b.savedAt ?? "").localeCompare(a.savedAt ?? "")),
+    };
+  };
   let automation = false;
   let emit: (event: ScanEventDto) => void;
   const active = new Set<string>();
@@ -187,7 +203,17 @@ function fixture(mode: "inline" | "scanning" | "empty" | "long") {
   const source: ChannelsSource = {
     list: async () => channels.map(summary),
     get: async (id) => structuredClone(find(id)),
-    feed: async () => structuredClone(feed),
+    home: async () => {
+      const { unfinished, new: found, saved } = lists();
+      const airing = found.filter(({ item }) => item.airing);
+      return {
+        airing: airing.sort((a, b) => (a.item.airing ?? "").localeCompare(b.item.airing ?? "")),
+        unfinished,
+        new: found.filter(({ item }) => !item.airing),
+        saved: saved.slice(0, 15),
+      };
+    },
+    homeList: async (list) => lists()[list],
     find: async (input) => {
       await new Promise((resolve) => setTimeout(resolve, 400));
       const candidate = (handle: string, name: string, index: number, subscribers: number) => {

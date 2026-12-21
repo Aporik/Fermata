@@ -6,7 +6,9 @@ import type {
   ChannelItemView,
   ChannelLookupDto,
   ChannelSummary,
-  FeedItem,
+  Home,
+  HomeItem,
+  HomeList,
   RefreshStatusDto,
   ScanEventDto,
   SourceId,
@@ -15,8 +17,10 @@ import type {
 export interface ChannelsSource {
   list(): Promise<ChannelSummary[]>;
   get(id: ChannelId): Promise<ChannelDetail>;
-  /** New items across channels, newest first. */
-  feed(): Promise<FeedItem[]>;
+  /** The first items of each list that Home shows. */
+  home(): Promise<Home>;
+  /** One of those lists, whole. */
+  homeList(list: HomeList): Promise<HomeItem[]>;
   /** The channels that an address, handle, ID or name stands for. A name searches YouTube. */
   find(input: string): Promise<ChannelLookupDto[]>;
   register(name: string, source: SourceId | null): Promise<ChannelSummary>;

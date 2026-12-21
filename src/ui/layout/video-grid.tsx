@@ -1,5 +1,5 @@
 import type { JSX } from "@solidjs/web";
-import { For } from "solid-js";
+import { For, onSettled } from "solid-js";
 import { columnsOf, gridStep, isPlainKey } from "./grid-keys";
 import styles from "./video-grid.module.css";
 
@@ -40,8 +40,6 @@ function moveFocus(event: KeyboardEvent & { currentTarget: HTMLUListElement }) {
 /** Holds one `li` per card. The arrow keys, Home and End move between them. */
 export function VideoGrid(props: {
   shape?: "card" | "short";
-  /** Hides what does not fit into the first row. */
-  oneRow?: boolean;
   ref?: (element: HTMLUListElement) => void;
   /** Replaces the keys, for a grid that renders only some of its cards. */
   onKeyDown?: (event: KeyboardEvent) => void;
@@ -54,10 +52,26 @@ export function VideoGrid(props: {
         class={styles.grid}
         onKeyDown={props.onKeyDown ?? moveFocus}
         data-shape={props.shape ?? "card"}
-        data-one-row={props.oneRow ? "" : undefined}
       >
         {props.children}
       </ul>
+    </div>
+  );
+}
+
+/** Reports how many columns a `VideoGrid` in its place has, for lists that show whole rows. */
+export function GridColumns(props: { onChange: (columns: number) => void }) {
+  let grid!: HTMLUListElement;
+  onSettled(() => {
+    const read = () => props.onChange(columnsOf(grid));
+    read();
+    const sizes = new ResizeObserver(read);
+    sizes.observe(grid);
+    return () => sizes.disconnect();
+  });
+  return (
+    <div class={styles.container} aria-hidden="true">
+      <ul ref={(element) => (grid = element)} class={styles.grid} data-shape="card" />
     </div>
   );
 }

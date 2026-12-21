@@ -26,11 +26,25 @@ pub fn resume_at(seconds: Option<f64>, length: Option<f64>) -> Option<f64> {
     (length >= RESUMED && seconds > 0.0 && unfinished).then_some(seconds)
 }
 
+/// Seconds `item` lasts: as its provider listed it, or, for a recording that nothing listed yet,
+/// as far as the maps of its versions reach.
+pub fn length(item: &Item) -> Option<f64> {
+    let ends = (item.versions().iter().flat_map(|version| &version.map))
+        .map(|span| span.broadcast + span.length);
+    (item.duration.map(f64::from)).or_else(|| ends.reduce(f64::max))
+}
+
 /// What the Workspace knows of items beside their records, read once for a list of them.
 pub struct ItemFacts {
     pub dates: Dates,
-    positions: HashMap<ItemId, f64>,
+    positions: HashMap<ItemId, Position>,
     marks: HashMap<ItemId, Marks>,
+}
+
+struct Position {
+    seconds: f64,
+    /// Grows with each play, so the item played last has the highest.
+    played: i64,
 }
 
 impl ItemFacts {
@@ -43,10 +57,9 @@ impl ItemFacts {
         self.marks.get(&item).copied().unwrap_or_default()
     }
 
-    /// The percentage watched of an item that the next play resumes, by its listed duration.
+    /// The percentage watched of an item that the next play resumes, by [`length`].
     pub fn watched(&self, item: &Item) -> Option<u8> {
-        let length = f64::from(item.duration?);
-        let seconds = resume_at(self.positions.get(&item.id()).copied(), Some(length))?;
+        let (seconds, length) = self.unfinished(item)?;
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
@@ -54,16 +67,47 @@ impl ItemFacts {
         )]
         Some((seconds / length * 100.0).ceil() as u8)
     }
+
+    /// The seconds left of an item that the next play resumes, by [`length`].
+    pub fn seconds_left(&self, item: &Item) -> Option<u32> {
+        let (seconds, length) = self.unfinished(item)?;
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a listed duration fits, and an unfinished item is before its end"
+        )]
+        Some((length - seconds).ceil() as u32)
+    }
+
+    /// Orders items by when they were last played.
+    pub fn played(&self, item: ItemId) -> Option<i64> {
+        self.positions.get(&item).map(|position| position.played)
+    }
+
+    /// Where the next play resumes `item`, and its length.
+    fn unfinished(&self, item: &Item) -> Option<(f64, f64)> {
+        let length = length(item)?;
+        let seconds = self.positions.get(&item.id())?.seconds;
+        Some((resume_at(Some(seconds), Some(length))?, length))
+    }
 }
 
 impl Workspace {
     pub fn item_facts(&self) -> Result<ItemFacts> {
-        let mut statement = self.db.prepare("SELECT item, seconds FROM positions")?;
-        let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get(1)?)))?;
+        let mut statement = self
+            .db
+            .prepare("SELECT item, seconds, rowid FROM positions")?;
+        let rows = statement.query_map([], |row| {
+            let position = Position {
+                seconds: row.get(1)?,
+                played: row.get(2)?,
+            };
+            Ok((row.get::<_, String>(0)?, position))
+        })?;
         let mut positions = HashMap::new();
         for row in rows {
-            let (item, seconds) = row?;
-            positions.insert(item.parse()?, seconds);
+            let (item, position) = row?;
+            positions.insert(item.parse()?, position);
         }
         Ok(ItemFacts {
             dates: self.dates()?,
@@ -85,9 +129,9 @@ impl Workspace {
     }
 
     pub fn set_position(&mut self, item: ItemId, seconds: f64) -> Result<()> {
+        // Replacing the row gives it the highest rowid, which orders items by their last play.
         self.db.execute(
-            "INSERT INTO positions (item, seconds) VALUES (?1, ?2)
-             ON CONFLICT (item) DO UPDATE SET seconds = excluded.seconds",
+            "INSERT OR REPLACE INTO positions (item, seconds) VALUES (?1, ?2)",
             params![item.to_string(), seconds],
         )?;
         Ok(())

@@ -74,9 +74,9 @@ Waits for P13's queue. Owns the channel download dialog. Follows the `Downloads`
 
 ## P15 · Feed
 
-Waits for P13. Owns the feed screen.
+Waits for P13. Owns the feed, now Home's `새 항목`.
 
-- [x] [Show new items across channels](../src/feed/feed-screen.tsx), newest first, with their save state. Done in [#40](https://github.com/Aporik/Fermata/pull/40). [`channels::feed`](../crates/fermata-core/src/channels/feed.rs) orders them, and the [`Feed`](roadmap.md#product-decisions) row holds the rules.
+- [x] [Show new items across channels](../src/home/home-screen.tsx), newest first, with their save state. Done in [#40](https://github.com/Aporik/Fermata/pull/40). [`channels::home`](../crates/fermata-core/src/channels/home.rs) orders them, and the [`Feed`](roadmap.md#product-decisions) row holds the rules.
 - [x] [Batch notifications per poll](../src-tauri/src/background/notice.rs), and per whole recent or full scan, from [`Ran::found`](../crates/fermata-core/src/monitor/mod.rs). Done in [#40](https://github.com/Aporik/Fermata/pull/40).
 
 ## P16 · Alpha logs

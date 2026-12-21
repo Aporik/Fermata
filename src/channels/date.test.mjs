@@ -22,6 +22,12 @@ test("the time of an exact date is in the tooltip", () => {
   assert.deepEqual(date, { label: "12월 16일", tooltip: `${year}. 12. 16. 21:05` });
 });
 
+test("a schedule shows its time, unless only its day is known", () => {
+  const at = new Date(year, 11, 16, 21, 5).toISOString();
+  assert.equal(formatPublished({ precision: "exact", at }, true).label, "12월 16일 21:05");
+  assert.equal(formatPublished({ precision: "day", on: `${year}-12-16` }, true).label, "12월 16일");
+});
+
 test("an estimate shows as far as it is known, and the tooltip says it is one", () => {
   assert.equal(label(approximate(3, "week")), "5월 30일");
   assert.equal(label(approximate(2, "month")), "4월");

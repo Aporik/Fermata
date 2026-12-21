@@ -9,7 +9,6 @@ import { ChannelPage } from "./channel-page";
 import { ChannelsPage } from "./channels-page";
 import styles from "./drafts.module.css";
 import { CollaboratorsDialog } from "./collaborators";
-import { HomePage } from "./home-page";
 import { findVideo, library, ownPlaylists, registeredChannels } from "./library";
 import { MultiviewPage } from "./multiview-page";
 import { NewPlaylistDialog } from "./new-playlist";
@@ -20,7 +19,6 @@ import { href, navigate, only, route } from "./route";
 import { WatchPage } from "./watch-page";
 
 const pages = [
-  { page: "home", label: "홈", icon: "home" },
   { page: "multiview", label: "멀티뷰", icon: "multiview" },
   { page: "downloads", label: "다운로드", icon: "download" },
   { page: "insights", label: "인사이트", icon: "insights" },
@@ -30,7 +28,7 @@ export function Drafts() {
   return (
     <>
       <Shell
-        homeHref={href({ page: "home" })}
+        homeHref={href({ page: "channels" })}
         search={<Search />}
         pages={<Pages />}
         lists={<Lists />}
@@ -45,7 +43,6 @@ export function Drafts() {
         compact={route().page === "watch" || route().page === "multiview"}
       >
         <Switch>
-          <Match when={only(route(), "home")}>{(home) => <HomePage list={home().list} />}</Match>
           <Match when={route().page === "multiview"}>
             <MultiviewPage />
           </Match>

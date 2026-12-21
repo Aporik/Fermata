@@ -20,7 +20,7 @@ import { Transcripts } from "../downloads/transcripts";
 import { createDownloads } from "../downloads/downloads";
 import { itemStep, workCounts } from "../downloads/step";
 import type { PlansSource } from "../downloads/plans";
-import { FeedScreen } from "../feed/feed-screen";
+import { HomeScreen } from "../home/home-screen";
 import type { DownloadsSource } from "../downloads/source";
 import { ImportScreen } from "../import/import-screen";
 import { InsightsScreen } from "../insights/insights-screen";
@@ -94,8 +94,12 @@ export function ChannelsApp(props: {
   const [registering, setRegistering] = createSignal(false);
   const [allChannels, setAllChannels] = createSignal(false);
   const [importActive, setImportActive] = createSignal(false);
-  const [automation, setAutomation] = createSignal(false);
+  /** `undefined` until it is read. */
+  const [automationRead, setAutomation] = createSignal<boolean>();
+  const automation = () => automationRead() ?? false;
   const [saves, setSaves] = createSignal(0);
+  /** Changes whenever something that Home lists may have. */
+  const [changes, setChanges] = createSignal(0);
   const { scans, receive: track, resume } = createScans();
   const current = createMemo(() => {
     const page = route();
@@ -163,7 +167,10 @@ export function ChannelsApp(props: {
     const id = current();
     return id ? props.channels.get(id) : undefined;
   });
-  const feed = createMemo(() => (route().kind === "home" ? props.channels.feed() : []));
+  const home = createMemo(() => {
+    const page = route();
+    return page.kind === "home" ? page : undefined;
+  });
   const fail = (error: unknown) => {
     toast.error("요청을 처리하지 못했어요.", { description: String(error) });
   };
@@ -180,7 +187,7 @@ export function ChannelsApp(props: {
   const live = createLive({
     source: () => props.live,
     onRecording: (item) => downloads.forget(item),
-    onCapturing: () => reload(),
+    onPlanned: () => reload(),
     onEnded: (item) => {
       downloads.resume(item, () => live.leaveToSave(item));
       reload();
@@ -236,7 +243,7 @@ export function ChannelsApp(props: {
   });
   function reload(id?: ChannelId) {
     void refresh(list);
-    if (route().kind === "home") void refresh(feed);
+    setChanges((count) => count + 1);
     if (current() && (!id || current() === id)) void refresh(detail);
   }
   function visit(id: ChannelId) {
@@ -428,15 +435,22 @@ export function ChannelsApp(props: {
           </>
         }
       >
-        <Show when={route().kind === "home"}>
-          <FeedScreen
-            items={feed()}
-            downloads={downloads}
-            live={live}
-            thumbnailUrl={(item) => props.channels.thumbnailUrl(item)}
-            automation={automation()}
-            onAutomation={toggleAutomation}
-          />
+        <Show when={home()}>
+          {(page) => (
+            <HomeScreen
+              list={page().list}
+              source={props.channels}
+              changes={changes()}
+              channels={list()}
+              downloads={downloads}
+              live={live}
+              account={props.account}
+              ytDlp={ytDlp}
+              automation={automationRead()}
+              onAutomation={toggleAutomation}
+              onAdd={add}
+            />
+          )}
         </Show>
         <Show when={watching()} keyed>
           {(shown) => (

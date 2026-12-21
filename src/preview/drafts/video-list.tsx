@@ -1,4 +1,3 @@
-import type { JSX } from "@solidjs/web";
 import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js";
 import { Button, IconButton } from "../../ui/components/button";
 import { Empty } from "../../ui/components/empty";
@@ -292,22 +291,15 @@ function ListedVideo(props: {
 }
 
 /** A video as a card, the same on every screen. */
-export function Card(props: {
+function Card(props: {
   video: Video;
   /** Id of the channel to name, where the screen does not say it. */
   channel?: string;
-  /** Takes the place of the length, such as the time that is left. */
-  badge?: JSX.Element;
-  /** Leaves out the date where a heading already says it. */
-  dateHidden?: boolean;
-  /** Shows a Short like any other video. */
-  wide?: boolean;
   selection?: { selected: boolean; onToggle: () => void };
 }) {
-  const short = () => props.video.kind === "short" && !props.wide;
+  const short = () => props.video.kind === "short";
   const status = () => statusOf(props.video);
   const badge = () => {
-    if (props.badge) return props.badge;
     if (status() === "live") return <Recording />;
     if (status() === "scheduled") return "녹화 예약됨";
     return short() ? undefined : formatClock(props.video.durationSeconds);
@@ -330,7 +322,7 @@ export function Card(props: {
             <Show when={props.channel}>
               {(id) => <span class={styles.channel}>{findChannel(id()).name}</span>}
             </Show>
-            <Show when={!short() && !props.dateHidden}>
+            <Show when={!short()}>
               <span>
                 {props.video.broadcast?.state === "scheduled"
                   ? formatTime(props.video.broadcast.startsAt)
@@ -349,7 +341,7 @@ export function Card(props: {
                 숨김
               </span>
             </Show>
-            <Show when={props.video.savedOn && !props.dateHidden}>
+            <Show when={props.video.savedOn}>
               <span class={styles.saved} role="img" aria-label="보존됨">
                 <Icon name="download" size={14} />
               </span>
