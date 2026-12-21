@@ -157,6 +157,7 @@ const channels: ChannelsSource = {
       edit: (item, revision, edit, clock, shown) =>
         commands.editTranscript(item, revision, edit, clock.on, lengthOf(clock), shown),
     },
+    earlierDetails: commands.earlierItemDetails,
     open: (item) => source.open(item),
     openLink: async (url) => {
       await commands.openLink({ kind: "site", url });

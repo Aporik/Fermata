@@ -1,6 +1,7 @@
 //! Finds items, posts, and followed playlists across every channel. Reads only the Workspace, so
-//! it works offline.
+//! it works offline, except for the earlier details of one item.
 
+mod earlier;
 mod playlists;
 mod posts;
 mod songs;
@@ -24,6 +25,7 @@ use crate::channels::{Airing, Listed, airings, is_broadcast, local_thumbnail_fil
 use crate::index::{self, ItemFacts, Workspace};
 use crate::tags::{self, Tags};
 
+pub use earlier::{EarlierDetails, earlier_details};
 pub use playlists::{
     LibraryPlaylist, PlaylistAvailability, PlaylistDetail, PlaylistItemEntry, PlaylistRemovedEntry,
     playlist, playlists,

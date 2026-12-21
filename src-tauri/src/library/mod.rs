@@ -5,8 +5,8 @@ use std::sync::Arc;
 use fermata_core::archive::{ItemId, PlaylistId, SourceId};
 use fermata_core::index::{self, Workspace};
 use fermata_core::library::{
-    self, LibraryItem, LibraryPlaylist, LibraryQuery, LibraryResults, PlaylistDetail, SearchScope,
-    TranscriptResults,
+    self, EarlierDetails, LibraryItem, LibraryPlaylist, LibraryQuery, LibraryResults,
+    PlaylistDetail, SearchScope, TranscriptResults,
 };
 use tauri::State;
 
@@ -61,6 +61,27 @@ pub async fn library_items(
     opened: State<'_, Opened>,
 ) -> Result<Vec<LibraryItem>, String> {
     read(opened, move |workspace| library::items(workspace, &items)).await
+}
+
+/// The titles and descriptions an item had before, newest first.
+#[tauri::command]
+#[specta::specta]
+pub async fn earlier_item_details(
+    item: ItemId,
+    opened: State<'_, Opened>,
+) -> Result<Vec<EarlierDetails>, String> {
+    blocking(opened, move |library| {
+        let (folder, record) = {
+            let archive = lock(&library.archive);
+            let folder = archive.item_folder(item).map_err(|e| e.to_string())?;
+            let entry =
+                (archive.catalog().items.get(&item)).ok_or("the item is not in the Archive")?;
+            (folder, entry.record.clone())
+        };
+        library::earlier_details(&folder, &record.title, record.description.as_deref())
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 /// The broadcasts that a Live tab last listed as live, sorted by channel name and title.

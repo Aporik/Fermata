@@ -3,6 +3,7 @@ import type {
   ClipPlace,
   ExportMode,
   ExportTarget,
+  EarlierDetails,
   Exported,
   ItemId,
   Playable,
@@ -30,6 +31,8 @@ export interface PlayerSource {
   setlists: SetlistSource;
   transcripts: TranscriptSource;
   summary(item: ItemId): Promise<SummaryView>;
+  /** What the item was called and described as before, newest first. */
+  earlierDetails(item: ItemId): Promise<EarlierDetails[]>;
   /** Opens the item's representative version in the default player. */
   open(item: ItemId): Promise<void>;
   /** Opens a web address in the browser. */
