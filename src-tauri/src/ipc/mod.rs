@@ -109,7 +109,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             background::set_automation,
             channels::subscribe_channel_events,
             workspace::archive_status,
-            workspace::archive_connected,
+            workspace::archive_connection,
             workspace::relocate_archive,
             workspace::pick_archive_folder,
             workspace::choose_archive,

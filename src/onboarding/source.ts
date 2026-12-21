@@ -1,4 +1,4 @@
-import type { ArchiveIntent, ArchiveStatus } from "../desktop/bindings";
+import type { ArchiveIntent, ArchiveStatus, Connection } from "../desktop/bindings";
 
 /** What the first run asks of the desktop app, or of a preview fixture. */
 export interface ArchiveSource {
@@ -7,8 +7,8 @@ export interface ArchiveSource {
   pick(): Promise<string | null>;
   /** A refusal resolves to a closed status with a `problem`. */
   choose(folder: string, intent: ArchiveIntent): Promise<ArchiveStatus>;
-  /** Whether the open Archive's folder was reachable when the app last looked. */
-  connected(): Promise<boolean>;
+  /** Whether the open Archive's folder was reachable when the app last looked, and if not, why. */
+  connection(): Promise<Connection>;
   /** Opens the Archive at `folder` in place of the disconnected one. The app restarts. */
   relocate(folder: string): Promise<void>;
   /** Deletes the named leftovers in `staging/` and resolves to the status after. */

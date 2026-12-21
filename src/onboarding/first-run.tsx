@@ -10,55 +10,77 @@ import {
   Show,
   Switch,
 } from "solid-js";
+import type { AccountSource } from "../account/source";
+import type { ChannelsSource } from "../channels/source";
 import type {
   ArchiveIntent,
   ConflictKind,
+  Connection,
   IdentityConflict,
   Leftover,
   LeftoverKind,
 } from "../desktop/bindings";
+import type { PlansSource } from "../downloads/plans";
 import { bytes } from "../import/format";
 import { Alert } from "../ui/components/alert";
 import { BrandMark } from "../ui/components/brand";
 import { Button } from "../ui/components/button";
 import { confirm } from "../ui/components/dialog";
 import { Icon, type IconName } from "../ui/components/icon";
-import { Panel } from "../ui/layout/panel";
+import { detailOf, reasonOf, reasons } from "./cause";
 import { ArchiveConnected } from "./connection";
+import { Setup } from "./setup";
 import type { ArchiveSource } from "./source";
+import { Window } from "./window";
 import styles from "./first-run.module.css";
 
-/** Shows `children` once an Archive is open. Until then, asks for one. */
-export function FirstRun(props: { source: ArchiveSource; children: JSX.Element }) {
+/**
+ * Shows `children` once an Archive is open. Until then, asks for one. A new Archive goes through
+ * [`Setup`] first.
+ */
+export function FirstRun(props: {
+  source: ArchiveSource;
+  account: AccountSource;
+  channels: ChannelsSource;
+  plans: PlansSource;
+  children: JSX.Element;
+}) {
   const [status, setStatus] = createSignal(() => props.source.status());
   const [busy, setBusy] = createSignal(false);
   const [failure, setFailure] = createSignal<string>();
   const [acknowledged, setAcknowledged] = createSignal(false);
   const [cleared, setCleared] = createSignal(false);
+  const [settingUp, setSettingUp] = createSignal(false);
   const closed = createMemo(() => {
     const current = status();
     return current.kind === "closed" ? current : undefined;
   });
-  /** The last refusal, unless it only repeats that the chosen root is disconnected. */
+  /** Why the chosen Archive did not open. */
+  const obstacle = createMemo(() => {
+    const current = closed();
+    if (!current?.chosen) return undefined;
+    const { away, chosen, problem } = current;
+    if (problem?.folder === chosen) return { reason: reasonOf(problem), detail: detailOf(problem) };
+    return away && away !== "other" ? { reason: reasons[away], detail: undefined } : undefined;
+  });
+  /** Why another folder did not open. */
   const refusal = createMemo(() => {
     const current = closed();
     const problem = current?.problem;
-    return problem && !(current.disconnected && problem.folder === current.chosen)
-      ? problem
-      : undefined;
+    return problem && !(current.chosen && problem.folder === current.chosen) ? problem : undefined;
   });
   /** What the background threads last found, once they looked after the status. */
-  const [found, setFound] = createSignal<boolean>();
-  const connected = () => {
+  const [found, setFound] = createSignal<Connection>();
+  const link = () => {
     const current = status();
-    return current.kind !== "open" || (found() ?? current.connected);
+    return current.kind === "open" ? (found() ?? current) : undefined;
   };
   // The background threads look at the Archive's folder. This only shows what they found.
   onSettled(() => {
     const timer = setInterval(async () => {
       if (status().kind !== "open") return;
       try {
-        setFound(await props.source.connected());
+        setFound(await props.source.connection());
       } catch {
         // The next tick asks again.
       }
@@ -66,7 +88,11 @@ export function FirstRun(props: { source: ArchiveSource; children: JSX.Element }
     return () => clearInterval(timer);
   });
   const connection = {
-    connected,
+    connected: () => link()?.connected ?? true,
+    away() {
+      const away = link()?.away;
+      return away && away !== "other" ? reasons[away] : undefined;
+    },
     async relocate() {
       const folder = await props.source.pick();
       if (folder) await props.source.relocate(folder);
@@ -98,7 +124,10 @@ export function FirstRun(props: { source: ArchiveSource; children: JSX.Element }
     setFailure(undefined);
     try {
       const picked = folder ?? (await props.source.pick());
-      if (picked) setStatus(await props.source.choose(picked, intent));
+      if (!picked) return;
+      const next = await props.source.choose(picked, intent);
+      setStatus(next);
+      setSettingUp(intent === "create" && next.kind === "open");
     } catch (error) {
       setFailure(String(error));
     } finally {
@@ -128,14 +157,15 @@ export function FirstRun(props: { source: ArchiveSource; children: JSX.Element }
       setBusy(false);
     }
   }
-  const Retry = (retry: { folder: string | null }) => (
-    <Show when={retry.folder}>
-      {(folder) => (
-        <Button icon="refresh" disabled={busy()} onClick={() => void choose("open", folder())}>
-          다시 시도
-        </Button>
-      )}
-    </Show>
+  const Create = () => (
+    <Choice
+      icon="add"
+      title="새 아카이브 만들기"
+      disabled={busy()}
+      onClick={() => void choose("create")}
+    >
+      빈 폴더를 골라 새로 만들어요.
+    </Choice>
   );
   return (
     <Errored
@@ -162,38 +192,54 @@ export function FirstRun(props: { source: ArchiveSource; children: JSX.Element }
           <Match when={closed()}>
             {(current) => (
               <Window>
-                <BrandMark size={44} />
-                <h1 class={styles.title}>Fermata 시작하기</h1>
-                <p class={styles.lead}>
-                  영상과 메타데이터를 보관할 아카이브 폴더를 정하세요. 다음 실행부터 이 아카이브를
-                  바로 열어요.
-                </p>
-                <Show when={current().disconnected && current().chosen}>
+                <Show
+                  when={current().chosen}
+                  fallback={
+                    <>
+                      <BrandMark size={44} />
+                      <h1 class={styles.title}>Fermata 시작하기</h1>
+                      <p class={styles.lead}>
+                        영상과 메타데이터를 보관할 아카이브 폴더를 정하세요. 다음 실행부터 이
+                        아카이브를 바로 열어요.
+                      </p>
+                    </>
+                  }
+                >
                   {(chosen) => (
-                    <div class={styles.banner}>
-                      <Alert
-                        tone="warning"
-                        title="아카이브가 연결되어 있지 않아요"
-                        action={<Retry folder={chosen()} />}
-                      >
-                        {chosen()}에 연결한 뒤 다시 시도하거나 다른 위치를 고르세요.
-                      </Alert>
-                    </div>
+                    <>
+                      <BrandMark size={44} />
+                      <h1 class={styles.title}>아카이브에 연결할 수 없어요</h1>
+                      <div class={styles.lead}>
+                        <p class={styles.chosen}>{chosen()}</p>
+                        <Show when={obstacle()}>{(found) => <p>{found().reason}</p>}</Show>
+                        <Show when={obstacle()?.detail}>
+                          {(detail) => <p class={styles.detail}>{detail()}</p>}
+                        </Show>
+                      </div>
+                    </>
                   )}
                 </Show>
                 <Show when={refusal()}>
                   {(refused) => (
                     <div class={styles.banner}>
-                      <Alert
-                        tone="danger"
-                        title="아카이브를 열지 못했어요"
-                        action={
-                          <Retry
-                            folder={refused().folder === current().chosen ? refused().folder : null}
-                          />
-                        }
-                      >
-                        {refused().detail}
+                      <Alert tone="danger" title="아카이브를 열지 못했어요">
+                        <Show when={refused().folder}>
+                          {(folder) => (
+                            <>
+                              {folder()}
+                              <br />
+                            </>
+                          )}
+                        </Show>
+                        {reasonOf(refused())}
+                        <Show when={detailOf(refused())}>
+                          {(detail) => (
+                            <>
+                              <br />
+                              {detail()}
+                            </>
+                          )}
+                        </Show>
                       </Alert>
                     </div>
                   )}
@@ -208,25 +254,56 @@ export function FirstRun(props: { source: ArchiveSource; children: JSX.Element }
                   )}
                 </Show>
                 <div class={styles.choices} aria-busy={busy() ? "true" : undefined}>
-                  <Choice
-                    icon="add"
-                    title="새 아카이브 만들기"
-                    disabled={busy()}
-                    onClick={() => void choose("create")}
+                  <Show
+                    when={current().chosen}
+                    fallback={
+                      <>
+                        <Create />
+                        <Choice
+                          icon="folder"
+                          title="기존 아카이브 열기"
+                          disabled={busy()}
+                          onClick={() => void choose("open")}
+                        >
+                          archive.json이 있는 폴더를 열어요. 백업에서 되살린 아카이브도 여기서
+                          열어요.
+                        </Choice>
+                      </>
+                    }
                   >
-                    빈 폴더를 골라 새로 만들어요.
-                  </Choice>
-                  <Choice
-                    icon="folder"
-                    title="기존 아카이브 열기"
-                    disabled={busy()}
-                    onClick={() => void choose("open")}
-                  >
-                    archive.json이 있는 폴더를 열어요. 백업에서 되살린 아카이브도 여기서 열어요.
-                  </Choice>
+                    {(chosen) => (
+                      <>
+                        <Choice
+                          icon="refresh"
+                          title="다시 연결"
+                          disabled={busy()}
+                          onClick={() => void choose("open", chosen())}
+                        >
+                          같은 위치를 다시 확인해요.
+                        </Choice>
+                        <Choice
+                          icon="folder"
+                          title="다른 위치에서 열기"
+                          disabled={busy()}
+                          onClick={() => void choose("open")}
+                        >
+                          폴더를 옮겼다면 새 위치를 고르세요.
+                        </Choice>
+                        <Create />
+                      </>
+                    )}
+                  </Show>
                 </div>
               </Window>
             )}
+          </Match>
+          <Match when={settingUp()}>
+            <Setup
+              account={props.account}
+              channels={props.channels}
+              plans={props.plans}
+              onDone={() => setSettingUp(false)}
+            />
           </Match>
           <Match when={report()}>
             {(current) => (
@@ -315,16 +392,6 @@ export function FirstRun(props: { source: ArchiveSource; children: JSX.Element }
         </Switch>
       </Loading>
     </Errored>
-  );
-}
-
-function Window(props: { children: JSX.Element }) {
-  return (
-    <div class={styles.window}>
-      <Panel>
-        <div class={styles.content}>{props.children}</div>
-      </Panel>
-    </div>
   );
 }
 

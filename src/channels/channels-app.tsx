@@ -2,7 +2,6 @@ import type { JSX } from "@solidjs/web";
 import {
   createMemo,
   createSignal,
-  createStore,
   Errored,
   For,
   Loading,
@@ -62,38 +61,12 @@ import { ChannelsList } from "./channels-list";
 import { ChannelView } from "./channel-view";
 import { RegisterChannelDialog } from "./register-dialog";
 import { routeFromHash, type Route } from "./route";
-import type { ChannelsSource, Scan } from "./source";
+import { createScans } from "./scans";
+import type { ChannelsSource } from "./source";
 import styles from "./channels-app.module.css";
 
 /** How many channels the sidebar lists before the person asks for the rest. */
 const NAV_CHANNELS = 7;
-
-function started(full = true): Scan {
-  return { active: true, full, pages: 0, observed: 0, created: 0, feedError: null, error: null };
-}
-
-type ChannelScans = { continuing: boolean; sources: Record<string, Scan> };
-
-function aggregate(channel: ChannelScans): Scan {
-  const sources = Object.values(channel.sources);
-  return {
-    active: channel.continuing || sources.some((scan) => scan.active),
-    full: sources.some((scan) => scan.full),
-    pages: sources.reduce((sum, scan) => sum + scan.pages, 0),
-    observed: sources.reduce((sum, scan) => sum + scan.observed, 0),
-    created: sources.reduce((sum, scan) => sum + scan.created, 0),
-    feedError:
-      sources
-        .map((scan) => scan.feedError)
-        .filter(Boolean)
-        .join(" · ") || null,
-    error:
-      sources
-        .map((scan) => scan.error)
-        .filter(Boolean)
-        .join(" · ") || null,
-  };
-}
 
 export function ChannelsApp(props: {
   channels: ChannelsSource;
@@ -118,10 +91,7 @@ export function ChannelsApp(props: {
   const [automation, setAutomation] = createSignal(false);
   const [problem, setProblem] = createSignal<string>();
   const [saves, setSaves] = createSignal(0);
-  const [byChannel, setScans] = createStore<Record<string, ChannelScans>>({});
-  const scans = createMemo(() =>
-    Object.fromEntries(Object.entries(byChannel).map(([id, channel]) => [id, aggregate(channel)])),
-  );
+  const { scans, receive: track, resume } = createScans();
   const current = createMemo(() => {
     const page = route();
     return page.kind === "channel" ? page.id : undefined;
@@ -207,30 +177,7 @@ export function ChannelsApp(props: {
       reload(id);
       return;
     }
-    setScans((draft) => {
-      const key = `${event.source.provider}:${event.source.id}`;
-      const channel = (draft[id] ??= { continuing: false, sources: {} });
-      if (event.state === "started") {
-        if (!channel.continuing && !Object.values(channel.sources).some((scan) => scan.active))
-          channel.sources = {};
-        channel.sources[key] = started(event.full);
-        channel.continuing = false;
-        return;
-      }
-      const scan = (channel.sources[key] ??= started());
-      if (event.state === "progress") {
-        channel.continuing = false;
-        scan.active = true;
-        scan.pages = event.pages;
-        scan.observed += event.observed;
-        scan.created += event.created;
-        scan.feedError = event.feedError ?? scan.feedError;
-      } else {
-        channel.continuing = event.continuing;
-        scan.active = false;
-        if (event.state === "failed") scan.error = event.error;
-      }
-    });
+    track(event);
     if (
       event.state === "finished" ||
       event.state === "failed" ||
@@ -257,9 +204,7 @@ export function ChannelsApp(props: {
       const status = await props.channels.refreshStatus();
       if (disposed) return;
       setAutomation(status.automation);
-      setScans((draft) => {
-        for (const id of status.active) draft[id] ??= { continuing: true, sources: {} };
-      });
+      resume(status.active);
     }
     window.addEventListener("hashchange", navigate);
     arriveAt(routeFromHash(location.hash, props.initialChannel));
@@ -299,6 +244,7 @@ export function ChannelsApp(props: {
                   </Button>
                 }
               >
+                <Show when={connection.away()}>{(reason) => `${reason()} `}</Show>
                 둘러보기만 할 수 있어요. 다시 연결하면 수집과 저장을 이어 가요. 아카이브를 옮겼다면
                 옮긴 폴더를 선택하세요.
               </Alert>

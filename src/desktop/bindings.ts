@@ -304,8 +304,8 @@ export const commands = {
 	subscribeChannelEvents: (onEvent: Channel<ScanEventDto>) => __TAURI_INVOKE<null>("subscribe_channel_events", { onEvent }),
 	/**  The open Archive, or why none is open. */
 	archiveStatus: () => __TAURI_INVOKE<ArchiveStatus>("archive_status"),
-	/**  Whether the open Archive's folder was reachable when the background threads last looked. */
-	archiveConnected: () => __TAURI_INVOKE<boolean>("archive_connected"),
+	/**  Whether the open Archive is connected, and if not, why. */
+	archiveConnection: () => __TAURI_INVOKE<Connection>("archive_connection"),
 	/**
 	 *  Opens the Archive at `folder` in place of the disconnected one, which moved or changed its
 	 *  drive. Fermata restarts to open it.
@@ -495,13 +495,15 @@ export type ArchiveIntent =
 export type ArchiveStatus = 
 /**  Nothing is open yet. `problem` says why the last attempt failed. */
 { kind: "closed"; chosen: string | null; 
-/**  The chosen root is absent, such as on an unplugged drive. */
-disconnected: boolean; problem: Refusal | null } | { kind: "open"; root: string; 
+/**  Why the chosen Archive is not at its root, such as on an unplugged drive. */
+away: Cause | null; problem: Refusal | null } | { kind: "open"; root: string; 
 /**
  *  The root is reachable. While it is not, the index stays browsable, and collection
  *  and writes wait.
  */
-connected: boolean; conflicts: IdentityConflict[]; staging: Staging };
+connected: boolean; 
+/**  Why the Archive is not at its root, while disconnected. */
+away: Cause | null; conflicts: IdentityConflict[]; staging: Staging };
 
 export type ArtistRank = {
 	/**  As the newest performance writes it. */
@@ -632,6 +634,23 @@ export type CaptionSentence = {
 	/**  Null until it is translated, or when the original stays. */
 	korean: string | null,
 };
+
+/**  What keeps a folder from opening as the Archive, in the terms that tell the person what to do. */
+export type Cause = 
+/**  The drive or network share is absent. */
+"noDrive" | "noFolder" | 
+/**  The folder holds no `archive.json`. */
+"notAnArchive" | 
+/**  The folder holds an Archive other than the chosen one. */
+"anotherArchive" | 
+/**  A newer Fermata wrote `archive.json`. */
+"newer" | 
+/**  `archive.json` is damaged. */
+"damaged" | 
+/**  Another Fermata has the Archive open. */
+"inUse" | 
+/**  A new Archive needs an empty folder. */
+"notEmpty" | "unreadable" | "other";
 
 export type Change = Change_Serialize | Change_Deserialize;
 
@@ -945,6 +964,16 @@ export type ConflictKind = "channel" | "item" |
 "channelSource" | 
 /**  Two items claim one YouTube video. */
 "itemSource";
+
+/**  Whether the open Archive's folder was reachable when the background threads last looked. */
+export type Connection = {
+	connected: boolean,
+	/**
+	 *  Why the Archive is not at its root, while disconnected. `None` once it is back, until the
+	 *  background threads look again.
+	 */
+	away: Cause | null,
+};
 
 /**  One revision of a post as it was read at `observed`. */
 export type ContentDto = {
@@ -1703,6 +1732,7 @@ export type RefreshStatusDto = {
 export type Refusal = {
 	/**  The folder the attempt named, if any. */
 	folder: string | null,
+	cause: Cause,
 	detail: string,
 };
 
