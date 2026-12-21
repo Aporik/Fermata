@@ -13,12 +13,13 @@ import type { DownloadsSource } from "../downloads/source";
 import { ModelProgress } from "../downloads/transcripts";
 import { bytes } from "../import/format";
 import { Alert } from "../ui/components/alert";
-import { Button } from "../ui/components/button";
+import { Button, IconButton } from "../ui/components/button";
 import { SectionHead } from "../ui/components/heading";
 import { StatusChip } from "../ui/components/status";
+import { ApiDialog } from "./api-dialog";
 import styles from "./settings-screen.module.css";
 
-/** The model that writes this PC's summaries. */
+/** What writes this PC's summaries, a local model or one behind an API. */
 export function SummaryModelsSection(props: { source: DownloadsSource }) {
   let reading = false;
   const found = createMemo(async () => {
@@ -30,6 +31,7 @@ export function SummaryModelsSection(props: { source: DownloadsSource }) {
     }
   });
   const [busy, setBusy] = createSignal(false);
+  const [connecting, setConnecting] = createSignal(false);
   onSettled(() => {
     const timer = setInterval(() => {
       // The first read waits for the device list, which can take longer than a turn.
@@ -37,11 +39,11 @@ export function SummaryModelsSection(props: { source: DownloadsSource }) {
     }, 1000);
     return () => clearInterval(timer);
   });
-  async function choose(id: string) {
-    if (busy() || id === found().selected) return;
+  async function choose(save: () => Promise<void>) {
+    if (busy()) return;
     setBusy(true);
     try {
-      await props.source.chooseSummaryModel(id);
+      await save();
       await refresh(found);
     } catch {
       toast.error("설정을 저장하지 못했어요.");
@@ -83,22 +85,76 @@ export function SummaryModelsSection(props: { source: DownloadsSource }) {
                       )}
                     </Show>
                   </div>
-                  <Button
-                    size="sm"
-                    variant={model().id === found().selected ? "ghost" : "secondary"}
-                    icon={model().id === found().selected ? "check" : undefined}
-                    aria-label={model().name + " 선택"}
-                    aria-pressed={model().id === found().selected ? "true" : "false"}
-                    onClick={() => void choose(model().id)}
-                  >
-                    {model().id === found().selected ? "선택됨" : "선택"}
-                  </Button>
+                  <ChooseButton
+                    name={model().name}
+                    chosen={model().id === found().selected}
+                    choose={() => void choose(() => props.source.chooseSummaryModel(model().id))}
+                  />
                 </li>
               )}
             </For>
+            <li class={styles.entry}>
+              <div class={styles.model}>
+                <span class={styles.name}>
+                  <strong>API</strong>
+                </span>
+                <span class={styles.meta}>
+                  <Show when={found().api} fallback="OpenAI 호환 서버">
+                    {(api) => <>{api().model + " · " + host(api().address)}</>}
+                  </Show>
+                </span>
+              </div>
+              <Show when={found().api}>
+                <IconButton
+                  size="sm"
+                  icon="edit"
+                  label="API 연결 수정"
+                  onClick={() => setConnecting(true)}
+                />
+              </Show>
+              <ChooseButton
+                name="API"
+                chosen={found().api?.selected ?? false}
+                choose={() =>
+                  found().api
+                    ? void choose(() => props.source.chooseSummaryApi())
+                    : setConnecting(true)
+                }
+              />
+            </li>
           </ul>
+          <Show when={connecting()}>
+            <ApiDialog
+              source={props.source}
+              saved={found().api}
+              onClose={() => setConnecting(false)}
+              onSaved={() => {
+                setConnecting(false);
+                void refresh(found);
+              }}
+            />
+          </Show>
         </Loading>
       </Errored>
     </section>
   );
+}
+
+function ChooseButton(props: { name: string; chosen: boolean; choose: () => void }) {
+  return (
+    <Button
+      size="sm"
+      variant={props.chosen ? "ghost" : "secondary"}
+      icon={props.chosen ? "check" : undefined}
+      aria-label={props.name + " 선택"}
+      aria-pressed={props.chosen ? "true" : "false"}
+      onClick={() => !props.chosen && props.choose()}
+    >
+      {props.chosen ? "선택됨" : "선택"}
+    </Button>
+  );
+}
+
+function host(address: string) {
+  return URL.parse(address)?.host ?? address;
 }

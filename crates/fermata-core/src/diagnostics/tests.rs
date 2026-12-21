@@ -9,6 +9,8 @@ use crate::queue::Failure;
 /// Every field name an event may write. A new field fails the test until it is added here, after
 /// checking that it can never hold a secret or name the signed-in account.
 const FIELDS: &[&str] = &[
+    // language_api
+    "check",
     "at",
     "kind",
     "event",
@@ -411,6 +413,14 @@ fn samples() -> Vec<Event> {
                 failure: crate::language::Error::Rejected,
             },
         }),
+        Event::LanguageApi(LanguageApi {
+            check: true,
+            requests: 4,
+            duration_ms: 900,
+            outcome: RuntimeOutcome::Failed {
+                failure: crate::language::Error::KeyRefused,
+            },
+        }),
         Event::Transcript(Transcript {
             item: id(2),
             manual: true,
@@ -556,6 +566,7 @@ fn shape(event: &Event) -> &'static str {
         },
         Event::Summary(_) => "summary",
         Event::LanguageRuntime(_) => "language_runtime",
+        Event::LanguageApi(_) => "language_api",
         Event::Transcript(_) => "transcript",
         Event::Detection(_) => "detection",
         Event::MusicDownload(MusicDownload::Installed { .. }) => "installed",

@@ -39,6 +39,7 @@ import { Progress } from "../ui/components/progress";
 import { GlassTabs, Segmented } from "../ui/components/segmented";
 import { Select } from "../ui/components/select";
 import { Slider } from "../ui/components/slider";
+import { SuggestField } from "../ui/components/suggest-field";
 import { StatusChip, statuses, type Status } from "../ui/components/status";
 import { Switch } from "../ui/components/switch";
 import { Thumbnail } from "../ui/components/thumbnail";
@@ -67,6 +68,7 @@ const tabs = [
 
 export function Gallery() {
   const [sort, setSort] = createSignal("newest");
+  const [model, setModel] = createSignal("");
   const [quality, setQuality] = createSignal("title");
   const [membersOnly, setMembersOnly] = createSignal(true);
   const [range, setRange] = createSignal<(typeof ranges)[number]["value"]>("all");
@@ -381,6 +383,12 @@ export function Gallery() {
         />
         <Field label="채널 주소" defaultValue="ftp://" error="YouTube 채널 주소를 넣어 주세요." />
         <Field label="아티스트" inline defaultValue="물결다방" />
+        <SuggestField
+          label="모델"
+          value={model()}
+          onValueChange={setModel}
+          suggestions={["gemma-4-12b-it", "gemma-4-e4b-it"]}
+        />
         <Field label="연결된 주소" defaultValue="youtube.com/@slow-afternoon" disabled />
       </Group>
 

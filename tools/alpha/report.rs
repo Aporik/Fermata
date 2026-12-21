@@ -462,6 +462,7 @@ pub fn report(inputs: &Inputs) -> Report {
             | Event::ChatReplay(_)
             | Event::Summary(_)
             | Event::LanguageRuntime(_)
+            | Event::LanguageApi(_)
             | Event::Transcript(_)
             | Event::MusicDownload(_) => {}
         }

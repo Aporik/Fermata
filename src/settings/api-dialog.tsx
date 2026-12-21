@@ -1,0 +1,173 @@
+import { toast } from "@ui-sdk/solid/toast";
+import { createSignal, onSettled, Show, untrack } from "solid-js";
+import type { ApiConnection, ApiProblem } from "../desktop/bindings";
+import { apiProblems } from "../downloads/api-problems";
+import type { DownloadsSource } from "../downloads/source";
+import { Alert } from "../ui/components/alert";
+import { Button } from "../ui/components/button";
+import { CancelButton, confirm, Dialog } from "../ui/components/dialog";
+import { Field } from "../ui/components/field";
+import { SuggestField } from "../ui/components/suggest-field";
+import styles from "./settings-screen.module.css";
+
+type Place = "address" | "key" | "model" | "form";
+
+/** The field that has to change. */
+const places: Partial<Record<ApiProblem, Place>> = {
+  address: "address",
+  insecure: "address",
+  unreachable: "address",
+  key: "key",
+  model: "model",
+};
+
+/** The one connection to a service that writes summaries. Closing it stops a check. */
+export function ApiDialog(props: {
+  source: DownloadsSource;
+  saved: ApiConnection | null;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  // The connection as it was when the dialog opened, as the section reads it again every second.
+  const saved = untrack(() => props.saved);
+  const [address, setAddress] = createSignal(saved?.address ?? "");
+  const [key, setKey] = createSignal("");
+  const [model, setModel] = createSignal(saved?.model ?? "");
+  const [models, setModels] = createSignal<string[]>([]);
+  const [checking, setChecking] = createSignal(false);
+  const [failure, setFailure] = createSignal<{ place: Place; text: string }>();
+  let modelInput: HTMLInputElement | undefined;
+  let closed = false;
+  onSettled(() => () => {
+    closed = true;
+  });
+
+  const errorAt = (place: Place) => (failure()?.place === place ? failure()?.text : undefined);
+
+  async function connect() {
+    if (checking() || !address().trim()) return;
+    setChecking(true);
+    setFailure(undefined);
+    try {
+      const { problem, models } = await props.source.connectSummaryApi(
+        address().trim(),
+        key().trim() || null,
+        model().trim(),
+      );
+      if (closed) return;
+      if (!problem) return props.onSaved();
+      setModels(models);
+      const unnamed = problem === "model" && !model().trim();
+      setFailure({
+        place: places[problem] ?? "form",
+        text: unnamed ? "모델 이름을 넣으세요" : apiProblems[problem],
+      });
+      // Focus opens the list of names.
+      if (problem === "model") queueMicrotask(() => modelInput?.focus());
+    } catch {
+      if (!closed) setFailure({ place: "form", text: "설정을 저장하지 못했어요" });
+    } finally {
+      if (!closed) setChecking(false);
+    }
+  }
+
+  function close() {
+    if (checking()) void props.source.stopSummaryApiCheck().catch(() => {});
+    props.onClose();
+  }
+
+  async function forget() {
+    const agreed = await confirm({
+      title: "API 연결을 지울까요?",
+      description: "저장된 주소와 API 키를 지워요.",
+      confirmLabel: "지우기",
+      danger: true,
+    });
+    if (!agreed) return;
+    try {
+      await props.source.forgetSummaryApi();
+      props.onSaved();
+    } catch {
+      toast.error("API 연결을 지우지 못했어요.");
+    }
+  }
+
+  return (
+    <Dialog
+      open
+      title="API 연결"
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+      actions={
+        <>
+          <Show when={saved}>
+            {(saved) => (
+              <span class={styles.aside}>
+                <Button
+                  variant="ghost"
+                  icon="unlink"
+                  disabled={saved().selected || checking()}
+                  onClick={() => void forget()}
+                >
+                  연결 지우기
+                </Button>
+              </span>
+            )}
+          </Show>
+          <CancelButton />
+          <Button
+            type="submit"
+            form="summary-api"
+            variant="primary"
+            icon={checking() ? "loading" : undefined}
+            disabled={checking() || !address().trim()}
+          >
+            연결 확인
+          </Button>
+        </>
+      }
+    >
+      <form
+        id="summary-api"
+        class={styles.form}
+        onSubmit={(event) => {
+          event.preventDefault();
+          void connect();
+        }}
+      >
+        <Field
+          label="주소"
+          description="요약할 내용을 이 주소로 보내요."
+          placeholder="https://api.example.com/v1"
+          spellcheck={false}
+          value={address()}
+          error={errorAt("address")}
+          disabled={checking()}
+          onValueChange={(value) => setAddress(value)}
+        />
+        <Field
+          label="API 키"
+          type="password"
+          autocomplete="off"
+          placeholder={saved?.keyed && address() === saved.address ? "저장됨" : "필요할 때만"}
+          value={key()}
+          error={errorAt("key")}
+          disabled={checking()}
+          onValueChange={(value) => setKey(value)}
+        />
+        <SuggestField
+          label="모델"
+          placeholder="모델 이름"
+          value={model()}
+          suggestions={models()}
+          error={errorAt("model")}
+          disabled={checking()}
+          ref={(input) => (modelInput = input)}
+          onValueChange={setModel}
+        />
+        <Show when={errorAt("form")}>{(text) => <Alert tone="danger" title={text()} />}</Show>
+      </form>
+    </Dialog>
+  );
+}

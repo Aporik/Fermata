@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 
 use super::broadcast::Context;
 use super::overview::{OVERVIEW, most_topics};
-use super::talk::{MAX_KEYWORDS, Part};
+use super::talk::{MAX_KEYWORDS, MAX_SENTENCES, Part};
 use super::{Note, Reason};
 
 const RETRY: &str = "\n앞의 답은 규칙에 맞지 않았습니다. 같은 자료로 다시 답하세요.";
@@ -37,8 +37,8 @@ fn problem(note: Note, lines: usize) -> String {
     format!(" {part}: {problem}.")
 }
 
-/// The runtime parses special tokens. Keep turn delimiters out of the data, which includes
-/// generated text in pass 2.
+/// Runtimes parse special tokens. Keep turn delimiters out of the data, which includes generated
+/// text in pass 2.
 fn escaped(data: impl Serialize) -> String {
     let json = serde_json::to_string(&data).expect("prompt data serializes");
     json.replace('<', "\\u003c").replace('>', "\\u003e")
@@ -48,7 +48,7 @@ fn escaped(data: impl Serialize) -> String {
 fn turn(instructions: &str, retry: Option<String>, data: impl Serialize) -> String {
     let data = escaped(data);
     let retry = retry.unwrap_or_default();
-    format!("<|turn>user\n{instructions}{retry}\n{data}<turn|>\n<|turn>model\n")
+    format!("{instructions}{retry}\n{data}")
 }
 
 /// The title, when known, beside the pass's own data.
@@ -120,9 +120,19 @@ pub(super) fn talk_worst(context: &Context, part: &Part) -> String {
 /// The grammar offers each `first` with only the `last` lines that keep the citation within 60
 /// seconds, so the model picks the lines before it writes about them.
 pub(super) fn talk_schema(part: &Part) -> Value {
-    let ranges: Vec<_> = (1..=part.lines.len())
+    cited_schema(part.lines.len(), |first| part.through(first), part.quota())
+}
+
+/// About twice the lines of a full segment, with half a minute of them in each citation.
+pub(super) fn widest_schema() -> Value {
+    const LINES: usize = 120;
+    cited_schema(LINES, |first| (first + 24).min(LINES), MAX_SENTENCES)
+}
+
+fn cited_schema(lines: usize, through: impl Fn(usize) -> usize, quota: usize) -> Value {
+    let ranges: Vec<_> = (1..=lines)
         .map(|first| {
-            let last: Vec<_> = (first..=part.through(first)).collect();
+            let last: Vec<_> = (first..=through(first)).collect();
             json!({
                 "type":"object",
                 "properties":{
@@ -137,7 +147,7 @@ pub(super) fn talk_schema(part: &Part) -> Value {
         "type":"object",
         "properties":{
             "sentences":{
-                "type":"array", "minItems":1, "maxItems":part.quota(),
+                "type":"array", "minItems":1, "maxItems":quota,
                 "items":{"anyOf":ranges}
             },
             "keywords":{

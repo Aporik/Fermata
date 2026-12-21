@@ -220,14 +220,14 @@ fn summary(snapshot: &Snapshot) -> Summary {
         .collect();
     Summary::new(
         snapshot,
-        Model {
+        Model::Local {
             id: "synthetic".into(),
             version: 1,
             sha256: "a".repeat(64),
         },
         3,
         Decoding::default(),
-        Runtime {
+        Runtime::Local {
             tag: "test".into(),
             device: Device::Cpu,
         },
@@ -385,6 +385,127 @@ fn caption_bytes_matter_even_after_choosing_generated() {
     assert_eq!(show.read().record, record);
 }
 
+/// The same summary written through an API.
+fn through_api(mut record: Summary) -> Summary {
+    record.model = Model::Api {
+        id: "maker/model-1".into(),
+    };
+    record.runtime = Runtime::Api {
+        service: "api.example.com".into(),
+    };
+    record.decoding = Decoding {
+        temperature: Some(0.0),
+        top_k: None,
+        top_p: None,
+        seed: None,
+        context_tokens: 16384,
+        segment_tokens: 8192,
+        overview_tokens: 8192,
+    };
+    record
+}
+
+#[test]
+fn local_and_api_runs_have_fixed_bytes() {
+    let mut show = Show::new(false);
+    show.generate(&show.run("開始"));
+    let local = summary(&show.snapshot());
+    let hash = "a".repeat(64);
+    let local_run = format!(
+        r#"  "model": {{
+    "id": "synthetic",
+    "version": 1,
+    "sha256": "{hash}"
+  }},
+  "prompt": 3,
+  "decoding": {{
+    "temperature": 0.0,
+    "top_k": 1,
+    "top_p": 1.0,
+    "seed": 42,
+    "context_tokens": 8192,
+    "segment_tokens": 1000,
+    "overview_tokens": 1000
+  }},
+  "runtime": {{
+    "tag": "test",
+    "device": "cpu"
+  }},
+"#
+    );
+    let api_run = r#"  "model": {
+    "id": "maker/model-1"
+  },
+  "prompt": 3,
+  "decoding": {
+    "temperature": 0.0,
+    "context_tokens": 16384,
+    "segment_tokens": 8192,
+    "overview_tokens": 8192
+  },
+  "runtime": {
+    "service": "api.example.com"
+  },
+"#;
+    for (record, run) in [(local.clone(), &*local_run), (through_api(local), api_run)] {
+        let bytes = String::from_utf8(serialize(&record)).unwrap();
+        assert!(bytes.contains(run), "{bytes}");
+        assert_eq!(parse::<Summary>(bytes.as_bytes()).unwrap(), record);
+        show.save(&record, Save::Regenerate).unwrap();
+        assert_eq!(fs::read_to_string(show.path(Summary::FILE)).unwrap(), bytes);
+        // A copy reads the same without the model or the connection.
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("copy");
+        copy_tree(show.f.archive.root(), &root);
+        let mut archive = Archive::open(&root).unwrap();
+        let mut workspace = Workspace::open(dir.path().join("fresh.db")).unwrap();
+        archive.reindex(&mut workspace).unwrap();
+        assert!(archive.catalog().problems.is_empty());
+        let reading = archive.read_summary(show.id, &show.audio).unwrap().unwrap();
+        assert_eq!(reading.record, record);
+    }
+}
+
+#[test]
+fn a_record_never_mixes_a_local_run_with_one_through_an_api() {
+    let mut show = Show::new(false);
+    show.generate(&show.run("開始"));
+    let local = serde_json::to_value(summary(&show.snapshot())).unwrap();
+    let api = serde_json::to_value(through_api(summary(&show.snapshot()))).unwrap();
+    let refuse = |value: &Value, pointer: &str| {
+        let bytes = serde_json::to_vec(value).unwrap();
+        assert!(parse::<Summary>(&bytes).is_err(), "{pointer}");
+    };
+    for (record, other) in [(&local, &api), (&api, &local)] {
+        for field in ["model", "runtime"] {
+            let mut mixed = record.clone();
+            mixed[field] = other[field].clone();
+            refuse(&mixed, field);
+        }
+    }
+    let mut partial = local.clone();
+    partial["decoding"] = api["decoding"].clone();
+    refuse(&partial, "decoding");
+    for (pointer, extra) in [
+        ("/model", json!({"id":"maker/model-1","version":1})),
+        ("/model/id", json!(" ")),
+        ("/runtime", json!({"service":"api.example.com","tag":"b1"})),
+        ("/runtime/service", json!("https://api.example.com/v1")),
+        ("/runtime/service", json!("api.example.com:8080")),
+        ("/runtime/service", json!("user@api.example.com")),
+        ("/runtime/service", json!("")),
+        ("/decoding/temperature", json!(null)),
+        ("/decoding/temperature", json!(-1.0)),
+    ] {
+        let mut value = api.clone();
+        *value.pointer_mut(pointer).unwrap() = extra;
+        refuse(&value, pointer);
+    }
+    let mut address = api;
+    address["runtime"]["service"] = json!("::1");
+    assert!(parse::<Summary>(&serde_json::to_vec(&address).unwrap()).is_ok());
+}
+
 #[test]
 fn scans_report_bad_files_and_even_manual_runs_leave_them_alone() {
     let mut show = Show::new(false);
@@ -426,7 +547,7 @@ fn rejects_impossible_records_and_invented_evidence() {
         ("/source/name", json!("subtitles.ja.vtt"), "caption source"),
         ("/source/revision", json!(null), "invalid type"),
         ("/model/version", json!(0), "model"),
-        ("/runtime/device", json!("gpu"), "unknown variant"),
+        ("/runtime/device", json!("gpu"), "enum Runtime"),
         ("/segments", json!([]), "time order"),
         ("/segments/0/id", json!(2), "segment ID"),
         ("/segments/0/heading", json!(" "), "heading"),

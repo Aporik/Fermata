@@ -3,10 +3,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::Result;
 use super::prompt;
-use super::{DECODING, Result};
-use crate::archive::summary::Snapshot;
+use crate::archive::summary::{Decoding, Snapshot};
 use crate::language::{Error, Model, Request};
+use serde_json::Value;
 
 /// The title keeps at most this many characters.
 const TITLE: usize = 100;
@@ -60,6 +61,24 @@ pub(super) struct Context {
     pub minutes: u64,
     /// How the captions write the host's name, longest first.
     host: Vec<String>,
+    pub decoding: Decoding,
+}
+
+fn request<'a>(
+    decoding: &Decoding,
+    prompt: &'a str,
+    json_schema: &'a Value,
+    output_tokens: u32,
+) -> Request<'a> {
+    Request {
+        prompt,
+        json_schema,
+        temperature: decoding.temperature.map(|value| value as f32),
+        top_k: decoding.top_k,
+        top_p: decoding.top_p.map(|value| value as f32),
+        seed: decoding.seed,
+        output_tokens,
+    }
 }
 
 impl Context {
@@ -72,6 +91,7 @@ impl Context {
         model: &mut impl Model,
         snapshot: &Snapshot,
         broadcast: Broadcast<'_>,
+        decoding: &Decoding,
     ) -> Result<Self> {
         let ends = (snapshot.passages.iter())
             .filter_map(|passage| Some(passage.bounds()?.1))
@@ -79,7 +99,8 @@ impl Context {
         let mut context = Self {
             title: None,
             minutes: (ends.fold(0.0, f64::max) / 60.0).round().max(1.0) as u64,
-            host: host(model, snapshot, broadcast.channel)?,
+            host: host(model, snapshot, broadcast.channel, decoding)?,
+            decoding: decoding.clone(),
         };
         let title: String = (broadcast.title.split_whitespace().collect::<Vec<_>>())
             .join(" ")
@@ -88,6 +109,10 @@ impl Context {
             .collect();
         context.title = (!title.is_empty()).then(|| context.read(&title));
         Ok(context)
+    }
+
+    pub fn request<'a>(&self, prompt: &'a str, schema: &'a Value, output: u32) -> Request<'a> {
+        request(&self.decoding, prompt, schema, output)
     }
 
     /// Text as the prompt shows it. The host becomes "I", so the model neither guesses how the
@@ -148,7 +173,12 @@ fn replace(text: &str, name: &str) -> String {
 
 /// How the captions write the host's name: a word introduced as "I am X" that the channel's name
 /// holds, or reads the same as part of it. The model only reads the words aloud.
-fn host(model: &mut impl Model, snapshot: &Snapshot, channel: &str) -> Result<Vec<String>> {
+fn host(
+    model: &mut impl Model,
+    snapshot: &Snapshot,
+    channel: &str,
+    decoding: &Decoding,
+) -> Result<Vec<String>> {
     let tokens: Vec<_> = (channel.split(|c: char| !c.is_alphanumeric()))
         .filter(|token| !token.is_empty())
         .collect();
@@ -160,7 +190,7 @@ fn host(model: &mut impl Model, snapshot: &Snapshot, channel: &str) -> Result<Ve
         .filter(|token| token.len() >= 3)
         .collect();
     if names.is_empty() && !words.is_empty() && !latin.is_empty() {
-        let readings = readings(model, &words[..words.len().min(WORDS)])?;
+        let readings = readings(model, &words[..words.len().min(WORDS)], decoding)?;
         names = (words.into_iter())
             .filter(|word| readings.get(word).is_some_and(|read| same(read, &latin)))
             .collect();
@@ -236,18 +266,14 @@ fn holds(token: &str, word: &str) -> bool {
 }
 
 /// The words' romaji. An unusable reply only leaves the host unknown.
-fn readings(model: &mut impl Model, words: &[String]) -> Result<BTreeMap<String, String>> {
+fn readings(
+    model: &mut impl Model,
+    words: &[String],
+    decoding: &Decoding,
+) -> Result<BTreeMap<String, String>> {
     let words: BTreeSet<_> = words.iter().collect();
-    let reply = model.generate(&Request {
-        prompt: &prompt::readings(&words),
-        json_schema: &prompt::readings_schema(&words),
-        temperature: DECODING.temperature as f32,
-        top_k: DECODING.top_k,
-        top_p: DECODING.top_p as f32,
-        seed: DECODING.seed,
-        output_tokens: READING_TOKENS,
-    });
-    match reply {
+    let (prompt, schema) = (prompt::readings(&words), prompt::readings_schema(&words));
+    match model.generate(&request(decoding, &prompt, &schema, READING_TOKENS)) {
         Ok(reply) => Ok(serde_json::from_value(reply).unwrap_or_default()),
         Err(Error::Rejected | Error::OutputLimit) => Ok(BTreeMap::new()),
         Err(error) => Err(error),

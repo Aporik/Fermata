@@ -205,12 +205,12 @@ Waits for P66. Owns `src/player/`, `src/channels/`, `src-tauri/src/chat/`, `src-
 
 Waits for P62's model choice and comes before P63. Owns new `src-tauri/src/language/api.rs`, `src-tauri/src/language/`, `crates/fermata-core/src/language.rs`, `crates/fermata-core/src/summaries/`, `crates/fermata-core/src/archive/summary/`, `src-tauri/src/ipc/`, `src/desktop/`, `src/settings/` and `crates/fermata-core/src/diagnostics.rs`. Review with `thermos`.
 
-- [ ] Add one connection of address and optional key that speaks OpenAI's chat completions, so hosted services and local servers such as Ollama and LM Studio both work. Keep a model name for each purpose. `연결 확인` lists the server's models, sends one short synthetic request and learns which output limit field and structured output the server accepts. Without structured output, put the schema in the prompt and rely on the existing checks.
-- [ ] Keep the key encrypted for the Windows user in app-local data. Never return it to the page or put it in a log, an error, the Archive or a backup. Require HTTPS except on loopback and private network addresses. Follow no redirect. Test a redirect to another host, an address with credentials, and an error body that repeats the key.
-- [ ] Offer `API` beside the local models under `요약 모델`. Choosing it downloads nothing and deletes no installed model. It is off until the person chooses it.
-- [ ] Run the same prompts, checks, retries and citations as the local model. Size the input without a tokenizer, conservatively, and leave room for a model that reasons before it answers. Test cancellation during a request, a timeout, a cut-off answer, prose around the JSON and a refusal.
-- [ ] Write the [record's API form](eighth-release.md#archive-records). Test that a local record keeps its bytes, that an API record reads in a fresh Workspace without a connection, and that a mixed one is refused. Run `mise run check:archive`.
-- [ ] Summarize one synthetic and one disposable broadcast end to end through a local server that speaks the same protocol, `llama-server` included.
+- [x] Add one connection of address and optional key that speaks OpenAI's chat completions, so hosted services and local servers such as Ollama and LM Studio both work. Keep a model name for each purpose. `연결 확인` lists the server's models, sends one short synthetic request and learns which output limit field and structured output the server accepts. Without structured output, put the schema in the prompt and rely on the existing checks.
+- [x] Keep the key encrypted for the Windows user in app-local data. Never return it to the page or put it in a log, an error, the Archive or a backup. Require HTTPS except on loopback and private network addresses. Follow no redirect. Test a redirect to another host, an address with credentials, and an error body that repeats the key.
+- [x] Offer `API` beside the local models under `요약 모델`. Choosing it downloads nothing and deletes no installed model. It is off until the person chooses it.
+- [x] Run the same prompts, checks, retries and citations as the local model. Size the input without a tokenizer, conservatively, and leave room for a model that reasons before it answers. Test cancellation during a request, a timeout, a cut-off answer, prose around the JSON and a refusal.
+- [x] Write the [record's API form](eighth-release.md#archive-records). Test that a local record keeps its bytes, that an API record reads in a fresh Workspace without a connection, and that a mixed one is refused. Run `mise run check:archive`.
+- [x] Summarize one synthetic and one disposable broadcast end to end through a local server that speaks the same protocol, `llama-server` included.
 
 ## R9 acceptance
 

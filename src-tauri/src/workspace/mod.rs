@@ -119,6 +119,15 @@ impl Home {
         self.workspaces.join("account")
     }
 
+    /// Holds the connection to a model API, beside the Workspaces and never in an Archive.
+    #[cfg_attr(test, expect(dead_code, reason = "only the app calls it"))]
+    pub fn api(&self) -> PathBuf {
+        self.workspaces
+            .parent()
+            .unwrap_or(&self.workspaces)
+            .join("api")
+    }
+
     /// The Archive to open at launch. Development opens `FERMATA_ARCHIVE`, creating it when
     /// missing. Release opens the Archive chosen last, and `None` before the first choice.
     pub fn reopen(&self) -> Result<Option<Library>, Refusal> {

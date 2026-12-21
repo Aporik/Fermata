@@ -25,7 +25,7 @@ use tauri::{AppHandle, Manager, State};
 
 use super::{model, package};
 use crate::account::Signing;
-use crate::language::{jobs as summaries, models::SummaryModel};
+use crate::language::{jobs as summaries, summary_model::SummaryModel};
 use crate::media::{Library, Opened, blocking, lock};
 use crate::speech::{self, Speech};
 use crate::tools::{YtDlp, bundled_folder};
@@ -499,7 +499,7 @@ impl Worker {
                     run.map(|run| {
                         run.execute(
                             library,
-                            |cancel| summaries::open(&self.summary, cancel),
+                            |cancel| self.summary.open(cancel),
                             || self.downloads.writing(),
                         )
                     })

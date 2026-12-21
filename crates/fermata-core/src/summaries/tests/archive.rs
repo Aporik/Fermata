@@ -100,14 +100,14 @@ fn song(start: f64, end: f64) -> Track {
 fn record(complete: &Complete) -> Summary {
     Summary::new(
         &complete.snapshot,
-        crate::archive::summary::Model {
+        crate::archive::summary::Model::Local {
             id: "test".into(),
             version: 1,
             sha256: "a".repeat(64),
         },
         PROMPT_VERSION,
         DECODING,
-        Runtime {
+        Runtime::Local {
             tag: "b1".into(),
             device: Device::Cpu,
         },

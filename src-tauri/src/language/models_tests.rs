@@ -616,15 +616,54 @@ fn a_stopped_attempt_sends_nothing_more_and_keeps_its_failures() {
 fn settings_follows_a_new_recommendation_that_the_launch_did_not_wait_for() {
     let f = Fixture::new(1000, WEAK);
     f.step();
-    let model = SummaryModel(open(&f.dir, f.purpose, &f.root, GPU));
+    let model = open(&f.dir, f.purpose, &f.root, GPU);
     model.resume();
     assert!(lock(&model.worker).is_none());
     lock(&f.served).paused = true;
-    let overview = model.overview();
+    let overview = model.current();
     assert_eq!(overview.wanted.name, "large.gguf");
     assert!(overview.download.is_some() && model.ready());
     lock(&f.served).paused = false;
     until("large", || f.folders() == ["large.gguf-1"]);
+}
+
+#[test]
+fn an_api_downloads_nothing_and_keeps_what_is_installed() {
+    let mut f = Fixture::new(LONG, WEAK);
+    f.step();
+    lock(&f.served).paused = true;
+    f.models.choose("large.gguf").unwrap();
+    until("the download", || {
+        f.download().is_some_and(|d| d.percent.is_some())
+    });
+    // A choice of the API stops it halfway.
+    f.models.rest();
+    lock(&f.served).paused = false;
+    until("the end", || {
+        lock(&f.models.shared.state).fetching.is_none()
+    });
+    assert_eq!(f.download(), None);
+    assert_eq!(f.folders(), ["large.gguf-1", "small.gguf-1"]);
+    f.requests();
+    let quiet = |f: &Fixture| {
+        f.models.current();
+        f.models.request();
+        assert_eq!(f.step(), None);
+        assert_eq!(f.requests(), []);
+        assert_eq!(f.folders(), ["large.gguf-1", "small.gguf-1"]);
+    };
+    quiet(&f);
+    // The next launch starts none either.
+    f.relaunch(WEAK);
+    f.models.rest();
+    f.models.resume();
+    quiet(&f);
+    assert!(lock(&f.models.worker).is_none());
+    // The installed one works at once.
+    f.models.choose("small.gguf").unwrap();
+    assert!(f.models.ready() && f.installed() == Some("small.gguf"));
+    until("cleanup", || f.folders() == ["small.gguf-1"]);
+    assert_eq!(f.requests(), []);
 }
 
 #[test]
@@ -760,10 +799,10 @@ fn a_catalog_model_downloads_and_runs_on_both_devices() {
         let reply = session.generate(&Request {
             prompt,
             json_schema: &schema,
-            temperature: 0.,
-            top_k: 1,
-            top_p: 1.,
-            seed: 42,
+            temperature: Some(0.),
+            top_k: Some(1),
+            top_p: Some(1.),
+            seed: Some(42),
             output_tokens: 128,
         });
         assert!(

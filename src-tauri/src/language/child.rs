@@ -179,7 +179,7 @@ fn listening(reader: &mut impl BufRead) -> Result<u16> {
     }
 }
 
-fn wait<T>(cancel: &Cancel, deadline: Instant, rx: Receiver<Result<T>>) -> Result<T> {
+pub(super) fn wait<T>(cancel: &Cancel, deadline: Instant, rx: Receiver<Result<T>>) -> Result<T> {
     loop {
         check(cancel)?;
         if Instant::now() >= deadline {

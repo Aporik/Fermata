@@ -22,34 +22,6 @@ use std::time::{Duration, SystemTime};
 /// Holds the chosen model's ID. Without it this PC follows the recommendation.
 const CHOICE: &str = "choice";
 
-/// The models that write summaries.
-pub(crate) struct SummaryModel(Models);
-
-impl std::ops::Deref for SummaryModel {
-    type Target = Models;
-    fn deref(&self) -> &Models {
-        &self.0
-    }
-}
-
-impl SummaryModel {
-    /// Continues what an earlier launch left unfinished.
-    #[cfg_attr(test, expect(dead_code, reason = "only the app calls it"))]
-    pub(crate) fn start(models: &Path) -> Self {
-        let model = Models::new(models, &super::catalog::SUMMARY);
-        model.resume();
-        Self(model)
-    }
-
-    /// Can take as long as the device list on the first call.
-    pub(crate) fn overview(&self) -> Overview {
-        // This PC can suit another model than the one an earlier launch installed.
-        self.0.shared.pc();
-        self.0.resume();
-        self.0.overview()
-    }
-}
-
 pub(crate) struct Models {
     shared: Arc<Shared>,
     worker: Mutex<Option<thread::JoinHandle<()>>>,
@@ -81,6 +53,8 @@ struct State {
     fetching: Option<&'static Entry>,
     /// The model whose last attempt failed, while the worker waits for the next.
     retrying: Option<&'static Entry>,
+    /// The purpose runs through an API. Nothing downloads, and every installed file stays.
+    idle: bool,
     stop: bool,
 }
 
@@ -127,7 +101,7 @@ pub(crate) struct Download {
 }
 
 impl Models {
-    fn new(models: &Path, purpose: &'static Purpose) -> Self {
+    pub(super) fn new(models: &Path, purpose: &'static Purpose) -> Self {
         let probe = || Pc::read(Runtime::bundled().ok().as_ref());
         Self::with(models, purpose, Hub::public(), check_space, probe)
     }
@@ -178,8 +152,20 @@ impl Models {
         }
     }
 
+    /// Leaves the files as they are until the next [`Models::choose`]. A running download stops
+    /// and keeps what it has.
+    pub(crate) fn rest(&self) {
+        let mut state = lock(&self.shared.state);
+        state.idle = true;
+        state.retrying = None;
+        self.shared.notify(&mut state);
+    }
+
     /// Asks for the wanted model. Repeated requests respect the backoff.
     pub(crate) fn request(&self) {
+        if lock(&self.shared.state).idle {
+            return;
+        }
         let mut worker = lock(&self.worker);
         if worker.is_none() {
             let shared = self.shared.clone();
@@ -204,6 +190,14 @@ impl Models {
         Ok(())
     }
 
+    /// Reads the PC before continuing, as it can suit another model than the one an earlier
+    /// launch installed.
+    pub(crate) fn current(&self) -> Overview {
+        self.shared.pc();
+        self.resume();
+        self.overview()
+    }
+
     /// Uses `id` on this PC from now on. Downloads it if a model was asked for before.
     pub(crate) fn choose(&self, id: &str) -> Result<()> {
         let shared = &self.shared;
@@ -214,6 +208,7 @@ impl Models {
             fs::create_dir_all(&shared.folder)?;
             asset::replace(&shared.folder.join(CHOICE), entry.id)?;
             state.choice = Some(entry);
+            state.idle = false;
             state.retrying = None;
             state.installed = shared.find(Some(entry));
             let _ = asset::skip_wait(&shared.folder(entry));
@@ -229,18 +224,14 @@ impl Models {
     pub(crate) fn overview(&self) -> Overview {
         let shared = &self.shared;
         let wanted = shared.wanted();
-        let coming = lock(&self.worker).is_some() && !shared.has(wanted);
+        let coming =
+            lock(&self.worker).is_some() && !lock(&shared.state).idle && !shared.has(wanted);
         Overview {
             models: shared.purpose.models,
             recommended: shared.purpose.recommended(shared.pc()),
             wanted,
             download: coming.then(|| self.download()),
         }
-    }
-
-    pub(crate) fn ready_or_request(&self) -> bool {
-        self.request();
-        self.ready()
     }
 
     pub(crate) fn ready(&self) -> bool {
@@ -387,6 +378,9 @@ impl Shared {
     /// One look at the wanted model. Returns the wait before the next attempt, or `None` with
     /// nothing left to do.
     fn step(&self) -> Option<Duration> {
+        if lock(&self.state).idle {
+            return None;
+        }
         let wanted = self.wanted();
         let mut wait = None;
         if !self.has(wanted) {
@@ -401,7 +395,7 @@ impl Shared {
         state.fetching = None;
         state.retrying = wait.map(|_| wanted);
         // Another choice can arrive at any time, and its files must stay.
-        if self.has(wanted) && state.choice.is_none_or(|choice| choice == wanted) {
+        if self.has(wanted) && !state.idle && state.choice.is_none_or(|choice| choice == wanted) {
             state.installed = Some(wanted);
             self.tidy(&state, wanted);
         }
@@ -413,7 +407,7 @@ impl Shared {
         let folder = self.folder(wanted);
         let stopped = || {
             let state = lock(&self.state);
-            state.stop || state.choice.is_some_and(|choice| choice != wanted)
+            state.stop || state.idle || state.choice.is_some_and(|choice| choice != wanted)
         };
         let result = asset::next_writer(&self.folder).and_then(|_lock| {
             // The process before this one can have finished it.

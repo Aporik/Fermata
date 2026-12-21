@@ -1,4 +1,5 @@
 import type {
+  ApiConnection,
   DownloadEventDto,
   ItemId,
   PartDto,
@@ -64,6 +65,8 @@ export function downloadsFixture(showProgress: boolean): DownloadsSource {
   let transcribing = true;
   let summarizing = true;
   let model = { selected: "e4b", chosen: 0 };
+  let api: ApiConnection | null = null;
+  const served = ["gemma-4-12b-it", "gemma-4-e4b-it", "qwen4-14b-instruct"];
   const summaries = new Map<ItemId, { job: SummaryJob; start: number | null }>();
   const transcripts = new Map<ItemId, { job: TranscriptJob; start: number | null }>();
   if (showProgress) {
@@ -198,12 +201,31 @@ export function downloadsFixture(showProgress: boolean): DownloadsSource {
       const percent = Math.floor((Date.now() - model.chosen) / 300);
       return {
         models: summaryModels,
-        selected: model.selected,
-        download: percent < 100 ? { retrying: false, percent } : null,
+        selected: api?.selected ? null : model.selected,
+        download: percent < 100 && !api?.selected ? { retrying: false, percent } : null,
+        api: structuredClone(api),
       };
     },
     chooseSummaryModel: async (id) => {
       model = { selected: id, chosen: Date.now() };
+      if (api) api.selected = false;
+    },
+    chooseSummaryApi: async () => {
+      if (api) api.selected = true;
+    },
+    // Refuses the key `wrong` and names that are not in its list.
+    connectSummaryApi: async (address, key, name) => {
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      if (!URL.canParse(address)) return { problem: "address", models: [] };
+      if (key === "wrong") return { problem: "key", models: [] };
+      if (!served.includes(name)) return { problem: "model", models: served };
+      const keyed = key !== null || (api?.keyed ?? false);
+      api = { address, keyed, model: name, selected: true };
+      return { problem: null, models: served };
+    },
+    stopSummaryApiCheck: async () => {},
+    forgetSummaryApi: async () => {
+      api = null;
     },
     save: async (item, quality) => {
       pretend(item, quality.kind === "audio" ? "audio" : "video");

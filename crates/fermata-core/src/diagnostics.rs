@@ -40,6 +40,7 @@ pub enum Event {
     Transcript(Transcript),
     Summary(Summary),
     LanguageRuntime(LanguageRuntime),
+    LanguageApi(LanguageApi),
     MusicDownload(MusicDownload),
 }
 
@@ -788,6 +789,17 @@ pub struct LanguageRuntime {
     pub fallback: Option<crate::language::Error>,
     pub load_ms: u64,
     pub generation_ms: u64,
+    #[serde(flatten)]
+    pub outcome: RuntimeOutcome,
+}
+
+/// One run or connection check through an API. Never names the service or the model.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LanguageApi {
+    pub check: bool,
+    /// Requests sent, repeated ones included.
+    pub requests: u32,
+    pub duration_ms: u64,
     #[serde(flatten)]
     pub outcome: RuntimeOutcome,
 }

@@ -7,8 +7,9 @@ use serde::Serialize;
 use specta::Type;
 use tauri::State;
 
+use super::api::ApiProblem;
 use super::jobs::{SummaryStage, audio};
-use super::models::SummaryModel;
+use super::summary_model::SummaryModel;
 use crate::media::{Library, Opened, blocking, lock, stream};
 use crate::music::setlists;
 use crate::promotion::{PieceDto, ProgramDto};
@@ -369,9 +370,21 @@ pub async fn set_automatic_summary(on: bool, opened: State<'_, Opened>) -> Resul
 #[derive(Serialize, Type)]
 pub struct SummaryModels {
     models: Vec<SummaryModelDto>,
-    /// The person's choice, else the recommended one.
-    selected: String,
+    /// The person's choice, else the recommended one. Null while the API is chosen.
+    selected: Option<String>,
     download: Option<ModelDownload>,
+    /// The last connection that answered.
+    api: Option<ApiConnection>,
+}
+
+#[derive(Serialize, Type)]
+pub struct ApiConnection {
+    address: String,
+    /// A key is saved. The page never sees it.
+    keyed: bool,
+    model: String,
+    /// Summaries run through it.
+    selected: bool,
 }
 
 #[derive(Serialize, Type)]
@@ -397,7 +410,8 @@ pub struct ModelDownload {
 }
 
 fn models(model: &SummaryModel) -> SummaryModels {
-    let overview = model.overview();
+    let (overview, api) = model.overview();
+    let local = api.as_ref().is_none_or(|api| !api.chosen);
     SummaryModels {
         models: (overview.models.iter())
             .map(|entry| SummaryModelDto {
@@ -408,22 +422,35 @@ fn models(model: &SummaryModel) -> SummaryModels {
                 recommended: entry == overview.recommended,
             })
             .collect(),
-        selected: overview.wanted.id.into(),
+        selected: local.then(|| overview.wanted.id.into()),
         download: overview.download.map(|download| ModelDownload {
             retrying: download.retrying,
             percent: download.percent,
         }),
+        api: api.map(|api| ApiConnection {
+            address: api.address,
+            keyed: api.keyed,
+            model: api.model,
+            selected: api.chosen,
+        }),
     }
+}
+
+async fn with_model<T: Send + 'static>(
+    model: State<'_, Arc<SummaryModel>>,
+    act: impl FnOnce(&SummaryModel) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let model = model.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || act(&model))
+        .await
+        .map_err(error)?
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn summary_models(model: State<'_, Arc<SummaryModel>>) -> Result<SummaryModels, String> {
-    let model = model.inner().clone();
     // The first call lists the PC's devices.
-    tauri::async_runtime::spawn_blocking(move || models(&model))
-        .await
-        .map_err(error)
+    with_model(model, |model| Ok(models(model))).await
 }
 
 /// Uses the model on this PC from now on.
@@ -433,10 +460,65 @@ pub async fn choose_summary_model(
     id: String,
     model: State<'_, Arc<SummaryModel>>,
 ) -> Result<(), String> {
-    let model = model.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || model.choose(&id).map_err(error))
-        .await
-        .map_err(error)?
+    with_model(model, move |model| model.choose_local(&id).map_err(error)).await
+}
+
+/// Runs summaries through the saved connection from now on.
+#[tauri::command]
+#[specta::specta]
+pub async fn choose_summary_api(model: State<'_, Arc<SummaryModel>>) -> Result<(), String> {
+    with_model(model, |model| match model.choose_api().map_err(error)? {
+        true => Ok(()),
+        false => Err("no connection".into()),
+    })
+    .await
+}
+
+#[derive(Serialize, Type)]
+pub struct ApiCheck {
+    /// Null once the connection is saved and in use.
+    problem: Option<ApiProblem>,
+    /// The names the service lists, empty where it lists none.
+    models: Vec<String>,
+}
+
+/// Checks a connection, then saves it and runs summaries through it. A null key means the saved
+/// one, which goes only to the server it was entered for.
+#[tauri::command]
+#[specta::specta]
+pub async fn connect_summary_api(
+    address: String,
+    key: Option<String>,
+    name: String,
+    model: State<'_, Arc<SummaryModel>>,
+) -> Result<ApiCheck, String> {
+    with_model(model, move |model| {
+        let (models, problem) = (model.connect(&address, key.as_deref(), &name)).map_err(error)?;
+        Ok(ApiCheck { problem, models })
+    })
+    .await
+}
+
+/// Stops a check under way, which then changes nothing.
+#[tauri::command]
+#[specta::specta]
+pub async fn stop_summary_api_check(model: State<'_, Arc<SummaryModel>>) -> Result<(), String> {
+    with_model(model, |model| {
+        model.stop_check();
+        Ok(())
+    })
+    .await
+}
+
+/// Deletes the saved address and key, which nothing may be using.
+#[tauri::command]
+#[specta::specta]
+pub async fn forget_summary_api(model: State<'_, Arc<SummaryModel>>) -> Result<(), String> {
+    with_model(model, |model| match model.disconnect().map_err(error)? {
+        true => Ok(()),
+        false => Err("the connection is in use".into()),
+    })
+    .await
 }
 
 #[cfg(test)]

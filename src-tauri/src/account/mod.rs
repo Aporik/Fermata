@@ -1,6 +1,5 @@
 //! The one YouTube account of this install.
 
-mod dpapi;
 pub mod player;
 pub mod profile;
 mod session;

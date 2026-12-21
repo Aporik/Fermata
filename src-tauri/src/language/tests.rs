@@ -71,10 +71,10 @@ fn request<'a>(prompt: &'a str, json_schema: &'a Value) -> Request<'a> {
     Request {
         prompt,
         json_schema,
-        temperature: 0.,
-        top_p: 1.,
-        top_k: 1,
-        seed: 42,
+        temperature: Some(0.),
+        top_p: Some(1.),
+        top_k: Some(1),
+        seed: Some(42),
         output_tokens: 32,
     }
 }

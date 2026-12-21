@@ -54,12 +54,12 @@ impl Model for Session<'_> {
             || request.output_tokens >= self.context
             || !request.json_schema.is_object()
             || request.prompt.is_empty()
-            || !request.temperature.is_finite()
-            || request.temperature < 0.
-            || !(0.0..=1.0).contains(&request.top_p)
-            || request.top_k > i32::MAX as u32
-            // llama.cpp reads this seed as "pick one at random".
-            || request.seed == u32::MAX
+            // Unset fields would take the runtime's own defaults.
+            || !request.temperature.is_some_and(|t| t.is_finite() && t >= 0.)
+            || !request.top_p.is_some_and(|p| (0.0..=1.0).contains(&p))
+            || !request.top_k.is_some_and(|k| k <= i32::MAX as u32)
+            // llama.cpp reads the largest seed as "pick one at random".
+            || !request.seed.is_some_and(|seed| seed != u32::MAX)
         {
             return Err(Error::InvalidInput);
         }

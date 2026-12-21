@@ -1,4 +1,5 @@
 import type {
+  ApiCheck,
   DownloadEventDto,
   ItemId,
   QualityDto,
@@ -35,6 +36,13 @@ export interface DownloadsSource {
   summaryModels(): Promise<SummaryModels>;
   /** Uses the model on this PC from now on. */
   chooseSummaryModel(id: string): Promise<void>;
+  /** Uses the saved API connection from now on. */
+  chooseSummaryApi(): Promise<void>;
+  /** Checks a connection, then saves and uses it. Without a key it uses the saved one. */
+  connectSummaryApi(address: string, key: string | null, model: string): Promise<ApiCheck>;
+  stopSummaryApiCheck(): Promise<void>;
+  /** Deletes the saved address and key, which must not be in use. */
+  forgetSummaryApi(): Promise<void>;
   save(item: ItemId, quality: QualityDto): Promise<void>;
   /** Saves the full chat replay beside the item's earlier chat files. */
   saveChat(item: ItemId): Promise<void>;

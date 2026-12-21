@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use fermata_core::youtube::account::Jar;
 use serde::{Deserialize, Serialize};
 
-use super::dpapi;
 use super::session::{Chosen, Source, Store};
+use crate::dpapi;
 
 const ACCOUNT: &str = "account.json";
 const COOKIES: &str = "cookies.dpapi";
@@ -43,7 +43,7 @@ impl Folder {
             Kind::Profile => Source::Profile,
             Kind::File => {
                 let sealed = fs::read(self.0.join(COOKIES)).ok()?;
-                Source::File(Jar::parse(&dpapi::unprotect(&sealed).ok()?).ok()?)
+                Source::File(Jar::parse(&dpapi::unprotect(&sealed, dpapi::COOKIES).ok()?).ok()?)
             }
         };
         Some((source, saved.chosen))
@@ -69,7 +69,7 @@ impl Folder {
             }
             Some(Source::Profile) => Kind::Profile,
             Some(Source::File(jar)) => {
-                let sealed = dpapi::protect(jar.to_netscape().as_bytes())?;
+                let sealed = dpapi::protect(jar.to_netscape().as_bytes(), dpapi::COOKIES)?;
                 replace(&self.0.join(COOKIES), &sealed)?;
                 Kind::File
             }

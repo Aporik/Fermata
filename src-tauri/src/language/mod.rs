@@ -1,6 +1,7 @@
-//! One llama.cpp server per job attempt. The caller publishes only the value that
+//! One llama.cpp server per job attempt, or a service behind an API. The caller publishes only the value that
 //! `run` returns, so every partial result belongs inside the job.
 
+pub(crate) mod api;
 mod catalog;
 mod child;
 pub(crate) mod commands;
@@ -10,6 +11,7 @@ pub(crate) mod jobs;
 pub(crate) mod models;
 mod pc;
 mod protocol;
+pub(crate) mod summary_model;
 #[cfg(test)]
 mod tests;
 
