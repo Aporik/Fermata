@@ -46,6 +46,8 @@ pub fn builder() -> Builder<tauri::Wry> {
             language::commands::cancel_summary,
             language::commands::automatic_summary,
             language::commands::set_automatic_summary,
+            language::commands::summary_models,
+            language::commands::choose_summary_model,
             speech::commands::transcript_generated,
             speech::commands::transcribe,
             speech::commands::transcript_jobs,

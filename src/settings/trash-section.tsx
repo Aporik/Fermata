@@ -103,7 +103,7 @@ export function TrashSection(props: {
               </div>
             }
           >
-            <ul class={styles.trash}>
+            <ul class={styles.entries}>
               <For each={trash().entries} keyed={(entry) => entry.path}>
                 {(entry) => (
                   <TrashRow

@@ -39,6 +39,14 @@ impl Runtime {
     }
 
     pub(super) fn device(&self, cancel: &Cancel) -> Result<Device> {
+        Ok(match self.vulkan(cancel)? {
+            Some(_) => Device::Vulkan,
+            None => Device::Cpu,
+        })
+    }
+
+    /// The name of the Vulkan device a run uses, if there is one.
+    pub(super) fn vulkan(&self, cancel: &Cancel) -> Result<Option<String>> {
         let mut command = self.command();
         command.arg("--list-devices");
         let mut child = Process::spawn(command).map_err(|_| Error::Unavailable)?;
@@ -53,13 +61,13 @@ impl Runtime {
         let bytes = wait(cancel, deadline, rx)?;
         // Anything else means enumeration failed partway, which the CPU attempt survives.
         let text = String::from_utf8_lossy(&bytes);
-        if text
-            .lines()
-            .any(|line| line.trim_start().starts_with("Vulkan0:"))
-        {
-            Ok(Device::Vulkan)
-        } else if text.lines().any(|line| line.trim() == "(none)") {
-            Ok(Device::Cpu)
+        let mut lines = text.lines().map(str::trim);
+        if let Some(device) = lines.clone().find_map(|line| line.strip_prefix("Vulkan0:")) {
+            // The memory follows as `(16211 MiB, 15436 MiB free)`.
+            let name = device.rsplit_once(" (").map_or(device, |(name, _)| name);
+            Ok(Some(name.trim().into()))
+        } else if lines.any(|line| line == "(none)") {
+            Ok(None)
         } else {
             Err(Error::Backend)
         }

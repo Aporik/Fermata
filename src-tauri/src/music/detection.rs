@@ -25,7 +25,7 @@ use tauri::{AppHandle, Manager, State};
 
 use super::{model, package};
 use crate::account::Signing;
-use crate::language::{jobs as summaries, package::SummaryModel};
+use crate::language::{jobs as summaries, models::SummaryModel};
 use crate::media::{Library, Opened, blocking, lock};
 use crate::speech::{self, Speech};
 use crate::tools::{YtDlp, bundled_folder};

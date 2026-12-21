@@ -25,7 +25,7 @@ use specta::Type;
 
 use super::{
     Runtime,
-    package::{Opened, SummaryModel},
+    models::{Opened, SummaryModel},
 };
 use crate::media::{Library, lock};
 
@@ -150,7 +150,7 @@ pub(super) fn names(archive: &Archive, item: ItemId) -> Option<(String, String)>
     ))
 }
 
-/// Open after taking the input snapshot. The lease lasts through both attempts.
+/// Open after taking the input snapshot. The hold lasts through both attempts.
 pub(crate) fn open(model: &SummaryModel, cancel: &Cancel) -> Result<(Opened, Runtime), Failure> {
     let opened = model
         .open(cancel)
@@ -250,9 +250,9 @@ impl Run {
         self.event.input = Some(snapshot.input);
         let (opened, runtime) = open(&self.cancel)?;
         let model = summary::Model {
-            id: opened.model,
+            id: opened.id.into(),
             version: opened.version,
-            sha256: opened.sha256,
+            sha256: opened.sha256.into(),
         };
         self.event.model_version = Some(model.version);
         let done = self.infer(

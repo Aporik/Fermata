@@ -129,11 +129,11 @@ impl Fixture {
                 &self.library,
                 |_| {
                     let opened = Opened {
-                        _lease: std::fs::File::open(&server.model).unwrap(),
                         gguf: server.model.clone(),
-                        model: "test".into(),
+                        id: "test",
                         version: 1,
-                        sha256: "a".repeat(64),
+                        sha256: &"a".repeat(64).leak()[..],
+                        _hold: None,
                     };
                     Ok((opened, server.runtime.clone()))
                 },
