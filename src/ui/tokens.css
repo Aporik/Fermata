@@ -118,6 +118,8 @@
   --shadow-thumbnail: inset 0 0 0 1px rgb(255 255 255 / 6%);
   --shadow-media-badge:
     inset 0 0 0 0.5px rgb(255 255 255 / 16%), inset 0 1px 0 rgb(255 255 255 / 12%);
+  /* A light edge, since the scene lies on a picture much like itself. */
+  --shadow-scene: 0 0 0 1.5px rgb(255 255 255 / 85%), 0 4px 16px rgb(0 0 0 / 40%);
   --shadow-brand: 0 0 0 1px light-dark(rgb(0 0 0 / 8%), transparent), 0 1px 2px rgb(0 0 0 / 10%);
 
   --font: "Fermata Sans", "Segoe UI Emoji", sans-serif;

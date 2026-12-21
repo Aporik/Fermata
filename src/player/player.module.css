@@ -162,6 +162,7 @@
 .seek {
   position: relative;
   margin: 0 6px 6px;
+  container-type: inline-size;
 }
 
 /* Where each stretch of the bar comes from, under the seek track. */
@@ -248,12 +249,13 @@
   position: absolute;
   z-index: 1;
   bottom: 24px;
-  left: clamp(40px, calc(var(--at) * 100%), calc(100% - 40px));
+  left: 0;
   display: grid;
   justify-items: center;
   gap: 6px;
   width: max-content;
-  translate: -50%;
+  /* Centered on the pointer, but never past the ends of the bar. */
+  translate: clamp(0px, calc(var(--at) * 100cqi - 50%), calc(100cqi - 100%));
   font-size: var(--text-xs);
   text-align: center;
   pointer-events: none;
@@ -263,6 +265,17 @@
     background: var(--media-badge);
     backdrop-filter: var(--media-badge-blur);
     box-shadow: var(--shadow-media-badge);
+  }
+}
+
+.hover > canvas {
+  margin-bottom: 2px;
+  border-radius: var(--radius-lg);
+  background: #000;
+  box-shadow: var(--shadow-scene);
+
+  &[hidden] {
+    display: none;
   }
 }
 
