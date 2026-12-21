@@ -15,7 +15,7 @@ import { itemStep } from "../downloads/step";
 import { BroadcastBar } from "../live/broadcast-bar";
 import { isOpen } from "../live/describe";
 import type { Live } from "../live/live";
-import { FavoriteMark, OrganizeMenuItems } from "../organize/menu-items";
+import { OrganizeMenuItems } from "../organize/menu-items";
 import { MultiviewMenuItem } from "../player/multiview/menu-item";
 import { channelPlay } from "../player/playlist/entries";
 import { playHref } from "../player/playlist/playlist";
@@ -146,7 +146,6 @@ export function ItemCard(props: {
       }
       meta={
         <>
-          <FavoriteMark item={props.item.id} />
           <Show when={props.channel}>
             {(channel) => (
               <a class={styles.channel} href={`#channel/${channel().id}`}>

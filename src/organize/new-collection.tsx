@@ -1,26 +1,54 @@
 import { toast } from "@ui-sdk/solid/toast";
-import { For, Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import type { ItemId } from "../desktop/bindings";
-import { IconButton } from "../ui/components/button";
+import { Button, IconButton } from "../ui/components/button";
 import { Dialog } from "../ui/components/dialog";
 import { NameForm } from "../ui/components/name-form";
 import { Popover, PopoverCheck, PopoverNew, PopoverSeparator } from "../ui/components/popover";
 import type { Organizer } from "./organizer";
 import styles from "./organize.module.css";
 
-/** Names a new collection. An empty one opens, and one that holds items stays where it was. */
-async function create(organizer: Organizer, name: string, items: ItemId[]) {
+async function createWith(organizer: Organizer, name: string, items: ItemId[]) {
   const created = await organizer.create(name, items);
-  if (!created) return;
-  if (items.length === 0) location.hash = `collection/${created.id}`;
-  else toast.success("컬렉션에 저장했어요.", { description: created.name });
+  if (created) toast.success("재생목록에 저장했어요.", { description: created.name });
+}
+
+/** Names an empty list, then opens it. */
+export function NewCollectionButton(props: { organizer: Organizer }) {
+  const [open, setOpen] = createSignal(false);
+  return (
+    <Popover
+      title="새 재생목록"
+      align="end"
+      open={open()}
+      onOpenChange={setOpen}
+      trigger={(trigger) => (
+        <Button {...trigger} variant="primary" size="sm" icon="add">
+          새 재생목록
+        </Button>
+      )}
+    >
+      <NameForm
+        focused
+        label="재생목록 이름"
+        placeholder="재생목록 이름"
+        submitLabel="만들기"
+        onSubmit={(name) => {
+          setOpen(false);
+          void props.organizer.create(name, []).then((created) => {
+            if (created) location.hash = `collection/${created.id}`;
+          });
+        }}
+      />
+    </Popover>
+  );
 }
 
 /** Place one near the app's root, for menus that close before the name is typed. */
 export function NewCollectionDialog(props: { organizer: Organizer }) {
   return (
     <Dialog
-      title="새 컬렉션"
+      title="새 재생목록"
       open={props.organizer.naming() !== undefined}
       onOpenChange={(open) => !open && props.organizer.endNaming()}
     >
@@ -29,12 +57,12 @@ export function NewCollectionDialog(props: { organizer: Organizer }) {
           <div class={styles.form}>
             <NameForm
               focused
-              label="컬렉션 이름"
-              placeholder="컬렉션 이름"
+              label="재생목록 이름"
+              placeholder="재생목록 이름"
               submitLabel="만들기"
               onSubmit={(name) => {
                 props.organizer.endNaming();
-                void create(props.organizer, name, items());
+                void createWith(props.organizer, name, items());
               }}
             />
           </div>
@@ -44,14 +72,14 @@ export function NewCollectionDialog(props: { organizer: Organizer }) {
   );
 }
 
-/** Saves one item to collections from a button. A box is checked while the item is inside. */
+/** Saves one item to the person's lists from a button. A box is checked while the item is inside. */
 export function SaveToCollection(props: { organizer: Organizer; item: ItemId }) {
   return (
     <Popover
-      title="컬렉션에 저장"
+      title="재생목록에 저장"
       align="end"
       trigger={(trigger) => (
-        <IconButton {...trigger} icon="collection" label="컬렉션에 저장" shape="tool" />
+        <IconButton {...trigger} icon="playlistAdd" label="재생목록에 저장" shape="tool" />
       )}
     >
       <For each={props.organizer.collections()}>
@@ -68,10 +96,10 @@ export function SaveToCollection(props: { organizer: Organizer; item: ItemId }) 
         <PopoverSeparator />
       </Show>
       <PopoverNew
-        label="새 컬렉션"
-        placeholder="컬렉션 이름"
+        label="새 재생목록"
+        placeholder="재생목록 이름"
         submitLabel="만들기"
-        onSubmit={(name) => void create(props.organizer, name, [props.item])}
+        onSubmit={(name) => void props.organizer.create(name, [props.item])}
       />
     </Popover>
   );

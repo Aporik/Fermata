@@ -86,8 +86,6 @@ export const commands = {
 	searchTranscripts: (text: string) => __TAURI_INVOKE<TranscriptResults>("search_transcripts", { text }),
 	/**  The items with these IDs, in this order. An ID the Workspace does not hold is left out. */
 	libraryItems: (items: ItemId[]) => __TAURI_INVOKE<LibraryItem[]>("library_items", { items }),
-	/**  The items marked as favorites. Channels go by name, and each lists its items newest first. */
-	favoriteItems: () => __TAURI_INVOKE<LibraryItem[]>("favorite_items"),
 	/**
 	 *  Every tag on an item, once ignoring case, width, and kana script, sorted that way, without
 	 *  `singing`, which the setlist sets.
@@ -103,7 +101,7 @@ export const commands = {
 } | null>("get_playlist", { playlist }),
 	/**  Opens the item folder in the file manager. */
 	revealItem: (item: ItemId) => __TAURI_INVOKE<null>("reveal_item", { item }),
-	/**  The item's notes, tags, favorite mark, and clips. */
+	/**  The item's notes, tags, and clips. */
 	itemUserWork: (item: ItemId) => __TAURI_INVOKE<UserWorkDto>("item_user_work", { item }),
 	/**  Replaces the item's notes and returns its user work as saved. */
 	setItemNotes: (item: ItemId, notes: string) => __TAURI_INVOKE<UserWorkDto>("set_item_notes", { item, notes }),
@@ -112,8 +110,6 @@ export const commands = {
 	 *  which the setlist sets.
 	 */
 	setItemTags: (item: ItemId, tags: string[]) => __TAURI_INVOKE<UserWorkDto>("set_item_tags", { item, tags }),
-	/**  Marks the item a favorite, or clears the mark. */
-	setItemFavorite: (item: ItemId, favorite: boolean) => __TAURI_INVOKE<UserWorkDto>("set_item_favorite", { item, favorite }),
 	/**
 	 *  Adds a clip, or replaces the one with the same ID. A clip that is new or moves to another
 	 *  version must name a version the item lists.
@@ -2305,13 +2301,12 @@ export type UpdateFailure =
 /**  A file in Fermata's tools folder could not be written. */
 "storage";
 
-/**  An item's notes, tags, favorite mark, and clips. Empty before the person's first edit. */
+/**  An item's notes, tags, and clips. Empty before the person's first edit. */
 export type UserWorkDto = {
 	/**  Plain text. */
 	notes: string,
 	/**  In the person's order. */
 	tags: string[],
-	favorite: boolean,
 	/**  In the order they were made. */
 	clips: Clip[],
 };

@@ -1,0 +1,11 @@
+.input {
+  position: relative;
+  width: calc(100% + 12px);
+  margin-inline: -6px;
+  padding-inline: 6px;
+  border-radius: var(--radius-md);
+  font: inherit;
+  background: var(--active);
+  outline: none;
+  user-select: text;
+}

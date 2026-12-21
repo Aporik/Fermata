@@ -33,7 +33,7 @@ export function searchContext(query: string, items: LibraryItem[], image: Image<
   return { kind: "search", name: query || "검색", entries } satisfies Context;
 }
 
-/** A collection in the person's order. An item the Archive no longer holds cannot play. */
+/** One of the person's own lists, in the order shown. An item the Archive no longer holds cannot play. */
 export function collectionContext(
   collection: { name: string; items: ItemId[] },
   known: Map<ItemId, LibraryItem>,
@@ -45,7 +45,7 @@ export function collectionContext(
       ? libraryEntry(item, image(item))
       : { play: null, title: "아카이브에 없는 항목", channel: null };
   });
-  return { kind: "collection", name: collection.name, entries } satisfies Context;
+  return { kind: "playlist", name: collection.name, entries } satisfies Context;
 }
 
 /** A followed playlist's current entries in order, repeats included and removed ones left out. */

@@ -9,9 +9,7 @@ export type Route =
   | { kind: "library"; songs?: string }
   | { kind: "song"; key: string }
   | { kind: "insights" }
-  | { kind: "favorites" }
   | { kind: "records" }
-  | { kind: "collections" }
   | { kind: "collection"; id: CollectionId }
   | { kind: "playlists" }
   | { kind: "playlist"; id: PlaylistId }
@@ -45,9 +43,7 @@ export function routeFromHash(hash: string, initial?: ChannelId): Route {
   const song = hash.match(/^#songs\/(.+)$/)?.[1];
   if (song !== undefined) return { kind: "song", key: decodeURIComponent(song) };
   if (hash === "#insights") return { kind: "insights" };
-  if (hash === "#favorites") return { kind: "favorites" };
   if (hash === "#records") return { kind: "records" };
-  if (hash === "#collections") return { kind: "collections" };
   const collection = hash.match(/^#collection\/([\w-]+)$/)?.[1];
   if (collection) return { kind: "collection", id: collection };
   if (hash === "#playlists") return { kind: "playlists" };

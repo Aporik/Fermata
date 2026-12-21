@@ -28,7 +28,7 @@ export const statuses = {
   fileMissing: { label: "파일 없음", icon: "fileMissing", tone: "danger" },
   stopped: { label: "멈춤", icon: "warning", tone: "warning" },
   failed: { label: "실패", icon: "error", tone: "danger" },
-  recommended: { label: "추천", icon: "favorite", tone: "info" },
+  recommended: { label: "추천", icon: "star", tone: "info" },
   estimated: { label: "추정", icon: "info", tone: "neutral" },
 } satisfies Record<string, { label: string; icon: IconName; tone: Tone }>;
 

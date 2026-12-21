@@ -68,6 +68,12 @@
   line-height: 1.45;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+
+  /* The field for a new title reaches past the text. */
+  &:has(> input) {
+    display: block;
+    overflow: visible;
+  }
 }
 
 /* Covers the whole card, so a click anywhere opens or selects it. */

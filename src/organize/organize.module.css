@@ -2,20 +2,10 @@
   margin-top: 16px;
 }
 
-.mark {
-  display: inline-flex;
-  align-items: center;
-  color: var(--fg-2);
-}
-
 .list {
   display: grid;
   gap: 2px;
-  margin: 16px -8px 0;
-}
-
-.grid {
-  margin-top: 16px;
+  margin: 8px -8px 0;
 }
 
 .number {

@@ -21,6 +21,18 @@ function calendar(date: Date) {
   return `${date.getFullYear()}. ${date.getMonth() + 1}. ${date.getDate()}.`;
 }
 
+/** When it was published in milliseconds, at the start of a day and estimated where YouTube rounds. */
+export function publishedTime(published: Published | null): number | undefined {
+  if (!published) return undefined;
+  if (published.precision === "exact") return Date.parse(published.at);
+  if (published.precision === "day") return new Date(`${published.on}T00:00`).getTime();
+  const { ago, unit, observed } = published;
+  if (unit === "unknown") return undefined;
+  const days = { month: 30, year: 365 };
+  const span = unit === "month" || unit === "year" ? days[unit] * seconds.day : seconds[unit];
+  return Date.parse(observed) - ago * span * 1000;
+}
+
 export function formatPublished(published: Published | null): FormattedDate {
   if (!published) {
     return { label: "날짜 미상", precision: "unknown", tooltip: "게시 날짜 정보가 없어요." };

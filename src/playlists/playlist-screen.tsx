@@ -8,18 +8,19 @@ import type {
 } from "../desktop/bindings";
 import { formatPublished } from "../channels/date";
 import type { LibrarySource } from "../library/source";
-import { FavoriteMark, OrganizeMenuItems } from "../organize/menu-items";
-import { fail } from "../organize/organizer";
+import { OrganizeMenuItems, SaveToCollectionSub } from "../organize/menu-items";
+import { fail, useOrganizer } from "../organize/organizer";
 import { MultiviewMenuItem } from "../player/multiview/menu-item";
 import { entryTitle, playlistContext, uploaderOf } from "../player/playlist/entries";
+import { PlayButtons } from "../player/playlist/play-buttons";
 import { follow, playHref, type Play } from "../player/playlist/playlist";
 import { Alert } from "../ui/components/alert";
 import { Avatar } from "../ui/components/avatar";
-import { Button } from "../ui/components/button";
+import { Button, IconButton } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
 import { SectionHead } from "../ui/components/heading";
 import { Icon } from "../ui/components/icon";
-import { MenuItem } from "../ui/components/menu";
+import { Menu, MenuItem } from "../ui/components/menu";
 import { formatClock } from "../ui/format";
 import { ListPage } from "../ui/layout/list-page";
 import { Page, Panel } from "../ui/layout/panel";
@@ -133,6 +134,11 @@ function Detail(props: { detail: PlaylistDetail; library: LibrarySource }) {
     if (summary().removedCount > 0) parts.push(`빠짐 ${summary().removedCount}개`);
     return parts.join(" · ");
   };
+  const organizer = useOrganizer();
+  /** What the current entries hold, once each. */
+  const items = () => [
+    ...new Set(props.detail.entries.flatMap(({ item }) => (item ? [item.id] : []))),
+  ];
   const hasMeta = () => Boolean(summary().publisherName || summary().observed);
   const context = createMemo(() =>
     playlistContext(props.detail, (item) => props.library.thumbnailUrl(item)),
@@ -143,6 +149,23 @@ function Detail(props: { detail: PlaylistDetail; library: LibrarySource }) {
       kind={{ label: "재생목록", href: "#playlists" }}
       name={summary().name}
       count={count()}
+      actions={
+        <>
+          <PlayButtons list={context()} />
+          <Show when={organizer}>
+            {(organizer) => (
+              <Menu
+                align="end"
+                trigger={(trigger) => (
+                  <IconButton {...trigger} icon="more" label="재생목록 메뉴" variant="secondary" />
+                )}
+              >
+                <SaveToCollectionSub organizer={organizer()} items={items()} />
+              </Menu>
+            )}
+          </Show>
+        </>
+      }
       meta={
         <Show when={hasMeta()}>
           <>
@@ -258,7 +281,6 @@ function EntryRow(props: {
               볼 수 없음
             </span>
           </Show>
-          <Show when={item()}>{(found) => <FavoriteMark item={found().id} />}</Show>
         </>
       }
       menu={item() ? () => itemMenu(item()!, props.library) : undefined}
@@ -297,7 +319,6 @@ function RemovedRow(props: { entry: PlaylistRemovedEntry; library: LibrarySource
             <span>{props.entry.occurrence}번째 항목</span>
           </Show>
           <span>마지막 확인 {formatDay(props.entry.seen)}</span>
-          <Show when={item()}>{(found) => <FavoriteMark item={found().id} />}</Show>
         </>
       }
       menu={item() ? () => itemMenu(item()!, props.library) : undefined}

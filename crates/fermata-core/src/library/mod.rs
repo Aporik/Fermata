@@ -300,31 +300,6 @@ pub fn items(workspace: &Workspace, ids: &[ItemId]) -> index::Result<Vec<Library
         .collect())
 }
 
-/// The items the person marked as favorites. Channels go by name, and each lists its items newest
-/// first.
-pub fn favorites(workspace: &Workspace) -> index::Result<Vec<LibraryItem>> {
-    let channels = workspace.channels()?;
-    let items = workspace.items()?;
-    let dates = workspace.dates()?;
-    let mut groups: BTreeMap<(String, ChannelId), Vec<&ItemEntry>> = BTreeMap::new();
-    for entry in workspace.favorites()?.iter().filter_map(|id| items.get(id)) {
-        if let Some(channel) = channels.get(&entry.owner) {
-            (groups.entry((fold(&channel.record.name), entry.owner)))
-                .or_default()
-                .push(entry);
-        }
-    }
-    let mut found = Vec::new();
-    for ((_, owner), mut entries) in groups {
-        let ChannelEntry { record, .. } = &channels[&owner];
-        order::sort_newest_first(record, &mut entries, |e| &e.record, &dates);
-        found.extend(
-            (entries.into_iter()).map(|entry| library_item(entry, owner, &record.name, &dates)),
-        );
-    }
-    Ok(found)
-}
-
 /// Every tag on an item, once ignoring case, width, and kana script, sorted that way. Of tags
 /// that fold alike, the one on the item with the lowest ID is kept.
 pub fn tags(workspace: &Workspace) -> index::Result<Vec<String>> {

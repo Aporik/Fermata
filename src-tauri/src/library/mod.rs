@@ -54,13 +54,6 @@ pub async fn library_items(
     read(opened, move |workspace| library::items(workspace, &items)).await
 }
 
-/// The items marked as favorites. Channels go by name, and each lists its items newest first.
-#[tauri::command]
-#[specta::specta]
-pub async fn favorite_items(opened: State<'_, Opened>) -> Result<Vec<LibraryItem>, String> {
-    read(opened, library::favorites).await
-}
-
 /// Every tag on an item, once ignoring case, width, and kana script, sorted that way, without
 /// `singing`, which the setlist sets.
 #[tauri::command]

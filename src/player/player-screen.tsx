@@ -740,21 +740,6 @@ export function PlayerScreen(props: {
                       <Show when={local() !== null}>
                         <ClipButton work={work} version={versionAt(position())} />
                       </Show>
-                      <IconButton
-                        icon={props.organizer.isFavorite(props.item) ? "favorited" : "favorite"}
-                        label={
-                          props.organizer.isFavorite(props.item)
-                            ? "즐겨찾기에서 빼기"
-                            : "즐겨찾기에 추가"
-                        }
-                        shape="tool"
-                        onClick={() =>
-                          props.organizer.setFavorite(
-                            props.item,
-                            !props.organizer.isFavorite(props.item),
-                          )
-                        }
-                      />
                       <SaveToCollection organizer={props.organizer} item={props.item} />
                       <Show when={!airing()}>
                         <Menu

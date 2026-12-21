@@ -27,7 +27,7 @@ import type {
 } from "../desktop/bindings";
 import { formatPublished } from "../channels/date";
 import { lineEntries, listen } from "../listen/entries";
-import { FavoriteMark, OrganizeMenuItems } from "../organize/menu-items";
+import { OrganizeMenuItems } from "../organize/menu-items";
 import { MultiviewMenuItem } from "../player/multiview/menu-item";
 import { libraryPlay, searchContext } from "../player/playlist/entries";
 import { follow, playHref } from "../player/playlist/playlist";
@@ -393,7 +393,6 @@ function ItemRow(props: {
         <span>
           <Marked text={props.item.channelName} needle={props.query} />
         </span>
-        <FavoriteMark item={props.item.id} />
       </p>
       <p class={styles.meta}>
         {props.item.source ? "YouTube" : "로컬 파일"} ·{" "}
