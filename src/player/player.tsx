@@ -10,11 +10,12 @@ import { isKorean, TranslationContext } from "./translation/translation";
 import { Slider } from "../ui/components/slider";
 import type { Tone } from "../ui/components/status";
 import { formatClock } from "../ui/format";
-import { Deck, type Piece } from "./deck";
+import { Deck, pictureAt, type Piece } from "./deck";
 import type { Engine, EngineEvents, PictureSize } from "./engine";
 import { gapAt, gapsOf, snap, type Gap, type Toward } from "./gaps";
 import { KeyboardHelp } from "./keyboard-help";
 import { Online, type OnlineMedia } from "./online/online";
+import { Scenes } from "./scenes";
 import { takeScreenshot } from "./screenshot";
 import { clampSpeed, formatSpeed, SpeedButton } from "./speed";
 import { nextStart, playingAt, previousStart, type Track } from "./tracks";
@@ -249,6 +250,19 @@ export function Player(props: {
   let dragged: number | undefined;
   /** Seconds on the bar under the pointer. */
   const hovered = () => origin() + (hoverAt() ?? 0) * duration();
+  /** The scene under the pointer, above the seek bar. */
+  const scenes = new Scenes();
+  /** Shows what a pointer at `part` of the seek bar points at, which a drag shows by itself. */
+  function hover(part: number | undefined) {
+    setHoverAt(part);
+    const media = played();
+    const place =
+      part !== undefined && media.kind === "local"
+        ? // The bar's end shows the last frame.
+          pictureAt(media.pieces, origin() + Math.min(part * duration(), duration() - 0.1))
+        : undefined;
+    scenes.look(place, dragged !== undefined);
+  }
   /** The range ended and has not moved since. */
   let ended = false;
   // Colored by source only when more than one plays.
@@ -291,6 +305,7 @@ export function Player(props: {
     },
     onLength: setFileLength,
     onWaiting: setStalled,
+    onScrubbed: (picture, seconds) => scenes.take(picture, seconds),
     onPicture: (size) => props.onPicture?.(size),
     onPlaying: (now) => {
       // An ended file starts over on Play, and ends again.
@@ -337,6 +352,7 @@ export function Player(props: {
       return () => {
         if (running === created) running = undefined;
         created.dispose();
+        scenes.close();
       };
     },
   );
@@ -431,7 +447,9 @@ export function Player(props: {
   function letGo() {
     for (const type of DRAG_ENDS) removeEventListener(type, letGo);
     leaveSlider();
-    if (dragged !== undefined) seek(dragged);
+    if (dragged === undefined) return;
+    seek(dragged);
+    hover(hoverAt());
   }
 
   /** A slider takes the focus on its own when pressed. */
@@ -646,12 +664,13 @@ export function Player(props: {
               onPointerMove={(event) => {
                 const bar = event.currentTarget.getBoundingClientRect();
                 const part = Math.min(Math.max((event.clientX - bar.left) / bar.width, 0), 1);
-                setHoverAt(part);
+                hover(part);
               }}
-              onPointerLeave={() => setHoverAt(undefined)}
+              onPointerLeave={() => hover(undefined)}
             >
               <Show when={duration() > 0 && hoverAt() !== undefined}>
                 <div class={styles.hover} style={{ "--at": hoverAt() }} aria-hidden="true">
+                  {scenes.canvas}
                   <Show when={playingAt(props.tracks ?? [], hovered())}>
                     {(track) => <span class={styles.hoverSong}>{track().title}</span>}
                   </Show>

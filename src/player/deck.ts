@@ -1,4 +1,5 @@
 import type { Engine, EngineEvents } from "./engine";
+import type { Place } from "./scenes";
 
 /** A stretch of the player's bar and the files that play it. */
 export interface Piece {
@@ -11,6 +12,13 @@ export interface Piece {
   at: number;
   /** A file whose sound plays over the picture, and its seconds at `start`. */
   sound?: { src: string; at: number };
+}
+
+/** The file and its seconds that show at `seconds` on the bar, if any. */
+export function pictureAt(pieces: Piece[], seconds: number): Place | undefined {
+  const piece = pieces.find(({ end }) => end > seconds);
+  if (!piece || piece.start > seconds) return undefined;
+  return { src: piece.picture, at: piece.at + seconds - piece.start };
 }
 
 /** Later than this on the sound's own clock, the sound is put back under the picture. */
@@ -38,6 +46,8 @@ export class Deck implements Engine {
   #held = false;
   /** Where the drag went while the picture was still seeking. */
   #wanted: number | undefined;
+  /** The element whose next frame a drag waits for. */
+  #watched: HTMLVideoElement | undefined;
   #waiting = false;
   #volume = 1;
   #muted = false;
@@ -114,7 +124,21 @@ export class Deck implements Engine {
     this.#held = true;
     this.#wanted = seconds;
     this.#run();
-    if (!this.picture?.seeking) this.#step();
+    if (this.picture?.seeking) this.#watch();
+    else this.#step();
+  }
+
+  /** Tells of each frame that a drag shows. `seeked` can come before the frame does. */
+  #watch() {
+    const picture = this.picture;
+    if (!picture || this.#watched === picture) return;
+    this.#watched = picture;
+    picture.requestVideoFrameCallback((_now, { mediaTime }) => {
+      if (this.#watched === picture) this.#watched = undefined;
+      if (!this.#held || !this.#isPicture(picture)) return;
+      this.#events.onScrubbed?.(picture, mediaTime);
+      this.#watch();
+    });
   }
 
   #step() {
@@ -122,6 +146,7 @@ export class Deck implements Engine {
     const seconds = this.#wanted;
     this.#wanted = undefined;
     if (last && seconds !== undefined) this.#go(seconds, last);
+    if (this.#held) this.#watch();
   }
 
   #letGo() {

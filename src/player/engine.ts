@@ -15,6 +15,8 @@ export interface EngineEvents {
   onPlaying: (playing: boolean) => void;
   /** Whether playback stands still for data. An embed shows this itself. */
   onWaiting?: (waiting: boolean) => void;
+  /** During a drag, `picture` shows the frame at `seconds` of its file. */
+  onScrubbed?: (picture: HTMLVideoElement, seconds: number) => void;
   /** The media played to its end. */
   onEnded: () => void;
   /** The media cannot play. */
