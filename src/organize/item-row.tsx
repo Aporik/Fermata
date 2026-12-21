@@ -8,9 +8,9 @@ import { formatClock } from "../ui/format";
 import { MultiviewMenuItem } from "../player/multiview/menu-item";
 import { libraryHref, libraryPlay } from "../player/playlist/entries";
 import { VideoRow } from "../ui/layout/video-row";
-import { FavoriteMark, OrganizeMenuItems } from "./menu-items";
+import { OrganizeMenuItems } from "./menu-items";
 
-/** One item of a collection or of the favorites. `children` take it out of that list. */
+/** One item of the person's own list. `children` take it out of that list. */
 export function ItemRow(props: {
   item: LibraryItem;
   library: LibrarySource;
@@ -35,7 +35,6 @@ export function ItemRow(props: {
       }
       meta={
         <>
-          <FavoriteMark item={props.item.id} />
           <span>{props.item.channelName}</span>
           <span>{formatPublished(props.item.published).label}</span>
         </>

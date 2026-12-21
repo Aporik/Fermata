@@ -1,5 +1,6 @@
 import type { JSX } from "@solidjs/web";
 import { Show } from "solid-js";
+import { NameInput, type Rename } from "../components/name-input";
 import { Thumbnail } from "../components/thumbnail";
 import styles from "./list-page.module.css";
 
@@ -10,6 +11,8 @@ export function ListPage(props: {
   /** What kind of list it is, linking to every list of that kind. */
   kind: { label: string; href: string };
   name: string;
+  /** Set while the person changes the name in its place. */
+  rename?: Rename;
   count: string;
   /** Optional facts below the count, such as publisher or last observation. */
   meta?: JSX.Element;
@@ -23,7 +26,13 @@ export function ListPage(props: {
         <a class={styles.kind} href={props.kind.href}>
           {props.kind.label}
         </a>
-        <h1 class={styles.name}>{props.name}</h1>
+        <h1 class={styles.name}>
+          <Show when={props.rename} fallback={props.name}>
+            {(rename) => (
+              <NameInput label={rename().label} value={props.name} onEnd={rename().onEnd} />
+            )}
+          </Show>
+        </h1>
         <p class={styles.count}>{props.count}</p>
         <Show when={props.meta}>{(meta) => <div class={styles.meta}>{meta()}</div>}</Show>
         <Show when={props.actions}>

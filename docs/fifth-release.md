@@ -1,6 +1,6 @@
 # R5 delivery checklist
 
-Draft. Ship viewing and editing: play saved items in the app with their chat, make clips that outlive a media change, and organize items with notes, tags, favorites, and collections. The [feature map](roadmap.md) holds the intent and the product decisions. This plan orders the work and lists the checks. The [screen drafts](../src/preview/drafts/watch-page.tsx) already show the player, the watch page, notes, tags, and multiview.
+Draft. Ship viewing and editing: play saved items in the app with their chat, make clips that outlive a media change, and organize items with notes, tags, and playlists. The [feature map](roadmap.md) holds the intent and the product decisions. This plan orders the work and lists the checks. The [screen drafts](../src/preview/drafts/watch-page.tsx) already show the player, the watch page, notes, tags, and multiview.
 
 Phases favor speed over finished intermediate states, as in earlier releases. Only R5 must meet the [roadmap evidence](roadmap.md), checked once in [R5 acceptance](#r5-acceptance). Keep every check that protects Archive data. Every Workspace schema change ships with its migration.
 
@@ -25,7 +25,7 @@ The `Layout`, `Retention`, `Search`, and `Analysis` rows hold the decisions. Cop
 
 - **Notes:** plain text. A time such as `12:34` is a link that seeks in the item's clock, so it survives a media change as a clip does.
 - **Tags:** typed by the person. No automatic tags in R5.
-- **Favorites and collections:** a favorite is a mark. A collection is an ordered list of item IDs with a name.
+- **Playlists:** the person's own list is an ordered list of item IDs with a name, kept in `collections/`.
 - **Search:** titles and channels as today, plus tags. Notes are searched only inside the item.
 
 A clip stores its range, the version it was made on, and a name. When the representative changes, the range is mapped. Where the new representative lacks the range, the clip opens the version or excerpt that holds it. Clips need no settled item.
@@ -66,10 +66,10 @@ Waits for P28 and P29. Owns a new `crates/fermata-core/src/clips/`.
 
 ## P32 · Organizing
 
-Waits for P29. Owns the notes, tags, favorites, and collections screens.
+Waits for P29. Owns the notes, tags, and playlists screens.
 
-- [x] Edit notes and tags beside the player, and mark favorites from any card.
-- [x] Create, fill, and reorder collections.
+- [x] Edit notes and tags beside the player.
+- [x] Create, fill, and reorder playlists.
 
 ## P33 · Multiview
 
@@ -82,6 +82,6 @@ Waits for P28. Follows the [draft](../src/preview/drafts/multiview-page.tsx).
 Run once before tagging R5, on a packaged build with a fresh profile and a disposable Archive.
 
 - [ ] Make a clip on a recording, let the VOD replace it, and reopen the clip at the same scene. Repeat on an uploaded video with a redownload that starts 2 seconds later.
-- [ ] Copy the Archive to another root and open it in a fresh Workspace. Notes, tags, favorites, clips, and collections are there, and viewing history is not.
+- [ ] Copy the Archive to another root and open it in a fresh Workspace. Notes, tags, clips, and playlists are there, and viewing history is not.
 - [ ] Play a 4-hour broadcast with chat to its end, seeking across every version change.
 - [ ] Review every R5 screen with the user.

@@ -17,7 +17,6 @@ import styles from "./playlist.module.css";
 
 const icons: Record<Context["kind"], IconName> = {
   playlist: "playlist",
-  collection: "collection",
   channel: "film",
   search: "search",
 };

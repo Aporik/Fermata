@@ -3,9 +3,10 @@ import { createContext, createSignal, createStore, reconcile, useContext } from 
 import type { CollectionDto, CollectionId, ItemId } from "../desktop/bindings";
 import { confirm } from "../ui/components/dialog";
 import { fold } from "./fold";
+import type { Sort } from "./order";
 import type { OrganizeSource } from "./source";
 
-/** Favorites and collections, shared by every screen that shows an item. */
+/** The person's own lists, shared by every screen that shows an item. */
 export type Organizer = ReturnType<typeof createOrganizer>;
 
 export const Organize = createContext<Organizer>();
@@ -20,10 +21,11 @@ export function fail(error: unknown, title = "저장하지 못했어요.") {
 export function createOrganizer(options: { source: () => OrganizeSource }) {
   const source = () => options.source();
   const [state, setState] = createStore<{
-    favorites: Record<ItemId, true>;
     collections: CollectionDto[];
-  }>({ favorites: {}, collections: [] });
-  /** The items a new collection starts with, while its dialog is open. */
+    /** The order each list shows in until the app quits. Its own order when absent. */
+    sorts: Record<CollectionId, Sort>;
+  }>({ collections: [], sorts: {} });
+  /** The items a new list starts with, while its dialog is open. */
   const [naming, setNaming] = createSignal<ItemId[]>();
 
   /** Set once the first read lands, so screens show skeletons until then. */
@@ -47,23 +49,21 @@ export function createOrganizer(options: { source: () => OrganizeSource }) {
   }
 
   /**
-   * Reads favorites and collections again. An answer is kept only when no edit was queued behind
+   * Reads the lists again. An answer is kept only when no edit was queued behind
    * it, since the screen already shows such an edit and the answer does not. A dropped answer is
    * read again once those edits land.
    */
   function reload() {
     stale = false;
     return enqueue(async () => {
-      const [favorites, collections] = await Promise.all([
-        source().favorites(),
-        source().collections(),
-      ]).finally(() => setLoaded(true));
+      const collections = await source()
+        .collections()
+        .finally(() => setLoaded(true));
       if (pending > 1) {
         stale = true;
         return;
       }
       setState((draft) => {
-        draft.favorites = Object.fromEntries(favorites.map((item) => [item.id, true]));
         reconcile(collections, "id")(draft.collections);
       });
     });
@@ -87,14 +87,6 @@ export function createOrganizer(options: { source: () => OrganizeSource }) {
     });
   }
 
-  function setFavorite(item: ItemId, favorite: boolean) {
-    setState((draft) => {
-      if (favorite) draft.favorites[item] = true;
-      else delete draft.favorites[item];
-    });
-    void enqueue(() => source().setFavorite(item, favorite)).catch(recover);
-  }
-
   const find = (id: CollectionId) => state.collections.find((collection) => collection.id === id);
 
   /** Saves `edit` of a collection's name and items. A new name changes where it sorts. */
@@ -113,22 +105,42 @@ export function createOrganizer(options: { source: () => OrganizeSource }) {
     void enqueue(() => source().updateCollection(id, next.name, next.items)).catch(recover);
   }
 
+  /** Takes items out at once. The toast puts them back where they were. */
+  function takeOut(id: CollectionId, items: ItemId[]) {
+    const collection = find(id);
+    if (!collection) return;
+    const leaving = new Set(items);
+    const taken = [...collection.items.entries()].filter(([, item]) => leaving.has(item));
+    if (taken.length === 0) return;
+    update(id, (draft) => {
+      draft.items = draft.items.filter((item) => !leaving.has(item));
+    });
+    toast.success("재생목록에서 제거했어요.", {
+      description: collection.name,
+      action: {
+        label: "되돌리기",
+        onAction: () =>
+          update(id, (draft) => {
+            const held = new Set(draft.items);
+            for (const [index, item] of taken)
+              if (!held.has(item)) draft.items.splice(Math.min(index, draft.items.length), 0, item);
+          }),
+      },
+    });
+  }
+
   return {
     source,
     enqueue,
     load: reload,
     loaded,
-    isFavorite: (item: ItemId) => state.favorites[item] === true,
-    setFavorite,
-    /** Clears the mark at once. The toast puts it back. */
-    unfavorite(item: ItemId) {
-      setFavorite(item, false);
-      toast.success("즐겨찾기에서 뺐어요.", {
-        action: { label: "되돌리기", onAction: () => setFavorite(item, true) },
-      });
-    },
     collections: () => state.collections,
     find,
+    sort: (id: CollectionId): Sort => state.sorts[id] ?? "manual",
+    setSort: (id: CollectionId, sort: Sort) =>
+      setState((draft) => {
+        draft.sorts[id] = sort;
+      }),
     /** Opens `NewCollectionDialog`, for a menu that closes before the name is typed. */
     askForName: (items: ItemId[]) => setNaming(items),
     naming,
@@ -155,40 +167,20 @@ export function createOrganizer(options: { source: () => OrganizeSource }) {
         const [moved] = draft.items.splice(from, 1);
         draft.items.splice(to, 0, moved);
       }),
+    /** Adds the items that are missing at the end, or takes them out. */
     put(id: CollectionId, items: ItemId[], inside: boolean) {
+      if (!inside) return takeOut(id, items);
       update(id, (draft) => {
-        draft.items = inside
-          ? [...draft.items, ...items.filter((item) => !draft.items.includes(item))]
-          : draft.items.filter((item) => !items.includes(item));
+        draft.items = [...new Set([...draft.items, ...items])];
       });
     },
-    /** Takes an item out at once. The toast puts it back where it was. */
-    takeOut(id: CollectionId, item: ItemId) {
-      const collection = find(id);
-      const index = collection?.items.indexOf(item) ?? -1;
-      if (!collection || index < 0) return;
-      update(id, (draft) => {
-        draft.items.splice(index, 1);
-      });
-      toast.success("컬렉션에서 뺐어요.", {
-        description: collection.name,
-        action: {
-          label: "되돌리기",
-          onAction: () =>
-            update(id, (draft) => {
-              if (!draft.items.includes(item))
-                draft.items.splice(Math.min(index, draft.items.length), 0, item);
-            }),
-        },
-      });
-    },
-    /** Asks first, since a deleted collection cannot come back. Resolves `true` once it is gone. */
+    /** Asks first, since a deleted list cannot come back. Resolves `true` once it is gone. */
     async remove(id: CollectionId) {
       const collection = find(id);
       if (!collection) return false;
       const agreed = await confirm({
-        title: `'${collection.name}' 컬렉션을 삭제할까요?`,
-        description: "삭제한 컬렉션은 되돌릴 수 없어요. 담긴 항목은 그대로 남아요.",
+        title: `'${collection.name}' 재생목록을 삭제할까요?`,
+        description: "재생목록만 지워요. 영상은 그대로 남아요.",
         confirmLabel: "삭제",
         danger: true,
       });

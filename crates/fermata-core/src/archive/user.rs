@@ -12,6 +12,7 @@ use std::fs;
 use std::io::ErrorKind;
 
 use jiff::{SignedDuration, Timestamp};
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
 use super::record::{
@@ -28,7 +29,7 @@ pub(super) const COLLECTIONS: &str = "collections";
 /// Edits less than this apart keep one replaced record between them.
 pub const JOINED_EDITS: SignedDuration = SignedDuration::from_mins(10);
 
-/// Contents of `user.json`: an item's notes, tags, favorite mark, and clips.
+/// Contents of `user.json`: an item's notes, tags, and clips.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UserWork {
@@ -42,8 +43,9 @@ pub struct UserWork {
     /// As the person typed them, in their order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     tags: Vec<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub favorite: bool,
+    /// A mark that earlier builds saved. Read so their records stay valid, and never written.
+    #[serde(default, rename = "favorite", skip_serializing)]
+    _favorite: IgnoredAny,
     /// In the order they were made.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     clips: Vec<Clip>,
@@ -88,7 +90,7 @@ impl UserWork {
             edited,
             notes: String::new(),
             tags: Vec::new(),
-            favorite: false,
+            _favorite: IgnoredAny,
             clips: Vec::new(),
         }
     }
@@ -138,7 +140,7 @@ impl UserWork {
 
     /// Whether it holds nothing the person made, as before their first edit.
     pub fn is_empty(&self) -> bool {
-        self.notes.is_empty() && self.tags.is_empty() && !self.favorite && self.clips.is_empty()
+        self.notes.is_empty() && self.tags.is_empty() && self.clips.is_empty()
     }
 
     /// The same work, ignoring when it was saved.

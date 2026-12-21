@@ -31,7 +31,7 @@ export interface Entry {
 
 /** The ordered list Watch was opened from, as it stood then. */
 export interface Context {
-  kind: "playlist" | "collection" | "channel" | "search";
+  kind: "playlist" | "channel" | "search";
   name: string;
   entries: Entry[];
 }
@@ -246,7 +246,7 @@ const [shown, setShown] = createSignal<Playlist>();
 /** Turns only grow, so a new context never repeats a turn a closed one used. */
 let lastTurn = 0;
 /** The list a click is opening Watch from, until the route changes. */
-let asked: { context: () => Context; index: number } | undefined;
+let asked: { context: () => Context; index: number; shuffle?: boolean } | undefined;
 
 export const playlist = shown;
 
@@ -273,6 +273,15 @@ export function follow(context: () => Context, index: number) {
   asked = { context, index };
 }
 
+/** Opens Watch on the first entry of a list that can play, or on any one of them to shuffle. */
+export function playList(list: Context, shuffle: boolean) {
+  const playable = list.entries.flatMap(({ play }, index) => (play ? [{ play, index }] : []));
+  const first = playable[shuffle ? Math.floor(Math.random() * playable.length) : 0];
+  if (!first) return;
+  asked = { context: () => list, index: first.index, shuffle };
+  location.hash = playHref(first.play);
+}
+
 /**
  * The route moved to Watch playing `play`, or elsewhere with `undefined`. A list's click starts
  * its context. Watch playing the occurrence the context plays keeps it. Anything else drops it.
@@ -282,8 +291,10 @@ export function arrive(play: Play | undefined) {
   asked = undefined;
   if (play && opening) {
     const context = opening.context();
-    if (samePlay(context.entries[opening.index]?.play, play))
-      return commit(begin(context, opening.index, lastTurn + 1));
+    if (samePlay(context.entries[opening.index]?.play, play)) {
+      const begun = begin(context, opening.index, lastTurn + 1);
+      return commit(begun && opening.shuffle ? shuffled(begun) : begun);
+    }
   }
   if (play && current && samePlay(playingEntry(current)?.play, play)) return;
   commit(undefined);

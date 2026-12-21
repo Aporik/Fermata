@@ -2,6 +2,7 @@ import type { JSX } from "@solidjs/web";
 import { Match, Switch, Show, type ComponentProps } from "solid-js";
 import { IconButton } from "../components/button";
 import { Icon } from "../components/icon";
+import { NameInput, type Rename } from "../components/name-input";
 import { ContextMenu, Menu } from "../components/menu";
 import { Thumbnail } from "../components/thumbnail";
 import styles from "./video-card.module.css";
@@ -11,6 +12,8 @@ import { followsHere } from "./link";
 export function VideoCard(
   props: ComponentProps<typeof Thumbnail> & {
     title: string;
+    /** Set while the person changes the title in its place. */
+    rename?: Rename;
     /** One element per fact. */
     meta?: JSX.Element;
     /** A line under the facts, such as the state of a save or a recording. */
@@ -62,6 +65,11 @@ export function VideoCard(
           <div class={styles.text}>
             <h2 class={styles.title}>
               <Switch fallback={props.title}>
+                <Match when={props.rename}>
+                  {(rename) => (
+                    <NameInput label={rename().label} value={props.title} onEnd={rename().onEnd} />
+                  )}
+                </Match>
                 <Match when={props.selection}>
                   {(selection) => (
                     <button

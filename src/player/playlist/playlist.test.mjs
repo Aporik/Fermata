@@ -422,3 +422,28 @@ test("song mode keeps its own queue while Watch plays a list", () => {
   assert.equal(queued.repeat, "off");
   assert.equal(queued.shuffled, false);
 });
+
+test("a list plays from its first entry that can, or shuffled from any", () => {
+  const list = context([gone, entry("a"), entry("b", true)]);
+  playlist.playList(list, false);
+  assert.equal(location.hash, "#play/a");
+  playlist.arrive(watch("a"));
+  flush();
+  assert.deepEqual(playlist.playlist().order, [0, 1, 2]);
+  assert.equal(playlist.playlist().at, 1);
+  playlist.arrive(undefined);
+
+  playlist.playList(list, true);
+  playlist.arrive(location.hash === "#play/a" ? watch("a") : watch("b", true));
+  flush();
+  const shown = playlist.playlist();
+  assert.equal(shown.shuffled, true);
+  assert.equal(shown.at, 0);
+  assert.equal(playlist.playHref(playingEntry(shown).play), location.hash);
+  playlist.arrive(undefined);
+  flush();
+
+  location.hash = "#playlists";
+  playlist.playList(context([gone]), true);
+  assert.equal(location.hash, "#playlists");
+});

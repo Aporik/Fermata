@@ -3,6 +3,7 @@ import { createSignal, Show } from "solid-js";
 import { IconButton } from "../../ui/components/button";
 import { Icon } from "../../ui/components/icon";
 import { ContextMenu, Menu, MenuItem, MenuSeparator } from "../../ui/components/menu";
+import { NameInput } from "../../ui/components/name-input";
 import { Thumbnail } from "../../ui/components/thumbnail";
 import type { Playlist } from "./fixtures";
 import { deletePlaylist, playlistVideos, renamePlaylist } from "./library";
@@ -78,33 +79,20 @@ export function PlaylistMenuItems(props: { playlist: Playlist; onRename: () => v
   );
 }
 
-/** A name that turns into an input in its place. Escape keeps the old name. */
+/** A name that turns into an input in its place. */
 export function PlaylistName(props: {
   playlist: Playlist;
   renaming: boolean;
   onEnd: () => void;
   children: (name: string) => JSX.Element;
 }) {
-  let canceled = false;
   return (
     <Show when={props.renaming} fallback={props.children(props.playlist.name)}>
-      <input
-        class={styles.rename}
-        aria-label="재생목록 이름"
+      <NameInput
+        label="재생목록 이름"
         value={props.playlist.name}
-        ref={(input) => {
-          canceled = false;
-          // The menu gives the focus back first.
-          setTimeout(() => input.select());
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") canceled = true;
-          if (event.key === "Escape" || (event.key === "Enter" && !event.isComposing))
-            event.currentTarget.blur();
-        }}
-        onBlur={(event) => {
-          const name = event.currentTarget.value.trim();
-          if (name && !canceled) renamePlaylist(props.playlist.id, name);
+        onEnd={(name) => {
+          if (name) renamePlaylist(props.playlist.id, name);
           props.onEnd();
         }}
       />

@@ -57,3 +57,10 @@
     box-shadow: var(--shadow-tabs);
   }
 }
+
+.play {
+  display: grid;
+  flex: 1;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}

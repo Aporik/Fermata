@@ -47,8 +47,8 @@ const taken: ScreenshotDto[] = [
 }));
 
 /**
- * Collections, favorites, tags, notes and screenshots kept in memory. Edits wait a little, as
- * saving does. `records` picks how many screenshots, clips and notes there are.
+ * Lists, tags, notes and screenshots kept in memory. Edits wait a little, as
+ * saving does. `records` picks how much there is.
  */
 export function organizeFixture(records: "some" | "long" | "empty" = "some"): OrganizeSource {
   const work = new Map<string, UserWorkDto>([
@@ -57,14 +57,13 @@ export function organizeFixture(records: "some" | "long" | "empty" = "some"): Or
       {
         notes: "0:42 오프닝\n12:34 첫 사연\n1:02:10 마지막 곡, 다시 듣기",
         tags: ["라디오", "사연"],
-        favorite: true,
         clips: [
           { id: "clip1", name: "오프닝", version: "preview", start: 42, end: 95 },
           { id: "clip2", name: "첫 사연", version: "preview", start: 754, end: 1012 },
         ],
       },
     ],
-    ["1", { notes: "", tags: ["피아노"], favorite: true, clips: [] }],
+    ["1", { notes: "", tags: ["피아노"], clips: [] }],
   ]);
   if (records === "empty") work.clear();
   else {
@@ -74,16 +73,14 @@ export function organizeFixture(records: "some" | "long" | "empty" = "some"): Or
         (_, index) => `${index}:0${index % 6} ${index + 1}번째 곡`,
       ).join("\n"),
       tags: [],
-      favorite: false,
       clips: [{ id: "clip3", name: "앙코르", version: "preview", start: 3600, end: 3725 }],
     });
     work.set("4", {
       notes: "0:30 이 파일은 지금 없어요",
       tags: [],
-      favorite: false,
       clips: [{ id: "clip4", name: "무대 인사", version: "preview", start: 0, end: 30 }],
     });
-    work.set("2", { notes: "다음에 다시 듣기", tags: [], favorite: false, clips: [] });
+    work.set("2", { notes: "다음에 다시 듣기", tags: [], clips: [] });
   }
   if (records === "long")
     work.get("5")?.clips.push(
@@ -104,14 +101,16 @@ export function organizeFixture(records: "some" | "long" | "empty" = "some"): Or
             ...taken[index % taken.length],
             id: `shot${index}`,
           }));
-  let collections: CollectionDto[] = [
-    { id: "c1", name: "겨울 플레이리스트", items: ["5", "1", "gone", "6"] },
-    { id: "c2", name: "다시 볼 공연", items: ["6"] },
-  ];
+  let collections: CollectionDto[] =
+    records === "empty"
+      ? []
+      : [
+          { id: "c1", name: "겨울 플레이리스트", items: ["5", "1", "gone", "6"] },
+          { id: "c2", name: "다시 볼 공연", items: ["6"] },
+        ];
   let next = 3;
   const wait = () => new Promise((resolve) => setTimeout(resolve, 120));
-  const of = (item: string) =>
-    work.get(item) ?? { notes: "", tags: [], favorite: false, clips: [] };
+  const of = (item: string) => work.get(item) ?? { notes: "", tags: [], clips: [] };
   async function edit(item: string, change: (draft: UserWorkDto) => void) {
     await wait();
     const draft = structuredClone(of(item));
@@ -130,7 +129,6 @@ export function organizeFixture(records: "some" | "long" | "empty" = "some"): Or
           .map((tag) => tag.trim())
           .filter((tag) => tag && !seen.has(fold(tag)) && seen.add(fold(tag)));
       }),
-    setFavorite: (item, favorite) => edit(item, (draft) => void (draft.favorite = favorite)),
     saveClip: (item, clip) =>
       edit(item, (draft) => {
         const saved = { ...clip, id: clip.id ?? `clip${next++}` };
@@ -155,8 +153,6 @@ export function organizeFixture(records: "some" | "long" | "empty" = "some"): Or
       [...new Set([...work.values()].flatMap((found) => found.tags))].sort((a, b) =>
         fold(a).localeCompare(fold(b)),
       ),
-    favorites: async () =>
-      structuredClone(items.filter((item) => work.get(item.id)?.favorite === true)),
     items: async (ids) =>
       structuredClone(
         ids.flatMap((id) => {
@@ -174,7 +170,7 @@ export function organizeFixture(records: "some" | "long" | "empty" = "some"): Or
     updateCollection: async (id, name, ids) => {
       await wait();
       const found = collections.find((collection) => collection.id === id);
-      if (!found) throw new Error("컬렉션을 찾을 수 없어요.");
+      if (!found) throw new Error("재생목록을 찾을 수 없어요.");
       found.name = name;
       found.items = ids;
       return structuredClone(found);

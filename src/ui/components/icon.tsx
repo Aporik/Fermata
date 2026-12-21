@@ -88,9 +88,7 @@ import backward from "remixicon/icons/Media/rewind-fill.svg?raw";
 import forward from "remixicon/icons/Media/speed-fill.svg?raw";
 import copy from "remixicon/icons/Document/file-copy-line.svg?raw";
 import write from "remixicon/icons/Design/quill-pen-line.svg?raw";
-import collection from "remixicon/icons/Business/stack-line.svg?raw";
-import favorite from "remixicon/icons/System/star-line.svg?raw";
-import favorited from "remixicon/icons/System/star-fill.svg?raw";
+import star from "remixicon/icons/System/star-line.svg?raw";
 import styles from "./icon.module.css";
 
 export const icons = {
@@ -110,7 +108,6 @@ export const icons = {
   chevronRight,
   clip,
   close,
-  collection,
   comment,
   copy,
   download,
@@ -122,8 +119,6 @@ export const icons = {
   enter,
   eraser,
   error,
-  favorite,
-  favorited,
   feed,
   fileMissing,
   fileText,
@@ -176,6 +171,7 @@ export const icons = {
   show,
   shuffle,
   speed,
+  star,
   swap,
   tag,
   talk,

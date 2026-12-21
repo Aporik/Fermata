@@ -200,7 +200,7 @@ fn a_schema_8_workspace_gains_user_work_and_collections_at_the_next_rebuild() {
     let _saved = archive.create_channel(&channel, &mut workspace).unwrap();
     let _saved = (archive.create_item(channel.id(), &item, None, &[], &mut workspace)).unwrap();
     let _saved = (archive.edit_user_work(item.id(), Timestamp::now(), &mut workspace, |work| {
-        work.favorite = true;
+        work.notes = "First set".into();
     }))
     .unwrap();
     let collection = Collection::new("Mix", vec![item.id()]);
@@ -222,7 +222,10 @@ fn a_schema_8_workspace_gains_user_work_and_collections_at_the_next_rebuild() {
     assert!(workspace.collections().unwrap().is_empty());
     assert_eq!(workspace.items().unwrap().len(), 1);
     archive.reindex(&mut workspace).unwrap();
-    assert!(workspace.user_work().unwrap()[&item.id()].favorite);
+    assert_eq!(
+        workspace.user_work().unwrap()[&item.id()].notes,
+        "First set"
+    );
     assert_eq!(
         workspace.collections().unwrap()[&collection.id()],
         collection

@@ -1,4 +1,4 @@
-//! The person's notes, tags, favorites, clips, and collections, which live in the Archive.
+//! The person's notes, tags, clips, and collections, which live in the Archive.
 //! Reads answer from the catalog, so they work while the Archive is disconnected. Edits need it.
 
 pub mod records;
@@ -16,7 +16,7 @@ use tauri::State;
 
 use crate::media::{Library, Opened, blocking, lock};
 
-/// An item's notes, tags, favorite mark, and clips. Empty before the person's first edit.
+/// An item's notes, tags, and clips. Empty before the person's first edit.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct UserWorkDto {
@@ -24,7 +24,6 @@ pub struct UserWorkDto {
     notes: String,
     /// In the person's order.
     tags: Vec<String>,
-    favorite: bool,
     /// In the order they were made.
     clips: Vec<Clip>,
 }
@@ -63,7 +62,6 @@ impl From<&UserWork> for UserWorkDto {
                 .filter(|tag| !is_singing(tag))
                 .cloned()
                 .collect(),
-            favorite: work.favorite,
             clips: work.clips().to_vec(),
         }
     }
@@ -174,7 +172,7 @@ fn delete_collection_in(library: &Library, id: CollectionId) -> Result<(), Strin
     Ok(())
 }
 
-/// The item's notes, tags, favorite mark, and clips.
+/// The item's notes, tags, and clips.
 #[tauri::command]
 #[specta::specta]
 pub async fn item_user_work(
@@ -211,20 +209,6 @@ pub async fn set_item_tags(
     opened: State<'_, Opened>,
 ) -> Result<UserWorkDto, String> {
     blocking(opened, move |library| set_tags(&library, item, tags)).await
-}
-
-/// Marks the item a favorite, or clears the mark.
-#[tauri::command]
-#[specta::specta]
-pub async fn set_item_favorite(
-    item: ItemId,
-    favorite: bool,
-    opened: State<'_, Opened>,
-) -> Result<UserWorkDto, String> {
-    blocking(opened, move |library| {
-        edit_user_work(&library, item, |work| work.favorite = favorite)
-    })
-    .await
 }
 
 /// Adds a clip, or replaces the one with the same ID. A clip that is new or moves to another

@@ -9,7 +9,7 @@ export function RenameDialog(props: {
   /** The name to change, while the dialog is open. */
   name: string | undefined;
   /** What is named. */
-  label?: string;
+  label: string;
   onClose: () => void;
   onSave: (name: string) => void;
 }) {
@@ -40,7 +40,7 @@ export function RenameDialog(props: {
     >
       <div class={styles.form}>
         <Field
-          label={props.label ?? "컬렉션 이름"}
+          label={props.label}
           value={draft() ?? props.name ?? ""}
           onValueChange={setDraft}
           onKeyDown={(event: KeyboardEvent) => {

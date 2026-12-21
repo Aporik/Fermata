@@ -71,7 +71,6 @@ fn user_work_is_saved_beside_the_item_scanned_and_indexed() {
             String::new(),
             "a\tb".into(),
         ]);
-        work.favorite = true;
         work.add_clip(clip.clone());
     });
     let dir = fixture.item_dir(id);
@@ -82,7 +81,6 @@ fn user_work_is_saved_beside_the_item_scanned_and_indexed() {
     let work = &fixture.archive.catalog().user_work[&id];
     assert_eq!(work.notes, "12:34 the best part\n");
     assert_eq!(work.tags(), ["歌枠", "うた", "a b"]);
-    assert!(work.favorite);
     assert_eq!(work.clips(), [clip]);
     assert_eq!(work.clips()[0].id(), clip_id);
     assert_eq!(work.edited(), start());
@@ -102,6 +100,26 @@ fn user_work_is_saved_beside_the_item_scanned_and_indexed() {
     );
     assert_eq!(fs::read(dir.join("user.json")).unwrap(), user);
     fixture.index_matches();
+}
+
+#[test]
+fn a_record_with_an_earlier_builds_favorite_mark_reads_and_loses_it_at_the_next_edit() {
+    let mut fixture = Fixture::new();
+    let id = fixture.add_item("Video", None);
+    fixture.notes(id, start(), "first");
+    let path = fixture.item_dir(id).join("user.json");
+    let mut record: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    record["favorite"] = true.into();
+    fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+
+    let mut fixture = fixture.reopen();
+    assert_eq!(fixture.archive.catalog().problems, []);
+    fixture.archive.reindex(&mut fixture.workspace).unwrap();
+    fixture.index_matches();
+    fixture.notes(id, minutes(1), "second");
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved["notes"], "second");
+    assert_eq!(saved.get("favorite"), None);
 }
 
 #[test]
@@ -137,7 +155,7 @@ fn edits_within_ten_minutes_of_each_other_keep_one_replaced_record() {
 
     // Nothing to save creates no record.
     let other = fixture.add_item("Other", None);
-    fixture.edit_user(other, start(), |work| work.favorite = false);
+    fixture.edit_user(other, start(), |work| work.set_tags(Vec::new()));
     assert!(!fixture.item_dir(other).join("user.json").exists());
     assert!(!fixture.archive.catalog().user_work.contains_key(&other));
     fixture.index_matches();
@@ -292,7 +310,7 @@ fn collections_are_saved_edited_and_deleted_in_the_archive_root() {
     let mut fixture = Fixture::new();
     let first = fixture.add_item("First", None);
     let second = fixture.add_item("Second", None);
-    let collection = Collection::new("Favorites", vec![first, second]);
+    let collection = Collection::new("Mix", vec![first, second]);
     let id = collection.id();
     indexed(
         fixture

@@ -67,14 +67,3 @@
   position: relative;
   margin-top: 10px;
 }
-
-.rename {
-  position: relative;
-  width: calc(100% + 12px);
-  margin-inline: -6px;
-  padding-inline: 6px;
-  border-radius: var(--radius-md);
-  background: var(--active);
-  outline: none;
-  user-select: text;
-}

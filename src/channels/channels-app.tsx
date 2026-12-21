@@ -36,8 +36,6 @@ import { SettingsScreen } from "../settings/settings-screen";
 import type { YtDlpSource } from "../settings/source";
 import { createYtDlp } from "../settings/yt-dlp";
 import { CollectionScreen } from "../organize/collection-screen";
-import { CollectionsScreen } from "../organize/collections-screen";
-import { FavoritesScreen } from "../organize/favorites-screen";
 import { NewCollectionDialog } from "../organize/new-collection";
 import { createOrganizer, Organize, type Organizer } from "../organize/organizer";
 import { RecordsScreen } from "../organize/records-screen";
@@ -66,6 +64,9 @@ import { RegisterChannelDialog } from "./register-dialog";
 import { routeFromHash, type Route } from "./route";
 import type { ChannelsSource, Scan } from "./source";
 import styles from "./channels-app.module.css";
+
+/** How many channels the sidebar lists before the person asks for the rest. */
+const NAV_CHANNELS = 7;
 
 function started(full = true): Scan {
   return { active: true, full, pages: 0, observed: 0, created: 0, feedError: null, error: null };
@@ -112,6 +113,7 @@ export function ChannelsApp(props: {
   const connection = useContext(ArchiveConnected);
   const [route, setRoute] = createSignal<Route>(routeFromHash(location.hash, props.initialChannel));
   const [registering, setRegistering] = createSignal(false);
+  const [allChannels, setAllChannels] = createSignal(false);
   const [importActive, setImportActive] = createSignal(false);
   const [automation, setAutomation] = createSignal(false);
   const [problem, setProblem] = createSignal<string>();
@@ -362,46 +364,18 @@ export function ChannelsApp(props: {
               current={route().kind === "insights" || route().kind === "song"}
             />
             <NavItem
-              label="즐겨찾기"
-              icon="favorite"
-              href="#favorites"
-              current={route().kind === "favorites"}
-            />
-            <NavItem
               label="내 기록"
               icon="bookmark"
               href="#records"
               current={route().kind === "records"}
             />
-            <NavItem
-              label="재생목록"
-              icon="playlist"
-              href="#playlists"
-              current={route().kind === "playlists" || route().kind === "playlist"}
-            />
-            <NavSection
-              label="컬렉션"
-              href="#collections"
-              compactIcon="collection"
-              current={route().kind === "collections" || route().kind === "collection"}
-            >
-              <For each={organizer.collections()} keyed={(collection) => collection.id}>
-                {(collection) => (
-                  <NavItem
-                    label={collection().name}
-                    icon="collection"
-                    count={collection().items.length}
-                    href={`#collection/${collection().id}`}
-                    current={shownCollection() === collection().id}
-                  />
-                )}
-              </For>
-              <NavItem label="새 컬렉션" icon="add" onClick={() => organizer.askForName([])} />
-            </NavSection>
             <NavSection label="채널" href="#channels">
               <Errored fallback={() => null}>
                 <Loading fallback={null}>
-                  <For each={list()} keyed={(channel) => channel.id}>
+                  <For
+                    each={allChannels() ? list() : list().slice(0, NAV_CHANNELS)}
+                    keyed={(channel) => channel.id}
+                  >
                     {(channel) => (
                       <NavItem
                         label={channel().name}
@@ -413,9 +387,33 @@ export function ChannelsApp(props: {
                       />
                     )}
                   </For>
+                  <Show when={list().length > NAV_CHANNELS}>
+                    <NavItem
+                      label={allChannels() ? "접기" : "더 보기"}
+                      icon="more"
+                      onClick={() => setAllChannels((all) => !all)}
+                    />
+                  </Show>
                 </Loading>
               </Errored>
               <NavItem label="채널 추가" icon="add" onClick={add} />
+            </NavSection>
+            <NavSection
+              label="재생목록"
+              href="#playlists"
+              compactIcon="playlist"
+              current={["playlists", "playlist", "collection"].includes(route().kind)}
+            >
+              <For each={organizer.collections()} keyed={(collection) => collection.id}>
+                {(collection) => (
+                  <NavItem
+                    label={collection().name}
+                    icon="playlist"
+                    href={`#collection/${collection().id}`}
+                    current={shownCollection() === collection().id}
+                  />
+                )}
+              </For>
             </NavSection>
           </>
         }
@@ -466,9 +464,6 @@ export function ChannelsApp(props: {
         <Show when={route().kind === "insights"}>
           <InsightsScreen library={props.library} />
         </Show>
-        <Show when={route().kind === "favorites"}>
-          <FavoritesScreen organizer={organizer} library={props.library} />
-        </Show>
         <Show when={route().kind === "records"}>
           <RecordsScreen
             organizer={organizer}
@@ -476,14 +471,11 @@ export function ChannelsApp(props: {
             player={props.channels.player}
           />
         </Show>
-        <Show when={route().kind === "collections"}>
-          <CollectionsScreen organizer={organizer} library={props.library} />
-        </Show>
         <Show when={shownCollection()} keyed>
           {(id) => <CollectionScreen organizer={organizer} library={props.library} id={id} />}
         </Show>
         <Show when={route().kind === "playlists"}>
-          <PlaylistsScreen library={props.library} />
+          <PlaylistsScreen organizer={organizer} library={props.library} />
         </Show>
         <Show when={shownPlaylist()} keyed>
           {(id) => <PlaylistScreen library={props.library} id={id} />}

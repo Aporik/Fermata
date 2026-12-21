@@ -1,3 +1,4 @@
+import { Match, Switch } from "solid-js";
 import { accountFixture } from "../account/fixture";
 import { ChannelsApp } from "../channels/channels-app";
 import { channelFixtures } from "../channels/fixture";
@@ -12,6 +13,7 @@ import { LibraryScreen } from "../library/library-screen";
 import { onboardingFixtures } from "../onboarding/fixture";
 import { createOrganizer, Organize } from "../organize/organizer";
 import { organizeFixture } from "../organize/fixture";
+import { NewCollectionDialog } from "../organize/new-collection";
 import { PlaylistScreen } from "../playlists/playlist-screen";
 import { PlaylistsScreen } from "../playlists/playlists-screen";
 import { transcriptFixture } from "../player/transcripts/fixture";
@@ -109,28 +111,35 @@ mount(() => {
       </>
     );
   const library = variant ? libraryFixtures[variant]?.() : undefined;
-  if (library || variant === "playlist") {
-    const organizer = createOrganizer({ source: () => organize });
-    const source = library ?? libraryFixtures.library();
+  if (library || variant?.startsWith("playlist")) {
+    const loading = variant?.endsWith("-loading");
+    const empty = variant?.endsWith("-empty");
+    const lists = organizeFixture(empty ? "empty" : "some");
+    if (loading) lists.collections = () => new Promise(() => {});
+    const organizer = createOrganizer({ source: () => lists });
+    void organizer.load();
+    const source =
+      library ??
+      libraryFixtures[loading ? "library-loading" : empty ? "library-empty" : "library"]();
     return (
       <Organize value={organizer}>
-        {library ? (
-          <LibraryScreen source={source} />
-        ) : (
-          <PlaylistScreen library={source} id="pl-winter" />
-        )}
+        <Switch fallback={<LibraryScreen source={source} />}>
+          <Match when={variant?.startsWith("playlists")}>
+            <PlaylistsScreen organizer={organizer} library={source} />
+          </Match>
+          <Match when={variant?.startsWith("playlist")}>
+            <PlaylistScreen
+              library={source}
+              id={variant === "playlist-missing" ? "missing" : "pl-winter"}
+            />
+          </Match>
+        </Switch>
+        <NewCollectionDialog organizer={organizer} />
+        <ConfirmDialog />
+        <ToastHost />
       </Organize>
     );
   }
-  if (variant === "playlists") return <PlaylistsScreen library={libraryFixtures.library()} />;
-  if (variant === "playlists-empty")
-    return <PlaylistsScreen library={libraryFixtures["library-empty"]()} />;
-  if (variant === "playlists-loading")
-    return <PlaylistsScreen library={libraryFixtures["library-loading"]()} />;
-  if (variant === "playlist-loading")
-    return <PlaylistScreen library={libraryFixtures["library-loading"]()} id="pl-winter" />;
-  if (variant === "playlist-missing")
-    return <PlaylistScreen library={libraryFixtures.library()} id="missing" />;
   const imports = variant ? importFixtures[variant]?.() : undefined;
   if (imports) return <ImportScreen source={imports} />;
   if (variant) return <ChannelScreen source={channels[variant]} />;

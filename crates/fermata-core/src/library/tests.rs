@@ -382,30 +382,6 @@ fn looks_items_up_in_the_order_asked_and_leaves_out_unknown_ids() {
 }
 
 #[test]
-fn lists_favorites_by_channel_name_and_newest_first() {
-    let mut fixture = library();
-    for title in [
-        "Rehearsal",
-        "piano take 2",
-        "Piano Practice",
-        "달빛 아래 산책",
-    ] {
-        edit(&mut fixture, title, |work| work.favorite = true);
-    }
-    edit(&mut fixture, "달빛 아래 산책", |work| {
-        work.favorite = false
-    });
-    // A record without the mark is not a favorite.
-    edit(&mut fixture, "겨울밤 라이브", |work| {
-        work.notes = "first".into()
-    });
-    let titles: Vec<_> = (favorites(&fixture.workspace).unwrap().into_iter())
-        .map(|item| item.title)
-        .collect();
-    assert_eq!(titles, ["piano take 2", "Piano Practice", "Rehearsal"]);
-}
-
-#[test]
 fn lists_every_tag_once_ignoring_case_width_and_kana_script() {
     let mut fixture = library();
     edit(&mut fixture, "Rehearsal", |work| {
