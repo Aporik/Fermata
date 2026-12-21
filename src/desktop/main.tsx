@@ -11,6 +11,7 @@ import { FirstRun } from "../onboarding/first-run";
 import type { ArchiveSource } from "../onboarding/source";
 import type { OrganizeSource } from "../organize/source";
 import { lengthOf } from "../player/setlists/source";
+import type { TranslationSource } from "../player/translation/source";
 import type { YtDlpSource } from "../settings/source";
 import { ConfirmDialog } from "../ui/components/dialog";
 import { ToastHost } from "../ui/components/toast";
@@ -24,6 +25,7 @@ import {
   type PlayerEvent,
   type RecordingDto,
   type ScanEventDto,
+  type TranslationEvent,
   type YtDlpStatus,
 } from "./bindings";
 
@@ -245,19 +247,18 @@ const downloads: DownloadsSource = {
   setAutomaticSummary: async (on) => {
     await commands.setAutomaticSummary(on);
   },
-  summaryModels: () => commands.languageModels("summary"),
-  chooseSummaryModel: async (id) => {
-    await commands.chooseLanguageModel("summary", id);
+  languageModels: commands.languageModels,
+  chooseLanguageModel: async (purpose, id) => {
+    await commands.chooseLanguageModel(purpose, id);
   },
-  chooseSummaryApi: async () => {
-    await commands.chooseLanguageApi("summary");
+  chooseLanguageApi: async (purpose) => {
+    await commands.chooseLanguageApi(purpose);
   },
-  connectSummaryApi: (address, key, name) =>
-    commands.connectLanguageApi("summary", address, key, name),
-  stopSummaryApiCheck: async () => {
+  connectLanguageApi: commands.connectLanguageApi,
+  stopApiCheck: async () => {
     await commands.stopApiCheck();
   },
-  forgetSummaryApi: async () => {
+  forgetApi: async () => {
     await commands.forgetApi();
   },
   save: async (item, quality) => {
@@ -277,6 +278,37 @@ const downloads: DownloadsSource = {
     const channel = new Channel<DownloadEventDto>();
     channel.onmessage = listener;
     await commands.subscribeDownloadEvents(channel);
+  },
+};
+
+const translation: TranslationSource = {
+  modes: commands.watchModes,
+  setCaptionMode: async (mode) => {
+    await commands.setCaptionMode(mode);
+  },
+  setChatMode: async (mode) => {
+    await commands.setChatMode(mode);
+  },
+  subscribe: async (listener) => {
+    const channel = new Channel<TranslationEvent>();
+    channel.onmessage = listener;
+    await commands.subscribeTranslation(channel);
+  },
+  prepare: commands.prepareTranslation,
+  retry: async () => {
+    await commands.retryTranslation();
+  },
+  captions: (item, clock, alone) =>
+    commands.translatedCaptions(item, clock.on, lengthOf(clock), alone),
+  wantCaptions: async (wanted) => {
+    await commands.wantCaptions(wanted);
+  },
+  chat: (item, index, from, to) =>
+    index === null
+      ? commands.translatedLiveChat(item, from, to)
+      : commands.translatedChat(item, index, from, to),
+  wantChat: async (wanted) => {
+    await commands.wantChat(wanted);
   },
 };
 
@@ -380,6 +412,7 @@ mount(() => (
         }}
         account={account}
         organize={organize}
+        translation={translation}
       />
     </FirstRun>
     <ConfirmDialog />

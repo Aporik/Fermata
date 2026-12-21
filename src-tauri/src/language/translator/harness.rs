@@ -23,6 +23,7 @@ use fermata_core::music::On;
 use serde_json::{Value, json};
 use tauri::ipc::InvokeResponseBody;
 
+use super::commands::WantedLines;
 use super::*;
 use crate::language::api::Api;
 use crate::language::catalog::TRANSLATION;
@@ -128,10 +129,12 @@ impl Watch {
         let start = Instant::now();
         self.translator.want_chat(Some(WantedChat {
             item: self.item,
-            index: self.index,
-            from,
-            to,
-            at,
+            lines: WantedLines::Saved {
+                index: self.index,
+                from,
+                to,
+                at,
+            },
         }));
         start
     }

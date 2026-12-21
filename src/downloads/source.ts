@@ -3,6 +3,7 @@ import type {
   DownloadEventDto,
   ItemId,
   LanguageModels,
+  ModelPurpose,
   QualityDto,
   SingingInput,
   PromotionJob,
@@ -33,16 +34,21 @@ export interface DownloadsSource {
   cancelSummary(item: ItemId): Promise<void>;
   automaticSummary(): Promise<boolean>;
   setAutomaticSummary(on: boolean): Promise<void>;
-  summaryModels(): Promise<LanguageModels>;
+  languageModels(purpose: ModelPurpose): Promise<LanguageModels>;
   /** Uses the model on this PC from now on. */
-  chooseSummaryModel(id: string): Promise<void>;
+  chooseLanguageModel(purpose: ModelPurpose, id: string): Promise<void>;
   /** Uses the saved API connection from now on. */
-  chooseSummaryApi(): Promise<void>;
+  chooseLanguageApi(purpose: ModelPurpose): Promise<void>;
   /** Checks a connection, then saves and uses it. Without a key it uses the saved one. */
-  connectSummaryApi(address: string, key: string | null, model: string): Promise<ApiCheck>;
-  stopSummaryApiCheck(): Promise<void>;
+  connectLanguageApi(
+    purpose: ModelPurpose,
+    address: string,
+    key: string | null,
+    model: string,
+  ): Promise<ApiCheck>;
+  stopApiCheck(): Promise<void>;
   /** Deletes the saved address and key, which must not be in use. */
-  forgetSummaryApi(): Promise<void>;
+  forgetApi(): Promise<void>;
   save(item: ItemId, quality: QualityDto): Promise<void>;
   /** Saves the full chat replay beside the item's earlier chat files. */
   saveChat(item: ItemId): Promise<void>;

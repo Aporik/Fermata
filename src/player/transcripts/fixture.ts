@@ -63,6 +63,14 @@ const captions: [start: number, end: number, text: string][] = [
   [10.4, 15, "最近カフェで新しいケーキを食べました"],
 ];
 
+/** Where the past stream begins, with one sentence over two rows. */
+const opening: [start: number, end: number, text: string][] = [
+  [751, 755, "こんばんは みなさん聞こえてますか"],
+  [756, 762, "今日は配信の前に近所のカフェへ行ってきたので"],
+  [763, 769, "そこで食べた新しいケーキの話からゆっくり始めたいと思います。"],
+  [770, 775, "コメントもたくさんありがとうございます。"],
+];
+
 const sources: TranscriptOption[] = [
   { key: "generated", kind: "generated", language: null },
   { key: "subtitles.ja.srv3", kind: "subtitles", language: "ja" },
@@ -308,8 +316,10 @@ export function transcriptFixture(): TranscriptSource & {
   }
 
   return {
-    captions: async (item, _clock, alone) =>
-      item === "0" && !alone ? captions.map(([start, end, text]) => ({ start, end, text })) : [],
+    captions: async (item, _clock, alone) => {
+      const rows = alone ? [] : item === "0" ? captions : item === "5" ? opening : [];
+      return rows.map(([start, end, text]) => ({ start, end, text }));
+    },
     summary: async (item) => {
       const found = state(item);
       const stale = found.edits.size > 0 || found.added.length > 0;

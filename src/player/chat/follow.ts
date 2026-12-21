@@ -22,6 +22,8 @@ export type Follow = ReturnType<typeof createFollow>;
 export function createFollow(options: {
   /** The person nears the oldest message held. */
   onTop: () => void;
+  /** What is in sight may have changed, or the chat came or went out of sight. */
+  onView: () => void;
 }) {
   const [following, setFollowing] = createSignal(true);
   // The same, for the reads and writes outside rendering.
@@ -42,23 +44,32 @@ export function createFollow(options: {
     return row.getBoundingClientRect().top - view.getBoundingClientRect().top;
   }
 
+  /** The first of `rows` that passes. They lie in order, so halving measures only a few. */
+  function first(rows: ArrayLike<HTMLElement>, passes: (row: HTMLElement) => boolean) {
+    let low = 0;
+    let high = rows.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (passes(rows[middle])) high = middle;
+      else low = middle + 1;
+    }
+    return low;
+  }
+
+  function firstInSight(rows: ArrayLike<HTMLElement>, view: HTMLElement) {
+    return first(rows, (row) => topOf(row, view) + row.offsetHeight > COVERED_PX);
+  }
+
   function read() {
     if (follows || !scroller?.clientHeight) return;
     const all = rows();
-    // The rows lie in order, so halving finds the first one in sight without measuring them all.
-    let low = 0;
-    let high = all.length;
-    while (low < high) {
-      const middle = (low + high) >> 1;
-      if (topOf(all[middle], scroller) + all[middle].offsetHeight > COVERED_PX) high = middle;
-      else low = middle + 1;
-    }
-    const row = all[low];
+    const row = all[firstInSight(all, scroller)];
     if (row?.dataset.message) reading = { id: row.dataset.message, top: topOf(row, scroller) };
   }
 
   /** Puts the view where it belongs. Out of sight nothing can be measured. */
   function settle() {
+    options.onView();
     if (!scroller?.clientHeight) return;
     if (follows) {
       scroller.scrollTop = scroller.scrollHeight;
@@ -66,7 +77,8 @@ export function createFollow(options: {
     }
     const row =
       reading && scroller.querySelector<HTMLElement>(`[data-message="${CSS.escape(reading.id)}"]`);
-    if (reading && row) scroller.scrollTop += topOf(row, scroller) - reading.top;
+    const moved = reading && row ? topOf(row, scroller) - reading.top : 0;
+    if (moved) scroller.scrollTop += moved;
   }
 
   onSettled(() => {
@@ -93,6 +105,15 @@ export function createFollow(options: {
       settle();
     },
     reading: () => reading,
+    /** The rows in sight, `from` up to but not including `to`. `undefined` while hidden. */
+    sight() {
+      const view = scroller;
+      if (!view?.clientHeight) return undefined;
+      const all = rows();
+      const from = firstInSight(all, view);
+      const to = first(all, (row) => topOf(row, view) >= view.clientHeight);
+      return { from, to: Math.max(from, to) };
+    },
     /** Stops where the person was reading in the chat this one takes over from. */
     hold(found: Reading) {
       set(false);
@@ -100,6 +121,7 @@ export function createFollow(options: {
       settle();
     },
     look: () => {
+      options.onView();
       if (!scroller?.clientHeight) return;
       const atEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < AT_END_PX;
       if (atEnd !== follows) set(atEnd);

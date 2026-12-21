@@ -39,6 +39,9 @@ export function bytes(size: number) {
   return size.toFixed(unit ? 1 : 0) + " " + units[unit];
 }
 
+/** A model's download, as precise as the pages that offer it. */
+export const modelSize = (size: number) => (size / 1e9).toFixed(2) + " GB";
+
 const two = (n: number) => String(n).padStart(2, "0");
 const units = {
   second: "초",

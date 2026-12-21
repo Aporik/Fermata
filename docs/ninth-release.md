@@ -179,6 +179,7 @@ Waits for P62's catalog and P68's connection. Owns `src-tauri/src/language/`, `c
 
 - `subscribeTranslation` reports the state and Korean as it arrives. The last subscriber gets it all.
 - In a Korean mode, call `translatedCaptions` in place of `originalCaptions`, and `translatedChat` beside each read of chat lines. A read and an event can cross, so merge both into one map by revision and sentence, or by index, line and message ID.
+- Chat that is still recorded has no index. Its lines are byte places in the file, so read it with `translatedLiveChat` and name them in `wantChat` as `live`. Its events carry a null index.
 - Call `wantCaptions` and `wantChat` after every seek, scroll, mode or file change, and about every second while playing. Each call replaces the last. Send null when that mode is off, the tab is hidden or Watch closes, and drop the map then.
 - At launch call `prepareTranslation` only while a Korean mode is on. `다시 시도` calls `retryTranslation`.
 - Settings calls `languageModels`, `chooseLanguageModel`, `chooseLanguageApi` and `connectLanguageApi` with `translation`, as `요약 모델` does with `summary`. Disable a model whose `usable` is false.
@@ -197,21 +198,21 @@ Asks through its own `Writer` trait, which P63 implements. Owns new `crates/ferm
 
 Waits for P63 and P64. Owns `src/player/player.tsx`, `src/player/player-screen.tsx`, `src/player/transcripts/`, `src-tauri/src/speech/`, `src-tauri/src/ipc/`, `src/desktop/` and the mode setting in `crates/fermata-core/src/index/`. One fresh agent reviews.
 
-- [ ] Add `한국어 / 원문+한국어` to CC with the progress, `번역 준비 중` and `다시 시도` in the same popover, which stays open while the model is missing. Show `번역 멈춤` on the button. Keep the mode in the Workspace.
-- [ ] At launch call `prepareTranslation` only while a Korean mode is on.
-- [ ] Show joined Korean over its rows. Check fullscreen, a long two-line pair at the smallest player size, a seek into the middle of a joined sentence, a cut and overlapping cues.
+- [x] Add `한국어 / 원문+한국어` to CC with the progress, `번역 준비 중` and `다시 시도` in the same popover, which stays open while the model is missing. Show `번역 멈춤` on the button. Keep the mode in the Workspace.
+- [x] At launch call `prepareTranslation` only while a Korean mode is on.
+- [x] Show joined Korean over its rows. Check fullscreen, a long two-line pair at the smallest player size, a seek into the middle of a joined sentence, a cut and overlapping cues.
 - [ ] Test a seek during a request, a source replaced after transcription, a corrected row, the signed-in window, online Watch, a switch in `재생목록` and speed 2x.
-- [ ] Offer `번역 모델` in Settings, Hy-MT3 1.8B, 7B or `API`. Mark 1.8B `추천`. Disable 7B without a Vulkan device of at least 8 GB. With `API`, choosing Korean downloads nothing. Without a working connection the popover says so and links to Settings.
-- [ ] Confirm that `끄기` and `원문` never start the model or its download, and send nothing.
+- [x] Offer `번역 모델` in Settings, Hy-MT3 1.8B, 7B or `API`. Mark 1.8B `추천`. Disable 7B without a Vulkan device of at least 8 GB. With `API`, choosing Korean downloads nothing. Without a working connection the popover says so and links to Settings.
+- [x] Confirm that `끄기` and `원문` never start the model or its download, and send nothing.
 
 ## P66 · Korean chat
 
 Waits for P65. Owns `src/player/chat/`, `src/player/player-screen.tsx`, `src-tauri/src/chat/`, `src-tauri/src/language/translator/`, `src-tauri/src/ipc/` and `src/desktop/`. One fresh agent reviews.
 
-- [ ] Add the `채팅 번역` button and the three modes. Keep the chat's own `현재 재생 위치로` button clear of it.
-- [ ] Attach Korean without moving what the viewer reads, both while following and while scrolled back. Test a line that grows above, in and below the view.
-- [ ] Send visible rows and the next 60 seconds. Test a hidden `채팅` tab, which stays mounted but asks for nothing, a jump across a chat gap, a replaced chat file and 50 messages in one second.
-- [ ] Translate the chat of a broadcast being recorded too. `wantChat` and `translatedChat` name lines of a saved chat's index, which live chat lacks, so let them take its byte places as well.
+- [x] Add the `채팅 번역` button and the three modes. Keep the chat's own `현재 재생 위치로` button clear of it.
+- [x] Attach Korean without moving what the viewer reads, both while following and while scrolled back. Test a line that grows above, in and below the view.
+- [x] Send visible rows and the next 60 seconds. Test a hidden `채팅` tab, which stays mounted but asks for nothing, a jump across a chat gap, a replaced chat file and 50 messages in one second.
+- [x] Translate the chat of a broadcast being recorded too. `wantChat` and `translatedChat` name lines of a saved chat's index, which live chat lacks, so let them take its byte places as well.
 - [ ] Check paid messages, memberships, emoji and the original's tooltip in light and dark, and with a keyboard and a screen reader.
 
 ## P67 · Chat while recording

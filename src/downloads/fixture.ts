@@ -1,7 +1,8 @@
 import type {
-  ApiConnection,
   DownloadEventDto,
   ItemId,
+  LanguageModel,
+  ModelPurpose,
   PartDto,
   SingingJob,
   SummaryJob,
@@ -9,11 +10,32 @@ import type {
 } from "../desktop/bindings";
 import type { DownloadsSource } from "./source";
 
-const summaryModels = [
-  { id: "e2b", name: "Gemma 4 E2B", size: 3_349_516_256, memory: 3.3e9, recommended: false },
-  { id: "e4b", name: "Gemma 4 E4B", size: 5_154_941_280, memory: 5.3e9, recommended: true },
-  { id: "12b", name: "Gemma 4 12B", size: 6_975_879_296, memory: 9e9, recommended: false },
-].map((model) => ({ ...model, usable: true }));
+const models = {
+  summary: [
+    { id: "e2b", name: "Gemma 4 E2B", size: 3_349_516_256, memory: 3.3e9, recommended: false },
+    { id: "e4b", name: "Gemma 4 E4B", size: 5_154_941_280, memory: 5.3e9, recommended: true },
+    { id: "12b", name: "Gemma 4 12B", size: 6_975_879_296, memory: 9e9, recommended: false },
+  ].map((model) => ({ ...model, usable: true })),
+  translation: [
+    {
+      id: "small",
+      name: "Hy-MT3 1.8B",
+      size: 1_348_432_160,
+      memory: 1.5e9,
+      recommended: true,
+      usable: true,
+    },
+    // As on a PC whose GPU is too small.
+    {
+      id: "large",
+      name: "Hy-MT3 7B",
+      size: 5_145_531_232,
+      memory: 5.3e9,
+      recommended: false,
+      usable: false,
+    },
+  ],
+} satisfies Record<ModelPurpose, LanguageModel[]>;
 
 /** Pretends to download, then fails, because the preview cannot write an Archive. */
 export function downloadsFixture(showProgress: boolean): DownloadsSource {
@@ -64,8 +86,15 @@ export function downloadsFixture(showProgress: boolean): DownloadsSource {
   let automatic = true;
   let transcribing = true;
   let summarizing = true;
-  let model = { selected: "e4b", chosen: 0 };
-  let api: ApiConnection | null = null;
+  const chosen = {
+    summary: { selected: "e4b", chosen: 0, api: false },
+    translation: { selected: "small", chosen: 0, api: false },
+  };
+  let api: {
+    address: string;
+    keyed: boolean;
+    names: Partial<Record<ModelPurpose, string>>;
+  } | null = null;
   let checks = 0;
   const served = ["gemma-4-12b-it", "gemma-4-e4b-it", "qwen4-14b-instruct"];
   const summaries = new Map<ItemId, { job: SummaryJob; start: number | null }>();
@@ -198,24 +227,30 @@ export function downloadsFixture(showProgress: boolean): DownloadsSource {
     setAutomaticSummary: async (on) => {
       summarizing = on;
     },
-    summaryModels: async () => {
+    languageModels: async (purpose) => {
+      const model = chosen[purpose];
       const percent = Math.floor((Date.now() - model.chosen) / 300);
       return {
-        models: summaryModels,
-        selected: api?.selected ? null : model.selected,
-        download: percent < 100 && !api?.selected ? { retrying: false, percent } : null,
-        api: structuredClone(api),
+        models: models[purpose],
+        selected: model.api ? null : model.selected,
+        download: percent < 100 && !model.api ? { retrying: false, percent } : null,
+        api: api && {
+          address: api.address,
+          keyed: api.keyed,
+          used: chosen.summary.api || chosen.translation.api,
+          model: api.names[purpose] ?? null,
+          selected: model.api,
+        },
       };
     },
-    chooseSummaryModel: async (id) => {
-      model = { selected: id, chosen: Date.now() };
-      if (api) api.used = api.selected = false;
+    chooseLanguageModel: async (purpose, id) => {
+      chosen[purpose] = { selected: id, chosen: Date.now(), api: false };
     },
-    chooseSummaryApi: async () => {
-      if (api) api.used = api.selected = true;
+    chooseLanguageApi: async (purpose) => {
+      chosen[purpose].api = true;
     },
     // Refuses the key `wrong` and names that are not in its list.
-    connectSummaryApi: async (address, key, name) => {
+    connectLanguageApi: async (purpose, address, key, name) => {
       const check = ++checks;
       await new Promise((resolve) => setTimeout(resolve, 800));
       if (check !== checks) return { problem: "unusable", models: [] };
@@ -223,13 +258,14 @@ export function downloadsFixture(showProgress: boolean): DownloadsSource {
       if (key === "wrong") return { problem: "key", models: [] };
       if (!served.includes(name)) return { problem: "model", models: served };
       const keyed = key !== null || (api?.keyed ?? false);
-      api = { address, keyed, used: true, model: name, selected: true };
+      api = { address, keyed, names: { ...api?.names, [purpose]: name } };
+      chosen[purpose].api = true;
       return { problem: null, models: served };
     },
-    stopSummaryApiCheck: async () => {
+    stopApiCheck: async () => {
       checks += 1;
     },
-    forgetSummaryApi: async () => {
+    forgetApi: async () => {
       api = null;
     },
     save: async (item, quality) => {

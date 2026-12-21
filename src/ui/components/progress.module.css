@@ -3,11 +3,11 @@
   grid-template-columns: 1fr auto;
   gap: 6px 12px;
   font-size: var(--text-control);
+  font-variant-numeric: tabular-nums;
 }
 
 .value {
   color: var(--fg-2);
-  font-variant-numeric: tabular-nums;
 }
 
 .track {

@@ -11,11 +11,11 @@ use fermata_core::translation::{Glossary, Key, Message, Model, Source};
 use fermata_core::youtube::chat::playback::{ChatIndex, ChatMessage, ChatRun};
 
 use super::commands::{
-    KoreanMessage, KoreanSentence, TranslationEvent, WantedCaptions, WantedChat,
+    KoreanMessage, KoreanSentence, TranslationEvent, WantedCaptions, WantedChat, WantedLines,
 };
 use super::lexicon::Search;
 use super::{Engine, Translator};
-use crate::chat::MOST_LINES;
+use crate::chat::{MOST_LINES, live};
 use crate::media::{Library, lock};
 
 /// A cue that starts this soon counts as on the screen, in seconds.
@@ -49,8 +49,16 @@ impl CaptionTrack {
 /// Where an answer shows.
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Place {
-    Sentence { revision: Arc<str>, index: u32 },
-    Message { index: u32, line: u32, id: String },
+    Sentence {
+        revision: Arc<str>,
+        index: u32,
+    },
+    Message {
+        /// `None` for chat that is still recorded.
+        index: Option<u32>,
+        line: u32,
+        id: String,
+    },
 }
 
 /// One message or sentence with everything it needs.
@@ -166,7 +174,7 @@ impl Plan {
     /// What the page does not have yet of the finished lines.
     fn news(&mut self) -> [Option<TranslationEvent>; 2] {
         let mut sentences: (Option<Arc<str>>, Vec<KoreanSentence>) = Default::default();
-        let mut messages: (u32, Vec<KoreanMessage>) = Default::default();
+        let mut messages: (Option<u32>, Vec<KoreanMessage>) = Default::default();
         for line in &mut self.lines {
             if line.told {
                 continue;
@@ -400,31 +408,48 @@ fn messages_at(
     glossary: &Glossary,
     model: &Model,
 ) -> Wanted {
-    let Some(kept) = crate::chat::known(library, wanted.item, wanted.index) else {
-        return Wanted::default();
+    const MOST: usize = MOST_LINES as usize;
+    let (index, shown, ahead) = match wanted.lines {
+        WantedLines::Saved {
+            index,
+            from,
+            to,
+            at,
+        } => {
+            let Some(kept) = crate::chat::known(library, wanted.item, index) else {
+                return Wanted::default();
+            };
+            let chat = &kept.index;
+            let (from, to) = (from as usize, to as usize);
+            let next = chat.position(at).max(to);
+            let end = chat.position(at.saturating_add(CHAT_AHEAD));
+            (
+                Some(index),
+                read(chat, from.max(to.saturating_sub(MOST))..to),
+                read(chat, next..end.min(next + MOST)),
+            )
+        }
+        WantedLines::Live { from, to, end } => {
+            let read = |from, to| live::between(library, wanted.item, from, to);
+            (None, read(from, to), read(to, end))
+        }
     };
-    let chat = &kept.index;
-    let (from, to) = (wanted.from as usize, wanted.to as usize);
-    let shown = from.max(to.saturating_sub(MOST_LINES as usize))..to;
-    let next = chat.position(wanted.at).max(to);
-    let end = chat.position(wanted.at.saturating_add(CHAT_AHEAD));
     let lines = |on_screen| {
         move |message: ChatMessage| {
             let korean = Message::chat(&message.runs, glossary)?;
             let place = Place::Message {
-                index: wanted.index,
+                index,
                 line: message.line,
                 id: message.id,
             };
             Some(Line::new(place, korean, model, on_screen))
         }
     };
-    let mut shown: Vec<_> = (read(chat, shown).into_iter())
-        .filter_map(lines(true))
-        .collect();
-    shown.reverse();
-    let ahead = read(chat, next..end.min(next + MOST_LINES as usize));
-    [shown, ahead.into_iter().filter_map(lines(false)).collect()]
+    let shown = (shown.into_iter()).rev().filter_map(lines(true));
+    [
+        shown.collect(),
+        ahead.into_iter().filter_map(lines(false)).collect(),
+    ]
 }
 
 /// A line that cannot be read stays as the page shows it.

@@ -8,10 +8,18 @@ import {
   Loading,
   onSettled,
   Show,
+  useContext,
 } from "solid-js";
 import { toast } from "@ui-sdk/solid/toast";
 import { formatPublished } from "../channels/date";
-import type { ItemId, RecordingStateDto, SummarySentence, VersionId } from "../desktop/bindings";
+import type {
+  ChatWindow,
+  ItemId,
+  KoreanMessage,
+  RecordingStateDto,
+  SummarySentence,
+  VersionId,
+} from "../desktop/bindings";
 import { listen as startListening, trackEntries } from "../listen/entries";
 import { recordingStatus } from "../live/describe";
 import { createItemWork, type ItemWork } from "../organize/item-work";
@@ -30,6 +38,7 @@ import { formatClock } from "../ui/format";
 import { Panel } from "../ui/layout/panel";
 import { SidePanel, SidePanelTab } from "../ui/layout/side-panel";
 import { ChatTab, createChat, type ChatStart } from "./chat/chat-panel";
+import { soon } from "./chat/korean";
 import { LiveChatTab, type LiveSpot } from "./chat/live-chat";
 import { exportTo } from "./clips/export";
 import { SongExportDialog, type Performance } from "./clips/song-export";
@@ -37,6 +46,7 @@ import { MultiviewMenuItem } from "./multiview/menu-item";
 import { handOver } from "./hand-over";
 import { heardLength } from "./online/heard";
 import { playbackOf } from "./playback";
+import { isKorean, TranslationContext } from "./translation/translation";
 import { Player, type Media, type PlayerControls } from "./player";
 import {
   continueAt,
@@ -308,6 +318,7 @@ export function PlayerScreen(props: {
     },
   );
 
+  const translation = useContext(TranslationContext);
   const savedChat = createChat(() => ({
     item: props.item,
     version: local(),
@@ -335,13 +346,21 @@ export function PlayerScreen(props: {
     },
   );
 
+  /** What a Korean mode shows of the saved chat from the start. */
+  function koreanOf({ index, from, to }: ChatWindow): Promise<KoreanMessage[]> | undefined {
+    if (!isKorean(translation.chatMode())) return undefined;
+    return soon(translation.source().chat(props.item, index, from, to));
+  }
+
   /** Turns the page into the saved item. Without media that plays here it stays as it is. */
   async function takeOver() {
     const saved = await handOver(props.item, props.source, () => spot?.());
+    const start = saved?.start;
+    const korean = start && (await koreanOf(start.window));
     // A new recording may have begun meanwhile.
     if (!saved || disposed || !captured()) return;
     const { seconds } = saved;
-    setChatStart(saved.start);
+    setChatStart(start && { ...start, korean });
     savedChat.take(saved.chat, saved.version);
     // The tab last chosen elsewhere does not take over from the chat.
     if (tab() === "chat") setAsked("chat");
@@ -660,7 +679,7 @@ export function PlayerScreen(props: {
                   >
                     <Player
                       media={media()}
-                      captions={airing() ? [] : transcript.captions()}
+                      captions={airing() ? { cues: [] } : transcript.captions()}
                       paused={!alone() && back()?.paused}
                       start={
                         alone()?.start ??

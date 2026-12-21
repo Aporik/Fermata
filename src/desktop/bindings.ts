@@ -157,6 +157,8 @@ export const commands = {
 	 *  Lines without it are left out. Empty once the index is another.
 	 */
 	translatedChat: (item: ItemId, index: number, from: number, to: number) => __TAURI_INVOKE<KoreanMessage[]>("translated_chat", { item, index, from, to }),
+	/**  The same for the chat of a broadcast that is still recorded, from byte `from` up to `to`. */
+	translatedLiveChat: (item: ItemId, from: ChatPlace, to: ChatPlace) => __TAURI_INVOKE<KoreanMessage[]>("translated_live_chat", { item, from, to }),
 	/**
 	 *  Replaces the captions to translate. Null when no Korean captions show. Downloads the chosen
 	 *  model if it is missing.
@@ -172,17 +174,19 @@ export const commands = {
 	 */
 	wantChat: (wanted: {
 	item: ItemId,
-	/**  The index that the lines were read from, as `item_chat_lines` names it. */
-	index: number,
-	from: number,
-	to: number,
-	/**  Milliseconds on the broadcast clock. */
-	at: number,
+	lines: WantedLines,
 } | null) => __TAURI_INVOKE<void>("want_chat", { wanted }),
-	/**  Downloads the chosen model if it is missing, for a Korean mode that is on at launch. */
-	prepareTranslation: () => __TAURI_INVOKE<void>("prepare_translation"),
+	/**
+	 *  Downloads the chosen model if it is missing, for a Korean mode that is on at launch or that the
+	 *  person just chose. Returns whether there is one to translate with now.
+	 */
+	prepareTranslation: () => __TAURI_INVOKE<boolean>("prepare_translation"),
 	/**  Tries again now after a stop. */
 	retryTranslation: () => __TAURI_INVOKE<null>("retry_translation"),
+	/**  In which language captions and chat show, for every video of this Archive. */
+	watchModes: () => __TAURI_INVOKE<WatchModes>("watch_modes"),
+	setCaptionMode: (mode: CaptionMode) => __TAURI_INVOKE<null>("set_caption_mode", { mode }),
+	setChatMode: (mode: ChatMode) => __TAURI_INVOKE<null>("set_chat_mode", { mode }),
 	/**  Whether the item has a transcript from a successful run, for `다시 생성`. */
 	transcriptGenerated: (item: ItemId) => __TAURI_INVOKE<boolean>("transcript_generated", { item }),
 	/**  `스크립트 생성` or `다시 생성` for the item's representative. */
@@ -594,6 +598,10 @@ export type CaptionCue = {
 	text: string,
 };
 
+export type CaptionMode = "off" | "original" | "korean" | 
+/**  The original above the Korean. */
+"both";
+
 export type CaptionSentence = {
 	/**  The cues `from` up to but not including `to`. */
 	from: number,
@@ -767,6 +775,10 @@ export type ChatMessage = {
 	runs: ChatRun[],
 	kind: ChatKind,
 };
+
+export type ChatMode = "original" | "korean" | 
+/**  The original above the Korean. */
+"both";
 
 /**  An item's chat, and how a version's time falls on the chat's broadcast clock. */
 export type ChatOpened = {
@@ -2195,8 +2207,8 @@ export type TranslationEvent =
 { kind: "state"; state: TranslationState } | 
 /**  Korean for the captions of that revision. Another revision's no longer applies. */
 { kind: "captions"; revision: string; sentences: KoreanSentence[] } | 
-/**  Korean for the chat lines of that index. */
-{ kind: "chat"; index: number; messages: KoreanMessage[] };
+/**  Korean for the chat lines of that index, or of the chat that is still recorded when null. */
+{ kind: "chat"; index: number | null; messages: KoreanMessage[] };
 
 /**  What the page tells a person whose Korean does not arrive. */
 export type TranslationState = 
@@ -2348,15 +2360,26 @@ export type WantedCaptions = {
 	at: number | null,
 };
 
-/**  The chat lines on the screen, `from` up to but not including `to`, and those after `at`. */
+/**  The chat on the screen and what comes next. */
 export type WantedChat = {
 	item: ItemId,
-	/**  The index that the lines were read from, as `item_chat_lines` names it. */
-	index: number,
-	from: number,
-	to: number,
-	/**  Milliseconds on the broadcast clock. */
-	at: number,
+	lines: WantedLines,
+};
+
+/**  The lines on the screen are `from` up to but not including `to`. */
+export type WantedLines = { kind: "saved"; 
+/**  The index that the lines were read from, as `item_chat_lines` names it. */
+index: number; from: number; to: number; 
+/**  Milliseconds on the broadcast clock, after which more shows. */
+at: number } | 
+/**  Of a broadcast that is still recorded, as `live_chat_after` places them. */
+{ kind: "live"; from: ChatPlace; to: ChatPlace; 
+/**  Where the chat that arrived and shows next ends. */
+end: ChatPlace };
+
+export type WatchModes = {
+	captions: CaptionMode,
+	chat: ChatMode,
 };
 
 /**  A channel the account can act as. Its name is shown only in the account screen. */

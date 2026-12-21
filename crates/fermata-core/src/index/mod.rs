@@ -29,6 +29,8 @@ mod transcription;
 pub use transcription::TranscriptRequest;
 mod transcripts;
 mod translations;
+mod watch_modes;
+pub use watch_modes::{CaptionMode, ChatMode, WatchModes};
 
 use jiff::Timestamp;
 use std::collections::{BTreeMap, BTreeSet, HashMap};

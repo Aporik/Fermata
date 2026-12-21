@@ -1,6 +1,6 @@
 import { toast } from "@ui-sdk/solid/toast";
 import { createSignal, onFlush, onSettled, Show, untrack } from "solid-js";
-import type { ApiConnection, ApiProblem } from "../desktop/bindings";
+import type { ApiConnection, ApiProblem, ModelPurpose } from "../desktop/bindings";
 import { apiProblems } from "../downloads/api-problems";
 import type { DownloadsSource } from "../downloads/source";
 import { Alert } from "../ui/components/alert";
@@ -21,8 +21,17 @@ const places: Partial<Record<ApiProblem, Place>> = {
   model: "model",
 };
 
-/** The one connection to a service that writes summaries. Closing it stops a check. */
+/** What leaves this PC for the service. */
+const sent: Record<ModelPurpose, string> = {
+  summary: "요약할 내용을 이 주소로 보내요.",
+  translation: "번역할 자막과 채팅을 이 주소로 보내요.",
+};
+
+/**
+ * The one connection to a service, checked for one purpose at a time. Closing it stops a check.
+ */
 export function ApiDialog(props: {
+  purpose: ModelPurpose;
   source: DownloadsSource;
   saved: ApiConnection | null;
   onClose: () => void;
@@ -42,7 +51,7 @@ export function ApiDialog(props: {
   // Leaving Settings closes the dialog too.
   onSettled(() => () => {
     closed = true;
-    if (waiting) void props.source.stopSummaryApiCheck().catch(() => {});
+    if (waiting) void props.source.stopApiCheck().catch(() => {});
   });
 
   const errorAt = (place: Place) => (failure()?.place === place ? failure()?.text : undefined);
@@ -53,7 +62,8 @@ export function ApiDialog(props: {
     setChecking(true);
     setFailure(undefined);
     try {
-      const { problem, models } = await props.source.connectSummaryApi(
+      const { problem, models } = await props.source.connectLanguageApi(
+        props.purpose,
         address().trim(),
         key().trim() || null,
         model().trim(),
@@ -85,7 +95,7 @@ export function ApiDialog(props: {
     });
     if (!agreed) return;
     try {
-      await props.source.forgetSummaryApi();
+      await props.source.forgetApi();
       props.onSaved();
     } catch {
       toast.error("API 연결을 지우지 못했어요.");
@@ -118,7 +128,7 @@ export function ApiDialog(props: {
           <CancelButton />
           <Button
             type="submit"
-            form="summary-api"
+            form="api-connection"
             variant="primary"
             icon={checking() ? "loading" : undefined}
             disabled={checking() || !address().trim()}
@@ -129,7 +139,7 @@ export function ApiDialog(props: {
       }
     >
       <form
-        id="summary-api"
+        id="api-connection"
         class={styles.form}
         onSubmit={(event) => {
           event.preventDefault();
@@ -138,7 +148,7 @@ export function ApiDialog(props: {
       >
         <Field
           label="주소"
-          description="요약할 내용을 이 주소로 보내요."
+          description={sent[props.purpose]}
           placeholder="https://api.example.com/v1"
           spellcheck={false}
           value={address()}

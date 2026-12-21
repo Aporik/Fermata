@@ -5,17 +5,22 @@ import {
   ProgressTrack,
   ProgressValue,
 } from "@ui-sdk/solid/progress";
+import { Show } from "solid-js";
 import styles from "./progress.module.css";
 
 export function Progress(props: {
   label: string;
   /** `null` while the amount of work is unknown. */
   value: number | null;
+  /** The label already says the value. */
+  labelled?: boolean;
 }) {
   return (
     <ProgressRoot class={styles.progress} value={props.value}>
       <ProgressLabel>{props.label}</ProgressLabel>
-      <ProgressValue class={styles.value} />
+      <Show when={!props.labelled}>
+        <ProgressValue class={styles.value} />
+      </Show>
       <ProgressTrack class={styles.track}>
         <ProgressIndicator class={styles.indicator} />
       </ProgressTrack>

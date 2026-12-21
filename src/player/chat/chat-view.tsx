@@ -1,11 +1,25 @@
 import type { JSX } from "@solidjs/web";
-import { createEffect, For, Repeat, Show } from "solid-js";
-import type { ChatBadge, ChatMessage, ChatRun } from "../../desktop/bindings";
+import { createEffect, For, Repeat, Show, useContext } from "solid-js";
+import type { ChatBadge, ChatMessage, ChatMode, ChatRun } from "../../desktop/bindings";
 import { Button } from "../../ui/components/button";
 import { Icon } from "../../ui/components/icon";
-import { SidePanelTab } from "../../ui/layout/side-panel";
+import {
+  createSharedTooltip,
+  SharedTooltipContent,
+  SharedTooltipText,
+  type SharedTooltip,
+} from "../../ui/components/tooltip";
+import { SidePanelActions, SidePanelTab } from "../../ui/layout/side-panel";
+import { ModePopover } from "../translation/mode-popover";
+import { TranslationContext } from "../translation/translation";
 import type { Follow } from "./follow";
 import styles from "./chat.module.css";
+
+const chatModes: { value: ChatMode; label: string }[] = [
+  { value: "original", label: "원문" },
+  { value: "korean", label: "한국어" },
+  { value: "both", label: "원문+한국어" },
+];
 
 /** The chat tab of a saved video and of a broadcast that is still recorded. */
 export function ChatView(props: {
@@ -15,6 +29,8 @@ export function ChatView(props: {
   /** The first read landed. */
   ready: boolean;
   messages: ChatMessage[];
+  /** What replaces the runs of a message, once it is known. */
+  korean: (message: ChatMessage) => ChatRun[] | undefined;
   /** Shows in place of the list while there are no messages. */
   empty?: JSX.Element;
   /** What the button that follows again leads to. */
@@ -26,6 +42,13 @@ export function ChatView(props: {
     ({ on }) => {
       if (on) props.follow.settle();
     },
+  );
+  const translation = useContext(TranslationContext);
+  const mode = translation.chatMode;
+  const originals = createSharedTooltip();
+  createEffect(
+    () => mode(),
+    () => props.follow.settle(),
   );
   return (
     <SidePanelTab
@@ -45,11 +68,19 @@ export function ChatView(props: {
         <Show when={props.messages.length > 0} fallback={props.empty}>
           <ul class={styles.chat}>
             <For each={props.messages} keyed={(message) => `${message.line}/${message.id}`}>
-              {(message) => <Message message={message()} />}
+              {(message) => (
+                <Message
+                  message={message()}
+                  korean={mode() === "original" ? undefined : props.korean(message())}
+                  both={mode() === "both"}
+                  originals={originals}
+                />
+              )}
             </For>
           </ul>
         </Show>
       </Show>
+      <SharedTooltipContent tooltip={originals} />
       <Show when={!props.follow.following()}>
         <div class={styles.back}>
           <Button variant="glass" size="sm" icon="arrowDown" onClick={() => props.onLatest()}>
@@ -57,11 +88,28 @@ export function ChatView(props: {
           </Button>
         </div>
       </Show>
+      <SidePanelActions>
+        <ModePopover
+          label="채팅 번역"
+          icon="translate"
+          look={{ variant: "glass", size: "lg" }}
+          modes={chatModes}
+          mode={mode()}
+          onChoose={(chosen) => translation.chooseChat(chosen)}
+        />
+      </SidePanelActions>
     </SidePanelTab>
   );
 }
 
-function Message(props: { message: ChatMessage }) {
+interface Translated {
+  korean: ChatRun[] | undefined;
+  /** The original stays above the Korean instead of in a tooltip. */
+  both: boolean;
+  originals: SharedTooltip;
+}
+
+function Message(props: Translated & { message: ChatMessage }) {
   const kind = () => props.message.kind;
   return (
     <Show
@@ -69,7 +117,7 @@ function Message(props: { message: ChatMessage }) {
       fallback={
         <li data-message={props.message.id}>
           <Author name={props.message.author} badge={props.message.badge} />
-          <Runs runs={props.message.runs} />
+          <Text {...props} />
         </li>
       }
     >
@@ -81,7 +129,7 @@ function Message(props: { message: ChatMessage }) {
         <Show when={headline(kind())}>{(text) => <p class={styles.note}>{text()}</p>}</Show>
         <Show when={props.message.runs.length > 0}>
           <p>
-            <Runs runs={props.message.runs} />
+            <Text {...props} />
           </p>
         </Show>
       </li>
@@ -120,6 +168,32 @@ function Author(props: { name: string; badge: ChatBadge | null }) {
     </span>
   );
 }
+
+/** The message as it was written, in Korean, or both. */
+function Text(props: Translated & { message: ChatMessage }) {
+  return (
+    <Show when={props.korean} fallback={<Runs runs={props.message.runs} />}>
+      {(korean) => (
+        <Show
+          when={props.both}
+          fallback={
+            <SharedTooltipText tooltip={props.originals} label={textOf(props.message.runs)}>
+              <Runs runs={korean()} />
+            </SharedTooltipText>
+          }
+        >
+          <Runs runs={props.message.runs} />
+          <span class={styles.korean}>
+            <Runs runs={korean()} />
+          </span>
+        </Show>
+      )}
+    </Show>
+  );
+}
+
+const textOf = (runs: ChatRun[]) =>
+  runs.map((run) => (run.kind === "text" ? run.text : run.name)).join("");
 
 function Runs(props: { runs: ChatRun[] }) {
   return (

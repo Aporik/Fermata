@@ -114,16 +114,29 @@
   overflow-wrap: anywhere;
   text-wrap: balance;
 
-  > span {
+  > p > span {
     padding: 0.08em 0.36em;
     border-radius: var(--radius-xs);
     background: rgb(0 0 0 / 80%);
     box-decoration-break: clone;
+
+    &:empty {
+      display: none;
+    }
   }
 
   .player[data-playing]:not(:hover, :has(:focus-visible, [aria-expanded="true"])) & {
     bottom: 6%;
   }
+}
+
+/* Above the Korean, which is what the person reads first. */
+.captions[data-both] > .original {
+  font-size: 0.84em;
+}
+
+.korean {
+  min-height: 1lh;
 }
 
 .controls {

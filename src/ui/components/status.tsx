@@ -26,6 +26,7 @@ export const statuses = {
   signInExpired: { label: "로그인 만료", icon: "key", tone: "warning" },
   unchecked: { label: "확인 전", icon: "waiting", tone: "neutral" },
   fileMissing: { label: "파일 없음", icon: "fileMissing", tone: "danger" },
+  stopped: { label: "멈춤", icon: "warning", tone: "warning" },
   failed: { label: "실패", icon: "error", tone: "danger" },
   recommended: { label: "추천", icon: "favorite", tone: "info" },
   estimated: { label: "추정", icon: "info", tone: "neutral" },

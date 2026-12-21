@@ -50,6 +50,12 @@ import { MultiviewScreen } from "../player/multiview/multiview-screen";
 import { multiview } from "../player/multiview/multiview";
 import { PlayerScreen } from "../player/player-screen";
 import { arrive, playingEntry, playlist } from "../player/playlist/playlist";
+import type { TranslationSource } from "../player/translation/source";
+import {
+  createTranslation,
+  TranslationContext,
+  type Translation,
+} from "../player/translation/translation";
 import { PlaylistScreen } from "../playlists/playlist-screen";
 import { PlaylistsScreen } from "../playlists/playlists-screen";
 import { SongScreen } from "../songs/song-screen";
@@ -97,6 +103,7 @@ export function ChannelsApp(props: {
   live: LiveSource;
   account: AccountSource;
   organize: OrganizeSource;
+  translation: TranslationSource;
   /** Opens the folder of the diagnostic log. */
   openLogs: () => Promise<void>;
   initialChannel?: ChannelId;
@@ -176,6 +183,7 @@ export function ChannelsApp(props: {
   });
   const ytDlp = createYtDlp({ source: () => props.ytDlpSource });
   const organizer = createOrganizer({ source: () => props.organize });
+  const translation = createTranslation({ source: () => props.translation });
   const shownCollection = createMemo(() => {
     const page = route();
     return page.kind === "collection" ? page.id : undefined;
@@ -264,7 +272,7 @@ export function ChannelsApp(props: {
     void props.channels.setAutomation(!automation()).then(setAutomation).catch(fail);
   };
   return (
-    <ItemActions source={props.downloads} organizer={organizer}>
+    <ItemActions source={props.downloads} organizer={organizer} translation={translation}>
       <Shell
         homeHref="#channels"
         compact={route().kind === "play" || route().kind === "multiview"}
@@ -577,13 +585,16 @@ export function ChannelsApp(props: {
 function ItemActions(props: {
   source: DownloadsSource;
   organizer: Organizer;
+  translation: Translation;
   children: JSX.Element;
 }) {
   const [request, setRequest] = createSignal<Request>();
   return (
     <Organize value={props.organizer}>
       <Singing value={setRequest}>
-        <Transcripts value={props.source}>{props.children}</Transcripts>
+        <Transcripts value={props.source}>
+          <TranslationContext value={props.translation}>{props.children}</TranslationContext>
+        </Transcripts>
         <Show when={request()} keyed>
           {(input) => (
             <SingingDialog

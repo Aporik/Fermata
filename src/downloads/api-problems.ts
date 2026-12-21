@@ -11,5 +11,5 @@ export const apiProblems = {
   busy: "요청이 너무 많아요. 나중에 다시 시도하세요",
   timeout: "응답이 너무 늦어요",
   server: "서버에 오류가 났어요",
-  unusable: "이 모델로는 요약하지 못했어요",
+  unusable: "이 모델은 쓸 수 없어요",
 } satisfies Record<ApiProblem, string>;
