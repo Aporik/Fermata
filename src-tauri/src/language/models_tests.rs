@@ -68,6 +68,8 @@ fn purpose(length: usize) -> &'static Purpose {
                 sha256: "",
             },
             memory: 1,
+            translator: None,
+            gpu_only: None,
             recommend,
         };
         entry.pin.sha256 = asset::hex(&Sha256::digest(body(&entry))).leak();
@@ -88,6 +90,8 @@ fn purpose(length: usize) -> &'static Purpose {
     Box::leak(Box::new(Purpose {
         folder: "summary",
         asset: MusicAsset::Summary,
+        resumes: true,
+        probe: fermata_core::summaries::probe,
         models: models.leak(),
     }))
 }
@@ -670,7 +674,7 @@ fn an_api_downloads_nothing_and_keeps_what_is_installed() {
 fn summaries_switch_between_local_models_and_an_api_only_when_asked() {
     use crate::language::api::Api;
     use crate::language::api::tests::{Server, refuses, said};
-    use crate::language::summary_model::{Engine, SummaryModel};
+    use crate::language::choice::{Engine, ModelChoice};
 
     let f = Fixture::new(LONG, WEAK);
     f.step();
@@ -678,7 +682,7 @@ fn summaries_switch_between_local_models_and_an_api_only_when_asked() {
     let folder = f.dir.path().join("api");
     let launch = || {
         let api = Arc::new(Api::load(folder.clone()));
-        SummaryModel::with(open(&f.dir, f.purpose, &f.root, WEAK), api)
+        ModelChoice::with(f.purpose, open(&f.dir, f.purpose, &f.root, WEAK), api)
     };
     let model = launch();
     assert!(!model.choose_api().unwrap(), "nothing to choose yet");
@@ -686,7 +690,7 @@ fn summaries_switch_between_local_models_and_an_api_only_when_asked() {
     let wrong = Server::chat(&["m"], |_| refuses(401, "no"));
     let (names, problem) = model.connect(&wrong.root, None, "m").unwrap();
     assert!(names == ["m"] && problem.is_some());
-    let local = |model: &SummaryModel| {
+    let local = |model: &ModelChoice| {
         let (overview, api) = model.overview();
         assert!(api.is_none_or(|api| !api.chosen));
         overview.wanted.name
@@ -700,7 +704,7 @@ fn summaries_switch_between_local_models_and_an_api_only_when_asked() {
     until("the download", || !f.requests().is_empty());
     assert!(model.connect(&server.root, None, "").unwrap().1.is_none());
     lock(&f.served).paused = false;
-    let through_api = |model: &SummaryModel| {
+    let through_api = |model: &ModelChoice| {
         assert!(model.ready_or_request());
         let (overview, api) = model.overview();
         assert!(overview.download.is_none() && api.unwrap().chosen);

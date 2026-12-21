@@ -63,8 +63,8 @@ One translation process, separate from the analysis lane, holds the model while 
 - **Wanted list.** Watch sends the lines it wants whenever its view, position or mode changes. Each list replaces the last one, which drops stale work without a cancel message. A running request finishes and is cached. Name a chat line by its index, line and message ID, and a caption unit by the revision of the cue list it came from, so a reply never lands on another line after a file changes. The app builds the source text itself. Reads of chat and captions already carry the cached Korean while a Korean mode is on.
 - **Order.** First the cue on screen and those starting within 10 seconds. Then the visible chat, newest first. Then captions up to 120 seconds ahead, then chat up to 60 seconds ahead. Pausing keeps this window. Never translate a whole broadcast in advance.
 - **Beside the lane.** Song detection, transcription and summaries rest under R6's rule while on-screen work is queued, as they do while capture writes. While translation runs on the CPU, no automatic summary starts. Translation never waits for the lane, and never pauses for capture or downloads. On the CPU it uses 4 threads at below-normal priority.
-- **Memory.** Keep both models loaded. They took 1.5 GB of VRAM each on the test PC. Before a start on Vulkan, read the free memory that `--list-devices` prints, and hold one lock from that read until the model is loaded, so two starts never count the same memory. Below 2 GiB for 1.8B, start on the CPU, except that an automatic summary waits until translation unloads. Do not swap the models, since each load costs 2-3 seconds.
-- **Failure.** Give a request 30 seconds. After a crash or timeout on Vulkan, continue on the CPU until the process unloads. After a second failure there, stop until `다시 시도` or the next launch.
+- **Memory.** Keep both models loaded. They took 1.5 GB of VRAM each on the test PC. Before a start on Vulkan, take the smaller of the free memory that `--list-devices` prints and the device's memory minus what Windows' `GPU Adapter Memory` counter says every process uses. The printed number alone stayed at 15.1 GiB with another model of 3 GiB loaded. Hold one lock from that read until the model is loaded, so two starts never count the same memory. Below 2 GiB for 1.8B, start on the CPU, except that an automatic summary waits until translation unloads. Do not swap the models, since each load costs 2-3 seconds.
+- **Failure.** Give a request 30 seconds. After a crash or timeout on Vulkan, continue on the CPU until the process unloads. After a second failure there, stop until `다시 시도`, another model or the next launch. A wrong build or a reply that cannot be read stops at once. A line that the server refuses stays as it is.
 - **Server flags.** Keep R8's flags, with a context of 2,048 tokens and `--cache-ram 0`. The default prompt cache grew the process from 1.7 to 3.9 GB of memory within 1,100 requests.
 
 **Targets.** With a warm model on the test PC's GPU: a visible line within 0.3 seconds at p95, a screen of 20 lines within 1.5 seconds of a seek, and 99% of cues in Korean when they start, from 30 seconds after a seek. On its CPU: a visible line within 1 second at p95 when nothing else waits, and 95% of cues.
@@ -77,7 +77,7 @@ Translation can use the [API connection](#p68--api-connection) instead of the lo
 - **What is sent.** Only the wanted lines after [what stays](#what-stays-as-it-is) is removed, and the names, titles and terms that apply. Never send author names, amounts, item IDs or a whole chat.
 - **Cache key.** Use the SHA-256 of the service address and model name in place of the model's SHA-256.
 - **Rests.** Requests take no lease, video memory or lane time, so analysis and summaries do not rest for them.
-- **Failure.** Wait out `Retry-After` on 429, else back off from 2 seconds to 1 minute. A refused key, an unknown model or an exhausted balance stops until `다시 시도` or a changed connection. Never switch from the API to the local model or back without the person, since one sends text out and the other starts a download.
+- **Failure.** Wait out `Retry-After` on 429, else back off from 2 seconds to 1 minute, and show `번역 멈춤` from the second failure in a row or for a wait over 10 seconds. A refused key, an unknown model, an exhausted balance, a wrong address or a refused request stops until `다시 시도` or a changed connection. When a batch is refused, ask for its lines one by one, unless Watch no longer wants any Korean. Never switch from the API to the local model or back without the person, since one sends text out and the other starts a download.
 
 The speed targets apply to the local 1.8B only.
 
@@ -137,6 +137,20 @@ So this model gives the gist of chat well and of talk fairly. It is no substitut
 
 7B keeps up with the busiest minute even beside a summary, where all VRAM in use was 10.0 GB. It cannot on the CPU. Its prompt uses other special tokens than 1.8B's, and one line ran on to the output limit.
 
+**Through the translator.** P63 timed its lists on a 20,604-line chat with [this harness](../src-tauri/src/language/translator/harness.rs) and a release build: 98 lines one by one, 21 screens of 20 lines and 12 screens' cues after a seek, then 75 seconds of playback from the busiest minute on. The summary model beside it wrote without a rest, which the app never lets it do.
+
+| p95 | Visible line | 20 lines after a seek | Cues after a seek |
+| --- | --- | --- | --- |
+| Target on the GPU / CPU | 300 / 1,000 ms | 1,500 ms / none | none |
+| 1.8B on Vulkan | 86 ms | 849 ms | 349 ms |
+| 1.8B on Vulkan beside E4B | 152 ms | 1,512 ms | 680 ms |
+| 1.8B on the CPU, two runs | 1,072 and 1,116 ms | 8,349 and 8,467 ms | 4,308 and 4,405 ms |
+| 7B on Vulkan | 267 ms | 2,431 ms | 1,139 ms |
+| 7B on Vulkan beside E4B | 403 ms | 3,601 ms | 1,778 ms |
+| E4B behind a loopback API, without reasoning | 151 ms | 2,988 ms | 1,722 ms |
+
+All 8 or 9 cues that started after the first 30 seconds were in Korean in every run. So few cues cannot prove 99%, which R9 acceptance measures. The CPU misses its target for a visible line by 7 to 12%, on long lines. A service whose model reasons first took 1.2 to 3.2 seconds for a median line.
+
 ## P62 · Models from Hugging Face
 
 Waits for nothing. Owns `src-tauri/src/language/package.rs` and its successor, `src-tauri/src/asset/`, `src-tauri/src/main.rs`, `src-tauri/src/ipc/`, `src/desktop/`, `src/settings/`, `tools/summary/` and `crates/fermata-core/src/diagnostics.rs`. Review with `thermos`.
@@ -153,13 +167,21 @@ Waits for nothing. Owns `src-tauri/src/language/package.rs` and its successor, `
 
 Waits for P62's catalog and P68's connection. Owns `src-tauri/src/language/`, `crates/fermata-core/src/language.rs`, `crates/fermata-core/src/diagnostics.rs`, the lane in `src-tauri/src/music/detection.rs`, the rests in `src-tauri/src/speech/jobs.rs` and quit handling in `src-tauri/src/media/`. Run `interrogate` on the process and lane boundary first and `thermos` on the diff.
 
-- [ ] Split the runtime so a process can outlive one job. Summaries keep their restart-from-scratch rule. Add a plain-text request beside the JSON one.
-- [ ] Run one translator with the replaceable wanted list, its order, the 60-second unload and the [failure rules](#scheduling). Test a list replaced mid-request, 1,000 replacements in a second, quitting during a load, a crash, a hang, a wrong version and no Vulkan device.
-- [ ] Make the lane yield as described. Test that a manual summary still finishes while translation has constant work, on Vulkan, on CPU and below 2 GiB of free VRAM.
-- [ ] Add Hy-MT3 7B to the catalog with its own chat template and marker escaping. It runs on Vulkan only. Below 6 GiB of free VRAM, after a failed start or without Vulkan it does not move to the CPU, but shows `번역 멈춤` with the reason and keeps the originals.
-- [ ] Test two starts at once and both memory rules with a fake device list.
-- [ ] Send the wanted list through the API connection as [described](#through-an-api). Test a list replaced during a request, a missing, doubled and extra number, 401, 429 with `Retry-After`, a lost network and a changed connection. Prove that neither side ever starts the other.
-- [ ] Log each load, device, fallback and unload, and hourly counts of translated, cached, rejected and retried lines. Never log text, keys or names.
+- [x] Split the runtime so a process can outlive one job. Summaries keep their restart-from-scratch rule. Add a plain-text request beside the JSON one.
+- [x] Run one translator with the replaceable wanted list, its order, the 60-second unload and the [failure rules](#scheduling). Test a list replaced mid-request, 1,000 replacements in a second, quitting during a load, a crash, a hang, a wrong version and no Vulkan device.
+- [x] Make the lane yield as described. Test that a manual summary still finishes while translation has constant work, on Vulkan, on CPU and below 2 GiB of free VRAM.
+- [x] Add Hy-MT3 7B to the catalog with its own chat template and marker escaping. It runs on Vulkan only. Below 6 GiB of free VRAM, after a failed start or without Vulkan it does not move to the CPU, but shows `번역 멈춤` with the reason and keeps the originals.
+- [x] Test two starts at once and both memory rules with a fake device list.
+- [x] Send the wanted list through the API connection as [described](#through-an-api). Test a list replaced during a request, a missing, doubled and extra number, 401, 429 with `Retry-After`, a lost network and a changed connection. Prove that neither side ever starts the other.
+- [x] Log each load, device, fallback and unload, and hourly counts of translated, cached, rejected and retried lines. Never log text, keys or names.
+
+**For P65 and P66.** [`translator/commands.rs`](../src-tauri/src/language/translator/commands.rs) holds what Watch calls.
+
+- `subscribeTranslation` reports the state and Korean as it arrives. The last subscriber gets it all.
+- In a Korean mode, call `translatedCaptions` in place of `originalCaptions`, and `translatedChat` beside each read of chat lines. A read and an event can cross, so merge both into one map by revision and sentence, or by index, line and message ID.
+- Call `wantCaptions` and `wantChat` after every seek, scroll, mode or file change, and about every second while playing. Each call replaces the last. Send null when that mode is off, the tab is hidden or Watch closes, and drop the map then.
+- At launch call `prepareTranslation` only while a Korean mode is on. `다시 시도` calls `retryTranslation`.
+- Settings calls `languageModels`, `chooseLanguageModel`, `chooseLanguageApi` and `connectLanguageApi` with `translation`, as `요약 모델` does with `summary`. Disable a model whose `usable` is false.
 
 ## P64 · Translation rules and cache
 
@@ -176,7 +198,7 @@ Asks through its own `Writer` trait, which P63 implements. Owns new `crates/ferm
 Waits for P63 and P64. Owns `src/player/player.tsx`, `src/player/player-screen.tsx`, `src/player/transcripts/`, `src-tauri/src/speech/`, `src-tauri/src/ipc/`, `src/desktop/` and the mode setting in `crates/fermata-core/src/index/`. One fresh agent reviews.
 
 - [ ] Add `한국어 / 원문+한국어` to CC with the progress, `번역 준비 중` and `다시 시도` in the same popover, which stays open while the model is missing. Show `번역 멈춤` on the button. Keep the mode in the Workspace.
-- [ ] Ask for the model through `Models` in `src-tauri/src/language/models.rs`. At launch call `resume` only while a Korean mode is on.
+- [ ] At launch call `prepareTranslation` only while a Korean mode is on.
 - [ ] Show joined Korean over its rows. Check fullscreen, a long two-line pair at the smallest player size, a seek into the middle of a joined sentence, a cut and overlapping cues.
 - [ ] Test a seek during a request, a source replaced after transcription, a corrected row, the signed-in window, online Watch, a switch in `재생목록` and speed 2x.
 - [ ] Offer `번역 모델` in Settings, Hy-MT3 1.8B, 7B or `API`. Mark 1.8B `추천`. Disable 7B without a Vulkan device of at least 8 GB. With `API`, choosing Korean downloads nothing. Without a working connection the popover says so and links to Settings.
@@ -184,11 +206,12 @@ Waits for P63 and P64. Owns `src/player/player.tsx`, `src/player/player-screen.t
 
 ## P66 · Korean chat
 
-Waits for P65. Owns `src/player/chat/`, `src/player/player-screen.tsx`, `src-tauri/src/chat/`, `src-tauri/src/ipc/` and `src/desktop/`. One fresh agent reviews.
+Waits for P65. Owns `src/player/chat/`, `src/player/player-screen.tsx`, `src-tauri/src/chat/`, `src-tauri/src/language/translator/`, `src-tauri/src/ipc/` and `src/desktop/`. One fresh agent reviews.
 
 - [ ] Add the `채팅 번역` button and the three modes. Keep the chat's own `현재 재생 위치로` button clear of it.
 - [ ] Attach Korean without moving what the viewer reads, both while following and while scrolled back. Test a line that grows above, in and below the view.
 - [ ] Send visible rows and the next 60 seconds. Test a hidden `채팅` tab, which stays mounted but asks for nothing, a jump across a chat gap, a replaced chat file and 50 messages in one second.
+- [ ] Translate the chat of a broadcast being recorded too. `wantChat` and `translatedChat` name lines of a saved chat's index, which live chat lacks, so let them take its byte places as well.
 - [ ] Check paid messages, memberships, emoji and the original's tooltip in light and dark, and with a keyboard and a screen reader.
 
 ## P67 · Chat while recording

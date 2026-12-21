@@ -245,19 +245,20 @@ const downloads: DownloadsSource = {
   setAutomaticSummary: async (on) => {
     await commands.setAutomaticSummary(on);
   },
-  summaryModels: commands.summaryModels,
+  summaryModels: () => commands.languageModels("summary"),
   chooseSummaryModel: async (id) => {
-    await commands.chooseSummaryModel(id);
+    await commands.chooseLanguageModel("summary", id);
   },
   chooseSummaryApi: async () => {
-    await commands.chooseSummaryApi();
+    await commands.chooseLanguageApi("summary");
   },
-  connectSummaryApi: commands.connectSummaryApi,
+  connectSummaryApi: (address, key, name) =>
+    commands.connectLanguageApi("summary", address, key, name),
   stopSummaryApiCheck: async () => {
-    await commands.stopSummaryApiCheck();
+    await commands.stopApiCheck();
   },
   forgetSummaryApi: async () => {
-    await commands.forgetSummaryApi();
+    await commands.forgetApi();
   },
   save: async (item, quality) => {
     await commands.saveItem(item, quality);

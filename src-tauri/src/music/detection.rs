@@ -25,7 +25,7 @@ use tauri::{AppHandle, Manager, State};
 
 use super::{model, package};
 use crate::account::Signing;
-use crate::language::{jobs as summaries, summary_model::SummaryModel};
+use crate::language::{choice::ModelChoice, jobs as summaries, translator::Translator};
 use crate::media::{Library, Opened, blocking, lock};
 use crate::speech::{self, Speech};
 use crate::tools::{YtDlp, bundled_folder};
@@ -430,7 +430,8 @@ fn first_ready(
 struct Worker {
     library: Arc<Library>,
     speech: Arc<Speech>,
-    summary: Arc<SummaryModel>,
+    summary: Arc<ModelChoice>,
+    translator: Arc<Translator>,
     downloads: Arc<Downloads>,
     tool: Arc<YtDlp>,
     account: Signing,
@@ -439,7 +440,8 @@ struct Worker {
 pub fn start(app: &AppHandle, library: &Arc<Library>) {
     let worker = Worker {
         library: library.clone(),
-        summary: app.state::<Arc<SummaryModel>>().inner().clone(),
+        summary: app.state::<Arc<ModelChoice>>().inner().clone(),
+        translator: app.state::<Arc<Translator>>().inner().clone(),
         speech: app.state::<Arc<Speech>>().inner().clone(),
         downloads: app.state::<Arc<Downloads>>().inner().clone(),
         tool: app.state::<Arc<YtDlp>>().inner().clone(),
@@ -476,7 +478,9 @@ impl Worker {
                 || self.speech.ready_or_request(),
                 |items| singing(&self.library, items),
             );
-            let summary = summaries::next(&self.library, || self.summary.ready_or_request());
+            let summary = summaries::next(&self.library, self.translator.crowds(), || {
+                self.summary.ready_or_request()
+            });
             let detection = jobs.first(&held).filter(|_| !jobs.waits_for_package());
             let library = &self.library;
             // Checked again under the gate, so a promotion's plan never replaces the input
@@ -490,18 +494,14 @@ impl Worker {
             let ran = match first_ready(detection, transcript, summary) {
                 Some(Work::Transcribe(t)) => start(t.item, t.manual).is_some_and(|_held| {
                     let run = speech::jobs::Run::claim(library, t, &stop);
-                    run.map(|run| run.execute(library, &*self.speech, || self.downloads.writing()))
+                    run.map(|run| run.execute(library, &*self.speech, || self.busy()))
                         .is_some()
                 }),
                 // A summary waits for readiness even when asked for by hand.
                 Some(Work::Summarize(s)) => start(s.item, false).is_some_and(|_held| {
                     let run = summaries::Run::claim(library, s, &stop);
                     run.map(|run| {
-                        run.execute(
-                            library,
-                            |cancel| self.summary.open(cancel),
-                            || self.downloads.writing(),
-                        )
+                        run.execute(library, |cancel| self.summary.open(cancel), || self.busy())
                     })
                     .is_some()
                 }),
@@ -522,6 +522,11 @@ impl Worker {
             }
             scan = None;
         }
+    }
+
+    /// Whether capture or a line on the screen comes before the lane's work.
+    fn busy(&self) -> bool {
+        self.downloads.writing() || self.translator.on_screen()
     }
 
     fn detect(
@@ -638,7 +643,7 @@ impl Worker {
             cancel,
             |seconds| jobs.update(item, SingingStage::Running { seconds }),
             stats,
-            || self.downloads.writing(),
+            || self.busy(),
         )
         .map_err(|error| match error {
             Error::Model => Failure::Model,

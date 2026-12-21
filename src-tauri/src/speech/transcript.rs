@@ -3,10 +3,10 @@
 
 use std::path::PathBuf;
 
-use fermata_core::archive::{self, ItemId, Transcript, VersionId};
+use fermata_core::archive::{self, Attachment, ItemId, Transcript, VersionId};
 use fermata_core::music::On;
 use fermata_core::transcripts::captions;
-use fermata_core::transcripts::original::{self, CaptionCue};
+use fermata_core::transcripts::original::{self, CaptionCue, Track};
 use fermata_core::transcripts::view::{self, TranscriptEdit, TranscriptEditError, TranscriptView};
 use jiff::Timestamp;
 use tauri::State;
@@ -106,6 +106,39 @@ pub async fn item_transcript(
     .await
 }
 
+/// The original captions on the playing bar, or on the own seconds of the version `alone`.
+pub(crate) fn caption_track(
+    library: &Library,
+    item: ItemId,
+    on: On,
+    length: Option<f64>,
+    alone: Option<VersionId>,
+) -> Result<Track, String> {
+    let played = played(library, item, on, length)?;
+    let (transcript, folder) = records(library, item)?;
+    let mut bar = played.placing();
+    if let Some(id) = alone {
+        let version = played
+            .record
+            .versions()
+            .iter()
+            .find(|v| v.id == id)
+            .ok_or("unknown version")?;
+        bar = fermata_core::music::tracks::Bar::alone(
+            id,
+            crate::promotion::length(library, &folder, version).unwrap_or(f64::INFINITY),
+        );
+    }
+    let read = |a: &Attachment| std::fs::read(folder.join(&a.file)).ok();
+    Ok(original::track(
+        &played.record,
+        &transcript,
+        &bar,
+        alone,
+        read,
+    ))
+}
+
 /// Original captions on the playing bar or a single version's own seconds.
 #[tauri::command]
 #[specta::specta]
@@ -117,28 +150,7 @@ pub async fn original_captions(
     opened: State<'_, Opened>,
 ) -> Result<Vec<CaptionCue>, String> {
     blocking(opened, move |library| {
-        let played = played(&library, item, on, length)?;
-        let (transcript, folder) = records(&library, item)?;
-        let mut bar = played.placing();
-        if let Some(id) = alone {
-            let version = played
-                .record
-                .versions()
-                .iter()
-                .find(|v| v.id == id)
-                .ok_or("unknown version")?;
-            bar = fermata_core::music::tracks::Bar::alone(
-                id,
-                crate::promotion::length(&library, &folder, version).unwrap_or(f64::INFINITY),
-            );
-        }
-        Ok(original::resolve(
-            &played.record,
-            &transcript,
-            &bar,
-            alone,
-            |a| std::fs::read(folder.join(&a.file)).ok(),
-        ))
+        caption_track(&library, item, on, length, alone).map(|track| track.cues)
     })
     .await
 }

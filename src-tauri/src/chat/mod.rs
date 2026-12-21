@@ -22,7 +22,7 @@ use crate::media::{Library, Opened, blocking, lock};
 /// Indexes kept for the items played last, so going back to one opens at once.
 const KEPT: usize = 2;
 /// Most lines one window reads.
-const MOST_LINES: u32 = 1_000;
+pub(crate) const MOST_LINES: u32 = 1_000;
 
 static INDEXES: Mutex<Vec<Arc<Kept>>> = Mutex::new(Vec::new());
 /// Held while a file is indexed, so requests that miss the kept indexes together scan once.
@@ -30,9 +30,9 @@ static OPENING: Mutex<()> = Mutex::new(());
 static NEXT_INDEX: AtomicU32 = AtomicU32::new(1);
 
 /// One file's index, with a number that tells it apart from every other index of this run.
-struct Kept {
+pub(crate) struct Kept {
     id: u32,
-    index: ChatIndex,
+    pub(crate) index: ChatIndex,
 }
 
 /// An item's chat, and how a version's time falls on the chat's broadcast clock.
@@ -147,6 +147,17 @@ fn window(kept: &Kept, from: u32, to: u32) -> Result<ChatWindow, String> {
         last,
         messages,
     })
+}
+
+/// The index that a page knows by `id`, unless the chat file changed since.
+pub(crate) fn known(library: &Library, item: ItemId, id: u32) -> Option<Arc<Kept>> {
+    index_of(library, item).ok().filter(|kept| kept.id == id)
+}
+
+/// The number of the item's index.
+#[cfg(test)]
+pub(crate) fn opened(library: &Library, item: ItemId) -> Option<u32> {
+    Some(index_of(library, item).ok()?.id)
 }
 
 /// The index of the item's chat, from the last ones kept while its file is unchanged.

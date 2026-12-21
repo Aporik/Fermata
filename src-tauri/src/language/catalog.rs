@@ -2,12 +2,20 @@
 use super::pc::{Gpu, Pc};
 use crate::asset::hub::Pin;
 use fermata_core::diagnostics::MusicAsset;
+use fermata_core::summaries;
+use fermata_core::translation::Translator;
+use serde_json::Value;
 
 /// What a model is for. This PC uses one of its models at a time.
 pub(crate) struct Purpose {
     /// The folder of its models. Fermata owns everything in it.
     pub folder: &'static str,
     pub asset: MusicAsset,
+    /// An unfinished download continues at launch and in Settings. Otherwise it waits until
+    /// something asks for the model again.
+    pub resumes: bool,
+    /// What a connection check asks, with the schema of the answer or null for plain text.
+    pub probe: fn() -> (String, Value),
     /// From the least to the most demanding. The first runs on any PC.
     pub models: &'static [Entry],
 }
@@ -21,7 +29,18 @@ pub(crate) struct Entry {
     pub pin: Pin,
     /// Video memory in use while it runs on Vulkan, in bytes.
     pub memory: u64,
+    /// How a translation model is asked. `None` for a model of another purpose.
+    pub translator: Option<Translator>,
+    /// Set for a model that never runs on the CPU.
+    pub gpu_only: Option<GpuOnly>,
     pub recommend: Recommend,
+}
+
+pub(crate) struct GpuOnly {
+    /// The device's own memory that Settings asks for, in bytes.
+    pub own: u64,
+    /// Free video memory for a start, in bytes.
+    pub free: u64,
 }
 
 pub(crate) enum Recommend {
@@ -40,6 +59,8 @@ const GB: u64 = 1_000_000_000;
 pub(crate) static SUMMARY: Purpose = Purpose {
     folder: "summary",
     asset: MusicAsset::Summary,
+    resumes: true,
+    probe: summaries::probe,
     models: &[
         Entry {
             id: "gemma-4-E2B-it-qat-q4_0",
@@ -53,6 +74,8 @@ pub(crate) static SUMMARY: Purpose = Purpose {
                 sha256: "fa401b55b07ee70a54c6dae3903c783a6e65064312529ea57175cb5f8dec6634",
             },
             memory: 3_300_000_000,
+            translator: None,
+            gpu_only: None,
             recommend: Recommend::Always,
         },
         Entry {
@@ -67,6 +90,8 @@ pub(crate) static SUMMARY: Purpose = Purpose {
                 sha256: "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee",
             },
             memory: 5_300_000_000,
+            translator: None,
+            gpu_only: None,
             recommend: Recommend::From {
                 vram: 8 * GB,
                 ram: 16 * GB,
@@ -84,34 +109,76 @@ pub(crate) static SUMMARY: Purpose = Purpose {
                 sha256: "93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b",
             },
             memory: 9_000_000_000,
+            translator: None,
+            gpu_only: None,
             recommend: Recommend::Never,
         },
     ],
 };
 
-#[cfg_attr(not(test), expect(dead_code, reason = "R9 P65 asks for it"))]
 pub(crate) static TRANSLATION: Purpose = Purpose {
     folder: "translation",
     asset: MusicAsset::Translation,
-    models: &[Entry {
-        id: "Hy-MT3-1.8B-Q4_K_M",
-        version: 1,
-        name: "Hy-MT3 1.8B",
-        pin: Pin {
-            repository: "tencent/Hy-MT3-1.8B-GGUF",
-            revision: "02969629feae5b30a9c084179517a5de188f8862",
-            file: "Hy-MT3-1.8B-Q4_K_M.gguf",
-            size: 1_348_432_160,
-            sha256: "bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942",
+    resumes: false,
+    probe: || {
+        (
+            "Translate into Korean. Answer with the translation alone.\n\nこんにちは".into(),
+            Value::Null,
+        )
+    },
+    models: &[
+        Entry {
+            id: "Hy-MT3-1.8B-Q4_K_M",
+            version: 1,
+            name: "Hy-MT3 1.8B",
+            pin: Pin {
+                repository: "tencent/Hy-MT3-1.8B-GGUF",
+                revision: "02969629feae5b30a9c084179517a5de188f8862",
+                file: "Hy-MT3-1.8B-Q4_K_M.gguf",
+                size: 1_348_432_160,
+                sha256: "bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942",
+            },
+            memory: 1_500_000_000,
+            translator: Some(Translator::Small),
+            gpu_only: None,
+            recommend: Recommend::Always,
         },
-        memory: 1_500_000_000,
-        recommend: Recommend::Always,
-    }],
+        Entry {
+            id: "Hy-MT3-7B-Q4_K_M",
+            version: 1,
+            name: "Hy-MT3 7B",
+            pin: Pin {
+                repository: "tencent/Hy-MT3-7B-GGUF",
+                revision: "4447cb3fa166b0a9b7219fe942a7fa979ac46423",
+                file: "Hy-MT3-7B-Q4_K_M.gguf",
+                size: 5_145_531_232,
+                sha256: "e08a5098918c6615e1a84fbe714637237bfdc832e17761bdde4bb65878eb17c9",
+            },
+            memory: 5_300_000_000,
+            translator: Some(Translator::Large),
+            gpu_only: Some(GpuOnly {
+                own: 8 * GB,
+                free: 6 << 30,
+            }),
+            recommend: Recommend::Never,
+        },
+    ],
 };
 
 impl Purpose {
     pub(crate) fn find(&self, id: &str) -> Option<&'static Entry> {
         self.models.iter().find(|entry| entry.id == id)
+    }
+
+    /// The recommended model where no PC changes it, which spares the device list.
+    pub(crate) fn everywhere(&self) -> Option<&'static Entry> {
+        let depends = |entry: &Entry| matches!(entry.recommend, Recommend::From { .. });
+        if self.models.iter().any(depends) {
+            return None;
+        }
+        self.models
+            .iter()
+            .find(|entry| matches!(entry.recommend, Recommend::Always))
     }
 
     /// The most demanding model that suits `pc`.
@@ -131,6 +198,12 @@ impl Purpose {
 }
 
 impl Entry {
+    /// Whether Settings offers it on `pc`.
+    pub(crate) fn runs_on(&self, pc: &Pc) -> bool {
+        (self.gpu_only.as_ref())
+            .is_none_or(|needs| matches!(pc.gpu, Gpu::Vulkan { own } if own >= needs.own))
+    }
+
     /// The folder's name under the purpose's.
     pub(crate) fn folder(&self) -> String {
         format!("{}-{}", self.id, self.version)
@@ -170,6 +243,19 @@ mod tests {
             ram: 0,
         };
         assert_eq!(TRANSLATION.recommended(&pc).name, "Hy-MT3 1.8B");
+    }
+
+    #[test]
+    fn only_a_gpu_of_8_gb_runs_the_large_translator() {
+        let runs = |gpu| {
+            let pc = Pc { gpu, ram: 64 * GB };
+            assert!(TRANSLATION.models[0].runs_on(&pc));
+            assert_eq!(TRANSLATION.recommended(&pc).name, "Hy-MT3 1.8B");
+            TRANSLATION.models[1].runs_on(&pc)
+        };
+        assert!(runs(Gpu::Vulkan { own: 8 * GB }));
+        assert!(!runs(Gpu::Vulkan { own: 8 * GB - 1 }));
+        assert!(!runs(Gpu::None) && !runs(Gpu::Unknown));
     }
 
     #[test]

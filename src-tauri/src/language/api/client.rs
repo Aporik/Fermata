@@ -8,6 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 use fermata_core::import::Cancel;
 use fermata_core::language::{Error, Model, Request};
 use fermata_core::music::detection::rest;
+use fermata_core::translation::{self, Answer};
 use serde::Deserialize;
 use serde_json::Value;
 use ureq::Agent;
@@ -169,13 +170,13 @@ impl Client {
         unreachable!("the last try returns")
     }
 
-    /// The text of one answer.
+    /// One answer. With a null schema the service writes plain text.
     pub fn ask(
         &mut self,
         model: &str,
         dialect: &Dialect,
         request: &Request<'_>,
-    ) -> std::result::Result<String, Refusal> {
+    ) -> std::result::Result<Answer, Refusal> {
         let body = dialect.body(model, request);
         self.send("chat/completions", Some(&body), |reply| answer(&reply))
     }
@@ -235,6 +236,8 @@ fn refusal(status: u16, body: &[u8]) -> Refusal {
         400 | 403 | 404 | 422 if model => Error::UnknownModel,
         401 | 403 => Error::KeyRefused,
         400 if says(&["api key", "api_key"]) => Error::KeyRefused,
+        // The text, not the request, was the problem.
+        400 if says(&["content_filter", "content management policy"]) => Error::Rejected,
         400 | 413 | 422 => Error::InvalidInput,
         402 => Error::Unpaid,
         429 if says(&["insufficient_quota", "insufficient balance"]) => Error::Unpaid,
@@ -275,7 +278,7 @@ struct Message {
     refusal: Option<String>,
 }
 
-fn answer(reply: &[u8]) -> std::result::Result<String, Refusal> {
+fn answer(reply: &[u8]) -> std::result::Result<Answer, Refusal> {
     // A web page can answer at an address without an API.
     let reply: Value = serde_json::from_slice(reply).map_err(|_| Error::NotFound)?;
     let completion: Completion = serde_json::from_value(reply).map_err(|_| Error::Protocol)?;
@@ -284,16 +287,28 @@ fn answer(reply: &[u8]) -> std::result::Result<String, Refusal> {
         return Err(refusal(status.unwrap_or(500), error.to_string().as_bytes()));
     }
     let choice = (completion.choices.into_iter().flatten().next()).ok_or(Error::Protocol)?;
-    match choice.finish_reason.as_deref() {
-        Some("length" | "max_tokens" | "model_length") => return Err(Error::OutputLimit.into()),
-        Some("content_filter") => return Err(Error::Rejected.into()),
-        _ => {}
+    let reason = choice.finish_reason.as_deref();
+    let cut = matches!(reason, Some("length" | "max_tokens" | "model_length"));
+    if reason == Some("content_filter") {
+        return Err(Error::Rejected.into());
     }
     let Message { content, refusal } = choice.message;
     if refusal.is_some_and(|text| !text.trim().is_empty()) {
         return Err(Error::Rejected.into());
     }
-    (content.filter(|text| !text.trim().is_empty())).ok_or_else(|| Error::Rejected.into())
+    let text = content.unwrap_or_default();
+    if text.trim().is_empty() && !cut {
+        return Err(Error::Rejected.into());
+    }
+    Ok(Answer { text, cut })
+}
+
+/// The text of an answer that has to be whole.
+fn whole(answer: Answer) -> std::result::Result<String, Refusal> {
+    if answer.cut {
+        return Err(Error::OutputLimit.into());
+    }
+    Ok(answer.text)
 }
 
 /// What follows the reasoning that some servers leave in the text.
@@ -329,6 +344,8 @@ pub(crate) struct Session {
     client: Client,
     model: String,
     dialect: Dialect,
+    /// The pause that the service asked for with its last refusal.
+    pub retry_after: Option<Duration>,
 }
 
 impl Session {
@@ -337,6 +354,7 @@ impl Session {
             client,
             model,
             dialect,
+            retry_after: None,
         }
     }
 
@@ -369,8 +387,33 @@ impl Model for Session {
 
     fn generate(&mut self, request: &Request<'_>) -> Result<Value> {
         let text = (self.client.ask(&self.model, &self.dialect, request))
+            .and_then(whole)
             .map_err(|refusal| refusal.error)?;
         object(&text).ok_or(Error::Rejected)
+    }
+}
+
+impl translation::Writer for Session {
+    /// Services have no `min_p`, which changes nothing for a greedy request.
+    fn write(&mut self, request: &translation::Request) -> Result<Answer> {
+        let request = Request {
+            prompt: &request.prompt,
+            json_schema: &Value::Null,
+            temperature: Some(request.temperature),
+            top_k: Some(request.top_k),
+            top_p: Some(request.top_p),
+            seed: Some(request.seed),
+            output_tokens: request.output_tokens,
+        };
+        match self.client.ask(&self.model, &self.dialect, &request) {
+            // The service would not write this text, whatever else it does.
+            Err(refusal) if refusal.error == Error::Rejected => Ok(Answer::unanswered()),
+            Err(refusal) => {
+                self.retry_after = refusal.retry_after;
+                Err(refusal.error)
+            }
+            Ok(answer) => Ok(answer),
+        }
     }
 }
 
@@ -387,24 +430,29 @@ pub(super) fn learn(client: &mut Client, model: &str, probe: &(String, Value)) -
         seed: Some(42),
         output_tokens: 0,
     };
-    let whole = |value: &Value| {
+    let complete = |value: &Value| {
         (schema["required"].as_array().into_iter().flatten())
             .all(|name| name.as_str().is_some_and(|name| value.get(name).is_some()))
     };
     let mut dialect = Dialect::default();
+    if schema.is_null() {
+        // Nothing to simplify, so a refusal is not asked again in the same words.
+        dialect.format = Format::Prompt;
+    }
     loop {
-        match client.ask(model, &dialect, &request) {
+        match client.ask(model, &dialect, &request).and_then(whole) {
+            Ok(_) if schema.is_null() => return Ok(dialect),
             Ok(text) => {
                 let bare = serde_json::from_str(after_reasoning(&text).trim())
                     .ok()
-                    .filter(|value| whole(value));
+                    .filter(|value| complete(value));
                 if bare.is_some() {
                     return Ok(dialect);
                 }
                 // A service that takes `response_format` and ignores it needs the prompt.
                 if dialect.format != Format::Prompt {
                     dialect.format = Format::Prompt;
-                } else if object(&text).as_ref().is_some_and(whole) {
+                } else if object(&text).as_ref().is_some_and(complete) {
                     return Ok(dialect);
                 } else {
                     return Err(Error::Rejected);

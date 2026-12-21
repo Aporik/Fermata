@@ -50,10 +50,20 @@ fn main() {
             app.manage(Arc::new(speech::Speech::start(
                 home.music_folder().with_file_name("speech"),
             )));
-            app.manage(Arc::new(language::summary_model::SummaryModel::start(
-                &home.music_folder().with_file_name("models"),
-                Arc::new(language::api::Api::load(home.api())),
+            let models = home.music_folder().with_file_name("models");
+            let api = Arc::new(language::api::Api::load(home.api()));
+            let choose =
+                |purpose| language::choice::ModelChoice::start(&models, purpose, api.clone());
+            let summary = Arc::new(choose(&language::catalog::SUMMARY));
+            let translator = Arc::new(language::translator::Translator::new(choose(
+                &language::catalog::TRANSLATION,
             )));
+            app.manage(language::model_commands::Choices::new(
+                summary.clone(),
+                translator.clone(),
+            ));
+            app.manage(summary);
+            app.manage(translator);
             app.manage(Arc::new(music::setlists::SongDb::new(home.music_folder())));
             let yt_dlp = tools::YtDlp::start(home.yt_dlp_folder(), &tools::bundled_folder());
             diagnostics::emit(Event::App(App::Start {

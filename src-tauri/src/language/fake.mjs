@@ -7,7 +7,10 @@ const scenario = new URL(import.meta.url).pathname.split("/").pop().split(".")[0
 if (args.includes("--list-devices")) {
   console.log("Available devices:");
   if (scenario === "enumerate") Deno.exit(1);
-  console.log("  " + (scenario === "cpu" ? "(none)" : "Vulkan0: Test (TM) (8192 MiB, 8000 MiB free)"));
+  if (scenario === "turns") record("list");
+  const free = scenario.endsWith("low") ? 2000 : scenario.endsWith("tight") ? 3000 : 8000;
+  const card = `Vulkan0: Test (TM) (8192 MiB, ${free} MiB free)`;
+  console.log("  " + (scenario.endsWith("cpu") ? "(none)" : card));
   Deno.exit();
 }
 const device = value("--device");
@@ -41,13 +44,35 @@ Deno.serve(
     if (request.headers.get("Authorization") !== "Bearer " + key)
       return new Response("", { status: 401 });
     const path = new URL(request.url).pathname;
-    if (path === "/props")
+    if (path === "/props") {
+      if (scenario === "turns") record("loaded");
       return Response.json({
         build_info: scenario === "version" ? "b1-0000000" : Deno.env.get("FAKE_BUILD"),
         default_generation_settings: { n_ctx: Number(value("--ctx-size")) },
       });
+    }
     const data = await request.json();
     if (path === "/tokenize") return Response.json({ tokens: [1, 2] });
+    // A line to translate, or a name to read.
+    if (path === "/completion" && !data.json_schema) {
+      const text = data.prompt.split("\n\n").pop().replace(/<[^<]*>$/, "");
+      record("line " + device + " " + text);
+      if (scenario === "line-dead" || (scenario === "line-crash" && device === "Vulkan0"))
+        Deno.exit(1);
+      if (scenario === "line-hang") await hang();
+      if (scenario === "line-long") return new Response("", { status: 400 });
+      if (scenario.startsWith("line-late")) await new Promise((next) => setTimeout(next, 300));
+      const reads = data.prompt.includes("into English");
+      return Response.json({
+        stop: true,
+        stop_type: "eos",
+        truncated: false,
+        tokens_predicted: 8,
+        content: reads
+          ? "Nice to meet you, I'm Sora."
+          : ["번역이에요", ...(text.match(/[0-9]+/g) ?? [])].join(" "),
+      });
+    }
     if (path === "/completion" && data.json_schema?.type === "object") {
       if (scenario === "child-failure") {
         console.error("private-child", data.prompt);

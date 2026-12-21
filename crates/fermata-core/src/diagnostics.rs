@@ -41,6 +41,7 @@ pub enum Event {
     Summary(Summary),
     LanguageRuntime(LanguageRuntime),
     LanguageApi(LanguageApi),
+    Translation(Translation),
     MusicDownload(MusicDownload),
 }
 
@@ -791,6 +792,37 @@ pub struct LanguageRuntime {
     pub generation_ms: u64,
     #[serde(flatten)]
     pub outcome: RuntimeOutcome,
+}
+
+/// The translator beside the player. Never names a text, a person or a service.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum Translation {
+    Load {
+        /// The catalog's ID.
+        model: String,
+        device: crate::archive::summary::Device,
+        /// What keeps it off the GPU.
+        fallback: Option<crate::language::Error>,
+        load_ms: u64,
+        #[serde(flatten)]
+        outcome: RuntimeOutcome,
+    },
+    Unload,
+    /// What an hour, or the rest of a session, came to.
+    Lines(TranslationCounts),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TranslationCounts {
+    /// Distinct texts that the model translated.
+    pub translated: u32,
+    /// Lines shown without asking the model.
+    pub cached: u32,
+    /// Distinct texts that stay as they are after a second try.
+    pub rejected: u32,
+    /// Second tries.
+    pub retried: u32,
 }
 
 /// One run or connection check through an API. Never names the service or the model.

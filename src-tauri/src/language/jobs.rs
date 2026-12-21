@@ -27,7 +27,7 @@ use specta::Type;
 
 use super::Runtime;
 use super::api::{ApiProblem, Session};
-use super::summary_model::{Engine, Stopped};
+use super::choice::{Engine, Stopped};
 use crate::media::{Library, lock};
 
 /// Flip only after the R8 heat, playback and capture checks.
@@ -98,11 +98,17 @@ impl Jobs {
     }
 }
 
-pub(crate) fn next(library: &Library, ready: impl FnOnce() -> bool) -> Option<SummaryRequest> {
+/// `crowded` keeps automatic requests waiting while the translator needs what they would take.
+pub(crate) fn next(
+    library: &Library,
+    crowded: bool,
+    ready: impl FnOnce() -> bool,
+) -> Option<SummaryRequest> {
     if !library.connected() {
         return None;
     }
-    let pending = lock(&library.workspace).queued_summaries().ok()?;
+    let mut pending = lock(&library.workspace).queued_summaries().ok()?;
+    pending.retain(|request| request.manual || !crowded);
     if pending.is_empty() {
         return None;
     }
@@ -160,6 +166,21 @@ pub(super) fn names(archive: &Archive, item: ItemId) -> Option<(String, String)>
         entry.record.title.clone(),
         channel.map_or_else(String::new, |channel| channel.record.name.clone()),
     ))
+}
+
+/// A model's name as records keep it. A local server without an alias reports the path of its
+/// file, whose folders can hold the person's name.
+fn recorded(model: &str) -> &str {
+    let drive = matches!(model.as_bytes(), [letter, b':', b'/' | b'\\', ..] if letter.is_ascii_alphabetic());
+    let path = drive
+        || model.starts_with(['/', '.', '~'])
+        || model.contains('\\')
+        || model.to_ascii_lowercase().ends_with(".gguf");
+    if !path {
+        return model;
+    }
+    let mut segments = model.rsplit(['/', '\\']);
+    (segments.find(|segment| !segment.trim().is_empty())).unwrap_or("model")
 }
 
 pub(crate) struct Run {
@@ -276,7 +297,7 @@ impl Run {
                 let complete =
                     self.through_api(library, &mut session, &snapshot, broadcast, writing)?;
                 let model = summary::Model::Api {
-                    id: session.model().into(),
+                    id: recorded(session.model()).into(),
                 };
                 let runtime = summary::Runtime::Api {
                     service: session.host().into(),

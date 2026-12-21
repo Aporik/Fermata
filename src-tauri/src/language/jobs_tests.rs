@@ -13,7 +13,7 @@ use fermata_core::archive::{
 use jiff::Timestamp;
 use serde_json::Value;
 
-fn tone(path: &std::path::Path, seconds: u32) {
+pub(in crate::language) fn tone(path: &std::path::Path, seconds: u32) {
     let ffmpeg = fermata_core::process::bundled(&crate::tools::bundled_folder(), "ffmpeg").unwrap();
     assert!(
         fermata_core::process::command(&ffmpeg)
@@ -24,7 +24,7 @@ fn tone(path: &std::path::Path, seconds: u32) {
                 "-f",
                 "lavfi",
                 "-i",
-                &format!("sine=duration={seconds}"),
+                &format!("sine=duration={seconds}:sample_rate=8000"),
                 "-f",
                 "matroska"
             ])
@@ -124,7 +124,7 @@ impl Fixture {
                 .request_summary(self.item, regenerate)
                 .unwrap()
         );
-        let request = next(&self.library, || true).unwrap();
+        let request = next(&self.library, false, || true).unwrap();
         Run::claim(&self.library, request, stop).unwrap()
     }
 
@@ -244,7 +244,7 @@ fn rejected_proposals_and_child_failures_never_log_content() {
             })
         ));
         assert_eq!(events.len(), if scenario == "invalid" { 2 } else { 3 });
-        assert!(next(&f.library, || true).is_none());
+        assert!(next(&f.library, false, || true).is_none());
     }
 }
 
@@ -333,18 +333,21 @@ fn cancel_failure_and_quit_keep_the_result_and_only_quit_resumes() {
         .unwrap();
     run.finish(library, Ok((replacement.clone(), f.snapshot())), &f.sound);
     assert_eq!(f.read().record, kept);
-    assert!(next(library, || true).is_none());
+    assert!(next(library, false, || true).is_none());
     f.manual(true, &stop)
         .finish(library, Err(Failure::Model.into()), &f.sound);
-    assert!(next(library, || true).is_none());
+    assert!(next(library, false, || true).is_none());
     assert_eq!(f.read().record, kept);
     let run = f.manual(true, &stop);
     stop.cancel();
     run.finish(library, Ok((replacement, f.snapshot())), &f.sound);
     assert_eq!(f.read().record, kept);
-    assert!(next(library, || true).is_none(), "running is not queued");
+    assert!(
+        next(library, false, || true).is_none(),
+        "running is not queued"
+    );
     lock(&library.workspace).resume_summaries(false).unwrap();
-    let pending = next(library, || true).unwrap();
+    let pending = next(library, false, || true).unwrap();
     assert!(pending.manual && pending.regenerate);
     assert!(Run::claim(library, pending, &Cancel::default()).is_some());
 }
@@ -495,7 +498,7 @@ fn a_failed_run_through_an_api_says_what_to_fix_and_uses_nothing_else() {
         };
         assert_eq!(event.rejected, rejected);
         assert!(!serde_json::to_string(&events).unwrap().contains("private"));
-        assert!(next(&f.library, || true).is_none());
+        assert!(next(&f.library, false, || true).is_none());
         let saved = lock(&f.library.archive)
             .read_summary(f.item, &f.sound)
             .unwrap();
@@ -518,7 +521,7 @@ fn cancel_and_quit_end_a_request_to_a_service_and_only_quit_resumes() {
             .unwrap();
     });
     assert_eq!(f.stage(), SummaryStage::Cancelled);
-    assert!(next(library, || true).is_none());
+    assert!(next(library, false, || true).is_none());
     let quit = Cancel::default();
     let run = f.manual(true, &quit);
     service.run(&f, run, || quit.cancel());
@@ -527,7 +530,7 @@ fn cancel_and_quit_end_a_request_to_a_service_and_only_quit_resumes() {
         "neither waits for the service"
     );
     lock(&library.workspace).resume_summaries(false).unwrap();
-    assert!(next(library, || true).is_some());
+    assert!(next(library, false, || true).is_some());
     assert_eq!(f.read().record, kept);
 }
 
@@ -708,10 +711,10 @@ fn an_empty_transcript_never_requests_the_model() {
     let f = Fixture::new();
     f.transcribe("");
     f.due();
-    assert!(next(&f.library, || panic!("nothing to summarize")).is_none());
+    assert!(next(&f.library, false, || panic!("nothing to summarize")).is_none());
     f.transcribe("speech");
     f.due();
-    assert!(next(&f.library, || true).is_some());
+    assert!(next(&f.library, false, || true).is_some());
 }
 
 #[test]
@@ -727,10 +730,10 @@ fn provisional_media_and_model_downloads_leave_the_lane_free() {
     };
     live(Live::Provisional);
     f.due();
-    assert!(next(library, || panic!("not due yet")).is_none());
+    assert!(next(library, false, || panic!("not due yet")).is_none());
     live(Live::Settled);
-    assert!(next(library, || false).is_none());
-    let request = next(library, || true).unwrap();
+    assert!(next(library, false, || false).is_none());
+    let request = next(library, false, || true).unwrap();
     assert!(!request.manual && !request.regenerate);
     lock(&library.workspace)
         .set_automatic_summary(false)
@@ -739,9 +742,9 @@ fn provisional_media_and_model_downloads_leave_the_lane_free() {
     lock(&library.workspace)
         .set_automatic_summary(true)
         .unwrap();
-    assert!(next(library, || true).is_none());
+    assert!(next(library, false, || true).is_none());
     f.due();
-    let request = next(library, || true).unwrap();
+    let request = next(library, false, || true).unwrap();
     let stop = Cancel::default();
     let run = Run::claim(library, request, &stop).unwrap();
     stop.cancel();
@@ -785,8 +788,26 @@ fn manual_demand_requires_saved_sound_but_captions_alone_supply_the_rows() {
     }
     assert!(enqueue(library, online.id(), false).is_err());
     enqueue(library, saved.id(), false).unwrap();
-    assert!(next(library, || false).is_none());
-    let request = next(library, || true).unwrap();
+    assert!(next(library, false, || false).is_none());
+    let request = next(library, false, || true).unwrap();
     assert!(request.manual && !request.regenerate);
     assert_eq!(request.item, saved.id());
+}
+
+#[test]
+fn a_local_file_path_never_reaches_the_record() {
+    for (model, kept) in [
+        ("org/model", "org/model"),
+        ("org/team/model:free", "org/team/model:free"),
+        ("gemma-4-E4B", "gemma-4-E4B"),
+        ("C:/Users/person/m.gguf", "m.gguf"),
+        ("d:\\models\\person\\m", "m"),
+        ("\\\\nas\\person\\m.gguf", "m.gguf"),
+        ("/home/person/models/m/", "m"),
+        ("~/models/m", "m"),
+        ("person/models/m.GGUF", "m.GGUF"),
+        ("/", "model"),
+    ] {
+        assert_eq!(recorded(model), kept);
+    }
 }

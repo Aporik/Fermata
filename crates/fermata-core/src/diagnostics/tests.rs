@@ -11,6 +11,11 @@ use crate::queue::Failure;
 const FIELDS: &[&str] = &[
     // language_api
     "check",
+    // translation
+    "model",
+    "translated",
+    "cached",
+    "retried",
     "at",
     "kind",
     "event",
@@ -421,6 +426,20 @@ fn samples() -> Vec<Event> {
                 failure: crate::language::Error::KeyRefused,
             },
         }),
+        Event::Translation(Translation::Load {
+            model: "Hy-MT3-1.8B-Q4_K_M".into(),
+            device: crate::archive::summary::Device::Cpu,
+            fallback: Some(crate::language::Error::Timeout),
+            load_ms: 900,
+            outcome: RuntimeOutcome::Done,
+        }),
+        Event::Translation(Translation::Unload),
+        Event::Translation(Translation::Lines(TranslationCounts {
+            translated: 20,
+            cached: 40,
+            rejected: 1,
+            retried: 2,
+        })),
         Event::Transcript(Transcript {
             item: id(2),
             manual: true,
@@ -567,6 +586,11 @@ fn shape(event: &Event) -> &'static str {
         Event::Summary(_) => "summary",
         Event::LanguageRuntime(_) => "language_runtime",
         Event::LanguageApi(_) => "language_api",
+        Event::Translation(translation) => match translation {
+            Translation::Load { .. } => "translation.load",
+            Translation::Unload => "translation.unload",
+            Translation::Lines(_) => "translation.lines",
+        },
         Event::Transcript(_) => "transcript",
         Event::Detection(_) => "detection",
         Event::MusicDownload(MusicDownload::Installed { .. }) => "installed",

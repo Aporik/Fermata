@@ -1,5 +1,5 @@
-//! What writes summaries on this PC: one of the local models, or a model behind an API. Only the
-//! person switches between them.
+//! What answers for one purpose on this PC: one of its local models, or a model behind an API.
+//! Only the person switches between them.
 use std::io;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -7,18 +7,18 @@ use std::sync::{Arc, Mutex};
 use fermata_core::diagnostics::DetectionFailure as Failure;
 use fermata_core::import::Cancel;
 use fermata_core::language::Error;
-use fermata_core::summaries;
 
 use super::Runtime;
 use super::api::{Api, ApiProblem, Session, View};
-use super::catalog::SUMMARY;
+use super::catalog::Purpose;
 use super::models::{Download, Models, Opened, Overview};
 use crate::asset::Result;
 use crate::media::lock;
 
-pub(crate) struct SummaryModel {
-    local: Models,
-    api: Arc<Api>,
+pub(crate) struct ModelChoice {
+    purpose: &'static Purpose,
+    pub(super) local: Models,
+    pub(super) api: Arc<Api>,
     /// Held while a choice lands in both.
     switch: Mutex<()>,
 }
@@ -55,19 +55,22 @@ impl Stopped {
     }
 }
 
-impl SummaryModel {
-    /// Continues what an earlier launch left unfinished.
+impl ModelChoice {
+    /// Continues what an earlier launch left unfinished, where the purpose always needs it.
     #[cfg_attr(test, expect(dead_code, reason = "only the app calls it"))]
-    pub(crate) fn start(models: &Path, api: Arc<Api>) -> Self {
-        Self::with(Models::new(models, &SUMMARY), api)
+    pub(crate) fn start(models: &Path, purpose: &'static Purpose, api: Arc<Api>) -> Self {
+        Self::with(purpose, Models::new(models, purpose), api)
     }
 
-    pub(super) fn with(local: Models, api: Arc<Api>) -> Self {
-        if api.chosen(&SUMMARY) {
+    pub(super) fn with(purpose: &'static Purpose, local: Models, api: Arc<Api>) -> Self {
+        if api.chosen(purpose) {
             local.rest();
         }
-        local.resume();
+        if purpose.resumes {
+            local.resume();
+        }
         Self {
+            purpose,
             local,
             api,
             switch: Mutex::default(),
@@ -75,8 +78,13 @@ impl SummaryModel {
     }
 
     /// Can take as long as the device list on the first call.
-    pub(crate) fn overview(&self) -> (Overview, Option<View>) {
-        (self.local.current(), self.api.view(&SUMMARY))
+    pub(crate) fn overview(&self) -> (Overview<'_>, Option<View>) {
+        let local = if self.purpose.resumes {
+            self.local.current()
+        } else {
+            self.local.overview()
+        };
+        (local, self.api.view(self.purpose))
     }
 
     /// Asks for the local model that runs need. A service needs none.
@@ -84,8 +92,23 @@ impl SummaryModel {
         self.local.request();
     }
 
+    /// Translates through the service, which has to be the choice.
+    pub(super) fn open_for_lines(&self, cancel: &Cancel) -> std::result::Result<Session, Error> {
+        self.api.open_for_lines(self.purpose, cancel)
+    }
+
+    /// The address, the model's name and the revision of the connection in use, if one is.
+    pub(super) fn connection(&self) -> Option<(String, String, u64)> {
+        let api = self.api.view(self.purpose).filter(|api| api.chosen)?;
+        Some((api.address, api.model?, api.revision))
+    }
+
+    pub(super) fn through_api(&self) -> bool {
+        self.api.chosen(self.purpose)
+    }
+
     pub(crate) fn ready(&self) -> bool {
-        self.api.chosen(&SUMMARY) || self.local.ready()
+        self.through_api() || self.local.ready()
     }
 
     pub(crate) fn ready_or_request(&self) -> bool {
@@ -101,7 +124,7 @@ impl SummaryModel {
     pub(crate) fn choose_local(&self, id: &str) -> Result<()> {
         let _held = lock(&self.switch);
         self.local.choose(id)?;
-        if let Err(error) = self.api.choose(&SUMMARY, false) {
+        if let Err(error) = self.api.choose(self.purpose, false) {
             self.local.rest();
             return Err(error.into());
         }
@@ -111,7 +134,7 @@ impl SummaryModel {
     /// `false` without a checked connection.
     pub(crate) fn choose_api(&self) -> io::Result<bool> {
         let _held = lock(&self.switch);
-        let chosen = self.api.choose(&SUMMARY, true)?;
+        let chosen = self.api.choose(self.purpose, true)?;
         if chosen {
             self.local.rest();
         }
@@ -126,8 +149,8 @@ impl SummaryModel {
         key: Option<&str>,
         model: &str,
     ) -> io::Result<(Vec<String>, Option<ApiProblem>)> {
-        let probe = summaries::probe();
-        let checked = self.api.check(&SUMMARY, address, key, model, &probe);
+        let probe = (self.purpose.probe)();
+        let checked = (self.api).check(self.purpose, address, key, model, &probe);
         let problem = match checked.result {
             Ok(proven) => {
                 let _held = lock(&self.switch);
@@ -146,15 +169,15 @@ impl SummaryModel {
         self.api.stop();
     }
 
-    /// `false` while summaries run through the connection.
+    /// `false` while anything runs through the connection.
     pub(crate) fn disconnect(&self) -> io::Result<bool> {
         self.api.forget()
     }
 
     /// Open after taking the input snapshot. A local file's hold lasts through both attempts.
     pub(crate) fn open(&self, cancel: &Cancel) -> std::result::Result<Engine, Stopped> {
-        if self.api.chosen(&SUMMARY) {
-            let session = self.api.open(&SUMMARY, cancel);
+        if self.through_api() {
+            let session = self.api.open(self.purpose, cancel);
             return session.map(Engine::Api).map_err(Stopped::by_api);
         }
         let opened = (self.local.open(cancel))

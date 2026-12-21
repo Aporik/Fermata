@@ -24,6 +24,7 @@ impl Fixture {
         let runtime = Runtime {
             program: process::bundled(&crate::tools::bundled_folder(), "deno").unwrap(),
             fake: Some(script),
+            flags: &[],
             // Generous for Deno's start under a parallel test load.
             limits: Limits {
                 detect: Duration::from_secs(60),
@@ -36,6 +37,10 @@ impl Fixture {
             runtime,
             model,
         }
+    }
+
+    pub(super) fn hurry(&mut self, request: Duration) {
+        self.runtime.limits.request = request;
     }
 
     pub(super) fn events(&self) -> String {
@@ -114,7 +119,13 @@ fn no_device_or_failed_enumeration_runs_one_offline_cpu_child_for_all_requests()
 #[test]
 fn a_failed_device_list_differs_from_one_without_vulkan() {
     for (scenario, listed) in [
-        ("merge", Ok(Some("Test (TM)".into()))),
+        (
+            "merge",
+            Ok(Some(child::Card {
+                name: "Test (TM)".into(),
+                free: 8000 << 20,
+            })),
+        ),
         ("cpu", Ok(None)),
         ("enumerate", Err(Error::Backend)),
     ] {

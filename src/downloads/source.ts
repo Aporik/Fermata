@@ -2,12 +2,12 @@ import type {
   ApiCheck,
   DownloadEventDto,
   ItemId,
+  LanguageModels,
   QualityDto,
   SingingInput,
   PromotionJob,
   SingingJobs,
   SummaryJob,
-  SummaryModels,
   TranscriptJob,
   VersionId,
 } from "../desktop/bindings";
@@ -33,7 +33,7 @@ export interface DownloadsSource {
   cancelSummary(item: ItemId): Promise<void>;
   automaticSummary(): Promise<boolean>;
   setAutomaticSummary(on: boolean): Promise<void>;
-  summaryModels(): Promise<SummaryModels>;
+  summaryModels(): Promise<LanguageModels>;
   /** Uses the model on this PC from now on. */
   chooseSummaryModel(id: string): Promise<void>;
   /** Uses the saved API connection from now on. */

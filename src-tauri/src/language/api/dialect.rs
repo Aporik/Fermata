@@ -167,19 +167,21 @@ impl Dialect {
     pub fn body(&self, model: &str, request: &Request<'_>) -> Value {
         let mut body = Map::new();
         body.insert("model".into(), json!(model));
+        let shaped = !request.json_schema.is_null();
         let content = match self.format {
-            Format::Prompt => format!(
+            Format::Prompt if shaped => format!(
                 "Answer with only one JSON object that matches this JSON Schema:\n{}\n\n{}",
                 plain(request.json_schema),
                 request.prompt
             ),
-            Format::Full | Format::Plain => request.prompt.to_owned(),
+            _ => request.prompt.to_owned(),
         };
         body.insert(
             "messages".into(),
             json!([{"role":"user", "content":content}]),
         );
         let schema = match self.format {
+            _ if !shaped => None,
             Format::Full => Some(request.json_schema.clone()),
             Format::Plain => Some(plain(request.json_schema)),
             Format::Prompt => None,

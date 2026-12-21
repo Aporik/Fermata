@@ -31,9 +31,9 @@ use serde_json::{Value, json};
 
 use super::api::Api;
 use super::catalog::SUMMARY;
+use super::choice::{Engine, Stopped};
 use super::jobs::tests::Fixture;
 use super::jobs::{Run, audio, names, next};
-use super::summary_model::{Engine, Stopped};
 use super::{Device, Result, Runtime, Session};
 use crate::media::{Library, lock};
 use crate::music::setlists;
@@ -287,7 +287,7 @@ fn run(library: &Library, api: &Api, item: ItemId) {
     };
     let earlier = read().is_some();
     assert!((lock(&library.workspace).request_summary(item, earlier)).unwrap());
-    let request = next(library, || true).unwrap();
+    let request = next(library, false, || true).unwrap();
     assert_eq!(request.item, item);
     let start = Instant::now();
     let events = crate::diagnostics::capture(|| {

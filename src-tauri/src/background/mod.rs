@@ -148,6 +148,7 @@ impl Background {
         thread::spawn(move || lookups.run_musicbrainz(&songs));
         let recorder = app.state::<Arc<Recorder>>().inner().clone();
         crate::music::detection::start(app, &library);
+        crate::language::translator::start(app, &library);
         recorder.start(app, &background, library);
     }
 

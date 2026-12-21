@@ -11,9 +11,37 @@ use fermata_core::process::{self, Process};
 
 use fermata_core::language::Error;
 
-use super::{Device, Result, Runtime, check};
+use super::{Device, Result, Runtime, check, pc};
 
-const POLL: Duration = Duration::from_millis(40);
+pub(super) const POLL: Duration = Duration::from_millis(40);
+
+/// The Vulkan device a run uses.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Card {
+    pub name: String,
+    /// Free video memory in bytes, with what an integrated GPU shares.
+    pub free: u64,
+}
+
+impl Card {
+    /// Reads `Name (16211 MiB, 15436 MiB free)`. On Windows the second number leaves out what
+    /// other processes use, so the first one minus their use counts too.
+    fn read(line: &str) -> Self {
+        let (name, memory) = line.rsplit_once(" (").unwrap_or((line, ""));
+        let name = name.trim();
+        let bytes = |text: &str, unit| Some(text.strip_suffix(unit)?.parse::<u64>().ok()? << 20);
+        let free = memory.split_once(", ").and_then(|(all, free)| {
+            let all = bytes(all, " MiB")?;
+            let left = all.saturating_sub(pc::in_use(name).unwrap_or(0));
+            Some(bytes(free, " MiB free)")?.min(left))
+        });
+        Self {
+            name: name.into(),
+            // Without a number the start itself has to show whether it fits.
+            free: free.unwrap_or(u64::MAX),
+        }
+    }
+}
 
 impl Runtime {
     fn command(&self) -> Command {
@@ -38,6 +66,7 @@ impl Runtime {
         cmd
     }
 
+    #[cfg(test)]
     pub(super) fn device(&self, cancel: &Cancel) -> Result<Device> {
         Ok(match self.vulkan(cancel)? {
             Some(_) => Device::Vulkan,
@@ -45,8 +74,7 @@ impl Runtime {
         })
     }
 
-    /// The name of the Vulkan device a run uses, if there is one.
-    pub(super) fn vulkan(&self, cancel: &Cancel) -> Result<Option<String>> {
+    pub(super) fn vulkan(&self, cancel: &Cancel) -> Result<Option<Card>> {
         let mut command = self.command();
         command.arg("--list-devices");
         let mut child = Process::spawn(command).map_err(|_| Error::Unavailable)?;
@@ -63,9 +91,7 @@ impl Runtime {
         let text = String::from_utf8_lossy(&bytes);
         let mut lines = text.lines().map(str::trim);
         if let Some(device) = lines.clone().find_map(|line| line.strip_prefix("Vulkan0:")) {
-            // The memory follows as `(16211 MiB, 15436 MiB free)`.
-            let name = device.rsplit_once(" (").map_or(device, |(name, _)| name);
-            Ok(Some(name.trim().into()))
+            Ok(Some(Card::read(device)))
         } else if lines.any(|line| line == "(none)") {
             Ok(None)
         } else {
@@ -106,6 +132,7 @@ impl Runtime {
                 "--ctx-size",
             ])
             .arg(context.to_string())
+            .args(self.flags)
             .arg("--model")
             .arg(model);
         match device {

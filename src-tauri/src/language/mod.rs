@@ -1,23 +1,27 @@
-//! One llama.cpp server per job attempt, or a service behind an API. The caller publishes only the value that
-//! `run` returns, so every partial result belongs inside the job.
+//! llama.cpp servers, or a service behind an API. [`Runtime::run`] holds one server per job
+//! attempt, whose caller publishes only the value it returns, so every partial result belongs
+//! inside the job. [`Runtime::load`] gives the translator one that outlives its requests.
 
 pub(crate) mod api;
-mod catalog;
+pub(crate) mod catalog;
 mod child;
+pub(crate) mod choice;
 pub(crate) mod commands;
 #[cfg(test)]
 mod harness;
 pub(crate) mod jobs;
+pub(crate) mod model_commands;
 pub(crate) mod models;
 mod pc;
 mod protocol;
-pub(crate) mod summary_model;
 #[cfg(test)]
 mod tests;
+pub(crate) mod translator;
 
 use fermata_core::archive::summary::Device;
 use fermata_core::diagnostics::{Event, LanguageRuntime, RuntimeOutcome};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 
 use fermata_core::import::Cancel;
@@ -30,6 +34,24 @@ use child::Server;
 const BUILD: &str = "b13368-7b923e60a";
 
 type Result<T> = std::result::Result<T, Error>;
+
+/// With less free video memory than this, a model starts on the CPU.
+const LEAST_FREE: u64 = 2 << 30;
+
+/// Held from reading the free video memory until the model that counts on it is loaded.
+static STARTING: Mutex<()> = Mutex::new(());
+
+/// Waits for another model to finish its start.
+fn turn(cancel: &Cancel) -> Result<MutexGuard<'static, ()>> {
+    loop {
+        check(cancel)?;
+        match STARTING.try_lock() {
+            Ok(turn) => return Ok(turn),
+            Err(TryLockError::Poisoned(turn)) => return Ok(turn.into_inner()),
+            Err(TryLockError::WouldBlock) => std::thread::park_timeout(child::POLL),
+        }
+    }
+}
 
 fn tag() -> String {
     BUILD.split_once('-').unwrap().0.into()
@@ -61,6 +83,7 @@ struct Limits {
 pub struct Runtime {
     program: PathBuf,
     limits: Limits,
+    flags: &'static [&'static str],
     #[cfg(test)]
     fake: Option<PathBuf>,
 }
@@ -76,9 +99,33 @@ impl Runtime {
                 start: Duration::from_secs(300),
                 request: Duration::from_secs(300),
             },
+            flags: &[],
             #[cfg(test)]
             fake: None,
         })
+    }
+
+    /// For many short requests to one server, as translation sends.
+    fn brief(mut self) -> Self {
+        self.limits.request = Duration::from_secs(30);
+        // The server's copy of past prompts grew to gigabytes and helps no other line.
+        self.flags = &["--cache-ram", "0"];
+        self
+    }
+
+    /// Starts a server and waits until the model is loaded. The caller reads the free video
+    /// memory first and holds its [`turn`] meanwhile.
+    fn load<'a>(
+        &self,
+        model: &Path,
+        context: u32,
+        cancel: &'a Cancel,
+        device: Device,
+    ) -> Result<Session<'a>> {
+        let server = self.start(model, context, cancel, device)?;
+        let mut session = Session { server, context };
+        session.verify()?;
+        Ok(session)
     }
 
     /// Pass a child of the app's quit token and hold the verified model until
@@ -101,16 +148,15 @@ impl Runtime {
         {
             return Err(Error::InvalidInput);
         }
-        let mut attempt = |device, fallback| {
+        let mut attempt = |device, fallback, turn: Option<MutexGuard<'_, ()>>| {
             check(cancel)?;
             let start = Instant::now();
             let mut loaded = None;
             let mut paused = Duration::ZERO;
             let mut generation = Duration::ZERO;
             let result = (|| {
-                let server = self.start(model, context, cancel, device)?;
-                let mut session = Session { server, context };
-                session.verify()?;
+                let mut session = self.load(model, context, cancel, device)?;
+                drop(turn);
                 let generating = Instant::now();
                 loaded = Some(generating);
                 let result = job(&mut session, &mut paused);
@@ -129,23 +175,27 @@ impl Runtime {
             }));
             result
         };
-        let fallback = match self.device(cancel) {
-            Ok(Device::Cpu) => None,
-            Ok(Device::Vulkan) => match attempt(Device::Vulkan, None) {
-                Err(error @ (Error::Backend | Error::Timeout)) => Some(error),
-                result => {
-                    return result.map(|value| Done {
-                        value,
-                        device: Device::Vulkan,
-                        fallback: None,
-                    });
+        let mut turn = Some(turn(cancel)?);
+        let fallback = match self.vulkan(cancel) {
+            Ok(Some(card)) if card.free >= LEAST_FREE => {
+                match attempt(Device::Vulkan, None, turn.take()) {
+                    Err(error @ (Error::Backend | Error::Timeout)) => Some(error),
+                    result => {
+                        return result.map(|value| Done {
+                            value,
+                            device: Device::Vulkan,
+                            fallback: None,
+                        });
+                    }
                 }
-            },
+            }
+            Ok(_) => None,
             // A driver can crash or hang even during enumeration.
             Err(error @ (Error::Backend | Error::Timeout)) => Some(error),
             Err(error) => return Err(error),
         };
-        attempt(Device::Cpu, fallback).map(|value| Done {
+        drop(turn);
+        attempt(Device::Cpu, fallback, None).map(|value| Done {
             value,
             device: Device::Cpu,
             fallback,
