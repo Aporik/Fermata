@@ -1,3 +1,4 @@
+import { Button } from "@ui-sdk/solid/button";
 import { For, Show } from "solid-js";
 import type { SummarySentence } from "../../desktop/bindings";
 import { IconButton } from "../../ui/components/button";
@@ -117,14 +118,15 @@ export function TalkLine(props: {
           <For each={segment()?.sentences ?? []} keyed={false}>
             {(sentence) => (
               <>
-                <button
-                  type="button"
+                {/* Chromium makes a native button an inline block, which cannot wrap mid-line. */}
+                <Button
+                  render={(button) => <span {...button} />}
                   class={styles.sentence}
                   data-unavailable={sentence().seek?.start == null ? "" : undefined}
                   onClick={() => props.onSentence(sentence())}
                 >
                   <Marked text={sentence().text} marks={mark(sentence().text)} />
-                </button>{" "}
+                </Button>{" "}
               </>
             )}
           </For>

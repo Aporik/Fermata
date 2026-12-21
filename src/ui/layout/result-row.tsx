@@ -1,5 +1,5 @@
 import type { JSX } from "@solidjs/web";
-import { For, Match, Show, Switch, type ComponentProps } from "solid-js";
+import { For, Show, type ComponentProps } from "solid-js";
 import { IconButton } from "../components/button";
 import { ContextMenu, Menu } from "../components/menu";
 import { Thumbnail } from "../components/thumbnail";
@@ -13,7 +13,6 @@ export function ResultRow(
     href?: string;
     /** Runs as the link is followed, before the route changes. */
     onFollow?: () => void;
-    onOpen?: () => void;
     /** Opens from a button and on a right click. */
     menu?: () => JSX.Element;
     dim?: boolean;
@@ -36,27 +35,20 @@ export function ResultRow(
           </div>
           <div class={styles.text}>
             <h2 class={styles.title}>
-              <Switch fallback={props.title}>
-                <Match when={props.href}>
-                  {(href) => (
-                    <a
-                      class={styles.target}
-                      href={href()}
-                      draggable="false"
-                      onClick={(event) => {
-                        if (followsHere(event)) props.onFollow?.();
-                      }}
-                    >
-                      {props.title}
-                    </a>
-                  )}
-                </Match>
-                <Match when={props.onOpen}>
-                  <button type="button" class={styles.target} onClick={() => props.onOpen?.()}>
+              <Show when={props.href} fallback={props.title}>
+                {(href) => (
+                  <a
+                    class={styles.target}
+                    href={href()}
+                    draggable="false"
+                    onClick={(event) => {
+                      if (followsHere(event)) props.onFollow?.();
+                    }}
+                  >
                     {props.title}
-                  </button>
-                </Match>
-              </Switch>
+                  </a>
+                )}
+              </Show>
             </h2>
             {props.children}
           </div>

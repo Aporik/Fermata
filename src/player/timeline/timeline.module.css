@@ -97,12 +97,10 @@
 
 /* Each sentence opens the rows it cites. */
 .sentence {
-  display: inline;
-  padding: 0;
   border-radius: var(--radius-xs);
-  font: inherit;
-  text-align: start;
   color: var(--fg);
+  cursor: pointer;
+  box-decoration-break: clone;
 
   &:hover {
     background: var(--hover);
