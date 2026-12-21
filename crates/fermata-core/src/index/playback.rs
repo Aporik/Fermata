@@ -3,10 +3,11 @@
 
 use std::collections::HashMap;
 
+use jiff::Timestamp;
 use rusqlite::{OptionalExtension, params};
 
 use super::{Result, Workspace};
-use crate::archive::order::Dates;
+use crate::archive::order::{self, Dates};
 use crate::archive::{Item, ItemId, VersionId};
 use crate::loudness::Loudness;
 
@@ -31,6 +32,11 @@ pub struct ItemFacts {
 }
 
 impl ItemFacts {
+    /// The earliest time that the item's date allows. Lists across channels sort by it.
+    pub(crate) fn at(&self, item: &Item) -> Option<Timestamp> {
+        order::earliest(&self.dates.of(item)?)
+    }
+
     /// The percentage watched of an item that the next play resumes, by its listed duration.
     pub fn watched(&self, item: &Item) -> Option<u8> {
         let length = f64::from(item.duration?);

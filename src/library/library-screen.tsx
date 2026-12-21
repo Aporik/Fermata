@@ -1,49 +1,47 @@
-import { ChannelAvatar } from "../channels/channel-avatar";
+import type { JSX } from "@solidjs/web";
 import { Tabs, TabsPanel } from "@ui-sdk/solid/tabs";
 import { toast } from "@ui-sdk/solid/toast";
-import { createMemo, Errored, For, Loading, Show, useContext } from "solid-js";
+import { createEffect, createMemo, Errored, For, Loading, Show, useContext } from "solid-js";
+import { ChannelAvatar } from "../channels/channel-avatar";
+import { channelHref } from "../channels/route";
 import type {
-  LibraryFilter,
+  ChannelId,
   LibraryItem,
   LibraryPlaylist,
   LibraryPost,
   LibraryResults,
   SongHit,
   SongResults,
+  SungLine,
   TextPart,
   TranscriptHit,
   TranscriptResults,
 } from "../desktop/bindings";
 import { lineEntries, listen } from "../listen/entries";
-import { TagMenu } from "../organize/tag-menu";
-import { builtInTags } from "../organize/tags";
 import { libraryPlay, searchContext } from "../player/playlist/entries";
 import { follow, playHref } from "../player/playlist/playlist";
+import { lineTime, watchHref } from "../songs/href";
+import { SongPageItems } from "../songs/menu-items";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
 import { PageTitle } from "../ui/components/heading";
-import { Icon } from "../ui/components/icon";
+import { Icon, type IconName } from "../ui/components/icon";
 import { LineTabs } from "../ui/components/line-tabs";
 import { MenuItem } from "../ui/components/menu";
-import { Segmented } from "../ui/components/segmented";
-import { lineTime, watchHref } from "../songs/href";
-import { SongPageItems } from "../songs/menu-items";
 import { formatClock } from "../ui/format";
+import { ListArea } from "../ui/layout/list-bar";
 import { Page, Panel } from "../ui/layout/panel";
 import { ResultRow, ResultRowsSkeleton } from "../ui/layout/result-row";
 import { PublishedDate, SavedMark } from "../videos/published-date";
 import { libraryVideo, Videos, videoStatus, watchedPart } from "../videos/video-actions";
 import { VideoMenuItems } from "../videos/video-menu";
-import { searchTabs, type Search } from "./search";
+import { searchTabs, type Search, type SearchTab } from "./search";
+import { SearchBar } from "./search-bar";
 import type { LibrarySource } from "./source";
+import { createKept } from "../ui/layout/kept-scroll";
 import styles from "./library-screen.module.css";
 
-const filters: { value: LibraryFilter; label: string }[] = [
-  { value: "all", label: "전체" },
-  { value: "saved", label: "보존됨" },
-  { value: "metadataOnly", label: "메타데이터만" },
-];
 function formatDay(iso: string) {
   const date = new Date(iso);
   return `${date.getFullYear()}. ${date.getMonth() + 1}. ${date.getDate()}.`;
@@ -54,20 +52,45 @@ function pollShare(percentage: string | null) {
   return /^\d+(?:\.\d+)?%$/.test(percentage.trim()) ? percentage.trim() : "0%";
 }
 
+/** How many results a list shows at first, and how many more it asks for at its end. */
+const PAGE = 200;
+
+/** How many results of `list` to show: the first page for another list, and as before on Back. */
+function createLimit(name: string, list: () => string) {
+  const [kept, setKept] = createKept(name, { list: "", limit: PAGE });
+  const limit = createMemo(() => (kept().list === list() ? kept().limit : PAGE));
+  return [limit, (limit: number) => setKept({ list: list(), limit })] as const;
+}
+
 export function LibraryScreen(props: {
   source: LibrarySource;
+  /** Every channel of the Archive. */
+  channels: { id: ChannelId; name: string }[];
   search: Search;
   onChange: (change: Partial<Search>) => void;
 }) {
+  // One memo each, so another tab searches nothing again.
   const text = createMemo(() => props.search.query);
+  const channel = createMemo(() => props.search.channel ?? null);
+  const sort = createMemo(() => props.search.sort);
+  const kind = createMemo(() => props.search.kind ?? null);
   const filter = createMemo(() => props.search.filter);
-  const tag = createMemo(() => props.search.tag);
+  const tag = createMemo(() => props.search.tag ?? null);
+
+  const listed = () => JSON.stringify([text(), channel(), sort()]);
+  const [limit, setLimit] = createLimit("results shown", () =>
+    JSON.stringify([listed(), kind(), filter(), tag()]),
+  );
+  const [songLimit, setSongLimit] = createLimit("songs shown", listed);
+  const [transcriptLimit, setTranscriptLimit] = createLimit("transcripts shown", listed);
+  const scope = (limit: number) => ({ text: text(), channel: channel(), sort: sort(), limit });
+
   const results = createMemo(() =>
-    props.source.search({ text: text(), filter: filter(), tag: tag() ?? null }),
+    props.source.search({ scope: scope(limit()), filter: filter(), kind: kind(), tag: tag() }),
   );
   const tags = createMemo(() => props.source.tags());
-  const songs = createMemo(() => props.source.songs(text()));
-  const transcripts = createMemo(() => props.source.transcripts(text()));
+  const songs = createMemo(() => props.source.songs(scope(songLimit())));
+  const transcripts = createMemo(() => props.source.transcripts(scope(transcriptLimit())));
   return (
     <Panel>
       <Page>
@@ -96,8 +119,12 @@ export function LibraryScreen(props: {
               transcripts={transcripts()}
               search={props.search}
               onChange={props.onChange}
+              channels={props.channels}
               tags={tags()}
               thumbnailUrl={(item) => props.source.thumbnailUrl(item)}
+              onMore={(shown) => setLimit(shown + PAGE)}
+              onMoreSongs={(shown) => setSongLimit(shown + PAGE)}
+              onMoreTranscripts={(shown) => setTranscriptLimit(shown + PAGE)}
             />
           </Loading>
         </Errored>
@@ -112,164 +139,352 @@ function SearchResults(props: {
   transcripts: TranscriptResults;
   search: Search;
   onChange: (change: Partial<Search>) => void;
+  channels: { id: ChannelId; name: string }[];
   /** The person's own, on any item. */
   tags: string[];
   thumbnailUrl: (item: LibraryItem) => string | undefined;
+  /** Each asks for more than the `shown` ones. */
+  onMore: (shown: number) => void;
+  onMoreSongs: (shown: number) => void;
+  onMoreTranscripts: (shown: number) => void;
 }) {
   const query = () => props.search.query;
   const searched = () => query() !== "";
-  const itemTotal = () => props.results.counts[props.search.filter];
+  const counts = (): Record<SearchTab, number> => ({
+    items: props.results.counts[props.search.filter],
+    posts: props.results.postCount,
+    playlists: props.results.playlistCount,
+    songs: props.songs.count,
+    transcripts: props.transcripts.count,
+  });
+  const tab = () => props.search.tab ?? searchTabs.find((tab) => counts()[tab] > 0) ?? "items";
+  const narrowed = () => {
+    const { channel, kind, filter, tag } = props.search;
+    if (channel !== undefined && tab() !== "playlists") return true;
+    return tab() === "items" && (kind !== undefined || filter !== "all" || tag !== undefined);
+  };
+  /** Narrowing keeps the tab it was done on, even without results. */
+  const narrow = (change: Partial<Search>) => props.onChange({ tab: tab(), ...change });
+  const nothing = (kind: SearchTab) => (
+    <Nothing
+      tab={kind}
+      searched={searched()}
+      onClear={
+        narrowed()
+          ? () => narrow({ channel: undefined, kind: undefined, filter: "all", tag: undefined })
+          : undefined
+      }
+    />
+  );
+  /** A tab has a bar once it can hold results. */
+  const hasBar = createMemo(() => searched() || narrowed() || counts()[tab()] > 0);
+  /** What every bar takes. The bar outlives new results, which would otherwise close its menus. */
+  const bar = (ref: (element: HTMLDivElement) => void, keepBar: KeepBar) => ({
+    ref,
+    onChange: (change: Partial<Search>) => keepBar(() => narrow(change)),
+  });
+  const context = () => searchContext(query(), props.results.items, props.thumbnailUrl);
+  const play = (index?: number) =>
+    listen(lineEntries(props.songs.lines, props.thumbnailUrl), index);
+  let head: HTMLDivElement | undefined;
+  // Other words start from the top.
+  createEffect(query, (_, before) => {
+    if (before !== undefined) head?.closest("main")?.scrollTo(0, 0);
+  });
   return (
     <Tabs
-      value={props.search.tab}
+      value={tab()}
       onValueChange={(next) => {
         const found = searchTabs.find((value) => value === next);
         if (found) props.onChange({ tab: found });
       }}
     >
-      <div class={styles.tabs}>
+      <div class={styles.tabs} ref={(element) => (head = element)}>
         <LineTabs
           label="결과 종류"
-          tabs={[
-            { value: "items", label: "영상", count: itemTotal() },
-            { value: "posts", label: "게시글", count: props.results.postCount },
-            { value: "playlists", label: "재생목록", count: props.results.playlistCount },
-            { value: "songs", label: "노래", count: props.songs.count },
-            { value: "transcripts", label: "스크립트", count: props.transcripts.count },
-          ]}
+          tabs={searchTabs.map((value) => ({
+            value,
+            label: tabLabels[value],
+            count: counts()[value],
+          }))}
         />
       </div>
       <TabsPanel value="items">
-        <div class={styles.filters}>
-          <Segmented
-            label="보존 상태"
-            value={props.search.filter}
-            options={filters}
-            onChange={(filter) => props.onChange({ filter })}
-          />
-          <TagMenu
-            tags={[...builtInTags, ...props.tags]}
-            tag={props.search.tag}
-            onChange={(tag) => props.onChange({ tag })}
-          />
-        </div>
-        <ItemResults
-          results={props.results}
-          filter={props.search.filter}
-          tag={props.search.tag}
-          query={query()}
-          searched={searched()}
-          onShowAll={() => props.onChange({ filter: "all", tag: undefined })}
-          thumbnailUrl={props.thumbnailUrl}
-        />
+        <Results
+          bar={(ref, keepBar) => (
+            <Show when={hasBar()}>
+              <SearchBar
+                {...bar(ref, keepBar)}
+                search={props.search}
+                channels={props.channels}
+                found={props.results.itemChannels}
+                tags={props.tags}
+              />
+            </Show>
+          )}
+          shown={props.results.items.length}
+          total={counts().items}
+          onMore={props.onMore}
+          nothing={nothing("items")}
+        >
+          <ul class={styles.rows}>
+            <For each={props.results.items} keyed={(item) => item.id}>
+              {(item, index) => (
+                <ItemRow
+                  item={item()}
+                  line={props.results.lines[item().id]}
+                  query={query()}
+                  onWatch={() => follow(context, index())}
+                  thumbnailUrl={props.thumbnailUrl}
+                />
+              )}
+            </For>
+          </ul>
+        </Results>
       </TabsPanel>
       <TabsPanel value="posts">
-        <PostResults
-          posts={props.results.posts}
-          total={props.results.postCount}
-          query={query()}
-          searched={searched()}
-        />
+        <Results
+          bar={(ref, keepBar) => (
+            <Show when={hasBar()}>
+              <SearchBar
+                {...bar(ref, keepBar)}
+                search={props.search}
+                channels={props.channels}
+                found={props.results.postChannels}
+              />
+            </Show>
+          )}
+          shown={props.results.posts.length}
+          total={counts().posts}
+          onMore={props.onMore}
+          nothing={nothing("posts")}
+        >
+          <ul class={styles.posts}>
+            <For each={props.results.posts} keyed={(post) => post.id}>
+              {(post) => <PostRow post={post()} query={query()} />}
+            </For>
+          </ul>
+        </Results>
       </TabsPanel>
       <TabsPanel value="playlists">
-        <PlaylistResults
-          playlists={props.results.playlists}
-          total={props.results.playlistCount}
-          query={query()}
-          searched={searched()}
-        />
+        <Results
+          shown={props.results.playlists.length}
+          total={counts().playlists}
+          onMore={props.onMore}
+          nothing={nothing("playlists")}
+        >
+          <ul class={styles.rows}>
+            <For each={props.results.playlists} keyed={(playlist) => playlist.id}>
+              {(playlist) => (
+                <PlaylistRow
+                  playlist={playlist()}
+                  query={query()}
+                  thumbnailUrl={props.thumbnailUrl}
+                />
+              )}
+            </For>
+          </ul>
+        </Results>
       </TabsPanel>
       <TabsPanel value="songs">
-        <SongResultList
-          songs={props.songs}
-          query={query()}
-          searched={searched()}
-          thumbnailUrl={props.thumbnailUrl}
-        />
+        <Results
+          bar={(ref, keepBar) => (
+            <Show when={searched()}>
+              <SearchBar
+                {...bar(ref, keepBar)}
+                search={props.search}
+                channels={props.channels}
+                found={props.songs.channels}
+                dated
+                end={
+                  <Show when={props.songs.lines.length > 0}>
+                    <Button variant="float" size="lg" icon="play" onClick={() => play()}>
+                      모두 재생
+                    </Button>
+                  </Show>
+                }
+              />
+            </Show>
+          )}
+          shown={props.songs.lines.length}
+          total={counts().songs}
+          onMore={props.onMoreSongs}
+          nothing={nothing("songs")}
+        >
+          <ul class={styles.rows}>
+            <For each={props.songs.lines} keyed={false}>
+              {(hit, index) => (
+                <SongRow
+                  hit={hit()}
+                  query={query()}
+                  thumbnailUrl={props.thumbnailUrl}
+                  onListen={() => play(index)}
+                />
+              )}
+            </For>
+          </ul>
+        </Results>
       </TabsPanel>
       <TabsPanel value="transcripts">
-        <TranscriptResultList
-          transcripts={props.transcripts}
-          searched={searched()}
-          thumbnailUrl={props.thumbnailUrl}
-        />
+        <Results
+          bar={(ref, keepBar) => (
+            <Show when={searched()}>
+              <SearchBar
+                {...bar(ref, keepBar)}
+                search={props.search}
+                channels={props.channels}
+                found={props.transcripts.channels}
+                dated
+              />
+            </Show>
+          )}
+          shown={props.transcripts.hits.length}
+          total={counts().transcripts}
+          onMore={props.onMoreTranscripts}
+          nothing={nothing("transcripts")}
+        >
+          <ul class={styles.rows}>
+            <For each={props.transcripts.hits} keyed={false}>
+              {(hit) => <TranscriptRow hit={hit()} thumbnailUrl={props.thumbnailUrl} />}
+            </For>
+          </ul>
+        </Results>
       </TabsPanel>
     </Tabs>
   );
 }
 
-function ItemResults(props: {
-  results: LibraryResults;
-  filter: LibraryFilter;
-  tag: string | undefined;
-  query: string;
-  searched: boolean;
-  onShowAll: () => void;
-  thumbnailUrl: (item: LibraryItem) => string | undefined;
+type KeepBar = (change: () => void) => void;
+
+/** One tab's bar and list, which loads on as its end comes near. */
+function Results(props: {
+  bar?: (ref: (element: HTMLDivElement) => void, keepBar: KeepBar) => JSX.Element;
+  shown: number;
+  total: number;
+  onMore: (shown: number) => void;
+  nothing: JSX.Element;
+  children: JSX.Element;
 }) {
-  const total = () => props.results.counts[props.filter];
-  const tagged = () => props.tag !== undefined;
-  const empty = () => !props.searched && !tagged() && props.results.counts.all === 0;
-  const context = () => searchContext(props.query, props.results.items, props.thumbnailUrl);
+  let keepBar: KeepBar = (change) => change();
+  return (
+    <ListArea ref={(keep) => (keepBar = keep)}>
+      {(ref) => (
+        <>
+          {props.bar?.(ref, (change) => keepBar(change))}
+          <Show when={props.shown > 0} fallback={props.nothing}>
+            {props.children}
+          </Show>
+          <Show when={props.shown < props.total}>
+            <ListEnd shown={props.shown} onNear={() => props.onMore(props.shown)} />
+          </Show>
+        </>
+      )}
+    </ListArea>
+  );
+}
+
+/** Tells when the end of a list of `shown` rows comes near the view, again after each growth. */
+function ListEnd(props: { shown: number; onNear: () => void }) {
+  let end: HTMLDivElement | undefined;
+  createEffect(
+    () => props.shown,
+    () => {
+      if (!end) return;
+      const observer = new IntersectionObserver(
+        (entries) => {
+          // Several moves can arrive at once, the latest last.
+          if (entries.at(-1)?.isIntersecting) props.onNear();
+        },
+        { root: end.closest("main"), rootMargin: "1200px" },
+      );
+      observer.observe(end);
+      return () => observer.disconnect();
+    },
+  );
+  return <div ref={(element) => (end = element)} />;
+}
+
+const tabLabels: Record<SearchTab, string> = {
+  items: "영상",
+  posts: "게시글",
+  playlists: "재생목록",
+  songs: "노래",
+  transcripts: "스크립트",
+};
+
+/** What each tab shows before anything is searched or saved. */
+const unsearched: Record<SearchTab, { icon: IconName; title: string; body: string }> = {
+  items: {
+    icon: "search",
+    title: "아직 찾을 항목이 없어요",
+    body: "채널을 등록하거나 파일을 가져오면 여기서 찾을 수 있어요.",
+  },
+  posts: {
+    icon: "comment",
+    title: "보존된 게시글이 없어요",
+    body: "채널 다운로드 조건에서 게시글을 수집하면 여기서 찾을 수 있어요.",
+  },
+  playlists: {
+    icon: "playlist",
+    title: "팔로우한 재생목록이 없어요",
+    body: "채널 다운로드 조건에서 재생목록을 고르면 여기서 찾을 수 있어요.",
+  },
+  songs: {
+    icon: "music",
+    title: "부른 노래를 찾아요",
+    body: "세트리스트의 곡명이나 아티스트로 찾을 수 있어요.",
+  },
+  transcripts: {
+    icon: "captions",
+    title: "말한 내용을 찾아요",
+    body: "스크립트와 자막에서 찾을 수 있어요.",
+  },
+};
+
+function Nothing(props: { tab: SearchTab; searched: boolean; onClear?: () => void }) {
   return (
     <Show
-      when={props.results.items.length > 0}
+      when={props.searched || props.onClear}
       fallback={
-        <Show
-          when={!empty()}
-          fallback={
-            <Empty icon="search" title="아직 찾을 항목이 없어요">
-              채널을 등록하거나 파일을 가져오면 여기서 찾을 수 있어요.
-            </Empty>
-          }
-        >
-          <Empty
-            icon="search"
-            title="찾은 결과가 없어요"
-            action={
-              <Show when={tagged() || (props.filter !== "all" && props.results.counts.all > 0)}>
-                <Button onClick={() => props.onShowAll()}>전체 보기</Button>
-              </Show>
-            }
-          >
-            {props.searched ? "다른 말로 찾거나 글자를 줄여 보세요." : "다른 조건을 골라 보세요."}
-          </Empty>
-        </Show>
+        <Empty icon={unsearched[props.tab].icon} title={unsearched[props.tab].title}>
+          {unsearched[props.tab].body}
+        </Empty>
       }
     >
-      <p class={styles.summary}>
-        항목 {total()}개
-        <Show when={total() > props.results.items.length}>
-          {" "}
-          · 앞의 {props.results.items.length}개만 보여요. 검색어를 더 입력해 보세요.
-        </Show>
-      </p>
-      <ul class={styles.rows}>
-        <For each={props.results.items} keyed={(item) => item.id}>
-          {(item, index) => (
-            <ItemRow
-              item={item()}
-              query={props.query}
-              onWatch={() => follow(context, index())}
-              thumbnailUrl={props.thumbnailUrl}
-            />
-          )}
-        </For>
-      </ul>
+      <Empty
+        icon="search"
+        title="찾은 결과가 없어요"
+        action={
+          <Show when={props.onClear}>
+            {(clear) => <Button onClick={() => clear()()}>필터 지우기</Button>}
+          </Show>
+        }
+      >
+        {props.searched ? "다른 말로 찾거나 글자를 줄여 보세요." : "다른 조건을 골라 보세요."}
+      </Empty>
     </Show>
   );
 }
 
 function ItemRow(props: {
   item: LibraryItem;
+  /** The song line it was found by, when nothing else matched. */
+  line: SungLine | undefined;
   query: string;
   /** Runs before the row opens Watch. */
   onWatch: () => void;
   thumbnailUrl: (item: LibraryItem) => string | undefined;
 }) {
+  const play = () => libraryPlay(props.item);
+  /** The song's time, where the video that the row opens has one. */
+  const at = () => {
+    const [line, found] = [props.line, play()];
+    return line && (line.play === "online") === found?.online ? lineTime(line) : null;
+  };
   const href = () => {
-    const found = libraryPlay(props.item);
-    return found ? playHref(found) : undefined;
+    const found = play();
+    if (!found) return undefined;
+    return at() === null ? playHref(found) : watchHref(props.item, props.line);
   };
   const videos = useContext(Videos);
   return (
@@ -296,48 +511,20 @@ function ItemRow(props: {
         <PublishedDate published={props.item.published} />{" "}
         <SavedMark saved={props.item.media === "saved"} />
       </p>
+      <Show when={props.line}>
+        {(line) => (
+          <p class={styles.matched}>
+            <Icon name="music" size={14} />
+            <Show when={at() !== null}>
+              <span class={styles.time}>{formatClock(at() ?? 0)}</span>
+            </Show>
+            <span>
+              <Marked text={songText(line())} needle={props.query} />
+            </span>
+          </p>
+        )}
+      </Show>
     </ResultRow>
-  );
-}
-
-function PostResults(props: {
-  posts: LibraryPost[];
-  total: number;
-  query: string;
-  searched: boolean;
-}) {
-  const empty = () => !props.searched && props.total === 0;
-  return (
-    <Show
-      when={props.posts.length > 0}
-      fallback={
-        <Show
-          when={!empty()}
-          fallback={
-            <Empty icon="comment" title="보존된 게시글이 없어요">
-              채널 다운로드 조건에서 게시글을 수집하면 여기서 찾을 수 있어요.
-            </Empty>
-          }
-        >
-          <Empty icon="search" title="찾은 게시글이 없어요">
-            다른 말로 찾거나 글자를 줄여 보세요.
-          </Empty>
-        </Show>
-      }
-    >
-      <p class={styles.summary}>
-        게시글 {props.total}개
-        <Show when={props.total > props.posts.length}>
-          {" "}
-          · 앞의 {props.posts.length}개만 보여요. 검색어를 더 입력해 보세요.
-        </Show>
-      </p>
-      <ul class={styles.posts}>
-        <For each={props.posts} keyed={(post) => post.id}>
-          {(post) => <PostRow post={post()} query={props.query} />}
-        </For>
-      </ul>
-    </Show>
   );
 }
 
@@ -351,7 +538,7 @@ function PostRow(props: { post: LibraryPost; query: string }) {
       <ChannelAvatar channel={props.post.channel} name={props.post.channelName} size="md" />
       <div class={styles.postBody}>
         <p class={styles.postHead}>
-          <a class={styles.postAuthor} href={`#channel/${props.post.channel}`}>
+          <a class={styles.postAuthor} href={channelHref(props.post.channel, "posts")}>
             <Marked text={props.post.channelName} needle={props.query} />
           </a>
           <Show when={props.post.audience === "members"}>
@@ -467,48 +654,15 @@ function PostRow(props: { post: LibraryPost; query: string }) {
   );
 }
 
-function PlaylistResults(props: {
-  playlists: LibraryPlaylist[];
-  total: number;
+function PlaylistRow(props: {
+  playlist: LibraryPlaylist;
   query: string;
-  searched: boolean;
+  thumbnailUrl: (item: LibraryItem) => string | undefined;
 }) {
-  const empty = () => !props.searched && props.total === 0;
-  return (
-    <Show
-      when={props.playlists.length > 0}
-      fallback={
-        <Show
-          when={!empty()}
-          fallback={
-            <Empty icon="playlist" title="팔로우한 재생목록이 없어요">
-              채널 다운로드 조건에서 재생목록을 고르면 여기서 찾을 수 있어요.
-            </Empty>
-          }
-        >
-          <Empty icon="search" title="찾은 재생목록이 없어요">
-            다른 말로 찾거나 글자를 줄여 보세요.
-          </Empty>
-        </Show>
-      }
-    >
-      <p class={styles.summary}>
-        재생목록 {props.total}개
-        <Show when={props.total > props.playlists.length}>
-          {" "}
-          · 앞의 {props.playlists.length}개만 보여요. 검색어를 더 입력해 보세요.
-        </Show>
-      </p>
-      <ul class={styles.rows}>
-        <For each={props.playlists} keyed={(playlist) => playlist.id}>
-          {(playlist) => <PlaylistRow playlist={playlist()} query={props.query} />}
-        </For>
-      </ul>
-    </Show>
-  );
-}
-
-function PlaylistRow(props: { playlist: LibraryPlaylist; query: string }) {
+  const image = () => {
+    const cover = props.playlist.coverItem;
+    return cover ? props.thumbnailUrl(cover) : undefined;
+  };
   const facts = () => {
     const parts = [`영상 ${props.playlist.entryCount}개`];
     if (props.playlist.unavailableCount > 0)
@@ -521,6 +675,7 @@ function PlaylistRow(props: { playlist: LibraryPlaylist; query: string }) {
     <ResultRow
       title={<Marked text={props.playlist.name} needle={props.query} />}
       href={`#playlist/${props.playlist.id}`}
+      image={image()}
       badge={
         <>
           <Icon name="playlist" size={13} />
@@ -553,64 +708,8 @@ function PlaylistRow(props: { playlist: LibraryPlaylist; query: string }) {
   );
 }
 
-function SongResultList(props: {
-  songs: SongResults;
-  query: string;
-  searched: boolean;
-  thumbnailUrl: (item: LibraryItem) => string | undefined;
-}) {
-  return (
-    <Show
-      when={props.songs.lines.length > 0}
-      fallback={
-        <Show
-          when={props.searched}
-          fallback={
-            <Empty icon="music" title="부른 노래를 찾아요">
-              세트리스트의 곡명이나 아티스트로 찾을 수 있어요.
-            </Empty>
-          }
-        >
-          <Empty icon="search" title="찾은 노래가 없어요">
-            다른 말로 찾거나 글자를 줄여 보세요.
-          </Empty>
-        </Show>
-      }
-    >
-      <div class={styles.songsHeader}>
-        <p class={styles.summary}>
-          노래 {props.songs.count}개
-          <Show when={props.songs.count > props.songs.lines.length}>
-            {" "}
-            · 앞의 {props.songs.lines.length}개만 보여요. 검색어를 더 입력해 보세요.
-          </Show>
-        </p>
-        <Button
-          size="sm"
-          icon="play"
-          onClick={() => listen(lineEntries(props.songs.lines, props.thumbnailUrl))}
-        >
-          모두 재생
-        </Button>
-      </div>
-      <ul class={styles.rows}>
-        <For each={props.songs.lines}>
-          {(hit, index) => (
-            <SongRow
-              hit={hit}
-              query={props.query}
-              thumbnailUrl={props.thumbnailUrl}
-              onListen={() => listen(lineEntries(props.songs.lines, props.thumbnailUrl), index())}
-            />
-          )}
-        </For>
-      </ul>
-    </Show>
-  );
-}
-
 /** `title - artist` of each song, joined by `separator`. */
-function songText(hit: SongHit, separator = " / ") {
+function songText(hit: Pick<SungLine, "songs">, separator = " / ") {
   return hit.songs
     .map((song) => (song.artist ? `${song.title} - ${song.artist}` : song.title))
     .join(separator);
@@ -651,45 +750,6 @@ function SongRow(props: {
     >
       <LineSource item={item()} />
     </ResultRow>
-  );
-}
-
-function TranscriptResultList(props: {
-  transcripts: TranscriptResults;
-  searched: boolean;
-  thumbnailUrl: (item: LibraryItem) => string | undefined;
-}) {
-  return (
-    <Show
-      when={props.transcripts.hits.length > 0}
-      fallback={
-        <Show
-          when={props.searched}
-          fallback={
-            <Empty icon="captions" title="말한 내용을 찾아요">
-              스크립트와 자막에서 찾을 수 있어요.
-            </Empty>
-          }
-        >
-          <Empty icon="search" title="찾은 스크립트가 없어요">
-            다른 말로 찾거나 글자를 줄여 보세요.
-          </Empty>
-        </Show>
-      }
-    >
-      <p class={styles.summary}>
-        스크립트 {props.transcripts.count}개
-        <Show when={props.transcripts.count > props.transcripts.hits.length}>
-          {" "}
-          · 앞의 {props.transcripts.hits.length}개만 보여요. 검색어를 더 입력해 보세요.
-        </Show>
-      </p>
-      <ul class={styles.rows}>
-        <For each={props.transcripts.hits}>
-          {(hit) => <TranscriptRow hit={hit} thumbnailUrl={props.thumbnailUrl} />}
-        </For>
-      </ul>
-    </Show>
   );
 }
 

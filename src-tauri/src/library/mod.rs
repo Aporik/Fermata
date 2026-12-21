@@ -1,14 +1,17 @@
 //! Finding items across every channel, and showing their folders.
 
+use std::sync::Arc;
+
 use fermata_core::archive::{ItemId, PlaylistId, SourceId};
 use fermata_core::index::{self, Workspace};
 use fermata_core::library::{
-    self, LibraryItem, LibraryPlaylist, LibraryQuery, LibraryResults, PlaylistDetail,
+    self, LibraryItem, LibraryPlaylist, LibraryQuery, LibraryResults, PlaylistDetail, SearchScope,
     TranscriptResults,
 };
 use tauri::State;
 
 use crate::media::{Opened, blocking, lock};
+use crate::music::setlists::{SongDb, refreshed};
 
 /// Searches the Workspace.
 #[tauri::command]
@@ -16,19 +19,25 @@ use crate::media::{Opened, blocking, lock};
 pub async fn search_library(
     query: LibraryQuery,
     opened: State<'_, Opened>,
+    db: State<'_, Arc<SongDb>>,
 ) -> Result<LibraryResults, String> {
-    read(opened, move |workspace| library::search(workspace, &query)).await
+    let db = Arc::clone(&db);
+    blocking(opened, move |library| {
+        let workspace = refreshed(&library, &db)?;
+        library::search(&workspace, &query).map_err(|error| error.to_string())
+    })
+    .await
 }
 
-/// Segments of each item's shown transcript that hold every word of `text`.
+/// Segments of each item's shown transcript that hold every word of the text.
 #[tauri::command]
 #[specta::specta]
 pub async fn search_transcripts(
-    text: String,
+    scope: SearchScope,
     opened: State<'_, Opened>,
 ) -> Result<TranscriptResults, String> {
     read(opened, move |workspace| {
-        library::search_transcripts(workspace, &text)
+        library::search_transcripts(workspace, &scope)
     })
     .await
 }

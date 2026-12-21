@@ -178,11 +178,7 @@ export function VideoList(props: {
   );
 }
 
-export function TagMenu(props: {
-  all: string[];
-  chosen: string[];
-  onChange: (chosen: string[]) => void;
-}) {
+function TagMenu(props: { all: string[]; chosen: string[]; onChange: (chosen: string[]) => void }) {
   return (
     <Menu
       trigger={(trigger) => (

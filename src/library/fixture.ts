@@ -1,4 +1,5 @@
 import type {
+  ChannelId,
   LibraryItem,
   LibraryPlaylist,
   LibraryPost,
@@ -6,9 +7,11 @@ import type {
   MediaState,
   PlaylistDetail,
   Published,
+  SearchScope,
   Song,
   SongHit,
   SourceId,
+  SungLine,
   TextPart,
   TranscriptHit,
 } from "../desktop/bindings";
@@ -335,6 +338,44 @@ function marked(text: string, words: string[]): TextPart[] {
   return parts;
 }
 
+/** The made-up performances on `all` whose songs hold every word. */
+function sungLines(all: LibraryItem[], words: string[]): SongHit[] {
+  if (words.length === 0) return [];
+  return sung.flatMap(([index, start, songs], line) => {
+    const item = all[index];
+    const hay = fold(songs.map((song) => `${song.title} ${song.artist ?? ""}`).join(" "));
+    if (!item || !words.every((word) => hay.includes(word))) return [];
+    return [
+      {
+        item,
+        key: { kind: "line" as const, snapshot: "preview", line },
+        ...placed(item, start),
+        songs,
+      },
+    ];
+  });
+}
+
+/** `found` as `scope` narrows, sorts and limits it, each entry's channel and date from `of`. */
+function scoped<T>(
+  found: T[],
+  scope: SearchScope,
+  of: (entry: T) => { channel: ChannelId; published: Published | null },
+) {
+  const channels = [...new Set(found.map((entry) => of(entry).channel))];
+  const date = (entry: T) => {
+    const published = of(entry).published;
+    if (!published) return "";
+    return "at" in published ? published.at : "on" in published ? published.on : published.observed;
+  };
+  const kept = found.filter(
+    (entry) => scope.channel === null || of(entry).channel === scope.channel,
+  );
+  if (scope.sort === "newest") kept.sort((a, b) => date(b).localeCompare(date(a)));
+  if (scope.sort === "oldest") kept.sort((a, b) => date(a).localeCompare(date(b)));
+  return { shown: structuredClone(kept.slice(0, scope.limit)), count: kept.length, channels };
+}
+
 function source(
   all: LibraryItem[],
   allPosts: LibraryPost[],
@@ -347,18 +388,32 @@ function source(
         .filter((_, index) => index === 1 || index === 3)
         .map((item) => ({ ...item, media: "metadataOnly" })),
     byVideo: async (video) => all.find((item) => item.source?.id === video) ?? null,
-    search: async ({ text, filter, tag }): Promise<LibraryResults> => {
-      const trimmed = text.trim();
+    search: async ({ scope, filter, kind, tag }): Promise<LibraryResults> => {
+      const trimmed = scope.text.trim();
       const words = [...new Set(fold(trimmed).split(/\s+/).filter(Boolean))].slice(0, 8);
-      const found = all.filter(
-        (item) =>
-          (tag === null || tagged[tag]?.includes(Number(item.id))) &&
-          ((trimmed !== "" && item.source?.id === trimmed) ||
-            words.every((word) => fold(`${item.title} ${item.channelName}`).includes(word))),
+      const lines: Record<string, SungLine> = {};
+      const matched = all.filter((item) => {
+        if (tag !== null && !tagged[tag]?.includes(Number(item.id))) return false;
+        if (kind !== null && kind !== (item.broadcast ? "live" : "videos")) return false;
+        if (trimmed !== "" && item.source?.id === trimmed) return true;
+        if (words.every((word) => fold(`${item.title} ${item.channelName}`).includes(word)))
+          return true;
+        const hit = sungLines(all, words).find((line) => line.item.id === item.id);
+        if (hit) lines[item.id] = hit;
+        return hit !== undefined;
+      });
+      const found = matched.filter(
+        (item) => scope.channel === null || item.channel === scope.channel,
       );
       const saved = found.filter((item) => item.media !== "metadataOnly");
       const metadataOnly = found.filter((item) => item.media === "metadataOnly");
-      const shown = { all: found, saved, metadataOnly }[filter];
+      const shown = scoped(
+        matched.filter(
+          (item) => filter === "all" || (filter === "saved") === (item.media !== "metadataOnly"),
+        ),
+        scope,
+        (item) => item,
+      );
       const foundPosts = allPosts.filter((post) => {
         if (trimmed !== "" && post.source.id === trimmed) return true;
         const hay = fold(
@@ -373,6 +428,7 @@ function source(
         );
         return words.every((word) => hay.includes(word));
       });
+      const shownPosts = scoped(foundPosts, scope, (post) => post);
       const foundPlaylists: LibraryPlaylist[] = [];
       for (const detail of allPlaylists) {
         const header = fold(`${detail.playlist.name} ${detail.playlist.publisherName ?? ""}`);
@@ -398,34 +454,25 @@ function source(
         }
       }
       return {
-        items: structuredClone(shown),
+        items: shown.shown,
+        lines,
+        itemChannels: shown.channels,
         counts: { all: found.length, saved: saved.length, metadataOnly: metadataOnly.length },
-        posts: structuredClone(foundPosts),
-        postCount: foundPosts.length,
+        posts: shownPosts.shown,
+        postCount: shownPosts.count,
+        postChannels: shownPosts.channels,
         playlists: structuredClone(foundPlaylists),
         playlistCount: foundPlaylists.length,
       };
     },
-    songs: async (text) => {
-      const words = [...new Set(fold(text.trim()).split(/\s+/).filter(Boolean))];
-      if (words.length === 0) return { lines: [], count: 0 };
-      const lines: SongHit[] = [];
-      for (const [index, start, songs] of sung) {
-        const item = all[index];
-        const hay = fold(songs.map((song) => `${song.title} ${song.artist ?? ""}`).join(" "));
-        if (item && words.every((word) => hay.includes(word)))
-          lines.push({
-            item: structuredClone(item),
-            key: { kind: "line", snapshot: "preview", line: lines.length },
-            ...placed(item, start),
-            songs: structuredClone(songs),
-          });
-      }
-      return { lines, count: lines.length };
+    songs: async (scope) => {
+      const words = [...new Set(fold(scope.text.trim()).split(/\s+/).filter(Boolean))];
+      const found = scoped(sungLines(all, words), scope, (line) => line.item);
+      return { lines: found.shown, count: found.count, channels: found.channels };
     },
-    transcripts: async (text) => {
-      const words = [...new Set(fold(text.trim()).split(/\s+/).filter(Boolean))].slice(0, 8);
-      if (words.length === 0) return { hits: [], count: 0 };
+    transcripts: async (scope) => {
+      const words = [...new Set(fold(scope.text.trim()).split(/\s+/).filter(Boolean))].slice(0, 8);
+      if (words.length === 0) return { hits: [], count: 0, channels: [] };
       const hits: TranscriptHit[] = [];
       for (const [index, start, line, from, joined] of spoken) {
         const item = all[index];
@@ -438,7 +485,8 @@ function source(
             joined,
           });
       }
-      return { hits, count: hits.length };
+      const found = scoped(hits, scope, (hit) => hit.item);
+      return { hits: found.shown, count: found.count, channels: found.channels };
     },
     playlists: async () => structuredClone(allPlaylists.map((detail) => detail.playlist)),
     playlist: async (id) =>
@@ -465,6 +513,16 @@ function source(
 
 export const libraryFixtures: Record<string, () => LibrarySource> = {
   library: () => source(items, posts, playlistDetails),
+  // Longer than a page of results.
+  "library-long": () =>
+    source(
+      Array.from({ length: 650 }, (_, index) => ({
+        ...items[index % items.length],
+        id: String(index),
+      })),
+      posts,
+      playlistDetails,
+    ),
   "library-empty": () => source([], [], []),
   "library-loading": () => ({
     ...source(items, posts, playlistDetails),

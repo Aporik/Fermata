@@ -1,9 +1,11 @@
 //! Finds song lines of shown setlists. Reads only the Workspace's derived lines.
 
+use std::collections::{BTreeSet, HashMap};
+
 use serde::Serialize;
 
-use super::{LIMIT, LibraryItem, fold, library_item, query_words};
-use crate::archive::order;
+use super::{LibraryItem, SearchScope, fold, library_item, query_words};
+use crate::archive::{ChannelId, ItemEntry, ItemId};
 use crate::index::{self, Workspace};
 use crate::music::stats::{Play, play};
 use crate::music::{RowKey, Song};
@@ -12,10 +14,12 @@ use crate::music::{RowKey, Song};
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct SongResults {
-    /// Newest broadcast first, then by start. At most [`LIMIT`].
+    /// By broadcast, newest first unless sorted by the oldest, then by start.
     pub lines: Vec<SongHit>,
     /// Total matching lines, before the limit.
     pub count: u32,
+    /// The channels of every line that matches when the scope names no channel.
+    pub channels: BTreeSet<ChannelId>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -23,6 +27,14 @@ pub struct SongResults {
 #[serde(rename_all = "camelCase")]
 pub struct SongHit {
     pub item: LibraryItem,
+    #[serde(flatten)]
+    pub line: SungLine,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct SungLine {
     /// The line or authored row, which song mode plays by.
     pub key: RowKey,
     /// On the item's clock, where placed.
@@ -34,28 +46,30 @@ pub struct SongHit {
     pub play: Option<Play>,
 }
 
-/// Lines whose raw text, titles or artists hold every word. Blank finds nothing.
-pub fn search_songs(workspace: &Workspace, text: &str) -> index::Result<SongResults> {
-    let folded = fold(text);
-    let words = query_words(&folded);
-    if words.is_empty() {
-        return Ok(SongResults {
-            lines: Vec::new(),
-            count: 0,
-        });
+impl SungLine {
+    pub(super) fn new(entry: &ItemEntry, line: index::SongLine) -> Self {
+        Self {
+            play: play(entry, &line),
+            key: line.key,
+            start: line.start,
+            remote: line.remote,
+            songs: line.songs,
+        }
     }
-    let channels = workspace.channels()?;
-    let items = workspace.items()?;
-    let facts = workspace.item_facts()?;
-    let mut found = Vec::new();
-    for (id, lines) in workspace.song_lines()? {
-        let Some(entry) = items.get(&id) else {
-            continue;
-        };
-        let Some(channel) = channels.get(&entry.owner) else {
-            continue;
-        };
-        for (position, line) in lines.into_iter().enumerate() {
+}
+
+/// Each item's lines whose raw text, titles or artists hold every word, in their order. No words
+/// find nothing.
+pub(super) fn matching(
+    workspace: &Workspace,
+    words: &[&str],
+) -> index::Result<HashMap<ItemId, Vec<index::SongLine>>> {
+    if words.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut found = HashMap::new();
+    for (id, mut lines) in workspace.song_lines()? {
+        lines.retain(|line| {
             let mut haystack = fold(&line.raw);
             for song in &line.songs {
                 haystack.push('\n');
@@ -65,32 +79,52 @@ pub fn search_songs(workspace: &Workspace, text: &str) -> index::Result<SongResu
                     haystack.push_str(&fold(artist));
                 }
             }
-            if words.iter().all(|word| haystack.contains(word)) {
-                found.push((entry, channel, position, line));
-            }
+            words.iter().all(|word| haystack.contains(word))
+        });
+        if !lines.is_empty() {
+            found.insert(id, lines);
         }
     }
-    let at = |entry: &crate::archive::ItemEntry| {
-        facts
-            .dates
-            .of(&entry.record)
-            .and_then(|date| order::earliest(&date))
-    };
-    found.sort_by(|a, b| {
-        (std::cmp::Reverse(at(a.0)), a.0.record.id())
-            .cmp(&(std::cmp::Reverse(at(b.0)), b.0.record.id()))
-            .then(a.2.cmp(&b.2))
+    Ok(found)
+}
+
+/// Lines whose raw text, titles or artists hold every word. Blank finds nothing.
+pub fn search_songs(workspace: &Workspace, scope: &SearchScope) -> index::Result<SongResults> {
+    let folded = fold(&scope.text);
+    let channels = workspace.channels()?;
+    let items = workspace.items()?;
+    let facts = workspace.item_facts()?;
+    let mut found_channels = BTreeSet::new();
+    let mut found = Vec::new();
+    for (id, lines) in matching(workspace, &query_words(&folded))? {
+        let Some(entry) = items.get(&id) else {
+            continue;
+        };
+        let Some(channel) = channels.get(&entry.owner) else {
+            continue;
+        };
+        found_channels.insert(entry.owner);
+        if scope.holds(entry.owner) {
+            found.push((entry, channel, lines));
+        }
+    }
+    found.sort_by_cached_key(|(entry, _, _)| {
+        (scope.by_date(facts.at(&entry.record)), entry.record.id())
     });
-    let count = u32::try_from(found.len()).unwrap_or(u32::MAX);
-    let lines = (found.into_iter().take(LIMIT))
-        .map(|(entry, channel, _, line)| SongHit {
+    let count = found.iter().map(|(_, _, lines)| lines.len()).sum::<usize>();
+    let lines = (found.into_iter())
+        .flat_map(|(entry, channel, lines)| {
+            (lines.into_iter()).map(move |line| (entry, channel, line))
+        })
+        .take(scope.limit())
+        .map(|(entry, channel, line)| SongHit {
             item: library_item(entry, &channel.record, &facts),
-            play: play(entry, &line),
-            key: line.key,
-            start: line.start,
-            remote: line.remote,
-            songs: line.songs,
+            line: SungLine::new(entry, line),
         })
         .collect();
-    Ok(SongResults { lines, count })
+    Ok(SongResults {
+        lines,
+        count: u32::try_from(count).unwrap_or(u32::MAX),
+        channels: found_channels,
+    })
 }

@@ -87,8 +87,8 @@ export const commands = {
 } | null>("live_chat_after", { item, from, lines }),
 	/**  Searches the Workspace. */
 	searchLibrary: (query: LibraryQuery) => __TAURI_INVOKE<LibraryResults>("search_library", { query }),
-	/**  Segments of each item's shown transcript that hold every word of `text`. */
-	searchTranscripts: (text: string) => __TAURI_INVOKE<TranscriptResults>("search_transcripts", { text }),
+	/**  Segments of each item's shown transcript that hold every word of the text. */
+	searchTranscripts: (scope: SearchScope) => __TAURI_INVOKE<TranscriptResults>("search_transcripts", { scope }),
 	/**  The items with these IDs, in this order. An ID the Workspace does not hold is left out. */
 	libraryItems: (items: ItemId[]) => __TAURI_INVOKE<LibraryItem[]>("library_items", { items }),
 	/**  The broadcasts that a Live tab last listed as live, sorted by channel name and title. */
@@ -266,7 +266,7 @@ export const commands = {
 	 *  Song lines of shown setlists whose text, titles or artists hold every word. Reads only the
 	 *  Workspace and the song catalog.
 	 */
-	searchSongLines: (text: string) => __TAURI_INVOKE<SongResults>("search_song_lines", { text }),
+	searchSongLines: (scope: SearchScope) => __TAURI_INVOKE<SongResults>("search_song_lines", { scope }),
 	/**  Every performance of the song `key`, or `null` when the Archive holds none. */
 	songPage: (key: string, offset: number) => __TAURI_INVOKE<{
 	key: string,
@@ -1380,12 +1380,14 @@ export type LibraryPostVideo = {
 
 export type LibraryQuery = {
 	/**
-	 *  Words that must each appear in the title, the channel name, or one of the item's tags,
-	 *  ignoring case, width, and kana script. Text equal to a YouTube video ID also finds that
-	 *  item. Blank matches every item.
+	 *  Its words match the title, the channel name, or one of the item's tags, or together one of
+	 *  its song lines. Text equal to a YouTube video ID also finds that item. Blank matches every
+	 *  item.
 	 */
-	text: string,
+	scope: SearchScope,
 	filter: LibraryFilter,
+	/**  Takes only items that this tab of their channel lists. */
+	kind: Tab | null,
 	/**
 	 *  Takes only items with this tag, ignoring case, width, and kana script. Posts and
 	 *  playlists have none, so it leaves them alone.
@@ -1395,23 +1397,27 @@ export type LibraryQuery = {
 
 export type LibraryResults = {
 	/**
-	 *  Items whose titles match come first, then items matched through their channel name or
-	 *  tags. Each group lists channels by name and items newest first. At most [`LIMIT`].
+	 *  By relevance, items whose titles match come first, then items matched through their channel
+	 *  name or tags, then through a song line. Each group lists channels by name and items newest
+	 *  first.
 	 */
 	items: LibraryItem[],
+	/**  The first matching song line of each of `items` that only a line matched. */
+	lines: { [key in ItemId]: SungLine },
+	/**  The channels of every item that matches when the scope names no channel. */
+	itemChannels: ChannelId[],
 	/**  Matches of the text under each filter, before the limit. */
 	counts: LibraryCounts,
 	/**
-	 *  Posts whose body or attachments match come first, then channel-name matches, newest first.
-	 *  At most [`LIMIT`].
+	 *  By relevance, posts whose body or attachments match come first, then channel-name matches,
+	 *  newest first.
 	 */
 	posts: LibraryPost[],
 	/**  Total matching posts, before the limit. */
 	postCount: number,
-	/**
-	 *  Followed playlists whose names match come first, then publisher and entry matches.
-	 *  At most [`LIMIT`].
-	 */
+	/**  The channels of every post that matches when the scope names no channel. */
+	postChannels: ChannelId[],
+	/**  Followed playlists whose names match come first, then publisher and entry matches. */
 	playlists: LibraryPlaylist[],
 	/**  Total matching followed playlists, before the limit. */
 	playlistCount: number,
@@ -1909,6 +1915,25 @@ export type ScreenshotDto = {
 	playable: boolean,
 };
 
+export type SearchScope = {
+	/**  Words that must each appear, ignoring case, width, and kana script. */
+	text: string,
+	/**
+	 *  Takes only what this channel holds. Followed playlists belong to none, so it leaves them
+	 *  alone.
+	 */
+	channel: ChannelId | null,
+	sort: SearchSort,
+	/**  The most results of each kind to return. The counts still cover every match. */
+	limit: number,
+};
+
+/**
+ *  Followed playlists always list by relevance. Song lines and transcripts have no relevance, so
+ *  it lists them newest first.
+ */
+export type SearchSort = "relevance" | "newest" | "oldest";
+
 /**  Broadcast seconds. */
 export type SegmentDto = {
 	source: SourceDto,
@@ -1986,16 +2011,7 @@ export type Song = {
 
 export type SongHit = {
 	item: LibraryItem,
-	/**  The line or authored row, which song mode plays by. */
-	key: RowKey,
-	/**  On the item's clock, where placed. */
-	start: number | null,
-	/**  On the online video's own seconds, where placed. */
-	remote: number | null,
-	songs: Song[],
-	/**  Where it can play, if anywhere. */
-	play: Play | null,
-};
+} & SungLine;
 
 export type SongKind = "work" | "artist_title" | "user";
 
@@ -2062,10 +2078,12 @@ export type SongRank = {
 };
 
 export type SongResults = {
-	/**  Newest broadcast first, then by start. At most [`LIMIT`]. */
+	/**  By broadcast, newest first unless sorted by the oldest, then by start. */
 	lines: SongHit[],
 	/**  Total matching lines, before the limit. */
 	count: number,
+	/**  The channels of every line that matches when the scope names no channel. */
+	channels: ChannelId[],
 };
 
 export type SongStream = {
@@ -2141,6 +2159,18 @@ export type SummaryView = {
 	overview: Overview | null,
 	/**  The saved segments by time, else those a run would make now, without text. */
 	segments: TalkSegment[],
+};
+
+export type SungLine = {
+	/**  The line or authored row, which song mode plays by. */
+	key: RowKey,
+	/**  On the item's clock, where placed. */
+	start: number | null,
+	/**  On the online video's own seconds, where placed. */
+	remote: number | null,
+	songs: Song[],
+	/**  Where it can play, if anywhere. */
+	play: Play | null,
 };
 
 export type Tab = "videos" | "shorts" | "live";
@@ -2251,10 +2281,12 @@ export type TranscriptOption = {
 };
 
 export type TranscriptResults = {
-	/**  Newest broadcast first, then by start. At most [`LIMIT`]. */
+	/**  By broadcast, newest first unless sorted by the oldest, then by start. */
 	hits: TranscriptHit[],
 	/**  Total matching segments, before the limit. */
 	count: number,
+	/**  The channels of every segment that matches when the scope names no channel. */
+	channels: ChannelId[],
 };
 
 export type TranscriptRow = {

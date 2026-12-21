@@ -17,6 +17,7 @@ import {
 } from "@ui-sdk/solid/menu";
 import type { JSX } from "@solidjs/web";
 import { For, Show, type ComponentProps } from "solid-js";
+import { Button } from "./button";
 import { Icon, type IconName } from "./icon";
 import styles from "./menu.module.css";
 
@@ -117,6 +118,25 @@ export function MenuRadio<T extends string>(props: {
         )}
       </For>
     </MenuRadioGroup>
+  );
+}
+
+/** A floating button that shows the chosen option and opens the others. */
+export function ChoiceMenu<T extends string>(props: {
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (value: T) => void;
+}) {
+  return (
+    <Menu
+      trigger={(trigger) => (
+        <Button {...trigger} variant="float" size="lg" trailingIcon="chevronDown">
+          {props.options.find((option) => option.value === props.value)?.label}
+        </Button>
+      )}
+    >
+      <MenuRadio value={props.value} options={props.options} onChange={props.onChange} />
+    </Menu>
   );
 }
 

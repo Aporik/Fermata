@@ -9,6 +9,7 @@ import type {
   LibraryResults,
   PlaylistDetail,
   PlaylistId,
+  SearchScope,
   SongPage,
   SongResults,
   SourceId,
@@ -24,10 +25,10 @@ export interface LibrarySource {
   byVideo(video: string): Promise<LibraryItem | null>;
   /** Every tag of the person's own on an item, once each. */
   tags(): Promise<string[]>;
-  /** Song lines of shown setlists that hold every word. */
-  songs(text: string): Promise<SongResults>;
-  /** Segments of shown transcripts that hold every word. */
-  transcripts(text: string): Promise<TranscriptResults>;
+  /** Song lines of shown setlists that hold every word of the text. */
+  songs(scope: SearchScope): Promise<SongResults>;
+  /** Segments of shown transcripts that hold every word of the text. */
+  transcripts(scope: SearchScope): Promise<TranscriptResults>;
   /** Every performance of the song `key`, or `null` when none is left. */
   song(key: string): Promise<SongPage | null>;
   /** Songs, artists and singing across the Archive. */

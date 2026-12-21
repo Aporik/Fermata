@@ -10,7 +10,7 @@ import { channelContext } from "../player/playlist/entries";
 import { follow } from "../player/playlist/playlist";
 import { Button, IconButton } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
-import { Menu, MenuCheckbox, MenuGroup, MenuRadio } from "../ui/components/menu";
+import { ChoiceMenu, Menu, MenuCheckbox, MenuGroup } from "../ui/components/menu";
 import { BAR_COVERS, ListArea, ListBar } from "../ui/layout/list-bar";
 import { VideoGridSkeleton } from "../ui/layout/video-grid";
 import { VirtualGrid } from "../ui/layout/virtual-grid";
@@ -157,19 +157,11 @@ export function ChannelItems(props: {
                 />
               )}
             >
-              <Menu
-                trigger={(trigger) => (
-                  <Button {...trigger} variant="float" size="lg" trailingIcon="chevronDown">
-                    {sorts.find((option) => option.value === view().sort)?.label}
-                  </Button>
-                )}
-              >
-                <MenuRadio
-                  value={view().sort}
-                  options={sorts}
-                  onChange={(sort) => change({ sort })}
-                />
-              </Menu>
+              <ChoiceMenu
+                value={view().sort}
+                options={sorts}
+                onChange={(sort) => change({ sort })}
+              />
               <Menu
                 trigger={(trigger) => (
                   <IconButton
