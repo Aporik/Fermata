@@ -39,14 +39,23 @@ function grid(count: number, area: Rect): Rect[] {
   });
 }
 
-/** Every layout for a number of cells. The first one is what a new cell falls into. */
-export function layoutsFor(count: number): Layout[] {
-  const layouts = [grid(count, all)];
-  if (count === 2) layouts.push(rows(2, all));
-  if (count >= 3) {
-    const main = { ...all, width: 0.66 };
-    const side = { ...all, x: 0.66, width: 0.34 };
-    layouts.push([main, ...rows(count - 1, side)], columns(count, all));
+/** The width of the column of chats beside the videos. */
+const CHAT_WIDTH = 0.25;
+
+/**
+ * Every layout for a number of videos with a number of chats, whose places come last. The first
+ * one is what a new cell falls into.
+ */
+export function layoutsFor(videos: number, chats: number): Layout[] {
+  const stage = chats ? { ...all, width: 1 - CHAT_WIDTH } : all;
+  const layouts = [grid(videos, stage)];
+  if (videos === 2) layouts.push(rows(2, stage));
+  if (videos >= 3) {
+    const width = stage.width * (2 / 3);
+    const main = { ...stage, width };
+    const side = { ...stage, x: width, width: stage.width - width };
+    layouts.push([main, ...rows(videos - 1, side)], columns(videos, stage));
   }
-  return layouts;
+  const beside = chats ? rows(chats, { ...all, x: stage.width, width: CHAT_WIDTH }) : [];
+  return layouts.map((layout) => [...layout, ...beside]);
 }
