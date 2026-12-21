@@ -4,7 +4,7 @@ use tempfile::TempDir;
 use super::*;
 use crate::archive::music::{Correction, Observation, Setlist, Snapshot, SourceKind, UserSong};
 use crate::archive::{Archive, Channel, ChannelId, Item, Published, SourceId};
-use crate::library::search_songs;
+use crate::library::{LibraryQuery, SearchScope, SearchSort, search, search_songs};
 use crate::music::UserSongs;
 use crate::music::stats::Play;
 
@@ -70,9 +70,9 @@ impl Fixture {
     }
 
     fn titles(&self, query: &str) -> Vec<String> {
-        let found = search_songs(&self.workspace, query).unwrap();
+        let found = search_songs(&self.workspace, &SearchScope::new(query)).unwrap();
         (found.lines.into_iter())
-            .map(|hit| format!("{}:{}", hit.item.title, hit.songs[0].title))
+            .map(|hit| format!("{}:{}", hit.item.title, hit.line.songs[0].title))
             .collect()
     }
 }
@@ -104,9 +104,9 @@ fn song_lines_follow_corrections_and_catalog_changes_and_mark_first_performances
     f.refresh("none");
     assert_eq!(f.titles("sora"), ["newer:Sora", "older:Sora", "older:Sora"]);
     // Comment times place only on the online video's seconds, where the hits play.
-    let found = search_songs(&f.workspace, "sora").unwrap();
+    let found = search_songs(&f.workspace, &SearchScope::new("sora")).unwrap();
     let times: Vec<_> = (found.lines.iter())
-        .map(|hit| (hit.start, hit.remote, hit.play))
+        .map(|hit| (hit.line.start, hit.line.remote, hit.line.play))
         .collect();
     let online = |at| (None, Some(at), Some(Play::Online));
     assert_eq!(times, [online(10.0), online(10.0), online(360.0)]);
@@ -139,6 +139,64 @@ fn song_lines_follow_corrections_and_catalog_changes_and_mark_first_performances
     let lines = f.workspace.song_lines().unwrap();
     assert!(lines[&older][1].songs[0].key.starts_with("user:"));
     assert_eq!(lines[&newer].len(), 2);
+}
+
+#[test]
+fn an_item_found_only_by_a_song_carries_its_first_matching_line() {
+    let mut f = Fixture::new();
+    let (sung, _) = f.broadcast(
+        "sung",
+        1000,
+        "0:10 Ame / Kumo\n3:00 Sora / Kumo\n6:00 Sora / Kumo",
+    );
+    let (named, _) = f.broadcast("sora", 500, "0:10 Sora / Kumo");
+    let other = Channel::new("Another", vec![SourceId::youtube("UC-another")]);
+    let _ = f.archive.create_channel(&other, &mut f.workspace).unwrap();
+    let creator = std::mem::replace(&mut f.channel, other.id());
+    let (last, _) = f.broadcast("last", 2000, "0:20 Sora / Kumo");
+    f.refresh("none");
+
+    let ask = |edit: fn(&mut LibraryQuery)| {
+        let mut query = LibraryQuery::new("sora kumo");
+        edit(&mut query);
+        search(&f.workspace, &query).unwrap()
+    };
+    let ids = |edit| -> Vec<ItemId> { ask(edit).items.iter().map(|item| item.id).collect() };
+    // All three match by a line, so channels go by name.
+    assert_eq!(ids(|_| {}), [last, sung, named]);
+    assert_eq!(
+        ids(|q| q.scope.sort = SearchSort::Newest),
+        [last, sung, named]
+    );
+    assert_eq!(
+        ids(|q| q.scope.sort = SearchSort::Oldest),
+        [named, sung, last]
+    );
+
+    let found = ask(|_| {});
+    assert_eq!(found.lines[&sung].remote, Some(180.0));
+    assert_eq!(found.item_channels, [creator, other.id()].into());
+
+    // A title match comes first and shows no line.
+    let query = LibraryQuery::new("sora");
+    let titled = search(&f.workspace, &query).unwrap();
+    assert_eq!(titled.items[0].id, named);
+    assert!(!titled.lines.contains_key(&named));
+
+    let mut query = LibraryQuery::new("sora");
+    query.scope.channel = Some(creator);
+    query.scope.limit = 1;
+    let narrow = search(&f.workspace, &query).unwrap();
+    assert_eq!((narrow.items.len(), narrow.counts.all), (1, 2));
+    assert_eq!(narrow.item_channels.len(), 2);
+    let lines = search_songs(&f.workspace, &query.scope).unwrap();
+    assert_eq!(
+        (lines.lines.len(), lines.count, lines.channels.len()),
+        (1, 3, 2)
+    );
+    query.scope.sort = SearchSort::Oldest;
+    let lines = search_songs(&f.workspace, &query.scope).unwrap();
+    assert_eq!(lines.lines[0].item.id, named);
 }
 
 fn misses(f: &Fixture) -> Vec<(String, String)> {

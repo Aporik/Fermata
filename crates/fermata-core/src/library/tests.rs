@@ -64,9 +64,8 @@ impl Fixture {
 
     fn search(&self, text: &str, filter: LibraryFilter) -> LibraryResults {
         let query = LibraryQuery {
-            text: text.into(),
             filter,
-            tag: None,
+            ..LibraryQuery::new(text)
         };
         search(&self.workspace, &query).unwrap()
     }
@@ -211,9 +210,8 @@ fn searches_with_the_archive_gone() {
     fs::remove_dir_all(&root).unwrap();
 
     let query = LibraryQuery {
-        text: "piano".into(),
         filter: LibraryFilter::Saved,
-        tag: None,
+        ..LibraryQuery::new("piano")
     };
     let results = search(&workspace, &query).unwrap();
     assert_eq!(results.items.len(), 1);
@@ -397,9 +395,8 @@ fn a_tag_narrows_items_and_their_counts() {
     });
     let search = |text: &str, tag: &str| {
         let query = LibraryQuery {
-            text: text.into(),
-            filter: LibraryFilter::All,
             tag: Some(tag.into()),
+            ..LibraryQuery::new(text)
         };
         let found = search(&fixture.workspace, &query).unwrap();
         let titles: Vec<_> = found.items.into_iter().map(|item| item.title).collect();
@@ -548,15 +545,7 @@ fn searches_posts_from_workspace_index_even_with_archive_gone() {
     drop(archive);
     fs::remove_dir_all(&root).unwrap();
 
-    let all = search(
-        &workspace,
-        &LibraryQuery {
-            text: String::new(),
-            filter: LibraryFilter::All,
-            tag: None,
-        },
-    )
-    .unwrap();
+    let all = search(&workspace, &LibraryQuery::new("")).unwrap();
     assert_eq!(all.post_count, 2);
     // Newest first.
     assert_eq!(all.posts[0].source.id, "UgpostMembers");
@@ -570,53 +559,26 @@ fn searches_posts_from_workspace_index_even_with_archive_gone() {
     assert_eq!(all.posts[1].image_count, 1);
     assert_eq!(all.posts[1].poll.as_ref().map(|p| p.choices.len()), Some(2));
 
+    let mut oldest = LibraryQuery::new("");
+    oldest.scope.sort = SearchSort::Oldest;
+    let oldest = search(&workspace, &oldest).unwrap();
+    assert_eq!(oldest.posts[0].source.id, "UgpostOlder");
+
     // Kana-folded body and poll search.
-    let by_kana = search(
-        &workspace,
-        &LibraryQuery {
-            text: "からおけ しょぱん".into(),
-            filter: LibraryFilter::All,
-            tag: None,
-        },
-    )
-    .unwrap();
+    let by_kana = search(&workspace, &LibraryQuery::new("からおけ しょぱん")).unwrap();
     assert_eq!(by_kana.post_count, 1);
     assert_eq!(by_kana.posts[0].source.id, "UgpostOlder");
 
     // Repost body and author match.
-    let by_repost = search(
-        &workspace,
-        &LibraryQuery {
-            text: "합동 guest".into(),
-            filter: LibraryFilter::All,
-            tag: None,
-        },
-    )
-    .unwrap();
+    let by_repost = search(&workspace, &LibraryQuery::new("합동 guest")).unwrap();
     assert_eq!(by_repost.post_count, 1);
     assert_eq!(by_repost.posts[0].source.id, "UgpostMembers");
 
-    let by_video = search(
-        &workspace,
-        &LibraryQuery {
-            text: "겨울밤".into(),
-            filter: LibraryFilter::All,
-            tag: None,
-        },
-    )
-    .unwrap();
+    let by_video = search(&workspace, &LibraryQuery::new("겨울밤")).unwrap();
     assert_eq!(by_video.posts[0].source.id, "UgpostMembers");
 
     // Exact YouTube post ID match.
-    let by_id = search(
-        &workspace,
-        &LibraryQuery {
-            text: "UgpostOlder".into(),
-            filter: LibraryFilter::All,
-            tag: None,
-        },
-    )
-    .unwrap();
+    let by_id = search(&workspace, &LibraryQuery::new("UgpostOlder")).unwrap();
     assert_eq!(by_id.post_count, 1);
     assert_eq!(by_id.posts[0].source.id, "UgpostOlder");
 }
@@ -861,28 +823,12 @@ fn reads_and_searches_followed_playlists_from_workspace_index_offline() {
     );
 
     // Search playlists by name, entry title (with kana folding), removed entry, and playlist ID.
-    let by_name = search(
-        &workspace,
-        &LibraryQuery {
-            text: "겨울".into(),
-            filter: LibraryFilter::All,
-            tag: None,
-        },
-    )
-    .unwrap();
+    let by_name = search(&workspace, &LibraryQuery::new("겨울")).unwrap();
     assert_eq!(by_name.playlist_count, 1);
     assert_eq!(by_name.playlists[0].id, winter_id);
     assert_eq!(by_name.playlists[0].matched_entry, None);
 
-    let by_entry = search(
-        &workspace,
-        &LibraryQuery {
-            text: "からおけ".into(),
-            filter: LibraryFilter::All,
-            tag: None,
-        },
-    )
-    .unwrap();
+    let by_entry = search(&workspace, &LibraryQuery::new("からおけ")).unwrap();
     assert_eq!(by_entry.playlist_count, 1);
     assert_eq!(by_entry.playlists[0].name, "Acoustic Sessions");
     assert_eq!(
@@ -890,15 +836,7 @@ fn reads_and_searches_followed_playlists_from_workspace_index_offline() {
         Some("カラオケ 練習")
     );
 
-    let by_removed = search(
-        &workspace,
-        &LibraryQuery {
-            text: "초기".into(),
-            filter: LibraryFilter::All,
-            tag: None,
-        },
-    )
-    .unwrap();
+    let by_removed = search(&workspace, &LibraryQuery::new("초기")).unwrap();
     assert_eq!(by_removed.playlist_count, 1);
     assert_eq!(by_removed.playlists[0].id, winter_id);
     assert_eq!(
@@ -906,15 +844,7 @@ fn reads_and_searches_followed_playlists_from_workspace_index_offline() {
         Some("초기 목록에서 빠진 곡")
     );
 
-    let by_id = search(
-        &workspace,
-        &LibraryQuery {
-            text: "PLwinter0001".into(),
-            filter: LibraryFilter::All,
-            tag: None,
-        },
-    )
-    .unwrap();
+    let by_id = search(&workspace, &LibraryQuery::new("PLwinter0001")).unwrap();
     assert_eq!(by_id.playlist_count, 1);
     assert_eq!(by_id.playlists[0].id, winter_id);
 }
@@ -939,6 +869,60 @@ fn an_item_a_live_tab_lists_is_a_broadcast() {
     let broadcasts = results.items.iter().filter(|item| item.broadcast);
     let titles: Vec<_> = broadcasts.map(|item| item.title.as_str()).collect();
     assert_eq!(titles, ["겨울밤 라이브"]);
+
+    let of = |kind| {
+        let query = LibraryQuery {
+            kind: Some(kind),
+            ..LibraryQuery::new("")
+        };
+        search(&fixture.workspace, &query).unwrap()
+    };
+    assert_eq!(of(Tab::Live).items[0].title, "겨울밤 라이브");
+    assert_eq!(
+        (of(Tab::Live).counts.all, of(Tab::Shorts).counts.all),
+        (1, 0)
+    );
+    assert_eq!(of(Tab::Videos).counts.all, 4);
+}
+
+#[test]
+fn sorting_by_date_keeps_the_order_that_listings_settle() {
+    let mut fixture = Fixture::new();
+    let source = SourceId::youtube("UC0123456789abcdefghij_-");
+    let owner = fixture.channel("Creator", vec![source.clone()]);
+    let other = fixture.channel("Other", vec![]);
+    let ids = ["short000001", "short000002", "short000003", "short000004"];
+    for id in ids {
+        let item = Item::new(id, Some(SourceId::youtube(id)));
+        let _ = (fixture.archive)
+            .create_item(owner, &item, None, &[], &mut fixture.workspace)
+            .unwrap();
+    }
+    fixture.item(owner, "dated", Some("short000005"), 5, false);
+    fixture.item(other, "newer", None, 9, false);
+    fixture.item(other, "older", None, 2, false);
+    let _ = fixture
+        .archive
+        .update_channel(owner, &mut fixture.workspace, |channel| {
+            let videos = [ids[0], ids[1], "short000005", ids[2], ids[3]];
+            channel.set_order(source.clone(), Tab::Shorts, videos.map(Into::into).into());
+        })
+        .unwrap();
+    let titles = |sort| {
+        let mut query = LibraryQuery::new("");
+        query.scope.sort = sort;
+        let found = search(&fixture.workspace, &query).unwrap();
+        found.items.into_iter().map(|i| i.title).collect::<Vec<_>>()
+    };
+    // The two below the last dated one have no known time, so they come last either way.
+    assert_eq!(
+        titles(SearchSort::Newest),
+        ["newer", ids[0], ids[1], "dated", "older", ids[2], ids[3]]
+    );
+    assert_eq!(
+        titles(SearchSort::Oldest),
+        ["older", "dated", ids[1], ids[0], "newer", ids[3], ids[2]]
+    );
 }
 
 #[test]

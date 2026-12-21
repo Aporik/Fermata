@@ -12,7 +12,9 @@ use crate::archive::{
 };
 use crate::index::{self, ItemFacts, Workspace};
 
-use super::{LIMIT, LibraryItem, MediaState, fold, library_item, youtube_channels, youtube_items};
+use super::{
+    LibraryItem, MediaState, SearchScope, fold, library_item, youtube_channels, youtube_items,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -177,13 +179,13 @@ pub fn playlist(workspace: &Workspace, id: PlaylistId) -> index::Result<Option<P
 }
 
 pub(super) fn search_playlists(
+    scope: &SearchScope,
     channels: &BTreeMap<ChannelId, ChannelEntry>,
     youtube_channels: &HashMap<&str, (ChannelId, &str)>,
     youtube_items: &HashMap<&str, &ItemEntry>,
     playlists: &BTreeMap<PlaylistId, PlaylistEntry>,
     facts: &ItemFacts,
     words: &[&str],
-    raw_id: &str,
 ) -> (Vec<LibraryPlaylist>, u32) {
     let mut matched = Vec::new();
     for entry in playlists.values() {
@@ -195,7 +197,7 @@ pub(super) fn search_playlists(
             .or(record.publisher.as_deref())
             .map(fold)
             .unwrap_or_default();
-        let by_name = (!raw_id.is_empty() && record.source().id == raw_id)
+        let by_name = (!scope.id().is_empty() && record.source().id == scope.id())
             || words.iter().all(|word| folded_name.contains(word));
         let by_header = by_name
             || words
@@ -212,7 +214,7 @@ pub(super) fn search_playlists(
                 youtube_channels,
                 youtube_items,
                 words,
-                raw_id,
+                scope.id(),
             ) else {
                 continue;
             };
@@ -228,7 +230,7 @@ pub(super) fn search_playlists(
     matched.sort_by(|(a, _, _), (b, _, _)| a.cmp(b));
     let found = matched
         .into_iter()
-        .take(LIMIT)
+        .take(scope.limit())
         .map(|(_, record, matched_entry)| {
             summarize(
                 record,

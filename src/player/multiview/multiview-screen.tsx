@@ -201,7 +201,7 @@ function AddItems(props: { library: LibrarySource }) {
     >
       <div class={styles.find}>
         <SearchField
-          label="제목, 채널 이름, 태그 또는 YouTube 링크"
+          label="제목, 채널 이름, 태그, 노래 또는 YouTube 링크"
           value={draft()}
           onInput={(value) => {
             setDraft(value);
@@ -272,7 +272,12 @@ function Found(props: { library: LibrarySource; text: string }) {
     });
   };
   const results = createMemo(() =>
-    props.library.search({ text: props.text, filter: "saved", tag: null }),
+    props.library.search({
+      scope: { text: props.text, channel: null, sort: "relevance", limit: 200 },
+      filter: "saved",
+      kind: null,
+      tag: null,
+    }),
   );
   // The filter also finds items whose file is missing, which cannot play.
   const saved = () => results().items.filter((item) => item.media === "saved");
@@ -295,7 +300,13 @@ function Found(props: { library: LibrarySource; text: string }) {
           keyed={(item) => item.id}
           fallback={<li class={styles.none}>찾은 영상이 없어요.</li>}
         >
-          {(item) => <ItemResult library={props.library} item={item()} />}
+          {(item) => (
+            <ItemResult
+              library={props.library}
+              item={item()}
+              song={results().lines[item().id]?.songs[0]?.title}
+            />
+          )}
         </For>
       </ul>
     </>
@@ -306,7 +317,13 @@ const youtubeId = ({ source }: LibraryItem) =>
   source?.provider === "youtube" ? source.id : undefined;
 
 /** An item, which plays the YouTube video `online`, or else its saved file. */
-function ItemResult(props: { library: LibrarySource; item: LibraryItem; online?: string }) {
+function ItemResult(props: {
+  library: LibrarySource;
+  item: LibraryItem;
+  online?: string;
+  /** The song it was found by. */
+  song?: string;
+}) {
   return (
     <Result
       entry={{
@@ -316,7 +333,7 @@ function ItemResult(props: { library: LibrarySource; item: LibraryItem; online?:
       }}
       image={props.library.thumbnailUrl(props.item)}
       badge={length(props.item.durationSeconds)}
-      channel={props.item.channelName}
+      channel={[props.item.channelName, props.song].filter(Boolean).join(" · ")}
     />
   );
 }

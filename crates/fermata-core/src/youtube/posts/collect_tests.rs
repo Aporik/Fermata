@@ -280,16 +280,8 @@ fn first_read_order_survives_pages_edits_and_reindexing() {
         .reindex(&mut f.workspace.lock().unwrap())
         .unwrap();
     assert_eq!(indexed(), expected);
-    use crate::library::{LibraryFilter, LibraryQuery, search};
-    let results = search(
-        &f.workspace.lock().unwrap(),
-        &LibraryQuery {
-            text: String::new(),
-            filter: LibraryFilter::All,
-            tag: None,
-        },
-    )
-    .unwrap();
+    use crate::library::{LibraryQuery, search};
+    let results = search(&f.workspace.lock().unwrap(), &LibraryQuery::new("")).unwrap();
     assert_eq!(
         results
             .posts

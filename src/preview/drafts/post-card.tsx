@@ -1,5 +1,4 @@
 import { For, Show } from "solid-js";
-import type { JSX } from "@solidjs/web";
 import { Avatar } from "../../ui/components/avatar";
 import { IconButton } from "../../ui/components/button";
 import { confirm } from "../../ui/components/dialog";
@@ -12,11 +11,7 @@ import styles from "./post-card.module.css";
 
 const count = new Intl.NumberFormat("ko-KR");
 
-export function PostCard(props: {
-  post: Post;
-  /** Draws the text, such as with a search match marked. */
-  text?: (text: string) => JSX.Element;
-}) {
+export function PostCard(props: { post: Post }) {
   const channel = () => findChannel(props.post.channelId);
 
   async function remove() {
@@ -45,7 +40,7 @@ export function PostCard(props: {
         <p class={styles.text}>
           <For each={props.post.text.split(/(https?:\/\/\S+)/)}>
             {(part) => (
-              <Show when={part.startsWith("http")} fallback={props.text?.(part) ?? part}>
+              <Show when={part.startsWith("http")} fallback={part}>
                 <button type="button" class={styles.link} onClick={later}>
                   {part}
                 </button>

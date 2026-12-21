@@ -8,14 +8,17 @@ mod songs;
 mod tests;
 mod transcripts;
 
-use std::collections::{BTreeMap, HashMap};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use icu_normalizer::ComposingNormalizerBorrowed;
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::archive::order;
 use crate::archive::{
-    Channel, ChannelEntry, ChannelId, ItemEntry, ItemId, Provider, Published, SourceId, UserWork,
+    Channel, ChannelEntry, ChannelId, ItemEntry, ItemId, Provider, Published, SourceId, Tab,
+    UserWork,
 };
 use crate::channels::{Airing, Listed, airings, is_broadcast, local_thumbnail_file};
 use crate::index::{self, ItemFacts, Workspace};
@@ -29,26 +32,99 @@ pub use posts::{
     LibraryPost, LibraryPostPoll, LibraryPostPollChoice, LibraryPostRepost, LibraryPostVideo,
     PostAudience,
 };
-pub use songs::{SongHit, SongResults, search_songs};
+pub use songs::{SongHit, SongResults, SungLine, search_songs};
 pub use transcripts::{TextPart, TranscriptHit, TranscriptResults, search_transcripts};
 
-/// The most items one search returns. The counts still cover every match.
-pub const LIMIT: usize = 200;
 /// Later words are ignored.
 pub const MAX_WORDS: usize = 8;
 
 #[derive(Clone, Debug, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
-pub struct LibraryQuery {
-    /// Words that must each appear in the title, the channel name, or one of the item's tags,
-    /// ignoring case, width, and kana script. Text equal to a YouTube video ID also finds that
-    /// item. Blank matches every item.
+pub struct SearchScope {
+    /// Words that must each appear, ignoring case, width, and kana script.
     pub text: String,
+    /// Takes only what this channel holds. Followed playlists belong to none, so it leaves them
+    /// alone.
+    pub channel: Option<ChannelId>,
+    pub sort: SearchSort,
+    /// The most results of each kind to return. The counts still cover every match.
+    pub limit: u32,
+}
+
+impl SearchScope {
+    /// The first 200 results of every channel, by relevance.
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            channel: None,
+            sort: SearchSort::Relevance,
+            limit: 200,
+        }
+    }
+
+    /// The text as an ID, which finds the video, post or playlist it names.
+    fn id(&self) -> &str {
+        self.text.trim()
+    }
+
+    fn limit(&self) -> usize {
+        usize::try_from(self.limit).unwrap_or(usize::MAX)
+    }
+
+    fn holds(&self, channel: ChannelId) -> bool {
+        self.channel.is_none_or(|wanted| wanted == channel)
+    }
+
+    /// Orders by date, as this scope sorts. Without a date a result comes last either way.
+    fn by_date(
+        &self,
+        at: Option<Timestamp>,
+    ) -> (bool, Reverse<Option<Timestamp>>, Option<Timestamp>) {
+        match self.sort {
+            SearchSort::Oldest => (at.is_none(), Reverse(None), at),
+            SearchSort::Relevance | SearchSort::Newest => (at.is_none(), Reverse(at), None),
+        }
+    }
+}
+
+/// Followed playlists always list by relevance. Song lines and transcripts have no relevance, so
+/// it lists them newest first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum SearchSort {
+    Relevance,
+    Newest,
+    Oldest,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryQuery {
+    /// Its words match the title, the channel name, or one of the item's tags, or together one of
+    /// its song lines. Text equal to a YouTube video ID also finds that item. Blank matches every
+    /// item.
+    pub scope: SearchScope,
     pub filter: LibraryFilter,
+    /// Takes only items that this tab of their channel lists.
+    pub kind: Option<Tab>,
     /// Takes only items with this tag, ignoring case, width, and kana script. Posts and
     /// playlists have none, so it leaves them alone.
     pub tag: Option<String>,
+}
+
+impl LibraryQuery {
+    /// Every kind of item in the first results of `text`.
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            scope: SearchScope::new(text),
+            filter: LibraryFilter::All,
+            kind: None,
+            tag: None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -61,22 +137,28 @@ pub enum LibraryFilter {
     MetadataOnly,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, PartialEq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryResults {
-    /// Items whose titles match come first, then items matched through their channel name or
-    /// tags. Each group lists channels by name and items newest first. At most [`LIMIT`].
+    /// By relevance, items whose titles match come first, then items matched through their channel
+    /// name or tags, then through a song line. Each group lists channels by name and items newest
+    /// first.
     pub items: Vec<LibraryItem>,
+    /// The first matching song line of each of `items` that only a line matched.
+    pub lines: BTreeMap<ItemId, SungLine>,
+    /// The channels of every item that matches when the scope names no channel.
+    pub item_channels: BTreeSet<ChannelId>,
     /// Matches of the text under each filter, before the limit.
     pub counts: LibraryCounts,
-    /// Posts whose body or attachments match come first, then channel-name matches, newest first.
-    /// At most [`LIMIT`].
+    /// By relevance, posts whose body or attachments match come first, then channel-name matches,
+    /// newest first.
     pub posts: Vec<LibraryPost>,
     /// Total matching posts, before the limit.
     pub post_count: u32,
+    /// The channels of every post that matches when the scope names no channel.
+    pub post_channels: BTreeSet<ChannelId>,
     /// Followed playlists whose names match come first, then publisher and entry matches.
-    /// At most [`LIMIT`].
     pub playlists: Vec<LibraryPlaylist>,
     /// Total matching followed playlists, before the limit.
     pub playlist_count: u32,
@@ -152,10 +234,17 @@ impl LibraryFilter {
     }
 }
 
-/// Lists matches by title before the rest, then channels by name.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum MatchedBy {
+    Title,
+    ChannelOrTag,
+    SongLine,
+}
+
+/// Lists matches by what matched, then channels by name.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct Group<'a> {
-    beyond_title: bool,
+    by: MatchedBy,
     folded_name: String,
     name: &'a str,
     owner: ChannelId,
@@ -175,9 +264,11 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
         .map(|(&id, entry)| (id, Listed::index(&entry.record)))
         .collect();
     let narrowed = query.tag.as_deref().map(fold);
-    let folded = fold(&query.text);
+    let scope = &query.scope;
+    let folded = fold(&scope.text);
     let words = query_words(&folded);
-    let video = query.text.trim();
+    let video = scope.id();
+    let mut song_lines = songs::matching(workspace, &words)?;
     let names: HashMap<ChannelId, String> = channels
         .iter()
         .map(|(&id, entry)| (id, fold(&entry.record.name)))
@@ -186,6 +277,7 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
     let by_video = youtube_items(&channels, &items);
     let facts = workspace.item_facts()?;
     let mut counts = LibraryCounts::default();
+    let mut item_channels = BTreeSet::new();
     let mut matches: BTreeMap<Group, Vec<&ItemEntry>> = BTreeMap::new();
     for entry in items.values() {
         let (Some(channel), Some(folded_name)) =
@@ -199,30 +291,49 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
                 .record
                 .source()
                 .is_some_and(|source| source.id == video);
-        if !by_title || narrowed.is_some() {
+        let mut by = MatchedBy::Title;
+        if !by_title || narrowed.is_some() || query.kind.is_some() {
             let airing = airings.get(&entry.record.id()).copied();
             let info = infos.get(&entry.record.id()).copied();
             let kind = listed[&entry.owner].kind(&entry.record, airing, info);
             let tags = tags.of(&entry.record, kind);
-            let found = by_title
-                || words.iter().all(|word| {
+            let wanted = |wanted: &String| tags.iter().any(|tag| fold(tag) == *wanted);
+            if query.kind.is_some_and(|wanted| wanted != kind)
+                || !narrowed.as_ref().is_none_or(wanted)
+            {
+                continue;
+            }
+            let by_name = || {
+                words.iter().all(|word| {
                     title.contains(word)
                         || folded_name.contains(word)
                         || (tags.iter().flat_map(|tag| tags::searched(tag)))
                             .any(|tag| tag.contains(word))
-                });
-            let wanted = |wanted: &String| tags.iter().any(|tag| fold(tag) == *wanted);
-            if !found || !narrowed.as_ref().is_none_or(wanted) {
+                })
+            };
+            by = if by_title {
+                MatchedBy::Title
+            } else if by_name() {
+                MatchedBy::ChannelOrTag
+            } else if song_lines.contains_key(&entry.record.id()) {
+                MatchedBy::SongLine
+            } else {
                 continue;
-            }
+            };
         }
         let media = MediaState::of(entry);
+        if query.filter.admits(media) {
+            item_channels.insert(entry.owner);
+        }
+        if !scope.holds(entry.owner) {
+            continue;
+        }
         counts.all += 1;
         counts.saved += u32::from(LibraryFilter::Saved.admits(media));
         counts.metadata_only += u32::from(LibraryFilter::MetadataOnly.admits(media));
         if query.filter.admits(media) {
             let group = Group {
-                beyond_title: !by_title,
+                by,
                 folded_name: folded_name.clone(),
                 name: &channel.record.name,
                 owner: entry.owner,
@@ -230,46 +341,91 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
             matches.entry(group).or_default().push(entry);
         }
     }
-    let mut found = Vec::new();
-    for (Group { owner, .. }, mut entries) in matches {
-        let channel = &channels[&owner].record;
-        order::sort_newest_first(channel, &mut entries, |e| &e.record, &facts.dates);
-        found.extend(
-            entries
-                .into_iter()
-                .take(LIMIT - found.len())
-                .map(|entry| library_item(entry, channel, &facts)),
-        );
-        if found.len() >= LIMIT {
+    let mut found: Vec<(MatchedBy, &ItemEntry)> = Vec::new();
+    let mut by_owner: BTreeMap<ChannelId, Vec<(MatchedBy, &ItemEntry)>> = BTreeMap::new();
+    for (Group { by, owner, .. }, mut entries) in matches {
+        if scope.sort != SearchSort::Relevance {
+            (by_owner.entry(owner).or_default()).extend(entries.iter().map(|entry| (by, *entry)));
+            continue;
+        }
+        if found.len() >= scope.limit() {
             break;
         }
+        let channel = &channels[&owner].record;
+        order::sort_newest_first(channel, &mut entries, |e| &e.record, &facts.dates);
+        found.extend(entries.into_iter().map(|entry| (by, entry)));
     }
-    let (found_posts, post_count) = posts::search_posts(
+    if scope.sort != SearchSort::Relevance {
+        found = interleave(scope, by_owner, &channels, &facts);
+    }
+    found.truncate(scope.limit());
+    let lines = (found.iter())
+        .filter(|(by, _)| *by == MatchedBy::SongLine)
+        .filter_map(|(_, entry)| {
+            let id = entry.record.id();
+            let line = song_lines.remove(&id)?.into_iter().next()?;
+            Some((id, SungLine::new(entry, line)))
+        })
+        .collect();
+    let found = (found.into_iter())
+        .map(|(_, entry)| library_item(entry, &channels[&entry.owner].record, &facts))
+        .collect();
+    let found_posts = posts::search_posts(
+        scope,
         &channels,
         &names,
         &by_channel,
         &by_video,
         &posts_index,
         &words,
-        video,
     );
     let (found_playlists, playlist_count) = playlists::search_playlists(
+        scope,
         &channels,
         &by_channel,
         &by_video,
         &playlists_index,
         &facts,
         &words,
-        video,
     );
     Ok(LibraryResults {
         items: found,
+        lines,
+        item_channels,
         counts,
-        posts: found_posts,
-        post_count,
+        posts: found_posts.posts,
+        post_count: found_posts.count,
+        post_channels: found_posts.channels,
         playlists: found_playlists,
         playlist_count,
     })
+}
+
+/// Every channel's matches by date as `scope` sorts. Each channel keeps its own order, which its
+/// listings settle where dates do not, and only channels interleave by time.
+fn interleave<'a>(
+    scope: &SearchScope,
+    by_owner: BTreeMap<ChannelId, Vec<(MatchedBy, &'a ItemEntry)>>,
+    channels: &BTreeMap<ChannelId, ChannelEntry>,
+    facts: &ItemFacts,
+) -> Vec<(MatchedBy, &'a ItemEntry)> {
+    let mut keyed = Vec::new();
+    for (owner, mut entries) in by_owner {
+        let channel = &channels[&owner].record;
+        order::sort_newest_first(channel, &mut entries, |(_, e)| &e.record, &facts.dates);
+        // A vague or missing date is no older than what the channel lists below it.
+        let mut below = None;
+        for (place, found) in entries.into_iter().enumerate().rev() {
+            below = below.max(facts.at(&found.1.record));
+            let place = match scope.sort {
+                SearchSort::Oldest => (Reverse(place), 0),
+                SearchSort::Relevance | SearchSort::Newest => (Reverse(0), place),
+            };
+            keyed.push(((scope.by_date(below), owner, place), found));
+        }
+    }
+    keyed.sort_by_key(|(key, _)| *key);
+    keyed.into_iter().map(|(_, found)| found).collect()
 }
 
 /// The first [`MAX_WORDS`] distinct words of a folded query.

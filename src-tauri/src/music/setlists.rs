@@ -9,7 +9,7 @@ use fermata_core::archive::music::{SongKind, SongLink, UserSong, UserSongId};
 use fermata_core::archive::{self, ItemId, Tab};
 use fermata_core::channels::kind_of;
 use fermata_core::index::Workspace;
-use fermata_core::library::{self, SongResults};
+use fermata_core::library::{self, SearchScope, SongResults};
 use fermata_core::music::detection::Range;
 use fermata_core::music::tracks::{self, Bar, Piece, Track};
 use fermata_core::music::{
@@ -404,7 +404,7 @@ fn create(library: &Library, title: &str, artist: &str) -> Result<SongLink, Stri
 }
 
 /// The Workspace with its song lines brought up to date.
-pub(super) fn refreshed<'a>(
+pub(crate) fn refreshed<'a>(
     library: &'a Library,
     db: &SongDb,
 ) -> Result<MutexGuard<'a, Workspace>, String> {
@@ -414,9 +414,9 @@ pub(super) fn refreshed<'a>(
     Ok(workspace)
 }
 
-fn search(library: &Library, db: &SongDb, text: &str) -> Result<SongResults, String> {
+fn search(library: &Library, db: &SongDb, scope: &SearchScope) -> Result<SongResults, String> {
     let workspace = refreshed(library, db)?;
-    library::search_songs(&workspace, text).map_err(error)
+    library::search_songs(&workspace, scope).map_err(error)
 }
 
 /// The item's setlist: its candidates, the one shown, its rows and the songs on its bar, on the
@@ -533,12 +533,12 @@ pub async fn create_song(
 #[tauri::command]
 #[specta::specta]
 pub async fn search_song_lines(
-    text: String,
+    scope: SearchScope,
     opened: State<'_, Opened>,
     db: State<'_, Arc<SongDb>>,
 ) -> Result<SongResults, String> {
     let db = Arc::clone(&db);
-    blocking(opened, move |library| search(&library, &db, &text)).await
+    blocking(opened, move |library| search(&library, &db, &scope)).await
 }
 
 #[cfg(test)]

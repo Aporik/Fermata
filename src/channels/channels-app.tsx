@@ -458,7 +458,14 @@ export function ChannelsApp(props: {
           <MultiviewScreen source={props.channels.player} library={props.library} />
         </Show>
         <Show when={search()}>
-          {(search) => <LibraryScreen source={props.library} search={search()} onChange={refine} />}
+          {(search) => (
+            <LibraryScreen
+              source={props.library}
+              channels={list()}
+              search={search()}
+              onChange={refine}
+            />
+          )}
         </Show>
         <Show when={shownSong()} keyed>
           {(key) => (

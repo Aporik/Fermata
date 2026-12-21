@@ -6,13 +6,29 @@ import styles from "./list-bar.module.css";
 /** What the bar covers of the view's top while it sticks, with the same space on both sides. */
 export const BAR_COVERS = 58;
 
+/**
+ * The controls of a list. They stay at the top of the view while the list scrolls under them.
+ */
+export function ControlBar(props: {
+  ref?: (element: HTMLDivElement) => void;
+  children: JSX.Element;
+  /** Sits at the other side. */
+  end?: JSX.Element;
+}) {
+  return (
+    <div class={styles.bar} ref={props.ref}>
+      {props.children}
+      <Show when={props.end}>
+        <div class={styles.end}>{props.end}</div>
+      </Show>
+    </div>
+  );
+}
+
 /** The keys of the chosen ones, or `undefined` outside selection mode. */
 type Chosen = ReadonlySet<string> | undefined;
 
-/**
- * The controls of a list, and a button that starts selection mode. They stay at the top of the view
- * while the list scrolls under them.
- */
+/** A `ControlBar` with a button that starts selection mode. */
 export function ListBar(props: {
   ref?: (element: HTMLDivElement) => void;
   chosen: Chosen;
@@ -31,63 +47,67 @@ export function ListBar(props: {
     end?.querySelector("button")?.focus();
   }
   return (
-    <div class={styles.bar} ref={props.ref}>
+    <ControlBar
+      ref={props.ref}
+      end={
+        <div ref={(element) => (end = element)}>
+          <Show
+            when={props.chosen}
+            fallback={
+              <IconButton
+                icon="select"
+                label="선택"
+                variant="float"
+                size="lg"
+                onClick={() => switchMode(new Set())}
+              />
+            }
+          >
+            {(chosen) => {
+              const count = () => props.all.filter((key) => chosen().has(key)).length;
+              const everything = () => props.all.length > 0 && count() === props.all.length;
+              return (
+                <div class={styles.selection} role="toolbar" aria-label="선택한 영상">
+                  <span class={styles.count}>{count()}개 선택</span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => props.onChoose(new Set(everything() ? [] : props.all))}
+                  >
+                    {everything() ? "전체 해제" : "전체 선택"}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() =>
+                      props.onChoose(new Set(props.all.filter((key) => !chosen().has(key))))
+                    }
+                  >
+                    선택 반전
+                  </Button>
+                  <span class={styles.divider} />
+                  {props.actions(() => switchMode(undefined))}
+                  <IconButton
+                    icon="close"
+                    label="선택 끝내기"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => switchMode(undefined)}
+                  />
+                </div>
+              );
+            }}
+          </Show>
+        </div>
+      }
+    >
       {props.children}
-      <div class={styles.end} ref={(element) => (end = element)}>
-        <Show
-          when={props.chosen}
-          fallback={
-            <IconButton
-              icon="select"
-              label="선택"
-              variant="float"
-              size="lg"
-              onClick={() => switchMode(new Set())}
-            />
-          }
-        >
-          {(chosen) => {
-            const count = () => props.all.filter((key) => chosen().has(key)).length;
-            const everything = () => props.all.length > 0 && count() === props.all.length;
-            return (
-              <div class={styles.selection} role="toolbar" aria-label="선택한 영상">
-                <span class={styles.count}>{count()}개 선택</span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => props.onChoose(new Set(everything() ? [] : props.all))}
-                >
-                  {everything() ? "전체 해제" : "전체 선택"}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() =>
-                    props.onChoose(new Set(props.all.filter((key) => !chosen().has(key))))
-                  }
-                >
-                  선택 반전
-                </Button>
-                <span class={styles.divider} />
-                {props.actions(() => switchMode(undefined))}
-                <IconButton
-                  icon="close"
-                  label="선택 끝내기"
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => switchMode(undefined)}
-                />
-              </div>
-            );
-          }}
-        </Show>
-      </div>
-    </div>
+    </ControlBar>
   );
 }
 
 /**
- * Holds a `ListBar` and its list. A change of the list that runs through `keepBar` leaves a bar that
+ * Holds a `ControlBar` and its list. A change of the list that runs through `keepBar` leaves a bar that
  * sticks in place and starts the new list under it, even one shorter than the view.
  */
 export function ListArea(props: {

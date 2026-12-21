@@ -1,6 +1,6 @@
 //! Searches community posts from the Workspace index only.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::Serialize;
 
@@ -9,7 +9,7 @@ use crate::archive::{
     post::{Audience, Link, Original, PostAttachment, Run},
 };
 
-use super::{LIMIT, MediaState, fold};
+use super::{MediaState, SearchScope, SearchSort, fold};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -82,16 +82,25 @@ pub struct LibraryPost {
     pub revision_count: u32,
 }
 
+pub(super) struct FoundPosts {
+    pub posts: Vec<LibraryPost>,
+    /// Every match, before the limit.
+    pub count: u32,
+    /// The channels of every match when the scope names no channel.
+    pub channels: BTreeSet<ChannelId>,
+}
+
 pub(super) fn search_posts(
+    scope: &SearchScope,
     channels: &BTreeMap<ChannelId, ChannelEntry>,
     channel_names: &HashMap<ChannelId, String>,
     youtube_channels: &HashMap<&str, (ChannelId, &str)>,
     youtube_items: &HashMap<&str, &ItemEntry>,
     posts: &[PostEntry],
     words: &[&str],
-    raw_id: &str,
-) -> (Vec<LibraryPost>, u32) {
+) -> FoundPosts {
     let mut matched = Vec::new();
+    let mut found_channels = BTreeSet::new();
     for entry in posts {
         let (Some(channel), Some(folded_channel)) =
             (channels.get(&entry.owner), channel_names.get(&entry.owner))
@@ -103,7 +112,7 @@ pub(super) fn search_posts(
             youtube_channels,
             youtube_items,
         ));
-        let exact_id = !raw_id.is_empty() && post_has_id(entry, raw_id);
+        let exact_id = !scope.id().is_empty() && post_has_id(entry, scope.id());
         let by_content = exact_id || words.iter().all(|word| content.contains(word));
         if !by_content
             && !words
@@ -112,19 +121,30 @@ pub(super) fn search_posts(
         {
             continue;
         }
-        matched.push((!by_content, entry, channel.record.name.as_str()));
+        found_channels.insert(entry.owner);
+        if scope.holds(entry.owner) {
+            matched.push((!by_content, entry, channel.record.name.as_str()));
+        }
     }
-    // Stable grouping preserves the Workspace chronology within each match class.
-    let total = u32::try_from(matched.len()).unwrap_or(u32::MAX);
-    matched.sort_by_key(|(a, _, _)| *a);
-    let found = matched
+    let count = u32::try_from(matched.len()).unwrap_or(u32::MAX);
+    match scope.sort {
+        // Stable grouping preserves the Workspace chronology within each match class.
+        SearchSort::Relevance => matched.sort_by_key(|(beyond_content, _, _)| *beyond_content),
+        SearchSort::Newest => {}
+        SearchSort::Oldest => matched.reverse(),
+    }
+    let posts = matched
         .into_iter()
-        .take(LIMIT)
+        .take(scope.limit())
         .map(|(_, entry, channel_name)| {
             library_post(entry, channel_name, youtube_channels, youtube_items)
         })
         .collect();
-    (found, total)
+    FoundPosts {
+        posts,
+        count,
+        channels: found_channels,
+    }
 }
 
 fn library_post(

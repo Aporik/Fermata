@@ -94,11 +94,16 @@ fn edits_check_the_revision_and_link_user_songs_without_a_database() {
     let added = edit(&library, &db, item, 1, add, On::Item, None).unwrap();
     assert!(matches!(added.view.shown, Some(Choice::Authored(_))));
     assert_eq!(added.view.candidates.len(), 2);
-    let found = search(&library, &db, "kaze fuu").unwrap();
+    let found = search(&library, &db, &SearchScope::new("kaze fuu")).unwrap();
     assert_eq!(found.count, 1);
-    assert_eq!(found.lines[0].start, Some(500.0));
+    assert_eq!(found.lines[0].line.start, Some(500.0));
     assert_eq!(
-        search(&library, &db, "sora").unwrap().lines[0].songs[0].title,
+        search(&library, &db, &SearchScope::new("sora"))
+            .unwrap()
+            .lines[0]
+            .line
+            .songs[0]
+            .title,
         "Sora"
     );
 }

@@ -128,7 +128,7 @@ impl Fixture {
     }
 
     fn search(&self, text: &str) -> TranscriptResults {
-        search_transcripts(&self.workspace, text).unwrap()
+        search_transcripts(&self.workspace, &SearchScope::new(text)).unwrap()
     }
 
     /// Each hit's text with matches in brackets.
@@ -299,7 +299,7 @@ fn hits_come_newest_broadcast_first_then_by_start_up_to_the_limit() {
     let (older, version) = f.broadcast("older", 1000, true, &[]);
     f.generate(older, version.unwrap(), &[(5.0, 6.0, "古い歌")]);
     let (newer, version) = f.broadcast("newer", 2000, true, &[]);
-    let many: Vec<(f64, f64, String)> = (0..=LIMIT)
+    let many: Vec<(f64, f64, String)> = (0..=200)
         .map(|at| (at as f64 * 2.0, at as f64 * 2.0 + 1.0, format!("歌 {at}")))
         .rev()
         .collect();
@@ -311,8 +311,8 @@ fn hits_come_newest_broadcast_first_then_by_start_up_to_the_limit() {
     f.generate(newer, version.unwrap(), &sorted);
 
     let found = f.search("歌");
-    assert_eq!(found.count, LIMIT as u32 + 2);
-    assert_eq!(found.hits.len(), LIMIT);
+    assert_eq!(found.count, 200 + 2);
+    assert_eq!(found.hits.len(), 200);
     assert!(found.hits.iter().all(|hit| hit.item.id == newer));
     let starts: Vec<f64> = found.hits.iter().filter_map(|hit| hit.start).collect();
     assert!(starts.is_sorted());

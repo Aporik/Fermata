@@ -115,12 +115,21 @@ test("a saved channel card links to Watch and carries the channel's order", asyn
   );
 });
 
-test("a saved search result links to Watch and carries the results' order", async () => {
+test("a saved search result links to Watch and carries the results' order", async (t) => {
+  // The screen keeps its list by history entry.
+  globalThis.window = { navigation: { currentEntry: null } };
+  t.after(() => delete globalThis.window);
   const source = libraryFixtures.library();
-  const { items } = await source.search({ text: "", filter: "all", tag: null });
+  const { items } = await source.search({
+    scope: { text: "", channel: null, sort: "relevance", limit: 200 },
+    filter: "all",
+    kind: null,
+    tag: null,
+  });
   const html = await render(LibraryScreen, {
     source,
-    search: { query: "", tab: "items", filter: "all" },
+    channels: [],
+    search: { query: "", sort: "relevance", filter: "all" },
     onChange: () => {},
   });
   const context = entries.searchContext("", items, () => undefined);

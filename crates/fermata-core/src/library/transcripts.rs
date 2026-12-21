@@ -1,13 +1,12 @@
 //! Finds segments of each item's shown transcript. Reads only the Workspace's cache.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use serde::Serialize;
 
-use super::{LIMIT, LibraryItem, fold, library_item, query_words};
+use super::{LibraryItem, SearchScope, fold, library_item, query_words};
 use crate::archive::music::{SetlistTime, Timebase};
-use crate::archive::order;
-use crate::archive::{Channel, EditSegment, Item, ItemEntry, Segment, TranscriptSource};
+use crate::archive::{Channel, ChannelId, EditSegment, Item, ItemEntry, Segment, TranscriptSource};
 use crate::index::{self, SearchRow, Source, TranscriptHead, Workspace};
 use crate::music::stats::{Play, play_at};
 use crate::music::{On, place};
@@ -18,10 +17,12 @@ use crate::transcripts::{self, Pick, caption_clock, sort_by_start, start_of};
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct TranscriptResults {
-    /// Newest broadcast first, then by start. At most [`LIMIT`].
+    /// By broadcast, newest first unless sorted by the oldest, then by start.
     pub hits: Vec<TranscriptHit>,
     /// Total matching segments, before the limit.
     pub count: u32,
+    /// The channels of every segment that matches when the scope names no channel.
+    pub channels: BTreeSet<ChannelId>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -78,13 +79,19 @@ struct Hit {
 
 /// Segments of each item's shown transcript that hold every word, alone or joined with the next
 /// segment of the same source on its clock. Blank finds nothing.
-pub fn search_transcripts(workspace: &Workspace, text: &str) -> index::Result<TranscriptResults> {
-    let folded = fold(text);
+pub fn search_transcripts(
+    workspace: &Workspace,
+    scope: &SearchScope,
+) -> index::Result<TranscriptResults> {
+    let folded = fold(&scope.text);
+    let limit = scope.limit();
+    let mut found_channels = BTreeSet::new();
     let words = query_words(&folded);
     if words.is_empty() {
         return Ok(TranscriptResults {
             hits: Vec::new(),
             count: 0,
+            channels: found_channels,
         });
     }
     let heads = workspace.transcript_heads()?;
@@ -127,7 +134,11 @@ pub fn search_transcripts(workspace: &Workspace, text: &str) -> index::Result<Tr
             let count = counts.get(&(*id, caption.clone())).copied();
             (count.unwrap_or(0), None)
         };
-        if count > 0 {
+        if count == 0 {
+            continue;
+        }
+        found_channels.insert(entry.owner);
+        if scope.holds(entry.owner) {
             found.push(Found {
                 entry,
                 channel: &channel.record,
@@ -137,15 +148,9 @@ pub fn search_transcripts(workspace: &Workspace, text: &str) -> index::Result<Tr
             });
         }
     }
-    let at = |entry: &ItemEntry| {
-        facts
-            .dates
-            .of(&entry.record)
-            .and_then(|date| order::earliest(&date))
-    };
-    found.sort_by(|a, b| {
-        (std::cmp::Reverse(at(a.entry)), a.entry.record.id())
-            .cmp(&(std::cmp::Reverse(at(b.entry)), b.entry.record.id()))
+    found.sort_by_cached_key(|found| {
+        let item = &found.entry.record;
+        (scope.by_date(facts.at(item)), item.id())
     });
     let count = found
         .iter()
@@ -155,7 +160,7 @@ pub fn search_transcripts(workspace: &Workspace, text: &str) -> index::Result<Tr
     let mut reached = 0;
     let found: Vec<Found> = (found.into_iter())
         .take_while(|found| {
-            let more = reached < LIMIT;
+            let more = reached < limit;
             reached += found.count as usize;
             more
         })
@@ -182,7 +187,7 @@ pub fn search_transcripts(workspace: &Workspace, text: &str) -> index::Result<Tr
         };
         let summary = library_item(found.entry, found.channel, &facts);
         for hit in sort_by_start(item, hits, |hit| hit.time) {
-            if shown.len() == LIMIT {
+            if shown.len() == limit {
                 break;
             }
             let start = place(item, hit.time, On::Item, false);
@@ -198,7 +203,11 @@ pub fn search_transcripts(workspace: &Workspace, text: &str) -> index::Result<Tr
             });
         }
     }
-    Ok(TranscriptResults { hits: shown, count })
+    Ok(TranscriptResults {
+        hits: shown,
+        count,
+        channels: found_channels,
+    })
 }
 
 fn shown_source(item: &Item, head: &TranscriptHead, fermata: bool) -> Option<TranscriptSource> {

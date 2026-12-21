@@ -18,7 +18,6 @@ import { NotDesigned } from "./not-designed";
 import { PlaylistPage } from "./playlist-page";
 import { PlaylistsPage } from "./playlists-page";
 import { href, navigate, only, route } from "./route";
-import { SearchPage } from "./search-page";
 import { WatchPage } from "./watch-page";
 
 const pages = [
@@ -51,13 +50,6 @@ export function Drafts() {
       >
         <Switch>
           <Match when={only(route(), "home")}>{(home) => <HomePage list={home().list} />}</Match>
-          <Match when={only(route(), "search")}>
-            {(search) => (
-              <Show when={search().query} keyed>
-                {(query) => <SearchPage query={query} />}
-              </Show>
-            )}
-          </Match>
           <Match when={route().page === "multiview"}>
             <MultiviewPage />
           </Match>
