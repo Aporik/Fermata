@@ -173,22 +173,32 @@ function fixture(mode: "inline" | "scanning" | "empty") {
     list: async () => channels.map(summary),
     get: async (id) => structuredClone(find(id)),
     feed: async () => structuredClone(feed),
-    lookup: async (input) => {
+    find: async (input) => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      const candidate = (handle: string, name: string, index: number, subscribers: number) => {
+        const source = youtube(handle);
+        const registered = owner(source);
+        return {
+          source,
+          name,
+          handle: "@" + handle,
+          subscribers,
+          avatarDataUrl: artwork(index),
+          alreadyRegistered: registered ? { id: registered.id, name: registered.name } : null,
+        };
+      };
       const key = input
         .replace(/^https?:\/\/(www\.)?youtube\.com\/(channel\/)?/i, "")
         .split(/[/?#]/)[0];
-      const handle = key.startsWith("@") ? key.slice(1).toLowerCase() : undefined;
-      if (!handle && !/^UC[\w-]{22}$/.test(key))
-        throw new Error("채널 URL, @핸들 또는 채널 ID를 입력해 주세요.");
-      const source: SourceId = handle ? youtube(handle) : { provider: "youtube", id: key };
-      const registered = owner(source);
-      return {
-        source,
-        name: handle === "moonstudio" ? "달빛 작업실" : (handle ?? "겨울 음악실"),
-        avatarDataUrl: artwork(2),
-        handle: handle ? "@" + handle : null,
-        alreadyRegistered: registered ? { id: registered.id, name: registered.name } : null,
-      };
+      if (key.startsWith("@"))
+        return [candidate(key.slice(1).toLowerCase(), "겨울 음악실", 2, 48_200)];
+      if (/^UC[\w-]{22}$/.test(key)) return [candidate(key.slice(2, 12), "겨울 음악실", 2, 48_200)];
+      if (input.includes("없는")) return [];
+      return [
+        candidate("moonstudio", "달빛 작업실", 0, 1_240_000),
+        candidate("winterroom", `${input} 음악실`, 2, 48_200),
+        candidate("winterroomclips", `${input} 음악실 클립`, 4, 870),
+      ];
     },
     register: async (name, source) => {
       if (source && owner(source)) throw new Error("이미 연결된 소스예요.");

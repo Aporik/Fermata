@@ -568,6 +568,10 @@ export function ChannelsApp(props: {
       <Show when={registering()}>
         <RegisterChannelDialog
           source={props.channels}
+          plans={props.plans}
+          scans={scans()}
+          automation={automation()}
+          onAutomation={toggleAutomation}
           onClose={() => setRegistering(false)}
           onVisit={visit}
         />

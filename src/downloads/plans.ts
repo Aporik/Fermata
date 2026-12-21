@@ -1,6 +1,7 @@
 import type {
   ActionDto,
   BatchId,
+  BatchInputDto,
   ChannelId,
   ChannelPlanDto,
   ConditionDto,
@@ -20,11 +21,8 @@ export interface PlansSource {
   preview(channel: ChannelId, condition: ConditionDto): Promise<PreviewDto>;
   /** The public playlists of a linked YouTube channel as `[id, name]`. Reads YouTube. */
   channelPlaylists(source: SourceId): Promise<[string, string][]>;
-  startBatch(
-    channel: ChannelId,
-    condition: ConditionDto,
-    quality: QualityDto,
-  ): Promise<ChannelPlanDto>;
+  /** Starts the batches that have something to save. */
+  startBatches(channel: ChannelId, batches: BatchInputDto[]): Promise<ChannelPlanDto>;
   /** Cancels the saves of a batch that have not started. */
   stopBatch(batch: BatchId): Promise<ChannelPlanDto>;
   /** Takes a batch off the list. Its saves stay. */
@@ -38,8 +36,10 @@ export const kinds: { value: KindDto; label: string }[] = [
   { value: "posts", label: "게시글" },
 ];
 
+export type ItemKind = Exclude<KindDto, "posts">;
+
 /** The kinds that empty `kinds` takes. Posts are taken only by name. */
-export const itemKinds: KindDto[] = ["videos", "shorts", "live"];
+export const itemKinds: ItemKind[] = ["videos", "shorts", "live"];
 
 export function takesPosts(condition: ConditionDto) {
   return !condition.playlists?.length && condition.kinds.includes("posts");

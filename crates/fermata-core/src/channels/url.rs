@@ -22,6 +22,14 @@ fn valid_name(name: &str) -> bool {
             .all(|c| c.is_alphanumeric() || "-_.%·".contains(c))
 }
 
+/// Whether `input` is a web address or a handle rather than a channel's name.
+pub(super) fn is_address(input: &str) -> bool {
+    let host = input.split('/').next().unwrap_or_default();
+    input.starts_with('@')
+        || input.contains("://")
+        || (input.contains('/') && host.contains('.') && !host.contains(char::is_whitespace))
+}
+
 pub fn parse_channel_input(raw: &str) -> Result<ChannelInput, LookupError> {
     let input = raw.trim();
     if is_channel_id(input) {

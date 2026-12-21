@@ -159,6 +159,16 @@ pub struct RuleInputDto {
     action: ActionDto,
 }
 
+/// A one-time batch to start.
+#[derive(Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchInputDto {
+    condition: ConditionDto,
+    quality: QualityDto,
+    /// Takes only this many of the newest matches. `null` takes them all.
+    recent: Option<u32>,
+}
+
 #[derive(Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct BatchDto {
@@ -379,14 +389,14 @@ pub async fn preview_condition(
     .await
 }
 
-/// Queues every item of a channel that meets `condition`, has no media, and was never queued.
-/// While signed in, first lists the members-only uploads that the account can see.
+/// Starts each of `batches` that has something to queue: the items of a channel that meet its
+/// condition, have no media, and were never queued. While signed in, first lists the members-only
+/// uploads that the account can see, once for all of them.
 #[tauri::command]
 #[specta::specta]
-pub async fn start_batch(
+pub async fn start_batches(
     channel: ChannelId,
-    condition: ConditionDto,
-    quality: QualityDto,
+    batches: Vec<BatchInputDto>,
     opened: State<'_, Opened>,
     downloads: State<'_, Arc<Downloads>>,
     background: State<'_, Arc<Background>>,
@@ -396,31 +406,47 @@ pub async fn start_batch(
     let (downloads, background) = (downloads.inner().clone(), background.inner().clone());
     let signed_in = signed_in.inner().clone();
     blocking(move || {
-        let mut condition: Condition = condition.into();
-        normalize(&mut condition)?;
-        if condition.takes_items() {
-            list_members(&library, &signed_in, channel, &condition);
-        } else {
+        let batches = batches
+            .into_iter()
+            .map(|batch| {
+                let mut condition: Condition = batch.condition.into();
+                normalize(&mut condition)?;
+                let recent = batch
+                    .recent
+                    .map(|n| usize::try_from(n).unwrap_or(usize::MAX));
+                Ok((condition, batch.quality, recent))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        list_members(
+            &library,
+            &signed_in,
+            channel,
+            batches.iter().map(|(condition, ..)| condition),
+        );
+        for (condition, ..) in &batches {
             for id in &condition.playlists {
-                background.read_playlist(&library, &downloads, id, Some(&condition))?;
+                background.read_playlist(&library, &downloads, id, Some(condition))?;
             }
         }
-        let (_, jobs) = {
-            let archive = lock(&library.archive);
-            let mut workspace = lock(&library.workspace);
-            rules::start_batch(
-                &archive,
-                &mut workspace,
-                channel,
-                condition,
-                quality.into(),
-                Timestamp::now(),
-            )
-            .map_err(error)?
-        };
-        for job in jobs {
-            crate::diagnostics::queued(&job);
-            downloads.ended(&library, job);
+        for (condition, quality, recent) in batches {
+            let started = {
+                let archive = lock(&library.archive);
+                let mut workspace = lock(&library.workspace);
+                rules::start_batch(
+                    &archive,
+                    &mut workspace,
+                    channel,
+                    condition,
+                    quality.into(),
+                    recent,
+                    Timestamp::now(),
+                )
+                .map_err(error)?
+            };
+            for job in started.into_iter().flat_map(|(_, jobs)| jobs) {
+                crate::diagnostics::queued(&job);
+                downloads.ended(&library, job);
+            }
         }
         background.wake();
         plan(&library, channel)
@@ -428,13 +454,13 @@ pub async fn start_batch(
     .await
 }
 
-/// Lists the members-only uploads of the channel's sources that `condition` takes. A listing
-/// that fails leaves the batch to the items already known.
-fn list_members(
+/// Lists the members-only uploads of the channel's sources that any of `conditions` takes items
+/// from. A listing that fails leaves the batches to the items already known.
+fn list_members<'a>(
     library: &Library,
     signed_in: &SignedIn,
     channel: ChannelId,
-    condition: &Condition,
+    conditions: impl Iterator<Item = &'a Condition> + Clone,
 ) {
     let sources: Vec<SourceId> = lock(&library.archive)
         .catalog()
@@ -443,10 +469,7 @@ fn list_members(
         .map(|entry| entry.record.sources().to_vec())
         .unwrap_or_default();
     for source in sources.iter().filter(|source| {
-        condition
-            .sources
-            .as_ref()
-            .is_none_or(|taken| taken.contains(source))
+        (conditions.clone()).any(|taken| taken.takes_items() && taken.takes_source(source))
     }) {
         crate::channels::list_members(signed_in, library, channel, source, |_| {});
     }
@@ -506,6 +529,8 @@ pub async fn remove_batch(
 
 #[cfg(test)]
 mod tests {
+    use std::iter;
+
     use fermata_core::diagnostics::{Event, PollOutcome, Source};
     use fermata_core::youtube::account::SignedOut;
 
@@ -535,17 +560,24 @@ mod tests {
         };
         let member = Arc::new(Member::default());
         let signed_in = SignedIn::new(member.clone());
-        list_members(&library, &signed_in, summary.id, &other_source);
+        list_members(&library, &signed_in, summary.id, iter::once(&other_source));
         assert_eq!(
             member.requests.load(std::sync::atomic::Ordering::Relaxed),
             0
         );
         let signed_out = SignedIn::new(Arc::new(SignedOut));
-        list_members(&library, &signed_out, summary.id, &Condition::default());
+        list_members(
+            &library,
+            &signed_out,
+            summary.id,
+            iter::once(&Condition::default()),
+        );
         assert_eq!(known(&library), 0);
 
         let logged = crate::diagnostics::capture(|| {
-            list_members(&library, &signed_in, summary.id, &Condition::default());
+            // Two batches list the source once.
+            let both = [Condition::default(), Condition::default()];
+            list_members(&library, &signed_in, summary.id, both.iter());
         });
         assert_eq!(known(&library), MEMBERS_ONLY.len());
         // Each page logs as the members listing.
@@ -567,8 +599,10 @@ mod tests {
             summary.id,
             Condition::default(),
             QualityDto::Best.into(),
+            None,
             Timestamp::now(),
         )
+        .unwrap()
         .unwrap();
         assert_eq!(batch.items.len(), MEMBERS_ONLY.len());
     }

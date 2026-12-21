@@ -1,12 +1,14 @@
-import { createSignal, onSettled, Show } from "solid-js";
+import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/solid/radio";
+import { createSignal, For, onSettled, Show } from "solid-js";
 import type { ChannelId, ChannelLookupDto } from "../desktop/bindings";
-import { Avatar } from "../ui/components/avatar";
-import { Field } from "../ui/components/field";
-import { Button } from "../ui/components/button";
 import { Alert } from "../ui/components/alert";
+import { Avatar } from "../ui/components/avatar";
+import { Button } from "../ui/components/button";
+import { Field } from "../ui/components/field";
 import type { ChannelsSource } from "./source";
-import styles from "./channels-app.module.css";
+import styles from "./youtube-lookup.module.css";
 
+/** Finds a YouTube channel by address, handle, ID or name, and picks one of what it finds. */
 export function YoutubeLookup(props: {
   source: ChannelsSource;
   current?: ChannelId;
@@ -17,27 +19,41 @@ export function YoutubeLookup(props: {
   const [input, setInput] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   const [problem, setProblem] = createSignal<string>();
-  const [result, setResult] = createSignal<ChannelLookupDto>();
+  const [found, setFound] = createSignal<ChannelLookupDto[]>();
+  const [picked, setPicked] = createSignal<string | null>(null);
   let disposed = false;
+  // Counts what a late answer must match, since the person can edit the text meanwhile.
+  let asked = 0;
   onSettled(() => () => {
     disposed = true;
   });
-  function update(next?: ChannelLookupDto) {
-    setResult(next);
-    props.onResult(next?.alreadyRegistered ? undefined : next);
-    setProblem(undefined);
+  function pick(channel?: ChannelLookupDto) {
+    setPicked(channel?.source.id ?? null);
+    props.onResult(channel);
   }
-  async function lookup() {
-    if (busy() || props.disabled || !input().trim()) return;
+  function clear() {
+    asked++;
+    setBusy(false);
+    setFound(undefined);
+    setProblem(undefined);
+    pick();
+  }
+  async function find() {
+    const text = input().trim();
+    if (busy() || props.disabled || !text) return;
+    clear();
+    const turn = asked;
+    const late = () => disposed || turn !== asked;
     setBusy(true);
-    update();
     try {
-      const channel = await props.source.lookup(input().trim());
-      if (!disposed) update(channel);
+      const channels = await props.source.find(text);
+      if (late()) return;
+      setFound(channels);
+      if (channels.length === 1 && !channels[0].alreadyRegistered) pick(channels[0]);
     } catch (error) {
-      if (!disposed) setProblem(String(error));
+      if (!late()) setProblem(String(error));
     } finally {
-      if (!disposed) setBusy(false);
+      if (!late()) setBusy(false);
     }
   }
   return (
@@ -46,67 +62,115 @@ export function YoutubeLookup(props: {
         class={styles.lookup}
         onSubmit={(event) => {
           event.preventDefault();
-          void lookup();
+          void find();
         }}
       >
         <Field
           label="YouTube 채널"
-          placeholder="채널 URL, @핸들 또는 UC로 시작하는 ID"
+          placeholder="채널 이름, 주소 또는 @핸들"
+          autofocus
+          autocomplete="off"
+          spellcheck={false}
           value={input()}
-          disabled={busy() || props.disabled}
+          disabled={props.disabled}
           onValueChange={(value) => {
             setInput(value);
-            update();
+            clear();
           }}
         />
         <Button type="submit" disabled={!input().trim() || busy() || props.disabled}>
-          {busy() ? "조회 중" : "조회"}
+          {busy() ? "찾는 중" : "찾기"}
         </Button>
       </form>
       <Show when={problem()}>
         {(message) => (
-          <Alert tone="danger" title="채널을 조회하지 못했어요">
+          <Alert tone="danger" title="채널을 찾지 못했어요">
             {message()}
           </Alert>
         )}
       </Show>
-      <Show when={result()}>
-        {(channel) => (
-          <>
-            <div class={styles.preview}>
-              <Avatar
-                name={channel().name}
-                image={channel().avatarDataUrl ?? undefined}
-                size="lg"
-              />
-              <div>
-                <strong>{channel().name}</strong>
-                <p>{channel().handle}</p>
-                <p>{channel().source.id}</p>
-              </div>
-            </div>
-            <Show when={channel().alreadyRegistered}>
-              {(owner) => (
-                <Alert
-                  tone="warning"
-                  title={
-                    owner().id === props.current
-                      ? "이미 이 채널에 연결된 소스예요."
-                      : `‘${owner().name}’에 이미 연결된 소스예요.`
-                  }
-                  action={
-                    <Show when={owner().id !== props.current}>
-                      <Button size="sm" onClick={() => props.onVisit(owner().id)}>
-                        채널 보기
-                      </Button>
-                    </Show>
-                  }
-                />
-              )}
-            </Show>
-          </>
+      <Show when={found()}>
+        {(channels) => (
+          <Show
+            when={channels().length}
+            fallback={
+              <p class={styles.none} role="status">
+                맞는 채널이 없어요
+              </p>
+            }
+          >
+            <RadioGroup
+              class={styles.found}
+              aria-label="찾은 채널"
+              value={picked()}
+              disabled={props.disabled}
+              onValueChange={(id) => pick(channels().find((channel) => channel.source.id === id))}
+            >
+              <For each={channels()}>
+                {(channel) => (
+                  <Found
+                    channel={channel}
+                    current={props.current}
+                    onVisit={(id) => props.onVisit(id)}
+                  />
+                )}
+              </For>
+            </RadioGroup>
+          </Show>
         )}
       </Show>
     </>
   );
 }
+
+/** One channel to pick, or the way to the channel that already has it. */
+function Found(props: {
+  channel: ChannelLookupDto;
+  current?: ChannelId;
+  onVisit: (id: ChannelId) => void;
+}) {
+  const facts = () =>
+    [
+      props.channel.handle,
+      props.channel.subscribers !== null && `구독자 ${people(props.channel.subscribers)}명`,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  return (
+    <div class={styles.row}>
+      <Radio
+        class={styles.channel}
+        value={props.channel.source.id}
+        disabled={!!props.channel.alreadyRegistered}
+      >
+        <span class={styles.dot}>
+          <RadioIndicator />
+        </span>
+        <Avatar
+          name={props.channel.name}
+          image={props.channel.avatarDataUrl ?? undefined}
+          size="md"
+        />
+        <span class={styles.who}>
+          <strong>{props.channel.name}</strong>
+          <span>{facts()}</span>
+        </span>
+      </Radio>
+      <Show when={props.channel.alreadyRegistered}>
+        {(owner) => (
+          <Show
+            when={owner().id !== props.current}
+            fallback={<span class={styles.owned}>연결됨</span>}
+          >
+            <Button size="sm" onClick={() => props.onVisit(owner().id)}>
+              등록된 채널 보기
+            </Button>
+          </Show>
+        )}
+      </Show>
+    </div>
+  );
+}
+
+const compact = new Intl.NumberFormat("ko-KR", { notation: "compact", maximumFractionDigits: 1 });
+const people = (count: number) => compact.format(count);

@@ -49,6 +49,7 @@ impl LookupTransport for Responses {
                 assert_eq!(url, "https://www.youtube.com/@creator")
             }
             LookupRequest::ChannelMetadata { channel_id } => assert_eq!(channel_id, ID),
+            LookupRequest::Search { .. } => panic!("an address needs no search"),
         }
         Ok(self.0.remove(0))
     }
@@ -57,42 +58,145 @@ impl LookupTransport for Responses {
 #[test]
 fn lookup_requires_a_channel_endpoint_and_matching_metadata() {
     let endpoint=json!({"endpoint":{"commandMetadata":{"webCommandMetadata":{"webPageType":"WEB_PAGE_TYPE_CHANNEL"}},"browseEndpoint":{"browseId":ID}}}).to_string();
-    let metadata=json!({"metadata":{"channelMetadataRenderer":{"title":"Creator","externalId":ID,"vanityChannelUrl":"http://www.youtube.com/@creator","avatar":{"thumbnails":[{"url":"small"},{"url":"large"}]}}}}).to_string();
-    let result = resolve_channel(
+    let metadata=json!({"metadata":{"channelMetadataRenderer":{"title":"Creator","externalId":ID,"vanityChannelUrl":"http://www.youtube.com/@creator","avatar":{"thumbnails":[{"url":"small"},{"url":"large"}]}}},"header":{"pageHeaderRenderer":{"content":{"pageHeaderViewModel":{"metadata":{"contentMetadataViewModel":{"metadataRows":[{"metadataParts":[{"text":{"content":"@creator"}}]},{"metadataParts":[{"text":{"content":"1.25K subscribers"}},{"text":{"content":"638 videos"}}]}]}}}}}}}).to_string();
+    let result = find_channels(
         "@creator",
         &mut Responses(vec![endpoint.clone(), metadata.clone()]),
     )
     .unwrap();
     assert_eq!(
         result,
-        ResolvedChannel {
+        [ResolvedChannel {
             source: SourceId::youtube(ID),
             name: "Creator".into(),
             handle: Some("@creator".into()),
-            avatar_url: Some("large".into())
-        }
+            avatar_url: Some("large".into()),
+            subscribers: Some(1250),
+        }]
     );
-    for body in [
-        endpoint.replace("CHANNEL", "WATCH"),
-        endpoint.replace(ID, "bad"),
-    ] {
-        assert!(resolve_channel("@creator", &mut Responses(vec![body])).is_err());
-    }
+    assert_eq!(
+        find_channels(
+            "@creator",
+            &mut Responses(vec![endpoint.replace("CHANNEL", "WATCH")])
+        )
+        .unwrap(),
+        []
+    );
+    let body = endpoint.replace(ID, "bad");
+    assert!(find_channels("@creator", &mut Responses(vec![body])).is_err());
     for body in [
         "{}".into(),
         metadata.replace(ID, "other"),
         metadata.replace("Creator", " "),
     ] {
         assert!(matches!(
-            resolve_channel(ID, &mut Responses(vec![body])),
+            find_channels(ID, &mut Responses(vec![body])),
             Err(LookupError::InvalidResponse)
         ));
     }
-    assert!(matches!(
-        resolve_channel(ID, &mut Responses(vec![r#"{"error":{"code":404}}"#.into()])),
-        Err(LookupError::NotFound)
-    ));
-    assert!(resolve_channel("youtube.com/watch?v=1", &mut Responses(vec![])).is_err());
+    assert_eq!(
+        find_channels(ID, &mut Responses(vec![r#"{"error":{"code":404}}"#.into()])).unwrap(),
+        []
+    );
+    for input in ["", "youtube.com/watch?v=1", "https://example.com", "@"] {
+        assert!(
+            matches!(
+                find_channels(input, &mut Responses(vec![])),
+                Err(LookupError::InvalidInput)
+            ),
+            "{input}"
+        );
+    }
+}
+
+/// Answers a search, with `None` for a failed one.
+struct Searches {
+    all: Option<String>,
+    channels: Option<String>,
+}
+impl LookupTransport for Searches {
+    fn send(&mut self, request: &LookupRequest) -> Result<String, LookupError> {
+        let LookupRequest::Search {
+            query,
+            channels_only,
+        } = request
+        else {
+            panic!("a name needs no lookup of an address")
+        };
+        assert_eq!(query, "Night Studio");
+        let answer = if *channels_only {
+            &self.channels
+        } else {
+            &self.all
+        };
+        answer.clone().ok_or(LookupError::InvalidResponse)
+    }
+}
+
+#[test]
+fn a_name_finds_channels_with_the_best_fit_first() {
+    let id = |letter: &str| format!("UC{}", letter.repeat(22));
+    let channel = |letter: &str, title: &str| {
+        json!({"channelRenderer":{
+            "channelId":id(letter),
+            "title":{"simpleText":title},
+            "subscriberCountText":{"simpleText":format!("@night{letter}")},
+            "videoCountText":{"simpleText":"983K subscribers"},
+            "thumbnail":{"thumbnails":[{"url":"//yt3.ggpht.com/small"},{"url":"//yt3.ggpht.com/large"}]},
+        }})
+    };
+    let page = |channels: &[serde_json::Value]| {
+        json!({"contents":{"twoColumnSearchResultsRenderer":{"primaryContents":{"sectionListRenderer":{
+            "contents":[{"itemSectionRenderer":{"contents":channels}}]
+        }}}}})
+        .to_string()
+    };
+    let all = page(&[
+        json!({"videoRenderer":{"videoId":"vid"}}),
+        channel("c", "Night Studio"),
+    ]);
+    let mut listed = vec![
+        channel("a", "Night"),
+        channel("c", "Night Studio"),
+        json!({"channelRenderer":{"channelId":"bad","title":{"simpleText":"Bad"}}}),
+        json!({"channelRenderer":{"channelId":id("b"),"title":{"runs":[{"text":"Studio"}]}}}),
+    ];
+    let names = |all: Option<String>, channels: Option<String>| {
+        find_channels(" Night Studio ", &mut Searches { all, channels }).map(|found| {
+            found
+                .into_iter()
+                .map(|channel| channel.name)
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(
+        names(Some(all.clone()), Some(page(&listed))).unwrap(),
+        ["Night Studio", "Night", "Studio"]
+    );
+    assert_eq!(
+        names(None, Some(page(&listed))).unwrap(),
+        ["Night", "Night Studio", "Studio"]
+    );
+    assert_eq!(names(Some(page(&[])), Some(page(&[]))).unwrap(), [""; 0]);
+    assert!(names(Some(all), None).is_err());
+    assert!(names(None, Some("{}".into())).is_err());
+    listed.extend(["d", "e", "f", "g", "h", "i", "j", "k"].map(|letter| channel(letter, letter)));
+    assert_eq!(names(None, Some(page(&listed))).unwrap().len(), 10);
+
+    let mut transport = Searches {
+        all: None,
+        channels: Some(page(&listed[..1])),
+    };
+    assert_eq!(
+        find_channels("Night Studio", &mut transport).unwrap(),
+        [ResolvedChannel {
+            source: SourceId::youtube(id("a")),
+            name: "Night".into(),
+            handle: Some("@nighta".into()),
+            avatar_url: Some("https://yt3.ggpht.com/large".into()),
+            subscribers: Some(983_000),
+        }]
+    );
 }
 
 struct Listings(usize);

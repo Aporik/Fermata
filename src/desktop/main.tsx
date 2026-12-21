@@ -57,7 +57,7 @@ const channels: ChannelsSource = {
   list: commands.listChannels,
   get: commands.getChannel,
   feed: commands.listFeed,
-  lookup: commands.lookupYoutubeChannel,
+  find: commands.findYoutubeChannels,
   register: commands.registerChannel,
   rename: commands.renameChannel,
   linkSource: commands.linkChannelSource,
@@ -344,7 +344,7 @@ const plans: PlansSource = {
   setRules: commands.setRules,
   preview: commands.previewCondition,
   channelPlaylists: commands.channelPlaylists,
-  startBatch: commands.startBatch,
+  startBatches: commands.startBatches,
   stopBatch: commands.stopBatch,
   removeBatch: commands.removeBatch,
 };

@@ -18,7 +18,8 @@ export interface ChannelsSource {
   get(id: ChannelId): Promise<ChannelDetail>;
   /** New items across channels, newest first. */
   feed(): Promise<FeedItem[]>;
-  lookup(input: string): Promise<ChannelLookupDto>;
+  /** The channels that an address, handle, ID or name stands for. A name searches YouTube. */
+  find(input: string): Promise<ChannelLookupDto[]>;
   register(name: string, source: SourceId | null): Promise<ChannelSummary>;
   rename(id: ChannelId, name: string): Promise<ChannelSummary>;
   linkSource(id: ChannelId, source: SourceId): Promise<ChannelSummary>;

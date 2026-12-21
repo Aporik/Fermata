@@ -1,103 +1,101 @@
-import { createSignal, Show } from "solid-js";
-import type { ChannelId, ChannelLookupDto } from "../desktop/bindings";
-import { Dialog, CancelButton } from "../ui/components/dialog";
+import { Show } from "solid-js";
+import type { ChannelId } from "../desktop/bindings";
+import type { PlansSource } from "../downloads/plans";
 import { Button } from "../ui/components/button";
-import { Field } from "../ui/components/field";
-import { Segmented } from "../ui/components/segmented";
-import { Alert } from "../ui/components/alert";
-import { YoutubeLookup } from "./youtube-lookup";
-import type { ChannelsSource } from "./source";
-import styles from "./channels-app.module.css";
+import { CancelButton, Dialog } from "../ui/components/dialog";
+import { ChooseCollecting, createAddChannel, FindChannel } from "./add-channel";
+import type { ChannelsSource, Scan } from "./source";
 
 export function RegisterChannelDialog(props: {
   source: ChannelsSource;
+  plans: PlansSource;
+  scans: Record<ChannelId, Scan>;
+  automation: boolean;
+  onAutomation: () => void;
   onClose: () => void;
   onVisit: (id: ChannelId) => void;
 }) {
-  const [mode, setMode] = createSignal<"youtube" | "local">("youtube");
-  const [name, setName] = createSignal("");
-  const [resolved, setResolved] = createSignal<ChannelLookupDto>();
-  const [busy, setBusy] = createSignal(false);
-  const [problem, setProblem] = createSignal<string>();
-  const ready = () => mode() === "local" || !!resolved();
-  function select(result?: ChannelLookupDto) {
-    setResolved(result);
-    setName(result?.name ?? "");
-    setProblem(undefined);
-  }
+  const setup = createAddChannel({
+    source: () => props.source,
+    plans: () => props.plans,
+    scan: (id) => props.scans[id],
+  });
   async function register() {
-    if (!ready() || !name().trim() || busy()) return;
-    setBusy(true);
-    try {
-      const channel = await props.source.register(name().trim(), resolved()?.source ?? null);
-      props.onVisit(channel.id);
-    } catch (error) {
-      setProblem(String(error));
-      setBusy(false);
-    }
+    if (!setup.canRegister()) return;
+    const added = await setup.register();
+    if (added && !added.sources.length) props.onVisit(added.id);
+  }
+  async function finish(id: ChannelId) {
+    if (setup.canFinish() && (await setup.finish(id))) props.onVisit(id);
   }
   return (
     <Dialog
       open
+      wide
       title="채널 추가"
       onOpenChange={(open) => {
-        if (!open && !busy()) props.onClose();
+        if (open || setup.busy()) return;
+        // The channel is registered by the second step, so leaving it shows the channel.
+        const added = setup.channel();
+        if (added) props.onVisit(added.id);
+        else props.onClose();
       }}
       actions={
-        <>
-          <CancelButton />
-          <Button
-            variant="primary"
-            disabled={!ready() || !name().trim() || busy()}
-            onClick={() => void register()}
-          >
-            등록
-          </Button>
-        </>
-      }
-    >
-      <div class={styles.form}>
-        <Segmented
-          label="채널 유형"
-          value={mode()}
-          options={[
-            { value: "youtube", label: "YouTube 채널" },
-            { value: "local", label: "로컬 채널" },
-          ]}
-          onChange={(value) => {
-            if (!busy()) {
-              setMode(value);
-              select();
-            }
-          }}
-        />
-        <Show when={mode() === "youtube"}>
-          <YoutubeLookup
-            source={props.source}
-            disabled={busy()}
-            onResult={select}
-            onVisit={props.onVisit}
-          />
-        </Show>
-        <Show when={ready()}>
-          <Field
-            label="표시 이름"
-            value={name()}
-            disabled={busy()}
-            onValueChange={setName}
-            onKeyDown={(event: KeyboardEvent) => {
-              if (event.key === "Enter" && !event.isComposing) void register();
-            }}
-          />
-        </Show>
-        <Show when={problem()}>
-          {(message) => (
-            <Alert tone="danger" title="채널을 등록하지 못했어요">
-              {message()}
-            </Alert>
+        <Show
+          when={setup.channel()}
+          fallback={
+            <>
+              <CancelButton />
+              <Button
+                variant="primary"
+                disabled={!setup.canRegister()}
+                onClick={() => void register()}
+              >
+                등록
+              </Button>
+            </>
+          }
+        >
+          {(channel) => (
+            <>
+              <Button
+                variant="outline"
+                disabled={setup.busy()}
+                onClick={() => props.onVisit(channel().id)}
+              >
+                나중에
+              </Button>
+              <Button
+                variant="primary"
+                disabled={!setup.canFinish()}
+                onClick={() => void finish(channel().id)}
+              >
+                완료
+              </Button>
+            </>
           )}
         </Show>
-      </div>
+      }
+    >
+      <Show
+        when={setup.channel()}
+        fallback={
+          <FindChannel
+            setup={setup}
+            onVisit={(id) => props.onVisit(id)}
+            onSubmit={() => void register()}
+          />
+        }
+      >
+        {(channel) => (
+          <ChooseCollecting
+            setup={setup}
+            channel={channel()}
+            automation={props.automation}
+            onAutomation={() => props.onAutomation()}
+          />
+        )}
+      </Show>
     </Dialog>
   );
 }
