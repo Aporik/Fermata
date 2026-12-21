@@ -192,6 +192,8 @@ fn telling(mut overview: Vec<String>) -> Vec<String> {
     overview
 }
 
+type Written = (Vec<String>, Vec<Topic>);
+
 /// Counts each sentence that is not one, and once when there are too few.
 fn sentences(proposed: &[Value], rejected: &mut Rejections) -> Vec<String> {
     if proposed.len() < *OVERVIEW.start() {
@@ -208,7 +210,7 @@ fn sentences(proposed: &[Value], rejected: &mut Rejections) -> Vec<String> {
     sentences
 }
 
-fn validate_combined(value: &Value) -> std::result::Result<Vec<String>, Rejected> {
+fn validate_combined(value: &Value) -> std::result::Result<Vec<String>, Rejected<Vec<String>>> {
     let mut rejected = Rejections::default();
     let Some(Combined { overview }) = named(value) else {
         rejected.shape = 1;
@@ -220,17 +222,19 @@ fn validate_combined(value: &Value) -> std::result::Result<Vec<String>, Rejected
     }
     let sentences = sentences(&overview, &mut rejected);
     if rejected.total() > 0 {
-        return Err(rejected.into());
+        return Err(Rejected {
+            rest: (sentences.len() >= *OVERVIEW.start()).then(|| Box::new(sentences)),
+            ..rejected.into()
+        });
     }
     Ok(sentences)
 }
 
-/// The whole reply passes or none of it does. Repairs follow. Fermata puts each topic's links in
-/// timeline order, which is their ID order.
+/// Repairs follow. Fermata puts each topic's links in timeline order, which is their ID order.
 fn validate(
     value: &Value,
     ids: &BTreeSet<usize>,
-) -> std::result::Result<(Vec<String>, Vec<Topic>), Rejected> {
+) -> std::result::Result<Written, Rejected<Written>> {
     let mut rejected = Rejections::default();
     let Some(Reply { overview, topics }) = named(value) else {
         rejected.shape = 1;
@@ -268,7 +272,11 @@ fn validate(
         });
     }
     if rejected.total() > 0 {
-        return Err(rejected.into());
+        let enough = overview.len() >= *OVERVIEW.start() && !valid.is_empty();
+        return Err(Rejected {
+            rest: enough.then(|| Box::new((overview, valid))),
+            ..rejected.into()
+        });
     }
     Ok((overview, valid))
 }

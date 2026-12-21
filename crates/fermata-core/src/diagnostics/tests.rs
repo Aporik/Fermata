@@ -136,6 +136,7 @@ const FIELDS: &[&str] = &[
     "duplicates",
     "near_duplicates",
     "filler",
+    "omitted",
     "device",
     "fallback",
     "load_ms",
@@ -406,6 +407,7 @@ fn samples() -> Vec<Event> {
             duplicates: 1,
             near_duplicates: 1,
             filler: 1,
+            omitted: 1,
             outcome: DetectionOutcome::Done,
         }),
         Event::LanguageRuntime(LanguageRuntime {

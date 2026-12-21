@@ -206,11 +206,9 @@ struct Proposed {
     last: usize,
 }
 
-/// The whole reply passes or none of it does.
-fn validate(
-    value: &Value,
-    part: &Part,
-) -> std::result::Result<(Vec<String>, Vec<Sentence>), Rejected> {
+type Written = (Vec<String>, Vec<Sentence>);
+
+fn validate(value: &Value, part: &Part) -> std::result::Result<Written, Rejected<Written>> {
     let mut counts = Rejections::default();
     let Some(Reply {
         sentences,
@@ -233,9 +231,17 @@ fn validate(
         counts.count(reason);
         notes.push(note);
     };
-    let keywords: std::result::Result<Vec<_>, _> =
-        keywords.iter().map(|word| label(word)).collect();
-    let keywords = keywords.map_err(|reason| reject(Note::Keywords(reason)));
+    let mut words = Vec::new();
+    let mut unfit = None;
+    for word in &keywords {
+        match label(word) {
+            Ok(word) => words.push(word),
+            Err(reason) => unfit = unfit.or(Some(reason)),
+        }
+    }
+    if let Some(reason) = unfit {
+        reject(Note::Keywords(reason));
+    }
     let mut valid = Vec::new();
     for (i, value) in sentences.iter().enumerate() {
         match sentence(value, part) {
@@ -243,10 +249,15 @@ fn validate(
             Err(reason) => reject(Note::Sentence(i + 1, reason)),
         }
     }
-    match keywords {
-        Ok(keywords) if counts.total() == 0 => Ok((keywords, valid)),
-        _ => Err(Rejected { counts, notes }),
+    if counts.total() == 0 {
+        return Ok((words, valid));
     }
+    let enough = !words.is_empty() && !valid.is_empty();
+    Err(Rejected {
+        counts,
+        notes,
+        rest: enough.then(|| Box::new((words, valid))),
+    })
 }
 
 /// Copies the cited rows from the snapshot. Only the line numbers come from the model.

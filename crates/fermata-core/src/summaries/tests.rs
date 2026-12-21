@@ -37,6 +37,7 @@ fn snapshot(rows: &[(f64, f64)]) -> Snapshot {
                 })
                 .collect(),
         }],
+        omitted: vec![],
     }
 }
 
@@ -484,15 +485,61 @@ fn reversed_foreign_and_malformed_proposals_get_exactly_one_retry() {
         *reason(&mut expected) = count;
         assert_eq!(Fake::rejections(&events), expected, "{reply:?}");
         assert!(fake.replies.is_empty());
-        // A second invalid reply fails the job, keeping both counts.
+        // A second invalid reply keeps both counts. What passes of it stands, else the only
+        // segment fails the job.
         let mut fake = Fake::new([]);
         fake.replies.extend([reply.clone(), reply.clone()]);
+        let rest = (reply.as_ref()).is_ok_and(|reply| {
+            let sentences = reply["sentences"].as_array().map_or(0, Vec::len);
+            sentences == 2 && reply["keywords"] == json!(["인사"])
+        });
+        if rest {
+            fake.replies.push_back(Ok(overview(&[("인사", &[1])])));
+        }
         let (result, events) = fake.run(&snapshot);
-        assert_eq!(result.unwrap_err(), Error::Rejected);
         *reason(&mut expected) = 2 * count;
         assert_eq!(Fake::rejections(&events), expected, "{reply:?}");
-        assert!(!events.iter().any(|e| matches!(e, Progress::Segment { .. })));
+        if rest {
+            let segments = result.unwrap().content.segments;
+            let kept: Vec<_> = segments[0].sentences.iter().map(|s| &*s.text).collect();
+            assert_eq!(kept, [valid.0], "{reply:?}");
+        } else {
+            assert_eq!(result.unwrap_err(), Error::Rejected, "{reply:?}");
+            assert!(!events.iter().any(|e| matches!(e, Progress::Segment { .. })));
+        }
     }
+}
+
+#[test]
+fn a_segment_without_a_valid_sentence_stays_original_text_beside_the_others() {
+    let snapshot = short(3, true);
+    let cut = || talk("인사", &[("mrs.", 1, 1)]);
+    let mut fake = Fake::new([
+        said(1, 1),
+        cut(),
+        cut(),
+        said(1, 1),
+        overview(&[("인사", &[1, 2])]),
+    ]);
+    let (result, events) = fake.run(&snapshot);
+    let complete = result.unwrap();
+    let ids: Vec<_> = complete.content.segments.iter().map(|s| s.id).collect();
+    assert_eq!(ids, [1, 2]);
+    let whole = &snapshot.passages;
+    assert_eq!(
+        complete.snapshot.passages,
+        [whole[0].clone(), whole[2].clone()]
+    );
+    assert_eq!(complete.snapshot.omitted, [whole[1].clone()]);
+    assert_eq!(
+        events.iter().filter(|e| **e == Progress::Omitted).count(),
+        1
+    );
+    assert!(fake.replies.is_empty());
+    // A second one is too many for three segments.
+    let mut fake = Fake::new([cut(), cut(), cut(), cut()]);
+    assert_eq!(fake.run(&snapshot).0.unwrap_err(), Error::Rejected);
+    assert!(fake.replies.is_empty());
 }
 
 #[test]
@@ -712,6 +759,18 @@ fn invalid_overviews_and_reductions_that_cannot_shrink_fail() {
         assert_eq!(result.unwrap_err(), Error::Rejected, "{reply}");
         assert!(Fake::rejections(&events).total() >= 2, "{reply}");
     }
+    // What passes of a second invalid reply stands where it is enough.
+    let partly = json!({
+        "overview":["방송을 시작했습니다.", "mrs.", "다음 방송을 알렸습니다."],
+        "topics":[{"label":"인사","segments":[3]}, {"label":"방송","segments":[1]}]
+    });
+    let mut fake = Fake::new([said(1, 1), said(1, 1), partly.clone(), partly]);
+    let content = fake.run(&snapshot).0.unwrap().content;
+    assert_eq!(
+        content.overview,
+        ["방송을 시작했습니다.", "다음 방송을 알렸습니다."]
+    );
+    assert_eq!(content.topics.len(), 1);
     // Each part fits alone, but no two drafts fit together.
     let mut fake = Fake::new([
         said(1, 1),

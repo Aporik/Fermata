@@ -143,6 +143,35 @@ fn a_lone_long_cue_between_songs_stays_out_while_other_talk_is_summarized() {
 }
 
 #[test]
+fn an_omitted_segment_saves_beside_the_others_and_only_when_named() {
+    let texts = [1, 2, 3].map(row);
+    let mut show = Show::new(&[
+        ("00:01.000", "00:02.000", &texts[0]),
+        ("00:11.000", "00:12.000", &texts[1]),
+        ("00:21.000", "00:22.000", &texts[2]),
+    ]);
+    let tracks = [song(5., 10.), song(15., 20.)];
+    let snapshot = show.snapshot(&tracks).unwrap();
+    let mut fake = Fake::new([
+        said(1, 1),
+        talk("인사", &[("mrs.", 1, 1)]),
+        talk("인사", &[("mrs.", 1, 1)]),
+        said(1, 1),
+        overview(&[("인사", &[1, 2])]),
+    ]);
+    let complete = fake.run(&snapshot).0.unwrap();
+    let summary = record(&complete);
+    let mut silent = complete.snapshot.clone();
+    silent.omitted.clear();
+    assert!(!show.save(&summary, &silent, &tracks));
+    assert!(show.save(&summary, &complete.snapshot, &tracks));
+    let bounds: Vec<_> = (summary.segments.iter())
+        .map(|s| (s.id, s.start, s.end))
+        .collect();
+    assert_eq!(bounds, [(1, 1., 2.), (2, 21., 22.)]);
+}
+
+#[test]
 fn a_dense_passage_saves_as_consecutive_segments_and_only_as_split() {
     let texts = [1, 2, 3, 4].map(row);
     let mut show = Show::new(&[

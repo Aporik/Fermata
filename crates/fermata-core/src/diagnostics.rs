@@ -782,6 +782,9 @@ pub struct Summary {
     pub near_duplicates: usize,
     /// Sentences dropped for saying nothing.
     pub filler: usize,
+    /// Segments left as original text.
+    #[serde(default)]
+    pub omitted: usize,
     #[serde(flatten)]
     pub outcome: DetectionOutcome,
 }
