@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use super::*;
 use crate::archive::Archive;
 use crate::discovery::{Listing, Sighting};
+use crate::promotion::{Progress, SettleReason, Settled};
 
 fn start() -> Timestamp {
     "2026-12-17T00:00:00Z".parse().unwrap()
@@ -99,10 +100,11 @@ impl Queue {
         let ended = crate::live::jobs::Ending::Missed {
             detail: "ended".into(),
             context: Context::Anonymous,
+            over: None,
         };
         let workspace = &mut lock(&self.workspace);
-        let (_, next) = crate::live::jobs::end(&archive, workspace, item, ended, start()).unwrap();
-        assert_eq!(next, None);
+        let end = crate::live::jobs::end(&archive, workspace, item, ended, start()).unwrap();
+        assert_eq!(end.next, None);
     }
 
     fn job(&self, item: ItemId) -> Job {
@@ -383,6 +385,51 @@ fn only_a_save_by_hand_records_a_live_stream_again() {
             "{origin:?}"
         );
     }
+}
+
+#[test]
+fn a_save_that_would_try_again_leaves_its_item_to_the_promotion_that_began_meanwhile() {
+    let progress = || Progress::new(item(23), "video".into(), start(), start());
+    for (outcome, settled, state) in [
+        (failed(FailureReason::NotReady), false, None),
+        (failed(FailureReason::Transient), false, None),
+        (Outcome::Done, false, Some(State::Done)),
+        (failed(FailureReason::NotReady), true, Some(State::Waiting)),
+    ] {
+        let mut queue = Queue::new();
+        let mut promotion = progress();
+        promotion.settled = settled.then_some(Settled {
+            reason: SettleReason::Requested,
+            at: start(),
+        });
+        lock(&queue.workspace).put_promotion(&promotion).unwrap();
+        queue.enqueue(item(23), Origin::User);
+        queue.run(queue.now, |_| outcome.clone());
+        let left = lock(&queue.workspace)
+            .job(item(23), Purpose::Media)
+            .unwrap();
+        assert_eq!(left.map(|job| job.state), state, "{outcome:?}");
+    }
+
+    // The capture was handed off, and the first run of its promotion waits for the runner.
+    let mut queue = Queue::new();
+    queue.enqueue(item(23), Origin::User);
+    run_next(
+        &queue.workspace,
+        &queue.anonymous,
+        &queue.signed_in,
+        &queue.account,
+        &[],
+        start,
+        |job| {
+            hand_off(&mut lock(&queue.workspace), item(23), Origin::User, start()).unwrap();
+            Some((failed(FailureReason::Transient), job.context))
+        },
+    )
+    .unwrap();
+    let open = open_jobs(&lock(&queue.workspace)).unwrap();
+    let purposes: Vec<_> = open.iter().map(|job| job.purpose).collect();
+    assert_eq!(purposes, [Purpose::Promote]);
 }
 
 #[test]

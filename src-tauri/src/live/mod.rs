@@ -25,8 +25,7 @@ use fermata_core::archive::ItemId;
 use fermata_core::index::Workspace;
 use fermata_core::live::Control;
 use fermata_core::live::jobs as live_jobs;
-use fermata_core::queue::{self, Purpose};
-use fermata_core::youtube::download::Quality;
+use fermata_core::queue::{self, Job, Purpose};
 use jiff::Timestamp;
 use tauri::ipc::Channel as Events;
 use tauri::{AppHandle, State};
@@ -207,28 +206,24 @@ impl Recorder {
     }
 }
 
-/// Queues a recording of an item that a Live tab lists as live or upcoming, keeping a waiting
-/// or running one. Its states arrive on every live subscriber.
-pub fn enqueue(
-    library: &Library,
-    recorder: &Recorder,
-    item: ItemId,
-    quality: Quality,
-) -> Result<(), String> {
-    let job = queue::enqueue(
-        &mut lock(&library.workspace),
-        item,
-        Purpose::Record,
-        quality,
-        queue::Origin::User,
-        Timestamp::now(),
-    )
-    .map_err(|error| error.to_string())?;
-    if job.state == queue::State::Waiting {
-        diagnostics::queued(&job);
+/// Has the recorder take up `job`, the open recording of an item that the person saves. One that
+/// waits for a stream listed as live probes it soon. Its states arrive on every live subscriber.
+pub fn asked(recorder: &Recorder, job: &Job) {
+    if job.state != queue::State::Waiting {
+        return;
     }
-    recorder.wake();
-    Ok(())
+    diagnostics::queued(job);
+    let known = lock(&recorder.state).states.contains_key(&job.item);
+    if !known {
+        let waiting = RecordingStateDto::Waiting {
+            next: None,
+            said: None,
+        };
+        recorder.emit(job.item, waiting);
+    }
+    recorder.change(|state| {
+        state.watches.entry(job.item).or_default().asked = Some(Timestamp::now());
+    });
 }
 
 /// Ends the item's recording, keeping what it received, or its wait for the stream. The caller

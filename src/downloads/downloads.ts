@@ -1,5 +1,12 @@
 import { createStore, onSettled } from "solid-js";
-import type { DownloadEventDto, DownloadStatusDto, ItemId, QualityDto } from "../desktop/bindings";
+import type {
+  DownloadEventDto,
+  DownloadStatusDto,
+  ItemId,
+  PromotionDto,
+  QualityDto,
+} from "../desktop/bindings";
+import type { OpenPromotion } from "./describe";
 import type { DownloadsSource } from "./source";
 
 export type Downloads = ReturnType<typeof createDownloads>;
@@ -8,7 +15,8 @@ type Job = Pick<DownloadEventDto, "item" | "chat">;
 
 /**
  * Follows every save and every chat replay job, apart, since a chat job runs after its save
- * ended. A running or failed job keeps its last state until the next one.
+ * ended. A running or failed job keeps its last state until the next one. Also follows the
+ * promotions that save an ended broadcast's replay.
  */
 export function createDownloads(options: {
   source: () => DownloadsSource;
@@ -17,6 +25,7 @@ export function createDownloads(options: {
 }) {
   const [saves, setSaves] = createStore<Record<ItemId, DownloadStatusDto>>({});
   const [chats, setChats] = createStore<Record<ItemId, DownloadStatusDto>>({});
+  const [promotions, setPromotions] = createStore<Record<ItemId, OpenPromotion>>({});
   const timers = new Map<string, number>();
   const key = (job: Job) => (job.chat ? "chat:" : "save:") + job.item;
   let pending: Promise<DownloadEventDto[]> | undefined;
@@ -70,8 +79,30 @@ export function createDownloads(options: {
     });
     if (status.state === "done") options.onSaved(event.item);
   }
+  function receivePromotion({ item, state }: PromotionDto) {
+    const before = promotions[item];
+    setPromotions((draft) => {
+      if (state.state === "idle") delete draft[item];
+      else draft[item] = state;
+    });
+    // One that waits again has brought nothing yet.
+    if (state.state === "idle" && before && before.state !== "waiting") options.onSaved(item);
+  }
   onSettled(() => {
     let disposed = false;
+    async function followPromotions() {
+      const source = options.source();
+      // An event that arrives before the list is newer than the list's entry for that item.
+      const followed = new Set<ItemId>();
+      await source.subscribePromotions((event) => {
+        followed.add(event.item);
+        if (!disposed) receivePromotion(event);
+      });
+      const open = await source.promotions();
+      if (!disposed)
+        for (const event of open) if (!followed.has(event.item)) receivePromotion(event);
+    }
+    void followPromotions().catch(options.onError);
     async function follow() {
       const source = options.source();
       // An event that arrives before the list is newer than the list's entry for that job.
@@ -97,11 +128,12 @@ export function createDownloads(options: {
     );
   }
   return {
-    /** Items with a save. */
-    items: () => Object.keys(saves),
+    /** Items with a save or a promotion. */
+    items: () => [...new Set([...Object.keys(saves), ...Object.keys(promotions)])],
     /** Items with a chat replay job. */
     chatItems: () => Object.keys(chats),
     status: (item: ItemId): DownloadStatusDto | undefined => saves[item],
+    promotion: (item: ItemId): OpenPromotion | undefined => promotions[item],
     chat: (item: ItemId): DownloadStatusDto | undefined => chats[item],
     save(item: ItemId, quality: QualityDto) {
       start({ item, chat: false }, (source) => source.save(item, quality));

@@ -79,7 +79,7 @@ test("a saved channel card links to Watch and carries the channel's order", asyn
   for (const item of items) {
     const html = await render(ItemCard, {
       item,
-      downloads: { status: () => undefined, chat: () => undefined },
+      downloads: { status: () => undefined, promotion: () => undefined, chat: () => undefined },
       live: { recording: () => undefined, timeline: () => undefined },
       thumbnailUrl: () => undefined,
       onOpen: () => assert.fail("rendering opened the default player"),

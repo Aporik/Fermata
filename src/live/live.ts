@@ -1,10 +1,11 @@
 import { createSignal, createStore, onSettled } from "solid-js";
 import type { BarDto, ItemId, RecordingDto, RecordingStateDto } from "../desktop/bindings";
+import { isOpen } from "./describe";
 import type { LiveSource } from "./source";
 
 export type Live = ReturnType<typeof createLive>;
 
-/** Promotion runs in the background without events, so the bars are read again this often. */
+/** A promotion can settle or drop a version without an event, so the bars are read again this often. */
 const TIMELINES_EVERY_MS = 60_000;
 
 /**
@@ -36,9 +37,7 @@ export function createLive(options: {
     const kept =
       state.state === "missed" ||
       (state.state === "ended" && (state.ended === "failed" || state.unfinalized > 0)) ||
-      state.state === "waiting" ||
-      state.state === "recording" ||
-      state.state === "finalizing";
+      isOpen(state);
     const capturing =
       !listed && state.state === "recording" && recordings[item]?.state !== "recording";
     setRecordings((draft) => {
@@ -78,12 +77,19 @@ export function createLive(options: {
     };
   });
   return {
+    /** Items whose stream is being recorded or waits to be. */
+    open: () => Object.keys(recordings).filter((item) => isOpen(recordings[item])),
     recording: (item: ItemId): RecordingStateDto | undefined => recordings[item],
     timeline: (item: ItemId): BarDto | undefined => timelines().get(item),
-    /** Drops a missed recording of `item`, whose replay a save waits for or has brought. */
+    /**
+     * Drops a missed or broken recording of `item`, whose replay a save waits for or has brought.
+     * Parts that could not become versions still show.
+     */
     leaveToSave(item: ItemId) {
       setRecordings((draft) => {
-        if (draft[item]?.state === "missed") delete draft[item];
+        const state = draft[item];
+        if (state?.state === "missed" || (state?.state === "ended" && !state.unfinalized))
+          delete draft[item];
       });
     },
     reload() {

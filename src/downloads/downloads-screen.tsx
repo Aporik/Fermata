@@ -12,6 +12,7 @@ import {
 } from "solid-js";
 import { toast } from "@ui-sdk/solid/toast";
 import type { DownloadStatusDto, SingingJob, SummaryJob, TranscriptJob } from "../desktop/bindings";
+import type { Live } from "../live/live";
 import type { OrganizeSource } from "../organize/source";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
@@ -21,10 +22,11 @@ import { Progress } from "../ui/components/progress";
 import { StatusChip } from "../ui/components/status";
 import { formatClock } from "../ui/format";
 import { Page, Panel } from "../ui/layout/panel";
-import { describe, promotionProgress } from "./describe";
+import { describe } from "./describe";
 import type { Downloads } from "./downloads";
 import { Singing } from "./singing";
 import type { DownloadsSource } from "./source";
+import { itemStep } from "./step";
 import { generationProgress, transcribe } from "./transcripts";
 import styles from "./singing.module.css";
 
@@ -82,17 +84,17 @@ function progress(job: SingingJob) {
 
 export function DownloadsScreen(props: {
   downloads: Downloads;
+  live: Live;
   source: DownloadsSource;
   organize: OrganizeSource;
 }) {
   const open = useContext(Singing);
-  const promotion = createMemo(() => props.source.runningPromotion());
   const singing = createMemo(() => props.source.singingJobs());
   const hasSinging = () => singing().jobs.length > 0 || singing().prefetch !== null;
   const summaries = createMemo(() => props.source.summaryJobs());
   const transcripts = createMemo(() => props.source.transcriptJobs());
   const saves = createMemo(() => {
-    const items = props.downloads.items();
+    const items = [...new Set([...props.live.open(), ...props.downloads.items()])];
     return items.length ? props.organize.items(items) : [];
   });
   const chats = createMemo(() => {
@@ -104,7 +106,6 @@ export function DownloadsScreen(props: {
       void refresh(singing);
       void refresh(transcripts);
       void refresh(summaries);
-      void refresh(promotion);
     }, 1000);
     return () => clearInterval(timer);
   });
@@ -152,7 +153,6 @@ export function DownloadsScreen(props: {
           <Loading fallback={<div class={styles.placeholder} />}>
             <Show
               when={
-                promotion() ||
                 hasSinging() ||
                 transcripts().length ||
                 summaries().length ||
@@ -170,20 +170,29 @@ export function DownloadsScreen(props: {
                   <SectionHead>영상 저장</SectionHead>
                   <For each={saves()}>
                     {(item) => (
-                      <Show when={props.downloads.status(item.id)}>
-                        {(status) => (
+                      <Show when={itemStep(props.downloads, props.live, item.id)}>
+                        {(step) => (
                           <div class={styles.job}>
                             <div class={styles.info}>
                               <strong>{item.title}</strong>
-                              {describe(status())}
-                            </div>
-                            <Show when={status().state !== "failed"}>
-                              <Button
-                                disabled={status().state === "publishing"}
-                                onClick={() => props.downloads.cancel(item.id)}
+                              <Show
+                                when={step().status === "downloading"}
+                                fallback={
+                                  <StatusChip status={step().status} label={step().label} />
+                                }
                               >
-                                취소
-                              </Button>
+                                <Progress label={step().label} value={step().value} labelled />
+                              </Show>
+                            </div>
+                            <Show when={step().cancel}>
+                              {(cancel) => (
+                                <Button
+                                  disabled={cancel().disabled}
+                                  onClick={() => props.downloads.cancel(item.id)}
+                                >
+                                  {cancel().label}
+                                </Button>
+                              )}
                             </Show>
                           </div>
                         )}
@@ -220,19 +229,6 @@ export function DownloadsScreen(props: {
                     )}
                   </For>
                 </section>
-              </Show>
-              <Show when={promotion()}>
-                {(job) => (
-                  <section class={styles.content}>
-                    <SectionHead>녹화본 갱신</SectionHead>
-                    <div class={styles.job}>
-                      <div class={styles.info}>
-                        <strong>{job().title}</strong>
-                        <Progress {...promotionProgress(job().stage)} />
-                      </div>
-                    </div>
-                  </section>
-                )}
               </Show>
               <Show when={hasSinging()}>
                 <section class={styles.content}>

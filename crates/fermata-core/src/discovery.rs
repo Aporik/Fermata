@@ -109,7 +109,8 @@ pub struct Discovery {
     pub channel: ChannelId,
     pub class: Class,
     pub first_seen: Timestamp,
-    /// The state the last tab listing showed. `None` once it ended, or before a tab listed it.
+    /// The state the last tab listing showed. `None` once it ended, whether a listing or the
+    /// stream's own page said so, or before a tab listed it.
     pub broadcast: Option<Broadcast>,
 }
 

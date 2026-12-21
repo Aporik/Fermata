@@ -15,7 +15,7 @@ use tempfile::TempDir;
 
 use self::hls::{Mode, SEGMENT, Stream};
 use super::capture::{Capture, Ffmpeg, YtDlp};
-use super::probe::{Airing, Probe, Probed, Status, Unknown};
+use super::probe::{Airing, Probe, Probed, Replay, Status, Unknown};
 use super::recorder::{Config, Control, Ended, Event, PartEnd, Target, record};
 use super::{Finalized, finalize, lock, part};
 use crate::MediaKind;
@@ -118,6 +118,8 @@ fn config() -> Config {
     Config {
         first_output: Duration::from_secs(8),
         stall: Duration::from_secs(3),
+        // Past the stall, so only the tests of it ask while a part runs.
+        ask: Duration::from_secs(60),
         retries: [Duration::from_millis(300); 5],
         confirm: Duration::from_millis(500),
         tick: Duration::from_millis(200),
@@ -133,6 +135,8 @@ struct Page {
     dvr: bool,
     script: Mutex<VecDeque<Status>>,
     probes: Mutex<Vec<Status>>,
+    /// The stream goes on while a probe is answered.
+    resumes: bool,
 }
 
 impl Page {
@@ -142,6 +146,7 @@ impl Page {
             dvr,
             script: Mutex::default(),
             probes: Mutex::default(),
+            resumes: false,
         }
     }
 
@@ -163,10 +168,14 @@ impl Probe for Page {
                 Mode::Live | Mode::Frozen | Mode::Outage | Mode::Hang => {
                     Status::Live(self.airing())
                 }
-                Mode::Ended => Status::Ended { post_live: true },
+                Mode::Ended => Status::Ended(Replay::PostLive),
                 Mode::Private => Status::Gone { private: true },
             });
         lock(&self.probes).push(status.clone());
+        if self.resumes {
+            self.stream.set(Mode::Live);
+            self.stream.wait_more(3.0);
+        }
         Some(Probed {
             status,
             start: Timestamp::now(),
@@ -240,10 +249,16 @@ impl Running {
             ffmpeg: ffmpeg(),
             playlist: stream.url.clone(),
         };
-        Self::with(fixture, item, page, Box::new(capture))
+        Self::with(fixture, item, page, Box::new(capture), config())
     }
 
-    fn with(fixture: &Fixture, item: ItemId, page: Arc<Page>, capture: Box<dyn Capture>) -> Self {
+    fn with(
+        fixture: &Fixture,
+        item: ItemId,
+        page: Arc<Page>,
+        capture: Box<dyn Capture>,
+        config: Config,
+    ) -> Self {
         let target = Target {
             item,
             video: "local".into(),
@@ -270,15 +285,7 @@ impl Running {
                         Event::Probed(_) => Seen::Probed,
                     });
                 };
-                record(
-                    &target,
-                    &*capture,
-                    &*page,
-                    &control,
-                    &config(),
-                    &mut observe,
-                )
-                .unwrap()
+                record(&target, &*capture, &*page, &control, &config, &mut observe).unwrap()
             })
         };
         Self {
@@ -405,11 +412,11 @@ fn a_late_start_records_from_the_playlist_start() {
     stream.wait_for(10.0);
     stream.set(Mode::Ended);
     let (ended, seen) = running.join();
-    assert_eq!(ended, Ended::Stream { post_live: true });
+    assert_eq!(ended, Ended::Stream(Replay::PostLive));
     assert_eq!(starts(&seen), [0]);
     assert!(seen.contains(&Seen::Broadcast(1, 0.0)), "{seen:?}");
-    // Two probes agreed before the end.
-    assert_eq!(lock(&page.probes).len(), 2);
+    // The replay settled the end with one page.
+    assert_eq!(lock(&page.probes).len(), 1);
 
     assert_eq!(saved(&fixture.finalize(item)), 1);
     let spans = fixture.spans(item);
@@ -436,7 +443,13 @@ fn yt_dlp_writes_each_part_into_the_item_folder() {
     .expect("bundled tools");
     capture.page = format!("{}?v=", stream.url);
     let page = Arc::new(Page::new(&stream, true));
-    let running = Running::with(&fixture, item, Arc::clone(&page), Box::new(capture));
+    let running = Running::with(
+        &fixture,
+        item,
+        Arc::clone(&page),
+        Box::new(capture),
+        config(),
+    );
     running.wait_for_part(1);
     stream.wait_more(5.0);
     // A stop kills yt-dlp, which must have written into the item folder all along.
@@ -466,7 +479,7 @@ fn a_late_start_without_dvr_records_from_the_window_start() {
     stream.wait_for(12.0);
     stream.set(Mode::Ended);
     let (ended, seen) = running.join();
-    assert_eq!(ended, Ended::Stream { post_live: true });
+    assert_eq!(ended, Ended::Stream(Replay::PostLive));
     assert_eq!(starts(&seen), [0]);
 
     assert_eq!(saved(&fixture.finalize(item)), 1);
@@ -490,7 +503,7 @@ fn a_dvr_window_shorter_than_the_broadcast_records_its_missing_start_as_a_gap() 
     stream.wait_for(14.0);
     stream.set(Mode::Ended);
     let (ended, seen) = running.join();
-    assert_eq!(ended, Ended::Stream { post_live: true });
+    assert_eq!(ended, Ended::Stream(Replay::PostLive));
     assert_eq!(starts(&seen), [0]);
 
     assert_eq!(saved(&fixture.finalize(item)), 1);
@@ -524,7 +537,7 @@ fn an_outage_reconnects_with_an_overlapping_backfill() {
     stream.wait_more(4.0);
     stream.set(Mode::Ended);
     let (ended, seen) = running.join();
-    assert_eq!(ended, Ended::Stream { post_live: true });
+    assert_eq!(ended, Ended::Stream(Replay::PostLive));
     let starts = starts(&seen);
     assert_eq!(starts[0], 0);
     assert!(starts[1..].iter().all(|index| *index < -10), "{starts:?}");
@@ -538,6 +551,102 @@ fn an_outage_reconnects_with_an_overlapping_backfill() {
         spans[1].broadcast < spans[0].broadcast + spans[0].length,
         "{spans:?}"
     );
+}
+
+/// Asks after a second without media, and never counts a part as stalled within a test.
+fn asking() -> Config {
+    Config {
+        ask: Duration::from_secs(1),
+        stall: Duration::from_secs(60),
+        first_output: Duration::from_secs(60),
+        ..config()
+    }
+}
+
+fn ask_while_running(fixture: &Fixture, item: ItemId, page: &Arc<Page>) -> Running {
+    let capture = Ffmpeg {
+        ffmpeg: ffmpeg(),
+        playlist: page.stream.url.clone(),
+    };
+    Running::with(fixture, item, Arc::clone(page), Box::new(capture), asking())
+}
+
+#[test]
+fn a_part_that_receives_nothing_ends_once_its_page_settles_the_end() {
+    let settled = Status::Ended(Replay::PostLive);
+    let processed = Status::Ended(Replay::Processed);
+    let unsettled = Status::Ended(Replay::None);
+    let unknown = Status::Unknown(Unknown::Network);
+    let cases = [
+        ("replay", vec![settled], Replay::PostLive),
+        ("processed", vec![processed], Replay::Processed),
+        // YouTube has shown such a page for a stream that went on, so two in a row must agree.
+        (
+            "ended",
+            vec![unsettled.clone(), unknown, unsettled.clone(), unsettled],
+            Replay::None,
+        ),
+    ];
+    each(cases, |(name, pages, ended)| {
+        let fixture = Fixture::new();
+        let item = fixture.item(name);
+        let stream = fixture.stream(name, 40, None);
+        let page = Arc::new(Page::new(&stream, true));
+        lock(&page.script).extend(pages.clone());
+        let running = ask_while_running(&fixture, item, &page);
+        running.wait_for_part(1);
+        stream.wait_more(4.0);
+        assert_eq!(lock(&page.probes).len(), 0, "media arrives");
+        stream.set(Mode::Hang);
+        let (ending, seen) = running.join();
+        assert_eq!(ending, Ended::Stream(ended));
+        assert_eq!(*lock(&page.probes), pages);
+        assert_eq!(starts(&seen), [0], "{seen:?}");
+        assert_eq!(saved(&fixture.finalize(item)), 1);
+    });
+}
+
+/// Runs `check` on every case at once, since each records in real time.
+fn each<T: Send>(cases: impl IntoIterator<Item = T>, check: impl Fn(T) + Sync) {
+    thread::scope(|scope| {
+        for case in cases {
+            let check = &check;
+            scope.spawn(move || check(case));
+        }
+    });
+}
+
+#[test]
+fn a_short_stall_goes_on_in_the_same_part_whatever_its_page_said() {
+    let cases = [
+        ("unsettled", Status::Ended(Replay::None), false),
+        ("settled", Status::Ended(Replay::PostLive), true),
+    ];
+    each(cases, |(name, page_said, resumes)| {
+        let fixture = Fixture::new();
+        let item = fixture.item(name);
+        let stream = fixture.stream(name, 60, None);
+        let mut page = Page::new(&stream, true);
+        // The media comes back while the page is read.
+        page.resumes = resumes;
+        let page = Arc::new(page);
+        lock(&page.script).push_back(page_said);
+        let running = ask_while_running(&fixture, item, &page);
+        running.wait_for_part(1);
+        stream.wait_more(3.0);
+        stream.set(Mode::Hang);
+        running
+            .log
+            .wait("probed", |seen| seen.contains(&Seen::Probed));
+        stream.set(Mode::Live);
+        stream.wait_more(5.0);
+        stream.set(Mode::Ended);
+        let (ended, seen) = running.join();
+        assert_eq!(ended, Ended::Stream(Replay::PostLive));
+        assert_eq!(starts(&seen), [0], "{seen:?}");
+        assert_eq!(saved(&fixture.finalize(item)), 1);
+        assert!(fixture.spans(item)[0].length >= 8.0);
+    });
 }
 
 #[test]
@@ -558,7 +667,7 @@ fn a_restart_on_the_same_video_is_a_new_part_with_its_own_span() {
     stream.wait_more(4.0);
     stream.set(Mode::Ended);
     let (ended, seen) = running.join();
-    assert_eq!(ended, Ended::Stream { post_live: true });
+    assert_eq!(ended, Ended::Stream(Replay::PostLive));
     assert!(
         seen.iter()
             .any(|seen| matches!(seen, Seen::Ended(1, bytes, _) if *bytes > 0)),
@@ -650,7 +759,7 @@ fn a_sequence_that_restarts_places_the_part_by_the_wall_clock_as_estimated() {
     stream.wait_more(4.0);
     stream.set(Mode::Ended);
     let (ended, seen) = running.join();
-    assert_eq!(ended, Ended::Stream { post_live: true });
+    assert_eq!(ended, Ended::Stream(Replay::PostLive));
     assert!(
         seen.iter().any(|seen| matches!(seen, Seen::Unplaced(2))),
         "{seen:?}"
@@ -692,7 +801,7 @@ fn a_relaunch_after_a_kill_resumes_after_the_parts_on_disk() {
     stream.wait_more(3.0);
     stream.set(Mode::Ended);
     let (ended, seen) = second.join();
-    assert_eq!(ended, Ended::Stream { post_live: true });
+    assert_eq!(ended, Ended::Stream(Replay::PostLive));
     let starts = starts(&seen);
     assert_eq!(starts.len(), 1, "{seen:?}");
     assert!(
@@ -733,7 +842,7 @@ fn two_recordings_run_at_once() {
     }
     for running in running {
         let (ended, _) = running.join();
-        assert_eq!(ended, Ended::Stream { post_live: true });
+        assert_eq!(ended, Ended::Stream(Replay::PostLive));
     }
     for item in items {
         assert_eq!(saved(&fixture.finalize(item)), 1);

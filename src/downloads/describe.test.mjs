@@ -13,30 +13,68 @@ registerHooks({
     }
   },
 });
-const { modelNeeds, promotionProgress } = await import("./describe.ts");
+const { describePromotion, modelNeeds } = await import("./describe.ts");
+const { stepOf } = await import("./step.ts");
 
 test("promotion reports the current yt-dlp part, including bytes without a total", () => {
   const saving = (size) =>
-    promotionProgress({
+    describePromotion({
       state: "saving",
       version: "post_live",
       status: { state: "downloading", part: "video", received: 1_230_000_000, size },
     });
-  assert.deepEqual(saving(2_470_000_000), { label: "다시보기 다운로드 중 · 영상", value: 49 });
+  assert.deepEqual(saving(2_470_000_000), { label: "다시보기 다운로드 중 · 영상 49%", value: 49 });
   assert.deepEqual(saving(null), { label: "다시보기 다운로드 중 · 영상 1230.0 MB", value: null });
   assert.equal(saving(1_200_000_000).value, 100);
 });
 
 test("promotion drops byte progress outside the transfer", () => {
   const progress = (state) =>
-    promotionProgress({ state, version: "vod", status: { state: "preparing" } });
+    describePromotion({ state, version: "vod", status: { state: "preparing" } });
   assert.deepEqual(progress("saving"), { label: "VOD 다운로드 중", value: null });
   assert.deepEqual(
-    promotionProgress({ state: "saving", version: "vod", status: { state: "processing" } }),
+    describePromotion({ state: "saving", version: "vod", status: { state: "processing" } }),
     { label: "VOD 파일 처리 중", value: null },
   );
   assert.deepEqual(progress("comparing"), { label: "VOD 비교 중", value: null });
   assert.deepEqual(progress("applying"), { label: "VOD 적용 중", value: null });
+});
+
+const downloading = { state: "downloading", part: "video", received: 10, size: 40 };
+const saving = { state: "saving", version: "post_live", status: downloading };
+
+test("one step follows a save from the press through its recording to the replay", () => {
+  const recording = { state: "recording", delay: null, gaps: [], part: 1 };
+  const press = stepOf({ save: { state: "queued" } });
+  assert.deepEqual([press.from, press.status, press.label], ["save", "queued", "저장 대기 중"]);
+  const captured = stepOf({
+    recording,
+    promotion: { state: "waiting" },
+    save: { state: "queued" },
+  });
+  assert.deepEqual([captured.from, captured.status], ["recording", "recording"]);
+  const waits = stepOf({ recording: undefined, promotion: { state: "waiting" } });
+  assert.deepEqual([waits.status, waits.label], ["queued", "다시보기 대기 중"]);
+  const replay = stepOf({ promotion: saving });
+  assert.deepEqual([replay.status, replay.value], ["downloading", 25]);
+  assert.equal(stepOf({}), undefined);
+});
+
+test("a promotion hides the saves and recordings that it goes on from", () => {
+  for (const state of ["queued", "failed"])
+    assert.equal(stepOf({ promotion: { state: "waiting" }, save: { state } }).from, "promotion");
+  const broken = { state: "ended", ended: "failed", versions: 1, unfinalized: 0 };
+  assert.equal(stepOf({ recording: broken, promotion: saving }).from, "promotion");
+  assert.equal(stepOf({ recording: broken }).status, "failed");
+  // A save that ran before the promotion began still shows its transfer.
+  assert.equal(stepOf({ promotion: { state: "waiting" }, save: downloading }).from, "save");
+});
+
+test("a save that waits says so in its status and its label", () => {
+  const retrying = stepOf({
+    save: { state: "retrying", reason: "transient", detail: "", at: null },
+  });
+  assert.deepEqual([retrying.status, retrying.value], ["queued", null]);
 });
 
 test("a model that this PC cannot run names the GPU it needs", () => {

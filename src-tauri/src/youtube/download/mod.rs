@@ -12,8 +12,9 @@ use fermata_core::MediaKind;
 use fermata_core::archive::ItemId;
 use fermata_core::diagnostics::{ChatReplay, ChatReplayEvent, Event, RunOutcome};
 use fermata_core::import::Cancel;
-use fermata_core::promotion::{Activity, Promoter, SaveError, Saver, Stage};
+use fermata_core::promotion::{self, Activity, Promoter, SaveError, Saver, Stage};
 use fermata_core::queue::{self, Context, Job, Origin, Outcome, Purpose, State as JobState};
+use fermata_core::rules::{self, Saving};
 use fermata_core::youtube::Backoff;
 use fermata_core::youtube::account::{Account as SaveAccount, Session};
 use fermata_core::youtube::catalog::members::SignedIn;
@@ -23,8 +24,6 @@ use fermata_core::youtube::download::{
     Status,
 };
 use jiff::Timestamp;
-use serde::Serialize;
-use specta::Type;
 use tauri::State;
 use tauri::ipc::Channel as Events;
 
@@ -38,7 +37,7 @@ use crate::tools::YtDlp;
 mod dto;
 
 use dto::job_status;
-pub use dto::{DownloadEventDto, DownloadStatusDto, QualityDto};
+pub use dto::{DownloadEventDto, DownloadStatusDto, PromotionDto, PromotionStateDto, QualityDto};
 
 /// What one attempt used, for the log.
 pub struct Attempt {
@@ -100,6 +99,7 @@ pub struct Downloads {
     writing: AtomicBool,
     slot: Mutex<Slot>,
     listeners: Mutex<Vec<Events<DownloadEventDto>>>,
+    promotion_listeners: Mutex<Vec<Events<PromotionDto>>>,
     /// Ends the recording that a cancelled media save turned into.
     recorder: Arc<Recorder>,
     account: Arc<Account>,
@@ -111,52 +111,10 @@ pub struct Downloads {
 struct Slot {
     /// The running save, and the chat replays that run beside it.
     running: Vec<Running>,
-    promotion: Option<PromotionJob>,
+    promotion: Option<(ItemId, PromotionStateDto)>,
     /// Running jobs that the person cancelled, by item and whether it is the chat job. The queue
     /// records the cancel once the attempt ends, even if it ended another way.
     cancelled: HashSet<(ItemId, bool)>,
-}
-
-#[derive(Clone, Serialize, Type)]
-pub struct PromotionJob {
-    item: ItemId,
-    title: String,
-    stage: PromotionStage,
-}
-
-#[derive(Clone, Serialize, Type)]
-#[serde(tag = "state", rename_all = "camelCase")]
-enum PromotionStage {
-    Saving {
-        version: Stage,
-        status: DownloadStatusDto,
-    },
-    Comparing {
-        version: Stage,
-    },
-    Applying {
-        version: Stage,
-    },
-}
-
-impl From<Activity> for PromotionStage {
-    fn from(activity: Activity) -> Self {
-        match activity {
-            Activity::Saving(version) => Self::Saving {
-                version,
-                status: DownloadStatusDto::Preparing,
-            },
-            Activity::Comparing(version) => Self::Comparing { version },
-            Activity::Applying(version) => Self::Applying { version },
-        }
-    }
-}
-
-/// The acquisition queue runs one attempt at a time. Probes never enter this slot.
-#[tauri::command]
-#[specta::specta]
-pub fn running_promotion(downloads: State<'_, Arc<Downloads>>) -> Option<PromotionJob> {
-    lock(&downloads.slot).promotion.clone()
 }
 
 struct Running {
@@ -188,6 +146,7 @@ impl Downloads {
             writing: AtomicBool::default(),
             slot: Mutex::default(),
             listeners: Mutex::default(),
+            promotion_listeners: Mutex::default(),
             recorder,
             account,
             signed_in,
@@ -225,6 +184,39 @@ impl Downloads {
         drop(slot);
         self.emit(item, chat, DownloadStatusDto::Preparing);
         cancel
+    }
+
+    /// Tells the windows where the promotion of `item` is, after a change to it.
+    pub(crate) fn promotion_changed(&self, library: &Library, item: ItemId) {
+        // Held while the state is read, so the last event tells the last state.
+        let mut listeners = lock(&self.promotion_listeners);
+        let state = self.promotion_state(library, item);
+        let event = PromotionDto { item, state };
+        listeners.retain(|listener| listener.send(event.clone()).is_ok());
+    }
+
+    /// Tells the windows that the waiting save of `item` is gone.
+    pub(crate) fn dropped(&self, item: ItemId) {
+        self.emit(item, false, DownloadStatusDto::Cancelled);
+    }
+
+    fn promotion_state(&self, library: &Library, item: ItemId) -> PromotionStateDto {
+        if let Some((running, state)) = &lock(&self.slot).promotion
+            && *running == item
+        {
+            return state.clone();
+        }
+        let archive = lock(&library.archive);
+        let waits = (archive.catalog().items.get(&item))
+            .map(|entry| promotion::awaits(&lock(&library.workspace), &entry.record));
+        match waits.transpose() {
+            Ok(Some(true)) => PromotionStateDto::Waiting,
+            Ok(_) => PromotionStateDto::Idle,
+            Err(error) => {
+                eprintln!("promotion: {error}");
+                PromotionStateDto::Idle
+            }
+        }
     }
 
     fn report(&self, item: ItemId, chat: bool, status: DownloadStatusDto) {
@@ -323,13 +315,14 @@ impl Downloads {
                             Ordering::Relaxed,
                         );
                         if purpose == Purpose::Promote {
-                            if let Some(PromotionJob {
-                                stage: PromotionStage::Saving { status: last, .. },
-                                ..
-                            }) = &mut lock(&downloads.slot).promotion
+                            let mut slot = lock(&downloads.slot);
+                            if let Some((_, PromotionStateDto::Saving { status: last, .. })) =
+                                &mut slot.promotion
                             {
                                 *last = status.into();
                             }
+                            drop(slot);
+                            downloads.promotion_changed(&running, item);
                             return;
                         }
                         if visible {
@@ -375,18 +368,9 @@ impl Downloads {
                         },
                         archive: &running.archive,
                     };
-                    let title = lock(&running.archive)
-                        .catalog()
-                        .items
-                        .get(&item)
-                        .map(|entry| entry.record.title.clone())
-                        .unwrap_or_default();
-                    let report = |activity| {
-                        lock(&downloads.slot).promotion = Some(PromotionJob {
-                            item,
-                            title: title.clone(),
-                            stage: PromotionStage::from(activity),
-                        });
+                    let report = |activity: Activity| {
+                        lock(&downloads.slot).promotion = Some((item, activity.into()));
+                        downloads.promotion_changed(&running, item);
                     };
                     let outcome = promote(&running, &saver, item, &token, &report);
                     let attempt = Attempt {
@@ -415,6 +399,7 @@ impl Downloads {
             self.stop(item, false);
         } else if purpose == Purpose::Promote {
             lock(&self.slot).promotion = None;
+            self.promotion_changed(library, item);
         }
         let (status, attempt) = ended?;
         let status = match status {
@@ -639,7 +624,12 @@ impl Downloads {
                     return;
                 }
                 Ok(Some(job)) => job,
-                Ok(None) => return,
+                // Its promotion took the save over, and shows the item from now on.
+                Ok(None) => {
+                    drop(workspace);
+                    self.emit(job.item, chat, DownloadStatusDto::Cancelled);
+                    return;
+                }
                 Err(error) => {
                     eprintln!("queue: {error}");
                     job
@@ -756,7 +746,8 @@ fn outdated(status: &Status) -> bool {
 /// Queues a save of an item, whose end queues its chat replay when it has one. Its states arrive on
 /// every subscriber, ending with `done`, `cancelled`, or `failed`, and `retrying` between
 /// attempts. An item that a Live tab lists as live or upcoming is recorded instead, with its
-/// states on the live subscribers.
+/// states on the live subscribers, and one whose recording ended is left to its promotion, with
+/// its states on the promotion subscribers. Either then ends the states here with `cancelled`.
 #[tauri::command]
 #[specta::specta]
 pub async fn save_item(
@@ -770,34 +761,34 @@ pub async fn save_item(
     let (library, downloads) = (opened.inner().clone()?, downloads.inner().clone());
     let background = background.inner().clone();
     let recorder = recorder.inner().clone();
-    let records = {
-        let library = library.clone();
-        tauri::async_runtime::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || {
+        let saving = {
             let archive = lock(&library.archive);
-            let workspace = lock(&library.workspace);
-            fermata_core::rules::save_purpose(&archive, &workspace, item)
-                .map(|purpose| purpose == Purpose::Record)
-                .map_err(|error| error.to_string())
-        })
-        .await
-        .map_err(|error| error.to_string())??
-    };
-    if records {
-        return tauri::async_runtime::spawn_blocking(move || {
-            live::enqueue(&library, &recorder, item, quality.into())
-        })
-        .await
-        .map_err(|error| error.to_string())?;
-    }
-    enqueue(
-        library,
-        downloads,
-        background,
-        item,
-        Purpose::Media,
-        quality.into(),
-    )
+            let mut workspace = lock(&library.workspace);
+            let now = Timestamp::now();
+            rules::save(&archive, &mut workspace, item, quality.into(), now)
+                .map_err(|error| error.to_string())?
+        };
+        match saving {
+            Saving::Queued(job) if job.purpose == Purpose::Record => {
+                live::asked(&recorder, &job);
+                downloads.emit(item, false, DownloadStatusDto::Cancelled);
+                background.wake();
+            }
+            Saving::Queued(job) => downloads.asked(&library, &background, job),
+            Saving::Promoted(job) => {
+                if let Some(job) = job.filter(|job| job.state == JobState::Waiting) {
+                    diagnostics::queued(&job);
+                }
+                downloads.promotion_changed(&library, item);
+                downloads.emit(item, false, DownloadStatusDto::Cancelled);
+                background.wake();
+            }
+        }
+        Ok(())
+    })
     .await
+    .map_err(|error| error.to_string())?
 }
 
 /// Queues a save of an item's full chat replay beside its earlier chat files, with the same
@@ -812,42 +803,18 @@ pub async fn save_chat(
 ) -> Result<(), String> {
     let (library, downloads) = (opened.inner().clone()?, downloads.inner().clone());
     let background = background.inner().clone();
-    // A chat job saves no media, so its quality is unused.
-    enqueue(
-        library,
-        downloads,
-        background,
-        item,
-        Purpose::Chat,
-        Quality::Best,
-    )
-    .await
-}
-
-async fn enqueue(
-    library: Arc<Library>,
-    downloads: Arc<Downloads>,
-    background: Arc<Background>,
-    item: ItemId,
-    purpose: Purpose,
-    quality: Quality,
-) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
+        // A chat job saves no media, so its quality is unused.
         let job = queue::enqueue(
             &mut lock(&library.workspace),
             item,
-            purpose,
-            quality,
+            Purpose::Chat,
+            Quality::Best,
             Origin::User,
             Timestamp::now(),
         )
         .map_err(|error| error.to_string())?;
-        // A running or blocked job comes back as it was.
-        if job.origin == Origin::User && job.state == JobState::Waiting {
-            diagnostics::queued(&job);
-        }
-        downloads.ended(&library, job);
-        background.wake();
+        downloads.asked(&library, &background, job);
         Ok(())
     })
     .await
@@ -900,6 +867,16 @@ pub async fn cancel_chat(
 }
 
 impl Downloads {
+    /// Logs and reports `job`, which the person asked for, and has the runner look again.
+    fn asked(&self, library: &Library, background: &Background, job: Job) {
+        // A running or blocked job comes back as it was.
+        if job.origin == Origin::User && job.state == JobState::Waiting {
+            diagnostics::queued(&job);
+        }
+        self.ended(library, job);
+        background.wake();
+    }
+
     /// Cancels the open job of `item` for `purpose`, and returns whether it was waiting and is
     /// now cancelled. A running one stops, and reports its cancel once it ends. Cancelling a media
     /// save also ends the item's recording, which may be queued apart from it.
@@ -978,5 +955,52 @@ pub fn subscribe_download_events(
     downloads: State<'_, Arc<Downloads>>,
 ) -> Result<(), String> {
     lock(&downloads.listeners).push(on_event);
+    Ok(())
+}
+
+/// Every item whose promotion works or waits for the replay of its broadcast. Other items have
+/// no state to show.
+#[tauri::command]
+#[specta::specta]
+pub async fn running_promotions(
+    opened: State<'_, Opened>,
+    downloads: State<'_, Arc<Downloads>>,
+) -> Result<Vec<PromotionDto>, String> {
+    let library = opened.inner().clone()?;
+    let downloads = downloads.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let items: HashSet<ItemId> = {
+            let workspace = lock(&library.workspace);
+            let promotions = workspace.promotions().map_err(|error| error.to_string())?;
+            let jobs = queue::open_jobs(&workspace).map_err(|error| error.to_string())?;
+            (promotions.iter())
+                .filter(|progress| progress.settled.is_none())
+                .map(|progress| progress.item)
+                .chain(
+                    (jobs.iter())
+                        .filter(|job| job.purpose == Purpose::Promote)
+                        .map(|job| job.item),
+                )
+                .collect()
+        };
+        Ok((items.into_iter())
+            .map(|item| PromotionDto {
+                item,
+                state: downloads.promotion_state(&library, item),
+            })
+            .filter(|promotion| !matches!(promotion.state, PromotionStateDto::Idle))
+            .collect())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn subscribe_promotion_events(
+    on_event: Events<PromotionDto>,
+    downloads: State<'_, Arc<Downloads>>,
+) -> Result<(), String> {
+    lock(&downloads.promotion_listeners).push(on_event);
     Ok(())
 }

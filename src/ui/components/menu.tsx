@@ -77,10 +77,15 @@ export function MenuItem(props: {
   );
 }
 
-export function MenuSub(props: { icon?: IconName; label: string; children: JSX.Element }) {
+export function MenuSub(props: {
+  icon?: IconName;
+  label: string;
+  disabled?: boolean;
+  children: JSX.Element;
+}) {
   return (
     <BaseSub>
-      <MenuSubTrigger class={styles.item}>
+      <MenuSubTrigger class={styles.item} disabled={props.disabled}>
         <Show when={props.icon}>{(icon) => <Icon name={icon()} />}</Show>
         {props.label}
         <span class={styles.end}>

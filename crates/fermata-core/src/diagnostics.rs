@@ -548,8 +548,8 @@ impl From<&live::Status> for LiveVerdict {
         match status {
             live::Status::Live(_) => Self::Live,
             live::Status::Upcoming { .. } => Self::Upcoming,
-            live::Status::Ended { post_live: false } => Self::Ended,
-            live::Status::Ended { post_live: true } => Self::PostLive,
+            live::Status::Ended(live::Replay::PostLive) => Self::PostLive,
+            live::Status::Ended(live::Replay::None | live::Replay::Processed) => Self::Ended,
             live::Status::Gone { private: true } => Self::Private,
             live::Status::Gone { private: false } => Self::Deleted,
             live::Status::Unknown(live::Unknown::SignIn) => Self::SignIn,
@@ -603,8 +603,8 @@ pub enum RecordingEnd {
 impl From<live::Ended> for RecordingEnd {
     fn from(ended: live::Ended) -> Self {
         match ended {
-            live::Ended::Stream { post_live: false } => Self::Ended,
-            live::Ended::Stream { post_live: true } => Self::PostLive,
+            live::Ended::Stream(live::Replay::PostLive) => Self::PostLive,
+            live::Ended::Stream(live::Replay::None | live::Replay::Processed) => Self::Ended,
             live::Ended::Gone { private: true } => Self::Private,
             live::Ended::Gone { private: false } => Self::Deleted,
             live::Ended::Finished => Self::Finished,

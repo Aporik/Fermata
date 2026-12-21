@@ -6,7 +6,7 @@ import type {
   ModelPurpose,
   QualityDto,
   SingingInput,
-  PromotionJob,
+  PromotionDto,
   SingingJobs,
   SummaryJob,
   TranscriptJob,
@@ -17,7 +17,6 @@ import type {
 export interface DownloadsSource {
   singingInputs(item: ItemId): Promise<SingingInput[]>;
   analyzeSinging(item: ItemId, version: VersionId | null): Promise<void>;
-  runningPromotion(): Promise<PromotionJob | null>;
   singingJobs(): Promise<SingingJobs>;
   cancelSinging(item: ItemId): Promise<void>;
   automaticDetection(): Promise<boolean>;
@@ -59,4 +58,7 @@ export interface DownloadsSource {
   /** The last state of every running save and chat replay. */
   running(): Promise<DownloadEventDto[]>;
   subscribe(listener: (event: DownloadEventDto) => void): Promise<void>;
+  /** The state of every promotion that has something to show. */
+  promotions(): Promise<PromotionDto[]>;
+  subscribePromotions(listener: (event: PromotionDto) => void): Promise<void>;
 }

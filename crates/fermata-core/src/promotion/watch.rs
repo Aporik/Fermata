@@ -99,7 +99,8 @@ fn height(player: &Value) -> Option<u32> {
         .max()
 }
 
-fn processed(player: &Value) -> bool {
+/// Whether the page of an ended broadcast lists the processed archive.
+pub(crate) fn processed(player: &Value) -> bool {
     let length = player
         .pointer("/videoDetails/lengthSeconds")
         .and_then(Value::as_str)

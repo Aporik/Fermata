@@ -1,7 +1,7 @@
 //! Polling and the job queue, which keep running while an Archive is open.
 //!
-//! One thread steps the [`Monitor`] while automation is on, which also lets channel rules queue
-//! new items. Another runs queued jobs one at a time whether automation is on or not, two more
+//! One thread steps the [`Monitor`], which polls channels and lets their rules queue new items while
+//! automation is on, and reads the watch pages of promotions always. Another runs queued jobs one at a time whether automation is on or not, two more
 //! run chat replays beside it, one for each request context, a fourth runs setlist checks, and a
 //! fifth looks up unmatched setlist songs on MusicBrainz while automation is on. All share the anonymous InnerTube context's backoff with the
 //! [`Recorder`]'s probes, and the monitor and setlist checks share the InnerTube pacer with them. The monitor keeps the RSS context's backoff, and
@@ -260,15 +260,15 @@ impl Background {
         let mut paused = false;
         loop {
             let (state, generation) = self.snapshot();
-            let library = state.library.clone().filter(|_| state.automation);
-            let mode = state.mode;
+            let library = state.library.clone();
+            let (automatic, mode) = (state.automation, state.mode);
             drop(state);
             let Some(library) = library else {
-                // Turning automation on again polls each source once.
-                paused = true;
                 self.wait(generation, None);
                 continue;
             };
+            // Turning automation on again polls each source once.
+            paused |= !automatic;
             let now = Timestamp::now();
             if !library.refresh_connection() {
                 // Collection waits, and polls every source once the Archive returns.
@@ -283,7 +283,9 @@ impl Background {
             if monitor.mode() != mode {
                 monitor.set_mode(mode, now);
             }
-            if mem::take(&mut paused) || planned.is_some_and(|planned| planned + SLEPT < now) {
+            monitor.set_automatic(automatic);
+            let slept = planned.is_some_and(|planned| planned + SLEPT < now);
+            if automatic && (mem::take(&mut paused) || slept) {
                 monitor.catch_up(now);
             }
             let stepped = monitor.step(
@@ -349,6 +351,9 @@ impl Background {
                 }
                 self.wake();
             }
+            if let Some(probed) = &stepped.probed {
+                downloads.promotion_changed(&library, probed.item);
+            }
             planned = stepped.wake;
             self.wait(generation, stepped.wake);
         }
@@ -391,6 +396,10 @@ impl Background {
                 let resumed = promotion::resume(&mut lock(&library.workspace), Timestamp::now());
                 if let Err(error) = resumed {
                     eprintln!("promotion: {error}");
+                }
+                match promotion::drop_saves(&mut lock(&library.workspace)) {
+                    Ok(dropped) => dropped.into_iter().for_each(|item| downloads.dropped(item)),
+                    Err(error) => eprintln!("promotion: {error}"),
                 }
             }
             let current = resolved();

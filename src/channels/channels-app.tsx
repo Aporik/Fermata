@@ -18,6 +18,7 @@ import { DownloadsScreen } from "../downloads/downloads-screen";
 import { Singing, SingingDialog, type Request } from "../downloads/singing";
 import { Transcripts } from "../downloads/transcripts";
 import { createDownloads } from "../downloads/downloads";
+import { itemStep } from "../downloads/step";
 import type { PlansSource } from "../downloads/plans";
 import { FeedScreen } from "../feed/feed-screen";
 import type { DownloadsSource } from "../downloads/source";
@@ -435,6 +436,7 @@ export function ChannelsApp(props: {
             <PlayerScreen
               item={shown.item}
               capture={live.recording(shown.item)}
+              step={itemStep(downloads, live, shown.item)}
               queued={shown.turn}
               start={asked()?.start}
               online={playOnline()}
@@ -489,6 +491,7 @@ export function ChannelsApp(props: {
         <Show when={route().kind === "downloads"}>
           <DownloadsScreen
             downloads={downloads}
+            live={live}
             source={props.downloads}
             organize={props.organize}
           />

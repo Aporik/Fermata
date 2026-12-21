@@ -13,6 +13,7 @@ import type { Downloads } from "../downloads/downloads";
 import { DownloadDialog } from "../downloads/download-dialog";
 import type { PlansSource } from "../downloads/plans";
 import type { LibrarySource } from "../library/source";
+import { isOpen } from "../live/describe";
 import type { Live } from "../live/live";
 import { PostsTab } from "../posts/posts-tab";
 import { Empty } from "../ui/components/empty";
@@ -24,7 +25,7 @@ import { ChannelHeader } from "../ui/layout/channel-header";
 import { VideoGrid, VideoGridSkeleton } from "../ui/layout/video-grid";
 import type { ChannelsSource, Scan } from "./source";
 import { ChannelStatsTab } from "./channel-stats";
-import { capturingIn, ItemCard } from "./item-card";
+import { ItemCard } from "./item-card";
 import { channelContext } from "../player/playlist/entries";
 import { follow } from "../player/playlist/playlist";
 import { RenameDialog } from "./rename-dialog";
@@ -258,7 +259,7 @@ function ChannelItemsGrid(props: {
     channelContext(
       props.name,
       props.items,
-      (item) => capturingIn(props.live, item),
+      (item) => isOpen(props.live.recording(item)),
       (item) => props.source.thumbnailUrl(item),
     );
   return (

@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::archive::{self, Archive, Channel, ChannelId, Item, ItemEntry, ItemId, SourceId, Tab};
 use crate::index::Workspace;
 use crate::library::fold;
+use crate::promotion;
 use crate::queue::{self, Job, Origin, Purpose, Result, State};
 use crate::youtube::download::Quality;
 
@@ -268,8 +269,51 @@ fn decide(archive: &Archive, workspace: &mut Workspace, now: Timestamp) -> Resul
     Ok(queued)
 }
 
-/// What saving `item` by hand queues: a recording while a Live tab lists it as live or upcoming,
-/// and a save of its media otherwise.
+/// What a save by hand came to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Saving {
+    /// The item's recording or media save.
+    Queued(Job),
+    /// The item's promotion, with its job unless it waits for a read of the watch page.
+    Promoted(Option<Job>),
+}
+
+/// Saves `item` in `quality` as the person asks. An item is only ever got once: its open recording
+/// or its promotion takes the save, and a step of theirs that waits runs now. Otherwise it is
+/// recorded while a Live tab lists it as live or upcoming, and its media is saved when not. A
+/// recording that missed the stream left a media save, which runs now even while a Live tab lists
+/// the stream again, since that listing can lag behind the end.
+pub fn save(
+    archive: &Archive,
+    workspace: &mut Workspace,
+    item: ItemId,
+    quality: Quality,
+    now: Timestamp,
+) -> Result<Saving> {
+    workspace.atomically(|workspace| {
+        let record = workspace.job(item, Purpose::Record)?;
+        let recording = record.as_ref().is_some_and(|job| job.state.is_open());
+        if !recording && promotion::gets_media(workspace, item)? {
+            let job = promotion::join(archive, workspace, item, quality, now)?;
+            return Ok(Saving::Promoted(job));
+        }
+        let waits =
+            (workspace.job(item, Purpose::Media)?).is_some_and(|save| save.state == State::Waiting);
+        let purpose = if recording {
+            Purpose::Record
+        } else {
+            save_purpose(archive, workspace, item)?
+        };
+        if purpose == Purpose::Record && !recording && record.is_some() && waits {
+            queue::enqueue(workspace, item, Purpose::Media, quality, Origin::User, now)?;
+        }
+        let job = queue::enqueue(workspace, item, purpose, quality, Origin::User, now)?;
+        Ok(Saving::Queued(job))
+    })
+}
+
+/// What saving `item` queues: a recording while a Live tab lists it as live or upcoming, and a
+/// save of its media otherwise.
 pub fn save_purpose(archive: &Archive, workspace: &Workspace, item: ItemId) -> Result<Purpose> {
     let catalog = archive.catalog();
     let live_tab = catalog.items.get(&item).is_some_and(|entry| {

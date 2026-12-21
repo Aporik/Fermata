@@ -705,6 +705,7 @@ fn a_missed_recording_saves_its_replay_once_youtube_has_it() {
     let ended = crate::live::jobs::Ending::Missed {
         detail: "post_live".into(),
         context: queue::Context::Anonymous,
+        over: Some(crate::live::Replay::PostLive),
     };
     crate::live::jobs::end(
         &lock(&fixture.archive),

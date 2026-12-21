@@ -1,6 +1,7 @@
 //! What the windows see of saves and chat replays.
 
 use fermata_core::archive::ItemId;
+use fermata_core::promotion::{Activity, Stage};
 use fermata_core::queue::{self, Job, State as JobState};
 use fermata_core::youtube::download::{ChatStep, FailureReason, Part, Quality, Status};
 use serde::{Deserialize, Serialize};
@@ -129,6 +130,46 @@ impl From<&Status> for DownloadStatusDto {
                 reason: error.reason(),
                 detail: error.to_string(),
             },
+        }
+    }
+}
+
+/// Where an item's promotion is, as the window shows it.
+#[derive(Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PromotionDto {
+    pub(super) item: ItemId,
+    pub(super) state: PromotionStateDto,
+}
+
+#[derive(Clone, Serialize, Type)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum PromotionStateDto {
+    /// The recording ended, and nothing that YouTube serves after the broadcast joined it yet.
+    Waiting,
+    Saving {
+        version: Stage,
+        status: DownloadStatusDto,
+    },
+    Comparing {
+        version: Stage,
+    },
+    Applying {
+        version: Stage,
+    },
+    /// Nothing to show.
+    Idle,
+}
+
+impl From<Activity> for PromotionStateDto {
+    fn from(activity: Activity) -> Self {
+        match activity {
+            Activity::Saving(version) => Self::Saving {
+                version,
+                status: DownloadStatusDto::Preparing,
+            },
+            Activity::Comparing(version) => Self::Comparing { version },
+            Activity::Applying(version) => Self::Applying { version },
         }
     }
 }

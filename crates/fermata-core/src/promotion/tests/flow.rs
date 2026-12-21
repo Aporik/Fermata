@@ -25,7 +25,7 @@ use crate::promotion::reference::{AUDIBLE, Reference};
 use crate::promotion::watch::{Probe, WATCH_WINDOW, Watch};
 use crate::promotion::{
     Activity, Budget, Gate, Outcome, Part, Promoter, SaveError, Saver, SettleReason, Stage,
-    Verdict, begin, frames, observe, settle_now, time,
+    Verdict, begin, begin_after_capture, frames, observe, settle_now, time,
 };
 use crate::queue::{self, Purpose};
 use crate::test_media::synth::{Encoding, Sound, encode, render};
@@ -1675,4 +1675,45 @@ fn a_replay_saved_before_its_stop_arrives_is_compared_before_the_vod() {
     );
     assert_eq!(fixture.settled(), SettleReason::VodCompared);
     fixture.assert_nothing_lost();
+}
+
+/// A capture that joined seconds before the end leaves a fragment, which the replay replaces. The
+/// live edge that a capture joins at reaches about 20 seconds back, and its place on the broadcast
+/// clock can be a second or two off.
+#[test]
+fn a_replay_replaces_the_seconds_a_late_recording_caught() {
+    thread::scope(|scope| {
+        for off in [0.0, 1.2, -2.4] {
+            scope.spawn(move || {
+                let mut fixture = Fixture::handed_off(&[Take(296.0, 320.0)]);
+                fixture.later(Stage::PostLive, &[Take(0.0, 320.0)], REPLAY);
+                {
+                    let mut archive = lock(&fixture.archive);
+                    let mut workspace = lock(&fixture.workspace);
+                    let _ = archive
+                        .update_item(fixture.item, None, &[], &mut workspace, |item| {
+                            let version = item.versions()[0].clone();
+                            let mut map = version.map;
+                            map[0].broadcast += off;
+                            assert!(item.set_map(version.id, map));
+                        })
+                        .unwrap();
+                    let _begun = begin_after_capture(
+                        &archive,
+                        &mut workspace,
+                        fixture.item,
+                        true,
+                        fixture.ended,
+                    )
+                    .unwrap();
+                }
+                assert_eq!(fixture.run(), queue::Outcome::Done);
+                assert_eq!(fixture.origins(), [Origin::PostLive], "{off}");
+                assert_eq!(
+                    fixture.trashed(),
+                    [(Origin::Recording, archive::Reason::Covered)]
+                );
+            });
+        }
+    });
 }

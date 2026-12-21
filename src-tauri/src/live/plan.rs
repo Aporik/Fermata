@@ -2,7 +2,7 @@
 
 use fermata_core::diagnostics::{LiveVerdict, RecordingEnd};
 use fermata_core::live::jobs::Ending;
-use fermata_core::live::{self, Airing, Status, jobs, watch};
+use fermata_core::live::{self, Airing, Ended, Replay, Status, jobs, watch};
 use fermata_core::queue::{Context, Job};
 use fermata_core::youtube::catalog::Broadcast;
 use jiff::Timestamp;
@@ -22,6 +22,8 @@ pub struct Watch {
     pub left: Option<Timestamp>,
     /// When a save found the stream live, which opens a window too, whatever the listings show.
     pub airs: Option<Timestamp>,
+    /// When the person last asked for the stream, which probes one listed as live soon.
+    pub asked: Option<Timestamp>,
     /// Probes sign in, after an anonymous one asked for a sign-in.
     pub signed_in: bool,
 }
@@ -61,14 +63,34 @@ impl Miss {
     }
 }
 
+impl From<Ended> for Miss {
+    fn from(ended: Ended) -> Self {
+        match ended {
+            Ended::Stream(Replay::PostLive) => Self::PostLive,
+            Ended::Gone { private: true } => Self::Private,
+            Ended::Gone { private: false } => Self::Deleted,
+            _ => Self::Ended,
+        }
+    }
+}
+
+/// What YouTube served once the stream that `ended` ended was over. `None` when no page said so.
+fn over(ended: Ended) -> Option<Replay> {
+    match ended {
+        Ended::Stream(replay) => Some(replay),
+        Ended::Gone { .. } => Some(Replay::None),
+        _ => None,
+    }
+}
+
 /// How a `record` job ends.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
-    /// The capture ended this way.
-    Ended(RecordingEnd),
+    /// The stream or its capture ended this way.
+    Ended(Ended),
     /// The capture broke, saying why.
     Failed(String),
-    /// The stream was never recorded.
+    /// The stream was never recorded, though no page said that it ended.
     Missed(Miss),
     /// The person ended it.
     Finished,
@@ -89,35 +111,40 @@ pub fn conclusion(
         return (Ending::Cancelled, Concluded::Cancelled);
     }
     let failed = unfinalized > 0;
-    let ended = |how: RecordingEnd, failed: bool, detail: String| {
-        (Ending::Recorded { detail, failed }, Concluded::Ended(how))
+    let ended = |how: RecordingEnd, failed: bool, detail: &str, over: Option<Replay>| {
+        let detail = detail.to_owned();
+        let ending = Ending::Recorded {
+            detail,
+            failed,
+            over,
+        };
+        (ending, Concluded::Ended(how))
+    };
+    let missed = |miss: Miss, detail: &str, over: Option<Replay>| {
+        let detail = detail.to_owned();
+        let ending = Ending::Missed {
+            detail,
+            context,
+            over,
+        };
+        (ending, Concluded::Missed(miss))
     };
     match outcome {
-        Outcome::Failed(why) => ended(RecordingEnd::Failed, true, format!("failed: {why}")),
-        Outcome::Ended(how) if recorded => ended(*how, failed, how.name().to_owned()),
-        Outcome::Missed(miss) if recorded => {
-            ended(RecordingEnd::Ended, failed, miss.name().to_owned())
+        Outcome::Failed(why) => ended(RecordingEnd::Failed, true, &format!("failed: {why}"), None),
+        Outcome::Ended(how) if recorded => {
+            let end = RecordingEnd::from(*how);
+            ended(end, failed, end.name(), over(*how))
         }
-        Outcome::Finished if recorded => {
-            ended(RecordingEnd::Finished, failed, "finished".to_owned())
-        }
-        Outcome::Finished | Outcome::Ended(RecordingEnd::Finished) => {
+        Outcome::Missed(miss) if recorded => ended(RecordingEnd::Ended, failed, miss.name(), None),
+        Outcome::Finished if recorded => ended(RecordingEnd::Finished, failed, "finished", None),
+        Outcome::Finished | Outcome::Ended(Ended::Finished) => {
             (Ending::Cancelled, Concluded::Cancelled)
         }
-        Outcome::Ended(how) => (
-            Ending::Missed {
-                detail: how.name().to_owned(),
-                context,
-            },
-            Concluded::Missed(Miss::Ended),
-        ),
-        Outcome::Missed(miss) => (
-            Ending::Missed {
-                detail: miss.name().to_owned(),
-                context,
-            },
-            Concluded::Missed(*miss),
-        ),
+        Outcome::Ended(how) => {
+            let detail = RecordingEnd::from(*how).name();
+            missed(Miss::from(*how), detail, over(*how))
+        }
+        Outcome::Missed(miss) => missed(*miss, miss.name(), None),
     }
 }
 
@@ -154,6 +181,11 @@ pub fn plan(
         return Plan::Miss(Miss::NeverAired);
     }
     match broadcast {
+        Some(Broadcast::Live)
+            if watch.verdict == Some(LiveVerdict::Ended) || watch.asked > watch.last =>
+        {
+            Plan::Probe(watch::soon(watch.last))
+        }
         Some(Broadcast::Live) => Plan::Probe(watch::live_tab(watch.last)),
         Some(Broadcast::Upcoming {
             scheduled: Some(at),
@@ -170,29 +202,20 @@ pub fn plan(
 #[derive(Clone, Debug, PartialEq)]
 pub enum After {
     Record(Airing),
-    Finish,
-    Miss(Miss),
+    /// End the job, since the stream ended this way.
+    End(Ended),
     /// Probe again on the cadence.
     Again,
 }
 
 /// What a probe of a waiting job's stream leads to. `before` is what the previous probe said.
-/// An ended stream counts only once two probes in a row say so, since YouTube has shown an
-/// ended page for a stream that went on.
-pub fn after(status: &Status, before: Option<LiveVerdict>, parts: bool) -> After {
+/// A page that settles the end counts at once, and another ended page only once two probes in a
+/// row say so, since YouTube has shown one for a stream that went on.
+pub fn after(status: &Status, before: Option<LiveVerdict>) -> After {
     let ended_before = matches!(before, Some(LiveVerdict::Ended | LiveVerdict::PostLive));
     match status {
         Status::Live(airing) => After::Record(airing.clone()),
-        Status::Gone { .. } if parts => After::Finish,
-        Status::Ended { .. } if parts && ended_before => After::Finish,
-        Status::Gone { private: true } => After::Miss(Miss::Private),
-        Status::Gone { private: false } => After::Miss(Miss::Deleted),
-        Status::Ended { post_live } if ended_before => After::Miss(if *post_live {
-            Miss::PostLive
-        } else {
-            Miss::Ended
-        }),
-        Status::Ended { .. } | Status::Upcoming { .. } | Status::Unknown(_) => After::Again,
+        _ => (status.ended(ended_before)).map_or(After::Again, After::End),
     }
 }
 
@@ -382,22 +405,34 @@ mod tests {
             (
                 Ending::Recorded {
                     detail: "failed: yt-dlp is missing".into(),
-                    failed: true
+                    failed: true,
+                    over: None,
                 },
                 Concluded::Ended(RecordingEnd::Failed)
             )
         );
-        let ended = concluded(&Outcome::Ended(RecordingEnd::Private), 2, 1);
+        let ended = concluded(&Outcome::Ended(Ended::Gone { private: true }), 2, 1);
         assert_eq!(
             ended,
             (
                 Ending::Recorded {
                     detail: "private".into(),
-                    failed: true
+                    failed: true,
+                    over: Some(Replay::None),
                 },
                 Concluded::Ended(RecordingEnd::Private)
             )
         );
+        // The promotion of what it received starts with the replay that its last page served.
+        let ended = concluded(&Outcome::Ended(Ended::Stream(Replay::PostLive)), 1, 0);
+        assert!(matches!(
+            ended.0,
+            Ending::Recorded {
+                failed: false,
+                over: Some(Replay::PostLive),
+                ..
+            }
+        ));
         assert_eq!(
             concluded(&Outcome::Finished, 0, 0),
             (Ending::Cancelled, Concluded::Cancelled)
@@ -412,6 +447,7 @@ mod tests {
                 Ending::Missed {
                     detail: "never_aired".into(),
                     context: Context::SignedIn,
+                    over: None,
                 },
                 Concluded::Missed(Miss::NeverAired)
             )
@@ -421,8 +457,8 @@ mod tests {
     #[test]
     fn a_recording_that_the_person_ended_with_nothing_received_is_cancelled_however_it_ended() {
         for outcome in [
-            Outcome::Ended(RecordingEnd::Finished),
-            Outcome::Ended(RecordingEnd::Quiet),
+            Outcome::Ended(Ended::Finished),
+            Outcome::Ended(Ended::Quiet),
             Outcome::Missed(Miss::Ended),
             Outcome::Failed("yt-dlp is missing".into()),
         ] {
@@ -433,7 +469,7 @@ mod tests {
             );
         }
         let (ending, _) = conclusion(
-            &Outcome::Ended(RecordingEnd::Quiet),
+            &Outcome::Ended(Ended::Quiet),
             true,
             1,
             0,
@@ -442,36 +478,78 @@ mod tests {
         assert!(matches!(ending, Ending::Recorded { failed: false, .. }));
         // The person asked for it, even before the recorder took the ask.
         assert_eq!(
-            concluded(&Outcome::Ended(RecordingEnd::Finished), 0, 0),
+            concluded(&Outcome::Ended(Ended::Finished), 0, 0),
             (Ending::Cancelled, Concluded::Cancelled)
         );
     }
 
     #[test]
-    fn only_a_live_probe_starts_a_recording_and_an_end_needs_two_probes() {
+    fn a_stream_listed_live_is_probed_soon_after_an_unsettled_end_or_a_press() {
+        let job = job(Some(at(0)));
+        let next = |verdict, asked| {
+            let watch = Watch {
+                last: Some(at(5)),
+                verdict: Some(verdict),
+                asked,
+                ..Watch::default()
+            };
+            plan(&job, Some(&Broadcast::Live), false, &watch, at(5))
+        };
+        let soon = Plan::Probe(at(5) + SignedDuration::from_secs(30));
+        assert_eq!(next(LiveVerdict::Ended, None), soon);
+        assert_eq!(next(LiveVerdict::Network, Some(at(6))), soon);
+        assert_eq!(next(LiveVerdict::Network, Some(at(4))), Plan::Probe(at(7)));
+    }
+
+    #[test]
+    fn only_a_live_probe_starts_a_recording_and_an_unsettled_end_needs_two_probes() {
         let airing = Airing::default();
         assert_eq!(
-            after(&Status::Live(airing.clone()), None, false),
+            after(&Status::Live(airing.clone()), None),
             After::Record(airing)
         );
-        let ended = Status::Ended { post_live: true };
-        assert_eq!(after(&ended, None, false), After::Again);
+        let ended = Status::Ended(Replay::None);
+        assert_eq!(after(&ended, None), After::Again);
+        for before in [LiveVerdict::Ended, LiveVerdict::PostLive] {
+            assert_eq!(
+                after(&ended, Some(before)),
+                After::End(Ended::Stream(Replay::None))
+            );
+        }
+        // A replay settles it, and so does a page that went away.
+        for replay in [Replay::PostLive, Replay::Processed] {
+            let ended = Status::Ended(replay);
+            assert_eq!(after(&ended, None), After::End(Ended::Stream(replay)));
+        }
         assert_eq!(
-            after(&ended, Some(LiveVerdict::PostLive), false),
-            After::Miss(Miss::PostLive)
-        );
-        assert_eq!(after(&ended, Some(LiveVerdict::Ended), true), After::Finish);
-        assert_eq!(
-            after(&Status::Gone { private: true }, None, false),
-            After::Miss(Miss::Private)
-        );
-        assert_eq!(
-            after(&Status::Gone { private: true }, None, true),
-            After::Finish
+            after(&Status::Gone { private: true }, None),
+            After::End(Ended::Gone { private: true })
         );
         let sign_in = Status::Unknown(live::Unknown::SignIn);
-        assert_eq!(after(&sign_in, None, false), After::Again);
+        assert_eq!(after(&sign_in, None), After::Again);
         assert!(signs_in(&sign_in, false, true));
         assert!(!signs_in(&sign_in, false, false));
+    }
+
+    #[test]
+    fn a_stream_that_ended_with_nothing_received_says_why() {
+        for (ended, miss, detail) in [
+            (Ended::Stream(Replay::PostLive), Miss::PostLive, "post_live"),
+            (Ended::Stream(Replay::Processed), Miss::Ended, "ended"),
+            (Ended::Gone { private: true }, Miss::Private, "private"),
+            (Ended::Quiet, Miss::Ended, "quiet"),
+        ] {
+            let (ending, said) = concluded(&Outcome::Ended(ended), 0, 0);
+            assert_eq!(said, Concluded::Missed(miss));
+            let Ending::Missed {
+                detail: why, over, ..
+            } = ending
+            else {
+                panic!("{ending:?}");
+            };
+            assert_eq!(why, detail);
+            // Only a page that says so outranks an older listing.
+            assert_eq!(over.is_none(), ended == Ended::Quiet);
+        }
     }
 }

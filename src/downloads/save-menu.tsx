@@ -12,7 +12,7 @@ const qualities: { label: string; icon: IconName; quality: QualityDto }[] = [
   { label: "오디오만", icon: "music", quality: { kind: "audio" } },
 ];
 
-export function isRunning(status: DownloadStatusDto | undefined) {
+function isRunning(status: DownloadStatusDto | undefined) {
   return !!status && status.state !== "failed";
 }
 
@@ -42,13 +42,15 @@ export function SaveMenuItems(props: {
   status: DownloadStatusDto | undefined;
   /** Offers saving the full chat. See {@link offersChat}. */
   chat: boolean;
+  /** The item's replay is being saved, which saving by hand would not change. */
+  promoting?: boolean;
   onSave: (quality: QualityDto) => void;
   onSaveChat: () => void;
   onCancel: () => void;
 }) {
   const saves = () => (
     <>
-      <MenuSub icon="download" label="저장">
+      <MenuSub icon="download" label="저장" disabled={props.promoting}>
         <For each={qualities}>
           {(option) => (
             <MenuItem icon={option.icon} onSelect={() => props.onSave(option.quality)}>

@@ -140,6 +140,16 @@ impl Workspace {
         Ok(recorded)
     }
 
+    /// Notes that `item`'s broadcast ended, as its own page or its replay showed, so an older Live
+    /// tab listing no longer says that it airs. A listing after this one counts again.
+    pub(crate) fn broadcast_ended(&mut self, item: ItemId) -> Result<()> {
+        self.db.execute(
+            "UPDATE discoveries SET broadcast = NULL WHERE item = ?1",
+            [item.to_string()],
+        )?;
+        Ok(())
+    }
+
     pub fn discovery(&self, item: ItemId) -> Result<Option<Discovery>> {
         self.db
             .query_row(
