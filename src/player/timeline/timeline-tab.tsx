@@ -82,6 +82,10 @@ export function TimelineTab(props: {
   /** The page plays saved media, which Fermata transcribes. */
   saved: boolean;
   reveal: Reveal | undefined;
+  /** The panel shows its tabs, which scrolling into view needs. */
+  onScreen: boolean;
+  /** Keeps an unfinished correction while fullscreen shows the chat in place of the tab. */
+  keepMounted: boolean;
   /** Opens on `한눈에`. */
   overview: boolean;
   onSearch: (text: string) => void;
@@ -221,6 +225,7 @@ export function TimelineTab(props: {
       open: open(),
       list: scroller(),
       shown: shown(),
+      onScreen: props.onScreen,
     }),
     ({ entry, row, on, open, list: shownList }) => {
       if (!on || !entry) return;
@@ -399,6 +404,7 @@ export function TimelineTab(props: {
   return (
     <SidePanelTab
       value="timeline"
+      keepMounted={props.keepMounted}
       ref={watchIntent}
       onScroll={() => {
         if (Date.now() - intentAt < INTENT_MS) follow(false);

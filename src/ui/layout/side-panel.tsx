@@ -21,7 +21,8 @@ export function SidePanel(props: {
           if (typeof value === "string") props.onChange(value);
         }}
       >
-        <div class={styles.bar}>
+        {/* One tab leaves nothing to choose. */}
+        <div class={styles.bar} hidden={props.tabs.length < 2}>
           <GlassTabs label={props.label} tabs={props.tabs} />
         </div>
         {props.children}

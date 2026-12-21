@@ -1,5 +1,6 @@
 import { toast } from "@ui-sdk/solid/toast";
 import { createEffect, createMemo, createSignal, Errored, For, Loading, Show } from "solid-js";
+import type { PictureSize } from "../player/engine";
 import { exportTo } from "../player/clips/export";
 import { SongExportDialog, type Performance } from "../player/clips/song-export";
 import { Player, type PlayerControls, type Step } from "../player/player";
@@ -13,6 +14,13 @@ import { Icon } from "../ui/components/icon";
 import { SongPageItems } from "../songs/menu-items";
 import { Panel } from "../ui/layout/panel";
 import { VideoRow } from "../ui/layout/video-row";
+import {
+  WatchDetails,
+  WatchLayout,
+  WatchPlaceholder,
+  WatchSkeleton,
+  WatchStage,
+} from "../player/watch-layout";
 import watch from "../player/player-screen.module.css";
 import {
   cycleRepeat,
@@ -156,70 +164,59 @@ function Listening(props: { state: Queue; source: PlayerSource }) {
   }
 
   return (
-    <div class={watch.watch}>
-      <div class={watch.layout}>
-        <div class={watch.main}>
-          <Errored fallback={(error) => <Alert tone="danger" title={String(error())} />}>
-            <Loading
+    <>
+      <WatchLayout side={<QueueList state={props.state} />}>
+        <Errored fallback={(error) => <Alert tone="danger" title={String(error())} />}>
+          <Loading fallback={<WatchSkeleton />}>
+            <Show
+              when={play()}
+              keyed
               fallback={
-                <div
-                  class={[styles.loading, watch.skeleton]}
-                  role="status"
-                  aria-label="불러오는 중"
-                >
-                  <div class={watch.frame} />
-                  <span />
-                  <span />
-                </div>
-              }
-            >
-              <Show
-                when={play()}
-                keyed
-                fallback={
-                  <div class={watch.frame}>
+                <WatchStage>
+                  <WatchPlaceholder>
                     <Empty icon="music" title="재생할 수 있는 노래가 없어요">
                       목록에서 다른 노래를 골라 보세요.
                     </Empty>
-                  </div>
-                }
-              >
-                {(found) => (
-                  <Show
-                    when={"failed" in found ? undefined : found}
-                    keyed
-                    fallback={<div class={watch.frame} />}
-                  >
-                    {(playing) => (
-                      <Song
-                        found={playing}
-                        steps={steps(playing)}
-                        gain={gain()}
-                        onPosition={(seconds) => {
-                          setPosition(seconds);
-                          keepOffset(playing.turn, seconds - playing.track.start);
-                        }}
-                        onLength={setLength}
-                        onControls={setControls}
-                        onError={() => skip(playing.index)}
-                        onOriginal={() => original(playing)}
-                        onExtract={() => {
-                          const row = playing.row;
-                          if (row)
-                            setExtracting({ found: playing, song: { row, track: playing.track } });
-                        }}
-                      />
-                    )}
-                  </Show>
-                )}
-              </Show>
-            </Loading>
-          </Errored>
-        </div>
-        <div class={watch.side}>
-          <QueueList state={props.state} />
-        </div>
-      </div>
+                  </WatchPlaceholder>
+                </WatchStage>
+              }
+            >
+              {(found) => (
+                <Show
+                  when={"failed" in found ? undefined : found}
+                  keyed
+                  fallback={
+                    <WatchStage>
+                      <WatchPlaceholder />
+                    </WatchStage>
+                  }
+                >
+                  {(playing) => (
+                    <Song
+                      found={playing}
+                      steps={steps(playing)}
+                      gain={gain()}
+                      onPosition={(seconds) => {
+                        setPosition(seconds);
+                        keepOffset(playing.turn, seconds - playing.track.start);
+                      }}
+                      onLength={setLength}
+                      onControls={setControls}
+                      onError={() => skip(playing.index)}
+                      onOriginal={() => original(playing)}
+                      onExtract={() => {
+                        const row = playing.row;
+                        if (row)
+                          setExtracting({ found: playing, song: { row, track: playing.track } });
+                      }}
+                    />
+                  )}
+                </Show>
+              )}
+            </Show>
+          </Loading>
+        </Errored>
+      </WatchLayout>
       <SongExportDialog
         song={extracting()?.song}
         duration={length() > 0 ? length() : Infinity}
@@ -238,7 +235,7 @@ function Listening(props: { state: Queue; source: PlayerSource }) {
           });
         }}
       />
-    </div>
+    </>
   );
 }
 
@@ -261,22 +258,26 @@ function Song(props: {
           .join(" + ")
       : props.found.track.title;
   const artist = () => artistsOf(songs());
+  const [picture, setPicture] = createSignal<PictureSize>();
   return (
     <>
-      <Player
-        media={props.found.playback.media}
-        start={props.found.track.start + keptOffset(props.found.turn)}
-        range={{ start: props.found.track.start, end: props.found.track.end }}
-        estimated={props.found.track.estimated}
-        steps={props.steps}
-        gain={props.gain}
-        onEnded={finished}
-        onError={props.onError}
-        onPosition={props.onPosition}
-        onLength={props.onLength}
-        onControls={props.onControls}
-      />
-      <div class={watch.details}>
+      <WatchStage picture={picture()}>
+        <Player
+          media={props.found.playback.media}
+          start={props.found.track.start + keptOffset(props.found.turn)}
+          range={{ start: props.found.track.start, end: props.found.track.end }}
+          estimated={props.found.track.estimated}
+          steps={props.steps}
+          gain={props.gain}
+          onEnded={finished}
+          onError={props.onError}
+          onPosition={props.onPosition}
+          onLength={props.onLength}
+          onPicture={setPicture}
+          onControls={props.onControls}
+        />
+      </WatchStage>
+      <WatchDetails>
         <div>
           <h1 class={watch.title}>{title()}</h1>
           <Show when={artist()}>{(name) => <p class={styles.artist}>{name()}</p>}</Show>
@@ -308,7 +309,7 @@ function Song(props: {
             원본 방송으로 보기
           </Button>
         </div>
-      </div>
+      </WatchDetails>
     </>
   );
 }

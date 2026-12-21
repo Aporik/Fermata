@@ -27,6 +27,8 @@ export function Notes(props: {
     flush();
     input?.focus();
     input?.setSelectionRange(caret, caret);
+    // Out of sight, as in fullscreen, the field takes no focus, and no blur would end the writing.
+    if (document.activeElement !== input) setWriting(false);
   }
 
   /** Goes where the caret is, apart from a word before it, or on a line of its own at the end. */

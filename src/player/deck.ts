@@ -291,6 +291,15 @@ export class Deck implements Engine {
     }
     this.#cueNext();
     this.#level();
+    this.#measure();
+  }
+
+  /** Tells the size of the picture, once its file is read. */
+  #measure() {
+    const picture = this.picture;
+    if (!picture || picture.readyState === 0) return;
+    const { videoWidth: width, videoHeight: height } = picture;
+    this.#events.onPicture?.(width && height ? { width, height } : undefined);
   }
 
   /** Cues the next piece's files that the current piece does not play. */
@@ -333,6 +342,10 @@ export class Deck implements Engine {
       const seconds = element.duration;
       if (isPicture() && Number.isFinite(seconds)) this.#events.onLength(seconds);
     });
+    for (const type of ["loadedmetadata", "resize"])
+      element.addEventListener(type, () => {
+        if (isPicture()) this.#measure();
+      });
     // Not once a switch at the piece's end already moved the element elsewhere.
     element.addEventListener("ended", () => {
       if (isPicture() && element.ended && !this.#held) this.#advance();

@@ -34,11 +34,15 @@ const repeats = {
 } as const;
 
 /** `재생목록`: the list Watch was opened from, which plays one occurrence after another. */
-export function PlaylistTab(props: { state: Playlist }) {
+export function PlaylistTab(props: {
+  state: Playlist;
+  /** The panel shows its tabs, which scrolling into view needs. */
+  onScreen: boolean;
+}) {
   let list: HTMLOListElement | undefined;
   // The playing occurrence stays in sight as playback moves along the list.
   createEffect(
-    () => props.state.at,
+    () => ({ at: props.state.at, onScreen: props.onScreen }),
     () => {
       list?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
     },
