@@ -73,7 +73,10 @@ impl Watch {
         let (item, index, chat) = (items.into_iter())
             .filter_map(|item| {
                 let index = crate::chat::opened(&library, item)?;
-                Some((item, index, crate::chat::known(&library, item, index)?))
+                match crate::chat::known(&library, item, index)? {
+                    crate::chat::Known::Saved(chat) => Some((item, index, chat)),
+                    crate::chat::Known::Online(_) => None,
+                }
             })
             .max_by_key(|(.., chat)| chat.index.len())
             .expect("an item with chat");

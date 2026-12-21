@@ -5,7 +5,7 @@ import type {
   ChatWindow,
   LiveChatPage,
 } from "../../desktop/bindings";
-import type { ChatSource } from "./source";
+import type { ChatLines, ChatSource, LiveChatSource } from "./source";
 
 const chatLines: [string, ChatBadge | null, string][] = [
   ["창가자리", null, "안녕하세요!"],
@@ -97,7 +97,7 @@ function liveMessage(index: number): ChatMessage {
 /** The lines `from` up to but not including `to`. */
 function livePage(from: number, to: number): LiveChatPage {
   const messages = Array.from({ length: to - from }, (_, index) => liveMessage(from + index));
-  return { from: from * LINE, to: to * LINE, messages };
+  return { index: null, from: from * LINE, to: to * LINE, messages };
 }
 
 const picture = (fill: string) =>
@@ -114,11 +114,22 @@ const pictures: Record<string, string> = {
 export function chatFixture(): ChatSource {
   const opened = Date.now();
   const collected = () => COLLECTED + Math.floor((Date.now() - opened) / BATCH_MS) * BATCH;
-  return {
-    // All of it lies before the start, where the preview stays.
-    open: async (item) => (item === "5" ? { map: [] } : null),
+  const saved: ChatLines = {
     window: async () => chatWindow,
     lines: async () => ({ ...chatWindow, from: chatWindow.to, messages: [] }),
+  };
+  const live: LiveChatSource = {
+    last: async (_, before, lines) => {
+      const to = before === null ? collected() : before / LINE;
+      return livePage(Math.max(to - lines, 0), to);
+    },
+    after: async (_, from, lines) =>
+      livePage(from / LINE, Math.min(from / LINE + lines, collected())),
+  };
+  return {
+    ...saved,
+    // All of it lies before the start, where the preview stays.
+    open: async (item) => (item === "5" ? { map: [] } : null),
     activity: async (_item, _map, _length, slices) =>
       Array.from({ length: slices }, (_, slice) => Math.round(20 * (1 + Math.sin(slice / 6)))),
     pictures: {
@@ -129,13 +140,7 @@ export function chatFixture(): ChatSource {
       listen: () => () => undefined,
       url: (_channel, file) => pictures[file],
     },
-    live: {
-      last: async (_, before, lines) => {
-        const to = before === null ? collected() : before / LINE;
-        return livePage(Math.max(to - lines, 0), to);
-      },
-      after: async (_, from, lines) =>
-        livePage(from / LINE, Math.min(from / LINE + lines, collected())),
-    },
+    live,
+    online: { open: async () => "replay", close: async () => undefined, replay: saved, live },
   };
 }

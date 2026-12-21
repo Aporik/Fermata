@@ -160,7 +160,7 @@ pub(super) fn message_id(action: &Value) -> Option<&str> {
 }
 
 /// When the message that an action adds was sent, in microseconds since the Unix epoch.
-pub(super) fn timestamp_usec(action: &Value) -> Option<i64> {
+pub(in crate::youtube::chat) fn timestamp_usec(action: &Value) -> Option<i64> {
     renderer(action.get("addChatItemAction")?.get("item")?)?
         .get("timestampUsec")?
         .as_str()?
@@ -177,7 +177,7 @@ fn target_id(action: &Value) -> Option<&str> {
 }
 
 /// A line's place on its clock.
-pub(super) fn offset_ms(line: &Value) -> Option<i64> {
+pub(in crate::youtube::chat) fn offset_ms(line: &Value) -> Option<i64> {
     line.pointer("/replayChatItemAction/videoOffsetTimeMsec")?
         .as_str()?
         .parse()

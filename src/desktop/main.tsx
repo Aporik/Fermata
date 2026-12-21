@@ -108,6 +108,12 @@ const channels: ChannelsSource = {
       lines: commands.itemChatLines,
       activity: commands.itemChatActivity,
       live: { last: commands.liveChatLast, after: commands.liveChatAfter },
+      online: {
+        open: commands.openOnlineChat,
+        close: commands.closeOnlineChat,
+        replay: { window: commands.onlineChatWindow, lines: commands.onlineChatLines },
+        live: { last: commands.onlineLiveChatLast, after: commands.onlineLiveChatAfter },
+      },
       pictures: {
         kept: commands.chatPictures,
         listen: (listener) => {

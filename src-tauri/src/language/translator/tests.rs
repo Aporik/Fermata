@@ -434,6 +434,25 @@ fn chat_that_is_still_recorded_turns_korean_by_its_place_in_the_file() {
 }
 
 #[test]
+fn chat_read_online_turns_korean_and_saves_none_of_it() {
+    let f = Fixture::new("line");
+    let index = crate::chat::online::tests::open_replay(&f.library, f.item);
+    f.translator.want_chat(Some(WantedChat {
+        item: f.item,
+        lines: WantedLines::Saved {
+            index,
+            from: 0,
+            to: 1,
+            at: 0,
+        },
+    }));
+    f.run(|| f.settles(2));
+    assert_eq!(f.turned(), [0, 1]);
+    let known = (f.translator).chat(&f.library, f.item, index, 0, 2);
+    assert_eq!(known.unwrap().len(), 0);
+}
+
+#[test]
 fn a_replaced_list_drops_what_was_not_asked_yet() {
     let f = Fixture::new("line-late");
     f.run(|| {

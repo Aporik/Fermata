@@ -9,6 +9,8 @@ pub(super) struct Page {
     pub actions: Vec<Value>,
     /// The next page's token. `None` on the last page.
     pub next: Option<String>,
+    /// The token that serves the page around any player position.
+    pub seek: Option<String>,
     /// The view menu, empty when the page has no header.
     pub views: Vec<View>,
 }
@@ -25,7 +27,9 @@ pub(super) struct View {
 pub(super) enum Chat {
     /// The token that opens the replay in its Top chat view.
     Replay(String),
-    /// No replay now: the video never had chat, is live, or is still processing.
+    /// The video is live or about to be, and has chat.
+    Live,
+    /// No replay now: the video never had chat, or is still processing.
     None,
     /// YouTube shows a message in place of chat, such as "Live chat replay was turned off for
     /// this video."
@@ -57,7 +61,12 @@ pub(super) fn watch(html: &str) -> Result<Watch, String> {
     let chat = match status {
         Some(status) if needs_sign_in(status) => Chat::SignInRequired,
         // A page that will not play says chat was turned off whether or not it was.
-        Some(status) if status.get("status").and_then(Value::as_str) != Some("OK") => Chat::None,
+        Some(status) if status.get("status").and_then(Value::as_str) != Some("OK") => {
+            match conversation(&data) {
+                Ok(Chat::Live) => Chat::Live,
+                _ => Chat::None,
+            }
+        }
         _ => conversation(&data)?,
     };
     Ok(Watch { chat, logged_out })
@@ -72,7 +81,7 @@ fn conversation(data: &Value) -> Result<Chat, String> {
         return Ok(Chat::None);
     };
     if chat.get("isReplay") != Some(&Value::Bool(true)) {
-        return Ok(Chat::None);
+        return Ok(Chat::Live);
     }
     array(chat.get("continuations"))
         .iter()
@@ -130,18 +139,15 @@ fn page(mut data: Value) -> Result<Page, String> {
         Some(Value::Array(actions)) => actions,
         _ => Vec::new(),
     };
-    // `playerSeekContinuationData` seeks within the replay and does not page it.
-    let next = array(chat.get("continuations"))
-        .iter()
-        .find_map(|continuation| {
-            continuation
-                .pointer("/liveChatReplayContinuationData/continuation")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        });
+    let token = |kind: &str| {
+        (array(chat.get("continuations")).iter())
+            .find_map(|continuation| continuation.get(kind)?.get("continuation")?.as_str())
+            .map(str::to_owned)
+    };
     Ok(Page {
         actions,
-        next,
+        next: token("liveChatReplayContinuationData"),
+        seek: token("playerSeekContinuationData"),
         views: views(chat),
     })
 }

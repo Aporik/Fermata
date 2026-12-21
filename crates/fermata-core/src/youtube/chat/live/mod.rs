@@ -20,7 +20,7 @@
 //! message's sending and its arrival. What the Archive could not save waits in memory, and the
 //! collection ends after 5 failed saves in a row.
 
-mod merge;
+pub(super) mod merge;
 mod store;
 #[cfg(test)]
 mod tests;

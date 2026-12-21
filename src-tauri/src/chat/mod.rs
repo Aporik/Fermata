@@ -2,18 +2,19 @@
 //! windows of it, so a 12-hour chat never crosses into the page whole.
 
 pub mod live;
+pub mod online;
 pub mod pictures;
 #[cfg(test)]
 mod tests;
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use fermata_core::archive::{
     Archive, Attachment, AttachmentKind, ChatMode, ChatView, ItemId, VersionId,
 };
-use fermata_core::youtube::chat::playback::{ChatIndex, ChatMessage};
+use fermata_core::youtube::chat::playback::{ChatIndex, ChatMessage, next_index};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::State;
@@ -31,7 +32,6 @@ const MOST_SLICES: u32 = 1_000;
 static INDEXES: Mutex<Vec<Arc<Kept>>> = Mutex::new(Vec::new());
 /// Held while a file is indexed, so requests that miss the kept indexes together scan once.
 static OPENING: Mutex<()> = Mutex::new(());
-static NEXT_INDEX: AtomicU32 = AtomicU32::new(1);
 
 /// One file's index, with a number that tells it apart from every other index of this run.
 pub(crate) struct Kept {
@@ -222,9 +222,43 @@ fn window(kept: &Kept, from: u32, to: u32) -> Result<ChatWindow, String> {
     })
 }
 
-/// The index that a page knows by `id`, unless the chat file changed since.
-pub(crate) fn known(library: &Library, item: ItemId, id: u32) -> Option<Arc<Kept>> {
-    index_of(library, item).ok().filter(|kept| kept.id == id)
+/// The chat behind the line numbers that a page has.
+pub(crate) enum Known {
+    Saved(Arc<Kept>),
+    Online(online::Numbered),
+}
+
+impl Known {
+    /// The first line after broadcast millisecond `at`.
+    pub(crate) fn position(&self, at: i32) -> u32 {
+        match self {
+            Self::Saved(kept) => u32::try_from(kept.index.position(at)).unwrap_or(u32::MAX),
+            Self::Online(chat) => chat.position(at),
+        }
+    }
+
+    pub(crate) fn read(&self, lines: Range<u32>) -> std::io::Result<Vec<ChatMessage>> {
+        match self {
+            Self::Saved(kept) => kept.index.read(lines.start as usize..lines.end as usize),
+            Self::Online(chat) => Ok(chat.read(lines)),
+        }
+    }
+
+    /// Nothing of a chat read online is saved.
+    pub(crate) fn is_saved(&self) -> bool {
+        matches!(self, Self::Saved(_))
+    }
+}
+
+/// The chat whose lines a page knows by the index `id`, unless it changed since.
+pub(crate) fn known(library: &Library, item: ItemId, id: u32) -> Option<Known> {
+    if let Some(chat) = library.online.numbered(item, id) {
+        return Some(Known::Online(chat));
+    }
+    index_of(library, item)
+        .ok()
+        .filter(|kept| kept.id == id)
+        .map(Known::Saved)
 }
 
 /// The number of the item's index.
@@ -255,7 +289,7 @@ fn index_of(library: &Library, item: ItemId) -> Result<Arc<Kept>, String> {
         match open(&root, &path) {
             Ok(index) => {
                 let kept = Arc::new(Kept {
-                    id: NEXT_INDEX.fetch_add(1, Ordering::Relaxed),
+                    id: next_index(),
                     index,
                 });
                 keep(&kept);

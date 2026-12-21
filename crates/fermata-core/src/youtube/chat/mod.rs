@@ -13,10 +13,12 @@
 //! [`Backed`] holds those requests back while the signed-in context backs off.
 //!
 //! [`live`] collects the chat of a stream while it runs, and reduces it to what a replay lacks.
-//! [`playback`] reads a saved chat for the player, a window at a time.
+//! [`playback`] reads a saved chat for the player, a window at a time. [`online`] reads the chat of a
+//! video that plays online, and saves nothing.
 
 mod http;
 pub mod live;
+pub mod online;
 pub(crate) mod page;
 pub mod playback;
 #[cfg(test)]
@@ -488,7 +490,7 @@ fn open(
     }
     let continuation = match watch.chat {
         page::Chat::Replay(continuation) => continuation,
-        page::Chat::None => {
+        page::Chat::None | page::Chat::Live => {
             return Err(Error::failed(
                 Failure::NoReplay,
                 "the watch page has no chat replay",

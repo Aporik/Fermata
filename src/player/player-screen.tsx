@@ -45,6 +45,7 @@ import { shares } from "./activity";
 import { ChatTab, createChat, type ChatStart } from "./chat/chat-panel";
 import { soon } from "./chat/korean";
 import { LiveChatTab, type LiveSpot } from "./chat/live-chat";
+import { createOnlineChat, OnlineChatTab } from "./chat/online-chat";
 import { createChatPictures, PictureUrlsContext } from "./chat/pictures";
 import { exportTo } from "./clips/export";
 import { SongExportDialog, type Performance } from "./clips/song-export";
@@ -178,7 +179,7 @@ export function PlayerScreen(props: {
     }),
   );
   /**
-   * The saved version that plays, which positions, chat, clips, screenshots, loudness, extraction
+   * The saved version that plays, which positions, saved chat, clips, screenshots, loudness, extraction
    * and multiview need. `null` online, which has none of them.
    */
   const local = createMemo(() => {
@@ -359,6 +360,14 @@ export function PlayerScreen(props: {
     source: props.source.chat,
   }));
   const { chat } = savedChat;
+  const online = createOnlineChat(
+    createMemo(() =>
+      playback()?.on === "remote" && playable().broadcast && !airing() && !alone()
+        ? props.item
+        : null,
+    ),
+    () => props.source.chat.online,
+  );
   const pictures = createChatPictures(() => ({
     item: props.item,
     source: props.source.chat.pictures,
@@ -622,7 +631,7 @@ export function PlayerScreen(props: {
       local() !== null,
   );
   const tabs = createMemo(() => [
-    ...(airing() || chat() ? [{ value: "chat", label: "채팅" } as const] : []),
+    ...(airing() || chat() || online.chat() ? [{ value: "chat", label: "채팅" } as const] : []),
     ...(timelineShown() && !airing() ? [{ value: "timeline", label: "타임라인" } as const] : []),
     ...(shownList() ? [{ value: "playlist", label: "재생목록" } as const] : []),
     { value: "notes", label: "메모" } as const,
@@ -656,7 +665,9 @@ export function PlayerScreen(props: {
   const hasChat = createMemo(() => tabs()[0].value === "chat");
   const frame = createWatchFrame({ player: hasPlayer, chat: hasChat });
   /** Fullscreen has room beside the player for the chat alone. */
-  const shownTabs = () => (frame.fullscreen() && hasChat() ? tabs().slice(0, 1) : tabs());
+  const chatAlone = () => frame.fullscreen() && hasChat();
+  const shownTabs = () => (chatAlone() ? tabs().slice(0, 1) : tabs());
+  const openTab = createMemo(() => (chatAlone() ? "chat" : tab()));
   onSettled(() => {
     if (asked() !== undefined) frame.reveal();
   });
@@ -673,7 +684,7 @@ export function PlayerScreen(props: {
                 <SidePanel
                   label="보조 패널"
                   tabs={shownTabs()}
-                  value={frame.fullscreen() && hasChat() ? "chat" : tab()}
+                  value={openTab()}
                   onChange={(value) => {
                     const found = tabs().find((option) => option.value === value);
                     if (found) chooseTab(found.value);
@@ -699,6 +710,18 @@ export function PlayerScreen(props: {
                         source={props.source.chat}
                         start={chatStart()}
                         onEmpty={savedChat.close}
+                      />
+                    )}
+                  </Show>
+                  <Show when={openTab() === "chat" && frame.open() && online.chat()}>
+                    {(found) => (
+                      <OnlineChatTab
+                        value="chat"
+                        item={props.item}
+                        chat={found()}
+                        position={position()}
+                        source={props.source.chat.online}
+                        onEmpty={online.close}
                       />
                     )}
                   </Show>

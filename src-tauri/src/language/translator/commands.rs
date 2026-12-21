@@ -169,7 +169,7 @@ impl Translator {
             return Ok(Vec::new());
         };
         let to = to.clamp(from, from.saturating_add(MOST_LINES));
-        let messages = (kept.index.read(from as usize..to as usize)).map_err(|e| e.to_string())?;
+        let messages = (kept.read(from..to)).map_err(|e| e.to_string())?;
         self.saved(library, item, messages)
     }
 

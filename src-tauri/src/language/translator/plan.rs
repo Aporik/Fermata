@@ -8,14 +8,14 @@ use fermata_core::archive::ItemId;
 use fermata_core::transcripts::original::Track;
 use fermata_core::translation::sentences::{Sentence, sentences};
 use fermata_core::translation::{Glossary, Key, Message, Model, Source};
-use fermata_core::youtube::chat::playback::{ChatIndex, ChatMessage, ChatRun};
+use fermata_core::youtube::chat::playback::{ChatMessage, ChatRun};
 
 use super::commands::{
     KoreanMessage, KoreanSentence, TranslationEvent, WantedCaptions, WantedChat, WantedLines,
 };
 use super::lexicon::Search;
 use super::{Engine, Translator};
-use crate::chat::{MOST_LINES, live};
+use crate::chat::{Known, MOST_LINES, live};
 use crate::media::{Library, lock};
 
 /// A cue that starts this soon counts as on the screen, in seconds.
@@ -67,6 +67,8 @@ struct Line {
     message: Message,
     keys: Vec<Key>,
     on_screen: bool,
+    /// Its Korean may be saved.
+    saves: bool,
     /// The page has it.
     told: bool,
 }
@@ -78,6 +80,7 @@ impl Line {
             keys: message.sources().map(|source| source.key(model)).collect(),
             message,
             on_screen,
+            saves: true,
             told: false,
         }
     }
@@ -87,6 +90,8 @@ pub(super) struct Job {
     pub source: Source,
     pub key: Key,
     on_screen: bool,
+    /// The answer goes into the Workspace.
+    pub saves: bool,
 }
 
 /// What a request is for.
@@ -324,6 +329,7 @@ impl Translator {
                         source: source.clone(),
                         key: *key,
                         on_screen: line.on_screen,
+                        saves: line.saves,
                     });
                 }
             }
@@ -408,7 +414,7 @@ fn messages_at(
     glossary: &Glossary,
     model: &Model,
 ) -> Wanted {
-    const MOST: usize = MOST_LINES as usize;
+    let mut saves = true;
     let (index, shown, ahead) = match wanted.lines {
         WantedLines::Saved {
             index,
@@ -419,14 +425,13 @@ fn messages_at(
             let Some(kept) = crate::chat::known(library, wanted.item, index) else {
                 return Wanted::default();
             };
-            let chat = &kept.index;
-            let (from, to) = (from as usize, to as usize);
-            let next = chat.position(at).max(to);
-            let end = chat.position(at.saturating_add(CHAT_AHEAD));
+            saves = kept.is_saved();
+            let next = kept.position(at).max(to);
+            let end = kept.position(at.saturating_add(CHAT_AHEAD));
             (
                 Some(index),
-                read(chat, from.max(to.saturating_sub(MOST))..to),
-                read(chat, next..end.min(next + MOST)),
+                read(&kept, from.max(to.saturating_sub(MOST_LINES))..to),
+                read(&kept, next..end.min(next.saturating_add(MOST_LINES))),
             )
         }
         WantedLines::Live { from, to, end } => {
@@ -442,7 +447,10 @@ fn messages_at(
                 line: message.line,
                 id: message.id,
             };
-            Some(Line::new(place, korean, model, on_screen))
+            Some(Line {
+                saves,
+                ..Line::new(place, korean, model, on_screen)
+            })
         }
     };
     let shown = (shown.into_iter()).rev().filter_map(lines(true));
@@ -453,7 +461,7 @@ fn messages_at(
 }
 
 /// A line that cannot be read stays as the page shows it.
-fn read(chat: &ChatIndex, lines: std::ops::Range<usize>) -> Vec<ChatMessage> {
+fn read(chat: &Known, lines: std::ops::Range<u32>) -> Vec<ChatMessage> {
     chat.read(lines.start..lines.end.max(lines.start))
         .unwrap_or_default()
 }

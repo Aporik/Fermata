@@ -19,7 +19,7 @@ export interface LiveSpot {
 }
 
 /**
- * Chat of a broadcast while Fermata records it. It follows the newest message collected, since
+ * Chat of a broadcast while Fermata records it or it plays online. It follows the newest message collected, since
  * how far YouTube's player lags behind the broadcast is unknown.
  */
 export function LiveChatTab(props: {
@@ -28,14 +28,14 @@ export function LiveChatTab(props: {
   item: ItemId;
   source: LiveChatSource;
   /** Hands out what tells where the person is, for the saved chat that takes over. */
-  onSpot: (spot: () => LiveSpot) => void;
+  onSpot?: (spot: () => LiveSpot) => void;
 }) {
   const [messages, setMessages] = createSignal<ChatMessage[]>([]);
   const [ready, setReady] = createSignal(false);
   const follow = createFollow({ onTop: () => void older(), onView: () => korean.look() });
   const korean = createChatKorean({
     follow,
-    held: () => held && { item: props.item, index: null, to: held.to, messages: shown },
+    held: () => held && { item: props.item, index: held.index, to: held.to, messages: shown },
     shows: () => {
       const sight = follow.sight();
       const first = sight && shown[sight.from];
@@ -46,6 +46,13 @@ export function LiveChatTab(props: {
       const to = next?.line ?? held.to;
       // What waits for its turn shows only while the chat follows.
       const end = follow.follows() ? held.to : to;
+      if (held.index !== null) {
+        const { index } = held;
+        return {
+          item: props.item,
+          lines: { kind: "saved", index, from: first.line, to, at: last.at },
+        };
+      }
       return { item: props.item, lines: { kind: "live", from: first.line, to, end } };
     },
   });
@@ -54,7 +61,7 @@ export function LiveChatTab(props: {
   /** Arrived and not shown yet, with when each shows. */
   let waiting: { message: ChatMessage; due: number }[] = [];
   /** The part of the file read so far, or nothing until chat arrives. */
-  let held: Pick<LiveChatPage, "from" | "to"> | undefined;
+  let held: Pick<LiveChatPage, "index" | "from" | "to"> | undefined;
   let arrivedAt = 0;
   let busy = false;
   let disposed = false;
@@ -101,7 +108,7 @@ export function LiveChatTab(props: {
 
   function replace(page: LiveChatPage) {
     waiting = [];
-    held = { from: page.from, to: page.to };
+    held = { index: page.index, from: page.from, to: page.to };
     arrivedAt = performance.now();
     show(unseen(page.messages, []));
   }
@@ -109,7 +116,7 @@ export function LiveChatTab(props: {
   /** Lines that show together with their Korean. */
   async function beside(reading: Promise<LiveChatPage | null>) {
     const page = await reading;
-    return page && korean.beside(props.item, null, page);
+    return page && korean.beside(props.item, page.index, page);
   }
 
   /** Reads what was collected since the last read, over several pages after a long while. */
@@ -178,7 +185,7 @@ export function LiveChatTab(props: {
   }
 
   onSettled(() => {
-    props.onSpot(() => {
+    props.onSpot?.(() => {
       const reading = follow.reading();
       const at = shown.find(({ id }) => id === reading?.id)?.at;
       return {

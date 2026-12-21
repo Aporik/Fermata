@@ -12,7 +12,7 @@ import { ChatView } from "./chat-view";
 import { broadcastMs, countUntil } from "./clock";
 import { createFollow, type Reading } from "./follow";
 import { createChatKorean } from "./korean";
-import { AHEAD, BEFORE, KEEP, MOST_HELD, type ChatSource } from "./source";
+import { AHEAD, BEFORE, KEEP, MOST_HELD, type ChatLines, type ChatSource } from "./source";
 
 /** Reads on once the read lines end this close after the position. */
 const SOON_MS = 20_000;
@@ -91,10 +91,10 @@ export function ChatTab(props: {
   item: ItemId;
   map: ClockSpan[];
   position: number;
-  source: ChatSource;
+  source: ChatLines;
   start?: ChatStart;
-  /** The chat turned out to hold nothing it can show. */
-  onEmpty: () => void;
+  /** The chat turned out to hold nothing it can show, or its first read `failed`. */
+  onEmpty: (failed: boolean) => void;
 }) {
   const now = createMemo(() => broadcastMs(props.map, props.position));
   /** Tells the translator what comes next once a second, not at every step of the position. */
@@ -152,7 +152,7 @@ export function ChatTab(props: {
     if (ask !== generation) return;
     busy = false;
     retryAt = Date.now() + RETRY_MS;
-    if (!held) props.onEmpty();
+    if (!held) props.onEmpty(true);
   }
 
   function jump(item: ItemId, at: number) {
@@ -164,7 +164,7 @@ export function ChatTab(props: {
         if (ask !== generation) return;
         busy = false;
         if (answer.total === 0) {
-          props.onEmpty();
+          props.onEmpty(false);
           return;
         }
         hold(answer);
@@ -262,7 +262,7 @@ export function ChatTab(props: {
     if (seeked) follow.set(true);
     const current = held;
     if (!current) {
-      if (!busy || seeked) jump(item, at);
+      if ((!busy && Date.now() >= retryAt) || seeked) jump(item, at);
       return;
     }
     const outside =

@@ -28,7 +28,7 @@ The original is always there first. Korean arrives without a spinner, badge or t
 | The runtime fails | Originals stay. The button shows `번역 멈춤`, and its popover `번역을 시작하지 못했어요` with `다시 시도`. |
 | Caption source changes | After a transcription or a correction, unchanged sentences keep their Korean and the rest show the original until ready. The source choice in `타임라인` still never changes CC. |
 | Singing | Fermata's transcript skips songs it detected, so nothing shows there, as today. Publisher and automatic captions of lyrics translate like talk. Song titles stay as written. |
-| Online Watch | Captions translate the same way. There is no chat, as today. |
+| Online Watch | Captions and the chat read online translate the same way. Korean of that chat is not saved. |
 | Leaving Watch | Waiting work stops. The model leaves memory after 60 seconds without work. |
 
 ## What stays as it is

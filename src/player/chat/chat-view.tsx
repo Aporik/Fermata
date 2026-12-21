@@ -30,7 +30,7 @@ const chatModes: { value: ChatMode; label: string }[] = [
   { value: "both", label: "원문+한국어" },
 ];
 
-/** The chat tab of a saved video and of a broadcast that is still recorded. */
+/** The chat tab of a video, saved or online, and of a broadcast that still runs. */
 export function ChatView(props: {
   /** The tab's value in its `SidePanel`. */
   value: string;
@@ -75,14 +75,7 @@ export function ChatView(props: {
       ref={props.follow.attach}
       onScroll={props.follow.look}
     >
-      <Show
-        when={props.ready}
-        fallback={
-          <div class={styles.skeletons} role="status" aria-label="채팅 불러오는 중">
-            <Repeat count={8}>{() => <span />}</Repeat>
-          </div>
-        }
-      >
+      <Show when={props.ready} fallback={<ChatSkeleton />}>
         <Show when={props.messages.length > 0} fallback={props.empty}>
           <div class={styles.view}>
             <ul ref={(element) => (rows = element)} class={styles.chat}>
@@ -119,6 +112,14 @@ export function ChatView(props: {
         />
       </SidePanelActions>
     </SidePanelTab>
+  );
+}
+
+export function ChatSkeleton() {
+  return (
+    <div class={styles.skeletons} role="status" aria-label="채팅 불러오는 중">
+      <Repeat count={8}>{() => <span />}</Repeat>
+    </div>
   );
 }
 

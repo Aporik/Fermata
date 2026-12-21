@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use fermata_core::archive::{Archive, ChatMode, ItemId};
+use fermata_core::youtube::chat::online::Lines;
 use fermata_core::youtube::chat::playback::ChatMessage;
 use fermata_core::youtube::chat::playback::tail::{self, Page};
 use serde::{Deserialize, Serialize};
@@ -12,16 +13,19 @@ use tauri::State;
 use super::{MOST_LINES, chat_file, item_chats};
 use crate::media::{Library, Opened, blocking, lock};
 
-/// A byte in the chat file.
+/// A byte in the chat file, or a line of chat read online.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(transparent)]
 // A JS number holds every size a chat file reaches.
-pub struct ChatPlace(#[specta(type = u32)] u64);
+pub struct ChatPlace(#[specta(type = u32)] pub(super) u64);
 
 /// Chat in the order it arrived.
 #[derive(Debug, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LiveChatPage {
+    /// Names the numbering of the places of chat read online, as a saved chat's index does. `None`
+    /// for places in the recording's file.
+    index: Option<u32>,
     /// Where older chat ends, 0 when nothing is older.
     from: ChatPlace,
     /// Where the next read continues.
@@ -32,9 +36,21 @@ pub struct LiveChatPage {
 impl From<Page> for LiveChatPage {
     fn from(page: Page) -> Self {
         Self {
+            index: None,
             from: ChatPlace(page.from),
             to: ChatPlace(page.to),
             messages: page.messages,
+        }
+    }
+}
+
+impl From<Lines> for LiveChatPage {
+    fn from(lines: Lines) -> Self {
+        Self {
+            index: Some(lines.index),
+            from: ChatPlace(lines.from.into()),
+            to: ChatPlace(lines.to.into()),
+            messages: lines.messages,
         }
     }
 }
