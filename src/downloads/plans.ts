@@ -24,6 +24,8 @@ export interface PlansSource {
     channel: ChannelId,
     condition: ConditionDto,
     quality: QualityDto,
+    /** Takes only this many of the newest matches. `null` takes them all. */
+    recent: number | null,
   ): Promise<ChannelPlanDto>;
   /** Cancels the saves of a batch that have not started. */
   stopBatch(batch: BatchId): Promise<ChannelPlanDto>;
@@ -38,8 +40,10 @@ export const kinds: { value: KindDto; label: string }[] = [
   { value: "posts", label: "게시글" },
 ];
 
+export type ItemKind = Exclude<KindDto, "posts">;
+
 /** The kinds that empty `kinds` takes. Posts are taken only by name. */
-export const itemKinds: KindDto[] = ["videos", "shorts", "live"];
+export const itemKinds: ItemKind[] = ["videos", "shorts", "live"];
 
 export function takesPosts(condition: ConditionDto) {
   return !condition.playlists?.length && condition.kinds.includes("posts");

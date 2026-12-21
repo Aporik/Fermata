@@ -100,7 +100,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             channels::list_feed,
             channels::posts::channel_posts,
             channels::posts::open_link,
-            channels::lookup_youtube_channel,
+            channels::find_youtube_channels,
             channels::register_channel,
             channels::rename_channel,
             channels::link_channel_source,

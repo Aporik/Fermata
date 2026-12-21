@@ -57,7 +57,7 @@ const channels: ChannelsSource = {
   list: commands.listChannels,
   get: commands.getChannel,
   feed: commands.listFeed,
-  lookup: commands.lookupYoutubeChannel,
+  find: commands.findYoutubeChannels,
   register: commands.registerChannel,
   rename: commands.renameChannel,
   linkSource: commands.linkChannelSource,

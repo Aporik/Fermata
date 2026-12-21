@@ -180,8 +180,16 @@ fn queue_once_and_register_uploader_later() {
             .queueable
             .is_empty()
     );
-    let (_, jobs) =
-        rules::start_batch(&archive, &mut w, channel, condition, Quality::Best, now).unwrap();
+    let (_, jobs) = rules::start_batch(
+        &archive,
+        &mut w,
+        channel,
+        condition,
+        Quality::Best,
+        None,
+        now,
+    )
+    .unwrap();
     assert_eq!(jobs.len(), 1);
     assert_eq!(archive.catalog().items.len(), 2);
 }

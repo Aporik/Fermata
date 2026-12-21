@@ -228,6 +228,7 @@ fn a_restart_mid_batch_runs_each_remaining_item_once() {
         fixture.channel,
         condition.clone(),
         Quality::Audio,
+        None,
         start(),
     )
     .unwrap();
@@ -559,6 +560,7 @@ fn posts_condition_opts_in_without_matching_or_delaying_video_items() {
             ..Condition::default()
         },
         Quality::Best,
+        None,
         start(),
     )
     .unwrap();
@@ -568,4 +570,38 @@ fn posts_condition_opts_in_without_matching_or_delaying_video_items() {
         fixture.workspace.pending_posts_one_time().unwrap(),
         vec![source]
     );
+}
+
+#[test]
+fn a_batch_of_recent_items_never_reaches_past_the_newest_matches() {
+    let mut fixture = Fixture::new();
+    let ids = ["newest0000a", "second0000b", "third00000c", "oldest0000d"]
+        .map(|video| fixture.item(video, Some(Tab::Live)));
+    let condition = kinds(&[Tab::Live]);
+    let shown = preview(
+        &fixture.archive,
+        &fixture.workspace,
+        fixture.channel,
+        &condition,
+    )
+    .unwrap();
+    assert_eq!(shown.matched, ids);
+    let mut batch = |recent| {
+        let (batch, _) = start_batch(
+            &fixture.archive,
+            &mut fixture.workspace,
+            fixture.channel,
+            condition.clone(),
+            Quality::Best,
+            recent,
+            start(),
+        )
+        .unwrap();
+        batch.items
+    };
+    assert_eq!(batch(Some(2)), ids[..2]);
+    // The two newest were queued, so asking again never takes older ones in their place.
+    assert_eq!(batch(Some(2)), []);
+    assert_eq!(batch(Some(3)), ids[2..3]);
+    assert_eq!(batch(None), ids[3..]);
 }

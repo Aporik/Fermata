@@ -1,4 +1,4 @@
-import { createMemo, createSignal, Errored, For, Loading, onSettled, Show } from "solid-js";
+import { createMemo, createSignal, Errored, For, Loading, Show } from "solid-js";
 import type {
   ChannelPlanDto,
   ConditionDto,
@@ -9,8 +9,7 @@ import type {
 } from "../desktop/bindings";
 import { formatPublished } from "../channels/date";
 import { Alert } from "../ui/components/alert";
-import { Button, IconButton } from "../ui/components/button";
-import { Combobox } from "../ui/components/combobox";
+import { Button } from "../ui/components/button";
 import { Field } from "../ui/components/field";
 import { Icon } from "../ui/components/icon";
 import { Segmented } from "../ui/components/segmented";
@@ -23,7 +22,6 @@ import {
   actions,
   itemKinds,
   kinds,
-  playlistId,
   postActions,
   qualities,
   qualityOf,
@@ -31,6 +29,8 @@ import {
   type PlansSource,
   type QualityChoice,
 } from "./plans";
+import { createPlaylistChoices } from "./playlist-choices";
+import { PlaylistPicker } from "./playlist-picker";
 import styles from "./download-dialog.module.css";
 
 type Mode = "rule" | "batch";
@@ -41,12 +41,6 @@ export type Editing = {
   rule?: { index: number; rule: RuleDto };
   condition: ConditionDto;
 };
-
-/** The playlists of the plan's linked channels, or why there are none. */
-type Choices =
-  | { state: "loading" }
-  | { state: "failed" }
-  | { state: "ready"; list: [string, string][] };
 
 function toggle<T>(list: T[], value: T, on: boolean) {
   const rest = list.filter((other) => other !== value);
@@ -80,9 +74,10 @@ export function ConditionEditor(props: {
   const [playlists, setPlaylists] = createSignal<string[]>(initial.playlists ?? []);
   const [words, setWords] = createSignal(initial.words.join(", "));
   const [action, setAction] = createSignal<ActionChoice>(rule ? actionChoice(rule.action) : "best");
-  const [choices, setChoices] = createSignal<Choices>();
-  const [query, setQuery] = createSignal("");
-  const [badUrl, setBadUrl] = createSignal(false);
+  const choices = createPlaylistChoices({
+    source: () => props.source,
+    linked: () => props.plan.sources,
+  });
   const [saving, setSaving] = createSignal(false);
   const [problem, setProblem] = createSignal<string>();
 
@@ -119,49 +114,12 @@ export function ConditionEditor(props: {
     return choice === "skip" ? "best" : choice;
   };
 
-  function loadChoices() {
-    if (choices()) return;
-    setChoices({ state: "loading" });
-    Promise.all(props.plan.sources.map((source) => props.source.channelPlaylists(source))).then(
-      (lists) =>
-        setChoices({
-          state: "ready",
-          // Two linked channels can list one playlist.
-          list: [...new Map(lists.flat()).entries()],
-        }),
-      () => setChoices({ state: "failed" }),
-    );
-  }
-  onSettled(() => {
-    if (scope() === "playlists") loadChoices();
-  });
-
-  const name = (id: string) => {
-    const current = choices();
-    return current?.state === "ready"
-      ? current.list.find(([other]) => other === id)?.[1]
-      : undefined;
-  };
-  // One object per playlist, so the list keeps its rows while the choice changes.
-  const every = createMemo(() => {
-    const current = choices();
-    return current?.state === "ready"
-      ? current.list.map(([id, label]) => ({ value: id, label }))
-      : [];
-  });
-  const options = () => every().filter((option) => !playlists().includes(option.value));
-  function add(id: string) {
-    setPlaylists((list) => (list.includes(id) ? list : [...list, id]));
-    setQuery("");
-    setBadUrl(false);
-  }
-
   async function save() {
     setSaving(true);
     setProblem(undefined);
     try {
       if (batch()) {
-        await props.source.startBatch(props.plan.id, condition(), qualityOf(quality()));
+        await props.source.startBatch(props.plan.id, condition(), qualityOf(quality()), null);
       } else {
         const list: RuleInputDto[] = props.plan.rules.map(({ id, condition, action }) => ({
           id,
@@ -207,10 +165,7 @@ export function ConditionEditor(props: {
             { value: "channel", label: "채널", icon: "film" },
             { value: "playlists", label: "재생목록", icon: "playlist" },
           ]}
-          onChange={(value) => {
-            setScope(value);
-            if (value === "playlists") loadChoices();
-          }}
+          onChange={setScope}
         />
       </div>
       <Show
@@ -260,53 +215,12 @@ export function ConditionEditor(props: {
       >
         <fieldset class={styles.group}>
           <legend>재생목록</legend>
-          <Combobox
-            label="재생목록 이름 또는 URL"
-            query={query()}
-            onQueryChange={(value) => {
-              setQuery(value);
-              setBadUrl(false);
-            }}
-            options={options()}
-            optionIcon="playlist"
-            onSelect={add}
-            createLabel="URL로 추가"
-            onCreate={() => {
-              const id = playlistId(query());
-              if (id) add(id);
-              else setBadUrl(true);
-            }}
+          <PlaylistPicker
+            choices={choices}
+            chosen={playlists()}
+            preview={preview()}
+            onChange={setPlaylists}
           />
-          <Show when={badUrl()}>
-            <p class={styles.meta} data-tone="danger">
-              재생목록 URL이 아니에요
-            </p>
-          </Show>
-          <Show when={choices()?.state === "loading"}>
-            <p class={styles.meta}>채널 재생목록 불러오는 중</p>
-          </Show>
-          <Show when={choices()?.state === "failed"}>
-            <p class={styles.meta}>채널 재생목록을 불러오지 못했어요</p>
-          </Show>
-          <Show when={playlists().length}>
-            <ul class={styles.chosen}>
-              <For each={playlists()}>
-                {(id) => (
-                  <li class={styles.row}>
-                    <Icon name="playlist" />
-                    <Loading fallback={<span class={styles.title}>{name(id) ?? id}</span>}>
-                      <PlaylistState id={id} name={name(id)} preview={preview()} />
-                    </Loading>
-                    <IconButton
-                      icon="close"
-                      label="빼기"
-                      onClick={() => setPlaylists((list) => list.filter((other) => other !== id))}
-                    />
-                  </li>
-                )}
-              </For>
-            </ul>
-          </Show>
         </fieldset>
       </Show>
       <Field
@@ -360,19 +274,6 @@ export function ConditionEditor(props: {
         </Button>
       </div>
     </div>
-  );
-}
-
-/** A chosen playlist's name, and whether a read has counted it yet. */
-function PlaylistState(props: { id: string; name?: string; preview: PreviewDto | null }) {
-  const state = () => props.preview?.playlists.find((playlist) => playlist.id === props.id);
-  return (
-    <>
-      <span class={styles.title}>{state()?.name ?? props.name ?? props.id}</span>
-      <Show when={state() && !state()?.read}>
-        <StatusChip status="unchecked" />
-      </Show>
-    </>
   );
 }
 

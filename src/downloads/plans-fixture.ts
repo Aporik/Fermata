@@ -90,8 +90,10 @@ export function plansFixture(
       await new Promise((resolve) => setTimeout(resolve, 600));
       return playlists.map(({ id, name }) => [id, name]);
     },
-    startBatch: async (id, condition, quality) => {
-      const total = taken(find(id), condition).filter((item) => !item.hasMedia).length;
+    startBatch: async (id, condition, quality, recent) => {
+      const total = taken(find(id), condition)
+        .slice(0, recent ?? undefined)
+        .filter((item) => !item.hasMedia).length;
       const batch: BatchDto = {
         id: next++,
         condition,

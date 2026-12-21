@@ -5,10 +5,11 @@ pub(crate) mod tests;
 pub mod thumbnail;
 
 use std::sync::Arc;
+use std::thread;
 
 use fermata_core::archive::{Archive, ChannelId, SourceId};
 use fermata_core::channels::{
-    self, ChannelDetail, ChannelError, ChannelSummary, FeedItem, HttpLookup,
+    self, ChannelDetail, ChannelError, ChannelSummary, FeedItem, HttpLookup, ResolvedChannel,
 };
 use fermata_core::index::Workspace;
 use serde::Serialize;
@@ -27,6 +28,8 @@ pub struct ChannelLookupDto {
     name: String,
     source: SourceId,
     handle: Option<String>,
+    /// Rounded, as YouTube shows it.
+    subscribers: Option<u32>,
     avatar_data_url: Option<String>,
     already_registered: Option<ExistingOwnerDto>,
 }
@@ -108,46 +111,69 @@ fn avatar_data_url(bytes: &[u8], mime: &str) -> String {
     result
 }
 
+/// The channels that an address, handle, ID or name stands for. A name sends an anonymous search.
 #[tauri::command]
 #[specta::specta]
-pub async fn lookup_youtube_channel(
+pub async fn find_youtube_channels(
     input: String,
     opened: State<'_, Opened>,
-) -> Result<ChannelLookupDto, String> {
+) -> Result<Vec<ChannelLookupDto>, String> {
     let library = opened.inner().clone()?;
     tauri::async_runtime::spawn_blocking(move || {
-        let resolved =
-            channels::resolve_channel(&input, &mut HttpLookup::default()).map_err(error)?;
-        let avatar_data_url = resolved
-            .avatar_url
-            .as_deref()
-            .and_then(|url| channels::fetch_youtube_image(url).ok())
-            .map(|(bytes, mime)| avatar_data_url(&bytes, mime));
+        let found = channels::find_channels(&input, &mut HttpLookup::default()).map_err(error)?;
+        let avatars = avatars(&found);
         let archive = lock(&library.archive);
-        let catalog = archive.catalog();
-        let already_registered = catalog
-            .channel_by_source(&resolved.source)
-            .filter(|id| {
-                !channels::unnamed_uploader(&archive, &resolved.source, *id)
-                    || lock(&library.workspace).is_subscribed(*id).unwrap_or(true)
+        let workspace = lock(&library.workspace);
+        Ok(found
+            .into_iter()
+            .zip(avatars)
+            .map(|(channel, avatar_data_url)| ChannelLookupDto {
+                already_registered: owner(&archive, &workspace, &channel.source),
+                name: channel.name,
+                source: channel.source,
+                handle: channel.handle,
+                subscribers: channel.subscribers,
+                avatar_data_url,
             })
-            .map(|id| ExistingOwnerDto {
-                id,
-                name: catalog
-                    .channels
-                    .get(&id)
-                    .map_or_else(|| id.to_string(), |entry| entry.record.name.clone()),
-            });
-        Ok(ChannelLookupDto {
-            name: resolved.name,
-            source: resolved.source,
-            handle: resolved.handle,
-            avatar_data_url,
-            already_registered,
-        })
+            .collect())
     })
     .await
     .map_err(error)?
+}
+
+/// The picture of each channel, fetched side by side.
+fn avatars(found: &[ResolvedChannel]) -> Vec<Option<String>> {
+    let fetch = |channel: &ResolvedChannel| {
+        let (bytes, mime) = channels::fetch_youtube_image(channel.avatar_url.as_deref()?).ok()?;
+        Some(avatar_data_url(&bytes, mime))
+    };
+    thread::scope(|scope| {
+        let fetches: Vec<_> = found
+            .iter()
+            .map(|channel| scope.spawn(move || fetch(channel)))
+            .collect();
+        fetches
+            .into_iter()
+            .map(|fetch| fetch.join().ok().flatten())
+            .collect()
+    })
+}
+
+/// The channel that `source` already belongs to. One that only a playlist added can still be
+/// registered.
+fn owner(archive: &Archive, workspace: &Workspace, source: &SourceId) -> Option<ExistingOwnerDto> {
+    let catalog = archive.catalog();
+    let id = catalog.channel_by_source(source)?;
+    if channels::unnamed_uploader(archive, source, id)
+        && !workspace.is_subscribed(id).unwrap_or(true)
+    {
+        return None;
+    }
+    let name = catalog
+        .channels
+        .get(&id)
+        .map_or_else(|| id.to_string(), |entry| entry.record.name.clone());
+    Some(ExistingOwnerDto { id, name })
 }
 
 fn change(

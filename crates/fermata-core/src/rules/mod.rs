@@ -9,8 +9,8 @@
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -385,16 +385,23 @@ pub fn preview(
 }
 
 /// Queues every item of `channel` that meets `condition`, has no media, and was never queued,
-/// newest first, in one Workspace transaction.
+/// newest first, in one Workspace transaction. `recent` takes only that many of the newest matches,
+/// queued before or not.
 pub fn start_batch(
     archive: &Archive,
     workspace: &mut Workspace,
     channel: ChannelId,
     condition: Condition,
     quality: Quality,
+    recent: Option<usize>,
     now: Timestamp,
 ) -> Result<(Batch, Vec<Job>)> {
-    let items = preview(archive, workspace, channel, &condition)?.queueable;
+    let found = preview(archive, workspace, channel, &condition)?;
+    let mut items = found.queueable;
+    if let Some(recent) = recent {
+        let newest: HashSet<ItemId> = found.matched.into_iter().take(recent).collect();
+        items.retain(|item| newest.contains(item));
+    }
     let post_sources: Vec<SourceId> = if condition.takes_posts() {
         archive
             .catalog()

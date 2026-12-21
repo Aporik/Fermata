@@ -4,8 +4,7 @@
   gap: 10px;
   margin-top: 24px;
 }
-.card,
-.preview {
+.card {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -32,25 +31,25 @@
 .text h2 {
   font-weight: 600;
 }
-.text p,
-.preview p {
+.text p {
   font-size: var(--text-meta);
   color: var(--fg-3);
 }
-.preview p {
-  user-select: text;
+.added {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+
+  p {
+    font-size: var(--text-meta);
+    color: var(--fg-3);
+  }
 }
 .form {
   display: grid;
   gap: 16px;
   margin-top: 16px;
   grid-template-columns: minmax(0, 1fr);
-}
-.lookup {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
-  gap: 8px;
 }
 .import {
   height: 100%;

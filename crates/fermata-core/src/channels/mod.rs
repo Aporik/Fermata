@@ -8,7 +8,7 @@ pub mod url;
 pub use feed::{Airing, FeedItem, airings, feed};
 pub use image::{detect_image_mime, fetch_youtube_image, url_cache_key};
 pub use lookup::{
-    HttpLookup, LookupError, LookupRequest, LookupTransport, ResolvedChannel, resolve_channel,
+    HttpLookup, LookupError, LookupRequest, LookupTransport, ResolvedChannel, find_channels,
 };
 pub use url::{ChannelInput, parse_channel_input};
 

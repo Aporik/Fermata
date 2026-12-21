@@ -379,14 +379,17 @@ pub async fn preview_condition(
     .await
 }
 
-/// Queues every item of a channel that meets `condition`, has no media, and was never queued.
+/// Queues every item of a channel that meets `condition`, has no media, and was never queued, or
+/// those among the `recent` newest matches.
 /// While signed in, first lists the members-only uploads that the account can see.
 #[tauri::command]
 #[specta::specta]
+#[expect(clippy::too_many_arguments, reason = "one per input and managed state")]
 pub async fn start_batch(
     channel: ChannelId,
     condition: ConditionDto,
     quality: QualityDto,
+    recent: Option<u32>,
     opened: State<'_, Opened>,
     downloads: State<'_, Arc<Downloads>>,
     background: State<'_, Arc<Background>>,
@@ -414,6 +417,7 @@ pub async fn start_batch(
                 channel,
                 condition,
                 quality.into(),
+                recent.map(|n| usize::try_from(n).unwrap_or(usize::MAX)),
                 Timestamp::now(),
             )
             .map_err(error)?
@@ -567,6 +571,7 @@ mod tests {
             summary.id,
             Condition::default(),
             QualityDto::Best.into(),
+            None,
             Timestamp::now(),
         )
         .unwrap();
