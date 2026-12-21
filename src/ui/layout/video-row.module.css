@@ -15,7 +15,7 @@
     background: var(--active);
   }
 
-  &[data-selected] {
+  &[data-selected][data-interactive] {
     background: var(--press);
   }
 
