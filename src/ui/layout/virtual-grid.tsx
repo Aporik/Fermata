@@ -1,6 +1,8 @@
 import type { JSX } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, flush, For, onSettled, untrack } from "solid-js";
 import { dragSelect } from "./drag-select";
+import { columnsOf, gridStep, isPlainKey } from "./grid-keys";
+import { stopReturning } from "./kept-scroll";
 import { topOf, windowOf, type Rows, type Window } from "./rows";
 import { VideoGrid } from "./video-grid";
 import styles from "./video-grid.module.css";
@@ -87,7 +89,7 @@ export function VirtualGrid<T>(props: {
   function measure() {
     if (!list) return;
     const style = getComputedStyle(list);
-    const next = columnsOf(style);
+    const next = columnsOf(list);
     if (next !== columns || list.clientWidth !== width) heights = new Map();
     columns = next;
     width = list.clientWidth;
@@ -112,7 +114,7 @@ export function VirtualGrid<T>(props: {
     // A hidden screen has no layout.
     if (!list || !scroller || list.clientWidth === 0) return;
     // Another number of columns moves every card, so the first one in view has to be found again.
-    const moved = width > 0 && columnsOf(getComputedStyle(list)) !== columns;
+    const moved = width > 0 && columnsOf(list) !== columns;
     const kept = moved ? place() : undefined;
     measure();
     const next = { ...windowOf(rows(), top(), scroller.clientHeight, SPARE), columns };
@@ -160,31 +162,11 @@ export function VirtualGrid<T>(props: {
     queueMicrotask(() => {
       const index = placeOf(key);
       if (index < 0 || !list?.isConnected) return;
+      stopReturning();
       flush();
       measure();
       scrollTo(Math.floor(index / columns), offset);
     });
-  }
-
-  function step(from: number, key: string) {
-    const last = all().length - 1;
-    const row = Math.floor(from / columns);
-    switch (key) {
-      case "ArrowRight":
-        return from + 1;
-      case "ArrowLeft":
-        return from - 1;
-      case "ArrowDown":
-        return row < Math.floor(last / columns) ? Math.min(from + columns, last) : undefined;
-      case "ArrowUp":
-        return from - columns;
-      case "Home":
-        return 0;
-      case "End":
-        return last;
-      default:
-        return undefined;
-    }
   }
 
   /** The place of the card that `target` is the link or button of, or -1. */
@@ -199,10 +181,9 @@ export function VirtualGrid<T>(props: {
     const from = target === list ? placeOf(left) : indexAt(target);
     if (from < 0) return;
     if (target !== list) left = undefined;
-    // Alt with an arrow goes back or forward.
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    const next = step(from, event.key);
-    if (next === undefined || next < 0 || next >= all().length || !scroller) return;
+    if (!isPlainKey(event)) return;
+    const next = gridStep(event.key, from, columns, all().length);
+    if (next === undefined || !scroller) return;
     event.preventDefault();
     const row = Math.floor(next / columns);
     const above = top() + topOf(rows(), row);
@@ -236,7 +217,6 @@ export function VirtualGrid<T>(props: {
       resting = window.setTimeout(report, REST);
     };
     view.addEventListener("scroll", scrolled, { passive: true });
-    list.addEventListener("keydown", press);
     const release = dragSelect(list, view, {
       chosen: () => props.chosen,
       onChange: (chosen) => props.onChoose(chosen),
@@ -263,7 +243,7 @@ export function VirtualGrid<T>(props: {
   );
 
   return (
-    <VideoGrid shape={props.shape} ref={(element) => (list = element)}>
+    <VideoGrid shape={props.shape} ref={(element) => (list = element)} onKeyDown={press}>
       <Space height={shown().before} />
       <For each={items()} keyed={(item) => props.key(item)}>
         {(item, index) => props.children(item, () => first() + index())}
@@ -272,8 +252,6 @@ export function VirtualGrid<T>(props: {
     </VideoGrid>
   );
 }
-
-const columnsOf = (list: CSSStyleDeclaration) => list.gridTemplateColumns.split(" ").length;
 
 /** Stands in for rows that are not rendered, so the page keeps its length. */
 function Space(props: { height: number }) {

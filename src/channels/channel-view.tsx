@@ -1,5 +1,5 @@
 import { Tabs, TabsPanel } from "@ui-sdk/solid/tabs";
-import { createEffect, createMemo, createSignal, For, Show, useContext } from "solid-js";
+import { createMemo, createSignal, For, Show, useContext } from "solid-js";
 import type { ChannelDetail, ChannelId, ConditionDto, Tab } from "../desktop/bindings";
 import { Alert } from "../ui/components/alert";
 import { Button, IconButton } from "../ui/components/button";
@@ -18,7 +18,6 @@ import type { ChannelsSource, Scan } from "./source";
 import { ChannelAvatars } from "./channel-avatar";
 import { ChannelStatsTab } from "./channel-stats";
 import { ChannelItems } from "./channel-items";
-import { keptView } from "./list-view";
 import { RenameDialog } from "./rename-dialog";
 import { LinkSourceDialog } from "./link-source-dialog";
 import { channelHref, channelTabs, type ChannelTab } from "./route";
@@ -43,7 +42,6 @@ export function ChannelView(props: {
 }) {
   const [dialog, setDialog] = createSignal<"rename" | "link" | "download">();
   const avatars = useContext(ChannelAvatars);
-  let root: HTMLDivElement | undefined;
   /** What a new condition starts from when the download dialog opens. */
   const [preset, setPreset] = createSignal<ConditionDto>();
   /** Counts closed download dialogs, which may have started saving posts. */
@@ -52,13 +50,6 @@ export function ChannelView(props: {
   const saved = createMemo(() => props.channel.items.filter((item) => item.hasMedia).length);
   const linked = () => props.channel.sources.length > 0;
   const active = () => !!props.scan?.active;
-  // The panel stays between channels and tabs, and with it the place it was scrolled to.
-  createEffect(
-    () => props.tab,
-    () => {
-      if (!keptView().place) root?.closest("main")?.scrollTo(0, 0);
-    },
-  );
   function visit(id: ChannelId) {
     setDialog(undefined);
     props.onVisit(id);
@@ -69,7 +60,7 @@ export function ChannelView(props: {
   }
   const refresh = () => run(props.source.refresh(props.channel.id, false));
   return (
-    <div class={styles.view} ref={(element) => (root = element)}>
+    <div class={styles.view}>
       <ChannelHeader
         name={props.channel.name}
         image={avatars().get(props.channel.id)}

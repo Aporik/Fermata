@@ -1,12 +1,19 @@
 .region {
   position: fixed;
+  right: 24px;
   bottom: 24px;
-  width: min(400px, calc(100vw - 32px));
+  margin: 0;
+  width: min(400px, calc(100vw - 48px));
   height: calc(var(--toast-stack-height) + (var(--toast-count) - 1) * 10px);
   border: 0;
   padding: 0;
   overflow: visible;
   background: none;
+
+  /* Above the controls of a player that fills the screen. */
+  :root:has(:fullscreen) & {
+    bottom: 88px;
+  }
 }
 
 .toast {

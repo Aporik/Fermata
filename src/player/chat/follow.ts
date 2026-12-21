@@ -1,4 +1,5 @@
 import { createSignal, flush, onSettled } from "solid-js";
+import { glidesUp, shiftScroll } from "../../ui/smooth-wheel";
 
 /** Closer to the end than this counts as following. */
 const AT_END_PX = 24;
@@ -75,13 +76,14 @@ export function createFollow(options: {
     options.onView();
     if (!scroller?.clientHeight) return;
     if (follows) {
-      scroller.scrollTop = scroller.scrollHeight;
+      // The wheel's first frames are still within `AT_END_PX`.
+      if (!glidesUp(scroller)) scroller.scrollTop = scroller.scrollHeight;
       return;
     }
     const row =
       reading && scroller.querySelector<HTMLElement>(`[data-message="${CSS.escape(reading.id)}"]`);
     const moved = reading && row ? topOf(row, scroller) - reading.top : 0;
-    if (moved) scroller.scrollTop += moved;
+    if (moved) shiftScroll(scroller, moved);
   }
 
   let sliding: Animation | undefined;
