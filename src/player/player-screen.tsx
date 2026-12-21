@@ -21,7 +21,8 @@ import type {
   VersionId,
 } from "../desktop/bindings";
 import { listen as startListening, trackEntries } from "../listen/entries";
-import { recordingStatus } from "../live/describe";
+import type { Step } from "../downloads/step";
+import { isOpen } from "../live/describe";
 import { createItemWork, type ItemWork } from "../organize/item-work";
 import { SaveToCollection } from "../organize/new-collection";
 import { Notes } from "../organize/notes";
@@ -84,6 +85,8 @@ export function PlayerScreen(props: {
   item: ItemId;
   /** The item's recording, while one is open or its outcome is still told. */
   capture?: RecordingStateDto;
+  /** What saving the item does now, as its card shows it. */
+  step?: Step;
   /**
    * Where playback starts in the item's clock, in place of where it was left, or in `version`'s
    * own seconds.
@@ -336,9 +339,7 @@ export function PlayerScreen(props: {
   });
 
   /** The recording ended, or waits for a broadcast that broke off, which keeps the page live. */
-  const captured = createMemo(
-    () => !["waiting", "recording", "finalizing"].includes(props.capture?.state ?? ""),
-  );
+  const captured = createMemo(() => !isOpen(props.capture));
   createEffect(
     () => airing() && captured(),
     (over) => {
@@ -792,8 +793,8 @@ export function PlayerScreen(props: {
                   </div>
                   <section class={styles.description} aria-label="설명">
                     <div class={styles.facts}>
-                      <Show when={airing() && props.capture && recordingStatus(props.capture)}>
-                        {(status) => <StatusChip status={status()} />}
+                      <Show when={props.step}>
+                        {(step) => <StatusChip status={step().status} />}
                       </Show>
                       <Show when={playable().published}>
                         {(published) => <span>{formatPublished(published()).label}</span>}

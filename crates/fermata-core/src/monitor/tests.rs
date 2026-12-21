@@ -1246,15 +1246,38 @@ fn a_page_that_youtube_rejects_ends_the_listing_without_backing_off_and_the_next
 }
 
 #[test]
-fn an_ended_streams_watch_page_is_read_on_the_innertube_pacer_until_promotion_stops_it() {
-    use crate::MediaKind;
-    use crate::archive::{Item, Live, Origin, Span};
+fn with_automation_off_only_the_watch_pages_of_promotions_are_read() {
     use crate::promotion::watch::tests::{page, player};
 
     let mut harness = Harness::new(FakeYoutube::default());
-    let item = {
-        let mut archive = lock(&harness.archive);
-        let mut workspace = lock(&harness.workspace);
+    let item = harness.ended_stream();
+    let processed = player("OK", &json!({"lengthSeconds": "600"}), true);
+    harness
+        .youtube
+        .watch
+        .insert("ended000001".into(), page(&processed, &json!({})));
+    harness.monitor.set_automatic(false);
+    harness.run(start() + SignedDuration::from_mins(1));
+    let sent: Vec<_> = harness.sent.iter().map(|(_, category)| *category).collect();
+    assert_eq!(sent, ["watch"]);
+    let progress = lock(&harness.workspace).promotion(item).unwrap().unwrap();
+    assert_eq!(progress.save, Some(crate::promotion::Stage::Vod));
+
+    // Automation on again polls the channel.
+    harness.monitor.set_automatic(true);
+    harness.now = start() + SignedDuration::from_mins(2);
+    harness.run(start() + SignedDuration::from_mins(5));
+    assert!(harness.sent.len() > 1);
+}
+
+impl Harness {
+    /// An item whose recording ended at [`start`] and which promotion watches.
+    fn ended_stream(&self) -> ItemId {
+        use crate::MediaKind;
+        use crate::archive::{Item, Live, Origin, Span};
+
+        let mut archive = lock(&self.archive);
+        let mut workspace = lock(&self.workspace);
         let channel = *archive.catalog().channels.keys().next().unwrap();
         let mut record = Item::new("Ended", Some(SourceId::youtube("ended000001")));
         record.live = Some(Live::Provisional);
@@ -1273,7 +1296,15 @@ fn an_ended_streams_watch_page_is_read_on_the_innertube_pacer_until_promotion_st
             .unwrap();
         crate::promotion::begin(&archive, &mut workspace, record.id(), start(), start()).unwrap();
         record.id()
-    };
+    }
+}
+
+#[test]
+fn an_ended_streams_watch_page_is_read_on_the_innertube_pacer_until_promotion_stops_it() {
+    use crate::promotion::watch::tests::{page, player};
+
+    let mut harness = Harness::new(FakeYoutube::default());
+    let item = harness.ended_stream();
     let unprocessed = player("OK", &json!({"lengthSeconds": "0"}), false);
     harness
         .youtube

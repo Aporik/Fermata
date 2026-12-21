@@ -2,10 +2,13 @@
 //!
 //! Each part is one run of the capture program. A part that ends, whether its program exited,
 //! went quiet, or never wrote, is followed by a probe. Live, or a probe that cannot tell,
-//! reconnects with a backfill that overlaps what was received. A private or deleted video ends
-//! the recording at once. An ended stream ends it only after a second probe, at least
-//! [`Config::confirm`] later, agrees, since YouTube has served a live page well after an end.
-//! A stream that sends nothing for [`Config::give_up`] while no probe says live ends it too.
+//! reconnects with a backfill that overlaps what was received. A part that receives nothing for
+//! [`Config::ask`] is probed while it goes on, so a stream that ended is known before the part
+//! counts as stalled, and one short of data for a moment loses nothing. A page that settles the
+//! end, as [`Status::is_final`] says, ends the recording at once. Another ended page ends it only
+//! after a second probe, at least [`Config::confirm`] later, agrees, since YouTube has shown one
+//! for a stream that went on. A stream that sends nothing for [`Config::give_up`] while no probe
+//! says live ends it too.
 
 use std::fs;
 use std::io;
@@ -18,7 +21,7 @@ use jiff::Timestamp;
 use super::assume;
 use super::capture::Capture;
 use super::part::{self, Line, Record};
-use super::probe::{Airing, Probe, Probed, Status};
+use super::probe::{Airing, Probe, Probed, Replay, Status};
 use crate::archive::ItemId;
 
 /// The stream to record.
@@ -41,6 +44,9 @@ pub struct Config {
     pub first_output: Duration,
     /// A part whose file stops growing this long is stopped.
     pub stall: Duration,
+    /// A running part that receives nothing this long is probed, at least [`Self::confirm`] after
+    /// the last probe.
+    pub ask: Duration,
     /// Waits before each reconnect after a part that wrote nothing. The last one repeats.
     pub retries: [Duration; 5],
     /// The least time between the two probes that confirm an end.
@@ -59,6 +65,7 @@ impl Default for Config {
         Self {
             first_output: Duration::from_secs(120),
             stall: Duration::from_secs(60),
+            ask: Duration::from_secs(15),
             retries: [1, 5, 15, 30, 60].map(Duration::from_secs),
             confirm: Duration::from_secs(30),
             tick: Duration::from_secs(1),
@@ -120,8 +127,8 @@ pub enum Event<'a> {
 /// Why a recording ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ended {
-    /// Two probes agreed that the stream ended.
-    Stream { post_live: bool },
+    /// The stream ended, as a final page or two probes in a row said.
+    Stream(Replay),
     /// A probe found the video private or deleted.
     Gone { private: bool },
     /// Told to finish, as when the person cancels the recording.
@@ -221,6 +228,41 @@ struct Done {
     growth: Option<Timestamp>,
     /// The media sequence has started again by the end of this part.
     renumbered: bool,
+    /// How the recording ended, when a probe said so while the part ran.
+    ended: Option<Ended>,
+}
+
+/// The probes of a recording.
+struct Asked<'a> {
+    target: &'a Target,
+    probe: &'a dyn Probe,
+    /// When the last one was answered. The one that found the stream live counts.
+    last: Instant,
+    /// The last one said that the stream ended, without settling it, and nothing arrived since.
+    ended: bool,
+}
+
+impl Asked<'_> {
+    /// Reconnects without a clear answer too, as after a first ended page, which leaves
+    /// [`Self::ended`] set.
+    fn ask(&mut self, control: &Control, observe: &mut dyn FnMut(Event<'_>)) -> Decision {
+        let ended_before = std::mem::take(&mut self.ended);
+        let stopped = || control.command() != Command::Run;
+        let (video, signed_in) = (&self.target.video, self.target.signed_in);
+        let Some(probed) = self.probe.probe(video, signed_in, &stopped) else {
+            return Decision::End(control.ended().unwrap_or(Ended::Stopped));
+        };
+        observe(Event::Probed(&probed));
+        self.last = Instant::now();
+        if let Some(ended) = probed.status.ended(ended_before) {
+            return Decision::End(ended);
+        }
+        self.ended = matches!(probed.status, Status::Ended(_));
+        match probed.status {
+            Status::Live(airing) => Decision::Reconnect(Some(airing)),
+            _ => Decision::Reconnect(None),
+        }
+    }
 }
 
 /// Records `target` until it ends. Parts that an earlier run left in its folder count, so a
@@ -246,6 +288,12 @@ pub fn record(
         observe(Event::Gap { from: 0.0, to: at });
     }
     let mut airing = target.airing.clone();
+    let mut asked = Asked {
+        target,
+        probe,
+        last: Instant::now(),
+        ended: false,
+    };
     // Reconnects in a row that brought nothing new, which space out the next ones.
     let mut quiet = 0;
     let mut news = Instant::now();
@@ -261,7 +309,6 @@ pub fn record(
         let first = last.is_none();
         let before = last.as_ref().and_then(|received| received.until);
         let done = run_part(
-            target,
             &airing,
             Placing {
                 number,
@@ -271,6 +318,7 @@ pub fn record(
                 renumbered,
             },
             capture,
+            &mut asked,
             control,
             config,
             observe,
@@ -304,7 +352,7 @@ pub fn record(
             });
             number += 1;
         }
-        if let Some(ended) = control.ended() {
+        if let Some(ended) = control.ended().or(done.ended) {
             return Ok(ended);
         }
         if advanced {
@@ -317,7 +365,7 @@ pub fn record(
                 return Ok(control.ended().unwrap_or(Ended::Stopped));
             }
         }
-        match decide(target, probe, control, config, observe) {
+        match decide(&mut asked, control, config, observe) {
             Decision::Reconnect(Some(now)) => {
                 // Keep a measured HLS sequence-0 origin rather than overwriting it with a later
                 // probe's `startTimestamp`.
@@ -343,32 +391,18 @@ enum Decision {
 
 /// Probes after a part ended until the answer is clear.
 fn decide(
-    target: &Target,
-    probe: &dyn Probe,
+    asked: &mut Asked<'_>,
     control: &Control,
     config: &Config,
     observe: &mut dyn FnMut(Event<'_>),
 ) -> Decision {
-    let mut ended_once = false;
     loop {
-        let stopped = || control.command() != Command::Run;
-        let Some(probed) = probe.probe(&target.video, target.signed_in, &stopped) else {
+        if asked.ended && !control.wait(config.confirm.saturating_sub(asked.last.elapsed())) {
             return Decision::End(control.ended().unwrap_or(Ended::Stopped));
-        };
-        observe(Event::Probed(&probed));
-        match probed.status {
-            Status::Live(airing) => return Decision::Reconnect(Some(airing)),
-            Status::Gone { private } => return Decision::End(Ended::Gone { private }),
-            Status::Ended { post_live } if ended_once => {
-                return Decision::End(Ended::Stream { post_live });
-            }
-            Status::Ended { .. } => {
-                ended_once = true;
-                if !control.wait(config.confirm) {
-                    return Decision::End(control.ended().unwrap_or(Ended::Stopped));
-                }
-            }
-            Status::Upcoming { .. } | Status::Unknown(_) => return Decision::Reconnect(None),
+        }
+        let decision = asked.ask(control, observe);
+        if !asked.ended {
+            return decision;
         }
     }
 }
@@ -431,10 +465,10 @@ struct Placing {
 /// Only a part that cannot begin its record fails: a later write of the record that fails
 /// leaves the last one, which the media outlives.
 fn run_part(
-    target: &Target,
     airing: &Airing,
     placing: Placing,
     capture: &dyn Capture,
+    asked: &mut Asked<'_>,
     control: &Control,
     config: &Config,
     observe: &mut dyn FnMut(Event<'_>),
@@ -446,6 +480,7 @@ fn run_part(
         before,
         mut renumbered,
     } = placing;
+    let target = asked.target;
     let folder = &target.folder;
     let stem = part::stem(number);
     let mut record = Record {
@@ -463,6 +498,7 @@ fn run_part(
                   end: PartEnd,
                   growth: Option<Timestamp>,
                   renumbered: bool,
+                  ended: Option<Ended>,
                   observe: &mut dyn FnMut(Event<'_>)| {
         let bytes = part::size(folder, number);
         if bytes == 0 {
@@ -488,11 +524,12 @@ fn run_part(
             bytes,
             growth,
             renumbered,
+            ended,
         })
     };
     let mut running = match capture.start(&target.video, index, folder, &stem) {
         Ok(running) => running,
-        Err(_) => return finish(record, PartEnd::Failed, None, renumbered, observe),
+        Err(_) => return finish(record, PartEnd::Failed, None, renumbered, None, observe),
     };
     observe(Event::Started {
         part: number,
@@ -503,6 +540,11 @@ fn run_part(
     let mut saved = Instant::now();
     let (mut bytes, mut growth) = (0, Instant::now());
     let mut grew = None;
+    // When the program last reported media. ffmpeg writes in blocks, so the file of a low bitrate
+    // grows seldom while media arrives.
+    let mut moved = Instant::now();
+    // An answer that ends the recording, and when it came. Media that arrived meanwhile drops it.
+    let mut ending: Option<(Ended, Instant)> = None;
     let mut placed = false;
     // Its measured place cannot be where it aired, so the wall clock places it, and its span is
     // estimated.
@@ -535,6 +577,10 @@ fn run_part(
                 true
             }
             Some(Line::Time(time)) => {
+                if record.received.is_none_or(|received| time > received) {
+                    moved = Instant::now();
+                    (ending, asked.ended) = (None, false);
+                }
                 record.received = Some(time);
                 false
             }
@@ -574,6 +620,7 @@ fn run_part(
             if now > bytes {
                 bytes = now;
                 growth = Instant::now();
+                (ending, asked.ended) = (None, false);
                 grew = Some(Timestamp::now());
             }
             if bytes == 0 && started.elapsed() >= config.first_output {
@@ -584,6 +631,18 @@ fn run_part(
                 running.stop();
                 break PartEnd::Stalled;
             }
+            if let Some((_, at)) = ending {
+                // The lines that came during the probe were read since.
+                if at.elapsed() >= config.tick {
+                    running.stop();
+                    break PartEnd::Stalled;
+                }
+            } else if growth.max(moved).elapsed() >= config.ask
+                && asked.last.elapsed() >= config.confirm
+                && let Decision::End(ended) = asked.ask(control, observe)
+            {
+                ending = Some((ended, Instant::now()));
+            }
         }
     };
     if !placed
@@ -593,7 +652,8 @@ fn run_part(
     {
         place(&record, at, observe);
     }
-    finish(record, end, grew, renumbered, observe)
+    let ended = ending.map(|(ended, _)| ended);
+    finish(record, end, grew, renumbered, ended, observe)
 }
 
 #[cfg(test)]

@@ -330,7 +330,8 @@ export const commands = {
 	 *  Queues a save of an item, whose end queues its chat replay when it has one. Its states arrive on
 	 *  every subscriber, ending with `done`, `cancelled`, or `failed`, and `retrying` between
 	 *  attempts. An item that a Live tab lists as live or upcoming is recorded instead, with its
-	 *  states on the live subscribers.
+	 *  states on the live subscribers, and one whose recording ended is left to its promotion, with
+	 *  its states on the promotion subscribers. Either then ends the states here with `cancelled`.
 	 */
 	saveItem: (item: ItemId, quality: QualityDto) => __TAURI_INVOKE<null>("save_item", { item, quality }),
 	/**
@@ -354,12 +355,12 @@ export const commands = {
 	 *  `live_recordings`.
 	 */
 	runningSaves: () => __TAURI_INVOKE<DownloadEventDto[]>("running_saves"),
-	/**  The acquisition queue runs one attempt at a time. Probes never enter this slot. */
-	runningPromotion: () => __TAURI_INVOKE<{
-	item: ItemId,
-	title: string,
-	stage: PromotionStage,
-} | null>("running_promotion"),
+	/**
+	 *  Every item whose promotion works or waits for the replay of its broadcast. Other items have
+	 *  no state to show.
+	 */
+	runningPromotions: () => __TAURI_INVOKE<PromotionDto[]>("running_promotions"),
+	subscribePromotionEvents: (onEvent: Channel<PromotionDto>) => __TAURI_INVOKE<null>("subscribe_promotion_events", { onEvent }),
 	subscribeDownloadEvents: (onEvent: Channel<DownloadEventDto>) => __TAURI_INVOKE<null>("subscribe_download_events", { onEvent }),
 	/**  The state of every open recording and of every stream that a recording waits for. */
 	liveRecordings: () => __TAURI_INVOKE<RecordingDto[]>("live_recordings"),
@@ -1576,13 +1577,17 @@ export type ProgramDto = {
 	pieces: PieceDto[],
 };
 
-export type PromotionJob = {
+/**  Where an item's promotion is, as the window shows it. */
+export type PromotionDto = {
 	item: ItemId,
-	title: string,
-	stage: PromotionStage,
+	state: PromotionStateDto,
 };
 
-export type PromotionStage = { state: "saving"; version: Stage; status: DownloadStatusDto } | { state: "comparing"; version: Stage } | { state: "applying"; version: Stage };
+export type PromotionStateDto = 
+/**  The recording ended, and nothing that YouTube serves after the broadcast joined it yet. */
+{ state: "waiting" } | { state: "saving"; version: Stage; status: DownloadStatusDto } | { state: "comparing"; version: Stage } | { state: "applying"; version: Stage } | 
+/**  Nothing to show. */
+{ state: "idle" };
 
 export type Provider = "youtube";
 

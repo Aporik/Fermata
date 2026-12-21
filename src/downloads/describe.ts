@@ -3,7 +3,7 @@ import type {
   DownloadStatusDto,
   LanguageModel,
   PartDto,
-  PromotionStage,
+  PromotionStateDto,
 } from "../desktop/bindings";
 import { bytes, modelSize } from "../import/format";
 
@@ -59,30 +59,42 @@ export function modelNeeds({ size, memory, lacks }: LanguageModel) {
   return `${modelSize(size)} · ${needs}`;
 }
 
-export function promotionProgress(stage: PromotionStage) {
-  const version = stage.version === "post_live" ? "다시보기" : "VOD";
-  switch (stage.state) {
+/** The percentage of the running part that arrived. `null` while its total is unknown. */
+export function received(status: DownloadStatusDto) {
+  if (status.state !== "downloading" || !status.size) return null;
+  return Math.min(100, Math.floor((status.received / status.size) * 100));
+}
+
+/** A promotion that still has something to show. */
+export type OpenPromotion = Exclude<PromotionStateDto, { state: "idle" }>;
+
+export function describePromotion(promotion: OpenPromotion): {
+  label: string;
+  value: number | null;
+} {
+  if (promotion.state === "waiting") return { label: "다시보기 대기 중", value: null };
+  const version = promotion.version === "post_live" ? "다시보기" : "VOD";
+  switch (promotion.state) {
     case "comparing":
       return { label: version + " 비교 중", value: null };
     case "applying":
       return { label: version + " 적용 중", value: null };
     case "saving": {
-      const { status } = stage;
+      const { status } = promotion;
       if (status.state === "processing" || status.state === "publishing")
         return { label: version + " " + describe(status), value: null };
       const label = version + " 다운로드 중";
       if (status.state !== "downloading") return { label, value: null };
-      return {
-        label: label + " · " + (status.size ? parts[status.part] : describe(status)),
-        value: status.size
-          ? Math.min(100, Math.floor((status.received / status.size) * 100))
-          : null,
-      };
+      return { label: label + " · " + describe(status), value: received(status) };
+    }
+    default: {
+      const _exhaustive: never = promotion;
+      return _exhaustive;
     }
   }
 }
 
-/** One short line for a video card. */
+/** One short line for a video card and Downloads. */
 export function describe(status: DownloadStatusDto): string {
   switch (status.state) {
     case "queued":
@@ -96,9 +108,8 @@ export function describe(status: DownloadStatusDto): string {
     case "preparing":
       return "저장 준비 중";
     case "downloading": {
-      const { received, size } = status;
-      if (size) return `${parts[status.part]} ${Math.floor((received / size) * 100)}%`;
-      return `${parts[status.part]} ${megabytes(received)}`;
+      const share = received(status);
+      return `${parts[status.part]} ${share === null ? megabytes(status.received) : share + "%"}`;
     }
     case "processing":
       return "파일 처리 중";

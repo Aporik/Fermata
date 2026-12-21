@@ -10,9 +10,10 @@ import type {
 } from "../desktop/bindings";
 import { describe } from "../downloads/describe";
 import type { Downloads } from "../downloads/downloads";
-import { isRunning, offersChat, SaveMenuItems } from "../downloads/save-menu";
+import { offersChat, SaveMenuItems } from "../downloads/save-menu";
+import { itemStep } from "../downloads/step";
 import { BroadcastBar } from "../live/broadcast-bar";
-import { recordingDetail, describeRecording, recordingStatus } from "../live/describe";
+import { isOpen } from "../live/describe";
 import type { Live } from "../live/live";
 import { FavoriteMark, OrganizeMenuItems } from "../organize/menu-items";
 import { MultiviewMenuItem } from "../player/multiview/menu-item";
@@ -41,24 +42,24 @@ export function ItemCard(props: {
   channel?: { id: ChannelId; name: string };
 }) {
   const organizer = useOrganizer();
-  const download = () => props.downloads.status(props.item.id);
+  const step = () => itemStep(props.downloads, props.live, props.item.id);
+  const promoting = () => step()?.from === "promotion";
+  // The menu acts on the step that the card shows.
+  const download = () => (promoting() ? undefined : props.downloads.status(props.item.id));
   // The chat replay runs after the save ended, so it leaves the card saved.
-  const job = () => download() ?? props.downloads.chat(props.item.id);
+  const chat = () => props.downloads.chat(props.item.id);
+  const job = () => download() ?? chat();
   const recording = () => props.live.recording(props.item.id);
-  const capturing = () => capturingIn(props.live, props.item.id);
   const status = (): Status | undefined => {
-    const current = download();
-    if (current) return isRunning(current) ? "downloading" : "failed";
-    const capture = recording();
-    const captured = capture && recordingStatus(capture);
-    if (captured) return captured;
+    const current = step();
+    if (current) return current.status;
     if (props.item.airing) return props.item.airing === "live" ? "live" : "scheduled";
     if (props.item.missingMedia) return "fileMissing";
     return props.item.hasMedia ? "saved" : undefined;
   };
   const playable = () => props.item.hasMedia && !props.item.missingMedia;
   const saveable = () => props.item.source?.provider === "youtube";
-  const play = () => channelPlay(props.item, capturing());
+  const play = () => channelPlay(props.item, isOpen(recording()));
   const online = () => play()?.online === true;
   /** Watch follows a broadcast while it is recorded, on its own and not within the list. */
   const recordingNow = () => recording()?.state === "recording";
@@ -87,11 +88,12 @@ export function ItemCard(props: {
                 <OrganizeMenuItems item={props.item.id} alone={!saveable() && !playable()} />
                 <Show when={saveable()}>
                   <Show
-                    when={capturing() && recording()}
+                    when={step()?.from === "recording" && step()?.cancel}
                     fallback={
                       <SaveMenuItems
                         status={job()}
                         chat={offersChat(props.item.broadcast, job())}
+                        promoting={promoting() && step()?.status !== "queued"}
                         onSave={(quality) => props.downloads.save(props.item.id, quality)}
                         onSaveChat={() => props.downloads.saveChat(props.item.id)}
                         onCancel={() =>
@@ -102,11 +104,14 @@ export function ItemCard(props: {
                       />
                     }
                   >
-                    {(state) => (
-                      <RecordingMenuItem
-                        state={state()}
-                        onEnd={() => props.downloads.cancel(props.item.id)}
-                      />
+                    {(cancel) => (
+                      <MenuItem
+                        icon="close"
+                        disabled={cancel().disabled}
+                        onSelect={() => props.downloads.cancel(props.item.id)}
+                      >
+                        {cancel().label}
+                      </MenuItem>
                     )}
                   </Show>
                 </Show>
@@ -153,19 +158,19 @@ export function ItemCard(props: {
         </>
       }
       detail={
-        job() || recording() || props.live.timeline(props.item.id) ? (
+        step() || chat() || props.live.timeline(props.item.id) ? (
           <Switch>
-            <Match when={job()}>
+            <Match when={step()}>
               {(current) => (
-                <span role="status" title={failureDetail(current())}>
-                  {describe(current())}
+                <span role="status" title={current().detail}>
+                  {current().label}
                 </span>
               )}
             </Match>
-            <Match when={recording()}>
-              {(state) => (
-                <span role="status" title={recordingDetail(state())}>
-                  {describeRecording(state())}
+            <Match when={chat()}>
+              {(current) => (
+                <span role="status" title={failureDetail(current())}>
+                  {describe(current())}
                 </span>
               )}
             </Match>
@@ -176,25 +181,6 @@ export function ItemCard(props: {
         ) : undefined
       }
     />
-  );
-}
-
-/** The item's stream is being recorded or waits to be. */
-export function capturingIn(live: Live, item: ItemId) {
-  const state = live.recording(item)?.state;
-  return state === "waiting" || state === "recording" || state === "finalizing";
-}
-
-/** Ending a recording keeps what it received. One that received nothing is cancelled. */
-function RecordingMenuItem(props: { state: RecordingStateDto; onEnd: () => void }) {
-  return (
-    <MenuItem
-      icon="close"
-      disabled={props.state.state === "finalizing"}
-      onSelect={() => props.onEnd()}
-    >
-      {props.state.state === "waiting" ? "녹화 취소" : "녹화 끝내기"}
-    </MenuItem>
   );
 }
 

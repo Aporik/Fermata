@@ -36,6 +36,12 @@ pub fn next(opens: Timestamp, last: Option<Timestamp>) -> Option<Timestamp> {
     (next <= opens + LATER).then_some(next)
 }
 
+/// When to probe a stream again that a page said ended without settling it, or that the person
+/// just asked for, after the last probe at `last`.
+pub fn soon(last: Option<Timestamp>) -> Timestamp {
+    last.map_or(Timestamp::UNIX_EPOCH, |last| last + CLOSE_EVERY)
+}
+
 /// When to probe a stream that the Live tab lists as live, after the last probe at `last`.
 pub fn live_tab(last: Option<Timestamp>) -> Timestamp {
     last.map_or(Timestamp::UNIX_EPOCH, |last| last + LIVE_TAB_EVERY)

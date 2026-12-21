@@ -23,6 +23,7 @@ import {
   type EntryStatus,
   type Found,
   type PlayerEvent,
+  type PromotionDto,
   type RecordingDto,
   type ScanEventDto,
   type TranslationEvent,
@@ -215,7 +216,6 @@ const downloads: DownloadsSource = {
   analyzeSinging: async (item, version) => {
     await commands.analyzeSinging(item, version);
   },
-  runningPromotion: commands.runningPromotion,
   singingJobs: commands.singingJobs,
   cancelSinging: async (item) => {
     await commands.cancelSinging(item);
@@ -278,6 +278,12 @@ const downloads: DownloadsSource = {
     const channel = new Channel<DownloadEventDto>();
     channel.onmessage = listener;
     await commands.subscribeDownloadEvents(channel);
+  },
+  promotions: commands.runningPromotions,
+  subscribePromotions: async (listener) => {
+    const channel = new Channel<PromotionDto>();
+    channel.onmessage = listener;
+    await commands.subscribePromotionEvents(channel);
   },
 };
 

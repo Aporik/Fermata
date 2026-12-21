@@ -20,6 +20,7 @@ use jiff::Timestamp;
 use super::decide::{Prefer, decide};
 use super::excerpt::{own_ranges, slice};
 use super::gate::Gate;
+use super::join::handed_back;
 use super::progress::{
     Check, Height, Lack, MAX_SAVE_FAILURES, Outcome, Pending, Plan, Progress, Seen, SettleReason,
     Settled, Stage,
@@ -160,6 +161,20 @@ pub fn observe(
             watch: probe.watch,
             at: now,
         });
+        if let Some(quality) = progress.asked.take()
+            && let Some(purpose) = handed_back(workspace, item, probe.watch)?
+        {
+            let origin = queue::Origin::User;
+            queued.push(queue::enqueue(
+                workspace, item, purpose, quality, origin, now,
+            )?);
+        }
+        if matches!(
+            probe.watch,
+            Watch::PostLive | Watch::Processed | Watch::Unavailable
+        ) {
+            workspace.broadcast_ended(item)?;
+        }
         let long = broadcast_length(record) > ARCHIVED_AT_MOST;
         match probe.watch {
             Watch::Unavailable => {
@@ -223,10 +238,7 @@ pub fn observe(
     } else {
         watch::next_probe(progress.ended, now)
     };
-    let work = progress.pending.is_some()
-        || progress.save.is_some()
-        || progress.settle.is_some()
-        || uncompared(record, &progress).is_some();
+    let work = progress.has_work() || uncompared(record, &progress).is_some();
     workspace.put_promotion(&progress)?;
     if work {
         queued.push(queue::promote(workspace, item, Purpose::Promote, now)?);
@@ -262,9 +274,7 @@ pub fn settle_now(workspace: &mut Workspace, item: ItemId, now: Timestamp) -> Re
 pub fn resume(workspace: &mut Workspace, now: Timestamp) -> Result<Vec<Job>> {
     let mut items = Vec::new();
     for progress in workspace.promotions()? {
-        let work =
-            progress.pending.is_some() || progress.save.is_some() || progress.settle.is_some();
-        if progress.settled.is_some() || !work {
+        if progress.settled.is_some() || !progress.has_work() {
             continue;
         }
         let finished = match workspace.job(progress.item, Purpose::Promote)? {

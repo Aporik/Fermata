@@ -63,6 +63,12 @@ export function daysLeft(expires: string, now = Date.now()) {
   return Math.max(0, Math.ceil((new Date(expires).getTime() - now) / 86_400_000));
 }
 
+/** The stream is being recorded or waits to be. */
+export function isOpen(recording: RecordingStateDto | undefined) {
+  const state = recording?.state;
+  return state === "waiting" || state === "recording" || state === "finalizing";
+}
+
 export function recordingStatus(state: RecordingStateDto): Status | undefined {
   switch (state.state) {
     case "waiting":

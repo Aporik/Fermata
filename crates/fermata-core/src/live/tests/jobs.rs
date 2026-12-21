@@ -3,9 +3,13 @@
 use jiff::SignedDuration;
 
 use super::*;
+use crate::archive::Tab;
+use crate::discovery::{Listing, Sighting};
 use crate::live::jobs::{Ending, end};
+use crate::promotion::{self, Probe, SettleReason, Settled, Stage, Watch};
 use crate::queue::{self, Context, Failure, Job, Next, NoAccount, Outcome, Purpose, State};
-use crate::rules::{BatchId, RuleId};
+use crate::rules::{self, BatchId, RuleId, Saving};
+use crate::youtube::catalog::Broadcast;
 use crate::youtube::download::FailureReason;
 
 const RULE: queue::Origin = queue::Origin::Rule(RuleId(1));
@@ -18,6 +22,7 @@ fn missed() -> Ending {
     Ending::Missed {
         detail: "ended".into(),
         context: Context::Anonymous,
+        over: Some(Replay::None),
     }
 }
 
@@ -25,6 +30,7 @@ fn recorded(failed: bool) -> Ending {
     Ending::Recorded {
         detail: "ended".into(),
         failed,
+        over: Some(Replay::None),
     }
 }
 
@@ -38,7 +44,7 @@ impl Fixture {
     fn end(&self, item: ItemId, ending: Ending) -> Option<Job> {
         let archive = lock(&self.shared.archive);
         let workspace = &mut lock(&self.shared.workspace);
-        end(&archive, workspace, item, ending, now()).unwrap().1
+        end(&archive, workspace, item, ending, now()).unwrap().next
     }
 
     fn open_jobs(&self) -> Vec<Job> {
@@ -97,7 +103,14 @@ fn a_missed_recording_becomes_a_media_save_with_its_quality_origin_and_context()
             let item = fixture.item("missed");
             fixture.enqueue(item, Purpose::Record, origin);
             let detail = "ended".to_owned();
-            let save = fixture.end(item, Ending::Missed { detail, context });
+            let save = fixture.end(
+                item,
+                Ending::Missed {
+                    detail,
+                    context,
+                    over: None,
+                },
+            );
             let save = save.expect("a save follows");
             assert_eq!(
                 (save.purpose, save.quality, save.origin, save.context),
@@ -259,4 +272,309 @@ fn a_part_that_a_crash_left_empty_does_not_make_the_item_provisional() {
     assert_eq!(fixture.finalize(item), []);
     let archive = lock(&fixture.shared.archive);
     assert_eq!(archive.catalog().items[&item].record.live, None);
+}
+
+impl Fixture {
+    /// Lists `item` in the channel's Live tab with `broadcast`, as a poll does.
+    fn list(&self, item: ItemId, broadcast: Broadcast) {
+        let mut archive = lock(&self.shared.archive);
+        let workspace = &mut lock(&self.shared.workspace);
+        let video = archive.catalog().items[&item]
+            .record
+            .youtube_source()
+            .unwrap()
+            .id
+            .clone();
+        let _saved = archive
+            .update_channel(self.channel, workspace, |channel| {
+                channel.set_order(SourceId::youtube("UC-creator"), Tab::Live, vec![video]);
+            })
+            .unwrap();
+        let listing = Listing {
+            channel: self.channel,
+            subscribed: now(),
+            scanned: true,
+        };
+        let sighting = Sighting {
+            published: None,
+            broadcast: Some(Some(broadcast)),
+            seen: now(),
+        };
+        workspace
+            .record_discovery(&listing, item, &sighting)
+            .unwrap();
+    }
+
+    fn save(&self, item: ItemId, quality: Quality) -> Saving {
+        let archive = lock(&self.shared.archive);
+        let workspace = &mut lock(&self.shared.workspace);
+        rules::save(&archive, workspace, item, quality, now()).unwrap()
+    }
+
+    /// Reads the watch page of `item` for its promotion, and returns the jobs it queued.
+    fn see(&self, item: ItemId, watch: Watch, at: Timestamp) -> Vec<Purpose> {
+        let probe = Probe {
+            watch,
+            chat_replay: false,
+            height: None,
+        };
+        let archive = lock(&self.shared.archive);
+        let workspace = &mut lock(&self.shared.workspace);
+        let observed = promotion::observe(&archive, workspace, item, Some(probe), at).unwrap();
+        (observed.unwrap().queued.iter())
+            .map(|job| job.purpose)
+            .collect()
+    }
+
+    /// An item whose capture ended with `over`, handed off to its promotion.
+    fn captured(&self, video: &str, over: Replay) -> ItemId {
+        let item = self.item(video);
+        self.list(item, Broadcast::Live);
+        assert!(matches!(
+            self.save(item, Quality::Best),
+            Saving::Queued(job) if job.purpose == Purpose::Record
+        ));
+        crate::live::jobs::running(&mut lock(&self.shared.workspace), item).unwrap();
+        self.add_version(item, Origin::Recording, Some(Live::Provisional));
+        let next = self.end(item, ended(over)).unwrap();
+        assert_eq!(next.purpose, Purpose::Promote);
+        item
+    }
+
+    fn promotion(&self, item: ItemId) -> Option<promotion::Progress> {
+        lock(&self.shared.workspace).promotion(item).unwrap()
+    }
+
+    fn purposes(&self) -> Vec<(Purpose, State)> {
+        (self.open_jobs().iter())
+            .map(|job| (job.purpose, job.state))
+            .collect()
+    }
+}
+
+fn ended(over: Replay) -> Ending {
+    Ending::Recorded {
+        detail: "ended".into(),
+        failed: false,
+        over: Some(over),
+    }
+}
+
+#[test]
+fn a_page_that_said_the_stream_ended_outranks_an_older_listing_and_yields_to_a_newer_one() {
+    let fixture = Fixture::new();
+    for over in [Replay::None, Replay::PostLive, Replay::Processed] {
+        let item = fixture.item(&format!("{over:?}"));
+        fixture.list(item, Broadcast::Live);
+        fixture.save(item, Quality::Best);
+        let missed = Ending::Missed {
+            detail: "ended".into(),
+            context: Context::Anonymous,
+            over: Some(over),
+        };
+        let save = fixture.end(item, missed).unwrap();
+        assert_eq!(save.purpose, Purpose::Media);
+        // Pressed again while the replay is processed, even once a slow Live tab lists it again.
+        for listed in [false, true] {
+            if listed {
+                fixture.list(item, Broadcast::Live);
+            }
+            let Saving::Queued(again) = fixture.save(item, Quality::Best) else {
+                panic!("nothing promotes it");
+            };
+            // Listed again, it may have come back, so a probe tells which.
+            assert_eq!(again.purpose == Purpose::Record, listed);
+            let media = lock(&fixture.shared.workspace).job(item, Purpose::Media);
+            let media = media.unwrap().unwrap();
+            assert_eq!((media.id, media.at), (save.id, Some(now())));
+        }
+        // It had not, and the save goes on.
+        let missed = Ending::Missed {
+            detail: "ended".into(),
+            context: Context::Anonymous,
+            over: Some(over),
+        };
+        assert_eq!(fixture.end(item, missed).map(|save| save.id), Some(save.id));
+        let workspace = &mut lock(&fixture.shared.workspace);
+        let mut save = workspace.job(item, Purpose::Media).unwrap().unwrap();
+        save.state = State::Ended;
+        workspace.put_job(&mut save).unwrap();
+    }
+    assert_eq!(fixture.purposes(), []);
+    // The stream came back.
+    let item = lock(&fixture.shared.archive)
+        .catalog()
+        .item_by_source(&SourceId::youtube("None"))
+        .unwrap();
+    fixture.list(item, Broadcast::Live);
+    fixture.save(item, Quality::Best);
+    assert_eq!(fixture.purposes(), [(Purpose::Record, State::Waiting)]);
+}
+
+#[test]
+fn a_capture_whose_last_page_served_the_replay_saves_it_without_reading_another() {
+    let fixture = Fixture::new();
+    let item = fixture.captured("replay", Replay::PostLive);
+    let progress = fixture.promotion(item).unwrap();
+    assert_eq!(progress.save, Some(Stage::PostLive));
+    assert!(progress.probe > Some(now()));
+    assert_eq!(fixture.purposes(), [(Purpose::Promote, State::Waiting)]);
+    // Another ending leaves the page to the promotion.
+    let item = fixture.captured("processed", Replay::Processed);
+    let progress = fixture.promotion(item).unwrap();
+    assert_eq!((progress.save, progress.probe), (None, Some(now())));
+}
+
+#[test]
+fn saving_again_joins_the_recording_or_the_promotion() {
+    let fixture = Fixture::new();
+    let item = fixture.item("pressed");
+    fixture.list(item, Broadcast::Live);
+    fixture.save(item, Quality::Best);
+    let audio = Quality::Audio;
+    // During the recording.
+    crate::live::jobs::running(&mut lock(&fixture.shared.workspace), item).unwrap();
+    fixture.save(item, audio);
+    assert_eq!(fixture.purposes(), [(Purpose::Record, State::Running)]);
+    fixture.add_version(item, Origin::Recording, Some(Live::Provisional));
+    fixture.end(item, ended(Replay::None));
+    // The Live tab lags behind the end throughout.
+    fixture.list(item, Broadcast::Live);
+    let promoted = [(Purpose::Promote, State::Waiting)];
+    // Even while the promotion waits for the save runner, its page is read now, which records
+    // the stream if it goes on.
+    assert!(matches!(
+        fixture.save(item, audio),
+        Saving::Promoted(Some(_))
+    ));
+    assert_eq!(fixture.purposes(), promoted);
+    assert_eq!(fixture.promotion(item).unwrap().asked, Some(audio));
+
+    // Between reads of the page: the next one comes now.
+    {
+        let archive = lock(&fixture.shared.archive);
+        let workspace = &mut lock(&fixture.shared.workspace);
+        promotion::begin(&archive, workspace, item, now(), now()).unwrap();
+        let mut job = workspace.job(item, Purpose::Promote).unwrap().unwrap();
+        job.state = State::Done;
+        workspace.put_job(&mut job).unwrap();
+    }
+    assert_eq!(fixture.see(item, Watch::Unprocessed, now()), []);
+    assert!(fixture.promotion(item).unwrap().probe > Some(now()));
+    assert_eq!(fixture.save(item, audio), Saving::Promoted(None));
+    let progress = fixture.promotion(item).unwrap();
+    assert_eq!((progress.probe, progress.asked), (Some(now()), Some(audio)));
+    assert_eq!(fixture.purposes(), []);
+
+    // While the replay's save waits or runs, and after a failure that stopped its tries.
+    assert_eq!(
+        fixture.see(item, Watch::PostLive, now()),
+        [Purpose::Promote]
+    );
+    assert_eq!(fixture.promotion(item).unwrap().asked, None);
+    for state in [State::Waiting, State::Running] {
+        let mut job = fixture.open_jobs().remove(0);
+        job.state = state;
+        job.at = Some(now() + SignedDuration::from_hours(1));
+        lock(&fixture.shared.workspace).put_job(&mut job).unwrap();
+        fixture.save(item, Quality::Best);
+        assert_eq!(fixture.purposes(), [(Purpose::Promote, state)]);
+        let at = fixture.open_jobs()[0].at;
+        assert_eq!(at == Some(now()), state == State::Waiting, "it runs now");
+    }
+
+    // A settled item is saved again as any other.
+    let mut progress = fixture.promotion(item).unwrap();
+    progress.settled = Some(Settled {
+        reason: SettleReason::VodCompared,
+        at: now(),
+    });
+    let workspace = &fixture.shared.workspace;
+    lock(workspace).put_promotion(&progress).unwrap();
+    let mut job = fixture.open_jobs().remove(0);
+    job.state = State::Done;
+    lock(workspace).put_job(&mut job).unwrap();
+    lock(workspace).broadcast_ended(item).unwrap();
+    fixture.save(item, Quality::Best);
+    assert_eq!(fixture.purposes(), [(Purpose::Media, State::Waiting)]);
+}
+
+#[test]
+fn a_save_that_joined_records_the_stream_once_its_page_shows_it_airs_again() {
+    for (watch, listed, records) in [
+        (Watch::Live, false, true),
+        (Watch::Unprocessed, true, false),
+        (Watch::PostLive, true, false),
+        // Members-only, which a signed-out page does not show.
+        (Watch::SignInRequired, false, false),
+        (Watch::SignInRequired, true, true),
+    ] {
+        let fixture = Fixture::new();
+        let item = fixture.captured("resumed", Replay::None);
+        {
+            let archive = lock(&fixture.shared.archive);
+            let workspace = &mut lock(&fixture.shared.workspace);
+            promotion::begin(&archive, workspace, item, now(), now()).unwrap();
+            let mut job = workspace.job(item, Purpose::Promote).unwrap().unwrap();
+            job.state = State::Done;
+            workspace.put_job(&mut job).unwrap();
+        }
+        if listed {
+            fixture.list(item, Broadcast::Live);
+        }
+        // Nothing records it unasked.
+        let unasked = fixture.see(item, Watch::Live, now());
+        assert_eq!(unasked, []);
+        fixture.save(item, Quality::Audio);
+        let queued = fixture.see(item, watch, now());
+        let record = lock(&fixture.shared.workspace)
+            .job(item, Purpose::Record)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            queued.contains(&Purpose::Record),
+            records,
+            "{watch:?} {listed}"
+        );
+        let expected = if records {
+            (State::Waiting, 2, Quality::Audio)
+        } else {
+            (State::Done, 1, Quality::Best)
+        };
+        assert_eq!((record.state, record.round, record.quality), expected);
+        // Only a save signs in to a page that a signed-out read cannot see, and saves by hand go
+        // on to it.
+        let signs_in = watch == Watch::SignInRequired && !listed;
+        assert_eq!(queued.contains(&Purpose::Media), signs_in);
+        if signs_in {
+            let again = fixture.save(item, Quality::Best);
+            assert!(matches!(again, Saving::Queued(job) if job.purpose == Purpose::Media));
+        }
+        if records {
+            // Its capture ends as the first did, and the same promotion goes on.
+            fixture.add_version(item, Origin::Recording, Some(Live::Provisional));
+            fixture.end(item, ended(Replay::PostLive));
+            assert_eq!(fixture.promotion(item).unwrap().save, Some(Stage::PostLive));
+            assert_eq!(fixture.purposes(), [(Purpose::Promote, State::Waiting)]);
+        }
+    }
+}
+
+#[test]
+fn a_save_left_waiting_beside_a_promotion_is_dropped() {
+    let fixture = Fixture::new();
+    let item = fixture.captured("beside", Replay::PostLive);
+    fixture.enqueue(item, Purpose::Media, queue::Origin::User);
+    let batched = fixture.captured("batched", Replay::PostLive);
+    fixture.enqueue(batched, Purpose::Media, queue::Origin::Batch(BatchId(1)));
+    let other = fixture.item("other");
+    fixture.enqueue(other, Purpose::Media, queue::Origin::User);
+    // As a relaunch does.
+    let dropped = promotion::drop_saves(&mut lock(&fixture.shared.workspace)).unwrap();
+    assert_eq!(dropped, [item]);
+    let media: Vec<_> = (fixture.open_jobs().iter())
+        .filter(|job| job.purpose == Purpose::Media)
+        .map(|job| job.item)
+        .collect();
+    assert_eq!(media, [batched, other]);
 }

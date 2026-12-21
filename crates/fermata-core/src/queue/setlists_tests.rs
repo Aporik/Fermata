@@ -508,6 +508,7 @@ fn a_running_recording_holds_checks_after_the_stream_leaves_live() {
     let missed = jobs::Ending::Missed {
         detail: "ended".into(),
         context: Context::Anonymous,
+        over: None,
     };
     jobs::end(
         &library.archive,

@@ -6,8 +6,8 @@ use std::sync::Arc;
 use fermata_core::MediaKind;
 use fermata_core::archive::{ChannelId, ItemId, Provider};
 use fermata_core::diagnostics::{
-    Event, Mode as LogMode, PartStop, Poll, PollOutcome, Recording, RecordingEnd, RecordingEvent,
-    Source,
+    Event, Mode as LogMode, PartStop, Poll, PollOutcome, Promotion, Recording, RecordingEnd,
+    RecordingEvent, Source,
 };
 use fermata_core::live::jobs as live_jobs;
 use fermata_core::live::{self, Capture, Control, Probe, Probed, Prober, Status, Unknown};
@@ -27,10 +27,12 @@ use crate::background::Background;
 use crate::diagnostics;
 use crate::media::{Library, lock};
 use crate::tools::YtDlp;
+use crate::youtube::download::Downloads;
 
 /// What every recording uses.
 pub(super) struct Context {
     background: Arc<Background>,
+    downloads: Arc<Downloads>,
     yt_dlp: Arc<YtDlp>,
     account: Arc<dyn SaveAccount + Send>,
     owner: Arc<Account>,
@@ -45,6 +47,7 @@ impl Context {
         let (pacer, anonymous) = background.innertube();
         Self {
             background: background.clone(),
+            downloads: app.state::<Arc<Downloads>>().inner().clone(),
             yt_dlp: app.state::<Arc<YtDlp>>().inner().clone(),
             prober: Prober::new(pacer, anonymous, account.clone()),
             account,
@@ -159,12 +162,11 @@ impl Recorder {
                 return;
             }
             Ok(ended) => {
-                let ended = RecordingEnd::from(ended);
                 let parts = live::part::list(&target.folder).map_or(0, |parts| parts.len());
                 record(
                     item,
                     RecordingEvent::End {
-                        ended,
+                        ended: RecordingEnd::from(ended),
                         parts: u32::try_from(parts).unwrap_or(u32::MAX),
                     },
                 );
@@ -324,10 +326,13 @@ impl Recorder {
         let (ended, concluded) = self.end(library, item, outcome, versions, unfinalized);
         let missed = matches!(concluded, Concluded::Missed(_));
         match ended {
-            Ok(next) => {
-                if let Some(next) = next {
+            Ok(end) => {
+                if let Some(next) = end.next {
                     diagnostics::queued(&next);
                     record(item, RecordingEvent::HandOff { job: next.id });
+                    if let Some(ended) = end.began {
+                        diagnostics::emit(Event::Promotion(Promotion::Begin { item, ended }));
+                    }
                 }
             }
             Err(error) => eprintln!("live: {error}"),
@@ -340,6 +345,8 @@ impl Recorder {
             state.watches.remove(&item);
             state.finalizing.remove(&item);
         }
+        // Before the recording's end, so the window shows no gap between them.
+        context.downloads.promotion_changed(library, item);
         self.emit(
             item,
             RecordingStateDto::concluded(concluded, versions, unfinalized),
@@ -351,7 +358,7 @@ impl Recorder {
 
     /// Ends the item's job in the queue. Reads whether the person ended it under the Workspace's
     /// lock, as [`super::cancel`] tells it, so a cancel is either seen here or finds the save that
-    /// follows. Returns the job that follows.
+    /// follows.
     pub(super) fn end(
         &self,
         library: &Library,
@@ -359,7 +366,7 @@ impl Recorder {
         outcome: &Outcome,
         versions: u32,
         unfinalized: u32,
-    ) -> (queue::Result<Option<Job>>, Concluded) {
+    ) -> (queue::Result<live_jobs::End>, Concluded) {
         let archive = lock(&library.archive);
         let mut workspace = lock(&library.workspace);
         let (finished, signed_in) = {
@@ -376,7 +383,7 @@ impl Recorder {
         let (ending, concluded) =
             plan::conclusion(outcome, finished, versions, unfinalized, context);
         let ended = live_jobs::end(&archive, &mut workspace, item, ending, Timestamp::now());
-        (ended.map(|(_, next)| next), concluded)
+        (ended, concluded)
     }
 }
 

@@ -1,5 +1,6 @@
 use fermata_core::archive::{Item, SourceId};
 use fermata_core::queue::{Origin, State};
+use fermata_core::youtube::download::Quality;
 
 use super::plan::{Miss, Outcome};
 use super::*;
@@ -25,13 +26,27 @@ impl Fixture {
             .unwrap();
         drop(workspace);
         let recorder = Recorder::default();
-        super::enqueue(&library, &recorder, item.id(), Quality::Audio).unwrap();
-        Self {
+        let fixture = Self {
             library,
             recorder,
             item: item.id(),
             _dir: dir,
-        }
+        };
+        fixture.record(Quality::Audio);
+        fixture
+    }
+
+    /// Saves the item by hand while a Live tab lists it.
+    fn record(&self, quality: Quality) {
+        let job = queue::enqueue(
+            &mut lock(&self.library.workspace),
+            self.item,
+            Purpose::Record,
+            quality,
+            Origin::User,
+            Timestamp::now(),
+        );
+        asked(&self.recorder, &job.unwrap());
     }
 
     fn cancel(&self) {
@@ -90,13 +105,7 @@ fn a_cancel_after_a_missed_recording_ended_finds_its_save() {
     let cancelled = [Some(State::Ended), Some(State::Cancelled), None];
     assert_eq!(fixture.states(), cancelled);
     // It left nothing behind that would end the next recording.
-    super::enqueue(
-        &fixture.library,
-        &fixture.recorder,
-        fixture.item,
-        Quality::Best,
-    )
-    .unwrap();
+    fixture.record(Quality::Best);
     assert!(lock(&fixture.recorder.state).finish.is_empty());
 }
 

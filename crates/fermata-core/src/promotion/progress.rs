@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::watch::Watch;
 use super::{Defect, Range, Reason, Verdict};
 use crate::archive::{DefectKind, ItemId, Origin, Span, VersionId};
+use crate::youtube::download::Quality;
 
 /// A version that promotion saves after the broadcast ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -243,6 +244,10 @@ pub struct Progress {
     /// representative's, so its save waits for a higher one until [`super::watch::WATCH_WINDOW`].
     #[serde(default)]
     pub lower: Option<u32>,
+    /// The quality of a save by hand that waits for the next read, which records the stream in it
+    /// when it airs again. The promotion itself saves the kind the item already has.
+    #[serde(default)]
+    pub asked: Option<Quality>,
 }
 
 impl Progress {
@@ -262,7 +267,13 @@ impl Progress {
             chat: false,
             height: None,
             lower: None,
+            asked: None,
         }
+    }
+
+    /// Whether its job has a step to run, besides comparing a version.
+    pub fn has_work(&self) -> bool {
+        self.pending.is_some() || self.save.is_some() || self.settle.is_some()
     }
 
     pub fn checked(&self, version: VersionId) -> bool {

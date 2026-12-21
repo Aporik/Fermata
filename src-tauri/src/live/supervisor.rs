@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::thread;
 
 use fermata_core::archive::ItemId;
-use fermata_core::diagnostics::{LiveVerdict, RecordingEnd, RecordingEvent};
+use fermata_core::diagnostics::{LiveVerdict, RecordingEvent};
 use fermata_core::live::jobs as live_jobs;
 use fermata_core::live::{self, Airing, BroadcastTime, Control, Probe};
 use fermata_core::queue::{self, Job};
@@ -72,7 +72,7 @@ impl Recorder {
         let now = Timestamp::now();
         let jobs = live_jobs::open(&lock(&library.workspace))?;
         let mut wake: Option<Timestamp> = None;
-        let mut due: Option<(Timestamp, Job, Watch, bool)> = None;
+        let mut due: Option<(Timestamp, Job, Watch)> = None;
         for job in jobs {
             let item = job.item;
             if self.is_stopping() {
@@ -113,7 +113,7 @@ impl Recorder {
                 Plan::Probe(at) if at <= now => {
                     self.waiting(item, Some(at), watch.verdict, now);
                     if due.as_ref().is_none_or(|(first, ..)| at < *first) {
-                        due = Some((at, job, watch, parts));
+                        due = Some((at, job, watch));
                     }
                 }
                 Plan::Probe(at) => {
@@ -122,15 +122,15 @@ impl Recorder {
                 }
                 Plan::Wait => self.waiting(item, None, watch.verdict, now),
                 Plan::Finish => {
-                    self.conclude_apart(library, context, &job, Outcome::Ended(RecordingEnd::Ended))
+                    self.conclude_apart(library, context, &job, Outcome::Ended(live::Ended::Quiet))
                 }
                 Plan::Miss(miss) => {
                     self.conclude_apart(library, context, &job, Outcome::Missed(miss));
                 }
             }
         }
-        if let Some((_, job, watch, parts)) = due {
-            self.probe(library, context, &job, &watch, parts);
+        if let Some((_, job, watch)) = due {
+            self.probe(library, context, &job, &watch);
             // Probing took a pacer slot, so everything is looked at again.
             return Ok(Some(Timestamp::now()));
         }
@@ -178,7 +178,6 @@ impl Recorder {
         context: &Arc<Context>,
         job: &Job,
         watch: &Watch,
-        parts: bool,
     ) {
         let item = job.item;
         let Some(stream) = Stream::of(library, item) else {
@@ -210,14 +209,10 @@ impl Recorder {
             watch.verdict = Some(verdict);
             watch.signed_in = signed_in;
         }
-        match plan::after(&probed.status, watch.verdict, parts) {
+        match plan::after(&probed.status, watch.verdict) {
             After::Record(airing) => self.begin(library, context, job, stream, airing, signed_in),
-            After::Finish => {
-                let ended = Outcome::Ended(RecordingEnd::Ended);
-                self.conclude_apart(library, context, job, ended);
-            }
-            After::Miss(miss) => {
-                self.conclude_apart(library, context, job, Outcome::Missed(miss));
+            After::End(ended) => {
+                self.conclude_apart(library, context, job, Outcome::Ended(ended));
             }
             After::Again => {}
         }

@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use crate::archive::ItemId;
 use crate::fnv1a;
 use crate::index::{self, Workspace};
+use crate::promotion;
 use crate::rules::{BatchId, RuleId};
 use crate::youtube::Backoff;
 use crate::youtube::catalog::Broadcast;
@@ -561,6 +562,20 @@ pub fn save_missed(
     follow(workspace, Job { context, ..media })
 }
 
+/// Drops the waiting or blocked media save of `item`, whose recording or promotion gets it the
+/// same media. A batch keeps its saves, which its progress and its stop button track. Returns
+/// whether there was one.
+pub(crate) fn drop_save(workspace: &mut Workspace, item: ItemId) -> Result<bool> {
+    if let Some(save) = workspace.job(item, Purpose::Media)?
+        && matches!(save.state, State::Waiting | State::Blocked)
+        && !matches!(save.origin, Origin::Batch(_))
+    {
+        workspace.delete_job(save.id)?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 /// Queues what follows `item`'s live capture, once the capture ended, for the runner of
 /// [`Purpose::Promote`]. An open promotion stays as it is. An ended one starts a new round, since
 /// a later capture of the same item, as after the stream came back, may hold more.
@@ -688,7 +703,8 @@ pub fn open_jobs(workspace: &Workspace) -> Result<Vec<Job>> {
 /// What the runner should do after [`run_next`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Next {
-    /// A job ran and ended in this state. Call again at once.
+    /// A job ran and ended in this state. Call again at once. A media save that would have tried
+    /// again is gone already when the item's promotion gets it the same media.
     Ran(Job),
     /// The media save `save` found its stream live, so the open job `record` records it. The save
     /// waits as not ready until [`crate::live::jobs::running`] drops it, so a stream that ends
@@ -807,6 +823,9 @@ fn run(
     let mut job = finish(job, outcome, context, account, scheduled, now);
     let recordable = job.purpose == Purpose::Media && !matches!(job.origin, Origin::Batch(_));
     workspace.atomically(|workspace| {
+        if job.purpose == Purpose::Media && job.state == State::Done {
+            workspace.broadcast_ended(job.item)?;
+        }
         let record = if recordable && live {
             record_live(workspace, &job, now)?
         } else if recordable && job.state.is_open() {
@@ -819,6 +838,10 @@ fn run(
         };
         let Some(record) = record else {
             workspace.put_job(&mut job)?;
+            // A capture that ended during the attempt left the item to its promotion.
+            if promotion::gets_media(workspace, job.item)? {
+                drop_save(workspace, job.item)?;
+            }
             return Ok(Next::Ran(job));
         };
         if record.state == State::Running {

@@ -4,10 +4,11 @@
 
 use jiff::{SignedDuration, Timestamp};
 
+use super::Replay;
 use crate::archive::{Archive, ItemId};
 use crate::index::Workspace;
 use crate::promotion;
-use crate::queue::{self, Context, Failure, Job, Origin, Purpose, Result, State};
+use crate::queue::{self, Context, Failure, Job, Purpose, Result, State};
 
 /// A recording job that never found its stream live ends this long after it was first watched,
 /// or after its scheduled start.
@@ -42,12 +43,7 @@ pub fn running(workspace: &mut Workspace, item: ItemId) -> Result<Option<Job>> {
             job.at = None;
             workspace.put_job(&mut job)?;
         }
-        if let Some(save) = workspace.job(item, Purpose::Media)?
-            && matches!(save.state, State::Waiting | State::Blocked)
-            && !matches!(save.origin, Origin::Batch(_))
-        {
-            workspace.delete_job(save.id)?;
-        }
+        queue::drop_save(workspace, item)?;
         Ok(Some(job))
     })
 }
@@ -64,40 +60,67 @@ pub fn interrupted(workspace: &mut Workspace, item: ItemId) -> Result<()> {
     Ok(())
 }
 
-/// How a capture ended.
+/// How a capture ended. `over` is what YouTube served of the stream once a page showed that it
+/// ended, and `None` when none did, as when it never aired or the person ended the recording.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ending {
     /// The capture ended with `detail` saying how. `failed` when it broke, or a part could not
     /// be finalized.
-    Recorded { detail: String, failed: bool },
+    Recorded {
+        detail: String,
+        failed: bool,
+        over: Option<Replay>,
+    },
     /// Nothing was received: the stream ended before a probe found it live or before it sent
     /// anything, or it never aired. Its last probe went out in `context`.
-    Missed { detail: String, context: Context },
+    Missed {
+        detail: String,
+        context: Context,
+        over: Option<Replay>,
+    },
     /// The person ended the recording before anything was received.
     Cancelled,
+}
+
+/// What [`end`] did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct End {
+    /// The recording job. `None` when the item had none.
+    pub record: Option<Job>,
+    /// The job that follows.
+    pub next: Option<Job>,
+    /// When the broadcast ended, if the item's promotion began here, before the first run of its
+    /// job.
+    pub began: Option<Timestamp>,
 }
 
 /// Ends the item's recording job and, unless the person cancelled it, queues what follows in the
 /// same transaction. A recording that the item holds goes to its promotion, even when this run
 /// missed the stream, as after a crash between saving the last part and ending the job. An item
-/// without media whose stream was missed goes to a media save, which waits for the replay. Returns
-/// both jobs.
+/// without media whose stream was missed goes to a media save, which waits for the replay. A
+/// stream that ended no longer counts as listed live, and a promotion whose replay the last page
+/// already served saves it without reading that page again.
 pub fn end(
     archive: &Archive,
     workspace: &mut Workspace,
     item: ItemId,
     ending: Ending,
     now: Timestamp,
-) -> Result<(Option<Job>, Option<Job>)> {
+) -> Result<End> {
     workspace.atomically(|workspace| {
         let Some(mut job) = workspace.job(item, Purpose::Record)? else {
-            return Ok((None, None));
+            return Ok(End::default());
         };
         job.at = None;
+        let over = match &ending {
+            Ending::Recorded { over, .. } | Ending::Missed { over, .. } => *over,
+            Ending::Cancelled => None,
+        };
         let (state, failure, detail) = match &ending {
             Ending::Recorded {
                 detail,
                 failed: false,
+                ..
             } => (State::Done, None, detail.clone()),
             Ending::Recorded { detail, .. } => (State::Ended, Some(Failure::Other), detail.clone()),
             Ending::Missed { detail, .. } => {
@@ -110,19 +133,34 @@ pub fn end(
         job.reason = None;
         job.detail = Some(detail);
         workspace.put_job(&mut job)?;
+        if over.is_some() {
+            workspace.broadcast_ended(item)?;
+        }
         let Some(entry) = archive.catalog().items.get(&item) else {
-            return Ok((Some(job), None));
+            return Ok(End {
+                record: Some(job),
+                ..End::default()
+            });
         };
+        let mut began = None;
         let next = match ending {
             Ending::Cancelled => None,
             _ if promotion::follows_capture(workspace, &entry.record)? => {
-                Some(queue::hand_off(workspace, item, job.origin, now)?)
+                let next = queue::hand_off(workspace, item, job.origin, now)?;
+                queue::drop_save(workspace, item)?;
+                let replay = over == Some(Replay::PostLive);
+                began = promotion::begin_after_capture(archive, workspace, item, replay, now)?;
+                Some(next)
             }
             Ending::Missed { context, .. } if entry.record.versions().is_empty() => {
                 Some(queue::save_missed(workspace, &job, context, now)?)
             }
             Ending::Missed { .. } | Ending::Recorded { .. } => None,
         };
-        Ok((Some(job), next))
+        Ok(End {
+            record: Some(job),
+            next,
+            began,
+        })
     })
 }

@@ -11,6 +11,8 @@ use jiff::Timestamp;
 use serde_json::Value;
 
 use super::lock;
+use super::recorder::Ended;
+use crate::promotion::watch::processed;
 use crate::youtube::account::{Account, Session};
 use crate::youtube::chat::page::assigned;
 use crate::youtube::chat::{Http, Request, Transport, TransportError};
@@ -23,17 +25,24 @@ pub enum Status {
     Upcoming {
         scheduled: Option<Timestamp>,
     },
-    /// The stream ended. `post_live` while YouTube still serves its replay from the live
-    /// playlist, before processing.
-    Ended {
-        post_live: bool,
-    },
+    Ended(Replay),
     /// The video turned private or was deleted, which ends its stream.
     Gone {
         private: bool,
     },
     /// The probe could not tell. Says why.
     Unknown(Unknown),
+}
+
+/// What YouTube serves of a stream that ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Replay {
+    /// Nothing yet. YouTube has shown such a page for a stream that went on.
+    None,
+    /// The replay from the live playlist, before processing.
+    PostLive,
+    /// The processed archive.
+    Processed,
 }
 
 /// A start that a watch page gave a broadcast.
@@ -44,6 +53,25 @@ pub enum BroadcastTime {
 }
 
 impl Status {
+    /// Whether one page settles that the stream ended. YouTube serves a replay only once it
+    /// closed the broadcast, and a private or deleted video cannot go on.
+    pub fn is_final(&self) -> bool {
+        matches!(
+            self,
+            Self::Gone { .. } | Self::Ended(Replay::PostLive | Replay::Processed)
+        )
+    }
+
+    /// How the stream ended, once this page settles it or the one before said that it ended too,
+    /// as `ended_before` says.
+    pub fn ended(&self, ended_before: bool) -> Option<Ended> {
+        match self {
+            Self::Gone { private } => Some(Ended::Gone { private: *private }),
+            Self::Ended(replay) if self.is_final() || ended_before => Some(Ended::Stream(*replay)),
+            _ => None,
+        }
+    }
+
     /// The start that the watch page gave: the actual one while live, the scheduled one before.
     pub fn broadcast_time(&self) -> Option<BroadcastTime> {
         match self {
@@ -282,9 +310,13 @@ pub fn status(html: &str) -> Status {
     if code != "OK" {
         return Status::Unknown(Unknown::Unreadable);
     }
-    Status::Ended {
-        post_live: flag("isPostLiveDvr") == Some(true),
-    }
+    Status::Ended(if flag("isPostLiveDvr") == Some(true) {
+        Replay::PostLive
+    } else if processed(&player) {
+        Replay::Processed
+    } else {
+        Replay::None
+    })
 }
 
 /// The reason and messages a refusal shows, in one string.
@@ -392,16 +424,18 @@ pub(crate) mod tests {
             "playabilityStatus": { "status": "OK" },
             "videoDetails": { "isLiveContent": true, "isPostLiveDvr": true },
         });
-        assert_eq!(status(&page(&post_live)), Status::Ended { post_live: true });
+        assert_eq!(status(&page(&post_live)), Status::Ended(Replay::PostLive));
         assert_eq!(status(&page(&post_live)).broadcast_time(), None);
-        let processed = json!({
+        let mut ended = json!({
             "playabilityStatus": { "status": "OK" },
-            "videoDetails": { "isLiveContent": true },
+            "videoDetails": { "isLiveContent": true, "lengthSeconds": "0" },
+            "streamingData": { "adaptiveFormats": [{ "itag": 251, "approxDurationMs": "0" }] },
         });
-        assert_eq!(
-            status(&page(&processed)),
-            Status::Ended { post_live: false }
-        );
+        assert_eq!(status(&page(&ended)), Status::Ended(Replay::None));
+        assert!(!status(&page(&ended)).is_final());
+        ended["videoDetails"]["lengthSeconds"] = json!("612");
+        assert_eq!(status(&page(&ended)), Status::Ended(Replay::Processed));
+        assert!(status(&page(&ended)).is_final());
     }
 
     #[test]

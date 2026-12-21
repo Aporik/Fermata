@@ -4,6 +4,7 @@ import type {
   LanguageModel,
   ModelPurpose,
   PartDto,
+  PromotionDto,
   SingingJob,
   SummaryJob,
   TranscriptJob,
@@ -36,6 +37,23 @@ const models = {
     },
   ],
 } satisfies Record<ModelPurpose, LanguageModel[]>;
+
+const promotions: PromotionDto[] = [
+  { item: "3", state: { state: "waiting" } },
+  {
+    item: "4",
+    state: {
+      state: "saving",
+      version: "post_live",
+      status: {
+        state: "downloading",
+        part: "video",
+        received: 1_037_400_000,
+        size: 2_470_000_000,
+      },
+    },
+  },
+];
 
 /** Pretends to download, then fails, because the preview cannot write an Archive. */
 export function downloadsFixture(showProgress: boolean): DownloadsSource {
@@ -137,23 +155,6 @@ export function downloadsFixture(showProgress: boolean): DownloadsSource {
         job: { item, version, title: "노래 방송", duration: 240, stage: { state: "queued" } },
       });
     },
-    runningPromotion: async () =>
-      showProgress
-        ? {
-            item: "live",
-            title: "겨울 라이브 콘서트",
-            stage: {
-              state: "saving",
-              version: "vod",
-              status: {
-                state: "downloading",
-                part: "video",
-                received: 1_037_400_000,
-                size: 2_470_000_000,
-              },
-            },
-          }
-        : null,
     singingJobs: async () => ({
       prefetch: showProgress ? 34 : null,
       jobs: Array.from(analysis.values(), ({ job, start }) => {
@@ -292,5 +293,7 @@ export function downloadsFixture(showProgress: boolean): DownloadsSource {
     subscribe: async (listener) => {
       emit = listener;
     },
+    promotions: async () => (showProgress ? promotions : []),
+    subscribePromotions: async () => {},
   };
 }

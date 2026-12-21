@@ -411,6 +411,7 @@ fn a_missed_recording_of_a_rule_stays_a_save_while_a_live_tab_still_lists_it() {
     let ended = crate::live::jobs::Ending::Missed {
         detail: "ended".into(),
         context: queue::Context::Anonymous,
+        over: None,
     };
     let (archive, workspace) = (&fixture.archive, &mut fixture.workspace);
     crate::live::jobs::end(archive, workspace, stream, ended, start()).unwrap();
