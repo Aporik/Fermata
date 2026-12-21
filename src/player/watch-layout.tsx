@@ -1,5 +1,5 @@
 import type { JSX } from "@solidjs/web";
-import { createSignal, onSettled } from "solid-js";
+import { createEffect, createSignal, flush, onSettled } from "solid-js";
 import type { PictureSize } from "./engine";
 import styles from "./watch-layout.module.css";
 
@@ -25,6 +25,8 @@ export function createWatchFrame(options: {
     const change = () => {
       const now = layout !== undefined && document.fullscreenElement === layout;
       setFullscreen(now);
+      // Which element scrolls depends on whether the panel shows.
+      flush();
       if (now) return;
       for (const { element, top } of scrolled) element.scrollTop = top;
       scrolled = [];
@@ -33,8 +35,18 @@ export function createWatchFrame(options: {
     return () => document.removeEventListener("fullscreenchange", change);
   });
 
+  // Its button left with the player, and only the page around it leads on.
+  createEffect(
+    () => fullscreen() && !options.player(),
+    (stranded) => {
+      if (stranded) void document.exitFullscreen();
+    },
+  );
+
   return {
     fullscreen,
+    /** The panel shows all its tabs. */
+    showsTabs: () => !fullscreen() && (panelOpen() || !options.player()),
     open: () => (fullscreen() ? options.chat() && chatOpen() : panelOpen() || !options.player()),
     /** Without a chat, fullscreen has nothing to show beside the player. */
     canToggle: () => !fullscreen() || options.chat(),

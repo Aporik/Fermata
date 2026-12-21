@@ -643,7 +643,7 @@ export function PlayerScreen(props: {
   const hasChat = createMemo(() => tabs()[0].value === "chat");
   const frame = createWatchFrame({ player: hasPlayer, chat: hasChat });
   /** Fullscreen has room beside the player for the chat alone. */
-  const shownTabs = () => (frame.fullscreen() ? tabs().slice(0, 1) : tabs());
+  const shownTabs = () => (frame.fullscreen() && hasChat() ? tabs().slice(0, 1) : tabs());
   onSettled(() => {
     if (asked() !== undefined) frame.reveal();
   });
@@ -658,7 +658,7 @@ export function PlayerScreen(props: {
               <SidePanel
                 label="보조 패널"
                 tabs={shownTabs()}
-                value={frame.fullscreen() ? "chat" : tab()}
+                value={frame.fullscreen() && hasChat() ? "chat" : tab()}
                 onChange={(value) => {
                   const found = tabs().find((option) => option.value === value);
                   if (found) chooseTab(found.value);
@@ -711,13 +711,17 @@ export function PlayerScreen(props: {
                       }
                     }
                     overview={props.overview ?? false}
+                    onScreen={frame.showsTabs()}
+                    keepMounted={frame.fullscreen() && tab() === "timeline"}
                     onSearch={(text) =>
                       (location.hash = `library/songs/${encodeURIComponent(text)}`)
                     }
                     onCitation={playCitation}
                   />
                 </Show>
-                <Show when={queue()}>{(state) => <PlaylistTab state={state()} />}</Show>
+                <Show when={queue()}>
+                  {(state) => <PlaylistTab state={state()} onScreen={frame.showsTabs()} />}
+                </Show>
                 <SidePanelTab value="notes" keepMounted>
                   <Show when={work.work()}>
                     <Notes
@@ -727,6 +731,8 @@ export function PlayerScreen(props: {
                       onDone={work.saveNotes}
                       onSeek={seekItem}
                       onReveal={() => {
+                        // Fullscreen shows only the chat, so the time goes in out of sight.
+                        if (frame.fullscreen()) return;
                         chooseTab("notes");
                         frame.reveal();
                       }}
