@@ -73,6 +73,9 @@ pub(crate) fn save(
     let path = write_new(folder, &file_name(&title, seconds), bytes)?;
     let file = path.file_name().unwrap_or_default().to_string_lossy();
     let linked = lock(&library.workspace).add_screenshot(&file, Moment { seconds, ..moment });
+    if let Err(error) = &linked {
+        eprintln!("screenshots: {error}");
+    }
     Ok(linked.is_ok())
 }
 
@@ -107,6 +110,58 @@ fn write_new(folder: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::channels::tests::open;
+
+    /// A moment of an item the Archive does not hold, which names the PNG `Fermata`.
+    fn moment(seconds: f64) -> Moment {
+        Moment {
+            item: "00000000-0000-4000-8000-000000000001".parse().unwrap(),
+            version: None,
+            seconds,
+        }
+    }
+
+    #[test]
+    fn a_screenshot_stays_when_its_link_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = open(&dir);
+        let folder = dir.path().join("pictures");
+        let workspaces = dir.path().join("workspaces");
+        let file = workspaces.join(format!("{}.sqlite", lock(&library.archive).id()));
+        let db = rusqlite::Connection::open(file).unwrap();
+        db.execute_batch("DROP TABLE screenshots").unwrap();
+        assert_eq!(save(&library, &folder, moment(5.0), SIGNATURE), Ok(false));
+        assert_eq!(
+            fs::read(folder.join("Fermata 0-00-05.png")).unwrap(),
+            SIGNATURE
+        );
+    }
+
+    #[test]
+    fn only_a_png_is_saved_and_an_unknown_time_counts_as_the_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = open(&dir);
+        let folder = dir.path().join("pictures");
+        assert!(save(&library, &folder, moment(5.0), b"GIF89a").is_err());
+        assert!(!folder.exists());
+        for seconds in [f64::NAN, -3.0] {
+            assert_eq!(
+                save(&library, &folder, moment(seconds), SIGNATURE),
+                Ok(true)
+            );
+        }
+        let linked = lock(&library.workspace).screenshots().unwrap();
+        let shown: Vec<_> = (linked.iter())
+            .map(|one| (one.file.as_str(), one.moment.seconds))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("Fermata 0-00-00 (2).png", 0.0),
+                ("Fermata 0-00-00.png", 0.0)
+            ]
+        );
+    }
 
     #[test]
     fn a_screenshot_is_named_by_title_and_time() {

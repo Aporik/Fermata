@@ -144,21 +144,20 @@ export function PlayerScreen(props: {
   /** The performance whose export is being set up. */
   const [extracting, setExtracting] = createSignal<Performance>();
   const [gain, setGain] = createSignal(1);
-  /** `alone` is set, for playback events, which arrive outside any tracking scope. */
-  let playingAlone = false;
   /** Another version that plays alone, in its own seconds, as the route or a citation asks. */
-  const [alone, setAlone] = createSignal((): { version: VersionId; start: number } | undefined => {
-    const version = props.version;
-    // Set here, since the version's first report comes before an effect would tell.
-    playingAlone = version !== undefined;
-    return version === undefined ? undefined : { version, start: props.start ?? 0 };
-  });
+  const [alone, setAlone] = createSignal((): { version: VersionId; start: number } | undefined =>
+    props.version === undefined ? undefined : { version: props.version, start: props.start ?? 0 },
+  );
+  /** The same, for playback events, which arrive outside any tracking scope. */
+  let playingAlone = false;
+  createEffect(
+    () => alone() !== undefined,
+    (now) => {
+      playingAlone = now;
+    },
+  );
   /** Where the route starts the item itself. */
   const itemStart = () => (props.version === undefined ? props.start : undefined);
-  function showAlone(shown: { version: VersionId; start: number } | undefined) {
-    playingAlone = shown !== undefined;
-    setAlone(shown);
-  }
   /** Where the page's own playback starts again after a version played alone. */
   const [back, setBack] = createSignal<number>();
   let controls: PlayerControls | undefined;
@@ -210,7 +209,7 @@ export function PlayerScreen(props: {
   function seekItem(seconds: number) {
     if (!playingAlone) return seek(seconds);
     setBack(seconds);
-    showAlone(undefined);
+    setAlone(undefined);
   }
 
   /** The version shown at `seconds`, which a clip marked there is made on. */
@@ -229,12 +228,12 @@ export function PlayerScreen(props: {
     if (version === null) {
       if (!shown) return seek(start, true);
       setBack(start);
-      showAlone(undefined);
+      setAlone(undefined);
     } else if (shown?.version === version) {
       seek(start, true);
     } else {
       if (!shown) setBack(position());
-      showAlone({ version, start });
+      setAlone({ version, start });
     }
   }
 
@@ -272,6 +271,8 @@ export function PlayerScreen(props: {
 
   /** The app plays the item, or a version of it alone. */
   const inApp = createMemo(() => seekable() || alone() !== undefined);
+  /** What plays in the app is a saved file. A version alone always is, whatever the item plays as. */
+  const playsFile = () => alone() !== undefined || local() !== null;
   // The webview would seek it to the wrong place. A playlist moves on instead of leaving the app.
   createEffect(
     () => inApp(),
@@ -572,14 +573,12 @@ export function PlayerScreen(props: {
                       onError={() => {
                         if (props.queued !== undefined && !playingAlone) return skipFailed();
                         setProblem(
-                          local() === null
-                            ? "이 영상을 재생할 수 없어요."
-                            : "이 파일을 앱에서 재생할 수 없어요.",
+                          playsFile()
+                            ? "이 파일을 앱에서 재생할 수 없어요."
+                            : "이 영상을 재생할 수 없어요.",
                         );
                       }}
-                      onScreenshot={
-                        playable().video && local() !== null ? saveScreenshot : undefined
-                      }
+                      onScreenshot={playable().video && playsFile() ? saveScreenshot : undefined}
                       onPosition={moved}
                       onLength={setDuration}
                       onPlaying={setPlaying}
@@ -592,7 +591,7 @@ export function PlayerScreen(props: {
                 <div class={styles.details}>
                   <Show when={alone()}>
                     <div>
-                      <Button size="sm" icon="reset" onClick={() => showAlone(undefined)}>
+                      <Button size="sm" icon="reset" onClick={() => setAlone(undefined)}>
                         원래 영상으로
                       </Button>
                     </div>

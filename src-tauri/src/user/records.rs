@@ -62,22 +62,26 @@ pub async fn my_records(opened: State<'_, Opened>, app: AppHandle) -> Result<Rec
 }
 
 pub(crate) fn records(library: &Library, folder: &Path) -> Result<RecordsDto, String> {
-    let taken = (lock(&library.workspace).screenshots()).map_err(|error| error.to_string())?;
-    let (mut work, listed) = {
+    // Read under both locks, so a save or promotion lands wholly before or after the list.
+    let (taken, work, listed, items) = {
         let archive = lock(&library.archive);
+        let workspace = lock(&library.workspace);
         let catalog = archive.catalog();
-        let work: Vec<_> = (catalog.user_work.values())
+        let taken = workspace.screenshots().map_err(|error| error.to_string())?;
+        let mut work: Vec<_> = (catalog.user_work.values())
             .filter(|work| !work.clips().is_empty() || !work.notes.trim().is_empty())
+            .collect();
+        work.sort_by_key(|work| (Reverse(work.edited()), work.item()));
+        let work: Vec<_> = (work.into_iter())
             .map(|work| {
                 let entry = catalog.items.get(&work.item());
                 let shown = entry.and_then(|entry| entry.record.representative());
-                let records = ItemRecordsDto {
+                ItemRecordsDto {
                     item: work.item(),
                     video: shown.is_some_and(|version| version.kind == MediaKind::Video),
                     notes: work.notes.clone(),
                     clips: work.clips().to_vec(),
-                };
-                (Reverse(work.edited()), records)
+                }
             })
             .collect();
         // The versions that played alone and still can.
@@ -90,17 +94,13 @@ pub(crate) fn records(library: &Library, folder: &Path) -> Result<RecordsDto, St
                     .then_some(version)
             })
             .collect();
-        (work, listed)
+        let named: BTreeSet<ItemId> = (taken.iter().map(|shot| shot.moment.item))
+            .chain(work.iter().map(|records| records.item))
+            .collect();
+        let named: Vec<_> = named.into_iter().collect();
+        let items = library::items(&workspace, &named).map_err(|error| error.to_string())?;
+        (taken, work, listed, items)
     };
-    work.sort_by_key(|(edited, records)| (*edited, records.item));
-    let work: Vec<_> = work.into_iter().map(|(_, records)| records).collect();
-
-    let named: BTreeSet<ItemId> = (taken.iter().map(|shot| shot.moment.item))
-        .chain(work.iter().map(|records| records.item))
-        .collect();
-    let named: Vec<_> = named.into_iter().collect();
-    let items =
-        library::items(&lock(&library.workspace), &named).map_err(|error| error.to_string())?;
     let saved: HashSet<ItemId> = (items.iter())
         .filter(|item| item.media == MediaState::Saved)
         .map(|item| item.id)

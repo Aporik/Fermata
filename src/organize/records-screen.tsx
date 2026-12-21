@@ -226,7 +226,7 @@ function Clips(
       const place = await props.player.placeClip(id, clip.id);
       if (opening === clip) location.hash = clipHref(id, place);
     } catch (error) {
-      fail(error, "클립을 열지 못했어요.");
+      if (opening === clip) fail(error, "클립을 열지 못했어요.");
     }
   }
 
@@ -401,7 +401,7 @@ function NoteRow(props: { notes: string; item: LibraryItem | undefined; library:
   const [whole, setWhole] = createSignal(false);
   const lines = createMemo(() => props.notes.trim().split("\n"));
   const href = (seconds: number | undefined) => props.item && noteHref(props.item, seconds);
-  const opens = () => href(firstTime(props.notes));
+  const opens = createMemo(() => href(firstTime(props.notes)));
   return (
     <ResultRow
       title={props.item?.title ?? "아카이브에 없는 항목"}
