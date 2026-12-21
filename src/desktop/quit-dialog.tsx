@@ -19,15 +19,23 @@ export function QuitDialog(props: {
   subscribe: (listener: (work: RunningWorkDto) => void) => Promise<void>;
   quit: () => Promise<void>;
 }) {
+  let open: AbortController | undefined;
   async function ask(work: RunningWorkDto) {
+    // A newer request knows what runs now, so it takes the place of the open question.
+    open?.abort();
+    open = new AbortController();
+    const { signal } = open;
     // Only the fullscreen element shows while there is one.
     if (document.fullscreenElement) await document.exitFullscreen();
-    const agreed = await confirmQuit({
-      title: "진행 중인 작업이 있어요",
-      items: stops(work),
-      confirmLabel: "작업을 중지하고 종료",
-      danger: true,
-    });
+    const agreed = await confirmQuit(
+      {
+        title: "진행 중인 작업이 있어요",
+        items: stops(work),
+        confirmLabel: "작업을 중지하고 종료",
+        danger: true,
+      },
+      { signal },
+    );
     if (agreed) await props.quit();
   }
   onSettled(() => {
