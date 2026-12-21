@@ -952,7 +952,7 @@ fn only_what_is_listed_as_live_is_on_air() {
     let at = Timestamp::UNIX_EPOCH;
     for (video, broadcast) in [
         ("aaaaaaaaaaa", Some(Broadcast::Live)),
-        ("bbbbbbbbbbb", Some(Broadcast::Upcoming)),
+        ("bbbbbbbbbbb", Some(Broadcast::Upcoming { scheduled: None })),
     ] {
         let item = (fixture.archive.catalog())
             .item_by_source(&SourceId::youtube(video))

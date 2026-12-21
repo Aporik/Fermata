@@ -136,7 +136,7 @@ test("the public player follows the requested start, reported speed and final st
 test("a broadcast plays at its live edge, and again after a pause", async () => {
   const code = await bundle("preview", {
     entry: `import { Embed } from "./player/online/embed";
-      globalThis.player = new Embed(host, "", "example", undefined, events);`,
+      globalThis.player = new Embed(host, "", "example", undefined, events, { live: true });`,
   });
   const sent = [];
   const source = {
