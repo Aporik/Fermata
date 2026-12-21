@@ -40,7 +40,6 @@ The look and the layouts come from OshiArchive. [Tokens](../src/ui/tokens.css) a
 
 - A middle click starts scrolling over anything in a list, links included. It never opens a link.
 - WebView's own menu opens only on text inputs and selected text, with its editing items. A development build opens the developer tools with F12.
-
 - The mouse wheel eases. Touchpads, Ctrl, text inputs and reduced motion keep the browser's own scrolling.
 
 ## Motion
