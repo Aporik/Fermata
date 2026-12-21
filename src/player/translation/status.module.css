@@ -1,0 +1,12 @@
+.status:not(:empty) {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  margin-bottom: 6px;
+  padding: 6px 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.progress {
+  justify-self: stretch;
+}

@@ -10,7 +10,7 @@ import { PageTitle, SectionHead } from "../ui/components/heading";
 import { Segmented } from "../ui/components/segmented";
 import { StatusChip } from "../ui/components/status";
 import { Page, Panel } from "../ui/layout/panel";
-import { SummaryModelsSection } from "./summary-models";
+import { ModelsSection } from "./models";
 import { TrashSection } from "./trash-section";
 import type { YtDlp } from "./yt-dlp";
 import styles from "./settings-screen.module.css";
@@ -82,7 +82,8 @@ export function SettingsScreen(props: {
           </div>
           <p class={styles.note}>자동 갱신이 켜져 있으면 저장이 끝난 방송에 적용돼요.</p>
         </section>
-        <SummaryModelsSection source={props.downloads} />
+        <ModelsSection purpose="summary" title="요약 모델" source={props.downloads} />
+        <ModelsSection purpose="translation" title="번역 모델" source={props.downloads} />
         <section class={styles.section}>
           <SectionHead
             note="다운로드 엔진"

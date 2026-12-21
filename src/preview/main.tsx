@@ -14,6 +14,8 @@ import { createOrganizer, Organize } from "../organize/organizer";
 import { organizeFixture } from "../organize/fixture";
 import { PlaylistScreen } from "../playlists/playlist-screen";
 import { PlaylistsScreen } from "../playlists/playlists-screen";
+import { transcriptFixture } from "../player/transcripts/fixture";
+import { translationFixture } from "../player/translation/fixture";
 import { ytDlpFixture } from "../settings/fixture";
 import { FirstRun } from "../onboarding/first-run";
 import { ChannelScreen } from "../ui/channel-screen";
@@ -54,6 +56,13 @@ mount(() => {
   const organize = organizeFixture(
     variant === "records-long" ? "long" : variant === "records-empty" ? "empty" : "some",
   );
+  // Such as `?variant=channels&captions=both&translation=memory#play/5`.
+  const translation = translationFixture({
+    transcripts: transcriptFixture(),
+    state: search.get("translation"),
+    captions: search.get("captions"),
+    chat: search.get("chat"),
+  });
   // The preview has no log folder.
   const openLogs = () => Promise.resolve();
   if (fixture)
@@ -68,6 +77,7 @@ mount(() => {
           live={live}
           account={account}
           organize={organize}
+          translation={translation}
           openLogs={openLogs}
         />
         <ConfirmDialog />
@@ -88,6 +98,7 @@ mount(() => {
             live={live}
             account={account}
             organize={organize}
+            translation={translation}
             openLogs={openLogs}
           />
         </FirstRun>

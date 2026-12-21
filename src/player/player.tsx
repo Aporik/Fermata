@@ -1,11 +1,13 @@
 import type { SliderValueChangeReason } from "@ui-sdk/solid/slider";
 import { toast } from "@ui-sdk/solid/toast";
-import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onSettled, Show, useContext } from "solid-js";
 import { IconButton } from "../ui/components/button";
 import { Icon, type IconName } from "../ui/components/icon";
 import { Popover, PopoverRadio } from "../ui/components/popover";
-import type { CaptionCue } from "../desktop/bindings";
-import { captionTrack } from "./transcripts/captions";
+import type { CaptionMode } from "../desktop/bindings";
+import { captionTrack, type Captions } from "./transcripts/captions";
+import { TranslationStatus, troubleOf } from "./translation/status";
+import { isKorean, TranslationContext } from "./translation/translation";
 import { Slider } from "../ui/components/slider";
 import type { Tone } from "../ui/components/status";
 import { formatClock } from "../ui/format";
@@ -22,7 +24,6 @@ import styles from "./player.module.css";
 // The person's volume carries from one item to the next. In percent.
 const [volume, setVolume] = createSignal(100);
 const [muted, setMuted] = createSignal(false);
-const [captionMode, setCaptionMode] = createSignal<"off" | "original">("off");
 
 /** One bar played across files, such as a live item's broadcast. */
 export interface Program {
@@ -87,7 +88,7 @@ const END_SLACK = 0.05;
 export function Player(props: {
   media: Media | undefined;
   /** Watch supplies an empty track while no original captions are available. */
-  captions?: CaptionCue[];
+  captions?: Captions;
   /** Seconds where playback starts, as a saved position. */
   start?: number;
   /** Shows the picture at `start` and waits for Play. Read as the media loads. */
@@ -138,7 +139,37 @@ export function Player(props: {
   /** Playing in a window of its own, which the frame stands in for. */
   const [elsewhere, setElsewhere] = createSignal(false);
   const captions = createMemo(() => captionTrack(props.captions, elsewhere()));
-  const cue = createMemo(() => captionMode() === "original" && captions()?.(position()));
+  const translation = useContext(TranslationContext);
+  const lines = createMemo(
+    () => {
+      const mode = translation.captionMode();
+      return mode === "off" ? undefined : captions()?.(position(), mode);
+    },
+    {
+      equals: (a, b) =>
+        a?.original === b?.original && a?.korean === b?.korean && a?.room === b?.room,
+    },
+  );
+  /** The list that Korean is wanted for, while its captions show here. */
+  const translated = createMemo(() =>
+    isKorean(translation.captionMode()) && captions() ? props.captions?.revision : undefined,
+  );
+  const second = createMemo(() => Math.floor(position()));
+  createEffect(
+    () => {
+      const revision = translated();
+      return revision === undefined ? undefined : { revision, at: second() };
+    },
+    (wanted) => {
+      if (wanted) void translation.source().wantCaptions(wanted);
+    },
+  );
+  createEffect(
+    () => translated() !== undefined,
+    (wants) => {
+      if (wants) return () => void translation.source().wantCaptions(null);
+    },
+  );
   const [playing, setPlaying] = createSignal(false);
   /** In percent. */
   const [requestedSpeed, setSpeed] = createSignal(100);
@@ -475,12 +506,24 @@ export function Player(props: {
         </Show>
         {/* The play button does the same for the keyboard. */}
         <div class={styles.surface} onClick={togglePlaying} onDblClick={toggleFullscreen} />
-        <Show when={cue()}>
-          {(text) => (
-            <div class={styles.captions}>
-              <span>{text()}</span>
-            </div>
-          )}
+        <Show when={lines()?.original || lines()?.korean}>
+          <div
+            class={styles.captions}
+            data-both={translation.captionMode() === "both" ? "" : undefined}
+          >
+            <Show when={lines()?.original}>
+              {(text) => (
+                <p class={styles.original}>
+                  <span>{text()}</span>
+                </p>
+              )}
+            </Show>
+            <Show when={lines()?.korean || lines()?.room}>
+              <p lang="ko" class={styles.korean}>
+                <span>{lines()?.korean}</span>
+              </p>
+            </Show>
+          </div>
         </Show>
         <Show when={feedback()} keyed>
           {(shown) => (
@@ -662,8 +705,18 @@ export function Player(props: {
   );
 }
 
+const captionModes: { value: CaptionMode; label: string }[] = [
+  { value: "off", label: "끄기" },
+  { value: "original", label: "원문" },
+  { value: "korean", label: "한국어" },
+  { value: "both", label: "원문+한국어" },
+];
+
 function CaptionButton(props: { anchor?: Element }) {
+  const translation = useContext(TranslationContext);
   const [open, setOpen] = createSignal(false);
+  const mode = translation.captionMode;
+  const trouble = createMemo(() => (isKorean(mode()) ? troubleOf(translation.state()) : undefined));
   return (
     <Popover
       open={open()}
@@ -677,23 +730,23 @@ function CaptionButton(props: { anchor?: Element }) {
       trigger={(trigger) => (
         <IconButton
           {...trigger}
-          icon={captionMode() === "original" ? "captions" : "languages"}
+          icon={trouble()?.icon ?? (mode() === "off" ? "languages" : "captions")}
           label="자막"
+          hint={trouble()?.label}
           shape="player"
         />
       )}
     >
+      <TranslationStatus mode={mode()} />
       <PopoverRadio
         label="자막"
-        value={captionMode()}
-        options={[
-          { value: "off", label: "끄기" },
-          { value: "original", label: "원문" },
-        ]}
-        onChange={(mode) => {
-          setCaptionMode(mode);
-          setOpen(false);
-        }}
+        value={mode()}
+        options={captionModes}
+        onChange={(chosen) =>
+          void translation.chooseCaptions(chosen).then((done) => {
+            if (done) setOpen(false);
+          })
+        }
       />
     </Popover>
   );

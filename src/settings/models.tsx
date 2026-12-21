@@ -9,9 +9,10 @@ import {
   refresh,
   Show,
 } from "solid-js";
+import type { ModelPurpose } from "../desktop/bindings";
 import type { DownloadsSource } from "../downloads/source";
 import { ModelProgress } from "../downloads/transcripts";
-import { bytes } from "../import/format";
+import { bytes, modelSize } from "../import/format";
 import { Alert } from "../ui/components/alert";
 import { Button, IconButton } from "../ui/components/button";
 import { SectionHead } from "../ui/components/heading";
@@ -19,13 +20,18 @@ import { StatusChip } from "../ui/components/status";
 import { ApiDialog } from "./api-dialog";
 import styles from "./settings-screen.module.css";
 
-/** What writes this PC's summaries, a local model or one behind an API. */
-export function SummaryModelsSection(props: { source: DownloadsSource }) {
+/** What does one purpose's work for this PC, a local model or one behind an API. */
+export function ModelsSection(props: {
+  purpose: ModelPurpose;
+  /** What the section is called, such as `요약 모델`. */
+  title: string;
+  source: DownloadsSource;
+}) {
   let reading = false;
   const found = createMemo(async () => {
     reading = true;
     try {
-      return await props.source.summaryModels();
+      return await props.source.languageModels(props.purpose);
     } finally {
       reading = false;
     }
@@ -53,11 +59,11 @@ export function SummaryModelsSection(props: { source: DownloadsSource }) {
   }
   return (
     <section class={styles.section}>
-      <SectionHead>요약 모델</SectionHead>
-      <Errored fallback={<Alert tone="danger" title="요약 모델을 읽지 못했어요" />}>
+      <SectionHead>{props.title}</SectionHead>
+      <Errored fallback={<Alert tone="danger" title={`${props.title}을 읽지 못했어요`} />}>
         <Loading
           fallback={
-            <div class={styles.entries} role="status" aria-label="요약 모델 불러오는 중">
+            <div class={styles.entries} role="status" aria-label={`${props.title} 불러오는 중`}>
               <For each={Array.from({ length: 3 })}>{() => <div class={styles.place} />}</For>
             </div>
           }
@@ -74,7 +80,7 @@ export function SummaryModelsSection(props: { source: DownloadsSource }) {
                       </Show>
                     </span>
                     <span class={styles.meta}>
-                      {bytes(model().size)} · 메모리 {bytes(model().memory)}
+                      {modelSize(model().size)} · 메모리 {bytes(model().memory)}
                     </span>
                     <Show when={model().id === found().selected && found().download}>
                       {(download) => (
@@ -88,7 +94,10 @@ export function SummaryModelsSection(props: { source: DownloadsSource }) {
                   <ChooseButton
                     name={model().name}
                     chosen={model().id === found().selected}
-                    choose={() => void choose(() => props.source.chooseSummaryModel(model().id))}
+                    disabled={!model().usable}
+                    choose={() =>
+                      void choose(() => props.source.chooseLanguageModel(props.purpose, model().id))
+                    }
                   />
                 </li>
               )}
@@ -117,7 +126,7 @@ export function SummaryModelsSection(props: { source: DownloadsSource }) {
                 chosen={found().api?.selected ?? false}
                 choose={() =>
                   found().api?.model
-                    ? void choose(() => props.source.chooseSummaryApi())
+                    ? void choose(() => props.source.chooseLanguageApi(props.purpose))
                     : setConnecting(true)
                 }
               />
@@ -125,6 +134,7 @@ export function SummaryModelsSection(props: { source: DownloadsSource }) {
           </ul>
           <Show when={connecting()}>
             <ApiDialog
+              purpose={props.purpose}
               source={props.source}
               saved={found().api}
               onClose={() => setConnecting(false)}
@@ -140,7 +150,12 @@ export function SummaryModelsSection(props: { source: DownloadsSource }) {
   );
 }
 
-function ChooseButton(props: { name: string; chosen: boolean; choose: () => void }) {
+function ChooseButton(props: {
+  name: string;
+  chosen: boolean;
+  disabled?: boolean;
+  choose: () => void;
+}) {
   return (
     <Button
       size="sm"
@@ -148,6 +163,7 @@ function ChooseButton(props: { name: string; chosen: boolean; choose: () => void
       icon={props.chosen ? "check" : undefined}
       aria-label={props.name + " 선택"}
       aria-pressed={props.chosen ? "true" : "false"}
+      disabled={props.disabled && !props.chosen}
       onClick={() => !props.chosen && props.choose()}
     >
       {props.chosen ? "선택됨" : "선택"}

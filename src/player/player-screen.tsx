@@ -660,7 +660,7 @@ export function PlayerScreen(props: {
                   >
                     <Player
                       media={media()}
-                      captions={airing() ? [] : transcript.captions()}
+                      captions={airing() ? { cues: [] } : transcript.captions()}
                       paused={!alone() && back()?.paused}
                       start={
                         alone()?.start ??

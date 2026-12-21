@@ -179,10 +179,17 @@ export const commands = {
 	/**  Milliseconds on the broadcast clock. */
 	at: number,
 } | null) => __TAURI_INVOKE<void>("want_chat", { wanted }),
-	/**  Downloads the chosen model if it is missing, for a Korean mode that is on at launch. */
-	prepareTranslation: () => __TAURI_INVOKE<void>("prepare_translation"),
+	/**
+	 *  Downloads the chosen model if it is missing, for a Korean mode that is on at launch or that the
+	 *  person just chose. Returns whether there is one to translate with now.
+	 */
+	prepareTranslation: () => __TAURI_INVOKE<boolean>("prepare_translation"),
 	/**  Tries again now after a stop. */
 	retryTranslation: () => __TAURI_INVOKE<null>("retry_translation"),
+	/**  In which language captions and chat show, for every video of this Archive. */
+	watchModes: () => __TAURI_INVOKE<WatchModes>("watch_modes"),
+	setCaptionMode: (mode: CaptionMode) => __TAURI_INVOKE<null>("set_caption_mode", { mode }),
+	setChatMode: (mode: ChatMode) => __TAURI_INVOKE<null>("set_chat_mode", { mode }),
 	/**  Whether the item has a transcript from a successful run, for `다시 생성`. */
 	transcriptGenerated: (item: ItemId) => __TAURI_INVOKE<boolean>("transcript_generated", { item }),
 	/**  `스크립트 생성` or `다시 생성` for the item's representative. */
@@ -594,6 +601,10 @@ export type CaptionCue = {
 	text: string,
 };
 
+export type CaptionMode = "off" | "original" | "korean" | 
+/**  The original above the Korean. */
+"both";
+
 export type CaptionSentence = {
 	/**  The cues `from` up to but not including `to`. */
 	from: number,
@@ -767,6 +778,10 @@ export type ChatMessage = {
 	runs: ChatRun[],
 	kind: ChatKind,
 };
+
+export type ChatMode = "original" | "korean" | 
+/**  The original above the Korean. */
+"both";
 
 /**  An item's chat, and how a version's time falls on the chat's broadcast clock. */
 export type ChatOpened = {
@@ -2357,6 +2372,11 @@ export type WantedChat = {
 	to: number,
 	/**  Milliseconds on the broadcast clock. */
 	at: number,
+};
+
+export type WatchModes = {
+	captions: CaptionMode,
+	chat: ChatMode,
 };
 
 /**  A channel the account can act as. Its name is shown only in the account screen. */

@@ -1,9 +1,10 @@
 import { toast } from "@ui-sdk/solid/toast";
 import { createEffect, createMemo, createSignal, useContext } from "solid-js";
 import { Transcripts as Jobs } from "../../downloads/transcripts";
-import type { CaptionCue, ItemId, TranscriptJob, VersionId } from "../../desktop/bindings";
-import { createCaptions } from "./captions";
+import type { ItemId, TranscriptJob, VersionId } from "../../desktop/bindings";
+import { createCaptions, type Captions } from "./captions";
 import type { Clock } from "../setlists/source";
+import { isKorean, TranslationContext } from "../translation/translation";
 import {
   CHANGED,
   type Edit,
@@ -27,7 +28,7 @@ export interface Transcript {
   apply: (edit: Edit) => Promise<boolean>;
   /** Shows another source: saved as the person's choice, or online only for this page. */
   choose: (key: string) => void;
-  captions: () => CaptionCue[];
+  captions: () => Captions;
   job: () => TranscriptJob | undefined;
   poll: () => Promise<void>;
 }
@@ -160,14 +161,21 @@ export function createTranscript(options: {
     },
   );
 
+  const translation = useContext(TranslationContext);
+  const korean = createMemo(() => isKorean(translation.captionMode()));
   const captions = createCaptions(
     () => ({
       item: options.item(),
       clock: options.clock(),
       alone: options.alone(),
       changes: changes(),
+      korean: korean(),
     }),
-    options.source,
+    {
+      captions: (item, clock, alone) => options.source.captions(item, clock, alone),
+      translated: (item, clock, alone) => translation.source().captions(item, clock, alone),
+      listen: (listener) => translation.listen(listener),
+    },
   );
 
   const online = () => options.clock().on === "remote";

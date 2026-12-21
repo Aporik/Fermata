@@ -216,10 +216,11 @@ impl Translator {
         self.wake.notify_all();
     }
 
-    /// Downloads the chosen model, or goes on with it.
-    fn prepare(&self) {
+    /// Downloads the chosen model, or goes on with it. Returns whether something can answer now.
+    fn prepare(&self) -> bool {
         self.choice.request();
         lock(&self.desk).asked = true;
+        self.choice.ready()
     }
 
     /// Tries again now after a stop.

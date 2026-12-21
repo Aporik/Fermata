@@ -48,9 +48,11 @@ export function IconButton(
       shape?: "circle" | "tall" | "tool" | "player";
       /** Marks that what the button controls is switched on, such as a filter. */
       active?: boolean;
+      /** What the tooltip says in place of the label, such as why it does not work now. */
+      hint?: string;
     },
 ) {
-  const rest = omit(props, "variant", "size", "icon", "shape", "active", "disabled");
+  const rest = omit(props, "variant", "size", "icon", "shape", "active", "disabled", "hint");
   const button = (trigger: JSX.IntrinsicElements["button"]) => (
     <button
       {...trigger}
@@ -71,7 +73,10 @@ export function IconButton(
     </button>
   );
   return (
-    <Show when={props.disabled} fallback={<Tooltip {...rest} render={button} />}>
+    <Show
+      when={props.disabled}
+      fallback={<Tooltip {...rest} label={props.hint ?? props.label} render={button} />}
+    >
       <Tooltip
         label={props.label}
         keys={props.keys}
