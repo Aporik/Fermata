@@ -40,7 +40,15 @@ pub struct Passage {
     pub rows: Vec<Row>,
 }
 
+/// A segment with fewer letters and digits is thin. A model invents what it means.
+const MIN_LETTERS: usize = 40;
+
 impl Passage {
+    fn thin(&self) -> bool {
+        let letters = |row: &Row| row.text.chars().filter(|c| c.is_alphanumeric()).count();
+        self.rows.iter().map(letters).sum::<usize>() < MIN_LETTERS
+    }
+
     pub fn bounds(&self) -> Option<(f64, f64)> {
         bounds(&self.rows)
     }
@@ -418,7 +426,8 @@ fn follows(
 
 /// Joins neighbouring rows into passages where nothing can fall between them: each row
 /// [`follows`] the one before, and the passage's version alone plays all of it. A change of
-/// version starts a passage, and a row in skipped singing is left out.
+/// version starts a passage, and a row in skipped singing is left out. So is a thin segment
+/// where another says enough, so an item that says little can still have a summary.
 fn split(item: &Item, sound: &Sound, read: Read, songs: &[Range<f64>]) -> (Vec<Passage>, Vec<Row>) {
     let mut outside = Vec::new();
     let singing = |start: f64, end: f64| songs.iter().any(|r| r.start < end && start < r.end);
@@ -470,9 +479,13 @@ fn split(item: &Item, sound: &Sound, read: Read, songs: &[Range<f64>]) -> (Vec<P
         last = Some(shown);
     }
     passages.sort_by(|a, b| a.1.0.total_cmp(&b.1.0));
-    let windows = passages
+    let mut windows: Vec<_> = passages
         .into_iter()
         .flat_map(|(p, _)| super::segment::windows(p))
         .collect();
+    if windows.iter().any(|window| !window.thin()) {
+        let thin = windows.extract_if(.., |window| window.thin());
+        outside.extend(thin.flat_map(|window| window.rows));
+    }
     (windows, outside)
 }

@@ -1,8 +1,9 @@
 //! Two passes against one Archive snapshot. Pass 1 writes a heading and a cited Korean
-//! paragraph for each talk segment, and pass 2 the overview and topics from those alone. A
+//! paragraph for each talk segment, and pass 2 the overview and topics from the paragraphs. A
 //! runtime fallback calls [`generate`] again with the same snapshot. Only the successful
 //! attempt gets a device and a creation time.
 
+mod broadcast;
 mod overview;
 mod prompt;
 mod talk;
@@ -16,11 +17,12 @@ use serde_json::Value;
 
 use crate::archive::summary::{self, Content, Snapshot};
 use crate::language::{Error, Model, Request};
+use broadcast::Context;
 
 /// Start the language runtime with this context for both passes.
 pub const CONTEXT_TOKENS: u32 = 8192;
-/// Both prompts and both schemas.
-pub const PROMPT_VERSION: u32 = 3;
+/// Every prompt and schema, and the rules that repair a valid reply.
+pub const PROMPT_VERSION: u32 = 4;
 pub const DECODING: summary::Decoding = summary::Decoding {
     temperature: 0.0,
     top_k: 1,
@@ -31,6 +33,7 @@ pub const DECODING: summary::Decoding = summary::Decoding {
     overview_tokens: 1000,
 };
 
+pub use broadcast::Broadcast;
 pub use talk::MAX_SENTENCES;
 
 type Result<T> = std::result::Result<T, Error>;
@@ -53,17 +56,18 @@ pub struct Rejections {
     pub excess: usize,
     /// A reply or proposal without the requested fields and types.
     pub shape: usize,
-    /// A blank heading, sentence, overview sentence or topic label.
+    /// A blank keyword, sentence, overview sentence or topic label.
     pub blank: usize,
-    /// Such text without a Korean letter, as when the model copies the Japanese.
+    /// Such text with kana, or a sentence without a Korean letter, as when the model copies the
+    /// Japanese.
     pub korean: usize,
     /// `first` after `last`.
     pub reversed: usize,
-    /// A row number outside the segment.
+    /// A line number outside the segment.
     pub bounds: usize,
     /// A range of more than 60 seconds.
     pub overlong: usize,
-    /// A topic linking no segment, a repeated or foreign one, or repeating a label.
+    /// A topic linking no segment or a foreign one.
     pub topic: usize,
 }
 
@@ -103,7 +107,7 @@ enum Reason {
     Korean,
     Reversed,
     Bounds,
-    /// More than 60 seconds from row `first`, where the range through row `through` fits.
+    /// More than 60 seconds from line `first`, where the range through line `through` fits.
     Overlong {
         first: usize,
         through: usize,
@@ -138,6 +142,8 @@ pub enum Progress {
         duplicates: usize,
         /// Kept sentences sharing a row and most wording with an earlier one.
         near_duplicates: usize,
+        /// Sentences dropped for saying nothing about the broadcast.
+        filler: usize,
     },
     /// Pass 2 starts.
     Overview,
@@ -146,22 +152,25 @@ pub enum Progress {
 }
 
 /// Run both passes on the passages returned by [`crate::archive::Archive::summary_snapshot`].
+/// `broadcast` changes only the prompts, not what makes a summary stale.
 pub fn generate(
     snapshot: &Snapshot,
+    broadcast: Broadcast<'_>,
     model: &mut impl Model,
     mut progress: impl FnMut(Progress),
 ) -> Result<Complete> {
-    let passages = talk::plan(model, &snapshot.passages)?;
-    if passages.is_empty() {
+    if snapshot.passages.is_empty() {
         return Err(Error::InvalidInput);
     }
+    let context = Context::new(model, snapshot, broadcast)?;
+    let passages = talk::plan(model, &context, &snapshot.passages)?;
     progress(Progress::Planned(passages.len()));
     let mut segments = Vec::with_capacity(passages.len());
     for (i, passage) in passages.iter().enumerate() {
-        segments.push(talk::write(model, passage, i + 1, &mut progress)?);
+        segments.push(talk::write(model, &context, passage, i + 1, &mut progress)?);
     }
     progress(Progress::Overview);
-    let (overview, topics) = overview::write(model, &segments, &mut progress)?;
+    let (overview, topics) = overview::write(model, &context, &segments, &mut progress)?;
     Ok(Complete {
         snapshot: Snapshot {
             passages,
@@ -221,7 +230,7 @@ impl From<Rejections> for Rejected {
 /// One rejected part of a pass 1 reply, which the retry names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Note {
-    Heading(Reason),
+    Keywords(Reason),
     /// The one-based sentence.
     Sentence(usize, Reason),
 }
@@ -271,14 +280,117 @@ fn named<T: for<'de> Deserialize<'de>>(value: &Value) -> Option<T> {
     value.as_object().and_then(|_| T::deserialize(value).ok())
 }
 
-/// Nonblank text with a Korean letter, without surrounding space.
-fn text(value: &str) -> std::result::Result<String, Reason> {
+/// Nonblank text without kana or surrounding space. A name can be all Latin.
+fn label(value: &str) -> std::result::Result<String, Reason> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
         Err(Reason::Blank)
-    } else if !trimmed.chars().any(|c| ('가'..='힣').contains(&c)) {
+    } else if trimmed.chars().any(|c| ('ぁ'..='ヿ').contains(&c)) {
         Err(Reason::Korean)
     } else {
         Ok(trimmed.to_owned())
     }
+}
+
+/// [`label`] with a Korean letter, and without the host as its subject, which goes unsaid.
+fn sentence(value: &str) -> std::result::Result<String, Reason> {
+    let text = label(value)?;
+    let host = ["진행자는 ", "진행자가 "];
+    let text =
+        (host.iter().find_map(|host| text.strip_prefix(host))).map_or(&*text, str::trim_start);
+    if text.chars().any(|c| ('가'..='힣').contains(&c)) {
+        Ok(text.to_owned())
+    } else {
+        Err(Reason::Korean)
+    }
+}
+
+/// Whether text holds a word of the label in any case, ignoring single letters beside longer
+/// words.
+fn mentions(text: &str, label: &str) -> bool {
+    let (text, label) = (text.to_lowercase(), label.to_lowercase());
+    let words: Vec<_> = (label.split(|c: char| !c.is_alphanumeric()))
+        .filter(|word| !word.is_empty())
+        .collect();
+    let long = |word: &str| word.chars().nth(1).is_some();
+    let any = !words.iter().any(|word| long(word));
+    (words.iter()).any(|word| (any || long(word)) && text.contains(word))
+}
+
+/// Letters and digits in lowercase, without spaces or punctuation.
+fn letters(text: &str) -> Vec<char> {
+    (text.chars())
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Drops items from the last that `unwanted` names while more than `least` remain. Returns how
+/// many went.
+fn discard<T>(items: &mut Vec<T>, least: usize, unwanted: impl Fn(&T) -> bool) -> usize {
+    let before = items.len();
+    for i in (0..before).rev() {
+        if items.len() > least && unwanted(&items[i]) {
+            items.remove(i);
+        }
+    }
+    before - items.len()
+}
+
+/// Whether a keyword or topic fits any broadcast.
+fn vague(label: &str) -> bool {
+    const VAGUE: [&str; 12] = [
+        "방송",
+        "라이브",
+        "노래",
+        "시청자",
+        "반응",
+        "감사",
+        "인사",
+        "진행",
+        "시작",
+        "종료",
+        "마무리",
+        "이야기",
+    ];
+    label.split_whitespace().all(|word| VAGUE.contains(&word))
+}
+
+/// Whether a sentence breaks off or changes register, or is short and only says that someone
+/// spoke, greeted or thanked.
+fn idle(sentence: &str) -> bool {
+    /// Verbs that end such a sentence after these words.
+    const IDLE: [(&[&str], &[&str]); 5] = [
+        (
+            &["전했습니다", "표했습니다", "표현했습니다", "나타냈습니다"],
+            &["인사를", "감사를", "감사함을", "고마움을", "마음을"],
+        ),
+        (
+            &[
+                "이야기했습니다",
+                "언급했습니다",
+                "말했습니다",
+                "설명했습니다",
+            ],
+            &["에 대해", "에 대해서"],
+        ),
+        (&["나누었습니다", "나눴습니다"], &["이야기를", "대화를"]),
+        (&["보였습니다"], &["반응을", "모습을"]),
+        (
+            &["있었습니다", "나왔습니다", "오갔습니다", "이어졌습니다"],
+            &["언급이", "이야기가", "질문이", "대화가", "반응이", "내용이"],
+        ),
+    ];
+    const SHORT: usize = 35;
+    let sentence = sentence.trim_end_matches(['.', ' ']);
+    if !sentence.ends_with("니다") {
+        return true;
+    }
+    if letters(sentence).len() > SHORT {
+        return false;
+    }
+    let (before, verb) = sentence.rsplit_once(' ').unwrap_or(("", sentence));
+    let spoke = (IDLE.iter())
+        .any(|(verbs, words)| verbs.contains(&verb) && words.iter().any(|w| before.ends_with(w)));
+    spoke || verb == "인사했습니다"
 }

@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use crate::music::setlists;
 use fermata_core::archive::{
-    ItemId,
+    Archive, ItemId,
     summary::{self, Audio, Save, Summary},
 };
 use fermata_core::diagnostics::{
@@ -19,7 +19,7 @@ use fermata_core::import::{Cancel, StreamKind};
 use fermata_core::index::{SummaryRequest, Workspace};
 use fermata_core::music::On;
 use fermata_core::music::detection::rest;
-use fermata_core::summaries::{self, Progress, Rejections};
+use fermata_core::summaries::{self, Broadcast, Progress, Rejections};
 use serde::Serialize;
 use specta::Type;
 
@@ -139,6 +139,17 @@ pub(super) fn audio(library: &Library, item: ItemId, cancel: &Cancel) -> Vec<Aud
         .collect()
 }
 
+/// The item's title and its channel's name as they stand now.
+pub(super) fn names(archive: &Archive, item: ItemId) -> Option<(String, String)> {
+    let catalog = archive.catalog();
+    let entry = catalog.items.get(&item)?;
+    let channel = catalog.channels.get(&entry.owner);
+    Some((
+        entry.record.title.clone(),
+        channel.map_or_else(String::new, |channel| channel.record.name.clone()),
+    ))
+}
+
 /// Open after taking the input snapshot. The lease lasts through both attempts.
 pub(crate) fn open(model: &SummaryModel, cancel: &Cancel) -> Result<(Opened, Runtime), Failure> {
     let opened = model
@@ -189,6 +200,7 @@ impl Run {
                 rejections: Rejections::default(),
                 duplicates: 0,
                 near_duplicates: 0,
+                filler: 0,
                 outcome: Outcome::Cancelled,
             },
         })
@@ -219,15 +231,21 @@ impl Run {
         let sound = audio(library, item, &self.cancel);
         let played =
             setlists::played(library, item, On::Item, None).map_err(|_| Failure::Storage)?;
-        let snapshot = {
+        let (snapshot, title, channel) = {
             let archive = lock(&library.archive);
+            let (title, channel) = names(&archive, item).ok_or(Failure::MissingMedia)?;
             let tracks = played
                 .talk_tracks(&archive, &lock(&library.workspace), &library.songs)
                 .map_err(|_| Failure::Storage)?;
-            archive
+            let snapshot = archive
                 .summary_snapshot(item, &sound, &tracks)
                 .map_err(|_| Failure::Storage)?
-                .ok_or(Failure::MissingMedia)?
+                .ok_or(Failure::MissingMedia)?;
+            (snapshot, title, channel)
+        };
+        let broadcast = Broadcast {
+            title: &title,
+            channel: &channel,
         };
         self.event.input = Some(snapshot.input);
         let (opened, runtime) = open(&self.cancel)?;
@@ -237,7 +255,14 @@ impl Run {
             sha256: opened.sha256,
         };
         self.event.model_version = Some(model.version);
-        let done = self.infer(library, &runtime, &opened.gguf, &snapshot, writing)?;
+        let done = self.infer(
+            library,
+            &runtime,
+            &opened.gguf,
+            &snapshot,
+            broadcast,
+            writing,
+        )?;
         let complete = done.value;
         let record = Summary::new(
             &complete.snapshot,
@@ -260,6 +285,7 @@ impl Run {
         runtime: &Runtime,
         gguf: &std::path::Path,
         snapshot: &summary::Snapshot,
+        broadcast: Broadcast<'_>,
         writing: impl Fn() -> bool,
     ) -> Result<super::Done<summaries::Complete>, Failure> {
         let event = &mut self.event;
@@ -281,10 +307,11 @@ impl Run {
                     event.rejections = Rejections::default();
                     event.duplicates = 0;
                     event.near_duplicates = 0;
+                    event.filler = 0;
                     let mut total = 0;
                     stage(SummaryStage::Preparing);
                     let mut request = Instant::now();
-                    summaries::generate(snapshot, session, |progress| {
+                    summaries::generate(snapshot, broadcast, session, |progress| {
                         match progress {
                             Progress::Planned(segments) => {
                                 total = segments as u32;
@@ -300,11 +327,13 @@ impl Run {
                                 sentences,
                                 duplicates,
                                 near_duplicates,
+                                filler,
                             } => {
                                 event.segments += 1;
                                 event.accepted += sentences;
                                 event.duplicates += duplicates;
                                 event.near_duplicates += near_duplicates;
+                                event.filler += filler;
                                 stage(SummaryStage::Segments {
                                     done: event.segments as u32,
                                     total,

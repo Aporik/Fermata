@@ -59,7 +59,7 @@ Deno.serve(
       const sentence = { first: 1, last: scenario === "invalid" ? 99 : 1, text: "private-문장" };
       const reply = overview
         ? { overview: ["private-가", "private-나"], topics: [{ label: "private-주제", segments: [1] }] }
-        : { heading: "private-제목", sentences: [sentence] };
+        : { sentences: [sentence], keywords: ["private-제목"] };
       return Response.json({
         stop: true,
         stop_type: "eos",

@@ -775,6 +775,8 @@ pub struct Summary {
     pub rejections: crate::summaries::Rejections,
     pub duplicates: usize,
     pub near_duplicates: usize,
+    /// Sentences dropped for saying nothing.
+    pub filler: usize,
     #[serde(flatten)]
     pub outcome: DetectionOutcome,
 }
