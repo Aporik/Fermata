@@ -179,6 +179,7 @@ Waits for P62's catalog and P68's connection. Owns `src-tauri/src/language/`, `c
 
 - `subscribeTranslation` reports the state and Korean as it arrives. The last subscriber gets it all.
 - In a Korean mode, call `translatedCaptions` in place of `originalCaptions`, and `translatedChat` beside each read of chat lines. A read and an event can cross, so merge both into one map by revision and sentence, or by index, line and message ID.
+- Chat that is still recorded has no index. Its lines are byte places in the file, so read it with `translatedLiveChat` and name them in `wantChat` as `live`. Its events carry a null index.
 - Call `wantCaptions` and `wantChat` after every seek, scroll, mode or file change, and about every second while playing. Each call replaces the last. Send null when that mode is off, the tab is hidden or Watch closes, and drop the map then.
 - At launch call `prepareTranslation` only while a Korean mode is on. `다시 시도` calls `retryTranslation`.
 - Settings calls `languageModels`, `chooseLanguageModel`, `chooseLanguageApi` and `connectLanguageApi` with `translation`, as `요약 모델` does with `summary`. Disable a model whose `usable` is false.
