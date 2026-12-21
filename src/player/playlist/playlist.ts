@@ -1,6 +1,7 @@
 import { createSignal } from "solid-js";
-import type { ItemId } from "../../desktop/bindings";
+import type { CollectionId, ItemId } from "../../desktop/bindings";
 import { without, type Range } from "../timeline/timeline";
+import { autoplay } from "./autoplay";
 
 /** What plays of each item: all of it, its songs, or the talk analysis heard between them. */
 export type Filter = "all" | "songs" | "talk";
@@ -24,19 +25,30 @@ function samePlay(a: Play | null | undefined, b: Play) {
 export interface Entry {
   /** `null` where it cannot play, which the list dims and playback skips. */
   play: Play | null;
+  /** `null` where the Archive holds no such item. */
+  item: ItemId | null;
   title: string;
   channel: string | null;
   image?: string;
 }
 
-/** The ordered list Watch was opened from, as it stood then. */
+/** The ordered list Watch was opened from, as it stood then, or the one `video` opened directly. */
 export interface Context {
-  kind: "playlist" | "channel" | "search";
+  kind: "playlist" | "channel" | "search" | "video";
   name: string;
   entries: Entry[];
+  /**
+   * The person's own list that `entries` came from. What they take out or put back there follows
+   * here, and so does its order when it opened in the order the list keeps, as `manual`.
+   */
+  own?: { id: CollectionId; manual: boolean };
 }
 
 export interface Playlist extends Context {
+  /** The page the list was opened from. */
+  href?: string;
+  /** Entry indices in the list's own order. */
+  base: number[];
   /** Entry indices in play order. */
   order: number[];
   /** Where in `order` the playing occurrence is. */
@@ -59,9 +71,11 @@ export interface Playlist extends Context {
 /** Starts a context at the entry `index`, unless that entry cannot play. */
 export function begin(context: Context, index: number, turn: number): Playlist | undefined {
   if (!context.entries[index]?.play) return undefined;
+  const base = context.entries.map((_, place) => place);
   return {
     ...context,
-    order: context.entries.map((_, place) => place),
+    base,
+    order: base,
     at: index,
     repeat: "off",
     shuffled: false,
@@ -72,6 +86,11 @@ export function begin(context: Context, index: number, turn: number): Playlist |
     restart: false,
     picked: true,
   };
+}
+
+/** Whether Watch shows the list and goes through it. */
+export function listed(state: Playlist): boolean {
+  return state.kind === "playlist" || (state.kind !== "video" && autoplay());
 }
 
 /** The occurrence at `at`, with where it plays. */
@@ -154,16 +173,21 @@ export function ended(state: Playlist, turn: number): Playlist {
 
 /**
  * The play `turn` could not start, as `failed` for the rest of the context or `empty` for the
- * filter. Moves on, even on repeat, and stays when nothing else can play.
+ * filter. Moves on, even on repeat, and stays when nothing else can play or `alone`.
  */
-export function skipped(state: Playlist, turn: number, why: "failed" | "empty"): Playlist {
+export function skipped(
+  state: Playlist,
+  turn: number,
+  why: "failed" | "empty",
+  alone = false,
+): Playlist {
   const index = state.order[state.at];
   if (turn !== state.turn || index === undefined) return state;
   const marked =
     why === "failed"
       ? { ...state, failed: [...state.failed.filter((one) => one !== index), index] }
       : { ...state, empty: [...state.empty.filter((one) => one !== index), index] };
-  const at = following(marked, marked.repeat !== "off");
+  const at = alone ? undefined : following(marked, marked.repeat !== "off");
   return at === undefined ? marked : playAt(marked, at);
 }
 
@@ -182,8 +206,7 @@ export function cycled(state: Playlist): Playlist {
 export function shuffled(state: Playlist, random = Math.random): Playlist {
   const playing = state.order[state.at];
   if (state.shuffled) {
-    const order = state.entries.map((_, index) => index);
-    return { ...state, order, at: order.indexOf(playing), shuffled: false };
+    return { ...state, order: state.base, at: state.base.indexOf(playing), shuffled: false };
   }
   const rest = state.order.filter((index) => index !== playing);
   for (let last = rest.length - 1; last > 0; last--) {
@@ -191,6 +214,32 @@ export function shuffled(state: Playlist, random = Math.random): Playlist {
     [rest[last], rest[other]] = [rest[other], rest[last]];
   }
   return { ...state, order: [playing, ...rest], at: 0, shuffled: true };
+}
+
+/**
+ * Follows the person's own list, which now holds `items`. An item it did not hold when Watch
+ * opened waits for the next time. The playing occurrence stays even once it was taken out.
+ */
+export function arranged(state: Playlist, items: readonly ItemId[]): Playlist {
+  const playing = state.order[state.at];
+  const places = new Map(items.map((item, place) => [item, place]));
+  const placeOf = (index: number) => places.get(state.entries[index]?.item ?? "");
+  const base = state.entries.flatMap((_, index) => (placeOf(index) === undefined ? [] : [index]));
+  if (state.own?.manual) base.sort((a, b) => (placeOf(a) ?? 0) - (placeOf(b) ?? 0));
+  if (!base.includes(playing)) {
+    const before = state.base.slice(0, state.base.indexOf(playing));
+    const neighbor = before.findLast((index) => base.includes(index));
+    base.splice(neighbor === undefined ? 0 : base.indexOf(neighbor) + 1, 0, playing);
+  }
+  const order = state.shuffled
+    ? [...new Set([...state.order.filter((index) => base.includes(index)), ...base])]
+    : base;
+  if (same(base, state.base) && same(order, state.order)) return state;
+  return { ...state, base, order, at: order.indexOf(playing) };
+}
+
+function same(a: number[], b: number[]) {
+  return a.length === b.length && a.every((index, place) => index === b[place]);
 }
 
 /** Talk shorter than this between songs is not worth a seek. */
@@ -261,7 +310,7 @@ const [shown, setShown] = createSignal<Playlist>();
 /** Turns only grow, so a new context never repeats a turn a closed one used. */
 let lastTurn = 0;
 /** The list a click is opening Watch from, until the route changes. */
-let asked: { context: () => Context; index: number; shuffle?: boolean } | undefined;
+let asked: { context: () => Context; index: number; href: string; shuffle?: boolean } | undefined;
 
 export const playlist = shown;
 
@@ -285,7 +334,7 @@ function update(next: Playlist) {
 
 /** Opens Watch on the entry `index` of a list, which a click on its link is about to do. */
 export function follow(context: () => Context, index: number) {
-  asked = { context, index };
+  asked = { context, index, href: location.hash };
 }
 
 /** Opens Watch on the first entry of a list that can play, or on any one of them to shuffle. */
@@ -293,13 +342,14 @@ export function playList(list: Context, shuffle: boolean) {
   const playable = list.entries.flatMap(({ play }, index) => (play ? [{ play, index }] : []));
   const first = playable[shuffle ? Math.floor(Math.random() * playable.length) : 0];
   if (!first) return;
-  asked = { context: () => list, index: first.index, shuffle };
+  asked = { context: () => list, index: first.index, href: location.hash, shuffle };
   location.hash = playHref(first.play);
 }
 
 /**
  * The route moved to Watch playing `play`, or elsewhere with `undefined`. A list's click starts
- * its context. Watch playing the occurrence the context plays keeps it. Anything else drops it.
+ * its context. Watch playing the occurrence the context plays keeps it. Another video starts one
+ * of its own.
  */
 export function arrive(play: Play | undefined) {
   const opening = asked;
@@ -308,11 +358,20 @@ export function arrive(play: Play | undefined) {
     const context = opening.context();
     if (samePlay(context.entries[opening.index]?.play, play)) {
       const begun = begin(context, opening.index, lastTurn + 1);
-      return commit(begun && opening.shuffle ? shuffled(begun) : begun);
+      const found = begun && { ...begun, href: opening.href || undefined };
+      return commit(found && opening.shuffle ? shuffled(found) : found);
     }
   }
   if (play && current && samePlay(playingEntry(current)?.play, play)) return;
-  commit(undefined);
+  commit(play && begin(videoContext(play), 0, lastTurn + 1));
+}
+
+function videoContext(play: Play): Context {
+  return {
+    kind: "video",
+    name: "",
+    entries: [{ play, item: play.item, title: "", channel: null }],
+  };
 }
 
 export function switchTo(at: number) {
@@ -321,14 +380,27 @@ export function switchTo(at: number) {
 
 /** The play `turn` reached its end. A play that is no longer under way changes nothing. */
 export function finish(turn: number) {
-  if (current?.turn === turn) update(ended(current, turn));
+  if (current?.turn === turn && listed(current)) update(ended(current, turn));
 }
 
 /** Skips the play `turn`. Returns whether another occurrence plays now. */
 export function skip(turn: number, why: "failed" | "empty"): boolean {
   if (current?.turn !== turn) return false;
-  update(skipped(current, turn, why));
+  update(skipped(current, turn, why, !listed(current)));
   return current.turn !== turn;
+}
+
+/** The play `turn` has something new to play, so what stopped it no longer counts. */
+export function recheck(turn: number) {
+  if (current?.turn !== turn || !stuck(current)) return;
+  const index = current.order[current.at];
+  const others = (marked: number[]) => marked.filter((one) => one !== index);
+  commit({ ...current, failed: others(current.failed), empty: others(current.empty) });
+}
+
+/** The person's own list that plays now holds `items`. */
+export function arrange(items: readonly ItemId[]) {
+  if (current?.own) commit(arranged(current, items));
 }
 
 export function setFilter(filter: Filter) {

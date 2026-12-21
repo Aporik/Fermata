@@ -1,5 +1,6 @@
 import type {
   ChannelItemView,
+  CollectionId,
   ItemId,
   LibraryItem,
   PlaylistDetail,
@@ -22,7 +23,13 @@ export function libraryHref(item: LibraryItem): string {
 }
 
 function libraryEntry(item: LibraryItem, image: string | undefined): Entry {
-  return { play: libraryPlay(item), title: item.title, channel: item.channelName, image };
+  return {
+    play: libraryPlay(item),
+    item: item.id,
+    title: item.title,
+    channel: item.channelName,
+    image,
+  };
 }
 
 type Image<T> = (item: T) => string | undefined;
@@ -33,9 +40,12 @@ export function searchContext(query: string, items: LibraryItem[], image: Image<
   return { kind: "search", name: query || "검색", entries } satisfies Context;
 }
 
-/** One of the person's own lists, in the order shown. An item the Archive no longer holds cannot play. */
+/**
+ * One of the person's own lists, in the order shown, which is the list's own when `manual`. An item
+ * the Archive no longer holds cannot play.
+ */
 export function collectionContext(
-  collection: { name: string; items: ItemId[] },
+  collection: { id: CollectionId; name: string; items: ItemId[]; manual: boolean },
   known: Map<ItemId, LibraryItem>,
   image: Image<LibraryItem>,
 ) {
@@ -43,15 +53,17 @@ export function collectionContext(
     const item = known.get(id);
     return item
       ? libraryEntry(item, image(item))
-      : { play: null, title: "아카이브에 없는 항목", channel: null };
+      : { play: null, item: id, title: "아카이브에 없는 항목", channel: null };
   });
-  return { kind: "playlist", name: collection.name, entries } satisfies Context;
+  const { id, name, manual } = collection;
+  return { kind: "playlist", name, entries, own: { id, manual } } satisfies Context;
 }
 
 /** A followed playlist's current entries in order, repeats included and removed ones left out. */
 export function playlistContext(detail: PlaylistDetail, image: Image<LibraryItem>) {
   const entries = detail.entries.map((entry): Entry => ({
     play: playlistPlay(entry),
+    item: entry.item?.id ?? null,
     title: entryTitle(entry),
     channel: uploaderOf(entry),
     image: entry.item ? image(entry.item) : undefined,
@@ -68,6 +80,7 @@ export function channelContext(
 ) {
   const entries = items.map((item): Entry => ({
     play: channelPlay(item, capturing(item.id)),
+    item: item.id,
     title: item.title,
     // The list names the channel once.
     channel: null,

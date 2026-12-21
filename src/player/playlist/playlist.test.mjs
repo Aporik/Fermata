@@ -24,11 +24,13 @@ globalThis.location = {
 
 const { flush } = await import("solid-js");
 const playlist = await import("./playlist.ts");
+const { setAutoplay } = await import("./autoplay.ts");
 const entries = await import("./entries.ts");
 const listen = await import("../../listen/queue.ts");
 
 const {
   afterRange,
+  arranged,
   begin,
   continueAt,
   cycled,
@@ -45,10 +47,10 @@ const {
 
 /** An entry that plays `item`, saved unless `online`. */
 function entry(item, online = false) {
-  return { play: { item, online }, title: `Title ${item}`, channel: "Lumen" };
+  return { play: { item, online }, item, title: `Title ${item}`, channel: "Lumen" };
 }
 
-const gone = { play: null, title: "Unavailable", channel: null };
+const gone = { play: null, item: null, title: "Unavailable", channel: null };
 
 /** A Watch route playing `item`. */
 function watch(item, online = false) {
@@ -348,15 +350,18 @@ test("a channel's airing or recording stream does not play online", () => {
 
 test("Watch keeps the context only from a list's click until it leaves", () => {
   const list = () => context([entry("a"), entry("a"), entry("b")]);
-  // A direct open has no playlist.
+  // A direct open plays alone.
   playlist.arrive(watch("a"));
   flush();
-  assert.equal(playlist.playlist(), undefined);
+  assert.equal(playlist.playlist().kind, "video");
+  assert.equal(playlist.listed(playlist.playlist()), false);
+  location.hash = "#collection/night";
   playlist.follow(list, 1);
   playlist.arrive(watch("a"));
   flush();
   const opened = playlist.playlist();
   assert.equal(opened?.at, 1);
+  assert.equal(opened.href, "#collection/night");
   // The route arriving at the playing item keeps it.
   playlist.arrive(watch("a"));
   flush();
@@ -375,14 +380,14 @@ test("Watch keeps the context only from a list's click until it leaves", () => {
   // The same item opened online in place of its saved media drops it.
   playlist.arrive(watch("b", true));
   flush();
-  assert.equal(playlist.playlist(), undefined);
+  assert.equal(playlist.playlist().kind, "video");
   playlist.follow(list, 2);
   playlist.arrive(watch("b"));
   flush();
   // Another item opened directly drops it.
   playlist.arrive(watch("c"));
   flush();
-  assert.equal(playlist.playlist(), undefined);
+  assert.equal(playlist.playlist().kind, "video");
   // So does leaving Watch, and a click that never reached Watch is forgotten.
   playlist.follow(list, 0);
   playlist.arrive(watch("a"));
@@ -393,7 +398,7 @@ test("Watch keeps the context only from a list's click until it leaves", () => {
   playlist.arrive(undefined);
   playlist.arrive(watch("b"));
   flush();
-  assert.equal(playlist.playlist(), undefined);
+  assert.equal(playlist.playlist().kind, "video");
 });
 
 test("a new context never repeats a turn of one before", () => {
@@ -461,4 +466,81 @@ test("a list plays from its first entry that can, or shuffled from any", () => {
   location.hash = "#playlists";
   playlist.playList(context([gone]), true);
   assert.equal(location.hash, "#playlists");
+});
+
+test("without autoplay a channel's list stays put, and goes on once it is back", () => {
+  const open = (kind) => {
+    playlist.arrive(undefined);
+    playlist.follow(() => context([entry("a"), entry("b")], kind), 0);
+    playlist.arrive(watch("a"));
+    flush();
+    return playlist.playlist().turn;
+  };
+  setAutoplay(false);
+  flush();
+  const turn = open("channel");
+  playlist.finish(turn);
+  assert.equal(playlist.skip(turn, "empty"), false);
+  flush();
+  assert.equal(playing(playlist.playlist()), "a");
+  assert.equal(stuck(playlist.playlist()), "empty");
+  playlist.recheck(turn);
+  flush();
+  assert.equal(stuck(playlist.playlist()), undefined);
+  // A playlist goes on either way.
+  playlist.finish(open("playlist"));
+  flush();
+  assert.equal(playing(playlist.playlist()), "b");
+  const again = open("channel");
+  setAutoplay(true);
+  flush();
+  playlist.finish(again);
+  flush();
+  assert.equal(playing(playlist.playlist()), "b");
+  playlist.arrive(undefined);
+  flush();
+});
+
+/** The items of `state` in play order. */
+const inOrder = (state) => state.order.map((index) => state.entries[index].item);
+
+function own(manual, at = 1) {
+  const list = context([entry("a"), entry("b"), entry("c"), entry("d")]);
+  return begin({ ...list, own: { id: "night", manual } }, at, 1);
+}
+
+test("the person's own list keeps the playing item as they reorder it and take items out", () => {
+  const state = own(true);
+  const moved = arranged(state, ["d", "a", "b", "c"]);
+  assert.deepEqual(inOrder(moved), ["d", "a", "b", "c"]);
+  assert.equal(playing(moved), "b");
+  assert.equal(moved.turn, state.turn);
+  const fewer = arranged(moved, ["d", "b", "c"]);
+  assert.deepEqual(inOrder(fewer), ["d", "b", "c"]);
+  // An undo puts it back, and an item the list did not hold waits.
+  assert.deepEqual(inOrder(arranged(fewer, ["d", "a", "b", "c", "new"])), ["d", "a", "b", "c"]);
+  // The playing one stays where it was once it is out.
+  const without = arranged(moved, ["d", "a", "c"]);
+  assert.deepEqual(inOrder(without), ["d", "a", "b", "c"]);
+  assert.equal(playing(without), "b");
+  // It keeps its neighbours as others leave and come back.
+  const least = arranged(without, ["a", "c"]);
+  assert.deepEqual(inOrder(least), ["a", "b", "c"]);
+  assert.deepEqual(inOrder(arranged(least, ["d", "a", "c"])), ["d", "a", "b", "c"]);
+  assert.equal(arranged(state, ["a", "b", "c", "d"]), state);
+});
+
+test("a list opened by date follows only what leaves it", () => {
+  const state = own(false);
+  assert.equal(arranged(state, ["d", "c", "b", "a"]), state);
+  assert.deepEqual(inOrder(arranged(state, ["d", "b", "a"])), ["a", "b", "d"]);
+});
+
+test("a shuffled list keeps its order as the person's changes, and ends in the new one", () => {
+  const mixed = shuffled(own(true), () => 0);
+  const before = inOrder(mixed);
+  const moved = arranged(mixed, ["d", "c", "b", "a"]);
+  assert.deepEqual(inOrder(moved), before);
+  assert.deepEqual(inOrder(shuffled(moved)), ["d", "c", "b", "a"]);
+  assert.equal(playing(shuffled(moved)), "b");
 });

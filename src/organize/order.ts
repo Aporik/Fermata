@@ -41,3 +41,12 @@ export function ordered(items: ItemId[], sort: Sort, known: Map<ItemId, LibraryI
   });
   return dated.map(({ item }) => item);
 }
+
+/** `items` with those in `order` in that order, among the places they already hold. */
+export function arranged(items: ItemId[], order: ItemId[]): ItemId[] {
+  const held = new Set(items);
+  const moved = order.filter((item) => held.has(item));
+  const moving = new Set(moved);
+  let next = 0;
+  return items.map((item) => (moving.has(item) ? moved[next++] : item));
+}

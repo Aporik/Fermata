@@ -127,18 +127,16 @@ export function ChannelsApp(props: {
     return page.kind === "channel" ? page.id : undefined;
   });
   /**
-   * What Watch plays: the playlist's occurrence while one plays, which moves before the route
-   * follows it, else the route's item. A new turn plays the same item again from the start.
+   * What Watch plays: the playlist's occurrence, which moves before the route follows it. A new
+   * turn plays the same item again from the start.
    */
   const watching = createMemo(
     () => {
       const page = route();
       if (page.kind !== "play") return undefined;
       const list = playlist();
-      const queued = list && playingEntry(list);
-      return queued
-        ? { item: queued.play.item, online: queued.play.online, turn: list.turn }
-        : { item: page.item, online: page.online, turn: undefined };
+      const playing = list && playingEntry(list);
+      return playing && { ...playing.play, turn: list.turn };
     },
     { equals: (a, b) => a?.item === b?.item && a?.turn === b?.turn },
   );
@@ -146,12 +144,6 @@ export function ChannelsApp(props: {
   const asked = createMemo(() => {
     const page = route();
     return page.kind === "play" && page.item === watching()?.item ? page : undefined;
-  });
-  const playOnline = createMemo(() => {
-    const shown = watching();
-    if (shown?.turn !== undefined) return shown.online;
-    const page = route();
-    return page.kind === "play" && page.online;
   });
   const songSearch = createMemo(() => {
     const page = route();
@@ -248,9 +240,12 @@ export function ChannelsApp(props: {
   }
   onSettled(() => {
     let disposed = false;
+    function arriveAt(next: Route) {
+      arrive(next.kind === "play" ? { item: next.item, online: next.online } : undefined);
+    }
     function navigate() {
       const next = routeFromHash(location.hash, props.initialChannel);
-      arrive(next.kind === "play" ? { item: next.item, online: next.online } : undefined);
+      arriveAt(next);
       setRoute(next);
       setRegistering(false);
       live.reload();
@@ -267,6 +262,7 @@ export function ChannelsApp(props: {
       });
     }
     window.addEventListener("hashchange", navigate);
+    arriveAt(routeFromHash(location.hash, props.initialChannel));
     void launch().catch(fail);
     void organizer.load().catch(fail);
     return () => {
@@ -435,9 +431,9 @@ export function ChannelsApp(props: {
               item={shown.item}
               capture={live.recording(shown.item)}
               step={itemStep(downloads, live, shown.item)}
-              queued={shown.turn}
+              turn={shown.turn}
               start={asked()?.start}
-              online={playOnline()}
+              online={shown.online}
               version={asked()?.version}
               transcript={asked()?.transcript}
               overview={asked()?.overview}

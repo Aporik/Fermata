@@ -3,26 +3,38 @@
   align-items: center;
   gap: 2px;
   height: 32px;
-  padding-inline: 8px;
+  padding-inline-start: 8px;
   font-size: var(--text-control);
   color: var(--fg-2);
+}
 
-  > h2 {
-    overflow: hidden;
-    margin-inline: 6px;
-    font-weight: 600;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--fg);
-  }
+/* The name and the place, up to the buttons. */
+.open {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  margin-inline-end: auto;
+  border-radius: var(--radius-full);
+}
+
+.header h2 {
+  overflow: hidden;
+  margin-inline: 6px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg);
 }
 
 .count {
   flex: none;
-  margin-inline-start: auto;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   color: var(--fg-3);
+}
+
+.header > .count {
+  margin-inline-end: auto;
 }
 
 .rows {
@@ -31,7 +43,7 @@
   margin-top: 4px;
 
   > li {
-    scroll-margin-block: 49px 60px;
+    scroll-margin-block: 49px 9px;
   }
 }
 
@@ -42,19 +54,6 @@
 
   [aria-current] & {
     color: var(--fg);
-  }
-}
-
-/* Glass like the buttons beside it, and the first to give up width. */
-.filter {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-
-  > * {
-    background: var(--tabs-bg);
-    backdrop-filter: var(--tabs-blur);
-    box-shadow: var(--shadow-tabs);
   }
 }
 

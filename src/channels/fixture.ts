@@ -253,6 +253,7 @@ function fixture(mode: "inline" | "scanning" | "empty") {
       transcripts,
       summary: (item) => transcripts.summary(item),
       open: async () => {},
+      openLink: async () => {},
       savePosition: async () => {},
       gain: async () => 1,
       saveScreenshot: async () => {

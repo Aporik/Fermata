@@ -3,7 +3,7 @@ import { createContext, createSignal, createStore, reconcile, useContext } from 
 import type { CollectionDto, CollectionId, ItemId } from "../desktop/bindings";
 import { confirm } from "../ui/components/dialog";
 import { fold } from "./fold";
-import type { Sort } from "./order";
+import { arranged, type Sort } from "./order";
 import type { OrganizeSource } from "./source";
 
 /** The person's own lists, shared by every screen that shows an item. */
@@ -166,6 +166,11 @@ export function createOrganizer(options: { source: () => OrganizeSource }) {
       update(id, (draft) => {
         const [moved] = draft.items.splice(from, 1);
         draft.items.splice(to, 0, moved);
+      }),
+    /** Puts `items` in this order among the places they hold. */
+    arrange: (id: CollectionId, items: ItemId[]) =>
+      update(id, (draft) => {
+        draft.items = arranged(draft.items, items);
       }),
     /** Adds the items that are missing at the end, or takes them out. */
     put(id: CollectionId, items: ItemId[], inside: boolean) {

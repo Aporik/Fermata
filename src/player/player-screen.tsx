@@ -8,6 +8,7 @@ import {
   Loading,
   onSettled,
   Show,
+  untrack,
   useContext,
 } from "solid-js";
 import { toast } from "@ui-sdk/solid/toast";
@@ -43,25 +44,27 @@ import { LiveChatTab, type LiveSpot } from "./chat/live-chat";
 import { exportTo } from "./clips/export";
 import { SongExportDialog, type Performance } from "./clips/song-export";
 import type { PictureSize } from "./engine";
+import { LinkedText } from "./linked-text";
 import { MultiviewMenuItem } from "./multiview/menu-item";
 import { handOver } from "./hand-over";
 import { heardLength } from "./online/heard";
 import { playbackOf } from "./playback";
 import { isKorean, TranslationContext } from "./translation/translation";
 import { Player, type Media, type PlayerControls } from "./player";
+import { autoplay, setAutoplay } from "./playlist/autoplay";
 import {
-  continueAt,
-  afterRange,
+  arrange,
   eligible,
   finish,
+  listed,
   neighbor,
-  playlist,
   skip,
-  stuck,
   switchTo,
   type Filter,
 } from "./playlist/playlist";
 import { PlaylistTab } from "./playlist/playlist-tab";
+import { RangeControl } from "./playlist/range-control";
+import { createRangePlay } from "./playlist/range-play";
 import { chatMap } from "./program";
 import { createSetlists } from "./setlists/setlists";
 import { ITEM_CLOCK, remoteClock, sameClock, type Clock } from "./setlists/source";
@@ -117,15 +120,15 @@ export function PlayerScreen(props: {
   /** Opens `메모`, as `내 기록` does for a note. */
   notes?: boolean;
   /** The turn of the Watch playlist this page plays, which only that turn's events move on. */
-  queued?: number;
+  turn: number;
   source: PlayerSource;
   organizer: Organizer;
 }) {
   /** Read once, and again when a recording ended. */
   const [playable, setPlayable] = createSignal(() =>
     props.source.playable(props.item).catch((error: unknown) => {
-      // A queued occurrence the Archive no longer plays moves on, as a failed start does.
-      if (props.queued !== undefined) skipFailed();
+      // An occurrence the Archive no longer plays moves on, as a failed start does.
+      skipFailed();
       throw error;
     }),
   );
@@ -217,10 +220,6 @@ export function PlayerScreen(props: {
   let reported: number | undefined;
   let savedAt = Date.now();
   let pending: ReturnType<typeof setTimeout> | undefined;
-  /** Where the last report put playback, for reads outside any tracking scope. */
-  let at: number | undefined;
-  /** When a seek last moved playback, after which reports may still come from before it. */
-  let soughtAt = -Infinity;
 
   function save() {
     clearTimeout(pending);
@@ -234,11 +233,8 @@ export function PlayerScreen(props: {
     // A version played alone counts its own seconds, not the item's. A broadcast's say nothing
     // about where the recording has it.
     if (playingAlone || airing()) return;
-    const before = at;
-    at = seconds;
     setPosition(seconds);
-    if (sought) soughtAt = performance.now();
-    else if (before !== undefined) keepInRanges(before, seconds);
+    range.moved(seconds, sought);
     // Where the item was left is a place on its own clock.
     if (!playingLocal) return;
     reported = seconds;
@@ -256,6 +252,12 @@ export function PlayerScreen(props: {
   /** Seeks in the item's clock, returning from a version that plays alone. */
   function seekItem(seconds: number) {
     if (!playingAlone) return seek(seconds);
+    leaveAlone(seconds);
+  }
+
+  /** Goes back from a version that plays alone to the item at `seconds`. */
+  function leaveAlone(seconds: number) {
+    range.startAt(seconds);
     setBack({ at: seconds });
     setAlone(undefined);
   }
@@ -275,8 +277,7 @@ export function PlayerScreen(props: {
     const shown = alone();
     if (version === null) {
       if (!shown) return seek(start, true);
-      setBack({ at: start });
-      setAlone(undefined);
+      leaveAlone(start);
     } else if (shown?.version === version) {
       seek(start, true);
     } else {
@@ -327,7 +328,7 @@ export function PlayerScreen(props: {
     () => inApp(),
     (plays) => {
       if (plays) return;
-      if (props.queued !== undefined && !queue()?.picked) skipFailed();
+      if (!queue()?.picked) skipFailed();
       else props.source.open(props.item).catch((error) => setProblem(String(error)));
     },
   );
@@ -376,14 +377,10 @@ export function PlayerScreen(props: {
     savedChat.take(saved.chat, saved.version);
     // The tab last chosen elsewhere does not take over from the chat.
     if (tab() === "chat") setAsked("chat");
-    at = seconds;
     setPosition(seconds);
     setBack({ at: seconds, paused: true });
-    if (props.queued !== undefined) {
-      opened = true;
-      whole = filter();
-      setOpening({ at: seconds });
-    }
+    setProblem(undefined);
+    range.takeOver(seconds);
     setPlayable(saved.playable);
     setUnseen(false);
     setHanded(true);
@@ -442,11 +439,39 @@ export function PlayerScreen(props: {
   const tracks = createMemo(() =>
     alone() || airing() ? [] : tracksOf(setlists.view()?.tracks ?? []),
   );
-  /** The Watch playlist, while this page plays one of its occurrences. */
-  const queue = createMemo(() => (props.queued === undefined ? undefined : playlist()));
-  const filter = createMemo((): Filter => queue()?.filter ?? "all");
-  const videos = createMemo(() => {
+  /** What `filter` plays of the item. `undefined` for all of it, or while still unknown. */
+  function rangesOf(filter: Filter): Range[] | undefined {
+    if (filter === "all") return undefined;
+    if (setlists.unreadable()) return [];
+    const found = setlists.view();
+    return (
+      found &&
+      eligible(
+        filter,
+        tracksOf(found.tracks),
+        boundedRanges(found.analyzed),
+        boundedRanges(found.sung),
+      )
+    );
+  }
+  const range = createRangePlay({
+    turn: untrack(() => props.turn),
+    ranges: rangesOf,
+    apart: () => alone() !== undefined || airing(),
+    resume: () => itemStart() ?? playable().resume ?? undefined,
+    // Where playback left the page for a version alone, which this start replaces.
+    onOpen: () => setBack(undefined),
+    seek: (seconds) => controls?.seek(seconds, true),
+    pause: () => controls?.pause(),
+  });
+  const { state: queue, blocked } = range;
+  /** The list the video plays in, which the page shows and goes through. */
+  const shownList = createMemo(() => {
     const state = queue();
+    return state && listed(state) ? state : undefined;
+  });
+  const videos = createMemo(() => {
+    const state = shownList();
     if (!state) return undefined;
     const to = (step: -1 | 1) => {
       const at = neighbor(state, step);
@@ -454,116 +479,30 @@ export function PlayerScreen(props: {
     };
     return { previous: to(-1), next: to(1) };
   });
-  /** This occurrence failed or has nothing the filter plays, and nothing else could play. */
-  const blocked = createMemo(() => {
-    const state = queue();
-    return state?.turn === props.queued && state ? stuck(state) : undefined;
-  });
-  /** What the filter plays of the item. `undefined` for all of it, or while still unknown. */
-  const ranges = createMemo((): Range[] | undefined => {
-    const shown = filter();
-    if (shown === "all") return undefined;
-    if (setlists.unreadable()) return [];
-    const found = setlists.view();
-    return (
-      found &&
-      eligible(
-        shown,
-        tracksOf(found.tracks),
-        boundedRanges(found.analyzed),
-        boundedRanges(found.sung),
-      )
-    );
-  });
-  /** Where a queued play starts, once its filter's ranges are known. */
-  const [opening, setOpening] = createSignal<{ at: number | undefined }>();
-  /** The same, for the effect that sets it. */
-  let opened = false;
-  /** Where `open` started playback, until a report says where it is. */
-  let openedAt: number | undefined;
-  function open(at: number | undefined) {
-    opened = true;
-    openedAt = at;
-    // Where playback left the page for a version alone, which this start replaces.
-    setBack(undefined);
-    setOpening({ at });
-  }
-  /** The filter in place when a broadcast became the saved item, which plays whole until it changes. */
-  let whole: Filter | undefined;
-  /** The ranges playback follows, set once it follows a filter, for playback events. */
-  let followed: Range[] | "all" | undefined;
-  /** The filter `followed` is for. */
-  let following: Filter | undefined;
-
-  function skipFailed() {
-    const turn = props.queued;
-    if (turn === undefined) return;
-    setProblem("이 영상을 재생할 수 없어요.");
-    if (skip(turn, "failed")) toast.error("재생하지 못해 건너뛰었어요.");
-  }
-
-  /** Leaving the filter's last range moves to the next occurrence, or stops after the last. */
-  function moveOn(turn: number) {
-    controls?.pause();
-    finish(turn);
-  }
-
-  // Starts a queued play inside the filter's ranges, and follows a filter changed while it plays.
   createEffect(
-    () => ({
-      shown: filter(),
-      found: ranges(),
-      stopped: blocked() !== undefined,
-      apart: alone() !== undefined || airing(),
-      restart: queue()?.restart ?? false,
-      resume: itemStart() ?? playable().resume ?? undefined,
-    }),
-    ({ shown, found, stopped, apart, restart, resume }) => {
-      const turn = props.queued;
-      if (turn === undefined || apart || shown === whole) return;
-      whole = undefined;
-      if (stopped) {
-        // Opens again where it was once a filter finds something to play.
-        followed = following = undefined;
-        opened = false;
-        openedAt = undefined;
-        setOpening(undefined);
-        return;
-      }
-      if (shown === "all") {
-        followed = following = shown;
-        if (!opened) open(at ?? (restart ? 0 : resume));
-        return;
-      }
-      if (!found) return;
-      if (found.length === 0) {
-        skip(turn, "empty");
-        return;
-      }
-      const changed = following !== shown;
-      followed = found;
-      following = shown;
-      const from = at ?? openedAt ?? (restart ? 0 : (resume ?? 0));
-      if (!opened) {
-        open(continueAt(found, from) ?? found[0].start);
-        return;
-      }
-      // An edit that moves a range leaves playback where it is until it runs out.
-      if (!changed) return;
-      const next = continueAt(found, from);
-      if (next === undefined) moveOn(turn);
-      else if (next !== from) controls?.seek(next, true);
+    () => {
+      const own = queue()?.own;
+      const items = own && props.organizer.find(own.id)?.items;
+      return items && [...items];
+    },
+    (items) => {
+      if (items) arrange(items);
     },
   );
+  /** A list keeps the control, since its other videos may have songs. */
+  const hasRanges = createMemo(
+    () =>
+      shownList() !== undefined ||
+      range.filter() !== "all" ||
+      (seekable() && tracks().length > 0 && (setlists.view()?.analyzed.length ?? 0) > 0),
+  );
 
-  /** Moves on where playback runs out of one of the filter's ranges. */
-  function keepInRanges(before: number, now: number) {
-    const turn = props.queued;
-    if (turn === undefined || followed === undefined || followed === "all") return;
-    const next = afterRange(followed, before, now, performance.now() - soughtAt < SETTLE_MS);
-    if (next === "end") moveOn(turn);
-    else if (next !== undefined) controls?.seek(next, true);
+  /** Moves on in a list. A video on its own keeps what still plays, such as its other files. */
+  function skipFailed(message = "이 영상을 재생할 수 없어요.") {
+    setProblem(message);
+    if (shownList() && skip(props.turn, "failed")) toast.error("재생하지 못해 건너뛰었어요.");
   }
+
   /** What the page plays now: a version alone, else the item as it plays. */
   const media = (): Media | undefined => {
     const shown = alone();
@@ -572,8 +511,8 @@ export function PlayerScreen(props: {
       const found = playback();
       return found?.on === "remote" ? found.media : undefined;
     }
-    // A queued play waits for where its filter starts it.
-    if (props.queued !== undefined && (!opening() || blocked())) return undefined;
+    // The play waits for where its filter starts it.
+    if (!range.opening() || blocked()) return undefined;
     const found = playback();
     return found?.on === "outside" ? undefined : found?.media;
   };
@@ -611,7 +550,7 @@ export function PlayerScreen(props: {
   const tabs = createMemo(() => [
     ...(airing() || chat() ? [{ value: "chat", label: "채팅" } as const] : []),
     ...(timelineShown() && !airing() ? [{ value: "timeline", label: "타임라인" } as const] : []),
-    ...(queue() ? [{ value: "playlist", label: "재생목록" } as const] : []),
+    ...(shownList() ? [{ value: "playlist", label: "재생목록" } as const] : []),
     { value: "notes", label: "메모" } as const,
   ]);
   /** Honor search, Downloads and `내 기록` links until the person picks a tab. */
@@ -630,6 +569,9 @@ export function PlayerScreen(props: {
     setAsked(undefined);
     setChosenTab(value);
   }
+
+  const openOutside = (item: ItemId) =>
+    void props.source.open(item).catch((error) => setProblem(String(error)));
 
   /** Opens the video on YouTube in the browser. */
   function browse() {
@@ -719,8 +661,15 @@ export function PlayerScreen(props: {
                     onCitation={playCitation}
                   />
                 </Show>
-                <Show when={queue()}>
-                  {(state) => <PlaylistTab state={state()} onScreen={frame.showsTabs()} />}
+                <Show when={shownList()}>
+                  {(state) => (
+                    <PlaylistTab
+                      state={state()}
+                      organizer={props.organizer}
+                      onScreen={frame.showsTabs()}
+                      onOpenOutside={openOutside}
+                    />
+                  )}
                 </Show>
                 <SidePanelTab value="notes" keepMounted>
                   <Show when={work.work()}>
@@ -747,7 +696,10 @@ export function PlayerScreen(props: {
               <Show when={airing() && unseen()}>
                 <UnseenBroadcast onBrowse={browse} />
               </Show>
-              <Show when={blocked() !== "empty" || airing()} fallback={<NoRanges />}>
+              <Show
+                when={blocked() !== "empty" || airing()}
+                fallback={<NoRanges list={shownList() !== undefined} />}
+              >
                 <Show
                   when={inApp() && !(airing() && unseen())}
                   fallback={
@@ -763,7 +715,7 @@ export function PlayerScreen(props: {
                     start={
                       alone()?.start ??
                       back()?.at ??
-                      opening()?.at ??
+                      range.opening()?.at ??
                       itemStart() ??
                       playable().resume ??
                       undefined
@@ -771,18 +723,22 @@ export function PlayerScreen(props: {
                     gain={gain()}
                     tracks={tracks()}
                     videos={videos()}
+                    autoplay={
+                      queue()?.kind === "channel" || queue()?.kind === "search"
+                        ? { on: autoplay(), toggle: () => setAutoplay(!autoplay()) }
+                        : undefined
+                    }
                     onEnded={() => {
                       if (airing()) return;
-                      if (props.queued !== undefined && !playingAlone) finish(props.queued);
+                      if (!playingAlone) finish(props.turn);
                     }}
                     onError={() => {
                       if (airing()) return void setUnseen(true);
-                      if (props.queued !== undefined && !playingAlone) return skipFailed();
-                      setProblem(
-                        playsFile()
-                          ? "이 파일을 앱에서 재생할 수 없어요."
-                          : "이 영상을 재생할 수 없어요.",
-                      );
+                      const message = playsFile()
+                        ? "이 파일을 앱에서 재생할 수 없어요."
+                        : "이 영상을 재생할 수 없어요.";
+                      if (playingAlone) setProblem(message);
+                      else skipFailed(message);
                     }}
                     onScreenshot={playable().video && playsFile() ? saveScreenshot : undefined}
                     onPosition={moved}
@@ -824,6 +780,9 @@ export function PlayerScreen(props: {
                     </a>
                   )}
                 </Show>
+                <Show when={hasRanges()}>
+                  <RangeControl value={range.filter()} />
+                </Show>
                 <div class={styles.tools} role="toolbar" aria-label="영상 도구">
                   <Show when={seekable() && !airing() && tracks().length > 0}>
                     <IconButton icon="music" label="노래 모드" shape="tool" onClick={listen} />
@@ -852,14 +811,7 @@ export function PlayerScreen(props: {
                       </Show>
                       <Show when={local()}>
                         <MenuSeparator />
-                        <MenuItem
-                          icon="play"
-                          onSelect={() =>
-                            void props.source
-                              .open(props.item)
-                              .catch((error) => setProblem(String(error)))
-                          }
-                        >
+                        <MenuItem icon="play" onSelect={() => openOutside(props.item)}>
                           기본 플레이어로 열기
                         </MenuItem>
                       </Show>
@@ -872,6 +824,11 @@ export function PlayerScreen(props: {
                   <Show when={props.step}>{(step) => <StatusChip status={step().status} />}</Show>
                   <Show when={playable().published}>
                     {(published) => <span>{formatPublished(published()).label}</span>}
+                  </Show>
+                  <Show when={picture()}>
+                    {(size) => (
+                      <span class={styles.quality}>{Math.min(size().width, size().height)}p</span>
+                    )}
                   </Show>
                   <Show when={work.work()}>
                     {(found) => (
@@ -886,7 +843,21 @@ export function PlayerScreen(props: {
                   </Show>
                 </div>
                 <Show when={playable().description}>
-                  {(text) => <p class={styles.text}>{text()}</p>}
+                  {(text) => (
+                    <p class={styles.text}>
+                      <LinkedText
+                        text={text()}
+                        length={alone() ? undefined : duration() || undefined}
+                        onOpen={(url) =>
+                          void props.source
+                            .openLink(url)
+                            .catch((error) => setProblem(String(error)))
+                        }
+                        onSeek={seekItem}
+                        still={airing() || !inApp()}
+                      />
+                    </p>
+                  )}
                 </Show>
               </section>
             </WatchDetails>
@@ -944,4 +915,3 @@ function ClipButton(props: { work: ItemWork; version: VersionId | undefined }) {
 
 /** Seconds between saves of where playback is. */
 const SAVE_EVERY_MS = 5_000;
-const SETTLE_MS = 1_000;

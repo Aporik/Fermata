@@ -103,6 +103,9 @@ const channels: ChannelsSource = {
         commands.editTranscript(item, revision, edit, clock.on, lengthOf(clock), shown),
     },
     open: (item) => source.open(item),
+    openLink: async (url) => {
+      await commands.openLink({ kind: "site", url });
+    },
     savePosition: async (item, seconds) => {
       await commands.savePosition(item, seconds);
     },

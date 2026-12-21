@@ -106,9 +106,8 @@ function Collection(props: {
     const known = details();
     if (!known) return undefined;
     const { name } = props.collection;
-    return collectionContext({ name, items: shown() }, known, (item) =>
-      props.library.thumbnailUrl(item),
-    );
+    const list = { id: id(), name, items: shown(), manual: sort() === "manual" };
+    return collectionContext(list, known, (item) => props.library.thumbnailUrl(item));
   });
   const cover = () => {
     const first = details()?.get(shown()[0] ?? "");

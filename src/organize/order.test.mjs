@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ordered } from "./order.ts";
+import { arranged, ordered } from "./order.ts";
 
 const exact = (at) => ({ precision: "exact", at });
 const about = (ago, unit, observed) => ({ precision: "approximate", ago, unit, observed });
@@ -35,4 +35,9 @@ test("a rounded date counts as the middle of its range, and one read's equal lab
     "first",
     "second",
   ]);
+});
+
+test("a new order moves its items among their own places", () => {
+  assert.deepEqual(arranged(["a", "b", "c", "d"], ["d", "a", "c"]), ["d", "b", "a", "c"]);
+  assert.deepEqual(arranged(["a", "b"], ["gone", "b", "a"]), ["b", "a"]);
 });
