@@ -1,6 +1,5 @@
 import { createSignal, onSettled } from "solid-js";
 import type { Clip, ClipInput, ItemId, UserWorkDto, VersionId } from "../desktop/bindings";
-import { confirm } from "../ui/components/dialog";
 import { fail, type Organizer } from "./organizer";
 
 /** Notes are saved this long after typing stops, and when writing ends. */
@@ -64,20 +63,6 @@ export function createItemWork(options: {
 
   function rename(clip: Clip, name: string) {
     saveClip({ ...clip, name }).catch(fail);
-  }
-
-  /** Asks first, since a deleted clip cannot come back. */
-  async function remove(clip: Clip) {
-    const agreed = await confirm({
-      title: `'${clip.name}' 클립을 삭제할까요?`,
-      description: "삭제한 클립은 되돌릴 수 없어요.",
-      confirmLabel: "삭제",
-      danger: true,
-    });
-    if (!agreed) return;
-    organizer
-      .enqueue(() => organizer.source().deleteClip(options.item(), clip.id))
-      .then((saved) => setWork((current) => current && { ...current, clips: saved.clips }), fail);
   }
 
   function saveNotes() {
@@ -154,6 +139,5 @@ export function createItemWork(options: {
     renaming,
     setRenaming,
     rename,
-    remove,
   };
 }

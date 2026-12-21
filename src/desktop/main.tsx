@@ -101,9 +101,8 @@ const channels: ChannelsSource = {
       await commands.savePosition(item, seconds);
     },
     gain: commands.versionGain,
-    saveScreenshot: async (item, seconds, png) => {
-      await commands.saveScreenshot(item, seconds, png);
-    },
+    saveScreenshot: async ({ item, version, seconds }, png) =>
+      commands.saveScreenshot(item, version, seconds, await base64(png)),
     placeClip: commands.placeClip,
     pickExportFolder: commands.pickExportFolder,
     exportClip: async (item, target, mode, folder, onProgress) => {
@@ -141,6 +140,19 @@ const channels: ChannelsSource = {
   },
 };
 
+/** The bytes of `blob` as base64. */
+function base64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const url = typeof reader.result === "string" ? reader.result : "";
+      resolve(url.slice(url.indexOf(",") + 1));
+    };
+    reader.onerror = () => reject(reader.error ?? new Error("unreadable"));
+    reader.readAsDataURL(blob);
+  });
+}
+
 /** Minutes east of UTC, where a day of a trend begins. */
 const offset = () => -new Date().getTimezoneOffset();
 
@@ -168,6 +180,8 @@ const organize: OrganizeSource = {
   setFavorite: commands.setItemFavorite,
   saveClip: commands.saveItemClip,
   deleteClip: commands.deleteItemClip,
+  records: commands.myRecords,
+  screenshotUrl: (id) => `${convertFileSrc("screenshot", "thumb")}/${id}`,
   tags: commands.libraryTags,
   favorites: commands.favoriteItems,
   items: commands.libraryItems,

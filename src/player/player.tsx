@@ -14,6 +14,7 @@ import type { Engine, EngineEvents } from "./engine";
 import { gapAt, gapsOf, snap, type Gap, type Toward } from "./gaps";
 import { KeyboardHelp } from "./keyboard-help";
 import { Online, type OnlineMedia } from "./online/online";
+import { takeScreenshot } from "./screenshot";
 import { clampSpeed, formatSpeed, SpeedButton } from "./speed";
 import { nextStart, playingAt, previousStart, type Track } from "./tracks";
 import styles from "./player.module.css";
@@ -102,8 +103,11 @@ export function Player(props: {
   /** The factor that turns a loud item down, at most 1. Every file of a program shares it. */
   gain?: number;
   onError: () => void;
-  /** Keeps a PNG of the picture, given as base64, at `seconds`. Shows the screenshot button. */
-  onScreenshot?: (png: string, seconds: number) => Promise<void>;
+  /**
+   * Keeps a PNG of the picture at `seconds`. Called as the frame is taken, before the PNG is
+   * ready. Shows the screenshot button.
+   */
+  onScreenshot?: (png: Promise<Blob>, seconds: number) => Promise<void>;
   /**
    * Seconds into the file, or on the program's bar, as playback moves. `sought` where a seek or
    * a new engine put playback there, not playback running on.
@@ -390,25 +394,12 @@ export function Player(props: {
     show("speed");
   }
 
-  async function screenshot(save: (png: string, seconds: number) => Promise<void>) {
-    const element = engine()?.picture;
-    if (!element?.videoWidth) return;
-    // At the source's size, whatever size the player shows it at.
-    const canvas = document.createElement("canvas");
-    canvas.width = element.videoWidth;
-    canvas.height = element.videoHeight;
-    canvas.getContext("2d")?.drawImage(element, 0, 0);
-    const seconds = engine()?.position ?? position();
-    const png = new Promise<Blob>((resolve, reject) =>
-      canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("no frame"))), "image/png"),
-    );
-    // Handed over before any wait, while the click still counts for the clipboard.
-    const copied = navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
-    const saved = png.then(base64).then((data) => save(data, seconds));
-    const [copy, file] = await Promise.allSettled([copied, saved]);
-    if (file.status === "rejected") toast.error("스크린샷을 저장하지 못했어요.");
-    else if (copy.status === "rejected") toast.error("스크린샷을 클립보드에 복사하지 못했어요.");
-    else show("capture");
+  async function screenshot(save: NonNullable<typeof props.onScreenshot>) {
+    const current = engine();
+    const taken = current && (await takeScreenshot(current, save));
+    if (taken === "notSaved") toast.error("스크린샷을 저장하지 못했어요.");
+    else if (taken === "notCopied") toast.error("스크린샷을 클립보드에 복사하지 못했어요.");
+    else if (taken === "done") show("capture");
   }
 
   function toggleFullscreen() {
@@ -712,17 +703,4 @@ function StepButton(props: { icon: IconName; label: string; videoLabel: string; 
       />
     </span>
   );
-}
-
-/** The bytes of `blob` as base64. */
-function base64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const url = typeof reader.result === "string" ? reader.result : "";
-      resolve(url.slice(url.indexOf(",") + 1));
-    };
-    reader.onerror = () => reject(reader.error ?? new Error("unreadable"));
-    reader.readAsDataURL(blob);
-  });
 }

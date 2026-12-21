@@ -11,7 +11,7 @@ import {
 } from "solid-js";
 import { toast } from "@ui-sdk/solid/toast";
 import { formatPublished } from "../channels/date";
-import type { Clip, ItemId, SummarySentence, VersionId } from "../desktop/bindings";
+import type { ItemId, SummarySentence, VersionId } from "../desktop/bindings";
 import { listen as startListening, trackEntries } from "../listen/entries";
 import { createItemWork, type ItemWork } from "../organize/item-work";
 import { SaveToCollection } from "../organize/new-collection";
@@ -28,7 +28,6 @@ import { formatClock } from "../ui/format";
 import { Panel } from "../ui/layout/panel";
 import { SidePanel, SidePanelTab } from "../ui/layout/side-panel";
 import { ChatTab, createChat } from "./chat/chat-panel";
-import { ClipList } from "./clips/clip-list";
 import { exportTo } from "./clips/export";
 import { SongExportDialog, type Performance } from "./clips/song-export";
 import { MultiviewMenuItem } from "./multiview/menu-item";
@@ -57,7 +56,7 @@ import { tracksOf } from "./tracks";
 import { createTranscript } from "./transcripts/transcripts";
 import styles from "./player-screen.module.css";
 
-type PanelTab = "chat" | "timeline" | "playlist" | "clips" | "notes";
+type PanelTab = "chat" | "timeline" | "playlist" | "notes";
 
 /** The panel tab last chosen, kept from one item to the next while the item has it. */
 const [chosenTab, setChosenTab] = createSignal<PanelTab>();
@@ -68,8 +67,13 @@ const [chosenTab, setChosenTab] = createSignal<PanelTab>();
  */
 export function PlayerScreen(props: {
   item: ItemId;
-  /** Where playback starts in the item's clock, in place of where it was left. */
+  /**
+   * Where playback starts in the item's clock, in place of where it was left, or in `version`'s
+   * own seconds.
+   */
   start?: number;
+  /** Plays this version alone, as a moment `내 기록` opens where the item's bar lacks it. */
+  version?: VersionId;
   /** Plays the online video even where the item has media, from `start` in its seconds. */
   online?: boolean;
   /**
@@ -80,6 +84,8 @@ export function PlayerScreen(props: {
   transcript?: { source: string; joined: boolean };
   /** Opens `타임라인` on `한눈에`, as Downloads asks for a finished summary. */
   overview?: boolean;
+  /** Opens `메모`, as `내 기록` does for a note. */
+  notes?: boolean;
   /** The turn of the Watch playlist this page plays, which only that turn's events move on. */
   queued?: number;
   source: PlayerSource;
@@ -138,10 +144,17 @@ export function PlayerScreen(props: {
   /** The performance whose export is being set up. */
   const [extracting, setExtracting] = createSignal<Performance>();
   const [gain, setGain] = createSignal(1);
-  /** Another version that plays alone, in its own seconds, where a clip lies outside the page's. */
-  const [alone, setAlone] = createSignal<{ version: VersionId; start: number }>();
-  /** The same, for playback events, which arrive outside any tracking scope. */
+  /** `alone` is set, for playback events, which arrive outside any tracking scope. */
   let playingAlone = false;
+  /** Another version that plays alone, in its own seconds, as the route or a citation asks. */
+  const [alone, setAlone] = createSignal((): { version: VersionId; start: number } | undefined => {
+    const version = props.version;
+    // Set here, since the version's first report comes before an effect would tell.
+    playingAlone = version !== undefined;
+    return version === undefined ? undefined : { version, start: props.start ?? 0 };
+  });
+  /** Where the route starts the item itself. */
+  const itemStart = () => (props.version === undefined ? props.start : undefined);
   function showAlone(shown: { version: VersionId; start: number } | undefined) {
     playingAlone = shown !== undefined;
     setAlone(shown);
@@ -225,13 +238,14 @@ export function PlayerScreen(props: {
     }
   }
 
-  async function openClip(clip: Clip) {
-    try {
-      const place = await props.source.placeClip(props.item, clip.id);
-      playAt(place.version, place.start ?? 0);
-    } catch (error) {
-      toast.error("클립을 열지 못했어요.", { description: String(error) });
-    }
+  /** Reads the item and the version now, with the frame. Both may change before the PNG is ready. */
+  function saveScreenshot(png: Promise<Blob>, seconds: number) {
+    const moment = { item: props.item, version: alone()?.version ?? null, seconds };
+    // Through the queue, so `내 기록` opened right after lists it.
+    return props.organizer.enqueue(async () => {
+      if (!(await props.source.saveScreenshot(moment, await png)))
+        toast.error("스크린샷을 내 기록에 남기지 못했어요.");
+    });
   }
 
   // The representative's loudness sets the whole item's, so a program keeps one level across its
@@ -256,11 +270,13 @@ export function PlayerScreen(props: {
     },
   );
 
+  /** The app plays the item, or a version of it alone. */
+  const inApp = createMemo(() => seekable() || alone() !== undefined);
   // The webview would seek it to the wrong place. A playlist moves on instead of leaving the app.
   createEffect(
-    () => seekable(),
-    (inApp) => {
-      if (inApp) return;
+    () => inApp(),
+    (plays) => {
+      if (plays) return;
       if (props.queued !== undefined) skipFailed();
       else props.source.open(props.item).catch((error) => setProblem(String(error)));
     },
@@ -384,7 +400,7 @@ export function PlayerScreen(props: {
       stopped: blocked() !== undefined,
       apart: alone() !== undefined,
       restart: queue()?.restart ?? false,
-      resume: props.start ?? playable().resume ?? undefined,
+      resume: itemStart() ?? playable().resume ?? undefined,
     }),
     ({ shown, found, stopped, apart, restart, resume }) => {
       const turn = props.queued;
@@ -431,7 +447,6 @@ export function PlayerScreen(props: {
     if (next === "end") moveOn(turn);
     else if (next !== undefined) controls?.seek(next, true);
   }
-  const clips = () => work.work()?.clips ?? [];
   /** What the page plays now: a version alone, else the item as it plays. */
   const media = (): Media | undefined => {
     const shown = alone();
@@ -476,13 +491,13 @@ export function PlayerScreen(props: {
     ...(chat() ? [{ value: "chat", label: "채팅" } as const] : []),
     ...(timelineShown() ? [{ value: "timeline", label: "타임라인" } as const] : []),
     ...(queue() ? [{ value: "playlist", label: "재생목록" } as const] : []),
-    ...(local() === null ? [] : [{ value: "clips", label: "클립" } as const]),
     { value: "notes", label: "메모" } as const,
   ]);
-  /** Honor search and Downloads links until the person picks a tab. */
-  const [asked, setAsked] = createSignal(() =>
-    props.overview || props.transcript !== undefined ? "timeline" : undefined,
-  );
+  /** Honor search, Downloads and `내 기록` links until the person picks a tab. */
+  const [asked, setAsked] = createSignal((): PanelTab | undefined => {
+    if (props.notes) return "notes";
+    return props.overview || props.transcript !== undefined ? "timeline" : undefined;
+  });
   const tab = createMemo(
     () =>
       tabs().find(({ value }) => value === asked())?.value ??
@@ -527,7 +542,7 @@ export function PlayerScreen(props: {
                   }
                 >
                   <Show
-                    when={seekable()}
+                    when={inApp()}
                     fallback={
                       <Show when={!problem()}>
                         <div class={styles.frame}>
@@ -545,7 +560,7 @@ export function PlayerScreen(props: {
                         alone()?.start ??
                         back() ??
                         opening()?.at ??
-                        props.start ??
+                        itemStart() ??
                         playable().resume ??
                         undefined
                       }
@@ -563,9 +578,7 @@ export function PlayerScreen(props: {
                         );
                       }}
                       onScreenshot={
-                        playable().video && local() !== null
-                          ? (png, seconds) => props.source.saveScreenshot(props.item, seconds, png)
-                          : undefined
+                        playable().video && local() !== null ? saveScreenshot : undefined
                       }
                       onPosition={moved}
                       onLength={setDuration}
@@ -725,35 +738,6 @@ export function PlayerScreen(props: {
                     />
                   </Show>
                   <Show when={queue()}>{(state) => <PlaylistTab state={state()} />}</Show>
-                  <Show when={local() !== null}>
-                    <SidePanelTab value="clips">
-                      <Show
-                        when={clips().length > 0}
-                        fallback={
-                          <Empty icon="clip" title="클립이 없어요">
-                            가위 버튼으로 시작과 끝을 표시해요.
-                          </Empty>
-                        }
-                      >
-                        <ClipList
-                          clips={clips()}
-                          video={playable().video}
-                          onOpen={(clip) => void openClip(clip)}
-                          onRename={work.setRenaming}
-                          onExport={(clip, mode) =>
-                            void exportTo({
-                              source: props.source,
-                              item: props.item,
-                              target: { kind: "clip", id: clip.id },
-                              name: clip.name,
-                              mode,
-                            })
-                          }
-                          onDelete={(clip) => void work.remove(clip)}
-                        />
-                      </Show>
-                    </SidePanelTab>
-                  </Show>
                   <SidePanelTab value="notes" keepMounted>
                     <Show when={work.work()}>
                       <Notes

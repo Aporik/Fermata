@@ -82,8 +82,3 @@
   font-size: var(--text-meta);
   color: var(--fg-3);
 }
-
-.more {
-  display: flex;
-  justify-content: center;
-}

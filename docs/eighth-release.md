@@ -116,8 +116,8 @@ Waits for P59. Owns `src/player/`, `src/playlists/`, `src/organize/`, `src/chann
 
 Waits for P60. Owns `src/organize/`, `src/player/clips/`, `src/player/player-screen.tsx`, `src/desktop/`, `src/channels/channels-app.tsx`, `src/ui/layout/`, `src-tauri/src/media/`, `src-tauri/src/user/` and `crates/fermata-core/src/index/`. Review with `thermos`.
 
-- [ ] Add `내 기록` in the left sidebar. Capture the clock and item with the frame before the asynchronous PNG save. Check two identically titled items, a screenshot name collision, a version playing alone, a missing PNG, a clip after promotion, multiple note links and a note without a time. Reopen a copied Archive in a fresh Workspace.
-- [ ] Move clip open, rename, export and confirmed deletion here before removing `클립`. Keep the player's mark and rename flow. Verify no action relies on the removed tab and at most four tabs remain.
+- [x] Add `내 기록` in the left sidebar. Capture the clock and item with the frame before the asynchronous PNG save. Check two identically titled items, a screenshot name collision, a version playing alone, a missing PNG, a clip after promotion, multiple note links and a note without a time. Reopen a copied Archive in a fresh Workspace.
+- [x] Move clip open, rename, export and confirmed deletion here before removing `클립`. Keep the player's mark and rename flow. Verify no action relies on the removed tab and at most four tabs remain.
 
 ## R8 acceptance
 

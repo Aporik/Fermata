@@ -286,6 +286,8 @@ fn a_clip_keeps_its_scene_after_the_vod_replaces_the_recording() {
     make_representative(&library, item.id(), vod);
     discard(&library, item.id(), &[recording], Reason::Covered);
     assert_eq!(place(&library, item.id(), clip), Ok(on_clock(5.5, 8.5)));
+    let listed = crate::user::records::records(&library, dir.path()).unwrap();
+    assert_eq!(listed.work[0].clips[0].id(), clip);
     let after = exported(&library, item.id(), clip, &dir.path().join("after"));
     for file in [&before, &after] {
         assert_eq!(second_at(file, 0.0), 5);

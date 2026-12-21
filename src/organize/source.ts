@@ -5,6 +5,7 @@ import type {
   CollectionId,
   ItemId,
   LibraryItem,
+  RecordsDto,
   UserWorkDto,
 } from "../desktop/bindings";
 
@@ -17,6 +18,10 @@ export interface OrganizeSource {
   /** Adds a clip, or renames or moves the one with the same ID. */
   saveClip(item: ItemId, clip: ClipInput): Promise<UserWorkDto>;
   deleteClip(item: ItemId, clip: ClipId): Promise<UserWorkDto>;
+  /** Screenshots taken with this install, and every item's clips and notes. */
+  records(): Promise<RecordsDto>;
+  /** The PNG of a screenshot. */
+  screenshotUrl(id: string): string;
   /** Every tag on an item, once each. */
   tags(): Promise<string[]>;
   favorites(): Promise<LibraryItem[]>;

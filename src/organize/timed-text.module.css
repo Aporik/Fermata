@@ -3,7 +3,11 @@
   font-variant-numeric: tabular-nums;
   color: var(--link);
 
-  &:hover {
+  &:disabled {
+    color: inherit;
+  }
+
+  &:enabled:hover {
     color: var(--fg);
   }
 }

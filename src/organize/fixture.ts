@@ -1,4 +1,5 @@
-import type { CollectionDto, LibraryItem, UserWorkDto } from "../desktop/bindings";
+import type { CollectionDto, LibraryItem, ScreenshotDto, UserWorkDto } from "../desktop/bindings";
+import { artwork } from "../preview/artwork";
 import { fold } from "./fold";
 import type { OrganizeSource } from "./source";
 
@@ -27,8 +28,29 @@ const items: LibraryItem[] = titles.map((title, index) => ({
   hasThumbnail: true,
 }));
 
-/** Collections, favorites, tags, and notes kept in memory. Edits wait a little, as saving does. */
-export function organizeFixture(): OrganizeSource {
+/** A screenshot of each kind: beside a twin title, alone, without its PNG, and without its media. */
+const taken: ScreenshotDto[] = [
+  ["5", null, 754.2, true, true],
+  ["1", null, 62.9, true, true],
+  ["1", "alone", 12.5, true, true],
+  ["6", null, 3725, false, true],
+  ["4", null, 90, true, false],
+  ["gone", null, 8, true, false],
+].map(([item, version, seconds, saved, playable], index) => ({
+  id: `shot${index}`,
+  file: `${items.find((found) => found.id === item)?.title ?? "지운 공연"} 0-01-02.png`,
+  item: String(item),
+  version: version === null ? null : String(version),
+  seconds: Number(seconds),
+  saved: saved === true,
+  playable: playable === true,
+}));
+
+/**
+ * Collections, favorites, tags, notes and screenshots kept in memory. Edits wait a little, as
+ * saving does. `records` picks how many screenshots, clips and notes there are.
+ */
+export function organizeFixture(records: "some" | "long" | "empty" = "some"): OrganizeSource {
   const work = new Map<string, UserWorkDto>([
     [
       "5",
@@ -44,6 +66,44 @@ export function organizeFixture(): OrganizeSource {
     ],
     ["1", { notes: "", tags: ["피아노"], favorite: true, clips: [] }],
   ]);
+  if (records === "empty") work.clear();
+  else {
+    work.set("6", {
+      notes: Array.from(
+        { length: 14 },
+        (_, index) => `${index}:0${index % 6} ${index + 1}번째 곡`,
+      ).join("\n"),
+      tags: [],
+      favorite: false,
+      clips: [{ id: "clip3", name: "앙코르", version: "preview", start: 3600, end: 3725 }],
+    });
+    work.set("4", {
+      notes: "0:30 이 파일은 지금 없어요",
+      tags: [],
+      favorite: false,
+      clips: [{ id: "clip4", name: "무대 인사", version: "preview", start: 0, end: 30 }],
+    });
+    work.set("2", { notes: "다음에 다시 듣기", tags: [], favorite: false, clips: [] });
+  }
+  if (records === "long")
+    work.get("5")?.clips.push(
+      ...Array.from({ length: 400 }, (_, index) => ({
+        id: `long${index}`,
+        name: `클립 ${index + 3}`,
+        version: "preview",
+        start: index * 20,
+        end: index * 20 + 15,
+      })),
+    );
+  const shots =
+    records === "empty"
+      ? []
+      : records === "some"
+        ? taken
+        : Array.from({ length: 600 }, (_, index) => ({
+            ...taken[index % taken.length],
+            id: `shot${index}`,
+          }));
   let collections: CollectionDto[] = [
     { id: "c1", name: "겨울 플레이리스트", items: ["5", "1", "gone", "6"] },
     { id: "c2", name: "다시 볼 공연", items: ["6"] },
@@ -80,6 +140,17 @@ export function organizeFixture(): OrganizeSource {
       }),
     deleteClip: (item, clip) =>
       edit(item, (draft) => void (draft.clips = draft.clips.filter((found) => found.id !== clip))),
+    records: async () => {
+      await wait();
+      return structuredClone({
+        items,
+        screenshots: shots,
+        work: [...work]
+          .filter(([, found]) => found.clips.length > 0 || found.notes.trim())
+          .map(([item, { notes, clips }]) => ({ item, video: true, notes, clips })),
+      });
+    },
+    screenshotUrl: (id) => artwork(Number(id.slice(4)) + 20),
     tags: async () =>
       [...new Set([...work.values()].flatMap((found) => found.tags))].sort((a, b) =>
         fold(a).localeCompare(fold(b)),

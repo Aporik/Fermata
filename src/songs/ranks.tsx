@@ -1,10 +1,11 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import type { ArtistRank, SongRank } from "../desktop/bindings";
 import { fold } from "../organize/fold";
-import { Button, IconButton } from "../ui/components/button";
+import { IconButton } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
 import { SearchField } from "../ui/components/field";
 import { Icon } from "../ui/components/icon";
+import { More } from "../ui/components/more";
 import { Segmented } from "../ui/components/segmented";
 import { songHref } from "./href";
 import styles from "./ranks.module.css";
@@ -104,18 +105,6 @@ export function SongRanks(props: {
         <More shown={shown()} total={found().length} onMore={() => setShown((n) => n + PAGE)} />
       </Show>
     </div>
-  );
-}
-
-function More(props: { shown: number; total: number; onMore: () => void }) {
-  return (
-    <Show when={props.total > props.shown}>
-      <div class={styles.more}>
-        <Button size="sm" onClick={props.onMore}>
-          더 보기 ({props.total - props.shown})
-        </Button>
-      </div>
-    </Show>
   );
 }
 

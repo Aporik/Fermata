@@ -51,7 +51,9 @@ mount(() => {
   const ytDlpSource = ytDlpFixture();
   const account = accountFixture();
   const live = liveFixture();
-  const organize = organizeFixture();
+  const organize = organizeFixture(
+    variant === "records-long" ? "long" : variant === "records-empty" ? "empty" : "some",
+  );
   // The preview has no log folder.
   const openLogs = () => Promise.resolve();
   if (fixture)

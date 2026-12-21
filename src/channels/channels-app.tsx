@@ -13,13 +13,7 @@ import {
 } from "solid-js";
 import { AccountScreen } from "../account/account-screen";
 import type { AccountSource } from "../account/source";
-import type {
-  ChannelId,
-  CollectionId,
-  ItemId,
-  PlaylistId,
-  ScanEventDto,
-} from "../desktop/bindings";
+import type { ChannelId, ScanEventDto } from "../desktop/bindings";
 import { DownloadsScreen } from "../downloads/downloads-screen";
 import { Singing, SingingDialog, type Request } from "../downloads/singing";
 import { Transcripts } from "../downloads/transcripts";
@@ -45,6 +39,7 @@ import { CollectionsScreen } from "../organize/collections-screen";
 import { FavoritesScreen } from "../organize/favorites-screen";
 import { NewCollectionDialog } from "../organize/new-collection";
 import { createOrganizer, Organize, type Organizer } from "../organize/organizer";
+import { RecordsScreen } from "../organize/records-screen";
 import type { OrganizeSource } from "../organize/source";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
@@ -61,76 +56,9 @@ import { SongScreen } from "../songs/song-screen";
 import { ChannelsList } from "./channels-list";
 import { ChannelView } from "./channel-view";
 import { RegisterChannelDialog } from "./register-dialog";
+import { routeFromHash, type Route } from "./route";
 import type { ChannelsSource, Scan } from "./source";
 import styles from "./channels-app.module.css";
-
-type Route =
-  | { kind: "channels" }
-  | { kind: "channel"; id: ChannelId }
-  | { kind: "feed" }
-  | { kind: "import" }
-  | { kind: "library"; songs?: string }
-  | { kind: "song"; key: string }
-  | { kind: "insights" }
-  | { kind: "favorites" }
-  | { kind: "collections" }
-  | { kind: "collection"; id: CollectionId }
-  | { kind: "playlists" }
-  | { kind: "playlist"; id: PlaylistId }
-  | { kind: "downloads" }
-  | { kind: "settings" }
-  | { kind: "account" }
-  | {
-      kind: "play";
-      item: ItemId;
-      start?: number;
-      online: boolean;
-      /** A transcript source to open `타임라인` on, with the hit's next row when `joined`. */
-      transcript?: { source: string; joined: boolean };
-      overview: boolean;
-    }
-  | { kind: "listen" }
-  | { kind: "multiview" };
-function routeFromHash(initial?: ChannelId): Route {
-  const hash = location.hash;
-  if (hash === "#feed") return { kind: "feed" };
-  if (hash === "#import") return { kind: "import" };
-  if (hash === "#library") return { kind: "library" };
-  const songs = hash.match(/^#library\/songs\/(.*)$/)?.[1];
-  if (songs !== undefined) return { kind: "library", songs: decodeURIComponent(songs) };
-  const song = hash.match(/^#songs\/(.+)$/)?.[1];
-  if (song !== undefined) return { kind: "song", key: decodeURIComponent(song) };
-  if (hash === "#insights") return { kind: "insights" };
-  if (hash === "#favorites") return { kind: "favorites" };
-  if (hash === "#collections") return { kind: "collections" };
-  const collection = hash.match(/^#collection\/([\w-]+)$/)?.[1];
-  if (collection) return { kind: "collection", id: collection };
-  if (hash === "#playlists") return { kind: "playlists" };
-  const playlist = hash.match(/^#playlist\/([\w-]+)$/)?.[1];
-  if (playlist) return { kind: "playlist", id: playlist };
-  if (hash === "#downloads") return { kind: "downloads" };
-  if (hash === "#settings") return { kind: "settings" };
-  if (hash === "#account") return { kind: "account" };
-  if (hash === "#multiview") return { kind: "multiview" };
-  if (hash === "#listen") return { kind: "listen" };
-  const play = hash.match(
-    /^#play\/([\w-]+)(\/online)?(?:@(\d+(?:\.\d+)?))?(?:\/transcript\/([^/]+)(\/joined)?|(\/overview))?$/,
-  );
-  if (play?.[1])
-    return {
-      kind: "play",
-      item: play[1] as ItemId,
-      online: play[2] !== undefined,
-      start: play[3] === undefined ? undefined : Number(play[3]),
-      transcript:
-        play[4] === undefined
-          ? undefined
-          : { source: decodeURIComponent(play[4]), joined: play[5] !== undefined },
-      overview: play[6] !== undefined,
-    };
-  const id = hash ? hash.match(/^#channel\/([\w-]+)$/)?.[1] : initial;
-  return id ? { kind: "channel", id } : { kind: "channels" };
-}
 
 function started(full = true): Scan {
   return { active: true, full, pages: 0, observed: 0, created: 0, feedError: null, error: null };
@@ -174,7 +102,7 @@ export function ChannelsApp(props: {
   initialChannel?: ChannelId;
 }) {
   const connection = useContext(ArchiveConnected);
-  const [route, setRoute] = createSignal<Route>(routeFromHash(props.initialChannel));
+  const [route, setRoute] = createSignal<Route>(routeFromHash(location.hash, props.initialChannel));
   const [registering, setRegistering] = createSignal(false);
   const [importActive, setImportActive] = createSignal(false);
   const [automation, setAutomation] = createSignal(false);
@@ -306,7 +234,7 @@ export function ChannelsApp(props: {
   onSettled(() => {
     let disposed = false;
     function navigate() {
-      const next = routeFromHash(props.initialChannel);
+      const next = routeFromHash(location.hash, props.initialChannel);
       arrive(next.kind === "play" ? { item: next.item, online: next.online } : undefined);
       setRoute(next);
       setRegistering(false);
@@ -427,6 +355,12 @@ export function ChannelsApp(props: {
               current={route().kind === "favorites"}
             />
             <NavItem
+              label="내 기록"
+              icon="bookmark"
+              href="#records"
+              current={route().kind === "records"}
+            />
+            <NavItem
               label="재생목록"
               icon="playlist"
               href="#playlists"
@@ -491,8 +425,10 @@ export function ChannelsApp(props: {
               queued={shown.turn}
               start={asked()?.start}
               online={playOnline()}
+              version={asked()?.version}
               transcript={asked()?.transcript}
               overview={asked()?.overview}
+              notes={asked()?.notes}
               source={props.channels.player}
               organizer={organizer}
             />
@@ -517,6 +453,13 @@ export function ChannelsApp(props: {
         </Show>
         <Show when={route().kind === "favorites"}>
           <FavoritesScreen organizer={organizer} library={props.library} />
+        </Show>
+        <Show when={route().kind === "records"}>
+          <RecordsScreen
+            organizer={organizer}
+            library={props.library}
+            player={props.channels.player}
+          />
         </Show>
         <Show when={route().kind === "collections"}>
           <CollectionsScreen organizer={organizer} library={props.library} />

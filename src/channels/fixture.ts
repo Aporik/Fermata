@@ -293,9 +293,11 @@ function fixture(mode: "inline" | "scanning" | "empty") {
       saveScreenshot: async () => {
         throw new Error("미리보기에서는 스크린샷을 저장하지 않아요.");
       },
-      placeClip: async () => {
-        throw new Error("미리보기에는 클립이 없어요.");
-      },
+      // The first clip of an item lies where only another version holds it.
+      placeClip: async (_, clip) =>
+        clip === "clip1"
+          ? { version: "alone", start: 2, end: 55 }
+          : { version: null, start: 754, end: 1012 },
       pickExportFolder: async () => null,
       exportClip: async () => ({ kind: "cancelled" }),
       cancelExport: async () => {},
@@ -320,5 +322,7 @@ export const channelFixtures: Record<string, () => ReturnType<typeof fixture>> =
   channels: () => fixture("inline"),
   downloads: () => fixture("inline"),
   "channels-scanning": () => fixture("scanning"),
+  "records-long": () => fixture("inline"),
+  "records-empty": () => fixture("inline"),
   "channels-empty": () => fixture("empty"),
 };

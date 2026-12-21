@@ -14,6 +14,14 @@ import type { OnlineSource } from "./online/source";
 import type { SetlistSource } from "./setlists/source";
 import type { TranscriptSource } from "./transcripts/source";
 
+/** What a screenshot shows: the item at a time on its clock, or a version that plays alone. */
+interface Moment {
+  item: ItemId;
+  version: VersionId | null;
+  /** In the version's own seconds when it plays alone. */
+  seconds: number;
+}
+
 export interface PlayerSource {
   playable(item: ItemId): Promise<Playable>;
   /** Where the webview reads a saved version's file. */
@@ -28,8 +36,8 @@ export interface PlayerSource {
   savePosition(item: ItemId, seconds: number): Promise<void>;
   /** The factor that turns a loud version down. Measured on the first ask, which takes a while. */
   gain(item: ItemId, version: VersionId): Promise<number | null>;
-  /** Saves a PNG of the item at `seconds`, given as base64, to the person's pictures. */
-  saveScreenshot(item: ItemId, seconds: number, png: string): Promise<void>;
+  /** Saves a PNG to the person's pictures. Resolves whether `내 기록` now links it to `moment`. */
+  saveScreenshot(moment: Moment, png: Blob): Promise<boolean>;
   /** Where a clip plays now. */
   placeClip(item: ItemId, clip: ClipId): Promise<ClipPlace>;
   /** Asks for a folder to export into, opening at `from`. `null` when the person closes it. */

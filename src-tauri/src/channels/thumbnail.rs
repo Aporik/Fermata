@@ -13,7 +13,7 @@ use fermata_core::channels::{
 use tauri::http::{Request, Response};
 use tauri::{Manager, UriSchemeContext, UriSchemeResponder, Wry};
 
-use crate::media::{Library, Opened, lock};
+use crate::media::{Library, Opened, lock, screenshots};
 
 #[cfg_attr(test, expect(dead_code, reason = "only registered by the app"))]
 pub fn handle(
@@ -23,9 +23,14 @@ pub fn handle(
 ) {
     let app = ctx.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let image = app
-            .try_state::<Opened>()
-            .and_then(|opened| resolve(opened.as_deref().ok()?, request.uri().path()));
+        let image = app.try_state::<Opened>().and_then(|opened| {
+            let library = opened.as_deref().ok()?;
+            let path = request.uri().path();
+            match path.strip_prefix("/screenshot/") {
+                Some(id) => screenshots::image(library, &screenshots::folder(&app).ok()?, id),
+                None => resolve(library, path),
+            }
+        });
         let response = match image {
             Some((bytes, mime)) => Response::builder()
                 .header("Content-Type", mime)
