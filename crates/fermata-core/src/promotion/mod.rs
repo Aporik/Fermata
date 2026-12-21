@@ -44,7 +44,8 @@ pub use progress::{
 };
 use reference::Reference;
 pub use run::{
-    Activity, Error, Observed, Promoter, SaveError, Saver, begin, observe, resume, settle_now,
+    Activity, Error, Observed, Promoter, SaveError, Saver, begin, follows_capture, observe, resume,
+    settle_now,
 };
 pub use watch::{Probe, Watch};
 

@@ -117,13 +117,17 @@ export function createDownloads(options: {
     cancelChat(item: ItemId) {
       options.source().cancelChat(item).catch(options.onError);
     },
-    /** Shows the save that waits again after a recording of `item` ended without capturing it. */
-    resume(item: ItemId) {
+    /**
+     * Shows the save that waits after a recording of `item` ended without capturing it, and then
+     * runs `onWaiting`.
+     */
+    resume(item: ItemId, onWaiting: () => void) {
       async function read() {
         const running = await options.source().running();
         const save = running.find((event) => event.item === item && !event.chat);
         // A state that arrived meanwhile is newer.
         if (save && !saves[item]) receive(save);
+        if (save) onWaiting();
       }
       read().catch(options.onError);
     },

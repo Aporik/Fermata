@@ -390,6 +390,45 @@ fn a_waiting_save_becomes_a_recording_once_a_live_tab_lists_it_airing() {
 }
 
 #[test]
+fn a_missed_recording_of_a_rule_stays_a_save_while_a_live_tab_still_lists_it() {
+    let mut fixture = Fixture::new();
+    let rules = fixture.rules(vec![(Condition::default(), Action::Save(Quality::Audio))]);
+    let stream = fixture.item("missed stream", Some(Tab::Live));
+    let listing = Listing {
+        channel: fixture.channel,
+        subscribed: start(),
+        scanned: true,
+    };
+    let live = Sighting {
+        published: None,
+        broadcast: Some(Some(Broadcast::Live)),
+        seen: start() + SignedDuration::from_mins(3),
+    };
+    (fixture.workspace)
+        .record_discovery(&listing, stream, &live)
+        .unwrap();
+    assert_eq!(fixture.apply()[0].purpose, Purpose::Record);
+    let ended = crate::live::jobs::Ending::Missed {
+        detail: "ended".into(),
+        context: queue::Context::Anonymous,
+    };
+    let (archive, workspace) = (&fixture.archive, &mut fixture.workspace);
+    crate::live::jobs::end(archive, workspace, stream, ended, start()).unwrap();
+
+    for automation in [true, false] {
+        fixture.workspace.set_automation(automation).unwrap();
+        assert_eq!(fixture.apply(), []);
+        let open = queue::open_jobs(&fixture.workspace).unwrap();
+        let open: Vec<_> = (open.iter())
+            .map(|job| (job.purpose, job.state, job.quality, job.origin))
+            .collect();
+        let origin = Origin::Rule(rules[0].id);
+        let save = (Purpose::Media, State::Waiting, Quality::Audio, origin);
+        assert_eq!(open, [save]);
+    }
+}
+
+#[test]
 fn a_cancel_finds_the_save_whichever_side_of_its_turn_into_a_recording() {
     let mut fixture = Fixture::new();
     fixture.rules(vec![(Condition::default(), Action::Save(Quality::Best))]);

@@ -628,24 +628,15 @@ fn failures_keep_the_item_and_earlier_versions() {
     }
 }
 
-/// Runs the item's media save, saved by hand, through the queue at `now`, with yt-dlp in
-/// `scenario`. Returns its open media and recording jobs.
-fn save_by_hand(
+/// Runs the save that is due at `now` through the queue, with yt-dlp in `scenario`. Returns the
+/// item's open media and recording jobs.
+fn run_due(
     fixture: &mut Fixture,
     scenario: &str,
     now: Timestamp,
 ) -> (Option<queue::Job>, Option<queue::Job>) {
     fixture.downloader.url = Some(scenario.to_owned());
     let (item, media) = (fixture.item, fixture.media(Quality::Audio));
-    queue::enqueue(
-        &mut lock(&fixture.workspace),
-        item,
-        Purpose::Media,
-        Quality::Audio,
-        queue::Origin::User,
-        now,
-    )
-    .unwrap();
     let backoff = Mutex::default();
     queue::run_next(
         &fixture.workspace,
@@ -664,10 +655,12 @@ fn save_by_hand(
                 &Cancel::default(),
                 |_| {},
             );
-            let Status::Failed(error) = status else {
-                panic!("{status:?}");
+            let outcome = match status {
+                Status::Done { .. } => queue::Outcome::Done,
+                Status::Failed(error) => queue::Outcome::from(&error),
+                status => panic!("{status:?}"),
             };
-            Some((queue::Outcome::from(&error), job.context))
+            Some((outcome, job.context))
         },
     )
     .unwrap();
@@ -677,6 +670,63 @@ fn save_by_hand(
         job.filter(|job| job.state.is_open())
     };
     (open(Purpose::Media), open(Purpose::Record))
+}
+
+/// Queues `purpose` of the item by hand at `now`.
+fn queue_by_hand(fixture: &Fixture, purpose: Purpose, now: Timestamp) {
+    let workspace = &mut lock(&fixture.workspace);
+    let origin = queue::Origin::User;
+    queue::enqueue(
+        workspace,
+        fixture.item,
+        purpose,
+        Quality::Audio,
+        origin,
+        now,
+    )
+    .unwrap();
+}
+
+/// Runs the item's media save, saved by hand, as [`run_due`] does.
+fn save_by_hand(
+    fixture: &mut Fixture,
+    scenario: &str,
+    now: Timestamp,
+) -> (Option<queue::Job>, Option<queue::Job>) {
+    queue_by_hand(fixture, Purpose::Media, now);
+    run_due(fixture, scenario, now)
+}
+
+#[test]
+fn a_missed_recording_saves_its_replay_once_youtube_has_it() {
+    let now = Timestamp::now();
+    let mut fixture = Fixture::new();
+    queue_by_hand(&fixture, Purpose::Record, now);
+    let ended = crate::live::jobs::Ending::Missed {
+        detail: "post_live".into(),
+        context: queue::Context::Anonymous,
+    };
+    crate::live::jobs::end(
+        &lock(&fixture.archive),
+        &mut lock(&fixture.workspace),
+        fixture.item,
+        ended,
+        now,
+    )
+    .unwrap();
+
+    let hour = now + SignedDuration::from_hours(1);
+    let (media, record) = run_due(&mut fixture, "processing", now);
+    assert_eq!((media.and_then(|job| job.at), record), (Some(hour), None));
+    assert_eq!(run_due(&mut fixture, "broadcast", hour), (None, None));
+    let saved = fixture.record();
+    let origins: Vec<_> = (saved.versions().iter())
+        .map(|version| version.origin)
+        .collect();
+    assert_eq!(origins, [crate::archive::Origin::Download]);
+    // Nothing holds back its analysis, which waits on a live item for a promotion.
+    assert_eq!(saved.live, None);
+    assert_eq!(queue::open_jobs(&lock(&fixture.workspace)).unwrap(), []);
 }
 
 #[test]

@@ -518,9 +518,10 @@ pub enum RecordingEvent {
         versions: u32,
         unfinalized: u32,
     },
-    /// The stream ended, or its watch ran out, before a probe found it live.
+    /// The stream ended, or its watch ran out, before anything was received.
     Missed,
-    /// The `promote` job that compares the recording with the replay and the VOD was queued.
+    /// The job that follows was queued: the `promote` job that compares the recording with the
+    /// replay and the VOD, or the media save that waits for a missed stream's replay.
     HandOff {
         job: JobId,
     },

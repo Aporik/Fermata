@@ -4,14 +4,16 @@
 //! through the InnerTube pacer that the monitor shares, and starts a [`recording`] thread once a
 //! probe says live. A recording thread holds yt-dlp's updates back, records the stream and its
 //! chat, finalizes the parts into versions, ends the job, and queues the item's `promote` job,
-//! which P21b runs. Quitting stops every recording and leaves its parts for the next launch,
-//! whose supervisor resumes them. A storage error puts the job back to waiting instead, and the
-//! supervisor resumes it once the stream is probed again.
+//! which P21b runs, or a media save when it received nothing. Quitting stops every recording and
+//! leaves its parts for the next launch, whose supervisor resumes them. A storage error puts the
+//! job back to waiting instead, and the supervisor resumes it once the stream is probed again.
 
 mod dto;
 mod plan;
 mod recording;
 mod supervisor;
+#[cfg(test)]
+mod tests;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,6 +22,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use fermata_core::archive::ItemId;
+use fermata_core::index::Workspace;
 use fermata_core::live::Control;
 use fermata_core::live::jobs as live_jobs;
 use fermata_core::queue::{self, Purpose};
@@ -56,7 +59,7 @@ struct Shared {
     generation: u64,
     watches: HashMap<ItemId, Watch>,
     active: HashMap<ItemId, Active>,
-    /// Items whose recording the person asked to end.
+    /// Items whose recording the person asked to end, until its job ends.
     finish: HashSet<ItemId>,
     /// Items whose parts are being finalized, which quitting does not wait for.
     finalizing: HashSet<ItemId>,
@@ -119,10 +122,10 @@ impl Recorder {
 
     /// Ends the item's recording, which keeps what it received, or its wait for the stream.
     pub(crate) fn finish(&self, item: ItemId) {
-        self.change(|state| match state.active.get(&item) {
-            Some(active) => active.control.finish(),
-            None => {
-                state.finish.insert(item);
+        self.change(|state| {
+            state.finish.insert(item);
+            if let Some(active) = state.active.get(&item) {
+                active.control.finish();
             }
         });
     }
@@ -228,11 +231,10 @@ pub fn enqueue(
     Ok(())
 }
 
-/// Ends the item's recording, keeping what it received, or its wait for the stream.
-pub fn cancel(library: &Library, recorder: &Recorder, item: ItemId) -> Result<(), String> {
-    let job = lock(&library.workspace)
-        .job(item, Purpose::Record)
-        .map_err(|error| error.to_string())?;
+/// Ends the item's recording, keeping what it received, or its wait for the stream. The caller
+/// holds the Workspace's lock, so the job is still open when told to end.
+pub fn cancel(workspace: &Workspace, recorder: &Recorder, item: ItemId) -> queue::Result<()> {
+    let job = workspace.job(item, Purpose::Record)?;
     if job.is_some_and(|job| job.state.is_open()) {
         recorder.finish(item);
     }

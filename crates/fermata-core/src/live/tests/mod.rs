@@ -1,6 +1,7 @@
 //! Recordings of a local live HLS stream, received by ffmpeg as yt-dlp's downloader would.
 
 mod hls;
+mod jobs;
 
 use std::collections::VecDeque;
 use std::path::PathBuf;

@@ -1,11 +1,13 @@
 //! The `record` jobs of the queue, which the live supervisor runs instead of the save runner, and
-//! the hand-off to the `promote` job that follows each capture.
+//! the hand-off to the job that follows: the `promote` job of a capture, or the media save of a
+//! missed stream.
 
 use jiff::{SignedDuration, Timestamp};
 
-use crate::archive::ItemId;
+use crate::archive::{Archive, ItemId};
 use crate::index::Workspace;
-use crate::queue::{self, Failure, Job, Origin, Purpose, Result, State};
+use crate::promotion;
+use crate::queue::{self, Context, Failure, Job, Origin, Purpose, Result, State};
 
 /// A recording job that never found its stream live ends this long after it was first watched,
 /// or after its scheduled start.
@@ -68,15 +70,18 @@ pub enum Ending {
     /// The capture ended with `detail` saying how. `failed` when it broke, or a part could not
     /// be finalized.
     Recorded { detail: String, failed: bool },
-    /// The stream was never recorded: it ended before a probe found it live, or never aired.
-    Missed { detail: String },
-    /// The person cancelled the recording before anything was received.
+    /// Nothing was received: the stream ended before a probe found it live or before it sent
+    /// anything, or it never aired. Its last probe went out in `context`.
+    Missed { detail: String, context: Context },
+    /// The person ended the recording before anything was received.
     Cancelled,
 }
 
-/// Ends the item's recording job and, unless the person cancelled it, queues the promotion that
-/// follows. Returns both jobs.
+/// Ends the item's recording job and, unless the person cancelled it, queues what follows in the
+/// same transaction. A capture goes to its promotion. An item without media whose stream was
+/// missed goes to a media save, which waits for the replay. Returns both jobs.
 pub fn end(
+    archive: &Archive,
     workspace: &mut Workspace,
     item: ItemId,
     ending: Ending,
@@ -93,7 +98,9 @@ pub fn end(
                 failed: false,
             } => (State::Done, None, detail.clone()),
             Ending::Recorded { detail, .. } => (State::Ended, Some(Failure::Other), detail.clone()),
-            Ending::Missed { detail } => (State::Ended, Some(Failure::NotReady), detail.clone()),
+            Ending::Missed { detail, .. } => {
+                (State::Ended, Some(Failure::NotReady), detail.clone())
+            }
             Ending::Cancelled => (State::Cancelled, None, "cancelled".to_owned()),
         };
         job.state = state;
@@ -101,10 +108,18 @@ pub fn end(
         job.reason = None;
         job.detail = Some(detail);
         workspace.put_job(&mut job)?;
-        let promote = match ending {
-            Ending::Cancelled => None,
-            _ => Some(queue::hand_off(workspace, item, job.origin, now)?),
+        let Some(entry) = archive.catalog().items.get(&item) else {
+            return Ok((Some(job), None));
         };
-        Ok((Some(job), promote))
+        let next = match ending {
+            Ending::Cancelled => None,
+            Ending::Recorded { .. } => promotion::follows_capture(workspace, &entry.record)?
+                .then(|| queue::hand_off(workspace, item, job.origin, now))
+                .transpose()?,
+            Ending::Missed { context, .. } => (entry.record.versions().is_empty())
+                .then(|| queue::save_missed(workspace, &job, context, now))
+                .transpose()?,
+        };
+        Ok((Some(job), next))
     })
 }

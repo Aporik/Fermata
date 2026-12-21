@@ -1,0 +1,108 @@
+use fermata_core::archive::{Item, SourceId};
+use fermata_core::queue::{Origin, State};
+
+use super::plan::{Miss, Outcome};
+use super::*;
+use crate::channels::tests::{open, registered};
+
+/// An Archive with one item whose recording job waits.
+struct Fixture {
+    library: Arc<Library>,
+    recorder: Recorder,
+    item: ItemId,
+    _dir: tempfile::TempDir,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let library = open(&dir);
+        let channel = registered(&library).id;
+        let item = Item::new("Live", Some(SourceId::youtube("fakevideo01")));
+        let mut workspace = lock(&library.workspace);
+        let _saved = lock(&library.archive)
+            .create_item(channel, &item, None, &[], &mut workspace)
+            .unwrap();
+        drop(workspace);
+        let recorder = Recorder::default();
+        super::enqueue(&library, &recorder, item.id(), Quality::Audio).unwrap();
+        Self {
+            library,
+            recorder,
+            item: item.id(),
+            _dir: dir,
+        }
+    }
+
+    fn cancel(&self) {
+        cancel(&lock(&self.library.workspace), &self.recorder, self.item).unwrap();
+    }
+
+    /// Ends the recording as the supervisor does after its stream was missed.
+    fn miss(&self) {
+        let missed = Outcome::Missed(Miss::Ended);
+        let (ended, _) = self.recorder.end(&self.library, self.item, &missed, 0, 0);
+        ended.unwrap();
+    }
+
+    fn states(&self) -> [Option<State>; 3] {
+        let workspace = lock(&self.library.workspace);
+        [Purpose::Record, Purpose::Media, Purpose::Promote]
+            .map(|purpose| workspace.job(self.item, purpose).unwrap())
+            .map(|job| job.map(|job| job.state))
+    }
+}
+
+#[test]
+fn a_cancel_while_a_missed_recording_concludes_leaves_no_save() {
+    let fixture = Fixture::new();
+    // The concluding thread, which no longer looks at its control.
+    let concluding = Active {
+        control: Arc::default(),
+        thread: thread::spawn(|| {}),
+    };
+    lock(&fixture.recorder.state)
+        .active
+        .insert(fixture.item, concluding);
+    fixture.cancel();
+    fixture.miss();
+    assert_eq!(fixture.states(), [Some(State::Cancelled), None, None]);
+}
+
+#[test]
+fn a_cancel_after_a_missed_recording_ended_finds_its_save() {
+    let fixture = Fixture::new();
+    fixture.miss();
+    let waiting = [Some(State::Ended), Some(State::Waiting), None];
+    assert_eq!(fixture.states(), waiting);
+    fixture.cancel();
+    let mut workspace = lock(&fixture.library.workspace);
+    queue::cancel_save(&mut workspace, fixture.item, Purpose::Media).unwrap();
+    drop(workspace);
+    let cancelled = [Some(State::Ended), Some(State::Cancelled), None];
+    assert_eq!(fixture.states(), cancelled);
+    // It left nothing behind that would end the next recording.
+    super::enqueue(
+        &fixture.library,
+        &fixture.recorder,
+        fixture.item,
+        Quality::Best,
+    )
+    .unwrap();
+    assert!(lock(&fixture.recorder.state).finish.is_empty());
+}
+
+#[test]
+fn a_missed_recording_that_probed_signed_in_saves_signed_in() {
+    let fixture = Fixture::new();
+    fixture.recorder.airs(fixture.item, true);
+    fixture.miss();
+    let job = lock(&fixture.library.workspace)
+        .job(fixture.item, Purpose::Media)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (job.context, job.quality, job.origin),
+        (queue::Context::SignedIn, Quality::Audio, Origin::User)
+    );
+}

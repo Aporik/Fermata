@@ -20,7 +20,7 @@ use jiff::Timestamp;
 use tauri::{AppHandle, Manager};
 
 use super::dto::GapDto;
-use super::plan::{self, Outcome};
+use super::plan::{self, Concluded, Outcome};
 use super::{Recorder, RecordingStateDto};
 use crate::account::{Account, Signing};
 use crate::background::Background;
@@ -253,6 +253,7 @@ impl Recorder {
         {
             let mut state = lock(&self.state);
             state.finalizing.remove(&item);
+            state.finish.remove(&item);
             if let Some(watch) = state.watches.get_mut(&item) {
                 // Parts found from now on open a window of probes again.
                 watch.found = None;
@@ -268,9 +269,9 @@ impl Recorder {
         self.wake();
     }
 
-    /// Finalizes whatever parts the item holds, ends its job, and, unless the person cancelled
-    /// a recording that received nothing, hands the item to its `promote` job. A storage error
-    /// leaves the job waiting instead.
+    /// Finalizes whatever parts the item holds, ends its job, and hands the item to its `promote`
+    /// job, or to a media save when nothing was received and the person did not end it. A storage
+    /// error leaves the job waiting instead.
     pub(super) fn conclude(
         &self,
         library: &Arc<Library>,
@@ -283,6 +284,11 @@ impl Recorder {
         if has_parts(library, item) {
             lock(&self.state).finalizing.insert(item);
             self.emit(item, RecordingStateDto::Finalizing);
+            match live::provisional(&**library, item) {
+                Ok(true) => record(item, RecordingEvent::Provisional),
+                Ok(false) => {}
+                Err(error) => eprintln!("live: {error}"),
+            }
             let kind = match job.quality {
                 Quality::Audio => MediaKind::Audio,
                 _ => MediaKind::Video,
@@ -312,18 +318,13 @@ impl Recorder {
                 },
             );
         }
-        let (ending, concluded) = plan::conclusion(outcome, versions, unfinalized);
-        let missed = matches!(concluded, plan::Concluded::Missed(_));
-        match live_jobs::end(
-            &mut lock(&library.workspace),
-            item,
-            ending,
-            Timestamp::now(),
-        ) {
-            Ok((_, promote)) => {
-                if let Some(promote) = promote {
-                    diagnostics::queued(&promote);
-                    record(item, RecordingEvent::HandOff { job: promote.id });
+        let (ended, concluded) = self.end(library, item, outcome, versions, unfinalized);
+        let missed = matches!(concluded, Concluded::Missed(_));
+        match ended {
+            Ok(next) => {
+                if let Some(next) = next {
+                    diagnostics::queued(&next);
+                    record(item, RecordingEvent::HandOff { job: next.id });
                 }
             }
             Err(error) => eprintln!("live: {error}"),
@@ -334,7 +335,6 @@ impl Recorder {
         {
             let mut state = lock(&self.state);
             state.watches.remove(&item);
-            state.finish.remove(&item);
             state.finalizing.remove(&item);
         }
         self.emit(
@@ -344,6 +344,36 @@ impl Recorder {
         // A finished recording frees yt-dlp, so the queue's next save may run now.
         context.background.wake();
         self.wake();
+    }
+
+    /// Ends the item's job in the queue. Reads whether the person ended it under the Workspace's
+    /// lock, as [`super::cancel`] tells it, so a cancel is either seen here or finds the save that
+    /// follows. Returns the job that follows.
+    pub(super) fn end(
+        &self,
+        library: &Library,
+        item: ItemId,
+        outcome: &Outcome,
+        versions: u32,
+        unfinalized: u32,
+    ) -> (queue::Result<Option<Job>>, Concluded) {
+        let archive = lock(&library.archive);
+        let mut workspace = lock(&library.workspace);
+        let (finished, signed_in) = {
+            let mut state = lock(&self.state);
+            let watch = state.watches.get(&item);
+            let signed_in = watch.is_some_and(|watch| watch.signed_in);
+            (state.finish.remove(&item), signed_in)
+        };
+        let context = if signed_in {
+            queue::Context::SignedIn
+        } else {
+            queue::Context::Anonymous
+        };
+        let (ending, concluded) =
+            plan::conclusion(outcome, finished, versions, unfinalized, context);
+        let ended = live_jobs::end(&archive, &mut workspace, item, ending, Timestamp::now());
+        (ended.map(|(_, next)| next), concluded)
     }
 }
 

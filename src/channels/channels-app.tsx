@@ -169,7 +169,7 @@ export function ChannelsApp(props: {
     source: () => props.downloads,
     onSaved: (item) => {
       setSaves((count) => count + 1);
-      live.saved(item);
+      live.leaveToSave(item);
       reload();
       live.reload();
     },
@@ -180,7 +180,7 @@ export function ChannelsApp(props: {
     onRecording: (item) => downloads.forget(item),
     onCapturing: () => reload(),
     onEnded: (item) => {
-      downloads.resume(item);
+      downloads.resume(item, () => live.leaveToSave(item));
       reload();
     },
     onError: fail,

@@ -91,15 +91,28 @@ pub fn begin(
         .get(&item)
         .ok_or(Error::NotLive(item))?
         .record;
-    let video = record.youtube_source().map(|source| source.id.clone());
-    let recorded = (record.versions().iter())
-        .any(|version| version.origin == Origin::Recording && !version.map.is_empty());
-    let (Some(video), Some(Live::Provisional), true) = (video, record.live, recorded) else {
-        return Err(Error::NotLive(item));
-    };
-    let progress = Progress::new(item, video, ended, now);
+    let video = recorded_video(record).ok_or(Error::NotLive(item))?;
+    let progress = Progress::new(item, video.to_owned(), ended, now);
     workspace.put_promotion(&progress)?;
     Ok(progress)
+}
+
+/// The YouTube video of `record` when a promotion can begin: a provisional live item with a mapped
+/// recording.
+fn recorded_video(record: &Item) -> Option<&str> {
+    let recorded = (record.versions().iter())
+        .any(|version| version.origin == Origin::Recording && !version.map.is_empty());
+    let video = record.youtube_source()?;
+    (recorded && record.live == Some(Live::Provisional)).then_some(video.id.as_str())
+}
+
+/// Whether a promotion job has work after a capture of `record` ended: its promotion can begin,
+/// or has not settled.
+pub fn follows_capture(workspace: &Workspace, record: &Item) -> index::Result<bool> {
+    Ok(match workspace.promotion(record.id())? {
+        Some(progress) => progress.settled.is_none(),
+        None => recorded_video(record).is_some(),
+    })
 }
 
 /// What [`observe`] did.
@@ -395,8 +408,7 @@ impl Promoter<'_> {
     }
 
     /// Starts watching for the item's later versions, as the first run after its capture ended
-    /// does. An item without a mapped recording, as after a missed stream, has nothing to promote,
-    /// and returns `false`.
+    /// does. Returns `false` for an item without a mapped recording, which has nothing to promote.
     fn begin(&self, item: ItemId) -> Result<bool> {
         let now = Timestamp::now();
         let begun = begin(

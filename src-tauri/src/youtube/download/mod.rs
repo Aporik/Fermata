@@ -589,7 +589,7 @@ impl Downloads {
         self.ended(library, save);
         if !cancelled {
             self.recorder.airs(item, signed_in);
-        } else if let Err(error) = live::cancel(library, &self.recorder, item) {
+        } else if let Err(error) = live::cancel(&lock(&library.workspace), &self.recorder, item) {
             eprintln!("queue: {error}");
         }
     }
@@ -863,15 +863,11 @@ pub async fn cancel_save(
     item: ItemId,
     opened: State<'_, Opened>,
     downloads: State<'_, Arc<Downloads>>,
-    recorder: State<'_, Arc<Recorder>>,
 ) -> Result<(), String> {
     let library = opened.inner().clone()?;
     let downloads = downloads.inner().clone();
-    let recorder = recorder.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let cancelled = downloads.cancel(&library, item, Purpose::Media)?;
-        // Also ends a recording queued apart from the media save.
-        live::cancel(&library, &recorder, item)?;
         // Not through `ended`, which would take the cancel noted for a running save.
         if cancelled {
             downloads.emit(item, false, DownloadStatusDto::Cancelled);
@@ -905,15 +901,20 @@ pub async fn cancel_chat(
 
 impl Downloads {
     /// Cancels the open job of `item` for `purpose`, and returns whether it was waiting and is
-    /// now cancelled. A running one stops, and reports its cancel once it ends.
+    /// now cancelled. A running one stops, and reports its cancel once it ends. Cancelling a media
+    /// save also ends the item's recording, which may be queued apart from it.
     fn cancel(&self, library: &Library, item: ItemId, purpose: Purpose) -> Result<bool, String> {
         let chat = purpose == Purpose::Chat;
-        // One lock, so a running save cannot end and be reported before its cancel is noted.
+        // One lock, so a running save cannot end and be reported before its cancel is noted, and
+        // neither the save nor the recording can hand the item to the other in between.
         let mut workspace = lock(&library.workspace);
+        if !chat {
+            live::cancel(&workspace, &self.recorder, item).map_err(|error| error.to_string())?;
+        }
         let job =
             queue::cancel_save(&mut workspace, item, purpose).map_err(|error| error.to_string())?;
         Ok(match job {
-            // The media save became this recording, which `live::cancel` ends. One that has
+            // The media save became this recording, which was told to end above. One that has
             // begun reports its end on the live subscribers.
             Some(job) if job.purpose == Purpose::Record => job.state == JobState::Waiting,
             Some(job) if job.state == JobState::Running => {

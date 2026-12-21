@@ -6,7 +6,7 @@
 //! that says live. [`record`] writes parts into `recording/` in the item folder as they arrive,
 //! and reconnects after an outage. Once it ends, [`finalize`] turns each part into a `recording`
 //! version with its map, and [`jobs::end`] queues the `promote` job that compares it with the
-//! replay and the VOD.
+//! replay and the VOD, or the media save that waits for the replay of a missed stream.
 
 mod assume;
 pub mod capture;
@@ -31,7 +31,8 @@ pub use recorder::{Config, Control, Ended, Event, PartEnd, Target, record};
 use crate::archive::{self, ItemId, Live};
 use crate::youtube::chat::live::Store;
 
-/// Marks `item` as a live item whose versions may still change, as its recording starts.
+/// Marks `item` as a live item whose versions may still change, once its recording received
+/// something. An item that only a media save fills has no promotion to settle it.
 /// Returns whether its record changed.
 pub fn provisional(store: &dyn Store, item: ItemId) -> archive::Result<bool> {
     let mut archive = lock(store.archive());

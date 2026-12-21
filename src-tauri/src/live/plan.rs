@@ -3,7 +3,7 @@
 use fermata_core::diagnostics::{LiveVerdict, RecordingEnd};
 use fermata_core::live::jobs::Ending;
 use fermata_core::live::{self, Airing, Status, jobs, watch};
-use fermata_core::queue::Job;
+use fermata_core::queue::{Context, Job};
 use fermata_core::youtube::catalog::Broadcast;
 use jiff::Timestamp;
 use serde::Serialize;
@@ -74,10 +74,20 @@ pub enum Outcome {
     Finished,
 }
 
-/// What a finished job says: its ending in the queue, and what the window shows. `versions` and
-/// `unfinalized` count the parts that finalizing saved and kept.
-pub fn conclusion(outcome: &Outcome, versions: u32, unfinalized: u32) -> (Ending, Concluded) {
+/// What a finished job says: its ending in the queue, and what the window shows. `finished` when
+/// the person ended it, whatever else ended it meanwhile. `versions` and `unfinalized` count the
+/// parts that finalizing saved and kept. `context` is where its probes went.
+pub fn conclusion(
+    outcome: &Outcome,
+    finished: bool,
+    versions: u32,
+    unfinalized: u32,
+    context: Context,
+) -> (Ending, Concluded) {
     let recorded = versions + unfinalized > 0;
+    if finished && !recorded {
+        return (Ending::Cancelled, Concluded::Cancelled);
+    }
     let failed = unfinalized > 0;
     let ended = |how: RecordingEnd, failed: bool, detail: String| {
         (Ending::Recorded { detail, failed }, Concluded::Ended(how))
@@ -91,16 +101,20 @@ pub fn conclusion(outcome: &Outcome, versions: u32, unfinalized: u32) -> (Ending
         Outcome::Finished if recorded => {
             ended(RecordingEnd::Finished, failed, "finished".to_owned())
         }
-        Outcome::Finished => (Ending::Cancelled, Concluded::Cancelled),
+        Outcome::Finished | Outcome::Ended(RecordingEnd::Finished) => {
+            (Ending::Cancelled, Concluded::Cancelled)
+        }
         Outcome::Ended(how) => (
             Ending::Missed {
                 detail: how.name().to_owned(),
+                context,
             },
             Concluded::Missed(Miss::Ended),
         ),
         Outcome::Missed(miss) => (
             Ending::Missed {
                 detail: miss.name().to_owned(),
+                context,
             },
             Concluded::Missed(*miss),
         ),
@@ -190,7 +204,7 @@ pub fn signs_in(status: &Status, signed_in: bool, session: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use fermata_core::queue::{Context, JobId, Origin, Purpose, State};
+    use fermata_core::queue::{JobId, Origin, Purpose, State};
     use fermata_core::youtube::download::Quality;
     use jiff::SignedDuration;
 
@@ -355,9 +369,14 @@ mod tests {
         );
     }
 
+    /// The conclusion of a signed-in recording that the person did not end.
+    fn concluded(outcome: &Outcome, versions: u32, unfinalized: u32) -> (Ending, Concluded) {
+        conclusion(outcome, false, versions, unfinalized, Context::SignedIn)
+    }
+
     #[test]
     fn a_broken_recording_ends_failed_and_one_that_received_nothing_is_missed_or_cancelled() {
-        let failed = conclusion(&Outcome::Failed("yt-dlp is missing".into()), 1, 0);
+        let failed = concluded(&Outcome::Failed("yt-dlp is missing".into()), 1, 0);
         assert_eq!(
             failed,
             (
@@ -368,7 +387,7 @@ mod tests {
                 Concluded::Ended(RecordingEnd::Failed)
             )
         );
-        let ended = conclusion(&Outcome::Ended(RecordingEnd::Private), 2, 1);
+        let ended = concluded(&Outcome::Ended(RecordingEnd::Private), 2, 1);
         assert_eq!(
             ended,
             (
@@ -380,21 +399,51 @@ mod tests {
             )
         );
         assert_eq!(
-            conclusion(&Outcome::Finished, 0, 0),
+            concluded(&Outcome::Finished, 0, 0),
             (Ending::Cancelled, Concluded::Cancelled)
         );
         assert_eq!(
-            conclusion(&Outcome::Finished, 1, 0).1,
+            concluded(&Outcome::Finished, 1, 0).1,
             Concluded::Ended(RecordingEnd::Finished)
         );
         assert_eq!(
-            conclusion(&Outcome::Missed(Miss::NeverAired), 0, 0),
+            concluded(&Outcome::Missed(Miss::NeverAired), 0, 0),
             (
                 Ending::Missed {
-                    detail: "never_aired".into()
+                    detail: "never_aired".into(),
+                    context: Context::SignedIn,
                 },
                 Concluded::Missed(Miss::NeverAired)
             )
+        );
+    }
+
+    #[test]
+    fn a_recording_that_the_person_ended_with_nothing_received_is_cancelled_however_it_ended() {
+        for outcome in [
+            Outcome::Ended(RecordingEnd::Finished),
+            Outcome::Ended(RecordingEnd::Quiet),
+            Outcome::Missed(Miss::Ended),
+            Outcome::Failed("yt-dlp is missing".into()),
+        ] {
+            assert_eq!(
+                conclusion(&outcome, true, 0, 0, Context::Anonymous),
+                (Ending::Cancelled, Concluded::Cancelled),
+                "{outcome:?}"
+            );
+        }
+        let (ending, _) = conclusion(
+            &Outcome::Ended(RecordingEnd::Quiet),
+            true,
+            1,
+            0,
+            Context::Anonymous,
+        );
+        assert!(matches!(ending, Ending::Recorded { failed: false, .. }));
+        // The person asked for it, even before the recorder took the ask.
+        assert_eq!(
+            concluded(&Outcome::Ended(RecordingEnd::Finished), 0, 0),
+            (Ending::Cancelled, Concluded::Cancelled)
         );
     }
 
