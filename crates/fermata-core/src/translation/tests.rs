@@ -125,6 +125,7 @@ fn a_line_of_stock_phrases_needs_no_translator() {
         ("おぉ！", "오오~!"),
         ("かわいいいい♡", "귀여워♡"),
         ("すごーい", "대단해"),
+        ("すごぉいすごーい", "대단해"),
         ("すごっ", "대단해"),
         ("ﾅｲｽ", "나이스"),
         // Repeats, and several phrases in one line.
@@ -171,6 +172,8 @@ fn other_lines_near_a_stock_phrase_are_asked_for() {
         "ううん",
         "うーん",
         "ほぇー",
+        "きいた",
+        "おおめ",
         "スキー",
         "オメー",
         "おつまみ",

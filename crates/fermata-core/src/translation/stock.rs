@@ -10,7 +10,7 @@ const MARKS: [char; 12] = [
     ' ', '!', '.', ',', '。', '、', '・', '♪', '☆', '★', '♡', '♥',
 ];
 
-/// What ends a phrase that the Korean draws out too.
+/// What only stretches a phrase. At its end the Korean is drawn out too.
 const DRAWN: [char; 8] = ['ー', '〜', '~', 'ぁ', 'ぃ', 'ぅ', 'ぇ', 'ぉ'];
 
 /// Korean and the phrases it stands for. Stretched and repeated forms need no entry.
@@ -236,26 +236,28 @@ pub(super) fn korean(line: &str) -> Option<String> {
     Some(korean)
 }
 
-/// The Korean of the phrase itself, or of the one it repeats.
+/// The Korean of the phrase as it is stretched, or without the marks and small vowels that
+/// stretch it. A whole vowel inside a word stays, since `きいた` is not `きた`.
 fn phrase_in_korean(phrase: &str) -> Option<&'static str> {
-    let pressed = pressed(phrase);
+    known(&pressed(phrase)).or_else(|| known(&pressed(&phrase.replace(DRAWN, ""))))
+}
+
+/// The Korean of the phrase itself, or of the one it repeats.
+fn known(pressed: &str) -> Option<&'static str> {
+    let find = |phrase: &str| {
+        let korean = KOREAN.get(phrase);
+        korean.or_else(|| KOREAN.get(phrase.strip_suffix('ー')?))
+    };
     let units = pressed
         .char_indices()
         .skip(1)
         .map(|(end, _)| &pressed[..end]);
-    known(&pressed).or_else(|| {
+    let repeated = || {
         units
             .filter(|unit| pressed.replace(unit, "").is_empty())
-            .find_map(known)
-    })
-}
-
-/// Tries the stretch as part of the phrase, then only inside it, then as none of it.
-fn known(pressed: &str) -> Option<&'static str> {
-    let find = |phrase: &str| KOREAN.get(phrase).copied();
-    find(pressed)
-        .or_else(|| find(pressed.strip_suffix('ー')?))
-        .or_else(|| find(&pressed.replace('ー', "")))
+            .find_map(find)
+    };
+    find(pressed).or_else(repeated).copied()
 }
 
 /// Kana by vowel. A small or repeated vowel after a kana of its row stretches it.
