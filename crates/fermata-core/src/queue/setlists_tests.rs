@@ -4,7 +4,9 @@ use super::*;
 use crate::archive::music::Setlist;
 use crate::archive::{Channel, Item, Published, SourceId};
 use crate::discovery::{Listing, Sighting};
+use crate::queue::{Origin, enqueue};
 use crate::youtube::catalog::Broadcast;
+use crate::youtube::download::Quality;
 
 fn end() -> Timestamp {
     "2026-12-17T12:00:00Z".parse().unwrap()
@@ -479,6 +481,43 @@ fn sync_checks_new_tagged_broadcasts_only() {
     let checks = library.sync(after(4));
     assert!(!checks[&baseline].on);
     assert_eq!(checks[&baseline].next(true), None);
+}
+
+#[test]
+fn a_running_recording_holds_checks_after_the_stream_leaves_live() {
+    use crate::live::jobs;
+    let mut library = Library::new();
+    let live = library.add("【歌枠】Live", "live0000001", true);
+    library.sight(live, true, Some(Broadcast::Live));
+    let (quality, origin) = (Quality::Best, Origin::User);
+    let workspace = &mut library.workspace;
+    enqueue(
+        workspace,
+        live,
+        Purpose::Record,
+        quality,
+        origin,
+        after(-60),
+    )
+    .unwrap();
+    jobs::running(workspace, live).unwrap();
+    library.sync(after(-30));
+    library.sight(live, true, None);
+    assert!(library.sync(after(0))[&live].airing);
+    // It received nothing, so no promotion follows and the checks go by its end.
+    let missed = jobs::Ending::Missed {
+        detail: "ended".into(),
+        context: Context::Anonymous,
+    };
+    jobs::end(
+        &library.archive,
+        &mut library.workspace,
+        live,
+        missed,
+        after(2),
+    )
+    .unwrap();
+    assert_eq!(library.sync(after(2))[&live].due[0], after(12));
 }
 
 #[test]

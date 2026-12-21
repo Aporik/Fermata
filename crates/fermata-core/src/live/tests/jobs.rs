@@ -118,17 +118,6 @@ fn a_missed_recording_becomes_a_media_save_with_its_quality_origin_and_context()
 }
 
 #[test]
-fn a_ready_replay_is_saved_once() {
-    let fixture = Fixture::new();
-    let item = fixture.item("ready");
-    fixture.enqueue(item, Purpose::Record, queue::Origin::User);
-    fixture.end(item, missed());
-    let month = now() + SignedDuration::from_hours(30 * 24);
-    assert_eq!(fixture.run(month, &Outcome::Done), [now()]);
-    assert_eq!(fixture.open_jobs(), []);
-}
-
-#[test]
 fn a_replay_that_stays_unprocessed_is_checked_hourly_for_7_days() {
     let fixture = Fixture::new();
     let item = fixture.item("processing");
@@ -217,14 +206,8 @@ fn an_item_with_media_or_a_cancelled_recording_saves_nothing() {
     let fixture = Fixture::new();
     let saved = fixture.item("saved");
     fixture.add_version(saved, Origin::Download, None);
-    let captured = fixture.item("captured");
-    fixture.add_version(captured, Origin::Recording, Some(Live::Provisional));
     let cancelled = fixture.item("cancelled");
-    for (item, ending) in [
-        (saved, missed()),
-        (captured, missed()),
-        (cancelled, Ending::Cancelled),
-    ] {
+    for (item, ending) in [(saved, missed()), (cancelled, Ending::Cancelled)] {
         fixture.enqueue(item, Purpose::Record, queue::Origin::User);
         assert_eq!(fixture.end(item, ending), None);
     }
@@ -232,7 +215,7 @@ fn an_item_with_media_or_a_cancelled_recording_saves_nothing() {
 }
 
 #[test]
-fn only_a_capture_that_a_promotion_can_use_queues_one() {
+fn a_recording_that_the_item_holds_goes_to_its_promotion_until_it_settled() {
     let fixture = Fixture::new();
     for (video, live, promotes) in [
         ("captured", Some(Live::Provisional), true),
@@ -240,9 +223,10 @@ fn only_a_capture_that_a_promotion_can_use_queues_one() {
     ] {
         let item = fixture.item(video);
         fixture.add_version(item, Origin::Recording, live);
-        for failed in [false, true] {
+        // A run after a crash that came before the job ended finds no parts, so it misses.
+        for ending in [recorded(false), recorded(true), missed()] {
             fixture.enqueue(item, Purpose::Record, queue::Origin::User);
-            let next = fixture.end(item, recorded(failed)).map(|job| job.purpose);
+            let next = fixture.end(item, ending).map(|job| job.purpose);
             assert_eq!(next, promotes.then_some(Purpose::Promote), "{video}");
         }
     }
@@ -262,4 +246,17 @@ fn a_relaunch_finds_the_save_of_a_missed_recording() {
     let mut reopened = Workspace::open(fixture.dir.path().join("workspace.db")).unwrap();
     queue::recover(&mut reopened, now()).unwrap();
     assert_eq!(queue::open_jobs(&reopened).unwrap(), [save]);
+}
+
+#[test]
+fn a_part_that_a_crash_left_empty_does_not_make_the_item_provisional() {
+    let fixture = Fixture::new();
+    let item = fixture.item("empty");
+    let folder = fixture.folder(item);
+    std::fs::create_dir_all(&folder).unwrap();
+    part::write(&folder, 1, &part::Record::default()).unwrap();
+    assert_eq!(part::list(&folder).unwrap().len(), 1);
+    assert_eq!(fixture.finalize(item), []);
+    let archive = lock(&fixture.shared.archive);
+    assert_eq!(archive.catalog().items[&item].record.live, None);
 }

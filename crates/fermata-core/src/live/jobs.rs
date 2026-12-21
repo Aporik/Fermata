@@ -78,8 +78,10 @@ pub enum Ending {
 }
 
 /// Ends the item's recording job and, unless the person cancelled it, queues what follows in the
-/// same transaction. A capture goes to its promotion. An item without media whose stream was
-/// missed goes to a media save, which waits for the replay. Returns both jobs.
+/// same transaction. A recording that the item holds goes to its promotion, even when this run
+/// missed the stream, as after a crash between saving the last part and ending the job. An item
+/// without media whose stream was missed goes to a media save, which waits for the replay. Returns
+/// both jobs.
 pub fn end(
     archive: &Archive,
     workspace: &mut Workspace,
@@ -113,12 +115,13 @@ pub fn end(
         };
         let next = match ending {
             Ending::Cancelled => None,
-            Ending::Recorded { .. } => promotion::follows_capture(workspace, &entry.record)?
-                .then(|| queue::hand_off(workspace, item, job.origin, now))
-                .transpose()?,
-            Ending::Missed { context, .. } => (entry.record.versions().is_empty())
-                .then(|| queue::save_missed(workspace, &job, context, now))
-                .transpose()?,
+            _ if promotion::follows_capture(workspace, &entry.record)? => {
+                Some(queue::hand_off(workspace, item, job.origin, now)?)
+            }
+            Ending::Missed { context, .. } if entry.record.versions().is_empty() => {
+                Some(queue::save_missed(workspace, &job, context, now)?)
+            }
+            Ending::Missed { .. } | Ending::Recorded { .. } => None,
         };
         Ok((Some(job), next))
     })

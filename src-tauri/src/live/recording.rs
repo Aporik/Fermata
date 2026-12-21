@@ -245,7 +245,7 @@ impl Recorder {
 
     /// Puts a job whose storage failed back to waiting, keeping its parts, so the supervisor
     /// probes its stream again and resumes or finalizes it.
-    fn interrupted(&self, library: &Library, item: ItemId, error: &str) {
+    pub(super) fn interrupted(&self, library: &Library, item: ItemId, error: &str) {
         eprintln!("live: {item}: {error}");
         if let Err(error) = live_jobs::interrupted(&mut lock(&library.workspace), item) {
             eprintln!("live: {error}");
@@ -253,7 +253,6 @@ impl Recorder {
         {
             let mut state = lock(&self.state);
             state.finalizing.remove(&item);
-            state.finish.remove(&item);
             if let Some(watch) = state.watches.get_mut(&item) {
                 // Parts found from now on open a window of probes again.
                 watch.found = None;
@@ -281,14 +280,15 @@ impl Recorder {
     ) {
         let item = job.item;
         let (mut versions, mut unfinalized) = (0, 0);
-        if has_parts(library, item) {
+        let parts = has_parts(library, item);
+        // Parts on a drive that went away look like none.
+        if !parts && !library.refresh_connection() {
+            return self.interrupted(library, item, "the Archive is disconnected");
+        }
+        if parts {
             lock(&self.state).finalizing.insert(item);
             self.emit(item, RecordingStateDto::Finalizing);
-            match live::provisional(&**library, item) {
-                Ok(true) => record(item, RecordingEvent::Provisional),
-                Ok(false) => {}
-                Err(error) => eprintln!("live: {error}"),
-            }
+            let was_live = is_live(library, item);
             let kind = match job.quality {
                 Quality::Audio => MediaKind::Audio,
                 _ => MediaKind::Video,
@@ -305,6 +305,9 @@ impl Recorder {
                         unfinalized += 1;
                     }
                 }
+            }
+            if !was_live && is_live(library, item) {
+                record(item, RecordingEvent::Provisional);
             }
             // A part that failed because the Archive went away is finalized once it returns.
             if unfinalized > 0 && !library.refresh_connection() {
@@ -375,6 +378,12 @@ impl Recorder {
         let ended = live_jobs::end(&archive, &mut workspace, item, ending, Timestamp::now());
         (ended.map(|(_, next)| next), concluded)
     }
+}
+
+/// Whether the item's record says it was live, as its first recording version makes it.
+fn is_live(library: &Library, item: ItemId) -> bool {
+    (lock(&library.archive).catalog().items.get(&item))
+        .is_some_and(|entry| entry.record.live.is_some())
 }
 
 /// Whether parts wait in the item's `recording/` folder.

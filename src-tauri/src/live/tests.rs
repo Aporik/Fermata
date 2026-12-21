@@ -70,6 +70,14 @@ fn a_cancel_while_a_missed_recording_concludes_leaves_no_save() {
 }
 
 #[test]
+fn a_cancel_outlasts_a_storage_error() {
+    let fixture = Fixture::new();
+    fixture.cancel();
+    (fixture.recorder).interrupted(&fixture.library, fixture.item, "the drive went away");
+    assert!(lock(&fixture.recorder.state).finish.contains(&fixture.item));
+}
+
+#[test]
 fn a_cancel_after_a_missed_recording_ended_finds_its_save() {
     let fixture = Fixture::new();
     fixture.miss();
