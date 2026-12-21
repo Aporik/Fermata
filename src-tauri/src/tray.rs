@@ -3,6 +3,7 @@
 //! the window first while a recording, a save, or an import runs.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
 use fermata_core::monitor::Mode;
@@ -72,15 +73,37 @@ fn request_quit(app: &AppHandle) {
     });
 }
 
+/// Whether the page was last told that nobody sees it.
+static UNSEEN: AtomicBool = AtomicBool::new(false);
+
+/// Marks the page while its window is minimized or in the tray, since the webview goes on as if it
+/// showed. The page's styles then hide what would only cost there.
+fn mark_unseen(app: &AppHandle, unseen: bool) {
+    if UNSEEN.swap(unseen, Ordering::Relaxed) != unseen
+        && let Some(window) = app.get_webview_window(MAIN)
+    {
+        let _ = window.eval(format!(
+            "document.documentElement.toggleAttribute('data-unseen', {unseen})"
+        ));
+    }
+}
+
 /// Hides the main window instead of closing it.
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
     if window.label() != MAIN {
         return;
     }
-    if let WindowEvent::CloseRequested { api, .. } = event {
-        api.prevent_close();
-        let _ = window.hide();
-        set_mode(window.app_handle(), Mode::Tray);
+    let app = window.app_handle();
+    match event {
+        WindowEvent::CloseRequested { api, .. } => {
+            api.prevent_close();
+            let _ = window.hide();
+            mark_unseen(app, true);
+            set_mode(app, Mode::Tray);
+        }
+        // Minimizing and restoring resize it.
+        WindowEvent::Resized(_) => mark_unseen(app, window.is_minimized().unwrap_or(false)),
+        _ => {}
     }
 }
 
@@ -90,6 +113,7 @@ pub fn show(app: &AppHandle) {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
+        mark_unseen(app, false);
     }
     set_mode(app, Mode::Foreground);
 }

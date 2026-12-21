@@ -1,4 +1,7 @@
 .watch {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
   height: 100%;
   container-type: size;
 }
@@ -54,6 +57,7 @@
 
   flex: none;
   container-type: inline-size;
+  anchor-name: --stage;
 }
 
 /* Too little width for two columns. The panel moves between the player and the details. */

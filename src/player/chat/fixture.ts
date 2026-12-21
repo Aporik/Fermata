@@ -36,7 +36,7 @@ chatMessages.push(
       { kind: "text", text: "ずっと応援してます" },
       { kind: "emoji", name: ":_heart:" },
     ],
-    kind: { kind: "membership", headline: "멤버십 6개월" },
+    kind: { kind: "membership", headline: "Member for 6 months" },
   }),
   paid(10, {
     id: "superchat",
@@ -90,6 +90,8 @@ export function chatFixture(): ChatSource {
     open: async (item) => (item === "5" ? { map: [] } : null),
     window: async () => chatWindow,
     lines: async () => ({ ...chatWindow, from: chatWindow.to, messages: [] }),
+    activity: async (_item, _map, _length, slices) =>
+      Array.from({ length: slices }, (_, slice) => Math.round(20 * (1 + Math.sin(slice / 6)))),
     live: {
       last: async (_, before, lines) => {
         const to = before === null ? collected() : before / LINE;

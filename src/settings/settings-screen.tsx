@@ -4,6 +4,7 @@ import type { DownloadsSource } from "../downloads/source";
 import { DetectionSwitch } from "../downloads/singing";
 import { GenerationSwitch } from "../downloads/transcripts";
 import { autoplay, setAutoplay } from "../player/playlist/autoplay";
+import { glows, setGlows } from "../player/glow";
 import { Match, Show, Switch as Cases, createSignal } from "solid-js";
 import type { UpdateFailure, YtDlpChannel, YtDlpCheck } from "../desktop/bindings";
 import type { LiveSource } from "../live/source";
@@ -77,6 +78,7 @@ export function SettingsScreen(props: {
         <section class={styles.section}>
           <div class={styles.switches}>
             <Switch label="채널·검색 목록 자동 재생" checked={autoplay()} onChange={setAutoplay} />
+            <Switch label="조명 효과" checked={glows()} onChange={setGlows} />
           </div>
         </section>
         <section class={styles.section}>

@@ -63,7 +63,7 @@ pub struct ChatMessage {
     pub at: i32,
     pub author: String,
     pub badge: Option<ChatBadge>,
-    /// Empty for a paid sticker or a membership without a message.
+    /// Empty for a paid sticker, a membership without a message, or a gift received.
     pub runs: Vec<ChatRun>,
     pub kind: ChatKind,
 }
@@ -101,6 +101,10 @@ pub enum ChatKind {
     },
     /// A new or continuing membership, or memberships gifted, with YouTube's headline.
     Membership {
+        headline: String,
+    },
+    /// A membership received as a gift, with YouTube's sentence.
+    GiftReceived {
         headline: String,
     },
 }
@@ -162,6 +166,12 @@ impl ChatIndex {
     /// How many lines fall at or before `ms` on the broadcast clock.
     pub fn position(&self, ms: i32) -> usize {
         self.times.partition_point(|&at| at <= ms)
+    }
+
+    /// Lines at or after `range.start` and before `range.end` on the broadcast clock.
+    pub fn count(&self, range: Range<i32>) -> usize {
+        let before = |ms| self.times.partition_point(|&at| at < ms);
+        before(range.end).saturating_sub(before(range.start))
     }
 
     /// Bytes the index itself holds.
@@ -328,6 +338,13 @@ fn message(item: &Value, line: u32, at: i32) -> Option<ChatMessage> {
                 kind: ChatKind::Membership { headline },
             });
         }
+        "liveChatSponsorshipsGiftRedemptionAnnouncementRenderer" => (
+            renderer,
+            ChatKind::GiftReceived {
+                headline: plain(renderer.get("message")?)?,
+            },
+            Vec::new(),
+        ),
         _ => return None,
     };
     Some(ChatMessage {

@@ -59,6 +59,11 @@ export const commands = {
 	/**  Lines `from` up to but not including `to`, at most [`MOST_LINES`] of them. */
 	itemChatLines: (item: ItemId, from: number, to: number) => __TAURI_INVOKE<ChatWindow>("item_chat_lines", { item, from, to }),
 	/**
+	 *  How many lines fall in each of `slices` equal parts of a bar of `length` milliseconds, whose
+	 *  time falls on the broadcast clock as `map` tells.
+	 */
+	itemChatActivity: (item: ItemId, map: ClockSpan[], length: number, slices: number) => __TAURI_INVOKE<number[]>("item_chat_activity", { item, map, length, slices }),
+	/**
 	 *  The newest `lines` lines of chat that the item's recording collected, or those that end at
 	 *  `before`. `None` until the first chat arrives.
 	 */
@@ -807,7 +812,9 @@ export type ChatKind = { kind: "text" } |
 /**  A paid message or sticker, with its amount as YouTube wrote it, such as `¥1,000`. */
 { kind: "paid"; amount: string } | 
 /**  A new or continuing membership, or memberships gifted, with YouTube's headline. */
-{ kind: "membership"; headline: string };
+{ kind: "membership"; headline: string } | 
+/**  A membership received as a gift, with YouTube's sentence. */
+{ kind: "giftReceived"; headline: string };
 
 /**  One chat message as the player shows it. */
 export type ChatMessage = {
@@ -821,7 +828,7 @@ export type ChatMessage = {
 	at: number,
 	author: string,
 	badge: ChatBadge | null,
-	/**  Empty for a paid sticker or a membership without a message. */
+	/**  Empty for a paid sticker, a membership without a message, or a gift received. */
 	runs: ChatRun[],
 	kind: ChatKind,
 };

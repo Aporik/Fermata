@@ -81,6 +81,8 @@ export function WatchLayout(props: {
   /** Leaves the panel open and fullscreen to the player where it is absent. */
   frame?: Pick<WatchFrame, "open" | "attach" | "attachMain">;
   side: JSX.Element;
+  /** Lies behind everything, over the place of the `WatchStage`. */
+  glow?: JSX.Element;
   /** A `WatchStage`, and what goes below it in `WatchDetails`. */
   children: JSX.Element;
 }) {
@@ -100,6 +102,7 @@ export function WatchLayout(props: {
           {props.side}
         </div>
       </div>
+      {props.glow}
     </div>
   );
 }

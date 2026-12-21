@@ -162,3 +162,34 @@ fn an_item_without_chat_has_none() {
     );
     assert!(index_of(&library, item).is_err());
 }
+
+#[test]
+fn counts_the_chat_of_each_slice_where_the_bar_plays_it() {
+    let lines = [-500, 0, 9_999, 10_000, 25_000, 60_000, 64_000, 90_000];
+    let (_dir, library, item, _) = library(vec![(
+        chat("live_chat.json", None),
+        lines.iter().map(|&ms| say(&ms.to_string(), ms)).collect(),
+    )]);
+    let kept = index_of(&library, item).unwrap();
+    let counts = |map: &[ClockSpan], length| activity(&kept.index, map, length, 4);
+    // What was said before the start or past the end is not on the bar.
+    assert_eq!(counts(&[], 40_000), [2, 1, 1, 0]);
+    // The bar leaves out the broadcast from 25 s to 60 s, inside its third slice.
+    let cut = [
+        ClockSpan {
+            at: 0,
+            broadcast: 0,
+        },
+        ClockSpan {
+            at: 25_000,
+            broadcast: 60_000,
+        },
+    ];
+    assert_eq!(counts(&cut, 40_000), [2, 1, 2, 0]);
+    let late = [ClockSpan {
+        at: 0,
+        broadcast: 60_000,
+    }];
+    assert_eq!(counts(&late, 40_000), [2, 0, 0, 1]);
+    assert_eq!(counts(&[], 0), [0; 4]);
+}

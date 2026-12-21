@@ -1,3 +1,8 @@
+/* New rows slide up inside it, which would otherwise make the panel longer meanwhile. */
+.view {
+  overflow: clip;
+}
+
 .chat {
   display: grid;
   gap: 6px;
@@ -35,6 +40,19 @@
 /* A channel's own emoji, by name, since its picture is never fetched. */
 .emoji {
   color: var(--fg-3);
+}
+
+/* Larger than the text, without making its line taller. */
+.glyph {
+  display: inline-block;
+  margin-inline: 1px;
+  font-size: 1.4em;
+  line-height: 1;
+  vertical-align: -0.18em;
+}
+
+.received {
+  color: var(--fg-2);
 }
 
 /* A paid message and a membership stand out from the flow of the chat. */

@@ -5,6 +5,7 @@ import {
   createSignal,
   Errored,
   Loading,
+  onCleanup,
   onSettled,
   Show,
   untrack,
@@ -15,6 +16,7 @@ import type {
   ChatWindow,
   ItemId,
   KoreanMessage,
+  Playable,
   RecordingStateDto,
   SummarySentence,
   VersionId,
@@ -39,12 +41,14 @@ import { SidePanel, SidePanelTab } from "../ui/layout/side-panel";
 import { PublishedDate } from "../videos/published-date";
 import { playableVideo } from "../videos/video-actions";
 import { CopyLinkButton, VideoMenuItems } from "../videos/video-menu";
+import { shares } from "./activity";
 import { ChatTab, createChat, type ChatStart } from "./chat/chat-panel";
 import { soon } from "./chat/korean";
 import { LiveChatTab, type LiveSpot } from "./chat/live-chat";
 import { exportTo } from "./clips/export";
 import { SongExportDialog, type Performance } from "./clips/song-export";
 import type { PictureSize } from "./engine";
+import { Glow, glows } from "./glow";
 import { LinkedText } from "./linked-text";
 import { handOver } from "./hand-over";
 import { heardLength } from "./online/heard";
@@ -65,7 +69,7 @@ import {
 import { PlaylistTab } from "./playlist/playlist-tab";
 import { RangeControl } from "./playlist/range-control";
 import { createRangePlay } from "./playlist/range-play";
-import { chatMap } from "./program";
+import { barSeconds, chatMap } from "./program";
 import { createSetlists } from "./setlists/setlists";
 import { ITEM_CLOCK, remoteClock, sameClock, type Clock } from "./setlists/source";
 import type { PlayerSource } from "./source";
@@ -85,6 +89,9 @@ import {
 import styles from "./player-screen.module.css";
 
 type PanelTab = "chat" | "timeline" | "playlist" | "notes";
+
+/** Parts of the seek bar that chat is counted in. */
+const ACTIVITY_PARTS = 160;
 
 /** The panel tab last chosen, kept from one item to the next while the item has it. */
 const [chosenTab, setChosenTab] = createSignal<PanelTab>();
@@ -132,6 +139,17 @@ export function PlayerScreen(props: {
       throw error;
     }),
   );
+  /** Read again after a save, for the menu. What plays stays until the person switches to it. */
+  const [resaved, setResaved] = createSignal<Playable>();
+  /** The save or promotion that runs for the item. */
+  const saving = createMemo(() => {
+    const from = props.step?.from;
+    return from === "save" || from === "promotion" ? from : undefined;
+  });
+  createEffect(saving, (now, before) => {
+    if (before === undefined || now !== undefined) return;
+    void props.source.playable(props.item).then(setResaved, () => undefined);
+  });
   /** The same as `local() !== null`, for reads outside any tracking scope. */
   let playingLocal = false;
   /**
@@ -365,6 +383,24 @@ export function PlayerScreen(props: {
     return soon(translation.source().chat(props.item, index, from, to));
   }
 
+  /** The saved item that could take over from the online video, once a save brought it. */
+  const arrived = createMemo(() => {
+    const found = resaved();
+    return found?.version && found.seekable && playable().version === null && !airing()
+      ? found
+      : undefined;
+  });
+
+  /** Goes on in the saved item from where the online video is. */
+  function playSaved(saved: Playable) {
+    const seconds = barSeconds(saved, position());
+    range.retryAt(seconds);
+    setBack({ at: seconds, paused: !playing() });
+    setProblem(undefined);
+    setPlayable(saved);
+    setHanded(true);
+  }
+
   /** Turns the page into the saved item. Without media that plays here it stays as it is. */
   async function takeOver() {
     const saved = await handOver(props.item, props.source, () => spot?.());
@@ -382,10 +418,43 @@ export function PlayerScreen(props: {
     setProblem(undefined);
     range.takeOver(seconds);
     setPlayable(saved.playable);
+    setResaved(undefined);
     setUnseen(false);
     setHanded(true);
     setAiring(false);
   }
+
+  /** How much chat each part of the bar has. */
+  const [activity, setActivity] = createSignal<number[]>();
+  createEffect(
+    () => {
+      const found = chat();
+      const length = Math.round(duration() * 1000);
+      if (!found || airing() || alone() || length <= 0) return undefined;
+      return { item: props.item, map: chatClock() ?? found.map, length };
+    },
+    (bar) => {
+      setActivity(undefined);
+      if (!bar) return;
+      let current = true;
+      // Without it the bar stays plain.
+      props.source.chat.activity(bar.item, bar.map, bar.length, ACTIVITY_PARTS).then(
+        (counts) => {
+          if (current) setActivity(shares(counts));
+        },
+        () => undefined,
+      );
+      return () => {
+        current = false;
+      };
+    },
+  );
+  const glow = createMemo(() => {
+    if (!glows()) return undefined;
+    const made = new Glow();
+    onCleanup(() => made.close());
+    return made;
+  });
 
   /** The clock setlists place on, with the length an online player reported before. */
   const clock = createMemo(
@@ -593,6 +662,7 @@ export function PlayerScreen(props: {
         <Loading fallback={<WatchLoading />}>
           <WatchLayout
             frame={frame}
+            glow={glow()?.around}
             side={
               <SidePanel
                 label="보조 패널"
@@ -718,6 +788,9 @@ export function PlayerScreen(props: {
                     }
                     gain={gain()}
                     tracks={tracks()}
+                    activity={activity()}
+                    glow={glow()}
+                    notes
                     videos={videos()}
                     autoplay={
                       queue()?.kind === "channel" || queue()?.kind === "search"
@@ -766,6 +839,15 @@ export function PlayerScreen(props: {
                   </Button>
                 </div>
               </Show>
+              <Show when={!alone() && arrived()}>
+                {(saved) => (
+                  <div>
+                    <Button size="sm" icon="play" onClick={() => playSaved(saved())}>
+                      저장한 영상으로 보기
+                    </Button>
+                  </div>
+                )}
+              </Show>
               <h1 class={styles.title}>{playable().title}</h1>
               <div class={styles.row}>
                 <Show when={playable().channel} fallback={<span class={styles.channel} />}>
@@ -809,7 +891,7 @@ export function PlayerScreen(props: {
                       )}
                     >
                       <VideoMenuItems
-                        video={playableVideo(props.item, playable())}
+                        video={playableVideo(props.item, resaved() ?? playable())}
                         withoutPlaylists
                         version={alone()?.version ?? versionAt(position()) ?? null}
                       />

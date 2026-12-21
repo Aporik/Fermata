@@ -13,7 +13,7 @@ use fermata_core::archive::{
     Archive, Attachment, AttachmentKind, ChatMode, ChatView, ItemId, VersionId,
 };
 use fermata_core::youtube::chat::playback::{ChatIndex, ChatMessage};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::State;
 
@@ -23,6 +23,8 @@ use crate::media::{Library, Opened, blocking, lock};
 const KEPT: usize = 2;
 /// Most lines one window reads.
 pub(crate) const MOST_LINES: u32 = 1_000;
+/// Most slices the activity of a bar is counted in.
+const MOST_SLICES: u32 = 1_000;
 
 static INDEXES: Mutex<Vec<Arc<Kept>>> = Mutex::new(Vec::new());
 /// Held while a file is indexed, so requests that miss the kept indexes together scan once.
@@ -44,7 +46,7 @@ pub struct ChatOpened {
     map: Vec<ClockSpan>,
 }
 
-#[derive(Debug, PartialEq, Serialize, Type)]
+#[derive(Debug, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ClockSpan {
     /// Milliseconds into the version's file.
@@ -123,6 +125,60 @@ pub async fn item_chat_lines(
         window(&kept, from, to.min(from.saturating_add(MOST_LINES)))
     })
     .await
+}
+
+/// How many lines fall in each of `slices` equal parts of a bar of `length` milliseconds, whose
+/// time falls on the broadcast clock as `map` tells.
+#[tauri::command]
+#[specta::specta]
+pub async fn item_chat_activity(
+    item: ItemId,
+    map: Vec<ClockSpan>,
+    length: i32,
+    slices: u32,
+    opened: State<'_, Opened>,
+) -> Result<Vec<u32>, String> {
+    blocking(opened, move |library| {
+        let kept = index_of(&library, item)?;
+        Ok(activity(&kept.index, &map, length, slices))
+    })
+    .await
+}
+
+fn activity(index: &ChatIndex, map: &[ClockSpan], length: i32, slices: u32) -> Vec<u32> {
+    let slices = i64::from(slices.min(MOST_SLICES));
+    let own = [ClockSpan {
+        at: 0,
+        broadcast: 0,
+    }];
+    let map = if map.is_empty() { &own } else { map };
+    let edge = |slice: i64| i64::from(length.max(0)) * slice / slices;
+    #[expect(clippy::cast_possible_truncation, reason = "clamped to i32")]
+    let clamp = |ms: i64| ms.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+    (0..slices)
+        .map(|slice| {
+            let (from, to) = (edge(slice), edge(slice + 1));
+            // A slice can cross into the next span, whose broadcast time starts elsewhere.
+            let lines: usize = map
+                .iter()
+                .enumerate()
+                .map(|(place, span)| {
+                    // The first span also places what comes before it, as the page does.
+                    let start = if place == 0 { 0 } else { i64::from(span.at) };
+                    let end = map
+                        .get(place + 1)
+                        .map_or(i64::MAX, |next| i64::from(next.at));
+                    let (start, end) = (start.max(from), end.min(to));
+                    if start >= end {
+                        return 0;
+                    }
+                    let shift = i64::from(span.broadcast) - i64::from(span.at);
+                    index.count(clamp(start + shift)..clamp(end + shift))
+                })
+                .sum();
+            u32::try_from(lines).unwrap_or(u32::MAX)
+        })
+        .collect()
 }
 
 fn window(kept: &Kept, from: u32, to: u32) -> Result<ChatWindow, String> {

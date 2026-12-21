@@ -14,6 +14,7 @@ registerHooks({
   },
 });
 const { handOver } = await import("./hand-over.ts");
+const { barSeconds } = await import("./program.ts");
 
 const message = (id, at) => ({ id, at });
 const lines = [message("a", 100_000), message("b", 200_000), message("c", 300_000)];
@@ -93,4 +94,16 @@ test("chat that shows nothing is not opened, and no media leaves the page as it 
   assert.deepEqual([empty.chat, empty.start], [null, undefined]);
   for (const playable of [{ version: null }, { seekable: false }])
     assert.equal(await handOver("item", saved({ playable }), () => undefined), undefined);
+});
+
+test("the online video goes on at the same place of what was saved", () => {
+  assert.equal(barSeconds({ program: null, version: "vod" }, 75), 75);
+  const piece = (version, start, end, at) => ({ version, start, end, at });
+  // A recording holds the start of the broadcast, which the saved video lacks.
+  const program = {
+    pieces: [piece("recording", 0, 40, 5), piece("vod", 40, 100, 0), piece("vod", 130, 190, 60)],
+  };
+  assert.equal(barSeconds({ program, version: "vod" }, 0), 40);
+  assert.equal(barSeconds({ program, version: "vod" }, 75), 145);
+  assert.equal(barSeconds({ program, version: "vod" }, 500), 190);
 });
