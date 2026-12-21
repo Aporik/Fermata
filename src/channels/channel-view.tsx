@@ -24,7 +24,9 @@ import { ChannelHeader } from "../ui/layout/channel-header";
 import { VideoGrid, VideoGridSkeleton } from "../ui/layout/video-grid";
 import type { ChannelsSource, Scan } from "./source";
 import { ChannelStatsTab } from "./channel-stats";
-import { ItemCard } from "./item-card";
+import { capturingIn, ItemCard } from "./item-card";
+import { channelContext } from "../player/playlist/entries";
+import { follow } from "../player/playlist/playlist";
 import { RenameDialog } from "./rename-dialog";
 import { LinkSourceDialog } from "./link-source-dialog";
 import styles from "./channel-view.module.css";
@@ -245,22 +247,31 @@ export function ChannelView(props: {
 }
 
 function ChannelItemsGrid(props: {
+  name: string;
   items: ChannelItemView[];
   source: ChannelsSource;
   downloads: Downloads;
   live: Live;
   onOpen: (id: ItemId) => void;
 }) {
+  const context = () =>
+    channelContext(
+      props.name,
+      props.items,
+      (item) => capturingIn(props.live, item),
+      (item) => props.source.thumbnailUrl(item),
+    );
   return (
     <VideoGrid>
       <For each={props.items} keyed={(item) => item.id}>
-        {(item) => (
+        {(item, index) => (
           <ItemCard
             item={item()}
             downloads={props.downloads}
             live={props.live}
             thumbnailUrl={(item) => props.source.thumbnailUrl(item)}
             onOpen={props.onOpen}
+            onWatch={() => follow(context, index())}
           />
         )}
       </For>
@@ -302,6 +313,7 @@ function ChannelItems(props: {
       </Match>
       <Match when={true}>
         <ChannelItemsGrid
+          name={props.channel.name}
           items={props.channel.items}
           source={props.source}
           downloads={props.downloads}

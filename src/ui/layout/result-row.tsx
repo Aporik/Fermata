@@ -4,12 +4,15 @@ import { IconButton } from "../components/button";
 import { ContextMenu, Menu } from "../components/menu";
 import { Thumbnail } from "../components/thumbnail";
 import styles from "./result-row.module.css";
+import { followsHere } from "./link";
 
 /** One `li` of search results. The children say where the video comes from and why it matches. */
 export function ResultRow(
   props: Omit<ComponentProps<typeof Thumbnail>, "shape"> & {
     title: JSX.Element;
     href?: string;
+    /** Runs as the link is followed, before the route changes. */
+    onFollow?: () => void;
     onOpen?: () => void;
     /** Opens from a button and on a right click. */
     menu?: () => JSX.Element;
@@ -36,7 +39,14 @@ export function ResultRow(
               <Switch fallback={props.title}>
                 <Match when={props.href}>
                   {(href) => (
-                    <a class={styles.target} href={href()} draggable="false">
+                    <a
+                      class={styles.target}
+                      href={href()}
+                      draggable="false"
+                      onClick={(event) => {
+                        if (followsHere(event)) props.onFollow?.();
+                      }}
+                    >
                       {props.title}
                     </a>
                   )}

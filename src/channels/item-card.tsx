@@ -16,6 +16,7 @@ import { recordingDetail, describeRecording, recordingStatus } from "../live/des
 import type { Live } from "../live/live";
 import { FavoriteMark, OrganizeMenuItems } from "../organize/menu-items";
 import { MultiviewMenuItem } from "../player/multiview/menu-item";
+import { channelPlay } from "../player/playlist/entries";
 import { useOrganizer } from "../organize/organizer";
 import { MenuItem, MenuSeparator } from "../ui/components/menu";
 import type { Status } from "../ui/components/status";
@@ -32,6 +33,8 @@ export function ItemCard(props: {
   live: Live;
   thumbnailUrl: (item: ChannelItemView) => string | undefined;
   onOpen: (id: ItemId) => void;
+  /** Runs before the card opens Watch, which a list that Watch plays through hears. */
+  onWatch?: () => void;
   /** Names the owner, for lists that mix channels. */
   channel?: { id: ChannelId; name: string };
 }) {
@@ -40,10 +43,7 @@ export function ItemCard(props: {
   // The chat replay runs after the save ended, so it leaves the card saved.
   const job = () => download() ?? props.downloads.chat(props.item.id);
   const recording = () => props.live.recording(props.item.id);
-  const capturing = () => {
-    const state = recording()?.state;
-    return state === "waiting" || state === "recording" || state === "finalizing";
-  };
+  const capturing = () => capturingIn(props.live, props.item.id);
   const status = (): Status | undefined => {
     const current = download();
     if (current) return isRunning(current) ? "downloading" : "failed";
@@ -56,8 +56,7 @@ export function ItemCard(props: {
   };
   const playable = () => props.item.hasMedia && !props.item.missingMedia;
   const saveable = () => props.item.source?.provider === "youtube";
-  // An unsaved YouTube video plays online, but a stream that airs or records has nothing to play yet.
-  const online = () => saveable() && !props.item.hasMedia && !props.item.airing && !capturing();
+  const online = () => channelPlay(props.item, capturing())?.online === true;
   const duration = () =>
     props.item.durationSeconds === null ? undefined : formatClock(props.item.durationSeconds);
   return (
@@ -67,6 +66,7 @@ export function ItemCard(props: {
       badge={duration()}
       status={status()}
       href={online() ? `#play/${props.item.id}/online` : undefined}
+      onFollow={props.onWatch}
       onOpen={playable() ? () => props.onOpen(props.item.id) : undefined}
       menu={
         organizer || saveable() || playable()
@@ -113,7 +113,10 @@ export function ItemCard(props: {
                 <Show when={online()}>
                   <MenuItem
                     icon="play"
-                    onSelect={() => (location.hash = `play/${props.item.id}/online`)}
+                    onSelect={() => {
+                      props.onWatch?.();
+                      location.hash = `play/${props.item.id}/online`;
+                    }}
                   >
                     온라인으로 재생
                   </MenuItem>
@@ -122,7 +125,13 @@ export function ItemCard(props: {
                   <MenuItem icon="play" onSelect={() => props.onOpen(props.item.id)}>
                     열기
                   </MenuItem>
-                  <MenuItem icon="play" onSelect={() => (location.hash = `play/${props.item.id}`)}>
+                  <MenuItem
+                    icon="play"
+                    onSelect={() => {
+                      props.onWatch?.();
+                      location.hash = `play/${props.item.id}`;
+                    }}
+                  >
                     앱에서 재생
                   </MenuItem>
                 </Show>
@@ -168,6 +177,12 @@ export function ItemCard(props: {
       }
     />
   );
+}
+
+/** The item's stream is being recorded or waits to be. */
+export function capturingIn(live: Live, item: ItemId) {
+  const state = live.recording(item)?.state;
+  return state === "waiting" || state === "recording" || state === "finalizing";
 }
 
 /** Ending a recording keeps what it received. One that received nothing is cancelled. */

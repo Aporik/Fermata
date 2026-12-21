@@ -10,6 +10,8 @@ import { ListPage } from "../ui/layout/list-page";
 import { Page, Panel } from "../ui/layout/panel";
 import { ResultRowsSkeleton } from "../ui/layout/result-row";
 import { VideoRow } from "../ui/layout/video-row";
+import { collectionContext } from "../player/playlist/entries";
+import { follow } from "../player/playlist/playlist";
 import { ItemRow } from "./item-row";
 import { fail, type Organizer } from "./organizer";
 import { RenameDialog } from "./rename-dialog";
@@ -85,6 +87,8 @@ function Collection(props: {
     },
   );
   const id = () => props.collection.id;
+  const context = (known: Map<ItemId, LibraryItem>) =>
+    collectionContext(props.collection, known, (item) => props.library.thumbnailUrl(item));
   const cover = () => {
     const first = details()?.get(props.collection.items[0] ?? "");
     return first ? props.library.thumbnailUrl(first) : undefined;
@@ -191,6 +195,7 @@ function Collection(props: {
                           library={props.library}
                           lead={lead()}
                           onProblem={(error) => fail(error, "열지 못했어요.")}
+                          onFollow={() => follow(() => context(known()), index())}
                         >
                           {takeOut()}
                         </ItemRow>

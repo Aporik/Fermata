@@ -5,6 +5,7 @@ import { Icon } from "../components/icon";
 import { ContextMenu, Menu } from "../components/menu";
 import { Thumbnail } from "../components/thumbnail";
 import styles from "./video-card.module.css";
+import { followsHere } from "./link";
 
 /** One cell of a `VideoGrid`. */
 export function VideoCard(
@@ -15,6 +16,8 @@ export function VideoCard(
     /** A line under the facts, such as the state of a save or a recording. */
     detail?: JSX.Element;
     href?: string;
+    /** Runs as the link is followed, before the route changes. */
+    onFollow?: () => void;
     onOpen?: () => void;
     /** Opens from a button and on a right click. A short card has no room for the button. */
     menu?: () => JSX.Element;
@@ -75,7 +78,14 @@ export function VideoCard(
                 </Match>
                 <Match when={props.href}>
                   {(href) => (
-                    <a class={styles.target} href={href()} draggable="false">
+                    <a
+                      class={styles.target}
+                      href={href()}
+                      draggable="false"
+                      onClick={(event) => {
+                        if (followsHere(event)) props.onFollow?.();
+                      }}
+                    >
                       {props.title}
                     </a>
                   )}

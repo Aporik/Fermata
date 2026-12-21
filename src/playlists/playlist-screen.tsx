@@ -11,6 +11,8 @@ import type { LibrarySource } from "../library/source";
 import { FavoriteMark, OrganizeMenuItems } from "../organize/menu-items";
 import { fail } from "../organize/organizer";
 import { MultiviewMenuItem } from "../player/multiview/menu-item";
+import { entryTitle, playlistContext, uploaderOf } from "../player/playlist/entries";
+import { follow, playHref, type Play } from "../player/playlist/playlist";
 import { Alert } from "../ui/components/alert";
 import { Avatar } from "../ui/components/avatar";
 import { Button } from "../ui/components/button";
@@ -132,6 +134,9 @@ function Detail(props: { detail: PlaylistDetail; library: LibrarySource }) {
     return parts.join(" · ");
   };
   const hasMeta = () => Boolean(summary().publisherName || summary().observed);
+  const context = createMemo(() =>
+    playlistContext(props.detail, (item) => props.library.thumbnailUrl(item)),
+  );
   return (
     <ListPage
       image={cover()}
@@ -183,7 +188,13 @@ function Detail(props: { detail: PlaylistDetail; library: LibrarySource }) {
           <ol class={styles.list}>
             <For each={props.detail.entries}>
               {(entry, index) => (
-                <EntryRow entry={entry} position={index() + 1} library={props.library} />
+                <EntryRow
+                  entry={entry}
+                  position={index() + 1}
+                  library={props.library}
+                  play={context().entries[index()]?.play ?? null}
+                  onFollow={() => follow(context, index())}
+                />
               )}
             </For>
           </ol>
@@ -203,18 +214,30 @@ function Detail(props: { detail: PlaylistDetail; library: LibrarySource }) {
   );
 }
 
-function EntryRow(props: { entry: PlaylistItemEntry; position: number; library: LibrarySource }) {
+function EntryRow(props: {
+  entry: PlaylistItemEntry;
+  position: number;
+  library: LibrarySource;
+  /** Where Watch plays the entry, which `onFollow` opens it on. */
+  play: Play | null;
+  onFollow: () => void;
+}) {
   const unavailable = () => props.entry.availability === "unavailable";
   const item = () => props.entry.item;
-  const title = () =>
-    props.entry.title ?? item()?.title ?? (unavailable() ? "볼 수 없는 영상" : props.entry.video);
-  const uploader = () => item()?.channelName ?? props.entry.uploaderName ?? props.entry.uploader;
+  const play = () => props.play;
+  const href = () => {
+    const found = play();
+    return found ? playHref(found) : itemHref(item());
+  };
+  const title = () => entryTitle(props.entry);
+  const uploader = () => uploaderOf(props.entry);
   return (
     <VideoRow
       size="row"
       lead={<span class={styles.number}>{props.position}</span>}
       title={title()}
-      href={itemHref(item())}
+      href={href()}
+      onFollow={play() ? props.onFollow : undefined}
       image={item() ? props.library.thumbnailUrl(item()!) : undefined}
       status={itemStatus(item())}
       badge={
@@ -246,7 +269,7 @@ function EntryRow(props: { entry: PlaylistItemEntry; position: number; library: 
 function RemovedRow(props: { entry: PlaylistRemovedEntry; library: LibrarySource }) {
   const item = () => props.entry.item;
   const title = () => props.entry.title ?? item()?.title ?? props.entry.video;
-  const uploader = () => item()?.channelName ?? props.entry.uploaderName ?? props.entry.uploader;
+  const uploader = () => uploaderOf(props.entry);
   return (
     <VideoRow
       size="row"
