@@ -245,6 +245,16 @@ const downloads: DownloadsSource = {
   chooseSummaryModel: async (id) => {
     await commands.chooseSummaryModel(id);
   },
+  chooseSummaryApi: async () => {
+    await commands.chooseSummaryApi();
+  },
+  connectSummaryApi: commands.connectSummaryApi,
+  stopSummaryApiCheck: async () => {
+    await commands.stopSummaryApiCheck();
+  },
+  forgetSummaryApi: async () => {
+    await commands.forgetSummaryApi();
+  },
   save: async (item, quality) => {
     await commands.saveItem(item, quality);
   },

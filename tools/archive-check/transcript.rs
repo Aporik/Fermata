@@ -46,14 +46,14 @@ fn summary(a: &mut Archive, item: ItemId, version: VersionId, prompt: u32, mode:
     };
     let record = Summary::new(
         &snapshot,
-        Model {
+        Model::Local {
             id: "synthetic".into(),
             version: 1,
             sha256: "a".repeat(64),
         },
         prompt,
         Decoding::default(),
-        Runtime {
+        Runtime::Local {
             tag: "test".into(),
             device: Device::Cpu,
         },

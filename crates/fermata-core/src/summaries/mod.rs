@@ -15,19 +15,20 @@ use std::ops::AddAssign;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::archive::summary::{self, Content, Snapshot};
-use crate::language::{Error, Model, Request};
+use crate::archive::summary::{self, Content, Decoding, Snapshot};
+use crate::language::{Error, Model};
 use broadcast::Context;
 
-/// Start the language runtime with this context for both passes.
+/// Start the local runtime with this context for both passes.
 pub const CONTEXT_TOKENS: u32 = 8192;
 /// Every prompt and schema, and the rules that repair a valid reply.
 pub const PROMPT_VERSION: u32 = 4;
+/// How the local models run. A service behind an API has limits of its own.
 pub const DECODING: summary::Decoding = summary::Decoding {
-    temperature: 0.0,
-    top_k: 1,
-    top_p: 1.0,
-    seed: 42,
+    temperature: Some(0.0),
+    top_k: Some(1),
+    top_p: Some(1.0),
+    seed: Some(42),
     context_tokens: CONTEXT_TOKENS,
     segment_tokens: 1000,
     overview_tokens: 1000,
@@ -152,17 +153,19 @@ pub enum Progress {
 }
 
 /// Run both passes on the passages returned by [`crate::archive::Archive::summary_snapshot`].
-/// `broadcast` changes only the prompts, not what makes a summary stale.
+/// `broadcast` changes only the prompts, not what makes a summary stale. Save `decoding` with
+/// the record.
 pub fn generate(
     snapshot: &Snapshot,
     broadcast: Broadcast<'_>,
+    decoding: &Decoding,
     model: &mut impl Model,
     mut progress: impl FnMut(Progress),
 ) -> Result<Complete> {
     if snapshot.passages.is_empty() {
         return Err(Error::InvalidInput);
     }
-    let context = Context::new(model, snapshot, broadcast)?;
+    let context = Context::new(model, snapshot, broadcast, decoding)?;
     let passages = talk::plan(model, &context, &snapshot.passages)?;
     progress(Progress::Planned(passages.len()));
     let mut segments = Vec::with_capacity(passages.len());
@@ -184,11 +187,27 @@ pub fn generate(
     })
 }
 
+/// A prompt with a one-line answer and the widest schema a run sends, to learn what a service
+/// accepts. Holds nothing of any broadcast.
+pub fn probe() -> (String, Value) {
+    let answer =
+        r#"{"sentences":[{"first":1,"last":1,"text":"연결을 확인했습니다."}],"keywords":["연결"]}"#;
+    (
+        format!("Reply with exactly this JSON and nothing else:\n{answer}"),
+        prompt::widest_schema(),
+    )
+}
+
 /// Whether each prompt leaves room for the whole output budget. Pass the first prompt and the
 /// longest retry.
-fn fits(model: &mut impl Model, prompts: &[String], output: u32) -> Result<bool> {
+fn fits(
+    model: &mut impl Model,
+    context: &Context,
+    prompts: &[String],
+    output: u32,
+) -> Result<bool> {
     for prompt in prompts {
-        if model.tokens(prompt)? + output as usize > CONTEXT_TOKENS as usize {
+        if model.tokens(prompt)? + output as usize > context.decoding.context_tokens as usize {
             return Ok(false);
         }
     }
@@ -240,6 +259,7 @@ enum Note {
 /// ends the job.
 fn ask<T>(
     model: &mut impl Model,
+    context: &Context,
     prompt: impl Fn(Option<&[Note]>) -> String,
     schema: &Value,
     output_tokens: u32,
@@ -249,15 +269,7 @@ fn ask<T>(
     let mut notes = None;
     for _ in 0..2 {
         let prompt = prompt(notes.as_deref());
-        let reply = model.generate(&Request {
-            prompt: &prompt,
-            json_schema: schema,
-            temperature: DECODING.temperature as f32,
-            top_k: DECODING.top_k,
-            top_p: DECODING.top_p as f32,
-            seed: DECODING.seed,
-            output_tokens,
-        });
+        let reply = model.generate(&context.request(&prompt, schema, output_tokens));
         let rejected = match reply {
             Ok(value) => match validate(&value) {
                 Ok(valid) => return Ok(valid),

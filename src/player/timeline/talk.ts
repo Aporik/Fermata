@@ -1,6 +1,7 @@
 import { toast } from "@ui-sdk/solid/toast";
 import { createEffect, createMemo, createSignal, useContext } from "solid-js";
 import type { ItemId, SummaryJob, SummaryView } from "../../desktop/bindings";
+import { apiProblems } from "../../downloads/api-problems";
 import { Transcripts as Jobs } from "../../downloads/transcripts";
 import type { Transcript } from "../transcripts/transcripts";
 
@@ -80,8 +81,12 @@ export function createTalk(options: {
     try {
       const found = (await jobs.summaryJobs()).find((row) => row.item === item);
       if (asked !== polled || item !== options.item()) return;
-      const state = found?.stage.state;
-      if (state === "failed" && (active() || fresh)) toast.error("요약을 만들지 못했어요.");
+      const stage = found?.stage;
+      const state = stage?.state;
+      if (stage?.state === "failed" && (active() || fresh))
+        toast.error("요약을 만들지 못했어요.", {
+          description: stage.problem ? apiProblems[stage.problem] : undefined,
+        });
       if (state === "done" && job()?.stage.state !== "done") void reload();
       setJob(found);
     } catch {

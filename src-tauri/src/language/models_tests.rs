@@ -616,15 +616,112 @@ fn a_stopped_attempt_sends_nothing_more_and_keeps_its_failures() {
 fn settings_follows_a_new_recommendation_that_the_launch_did_not_wait_for() {
     let f = Fixture::new(1000, WEAK);
     f.step();
-    let model = SummaryModel(open(&f.dir, f.purpose, &f.root, GPU));
+    let model = open(&f.dir, f.purpose, &f.root, GPU);
     model.resume();
     assert!(lock(&model.worker).is_none());
     lock(&f.served).paused = true;
-    let overview = model.overview();
+    let overview = model.current();
     assert_eq!(overview.wanted.name, "large.gguf");
     assert!(overview.download.is_some() && model.ready());
     lock(&f.served).paused = false;
     until("large", || f.folders() == ["large.gguf-1"]);
+}
+
+#[test]
+fn an_api_downloads_nothing_and_keeps_what_is_installed() {
+    let mut f = Fixture::new(LONG, WEAK);
+    f.step();
+    lock(&f.served).paused = true;
+    f.models.choose("large.gguf").unwrap();
+    until("the download", || {
+        f.download().is_some_and(|d| d.percent.is_some())
+    });
+    // A choice of the API stops it halfway.
+    f.models.rest();
+    lock(&f.served).paused = false;
+    until("the end", || {
+        lock(&f.models.shared.state).fetching.is_none()
+    });
+    assert_eq!(f.download(), None);
+    assert_eq!(f.folders(), ["large.gguf-1", "small.gguf-1"]);
+    f.requests();
+    let quiet = |f: &Fixture| {
+        f.models.current();
+        f.models.request();
+        assert_eq!(f.step(), None);
+        assert_eq!(f.requests(), []);
+        assert_eq!(f.folders(), ["large.gguf-1", "small.gguf-1"]);
+    };
+    quiet(&f);
+    // The next launch starts none either.
+    f.relaunch(WEAK);
+    f.models.rest();
+    f.models.resume();
+    quiet(&f);
+    assert!(lock(&f.models.worker).is_none());
+    // The installed one works at once.
+    f.models.choose("small.gguf").unwrap();
+    assert!(f.models.ready() && f.installed() == Some("small.gguf"));
+    until("cleanup", || f.folders() == ["small.gguf-1"]);
+    assert_eq!(f.requests(), []);
+}
+
+#[test]
+fn summaries_switch_between_local_models_and_an_api_only_when_asked() {
+    use crate::language::api::Api;
+    use crate::language::api::tests::{Server, refuses, said};
+    use crate::language::summary_model::{Engine, SummaryModel};
+
+    let f = Fixture::new(LONG, WEAK);
+    f.step();
+    f.requests();
+    let folder = f.dir.path().join("api");
+    let launch = || {
+        let api = Arc::new(Api::load(folder.clone()));
+        SummaryModel::with(open(&f.dir, f.purpose, &f.root, WEAK), api)
+    };
+    let model = launch();
+    assert!(!model.choose_api().unwrap(), "nothing to choose yet");
+    // A failed check leaves the local model at work.
+    let wrong = Server::chat(&["m"], |_| refuses(401, "no"));
+    let (names, problem) = model.connect(&wrong.root, None, "m").unwrap();
+    assert!(names == ["m"] && problem.is_some());
+    let local = |model: &SummaryModel| {
+        let (overview, api) = model.overview();
+        assert!(api.is_none_or(|api| !api.chosen));
+        overview.wanted.name
+    };
+    assert_eq!(local(&model), "small.gguf");
+
+    let answer = r#"{"sentences":[],"keywords":[]}"#;
+    let server = Server::chat(&["m"], move |_| said(answer));
+    lock(&f.served).paused = true;
+    model.choose_local("large.gguf").unwrap();
+    until("the download", || !f.requests().is_empty());
+    assert!(model.connect(&server.root, None, "").unwrap().1.is_none());
+    lock(&f.served).paused = false;
+    let through_api = |model: &SummaryModel| {
+        assert!(model.ready_or_request());
+        let (overview, api) = model.overview();
+        assert!(overview.download.is_none() && api.unwrap().chosen);
+        assert!(matches!(model.open(&Cancel::default()), Ok(Engine::Api(_))));
+    };
+    through_api(&model);
+    // The next launch goes on through it and fetches nothing.
+    let model = launch();
+    through_api(&model);
+    assert_eq!(f.requests(), []);
+    assert!(!model.disconnect().unwrap(), "it is in use");
+    // A choice that fails changes nothing.
+    assert!(model.choose_local("unknown.gguf").is_err());
+    through_api(&model);
+    model.choose_local("small.gguf").unwrap();
+    assert!(model.ready() && local(&model) == "small.gguf");
+    assert!(f.requests().is_empty());
+    assert!(model.choose_api().unwrap());
+    through_api(&model);
+    model.choose_local("small.gguf").unwrap();
+    assert!(model.disconnect().unwrap() && model.overview().1.is_none());
 }
 
 #[test]
@@ -760,10 +857,10 @@ fn a_catalog_model_downloads_and_runs_on_both_devices() {
         let reply = session.generate(&Request {
             prompt,
             json_schema: &schema,
-            temperature: 0.,
-            top_k: 1,
-            top_p: 1.,
-            seed: 42,
+            temperature: Some(0.),
+            top_k: Some(1),
+            top_p: Some(1.),
+            seed: Some(42),
             output_tokens: 128,
         });
         assert!(

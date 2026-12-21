@@ -115,6 +115,17 @@ export const commands = {
 	summaryModels: () => __TAURI_INVOKE<SummaryModels>("summary_models"),
 	/**  Uses the model on this PC from now on. */
 	chooseSummaryModel: (id: string) => __TAURI_INVOKE<null>("choose_summary_model", { id }),
+	/**  Runs summaries through the saved connection from now on. */
+	chooseSummaryApi: () => __TAURI_INVOKE<null>("choose_summary_api"),
+	/**
+	 *  Checks a connection, then saves it and runs summaries through it. A null key means the saved
+	 *  one, which goes only to the server it was entered for.
+	 */
+	connectSummaryApi: (address: string, key: string | null, name: string) => __TAURI_INVOKE<ApiCheck>("connect_summary_api", { address, key, name }),
+	/**  Stops a check under way, which then changes nothing. */
+	stopSummaryApiCheck: () => __TAURI_INVOKE<null>("stop_summary_api_check"),
+	/**  Deletes the saved address and key, which nothing may be using. */
+	forgetSummaryApi: () => __TAURI_INVOKE<null>("forget_summary_api"),
 	/**  Whether the item has a transcript from a successful run, for `다시 생성`. */
 	transcriptGenerated: (item: ItemId) => __TAURI_INVOKE<boolean>("transcript_generated", { item }),
 	/**  `스크립트 생성` or `다시 생성` for the item's representative. */
@@ -382,6 +393,34 @@ export type Analysis = {
 	duration: number | null,
 	spans: Range[],
 };
+
+export type ApiCheck = {
+	/**  Null once the connection is saved and in use. */
+	problem: ApiProblem | null,
+	/**  The names the service lists, empty where it lists none. */
+	models: string[],
+};
+
+export type ApiConnection = {
+	address: string,
+	/**  A key is saved. The page never sees it. */
+	keyed: boolean,
+	/**  Something runs through it, so it cannot be deleted. */
+	used: boolean,
+	/**  Null until a check for summaries. */
+	model: string | null,
+	/**  Summaries run through it. */
+	selected: boolean,
+};
+
+/**  What the person can fix about a connection. */
+export type ApiProblem = "address" | 
+/**  Plain HTTP to a server outside this PC and its private network. */
+"insecure" | "unreachable" | "key" | "model" | "unpaid" | "busy" | "timeout" | 
+/**  The service failed on its own. */
+"server" | 
+/**  The model's answers cannot be used. */
+"unusable";
 
 export type ArchiveIntent = 
 /**  Make a new Archive in an empty folder. */
@@ -1830,9 +1869,11 @@ export type SummaryModelDto = {
 /**  The models that can write summaries on this PC, in no Archive. */
 export type SummaryModels = {
 	models: SummaryModelDto[],
-	/**  The person's choice, else the recommended one. */
-	selected: string,
+	/**  The person's choice, else the recommended one. Null while the API is chosen. */
+	selected: string | null,
 	download: ModelDownload | null,
+	/**  The last connection that answered. */
+	api: ApiConnection | null,
 };
 
 export type SummarySentence = {
@@ -1842,7 +1883,9 @@ export type SummarySentence = {
 	seek: CitationSeek | null,
 };
 
-export type SummaryStage = { state: "queued" } | { state: "model"; retrying: boolean; percent: number | null } | { state: "preparing" } | { state: "segments"; done: number; total: number } | { state: "overview" } | { state: "done"; sentences: number } | { state: "failed" } | { state: "cancelled" };
+export type SummaryStage = { state: "queued" } | { state: "model"; retrying: boolean; percent: number | null } | { state: "preparing" } | { state: "segments"; done: number; total: number } | { state: "overview" } | { state: "done"; sentences: number } | { state: "failed"; 
+/**  What the person can fix when a service was the cause. */
+problem: ApiProblem | null } | { state: "cancelled" };
 
 /**  What `타임라인` shows of an item's talk. */
 export type SummaryView = {

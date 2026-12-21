@@ -40,6 +40,7 @@ pub enum Event {
     Transcript(Transcript),
     Summary(Summary),
     LanguageRuntime(LanguageRuntime),
+    LanguageApi(LanguageApi),
     MusicDownload(MusicDownload),
 }
 
@@ -792,12 +793,33 @@ pub struct LanguageRuntime {
     pub outcome: RuntimeOutcome,
 }
 
+/// One run or connection check through an API. Never names the service or the model.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LanguageApi {
+    pub check: bool,
+    /// Requests sent, repeated ones included.
+    pub requests: u32,
+    pub duration_ms: u64,
+    #[serde(flatten)]
+    pub outcome: RuntimeOutcome,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum RuntimeOutcome {
     Done,
     Cancelled,
     Failed { failure: crate::language::Error },
+}
+
+impl RuntimeOutcome {
+    pub fn of<T>(result: &Result<T, crate::language::Error>) -> Self {
+        match result {
+            Ok(_) => Self::Done,
+            Err(crate::language::Error::Cancelled) => Self::Cancelled,
+            Err(failure) => Self::Failed { failure: *failure },
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

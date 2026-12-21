@@ -9,8 +9,8 @@ use serde_json::Value;
 
 use super::broadcast::Context;
 use super::{
-    DECODING, Progress, Rejected, Rejections, Result, ask, discard, fit, fits, idle, letters,
-    mentions, named, prompt, sentence, vague,
+    Progress, Rejected, Rejections, Result, ask, discard, fit, fits, idle, letters, mentions,
+    named, prompt, sentence, vague,
 };
 use crate::archive::summary::{Segment, Topic};
 use crate::language::{Error, Model};
@@ -41,7 +41,7 @@ pub(super) fn write(
     while !rest.is_empty() {
         let count = fit(rest.len(), |n| {
             let prompts = [false, true].map(|retry| prompt::overview(context, &rest[..n], retry));
-            fits(model, &prompts, DECODING.overview_tokens)
+            fits(model, context, &prompts, context.decoding.overview_tokens)
         })?;
         if count == 0 {
             return Err(Error::InvalidInput);
@@ -50,9 +50,10 @@ pub(super) fn write(
         let ids = batch.iter().map(|(id, _)| *id).collect();
         let reply = ask(
             model,
+            context,
             |notes| prompt::overview(context, batch, notes.is_some()),
             &prompt::overview_schema(&ids),
-            DECODING.overview_tokens,
+            context.decoding.overview_tokens,
             progress,
             |value| validate(value, &ids),
         )?;
@@ -89,7 +90,7 @@ fn reduce(
             fit(rest.len(), |n| {
                 let prompts =
                     [false, true].map(|retry| prompt::combine(context, &rest[..n], retry));
-                fits(model, &prompts, DECODING.overview_tokens)
+                fits(model, context, &prompts, context.decoding.overview_tokens)
             })?
         };
         if count <= 1 {
@@ -100,9 +101,10 @@ fn reduce(
         let (batch, later) = rest.split_at(count);
         let overview = ask(
             model,
+            context,
             |notes| prompt::combine(context, batch, notes.is_some()),
             &prompt::combine_schema(),
-            DECODING.overview_tokens,
+            context.decoding.overview_tokens,
             progress,
             validate_combined,
         )?;

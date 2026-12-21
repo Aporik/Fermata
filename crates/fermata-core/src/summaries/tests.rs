@@ -4,6 +4,7 @@ use std::num::NonZeroUsize;
 use super::talk::similarity;
 use super::*;
 use crate::archive::summary::{Passage, Row, RowId, Source, Topic};
+use crate::language::{Gemma, Request};
 use serde_json::json;
 
 mod archive;
@@ -57,9 +58,9 @@ fn short(count: u32, apart: bool) -> Snapshot {
     snapshot
 }
 
-/// The JSON data of a prompt, its last line before the model's turn.
+/// The JSON data of a prompt, its last line, with or without the local model's turn markers.
 fn data(prompt: &str) -> Value {
-    let (prompt, _) = prompt.split_once("<turn|>\n").unwrap();
+    let prompt = prompt.split("<turn|>\n").next().unwrap();
     serde_json::from_str(prompt.lines().last().unwrap()).unwrap()
 }
 
@@ -116,7 +117,10 @@ impl Fake {
     ) -> (Result<Complete>, Vec<Progress>) {
         let mut events = Vec::new();
         let broadcast = Broadcast { title, channel };
-        let result = generate(snapshot, broadcast, self, |progress| events.push(progress));
+        let mut model = Gemma(self);
+        let result = generate(snapshot, broadcast, &DECODING, &mut model, |progress| {
+            events.push(progress);
+        });
         (result, events)
     }
 
@@ -364,7 +368,7 @@ fn a_retry_names_every_rejected_part_and_fits_the_budget() {
         title: "",
         channel: "",
     };
-    let context = Context::new(&mut Fake::new([]), &snapshot, broadcast).unwrap();
+    let context = Context::new(&mut Fake::new([]), &snapshot, broadcast, &DECODING).unwrap();
     let part = talk::Part::new(&context, &snapshot.passages[0]);
     let worst = prompt::talk_worst(&context, &part);
     assert!(worst.len() > fake.prompts[1].len());

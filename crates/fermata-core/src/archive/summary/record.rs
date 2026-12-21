@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::net::IpAddr;
 use std::num::NonZeroUsize;
 
 use jiff::Timestamp;
@@ -154,6 +155,15 @@ fn ensure(valid: bool, problem: impl Into<String>) -> Result<(), String> {
     if valid { Ok(()) } else { Err(problem.into()) }
 }
 
+/// A name or an address without a scheme, a port, a path or credentials.
+fn is_host(text: &str) -> bool {
+    !text.is_empty()
+        && (text.parse::<IpAddr>().is_ok()
+            || text
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b)))
+}
+
 fn ensure_sha256(value: &str, what: &str) -> Result<(), String> {
     ensure(
         is_sha256(value),
@@ -239,20 +249,46 @@ impl From<Source> for RawSource {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Model {
-    pub id: String,
-    pub version: u32,
-    pub sha256: String,
+#[serde(untagged, deny_unknown_fields)]
+pub enum Model {
+    /// A catalog entry and its GGUF.
+    Local {
+        id: String,
+        version: u32,
+        sha256: String,
+    },
+    /// The name sent to a service, which has no file to hash.
+    Api { id: String },
 }
 
+/// The settings a run sent. A local run sends every one, and a service only those it accepts.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Decoding {
-    pub temperature: f64,
-    pub top_k: u32,
-    pub top_p: f64,
-    pub seed: u32,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub temperature: Option<f64>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub top_k: Option<u32>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub top_p: Option<f64>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub seed: Option<u32>,
     pub context_tokens: u32,
     pub segment_tokens: u32,
     pub overview_tokens: u32,
@@ -261,10 +297,10 @@ pub struct Decoding {
 impl Default for Decoding {
     fn default() -> Self {
         Self {
-            temperature: 0.0,
-            top_k: 1,
-            top_p: 1.0,
-            seed: 42,
+            temperature: Some(0.0),
+            top_k: Some(1),
+            top_p: Some(1.0),
+            seed: Some(42),
             context_tokens: 8192,
             segment_tokens: 1000,
             overview_tokens: 1000,
@@ -273,10 +309,12 @@ impl Default for Decoding {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Runtime {
-    pub tag: String,
-    pub device: Device,
+#[serde(untagged, deny_unknown_fields)]
+pub enum Runtime {
+    /// The llama.cpp release and where it ran.
+    Local { tag: String, device: Device },
+    /// The host of the address alone.
+    Api { service: String },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -501,20 +539,39 @@ impl Summary {
         ensure(self.format == Self::FORMAT, "unknown format")?;
         let d = &self.decoding;
         self.source.check()?;
-        ensure(
-            !self.model.id.trim().is_empty() && self.model.version > 0,
-            "model needs an ID and a version from 1",
-        )?;
-        ensure_sha256(&self.model.sha256, "the model hash")?;
+        match (&self.model, &self.runtime) {
+            (
+                Model::Local {
+                    id,
+                    version,
+                    sha256,
+                },
+                Runtime::Local { tag, .. },
+            ) => {
+                ensure(
+                    !id.trim().is_empty() && *version > 0,
+                    "model needs an ID and a version from 1",
+                )?;
+                ensure_sha256(sha256, "the model hash")?;
+                ensure(!tag.trim().is_empty(), "runtime needs a release tag")?;
+                ensure(
+                    d.temperature.is_some()
+                        && d.top_k.is_some()
+                        && d.top_p.is_some()
+                        && d.seed.is_some(),
+                    "a local run needs every decoding setting",
+                )?;
+            }
+            (Model::Api { id }, Runtime::Api { service }) => {
+                ensure(!id.trim().is_empty(), "model needs a name")?;
+                ensure(is_host(service), "service is not a host name alone")?;
+            }
+            _ => return Err("mixes a local run with one through an API".to_owned()),
+        }
         ensure(self.prompt > 0, "prompt version starts at 1")?;
         ensure(
-            !self.runtime.tag.trim().is_empty(),
-            "runtime needs a release tag",
-        )?;
-        ensure(
-            d.temperature.is_finite()
-                && d.temperature >= 0.0
-                && (0.0..=1.0).contains(&d.top_p)
+            d.temperature.is_none_or(|t| t.is_finite() && t >= 0.0)
+                && d.top_p.is_none_or(|p| (0.0..=1.0).contains(&p))
                 && (1..d.context_tokens).contains(&d.segment_tokens)
                 && (1..d.context_tokens).contains(&d.overview_tokens),
             "decoding settings are out of range",

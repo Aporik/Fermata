@@ -2,10 +2,10 @@
 //! with media probes, model verification and both passes outside it.
 #[cfg(test)]
 #[path = "jobs_tests.rs"]
-mod tests;
+pub(super) mod tests;
 
 use std::collections::VecDeque;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::music::setlists;
 use fermata_core::archive::{
@@ -13,20 +13,21 @@ use fermata_core::archive::{
     summary::{self, Audio, Save, Summary},
 };
 use fermata_core::diagnostics::{
-    self, DetectionFailure as Failure, DetectionOutcome as Outcome, Event,
+    self, DetectionFailure as Failure, DetectionOutcome as Outcome, Event, LanguageApi,
+    RuntimeOutcome,
 };
 use fermata_core::import::{Cancel, StreamKind};
 use fermata_core::index::{SummaryRequest, Workspace};
+use fermata_core::language::{Error, Gemma, Model};
 use fermata_core::music::On;
 use fermata_core::music::detection::rest;
 use fermata_core::summaries::{self, Broadcast, Progress, Rejections};
 use serde::Serialize;
 use specta::Type;
 
-use super::{
-    Runtime,
-    models::{Opened, SummaryModel},
-};
+use super::Runtime;
+use super::api::{ApiProblem, Session};
+use super::summary_model::{Engine, Stopped};
 use crate::media::{Library, lock};
 
 /// Flip only after the R8 heat, playback and capture checks.
@@ -38,13 +39,24 @@ type Generated = (Summary, summary::Snapshot);
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum SummaryStage {
     Queued,
-    Model { retrying: bool, percent: Option<u8> },
+    Model {
+        retrying: bool,
+        percent: Option<u8>,
+    },
     Preparing,
     // Pass 1 finished `done` of `total` segments.
-    Segments { done: u32, total: u32 },
+    Segments {
+        done: u32,
+        total: u32,
+    },
     Overview,
-    Done { sentences: u32 },
-    Failed,
+    Done {
+        sentences: u32,
+    },
+    Failed {
+        /// What the person can fix when a service was the cause.
+        problem: Option<ApiProblem>,
+    },
     Cancelled,
 }
 
@@ -150,16 +162,6 @@ pub(super) fn names(archive: &Archive, item: ItemId) -> Option<(String, String)>
     ))
 }
 
-/// Open after taking the input snapshot. The hold lasts through both attempts.
-pub(crate) fn open(model: &SummaryModel, cancel: &Cancel) -> Result<(Opened, Runtime), Failure> {
-    let opened = model
-        .open(cancel)
-        .map_err(|_| Failure::Package)?
-        .ok_or(Failure::Package)?;
-    let runtime = Runtime::bundled().map_err(|_| Failure::Tool)?;
-    Ok((opened, runtime))
-}
-
 pub(crate) struct Run {
     request: SummaryRequest,
     cancel: Cancel,
@@ -209,7 +211,7 @@ impl Run {
     pub fn execute(
         mut self,
         library: &Library,
-        open: impl FnOnce(&Cancel) -> Result<(Opened, Runtime), Failure>,
+        open: impl FnOnce(&Cancel) -> Result<Engine, Stopped>,
         writing: impl Fn() -> bool,
     ) {
         let result = self.generate(library, open, writing);
@@ -224,9 +226,9 @@ impl Run {
     fn generate(
         &mut self,
         library: &Library,
-        open: impl FnOnce(&Cancel) -> Result<(Opened, Runtime), Failure>,
+        open: impl FnOnce(&Cancel) -> Result<Engine, Stopped>,
         writing: impl Fn() -> bool,
-    ) -> Result<Generated, Failure> {
+    ) -> Result<Generated, Stopped> {
         let item = self.request.item;
         let sound = audio(library, item, &self.cancel);
         let played =
@@ -248,38 +250,53 @@ impl Run {
             channel: &channel,
         };
         self.event.input = Some(snapshot.input);
-        let (opened, runtime) = open(&self.cancel)?;
-        let model = summary::Model {
-            id: opened.id.into(),
-            version: opened.version,
-            sha256: opened.sha256.into(),
+        let (complete, model, runtime, decoding) = match open(&self.cancel)? {
+            Engine::Local { opened, runtime } => {
+                let model = summary::Model::Local {
+                    id: opened.id.into(),
+                    version: opened.version,
+                    sha256: opened.sha256.into(),
+                };
+                self.event.model_version = Some(opened.version);
+                let done = self.on_this_pc(
+                    library,
+                    &runtime,
+                    &opened.gguf,
+                    &snapshot,
+                    broadcast,
+                    writing,
+                )?;
+                let runtime = summary::Runtime::Local {
+                    tag: super::tag(),
+                    device: done.device,
+                };
+                (done.value, model, runtime, summaries::DECODING)
+            }
+            Engine::Api(mut session) => {
+                let complete =
+                    self.through_api(library, &mut session, &snapshot, broadcast, writing)?;
+                let model = summary::Model::Api {
+                    id: session.model().into(),
+                };
+                let runtime = summary::Runtime::Api {
+                    service: session.host().into(),
+                };
+                (complete, model, runtime, session.decoding())
+            }
         };
-        self.event.model_version = Some(model.version);
-        let done = self.infer(
-            library,
-            &runtime,
-            &opened.gguf,
-            &snapshot,
-            broadcast,
-            writing,
-        )?;
-        let complete = done.value;
         let record = Summary::new(
             &complete.snapshot,
             model,
             summaries::PROMPT_VERSION,
-            summaries::DECODING,
-            summary::Runtime {
-                tag: super::tag(),
-                device: done.device,
-            },
+            decoding,
+            runtime,
             jiff::Timestamp::now(),
             complete.content,
         );
         Ok((record, complete.snapshot))
     }
 
-    fn infer(
+    fn on_this_pc(
         &mut self,
         library: &Library,
         runtime: &Runtime,
@@ -288,76 +305,122 @@ impl Run {
         broadcast: Broadcast<'_>,
         writing: impl Fn() -> bool,
     ) -> Result<super::Done<summaries::Complete>, Failure> {
-        let event = &mut self.event;
+        let cancel = self.cancel.clone();
+        let job = |session: &mut super::Session<'_>, paused: &mut Duration| {
+            let decoding = summaries::DECODING;
+            let mut model = Gemma(session);
+            self.write(
+                library, &mut model, &decoding, snapshot, broadcast, &writing, paused,
+            )
+        };
+        runtime
+            .run(gguf, summaries::CONTEXT_TOKENS, &cancel, job)
+            .map_err(|_| Failure::Model)
+    }
+
+    /// Never falls back to a model on this PC, which the person did not choose.
+    fn through_api(
+        &mut self,
+        library: &Library,
+        session: &mut Session,
+        snapshot: &summary::Snapshot,
+        broadcast: Broadcast<'_>,
+        writing: impl Fn() -> bool,
+    ) -> Result<summaries::Complete, Stopped> {
+        let start = Instant::now();
+        let mut paused = Duration::ZERO;
+        let decoding = session.decoding();
+        let result = self.write(
+            library,
+            session,
+            &decoding,
+            snapshot,
+            broadcast,
+            &writing,
+            &mut paused,
+        );
+        crate::diagnostics::emit(Event::LanguageApi(LanguageApi {
+            check: false,
+            requests: session.requests(),
+            duration_ms: start.elapsed().saturating_sub(paused).as_millis() as u64,
+            outcome: RuntimeOutcome::of(&result),
+        }));
+        result.map_err(Stopped::by_api)
+    }
+
+    /// Both passes on one model. A CPU rerun starts over.
+    #[expect(clippy::too_many_arguments, reason = "one run's inputs, read once")]
+    fn write(
+        &mut self,
+        library: &Library,
+        model: &mut impl Model,
+        decoding: &summary::Decoding,
+        snapshot: &summary::Snapshot,
+        broadcast: Broadcast<'_>,
+        writing: &impl Fn() -> bool,
+        paused: &mut Duration,
+    ) -> Result<summaries::Complete, Error> {
+        let (event, cancel) = (&mut self.event, &self.cancel);
         let stage = |next| {
             if let Some((.., stage)) = &mut lock(&library.summaries).active {
                 *stage = next;
             }
         };
-        runtime
-            .run(
-                gguf,
-                summaries::CONTEXT_TOKENS,
-                &self.cancel,
-                |session, paused| {
-                    // A CPU rerun discards counts and results from Vulkan, but not time spent.
-                    event.segments = 0;
-                    event.accepted = 0;
-                    event.rejected = 0;
-                    event.rejections = Rejections::default();
-                    event.duplicates = 0;
-                    event.near_duplicates = 0;
-                    event.filler = 0;
-                    let mut total = 0;
-                    stage(SummaryStage::Preparing);
-                    let mut request = Instant::now();
-                    summaries::generate(snapshot, broadcast, session, |progress| {
-                        match progress {
-                            Progress::Planned(segments) => {
-                                total = segments as u32;
-                                stage(SummaryStage::Segments { done: 0, total });
-                                return;
-                            }
-                            // A retry is another request.
-                            Progress::Rejected(rejections) => {
-                                event.rejected += rejections.total();
-                                event.rejections += rejections;
-                            }
-                            Progress::Segment {
-                                sentences,
-                                duplicates,
-                                near_duplicates,
-                                filler,
-                            } => {
-                                event.segments += 1;
-                                event.accepted += sentences;
-                                event.duplicates += duplicates;
-                                event.near_duplicates += near_duplicates;
-                                event.filler += filler;
-                                stage(SummaryStage::Segments {
-                                    done: event.segments as u32,
-                                    total,
-                                });
-                            }
-                            Progress::Overview => {
-                                stage(SummaryStage::Overview);
-                                return;
-                            }
-                            Progress::Batch => {}
-                        }
-                        if writing() {
-                            let duration = rest(request.elapsed(), &self.cancel);
-                            *paused += duration;
-                            event.paused_ms += duration.as_millis() as u64;
-                        }
-                        request = Instant::now();
-                    })
-                },
-            )
-            .map_err(|_| Failure::Model)
+        // A CPU rerun discards counts and results from Vulkan, but not time spent.
+        event.segments = 0;
+        event.accepted = 0;
+        event.rejected = 0;
+        event.rejections = Rejections::default();
+        event.duplicates = 0;
+        event.near_duplicates = 0;
+        event.filler = 0;
+        let mut total = 0;
+        stage(SummaryStage::Preparing);
+        let mut request = Instant::now();
+        summaries::generate(snapshot, broadcast, decoding, model, |progress| {
+            match progress {
+                Progress::Planned(segments) => {
+                    total = segments as u32;
+                    stage(SummaryStage::Segments { done: 0, total });
+                    return;
+                }
+                // A retry is another request.
+                Progress::Rejected(rejections) => {
+                    event.rejected += rejections.total();
+                    event.rejections += rejections;
+                }
+                Progress::Segment {
+                    sentences,
+                    duplicates,
+                    near_duplicates,
+                    filler,
+                } => {
+                    event.segments += 1;
+                    event.accepted += sentences;
+                    event.duplicates += duplicates;
+                    event.near_duplicates += near_duplicates;
+                    event.filler += filler;
+                    stage(SummaryStage::Segments {
+                        done: event.segments as u32,
+                        total,
+                    });
+                }
+                Progress::Overview => {
+                    stage(SummaryStage::Overview);
+                    return;
+                }
+                Progress::Batch => {}
+            }
+            if writing() {
+                let duration = rest(request.elapsed(), cancel);
+                *paused += duration;
+                event.paused_ms += duration.as_millis() as u64;
+            }
+            request = Instant::now();
+        })
     }
 
-    fn finish(mut self, library: &Library, result: Result<Generated, Failure>, sound: &[Audio]) {
+    fn finish(mut self, library: &Library, result: Result<Generated, Stopped>, sound: &[Audio]) {
         let result = result.and_then(|generated| {
             let played = setlists::played(library, self.request.item, On::Item, None)
                 .map_err(|_| Failure::Storage)?;
@@ -392,7 +455,10 @@ impl Run {
                 let _ = lock(&library.workspace).end_summary(self.request.item);
                 (stage, self.event.outcome) = match saved {
                     Ok(sentences) => (SummaryStage::Done { sentences }, Outcome::Done),
-                    Err(failure) => (SummaryStage::Failed, Outcome::Failed { failure }),
+                    Err(Stopped { failure, problem }) => (
+                        SummaryStage::Failed { problem },
+                        Outcome::Failed { failure },
+                    ),
                 };
             }
             jobs.remember(self.request, stage);

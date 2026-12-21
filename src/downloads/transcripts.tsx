@@ -16,6 +16,7 @@ import { Progress } from "../ui/components/progress";
 import { StatusChip } from "../ui/components/status";
 import { Switch } from "../ui/components/switch";
 import { formatClock } from "../ui/format";
+import { apiProblems } from "./api-problems";
 import type { DownloadsSource } from "./source";
 import styles from "./singing.module.css";
 
@@ -95,7 +96,12 @@ export function generationProgress(job: TranscriptJob | SummaryJob) {
         />
       );
     case "failed":
-      return <StatusChip status="failed" />;
+      return (
+        <StatusChip
+          status="failed"
+          label={"problem" in stage && stage.problem ? apiProblems[stage.problem] : undefined}
+        />
+      );
     case "cancelled":
       return <StatusChip status="cancelled" />;
   }

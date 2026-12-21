@@ -8,8 +8,8 @@ use serde_json::Value;
 
 use super::broadcast::Context;
 use super::{
-    DECODING, Note, Progress, Reason, Rejected, Rejections, Result, ask, discard, fit, fits, idle,
-    label, letters, mentions, named, prompt, vague,
+    Note, Progress, Reason, Rejected, Rejections, Result, ask, discard, fit, fits, idle, label,
+    letters, mentions, named, prompt, vague,
 };
 use crate::archive::summary::{Passage, Segment, Sentence};
 use crate::language::{Error, Model};
@@ -128,7 +128,7 @@ pub(super) fn plan(
                     prompt::talk(context, &part, None),
                     prompt::talk_worst(context, &part),
                 ];
-                fits(model, &prompts, DECODING.segment_tokens)
+                fits(model, context, &prompts, context.decoding.segment_tokens)
             })?;
             if count == 0 {
                 return Err(Error::InvalidInput);
@@ -153,9 +153,10 @@ pub(super) fn write(
     let schema = prompt::talk_schema(&part);
     let (keywords, proposed) = ask(
         model,
+        context,
         |notes| prompt::talk(context, &part, notes),
         &schema,
-        DECODING.segment_tokens,
+        context.decoding.segment_tokens,
         progress,
         |value| validate(value, &part),
     )?;

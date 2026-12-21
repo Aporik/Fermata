@@ -23,7 +23,7 @@ pub(super) type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const ROOT: &str = "https://github.com/Aporik/Fermata/releases/download";
 
-fn agent() -> ConfigBuilder<AgentScope> {
+pub(crate) fn agent() -> ConfigBuilder<AgentScope> {
     let tls = TlsConfig::builder()
         .provider(TlsProvider::NativeTls)
         .root_certs(RootCerts::PlatformVerifier)
@@ -214,16 +214,22 @@ pub(crate) fn backoff(failures: u32) -> Duration {
 pub(super) struct RateLimit(Duration);
 
 fn retry_after(value: &str, now: SystemTime) -> Option<Duration> {
+    Some(delay(value, now)?.clamp(RETRY, MAX_WAIT))
+}
+
+/// Reads a `Retry-After` header.
+pub(crate) fn delay(value: &str, now: SystemTime) -> Option<Duration> {
     let value = value.trim();
-    let delay = if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
-        Duration::from_secs(value.parse().unwrap_or(u64::MAX))
-    } else {
-        httpdate::parse_http_date(value)
-            .ok()?
-            .duration_since(now)
-            .unwrap_or_default()
-    };
-    Some(delay.clamp(RETRY, MAX_WAIT))
+    Some(
+        if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
+            Duration::from_secs(value.parse().unwrap_or(u64::MAX))
+        } else {
+            httpdate::parse_http_date(value)
+                .ok()?
+                .duration_since(now)
+                .unwrap_or_default()
+        },
+    )
 }
 
 #[derive(serde::Serialize, Deserialize, Default)]

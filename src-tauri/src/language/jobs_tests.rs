@@ -1,12 +1,19 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
 use super::*;
+use crate::language::api::Api;
+use crate::language::api::tests::{Answer as Reply, Server as Fake, refuses, said};
+use crate::language::catalog::SUMMARY;
 use crate::language::tests::Fixture as Server;
 use fermata_core::MediaKind;
 use fermata_core::archive::{
     Archive, Channel, GeneratedTranscript, Item, Live, Origin, Segment, SpeechModel, TranscriptSpan,
 };
 use jiff::Timestamp;
+use serde_json::Value;
 
-fn tone(path: &std::path::Path) {
+fn tone(path: &std::path::Path, seconds: u32) {
     let ffmpeg = fermata_core::process::bundled(&crate::tools::bundled_folder(), "ffmpeg").unwrap();
     assert!(
         fermata_core::process::command(&ffmpeg)
@@ -17,7 +24,7 @@ fn tone(path: &std::path::Path) {
                 "-f",
                 "lavfi",
                 "-i",
-                "sine=duration=5",
+                &format!("sine=duration={seconds}"),
                 "-f",
                 "matroska"
             ])
@@ -28,15 +35,22 @@ fn tone(path: &std::path::Path) {
     );
 }
 
-struct Fixture {
-    library: Library,
-    item: ItemId,
+pub(in crate::language) struct Fixture {
+    pub library: Library,
+    pub item: ItemId,
     sound: [Audio; 1],
     _dir: tempfile::TempDir,
 }
 
 impl Fixture {
     fn new() -> Self {
+        let fixture = Self::with_sound(5);
+        fixture.transcribe("private-source");
+        fixture
+    }
+
+    /// An item without a transcript.
+    pub fn with_sound(seconds: u32) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let archive = Archive::create(dir.path().join("archive")).unwrap();
         let library = Library::new(archive, &dir.path().join("workspaces")).unwrap();
@@ -50,30 +64,28 @@ impl Fixture {
             let media = archive
                 .stage_media(MediaKind::Audio, Origin::Download)
                 .unwrap();
-            tone(media.path());
+            tone(media.path(), seconds);
             let _ = archive
                 .create_item(channel.id(), &item, Some(&media), &[], &mut workspace)
                 .unwrap();
             media.version().id
         };
-        let fixture = Self {
+        Self {
             library,
             item: item.id(),
             sound: [Audio {
                 version,
-                length: 5.,
+                length: seconds.into(),
             }],
             _dir: dir,
-        };
-        fixture.transcribe("private-source");
-        fixture
+        }
     }
 
     fn transcribe(&self, text: &str) {
         self.segments(&[(2., 4., text)]);
     }
 
-    fn segments(&self, rows: &[(f64, f64, &str)]) {
+    pub fn segments(&self, rows: &[(f64, f64, &str)]) {
         let mut archive = lock(&self.library.archive);
         let mut workspace = lock(&self.library.workspace);
         let now = Timestamp::now();
@@ -128,14 +140,17 @@ impl Fixture {
             run.execute(
                 &self.library,
                 |_| {
-                    let opened = Opened {
+                    let opened = crate::language::models::Opened {
                         gguf: server.model.clone(),
                         id: "test",
                         version: 1,
                         sha256: &"a".repeat(64).leak()[..],
                         _hold: None,
                     };
-                    Ok((opened, server.runtime.clone()))
+                    Ok(Engine::Local {
+                        opened,
+                        runtime: server.runtime.clone(),
+                    })
                 },
                 || true,
             );
@@ -163,14 +178,14 @@ impl Fixture {
         let (start, end) = p.bounds().unwrap();
         let record = Summary::new(
             &frozen,
-            summary::Model {
+            summary::Model::Local {
                 id: "test".into(),
                 version: 1,
                 sha256: "a".repeat(64),
             },
             3,
             summary::Decoding::default(),
-            summary::Runtime {
+            summary::Runtime::Local {
                 tag: super::super::tag(),
                 device: summary::Device::Cpu,
             },
@@ -276,7 +291,14 @@ fn each_device_publishes_after_resting_between_requests() {
             }) if *d == device && *f == fallback
         )));
         let record = f.read().record;
-        assert_eq!(record.runtime.device, device, "{scenario}");
+        assert_eq!(
+            record.runtime,
+            summary::Runtime::Local {
+                tag: crate::language::tag(),
+                device
+            },
+            "{scenario}"
+        );
         assert_eq!(record.prompt, summaries::PROMPT_VERSION);
         assert_eq!(record.decoding, summaries::DECODING);
         assert_eq!(record.segments[0].heading, "private-제목");
@@ -313,7 +335,7 @@ fn cancel_failure_and_quit_keep_the_result_and_only_quit_resumes() {
     assert_eq!(f.read().record, kept);
     assert!(next(library, || true).is_none());
     f.manual(true, &stop)
-        .finish(library, Err(Failure::Model), &f.sound);
+        .finish(library, Err(Failure::Model.into()), &f.sound);
     assert!(next(library, || true).is_none());
     assert_eq!(f.read().record, kept);
     let run = f.manual(true, &stop);
@@ -325,6 +347,212 @@ fn cancel_failure_and_quit_keep_the_result_and_only_quit_resumes() {
     let pending = next(library, || true).unwrap();
     assert!(pending.manual && pending.regenerate);
     assert!(Run::claim(library, pending, &Cancel::default()).is_some());
+}
+
+/// Accepts anything and answers each pass with the text a run would keep.
+fn writes(body: &Value) -> Reply {
+    let schema = &body["response_format"]["json_schema"]["schema"]["properties"];
+    said(if schema.get("overview").is_some() {
+        r#"{"overview":["private-가","private-나"],"topics":[{"label":"private-주제","segments":[1]}]}"#
+    } else {
+        r#"{"sentences":[{"first":1,"last":1,"text":"private-문장"}],"keywords":["private-제목"]}"#
+    })
+}
+
+/// A connection that passed its check, then meets `answer`.
+struct Service {
+    api: Api,
+    server: Fake,
+    turned: Arc<AtomicBool>,
+    _dir: tempfile::TempDir,
+}
+
+impl Service {
+    fn new(answer: impl Fn(&Value) -> Reply + Send + Sync + 'static) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let turned = Arc::new(AtomicBool::new(false));
+        let shared = turned.clone();
+        let server = Fake::chat(&["private-model"], move |body| {
+            if shared.load(Relaxed) {
+                answer(body)
+            } else {
+                writes(body)
+            }
+        });
+        let api = Api::load(dir.path().join("api"));
+        let checked = api.check(
+            &SUMMARY,
+            &server.root,
+            Some("private-key"),
+            "",
+            &summaries::probe(),
+        );
+        assert!(api.keep(checked.result.ok().unwrap()).unwrap());
+        turned.store(true, Relaxed);
+        Self {
+            api,
+            server,
+            turned,
+            _dir: dir,
+        }
+    }
+
+    fn open(&self, cancel: &Cancel) -> Result<Engine, Stopped> {
+        assert!(self.turned.load(Relaxed));
+        (self.api.open(&SUMMARY, cancel))
+            .map(Engine::Api)
+            .map_err(Stopped::by_api)
+    }
+
+    /// Runs `during` once the service holds a request of the run.
+    fn run(&self, f: &Fixture, run: Run, during: impl FnOnce() + Send) -> Vec<Event> {
+        let before = self.server.seen().len();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while self.server.seen().len() == before {
+                    std::thread::yield_now();
+                }
+                during();
+            });
+            crate::diagnostics::capture(|| {
+                run.execute(&f.library, |cancel| self.open(cancel), || true);
+            })
+        })
+    }
+}
+
+#[test]
+fn a_run_through_an_api_saves_what_wrote_it_and_logs_no_content() {
+    let f = Fixture::new();
+    let service = Service::new(writes);
+    let run = f.manual(false, &Cancel::default());
+    let events = service.run(&f, run, || {});
+    assert_eq!(f.stage(), SummaryStage::Done { sentences: 1 });
+    let [Event::LanguageApi(api), Event::Summary(event)] = &events[..] else {
+        panic!("no other runtime starts: {events:?}")
+    };
+    assert_eq!(
+        (api.check, api.requests, &api.outcome),
+        (false, 2, &RuntimeOutcome::Done)
+    );
+    assert_eq!((event.segments, event.accepted, event.rejected), (1, 1, 0));
+    assert_eq!(event.model_version, None);
+    // It leaves the PC to a capture like a local run.
+    assert!(event.paused_ms > 0);
+    let log = serde_json::to_string(&events).unwrap();
+    assert!(!log.contains("private-") && !log.contains("127.0.0.1"));
+
+    let record = f.read().record;
+    assert_eq!(
+        record.model,
+        summary::Model::Api {
+            id: "private-model".into()
+        }
+    );
+    let service_name = summary::Runtime::Api {
+        service: "127.0.0.1".into(),
+    };
+    assert_eq!(record.runtime, service_name);
+    assert_eq!(record.prompt, summaries::PROMPT_VERSION);
+    assert_eq!(record.segments[0].heading, "private-제목");
+    let cited = &record.segments[0].sentences[0].evidence.rows[0];
+    assert_eq!(cited.text, "private-source");
+    // Plain messages, without the local model's turn markers.
+    for seen in service.server.seen() {
+        assert!(!seen.body.to_string().contains("turn|"));
+    }
+
+    // A fresh Workspace reads it without the connection.
+    drop(service);
+    let mut fresh = Workspace::open(f._dir.path().join("fresh.db")).unwrap();
+    lock(&f.library.archive).reindex(&mut fresh).unwrap();
+    *lock(&f.library.workspace) = fresh;
+    let view = crate::language::commands::view(&f.library, f.item).unwrap();
+    assert!(!view.stale && first(&view).text == "private-문장");
+}
+
+#[test]
+fn a_failed_run_through_an_api_says_what_to_fix_and_uses_nothing_else() {
+    let refused: fn(&Value) -> Reply = |_| refuses(401, "private-key is wrong");
+    let wrong: fn(&Value) -> Reply =
+        |_| said(r#"{"sentences":[{"first":1,"last":99,"text":"private"}],"keywords":["말"]}"#);
+    for (answer, problem, rejected) in [
+        (refused, ApiProblem::Key, 0),
+        (wrong, ApiProblem::Unusable, 2),
+    ] {
+        let f = Fixture::new();
+        let service = Service::new(answer);
+        let run = f.manual(false, &Cancel::default());
+        let events = service.run(&f, run, || {});
+        assert_eq!(
+            f.stage(),
+            SummaryStage::Failed {
+                problem: Some(problem)
+            }
+        );
+        let [Event::LanguageApi(_), Event::Summary(event)] = &events[..] else {
+            panic!("no other runtime starts: {events:?}")
+        };
+        assert_eq!(event.rejected, rejected);
+        assert!(!serde_json::to_string(&events).unwrap().contains("private"));
+        assert!(next(&f.library, || true).is_none());
+        let saved = lock(&f.library.archive)
+            .read_summary(f.item, &f.sound)
+            .unwrap();
+        assert!(saved.is_none());
+    }
+}
+
+#[test]
+fn cancel_and_quit_end_a_request_to_a_service_and_only_quit_resumes() {
+    let f = Fixture::new();
+    f.publish();
+    let kept = f.read().record;
+    let service = Service::new(|_| None);
+    let library = &f.library;
+    let started = Instant::now();
+    let run = f.manual(true, &Cancel::default());
+    service.run(&f, run, || {
+        lock(&library.summaries)
+            .cancel(&mut lock(&library.workspace), f.item)
+            .unwrap();
+    });
+    assert_eq!(f.stage(), SummaryStage::Cancelled);
+    assert!(next(library, || true).is_none());
+    let quit = Cancel::default();
+    let run = f.manual(true, &quit);
+    service.run(&f, run, || quit.cancel());
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "neither waits for the service"
+    );
+    lock(&library.workspace).resume_summaries(false).unwrap();
+    assert!(next(library, || true).is_some());
+    assert_eq!(f.read().record, kept);
+}
+
+#[test]
+fn an_answer_about_an_older_transcript_is_not_saved() {
+    let f = Fixture::new();
+    let edited = Arc::new(AtomicBool::new(false));
+    let shared = edited.clone();
+    let service = Service::new(move |body| {
+        while !shared.load(Relaxed) {
+            std::thread::yield_now();
+        }
+        writes(body)
+    });
+    let run = f.manual(false, &Cancel::default());
+    service.run(&f, run, || {
+        f.transcribe("別の話");
+        edited.store(true, Relaxed);
+    });
+    // Nothing about the service needs fixing.
+    assert_eq!(f.stage(), SummaryStage::Failed { problem: None });
+    let saved = lock(&f.library.archive)
+        .read_summary(f.item, &f.sound)
+        .unwrap();
+    assert!(saved.is_none());
 }
 
 /// The first saved sentence of a view, which these fixtures always hold.
@@ -388,7 +616,7 @@ fn watch_reads_the_last_success_and_the_exact_occurrence_it_cited() {
     // A failed rerun after an edit keeps the stale result readable.
     f.transcribe("別の話");
     f.manual(true, &Cancel::default())
-        .finish(&f.library, Err(Failure::Model), &f.sound);
+        .finish(&f.library, Err(Failure::Model.into()), &f.sound);
     let stale = view();
     assert!(stale.stale);
     assert_eq!(first(&stale).text, claim.text);
@@ -410,7 +638,7 @@ fn watch_uses_excerpt_seconds_and_keeps_the_quote_when_the_sound_is_gone() {
         let mut excerpt = archive
             .stage_media(MediaKind::Audio, Origin::Excerpt)
             .unwrap();
-        tone(excerpt.path());
+        tone(excerpt.path(), 5);
         excerpt.set_defect(DefectKind::Silence);
         excerpt.set_map(vec![Span {
             at: 0.25,
@@ -517,7 +745,7 @@ fn provisional_media_and_model_downloads_leave_the_lane_free() {
     let stop = Cancel::default();
     let run = Run::claim(library, request, &stop).unwrap();
     stop.cancel();
-    run.finish(library, Err(Failure::Model), &[]);
+    run.finish(library, Err(Failure::Model.into()), &[]);
     let mut workspace = lock(&library.workspace);
     workspace.set_automation(false).unwrap();
     workspace.resume_summaries(true).unwrap();
@@ -540,7 +768,7 @@ fn manual_demand_requires_saved_sound_but_captions_alone_supply_the_rows() {
         let media = archive
             .stage_media(MediaKind::Audio, Origin::Download)
             .unwrap();
-        tone(media.path());
+        tone(media.path(), 5);
         for (item, file) in [(&saved, Some(&media)), (&online, None)] {
             let caption = archive
                 .stage_attachment(Attachment {
