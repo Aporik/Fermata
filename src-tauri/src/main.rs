@@ -23,6 +23,7 @@ mod tools;
 #[cfg(not(test))]
 mod tray;
 mod user;
+mod window;
 mod workspace;
 mod youtube;
 

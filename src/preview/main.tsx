@@ -19,6 +19,7 @@ import { ChannelScreen } from "../ui/channel-screen";
 import type { ChannelSource } from "../ui/channel-source";
 import { ConfirmDialog } from "../ui/components/dialog";
 import { ToastHost } from "../ui/components/toast";
+import { type FrameSource, WindowFrame } from "../ui/layout/window-frame";
 import { mount } from "../ui/mount";
 import { Drafts } from "./drafts/app";
 import { Gallery } from "./gallery";
@@ -42,7 +43,26 @@ const variant = search.get("variant");
 const theme = search.get("theme");
 if (theme === "light" || theme === "dark") document.documentElement.style.colorScheme = theme;
 
-mount(() => {
+let maximized = false;
+/** Shows the title bar without a window behind it. */
+const frame: FrameSource = {
+  minimize: async () => {},
+  toggleMaximize: async () => {
+    maximized = !maximized;
+    window.dispatchEvent(new Event("resize"));
+  },
+  close: async () => {},
+  drag: async () => {},
+  maximized: async () => maximized,
+};
+
+mount(() => (
+  <WindowFrame value={frame}>
+    <Preview />
+  </WindowFrame>
+));
+
+function Preview() {
   if (variant === "components") return <Gallery />;
   const fixture = variant ? channelFixtures[variant]?.() : undefined;
   // JSX reads a prop each time, so a fixture made inline would differ between reads.
@@ -150,4 +170,4 @@ mount(() => {
   if (imports) return <ImportScreen source={imports} />;
   if (variant) return <ChannelScreen source={channels[variant]} />;
   return <Drafts />;
-});
+}

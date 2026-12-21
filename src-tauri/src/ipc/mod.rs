@@ -4,7 +4,7 @@ use tauri_specta::{Builder, ErrorHandlingMode, collect_commands};
 
 use crate::{
     account, background, channels, chat, clips, diagnostics, language, library, live, media, music,
-    promotion, quit, rules, speech, tools, user, workspace, youtube,
+    promotion, quit, rules, speech, tools, user, window, workspace, youtube,
 };
 
 pub fn builder() -> Builder<tauri::Wry> {
@@ -147,6 +147,11 @@ pub fn builder() -> Builder<tauri::Wry> {
             tools::open_yt_dlp_release,
             tools::subscribe_yt_dlp_events,
             diagnostics::open_log_folder,
+            window::minimize_window,
+            window::toggle_maximize_window,
+            window::close_window,
+            window::drag_window,
+            window::window_maximized,
             quit::subscribe_quit_requests,
             quit::quit_app,
             account::account_status,

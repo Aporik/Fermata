@@ -182,7 +182,7 @@ export function FirstRun(props: {
         </Window>
       )}
     >
-      <Loading fallback={null}>
+      <Loading fallback={<Window />}>
         <Switch fallback={<ArchiveConnected value={connection}>{props.children}</ArchiveConnected>}>
           <Match when={closed()}>
             {(current) => (

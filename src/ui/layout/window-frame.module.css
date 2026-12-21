@@ -1,0 +1,24 @@
+.buttons {
+  display: flex;
+  align-self: start;
+
+  > button {
+    display: grid;
+    place-items: center;
+    width: 46px;
+    height: 40px;
+
+    &:hover {
+      background: var(--active);
+    }
+
+    &[data-tone]:hover {
+      color: var(--media-fg);
+      background: var(--tone);
+    }
+
+    &:focus-visible {
+      outline-offset: -4px;
+    }
+  }
+}

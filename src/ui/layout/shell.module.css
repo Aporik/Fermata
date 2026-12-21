@@ -35,31 +35,6 @@
   translate: -50%;
 }
 
-.window {
-  display: flex;
-  align-self: start;
-
-  > button {
-    display: grid;
-    place-items: center;
-    width: 46px;
-    height: 40px;
-
-    &:hover {
-      background: var(--active);
-    }
-
-    &[data-tone]:hover {
-      color: var(--media-fg);
-      background: var(--tone);
-    }
-
-    &:focus-visible {
-      outline-offset: -4px;
-    }
-  }
-}
-
 .panel {
   min-width: 0;
   padding: 0 8px 8px 0;

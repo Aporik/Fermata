@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
 use fermata_core::monitor::Mode;
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, Window, WindowEvent};
 
@@ -18,24 +18,46 @@ use crate::quit::{Quit, Running};
 use crate::youtube::download::Downloads;
 
 const OPEN: &str = "open";
+const DOWNLOADS: &str = "downloads";
 const QUIT: &str = "quit";
 /// The app's own window. Windows on the `youtube` profile close normally and never keep the app
 /// running: quitting from the tray closes them with the app.
 const MAIN: &str = "main";
 
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
+    let status = MenuItem::new(app, "Fermata", false, None::<&str>)?;
     let open = MenuItem::with_id(app, OPEN, "Fermata 열기", true, None::<&str>)?;
+    let downloads = MenuItem::with_id(app, DOWNLOADS, "다운로드", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, QUIT, "종료", true, None::<&str>)?;
     let mut tray = TrayIconBuilder::new()
         .tooltip("Fermata")
-        .menu(&Menu::with_items(app, &[&open, &quit])?)
+        .menu(&Menu::with_items(
+            app,
+            &[
+                &status,
+                &PredefinedMenuItem::separator(app)?,
+                &open,
+                &downloads,
+                &PredefinedMenuItem::separator(app)?,
+                &quit,
+            ],
+        )?)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             OPEN => show(app),
+            DOWNLOADS => show_downloads(app),
             QUIT => request_quit(app),
             _ => {}
         })
-        .on_tray_icon_event(|tray, event| {
+        .on_tray_icon_event(move |tray, event| {
+            // The pointer reaches the icon before it opens the menu, so the line is never old.
+            if matches!(
+                event,
+                TrayIconEvent::Enter { .. } | TrayIconEvent::Click { .. }
+            ) {
+                let counts = running(tray.app_handle()).and_then(|running| running.counts());
+                let _ = status.set_text(counts.as_deref().unwrap_or("Fermata"));
+            }
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
@@ -52,14 +74,28 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// What quitting now would stop.
+fn running(app: &AppHandle) -> Option<Running> {
+    let opened = app.try_state::<Opened>()?;
+    let library = opened.as_ref().ok()?;
+    let recorder = app.state::<Arc<Recorder>>();
+    Running::now(library, &recorder, &app.state::<Arc<Downloads>>())
+}
+
+fn show_downloads(app: &AppHandle) {
+    show(app);
+    if let Some(window) = app.get_webview_window(MAIN) {
+        let _ = window.eval("location.hash = '#downloads'");
+    }
+}
+
 fn request_quit(app: &AppHandle) {
     let opened = app.try_state::<Opened>();
     let Some(Ok(library)) = opened.as_deref() else {
         app.exit(0);
         return;
     };
-    let recorder = app.state::<Arc<Recorder>>();
-    let Some(running) = Running::now(library, &recorder, &app.state::<Arc<Downloads>>()) else {
+    let Some(running) = running(app) else {
         app.exit(0);
         return;
     };

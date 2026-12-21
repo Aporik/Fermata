@@ -50,6 +50,19 @@ impl Running {
         (!idle).then_some(running)
     }
 
+    /// How many recordings and saves run, such as `녹화 중 1 · 받는 중 5`. `None` without either.
+    pub fn counts(&self) -> Option<String> {
+        let counts = [
+            ("녹화 중", self.recordings.len()),
+            ("받는 중", self.saves.len()),
+        ];
+        let shown: Vec<_> = (counts.iter())
+            .filter(|(_, count)| *count > 0)
+            .map(|(label, count)| format!("{label} {count}"))
+            .collect();
+        (!shown.is_empty()).then(|| shown.join(" · "))
+    }
+
     /// Reads the titles, which waits for the Archive's lock.
     fn describe(self, library: &Library) -> RunningWorkDto {
         let archive = lock(&library.archive);
@@ -96,4 +109,24 @@ pub fn subscribe_quit_requests(
 pub fn quit_app(app: AppHandle) -> Result<(), String> {
     app.exit(0);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use fermata_core::archive::Item;
+
+    use super::*;
+
+    #[test]
+    fn counts_name_only_what_runs() {
+        let item = || Item::new("Broadcast", None).id();
+        let running = |recordings, saves| Running {
+            recordings: (0..recordings).map(|_| item()).collect(),
+            saves: (0..saves).map(|_| item()).collect(),
+            importing: true,
+        };
+        assert_eq!(running(1, 5).counts().unwrap(), "녹화 중 1 · 받는 중 5");
+        assert_eq!(running(0, 2).counts().unwrap(), "받는 중 2");
+        assert_eq!(running(0, 0).counts(), None);
+    }
 }

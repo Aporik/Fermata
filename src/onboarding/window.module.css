@@ -1,6 +1,14 @@
 .window {
+  display: grid;
+  grid-template-rows: var(--topbar) minmax(0, 1fr);
   height: 100%;
-  padding: 8px;
+  padding: 0 8px 8px;
+}
+
+.bar {
+  display: flex;
+  justify-content: end;
+  margin-right: -8px;
 }
 
 .content {

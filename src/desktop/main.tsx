@@ -15,6 +15,7 @@ import type { TranslationSource } from "../player/translation/source";
 import type { YtDlpSource } from "../settings/source";
 import { ConfirmDialog } from "../ui/components/dialog";
 import { ToastHost } from "../ui/components/toast";
+import { type FrameSource, WindowFrame } from "../ui/layout/window-frame";
 import { mount } from "../ui/mount";
 import {
   type AccountDto,
@@ -418,8 +419,16 @@ const account: AccountSource = {
   },
 };
 
+const frame: FrameSource = {
+  minimize: commands.minimizeWindow,
+  toggleMaximize: commands.toggleMaximizeWindow,
+  close: commands.closeWindow,
+  drag: commands.dragWindow,
+  maximized: commands.windowMaximized,
+};
+
 mount(() => (
-  <>
+  <WindowFrame value={frame}>
     <FirstRun source={archive} account={account} channels={channels} plans={plans}>
       <ChannelsApp
         channels={channels}
@@ -449,5 +458,5 @@ mount(() => (
       }}
     />
     <ToastHost />
-  </>
+  </WindowFrame>
 ));

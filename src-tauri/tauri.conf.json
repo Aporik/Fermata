@@ -7,7 +7,16 @@
     "beforeBuildCommand": "pnpm exec vp build --mode desktop"
   },
   "app": {
-    "windows": [{ "title": "Fermata", "width": 1080, "height": 720 }],
+    "windows": [
+      {
+        "title": "Fermata",
+        "width": 1200,
+        "height": 800,
+        "minWidth": 868,
+        "minHeight": 560,
+        "decorations": false
+      }
+    ],
     "security": {
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: thumb: http://thumb.localhost; media-src media: http://media.localhost; connect-src ipc: http://ipc.localhost; frame-src https://www.youtube-nocookie.com https://www.youtube.com"
     }
