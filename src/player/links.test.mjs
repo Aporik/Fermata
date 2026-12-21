@@ -13,6 +13,9 @@ test("only http(s) addresses become links, and the text stays as written", () =>
     text,
   );
   assert.deepEqual(urls(text), ["https://example.com/a?b=1&c=2#d", "http://example.org"]);
+  assert.deepEqual(linkParts("Https://example.com"), [
+    { text: "Https://example.com", url: "https://example.com" },
+  ]);
   assert.deepEqual(linkParts("www.example.com"), [{ text: "www.example.com" }]);
   assert.deepEqual(linkParts(""), []);
 });

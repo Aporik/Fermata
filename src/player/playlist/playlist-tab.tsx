@@ -1,4 +1,4 @@
-import { createEffect, For, Show } from "solid-js";
+import { createEffect, createMemo, For, Show } from "solid-js";
 import type { ItemId } from "../../desktop/bindings";
 import { OrganizeMenuItems } from "../../organize/menu-items";
 import type { Organizer } from "../../organize/organizer";
@@ -42,9 +42,12 @@ export function PlaylistTab(props: {
   onOpenOutside: (item: ItemId) => void;
 }) {
   let list: HTMLOListElement | undefined;
-  // The playing occurrence stays in sight as playback moves along the list.
+  // The playing occurrence stays in sight as playback moves along the list, but not as the person
+  // moves its rows, which changes the state too.
+  const turn = createMemo(() => props.state.turn);
+  const shuffled = createMemo(() => props.state.shuffled);
   createEffect(
-    () => ({ turn: props.state.turn, shuffled: props.state.shuffled, onScreen: props.onScreen }),
+    () => ({ turn: turn(), shuffled: shuffled(), onScreen: props.onScreen }),
     () => {
       list?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
     },

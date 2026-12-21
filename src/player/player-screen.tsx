@@ -379,6 +379,7 @@ export function PlayerScreen(props: {
     if (tab() === "chat") setAsked("chat");
     setPosition(seconds);
     setBack({ at: seconds, paused: true });
+    setProblem(undefined);
     range.takeOver(seconds);
     setPlayable(saved.playable);
     setUnseen(false);
@@ -496,9 +497,10 @@ export function PlayerScreen(props: {
       (seekable() && tracks().length > 0 && (setlists.view()?.analyzed.length ?? 0) > 0),
   );
 
+  /** Moves on in a list. A video on its own keeps what still plays, such as its other files. */
   function skipFailed(message = "이 영상을 재생할 수 없어요.") {
     setProblem(message);
-    if (skip(props.turn, "failed")) toast.error("재생하지 못해 건너뛰었어요.");
+    if (shownList() && skip(props.turn, "failed")) toast.error("재생하지 못해 건너뛰었어요.");
   }
 
   /** What the page plays now: a version alone, else the item as it plays. */
@@ -845,7 +847,7 @@ export function PlayerScreen(props: {
                     <p class={styles.text}>
                       <LinkedText
                         text={text()}
-                        length={duration() || undefined}
+                        length={alone() ? undefined : duration() || undefined}
                         onOpen={(url) =>
                           void props.source
                             .openLink(url)

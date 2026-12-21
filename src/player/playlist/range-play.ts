@@ -5,6 +5,7 @@ import {
   continueAt,
   finish,
   playlist,
+  recheck,
   skip,
   stuck,
   type Filter,
@@ -59,6 +60,8 @@ export function createRangePlay(options: {
   let followed: Range[] | "all" | undefined;
   /** The filter `followed` is for. */
   let following: Filter | undefined;
+  /** Playback stopped as the filter's ranges ran out, so another filter plays on from there. */
+  let ranOut = false;
 
   function open(start: number | undefined) {
     opened = true;
@@ -69,6 +72,7 @@ export function createRangePlay(options: {
 
   /** Leaving the filter's last range moves to the next occurrence, or stops after the last. */
   function moveOn() {
+    ranOut = true;
     options.pause();
     finish(turn);
   }
@@ -97,6 +101,7 @@ export function createRangePlay(options: {
       if (shown === "all") {
         followed = following = shown;
         if (!opened) open(at ?? (restart ? 0 : resume));
+        else if (ranOut && at !== undefined) options.seek(at);
         return;
       }
       if (!found) return;
@@ -116,7 +121,7 @@ export function createRangePlay(options: {
       if (!changed) return;
       const next = continueAt(found, from);
       if (next === undefined) moveOn();
-      else if (next !== from) options.seek(next);
+      else if (next !== from || ranOut) options.seek(next);
     },
   );
 
@@ -134,6 +139,7 @@ export function createRangePlay(options: {
       at = seconds;
       opened = true;
       whole = filter();
+      recheck(turn);
       setOpening({ at: seconds });
     },
     /** Playback reported `seconds`. Moves on where it ran out of one of the filter's ranges. */
@@ -142,6 +148,7 @@ export function createRangePlay(options: {
       at = seconds;
       if (sought) {
         soughtAt = performance.now();
+        ranOut = false;
         return;
       }
       if (before === undefined || followed === undefined || followed === "all") return;

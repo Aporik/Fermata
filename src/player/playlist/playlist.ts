@@ -226,7 +226,11 @@ export function arranged(state: Playlist, items: readonly ItemId[]): Playlist {
   const placeOf = (index: number) => places.get(state.entries[index]?.item ?? "");
   const base = state.entries.flatMap((_, index) => (placeOf(index) === undefined ? [] : [index]));
   if (state.own?.manual) base.sort((a, b) => (placeOf(a) ?? 0) - (placeOf(b) ?? 0));
-  if (!base.includes(playing)) base.splice(state.base.indexOf(playing), 0, playing);
+  if (!base.includes(playing)) {
+    const before = state.base.slice(0, state.base.indexOf(playing));
+    const neighbor = before.findLast((index) => base.includes(index));
+    base.splice(neighbor === undefined ? 0 : base.indexOf(neighbor) + 1, 0, playing);
+  }
   const order = state.shuffled
     ? [...new Set([...state.order.filter((index) => base.includes(index)), ...base])]
     : base;
@@ -384,6 +388,14 @@ export function skip(turn: number, why: "failed" | "empty"): boolean {
   if (current?.turn !== turn) return false;
   update(skipped(current, turn, why, !listed(current)));
   return current.turn !== turn;
+}
+
+/** The play `turn` has something new to play, so what stopped it no longer counts. */
+export function recheck(turn: number) {
+  if (current?.turn !== turn || !stuck(current)) return;
+  const index = current.order[current.at];
+  const others = (marked: number[]) => marked.filter((one) => one !== index);
+  commit({ ...current, failed: others(current.failed), empty: others(current.empty) });
 }
 
 /** The person's own list that plays now holds `items`. */

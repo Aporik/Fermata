@@ -484,6 +484,9 @@ test("without autoplay a channel's list stays put, and goes on once it is back",
   flush();
   assert.equal(playing(playlist.playlist()), "a");
   assert.equal(stuck(playlist.playlist()), "empty");
+  playlist.recheck(turn);
+  flush();
+  assert.equal(stuck(playlist.playlist()), undefined);
   // A playlist goes on either way.
   playlist.finish(open("playlist"));
   flush();
@@ -520,6 +523,10 @@ test("the person's own list keeps the playing item as they reorder it and take i
   const without = arranged(moved, ["d", "a", "c"]);
   assert.deepEqual(inOrder(without), ["d", "a", "b", "c"]);
   assert.equal(playing(without), "b");
+  // It keeps its neighbours as others leave and come back.
+  const least = arranged(without, ["a", "c"]);
+  assert.deepEqual(inOrder(least), ["a", "b", "c"]);
+  assert.deepEqual(inOrder(arranged(least, ["d", "a", "c"])), ["d", "a", "b", "c"]);
   assert.equal(arranged(state, ["a", "b", "c", "d"]), state);
 });
 

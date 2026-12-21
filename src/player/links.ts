@@ -44,7 +44,8 @@ export function linkParts(text: string): TextPart[] {
     const cut = text.startsWith("...", end) || text.startsWith("…", end);
     if (cut || url.length > LONGEST || !URL.canParse(url)) continue;
     if (match.index > from) parts.push({ text: text.slice(from, match.index) });
-    parts.push({ text: url, url });
+    // The app opens only a lowercase scheme.
+    parts.push({ text: url, url: url.replace(/^https?/i, (scheme) => scheme.toLowerCase()) });
     from = end;
   }
   if (from < text.length) parts.push({ text: text.slice(from) });
