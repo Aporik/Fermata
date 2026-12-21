@@ -59,7 +59,7 @@ export function PlaylistScreen(props: { library: LibrarySource; id: PlaylistId }
           </Page>
         )}
       >
-        <Loading on={props.id} fallback={<ListPageSkeleton label="재생목록 불러오는 중" />}>
+        <Loading on={props.id} fallback={<ListPageSkeleton bar label="재생목록 불러오는 중" />}>
           <Show
             when={detail()}
             fallback={

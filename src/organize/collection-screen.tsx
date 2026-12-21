@@ -44,7 +44,7 @@ export function CollectionScreen(props: {
         fallback={
           <Show
             when={props.organizer.loaded()}
-            fallback={<ListPageSkeleton label="재생목록 불러오는 중" />}
+            fallback={<ListPageSkeleton bar label="재생목록 불러오는 중" />}
           >
             <Page>
               <Empty
