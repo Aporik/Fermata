@@ -17,6 +17,7 @@ use crate::archive::{
     Published, SourceId, Tab, order::Dates,
 };
 use crate::index::{self, Workspace};
+use crate::tags::Tags;
 use jiff::Timestamp;
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
@@ -96,6 +97,8 @@ pub struct ChannelDetail {
     pub sources: Vec<SourceId>,
     pub subscribed: bool,
     pub items: Vec<ChannelItemView>,
+    /// The tags of each item that has any, built-in ones by their keys, then the person's own.
+    pub tags: BTreeMap<ItemId, Vec<String>>,
 }
 
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
@@ -289,11 +292,18 @@ pub fn channel_detail(
     let dates = workspace.dates()?;
     archive::order::sort_newest_first(record, &mut entries, |e| &e.record, &dates);
     let airings = airings(workspace)?;
-    let live_tab = LiveTab::index(record);
+    let listed = Listed::index(record);
+    let known = Tags::of_archive(archive, workspace)?;
+    let mut tags = BTreeMap::new();
     let items = (entries.into_iter())
         .map(|entry| {
-            let airing = airings.get(&entry.record.id()).copied();
-            item_view(entry, &live_tab, airing, &dates)
+            let id = entry.record.id();
+            let airing = airings.get(&id).copied();
+            let found = known.of(&entry.record, listed.kind(&entry.record, airing));
+            if !found.is_empty() {
+                tags.insert(id, found);
+            }
+            item_view(entry, &listed, airing, &dates)
         })
         .collect();
     Ok(ChannelDetail {
@@ -302,42 +312,72 @@ pub fn channel_detail(
         sources: record.sources().to_vec(),
         subscribed: workspace.is_subscribed(id)?,
         items,
+        tags,
     })
 }
 
-/// The videos that a channel's Live tabs list: its upcoming, live, and past broadcasts.
+/// The videos that a channel's Live tabs list, its upcoming, live, and past broadcasts, and
+/// those that its Shorts tabs list.
 #[derive(Default)]
-pub struct LiveTab<'a>(HashSet<&'a str>);
+pub struct Listed<'a> {
+    live: HashSet<&'a str>,
+    shorts: HashSet<&'a str>,
+}
 
-impl<'a> LiveTab<'a> {
+impl<'a> Listed<'a> {
     pub fn index(channel: &'a Channel) -> Self {
-        Self(
+        let videos = |tab| {
             (channel.orders().iter())
-                .filter(|order| order.tab == Tab::Live)
+                .filter(move |order| order.tab == tab)
                 .flat_map(|order| order.videos.iter().map(String::as_str))
-                .collect(),
-        )
+                .collect()
+        };
+        Self {
+            live: videos(Tab::Live),
+            shorts: videos(Tab::Shorts),
+        }
     }
 
-    fn lists(&self, item: &Item) -> bool {
-        item.source()
-            .is_some_and(|video| self.0.contains(video.id.as_str()))
+    /// The tab that `item` belongs to. An item no tab lists counts as an upload, unless it shows
+    /// that it is or was a broadcast.
+    pub fn kind(&self, item: &Item, airing: Option<Airing>) -> Tab {
+        let on = |tab: &HashSet<&str>| {
+            (item.source()).is_some_and(|video| tab.contains(video.id.as_str()))
+        };
+        let broadcast = airing.is_some()
+            || item.live.is_some()
+            || on(&self.live)
+            || (item.attachments().iter())
+                .any(|attachment| attachment.kind == AttachmentKind::LiveChat);
+        if broadcast {
+            Tab::Live
+        } else if on(&self.shorts) {
+            Tab::Shorts
+        } else {
+            Tab::Videos
+        }
     }
 }
 
-/// `live_tab` indexes the channel that owns `entry`.
+/// The tab that the item belongs to, as [`Listed::kind`] says.
+pub fn kind_of(archive: &Archive, workspace: &Workspace, entry: &ItemEntry) -> index::Result<Tab> {
+    let airing = (workspace.discovery(entry.record.id())?)
+        .and_then(|discovery| discovery.broadcast)
+        .map(Airing::from);
+    let listed = (archive.catalog().channels.get(&entry.owner))
+        .map(|channel| Listed::index(&channel.record))
+        .unwrap_or_default();
+    Ok(listed.kind(&entry.record, airing))
+}
+
+/// `listed` indexes the channel that owns `entry`.
 pub fn item_view(
     entry: &ItemEntry,
-    live_tab: &LiveTab,
+    listed: &Listed,
     airing: Option<Airing>,
     dates: &Dates,
 ) -> ChannelItemView {
     let item = &entry.record;
-    let broadcast = airing.is_some()
-        || item.live.is_some()
-        || live_tab.lists(item)
-        || (item.attachments().iter())
-            .any(|attachment| attachment.kind == AttachmentKind::LiveChat);
     ChannelItemView {
         id: item.id(),
         title: item.title.clone(),
@@ -349,7 +389,7 @@ pub fn item_view(
         missing_media: !entry.missing.is_empty(),
         has_thumbnail: local_thumbnail_file(item).is_some() || !item.thumbnails.is_empty(),
         airing,
-        broadcast,
+        broadcast: listed.kind(item, airing) == Tab::Live,
     }
 }
 

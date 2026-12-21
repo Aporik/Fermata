@@ -28,6 +28,7 @@ import type {
 import { formatPublished } from "../channels/date";
 import { lineEntries, listen } from "../listen/entries";
 import { OrganizeMenuItems } from "../organize/menu-items";
+import { TagMenu } from "../organize/tag-menu";
 import { MultiviewMenuItem } from "../player/multiview/menu-item";
 import { libraryPlay, searchContext } from "../player/playlist/entries";
 import { follow, playHref } from "../player/playlist/playlist";
@@ -80,7 +81,11 @@ export function LibraryScreen(props: {
   const [tab, setTab] = createSignal<SearchTab>("items");
   const [filter, setFilter] = createSignal<LibraryFilter>("all");
   const [problem, setProblem] = createSignal<string>();
-  const results = createMemo(() => props.source.search({ text: text(), filter: filter() }));
+  const [tag, setTag] = createSignal<string>();
+  const results = createMemo(() =>
+    props.source.search({ text: text(), filter: filter(), tag: tag() ?? null }),
+  );
+  const tags = createMemo(() => props.source.tags());
   const songs = createMemo(() => props.source.songs(text()));
   const transcripts = createMemo(() => props.source.transcripts(text()));
   createEffect(
@@ -160,6 +165,9 @@ export function LibraryScreen(props: {
               onTabChange={setTab}
               filter={filter()}
               onFilterChange={setFilter}
+              tags={tags()}
+              tag={tag()}
+              onTagChange={setTag}
               query={text()}
               onOpen={open}
               onReveal={reveal}
@@ -180,6 +188,10 @@ function SearchResults(props: {
   onTabChange: (tab: SearchTab) => void;
   filter: LibraryFilter;
   onFilterChange: (filter: LibraryFilter) => void;
+  /** The person's own, on any item. */
+  tags: string[];
+  tag: string | undefined;
+  onTagChange: (tag: string | undefined) => void;
   query: string;
   onOpen: (id: ItemId) => void;
   onReveal: (id: ItemId) => void;
@@ -215,13 +227,18 @@ function SearchResults(props: {
             options={filters}
             onChange={props.onFilterChange}
           />
+          <TagMenu own={props.tags} tag={props.tag} onChange={props.onTagChange} />
         </div>
         <ItemResults
           results={props.results}
           filter={props.filter}
+          tag={props.tag}
           query={props.query}
           searched={searched()}
-          onShowAll={() => props.onFilterChange("all")}
+          onShowAll={() => {
+            props.onFilterChange("all");
+            props.onTagChange(undefined);
+          }}
           onOpen={props.onOpen}
           onReveal={props.onReveal}
           thumbnailUrl={props.thumbnailUrl}
@@ -265,6 +282,7 @@ function SearchResults(props: {
 function ItemResults(props: {
   results: LibraryResults;
   filter: LibraryFilter;
+  tag: string | undefined;
   query: string;
   searched: boolean;
   onShowAll: () => void;
@@ -273,7 +291,8 @@ function ItemResults(props: {
   thumbnailUrl: (item: LibraryItem) => string | undefined;
 }) {
   const total = () => props.results.counts[props.filter];
-  const empty = () => !props.searched && props.results.counts.all === 0;
+  const tagged = () => props.tag !== undefined;
+  const empty = () => !props.searched && !tagged() && props.results.counts.all === 0;
   const context = () => searchContext(props.query, props.results.items, props.thumbnailUrl);
   return (
     <Show
@@ -291,12 +310,12 @@ function ItemResults(props: {
             icon="search"
             title="찾은 결과가 없어요"
             action={
-              <Show when={props.filter !== "all" && props.results.counts.all > 0}>
+              <Show when={tagged() || (props.filter !== "all" && props.results.counts.all > 0)}>
                 <Button onClick={() => props.onShowAll()}>전체 보기</Button>
               </Show>
             }
           >
-            다른 말로 찾거나 글자를 줄여 보세요.
+            {props.searched ? "다른 말로 찾거나 글자를 줄여 보세요." : "다른 조건을 골라 보세요."}
           </Empty>
         </Show>
       }

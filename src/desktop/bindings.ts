@@ -87,8 +87,8 @@ export const commands = {
 	/**  The items with these IDs, in this order. An ID the Workspace does not hold is left out. */
 	libraryItems: (items: ItemId[]) => __TAURI_INVOKE<LibraryItem[]>("library_items", { items }),
 	/**
-	 *  Every tag on an item, once ignoring case, width, and kana script, sorted that way, without
-	 *  `singing`, which the setlist sets.
+	 *  Every tag of the person's own on an item, once ignoring case, width, and kana script, sorted
+	 *  that way.
 	 */
 	libraryTags: () => __TAURI_INVOKE<string[]>("library_tags"),
 	/**  Every followed playlist in the Workspace, sorted by name. */
@@ -106,10 +106,10 @@ export const commands = {
 	/**  Replaces the item's notes and returns its user work as saved. */
 	setItemNotes: (item: ItemId, notes: string) => __TAURI_INVOKE<UserWorkDto>("set_item_notes", { item, notes }),
 	/**
-	 *  Replaces the item's tags, keeping each once, trimmed, in the given order, without `singing`,
-	 *  which the setlist sets.
+	 *  Puts a tag on the item or takes it off, a built-in one by its key. Leaves out `singing`, which
+	 *  the setlist holds.
 	 */
-	setItemTags: (item: ItemId, tags: string[]) => __TAURI_INVOKE<UserWorkDto>("set_item_tags", { item, tags }),
+	setItemTag: (item: ItemId, tag: string, on: boolean) => __TAURI_INVOKE<UserWorkDto>("set_item_tag", { item, tag, on }),
 	/**
 	 *  Adds a clip, or replaces the one with the same ID. A clip that is new or moves to another
 	 *  version must name a version the item lists.
@@ -641,6 +641,8 @@ export type ChannelDetail = {
 	sources: SourceId[],
 	subscribed: boolean,
 	items: ChannelItemView[],
+	/**  The tags of each item that has any, built-in ones by their keys, then the person's own. */
+	tags: { [key in ItemId]: string[] },
 };
 
 export type ChannelDetails = {
@@ -1288,6 +1290,11 @@ export type LibraryQuery = {
 	 */
 	text: string,
 	filter: LibraryFilter,
+	/**
+	 *  Takes only items with this tag, ignoring case, width, and kana script. Posts and
+	 *  playlists have none, so it leaves them alone.
+	 */
+	tag: string | null,
 };
 
 export type LibraryResults = {
@@ -2317,8 +2324,16 @@ export type UpdateFailure =
 export type UserWorkDto = {
 	/**  Plain text. */
 	notes: string,
-	/**  In the person's order. */
+	/**
+	 *  Built-in tags by their keys, then the person's own in their order. Without `singing`,
+	 *  which the setlist holds.
+	 */
 	tags: string[],
+	/**
+	 *  Keys of the built-in tags for what the item is, on or off. `singing` is one of a
+	 *  broadcast's.
+	 */
+	offered: string[],
 	/**  In the order they were made. */
 	clips: Clip[],
 };

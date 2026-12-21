@@ -6,7 +6,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::MediaKind;
-use crate::archive::{Archive, Channel, Item, Origin, UserWork};
+use crate::archive::{Archive, Channel, Item, Origin, Tab, UserWork};
 
 /// Fields drop in order, so the folder goes last, after the files that hold it open.
 struct Fixture {
@@ -63,6 +63,7 @@ impl Fixture {
         let query = LibraryQuery {
             text: text.into(),
             filter,
+            tag: None,
         };
         search(&self.workspace, &query).unwrap()
     }
@@ -209,6 +210,7 @@ fn searches_with_the_archive_gone() {
     let query = LibraryQuery {
         text: "piano".into(),
         filter: LibraryFilter::Saved,
+        tag: None,
     };
     let results = search(&workspace, &query).unwrap();
     assert_eq!(results.items.len(), 1);
@@ -258,15 +260,15 @@ fn finds_an_item_by_its_video_id_and_applies_eight_distinct_words() {
 #[test]
 fn singing_matches_the_setlist_tag_and_never_a_tag_of_the_person() {
     let mut fixture = library();
-    let owner = fixture
-        .archive
-        .catalog()
-        .items
-        .values()
-        .next()
-        .unwrap()
-        .owner;
-    fixture.item(owner, "【歌枠】Night", None, 4, false);
+    let source = SourceId::youtube("UC-night");
+    let mut channel = Channel::new("Night", vec![source.clone()]);
+    channel.set_order(source, Tab::Live, vec!["night".into()]);
+    let _saved = (fixture.archive)
+        .create_channel(&channel, &mut fixture.workspace)
+        .unwrap();
+    fixture.item(channel.id(), "【歌枠】Night", Some("night"), 4, false);
+    // An upload's title suggests no `singing`.
+    fixture.item(channel.id(), "【歌枠】Digest", Some("digest"), 4, false);
     let id = |fixture: &Fixture, title: &str| {
         (fixture.archive.catalog().items.values())
             .find(|entry| entry.record.title == title)
@@ -286,7 +288,7 @@ fn singing_matches_the_setlist_tag_and_never_a_tag_of_the_person() {
     let _saved = fixture
         .archive
         .edit_user_work(night, at, &mut fixture.workspace, |work| {
-            work.set_tags(["singing".to_owned()]);
+            work.set_tag("singing", true);
         })
         .unwrap();
     for (item, on) in [(night, false), (walk, true)] {
@@ -325,7 +327,7 @@ fn tags_match_like_channel_names_and_notes_never_match() {
         let _saved = fixture
             .archive
             .edit_user_work(item, at, &mut fixture.workspace, |work| {
-                work.set_tags([tag.to_owned()]);
+                work.set_tag(tag, true);
                 work.notes = "secret rehearsal".into();
             })
             .unwrap();
@@ -382,19 +384,45 @@ fn looks_items_up_in_the_order_asked_and_leaves_out_unknown_ids() {
 }
 
 #[test]
-fn lists_every_tag_once_ignoring_case_width_and_kana_script() {
+fn a_tag_narrows_items_and_their_counts() {
     let mut fixture = library();
     edit(&mut fixture, "Rehearsal", |work| {
-        work.set_tags(["Piano".to_owned(), "カラオケ".to_owned()]);
+        work.set_tag("カバー", true)
     });
     edit(&mut fixture, "piano take 2", |work| {
-        work.set_tags([
-            "ｐｉａｎｏ".to_owned(),
-            "から".to_owned(),
-            "Live".to_owned(),
-        ]);
+        work.set_tag("Cover", true);
     });
-    let found = tags(&fixture.workspace).unwrap();
+    let search = |text: &str, tag: &str| {
+        let query = LibraryQuery {
+            text: text.into(),
+            filter: LibraryFilter::All,
+            tag: Some(tag.into()),
+        };
+        let found = search(&fixture.workspace, &query).unwrap();
+        let titles: Vec<_> = found.items.into_iter().map(|item| item.title).collect();
+        assert_eq!(found.counts.all as usize, titles.len());
+        titles
+    };
+    assert_eq!(search("", "cover"), ["piano take 2"]);
+    assert_eq!(search("커버", "cover"), ["piano take 2"]);
+    assert_eq!(search("piano", "かばー"), Vec::<String>::new());
+    assert_eq!(search("", "かばー"), ["Rehearsal"]);
+}
+
+#[test]
+fn lists_every_own_tag_once_ignoring_case_width_and_kana_script() {
+    let mut fixture = library();
+    edit(&mut fixture, "Rehearsal", |work| {
+        for tag in ["Piano", "カラオケ", "Game", "잡담"] {
+            work.set_tag(tag, true);
+        }
+    });
+    edit(&mut fixture, "piano take 2", |work| {
+        for tag in ["ｐｉａｎｏ", "から", "Live"] {
+            work.set_tag(tag, true);
+        }
+    });
+    let found = own_tags(&fixture.workspace).unwrap();
     let folded: Vec<_> = found.iter().map(|tag| fold(tag)).collect();
     assert_eq!(folded, ["live", "piano", "から", "からおけ"]);
 }
@@ -522,6 +550,7 @@ fn searches_posts_from_workspace_index_even_with_archive_gone() {
         &LibraryQuery {
             text: String::new(),
             filter: LibraryFilter::All,
+            tag: None,
         },
     )
     .unwrap();
@@ -544,6 +573,7 @@ fn searches_posts_from_workspace_index_even_with_archive_gone() {
         &LibraryQuery {
             text: "からおけ しょぱん".into(),
             filter: LibraryFilter::All,
+            tag: None,
         },
     )
     .unwrap();
@@ -556,6 +586,7 @@ fn searches_posts_from_workspace_index_even_with_archive_gone() {
         &LibraryQuery {
             text: "합동 guest".into(),
             filter: LibraryFilter::All,
+            tag: None,
         },
     )
     .unwrap();
@@ -567,6 +598,7 @@ fn searches_posts_from_workspace_index_even_with_archive_gone() {
         &LibraryQuery {
             text: "겨울밤".into(),
             filter: LibraryFilter::All,
+            tag: None,
         },
     )
     .unwrap();
@@ -578,6 +610,7 @@ fn searches_posts_from_workspace_index_even_with_archive_gone() {
         &LibraryQuery {
             text: "UgpostOlder".into(),
             filter: LibraryFilter::All,
+            tag: None,
         },
     )
     .unwrap();
@@ -830,6 +863,7 @@ fn reads_and_searches_followed_playlists_from_workspace_index_offline() {
         &LibraryQuery {
             text: "겨울".into(),
             filter: LibraryFilter::All,
+            tag: None,
         },
     )
     .unwrap();
@@ -842,6 +876,7 @@ fn reads_and_searches_followed_playlists_from_workspace_index_offline() {
         &LibraryQuery {
             text: "からおけ".into(),
             filter: LibraryFilter::All,
+            tag: None,
         },
     )
     .unwrap();
@@ -857,6 +892,7 @@ fn reads_and_searches_followed_playlists_from_workspace_index_offline() {
         &LibraryQuery {
             text: "초기".into(),
             filter: LibraryFilter::All,
+            tag: None,
         },
     )
     .unwrap();
@@ -872,6 +908,7 @@ fn reads_and_searches_followed_playlists_from_workspace_index_offline() {
         &LibraryQuery {
             text: "PLwinter0001".into(),
             filter: LibraryFilter::All,
+            tag: None,
         },
     )
     .unwrap();

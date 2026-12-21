@@ -22,6 +22,7 @@ pub mod queue;
 pub mod rules;
 pub mod speech;
 pub mod summaries;
+pub mod tags;
 #[cfg(test)]
 mod test_media;
 pub mod timestamps;

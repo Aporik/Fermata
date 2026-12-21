@@ -104,6 +104,24 @@ fn edits_check_the_revision_and_link_user_songs_without_a_database() {
 }
 
 #[test]
+fn only_a_broadcasts_title_puts_the_setlist_on() {
+    let (_dir, library, db, item, _) = library();
+    let singing = || {
+        let played = played(&library, item, On::Item, None).unwrap();
+        view_of(&library, &db, item, &played).unwrap().view.singing
+    };
+    assert!(!singing());
+    let channel = lock(&library.archive).catalog().items[&item].owner;
+    let _: archive::Saved = lock(&library.archive)
+        .update_channel(channel, &mut lock(&library.workspace), |channel| {
+            let source = SourceId::youtube("UC-creator");
+            channel.set_order(source, Tab::Live, vec!["video".into()]);
+        })
+        .unwrap();
+    assert!(singing());
+}
+
+#[test]
 fn an_item_without_media_has_tracks_only_on_the_online_video() {
     let (_dir, library, db, item, _) = library();
     assert!(

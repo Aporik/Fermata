@@ -24,7 +24,7 @@ The `Layout`, `Retention`, `Search`, and `Analysis` rows hold the decisions. Cop
 ## User work
 
 - **Notes:** plain text. A time such as `12:34` is a link that seeks in the item's clock, so it survives a media change as a clip does.
-- **Tags:** typed by the person. No automatic tags in R5.
+- **Tags:** typed by the person, beside built-in ones that the title and YouTube category suggest, under the roadmap's **Tags** rule.
 - **Playlists:** the person's own list is an ordered list of item IDs with a name, kept in `collections/`.
 - **Search:** titles and channels as today, plus tags. Notes are searched only inside the item.
 

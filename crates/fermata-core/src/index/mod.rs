@@ -22,6 +22,7 @@ pub use screenshots::{Moment, Screenshot};
 mod setlists;
 mod songs;
 mod summary_jobs;
+mod tags;
 #[cfg(test)]
 mod tests;
 pub use summary_jobs::SummaryRequest;
@@ -33,7 +34,7 @@ mod watch_modes;
 pub use watch_modes::{CaptionMode, ChatMode, WatchModes};
 
 use jiff::Timestamp;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
 
@@ -48,7 +49,7 @@ use crate::archive::{
     Provider, RecordError, SourceId, UserWork,
 };
 
-const SCHEMA_VERSION: i64 = 23;
+const SCHEMA_VERSION: i64 = 24;
 /// Added by schema 10.
 const PLAYBACK: &str = "
     CREATE TABLE positions (item TEXT PRIMARY KEY, seconds REAL NOT NULL) STRICT;
@@ -216,6 +217,9 @@ impl Workspace {
         if version < 23 {
             tx.execute_batch(translations::SCHEMA)?;
         }
+        if version < 24 {
+            tx.execute_batch(tags::SCHEMA)?;
+        }
         if version != SCHEMA_VERSION {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
@@ -343,21 +347,6 @@ impl Workspace {
         Ok(found)
     }
 
-    /// The tags of each item that has any, without reading notes or clips.
-    pub(crate) fn tags(&self) -> Result<HashMap<ItemId, Vec<String>>> {
-        let mut statement = self.db.prepare(
-            "SELECT item, json_extract(record, '$.tags') FROM user_work
-             WHERE json_extract(record, '$.tags') IS NOT NULL",
-        )?;
-        let mut rows = statement.query([])?;
-        let mut found = HashMap::new();
-        while let Some(row) = rows.next()? {
-            let item = row.get::<_, String>(0)?.parse()?;
-            found.insert(item, serde_json::from_str(&row.get::<_, String>(1)?)?);
-        }
-        Ok(found)
-    }
-
     pub fn collections(&self) -> Result<BTreeMap<CollectionId, Collection>> {
         let mut statement = self.db.prepare("SELECT record FROM collections")?;
         let mut rows = statement.query([])?;
@@ -392,6 +381,7 @@ impl Workspace {
         for entry in catalog.items.values() {
             put_item(&tx, entry)?;
         }
+        tags::rebuild(&tx)?;
         for work in catalog.user_work.values() {
             put_user_work(&tx, work)?;
         }

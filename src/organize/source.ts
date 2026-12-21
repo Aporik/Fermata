@@ -13,7 +13,8 @@ import type {
 export interface OrganizeSource {
   userWork(item: ItemId): Promise<UserWorkDto>;
   setNotes(item: ItemId, notes: string): Promise<UserWorkDto>;
-  setTags(item: ItemId, tags: string[]): Promise<UserWorkDto>;
+  /** Puts a tag on the item or takes it off, a built-in one by its key. */
+  setTag(item: ItemId, tag: string, on: boolean): Promise<UserWorkDto>;
   /** Adds a clip, or renames or moves the one with the same ID. */
   saveClip(item: ItemId, clip: ClipInput): Promise<UserWorkDto>;
   deleteClip(item: ItemId, clip: ClipId): Promise<UserWorkDto>;
@@ -21,7 +22,7 @@ export interface OrganizeSource {
   records(): Promise<RecordsDto>;
   /** The PNG of a screenshot. */
   screenshotUrl(id: string): string;
-  /** Every tag on an item, once each. */
+  /** Every tag of the person's own on an item, once each. */
   tags(): Promise<string[]>;
   /** In the order asked. An item the Archive no longer holds is left out. */
   items(ids: ItemId[]): Promise<LibraryItem[]>;

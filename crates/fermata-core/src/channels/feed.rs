@@ -5,10 +5,10 @@ use std::collections::HashMap;
 
 use jiff::Timestamp;
 
-use super::{ChannelError, ChannelItemView, LiveTab, item_view};
+use super::{ChannelError, ChannelItemView, Listed, item_view};
 use crate::archive::{Archive, ChannelId, ItemId, order};
 use crate::discovery::Class;
-use crate::index::Workspace;
+use crate::index::{self, Workspace};
 use crate::youtube::catalog::Broadcast;
 
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
@@ -38,7 +38,7 @@ impl From<Broadcast> for Airing {
 }
 
 /// Items that the last tab listing showing them showed as live or upcoming.
-pub fn airings(workspace: &Workspace) -> Result<HashMap<ItemId, Airing>, ChannelError> {
+pub fn airings(workspace: &Workspace) -> index::Result<HashMap<ItemId, Airing>> {
     Ok((workspace.discoveries()?.into_iter())
         .filter_map(|discovery| Some((discovery.item, discovery.broadcast?.into())))
         .collect())
@@ -49,7 +49,7 @@ pub fn airings(workspace: &Workspace) -> Result<HashMap<ItemId, Airing>, Channel
 pub fn feed(archive: &Archive, workspace: &Workspace) -> Result<Vec<FeedItem>, ChannelError> {
     let catalog = archive.catalog();
     let dates = workspace.dates()?;
-    let mut live_tabs = HashMap::new();
+    let mut listed = HashMap::new();
     let mut rows: Vec<(Timestamp, FeedItem)> = workspace
         .discoveries()?
         .into_iter()
@@ -67,8 +67,8 @@ pub fn feed(archive: &Archive, workspace: &Workspace) -> Result<Vec<FeedItem>, C
                     channel_name: channel.record.name.clone(),
                     item: item_view(
                         entry,
-                        (live_tabs.entry(entry.owner))
-                            .or_insert_with(|| LiveTab::index(&channel.record)),
+                        (listed.entry(entry.owner))
+                            .or_insert_with(|| Listed::index(&channel.record)),
                         discovery.broadcast.map(Airing::from),
                         &dates,
                     ),

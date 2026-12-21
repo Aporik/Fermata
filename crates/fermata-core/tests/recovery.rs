@@ -102,7 +102,7 @@ fn an_archive_recovers_its_index_and_moves_between_workspaces() {
     indexed(
         archive.edit_user_work(item.id(), jiff::Timestamp::now(), &mut workspace, |work| {
             work.notes = "1:02 starts".into();
-            work.set_tags(["live".into()]);
+            work.set_tag("live", true);
             work.add_clip(Clip::new("Start", media.version().id, 62.0, 90.0));
         }),
     );

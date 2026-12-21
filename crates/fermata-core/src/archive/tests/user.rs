@@ -64,13 +64,9 @@ fn user_work_is_saved_beside_the_item_scanned_and_indexed() {
     let clip_id = clip.id();
     fixture.edit_user(id, start(), |work| {
         work.notes = "12:34 the best part\n".into();
-        work.set_tags([
-            " 歌枠 ".into(),
-            "うた".into(),
-            "ウタ".into(),
-            String::new(),
-            "a\tb".into(),
-        ]);
+        for tag in [" 歌枠 ", "うた", "ウタ", "", "a\tb"] {
+            work.set_tag(tag, true);
+        }
         work.add_clip(clip.clone());
     });
     let dir = fixture.item_dir(id);
@@ -123,6 +119,40 @@ fn a_record_with_an_earlier_builds_favorite_mark_reads_and_loses_it_at_the_next_
 }
 
 #[test]
+fn a_built_in_tag_is_kept_by_its_key_and_stays_off_once_taken_off() {
+    let mut fixture = Fixture::new();
+    let id = fixture.add_item("Video", None);
+    let saved = |fixture: &Fixture| -> serde_json::Value {
+        let path = fixture.item_dir(id).join("user.json");
+        serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+    };
+    fixture.edit_user(id, start(), |work| work.set_tag("mv", false));
+    assert_eq!(saved(&fixture)["removed_tags"], serde_json::json!(["mv"]));
+    fixture.edit_user(id, start(), |work| {
+        work.set_tag("ＭＶ", true);
+        work.set_tag("Night", true);
+        work.set_tag("Singing", true);
+    });
+    assert_eq!(saved(&fixture)["tags"], serde_json::json!(["mv", "Night"]));
+    // A video is an MV or a cover, never both.
+    assert_eq!(
+        saved(&fixture)["removed_tags"],
+        serde_json::json!(["cover"])
+    );
+    fixture.edit_user(id, start(), |work| {
+        work.set_tag("Cover", true);
+        work.set_tag("night", false);
+    });
+    assert_eq!(saved(&fixture)["tags"], serde_json::json!(["cover"]));
+    assert_eq!(saved(&fixture)["removed_tags"], serde_json::json!(["mv"]));
+    let fixture = fixture.reopen();
+    assert_eq!(fixture.archive.catalog().problems, []);
+    let work = &fixture.archive.catalog().user_work[&id];
+    assert_eq!(work.choice("mv"), Some(false));
+    assert_eq!(work.choice("chat"), None);
+}
+
+#[test]
 fn edits_within_ten_minutes_of_each_other_keep_one_replaced_record() {
     let mut fixture = Fixture::new();
     let id = fixture.add_item("Video", None);
@@ -146,7 +176,7 @@ fn edits_within_ten_minutes_of_each_other_keep_one_replaced_record() {
     // An edit that changes nothing writes nothing, not even its time.
     let before = fs::read(fixture.item_dir(id).join("user.json")).unwrap();
     fixture.notes(id, minutes(100), "f");
-    fixture.edit_user(id, minutes(100), |work| work.set_tags(Vec::new()));
+    fixture.edit_user(id, minutes(100), |work| work.set_tag("", true));
     assert_eq!(
         fs::read(fixture.item_dir(id).join("user.json")).unwrap(),
         before
@@ -155,7 +185,7 @@ fn edits_within_ten_minutes_of_each_other_keep_one_replaced_record() {
 
     // Nothing to save creates no record.
     let other = fixture.add_item("Other", None);
-    fixture.edit_user(other, start(), |work| work.set_tags(Vec::new()));
+    fixture.edit_user(other, start(), |work| work.set_tag("", true));
     assert!(!fixture.item_dir(other).join("user.json").exists());
     assert!(!fixture.archive.catalog().user_work.contains_key(&other));
     fixture.index_matches();
@@ -457,7 +487,7 @@ fn an_interrupted_collection_write_leaves_one_complete_record_and_can_be_retried
 fn a_disconnected_archive_browses_user_work_and_collections() {
     let mut fixture = Fixture::new();
     let id = fixture.add_item("Video", None);
-    fixture.edit_user(id, start(), |work| work.set_tags(["Live".into()]));
+    fixture.edit_user(id, start(), |work| work.set_tag("Live", true));
     let collection = Collection::new("Mix", vec![id]);
     indexed(
         fixture

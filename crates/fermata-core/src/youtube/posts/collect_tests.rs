@@ -286,6 +286,7 @@ fn first_read_order_survives_pages_edits_and_reindexing() {
         &LibraryQuery {
             text: String::new(),
             filter: LibraryFilter::All,
+            tag: None,
         },
     )
     .unwrap();

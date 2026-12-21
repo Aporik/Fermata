@@ -873,7 +873,7 @@ fn scan(counts: &[usize]) -> Result {
                     &mut workspace,
                     |work| {
                         work.notes = format!("Notes on item {number}");
-                        work.set_tags(["scan".to_owned()]);
+                        work.set_tag("scan", true);
                     },
                 )?)?;
             }

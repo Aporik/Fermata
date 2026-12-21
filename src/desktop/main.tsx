@@ -167,6 +167,7 @@ const offset = () => -new Date().getTimezoneOffset();
 
 const library: LibrarySource = {
   search: commands.searchLibrary,
+  tags: commands.libraryTags,
   songs: commands.searchSongLines,
   transcripts: commands.searchTranscripts,
   song: (key) => commands.songPage(key, offset()),
@@ -185,7 +186,7 @@ const library: LibrarySource = {
 const organize: OrganizeSource = {
   userWork: commands.itemUserWork,
   setNotes: commands.setItemNotes,
-  setTags: commands.setItemTags,
+  setTag: commands.setItemTag,
   saveClip: commands.saveItemClip,
   deleteClip: commands.deleteItemClip,
   records: commands.myRecords,

@@ -35,7 +35,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             library::reveal_item,
             user::item_user_work,
             user::set_item_notes,
-            user::set_item_tags,
+            user::set_item_tag,
             user::save_item_clip,
             user::delete_item_clip,
             user::records::my_records,

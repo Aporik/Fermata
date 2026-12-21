@@ -80,6 +80,9 @@ const items: LibraryItem[] = rows.map(
   }),
 );
 
+/** The items that carry each tag. */
+const tagged: Record<string, number[]> = { singing: [0], chat: [0, 3], cover: [1], 라디오: [3] };
+
 const posts: LibraryPost[] = [
   {
     id: "post-1",
@@ -336,13 +339,15 @@ function source(
   allPlaylists: PlaylistDetail[],
 ): LibrarySource {
   return {
-    search: async ({ text, filter }): Promise<LibraryResults> => {
+    tags: async () => ["라디오"],
+    search: async ({ text, filter, tag }): Promise<LibraryResults> => {
       const trimmed = text.trim();
       const words = [...new Set(fold(trimmed).split(/\s+/).filter(Boolean))].slice(0, 8);
       const found = all.filter(
         (item) =>
-          (trimmed !== "" && item.source?.id === trimmed) ||
-          words.every((word) => fold(`${item.title} ${item.channelName}`).includes(word)),
+          (tag === null || tagged[tag]?.includes(Number(item.id))) &&
+          ((trimmed !== "" && item.source?.id === trimmed) ||
+            words.every((word) => fold(`${item.title} ${item.channelName}`).includes(word))),
       );
       const saved = found.filter((item) => item.media !== "metadataOnly");
       const metadataOnly = found.filter((item) => item.media === "metadataOnly");

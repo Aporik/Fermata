@@ -12,3 +12,14 @@
   min-width: 1.5em;
   text-align: center;
 }
+
+.tagNames {
+  overflow: hidden;
+  max-width: 320px;
+  text-overflow: ellipsis;
+}
+
+.tagList {
+  overflow: auto;
+  max-height: 260px;
+}

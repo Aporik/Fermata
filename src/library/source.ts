@@ -17,6 +17,8 @@ import type {
 /** What the library and playlist screens ask of the desktop app, or of a preview fixture. */
 export interface LibrarySource {
   search(query: LibraryQuery): Promise<LibraryResults>;
+  /** Every tag of the person's own on an item, once each. */
+  tags(): Promise<string[]>;
   /** Song lines of shown setlists that hold every word. */
   songs(text: string): Promise<SongResults>;
   /** Segments of shown transcripts that hold every word. */

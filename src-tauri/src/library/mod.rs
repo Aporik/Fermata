@@ -54,17 +54,12 @@ pub async fn library_items(
     read(opened, move |workspace| library::items(workspace, &items)).await
 }
 
-/// Every tag on an item, once ignoring case, width, and kana script, sorted that way, without
-/// `singing`, which the setlist sets.
+/// Every tag of the person's own on an item, once ignoring case, width, and kana script, sorted
+/// that way.
 #[tauri::command]
 #[specta::specta]
 pub async fn library_tags(opened: State<'_, Opened>) -> Result<Vec<String>, String> {
-    read(opened, |workspace| {
-        let mut tags = library::tags(workspace)?;
-        tags.retain(|tag| !crate::user::is_singing(tag));
-        Ok(tags)
-    })
-    .await
+    read(opened, library::own_tags).await
 }
 
 /// Every followed playlist in the Workspace, sorted by name.

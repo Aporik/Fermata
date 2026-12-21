@@ -60,6 +60,11 @@ function artwork(index: number) {
 function youtube(handle: string): SourceId {
   return { provider: "youtube", id: "UC" + handle.padEnd(22, "_").slice(0, 22) };
 }
+const tagged: Record<string, string[]> = {
+  0: ["singing", "chat"],
+  1: ["cover"],
+  5: ["chat", "라디오"],
+};
 function sample(index: number): ChannelItemView {
   const [title, published] = examples[index];
   return {
@@ -97,6 +102,7 @@ function fixture(mode: "inline" | "scanning" | "empty") {
     subscribed: true,
     sources: [youtube("moonstudio"), youtube("moonradio")],
     items: examples.map((_, i) => sample(i)),
+    tags: tagged,
   };
   const channels: ChannelDetail[] =
     mode === "empty"
@@ -109,8 +115,9 @@ function fixture(mode: "inline" | "scanning" | "empty") {
             subscribed: true,
             sources: [youtube("walk")],
             items: [],
+            tags: {},
           },
-          { id: "local", name: "공연 기록", subscribed: false, sources: [], items: [] },
+          { id: "local", name: "공연 기록", subscribed: false, sources: [], items: [], tags: {} },
         ];
   const feed: FeedItem[] =
     mode === "empty"
@@ -191,6 +198,7 @@ function fixture(mode: "inline" | "scanning" | "empty") {
         subscribed: !!source,
         sources: source ? [source] : [],
         items: [],
+        tags: {},
       };
       channels.push(channel);
       if (source) scan(channel, true);
