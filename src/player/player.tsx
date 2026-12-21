@@ -35,6 +35,8 @@ const captionModes: { value: CaptionMode; label: string }[] = [
 const STALL_MS = 400;
 /** The pointer rests this long before it and the controls hide. */
 const IDLE_MS = 2500;
+/** The slider also ends a drag when the window loses the focus or the release went unseen. */
+const DRAG_ENDS = ["pointerup", "pointercancel", "lostpointercapture", "blur"] as const;
 
 /** One bar played across files, such as a live item's broadcast. */
 export interface Program {
@@ -405,10 +407,7 @@ export function Player(props: {
 
   /** Holds playback at `seconds` while the pointer is down on the seek bar. */
   function drag(seconds: number) {
-    if (dragged === undefined) {
-      addEventListener("pointerup", letGo);
-      addEventListener("pointercancel", letGo);
-    }
+    if (dragged === undefined) for (const type of DRAG_ENDS) addEventListener(type, letGo);
     dragged = seconds;
     ended = false;
     running?.scrub?.(seconds);
@@ -418,9 +417,16 @@ export function Player(props: {
 
   /** Goes on from where the drag ended, as it played before. */
   function letGo() {
-    removeEventListener("pointerup", letGo);
-    removeEventListener("pointercancel", letGo);
+    for (const type of DRAG_ENDS) removeEventListener(type, letGo);
+    leaveSlider();
     if (dragged !== undefined) seek(dragged);
+  }
+
+  /** A slider takes the focus on its own when pressed. */
+  function leaveSlider() {
+    const slider = document.activeElement;
+    if (!(slider instanceof HTMLInputElement) || slider.closest("[popover]")) return;
+    if (player?.contains(slider)) slider.blur();
   }
 
   /** The engine's own position, since the shown one lags behind keys pressed in a row. */
@@ -618,11 +624,7 @@ export function Player(props: {
         <div
           class={styles.controls}
           onMouseDown={(event) => event.preventDefault()}
-          onPointerUp={() => {
-            // A slider takes the focus on its own.
-            const slider = document.activeElement;
-            if (slider instanceof HTMLInputElement && !slider.closest("[popover]")) slider.blur();
-          }}
+          onPointerUp={leaveSlider}
         >
           <Show when={!live()}>
             <div

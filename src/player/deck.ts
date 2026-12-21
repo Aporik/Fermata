@@ -171,8 +171,8 @@ export class Deck implements Engine {
     return this.#playing && !this.#ended && !this.#held;
   }
 
-  /** Tells when the picture lacks the data to go on. */
-  #tell(waiting = this.#moving && (this.picture?.readyState ?? 0) < 3) {
+  /** Tells when the picture lacks the data to go on, which a failed file never gets. */
+  #tell(waiting = this.#moving && !this.picture?.error && (this.picture?.readyState ?? 0) < 3) {
     if (this.#waiting === waiting) return;
     this.#waiting = waiting;
     this.#events.onWaiting?.(waiting);
