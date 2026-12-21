@@ -590,6 +590,44 @@ fn a_launch_waits_for_the_lock_of_the_process_before_it() {
 }
 
 #[test]
+fn a_stopped_attempt_sends_nothing_more_and_keeps_its_failures() {
+    let f = Fixture::new(1000, GPU);
+    f.set(Fault::Status(503, ""));
+    f.step();
+    due(&f.folder("large.gguf"));
+    f.set(Fault::Offline);
+    lock(&f.served).requests.clear();
+    let writer = asset::writer(&f.models.shared.folder).unwrap();
+    thread::scope(|scope| {
+        let step = scope.spawn(|| f.step());
+        until("the attempt", || {
+            lock(&f.models.shared.state).fetching.is_some()
+        });
+        f.models.choose("small.gguf").unwrap();
+        drop(writer);
+        assert_eq!(step.join().unwrap(), None);
+    });
+    let served = lock(&f.served);
+    assert!(!(served.requests.iter()).any(|(path, ..)| path.contains("large")));
+    assert_eq!(f.failures("large.gguf"), 1);
+}
+
+#[test]
+fn settings_follows_a_new_recommendation_that_the_launch_did_not_wait_for() {
+    let f = Fixture::new(1000, WEAK);
+    f.step();
+    let model = SummaryModel(open(&f.dir, f.purpose, &f.root, GPU));
+    model.resume();
+    assert!(lock(&model.worker).is_none());
+    lock(&f.served).paused = true;
+    let overview = model.overview();
+    assert_eq!(overview.wanted.name, "large.gguf");
+    assert!(overview.download.is_some() && model.ready());
+    lock(&f.served).paused = false;
+    until("large", || f.folders() == ["large.gguf-1"]);
+}
+
+#[test]
 fn a_retry_skips_the_saved_wait_but_not_its_count() {
     let f = Fixture::new(1000, GPU);
     f.models.retry().unwrap();

@@ -142,6 +142,9 @@ impl Hub {
         }
         space(part.parent().expect("a file in a folder"), pin.size - held)?;
         while held < pin.size {
+            if stopped() {
+                return Ok(false);
+            }
             let before = held;
             let (start, body) = self.get(pin, held)?;
             if start != held {

@@ -40,6 +40,14 @@ impl SummaryModel {
         model.resume();
         Self(model)
     }
+
+    /// Can take as long as the device list on the first call.
+    pub(crate) fn overview(&self) -> Overview {
+        // This PC can suit another model than the one an earlier launch installed.
+        self.0.shared.pc();
+        self.0.resume();
+        self.0.overview()
+    }
 }
 
 pub(crate) struct Models {
@@ -156,14 +164,15 @@ impl Models {
         }
     }
 
-    /// Continues an unfinished download or cleanup, without asking for a first model.
+    /// Continues an unfinished download or cleanup, without asking for a first model. Follows
+    /// a new recommendation only once the PC is known, as a launch does not wait for that.
     pub(crate) fn resume(&self) {
-        let folders = self.shared.folders();
-        let settled = {
-            let state = lock(&self.shared.state);
-            folders.len() == 1
-                && (state.installed).is_some_and(|now| state.choice.is_none_or(|c| c == now))
-        };
+        let shared = &self.shared;
+        let folders = shared.folders();
+        let choice = lock(&shared.state).choice;
+        let wanted = choice.or_else(|| shared.pc.get().map(|_| shared.wanted()));
+        let settled = folders.len() == 1
+            && (lock(&shared.state).installed).is_some_and(|now| wanted.is_none_or(|w| w == now));
         if !folders.is_empty() && !settled {
             self.request();
         }

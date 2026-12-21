@@ -233,6 +233,14 @@ struct Check {
 }
 
 impl Check {
+    /// No wait, but the failures still count.
+    fn stopped(self) -> Self {
+        Self {
+            delay: Duration::ZERO,
+            ..self
+        }
+    }
+
     fn load(folder: &Path) -> Self {
         fs::read(folder.join("checked"))
             .ok()
@@ -277,10 +285,7 @@ pub(super) fn wait(folder: &Path, installed: bool) -> Option<Duration> {
 
 /// Lets the next [`attempt`] start at once. The failure count stays.
 pub(super) fn skip_wait(folder: &Path) -> io::Result<()> {
-    let state = Check {
-        delay: Duration::ZERO,
-        ..Check::load(folder)
-    };
+    let state = Check::load(folder).stopped();
     match fs::exists(folder.join("checked"))? {
         true => fs::write(folder.join("checked"), serde_json::to_vec(&state)?),
         false => Ok(()),
@@ -301,6 +306,8 @@ pub(super) fn attempt(
     let result = run();
     let state = match &result {
         Err(error) if !installed => Check::load(folder).failed(error.as_ref()),
+        // Nothing is installed, so the download stopped before its end.
+        Ok(None) if !installed => Check::load(folder).stopped(),
         _ => Check::default(),
     };
     let saved = fs::write(folder.join("checked"), serde_json::to_vec(&state)?);
