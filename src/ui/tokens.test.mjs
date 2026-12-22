@@ -46,7 +46,8 @@ check(
   "colors come from tokens",
   ({ property, value }) =>
     // A function made of tokens alone, such as an avatar's hue, holds no color of its own.
-    !property.startsWith("--") && /#[\da-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklch|oklab|color)\([^)]*\d/i.test(value),
+    !property.startsWith("--") &&
+    /#[\da-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklch|oklab|color)\([^)]*\d/i.test(value),
 );
 
 check(
