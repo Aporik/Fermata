@@ -1,6 +1,6 @@
 # R5 delivery checklist
 
-Draft. Ship viewing and editing: play saved items in the app with their chat, make clips that outlive a media change, and organize items with notes, tags, and playlists. The [feature map](roadmap.md) holds the intent and the product decisions. This plan orders the work and lists the checks. The [screen drafts](../src/preview/drafts/watch-page.tsx) already show the player, the watch page, notes, tags, and multiview.
+Draft. Ship viewing and editing: play saved items in the app with their chat, make clips that outlive a media change, and organize items with notes, tags, and playlists. The [feature map](roadmap.md) holds the intent and the product decisions. This plan orders the work and lists the checks.
 
 Phases favor speed over finished intermediate states, as in earlier releases. Only R5 must meet the [roadmap evidence](roadmap.md), checked once in [R5 acceptance](#r5-acceptance). Keep every check that protects Archive data. Every Workspace schema change ships with its migration.
 
@@ -73,7 +73,7 @@ Waits for P29. Owns the notes, tags, and playlists screens.
 
 ## P33 · Multiview
 
-Waits for P28. Follows the [draft](../src/preview/drafts/multiview-page.tsx).
+Waits for P28.
 
 - [x] Play several items at once, with one or all of them sounding.
 

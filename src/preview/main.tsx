@@ -21,7 +21,6 @@ import { ConfirmDialog } from "../ui/components/dialog";
 import { ToastHost } from "../ui/components/toast";
 import { type FrameSource, WindowFrame } from "../ui/layout/window-frame";
 import { mount } from "../ui/mount";
-import { Drafts } from "./drafts/app";
 import { Gallery } from "./gallery";
 
 let attempts = 0;
@@ -39,7 +38,7 @@ const channels: Record<string, ChannelSource> = {
 };
 
 const search = new URLSearchParams(location.search);
-const variant = search.get("variant");
+const variant = search.get("variant") ?? "channels";
 const theme = search.get("theme");
 if (theme === "light" || theme === "dark") document.documentElement.style.colorScheme = theme;
 
@@ -65,7 +64,7 @@ mount(() => (
 
 function Preview() {
   if (variant === "components") return <Gallery />;
-  const fixture = variant ? channelFixtures[variant]?.() : undefined;
+  const fixture = channelFixtures[variant]?.();
   // JSX reads a prop each time, so a fixture made inline would differ between reads.
   const downloads = downloadsFixture(variant === "downloads");
   const ytDlpSource = ytDlpFixture();
@@ -103,7 +102,7 @@ function Preview() {
         <ToastHost />
       </>
     );
-  const onboarding = variant ? onboardingFixtures[variant]?.() : undefined;
+  const onboarding = onboardingFixtures[variant]?.();
   if (onboarding) {
     const channels = channelFixtures.channels();
     return (
@@ -132,10 +131,10 @@ function Preview() {
       </>
     );
   }
-  const library = variant ? libraryFixtures[variant]?.() : undefined;
-  if (library || variant?.startsWith("playlist")) {
-    const loading = variant?.endsWith("-loading");
-    const empty = variant?.endsWith("-empty");
+  const library = libraryFixtures[variant]?.();
+  if (library || variant.startsWith("playlist")) {
+    const loading = variant.endsWith("-loading");
+    const empty = variant.endsWith("-empty");
     const lists = organizeFixture(empty ? "empty" : "some");
     if (loading) lists.collections = () => new Promise(() => {});
     const source =
@@ -143,9 +142,9 @@ function Preview() {
       libraryFixtures[loading ? "library-loading" : empty ? "library-empty" : "library"]();
     const app = channelFixtures.channels();
     if (!location.hash)
-      location.hash = variant?.startsWith("playlists")
+      location.hash = variant.startsWith("playlists")
         ? "playlists"
-        : variant?.startsWith("playlist")
+        : variant.startsWith("playlist")
           ? `playlist/${variant === "playlist-missing" ? "missing" : "pl-winter"}`
           : "search";
     return (
@@ -167,8 +166,7 @@ function Preview() {
       </>
     );
   }
-  const imports = variant ? importFixtures[variant]?.() : undefined;
+  const imports = importFixtures[variant]?.();
   if (imports) return <ImportScreen source={imports} />;
-  if (variant) return <ChannelScreen source={channels[variant]} />;
-  return <Drafts />;
+  return <ChannelScreen source={channels[variant]} />;
 }

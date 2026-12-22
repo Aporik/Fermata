@@ -1,6 +1,6 @@
 # Design
 
-The look and the layouts come from OshiArchive. [Tokens](../src/ui/tokens.css) and [components](../src/ui/components/) hold the values. Run `mise run dev:ui` to see the screen drafts, or add `?variant=components` for every component. This page keeps the rules that code cannot show.
+The look and the layouts come from OshiArchive. [Tokens](../src/ui/tokens.css) and [components](../src/ui/components/) hold the values. Run `mise run dev:ui` to see the app on fixtures, or add `?variant=components` for every component. This page keeps the rules that code cannot show.
 
 ## Chrome and color
 

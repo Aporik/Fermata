@@ -12,7 +12,6 @@ import { IconButton } from "./button";
 import { Icon, type IconName } from "./icon";
 import styles from "./popover.module.css";
 import { NameForm } from "./name-form";
-import { SwitchControl } from "./switch";
 
 /**
  * Holds one page at a time. To open another page, change `title` and the children, and pass
@@ -128,21 +127,6 @@ export function PopoverItem(props: {
 
 export function PopoverSeparator() {
   return <hr class={styles.separator} />;
-}
-
-export function PopoverSwitch(props: {
-  icon?: IconName;
-  label: string;
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-}) {
-  return (
-    <label class={styles.item}>
-      <Show when={props.icon}>{(icon) => <Icon name={icon()} />}</Show>
-      <span class={styles.name}>{props.label}</span>
-      <SwitchControl checked={props.checked} onChange={props.onChange} />
-    </label>
-  );
 }
 
 /** Takes effect at once, so the popover needs no button to save. */

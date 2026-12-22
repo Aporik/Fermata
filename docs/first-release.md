@@ -12,7 +12,7 @@ Use isolated profiles, disposable Archives, and authorized media. Keep UX judgme
 
 Follow [README.md](../README.md) for initial Windows setup (`mise trust`, `mise install`, `mise run setup`). Use `mise run doctor` to see active versions and checkout paths. To keep build folders on another drive, set `FERMATA_DEV_HOME` to a folder there. Discover [tasks](../mise.toml) with `mise tasks ls --json`.
 
-Run `mise run dev:ui` for the [screen drafts](../src/preview/drafts/app.tsx) or `mise run dev` for the desktop window. Use `mise run check` during development. [Windows CI](../.github/workflows/check.yml) also runs `check:desktop`, `check:notices`, and `check:ci`. The [checkout tests](../tools/dev/checkout.test.mjs) and [workflow tests](../tools/dev/workflow.test.mjs) enforce isolation and failure handling.
+Run `mise run dev:ui` for the [app on fixtures](../src/preview/main.tsx) or `mise run dev` for the desktop window. Use `mise run check` during development. [Windows CI](../.github/workflows/check.yml) also runs `check:desktop`, `check:notices`, and `check:ci`. The [checkout tests](../tools/dev/checkout.test.mjs) and [workflow tests](../tools/dev/workflow.test.mjs) enforce isolation and failure handling.
 
 The installer ships the [license notices](../THIRD_PARTY_NOTICES.md) under `licenses/`. After changing Rust or npm dependencies, run `mise run notices` and commit the result. After changing a sidecar pin in [sidecars.mjs](../tools/dev/sidecars.mjs), check the [FFmpeg library list](../tools/dev/ffmpeg-sources.mjs) and run `mise run notices:sidecars`. `check:notices` fails when either is stale.
 
@@ -24,7 +24,7 @@ Opening an Archive needs write access and creates an empty `fermata.lock` when a
 
 ## P03 · UI preview and desktop boundary
 
-The [channel screen](../src/ui/channel-screen.tsx) accepts a [fixture](../src/preview/main.tsx) or a [desktop command](../src/desktop/main.tsx). `dev:ui` opens the screen drafts. Add `?variant=components` for the component gallery, or `sample`, `long-names`, `loading`, or `fails-once` for the channel screen. Open `?variant=downloads#downloads` for live promotion and model transfer progress. `?theme=light` and `?theme=dark` work everywhere. The [preview tests](../tools/dev/preview.test.mjs) reject desktop code at runtime.
+The [channel screen](../src/ui/channel-screen.tsx) accepts a [fixture](../src/preview/main.tsx) or a [desktop command](../src/desktop/main.tsx). `dev:ui` opens the app on fixtures. Add `?variant=components` for the component gallery, or `sample`, `long-names`, `loading`, or `fails-once` for the channel screen. Open `?variant=downloads#downloads` for live promotion and model transfer progress. `?theme=light` and `?theme=dark` work everywhere. The [preview tests](../tools/dev/preview.test.mjs) reject desktop code at runtime.
 
 After changing the [Rust commands](../src-tauri/src/ipc/mod.rs), run `mise run bindings` and commit the [generated types](../src/desktop/bindings.ts). `check:desktop` checks for drift.
 
