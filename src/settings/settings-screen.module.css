@@ -2,6 +2,12 @@
   margin-top: 24px;
 }
 
+/* A section that another screen leads to. */
+[tabindex="-1"]:is(.section, .place) {
+  scroll-margin-top: 24px;
+  outline: none;
+}
+
 /* One row per switch, with the switch at its end. */
 .switches {
   overflow: hidden;
