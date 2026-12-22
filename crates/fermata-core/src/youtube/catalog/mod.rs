@@ -192,8 +192,9 @@ pub struct Page {
     pub skipped: usize,
     /// The records are saved. The next save or [`Archive::reindex`] repairs the index.
     pub index_stale: bool,
-    /// The feed could not be read. The scan goes on with the tabs.
-    pub feed_error: Option<String>,
+    /// Why a feed or the members listing that only adds to the tabs could not be read. The scan
+    /// goes on without it.
+    pub skipped_error: Option<String>,
     /// Video IDs in the order the response listed them.
     pub videos: Vec<String>,
     /// Items that this response made [`New`](crate::discovery::Class::New), in listed order.
@@ -201,8 +202,10 @@ pub struct Page {
     /// Items of a subscription that this response listed first, or whose class or broadcast
     /// state it changed, in listed order.
     pub sightings: Vec<Sighted>,
-    /// The feed this response was, which shows no broadcast state. `None` for a tab.
+    /// The feed this response was.
     pub feed: Option<Feed>,
+    /// The response was a tab, which alone shows broadcast state.
+    pub tab: bool,
     /// The members feed answered HTTP 404, as it does for a channel without a membership program,
     /// or the members listing found no playlist that the account can see.
     pub absent: bool,
@@ -328,11 +331,16 @@ pub struct PreparedStep {
 pub struct FetchedStep {
     prepared: PreparedStep,
     listing: Listing,
-    feed_error: Option<String>,
+    skipped_error: Option<String>,
     absent: bool,
 }
 
 impl PreparedStep {
+    /// The step ends a scan whose tabs are all read, and only adds to them.
+    pub fn is_extra(&self) -> bool {
+        matches!(self.state, State::Members(_)) && self.target.mode != ScanMode::Members
+    }
+
     pub fn fetch(self, transport: &mut impl Transport) -> Result<FetchedStep, Error> {
         self.fetch_at(transport, Timestamp::now())
     }
@@ -343,21 +351,21 @@ impl PreparedStep {
         transport: &mut impl Transport,
         seen: Timestamp,
     ) -> Result<FetchedStep, Error> {
-        let (listing, feed_error, absent) = match fetch(transport, &self.request, seen) {
+        let (listing, skipped_error, absent) = match fetch(transport, &self.request, seen) {
             Ok(listing) => {
                 let absent = listing.absent;
                 (listing, None, absent)
             }
             // The feed fails often on its own, and the Videos tab lists recent uploads too. The
-            // members listing only adds to the tabs. A limit holds back the tabs as well.
+            // members listing only adds to the tabs. The caller paces its requests by a limit.
             Err(error)
                 if matches!(self.state, State::Rss(_) | State::Members(_))
                     && !matches!(self.target.mode, ScanMode::Feed(_) | ScanMode::Members)
                     && !error.is_throttled() =>
             {
                 let absent = error.is_missing_members_feed();
-                let feed_error = (!absent).then(|| error.to_string());
-                (Listing::default(), feed_error, absent)
+                let skipped_error = (!absent).then(|| error.to_string());
+                (Listing::default(), skipped_error, absent)
             }
             Err(error) => return Err(error),
         };
@@ -365,7 +373,7 @@ impl PreparedStep {
         Ok(FetchedStep {
             prepared: self,
             listing,
-            feed_error,
+            skipped_error,
             absent,
         })
     }
@@ -488,7 +496,7 @@ impl FetchedStep {
                     request,
                 },
             mut listing,
-            feed_error,
+            skipped_error,
             absent,
         } = self;
         if matches!(state, State::Rss(Feed::Members) | State::Members(_)) {
@@ -500,10 +508,10 @@ impl FetchedStep {
         let (tab, mut prefix, mut seen_tokens) = match state {
             State::Rss(feed) => {
                 let mut page = target.save(&listing.observations, false, archive, workspace)?;
-                if feed == Feed::Members && feed_error.is_none() {
+                if feed == Feed::Members && skipped_error.is_none() {
                     workspace.set_source_members_feed(&target.source, !absent)?;
                 }
-                page.feed_error = feed_error;
+                page.skipped_error = skipped_error;
                 page.feed = Some(feed);
                 page.absent = absent;
                 let state = match (target.mode, feed) {
@@ -515,19 +523,18 @@ impl FetchedStep {
             }
             State::Members(playlist) => {
                 let mut page = target.save(&listing.observations, false, archive, workspace)?;
-                if target.mode != ScanMode::Members {
-                    page.feed_error = feed_error;
-                    let state = None;
-                    return Ok((page, Scan { target, state }));
-                }
+                page.skipped_error = skipped_error;
                 page.absent = absent;
-                let state = playlist
-                    .after(listing)
-                    .map_err(|reason| Error::Response {
+                // Without the account's session a scan reads the newest page alone.
+                let next = if target.mode == ScanMode::Members {
+                    playlist.after(listing).map_err(|reason| Error::Response {
                         request,
                         reason: reason.into(),
                     })?
-                    .map(State::Members);
+                } else {
+                    None
+                };
+                let state = next.map(State::Members);
                 return Ok((page, Scan { target, state }));
             }
             State::BrowseFirst { tab } => (
@@ -611,6 +618,7 @@ impl Target {
         let mut page = Page {
             observed: observations.len(),
             videos: observations.iter().map(|o| o.video.id.clone()).collect(),
+            tab: tabs,
             ..Page::default()
         };
         let listing = workspace.listing(self.owner, &self.source)?;
@@ -653,7 +661,11 @@ impl Target {
             {
                 workspace.note_schedule(id, at)?;
             }
-            if let Some(listing) = &listing {
+            // A stream that airs or is scheduled has no date, and would count as old in a listing
+            // that does not show its state. The Live tab classifies it.
+            if let Some(listing) = &listing
+                && (tabs || seen.published.is_some())
+            {
                 let sighting = Sighting {
                     published: seen.published.clone(),
                     broadcast: tabs.then_some(seen.broadcast),

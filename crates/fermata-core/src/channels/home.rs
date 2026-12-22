@@ -136,7 +136,6 @@ fn saved_at(item: &Item) -> Option<Timestamp> {
 struct Lists<'a> {
     archive: &'a Archive,
     facts: ItemFacts,
-    infos: HashMap<ItemId, Tab>,
     discoveries: Vec<Discovery>,
     airings: HashMap<ItemId, Airing>,
     listed: HashMap<ChannelId, Listed<'a>>,
@@ -148,7 +147,6 @@ impl<'a> Lists<'a> {
         Ok(Self {
             archive,
             facts: workspace.item_facts()?,
-            infos: workspace.said_tabs()?,
             airings: aired(&discoveries),
             discoveries,
             listed: HashMap::new(),
@@ -180,7 +178,7 @@ impl<'a> Lists<'a> {
             .kind(
                 &entry.record,
                 self.airings.get(&id).copied(),
-                self.infos.get(&id).copied(),
+                self.facts.marks(id).tab,
             )
     }
 

@@ -385,42 +385,40 @@ export function ChannelsApp(props: {
           </>
         }
         lists={
-          <>
-            <NavSection label="채널" href="#channels">
-              <Errored fallback={() => null}>
-                <Loading fallback={null}>
-                  <For
-                    each={allChannels() ? list() : list().slice(0, NAV_CHANNELS)}
-                    keyed={(channel) => channel.id}
-                  >
-                    {(channel) => (
-                      <NavItem
-                        label={channel().name}
-                        avatar={{ image: avatars().get(channel().id) }}
-                        status={
-                          recording().has(channel().id)
-                            ? "recording"
-                            : scans()[channel().id]?.active
-                              ? "collecting"
-                              : undefined
-                        }
-                        href={`#channel/${channel().id}`}
-                        current={current() === channel().id}
-                      />
-                    )}
-                  </For>
-                  <Show when={list().length > NAV_CHANNELS}>
+          <NavSection label="채널" href="#channels">
+            <Errored fallback={() => null}>
+              <Loading fallback={null}>
+                <For
+                  each={allChannels() ? list() : list().slice(0, NAV_CHANNELS)}
+                  keyed={(channel) => channel.id}
+                >
+                  {(channel) => (
                     <NavItem
-                      label={allChannels() ? "접기" : "더 보기"}
-                      icon="more"
-                      onClick={() => setAllChannels((all) => !all)}
+                      label={channel().name}
+                      avatar={{ image: avatars().get(channel().id) }}
+                      status={
+                        recording().has(channel().id)
+                          ? "recording"
+                          : scans()[channel().id]?.active
+                            ? "collecting"
+                            : undefined
+                      }
+                      href={`#channel/${channel().id}`}
+                      current={current() === channel().id}
                     />
-                  </Show>
-                </Loading>
-              </Errored>
-              <NavItem label="채널 추가" icon="add" onClick={add} />
-            </NavSection>
-          </>
+                  )}
+                </For>
+                <Show when={list().length > NAV_CHANNELS}>
+                  <NavItem
+                    label={allChannels() ? "접기" : "더 보기"}
+                    icon="more"
+                    onClick={() => setAllChannels((all) => !all)}
+                  />
+                </Show>
+              </Loading>
+            </Errored>
+            <NavItem label="채널 추가" icon="add" onClick={add} />
+          </NavSection>
         }
       >
         <Show when={home()}>

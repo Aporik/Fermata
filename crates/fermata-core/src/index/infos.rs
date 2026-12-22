@@ -46,25 +46,7 @@ impl Workspace {
         Ok(found)
     }
 
-    /// The tab that each item's `info.json` tells, or else a feed or the members listing, for
-    /// items of which one tells it.
-    pub fn said_tabs(&self) -> Result<HashMap<ItemId, Tab>> {
-        let mut statement = (self.db).prepare_cached(
-            "SELECT item, tab FROM infos WHERE tab IS NOT NULL
-             UNION ALL
-             SELECT item, tab FROM marks WHERE tab IS NOT NULL
-                AND item NOT IN (SELECT item FROM infos WHERE tab IS NOT NULL)",
-        )?;
-        let mut rows = statement.query([])?;
-        let mut found = HashMap::new();
-        while let Some(row) = rows.next()? {
-            let tab = serde_json::from_str(&row.get::<_, String>(1)?)?;
-            found.insert(row.get::<_, String>(0)?.parse()?, tab);
-        }
-        Ok(found)
-    }
-
-    /// The tab of one item, as [`Self::said_tabs`] holds it.
+    /// The tab of one item, as [`Marks::tab`](super::Marks::tab) holds it.
     pub(crate) fn said_tab(&self, item: ItemId) -> Result<Option<Tab>> {
         let tab: Option<String> = self.db.query_row(
             "SELECT COALESCE(

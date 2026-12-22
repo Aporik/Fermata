@@ -23,7 +23,8 @@ export function yieldToPopup(open: boolean, details: Change) {
 
 /**
  * Lets the press that closes a menu open the next one. The UI SDK spends that press on closing, so
- * the trigger under it gets the press once more.
+ * the trigger under it gets the press once more. `modal={false}` would do that too, but a press
+ * beside the menu would then also open the card under it.
  */
 export function passToTrigger(open: boolean, details: Change) {
   const press = details.event;

@@ -23,8 +23,8 @@ impl<'a> Listed<'a> {
         )
     }
 
-    /// The tab that `item` belongs to. `said` is what [`Workspace::said_tabs`] holds of it. An item
-    /// that nothing tells counts as an upload.
+    /// The tab that `item` belongs to. `said` is what [`Marks::tab`](index::Marks::tab)
+    /// holds of it. An item that nothing tells counts as an upload.
     pub fn kind(&self, item: &Item, airing: Option<Airing>, said: Option<Tab>) -> Tab {
         Tab::of(item, self.tab(item), airing.is_some(), said)
     }

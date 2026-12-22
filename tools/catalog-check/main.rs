@@ -104,8 +104,8 @@ impl Opened {
             total.created += page.created;
             total.updated += page.updated;
             total.skipped += page.skipped;
-            if page.feed_error.is_some() {
-                total.feed_error.clone_from(&page.feed_error);
+            if page.skipped_error.is_some() {
+                total.skipped_error.clone_from(&page.skipped_error);
             }
         }
         Ok((transport.counts, total))
@@ -171,7 +171,7 @@ fn live(channel: &str, folder: Option<PathBuf>) -> Result {
     );
 
     let before = files(opened.archive.root())?;
-    let rescan_feed = total.feed_error.is_none();
+    let rescan_feed = total.skipped_error.is_none();
     let (repeat, total) = opened.scan(|_| {})?;
     let after = files(opened.archive.root())?;
     let written = after
@@ -184,7 +184,7 @@ fn live(channel: &str, folder: Option<PathBuf>) -> Result {
         feed(&total),
     );
     // A feed that answers only one of the two scans can refine dates, which is a real change.
-    if written > 0 && rescan_feed == total.feed_error.is_none() {
+    if written > 0 && rescan_feed == total.skipped_error.is_none() {
         return Err("the repeat scan wrote files without an upstream change".into());
     }
     if opened.identities() != identities {
@@ -214,7 +214,7 @@ fn live(channel: &str, folder: Option<PathBuf>) -> Result {
 }
 
 fn feed(page: &Page) -> &str {
-    page.feed_error.as_deref().unwrap_or("ok")
+    page.skipped_error.as_deref().unwrap_or("ok")
 }
 
 /// One line per item, newest first.
