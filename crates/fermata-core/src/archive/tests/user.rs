@@ -565,3 +565,22 @@ fn a_disconnected_archive_browses_user_work_and_collections() {
     assert_eq!(catalog.user_work[&id].tags(), ["Live"]);
     assert_eq!(catalog.collections[&collection.id()], collection);
 }
+
+#[test]
+fn a_hidden_item_keeps_the_mark_and_an_item_shown_again_leaves_none() {
+    let mut fixture = Fixture::new();
+    let id = fixture.add_item("Video", None);
+    let path = fixture.item_dir(id).join("user.json");
+    fixture.notes(id, start(), "plain");
+
+    fixture.edit_user(id, minutes(1), |work| work.hidden = true);
+    let mut fixture = fixture.reopen();
+    fixture.archive.reindex(&mut fixture.workspace).unwrap();
+    assert!(fixture.archive.catalog().is_hidden(id));
+    assert!(fixture.workspace.hidden().unwrap().contains(&id));
+
+    fixture.edit_user(id, minutes(2), |work| work.hidden = false);
+    let shown = fs::read_to_string(&path).unwrap();
+    assert!(!shown.contains("hidden"), "{shown}");
+    assert_eq!(fixture.workspace.hidden().unwrap().len(), 0);
+}

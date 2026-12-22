@@ -137,6 +137,8 @@ pub enum LibraryFilter {
     /// Items with a representative version, including one whose file is missing.
     Saved,
     MetadataOnly,
+    /// Items that the person hid, which no other filter takes.
+    Hidden,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -173,6 +175,7 @@ pub struct LibraryCounts {
     pub all: u32,
     pub saved: u32,
     pub metadata_only: u32,
+    pub hidden: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -227,8 +230,10 @@ impl MediaState {
 }
 
 impl LibraryFilter {
-    fn admits(self, media: MediaState) -> bool {
+    fn admits(self, media: MediaState, hidden: bool) -> bool {
         match self {
+            Self::Hidden => hidden,
+            _ if hidden => false,
             Self::All => true,
             Self::Saved => media != MediaState::MetadataOnly,
             Self::MetadataOnly => media == MediaState::MetadataOnly,
@@ -324,16 +329,19 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
             };
         }
         let media = MediaState::of(entry);
-        if query.filter.admits(media) {
+        let hidden = (work.get(&entry.record.id())).is_some_and(|work| work.hidden);
+        if query.filter.admits(media, hidden) {
             item_channels.insert(entry.owner);
         }
         if !scope.holds(entry.owner) {
             continue;
         }
-        counts.all += 1;
-        counts.saved += u32::from(LibraryFilter::Saved.admits(media));
-        counts.metadata_only += u32::from(LibraryFilter::MetadataOnly.admits(media));
-        if query.filter.admits(media) {
+        let count = |filter: LibraryFilter| u32::from(filter.admits(media, hidden));
+        counts.all += count(LibraryFilter::All);
+        counts.saved += count(LibraryFilter::Saved);
+        counts.metadata_only += count(LibraryFilter::MetadataOnly);
+        counts.hidden += count(LibraryFilter::Hidden);
+        if query.filter.admits(media, hidden) {
             let group = Group {
                 by,
                 folded_name: folded_name.clone(),
@@ -459,10 +467,12 @@ pub fn items(workspace: &Workspace, ids: &[ItemId]) -> index::Result<Vec<Library
         .collect())
 }
 
-/// The broadcasts that the last tab listing showed as live, sorted by channel name and title.
+/// The broadcasts that the last tab listing showed as live, without hidden ones, sorted by channel name and title.
 pub fn on_air(workspace: &Workspace) -> index::Result<Vec<LibraryItem>> {
+    let hidden = workspace.hidden()?;
     let live: Vec<_> = (airings(workspace)?.into_iter())
         .filter_map(|(item, airing)| (airing == Airing::Live).then_some(item))
+        .filter(|item| !hidden.contains(item))
         .collect();
     let mut found = items(workspace, &live)?;
     found.sort_by_cached_key(|item| (fold(&item.channel_name), fold(&item.title), item.id));

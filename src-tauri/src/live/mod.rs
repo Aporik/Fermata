@@ -254,7 +254,15 @@ pub async fn live_recordings(
     let library = opened.inner().clone()?;
     let recorder = recorder.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let jobs = live_jobs::open(&lock(&library.workspace)).map_err(|error| error.to_string())?;
+        let (jobs, hidden) = {
+            let workspace = lock(&library.workspace);
+            live_jobs::open(&workspace)
+                .and_then(|jobs| Ok((jobs, workspace.hidden()?)))
+                .map_err(|error| error.to_string())?
+        };
+        let jobs: Vec<Job> = (jobs.into_iter())
+            .filter(|job| !recording::held(&library, job, &hidden))
+            .collect();
         let state = lock(&recorder.state);
         Ok(jobs
             .iter()

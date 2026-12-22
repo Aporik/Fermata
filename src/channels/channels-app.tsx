@@ -46,6 +46,7 @@ import { Button } from "../ui/components/button";
 import { toastError } from "../ui/components/error-text";
 import { Page, Panel } from "../ui/layout/panel";
 import { NavItem, NavNotice, NavSection, Shell } from "../ui/layout/shell";
+import { createHidden } from "../videos/hidden";
 import { Videos, type VideoActions } from "../videos/video-actions";
 import { VideoGridSkeleton } from "../ui/layout/video-grid";
 import { MultiviewScreen } from "../player/multiview/multiview-screen";
@@ -180,6 +181,8 @@ export function ChannelsApp(props: {
       reload();
       live.reload();
     },
+    // A save by hand shows a hidden item again.
+    onAsked: (item) => hidden.set([item], false),
     onError: fail,
   });
   const live = createLive({
@@ -221,9 +224,11 @@ export function ChannelsApp(props: {
       };
     },
   );
+  const hidden = createHidden({ source: () => props.organize, onChanged: () => reload() });
   const videos: VideoActions = {
     downloads,
     live,
+    hidden,
     open: (item) => props.library.open(item),
     reveal: (item) => props.library.reveal(item),
     browse: (video) => props.channels.player.online.browse(video),
@@ -288,6 +293,7 @@ export function ChannelsApp(props: {
     arriveAt(routeFromHash(location.hash, props.initialChannel));
     void launch().catch(fail);
     void organizer.load().catch(fail);
+    void hidden.load().catch(fail);
     return () => {
       disposed = true;
       window.removeEventListener("hashchange", navigate);

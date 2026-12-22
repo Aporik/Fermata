@@ -4,11 +4,13 @@ import type { Downloads } from "../downloads/downloads";
 import { itemStep } from "../downloads/step";
 import type { Live } from "../live/live";
 import type { Status } from "../ui/components/status";
+import type { Hidden } from "./hidden";
 
 /** What the menu of a video does and follows, the same on every screen. */
 export interface VideoActions {
   downloads: Downloads;
   live: Live;
+  hidden: Hidden;
   /** Opens the saved file in the default player. */
   open: (item: ItemId) => Promise<void>;
   /** Opens the item folder in the file manager. */

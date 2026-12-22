@@ -258,6 +258,10 @@ const organize: OrganizeSource = {
   setTag: commands.setItemTag,
   saveClip: commands.saveItemClip,
   deleteClip: commands.deleteItemClip,
+  hidden: commands.hiddenItems,
+  hide: async (items, hidden) => {
+    await commands.hideItems(items, hidden);
+  },
   records: commands.myRecords,
   screenshotUrl: (id) => `${convertFileSrc("screenshot", "thumb")}/${id}`,
   tags: commands.libraryTags,

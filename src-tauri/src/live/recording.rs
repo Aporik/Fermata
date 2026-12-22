@@ -1,5 +1,6 @@
 //! One recording thread: records a stream and its chat, then concludes its job.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -400,6 +401,12 @@ pub(super) fn has_parts(library: &Library, item: ItemId) -> bool {
     folder.is_ok_and(|folder| {
         live::part::list(&folder.join(live::part::FOLDER)).is_ok_and(|parts| !parts.is_empty())
     })
+}
+
+/// Whether `job` waits until its item, one of `hidden`, shows again. A recording that holds parts
+/// goes on, to finish them.
+pub(super) fn held(library: &Library, job: &Job, hidden: &HashSet<ItemId>) -> bool {
+    job.is_held(hidden) && !has_parts(library, job.item)
 }
 
 /// Starts collecting the stream's chat beside its recording.

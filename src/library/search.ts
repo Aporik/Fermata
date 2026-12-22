@@ -17,7 +17,7 @@ export interface Search {
 
 const sorts: SearchSort[] = ["relevance", "newest", "oldest"];
 const kinds: Tab[] = ["videos", "live", "shorts"];
-const filters: LibraryFilter[] = ["all", "saved", "metadataOnly"];
+const filters: LibraryFilter[] = ["all", "saved", "metadataOnly", "hidden"];
 
 /** Writes only what differs from a plain search, so the address stays short. */
 export function searchHref(search: Partial<Search>) {

@@ -1,4 +1,4 @@
-import { Match, Show, Switch, type ComponentProps } from "solid-js";
+import { Match, Show, Switch, useContext, type ComponentProps } from "solid-js";
 import type { ChannelId, ChannelItemView, DownloadStatusDto } from "../desktop/bindings";
 import { describe } from "../downloads/describe";
 import type { Downloads } from "../downloads/downloads";
@@ -12,8 +12,8 @@ import { shortHref } from "../shorts/channel-shorts";
 import type { Status } from "../ui/components/status";
 import { formatClock } from "../ui/format";
 import { VideoCard } from "../ui/layout/video-card";
-import { MembersMark, PublishedDate, SavedMark } from "../videos/published-date";
-import { channelVideo, watchedPart } from "../videos/video-actions";
+import { HiddenMark, MembersMark, PublishedDate, SavedMark } from "../videos/published-date";
+import { channelVideo, Videos, watchedPart } from "../videos/video-actions";
 import { VideoMenuItems } from "../videos/video-menu";
 import styles from "./item-card.module.css";
 
@@ -38,6 +38,8 @@ export function ItemCard(props: {
   /** Set while the list selects. */
   selection?: ComponentProps<typeof VideoCard>["selection"];
 }) {
+  const videos = useContext(Videos);
+  const hidden = () => videos.hidden.has(props.item.id);
   const step = () => itemStep(props.downloads, props.live, props.item.id);
   // The chat replay runs after the save ended, so it leaves the card saved.
   const chat = () => props.downloads.chat(props.item.id);
@@ -69,11 +71,14 @@ export function ItemCard(props: {
       badge={props.badge ?? (props.item.tab === "shorts" ? undefined : duration())}
       watched={watchedPart(props.item)}
       status={status()}
+      dim={hidden()}
       href={href()}
       onFollow={recordingNow() ? undefined : props.onWatch}
       menu={() => <VideoMenuItems video={channelVideo(props.item)} />}
       meta={
-        props.shape === "short" ? undefined : (
+        props.shape === "short" ? (
+          hidden() && <HiddenMark item={props.item.id} />
+        ) : (
           <>
             <Show when={props.channel}>
               {(channel) => (
@@ -86,6 +91,7 @@ export function ItemCard(props: {
               <PublishedDate published={props.item.published} timed={props.date === "timed"} />
             </Show>
             <MembersMark members={props.item.members} />
+            <HiddenMark item={props.item.id} />
             <Show when={props.date !== "hidden"}>
               <SavedMark saved={props.item.hasMedia && !props.item.missingMedia} />
             </Show>

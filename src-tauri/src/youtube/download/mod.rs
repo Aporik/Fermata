@@ -650,6 +650,7 @@ impl Downloads {
         } else {
             job
         };
+        let held = workspace.hidden().is_ok_and(|hidden| job.is_held(&hidden));
         drop(workspace);
         if chat && job.state == JobState::Done {
             library.pictures.collect(job.item);
@@ -657,8 +658,8 @@ impl Downloads {
         if chat && !job.state.is_open() {
             library.downloader.discard_chat(job.item);
         }
-        let status = if gone && job.state.is_open() {
-            // The recording shows the item from now on.
+        let status = if held || gone && job.state.is_open() {
+            // The recording shows the item from now on, or nothing does while it is hidden.
             Some(DownloadStatusDto::Cancelled)
         } else {
             job_status(&job, &self.retry_times())
@@ -939,13 +940,18 @@ pub async fn running_saves(
     let library = opened.inner().clone()?;
     let downloads = downloads.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let jobs =
-            queue::open_jobs(&lock(&library.workspace)).map_err(|error| error.to_string())?;
+        let (jobs, hidden) = {
+            let workspace = lock(&library.workspace);
+            queue::open_jobs(&workspace)
+                .and_then(|jobs| Ok((jobs, workspace.hidden()?)))
+                .map_err(|error| error.to_string())?
+        };
         let retries = downloads.retry_times();
         let mut slot = lock(&downloads.slot);
         Ok(jobs
             .iter()
             .filter(|job| matches!(job.purpose, Purpose::Media | Purpose::Chat))
+            .filter(|job| !job.is_held(&hidden))
             .map(|job| {
                 let chat = job.purpose == Purpose::Chat;
                 DownloadEventDto {

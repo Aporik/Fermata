@@ -44,6 +44,7 @@ const keepFocus = (event: MouseEvent) => event.preventDefault();
 export function ShortsScreen(props: { item: ItemId; channels: ChannelsSource }) {
   const source = untrack(() => props.channels.player);
   const organizer = useOrganizer();
+  const { hidden } = useContext(Videos);
   const first = untrack(() => props.item);
   const known = openedWith(first);
   const [feed, setFeed] = createSignal<Short[]>(
@@ -167,7 +168,8 @@ export function ShortsScreen(props: { item: ItemId; channels: ChannelsSource }) 
     if (!channel) return;
     const detail = await props.channels.get(channel.id).catch(() => undefined);
     if (!detail || disposed) return;
-    const shorts = channelShorts(detail.items, (item) => props.channels.thumbnailUrl(item));
+    const listed = detail.items.filter((item) => !hidden.has(item.id));
+    const shorts = channelShorts(listed, (item) => props.channels.thumbnailUrl(item));
     setFeed(startingAt({ item: first, title, image: undefined }, shorts));
     flush();
     align();

@@ -50,6 +50,8 @@ pub fn builder() -> Builder<tauri::Wry> {
             user::set_item_tag,
             user::save_item_clip,
             user::delete_item_clip,
+            user::hidden::hidden_items,
+            user::hidden::hide_items,
             user::records::my_records,
             clips::place_clip,
             language::commands::item_summary,

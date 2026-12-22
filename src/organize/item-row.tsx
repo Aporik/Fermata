@@ -5,7 +5,7 @@ import type { LibrarySource } from "../library/source";
 import { formatClock } from "../ui/format";
 import { libraryHref, libraryPlay } from "../player/playlist/entries";
 import { VideoRow } from "../ui/layout/video-row";
-import { PublishedDate, SavedMark } from "../videos/published-date";
+import { HiddenMark, PublishedDate, SavedMark } from "../videos/published-date";
 import { libraryVideo, Videos, videoStatus, watchedPart } from "../videos/video-actions";
 import { VideoMenuItems } from "../videos/video-menu";
 
@@ -31,6 +31,7 @@ export function ItemRow(props: {
       onFollow={libraryPlay(props.item) ? props.onFollow : undefined}
       image={props.library.thumbnailUrl(props.item)}
       status={videoStatus(videos, props.item)}
+      dim={videos.hidden.has(props.item.id)}
       watched={watchedPart(props.item)}
       badge={
         props.item.durationSeconds === null ? undefined : formatClock(props.item.durationSeconds)
@@ -39,6 +40,7 @@ export function ItemRow(props: {
         <>
           <span>{props.item.channelName}</span>
           <PublishedDate published={props.item.published} />
+          <HiddenMark item={props.item.id} />
           <SavedMark saved={props.item.media === "saved"} />
         </>
       }

@@ -34,7 +34,7 @@ import { formatClock, formatVotes } from "../ui/format";
 import { ListArea } from "../ui/layout/list-bar";
 import { Page, Panel } from "../ui/layout/panel";
 import { ResultRow, ResultRowsSkeleton } from "../ui/layout/result-row";
-import { PublishedDate, SavedMark } from "../videos/published-date";
+import { HiddenMark, PublishedDate, SavedMark } from "../videos/published-date";
 import { libraryVideo, Videos, videoStatus, watchedPart } from "../videos/video-actions";
 import { VideoMenuItems } from "../videos/video-menu";
 import { searchTabs, type Search, type SearchTab } from "./search";
@@ -70,6 +70,7 @@ export function LibraryScreen(props: {
   search: Search;
   onChange: (change: Partial<Search>) => void;
 }) {
+  const { hidden } = useContext(Videos);
   // One memo each, so another tab searches nothing again.
   const text = createMemo(() => props.search.query);
   const channel = createMemo(() => props.search.channel ?? null);
@@ -86,12 +87,24 @@ export function LibraryScreen(props: {
   const [transcriptLimit, setTranscriptLimit] = createLimit("transcripts shown", listed);
   const scope = (limit: number) => ({ text: text(), channel: channel(), sort: sort(), limit });
 
-  const results = createMemo(() =>
-    props.source.search({ scope: scope(limit()), filter: filter(), kind: kind(), tag: tag() }),
-  );
+  const results = createMemo(() => {
+    hidden.revision();
+    return props.source.search({
+      scope: scope(limit()),
+      filter: filter(),
+      kind: kind(),
+      tag: tag(),
+    });
+  });
   const tags = createMemo(() => props.source.tags());
-  const songs = createMemo(() => props.source.songs(scope(songLimit())));
-  const transcripts = createMemo(() => props.source.transcripts(scope(transcriptLimit())));
+  const songs = createMemo(() => {
+    hidden.revision();
+    return props.source.songs(scope(songLimit()));
+  });
+  const transcripts = createMemo(() => {
+    hidden.revision();
+    return props.source.transcripts(scope(transcriptLimit()));
+  });
   return (
     <Panel>
       <Page>
@@ -149,6 +162,7 @@ function SearchResults(props: {
   onMoreSongs: (shown: number) => void;
   onMoreTranscripts: (shown: number) => void;
 }) {
+  const { hidden } = useContext(Videos);
   const query = () => props.search.query;
   const searched = () => query() !== "";
   const counts = (): Record<SearchTab, number> => ({
@@ -178,7 +192,7 @@ function SearchResults(props: {
     />
   );
   /** A tab has a bar once it can hold results. */
-  const hasBar = createMemo(() => searched() || narrowed() || counts()[tab()] > 0);
+  const hasBar = createMemo(() => searched() || narrowed() || hidden.any() || counts()[tab()] > 0);
   /** What every bar takes. The bar outlives new results, which would otherwise close its menus. */
   const bar = (ref: (element: HTMLDivElement) => void, keepBar: KeepBar) => ({
     ref,
@@ -496,6 +510,7 @@ function ItemRow(props: {
       image={props.thumbnailUrl(props.item)}
       status={videoStatus(videos, props.item)}
       watched={watchedPart(props.item)}
+      dim={videos.hidden.has(props.item.id)}
       badge={
         props.item.durationSeconds === null ? undefined : formatClock(props.item.durationSeconds)
       }
@@ -509,7 +524,7 @@ function ItemRow(props: {
       </p>
       <p class={styles.meta}>
         {props.item.source ? "YouTube" : "로컬 파일"} ·{" "}
-        <PublishedDate published={props.item.published} />{" "}
+        <PublishedDate published={props.item.published} /> <HiddenMark item={props.item.id} />{" "}
         <SavedMark saved={props.item.media === "saved"} />
       </p>
       <Show when={props.line}>

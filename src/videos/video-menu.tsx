@@ -14,7 +14,7 @@ import { Videos, type Video } from "./video-actions";
 
 /**
  * The menu of a video, the same wherever it is listed: getting it, its data, opening it elsewhere,
- * then the list it is in, whose items are the `children`.
+ * then the lists it is in, where the `children` take it out of the one that shows it.
  */
 export function VideoMenuItems(props: {
   video: Video;
@@ -29,6 +29,7 @@ export function VideoMenuItems(props: {
   const videos = useContext(Videos);
   const organizer = useOrganizer();
   const saved = () => props.video.media === "saved";
+  const hidden = () => videos.hidden.has(props.video.id);
   const analyzable = () =>
     props.video.media !== "metadataOnly" ||
     (props.video.youtube !== null &&
@@ -79,14 +80,14 @@ export function VideoMenuItems(props: {
           </MenuItem>
         )}
       </Show>
-      <Show when={props.children}>
-        {(items) => (
-          <>
-            <MenuSeparator />
-            {items()}
-          </>
-        )}
-      </Show>
+      <MenuSeparator />
+      <MenuItem
+        icon={hidden() ? "show" : "hide"}
+        onSelect={() => videos.hidden.set([props.video.id], !hidden())}
+      >
+        {hidden() ? "다시 보이기" : "숨기기"}
+      </MenuItem>
+      {props.children}
     </>
   );
 }

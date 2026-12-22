@@ -338,7 +338,7 @@ pub struct Preview {
     pub queueable: Vec<ItemId>,
 }
 
-/// The items of `channel` that meet `condition` now, newest first.
+/// The items of `channel` that meet `condition` now, newest first. A hidden one meets none.
 pub fn preview(
     archive: &Archive,
     workspace: &Workspace,
@@ -360,7 +360,7 @@ pub fn preview(
     let mut entries: Vec<&ItemEntry> = catalog
         .items
         .values()
-        .filter(|entry| entry.owner == channel)
+        .filter(|entry| entry.owner == channel && !catalog.is_hidden(entry.record.id()))
         .filter(|entry| condition.check(&entry.record, listings.get(&entry.record)) == Match::Yes)
         .collect();
     let dates = workspace.dates()?;

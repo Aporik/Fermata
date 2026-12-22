@@ -10,6 +10,7 @@ import {
   refresh,
   Show,
   Switch,
+  useContext,
 } from "solid-js";
 import type { AccountSource } from "../account/source";
 import { ItemCard } from "../channels/item-card";
@@ -34,6 +35,8 @@ import { formatClock } from "../ui/format";
 import { Page, Panel } from "../ui/layout/panel";
 import { createKept } from "../ui/layout/kept-scroll";
 import { GridColumns, VideoGrid, VideoGridSkeleton } from "../ui/layout/video-grid";
+import type { Hidden } from "../videos/hidden";
+import { Videos } from "../videos/video-actions";
 import { Growing } from "./growing";
 import styles from "./home-screen.module.css";
 import { byDay, homeListHref, homeLists } from "./lists";
@@ -115,6 +118,11 @@ function Shown(props: { children: JSX.Element }) {
   );
 }
 
+/** `rows` without the ones hidden since they were read. */
+function visible(rows: HomeItem[], hidden: Hidden) {
+  return rows.filter((row) => !hidden.has(row.item.id));
+}
+
 /** Reads `read` now, and again whenever `changes` does while the last answer stays. */
 function createRead<T>(read: () => Promise<T>, changes: () => number) {
   const answer = createMemo(read);
@@ -127,6 +135,7 @@ function createRead<T>(read: () => Promise<T>, changes: () => number) {
 }
 
 function Overview(props: Parameters<typeof HomeScreen>[0]) {
+  const { hidden } = useContext(Videos);
   const home = createRead(
     () => props.source.home(),
     () => props.changes,
@@ -135,12 +144,14 @@ function Overview(props: Parameters<typeof HomeScreen>[0]) {
   const [allAiring, setAllAiring] = createKept("all airing", false);
   /** A recording that ended keeps its item here until the lists are read again. */
   const airing = createMemo(() =>
-    home().airing.filter(({ item }) => item.airing || isOpen(props.live.recording(item.id))),
+    visible(home().airing, hidden).filter(
+      ({ item }) => item.airing || isOpen(props.live.recording(item.id)),
+    ),
   );
   const folds = () => airing().length > columns() * ROWS.airing;
-  const rows = (list: HomeList) => home()[list].slice(0, columns() * ROWS[list]);
+  const rows = (list: HomeList) => visible(home()[list], hidden).slice(0, columns() * ROWS[list]);
   const empty = () =>
-    !airing().length && !home().unfinished.length && !home().new.length && !home().saved.length;
+    !airing().length && !rows("unfinished").length && !rows("new").length && !rows("saved").length;
   const subscribed = () => props.channels.some((channel) => channel.subscribed);
   /** Without automation nothing new would appear. */
   const idle = () => subscribed() && props.automation === false;
@@ -206,22 +217,22 @@ function Overview(props: Parameters<typeof HomeScreen>[0]) {
               </VideoGrid>
             </Section>
           </Show>
-          <Show when={home().unfinished.length}>
+          <Show when={rows("unfinished").length}>
             <Section title={homeLists.unfinished} action={<More list="unfinished" />}>
               <Cards {...props} list="unfinished" rows={rows("unfinished")} />
             </Section>
           </Show>
-          <Show when={home().new.length || idle()}>
+          <Show when={rows("new").length || idle()}>
             <Section
               title={homeLists.new}
               action={
-                <Show when={home().new.length}>
+                <Show when={rows("new").length}>
                   <More list="new" />
                 </Show>
               }
             >
               <Show
-                when={home().new.length}
+                when={rows("new").length}
                 fallback={
                   <Alert tone="info" title="자동 갱신이 꺼져 있어요" action={<Automate />} />
                 }
@@ -230,7 +241,7 @@ function Overview(props: Parameters<typeof HomeScreen>[0]) {
               </Show>
             </Section>
           </Show>
-          <Show when={home().saved.length}>
+          <Show when={rows("saved").length}>
             <Section title={homeLists.saved} note="동영상·라이브" action={<More list="saved" />}>
               <Cards {...props} list="saved" rows={rows("saved")} />
             </Section>
@@ -242,10 +253,12 @@ function Overview(props: Parameters<typeof HomeScreen>[0]) {
 }
 
 function ListPage(props: Shared & { list: HomeList }) {
-  const rows = createRead(
+  const { hidden } = useContext(Videos);
+  const read = createRead(
     () => props.source.homeList(props.list),
     () => props.changes,
   );
+  const rows = createMemo(() => visible(read(), hidden));
   return (
     <>
       <PageTitle parent={{ label: "홈", href: "#home" }}>{homeLists[props.list]}</PageTitle>

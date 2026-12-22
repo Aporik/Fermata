@@ -9,6 +9,7 @@ import {
 } from "solid-js";
 import type { CollectionDto, CollectionId, ItemId } from "../desktop/bindings";
 import { confirm } from "../ui/components/dialog";
+import { createEdits } from "./edits";
 import { fold } from "./fold";
 import { arranged, excluding, including, restoring, type Sort } from "./order";
 import type { OrganizeSource } from "./source";
@@ -45,48 +46,23 @@ export function createOrganizer(options: { source: () => OrganizeSource }) {
   /** Set once the first read lands, so screens show skeletons until then. */
   const [loaded, setLoaded] = createSignal(false);
 
-  // Reads and edits run one at a time, in the order the person made them, so a read never returns
-  // what a queued edit replaces, and a later edit always lands last.
-  let queue: Promise<unknown> = Promise.resolve();
-  let pending = 0;
-  /** An edit failed, so the screen may show what the Archive does not hold. */
-  let stale = false;
-  function enqueue<T>(task: () => Promise<T>) {
-    pending += 1;
-    const run = queue.then(task).finally(() => {
-      pending -= 1;
-      if (pending === 0 && stale)
-        void reload().catch((error: unknown) => fail(error, "다시 읽지 못했어요."));
-    });
-    queue = run.catch(() => undefined);
-    return run;
-  }
-
-  /**
-   * Reads the lists again. An answer is kept only when no edit was queued behind
-   * it, since the screen already shows such an edit and the answer does not. A dropped answer is
-   * read again once those edits land.
-   */
-  function reload() {
-    stale = false;
-    return enqueue(async () => {
-      const collections = await source()
+  const { enqueue, reload, spoil } = createEdits({
+    read: () =>
+      source()
         .collections()
-        .finally(() => setLoaded(true));
-      if (pending > 1) {
-        stale = true;
-        return;
-      }
+        .finally(() => setLoaded(true)),
+    show: (collections) => {
       setState((draft) => {
         reconcile(collections, "id")(draft.collections);
       });
-    });
-  }
+    },
+    onError: (error) => fail(error, "다시 읽지 못했어요."),
+  });
 
-  /** Shows the failure and reads again once the queue is empty. */
+  /** Shows the failure and reads again. */
   function recover(error: unknown) {
     fail(error);
-    stale = true;
+    spoil();
   }
 
   /** Sorts as the Archive lists them, by folded name and then ID. */

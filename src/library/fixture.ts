@@ -409,7 +409,9 @@ function source(
       const metadataOnly = found.filter((item) => item.media === "metadataOnly");
       const shown = scoped(
         matched.filter(
-          (item) => filter === "all" || (filter === "saved") === (item.media !== "metadataOnly"),
+          (item) =>
+            filter === "all" ||
+            (filter !== "hidden" && (filter === "saved") === (item.media !== "metadataOnly")),
         ),
         scope,
         (item) => item,
@@ -457,7 +459,12 @@ function source(
         items: shown.shown,
         lines,
         itemChannels: shown.channels,
-        counts: { all: found.length, saved: saved.length, metadataOnly: metadataOnly.length },
+        counts: {
+          all: found.length,
+          saved: saved.length,
+          metadataOnly: metadataOnly.length,
+          hidden: 0,
+        },
         posts: shownPosts.shown,
         postCount: shownPosts.count,
         postChannels: shownPosts.channels,

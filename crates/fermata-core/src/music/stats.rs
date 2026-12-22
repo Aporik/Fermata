@@ -178,7 +178,7 @@ pub struct ChannelStats {
     pub artists: Vec<ArtistRank>,
 }
 
-/// What the counts read, once per request.
+/// What the counts read, once per request. Hidden items count nowhere.
 struct Read {
     items: BTreeMap<ItemId, ItemEntry>,
     channels: BTreeMap<ChannelId, ChannelEntry>,
@@ -197,8 +197,11 @@ struct Stream<'a> {
 
 impl Read {
     fn load(workspace: &Workspace) -> index::Result<Self> {
+        let hidden = workspace.hidden()?;
+        let mut items = workspace.items()?;
+        items.retain(|item, _| !hidden.contains(item));
         Ok(Self {
-            items: workspace.items()?,
+            items,
             channels: workspace.channels()?,
             facts: workspace.item_facts()?,
             lines: workspace.song_lines()?,

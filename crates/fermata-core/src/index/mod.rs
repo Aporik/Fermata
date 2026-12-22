@@ -38,7 +38,7 @@ mod watch_modes;
 pub use watch_modes::{CaptionMode, ChatMode, WatchModes};
 
 use jiff::Timestamp;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 use std::time::Duration;
 
@@ -403,6 +403,15 @@ impl Workspace {
         require_archive(&tx, archive)?;
         put_user_work(&tx, work)?;
         Ok(tx.commit()?)
+    }
+
+    /// The items that the person hid.
+    pub fn hidden(&self) -> Result<HashSet<ItemId>> {
+        let mut statement = self
+            .db
+            .prepare("SELECT item FROM user_work WHERE record ->> '$.hidden'")?;
+        let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+        rows.map(|row| Ok(row?.parse()?)).collect()
     }
 
     pub(crate) fn remove_user_work(&mut self, archive: ArchiveId, item: ItemId) -> Result<()> {
