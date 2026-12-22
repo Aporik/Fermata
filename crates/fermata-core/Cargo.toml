@@ -18,6 +18,7 @@ sha1 = "0.10.6"
 sha2 = "0.10.9"
 specta = { version = "=2.0.0-rc.25", features = ["derive", "uuid"], optional = true }
 thiserror = "2"
+unicode-segmentation = "1.13"
 ureq = { version = "3.6.0", default-features = false, features = ["native-tls-no-default", "gzip"] }
 uuid = { version = "1", features = ["serde", "v4"] }
 

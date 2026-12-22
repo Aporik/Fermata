@@ -197,11 +197,11 @@ fn caption_attachments_place_through_a_cut_vod() {
         "title": "Stream",
         "versions": [
             {
-                "id": recording, "kind": "video", "origin": "recording",
+                "id": recording, "file": format!("{recording}.mkv"), "kind": "video", "origin": "recording",
                 "map": [{ "at": 0.0, "broadcast": 0.0, "length": 1000.0 }],
             },
             {
-                "id": uuid::Uuid::new_v4().to_string(), "kind": "video", "origin": "vod",
+                "id": uuid::Uuid::new_v4().to_string(), "file": "vod.mkv", "kind": "video", "origin": "vod",
                 "map": [
                     { "at": 0.0, "broadcast": 0.0, "length": 100.0 },
                     { "at": 100.0, "broadcast": 130.0, "length": 500.0 },

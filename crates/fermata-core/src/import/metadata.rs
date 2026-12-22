@@ -49,7 +49,7 @@ impl Fields {
         }
     }
 
-    fn from_record(item: &Item) -> Self {
+    pub(super) fn from_record(item: &Item) -> Self {
         Self {
             title: Some(item.title.clone()).filter(|title| !title.trim().is_empty()),
             description: item.description.clone(),

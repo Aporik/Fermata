@@ -107,7 +107,7 @@ impl Recorder {
         context: &Context,
         job: &Job,
         stream: &Stream,
-        target: &live::Target,
+        mut target: live::Target,
         control: &Control,
     ) {
         let item = target.item;
@@ -125,12 +125,11 @@ impl Recorder {
             )
         });
         let Some(capture) = capture else {
-            drop(hold);
+            drop((hold, target));
             let missing = Outcome::Failed("yt-dlp or ffmpeg is missing".into());
             self.conclude(library, context, job, &missing);
             return;
         };
-        let mut target = target.clone();
         if !control.is_ended() {
             target.airing.start = live::broadcast_start(&target.airing);
         }
@@ -174,6 +173,8 @@ impl Recorder {
                 Outcome::Ended(ended)
             }
         };
+        // Finalizing moves the item folder.
+        drop(target);
         self.conclude(library, context, job, &outcome);
     }
 

@@ -259,8 +259,8 @@ impl Recorder {
         signed_in: bool,
     ) {
         let item = job.item;
-        let folder = match lock(&library.archive).item_folder(item) {
-            Ok(folder) => folder.join(live::part::FOLDER),
+        let (folder, pin) = match lock(&library.archive).pin_folder(item) {
+            Ok((folder, pin)) => (folder.join(live::part::FOLDER), pin),
             Err(error) => {
                 eprintln!("live: {error}");
                 return;
@@ -313,6 +313,7 @@ impl Recorder {
             item,
             video: stream.video.clone(),
             folder,
+            pin,
             signed_in,
             airing,
         };
@@ -325,9 +326,7 @@ impl Recorder {
                 control.clone(),
             );
             let job = job.clone();
-            thread::spawn(move || {
-                recorder.run(&library, &context, &job, &stream, &target, &control)
-            })
+            thread::spawn(move || recorder.run(&library, &context, &job, &stream, target, &control))
         };
         let mut state = lock(&self.state);
         // A recording that starts as the app quits stops at once, and the next launch resumes it.

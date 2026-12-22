@@ -12,19 +12,21 @@
 //! channels/<folder>/history/avatar/000001.<ext>
 //! channels/<folder>/chat-pictures/index.json
 //! channels/<folder>/chat-pictures/<hash>.<ext>
-//! channels/<folder>/items/<folder>/item.json
-//! channels/<folder>/items/<folder>/<version-id>.mkv
-//! channels/<folder>/items/<folder>/<attachment>
-//! channels/<folder>/items/<folder>/history/000001.json
-//! channels/<folder>/items/<folder>/setlist-sources.json
-//! channels/<folder>/items/<folder>/setlist.json
-//! channels/<folder>/items/<folder>/history/setlist/000001.json
-//! channels/<folder>/items/<folder>/user.json
-//! channels/<folder>/items/<folder>/history/user/000001.json
-//! channels/<folder>/items/<folder>/transcript-generated.json
-//! channels/<folder>/items/<folder>/transcript.json
-//! channels/<folder>/items/<folder>/history/transcript/000001.json
-//! channels/<folder>/items/<folder>/summary-generated.json
+//! channels/<folder>/catalog/<item-id>/     an item that never had media, laid out like <item>
+//! channels/<folder>/videos/<item>/         also lives/ and shorts/
+//! <item>/item.json
+//! <item>/<item>.mkv
+//! <item>/<attachment>
+//! <item>/history/000001.json
+//! <item>/setlist-sources.json
+//! <item>/setlist.json
+//! <item>/history/setlist/000001.json
+//! <item>/user.json
+//! <item>/history/user/000001.json
+//! <item>/transcript-generated.json
+//! <item>/transcript.json
+//! <item>/history/transcript/000001.json
+//! <item>/summary-generated.json
 //! channels/<folder>/posts/<post-id>/post.json
 //! channels/<folder>/posts/<post-id>/history/000001.json
 //! playlists/<folder>/playlist.json
@@ -33,13 +35,16 @@
 //! trash/<version-id>.mkv
 //! ```
 //!
-//! Replacing the current JSON record commits a save. Everything
+//! [`names`] chooses the readable names. Nothing reads them back: a scan finds records by the IDs
+//! inside them. Replacing the current JSON record commits a save. Everything
 //! before that step leaves the previous record readable. Only [`Archive::clear_leftovers`], the
 //! [`trash`] deletions, and [`Archive::delete_collection`] delete files.
 
 mod avatar;
 mod chat_pictures;
+mod layout;
 pub mod music;
+pub mod names;
 pub mod order;
 pub mod playlist;
 pub mod post;
@@ -48,6 +53,7 @@ mod save_records;
 mod scan;
 mod staging;
 pub mod summary;
+mod tab;
 #[cfg(test)]
 mod tests;
 mod transcript;
@@ -58,6 +64,7 @@ use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -66,6 +73,7 @@ use crate::MediaKind;
 use crate::index::{self, Workspace};
 
 pub use avatar::Avatar;
+pub use layout::Pin;
 pub use playlist::Playlist;
 pub use post::{Post, image_name};
 pub use record::TranscriptSegmentId;
@@ -76,7 +84,7 @@ pub use record::{
     Span, Tab, TabOrder, TimeUnit, Trashed, Version, VersionId,
 };
 use record::{FolderRecord, Marker, parse, serialize};
-pub(crate) use record::{ROUNDING, Record, is_sha256, upgrade_item};
+pub(crate) use record::{ROUNDING, Record, is_sha256};
 pub use scan::{Catalog, ChannelEntry, ItemEntry, PlaylistEntry, PostEntry, Problem, ProblemKind};
 use staging::{Hold, Holds, STAGING};
 pub use staging::{Leftover, LeftoverKind};
@@ -154,6 +162,10 @@ pub enum Saved {
 pub struct StagedMedia {
     version: Version,
     path: PathBuf,
+    /// The folder of an item created with this media. A retry uses it again.
+    folder: OnceLock<String>,
+    /// The name in the item folder, once chosen. A retry finds the file there.
+    file: Mutex<Option<String>>,
     _hold: Hold,
 }
 
@@ -163,8 +175,17 @@ impl StagedMedia {
         &self.path
     }
 
-    pub fn version(&self) -> &Version {
-        &self.version
+    /// As the item lists it once saved, with the file's name in `staging/` until then.
+    pub fn version(&self) -> Version {
+        let mut version = self.version.clone();
+        if let Some(file) = &*self.file() {
+            version.set_file(file.clone());
+        }
+        version
+    }
+
+    fn file(&self) -> MutexGuard<'_, Option<String>> {
+        self.file.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Sets where the version falls on its live item's broadcast clock, before the item is saved.
@@ -209,6 +230,8 @@ impl StagedAttachment {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
     Folder,
+    /// An item folder moved to its readable name.
+    Placed,
     Image(usize),
     ImageStaged(usize),
     Media,
@@ -231,6 +254,8 @@ pub struct Archive {
     catalog: Catalog,
     indexed: bool,
     holds: Holds,
+    /// Items whose folder something writes to by path.
+    pins: Holds,
     /// `None` while the root is disconnected.
     lock: Option<File>,
     #[cfg(any(test, feature = "interrupts"))]
@@ -294,11 +319,13 @@ impl Archive {
             catalog: Catalog::default(),
             indexed: false,
             holds: Holds::default(),
+            pins: Holds::default(),
             lock: Some(lock),
             #[cfg(any(test, feature = "interrupts"))]
             interrupt: None,
         };
         archive.rescan()?;
+        archive.place_saved()?;
         Ok(archive)
     }
 
@@ -328,6 +355,7 @@ impl Archive {
             catalog,
             indexed: true,
             holds: Holds::default(),
+            pins: Holds::default(),
             lock: None,
             #[cfg(any(test, feature = "interrupts"))]
             interrupt: None,
@@ -420,7 +448,7 @@ impl Archive {
         }
         self.verify_root()?;
 
-        let folder = format!("channels/{}", channel_folder(channel));
+        let folder = self.owner_folder::<Channel>("channels", &channel.name, id)?;
         let dir = self.root.join(&folder);
         channel.validate().map_err(|source| Error::InvalidRecord {
             path: dir.join(Channel::FILE),
@@ -525,20 +553,16 @@ impl Archive {
         self.verify_root()?;
         let staging = self.root.join(STAGING);
         ensure_dir(&staging)?;
-        let version = Version {
-            id: VersionId::generate(),
-            kind,
-            origin,
-            map: Vec::new(),
-            defect: None,
-        };
-        let path = staging.join(version.file_name());
+        let version = Version::new(kind, origin);
+        let path = staging.join(version.id_name());
         let hold = self
             .holds
-            .hold(vec![version.file_name(), version.id.to_string()]);
+            .hold(vec![version.id_name(), version.id.to_string()]);
         Ok(StagedMedia {
             version,
             path,
+            folder: OnceLock::new(),
+            file: Mutex::default(),
             _hold: hold,
         })
     }
@@ -590,8 +614,20 @@ impl Archive {
             return Err(Error::Changed(channel_dir));
         }
 
-        let folder = format!("{}/items/{id}", channel.folder);
-        ensure_dir(&channel_dir.join("items"))?;
+        let by_id = format!("{}/{}/{id}", channel.folder, names::CATALOG);
+        let folder = match media {
+            Some(staged) => match staged.folder.get() {
+                Some(folder) => folder.clone(),
+                None => {
+                    let folder = self.named_folder(owner, &by_id, item, attachments)?;
+                    staged.folder.get_or_init(|| folder).clone()
+                }
+            },
+            None => {
+                ensure_dir(&channel_dir.join(names::CATALOG))?;
+                by_id
+            }
+        };
         ensure_dir(&self.root.join(&folder))?;
         self.reached(Step::Folder)?;
         self.save_item(owner, folder, item.clone(), media, attachments, workspace)
@@ -776,18 +812,84 @@ impl Archive {
         })
     }
 
+    /// Adds a version copied from a local file, with the same guarantees as
+    /// [`Self::update_item`]. It becomes the representative in place of one whose file is
+    /// missing, so the item plays again. When a map placed that one, the new version starts where
+    /// it did, as an estimate over the file's `seconds`, so the item keeps its clock.
+    pub fn add_import(
+        &mut self,
+        id: ItemId,
+        media: &StagedMedia,
+        seconds: Option<f64>,
+        attachments: &[StagedAttachment],
+        workspace: &mut Workspace,
+        edit: impl FnOnce(&mut Item),
+    ) -> Result<Saved> {
+        let dir = self.item_folder(id)?;
+        self.update_item(id, Some(media), attachments, workspace, |item| {
+            edit(item);
+            let missing = (item.representative())
+                .filter(|version| is_absent(&dir.join(version.file_name())))
+                .map(|version| version.map.first().map(|span| span.broadcast));
+            let version = media.version.id;
+            item.add_version(&media.version);
+            let replaced = match (missing, seconds.filter(|seconds| *seconds > 0.0)) {
+                (Some(None), _) => true,
+                (Some(Some(broadcast)), Some(length)) => {
+                    let span = Span {
+                        at: 0.0,
+                        broadcast,
+                        length,
+                        estimated: true,
+                    };
+                    item.set_map(version, vec![span])
+                }
+                _ => false,
+            };
+            if replaced {
+                let _ = item.set_representative(version);
+            }
+        })
+    }
+
+    /// Puts `staged` back as the file of `version`, which the item lists and its folder lacks,
+    /// under the name that the record holds. The record stays as it is. After an error, retry
+    /// with the same arguments.
+    pub fn refill(
+        &mut self,
+        id: ItemId,
+        version: VersionId,
+        staged: &StagedMedia,
+        workspace: &mut Workspace,
+    ) -> Result<Saved> {
+        let (owner, folder, _, record) = self.read_item(id)?;
+        let dir = self.root.join(&folder);
+        let listed = (record.versions().iter())
+            .find(|listed| listed.id == version)
+            .ok_or_else(|| Error::Changed(dir.join(Item::FILE)))?;
+        publish_staged(&staged.path, &dir.join(listed.file_name()))?;
+        self.reached(Step::Media)?;
+        let missing = ProblemKind::MissingMedia(version);
+        (self.catalog.problems).retain(|problem| problem.kind != missing);
+        Ok(self.saved_item(owner, folder, record, workspace))
+    }
+
     fn save_item(
         &mut self,
         owner: ChannelId,
-        folder: String,
+        mut folder: String,
         mut record: Item,
         media: Option<&StagedMedia>,
         attachments: &[StagedAttachment],
         workspace: &mut Workspace,
     ) -> Result<Saved> {
         let id = record.id();
-        let dir = self.root.join(&folder);
-        let previous = read_record::<Item>(&dir, id)?.map(|(bytes, _)| bytes);
+        let mut dir = self.root.join(&folder);
+        let (previous, first) = match read_record::<Item>(&dir, id)? {
+            Some((bytes, saved)) => (Some(bytes), saved.versions().is_empty()),
+            None => (None, false),
+        };
+        let indexed = self.indexed;
         if !attachments.is_empty() {
             let occupied = folder_names(&dir)?;
             let mut names = HashSet::new();
@@ -813,6 +915,15 @@ impl Archive {
         }
         if let Some(staged) = media {
             record.add_version(&staged.version);
+            if first {
+                folder = self.place(id, &record, attachments)?;
+                dir = self.root.join(&folder);
+            }
+            // Another save can take the name until the file has it, so a retry chooses again.
+            if staged.path.try_exists().at(&staged.path)? {
+                *staged.file() = Some(self.media_file(&record, &folder, staged)?);
+            }
+            record.set_file(&staged.version());
         }
         for staged in attachments {
             record.add_attachment(&staged.attachment);
@@ -823,7 +934,7 @@ impl Archive {
             source,
         })?;
         if let Some(staged) = media {
-            publish_staged(&staged.path, &dir.join(staged.version.file_name()))?;
+            publish_staged(&staged.path, &dir.join(staged.version().file_name()))?;
             self.reached(Step::Media)?;
         }
         for staged in attachments {
@@ -831,6 +942,8 @@ impl Archive {
             self.reached(Step::Attachment)?;
         }
         self.publish_record(&dir, &record, previous)?;
+        // The row that this save writes names the folder it moved.
+        self.indexed = indexed;
 
         if let Some(source) = record.source() {
             self.catalog.item_sources.insert(source.clone(), id);
@@ -857,7 +970,11 @@ impl Archive {
         let entry = ItemEntry {
             owner,
             folder,
-            missing: scan::missing_media(&scan::file_names(&dir).unwrap_or_default(), &record),
+            missing: scan::missing_media(
+                &dir,
+                &scan::file_names(&dir).unwrap_or_default(),
+                &record,
+            ),
             record,
         };
         self.catalog.items.insert(id, entry);
@@ -1078,29 +1195,9 @@ fn publish_staged(staged: &Path, target: &Path) -> Result<()> {
     publish(staged, target)
 }
 
-/// Names a new folder for people browsing the Archive. Nothing parses it or renames it later.
-fn channel_folder(channel: &Channel) -> String {
-    named_folder(&channel.name, channel.id())
-}
-fn named_folder(name: &str, id: impl std::fmt::Display) -> String {
-    // Leaves room for an item path within the 260 characters that some Windows programs accept.
-    const NAME_CHARS: usize = 40;
-
-    let name: String = name
-        .trim()
-        .chars()
-        .take(NAME_CHARS)
-        .map(|c| {
-            if c.is_control() || r#"<>:"/\|?*"#.contains(c) {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
-    format!("{} [{}]", name.trim_end(), id)
-        .trim_start()
-        .to_owned()
+/// A file that cannot be looked up counts as there.
+pub(crate) fn is_absent(file: &Path) -> bool {
+    matches!(file.try_exists(), Ok(false))
 }
 
 fn temporary(name: &str) -> String {
@@ -1129,6 +1226,11 @@ fn ensure_dir(dir: &Path) -> Result<()> {
         Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(()),
         result => result.at(dir),
     }
+}
+
+/// Whether an interrupted creation left `dir` before its record.
+fn unclaimed<R: FolderRecord>(dir: &Path) -> bool {
+    folder_names(dir).is_ok_and(|names| names.iter().all(|name| *name == temporary(R::FILE)))
 }
 
 fn is_empty(dir: &Path) -> Result<bool> {

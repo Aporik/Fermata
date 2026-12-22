@@ -91,9 +91,7 @@ fn subscriptions_and_completed_sources_survive_rebuild_and_reopen() {
 }
 
 #[test]
-fn a_schema_5_workspace_keeps_its_rows_and_names_each_version_origin() {
-    use crate::archive::Origin;
-
+fn a_schema_5_workspace_keeps_its_rows_and_indexes_the_archive_again() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.db");
     let old = Connection::open(&path).unwrap();
@@ -101,45 +99,20 @@ fn a_schema_5_workspace_keeps_its_rows_and_names_each_version_origin() {
         .unwrap();
     drop(old);
 
-    let workspace = Workspace::open(&path).unwrap();
-    let origins: BTreeMap<_, _> = workspace
-        .items()
-        .unwrap()
-        .into_values()
-        .map(|entry| {
-            let origins: Vec<_> = entry.record.versions().iter().map(|v| v.origin).collect();
-            (entry.record.title.clone(), origins)
-        })
-        .collect();
-    assert_eq!(
-        origins,
-        BTreeMap::from([
-            ("Imported".to_owned(), vec![Origin::Import]),
-            ("Downloaded".to_owned(), vec![Origin::Download; 2]),
-            ("Listed".to_owned(), vec![]),
-        ])
-    );
+    let mut workspace = Workspace::open(&path).unwrap();
     assert_eq!(workspace.setting("theme").unwrap().as_deref(), Some("dark"));
-    assert_eq!(workspace.channels().unwrap().len(), 1);
-    let disconnected = Archive::disconnected(dir.path().join("absent"), &workspace)
-        .unwrap()
-        .unwrap();
-    assert_eq!(disconnected.catalog().items.len(), 3);
-    drop((disconnected, workspace));
+    let absent = dir.path().join("absent");
+    let disconnected = Archive::disconnected(&absent, &workspace).unwrap();
+    assert!(disconnected.is_none());
 
-    let reopened = Connection::open(&path).unwrap();
-    let version: i64 = reopened
-        .pragma_query_value(None, "user_version", |row| row.get(0))
-        .unwrap();
-    assert_eq!(version, SCHEMA_VERSION);
-    let rewritten: String = reopened
-        .query_row(
-            "SELECT record FROM items WHERE record LIKE '%Imported%'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert!(rewritten.contains(r#""origin":"import""#), "{rewritten}");
+    // The index takes the next Archive that opens.
+    let mut archive = Archive::create(dir.path().join("archive")).unwrap();
+    archive.reindex(&mut workspace).unwrap();
+    assert!(workspace.items().unwrap().is_empty());
+    let id = archive.id();
+    drop((archive, workspace));
+    let workspace = Workspace::open(&path).unwrap();
+    assert_eq!(workspace.indexed_archive().unwrap(), Some(id));
 }
 
 #[test]

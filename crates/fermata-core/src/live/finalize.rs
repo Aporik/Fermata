@@ -8,13 +8,13 @@
 
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use super::lock;
 use super::part::{self, Part};
 use crate::MediaKind;
-use crate::archive::{ItemId, Live, Origin, Span, VersionId};
+use crate::archive::{ItemId, Live, Origin, Pin, Span, VersionId};
 use crate::process::{Process, bundled, command};
 use crate::youtube::chat::live::Store;
 
@@ -40,23 +40,35 @@ pub fn finalize(
     item: ItemId,
     kind: MediaKind,
 ) -> io::Result<Vec<Finalized>> {
-    let folder = lock(store.archive())
-        .item_folder(item)
-        .map_err(io::Error::other)?
-        .join(part::FOLDER);
+    let numbers: Vec<_> = (part::list(&recording(store, item)?.0)?.iter())
+        .map(|part| part.number)
+        .collect();
     let mut finalized = Vec::new();
-    for part in part::list(&folder)? {
+    for number in numbers {
+        // The first version that a part saves moves the item folder.
+        let (folder, pin) = recording(store, item)?;
+        let Some(part) = (part::list(&folder)?.into_iter()).find(|part| part.number == number)
+        else {
+            continue;
+        };
         if part.size == 0 {
-            part::remove(&folder, &part)?;
+            part::remove(&folder, number)?;
             continue;
         }
-        let outcome = finalize_part(store, tools, item, kind, &folder, part.clone());
+        let outcome = finalize_part(store, tools, item, kind, &folder, pin, part);
         finalized.push(Finalized {
-            part: part.number,
+            part: number,
             outcome,
         });
     }
     Ok(finalized)
+}
+
+/// The item's `recording/` folder, which no other save moves while the pin is held.
+fn recording(store: &dyn Store, item: ItemId) -> io::Result<(PathBuf, Pin)> {
+    let pinned = lock(store.archive()).pin_folder(item);
+    let (folder, pin) = pinned.map_err(io::Error::other)?;
+    Ok((folder.join(part::FOLDER), pin))
 }
 
 fn finalize_part(
@@ -65,6 +77,7 @@ fn finalize_part(
     item: ItemId,
     kind: MediaKind,
     folder: &Path,
+    pin: Pin,
     mut part: Part,
 ) -> Result<Saved, String> {
     let media = part.media.clone().ok_or("the part has no media")?;
@@ -86,7 +99,7 @@ fn finalize_part(
                 .map(|listed| listed.map.first().copied())
         };
         if let Some(span) = listed {
-            part::remove(folder, &part).map_err(|error| error.to_string())?;
+            part::remove(folder, part.number).map_err(|error| error.to_string())?;
             return Ok(Saved { version, span });
         }
     }
@@ -118,6 +131,8 @@ fn finalize_part(
         staged.set_map(span.into_iter().collect());
         let mut archive = lock(store.archive());
         let mut workspace = lock(store.workspace());
+        // The item's first version moves its folder.
+        drop(pin);
         let _ = archive
             .update_item(item, Some(&staged), &[], &mut workspace, |item| {
                 item.live.get_or_insert(Live::Provisional);
@@ -129,7 +144,9 @@ fn finalize_part(
     })();
     match result {
         Ok(span) => {
-            part::remove(folder, &part).map_err(|error| error.to_string())?;
+            let removed = recording(store, item)
+                .and_then(|(folder, _pin)| part::remove(&folder, part.number));
+            removed.map_err(|error| error.to_string())?;
             Ok(Saved { version, span })
         }
         Err(error) => {

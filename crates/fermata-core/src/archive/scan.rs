@@ -1,7 +1,7 @@
 use super::avatar::{self, Avatar};
 use super::chat_pictures;
 use super::music::{self, Music, Setlist, SetlistSources};
-use super::{Playlist, PlaylistId, Post, PostId, post};
+use super::{Playlist, PlaylistId, Post, PostId, names, post};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, DirEntry};
 use std::io::{self, ErrorKind};
@@ -234,15 +234,13 @@ pub(super) fn scan_with(root: &Path, readers: usize) -> io::Result<Catalog> {
         for path in optional_folders(root, &format!("{folder}/posts"), &mut found) {
             post_folders.push((owner, path));
         }
-        let items = match folders(root, &format!("{folder}/items"), &mut found) {
-            Ok(items) => items,
-            Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
-            Err(error) => {
-                let kind = ProblemKind::Unreadable(error.to_string());
-                found.push(Problem::new(kind, &folder));
-                Vec::new()
+        let reserved = names::RESERVED.map(|name| format!("{folder}/{name}"));
+        let mut items = Vec::new();
+        for shelf in optional_folders(root, &folder, &mut found) {
+            if !reserved.contains(&shelf) {
+                items.extend(optional_folders(root, &shelf, &mut found));
             }
-        };
+        }
         steps.extend(found.into_iter().map(Step::Problem));
         steps.extend(items.into_iter().map(|item| Step::Item(owner, item)));
         if let Some(record) = channel {
@@ -292,7 +290,7 @@ pub(super) fn scan_with(root: &Path, readers: usize) -> io::Result<Catalog> {
         ..Catalog::default()
     };
     catalog.add_channels(channels);
-    catalog.add_items(items);
+    catalog.add_items(root, items);
     let posts = read_folders(&post_folders, readers, |(owner, folder)| {
         let record = read_record_kind::<Post>(root, folder)?;
         let mut problems = Vec::new();
@@ -521,7 +519,7 @@ impl Catalog {
         self.playlist_sources = self.claim(sources, ProblemKind::DuplicatePlaylistSource);
     }
 
-    fn add_items(&mut self, found: BTreeMap<ItemId, Vec<FoundItem>>) {
+    fn add_items(&mut self, root: &Path, found: BTreeMap<ItemId, Vec<FoundItem>>) {
         let mut sources: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for (id, entries) in found {
             for entry in &entries {
@@ -537,14 +535,14 @@ impl Catalog {
             if !resolved {
                 self.unresolved_items.insert(id);
                 for entry in &entries {
-                    let files = entry.record.trash().iter().map(|t| t.version.file_name());
+                    let files = entry.record.trash().iter().map(|t| t.version.id_name());
                     self.unresolved_trash.extend(files);
                 }
             }
             match <[FoundItem; 1]>::try_from(entries) {
                 Ok([entry]) => {
                     if let Some(owner) = entry.owner.filter(|_| resolved) {
-                        self.add_item(owner, entry);
+                        self.add_item(root, owner, entry);
                     }
                 }
                 Err(entries) => {
@@ -558,7 +556,7 @@ impl Catalog {
         self.item_sources = self.claim(sources, ProblemKind::DuplicateItemSource);
     }
 
-    fn add_item(&mut self, owner: ChannelId, found: FoundItem) {
+    fn add_item(&mut self, root: &Path, owner: ChannelId, found: FoundItem) {
         let files = found.files.unwrap_or_else(|error| {
             self.problems.push(Problem::new(
                 ProblemKind::Unreadable(error.to_string()),
@@ -580,7 +578,8 @@ impl Catalog {
         if let Some(stamp) = found.sidecars.transcript {
             self.transcripts.insert(id, stamp);
         }
-        let missing = missing_media(&files, &found.record);
+        let dir = root.join(&found.folder);
+        let missing = missing_media(&dir, &files, &found.record);
         for version in &missing {
             self.problems.push(Problem::new(
                 ProblemKind::MissingMedia(*version),
@@ -593,13 +592,22 @@ impl Catalog {
                 self.problems.push(Problem::new(kind, &found.folder));
             }
         }
-        let trashed = found.record.trash().iter().map(|t| &t.version);
+        let trashed = (found.record.trash().iter())
+            .map(|t| &t.version)
+            .filter(|version| trash::left_behind(root, &found.folder, &found.record, version));
         let listed: BTreeSet<_> = (found.record.versions().iter())
             .chain(trashed)
-            .map(super::record::Version::file_name)
+            .map(|version| version.file_name().to_owned())
+            .collect();
+        // Where the file system ignores case, a listed name also opens the file under another.
+        let opened: BTreeSet<_> = (listed.difference(&files))
+            .filter(|name| !super::is_absent(&dir.join(name)))
+            .map(|name| super::names::folded(name))
             .collect();
         let is_media = |name: &&String| name.ends_with(".mkv") || name.ends_with(".mka");
-        for name in files.difference(&listed).filter(is_media) {
+        let unlisted = (files.difference(&listed).filter(is_media))
+            .filter(|name| !opened.contains(&super::names::folded(name)));
+        for name in unlisted {
             let kind = ProblemKind::UnlistedMedia(name.clone());
             self.problems.push(Problem::new(kind, &found.folder));
         }
@@ -642,10 +650,18 @@ pub(super) fn file_names(folder: &Path) -> io::Result<BTreeSet<String>> {
         .collect()
 }
 
-pub(super) fn missing_media(files: &BTreeSet<String>, item: &Item) -> Vec<VersionId> {
+/// The listed versions whose names open no file in `folder`, which holds `files`.
+pub(super) fn missing_media(
+    folder: &Path,
+    files: &BTreeSet<String>,
+    item: &Item,
+) -> Vec<VersionId> {
     item.versions()
         .iter()
-        .filter(|version| !files.contains(&version.file_name()))
+        .filter(|version| {
+            let name = version.file_name();
+            !files.contains(name) && super::is_absent(&folder.join(name))
+        })
         .map(|version| version.id)
         .collect()
 }

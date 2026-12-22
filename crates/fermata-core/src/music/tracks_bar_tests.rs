@@ -13,10 +13,10 @@ fn recorded(clock: f64, vod_map: serde_json::Value) -> (Item, VersionId, Version
     let item = item(
         json!([
             {
-                "id": recording, "kind": "video", "origin": "recording",
+                "id": recording, "file": format!("{recording}.mkv"), "kind": "video", "origin": "recording",
                 "map": [{ "at": 0.0, "broadcast": 0.0, "length": clock }],
             },
-            { "id": vod, "kind": "video", "origin": "vod", "map": vod_map },
+            { "id": vod, "file": format!("{vod}.mkv"), "kind": "video", "origin": "vod", "map": vod_map },
         ]),
         &recording,
         true,

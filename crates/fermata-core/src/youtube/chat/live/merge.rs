@@ -39,9 +39,9 @@ pub fn reduce(
     item: ItemId,
 ) -> Result<(), ReduceError> {
     let _claim = Claim::take(item).ok_or(ReduceError::Busy)?;
-    let (folder, replays, realtime) = {
+    let (folder, _pin, replays, realtime) = {
         let archive = lock(archive);
-        let folder = archive.item_folder(item)?;
+        let (folder, pin) = archive.pin_folder(item)?;
         let attachments = archive.catalog().items[&item].record.attachments().to_vec();
         let (replays, realtime): (Vec<_>, Vec<_>) = attachments
             .into_iter()
@@ -56,7 +56,7 @@ pub fn reduce(
                     .as_ref()
                     .is_some_and(|chat| chat.mode == ChatMode::Replay)
             });
-        (folder, replays, realtime)
+        (folder, pin, replays, realtime)
     };
     if replays.is_empty() || realtime.is_empty() {
         return Ok(());

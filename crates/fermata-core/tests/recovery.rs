@@ -119,7 +119,7 @@ fn an_archive_recovers_its_index_and_moves_between_workspaces() {
     assert_eq!(archive.catalog().problems, []);
     assert_eq!(
         workspace.items().unwrap()[&item.id()].folder,
-        "channels/renamed/items/my favorite"
+        "channels/renamed/videos/my favorite"
     );
     assert_eq!(owner(&workspace, item.id()), first.id());
 
@@ -128,7 +128,7 @@ fn an_archive_recovers_its_index_and_moves_between_workspaces() {
     let item_files = contents(&original);
     let record = workspace.items().unwrap()[&item.id()].record.clone();
     let second_dir = root.join(&archive.catalog().channels[&second.id()].folder);
-    let moved_items = second_dir.join("items");
+    let moved_items = second_dir.join("My picks");
     fs::create_dir(&moved_items).unwrap();
     fs::rename(&original, moved_items.join("my favorite")).unwrap();
     let backup = dir.path().join("restored elsewhere");

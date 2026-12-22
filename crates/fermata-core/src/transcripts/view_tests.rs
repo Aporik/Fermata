@@ -27,7 +27,7 @@ fn upload() -> (Item, VersionId) {
         "id": Uuid::new_v4().to_string(),
         "title": "Upload",
         "versions": [{
-            "id": version, "kind": "video", "origin": "import",
+            "id": version, "file": format!("{version}.mkv"), "kind": "video", "origin": "import",
             "map": [{ "at": 0.0, "broadcast": 5.0, "length": 100.0 }],
         }],
         "representative": version,

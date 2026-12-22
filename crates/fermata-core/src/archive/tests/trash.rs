@@ -76,7 +76,7 @@ impl Broadcast {
 
     fn in_trash(&self) -> bool {
         let path = self.fixture.archive.root().join("trash");
-        path.join(self.recording.file_name()).exists()
+        path.join(self.recording.id_name()).exists()
     }
 
     fn reopen(self) -> Self {
@@ -394,12 +394,12 @@ fn versions_record_their_origin_map_and_live_state() {
         format!(
             r#"{{"format":1,"id":"{id}","title":"Broadcast",
             "versions":[
-                {{"id":"{vod}","kind":"video","origin":"vod","map":{map}}},
-                {{"id":"{excerpt}","kind":"audio","origin":"excerpt",
+                {{"id":"{vod}","file":"vod.mkv","kind":"video","origin":"vod","map":{map}}},
+                {{"id":"{excerpt}","file":"excerpt.mka","kind":"audio","origin":"excerpt",
                   "map":[{{"at":0,"broadcast":120.5,"length":30}}],"defect":"silence"}}
             ],
             "representative":"{representative}"{live},
-            "trash":[{{"version":{{"id":"{recording}","kind":"video","origin":"recording",
+            "trash":[{{"version":{{"id":"{recording}","file":"recording.mkv","kind":"video","origin":"recording",
                 "map":[{{"at":0,"broadcast":4,"length":60}},{{"at":60,"broadcast":70,"length":5}}]}},
                 "reason":"excerpted","at":"2026-12-01T00:00:00Z"}}]}}"#
         )
@@ -454,15 +454,13 @@ fn versions_saved_before_origins_came_from_an_import_or_a_download() {
     let sha = "a".repeat(64);
     let record = format!(
         r#"{{"format":1,"id":"{id}","title":"Saved",
-        "versions":[{{"id":"{imported}","kind":"audio"}},{{"id":"{downloaded}","kind":"video"}}],
+        "versions":[{{"id":"{imported}","file":"a.mka","kind":"audio"}},{{"id":"{downloaded}","file":"b.mkv","kind":"video"}}],
         "representative":"{imported}",
         "imports":[{{"version":"{imported}","name":"a.flac","size":1,"sha256":"{sha}"}}]}}"#
     );
     let item = parse::<Item>(record.as_bytes()).unwrap();
     let origins: Vec<_> = item.versions().iter().map(|v| v.origin).collect();
     assert_eq!(origins, [Origin::Import, Origin::Download]);
-    let upgraded = upgrade_item(&record).unwrap();
-    assert_eq!(parse::<Item>(upgraded.as_bytes()).unwrap(), item);
 }
 
 #[test]
@@ -474,7 +472,8 @@ fn a_deletion_reads_the_record_and_spares_a_version_listed_again() {
     let dir = live.fixture.item_dir(live.item);
     let name = live.recording.file_name();
     let root = live.fixture.archive.root().to_owned();
-    fs::rename(root.join("trash").join(&name), dir.join(&name)).unwrap();
+    let trashed = live.recording.id_name();
+    fs::rename(root.join("trash").join(&trashed), dir.join(name)).unwrap();
     fs::copy(dir.join("history/000002.json"), dir.join("item.json")).unwrap();
 
     let workspace = &mut live.fixture.workspace;
@@ -483,7 +482,7 @@ fn a_deletion_reads_the_record_and_spares_a_version_listed_again() {
             .archive
             .delete_expired_trash(at + TRASH_KEPT, workspace),
     );
-    let paths = vec![format!("trash/{name}")];
+    let paths = vec![format!("trash/{trashed}")];
     let workspace = &mut live.fixture.workspace;
     indexed(live.fixture.archive.delete_trash(&paths, workspace));
     assert!(live.in_item_folder());
@@ -526,7 +525,7 @@ fn a_trashed_download_must_have_been_requested() {
     let record = |reason: &str| {
         format!(
             r#"{{"format":1,"id":"{id}","title":"Saved","trash":[{{"version":{{"id":"{version}",
-            "kind":"video","origin":"download"}},"reason":"{reason}","at":"2026-12-01T00:00:00Z"}}]}}"#
+            "file":"a.mkv","kind":"video","origin":"download"}},"reason":"{reason}","at":"2026-12-01T00:00:00Z"}}]}}"#
         )
     };
     assert!(parse::<Item>(record("requested").as_bytes()).is_ok());

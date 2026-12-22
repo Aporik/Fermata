@@ -481,24 +481,23 @@ mod tests {
     }
 
     fn version(n: u32, origin: Origin, map: &[(f64, f64)]) -> Version {
-        Version {
-            id: id(n),
-            kind: MediaKind::Video,
-            origin,
-            defect: None,
-            map: (map.iter())
-                .scan(0.0, |at, &(start, end)| {
-                    let span = Span {
-                        at: *at,
-                        broadcast: start,
-                        length: end - start,
-                        estimated: false,
-                    };
-                    *at += end - start;
-                    Some(span)
-                })
-                .collect(),
-        }
+        let map: Vec<_> = (map.iter())
+            .scan(0.0, |at, &(start, end)| {
+                let span = Span {
+                    at: *at,
+                    broadcast: start,
+                    length: end - start,
+                    estimated: false,
+                };
+                *at += end - start;
+                Some(span)
+            })
+            .collect();
+        let (id, file) = (id(n), format!("{n}.mkv"));
+        serde_json::from_value(serde_json::json!({
+            "id": id, "file": file, "kind": MediaKind::Video, "origin": origin, "map": map,
+        }))
+        .unwrap()
     }
 
     fn check(candidate: u32, against: u32, verdict: Verdict, defects: &[Defect]) -> Check {

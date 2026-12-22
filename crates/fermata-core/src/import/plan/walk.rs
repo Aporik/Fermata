@@ -1,5 +1,5 @@
 use super::{Candidate, Message, Unsupported, base_name, canonical};
-use crate::archive::AttachmentKind;
+use crate::archive::{AttachmentKind, ItemId};
 use crate::import::sidecar::{self, Sidecar};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
@@ -19,6 +19,7 @@ fn unreadable(candidates: &Sender<Candidate>, path: &Path) {
         sidecars: vec![],
         size: 0,
         unsupported: Some(Unsupported::Unreadable),
+        holder: None,
     });
 }
 
@@ -27,6 +28,7 @@ fn unreadable(candidates: &Sender<Candidate>, path: &Path) {
 pub(super) fn collect(
     picked: &[PathBuf],
     archive: &Path,
+    held: &(impl Fn(&Path) -> Option<ItemId> + Sync),
     candidates: &Sender<Candidate>,
     results: &Sender<Message>,
 ) {
@@ -55,6 +57,7 @@ pub(super) fn collect(
                         folders: folders.clone(),
                     },
                     archive,
+                    held,
                     &mut seen,
                     candidates,
                     results,
@@ -76,6 +79,7 @@ pub(super) fn collect(
             &folder,
             &Picked::Files(names),
             archive,
+            held,
             &mut seen,
             candidates,
             results,
@@ -88,6 +92,7 @@ fn send_folder(
     folder: &Path,
     picked: &Picked,
     archive: &Path,
+    held: &(impl Fn(&Path) -> Option<ItemId> + Sync),
     seen: &mut HashSet<PathBuf>,
     candidates: &Sender<Candidate>,
     results: &Sender<Message>,
@@ -170,9 +175,11 @@ fn send_folder(
             unreadable(candidates, &path);
             continue;
         };
+        let inside = canonical.starts_with(archive);
+        let holder = inside.then(|| held(&canonical)).flatten();
         let unsupported = if sidecar::is_incomplete(name) {
             Some(Unsupported::Incomplete)
-        } else if canonical.starts_with(archive) {
+        } else if inside && holder.is_none() {
             Some(Unsupported::InsideArchive)
         } else if fs::File::open(&path).is_err() {
             Some(Unsupported::Unreadable)
@@ -188,6 +195,7 @@ fn send_folder(
             media: path,
             folders: folders.clone(),
             unsupported,
+            holder,
         };
         if candidates.send(candidate).is_err() {
             break;

@@ -12,9 +12,10 @@ use serde::{Deserialize, Serialize};
 
 use super::metadata::{Sources, base_name, read_sources};
 mod walk;
+use super::known::{Known, KnownFiles, holder, known_files, misses_media, takes_media};
 use super::sidecar::Sidecar;
 use super::{ImportError, Importer, lock, same};
-use crate::archive::{Archive, Catalog, ChannelId, ItemId, Published, SourceId};
+use crate::archive::{Archive, ChannelId, ItemId, Published, SourceId, VersionId};
 
 /// What an import would do with each picked file, grouped by the channel that receives it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,16 +79,18 @@ pub struct PlanEntry {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Verdict {
     Ready,
-    /// The YouTube ID belongs to an item known only by its metadata. The media becomes its
-    /// first version, and the item stays in its channel.
+    /// The media goes to an item that exists, which stays in its channel. It becomes the first
+    /// version of an item known only by its metadata. On an item that misses a file, it is put
+    /// back as the version that it is, or becomes a new one when the record cannot tell.
     Attach {
         item: ItemId,
     },
-    /// The YouTube ID belongs to an item that already has media.
+    /// The YouTube ID belongs to an item that already has its media.
     Duplicate {
         item: ItemId,
     },
-    /// An earlier entry of this plan has the same YouTube ID and is imported instead.
+    /// An earlier entry of this plan has the same YouTube ID, or is the same missing file, and is
+    /// imported instead.
     DuplicateInBatch {
         first: EntryId,
     },
@@ -202,11 +205,12 @@ impl Importer {
         picked: &[PathBuf],
         mut found: impl FnMut(&Found),
     ) -> Result<ImportPlan, ImportError> {
-        let (root, imported) = {
+        let (root, known) = {
             let archive = lock(archive);
             let root = canonical(archive.root())?;
-            (root, imported_files(archive.catalog()))
+            (root, known_files(&archive))
         };
+        let held = |path: &Path| holder(&lock(archive), path);
         let workers = thread::available_parallelism()
             .map_or(1, NonZero::get)
             .min(8);
@@ -219,17 +223,19 @@ impl Importer {
         thread::scope(|scope| {
             {
                 let send_result = send_result.clone();
-                scope.spawn(move || walk::collect(picked, &root, &send_candidate, &send_result));
+                scope.spawn(move || {
+                    walk::collect(picked, &root, &held, &send_candidate, &send_result)
+                });
             }
             for _ in 0..workers {
                 let send_result = send_result.clone();
-                let (candidates, imported) = (&candidates, &imported);
+                let (candidates, known) = (&candidates, &known);
                 scope.spawn(move || {
                     loop {
                         let Ok(candidate) = lock(candidates).recv() else {
                             break;
                         };
-                        let inspected = self.inspect(candidate, imported);
+                        let inspected = self.inspect(candidate, known);
                         let message = Message::Inspected(Box::new(inspected));
                         if send_result.send(message).is_err() {
                             break;
@@ -239,14 +245,23 @@ impl Importer {
             }
             drop(send_result);
 
+            let mut add = |plan: &mut ImportPlan, inspected| {
+                let (target, entry) = decisions.decide(inspected, &lock(archive), &known);
+                plan.add(target.clone(), entry.clone());
+                Found::Entry { target, entry }
+            };
+            // A file that no record proves to be a missing one waits for those that one does, in
+            // whatever order the workers end.
+            let mut unproven = Vec::new();
             for message in results {
                 let report = match message {
                     Message::Inspected(inspected) => {
-                        let archive = lock(archive);
-                        let (target, entry) =
-                            decisions.decide((*inspected)?, archive.catalog(), &imported);
-                        plan.add(target.clone(), entry.clone());
-                        Found::Entry { target, entry }
+                        let inspected = (*inspected)?;
+                        if inspected.stands_in(&lock(archive), &known) {
+                            unproven.push(inspected);
+                            continue;
+                        }
+                        add(&mut plan, inspected)
                     }
                     Message::Orphan(sidecar) => {
                         plan.orphans.push(sidecar.clone());
@@ -254,6 +269,9 @@ impl Importer {
                     }
                 };
                 found(&report);
+            }
+            for inspected in unproven {
+                found(&add(&mut plan, inspected));
             }
             Ok::<_, ImportError>(())
         })?;
@@ -263,7 +281,7 @@ impl Importer {
     fn inspect(
         &self,
         mut candidate: Candidate,
-        imported: &Imported,
+        known: &KnownFiles,
     ) -> Result<Inspected, ImportError> {
         let probe = match candidate.unsupported {
             Some(_) => None,
@@ -282,8 +300,11 @@ impl Importer {
             probe.as_ref(),
             &candidate.folders,
         );
-        let key = (base_name(&candidate.media), candidate.size);
-        let sha256 = if candidate.unsupported.is_none() && imported.contains_key(&key) {
+        let name = base_name(&candidate.media);
+        let mut same_size = known.get(&candidate.size).into_iter().flatten();
+        let sha256 = if candidate.unsupported.is_none()
+            && same_size.any(|known| known.name.as_ref() == Some(&name) || known.is_missing())
+        {
             same::sha256(&candidate.media, None).unwrap_or_else(|_| {
                 candidate.unsupported = Some(Unsupported::Unreadable);
                 None
@@ -299,22 +320,6 @@ impl Importer {
     }
 }
 
-/// Earlier imports by file name and size, with the item and SHA-256 of each.
-type Imported = HashMap<(String, u64), Vec<(ItemId, String)>>;
-
-fn imported_files(catalog: &Catalog) -> Imported {
-    let mut imported = Imported::new();
-    for entry in catalog.items.values() {
-        for file in &entry.record.imports {
-            imported
-                .entry((file.name.clone(), file.size))
-                .or_default()
-                .push((entry.record.id(), file.sha256.clone()));
-        }
-    }
-    imported
-}
-
 /// A media file found among the picked paths, before it is probed.
 struct Candidate {
     media: PathBuf,
@@ -323,14 +328,41 @@ struct Candidate {
     sidecars: Vec<Sidecar>,
     size: u64,
     unsupported: Option<Unsupported>,
+    /// The item whose folder holds it, when that item misses a file.
+    holder: Option<ItemId>,
 }
 
 /// What reading a candidate found.
 struct Inspected {
     candidate: Candidate,
     sources: Sources,
-    /// Computed only when an earlier import recorded the same name and size.
+    /// Computed only when an earlier import recorded the same name and size, or a missing version
+    /// has the same size.
     sha256: Option<String>,
+}
+
+impl Inspected {
+    /// The missing version that the file is.
+    fn missing<'a>(&self, known: &'a KnownFiles) -> Option<&'a Known> {
+        let sha256 = self.sha256.as_ref()?;
+        (known.get(&self.candidate.size).into_iter().flatten())
+            .find(|known| known.sha256 == *sha256 && known.is_missing())
+    }
+
+    /// The item that holds the file, or has its video.
+    fn item(&self, archive: &Archive) -> Option<ItemId> {
+        let video = || self.sources.merge(None).video;
+        (self.candidate.holder)
+            .or_else(|| (archive.catalog()).item_by_source(&SourceId::youtube(video()?)))
+    }
+
+    /// Whether the file goes to an item that misses one, though no record proves it is that one.
+    fn stands_in(&self, archive: &Archive, known: &KnownFiles) -> bool {
+        self.missing(known).is_none()
+            && (self.item(archive))
+                .and_then(|item| archive.catalog().items.get(&item))
+                .is_some_and(|entry| misses_media(archive, entry))
+    }
 }
 
 enum Message {
@@ -346,6 +378,8 @@ struct Decisions {
     names: HashMap<SourceId, String>,
     /// The first imported entry for each YouTube ID.
     first: HashMap<String, EntryId>,
+    /// The entry that puts each missing version back.
+    refills: HashMap<VersionId, EntryId>,
 }
 
 impl Decisions {
@@ -354,9 +388,12 @@ impl Decisions {
     fn decide(
         &mut self,
         inspected: Inspected,
-        catalog: &Catalog,
-        imported: &Imported,
+        archive: &Archive,
+        known: &KnownFiles,
     ) -> (Target, PlanEntry) {
+        let catalog = archive.catalog();
+        let refill = inspected.missing(known);
+        let existing = (refill.map(|known| known.item)).or_else(|| inspected.item(archive));
         let Inspected {
             candidate,
             sources,
@@ -365,32 +402,34 @@ impl Decisions {
         let id = EntryId(self.next);
         self.next += 1;
         let video = sources.merge(None).video;
-        let existing = video
-            .as_ref()
-            .and_then(|video| catalog.item_by_source(&SourceId::youtube(video.clone())));
+        let name = base_name(&candidate.media);
+        let imported = sha256.and_then(|sha256| {
+            (known.get(&candidate.size).into_iter().flatten())
+                .find(|known| known.name.as_ref() == Some(&name) && known.sha256 == sha256)
+                .map(|known| known.item)
+        });
         let attach = existing
             .and_then(|item| catalog.items.get(&item))
-            .filter(|entry| entry.record.versions().is_empty());
+            .filter(|entry| refill.is_some() || takes_media(archive, entry));
         let fields = sources.merge(attach.map(|entry| &entry.record));
-        let previous = sha256.and_then(|sha256| {
-            imported[&(base_name(&candidate.media), candidate.size)]
-                .iter()
-                .find(|(_, hash)| *hash == sha256)
-                .map(|(item, _)| *item)
-        });
 
-        let mut verdict = match (candidate.unsupported, previous, existing, attach) {
+        let mut verdict = match (candidate.unsupported, existing, attach) {
             (Some(reason), ..) => Verdict::Unsupported { reason },
-            (None, Some(item), ..) => Verdict::AlreadyImported { item },
-            (None, None, Some(item), Some(_)) => Verdict::Attach { item },
-            (None, None, Some(item), None) => Verdict::Duplicate { item },
-            (None, None, None, _) => Verdict::Ready,
+            (None, Some(item), Some(_)) if refill.is_some() => Verdict::Attach { item },
+            _ if let Some(item) = imported => Verdict::AlreadyImported { item },
+            (None, Some(item), Some(_)) => Verdict::Attach { item },
+            (None, Some(item), None) => Verdict::Duplicate { item },
+            (None, None, _) => Verdict::Ready,
         };
-        if verdict.imports()
-            && let Some(video) = &video
-        {
-            let first = *self.first.entry(video.clone()).or_insert(id);
-            if first != id {
+        if verdict.imports() {
+            let first =
+                (video.as_ref()).map(|video| *self.first.entry(video.clone()).or_insert(id));
+            // Two files of one video can both be missing.
+            let first = match refill {
+                Some(known) => Some(*self.refills.entry(known.version).or_insert(id)),
+                None => first,
+            };
+            if let Some(first) = first.filter(|first| *first != id) {
                 verdict = Verdict::DuplicateInBatch { first };
             }
         }

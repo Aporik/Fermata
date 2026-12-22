@@ -82,9 +82,10 @@ run = [
 run = "node tools/dev/run.mjs core nextest run --locked -p fermata-core"
 
 [tasks."check:archive"]
-description = "Kill Archive writers, including at each trash, user work, and placed redownload step, and time scans in disposable folders"
+description = "Kill Archive writers, including at each first save, trash, user work, and placed redownload step, and time scans in disposable folders"
 run = [
   "node tools/dev/run.mjs core run --locked --release -p fermata-core --features interrupts --example archive-check -- kill",
+  "node tools/dev/run.mjs core run --locked --release -p fermata-core --features interrupts --example archive-check -- first",
   "node tools/dev/run.mjs core run --locked --release -p fermata-core --features interrupts --example archive-check -- trash",
   "node tools/dev/run.mjs core run --locked --release -p fermata-core --features interrupts --example archive-check -- user",
   "node tools/dev/run.mjs core run --locked --release -p fermata-core --features interrupts --example archive-check -- place",

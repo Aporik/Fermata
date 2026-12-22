@@ -130,7 +130,7 @@ fn a_redownload_whose_representative_file_is_gone_stays_unplaced() {
     let mut fixture = Fixture::new();
     upload(&fixture, &[(0.0, UPLOAD)], 1);
     save(&mut fixture);
-    let first = fixture.record().versions()[0].file_name();
+    let first = fixture.record().versions()[0].file_name().to_owned();
     fs::remove_file(fixture.item_dir().join(first)).unwrap();
     save(&mut fixture);
     let record = fixture.record();

@@ -49,11 +49,11 @@ pub use transcripts::CachedTranscript;
 pub(crate) use transcripts::{SearchRow, Source, TranscriptHead};
 
 use crate::archive::{
-    self, ArchiveId, Catalog, ChannelEntry, ChannelId, Collection, CollectionId, ItemEntry, ItemId,
+    ArchiveId, Catalog, ChannelEntry, ChannelId, Collection, CollectionId, ItemEntry, ItemId,
     Provider, RecordError, SourceId, UserWork,
 };
 
-const SCHEMA_VERSION: i64 = 26;
+const SCHEMA_VERSION: i64 = 27;
 /// Added by schema 10.
 const PLAYBACK: &str = "
     CREATE TABLE positions (item TEXT PRIMARY KEY, seconds REAL NOT NULL) STRICT;
@@ -169,8 +169,7 @@ impl Workspace {
         let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
         match version {
             0 => tx.execute_batch(SCHEMA)?,
-            5 => upgrade_items(&tx)?,
-            6..=SCHEMA_VERSION => {}
+            5..=SCHEMA_VERSION => {}
             other => return Err(Error::UnsupportedSchema(other)),
         }
         if version < 7 {
@@ -222,8 +221,12 @@ impl Workspace {
             tx.execute_batch(translations::SCHEMA)?;
         }
         if version < 26 {
-            tx.execute_batch(infos::SCHEMA)?;
             tx.execute_batch(marks::SCHEMA)?;
+        }
+        if version < 27 {
+            tx.execute_batch(infos::SCHEMA)?;
+            // Rows of Archive format 1 have no file names. The next opening indexes them again.
+            tx.execute("DELETE FROM indexed_archive", [])?;
         }
         if version != SCHEMA_VERSION {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -476,22 +479,6 @@ impl Workspace {
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?)
     }
-}
-
-/// Schema 6 reads item records whose versions name their origin. Rewrites older rows as the
-/// Archive reads its older records, so a disconnected Archive browses as before.
-fn upgrade_items(tx: &Transaction) -> Result<()> {
-    let rows = tx
-        .prepare("SELECT id, record FROM items")?
-        .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    for (id, record) in rows {
-        let record = archive::upgrade_item(&record)?;
-        tx.execute("UPDATE items SET record = ?2 WHERE id = ?1", [id, record])?;
-    }
-    Ok(())
 }
 
 /// Schema 8 reads job records that name the context of their next attempt and the sign-in of

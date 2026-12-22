@@ -72,10 +72,10 @@ fn a_download_keeps_one_item_through_interruptions_versions_and_moves() {
             .archive
             .root()
             .join(&fixture.archive.catalog().channels[&other.id()].folder);
-        fs::create_dir(other_dir.join("items")).unwrap();
+        fs::create_dir(other_dir.join("catalog")).unwrap();
         fs::rename(
             &from,
-            other_dir.join("items").join(from.file_name().unwrap()),
+            other_dir.join("catalog").join(from.file_name().unwrap()),
         )
         .unwrap();
 
@@ -90,7 +90,7 @@ fn a_download_keeps_one_item_through_interruptions_versions_and_moves() {
             entry.record.versions(),
             [first.version().clone(), second.version().clone()]
         );
-        assert_eq!(entry.record.representative(), Some(first.version()));
+        assert_eq!(entry.record.representative(), Some(&first.version()));
         assert_eq!(
             entry.record.downloads(),
             [saved.clone(), download(&second, "251")]

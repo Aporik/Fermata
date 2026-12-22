@@ -9,6 +9,7 @@ mod avatar;
 mod chat_pictures;
 mod clock;
 mod downloads;
+mod layout;
 mod music;
 mod post_order;
 mod records;
@@ -175,7 +176,7 @@ fn an_interrupted_update_leaves_one_complete_record_and_can_be_retried() {
         let item = &fixture.archive.catalog().items[&id];
         assert_eq!(item.record.title, if committed { "new" } else { "old" });
         assert_eq!(item.record.versions().len(), usize::from(committed));
-        let unlisted = ProblemKind::UnlistedMedia(media.version().file_name());
+        let unlisted = ProblemKind::UnlistedMedia(media.version().file_name().to_owned());
         let problems = &fixture.archive.catalog().problems;
         assert_eq!(
             problems.iter().any(|problem| problem.kind == unlisted),
@@ -191,7 +192,7 @@ fn an_interrupted_update_leaves_one_complete_record_and_can_be_retried() {
         assert_eq!(item.record.title, "new");
         assert_attachments(&dir, &item.record, &attachments);
         assert_eq!(item.record.versions(), [media.version().clone()]);
-        assert_eq!(item.record.representative(), Some(media.version()));
+        assert_eq!(item.record.representative(), Some(&media.version()));
         assert_eq!(fixture.archive.catalog().problems, []);
         assert_eq!(
             fs::read_to_string(dir.join(media.version().file_name())).unwrap(),
@@ -344,15 +345,15 @@ fn an_interrupted_channel_creation_can_be_retried() {
 }
 
 #[test]
-fn a_channel_folder_shows_its_name_and_id() {
+fn a_channel_folder_shows_its_name() {
     let long = "가".repeat(100);
     for (name, shown) in [
-        ("노래 채널", "노래 채널 "),
-        (r"a/b\..\c: live?", "a_b_.._c_ live_ "),
-        ("../escape", ".._escape "),
-        ("NUL.txt", "NUL.txt "),
-        ("  \t ", ""),
-        (long.as_str(), &format!("{} ", "가".repeat(40))),
+        ("노래 채널", Some("노래 채널")),
+        (r"a/b\..\c: live?", Some("a／b＼..＼c： live？")),
+        ("../escape", Some("..／escape")),
+        ("NUL.txt", Some("NUL_.txt")),
+        ("  \t ", None),
+        (long.as_str(), Some(&*"가".repeat(40))),
     ] {
         let mut fixture = Fixture::new();
         let channel = Channel::new(name, vec![]);
@@ -364,7 +365,9 @@ fn a_channel_folder_shows_its_name_and_id() {
         );
         let fixture = fixture.reopen();
         let entry = &fixture.archive.catalog().channels[&id];
-        assert_eq!(entry.folder, format!("channels/{shown}[{id}]"));
+        let tag = format!("[{}]", &id.to_string()[..8]);
+        let shown = shown.unwrap_or(&tag);
+        assert_eq!(entry.folder, format!("channels/{shown}"));
         assert_eq!(entry.record.name, name);
         assert_eq!(fixture.archive.catalog().problems, []);
     }
@@ -602,10 +605,7 @@ fn an_invalid_channel_record_leaves_its_items_unowned() {
             matches!(catalog.problems[0].kind, ProblemKind::InvalidRecord(_)),
             invalid
         );
-        assert_eq!(
-            catalog.problems[0].folders,
-            [format!("channels/Creator [{}]", fixture.channel)]
-        );
+        assert_eq!(catalog.problems[0].folders, ["channels/Creator"]);
 
         indexed(
             fixture
@@ -736,13 +736,13 @@ fn external_ids_deduplicate_but_do_not_identify() {
 fn a_record_without_its_media_is_reported_as_incomplete() {
     let mut fixture = Fixture::new();
     let media = fixture.staged("payload");
-    let version = media.version();
     let id = fixture.add_item("video", None);
     indexed(
         fixture
             .archive
             .update_item(id, Some(&media), &[], &mut fixture.workspace, |_| {}),
     );
+    let version = media.version();
     fs::remove_file(fixture.item_dir(id).join(version.file_name())).unwrap();
 
     fixture.archive.rescan().unwrap();
@@ -760,7 +760,7 @@ fn a_record_without_its_media_is_reported_as_incomplete() {
 }
 
 #[test]
-fn format_1_records_stay_readable() {
+fn format_1_channels_and_items_stay_readable() {
     let id = "6f2c1f3e-2f0a-4c53-9a55-0d6a1f0d7c11";
     let version = "0b0f8f0e-93a5-4a0e-8d4b-0d9a5c0c9e22";
     let channel = r#"{"format":1,"id":"6f2c1f3e-2f0a-4c53-9a55-0d6a1f0d7c11","name":"Creator",
@@ -781,11 +781,11 @@ fn format_1_records_stay_readable() {
     let with_media = |representative: &str| {
         format!(
             r#"{{"format":1,"id":"{id}","title":"Saved","source":{{"provider":"youtube","id":"v"}},
-            "versions":[{{"id":"{version}","kind":"audio"}}],"representative":"{representative}"}}"#
+            "versions":[{{"id":"{version}","file":"Saved.mka","kind":"audio"}}],"representative":"{representative}"}}"#
         )
     };
     let item = parse::<Item>(with_media(version).as_bytes()).unwrap();
-    assert_eq!(item.versions()[0].file_name(), format!("{version}.mka"));
+    assert_eq!(item.versions()[0].file_name(), "Saved.mka");
     assert!(parse::<Item>(with_media(id).as_bytes()).is_err());
 
     let unknown = metadata_only.replace("\"title\"", "\"owner\":\"x\",\"title\"");
@@ -948,7 +948,7 @@ fn invalid_channel_leaves_no_folder_and_changed_sources_prevent_edits() {
         !f.archive
             .root()
             .join("channels")
-            .join(channel_folder(&bad))
+            .join(names::owner_folder(&bad.name, bad.id(), |_| false))
             .exists()
     );
     let path = f.channel_dir().join("channel.json");
@@ -1277,12 +1277,12 @@ fn a_parallel_scan_matches_a_sequential_one() {
         .map(|i| fixture.add_item(&format!("item {i}"), Some(&format!("video{i}"))))
         .collect();
     let media = fixture.staged("payload");
-    let version = media.version();
     indexed(
         fixture
             .archive
             .update_item(ids[0], Some(&media), &[], &mut fixture.workspace, |_| {}),
     );
+    let version = media.version();
     fs::remove_file(fixture.item_dir(ids[0]).join(version.file_name())).unwrap();
     fs::write(fixture.item_dir(ids[1]).join("stray.mkv"), "x").unwrap();
     fs::write(fixture.item_dir(ids[2]).join("item.json"), "{").unwrap();

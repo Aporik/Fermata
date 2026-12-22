@@ -12,6 +12,8 @@
 //! - `records` checks posts, playlists, music, transcripts and summaries at every publication step.
 //! - `place` kills a writer at each step of a redownload placed on its item's clock, and checks
 //!   that the item keeps its old record or holds the whole placement, and that a retry finishes.
+//! - `first` kills a writer at each step of an item's first save, and checks that the item is whole
+//!   in its named folder, and that a retry finishes there.
 
 mod music;
 mod records;
@@ -65,6 +67,10 @@ fn main() -> Result {
         ["place-write", root, database, _, step] => {
             place_until_killed(Path::new(root), Path::new(database), step)
         }
+        ["first"] => first(),
+        ["first-write", root, database, _, step] => {
+            first_until_killed(Path::new(root), Path::new(database), step)
+        }
         ["kill"] => kill(20),
         ["kill", rounds] => kill(rounds.parse()?),
         ["scan"] => scan(&[100, 1_000, 10_000]),
@@ -73,7 +79,7 @@ fn main() -> Result {
             scan(&counts?)
         }
         _ => Err(
-            "usage: archive-check kill [rounds] | scan [item counts...] | trash | user | place | records"
+            "usage: archive-check kill [rounds] | scan [item counts...] | trash | user | place | first | records"
                 .into(),
         ),
     }
@@ -342,9 +348,12 @@ impl Broadcast {
             .trash()
             .iter()
             .any(|t| t.version.id == self.recording);
-        let name = |folder: &str| format!("{folder}/{}.mkv", self.recording);
-        let in_folder = archive.root().join(name(&entry.folder)).exists();
-        let in_trash = archive.root().join(name("trash")).exists();
+        let mut versions =
+            (entry.record.versions().iter()).chain(entry.record.trash().iter().map(|t| &t.version));
+        let recording = versions.find(|v| v.id == self.recording);
+        let exists = |folder: &str, name: &str| archive.root().join(folder).join(name).exists();
+        let in_folder = recording.is_some_and(|v| exists(&entry.folder, v.file_name()));
+        let in_trash = recording.is_some_and(|v| exists("trash", &v.id_name()));
         let shown = catalog.trash.iter().any(|e| {
             e.origin.as_ref().map(|o| (o.item, o.trashed.version.id))
                 == Some((self.item, self.recording))
@@ -835,6 +844,82 @@ fn place() -> Result {
          the new version, its map, the upload's map, and the new format together, and every \
          retry finished",
         PLACE_STEPS.len()
+    );
+    Ok(())
+}
+
+const FIRST_STEPS: [Step; 6] = [
+    Step::Placed,
+    Step::Media,
+    Step::RevisionWritten,
+    Step::RevisionPublished,
+    Step::RecordWritten,
+    Step::RecordPublished,
+];
+
+fn save_first(archive: &mut Archive, workspace: &mut Workspace) -> Result {
+    let item = *archive.catalog().items.keys().next().ok_or("no item")?;
+    let media = archive.stage_media(MediaKind::Video, Origin::Download)?;
+    fs::write(media.path(), b"media")?;
+    indexed(archive.update_item(item, Some(&media), &[], workspace, |_| {})?)
+}
+
+/// Saves the item's first media, stopping at `step`, and waits for the parent to kill this process.
+fn first_until_killed(root: &Path, database: &Path, step: &str) -> Result {
+    let mut archive = Archive::open(root)?;
+    let mut workspace = Workspace::open(database)?;
+    let step = (FIRST_STEPS.iter())
+        .find(|s| format!("{s:?}") == step)
+        .ok_or("unknown step")?;
+    archive.interrupt_at(Some(*step));
+    stop_and_wait(save_first(&mut archive, &mut workspace))
+}
+
+fn first() -> Result {
+    const NAMED: &str = "channels/Creator/videos/undated Broadcast [upload]";
+    for step in FIRST_STEPS {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().join("archive");
+        let database = dir.path().join("workspace.db");
+        let mut archive = Archive::create(&root)?;
+        let mut workspace = Workspace::open(&database)?;
+        let channel = Channel::new("Creator", vec![]);
+        indexed(archive.create_channel(&channel, &mut workspace)?)?;
+        let item = Item::new("Broadcast", Some(SourceId::youtube("upload")));
+        indexed(archive.create_item(channel.id(), &item, None, &[], &mut workspace)?)?;
+        drop((archive, workspace));
+
+        kill_at("first-write", &root, &database, "a first save", step)?;
+
+        let mut archive = Archive::open(&root)?;
+        let mut workspace = Workspace::open(&database)?;
+        archive.reindex(&mut workspace)?;
+        let whole = step == Step::RecordPublished;
+        let unlisted = usize::from(!whole && step != Step::Placed);
+        for retried in [false, true] {
+            if retried && !whole {
+                save_first(&mut archive, &mut workspace)?;
+                archive.rescan()?;
+                archive.reindex(&mut workspace)?;
+            }
+            let catalog = archive.catalog();
+            let entry = &catalog.items[&item.id()];
+            let versions = usize::from(whole || retried);
+            if entry.folder != NAMED
+                || entry.record.versions().len() != versions
+                || !entry.missing.is_empty()
+                || catalog.problems.len() != unlisted
+                || workspace.items()? != catalog.items
+            {
+                let problems = &catalog.problems;
+                return Err(format!("killed at {step:?}: {entry:?}, {problems:?}").into());
+            }
+        }
+    }
+    println!(
+        "{} kills at every step of a first save: the item was whole in its named folder, a media \
+         file without a record was reported and kept, and every retry finished",
+        FIRST_STEPS.len()
     );
     Ok(())
 }

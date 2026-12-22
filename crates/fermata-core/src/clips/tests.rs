@@ -25,7 +25,7 @@ fn item(
     representative: VersionId,
     trashed: &[(VersionId, Vec<serde_json::Value>)],
 ) -> Item {
-    let version = |(id, map): &(VersionId, Vec<serde_json::Value>)| json!({ "id": id, "kind": "video", "origin": "download", "map": map });
+    let version = |(id, map): &(VersionId, Vec<serde_json::Value>)| json!({ "id": id, "file": format!("{id}.mkv"), "kind": "video", "origin": "download", "map": map });
     serde_json::from_value(json!({
         "format": 1,
         "id": new_id::<ItemId>(),

@@ -703,6 +703,39 @@ mod tests {
     }
 
     #[test]
+    fn an_import_plays_in_place_of_a_recording_whose_file_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = open_library(&dir);
+        let channel = registered(&library).id;
+        let mut item = Item::new("Live", None);
+        item.live = Some(Live::Settled);
+        let version = (Origin::Recording, MediaKind::Video, 5);
+        let recording = add_version(&library, channel, &item, version, Some((10.0, None)));
+        let imported = {
+            let mut archive = lock(&library.archive);
+            let folder = archive.item_folder(item.id()).unwrap();
+            let entry = &archive.catalog().items[&item.id()];
+            let file = folder.join(entry.record.versions()[0].file_name());
+            fs::rename(&file, folder.join("Mine.mkv")).unwrap();
+            let media = (archive.stage_media(MediaKind::Video, Origin::Import)).unwrap();
+            fs::copy(folder.join("Mine.mkv"), media.path()).unwrap();
+            let workspace = &mut lock(&library.workspace);
+            let _saved = archive
+                .add_import(item.id(), &media, Some(5.0), &[], workspace, |_| {})
+                .unwrap();
+            media.version().id
+        };
+        assert_ne!(recording, imported);
+        let found = playable(&library, item.id()).unwrap();
+        assert_eq!(found.version, Some(imported));
+        let program = found.program.unwrap();
+        let pieces: Vec<_> = (program.pieces.iter())
+            .map(|piece| (piece.version, piece.start, piece.at, piece.broadcast))
+            .collect();
+        assert_eq!(pieces, [(imported, 0.0, 0.0, 10.0)]);
+    }
+
+    #[test]
     fn a_live_bar_across_a_recording_excerpts_and_a_vod_plays_each_file() {
         let dir = tempfile::tempdir().unwrap();
         let library = open_library(&dir);

@@ -6,12 +6,13 @@
 //! cancelled or failed job removes only its staged files.
 
 mod batch;
+mod known;
 pub(crate) mod metadata;
 mod plan;
 pub(crate) mod same;
 pub(crate) mod sidecar;
 mod staging;
-use staging::{Sidecars, copy_sidecar};
+use staging::{Sidecars, copy_file};
 #[cfg(test)]
 mod tests;
 mod tool;
@@ -33,6 +34,7 @@ use crate::files;
 use crate::index::Workspace;
 
 pub use batch::Batch;
+use known::{Hashed, Known, known_files};
 pub use plan::{EntryId, Found, ImportPlan, PlanEntry, PlanGroup, Target, Unsupported, Verdict};
 use sidecar::Names;
 pub use sidecar::Sidecar;
@@ -58,7 +60,7 @@ pub enum ImportError {
     InsideArchive(PathBuf),
     #[error("{0:?} is not a YouTube video ID")]
     InvalidYoutubeId(String),
-    #[error("item {0} already has this YouTube ID and media")]
+    #[error("item {0} already has this YouTube ID and its media")]
     Duplicate(ItemId),
     #[error("item {0} was imported from the same file")]
     AlreadyImported(ItemId),
@@ -136,8 +138,10 @@ pub struct Importer {
 /// Where a job's media goes.
 enum Destination {
     New(ChannelId),
-    /// An item known only by its metadata, as it was when the job started.
+    /// An item without media, or one that misses a file, as it was when the job started.
     Attach(Box<Item>),
+    /// The version that the source is, whose file is missing.
+    Refill(Known),
 }
 
 impl Importer {
@@ -186,10 +190,22 @@ impl Importer {
         let unreadable = |error| ImportError::Source(source.clone(), error);
         let canonical = fs::canonicalize(source).map_err(unreadable)?;
         let _claim = self.claim(canonical.clone())?;
-        let destination = destination(&lock(archive), &canonical, request, youtube.as_ref())?;
+        let size = fs::metadata(source).map_err(unreadable)?.len();
+        let Some(missing) = missing_version(archive, source, size, cancel)? else {
+            return Ok(None);
+        };
+        let destination = destination(
+            &lock(archive),
+            &canonical,
+            request,
+            youtube.as_ref(),
+            missing,
+        )?;
 
         let probe = self.tool.probe(source)?;
-        let size = fs::metadata(source).map_err(unreadable)?.len();
+        if let Destination::Refill(known) = destination {
+            return self.refill(archive, workspace, source, &probe, &known, cancel, report);
+        }
         let sources = metadata::read_sources(source, &request.sidecars, Some(&probe), &[]);
         if cancel.is_cancelled() {
             return Ok(None);
@@ -197,7 +213,7 @@ impl Importer {
 
         let existing = match &destination {
             Destination::Attach(item) => Some(&**item),
-            Destination::New(_) => None,
+            Destination::New(_) | Destination::Refill(_) => None,
         };
         let mut names = Names::default();
         let (mut staged, pictures) = {
@@ -247,7 +263,11 @@ impl Importer {
             return Ok(None);
         };
 
-        let fields = sources.merge(existing);
+        // A replacement for a missing file changes nothing else that the item says.
+        let fields = match existing {
+            Some(item) if !item.versions().is_empty() => metadata::Fields::from_record(item),
+            _ => sources.merge(existing),
+        };
         let mut sidecars = Sidecars::new(self, source, &probe, &staged.attachments, cancel)?;
         for sidecar in &request.sidecars {
             if cancel.is_cancelled() {
@@ -268,7 +288,7 @@ impl Importer {
                     .map_err(archive_error)?;
                 let path = attachment.path().to_owned();
                 staged.attachments.push(attachment);
-                copy_sidecar(&sidecar.path, &path, cancel)
+                copy_file(&sidecar.path, &path, cancel)
                     .map_err(|error| ImportError::Source(sidecar.path.clone(), error))?;
                 #[cfg(test)]
                 if let Some(after) = self.after_sidecar {
@@ -317,31 +337,81 @@ impl Importer {
             Destination::Attach(item) => {
                 let id = item.id();
                 let entry = archive.catalog().items.get(&id);
-                if !entry.is_some_and(|entry| entry.record.versions().is_empty()) {
+                if !entry.is_some_and(|entry| known::takes_media(&archive, entry)) {
                     return Err(ImportError::Duplicate(id));
                 }
                 archive
-                    .update_item(
+                    .add_import(
                         id,
-                        Some(&staged.media),
+                        &staged.media,
+                        probe.duration.map(|d| d.as_secs_f64()),
                         &staged.attachments,
                         workspace,
                         |item| {
-                            let fields = sources.merge(Some(item));
-                            item.title = title(&fields);
-                            fields.apply(item);
+                            if item.versions().is_empty() {
+                                let fields = sources.merge(Some(item));
+                                item.title = title(&fields);
+                                fields.apply(item);
+                            }
                             item.imports.push(imported.clone());
                         },
                     )
                     .map(|_| id)
             }
+            Destination::Refill(_) => unreachable!("a refill returned above"),
         };
         let id = saved.map_err(archive_error)?;
-        if probe.streams.iter().any(|s| s.kind == StreamKind::Audio) {
-            let _ = workspace.transcript_media(id);
-            let _ = workspace.transcript_due(&archive, id);
-        }
+        transcribe(&archive, workspace, id, &probe);
         Ok(Some(id))
+    }
+
+    /// Copies the source back as the version that it is. An imported source is copied into
+    /// Matroska again, and a file that a download saved is copied as it is.
+    #[expect(clippy::too_many_arguments, reason = "one import's whole context")]
+    fn refill(
+        &self,
+        archive: &Mutex<Archive>,
+        workspace: &Mutex<Workspace>,
+        source: &Path,
+        probe: &Probe,
+        known: &Known,
+        cancel: &Cancel,
+        report: &mut impl FnMut(&Status),
+    ) -> Result<Option<ItemId>, ImportError> {
+        let unreadable = |error| ImportError::Source(source.to_owned(), error);
+        let staged = Staged {
+            media: lock(archive)
+                .stage_media(known.kind, Origin::Import)
+                .map_err(archive_error)?,
+            attachments: Vec::new(),
+        };
+        let path = staged.media.path();
+        let sha256 = match known.hashed {
+            Hashed::Source => self.copy(source, probe, &staged.media, &[], cancel, report)?,
+            Hashed::Saved => {
+                report(&Status::Copying {
+                    position: Duration::ZERO,
+                    duration: probe.duration,
+                });
+                copy_file(source, path, cancel).map_err(unreadable)?;
+                same::sha256(path, Some(cancel)).map_err(unreadable)?
+            }
+        };
+        let Some(sha256) = sha256.filter(|_| !cancel.is_cancelled()) else {
+            return Ok(None);
+        };
+        if sha256 != known.sha256 {
+            let changed = io::Error::other("the file changed while it was copied");
+            return Err(unreadable(changed));
+        }
+        report(&Status::Publishing);
+        let mut archive = lock(archive);
+        let workspace = &mut lock(workspace);
+        let _saved = archive
+            .refill(known.item, known.version, &staged.media, workspace)
+            .map_err(archive_error)?;
+        transcribe(&archive, workspace, known.item, probe);
+        Ok(Some(known.item))
     }
 
     /// Copies the media and its pictures, and hashes the source meanwhile. Returns the SHA-256
@@ -407,12 +477,45 @@ impl Importer {
     }
 }
 
-/// Checks the source and the YouTube ID against the Archive before anything is copied.
+/// Lets a transcript follow the media that an import brought.
+fn transcribe(archive: &Archive, workspace: &mut Workspace, item: ItemId, probe: &Probe) {
+    if probe.streams.iter().any(|s| s.kind == StreamKind::Audio) {
+        let _ = workspace.transcript_media(item);
+        let _ = workspace.transcript_due(archive, item);
+    }
+}
+
+/// The listed version whose file is missing and whose recorded hash the source has. Reads the
+/// source only when a missing one has its size. The outer `None` means cancelled.
+fn missing_version(
+    archive: &Mutex<Archive>,
+    source: &Path,
+    size: u64,
+    cancel: &Cancel,
+) -> Result<Option<Option<Known>>, ImportError> {
+    let known = known_files(&lock(archive)).remove(&size);
+    let mut missing: Vec<_> = (known.into_iter().flatten())
+        .filter(Known::is_missing)
+        .collect();
+    if missing.is_empty() {
+        return Ok(Some(None));
+    }
+    let sha256 = same::sha256(source, Some(cancel))
+        .map_err(|error| ImportError::Source(source.to_owned(), error))?;
+    Ok(sha256.map(|sha256| {
+        missing.retain(|known| known.sha256 == sha256);
+        missing.into_iter().next()
+    }))
+}
+
+/// Checks the source and the YouTube ID against the Archive before anything is copied. A file
+/// inside the Archive is refused, except in the folder of an item that misses one.
 fn destination(
     archive: &Archive,
     canonical: &Path,
     request: &Request,
     youtube: Option<&SourceId>,
+    missing: Option<Known>,
 ) -> Result<Destination, ImportError> {
     let inside = files::inside(canonical, archive.root()).map_err(|source| {
         archive_error(archive::Error::Io {
@@ -420,13 +523,18 @@ fn destination(
             source,
         })
     })?;
-    if inside {
+    let holder = known::holder(archive, canonical).filter(|_| inside);
+    if inside && holder.is_none() {
         return Err(ImportError::InsideArchive(request.source.clone()));
     }
+    if let Some(missing) = missing {
+        return Ok(Destination::Refill(missing));
+    }
     let catalog = archive.catalog();
-    if let Some(existing) = youtube.and_then(|youtube| catalog.item_by_source(youtube)) {
+    let existing = youtube.and_then(|youtube| catalog.item_by_source(youtube));
+    if let Some(existing) = holder.or(existing) {
         return match catalog.items.get(&existing) {
-            Some(entry) if entry.record.versions().is_empty() => {
+            Some(entry) if known::takes_media(archive, entry) => {
                 Ok(Destination::Attach(Box::new(entry.record.clone())))
             }
             _ => Err(ImportError::Duplicate(existing)),

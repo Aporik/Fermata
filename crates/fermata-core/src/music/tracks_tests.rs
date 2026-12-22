@@ -29,7 +29,7 @@ fn item(versions: serde_json::Value, representative: &str, live: bool) -> Item {
 fn saved(origin: &str) -> (Item, VersionId) {
     let id = new_id::<String>();
     let item = item(
-        json!([{ "id": id, "kind": "video", "origin": origin }]),
+        json!([{ "id": id, "file": format!("{id}.mkv"), "kind": "video", "origin": origin }]),
         &id,
         false,
     );
@@ -326,11 +326,11 @@ fn promoted() -> (Item, VersionId, VersionId) {
     let item = item(
         json!([
             {
-                "id": recording, "kind": "video", "origin": "recording",
+                "id": recording, "file": format!("{recording}.mkv"), "kind": "video", "origin": "recording",
                 "map": [{ "at": 0.0, "broadcast": 0.0, "length": 7200.0 }],
             },
             {
-                "id": vod, "kind": "video", "origin": "vod",
+                "id": vod, "file": format!("{vod}.mkv"), "kind": "video", "origin": "vod",
                 "map": [
                     { "at": 0.0, "broadcast": 30.0, "length": 1000.0 },
                     { "at": 1000.0, "broadcast": 1330.0, "length": 5000.0 },
@@ -462,10 +462,10 @@ fn an_unplaced_version_keeps_its_times_and_singing_on_its_own_stretch() {
     let item = item(
         json!([
             {
-                "id": recording, "kind": "video", "origin": "recording",
+                "id": recording, "file": format!("{recording}.mkv"), "kind": "video", "origin": "recording",
                 "map": [{ "at": 0.0, "broadcast": 0.0, "length": 3600.0 }],
             },
-            { "id": vod, "kind": "video", "origin": "vod" },
+            { "id": vod, "file": format!("{vod}.mkv"), "kind": "video", "origin": "vod" },
         ]),
         &recording,
         true,
@@ -537,7 +537,7 @@ fn unrelated_clocks_place_nothing() {
     record["versions"]
         .as_array_mut()
         .unwrap()
-        .push(json!({ "id": download, "kind": "video", "origin": "download" }));
+        .push(json!({ "id": download, "file": format!("{download}.mkv"), "kind": "video", "origin": "download" }));
     let item: Item = serde_json::from_value(record).unwrap();
     let download: VersionId = download.parse().unwrap();
     let rows = [
@@ -683,11 +683,11 @@ fn a_piece_that_runs_on_past_the_clock_splits_at_its_end() {
     let item = item(
         json!([
             {
-                "id": recording, "kind": "video", "origin": "recording",
+                "id": recording, "file": format!("{recording}.mkv"), "kind": "video", "origin": "recording",
                 "map": [{ "at": 0.0, "broadcast": 0.0, "length": 1800.0 }],
             },
             {
-                "id": vod, "kind": "video", "origin": "vod",
+                "id": vod, "file": format!("{vod}.mkv"), "kind": "video", "origin": "vod",
                 "map": [
                     { "at": 0.0, "broadcast": 0.0, "length": 1800.0 },
                     { "at": 1800.0, "broadcast": 1800.0, "length": 600.0, "estimated": true },
@@ -724,11 +724,11 @@ fn a_map_the_player_does_not_trust_places_nothing_on_the_clock() {
     let item = item(
         json!([
             {
-                "id": recording, "kind": "video", "origin": "recording",
+                "id": recording, "file": format!("{recording}.mkv"), "kind": "video", "origin": "recording",
                 "map": [{ "at": 0.0, "broadcast": 0.0, "length": 3600.0 }],
             },
             {
-                "id": vod, "kind": "video", "origin": "vod",
+                "id": vod, "file": format!("{vod}.mkv"), "kind": "video", "origin": "vod",
                 "map": [{ "at": 0.0, "broadcast": 30.0, "length": 3500.0 }],
             },
         ]),
@@ -830,7 +830,7 @@ fn redownload(map: serde_json::Value) -> (Item, VersionId) {
         record["versions"][0]["map"] = json!([{ "at": 0, "broadcast": 0, "length": 600 }]);
     }
     record["versions"].as_array_mut().unwrap().push(json!({
-        "id": current, "kind": "video", "origin": "download", "map": map,
+        "id": current, "file": format!("{current}.mkv"), "kind": "video", "origin": "download", "map": map,
     }));
     (serde_json::from_value(record).unwrap(), original)
 }
@@ -881,7 +881,7 @@ fn a_manual_save_after_promotion_decides_placement_across_restore_and_discard() 
     versions.insert(
         1,
         json!({
-            "id": current, "kind": "video", "origin": "download",
+            "id": current, "file": format!("{current}.mkv"), "kind": "video", "origin": "download",
             "map": [{ "at": 0, "broadcast": 60, "length": 6000 }],
         }),
     );
@@ -970,10 +970,10 @@ fn analysed_coverage_follows_the_bar_across_versions_and_past_the_clock() {
     let item = item(
         json!([
             {
-                "id": recording, "kind": "video", "origin": "recording",
+                "id": recording, "file": format!("{recording}.mkv"), "kind": "video", "origin": "recording",
                 "map": [{ "at": 0.0, "broadcast": 0.0, "length": 3600.0 }],
             },
-            { "id": vod, "kind": "video", "origin": "vod" },
+            { "id": vod, "file": format!("{vod}.mkv"), "kind": "video", "origin": "vod" },
         ]),
         &recording,
         true,

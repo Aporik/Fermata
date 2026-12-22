@@ -18,12 +18,12 @@ fn at(second: i64) -> Timestamp {
 fn item(vod: bool) -> Item {
     let recording = new_id::<String>();
     let mut versions = vec![json!({
-        "id": recording, "kind": "video", "origin": "recording",
+        "id": recording, "file": format!("{recording}.mkv"), "kind": "video", "origin": "recording",
         "map": [{ "at": 0.0, "broadcast": 0.0, "length": 7200.0 }],
     })];
     if vod {
         versions.push(json!({
-            "id": new_id::<String>(), "kind": "video", "origin": "vod",
+            "id": new_id::<String>(), "file": "vod.mkv", "kind": "video", "origin": "vod",
             "map": [{ "at": 0.0, "broadcast": 30.0, "length": 7000.0 }],
         }));
     }
@@ -686,11 +686,11 @@ fn a_copied_range_ends_where_it_closes_at_a_cut() {
         "title": "【歌枠】Evening",
         "versions": [
             {
-                "id": recording, "kind": "video", "origin": "recording",
+                "id": recording, "file": format!("{recording}.mkv"), "kind": "video", "origin": "recording",
                 "map": [{ "at": 0.0, "broadcast": 0.0, "length": 7200.0 }],
             },
             {
-                "id": new_id::<String>(), "kind": "video", "origin": "vod",
+                "id": new_id::<String>(), "file": "vod.mkv", "kind": "video", "origin": "vod",
                 "map": [
                     { "at": 0.0, "broadcast": 30.0, "length": 1000.0 },
                     { "at": 1000.0, "broadcast": 1330.0, "length": 5000.0 },

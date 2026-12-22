@@ -24,9 +24,9 @@ fn video() -> (Item, VersionId, VersionId) {
     let item = serde_json::from_value(json!({
         "format": 2, "id": Uuid::new_v4().to_string(), "title": "Test",
         "versions": [
-            {"id": first, "kind":"video", "origin":"import",
+            {"id": first, "file": format!("{first}.mkv"), "kind":"video", "origin":"import",
              "map":[{"at":0,"broadcast":2,"length":50}]},
-            {"id": vod, "kind":"video","origin":"download",
+            {"id": vod, "file": format!("{vod}.mkv"), "kind":"video","origin":"download",
              "map":[{"at":0,"broadcast":0,"length":5},
                     {"at":5,"broadcast":10,"length":5},
                     {"at":10,"broadcast":15,"length":5,"estimated":true}]}
@@ -157,7 +157,7 @@ fn the_download_that_defines_the_clock_needs_no_conversion_online() {
     let id = Uuid::new_v4().to_string();
     let item = serde_json::from_value(json!({
         "format": 2, "id": Uuid::new_v4().to_string(), "title": "Test",
-        "versions": [{"id":id, "kind":"video", "origin":"download"}],
+        "versions": [{"id":id, "file": format!("{id}.mkv"), "kind":"video", "origin":"download"}],
         "representative": id,
     }))
     .unwrap();
