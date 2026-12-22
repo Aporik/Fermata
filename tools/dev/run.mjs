@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { checkout, claimHome } from "./checkout.mjs";
 import { clean, cleanBuilds, sweep } from "./clean.mjs";
 import { writeAppNotices, writeSidecarNotices } from "./notices.mjs";
+import { seedBuild } from "./seed.mjs";
 import { fetchSidecars, toolsFolder } from "./sidecars.mjs";
 
 const [command, ...args] = process.argv.slice(2);
@@ -88,6 +89,7 @@ switch (command) {
   case "core":
   case "cargo": {
     if (command === "core") process.env.CARGO_TARGET_DIR = coreTarget;
+    seedBuild(root, process.env.CARGO_TARGET_DIR);
     const child = spawnSync("cargo", args, { stdio: "inherit" });
     if (child.error) throw child.error;
     process.exitCode = child.status ?? 1;
@@ -105,6 +107,7 @@ switch (command) {
     server.printUrls();
     if (command === "dev") {
       try {
+        seedBuild(root, process.env.CARGO_TARGET_DIR);
         const { run } = await import("@tauri-apps/cli");
         const config = { build: { devUrl: `http://${host}:${port}` } };
         await run(["dev", "--config", JSON.stringify(config)]);

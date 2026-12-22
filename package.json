@@ -20,6 +20,7 @@
     "ignoreBinaries": [
       "cargo-about",
       "mise",
+      "robocopy",
       "rustup"
     ],
     "ignoreUnresolved": [
