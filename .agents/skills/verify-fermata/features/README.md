@@ -37,4 +37,4 @@ Each file has an H1 title, one paragraph on what the person sees, and four H2 se
 - What needs YouTube: adding a channel, saving, recording, posts, online playback, the account.
 - What needs a downloaded model: transcripts, summaries, translation, singing detection.
 - First run and choosing an Archive, which only a release build shows.
-- Multiview, Shorts, clips, insights, songs, and the tray and quit confirmation.
+- Multiview, Shorts, clips, songs, and the tray and quit confirmation.

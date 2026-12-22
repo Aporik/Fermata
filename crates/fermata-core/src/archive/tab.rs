@@ -24,7 +24,7 @@ impl Tab {
     }
 
     /// `listed` is the channel tab that lists the item, `airing` whether a listing showed it on
-    /// air or upcoming, and `said` what its info.json says.
+    /// air or upcoming, and `said` what its info.json says, or else a feed or the members listing.
     ///
     /// A Premiere is a video, as in OshiArchive. It airs and has chat, and a Live tab can list
     /// it meanwhile, so what a Videos tab or its info.json says outranks those.

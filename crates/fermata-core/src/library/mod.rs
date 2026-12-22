@@ -268,7 +268,7 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
     let (work, setlists) = (workspace.user_work()?, workspace.setlists()?);
     let tags = Tags::new(&work, &setlists, workspace)?;
     let airings = airings(workspace)?;
-    let infos = workspace.info_tabs()?;
+    let infos = workspace.said_tabs()?;
     let listed: HashMap<ChannelId, Listed> = channels
         .iter()
         .map(|(&id, entry)| (id, Listed::index(&entry.record)))

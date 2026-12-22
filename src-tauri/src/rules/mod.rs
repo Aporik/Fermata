@@ -349,7 +349,7 @@ pub async fn preview_condition(
         let catalog = archive.catalog();
         let airings = channels::airings(&workspace).map_err(error)?;
         let facts = workspace.item_facts().map_err(error)?;
-        let infos = workspace.info_tabs().map_err(error)?;
+        let infos = workspace.said_tabs().map_err(error)?;
         let listed = (catalog.channels.get(&channel))
             .map(|entry| channels::Listed::index(&entry.record))
             .unwrap_or_default();

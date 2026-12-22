@@ -12,7 +12,7 @@
         "title": {"content": "The first members video"},
         "metadata": {"contentMetadataViewModel": {"metadataRows": [
           {"metadataParts": [{"text": {"content": "Synthetic Channel"}}]},
-          {"metadataParts": [{"text": {"content": "50 views"}}, {"text": {"content": "3 years ago"}}]}
+          {"metadataParts": [{"text": {"content": "50 views"}}, {"text": {"content": "Streamed 3 years ago"}}]}
         ]}}
       }},
       "rendererContext": {"commandContext": {"onTap": {"innertubeCommand": {"watchEndpoint": {

@@ -1,7 +1,7 @@
 //! Lists a YouTube channel's items and keeps each one as a metadata-only Archive item.
 //!
 //! A scan reads the public and members RSS feeds, then pages through the Videos, Shorts, and Live
-//! tabs. Each page is saved before the next request, and nothing about the scan itself is stored.
+//! tabs. It ends with the newest members-only uploads, which the tabs can leave out. Each page is saved before the next request, and nothing about the scan itself is stored.
 //! A later scan starts again from the feeds. The signed-in [`members`] listing pages through every
 //! members-only upload.
 
@@ -46,7 +46,7 @@ pub enum Request {
     BrowseNext {
         token: Token,
     },
-    /// The first page of the playlist `VLUUMO<id without UC>`, signed in.
+    /// The first page of the playlist `VLUUMO<id without UC>`.
     Members {
         channel: String,
     },
@@ -257,12 +257,13 @@ impl Error {
         matches!(self, Self::Transport { source, .. } if source.is::<Throttled>())
     }
 
-    /// Whether the channel has no members feed, which is normal without a membership program.
+    /// Whether the channel has no members feed or playlist, which is normal without a membership
+    /// program.
     pub fn is_missing_members_feed(&self) -> bool {
         matches!(
             self,
             Self::Transport {
-                request: Request::Rss { feed: Feed::Members, .. },
+                request: Request::Rss { feed: Feed::Members, .. } | Request::Members { .. },
                 source,
             } if source.is::<NotFound>()
         )
@@ -303,9 +304,10 @@ enum State {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScanMode {
-    /// Both feeds, then every tab to its end.
+    /// Both feeds, then every tab to its end, then the first page of the members listing.
     Full,
-    /// Both feeds, then each tab until a page lists a video it already listed.
+    /// Both feeds, then each tab until a page lists a video it already listed, then the first page
+    /// of the members listing.
     Recent,
     /// Only one feed. A failed feed fails the scan.
     Feed(Feed),
@@ -346,11 +348,11 @@ impl PreparedStep {
                 let absent = listing.absent;
                 (listing, None, absent)
             }
-            // The feed fails often on its own, and the Videos tab lists recent uploads too. A
-            // limit holds back the tabs as well.
+            // The feed fails often on its own, and the Videos tab lists recent uploads too. The
+            // members listing only adds to the tabs. A limit holds back the tabs as well.
             Err(error)
-                if matches!(self.state, State::Rss(_))
-                    && !matches!(self.target.mode, ScanMode::Feed(_))
+                if matches!(self.state, State::Rss(_) | State::Members(_))
+                    && !matches!(self.target.mode, ScanMode::Feed(_) | ScanMode::Members)
                     && !error.is_throttled() =>
             {
                 let absent = error.is_missing_members_feed();
@@ -513,6 +515,11 @@ impl FetchedStep {
             }
             State::Members(playlist) => {
                 let mut page = target.save(&listing.observations, false, archive, workspace)?;
+                if target.mode != ScanMode::Members {
+                    page.feed_error = feed_error;
+                    let state = None;
+                    return Ok((page, Scan { target, state }));
+                }
                 page.absent = absent;
                 let state = playlist
                     .after(listing)
@@ -572,7 +579,11 @@ impl FetchedStep {
                 seen_tokens,
             }),
             _ if target.mode == ScanMode::Live => None,
-            _ => browse::following(tab).map(|tab| State::BrowseFirst { tab }),
+            _ => match browse::following(tab) {
+                Some(tab) => Some(State::BrowseFirst { tab }),
+                None => (workspace.source_has_members_feed(&target.source)?)
+                    .then(|| State::Members(Playlist::default())),
+            },
         };
         Ok((page, Scan { target, state }))
     }

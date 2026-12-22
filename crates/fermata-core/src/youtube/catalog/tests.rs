@@ -6,6 +6,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::archive::{Channel, ItemEntry, ItemId, TimeUnit};
+use crate::channels::kind_of;
 
 const CHANNEL: &str = "UC-example";
 
@@ -809,9 +810,48 @@ fn the_members_feed_marks_its_videos_until_a_tab_shows_one_without_the_badge() {
         .unwrap();
     assert!(marked(&fixture, "vid-recent1"));
     assert!(marked(&fixture, "vid-short1"));
+    // No tab lists either yet, and the feed links the Short as one.
+    let kind =
+        |video: &str| kind_of(&fixture.archive, &fixture.workspace, fixture.item(video)).unwrap();
+    assert_eq!(kind("vid-short1"), Tab::Shorts);
+    assert_eq!(kind("vid-recent1"), Tab::Videos);
 
     fixture.scan(&mut upstream).unwrap();
     assert!(!marked(&fixture, "vid-recent1"));
     // The Shorts tab shows no badges, so it says nothing.
     assert!(marked(&fixture, "vid-short1"));
+}
+
+#[test]
+fn a_scan_ends_with_the_newest_members_only_uploads_and_goes_without_them() {
+    let mut fixture = Fixture::new();
+    let mut upstream = Replay::upstream();
+    upstream.responses.insert(
+        Request::Rss {
+            channel: CHANNEL.to_owned(),
+            feed: Feed::Members,
+        },
+        include_str!("fixtures/feed.xml").to_owned(),
+    );
+    // The listing fails, and what the tabs listed stays.
+    let pages = fixture.scan(&mut upstream).unwrap();
+    assert!(pages.last().unwrap().feed_error.is_some());
+    fixture.item("vid-recent1");
+
+    let members = Request::Members {
+        channel: CHANNEL.to_owned(),
+    };
+    let listing = include_str!("fixtures/members.json").replace("2 weeks", "Streamed 2 weeks");
+    upstream.responses.insert(members.clone(), listing);
+    let pages = fixture.scan(&mut upstream).unwrap();
+    // It names a next page, which only the signed-in listing reads.
+    assert_eq!(upstream.sent.last(), Some(&members));
+    let last = pages.last().unwrap();
+    assert_eq!((last.created, last.feed_error.as_ref()), (2, None));
+    let kind =
+        |video: &str| kind_of(&fixture.archive, &fixture.workspace, fixture.item(video)).unwrap();
+    assert_eq!(kind("mem-recent1"), Tab::Live);
+    assert_eq!(kind("mem-older2"), Tab::Videos);
+    let facts = fixture.workspace.item_facts().unwrap();
+    assert!(facts.marks(fixture.id("mem-older2")).members);
 }

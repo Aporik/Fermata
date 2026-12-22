@@ -3,9 +3,9 @@
 use jiff::Timestamp;
 use serde_json::Value;
 
-use super::browse::{ago, array, json, non_empty_string, video};
+use super::browse::{ago, array, json, non_empty_string, streamed, video};
 use super::{Listing, Observation, Token, canonical_thumbnail};
-use crate::archive::{Published, SourceId, TimeUnit};
+use crate::archive::{Published, SourceId, Tab, TimeUnit};
 use crate::index::Seen;
 
 /// How many entries a full first page lists. A later page may list a few more.
@@ -171,14 +171,16 @@ fn observation(video: &Value, seen: Timestamp) -> Result<Observation, String> {
             thumbnails.push(url);
         }
     }
+    let info: Vec<&str> = array(video.pointer("/videoInfo/runs"))
+        .iter()
+        .filter_map(|run| run["text"].as_str())
+        .collect();
     Ok(Observation {
         video: SourceId::youtube(id),
         title,
         original_title: false,
         description: None,
-        published: array(video.pointer("/videoInfo/runs"))
-            .iter()
-            .filter_map(|run| run["text"].as_str())
+        published: (info.iter())
             .filter_map(|text| {
                 ago(text).or_else(|| text.ends_with(" ago").then_some((0, TimeUnit::Unknown)))
             })
@@ -193,7 +195,10 @@ fn observation(video: &Value, seen: Timestamp) -> Result<Observation, String> {
             .and_then(|seconds| seconds.parse().ok()),
         thumbnails,
         broadcast: None,
-        marks: Seen::default(),
+        marks: Seen {
+            tab: streamed(&info).then_some(Tab::Live),
+            ..Seen::default()
+        },
         seen,
     })
 }
@@ -289,11 +294,13 @@ mod tests {
                 ["https://i.ytimg.com/vi/mem-recent1/hqdefault.jpg"]
             );
             assert_eq!(recent.broadcast, None);
+            assert_eq!(recent.marks.tab, None);
             assert_eq!(listing.observations[1].published, None);
         }
 
         let page = next(include_str!("fixtures/members-2.json"), seen()).unwrap();
         assert_eq!(ids(&page), ["mem-oldest3"]);
+        assert_eq!(page.observations[0].marks.tab, Some(Tab::Live));
         assert!(page.next.is_none());
 
         let page = next(include_str!("fixtures/members-viewmodel-2.json"), seen()).unwrap();
@@ -304,6 +311,7 @@ mod tests {
             Some("members-page-3")
         );
         assert_eq!(page.observations[0].title, "The first members video");
+        assert_eq!(page.observations[0].marks.tab, Some(Tab::Live));
     }
 
     #[test]

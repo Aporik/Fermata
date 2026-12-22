@@ -148,7 +148,7 @@ impl<'a> Lists<'a> {
         Ok(Self {
             archive,
             facts: workspace.item_facts()?,
-            infos: workspace.info_tabs()?,
+            infos: workspace.said_tabs()?,
             airings: aired(&discoveries),
             discoveries,
             listed: HashMap::new(),

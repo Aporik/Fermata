@@ -1,5 +1,5 @@
 //! The signed-in listing of a channel's members-only uploads, the playlist `VLUUMO<id without
-//! UC>`. The anonymous members feed lists only the newest 15.
+//! UC>`. Without an account, a scan reads its first page and the members feed the newest 15.
 //!
 //! [`SignedIn`] is the signed-in context. Its backoff holds back only signed-in requests, and a
 //! listing that throttling stops keeps its next page for the next scan that lists the channel.
@@ -239,17 +239,20 @@ struct Unreachable;
 impl Transport for Account<'_> {
     fn send(&mut self, request: &Request) -> Result<String, TransportError> {
         let body = match request {
-            Request::Members { channel } => {
-                let id = channel
-                    .strip_prefix("UC")
-                    .ok_or("not a YouTube channel ID")?;
-                json!({ "browseId": format!("VLUUMO{id}") })
-            }
+            Request::Members { channel } => json!({ "browseId": members_playlist(channel)? }),
             Request::MembersNext { token } => json!({ "continuation": token.as_str() }),
             _ => return Err("only the members listing is signed in".into()),
         };
         classify_answer(self.session.browse(body), self.sent)
     }
+}
+
+/// The playlist of a channel's members-only uploads.
+pub(super) fn members_playlist(channel: &str) -> Result<String, &'static str> {
+    let id = channel
+        .strip_prefix("UC")
+        .ok_or("not a YouTube channel ID")?;
+    Ok(format!("VLUUMO{id}"))
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

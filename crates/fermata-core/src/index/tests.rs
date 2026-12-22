@@ -1,5 +1,5 @@
 use super::*;
-use crate::archive::{Archive, Channel, Item, Saved};
+use crate::archive::{Archive, Channel, Item, Saved, Tab};
 
 impl Workspace {
     pub(crate) fn fail_fast_when_blocked(&self) {
@@ -427,4 +427,27 @@ fn schema_15_gains_song_lines_and_keeps_setlist_checks() {
     let w = Workspace::open(&path).unwrap();
     assert!(w.song_lines().unwrap().is_empty());
     assert_eq!(w.setting("theme").unwrap().as_deref(), Some("dark"));
+}
+
+#[test]
+fn schema_27_keeps_its_marks_and_gains_their_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.db");
+    let w = Workspace::open(&path).unwrap();
+    let item = Item::new("Video", None).id();
+    w.db.execute_batch(&format!(
+        "ALTER TABLE marks DROP COLUMN tab;
+         INSERT INTO marks (item, members) VALUES ('{item}', 1);
+         PRAGMA user_version=27;"
+    ))
+    .unwrap();
+    drop(w);
+    let mut w = Workspace::open(&path).unwrap();
+    assert!(w.marks().unwrap()[&item].members);
+    let streamed = Seen {
+        tab: Some(Tab::Live),
+        ..Seen::default()
+    };
+    assert!(w.note_marks(item, streamed).unwrap());
+    assert_eq!(w.said_tab(item).unwrap(), Some(Tab::Live));
 }

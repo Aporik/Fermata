@@ -342,7 +342,7 @@ pub fn channel_detail(
     let facts = workspace.item_facts()?;
     archive::order::sort_newest_first(record, &mut entries, |e| &e.record, &facts.dates);
     let airings = airings(workspace)?;
-    let infos = workspace.info_tabs()?;
+    let infos = workspace.said_tabs()?;
     let listed = Listed::index(record);
     let known = Tags::of_archive(archive, workspace)?;
     let mut tags = BTreeMap::new();

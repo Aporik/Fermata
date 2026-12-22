@@ -23,10 +23,10 @@ impl<'a> Listed<'a> {
         )
     }
 
-    /// The tab that `item` belongs to. `info` is what [`Workspace::info_tabs`] holds of it. An item
+    /// The tab that `item` belongs to. `said` is what [`Workspace::said_tabs`] holds of it. An item
     /// that nothing tells counts as an upload.
-    pub fn kind(&self, item: &Item, airing: Option<Airing>, info: Option<Tab>) -> Tab {
-        Tab::of(item, self.tab(item), airing.is_some(), info)
+    pub fn kind(&self, item: &Item, airing: Option<Airing>, said: Option<Tab>) -> Tab {
+        Tab::of(item, self.tab(item), airing.is_some(), said)
     }
 
     /// The tab that lists the item.
@@ -44,7 +44,7 @@ pub fn kind_of(archive: &Archive, workspace: &Workspace, entry: &ItemEntry) -> i
     let listed = (archive.catalog().channels.get(&entry.owner))
         .map(|channel| Listed::index(&channel.record))
         .unwrap_or_default();
-    Ok(listed.kind(&entry.record, airing, workspace.info_tab(id)?))
+    Ok(listed.kind(&entry.record, airing, workspace.said_tab(id)?))
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 use serde_json::json;
 use ureq::Agent;
 
+use super::members::members_playlist;
 use super::{Feed, NotFound, NotSignedIn, Request, Tab, Throttled, Transport, TransportError};
 use crate::youtube::account::check;
 use crate::youtube::http::{BROWSE, CLIENT, CLIENT_VERSION, agent};
@@ -71,9 +72,10 @@ impl Transport for Http {
                     "continuation": token.as_str()
                 }),
             ),
-            Request::Members { .. } | Request::MembersNext { .. } => {
-                return Err(NotSignedIn.into());
+            Request::Members { channel } => {
+                self.post(BROWSE, json!({ "browseId": members_playlist(channel)? }))
             }
+            Request::MembersNext { .. } => return Err(NotSignedIn.into()),
             // English, and past the content warning, so the player response is the video's.
             Request::Watch { video } => (self.agent.get(WATCH))
                 .query("v", video)
