@@ -2,6 +2,8 @@ import { execFileSync } from "node:child_process";
 import {
   existsSync,
   lstatSync,
+  readdirSync,
+  readFileSync,
   readlinkSync,
   realpathSync,
   rmdirSync,
@@ -9,7 +11,7 @@ import {
   unlinkSync,
 } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import { checkoutHome } from "./checkout.mjs";
+import { checkoutHome, devCache } from "./checkout.mjs";
 
 /**
  * Removes what finished work leaves behind. A branch is finished when a merged PR's head is its
@@ -130,6 +132,79 @@ export function cleanBuilds({ cwd, env = process.env }) {
   const kept = [];
   cleanHome(checkoutHome(root, env).home, buildFolders, kept);
   return kept;
+}
+
+/**
+ * Removes what checkouts that no longer exist left behind, however they went: `clean`, T3 Code, a
+ * crash, or a manual delete. A build home is theirs when neither a registered worktree nor the
+ * checkout its `owner` file names still exists and hashes to it. From such a home it deletes the folders
+ * that mark themselves as caches with CACHEDIR.TAG, as Cargo's do, and the home once nothing else
+ * is left. Beside the worktrees and in the build folder, it deletes folders that hold only what
+ * setup generates. Returns what it kept, which no rerun changes.
+ *
+ * @param {{ cwd: string; env?: NodeJS.ProcessEnv }} options
+ */
+export function sweep({ cwd, env = process.env }) {
+  const git = (args) =>
+    execFileSync("git", args, { cwd, encoding: "utf8", env, stdio: "pipe" }).trimEnd();
+  const kept = [];
+  const worktrees = listWorktrees(git);
+  const checkout = (path, key) =>
+    checkoutHome(path, env).key === key && existsSync(join(path, ".git"));
+  const owned = (key, home) => {
+    if (worktrees.some(({ path }) => checkout(path, key))) return true;
+    const owner = join(home, "owner");
+    return existsSync(owner) && checkout(readFileSync(owner, "utf8"), key);
+  };
+  const root = devCache(env);
+  // Another worktree's settle can sweep at the same time and delete an entry first.
+  const settled = (path, step) => {
+    try {
+      step();
+    } catch (error) {
+      if (error?.code !== "ENOENT") kept.push(`${path}: ${firstLine(error)}`);
+    }
+  };
+  for (const key of existsSync(root) ? readdirSync(root) : []) {
+    const home = join(root, key);
+    // Other names belong to shared caches or to whoever made them.
+    if (!/^[0-9a-f]{12}$/.test(key)) continue;
+    settled(home, () => {
+      if (!lstatSync(home).isDirectory() || owned(key, home)) return;
+      const caches = readdirSync(home).filter((name) =>
+        existsSync(join(home, name, "CACHEDIR.TAG")),
+      );
+      cleanHome(home, caches, kept);
+      const data = readdirSync(home).filter((name) => name !== "owner");
+      if (data.length === 0) rmSync(home, { recursive: true, force: true, maxRetries: 3 });
+      else kept.push(`${home}: no checkout owns it, and it holds ${data.join(", ")}`);
+    });
+  }
+  const linked = worktrees.slice(1).map(({ path }) => dirname(path));
+  for (const parent of new Set([root, ...linked])) {
+    for (const name of existsSync(parent) ? readdirSync(parent) : []) {
+      const path = join(parent, name);
+      settled(path, () => {
+        if (!leftover(path)) return;
+        rmSync(path, { recursive: true, maxRetries: 3 });
+        console.log(`Deleted ${path}`);
+      });
+    }
+  }
+  return kept;
+}
+
+/** A folder that a removed worktree left, holding only node_modules and setup's links. */
+function leftover(path) {
+  if (!lstatSync(path).isDirectory() || existsSync(join(path, ".git"))) return false;
+  const entries = readdirSync(path);
+  if (!entries.includes("node_modules")) return false;
+  return entries.every(
+    (name) =>
+      name === "node_modules" ||
+      (name === ".claude" &&
+        readdirSync(join(path, name)).every((link) => isSetupLinkEntry(path, `.claude/${link}`))),
+  );
 }
 
 const buildFolders = ["t", "core"];

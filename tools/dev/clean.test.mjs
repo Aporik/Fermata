@@ -12,8 +12,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { checkoutHome } from "./checkout.mjs";
-import { clean, cleanBuilds } from "./clean.mjs";
+import { checkoutHome, claimHome } from "./checkout.mjs";
+import { clean, cleanBuilds, sweep } from "./clean.mjs";
 
 test("clean removes merged work and keeps everything else", (t) => {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "fermata-clean-")));
@@ -257,4 +257,96 @@ test("cleanBuilds removes only the builds of its own worktree", (t) => {
   }
   assert.deepEqual(left(busy), folders);
   assert.deepEqual(left(repo), folders);
+});
+
+test("sweep removes what gone checkouts left and keeps what live ones own", (t) => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "fermata-sweep-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const env = { ...process.env, FERMATA_DEV_HOME: join(root, "cache") };
+  const git = (cwd, ...args) => execFileSync("git", args, { cwd, env, stdio: "pipe" });
+  const home = (path) => checkoutHome(path, env).home;
+  const build = (path, ...data) => {
+    for (const name of ["t", "core"]) {
+      mkdirSync(join(home(path), name, "debug"), { recursive: true });
+      writeFileSync(
+        join(home(path), name, "CACHEDIR.TAG"),
+        "Signature: 8a477f597d28d172789f06886806bc55",
+      );
+    }
+    for (const name of data) {
+      mkdirSync(join(home(path), name), { recursive: true });
+      writeFileSync(join(home(path), name, "data"), name);
+    }
+  };
+  const repo = join(root, "repo");
+  git(root, "init", "--quiet", "--initial-branch=main", repo);
+  const identity = ["-c", "user.name=test", "-c", "user.email=test@example.com"];
+  git(repo, ...identity, "commit", "--quiet", "--allow-empty", "-m", "base");
+  const trees = join(root, "worktrees");
+  const worktree = (name) => {
+    const path = join(trees, name);
+    git(repo, "worktree", "add", "--quiet", "-b", name, path);
+    return path;
+  };
+
+  build(repo);
+  // A worktree that no development command ran in yet has no owner file.
+  const live = worktree("live");
+  build(live, "archive");
+  mkdirSync(join(live, "node_modules"));
+  const clone = join(root, "clone");
+  git(root, "clone", "--quiet", repo, clone);
+  claimHome(clone, env);
+  build(clone, "archive");
+  // T3 Code removes a worktree with Git, after its settle deleted the builds.
+  const removed = worktree("removed");
+  claimHome(removed, env);
+  build(removed, "archive", "webview");
+  git(repo, "worktree", "remove", removed);
+  // A crash or a manual delete leaves the registration behind.
+  const deleted = worktree("deleted");
+  claimHome(deleted, env);
+  build(deleted);
+  rmSync(deleted, { recursive: true });
+  const unclaimed = join(root, "never-registered");
+  build(unclaimed);
+  // An owner file copied from another home names a checkout that hashes elsewhere.
+  const copied = join(root, "copied");
+  build(copied);
+  writeFileSync(join(home(copied), "owner"), repo);
+  const linked = join(root, "linked");
+  symlinkSync(home(clone), home(linked), "junction");
+  const shared = join(env.FERMATA_DEV_HOME, "fm", "sidecars");
+  mkdirSync(shared);
+  writeFileSync(join(shared, "CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55");
+  const leftovers = [join(trees, "left"), join(env.FERMATA_DEV_HOME, "fm", "wt-left")];
+  for (const path of leftovers) {
+    mkdirSync(join(path, "node_modules", ".pnpm"), { recursive: true });
+    mkdirSync(join(path, ".claude"));
+    symlinkSync(join(path, ".agents", "skills"), join(path, ".claude", "skills"), "junction");
+  }
+  const notes = join(trees, "notes");
+  mkdirSync(join(notes, "node_modules"), { recursive: true });
+  writeFileSync(join(notes, "notes.md"), "local");
+
+  for (const run of [1, 2]) {
+    const kept = sweep({ cwd: live, env });
+    assert.deepEqual(kept, [
+      `${home(removed)}: no checkout owns it, and it holds archive, webview`,
+    ]);
+    for (const path of [repo, live, clone]) {
+      assert.ok(existsSync(join(home(path), "t", "CACHEDIR.TAG")), `run ${run}: ${path}`);
+    }
+    for (const path of [live, clone]) assert.ok(existsSync(join(home(path), "archive", "data")));
+    assert.equal(existsSync(join(home(removed), "t")), false);
+    assert.equal(existsSync(join(home(removed), "core")), false);
+    assert.ok(existsSync(join(home(removed), "archive", "data")));
+    assert.ok(existsSync(join(home(removed), "webview", "data")));
+    for (const path of [deleted, unclaimed, copied]) assert.equal(existsSync(home(path)), false);
+    assert.ok(existsSync(join(home(linked), "t", "CACHEDIR.TAG")));
+    assert.ok(existsSync(join(shared, "CACHEDIR.TAG")));
+    for (const path of leftovers) assert.equal(existsSync(path), false, path);
+    assert.ok(existsSync(join(notes, "notes.md")));
+    assert.ok(existsSync(join(live, "node_modules")));
+  }
 });
