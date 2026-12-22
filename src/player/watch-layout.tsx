@@ -1,7 +1,13 @@
 import type { JSX } from "@solidjs/web";
 import { createEffect, createSignal, flush, onSettled } from "solid-js";
+import { AvatarPlace } from "../ui/components/avatar";
+import { Bar } from "../ui/components/skeleton";
+import skeleton from "../ui/components/skeleton.module.css";
 import { createFullscreenToggle } from "../ui/layout/fullscreen";
+import { SidePanelSkeleton } from "../ui/layout/side-panel";
+import { ChatSkeleton } from "./chat/chat-view";
 import type { PictureSize } from "./engine";
+import page from "./player-screen.module.css";
 import styles from "./watch-layout.module.css";
 
 // Kept from one item to the next until Fermata quits.
@@ -138,10 +144,33 @@ export function WatchSkeleton() {
   return (
     <div class={styles.skeleton} role="status" aria-label="불러오는 중">
       <WatchStage>
-        <WatchPlaceholder />
+        <div class={skeleton.place}>
+          <WatchPlaceholder />
+        </div>
       </WatchStage>
-      <span />
-      <span />
+      <WatchDetails>
+        <div class={[page.title, skeleton.place]}>
+          <Bar width="55%" />
+        </div>
+        <div class={[page.row, skeleton.place]}>
+          <div class={page.people}>
+            <div class={page.channel}>
+              <AvatarPlace size="md" />
+              <Bar width="110px" />
+            </div>
+          </div>
+          <div class={page.tools}>
+            <span class={styles.toolsPlace} />
+          </div>
+        </div>
+        <div class={[page.description, skeleton.place]}>
+          <div class={page.facts}>
+            <Bar width="64px" />
+          </div>
+          <Bar width="75%" />
+          <Bar width="50%" />
+        </div>
+      </WatchDetails>
     </div>
   );
 }
@@ -149,7 +178,14 @@ export function WatchSkeleton() {
 /** The whole watch page while its item loads. */
 export function WatchLoading() {
   return (
-    <WatchLayout frame={loadingFrame} side={<div class={styles.sideSkeleton} />}>
+    <WatchLayout
+      frame={loadingFrame}
+      side={
+        <SidePanelSkeleton>
+          <ChatSkeleton />
+        </SidePanelSkeleton>
+      }
+    >
       <WatchSkeleton />
     </WatchLayout>
   );

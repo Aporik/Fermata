@@ -7,6 +7,7 @@ import {
   For,
   Loading,
   onSettled,
+  Repeat,
   Show,
   untrack,
 } from "solid-js";
@@ -18,6 +19,8 @@ import { Empty } from "../../ui/components/empty";
 import { ErrorText } from "../../ui/components/error-text";
 import { SearchField } from "../../ui/components/field";
 import { Popover } from "../../ui/components/popover";
+import { Bar } from "../../ui/components/skeleton";
+import skeleton from "../../ui/components/skeleton.module.css";
 import { Thumbnail } from "../../ui/components/thumbnail";
 import { formatClock } from "../../ui/format";
 import { createFullscreenToggle } from "../../ui/layout/fullscreen";
@@ -234,15 +237,21 @@ function AddItems(props: { library: LibrarySource }) {
 
 function FoundSkeleton() {
   return (
-    <ul class={styles.found} role="status" aria-label="불러오는 중">
-      <For each={[0, 1, 2]}>
+    <div class={[styles.found, skeleton.place]} role="status" aria-label="불러오는 중">
+      <Repeat count={6}>
         {() => (
-          <li>
+          <div aria-hidden="true">
             <Thumbnail />
-          </li>
+            <div class={styles.title}>
+              <Bar width="85%" />
+            </div>
+            <div class={styles.channel}>
+              <Bar width="45%" />
+            </div>
+          </div>
         )}
-      </For>
-    </ul>
+      </Repeat>
+    </div>
   );
 }
 

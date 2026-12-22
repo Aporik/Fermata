@@ -151,7 +151,6 @@
   display: grid;
   gap: 12px;
   padding: 6px;
-  animation: breathe 1.6s ease-in-out infinite alternate;
 
   > span {
     height: 12px;
@@ -169,17 +168,5 @@
     &:nth-child(3n) {
       width: 55%;
     }
-  }
-}
-
-@keyframes breathe {
-  to {
-    opacity: 0.5;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .skeletons {
-    animation: none;
   }
 }

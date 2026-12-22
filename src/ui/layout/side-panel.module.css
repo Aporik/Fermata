@@ -22,6 +22,12 @@
   }
 }
 
+.tabsPlace {
+  height: 32px;
+  border-radius: var(--radius-full);
+  background: var(--active);
+}
+
 /* Not positioned, so floating parts of a tab stay put against the panel while it scrolls. */
 .scroll {
   height: 100%;
