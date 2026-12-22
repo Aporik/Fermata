@@ -27,7 +27,7 @@ export function Tooltip(props: TooltipProps) {
       <TooltipTrigger {...trigger} />
       <TooltipContent class={styles.tooltip} side={props.side ?? "top"} sideOffset={6}>
         <span class={styles.body}>
-          {props.label}
+          <span class={styles.label}>{props.label}</span>
           <Show when={props.keys}>{(keys) => <Kbd>{keys()}</Kbd>}</Show>
         </span>
       </TooltipContent>
@@ -50,7 +50,11 @@ export function SharedTooltipContent(props: { tooltip: SharedTooltip }) {
       onOpenChange={yieldToPopup}
     >
       <TooltipContent<string> class={styles.tooltip} sideOffset={6}>
-        {(state) => <span class={styles.body}>{state.payload}</span>}
+        {(state) => (
+          <span class={styles.body}>
+            <span class={styles.label}>{state.payload}</span>
+          </span>
+        )}
       </TooltipContent>
     </TooltipRoot>
   );

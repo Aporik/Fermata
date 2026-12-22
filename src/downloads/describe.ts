@@ -6,6 +6,7 @@ import type {
   PromotionStateDto,
 } from "../desktop/bindings";
 import { bytes, modelSize } from "../import/format";
+import { knownCause } from "../ui/error-text";
 import { formatWhen } from "../ui/format";
 
 export const parts: Record<PartDto, string> = {
@@ -48,8 +49,11 @@ const failures: Record<FailureReason, { cause: string; advice?: string }> = {
   chatChanged: { cause: "YouTube 채팅이 바뀌어 읽지 못했어요", advice: "앱을 업데이트하세요" },
 };
 
-/** What went wrong, for a place that offers what to do about it. */
-export const causeOf = (reason: FailureReason) => failures[reason].cause;
+/** What went wrong, for a place that offers what to do about it. `detail` is the raw error. */
+export function causeOf(reason: FailureReason, detail = "") {
+  // Windows says why the Archive took no file, such as a full disk.
+  return (reason === "storage" && knownCause(detail)) || failures[reason].cause;
+}
 
 function megabytes(bytes: number) {
   return `${(bytes / 1_000_000).toFixed(1)} MB`;
@@ -117,7 +121,7 @@ export function describe(status: DownloadStatusDto): string {
     case "blocked":
       return `${blockedCause(status.reason)} · 로그인하면 다시 시도`;
     case "retrying":
-      return `${causeOf(status.reason)} · ${describeRetry(status.at)}`;
+      return `${causeOf(status.reason, status.detail)} · ${describeRetry(status.at)}`;
     case "preparing":
       return "저장 준비 중";
     case "downloading": {
@@ -136,7 +140,8 @@ export function describe(status: DownloadStatusDto): string {
     case "dropped":
       return "취소됨";
     case "failed": {
-      const { cause, advice } = failures[status.reason];
+      const cause = causeOf(status.reason, status.detail);
+      const { advice } = failures[status.reason];
       return advice ? `${cause}. ${advice}` : cause;
     }
     default: {

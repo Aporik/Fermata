@@ -13,13 +13,23 @@ export function ErrorText(props: {
   /** What it means, where the screen knows better than the error says. */
   text?: string;
 }) {
-  const said = () => errorText(props.error);
+  return (
+    <>
+      {props.text ?? errorText(props.error).text}
+      <CopyError error={props.error} />
+    </>
+  );
+}
+
+/** Copies what `error` said, beside the text that says what it means. */
+export function CopyError(props: { error: unknown }) {
+  const detail = () => errorText(props.error).detail;
   const [copied, setCopied] = createSignal(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => clearTimeout(timer));
   async function copy() {
     try {
-      await navigator.clipboard.writeText(said().detail);
+      await navigator.clipboard.writeText(detail());
     } catch {
       toast.error("복사하지 못했어요.");
       return;
@@ -29,18 +39,15 @@ export function ErrorText(props: {
     timer = setTimeout(() => setCopied(false), COPIED_MS);
   }
   return (
-    <>
-      {props.text ?? said().text}
-      <span class={styles.copy}>
-        <IconButton
-          icon={copied() ? "check" : "copy"}
-          label="오류 내용 복사"
-          hint={copied() ? "복사됨" : said().detail}
-          size="xs"
-          onClick={() => void copy()}
-        />
-      </span>
-    </>
+    <span class={styles.copy}>
+      <IconButton
+        icon={copied() ? "check" : "copy"}
+        label="오류 내용 복사"
+        hint={copied() ? "복사됨" : detail()}
+        size="xs"
+        onClick={() => void copy()}
+      />
+    </span>
   );
 }
 

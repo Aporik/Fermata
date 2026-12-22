@@ -61,7 +61,7 @@ export function ListPageSkeleton(
     <div class={styles.page}>
       <aside class={styles.hero}>
         <div class={skeleton.place}>
-          <Thumbnail shape="hero" />
+          <Thumbnail shape="hero" place />
         </div>
         <a class={styles.kind} href={props.kind.href}>
           {props.kind.label}

@@ -135,6 +135,8 @@ export function workFixture(asked: string | null) {
       signedIn: false,
     });
     recordings.set("wait", { state: "waiting", next: at(20), said: "upcoming" });
+    const wait = videos.get("wait");
+    if (wait) wait.published = { precision: "exact", at: at(22) };
     promotions.set("promo", {
       state: "saving",
       version: "post_live",

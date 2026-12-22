@@ -83,6 +83,15 @@ test("a save that waits says so in its status and its label", () => {
   );
 });
 
+test("a save that the Archive did not take says why where Windows did", () => {
+  const failed = (detail) => stepOf({ save: { state: "failed", reason: "storage", detail } }).label;
+  assert.match(
+    failed("There is not enough space on the disk. (os error 112)"),
+    /남은 공간이 없어요/,
+  );
+  assert.equal(failed("something else"), "Archive에 저장하지 못했어요");
+});
+
 test("a model that this PC cannot run names the GPU it needs", () => {
   const model = { size: 5_145_531_232, memory: 5_300_000_000 };
   assert.equal(modelNeeds({ ...model, lacks: null }), "5.15 GB · 메모리 5.3 GB");

@@ -36,6 +36,7 @@ import repeat from "remixicon/icons/Media/repeat-2-line.svg?raw";
 import shuffle from "remixicon/icons/Media/shuffle-line.svg?raw";
 import previous from "remixicon/icons/Media/skip-back-fill.svg?raw";
 import speed from "remixicon/icons/Media/speed-up-line.svg?raw";
+import stop from "remixicon/icons/Media/stop-large-fill.svg?raw";
 import next from "remixicon/icons/Media/skip-forward-fill.svg?raw";
 import muted from "remixicon/icons/Media/volume-mute-fill.svg?raw";
 import volume from "remixicon/icons/Media/volume-up-fill.svg?raw";
@@ -170,6 +171,7 @@ export const icons = {
   shuffle,
   speed,
   star,
+  stop,
   swap,
   tag,
   talk,

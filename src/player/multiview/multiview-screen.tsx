@@ -241,7 +241,7 @@ function FoundSkeleton() {
       <Repeat count={6}>
         {() => (
           <div aria-hidden="true">
-            <Thumbnail />
+            <Thumbnail place />
             <div class={styles.title}>
               <Bar width="85%" />
             </div>

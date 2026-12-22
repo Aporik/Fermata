@@ -46,6 +46,8 @@ export function IconButton(
   props: Omit<ComponentProps<typeof Tooltip>, "class" | "style" | "children" | "render"> &
     Look & {
       icon: IconName;
+      /** A filled shape looks larger than a line icon of the same size. */
+      iconSize?: number;
       shape?: "circle" | "tall" | "tool" | "player";
       /** Marks that what the button controls is switched on, such as a filter. */
       active?: boolean;
@@ -53,7 +55,17 @@ export function IconButton(
       hint?: string;
     },
 ) {
-  const rest = omit(props, "variant", "size", "icon", "shape", "active", "disabled", "hint");
+  const rest = omit(
+    props,
+    "variant",
+    "size",
+    "icon",
+    "iconSize",
+    "shape",
+    "active",
+    "disabled",
+    "hint",
+  );
   const button = (trigger: JSX.IntrinsicElements["button"]) => (
     <button
       {...trigger}
@@ -69,7 +81,7 @@ export function IconButton(
     >
       <Icon
         name={props.icon}
-        size={props.size === "xs" ? 14 : iconSizes[props.shape ?? "circle"]}
+        size={props.iconSize ?? (props.size === "xs" ? 14 : iconSizes[props.shape ?? "circle"])}
       />
     </button>
   );

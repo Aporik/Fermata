@@ -216,13 +216,17 @@ function pattern(message: string) {
 
 const spoken = said.map(([message, text]) => [pattern(message), text] as const);
 
+/** What the error behind `detail` means, where Fermata knows it. */
+export function knownCause(detail: string) {
+  const code = /\(os error (\d+)\)/.exec(detail)?.[1];
+  return (
+    (code ? windows[Number(code)] : undefined) ??
+    [...libraries, ...spoken].find(([words]) => words.test(detail))?.[1]
+  );
+}
+
 /** Says in Korean what `error` means, whatever threw it. */
 export function errorText(error: unknown): ErrorText {
   const detail = error instanceof Error ? error.message : String(error);
-  const code = /\(os error (\d+)\)/.exec(detail)?.[1];
-  const text =
-    (code ? windows[Number(code)] : undefined) ??
-    [...libraries, ...spoken].find(([words]) => words.test(detail))?.[1] ??
-    unknown;
-  return { text, detail };
+  return { text: knownCause(detail) ?? unknown, detail };
 }

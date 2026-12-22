@@ -8,6 +8,7 @@ import {
   onSettled,
   Repeat,
   Show,
+  type ComponentProps,
 } from "solid-js";
 import type { ItemId, LibraryItem } from "../desktop/bindings";
 import { Alert } from "../ui/components/alert";
@@ -20,6 +21,7 @@ import { Bar } from "../ui/components/skeleton";
 import skeleton from "../ui/components/skeleton.module.css";
 import { createKept } from "../ui/layout/kept-scroll";
 import { Page, Panel } from "../ui/layout/panel";
+import { formatWhole } from "../ui/format";
 import type { Target, Work } from "./create-work";
 import { keepFocus, moveRows } from "./row-focus";
 import {
@@ -35,7 +37,7 @@ import {
 import { ModelRow, SignInRow, WorkRow, WorkRowPlace } from "./work-row";
 import styles from "./downloads-screen.module.css";
 
-/** The first few of a long queue stand for the rest, so what is done stays in reach. */
+/** The first few of a long section stand for the rest, so the sections after it stay in reach. */
 const FEW = 5;
 const MORE = 50;
 /** Changes that come close together, as when the queue empties, are told as one. */
@@ -89,7 +91,7 @@ function Sums(props: { work: Work }) {
         <For each={sums()} keyed={(sum) => sum.phase}>
           {(sum) => (
             <button type="button" class={styles.sum} onClick={() => jump(sum().phase)}>
-              {sum().title} <b>{sum().count}</b>
+              {sum().title} <b>{formatWhole(sum().count)}</b>
             </button>
           )}
         </For>
@@ -158,12 +160,15 @@ function WorkList(props: { work: Work; thumbnailUrl: (video: LibraryItem) => str
       )}
     </For>
   );
-  const [shown, setShown] = createKept("waiting", FEW);
+  const [problemsShown, setProblemsShown] = createKept("problems", FEW);
+  /** The row of the blocked saves is one of the first few. */
+  const signIn = () => (blocked().length ? 1 : 0);
+  const [waitingShown, setWaitingShown] = createKept("waiting", FEW);
   async function empty() {
     const asked = queued();
     const elsewhere = targetsOf(waiting()).some(({ step }) => !isQueued(step));
     const agreed = await confirm({
-      title: `대기 중인 작업 ${asked.length}개를 취소할까요?`,
+      title: `대기 중인 작업 ${formatWhole(asked.length)}개를 취소할까요?`,
       description: elsewhere
         ? "진행 중인 작업, 녹화 예약과 다시보기 대기는 그대로 둬요."
         : "진행 중인 작업은 그대로 둬요.",
@@ -224,7 +229,12 @@ function WorkList(props: { work: Work; thumbnailUrl: (video: LibraryItem) => str
             onToggle={() => toggle(SIGN_IN)}
           />
         </Show>
-        <Rows entries={others()} />
+        <Rows entries={others().slice(0, problemsShown() - signIn())} />
+        <MoreRows
+          shown={problemsShown()}
+          total={others().length + signIn()}
+          onMore={() => setProblemsShown(problemsShown() + MORE)}
+        />
       </Section>
       <Section phase="running" work={props.work}>
         <Rows entries={running()} />
@@ -243,16 +253,12 @@ function WorkList(props: { work: Work; thumbnailUrl: (video: LibraryItem) => str
           </Show>
         }
       >
-        <Rows entries={waiting().slice(0, shown())} compact />
-        <Show when={waiting().length > shown()}>
-          <li class={styles.more}>
-            <More
-              shown={shown()}
-              total={waiting().length}
-              onMore={() => setShown(shown() + MORE)}
-            />
-          </li>
-        </Show>
+        <Rows entries={waiting().slice(0, waitingShown())} compact />
+        <MoreRows
+          shown={waitingShown()}
+          total={waiting().length}
+          onMore={() => setWaitingShown(waitingShown() + MORE)}
+        />
       </Section>
       <Section
         phase="done"
@@ -266,6 +272,16 @@ function WorkList(props: { work: Work; thumbnailUrl: (video: LibraryItem) => str
         <Rows entries={done()} compact />
       </Section>
     </div>
+  );
+}
+
+function MoreRows(props: ComponentProps<typeof More>) {
+  return (
+    <Show when={props.total > props.shown}>
+      <li class={styles.more}>
+        <More {...props} />
+      </li>
+    </Show>
   );
 }
 

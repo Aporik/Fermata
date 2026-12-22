@@ -161,13 +161,14 @@ function worst(): Stress {
         "glass",
         "【 MV ｜ Premiere 】硝子野みつは『夜明けまえのガラス細工とまだ名前のない星座のためのワルツ』Official Music Video (Short Film Ver.)",
         null,
-        { broadcast: false },
+        { broadcast: false, published: { precision: "exact", at: at(3 * 24 * 60 + 9) } },
       ),
       video(
         "scheduled",
         "latin",
         "【 3D ｜ Birthday Live 2026 】硝子野みつは 生誕祭 - Glass Night -",
         null,
+        { published: { precision: "exact", at: at(14 * 24 * 60 + 2) } },
       ),
       video(
         "retry",
