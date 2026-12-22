@@ -8,6 +8,8 @@ import { TagMenu } from "../organize/tag-menu";
 import { builtInTags, distinct } from "../organize/tags";
 import { channelContext } from "../player/playlist/entries";
 import { follow } from "../player/playlist/playlist";
+import { channelShorts } from "../shorts/channel-shorts";
+import { openFeed } from "../shorts/feed";
 import { Button, IconButton } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
 import { ChoiceMenu, Menu, MenuCheckbox, MenuGroup, MenuSeparator } from "../ui/components/menu";
@@ -233,7 +235,11 @@ export function ChannelItems(props: {
                     downloads={props.downloads}
                     live={props.live}
                     thumbnailUrl={thumbnailUrl}
-                    onWatch={() => follow(context, index())}
+                    onWatch={() =>
+                      props.tab === "shorts"
+                        ? openFeed(channelShorts(shown(), thumbnailUrl))
+                        : follow(context, index())
+                    }
                     selection={
                       chosen() && {
                         selected: !!chosen()?.has(item().id),

@@ -46,6 +46,8 @@ export type Route =
       notes: boolean;
     }
   | { kind: "listen" }
+  /** The Shorts feed, at `item`. */
+  | { kind: "short"; item: ItemId }
   | { kind: "multiview" };
 
 /** Reads the address `hash`. Without one it opens `initial`, and anything unknown leads home. */
@@ -67,6 +69,8 @@ export function routeFromHash(hash: string, initial?: ChannelId): Route {
   if (hash === "#settings") return { kind: "settings" };
   if (hash === "#multiview") return { kind: "multiview" };
   if (hash === "#listen") return { kind: "listen" };
+  const short = hash.match(/^#short\/([\w-]+)$/)?.[1];
+  if (short) return { kind: "short", item: short };
   const play = hash.match(
     /^#play\/([\w-]+)(?:(\/online)|\/version\/([\w-]+))?(?:@(\d+(?:\.\d+)?))?(?:\/transcript\/([^/]+)(\/joined)?|(\/overview)|(\/notes))?$/,
   );

@@ -15,7 +15,7 @@ interface Glide {
 const glides = new Map<HTMLElement, Glide>();
 
 /** A mouse wheel turns in whole notches. A touchpad's fine steps are smooth already. */
-function isNotch(event: WheelEvent) {
+export function isNotch(event: WheelEvent) {
   const raw = "wheelDeltaY" in event ? Number(event.wheelDeltaY) : 0;
   return event.deltaMode === WheelEvent.DOM_DELTA_LINE || (raw !== 0 && raw % 120 === 0);
 }

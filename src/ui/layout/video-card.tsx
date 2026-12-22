@@ -48,6 +48,7 @@ export function VideoCard(
             <Thumbnail
               image={props.image}
               shape={props.shape}
+              upright={props.upright}
               status={props.status}
               badge={props.badge}
               watched={props.watched}
