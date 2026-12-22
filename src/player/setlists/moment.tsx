@@ -29,6 +29,7 @@ export function Moment(props: {
           <button
             type="button"
             class={styles.moment}
+            data-highlight=""
             data-dim={props.dim ? "" : undefined}
             aria-current={props.current ? "true" : undefined}
             disabled={props.at === undefined}

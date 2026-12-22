@@ -18,6 +18,7 @@ mod music;
 mod promotion;
 mod quit;
 mod rules;
+mod screen_cover;
 mod speech;
 mod tools;
 #[cfg(not(test))]

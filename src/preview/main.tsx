@@ -54,6 +54,7 @@ const frame: FrameSource = {
   close: async () => {},
   drag: async () => {},
   maximized: async () => maximized,
+  coverScreen: async () => {},
 };
 
 mount(() => (

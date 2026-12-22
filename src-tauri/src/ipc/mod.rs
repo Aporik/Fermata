@@ -4,7 +4,7 @@ use tauri_specta::{Builder, ErrorHandlingMode, collect_commands};
 
 use crate::{
     account, background, channels, chat, clips, diagnostics, language, library, live, media, music,
-    promotion, quit, rules, speech, tools, user, window, workspace, youtube,
+    promotion, quit, rules, screen_cover, speech, tools, user, window, workspace, youtube,
 };
 
 pub fn builder() -> Builder<tauri::Wry> {
@@ -167,6 +167,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             window::close_window,
             window::drag_window,
             window::window_maximized,
+            screen_cover::cover_screen,
             quit::subscribe_quit_requests,
             quit::quit_app,
             account::account_status,

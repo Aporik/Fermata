@@ -25,6 +25,7 @@ import type { Row } from "../transcripts/source";
 import { playingRow, type Transcript } from "../transcripts/transcripts";
 import { Evidence } from "./evidence";
 import { Generate, Overview } from "./overview";
+import { slideHighlight } from "./slide";
 import { Sources } from "./sources";
 import type { Talk } from "./talk";
 import { TalkLine } from "./talk-line";
@@ -234,6 +235,14 @@ export function TimelineTab(props: {
           ? `[data-key="${CSS.escape(row)}"]`
           : `[data-entry="${CSS.escape(entry)}"]`;
       shownList?.querySelector(selector)?.scrollIntoView({ block: "center" });
+    },
+  );
+
+  createEffect(
+    () => current(),
+    (now, before) => {
+      if (list && now !== undefined && before !== undefined && now !== before)
+        slideHighlight(list, before, now);
     },
   );
 

@@ -475,6 +475,7 @@ const frame: FrameSource = {
   close: commands.closeWindow,
   drag: commands.dragWindow,
   maximized: commands.windowMaximized,
+  coverScreen: commands.coverScreen,
 };
 
 mount(() => (

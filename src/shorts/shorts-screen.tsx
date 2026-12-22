@@ -24,6 +24,7 @@ import { Button, IconButton } from "../ui/components/button";
 import { ErrorText } from "../ui/components/error-text";
 import { Menu, MenuItem } from "../ui/components/menu";
 import { isNotch } from "../ui/smooth-wheel";
+import { createFullscreenToggle } from "../ui/layout/fullscreen";
 import { Panel } from "../ui/layout/panel";
 import { PublishedDate } from "../videos/published-date";
 import { playableVideo, Videos } from "../videos/video-actions";
@@ -195,8 +196,9 @@ export function ShortsScreen(props: { item: ItemId; channels: ChannelsSource }) 
     else location.hash = channel ? channelHref(channel.id, "shorts") : "#home";
   }
 
+  const changeFullscreen = createFullscreenToggle();
   function toggleFullscreen() {
-    void (document.fullscreenElement ? document.exitFullscreen() : screen?.requestFullscreen());
+    if (screen) void changeFullscreen(screen);
   }
 
   const keys: Record<string, () => void> = {
@@ -225,6 +227,8 @@ export function ShortsScreen(props: { item: ItemId; channels: ChannelsSource }) 
       if (!run) return;
       // The player would change the volume, and the feed scroll by its own step.
       event.preventDefault();
+      // Held, it would fade the screen again and again.
+      if (event.repeat && run === toggleFullscreen) return;
       run();
     };
     scroller?.addEventListener("wheel", turned, { passive: false });

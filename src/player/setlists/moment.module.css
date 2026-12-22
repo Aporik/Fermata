@@ -1,4 +1,5 @@
 .moment {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -9,11 +10,16 @@
   font-size: var(--text-control);
   text-align: start;
 
-  &:hover:enabled {
+  &:hover:enabled:not([aria-current]) {
     background: var(--hover);
   }
 
-  &[aria-current] {
+  &[aria-current]::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    border-radius: inherit;
     background: var(--active);
   }
 

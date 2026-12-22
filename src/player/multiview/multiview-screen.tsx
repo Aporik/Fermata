@@ -20,6 +20,7 @@ import { SearchField } from "../../ui/components/field";
 import { Popover } from "../../ui/components/popover";
 import { Thumbnail } from "../../ui/components/thumbnail";
 import { formatClock } from "../../ui/format";
+import { createFullscreenToggle } from "../../ui/layout/fullscreen";
 import { Panel } from "../../ui/layout/panel";
 import { fold } from "../../organize/fold";
 import type { Engine } from "../engine";
@@ -47,11 +48,11 @@ export function MultiviewScreen(props: { source: PlayerSource; library: LibraryS
   const [positions, setPositions] = createStore<Record<ItemId, number>>({});
   const anyPlaying = () => entries().some((entry) => playing[entry.id]);
   const [full, setFull] = createSignal(false);
+  const toggleFullscreen = createFullscreenToggle();
 
   // The whole page goes to fullscreen, so what the toolbar opens shows over it too.
   function toggleFull() {
-    if (document.fullscreenElement) void document.exitFullscreen();
-    else if (!empty()) void document.documentElement.requestFullscreen();
+    if (document.fullscreenElement || !empty()) void toggleFullscreen(document.documentElement);
   }
   onSettled(() => {
     const change = () => setFull(document.fullscreenElement !== null);

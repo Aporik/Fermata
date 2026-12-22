@@ -16,16 +16,22 @@
   }
 }
 
+/* Keeps the highlights behind every entry's text, and above the panel. */
 .entries {
   display: grid;
   gap: 2px;
+  isolation: isolate;
 }
 
 .entry {
   border-radius: var(--radius-lg);
   scroll-margin-block: 92px 64px;
 
-  &[aria-current] > .head {
+  &[aria-current] > .head::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 0;
     border-radius: var(--radius-lg);
     background: var(--active);
   }
@@ -36,6 +42,7 @@
 }
 
 .head {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 2px;
