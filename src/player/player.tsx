@@ -614,6 +614,8 @@ export function Player(props: {
       const run = shortcuts[key] ?? (live() ? undefined : moves[key]);
       if (!run) return;
       event.preventDefault();
+      // Held, it would fade the screen again and again.
+      if (event.repeat && run === toggleFullscreen) return;
       run();
       wake();
     };

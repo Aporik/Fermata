@@ -214,6 +214,8 @@ export function ShortsScreen(props: { item: ItemId; channels: ChannelsSource }) 
       if (!run) return;
       // The player would change the volume, and the feed scroll by its own step.
       event.preventDefault();
+      // Held, it would fade the screen again and again.
+      if (event.repeat && run === toggleFullscreen) return;
       run();
     };
     scroller?.addEventListener("wheel", turned, { passive: false });
