@@ -114,6 +114,11 @@ export function createWork(options: {
     ]);
     return [...ids].sort().join(" ");
   });
+  /** Whether every kind of work was read once, or could not be. */
+  const listed = createMemo(
+    () =>
+      analyses() !== undefined && downloads.listed() !== "reading" && live.listed() !== "reading",
+  );
   let asked = 0;
   async function readVideos(ids: ItemId[]) {
     const turn = ++asked;
@@ -127,8 +132,10 @@ export function createWork(options: {
     }
   }
   createEffect(
-    () => ({ ids: items(), changes: options.changes() }),
-    ({ ids }) => void readVideos(ids ? ids.split(" ") : []),
+    () => ({ ids: listed() ? items() : undefined, changes: options.changes() }),
+    ({ ids }) => {
+      if (ids !== undefined) void readVideos(ids ? ids.split(" ") : []);
+    },
   );
 
   /** Reads everything again whose last read failed, and the analyses anyway. */
@@ -271,12 +278,8 @@ export function createWork(options: {
     entries,
     /** The progress of the singing model that no analysis waits for. `null` without a transfer. */
     prefetch: () => analyses()?.singing.prefetch ?? null,
-    /** Whether every kind of work was read once, or could not be. */
-    ready: () =>
-      analyses() !== undefined &&
-      downloads.listed() !== "reading" &&
-      live.listed() !== "reading" &&
-      (videos() !== undefined || unnamed()),
+    /** Whether the list can show, with the videos that it names. */
+    ready: () => listed() && (videos() !== undefined || unnamed()),
     /** What could not be read, by name. Fermata keeps trying. */
     lost: () => {
       const lost = (analyses()?.lost ?? []).map((kind) => kinds[kind].label);

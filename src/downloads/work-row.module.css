@@ -159,6 +159,11 @@
   color: var(--fg-3);
 }
 
+/* Two short lines read better than a last word on its own. */
+.reason {
+  text-wrap: balance;
+}
+
 .facts {
   display: flex;
   justify-content: space-between;
