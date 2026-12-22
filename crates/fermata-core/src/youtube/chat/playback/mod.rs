@@ -15,6 +15,7 @@ use std::fs::{File, Metadata};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::SystemTime;
 
 use memchr::memmem;
@@ -22,6 +23,8 @@ use serde::Serialize;
 use serde_json::Value;
 
 use picture::ChatPicture;
+
+use super::clock_ms;
 
 /// A longer line is skipped, so one broken line never fills memory.
 const MAX_LINE: usize = 1 << 20;
@@ -36,6 +39,12 @@ pub struct ChatIndex {
     starts: Vec<u64>,
     /// Bytes of each line without its line break.
     lengths: Vec<u32>,
+}
+
+/// A number for one ordering of a chat's lines, which no other in this run has.
+pub fn next_index() -> u32 {
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 /// What tells a changed file apart, without reading it.
@@ -318,8 +327,7 @@ fn offset_ms(line: &[u8]) -> Option<i32> {
             }
         }
     };
-    #[expect(clippy::cast_possible_truncation, reason = "clamped to i32")]
-    Some(ms.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32)
+    Some(clock_ms(ms))
 }
 
 /// What follows a key's `:` and the spaces around it.
@@ -331,23 +339,24 @@ fn after_colon(rest: &[u8]) -> Option<&[u8]> {
 
 /// Adds the messages that one line adds, skipping every action it does not know.
 fn parse_line(bytes: &[u8], line: u32, at: i32, messages: &mut Vec<ChatMessage>) {
-    let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
-        return;
-    };
-    let Some(actions) = value
-        .pointer("/replayChatItemAction/actions")
-        .and_then(Value::as_array)
-    else {
-        return;
-    };
-    for action in actions {
-        let Some(item) = action.pointer("/addChatItemAction/item") else {
-            continue;
-        };
-        if let Some(message) = message(item, line, at) {
-            messages.push(message);
-        }
+    if let Ok(value) = serde_json::from_slice::<Value>(bytes) {
+        messages.extend(replayed(&value, line, at));
     }
+}
+
+/// The messages that one replay action adds.
+pub(super) fn replayed(value: &Value, line: u32, at: i32) -> Vec<ChatMessage> {
+    let actions = value
+        .pointer("/replayChatItemAction/actions")
+        .and_then(Value::as_array);
+    (actions.into_iter().flatten())
+        .filter_map(|action| added(action, line, at))
+        .collect()
+}
+
+/// The message that one action adds.
+pub(super) fn added(action: &Value, line: u32, at: i32) -> Option<ChatMessage> {
+    message(action.pointer("/addChatItemAction/item")?, line, at)
 }
 
 fn message(item: &Value, line: u32, at: i32) -> Option<ChatMessage> {

@@ -1,4 +1,5 @@
 //! Chat of a broadcast that is still being recorded, read from the file its collection appends to.
+//! [`super::online`] pages the chat of one that plays online the same way.
 
 use std::path::PathBuf;
 
@@ -12,26 +13,30 @@ use tauri::State;
 use super::{MOST_LINES, chat_file, item_chats};
 use crate::media::{Library, Opened, blocking, lock};
 
-/// A byte in the chat file.
+/// A byte in the chat file, or a line of chat read online.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(transparent)]
 // A JS number holds every size a chat file reaches.
-pub struct ChatPlace(#[specta(type = u32)] u64);
+pub struct ChatPlace(#[specta(type = u32)] pub(super) u64);
 
 /// Chat in the order it arrived.
 #[derive(Debug, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LiveChatPage {
+    /// Names the numbering of the places of chat read online, as a saved chat's index does. `None`
+    /// for places in the recording's file.
+    pub(super) index: Option<u32>,
     /// Where older chat ends, 0 when nothing is older.
-    from: ChatPlace,
+    pub(super) from: ChatPlace,
     /// Where the next read continues.
-    to: ChatPlace,
-    messages: Vec<ChatMessage>,
+    pub(super) to: ChatPlace,
+    pub(super) messages: Vec<ChatMessage>,
 }
 
 impl From<Page> for LiveChatPage {
     fn from(page: Page) -> Self {
         Self {
+            index: None,
             from: ChatPlace(page.from),
             to: ChatPlace(page.to),
             messages: page.messages,

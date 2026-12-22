@@ -72,6 +72,11 @@ export const commands = {
 	 *  `before`. `None` until the first chat arrives.
 	 */
 	liveChatLast: (item: ItemId, before: number | null, lines: number) => __TAURI_INVOKE<{
+	/**
+	 *  Names the numbering of the places of chat read online, as a saved chat's index does. `None`
+	 *  for places in the recording's file.
+	 */
+	index: number | null,
 	/**  Where older chat ends, 0 when nothing is older. */
 	from: ChatPlace,
 	/**  Where the next read continues. */
@@ -83,12 +88,36 @@ export const commands = {
 	 *  replaces what was read before, since the file is another one.
 	 */
 	liveChatAfter: (item: ItemId, from: ChatPlace, lines: number) => __TAURI_INVOKE<{
+	/**
+	 *  Names the numbering of the places of chat read online, as a saved chat's index does. `None`
+	 *  for places in the recording's file.
+	 */
+	index: number | null,
 	/**  Where older chat ends, 0 when nothing is older. */
 	from: ChatPlace,
 	/**  Where the next read continues. */
 	to: ChatPlace,
 	messages: ChatMessage[],
 } | null>("live_chat_after", { item, from, lines }),
+	/**
+	 *  Looks on YouTube for the chat of an item that plays online. Null when a signed-out viewer sees
+	 *  none.
+	 */
+	openOnlineChat: (item: ItemId) => __TAURI_INVOKE<
+/**  In the order it arrives, as from a recording. */
+"live" | 
+/**  At the player's position, as from a saved chat. */
+"replay" | null>("open_online_chat", { item }),
+	/**  The page no longer shows the item's online chat, so nothing more is asked for it. */
+	closeOnlineChat: (item: ItemId) => __TAURI_INVOKE<null>("close_online_chat", { item }),
+	/**  `item_chat_window` of a replay online. */
+	onlineChatWindow: (item: ItemId, at: number, before: number, after: number) => __TAURI_INVOKE<ChatWindow>("online_chat_window", { item, at, before, after }),
+	/**  `item_chat_lines` of a replay online. */
+	onlineChatLines: (item: ItemId, from: number, to: number) => __TAURI_INVOKE<ChatWindow>("online_chat_lines", { item, from, to }),
+	/**  `live_chat_last` of a broadcast online. */
+	onlineLiveChatLast: (item: ItemId, before: number | null, lines: number) => __TAURI_INVOKE<LiveChatPage>("online_live_chat_last", { item, before, lines }),
+	/**  `live_chat_after` of a broadcast online. */
+	onlineLiveChatAfter: (item: ItemId, from: ChatPlace, lines: number) => __TAURI_INVOKE<LiveChatPage>("online_live_chat_after", { item, from, lines }),
 	/**  Searches the Workspace. */
 	searchLibrary: (query: LibraryQuery) => __TAURI_INVOKE<LibraryResults>("search_library", { query }),
 	/**  Segments of each item's shown transcript that hold every word of the text. */
@@ -914,7 +943,7 @@ export type ChatPictures = {
 	kept: KeptPicture[],
 };
 
-/**  A byte in the chat file. */
+/**  A byte in the chat file, or a line of chat read online. */
 export type ChatPlace = number;
 
 export type ChatRun = 
@@ -930,12 +959,15 @@ export type ChatWindow = {
 	 *  read before no longer continue.
 	 */
 	index: number,
-	/**  Lines in the whole chat. */
+	/**  Lines in the whole chat. Of a replay online, more than `to` while more can be read. */
 	total: number,
 	/**  The lines read, `from` up to but not including `to`. */
 	from: number,
 	to: number,
-	/**  Broadcast milliseconds of line `from` and of line `to - 1`. `None` when no line was read. */
+	/**
+	 *  Broadcast milliseconds of line `from` and of line `to - 1`. `None` when no line was read. Of a
+	 *  replay online, the time that the lines cover with the silence around them.
+	 */
 	first: number | null,
 	last: number | null,
 	/**  What those lines add. A line can add several messages or none. */
@@ -1478,6 +1510,11 @@ export type LinkDto = { kind: "video"; video: string } | { kind: "channel"; chan
 
 /**  Chat in the order it arrived. */
 export type LiveChatPage = {
+	/**
+	 *  Names the numbering of the places of chat read online, as a saved chat's index does. `None`
+	 *  for places in the recording's file.
+	 */
+	index: number | null,
 	/**  Where older chat ends, 0 when nothing is older. */
 	from: ChatPlace,
 	/**  Where the next read continues. */
@@ -1548,6 +1585,13 @@ export type On =
 "item" | 
 /**  The online video's own seconds, as an embed plays it. */
 "remote";
+
+/**  How a page reads an online chat. */
+export type OnlineChatKind = 
+/**  In the order it arrives, as from a recording. */
+"live" | 
+/**  At the player's position, as from a saved chat. */
+"replay";
 
 /**  How a version was made, as the Archive names it. */
 export type OriginDto = "recording" | "postLive" | "vod" | "excerpt" | "download" | "import";
@@ -2590,7 +2634,9 @@ export type WantedChat = {
 };
 
 /**  The lines on the screen are `from` up to but not including `to`. */
-export type WantedLines = { kind: "saved"; 
+export type WantedLines = 
+/**  Of a saved chat, or one read online. */
+{ kind: "saved"; 
 /**  The index that the lines were read from, as `item_chat_lines` names it. */
 index: number; from: number; to: number; 
 /**  Milliseconds on the broadcast clock, after which more shows. */

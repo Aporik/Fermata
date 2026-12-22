@@ -2,18 +2,20 @@
 //! windows of it, so a 12-hour chat never crosses into the page whole.
 
 pub mod live;
+pub mod online;
 pub mod pictures;
 #[cfg(test)]
 mod tests;
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use fermata_core::archive::{
     Archive, Attachment, AttachmentKind, ChatMode, ChatView, ItemId, VersionId,
 };
-use fermata_core::youtube::chat::playback::{ChatIndex, ChatMessage};
+use fermata_core::youtube::chat::online::OnlineChat;
+use fermata_core::youtube::chat::playback::{ChatIndex, ChatMessage, next_index};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::State;
@@ -31,7 +33,6 @@ const MOST_SLICES: u32 = 1_000;
 static INDEXES: Mutex<Vec<Arc<Kept>>> = Mutex::new(Vec::new());
 /// Held while a file is indexed, so requests that miss the kept indexes together scan once.
 static OPENING: Mutex<()> = Mutex::new(());
-static NEXT_INDEX: AtomicU32 = AtomicU32::new(1);
 
 /// One file's index, with a number that tells it apart from every other index of this run.
 pub(crate) struct Kept {
@@ -64,12 +65,13 @@ pub struct ChatWindow {
     /// The index these line numbers belong to. Another means the chat file changed, and lines
     /// read before no longer continue.
     index: u32,
-    /// Lines in the whole chat.
+    /// Lines in the whole chat. Of a replay online, more than `to` while more can be read.
     total: u32,
     /// The lines read, `from` up to but not including `to`.
     from: u32,
     to: u32,
-    /// Broadcast milliseconds of line `from` and of line `to - 1`. `None` when no line was read.
+    /// Broadcast milliseconds of line `from` and of line `to - 1`. `None` when no line was read. Of a
+    /// replay online, the time that the lines cover with the silence around them.
     first: Option<i32>,
     last: Option<i32>,
     /// What those lines add. A line can add several messages or none.
@@ -222,9 +224,43 @@ fn window(kept: &Kept, from: u32, to: u32) -> Result<ChatWindow, String> {
     })
 }
 
-/// The index that a page knows by `id`, unless the chat file changed since.
-pub(crate) fn known(library: &Library, item: ItemId, id: u32) -> Option<Arc<Kept>> {
-    index_of(library, item).ok().filter(|kept| kept.id == id)
+/// The chat behind the line numbers that a page has.
+pub(crate) enum Known {
+    Saved(Arc<Kept>),
+    Online { chat: Arc<OnlineChat>, index: u32 },
+}
+
+impl Known {
+    /// The first line after broadcast millisecond `at`. `None` once the lines are others.
+    pub(crate) fn position(&self, at: i32) -> Option<u32> {
+        match self {
+            Self::Saved(kept) => Some(u32::try_from(kept.index.position(at)).unwrap_or(u32::MAX)),
+            Self::Online { chat, index } => chat.position(*index, at),
+        }
+    }
+
+    pub(crate) fn read(&self, lines: Range<u32>) -> std::io::Result<Vec<ChatMessage>> {
+        match self {
+            Self::Saved(kept) => kept.index.read(lines.start as usize..lines.end as usize),
+            Self::Online { chat, index } => Ok(chat.read(*index, lines)),
+        }
+    }
+
+    /// Nothing of a chat read online is saved.
+    pub(crate) fn is_saved(&self) -> bool {
+        matches!(self, Self::Saved(_))
+    }
+}
+
+/// The chat whose lines a page knows by the index `id`, unless it changed since.
+pub(crate) fn known(library: &Library, item: ItemId, id: u32) -> Option<Known> {
+    if let Some(chat) = library.online.numbered(item, id) {
+        return Some(Known::Online { chat, index: id });
+    }
+    index_of(library, item)
+        .ok()
+        .filter(|kept| kept.id == id)
+        .map(Known::Saved)
 }
 
 /// The number of the item's index.
@@ -255,7 +291,7 @@ fn index_of(library: &Library, item: ItemId) -> Result<Arc<Kept>, String> {
         match open(&root, &path) {
             Ok(index) => {
                 let kept = Arc::new(Kept {
-                    id: NEXT_INDEX.fetch_add(1, Ordering::Relaxed),
+                    id: next_index(),
                     index,
                 });
                 keep(&kept);

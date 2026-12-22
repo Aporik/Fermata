@@ -13,10 +13,12 @@
 //! [`Backed`] holds those requests back while the signed-in context backs off.
 //!
 //! [`live`] collects the chat of a stream while it runs, and reduces it to what a replay lacks.
-//! [`playback`] reads a saved chat for the player, a window at a time.
+//! [`playback`] reads a saved chat for the player, a window at a time. [`online`] reads the chat of a
+//! video that plays online, and saves nothing.
 
 mod http;
 pub mod live;
+pub mod online;
 pub(crate) mod page;
 pub mod playback;
 #[cfg(test)]
@@ -403,6 +405,7 @@ pub fn fetch(
             summary.messages += messages(action);
             summary.bytes += line.len() as u64;
             summary.reached_ms = offset_ms(action)
+                .and_then(|offset| u64::try_from(offset).ok())
                 .map_or(summary.reached_ms, |offset| offset.max(summary.reached_ms));
         }
         summary.pages += 1;
@@ -488,7 +491,7 @@ fn open(
     }
     let continuation = match watch.chat {
         page::Chat::Replay(continuation) => continuation,
-        page::Chat::None => {
+        page::Chat::None | page::Chat::Live => {
             return Err(Error::failed(
                 Failure::NoReplay,
                 "the watch page has no chat replay",
@@ -617,9 +620,25 @@ pub fn messages(action: &Value) -> u64 {
         })
 }
 
-fn offset_ms(action: &Value) -> Option<u64> {
-    action
-        .pointer("/replayChatItemAction/videoOffsetTimeMsec")
-        .and_then(Value::as_str)
-        .and_then(|offset| offset.parse().ok())
+/// A line's place on its clock, the player position that a replay gives it.
+fn offset_ms(line: &Value) -> Option<i64> {
+    line.pointer("/replayChatItemAction/videoOffsetTimeMsec")?
+        .as_str()?
+        .parse()
+        .ok()
+}
+
+/// When the message that an action adds was sent, in microseconds since the Unix epoch.
+fn timestamp_usec(action: &Value) -> Option<i64> {
+    let item = action.pointer("/addChatItemAction/item")?.as_object()?;
+    (item.values().next()?.get("timestampUsec")?.as_str()?)
+        .parse()
+        .ok()
+}
+
+/// A place on the broadcast clock as the player counts it.
+fn clock_ms(ms: i64) -> i32 {
+    #[expect(clippy::cast_possible_truncation, reason = "clamped to i32")]
+    let ms = ms.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+    ms
 }

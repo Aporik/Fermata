@@ -10,7 +10,7 @@ use super::*;
 /// request's token, and records what was asked.
 #[derive(Default)]
 pub(crate) struct Fake {
-    pages: HashMap<String, Result<String, u16>>,
+    pages: Mutex<HashMap<String, Result<String, u16>>>,
     /// Statuses that a key answers before its page, one per request.
     failures: Mutex<HashMap<String, Vec<u16>>>,
     sent: Mutex<Vec<(Request, Instant)>>,
@@ -18,13 +18,22 @@ pub(crate) struct Fake {
 }
 
 impl Fake {
-    pub(crate) fn with(mut self, key: &str, page: impl Into<String>) -> Self {
-        self.pages.insert(key.to_owned(), Ok(page.into()));
+    pub(crate) fn with(self, key: &str, page: impl Into<String>) -> Self {
+        self.serve(key, page);
         self
     }
 
-    pub(crate) fn status(mut self, key: &str, status: u16) -> Self {
-        self.pages.insert(key.to_owned(), Err(status));
+    /// Answers `key` with `page` from now on.
+    pub(crate) fn serve(&self, key: &str, page: impl Into<String>) {
+        let mut pages = self.pages.lock().unwrap();
+        pages.insert(key.to_owned(), Ok(page.into()));
+    }
+
+    pub(crate) fn status(self, key: &str, status: u16) -> Self {
+        self.pages
+            .lock()
+            .unwrap()
+            .insert(key.to_owned(), Err(status));
         self
     }
 
@@ -73,7 +82,7 @@ impl Transport for Fake {
         {
             return Err(TransportError::Status(statuses.remove(0)));
         }
-        match self.pages.get(&key(request)) {
+        match self.pages.lock().unwrap().get(&key(request)) {
             Some(Ok(page)) => Ok(page.clone()),
             Some(Err(status)) => Err(TransportError::Status(*status)),
             None => Err(TransportError::Network(
@@ -475,8 +484,8 @@ fn a_rejected_continuation_is_not_a_network_failure() {
         failure(run(&public_replay().with("full-2", "<html>")).0),
         Failure::Changed
     );
-    let mut offline = public_replay();
-    offline.pages.remove("full-2");
+    let offline = public_replay();
+    offline.pages.lock().unwrap().remove("full-2");
     assert_eq!(failure(run(&offline).0), Failure::Network);
 }
 

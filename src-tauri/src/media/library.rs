@@ -20,6 +20,8 @@ pub const ARCHIVE_VARIABLE: &str = "FERMATA_ARCHIVE";
 /// The Archive this window works on, and the saves and imports running against it.
 pub struct Library {
     pub pictures: crate::chat::pictures::Pictures,
+    /// The chat of the video that plays online.
+    pub online: crate::chat::online::Online,
     pub songs: crate::music::setlists::SongDb,
     pub summaries: Mutex<crate::language::jobs::Jobs>,
     pub transcription: Mutex<crate::speech::jobs::Jobs>,
@@ -144,6 +146,7 @@ impl Library {
             connected: AtomicBool::new(connected),
             drops: AtomicU64::new(u64::from(!connected)),
             pictures: crate::chat::pictures::Pictures::default(),
+            online: crate::chat::online::Online::default(),
             songs: crate::music::setlists::SongDb::new(
                 workspaces.parent().unwrap_or(workspaces).join("music"),
             ),

@@ -8,14 +8,14 @@ use fermata_core::archive::ItemId;
 use fermata_core::transcripts::original::Track;
 use fermata_core::translation::sentences::{Sentence, sentences};
 use fermata_core::translation::{Glossary, Key, Message, Model, Source};
-use fermata_core::youtube::chat::playback::{ChatIndex, ChatMessage, ChatRun};
+use fermata_core::youtube::chat::playback::{ChatMessage, ChatRun};
 
 use super::commands::{
     KoreanMessage, KoreanSentence, TranslationEvent, WantedCaptions, WantedChat, WantedLines,
 };
 use super::lexicon::Search;
 use super::{Engine, Translator};
-use crate::chat::{MOST_LINES, live};
+use crate::chat::{Known, MOST_LINES, live};
 use crate::media::{Library, lock};
 
 /// A cue that starts this soon counts as on the screen, in seconds.
@@ -67,6 +67,8 @@ struct Line {
     message: Message,
     keys: Vec<Key>,
     on_screen: bool,
+    /// Its Korean may go into the Workspace.
+    saves: bool,
     /// The page has it.
     told: bool,
 }
@@ -78,6 +80,7 @@ impl Line {
             keys: message.sources().map(|source| source.key(model)).collect(),
             message,
             on_screen,
+            saves: true,
             told: false,
         }
     }
@@ -87,6 +90,8 @@ pub(super) struct Job {
     pub source: Source,
     pub key: Key,
     on_screen: bool,
+    /// The answer goes into the Workspace, not only to the page's online chat.
+    pub saves: bool,
 }
 
 /// What a request is for.
@@ -310,7 +315,7 @@ impl Translator {
         let missing: Vec<Key> = (wanted.into_iter())
             .filter(|key| !answers.contains_key(key))
             .collect();
-        match lock(&library.workspace).translations(&missing) {
+        match answers_of(library, &missing) {
             Ok(found) => answers.extend(found),
             Err(error) => eprintln!("translation: {error}"),
         }
@@ -324,6 +329,7 @@ impl Translator {
                         source: source.clone(),
                         key: *key,
                         on_screen: line.on_screen,
+                        saves: line.saves,
                     });
                 }
             }
@@ -408,8 +414,7 @@ fn messages_at(
     glossary: &Glossary,
     model: &Model,
 ) -> Wanted {
-    const MOST: usize = MOST_LINES as usize;
-    let (index, shown, ahead) = match wanted.lines {
+    let (index, saves, shown, ahead) = match wanted.lines {
         WantedLines::Saved {
             index,
             from,
@@ -419,19 +424,23 @@ fn messages_at(
             let Some(kept) = crate::chat::known(library, wanted.item, index) else {
                 return Wanted::default();
             };
-            let chat = &kept.index;
-            let (from, to) = (from as usize, to as usize);
-            let next = chat.position(at).max(to);
-            let end = chat.position(at.saturating_add(CHAT_AHEAD));
+            let (Some(next), Some(end)) = (
+                kept.position(at),
+                kept.position(at.saturating_add(CHAT_AHEAD)),
+            ) else {
+                return Wanted::default();
+            };
+            let next = next.max(to);
             (
                 Some(index),
-                read(chat, from.max(to.saturating_sub(MOST))..to),
-                read(chat, next..end.min(next + MOST)),
+                kept.is_saved(),
+                read(&kept, from.max(to.saturating_sub(MOST_LINES))..to),
+                read(&kept, next..end.min(next.saturating_add(MOST_LINES))),
             )
         }
         WantedLines::Live { from, to, end } => {
             let read = |from, to| live::between(library, wanted.item, from, to);
-            (None, read(from, to), read(to, end))
+            (None, true, read(from, to), read(to, end))
         }
     };
     let lines = |on_screen| {
@@ -442,7 +451,10 @@ fn messages_at(
                 line: message.line,
                 id: message.id,
             };
-            Some(Line::new(place, korean, model, on_screen))
+            Some(Line {
+                saves,
+                ..Line::new(place, korean, model, on_screen)
+            })
         }
     };
     let shown = (shown.into_iter()).rev().filter_map(lines(true));
@@ -453,12 +465,22 @@ fn messages_at(
 }
 
 /// A line that cannot be read stays as the page shows it.
-fn read(chat: &ChatIndex, lines: std::ops::Range<usize>) -> Vec<ChatMessage> {
+fn read(chat: &Known, lines: std::ops::Range<u32>) -> Vec<ChatMessage> {
     chat.read(lines.start..lines.end.max(lines.start))
         .unwrap_or_default()
 }
 
-/// The Korean of `messages` that the Workspace has now.
+/// What the Workspace has of `keys`, or the page's online chat, which saves nothing.
+fn answers_of(
+    library: &Library,
+    keys: &[Key],
+) -> fermata_core::index::Result<HashMap<Key, Option<String>>> {
+    let mut found = lock(&library.workspace).translations(keys)?;
+    found.extend(library.online.korean(keys));
+    Ok(found)
+}
+
+/// The Korean of `messages` that is known now.
 pub(super) fn known<T>(
     library: &Library,
     model: &Model,
@@ -474,7 +496,7 @@ pub(super) fn known<T>(
         .iter()
         .flat_map(|(.., keys)| keys.iter().copied())
         .collect();
-    let answers = (lock(&library.workspace).translations(&keys)).map_err(|e| e.to_string())?;
+    let answers = answers_of(library, &keys).map_err(|e| e.to_string())?;
     Ok((keyed.into_iter())
         .filter_map(|(place, message, keys)| Some((place, korean(&message, &keys, &answers)?)))
         .collect())

@@ -383,7 +383,7 @@ fn lines(bytes: &[u8]) -> Vec<(String, i64)> {
             assert_eq!(actions.len(), 1);
             let id = merge::message_id(&actions[0])
                 .map_or_else(|| actions[0].to_string(), str::to_owned);
-            (id, merge::offset_ms(&line).unwrap())
+            (id, offset_ms(&line).unwrap())
         })
         .collect()
 }
@@ -1384,7 +1384,7 @@ seg-30.ts
     let first_line: Value =
         serde_json::from_str(std::str::from_utf8(&raw).unwrap().lines().next().unwrap()).unwrap();
     assert_eq!(
-        merge::timestamp_usec(&inner_actions(&first_line)[0]),
+        timestamp_usec(&inner_actions(&first_line)[0]),
         Some(start().as_microsecond() + 60_000_000)
     );
     let index = crate::youtube::chat::playback::ChatIndex::open(&path).unwrap();

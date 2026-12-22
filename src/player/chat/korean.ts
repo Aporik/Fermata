@@ -27,7 +27,7 @@ const CHUNK = 500;
 /** The chat that a tab holds. */
 export interface HeldChat {
   item: ItemId;
-  /** The index of a saved chat, or `null` while the chat is still recorded. */
+  /** What numbers its lines, or `null` while the chat is still recorded. */
   index: number | null;
   /** The line after the last one read. */
   to: number;

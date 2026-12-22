@@ -98,6 +98,7 @@ pub struct WantedChat {
 #[derive(Clone, Copy, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum WantedLines {
+    /// Of a saved chat, or one read online.
     Saved {
         /// The index that the lines were read from, as `item_chat_lines` names it.
         index: u32,
@@ -169,7 +170,7 @@ impl Translator {
             return Ok(Vec::new());
         };
         let to = to.clamp(from, from.saturating_add(MOST_LINES));
-        let messages = (kept.index.read(from as usize..to as usize)).map_err(|e| e.to_string())?;
+        let messages = (kept.read(from..to)).map_err(|e| e.to_string())?;
         self.saved(library, item, messages)
     }
 

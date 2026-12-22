@@ -159,29 +159,12 @@ pub(super) fn message_id(action: &Value) -> Option<&str> {
         .as_str()
 }
 
-/// When the message that an action adds was sent, in microseconds since the Unix epoch.
-pub(super) fn timestamp_usec(action: &Value) -> Option<i64> {
-    renderer(action.get("addChatItemAction")?.get("item")?)?
-        .get("timestampUsec")?
-        .as_str()?
-        .parse()
-        .ok()
-}
-
 /// The message that an action deletes or replaces.
 fn target_id(action: &Value) -> Option<&str> {
     action
         .as_object()?
         .values()
         .find_map(|inner| inner.get("targetItemId")?.as_str())
-}
-
-/// A line's place on its clock.
-pub(super) fn offset_ms(line: &Value) -> Option<i64> {
-    line.pointer("/replayChatItemAction/videoOffsetTimeMsec")?
-        .as_str()?
-        .parse()
-        .ok()
 }
 
 /// The one renderer that an item holds, such as `liveChatTextMessageRenderer`.
