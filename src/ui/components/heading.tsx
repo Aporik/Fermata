@@ -1,5 +1,6 @@
 import type { JSX } from "@solidjs/web";
 import { Show } from "solid-js";
+import { formatWhole } from "../format";
 import styles from "./heading.module.css";
 import { Icon } from "./icon";
 
@@ -22,7 +23,7 @@ export function PageTitle(props: {
       </Show>
       <h1>{props.children}</h1>
       <Show when={props.count !== undefined}>
-        <span class={styles.count}>{props.count}개</span>
+        <span class={styles.count}>{formatWhole(props.count ?? 0)}개</span>
       </Show>
       {/* The box keeps the end while a popup opens beside its button. */}
       <div class={styles.action}>{props.action}</div>
@@ -44,7 +45,7 @@ export function SectionHead(props: {
         <span class={styles.note}>{props.note}</span>
       </Show>
       <Show when={props.count !== undefined}>
-        <span class={styles.count}>{props.count}</span>
+        <span class={styles.count}>{formatWhole(props.count ?? 0)}</span>
       </Show>
       {/* The box keeps the end while a popup opens beside its button. */}
       <div class={styles.action}>{props.action}</div>

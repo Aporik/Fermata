@@ -5,12 +5,20 @@ export function formatDate(isoDate: string) {
 }
 
 const today = new Intl.DateTimeFormat("ko-KR", { timeStyle: "short" });
-const another = new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short" });
+const thisYear = new Intl.DateTimeFormat("ko-KR", {
+  month: "long",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+const another = new Intl.DateTimeFormat("ko-KR", { dateStyle: "long", timeStyle: "short" });
 
-/** A moment such as `오후 3:20`, with its date on any day but today. */
+/** A moment such as `오후 3:20`, with its date on any day but today and its year in any but this. */
 export function formatWhen(at: string) {
   const date = new Date(at);
-  return (date.toDateString() === new Date().toDateString() ? today : another).format(date);
+  const now = new Date();
+  if (date.toDateString() === now.toDateString()) return today.format(date);
+  return (date.getFullYear() === now.getFullYear() ? thisYear : another).format(date);
 }
 
 export function formatDuration(totalSeconds: number) {
@@ -36,6 +44,13 @@ export function formatClock(totalSeconds: number) {
   return hours > 0
     ? `${hours}:${String(minutes).padStart(2, "0")}:${seconds}`
     : `${minutes}:${seconds}`;
+}
+
+const whole = new Intl.NumberFormat("ko-KR");
+
+/** A count in full, such as `1,284`. */
+export function formatWhole(count: number) {
+  return whole.format(count);
 }
 
 const compact = new Intl.NumberFormat("ko-KR", { notation: "compact", maximumFractionDigits: 1 });

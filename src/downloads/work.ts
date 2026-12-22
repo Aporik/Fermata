@@ -6,6 +6,7 @@ import type {
   SummaryJob,
   TranscriptJob,
 } from "../desktop/bindings";
+import { formatWhole } from "../ui/format";
 import type { Ended } from "./ended";
 import type { SaveStates } from "./step";
 import {
@@ -70,7 +71,8 @@ export function groupWork(snapshot: Snapshot): Entry[] {
     own.push(step.phase === "done" && at !== undefined ? { ...step, at } : step);
     steps.set(item, own);
   }
-  for (const [item, states] of snapshot.saves) add(item, saveStep(states));
+  for (const [item, states] of snapshot.saves)
+    add(item, saveStep(states, snapshot.videos.get(item)?.published ?? null));
   for (const [item, status] of snapshot.chats) add(item, downloadStep("chat", status));
   for (const { item, chat, status, at } of snapshot.ended)
     add(item, downloadStep(chat ? "chat" : "save", status, at));
@@ -120,6 +122,40 @@ export function endOf({ steps }: Entry) {
   return ends.length ? Math.max(...ends) : undefined;
 }
 
+/** What a recording lacks of its broadcast. */
+export const gapsOf = (step: WorkStep) =>
+  step.phase === "running" && step.state === "recording" ? step.gaps : [];
+
+/** Whether a row has more below it than it says itself. */
+export const canOpen = ({ steps, lead }: Entry) => steps.length > 1 || gapsOf(lead).length > 0;
+
+/** What a row that can open has below it, such as `작업 3개 중 1개 완료`. */
+export function describeSteps({ steps, lead }: Entry) {
+  if (steps.length === 1) return describeGaps(gapsOf(lead));
+  const count = (test: (step: WorkStep) => boolean) => steps.filter(test).length;
+  const failed = count((step) => step.phase === "problem" && step.state === "failed");
+  const running = count(({ phase }) => phase === "running");
+  // One that was cancelled brought nothing.
+  const done = count((step) => step.phase === "done" && step.outcome !== "cancelled");
+  const all = `작업 ${steps.length}개`;
+  if (failed > 1) return `${all} 중 ${failed}개 실패`;
+  if (lead.phase === "problem" && running) return `${all} 중 ${running}개 진행 중`;
+  return done && done < steps.length ? `${all} 중 ${done}개 완료` : all;
+}
+
+export const describeGaps = (gaps: readonly string[]) => `빠진 구간 ${formatWhole(gaps.length)}곳`;
+
+/**
+ * What stands beside the channel of a video with one step: how far it is, or what it is where its
+ * status does not say. Saving the video goes without saying.
+ */
+export function describeStep({ lead }: Entry) {
+  if (lead.phase === "running" && lead.state === "working" && lead.meter.amount)
+    return lead.meter.amount;
+  const { label, short } = kinds[lead.kind];
+  return lead.kind === "save" || lead.label.includes(short) ? undefined : label;
+}
+
 export const inSection = (entries: readonly Entry[], phase: Phase) =>
   entries.filter(({ lead }) => lead.phase === phase);
 
@@ -147,15 +183,24 @@ export function describeChanges(before: readonly Entry[], after: readonly Entry[
     before.flatMap(({ video, steps }) => steps.map((step) => [stepKey(video.id, step), step])),
   );
   const news: { word: string; text: string }[] = [];
-  for (const { video, steps } of after)
-    for (const step of steps) {
-      const word = newsOf(was.get(stepKey(video.id, step)), step);
-      if (word) news.push({ word, text: `${video.title}, ${kinds[step.kind].label} ${word}` });
+  function tell({ video }: Entry, step: WorkStep, word: string | undefined) {
+    if (word) news.push({ word, text: `${video.title}, ${kinds[step.kind].label} ${word}` });
+  }
+  const left = new Set(was.keys());
+  for (const entry of after)
+    for (const step of entry.steps) {
+      const key = stepKey(entry.video.id, step);
+      left.delete(key);
+      tell(entry, step, newsOf(was.get(key), step));
     }
+  // The list keeps only the last cancelled ones, so the others of a long queue just leave it.
+  for (const entry of before)
+    for (const step of entry.steps)
+      if (isQueued(step) && left.has(stepKey(entry.video.id, step))) tell(entry, step, "취소");
   if (news.length <= NAMED) return news.map(({ text }) => text).join(". ");
   const counts = new Map<string, number>();
   for (const { word } of news) counts.set(word, (counts.get(word) ?? 0) + 1);
-  return [...counts].map(([word, count]) => `${word} ${count}개`).join(", ");
+  return [...counts].map(([word, count]) => `${word} ${formatWhole(count)}개`).join(", ");
 }
 
 function newsOf(before: WorkStep | undefined, now: WorkStep) {

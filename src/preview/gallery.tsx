@@ -34,6 +34,7 @@ import {
   PopoverSeparator,
 } from "../ui/components/popover";
 import { NameForm } from "../ui/components/name-form";
+import { MiddleCut } from "../ui/components/middle-cut";
 import { Progress } from "../ui/components/progress";
 import { GlassTabs, Segmented } from "../ui/components/segmented";
 import { Select } from "../ui/components/select";
@@ -407,6 +408,7 @@ export function Gallery() {
 
       <Group title="진행과 재생">
         <Progress label="영상 저장" value={42} />
+        <Progress label="채팅 저장" note="약 3분 남음" value={60} />
         <Progress label="목록 확인" value={null} />
         <div class={styles.player}>
           <Slider
@@ -437,6 +439,8 @@ export function Gallery() {
         <Row>
           단축키 <Kbd>Ctrl K</Kbd>
         </Row>
+        <MiddleCut text={`${"이름이 아주 긴 연속 방송 ".repeat(12)}part 07`} lines={1} />
+        <MiddleCut text={`${"이름이 아주 긴 연속 방송 ".repeat(24)}part 08`} lines={2} />
         <PageTitle action={<Button size="sm">동작</Button>}>페이지 제목</PageTitle>
         <PageTitle parent={{ label: "홈", href: "#" }} count={7}>
           이어보기

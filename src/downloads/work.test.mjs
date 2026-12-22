@@ -15,12 +15,30 @@ registerHooks({
 });
 const { isOver, remember } = await import("./ended.ts");
 const { createPace, describeLeft } = await import("./pace.ts");
-const { badgeOf, describeChanges, endOf, groupWork, waitsForSignIn } = await import("./work.ts");
+const {
+  badgeOf,
+  canOpen,
+  describeChanges,
+  describeStep,
+  describeSteps,
+  endOf,
+  groupWork,
+  waitsForSignIn,
+} = await import("./work.ts");
 
 /** Groups jobs of videos that are named after their IDs. */
-function group({ held = "abcdefgh", saves = {}, chats = {}, endedAt = [], ...rest }) {
+function group({
+  held = "abcdefgh".split(""),
+  published = {},
+  saves = {},
+  chats = {},
+  endedAt = [],
+  ...rest
+}) {
   return groupWork({
-    videos: new Map(held.split("").map((id) => [id, { id, title: id.toUpperCase() }])),
+    videos: new Map(
+      held.map((id) => [id, { id, title: id.toUpperCase(), published: published[id] ?? null }]),
+    ),
     saves: new Map(
       Object.entries(saves).map(([id, state]) => [id, "state" in state ? { save: state } : state]),
     ),
@@ -64,7 +82,7 @@ test("a video is one entry with its steps in order, in the section of its most u
 });
 
 test("a video that the Archive no longer holds has no entry", () => {
-  assert.deepEqual(phases(group({ held: "a", saves: { a: queued, gone: queued } })), [
+  assert.deepEqual(phases(group({ held: ["a"], saves: { a: queued, gone: queued } })), [
     ["a", "save", "waiting"],
   ]);
 });
@@ -188,6 +206,95 @@ test("progress names its amount and what the time left goes by", () => {
   ]);
 });
 
+test("a chat that goes on after the video never passes its length", () => {
+  const [entry] = group({ chats: { a: { state: "chat", reached: 7390, length: 7200 } } });
+  assert.deepEqual([entry.lead.meter.value, entry.lead.meter.amount], [99, "2:00:00 / 2:00:00"]);
+});
+
+test("a video with several steps counts what the person needs to know first", () => {
+  const done = { state: "done", segments: 1 };
+  const broken = { state: "failed", failure: "decode" };
+  const running = { state: "running", seconds: 1, total: 9 };
+  const count = (save, transcript, summary) =>
+    describeSteps(
+      group({
+        ...(save === "done" || save === "cancelled"
+          ? { ended: [{ item: "a", chat: false, status: { state: save, quality: best }, at: 1 }] }
+          : { saves: { a: save } }),
+        transcripts: [run("a", transcript)],
+        summaries: summary ? [run("a", summary)] : [],
+      })[0],
+    );
+  assert.equal(count("done", running, queued), "작업 3개 중 1개 완료");
+  assert.equal(count(failed("storage"), broken, queued), "작업 3개 중 2개 실패");
+  assert.equal(count("done", broken, { state: "overview" }), "작업 3개 중 1개 진행 중");
+  assert.equal(count("done", broken), "작업 2개 중 1개 완료");
+  assert.equal(count(queued, queued), "작업 2개");
+  assert.equal(count("done", done), "작업 2개");
+  assert.equal(count("cancelled", done), "작업 2개 중 1개 완료");
+  // A save that waits for a sign-in did not fail.
+  const blocked = { state: "blocked", reason: "expired", detail: "" };
+  assert.equal(count(blocked, broken), "작업 2개");
+});
+
+test("a video with one step names it where neither its state nor the default does", () => {
+  const entries = group({
+    saves: { a: downloading, b: queued },
+    chats: { c: queued, d: failed("chatNetwork", null) },
+    transcripts: [
+      run("e", { state: "done", segments: 1 }),
+      run("f", { state: "model", retrying: false, percent: 3 }),
+    ],
+  });
+  assert.deepEqual(Object.fromEntries(entries.map((e) => [e.video.id, describeStep(e)])), {
+    a: "1.0 / 2.5 GB",
+    b: undefined,
+    c: "채팅 저장",
+    d: undefined,
+    e: undefined,
+    f: "스크립트 생성",
+  });
+});
+
+test("a recording on its own opens for its gaps", () => {
+  const recording = { state: "recording", started: "", delay: 0, part: 2, gaps: [] };
+  const gaps = [{ from: 12, to: 3753 }];
+  const [plain, gapped] = group({
+    saves: { a: { recording }, b: { recording: { ...recording, gaps } } },
+  });
+  assert.deepEqual([canOpen(plain), canOpen(gapped)], [false, true]);
+  assert.equal(describeSteps(gapped), "빠진 구간 1곳");
+  assert.deepEqual(gapped.lead.gaps, ["0:12–1:02:33"]);
+});
+
+test("a scheduled recording says when it starts, until the start passed", () => {
+  const minutes = (count) => new Date(Date.now() + count * 60_000).toISOString();
+  const waits = (next) => ({ recording: { state: "waiting", next, said: null } });
+  const entries = group({
+    saves: {
+      a: waits(minutes(58)),
+      b: waits(null),
+      // Looks come every 30 seconds by then, so the next one can come after the start.
+      c: waits(minutes(1.2)),
+      d: waits(minutes(1)),
+      e: waits(null),
+    },
+    published: {
+      a: { precision: "exact", at: minutes(60) },
+      b: { precision: "exact", at: minutes(1) },
+      c: { precision: "exact", at: minutes(1) },
+      d: { precision: "exact", at: minutes(-5) },
+      e: { precision: "day", on: "2099-01-01" },
+    },
+  });
+  const says = Object.fromEntries(entries.map(({ video, lead }) => [video.id, lead.reason]));
+  assert.match(says.a, /시작 예정$/);
+  assert.match(says.b, /시작 예정$/);
+  assert.match(says.c, /시작 예정$/);
+  assert.match(says.d, /다시 확인$/);
+  assert.equal(says.e, "라이브 시작을 기다려요");
+});
+
 test("a screen reader hears what changed, by name until there is too much", () => {
   const before = group({ saves: { a: downloading, b: queued } });
   const after = group({
@@ -208,6 +315,19 @@ test("a screen reader hears what changed, by name until there is too much", () =
       group({ ended: ids.map((item) => ({ item, chat: false, status: cancelled, at: 1 })) }),
     ),
     "취소 8개",
+  );
+  // The list keeps 20 cancelled saves of a queue that was emptied.
+  const held = Array.from({ length: 1284 }, (_, index) => `v${index}`);
+  const kept = held.slice(-20);
+  assert.equal(
+    describeChanges(
+      group({ held, saves: Object.fromEntries(held.map((id) => [id, queued])) }),
+      group({
+        held,
+        ended: kept.map((item) => ({ item, chat: false, status: cancelled, at: 1 })),
+      }),
+    ),
+    "취소 1,284개",
   );
 });
 

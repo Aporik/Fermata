@@ -1,0 +1,27 @@
+/* Belongs to the preview, not to the design under test, so it takes nothing from the tokens. */
+.switch {
+  position: fixed;
+  inset: auto auto 12px 50%;
+  z-index: 1000;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  font:
+    500 12px/20px system-ui,
+    sans-serif;
+  white-space: nowrap;
+  color: #444;
+  background: #d5d5d5;
+  translate: -50%;
+
+  > a {
+    padding-inline: 10px;
+    border-radius: 999px;
+
+    &[aria-current] {
+      color: #111;
+      background: #fff;
+    }
+  }
+}

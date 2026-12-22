@@ -16,6 +16,7 @@ import { Bar } from "../components/skeleton";
 import skeleton from "../components/skeleton.module.css";
 import { Tooltip } from "../components/tooltip";
 import { StatusChip } from "../components/status";
+import { formatWhole } from "../format";
 import { useTitleBar, WindowButtons } from "./window-frame";
 import styles from "./shell.module.css";
 
@@ -133,7 +134,9 @@ export function NavItem(
       </span>
       <span class={compact() ? styles.hidden : styles.label}>{props.label}</span>
       <Show when={props.count}>
-        <span class={compact() ? styles.hidden : styles.count}>{props.count}</span>
+        <span class={compact() ? styles.hidden : styles.count}>
+          {formatWhole(props.count ?? 0)}
+        </span>
       </Show>
       <Show when={props.alerts}>
         <span class={compact() ? styles.hidden : styles.alerts} data-tone="danger">

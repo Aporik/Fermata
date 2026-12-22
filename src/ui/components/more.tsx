@@ -1,4 +1,5 @@
 import { Show } from "solid-js";
+import { formatWhole } from "../format";
 import { Button } from "./button";
 import styles from "./more.module.css";
 
@@ -8,7 +9,7 @@ export function More(props: { shown: number; total: number; onMore: () => void }
     <Show when={props.total > props.shown}>
       <div class={styles.more}>
         <Button size="sm" onClick={props.onMore}>
-          더 보기 ({props.total - props.shown})
+          더 보기 ({formatWhole(props.total - props.shown)})
         </Button>
       </div>
     </Show>

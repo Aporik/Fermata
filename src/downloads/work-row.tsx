@@ -1,18 +1,28 @@
 import { For, Show, useContext } from "solid-js";
+import { joinFacts } from "../live/describe";
 import { libraryHref } from "../player/playlist/entries";
 import { playHref } from "../player/playlist/playlist";
 import { SettingsContext, toControl } from "../settings/target";
 import { Button, IconButton } from "../ui/components/button";
-import { ErrorText } from "../ui/components/error-text";
+import { CopyError } from "../ui/components/error-text";
 import { Icon } from "../ui/components/icon";
+import { MiddleCut } from "../ui/components/middle-cut";
 import { Progress } from "../ui/components/progress";
 import { Bar } from "../ui/components/skeleton";
-import { StatusChip, statuses } from "../ui/components/status";
+import { StatusChip } from "../ui/components/status";
 import { Thumbnail } from "../ui/components/thumbnail";
-import { formatClock } from "../ui/format";
+import { formatClock, formatWhole } from "../ui/format";
 import type { Target, Work } from "./create-work";
 import { Singing } from "./singing";
-import { endOf, type Entry } from "./work";
+import {
+  canOpen,
+  describeGaps,
+  describeStep,
+  describeSteps,
+  endOf,
+  gapsOf,
+  type Entry,
+} from "./work";
 import { type Fix, kinds, type Kind, type WorkStep } from "./work-step";
 import styles from "./work-row.module.css";
 
@@ -46,8 +56,7 @@ export function WorkRow(props: {
 }) {
   const video = () => props.entry.video;
   const target = (): Target => ({ item: video().id, step: props.entry.lead });
-  const several = () => props.entry.steps.length > 1;
-  const open = () => props.open && several();
+  const open = () => props.open && canOpen(props.entry);
   const href = () =>
     props.entry.steps.some((step) => step.phase === "running" && step.state === "recording")
       ? playHref({ item: video().id, online: false })
@@ -69,14 +78,18 @@ export function WorkRow(props: {
         <div class={styles.text}>
           <h3>
             <a class={styles.title} data-row="" href={href()} title={video().title}>
-              {video().title}
+              <MiddleCut text={video().title} lines={props.compact ? 1 : 2} />
             </a>
           </h3>
           <div class={styles.meta}>
             <span class={styles.channel}>{video().channelName}</span>
             <Show
-              when={several()}
-              fallback={<span class={styles.kind}>{kinds[props.entry.lead.kind].label}</span>}
+              when={canOpen(props.entry)}
+              fallback={
+                <Show when={describeStep(props.entry)}>
+                  {(fact) => <span class={styles.fact}>{fact()}</span>}
+                </Show>
+              }
             >
               <StepsButton entry={props.entry} open={open()} onToggle={() => props.onToggle()} />
             </Show>
@@ -84,7 +97,7 @@ export function WorkRow(props: {
         </div>
         {/* The steps under an open row say it all. */}
         <Show when={!open()}>
-          <StepState work={props.work} target={target()} at={endOf(props.entry)} />
+          <StepState work={props.work} target={target()} row={props.entry} />
           <StepActions
             work={props.work}
             target={target()}
@@ -101,6 +114,9 @@ export function WorkRow(props: {
                 <span class={styles.name}>
                   <Icon name={kinds[step().kind].icon} size={15} />
                   {kinds[step().kind].label}
+                  <Show when={meterOf(step())?.amount}>
+                    {(amount) => <span class={styles.amount}>{amount()}</span>}
+                  </Show>
                 </span>
                 <StepState work={props.work} target={{ item: video().id, step: step() }} />
                 <StepActions
@@ -108,6 +124,11 @@ export function WorkRow(props: {
                   target={{ item: video().id, step: step() }}
                   title={video().title}
                 />
+                <Show when={gapsOf(step()).length}>
+                  <ul class={styles.gaps} aria-label="빠진 구간">
+                    <For each={gapsOf(step())}>{(gap) => <li>{gap}</li>}</For>
+                  </ul>
+                </Show>
               </li>
             )}
           </For>
@@ -139,7 +160,9 @@ export function SignInRow(props: {
           </span>
         </div>
         <div class={styles.text}>
-          <h3 class={styles.title}>로그인하면 영상 {props.entries.length}개를 이어서 저장해요</h3>
+          <h3 class={styles.title}>
+            로그인하면 영상 {formatWhole(props.entries.length)}개를 이어서 저장해요
+          </h3>
           <div class={styles.meta}>
             <span class={styles.channel}>
               {props.entries.map(({ video }) => video.title).join(", ")}
@@ -151,7 +174,7 @@ export function SignInRow(props: {
               aria-expanded={props.open ? "true" : "false"}
               onClick={() => props.onToggle()}
             >
-              영상 {props.entries.length}개
+              영상 {formatWhole(props.entries.length)}개
               <Icon name="chevronDown" size={15} />
             </button>
           </div>
@@ -180,7 +203,7 @@ export function SignInRow(props: {
                   href={libraryHref(entry().video)}
                   title={entry().video.title}
                 >
-                  {entry().video.title}
+                  <MiddleCut text={entry().video.title} lines={1} />
                 </a>
                 <span class={styles.of}>{entry().video.channelName}</span>
                 <StepActions
@@ -218,7 +241,6 @@ export function ModelRow(props: { percent: number | null }) {
             value={props.percent}
             labelled={props.percent === null}
           />
-          <div class={styles.facts} />
         </div>
       </div>
     </li>
@@ -231,7 +253,7 @@ export function WorkRowPlace() {
     <div class={styles.row} aria-hidden="true">
       <div class={styles.line}>
         <div class={styles.picture}>
-          <Thumbnail shape="row" />
+          <Thumbnail shape="row" place />
         </div>
         <div class={styles.text}>
           <Bar width="60%" />
@@ -248,129 +270,129 @@ export function WorkRowPlace() {
   );
 }
 
-/** What a video goes through, each step with its state. Opens the steps. */
+/** Says how far the steps of a video are, and opens them. */
 function StepsButton(props: { entry: Entry; open: boolean; onToggle: () => void }) {
+  const says = () => describeSteps(props.entry);
   return (
     <button
       type="button"
       class={styles.toggle}
       aria-expanded={props.open ? "true" : "false"}
-      aria-label={`${props.entry.video.title} 단계: ${props.entry.steps
+      aria-label={`${props.entry.video.title} ${says()}: ${props.entry.steps
         .map((step) => `${kinds[step.kind].label} ${step.label}`)
         .join(", ")}`}
       onClick={() => props.onToggle()}
     >
-      <For each={props.entry.steps} keyed={(step) => step.kind}>
-        {(step) => (
-          <span
-            class={styles.chip}
-            data-lead={step().kind === props.entry.lead.kind ? "" : undefined}
-            data-tone={statuses[step().status].tone}
-          >
-            <Icon name={statuses[step().status].icon} size={13} />
-            {kinds[step().kind].short}
-          </span>
-        )}
-      </For>
+      {says()}
       <Icon name="chevronDown" size={15} />
     </button>
   );
 }
 
+const meterOf = (step: WorkStep) =>
+  step.phase === "running" && step.state === "working" ? step.meter : undefined;
+
 /** What a step does now, over its cause or over how far it is. */
 function StepState(props: {
   work: Work;
   target: Target;
-  /** When the whole video ended, where the row speaks for all of its steps. */
-  at?: number;
+  /** The closed row that shows this step for all of its video. */
+  row?: Entry;
 }) {
   const step = () => props.target.step;
-  const meter = () => {
-    const now = step();
-    return now.phase === "running" && now.state === "working" ? now.meter : undefined;
-  };
+  /** Nothing is left to open that says more. */
+  const last = () => !props.row || !canOpen(props.row);
+  const plain = () => props.row !== undefined && step().plain === true;
   const beside = () => {
     const now = step();
     if (now.phase === "running" && now.state === "recording")
       return formatClock(Math.max(0, props.work.now() - Date.parse(now.started)) / 1000);
-    const at = now.phase === "done" ? (props.at ?? now.at) : undefined;
+    if (now.phase !== "done") return undefined;
+    const at = props.row ? (endOf(props.row) ?? now.at) : now.at;
     return at === undefined ? undefined : ago(at, props.work.now());
   };
-  const note = () => {
+  const reason = () => {
     const now = step();
-    if (now.phase === "running") return now.state === "recording" ? now.note : undefined;
-    return now.phase === "waiting" ? now.reason : undefined;
+    switch (now.phase) {
+      case "running":
+        return now.state === "recording" ? recorded(now) : undefined;
+      case "done":
+        // A closed row stays quiet about what is over.
+        return props.row ? undefined : now.reason;
+      default:
+        return now.reason;
+    }
   };
+  function recorded({ delay, gaps, reconnects }: Recording) {
+    const facts = delay ? [delay] : [];
+    // The button of a recording alone says it already.
+    if (gaps.length && props.row?.steps.length !== 1) facts.push(describeGaps(gaps));
+    if (reconnects && last()) facts.push(`다시 연결 ${formatWhole(reconnects)}번`);
+    return joinFacts(facts);
+  }
   return (
-    <div class={styles.state} title={step().phase === "running" ? step().detail : undefined}>
+    <div class={styles.state} data-plain={plain() ? "" : undefined}>
       <Show
-        when={meter()}
+        when={meterOf(step())}
         fallback={
           <>
-            <div class={styles.head}>
-              <StatusChip status={step().status} label={step().label} />
-              <Show when={beside()}>
-                <span class={styles.beside}>{beside()}</span>
-              </Show>
-            </div>
-            <Show when={note()}>
-              <div class={styles.reason}>{note()}</div>
+            <Show when={!plain() || beside()}>
+              <div class={styles.head}>
+                <Show when={!plain()}>
+                  <StatusChip status={step().status} label={step().label} />
+                </Show>
+                <Show when={beside()}>
+                  <span class={styles.beside}>{beside()}</span>
+                </Show>
+              </div>
             </Show>
-            <Show when={failureOf(step())}>
-              {(problem) => (
-                <div class={styles.reason}>
-                  <Reason problem={problem()} />
-                </div>
-              )}
+            <Show when={reason()}>
+              {(reason) => <Reason text={reason()} error={errorOf(step())} fix={fixOf(step())} />}
             </Show>
           </>
         }
       >
         {(meter) => (
-          <>
-            <Progress
-              label={step().label}
-              value={meter().value}
-              labelled={meter().value === null}
-            />
-            {/* Keeps its line, so nothing moves when the numbers arrive. */}
-            <div class={styles.facts}>
-              <span>{meter().amount}</span>
-              <span>{props.work.left(props.target)}</span>
-            </div>
-          </>
+          <Progress
+            label={step().label}
+            note={props.work.left(props.target)}
+            value={meter().value}
+            labelled={meter().value === null}
+          />
         )}
       </Show>
     </div>
   );
 }
 
-type Problem = Extract<WorkStep, { phase: "problem" }>;
+type Recording = Extract<WorkStep, { state: "recording" }>;
 
-const failureOf = (step: WorkStep) => (step.phase === "problem" ? step : undefined);
+const errorOf = (step: WorkStep) => ("error" in step ? step.error : undefined);
 
 /** Where trying again is not enough, the cause leads to the settings that fix it. */
-const fixBeside = (problem: Problem) =>
-  problem.state === "failed" && problem.again ? problem.fix : undefined;
+const fixOf = (step: WorkStep) =>
+  step.phase === "problem" && step.state === "failed" && step.again ? step.fix : undefined;
 
-function Reason(props: { problem: Problem }) {
+/** Why a step is where it is, with the raw error to copy where there is one. */
+function Reason(props: { text: string; error?: string; fix?: Fix }) {
   const settings = useContext(SettingsContext);
+  /** The last word keeps the arrow on its line. */
+  const cut = () => props.text.lastIndexOf(" ") + 1;
   return (
-    <Show
-      when={fixBeside(props.problem)}
-      fallback={
-        <Show when={props.problem.detail} fallback={props.problem.reason}>
-          {(detail) => <ErrorText error={detail()} text={props.problem.reason} />}
-        </Show>
-      }
-    >
-      {(fix) => (
-        <button type="button" class={styles.fix} onClick={() => settings.open(toControl(fix()))}>
-          {props.problem.reason}
-          <Icon name="chevronRight" size={14} />
-        </button>
-      )}
-    </Show>
+    <div class={styles.reason} data-fix={props.fix ? "" : undefined}>
+      <Show when={props.fix} fallback={props.text}>
+        {(fix) => (
+          <button type="button" class={styles.fix} onClick={() => settings.open(toControl(fix()))}>
+            {props.text.slice(0, cut())}
+            <span class={styles.last}>
+              {props.text.slice(cut())}
+              <Icon name="chevronRight" size={14} />
+            </span>
+          </button>
+        )}
+      </Show>
+      <Show when={props.error}>{(error) => <CopyError error={error()} />}</Show>
+    </div>
   );
 }
 
@@ -443,8 +465,10 @@ function StepActions(props: {
             when={stop().does === "finish"}
             fallback={
               <span data-end="">
+                {/* The cross takes a row off the list, and work that runs is more than a row. */}
                 <IconButton
-                  icon="close"
+                  icon={step().phase === "running" ? "stop" : "close"}
+                  iconSize={step().phase === "running" ? 14 : undefined}
                   size="sm"
                   label={named(stop().label)}
                   hint={`${kinds[step().kind].label} 취소`}

@@ -37,6 +37,16 @@
   }
 }
 
+/* Faint, since a picture that is not there asks nothing of the person. */
+.missing {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--fg-3);
+  opacity: 0.5;
+}
+
 .upright {
   position: absolute;
   inset-block: 0;

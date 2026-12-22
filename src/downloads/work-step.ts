@@ -3,6 +3,7 @@ import type {
   DetectionFailure,
   DownloadStatusDto,
   FailureReason,
+  Published,
   QualityDto,
   RecordingStateDto,
   SingingJob,
@@ -12,10 +13,10 @@ import type {
 } from "../desktop/bindings";
 import { bytes } from "../import/format";
 import type { ControlId } from "../settings/target";
-import { describeRecording, recordingDetail, recordingStatus } from "../live/describe";
+import { describeDelay, describeGap, describeRecording, recordingStatus } from "../live/describe";
 import type { IconName } from "../ui/components/icon";
 import type { Status } from "../ui/components/status";
-import { formatClock } from "../ui/format";
+import { formatClock, formatWhen, formatWhole } from "../ui/format";
 import { apiProblems } from "./api-problems";
 import {
   blockedCause,
@@ -30,7 +31,7 @@ import {
 import { isOver } from "./ended";
 import { speakerOf, stopRecording, type SaveStates } from "./step";
 
-/** What Fermata does for a video, in the order it does it. */
+/** What Fermata does for a video, in the order it does it. A status names it with `short`. */
 export const kinds = {
   save: { label: "영상 저장", short: "영상", icon: "film" },
   chat: { label: "채팅 저장", short: "채팅", icon: "comment" },
@@ -75,17 +76,38 @@ type State =
       phase: "problem";
       state: "failed";
       reason: string;
+      /** What the tool or Windows said, to copy into a report. */
+      error?: string;
       fix?: Fix;
       /** Missing where another attempt cannot help. */
       again?: Again;
     }
-  | { phase: "running"; state: "recording"; started: string; note?: string; stop: Stop }
+  | {
+      phase: "running";
+      state: "recording";
+      started: string;
+      /** How late it began. */
+      delay?: string;
+      /** The ranges of the broadcast that it lacks. */
+      gaps: string[];
+      reconnects: number;
+      stop: Stop;
+    }
   | { phase: "running"; state: "working"; meter: Meter; stop?: Stop }
   /** `queue` waits for its turn or its next attempt, the others for something outside Fermata. */
-  | { phase: "waiting"; for: "queue" | "broadcast" | "replay"; reason?: string; stop?: Stop }
+  | {
+      phase: "waiting";
+      for: "queue" | "broadcast" | "replay";
+      reason?: string;
+      /** What the last try failed with, to copy into a report. */
+      error?: string;
+      stop?: Stop;
+    }
   | {
       phase: "done";
       outcome: "saved" | "cancelled" | "absent";
+      /** Why there is nothing to save. */
+      reason?: string;
       /** When it ended, in milliseconds. Unknown when it ended before this window followed it. */
       at?: number;
       result?: Result;
@@ -100,8 +122,8 @@ export type WorkStep = State & {
   kind: Kind;
   status: Status;
   label: string;
-  /** More about the state, for a tooltip. */
-  detail?: string;
+  /** The heading over a closed row says as much as `label` does. */
+  plain?: boolean;
 };
 
 const cancel: Stop = { does: "cancel", label: "취소", disabled: false };
@@ -153,7 +175,8 @@ function clockMeter(part: string, done: number, total: number | null): Meter {
   if (!total) return { value: null, amount: done > 0 ? formatClock(done) : undefined };
   return {
     value: Math.min(99, Math.floor((done * 100) / total)),
-    amount: `${formatClock(done)} / ${formatClock(total)}`,
+    // A chat can go on after the video ends.
+    amount: `${formatClock(Math.min(done, total))} / ${formatClock(total)}`,
     pace: { part, done, total },
   };
 }
@@ -173,6 +196,7 @@ const queuedStep = (kind: Kind): WorkStep => ({
   kind,
   status: "queued",
   label: "대기 중",
+  plain: true,
   phase: "waiting",
   for: "queue",
   stop: cancel,
@@ -190,7 +214,7 @@ const cancelledStep = (kind: Kind, again: Again, at?: number): WorkStep => ({
 
 const failedStep = (
   kind: Kind,
-  why: { reason: string; detail?: string; fix?: Fix; again?: Again },
+  why: { reason: string; error?: string; fix?: Fix; again?: Again },
 ): WorkStep => ({
   kind,
   status: "failed",
@@ -200,14 +224,17 @@ const failedStep = (
   ...why,
 });
 
-/** What saving the video does now: its recording, the replay after it, or a download. */
-export function saveStep(states: SaveStates): WorkStep | undefined {
+/**
+ * What saving the video does now: its recording, the replay after it, or a download. A broadcast
+ * is `published` when it starts.
+ */
+export function saveStep(states: SaveStates, published: Published | null): WorkStep | undefined {
   const speaker = speakerOf(states);
   switch (speaker?.from) {
     case undefined:
       return undefined;
     case "recording":
-      return recordingStep(speaker.state);
+      return recordingStep(speaker.state, published);
     case "promotion":
       return promotionStep(speaker.state);
     case "save":
@@ -219,21 +246,31 @@ export function saveStep(states: SaveStates): WorkStep | undefined {
   }
 }
 
-function recordingStep(recording: RecordingStateDto): WorkStep | undefined {
+/** The start still to come. */
+const startOf = (published: Published | null) =>
+  published?.precision === "exact" && Date.parse(published.at) > Date.now()
+    ? published.at
+    : undefined;
+
+function recordingStep(
+  recording: RecordingStateDto,
+  published: Published | null,
+): WorkStep | undefined {
   const status = recordingStatus(recording);
   if (!status) return undefined;
-  const says = describeRecording(recording);
   switch (recording.state) {
-    case "waiting":
+    case "waiting": {
+      const start = startOf(published);
       return {
         kind: "save",
         status,
         label: "녹화 예약됨",
         phase: "waiting",
         for: "broadcast",
-        reason: says,
+        reason: start ? `${formatWhen(start)} 시작 예정` : describeRecording(recording),
         stop: { does: "cancel", ...stopRecording(recording) },
       };
+    }
     case "recording":
     case "finalizing": {
       const stop: Stop = { does: "finish", ...stopRecording(recording) };
@@ -251,11 +288,12 @@ function recordingStep(recording: RecordingStateDto): WorkStep | undefined {
         kind: "save",
         status,
         label: "녹화 중",
-        detail: recordingDetail(recording),
         phase: "running",
         state: "recording",
         started: recording.started,
-        note: says === "녹화 중" ? undefined : says,
+        delay: recording.delay === null ? undefined : describeDelay(recording.delay),
+        gaps: recording.gaps.map(describeGap),
+        reconnects: recording.part - 1,
         stop,
       };
     }
@@ -267,7 +305,7 @@ function recordingStep(recording: RecordingStateDto): WorkStep | undefined {
         label: recording.state === "missed" ? "녹화 못 함" : "녹화 실패",
         phase: "problem",
         state: "failed",
-        reason: says,
+        reason: describeRecording(recording),
       };
     case "cancelled":
       return undefined;
@@ -322,10 +360,10 @@ export function downloadStep(
         kind,
         status: "queued",
         label: describeRetry(status.at),
-        detail: status.detail,
         phase: "waiting",
         for: "queue",
-        reason: causeOf(status.reason),
+        reason: causeOf(status.reason, status.detail),
+        error: status.detail,
         stop: cancel,
       };
     case "blocked":
@@ -351,7 +389,15 @@ export function downloadStep(
       // Publishing moves files into the Archive and cannot stop halfway.
       return working(describe(status), { value: null }, true);
     case "done":
-      return { kind, status: "saved", label: "저장됨", phase: "done", outcome: "saved", at };
+      return {
+        kind,
+        status: "saved",
+        label: "저장됨",
+        plain: true,
+        phase: "done",
+        outcome: "saved",
+        at,
+      };
     case "cancelled":
       return cancelledStep(kind, again(status.quality), at);
     case "dropped":
@@ -363,14 +409,14 @@ export function downloadStep(
           kind,
           status: "absent",
           label: "채팅 없음",
-          detail: causeOf(status.reason),
           phase: "done",
           outcome: "absent",
+          reason: causeOf(status.reason),
           at,
         };
       return failedStep(kind, {
-        reason: causeOf(status.reason),
-        detail: status.detail,
+        reason: causeOf(status.reason, status.detail),
+        error: status.detail,
         fix: fixes[status.reason],
         again: hopeless.has(status.reason) ? undefined : again(status.quality),
       });
@@ -393,7 +439,7 @@ const analysing = (kind: Kind, label: string, meter: Meter = { value: null }): W
 
 function modelStep(kind: Kind, model: { retrying: boolean; percent: number | null }): WorkStep {
   return model.retrying
-    ? { ...queuedStep(kind), label: "모델 다운로드 대기" }
+    ? { ...queuedStep(kind), label: "모델 다운로드 대기", plain: false }
     : analysing(kind, "모델 다운로드 중", { value: model.percent });
 }
 
@@ -429,7 +475,7 @@ export function singingStep({ stage, version, duration }: SingingJob): WorkStep 
       return {
         kind,
         status: "saved",
-        label: stage.songs ? `노래 구간 ${stage.songs}개` : "노래 구간 없음",
+        label: stage.songs ? `노래 구간 ${formatWhole(stage.songs)}개` : "노래 구간 없음",
         phase: "done",
         outcome: "saved",
         result: { singing: version },
@@ -464,7 +510,7 @@ export function transcriptStep({ item, stage }: TranscriptJob): WorkStep {
       return {
         kind,
         status: "saved",
-        label: `스크립트 ${stage.segments}줄`,
+        label: `스크립트 ${formatWhole(stage.segments)}줄`,
         phase: "done",
         outcome: "saved",
         result: { href: `#play/${item}/transcript/generated` },
@@ -508,7 +554,7 @@ export function summaryStep({ item, regenerate, stage }: SummaryJob): WorkStep {
       return {
         kind,
         status: "saved",
-        label: `요약 ${stage.sentences}문장`,
+        label: `요약 ${formatWhole(stage.sentences)}문장`,
         phase: "done",
         outcome: "saved",
         result: { href: `#play/${item}/overview` },

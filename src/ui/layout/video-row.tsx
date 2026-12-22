@@ -166,7 +166,7 @@ export function VideoRowsSkeleton(props: {
               <span class={styles.lead} />
             </Show>
             <div class={styles.thumbnail}>
-              <Thumbnail shape="row" />
+              <Thumbnail shape="row" place />
             </div>
             <div class={styles.text}>
               <div class={styles.title}>

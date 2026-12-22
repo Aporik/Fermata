@@ -23,6 +23,7 @@ import { ToastHost } from "../ui/components/toast";
 import { type FrameSource, WindowFrame } from "../ui/layout/window-frame";
 import { mount } from "../ui/mount";
 import { Gallery } from "./gallery";
+import { SceneSwitch } from "./scene-switch";
 import { slow } from "./slow";
 
 let attempts = 0;
@@ -64,6 +65,7 @@ const frame: FrameSource = {
 mount(() => (
   <WindowFrame value={frame}>
     <Preview />
+    {variant === "downloads" && <SceneSwitch scene={search.get("scene") ?? "busy"} />}
   </WindowFrame>
 ));
 

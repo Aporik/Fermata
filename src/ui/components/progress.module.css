@@ -1,12 +1,29 @@
 .progress {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 6px 12px;
   font-size: var(--text-control);
   font-variant-numeric: tabular-nums;
 }
 
+.noted {
+  display: flex;
+  white-space: pre;
+}
+
+.label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.note {
+  flex: none;
+  color: var(--fg-3);
+}
+
+/* A narrow place can set `--percent: none` to keep the room for the label and its note. */
 .value {
+  display: var(--percent, inline);
   color: var(--fg-2);
 }
 

@@ -143,7 +143,7 @@ export function VideoCardPlace(props: Pick<ComponentProps<typeof VideoCard>, "sh
   return (
     <li class={styles.card} data-stack={props.stack ? "" : undefined}>
       <div class={styles.thumbnail}>
-        <Thumbnail shape={props.shape} />
+        <Thumbnail shape={props.shape} place />
       </div>
       <div class={styles.text}>
         <div class={styles.title}>

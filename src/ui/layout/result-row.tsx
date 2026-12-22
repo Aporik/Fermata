@@ -87,7 +87,7 @@ export function ResultRowsSkeleton(props: {
         {() => (
           <div class={styles.row} aria-hidden="true">
             <div class={styles.thumbnail}>
-              <Thumbnail />
+              <Thumbnail place />
             </div>
             <div class={styles.text}>
               <div class={styles.title}>

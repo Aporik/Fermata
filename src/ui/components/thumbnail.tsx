@@ -5,10 +5,17 @@ import { Icon } from "./icon";
 import { statuses, type Status } from "./status";
 import styles from "./thumbnail.module.css";
 
+type Shape = "card" | "row" | "compact" | "hero" | "short";
+
+/** The size of the icon that stands for a missing picture. */
+const missing: Record<Shape, number> = { card: 28, row: 20, compact: 15, hero: 36, short: 28 };
+
 /** Fills the width of its wrapper. */
 export function Thumbnail(props: {
   image?: string;
-  shape?: "card" | "row" | "compact" | "hero" | "short";
+  shape?: Shape;
+  /** Holds the place of a picture while a first load runs. */
+  place?: boolean;
   /** The picture is a Short's, which a wide frame shows whole over its own blur. */
   upright?: boolean;
   status?: Status;
@@ -19,7 +26,16 @@ export function Thumbnail(props: {
 }) {
   return (
     <div class={styles.thumbnail} data-shape={props.shape ?? "card"}>
-      <Show when={props.image}>
+      <Show
+        when={props.image}
+        fallback={
+          <Show when={!props.place}>
+            <span class={styles.missing}>
+              <Icon name="film" size={missing[props.shape ?? "card"]} />
+            </span>
+          </Show>
+        }
+      >
         {(image) => (
           <Show
             when={props.upright && props.shape !== "short"}

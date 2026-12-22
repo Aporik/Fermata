@@ -1,0 +1,39 @@
+.box {
+  --lines: 1;
+
+  display: flow-root;
+  max-height: calc(var(--lines) * 1lh);
+  overflow: clip;
+  /* Room for the marks of tall scripts. */
+  overflow-clip-margin: 3px;
+
+  &[data-lines="2"] {
+    --lines: 2;
+  }
+}
+
+.end {
+  display: none;
+}
+
+/* The end stands at the end of the last line, and the text runs up to it. */
+.box[data-cut] {
+  word-break: normal;
+
+  &[data-lines="1"] {
+    line-break: anywhere;
+  }
+
+  &::before {
+    content: "";
+    float: right;
+    height: calc((var(--lines) - 1) * 1lh);
+  }
+
+  > .end {
+    display: block;
+    float: right;
+    clear: right;
+    white-space: pre;
+  }
+}

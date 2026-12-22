@@ -12,3 +12,11 @@
   padding: 5px 9px;
   font-size: var(--text-meta);
 }
+
+/* An error of a tool can run on for a paragraph, and its button copies all of it. */
+.label {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+}

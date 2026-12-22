@@ -56,11 +56,8 @@
 }
 
 .title {
-  overflow: hidden;
   min-width: 0;
   font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   border-radius: var(--radius-sm);
 }
 
@@ -76,39 +73,37 @@
 
 .channel {
   overflow: hidden;
-  min-width: 3em;
+  min-width: 0;
   text-overflow: ellipsis;
 }
 
-.kind {
+.fact,
+.toggle,
+.amount {
   flex: none;
+  font-variant-numeric: tabular-nums;
 
   &::before {
     content: "·";
     margin-inline: 5px;
+    color: var(--fg-3);
   }
 }
 
 .toggle {
   display: flex;
-  flex: none;
   align-items: center;
-  gap: 10px;
   height: 22px;
-  margin-inline-start: 8px;
-  padding-inline: 8px 4px;
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-sm);
   color: var(--fg-2);
-  background: var(--active);
-  transition: background-color var(--dur-fast);
+  transition: color var(--dur-fast);
 
   &:hover {
-    background: var(--press);
+    color: var(--fg);
   }
 
   > [data-icon] {
-    margin-inline-start: -4px;
-    color: var(--fg-3);
+    margin-inline-start: 2px;
     transition: rotate var(--dur-fast) var(--ease-out);
   }
 
@@ -117,25 +112,11 @@
   }
 }
 
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--tone-fg);
-
-  > [data-icon] {
-    color: var(--tone);
-  }
-
-  &[data-lead] {
-    font-weight: 600;
-  }
-}
-
 .state {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 4px;
+  color: var(--fg-2);
 }
 
 .head {
@@ -146,35 +127,25 @@
 }
 
 .beside {
+  margin-inline-start: auto;
   font-size: var(--text-meta);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   color: var(--fg-3);
 }
 
-.facts,
 .reason {
   font-size: var(--text-xs);
+  /* Two short lines read better than a last word on its own. */
+  text-wrap: balance;
   font-variant-numeric: tabular-nums;
   color: var(--fg-3);
-}
 
-/* Two short lines read better than a last word on its own. */
-.reason {
-  text-wrap: balance;
-}
-
-.facts {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  height: 1lh;
-  white-space: nowrap;
-
-  > :first-child {
-    overflow: hidden;
-    min-width: 0;
-    text-overflow: ellipsis;
+  /* A button is a box of its own, so what follows it cannot flow after its last word. */
+  &[data-fix] {
+    display: flex;
+    align-items: end;
+    text-wrap: wrap;
   }
 }
 
@@ -187,15 +158,22 @@
 }
 
 .fix {
-  display: flex;
-  align-items: center;
-  gap: 2px;
   color: var(--link);
   text-align: start;
   border-radius: var(--radius-sm);
 
   &:hover {
     color: var(--fg);
+  }
+}
+
+.last {
+  white-space: nowrap;
+
+  > [data-icon] {
+    display: inline-block;
+    margin-inline-start: 2px;
+    vertical-align: -2px;
   }
 }
 
@@ -222,6 +200,7 @@
 
 .step {
   grid-template-columns: minmax(0, 1fr) var(--state) 116px;
+  row-gap: 2px;
   min-height: 44px;
   padding-block: 4px;
   padding-inline-start: 120px;
@@ -230,11 +209,29 @@
 .name {
   display: flex;
   align-items: center;
-  gap: 8px;
   overflow: hidden;
   font-size: var(--text-control);
   white-space: nowrap;
   color: var(--fg-2);
+
+  > [data-icon] {
+    margin-inline-end: 8px;
+  }
+}
+
+.amount {
+  color: var(--fg-3);
+}
+
+.gaps {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 112px);
+  grid-column: 1 / -1;
+  gap: 2px 8px;
+  padding-inline-start: 23px;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-3);
 }
 
 @container (width < 860px) {
@@ -245,17 +242,95 @@
 
   .step {
     grid-template-columns: minmax(0, 1fr) var(--state) 108px;
-    gap: 12px;
+    column-gap: 12px;
     padding-inline-start: 116px;
   }
 
-  /* Five steps do not fit beside their names. */
-  .toggle {
-    gap: 6px;
+  .state {
+    --percent: none;
+  }
+}
+
+/*
+ * A title and a state no longer fit side by side, so the state goes under the title. Just above
+ * this, `노래 구간 분석 · 10:43:58 / 11:54:32` fills its column.
+ */
+@container (width < 680px) {
+  .state {
+    --percent: inline;
   }
 
-  .chip:not([data-lead]) {
-    gap: 0;
-    font-size: 0;
+  .line {
+    /* Keeps the room of one button, so bars end alike with and without it. */
+    grid-template-columns: auto minmax(0, 1fr) minmax(28px, auto);
+    gap: 6px 12px;
+
+    > .text {
+      grid-column: 2 / -1;
+    }
+
+    > .state {
+      grid-column: 2;
+    }
+
+    &:has(> .state) > .picture {
+      grid-row: span 2;
+      align-self: start;
+    }
+
+    /* A time or nothing at all leaves the row on one line. */
+    &:has(> [data-plain]) {
+      grid-template-columns: auto minmax(0, 1fr) auto auto;
+
+      > * {
+        grid-area: auto;
+      }
+    }
+  }
+
+  .step {
+    grid-template-columns: minmax(0, 1fr) minmax(28px, auto);
+    padding-block: 6px;
+
+    > .name {
+      grid-column: 1 / -1;
+    }
+
+    /* A video that waits for the sign-in has its channel in the place of a state. */
+    > .title + .of + .actions {
+      grid-area: 1 / 2 / span 2;
+    }
+  }
+
+  .gaps {
+    padding-inline-start: 0;
+  }
+}
+
+/* Nor does a state beside a picture. */
+@container (width < 400px) {
+  .line:not(:has(> [data-plain])) {
+    > .state {
+      grid-column: 1 / 3;
+    }
+
+    &:has(> .state) > .picture {
+      grid-row: auto;
+    }
+  }
+
+  .step {
+    padding-inline-start: 8px;
+  }
+}
+
+/* Nor does a count beside a picture, or an amount beside its step. */
+@container (width < 280px) {
+  .line:not(:has(> [data-plain])) > .text {
+    grid-column: 1 / -1;
+  }
+
+  .name {
+    flex-wrap: wrap;
   }
 }
