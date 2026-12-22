@@ -106,8 +106,8 @@ function newestSource() {
 
 function build() {
   const step = (program, args) => {
-    const { status } = spawnSync(program, args, { cwd: root, stdio: "inherit", shell: true });
-    if (status) process.exit(status);
+    const { status } = spawnSync(program, args, { cwd: root, stdio: "inherit" });
+    if (status !== 0) process.exit(status ?? 1);
   };
   step("mise", ["exec", "--", "node", "tools/dev/run.mjs", "sidecars"]);
   // Cargo embeds the UI, so it has to be built first.

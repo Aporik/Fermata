@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 
-const implicitSkills = new Set(["design", "playwright-cli"]);
+const implicitSkills = new Set(["design", "playwright-cli", "verify-fermata"]);
 
 test("only allowlisted skills can be implicitly invoked in Claude and Codex", () => {
   const names = readdirSync(".agents/skills");
