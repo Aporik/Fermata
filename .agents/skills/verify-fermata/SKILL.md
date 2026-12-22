@@ -44,7 +44,7 @@ Without network the app downloads no models and sends YouTube nothing. It has no
 - `app pick $RUN [path...]` answers the next import file dialogs, which belong to Windows, with those paths or the sample media.
 - A failed action exits 1. Do not go on after one.
 
-Never choose `기본 플레이어로 열기`, `폴더 열기` or `YouTube에서 열기`. They open other programs on the person's desktop. Never take a screenshot with the player's `스크린샷` button or its key, which saves into the person's real Pictures folder and replaces their clipboard.
+Never choose `기본 플레이어로 열기`, `폴더 열기` or `YouTube에서 열기`. They open other programs on the person's desktop. Never take a screenshot with the player's `스크린샷` button, which saves into the person's real Pictures folder and replaces their clipboard.
 
 Start from the [feature map](features/README.md). It has the exact steps and end state of each mapped feature.
 
