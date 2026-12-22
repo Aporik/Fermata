@@ -64,7 +64,12 @@ jobs:
       # The tempfile crate names its folders .tmp*.
       - name: Tests leave no temporary folders
         shell: bash
-        run: '! compgen -G "$(cygpath "$TEMP")/.tmp*"'
+        run: |
+          # What is inside tells which test left it.
+          temp=$(cygpath "$TEMP")
+          left=$(find "$temp" -maxdepth 4 -path "$temp/.tmp*" || true)
+          echo "$left"
+          test -z "$left"
 
   core:
     needs: scope
@@ -92,7 +97,12 @@ jobs:
       - run: mise run check:core:test -- --partition count:${{ matrix.partition }}/3
       - name: Tests leave no temporary folders
         shell: bash
-        run: '! compgen -G "$(cygpath "$TEMP")/.tmp*"'
+        run: |
+          # What is inside tells which test left it.
+          temp=$(cygpath "$TEMP")
+          left=$(find "$temp" -maxdepth 4 -path "$temp/.tmp*" || true)
+          echo "$left"
+          test -z "$left"
 
   desktop:
     needs: scope
@@ -115,7 +125,12 @@ jobs:
       - run: mise run check:desktop
       - name: Tests leave no temporary folders
         shell: bash
-        run: '! compgen -G "$(cygpath "$TEMP")/.tmp*"'
+        run: |
+          # What is inside tells which test left it.
+          temp=$(cygpath "$TEMP")
+          left=$(find "$temp" -maxdepth 4 -path "$temp/.tmp*" || true)
+          echo "$left"
+          test -z "$left"
 
   # The ruleset on main requires this check. It fails unless every job passed, or the docs-only scope skipped it.
   windows:
