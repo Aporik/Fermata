@@ -102,6 +102,20 @@ pub async fn cancel_transcript(item: ItemId, opened: State<'_, Opened>) -> Resul
     .await
 }
 
+/// Clears the ended runs of `items` from Downloads. Their transcripts stay.
+#[tauri::command]
+#[specta::specta]
+pub async fn dismiss_transcripts(
+    items: Vec<ItemId>,
+    opened: State<'_, Opened>,
+) -> Result<(), String> {
+    blocking(opened, move |library| {
+        lock(&library.transcription).dismiss(&items);
+        Ok(())
+    })
+    .await
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn automatic_transcription(opened: State<'_, Opened>) -> Result<bool, String> {

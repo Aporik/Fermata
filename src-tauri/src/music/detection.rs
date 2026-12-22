@@ -76,12 +76,15 @@ enum SingingStage {
     Fetching { fraction: Option<f64> },
     Running { seconds: f64 },
     Done { songs: u32 },
-    Failed,
+    Failed { failure: Failure },
     Cancelled,
 }
 impl SingingStage {
     fn ended(&self) -> bool {
-        matches!(self, Self::Done { .. } | Self::Failed | Self::Cancelled)
+        matches!(
+            self,
+            Self::Done { .. } | Self::Failed { .. } | Self::Cancelled
+        )
     }
 }
 
@@ -556,7 +559,10 @@ impl Worker {
                     },
                     DetectionOutcome::Done,
                 ),
-                Err(failure) => (SingingStage::Failed, DetectionOutcome::Failed { failure }),
+                Err(failure) => (
+                    SingingStage::Failed { failure },
+                    DetectionOutcome::Failed { failure },
+                ),
             }
         };
         crate::diagnostics::emit(Event::Detection(diagnostics::Detection {

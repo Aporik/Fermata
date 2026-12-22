@@ -43,7 +43,9 @@ pub enum TranscriptStage {
     Done {
         segments: u32,
     },
-    Failed,
+    Failed {
+        failure: Failure,
+    },
     Cancelled,
 }
 
@@ -77,6 +79,11 @@ impl Jobs {
             }
         }
         Ok(())
+    }
+
+    /// Forgets how the runs of `items` ended.
+    pub fn dismiss(&mut self, items: &[ItemId]) {
+        self.ended.retain(|(id, _)| !items.contains(id));
     }
 
     fn remember(&mut self, item: ItemId, stage: TranscriptStage) {
@@ -327,7 +334,7 @@ impl Run {
                 Outcome::Done => TranscriptStage::Done {
                     segments: self.event.segments as u32,
                 },
-                Outcome::Failed { .. } => TranscriptStage::Failed,
+                Outcome::Failed { failure } => TranscriptStage::Failed { failure },
                 Outcome::Cancelled => TranscriptStage::Cancelled,
             };
             jobs.remember(self.item, stage);

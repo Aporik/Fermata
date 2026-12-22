@@ -907,7 +907,9 @@ pub enum DetectionOutcome {
     Failed { failure: DetectionFailure },
 }
 
+/// Why an analysis failed.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum DetectionFailure {
     Package,

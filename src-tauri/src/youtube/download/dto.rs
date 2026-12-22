@@ -2,7 +2,7 @@
 
 use fermata_core::archive::ItemId;
 use fermata_core::promotion::{Activity, Stage};
-use fermata_core::queue::{self, Job, State as JobState};
+use fermata_core::queue::{self, Job, Purpose, State as JobState};
 use fermata_core::youtube::download::{ChatStep, FailureReason, Part, Quality, Status};
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -84,10 +84,18 @@ pub enum DownloadStatusDto {
         length: Option<u32>,
     },
     Done,
-    Cancelled,
+    Cancelled {
+        /// The quality to save it again with. Null for a chat replay.
+        quality: Option<QualityDto>,
+    },
+    /// The save left the queue without an end of its own. A recording or a promotion took its item
+    /// over, or the item is hidden.
+    Dropped,
     Failed {
         reason: FailureReason,
         detail: String,
+        /// The quality to save it again with. Null for a chat replay.
+        quality: Option<QualityDto>,
     },
 }
 
@@ -99,9 +107,11 @@ pub enum PartDto {
     Captions,
 }
 
-impl From<&Status> for DownloadStatusDto {
-    fn from(status: &Status) -> Self {
-        match status {
+impl DownloadStatusDto {
+    /// What an attempt that runs reports. `None` for its end, which the queue reports once it has
+    /// recorded it.
+    pub(super) fn running(status: &Status) -> Option<Self> {
+        Some(match status {
             Status::Preparing => Self::Preparing,
             Status::Downloading {
                 part,
@@ -124,13 +134,8 @@ impl From<&Status> for DownloadStatusDto {
             },
             // A resumed fetch shows where it continues once its first page arrives.
             Status::Chat(ChatStep::Began { .. } | ChatStep::Restarted { .. }) => Self::Preparing,
-            Status::Done { .. } => Self::Done,
-            Status::Cancelled => Self::Cancelled,
-            Status::Failed(error) => Self::Failed {
-                reason: error.reason(),
-                detail: error.to_string(),
-            },
-        }
+            Status::Done { .. } | Status::Cancelled | Status::Failed(_) => return None,
+        })
     }
 }
 
@@ -178,6 +183,7 @@ impl From<Activity> for PromotionStateDto {
 pub(super) fn job_status(job: &Job, retries: &queue::RetryTimes) -> Option<DownloadStatusDto> {
     let reason = || job.reason.unwrap_or(FailureReason::Transient);
     let detail = || job.detail.clone().unwrap_or_default();
+    let quality = (job.purpose != Purpose::Chat).then(|| job.quality.into());
     Some(match job.state {
         JobState::Running => return None,
         JobState::Waiting if job.failure.is_none() => DownloadStatusDto::Queued,
@@ -191,10 +197,11 @@ pub(super) fn job_status(job: &Job, retries: &queue::RetryTimes) -> Option<Downl
             at: retries.next(job).map(|at| at.to_string()),
         },
         JobState::Done => DownloadStatusDto::Done,
-        JobState::Cancelled => DownloadStatusDto::Cancelled,
+        JobState::Cancelled => DownloadStatusDto::Cancelled { quality },
         JobState::Ended => DownloadStatusDto::Failed {
             reason: reason(),
             detail: detail(),
+            quality,
         },
     })
 }

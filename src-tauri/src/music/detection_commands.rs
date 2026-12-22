@@ -133,6 +133,18 @@ pub async fn cancel_singing(item: ItemId, opened: State<'_, Opened>) -> Result<(
     .await
 }
 
+/// Clears the ended analyses of `items` from Downloads. Their results stay.
+#[tauri::command]
+#[specta::specta]
+pub async fn dismiss_singing(items: Vec<ItemId>, opened: State<'_, Opened>) -> Result<(), String> {
+    blocking(opened, move |library| {
+        lock(&library.detection.jobs)
+            .retain(|j| !(j.status.stage.ended() && items.contains(&j.status.item)));
+        Ok(())
+    })
+    .await
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn automatic_detection(opened: State<'_, Opened>) -> Result<bool, String> {

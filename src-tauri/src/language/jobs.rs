@@ -54,6 +54,7 @@ pub enum SummaryStage {
         sentences: u32,
     },
     Failed {
+        failure: Failure,
         /// What the person can fix when a service was the cause.
         problem: Option<ApiProblem>,
     },
@@ -72,6 +73,11 @@ impl Jobs {
             .as_ref()
             .filter(|(r, ..)| r == request)
             .map(|(.., stage)| stage.clone())
+    }
+
+    /// Forgets how the runs of `items` ended.
+    pub(super) fn dismiss(&mut self, items: &[ItemId]) {
+        self.ended.retain(|(r, _)| !items.contains(&r.item));
     }
 
     fn remember(&mut self, request: SummaryRequest, stage: SummaryStage) {
@@ -488,7 +494,7 @@ impl Run {
                 (stage, self.event.outcome) = match saved {
                     Ok(sentences) => (SummaryStage::Done { sentences }, Outcome::Done),
                     Err(Stopped { failure, problem }) => (
-                        SummaryStage::Failed { problem },
+                        SummaryStage::Failed { failure, problem },
                         Outcome::Failed { failure },
                     ),
                 };

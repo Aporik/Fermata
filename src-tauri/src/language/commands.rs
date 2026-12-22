@@ -345,6 +345,20 @@ pub async fn cancel_summary(item: ItemId, opened: State<'_, Opened>) -> Result<(
     .await
 }
 
+/// Clears the ended runs of `items` from Downloads. Their summaries stay.
+#[tauri::command]
+#[specta::specta]
+pub async fn dismiss_summaries(
+    items: Vec<ItemId>,
+    opened: State<'_, Opened>,
+) -> Result<(), String> {
+    blocking(opened, move |library| {
+        lock(&library.summaries).dismiss(&items);
+        Ok(())
+    })
+    .await
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn automatic_summary(opened: State<'_, Opened>) -> Result<bool, String> {

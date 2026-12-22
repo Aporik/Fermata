@@ -196,8 +196,28 @@ fn cancelling_or_failing_keeps_the_last_result_and_spends_the_request() {
         },
     );
     assert_eq!(f.generated(), kept);
-    assert_eq!(f.stage(), TranscriptStage::Failed);
+    assert_eq!(
+        f.stage(),
+        TranscriptStage::Failed {
+            failure: Failure::Decode
+        }
+    );
     assert_eq!(f.pending(), 0, "nothing retries by itself");
+}
+
+#[test]
+fn clearing_an_ended_run_keeps_its_result_and_a_run_that_waits() {
+    let f = Fixture::new();
+    let engine = Fake {
+        version: 1,
+        during: ok,
+    };
+    f.run(&Cancel::default(), &engine);
+    let _ = f.request();
+    lock(&f.library.transcription).dismiss(&[f.item]);
+    assert_eq!(lock(&f.library.transcription).ended().count(), 0);
+    assert!(f.generated().is_some());
+    assert_eq!(f.pending(), 1);
 }
 
 #[test]
