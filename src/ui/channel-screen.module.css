@@ -1,14 +1,14 @@
 .screen {
   height: 100%;
-  padding: 8px;
+  padding: var(--space-8);
 }
 
 .items {
-  margin-top: 28px;
+  margin-top: var(--space-28);
 }
 
 .note {
-  margin-top: 24px;
+  margin-top: var(--space-24);
   font-size: var(--text-meta);
   color: var(--fg-3);
 }
@@ -16,7 +16,7 @@
 .notice {
   display: grid;
   justify-items: center;
-  gap: 16px;
+  gap: var(--space-16);
   padding-top: 30vh;
   color: var(--fg-2);
 }

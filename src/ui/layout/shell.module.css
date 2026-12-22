@@ -20,8 +20,8 @@
 .brand {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-left: 16px;
+  gap: var(--space-12);
+  margin-left: var(--space-16);
   border-radius: var(--radius-lg);
   font-size: var(--text-section);
   font-weight: 650;
@@ -37,21 +37,21 @@
 
 .panel {
   min-width: 0;
-  padding: 0 8px 8px 0;
+  padding: 0 var(--space-8) var(--space-8) 0;
 }
 
 .sidebar {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-2);
   min-height: 0;
   overflow-y: auto;
   scrollbar-width: none;
-  padding-block: 4px 10px;
+  padding-block: var(--space-4) var(--space-10);
 
   > * {
     flex: none;
-    margin-inline: 8px;
+    margin-inline: var(--space-8);
   }
 
   > .lists {
@@ -65,28 +65,28 @@
   min-height: 96px;
   overflow-y: auto;
   scrollbar-width: none;
-  padding-inline: 8px;
+  padding-inline: var(--space-8);
 }
 
 .footer {
   display: grid;
-  gap: 8px;
+  gap: var(--space-8);
   margin-top: auto;
-  padding-top: 8px;
+  padding-top: var(--space-8);
 }
 
 .section {
   display: grid;
   /* A long channel name ends in an ellipsis instead of widening its row. */
   grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
-  margin-top: 16px;
+  gap: var(--space-2);
+  margin-top: var(--space-16);
 
   [data-compact] & {
-    margin-top: 12px;
+    margin-top: var(--space-12);
 
     & + & {
-      margin-top: 2px;
+      margin-top: var(--space-2);
     }
   }
 }
@@ -94,9 +94,9 @@
 .head {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-4);
   height: 30px;
-  padding-inline: 8px;
+  padding-inline: var(--space-8);
   border-radius: var(--radius-md);
   font-size: var(--text-control);
   font-weight: 500;
@@ -137,7 +137,7 @@
 
 .places {
   display: grid;
-  gap: 2px;
+  gap: var(--space-2);
 }
 
 .lead {
@@ -165,7 +165,7 @@
   display: flex;
   flex: none;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-2);
   margin-left: -6px;
   font-size: var(--text-control);
   font-variant-numeric: tabular-nums;
@@ -192,7 +192,7 @@
   display: flex;
   flex: none;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-4);
   margin-inline-start: auto;
   font-size: var(--text-control);
   color: var(--tone-fg);

@@ -2,6 +2,8 @@
 
 The look and the layouts come from OshiArchive. [Tokens](../src/ui/tokens.css) and [components](../src/ui/components/) hold the values. Run `mise run dev:ui` to see the app on fixtures, or add `?variant=components` for every component. `&delay=1500` holds every read back to show its skeleton. This page keeps the rules that code cannot show.
 
+A color, a text size, a corner and a space come from a token, and `src/ui/tokens.test.mjs` fails a number in their place. Padding, margins and gaps take `--space-*`. An odd pixel there is an optical correction, and a number over 32 px that is off the scale is a size.
+
 ## Chrome and color
 
 - Chrome is neutral. Color is for status only, and a status always has a label, an icon, and a tone together.

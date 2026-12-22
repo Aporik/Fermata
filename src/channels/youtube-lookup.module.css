@@ -2,7 +2,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
-  gap: 8px;
+  gap: var(--space-8);
 
   /* Lines up with the input, which its field keeps above an empty error line. */
   > button {
@@ -14,7 +14,7 @@
   display: grid;
   overflow: auto;
   max-height: 288px;
-  padding: 4px;
+  padding: var(--space-4);
   border-radius: var(--radius-panel);
   box-shadow: inset 0 0 0 1px var(--border);
 }
@@ -22,9 +22,9 @@
 .row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-8);
   min-width: 0;
-  padding-inline-end: 8px;
+  padding-inline-end: var(--space-8);
   border-radius: var(--radius-lg);
 
   &:is(:has([data-checked]), :hover:not(:has([data-disabled]))) {
@@ -36,9 +36,9 @@
   display: flex;
   flex: 1;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-12);
   min-width: 0;
-  padding: 8px 10px;
+  padding: var(--space-8) var(--space-10);
   border-radius: var(--radius-lg);
   text-align: start;
   cursor: pointer;

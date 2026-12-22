@@ -7,7 +7,7 @@
   flex: none;
   padding-inline: 5px;
   border-radius: var(--radius-sm);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   font-weight: 600;
   line-height: 17px;
   color: var(--fg-2);

@@ -3,11 +3,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: var(--space-6);
   flex: none;
   height: 32px;
   border-radius: var(--radius-full);
-  padding-inline: 12px;
+  padding-inline: var(--space-12);
   font-size: var(--text-sm);
   font-weight: 500;
   white-space: nowrap;
@@ -22,13 +22,13 @@
 
   &[data-size="sm"] {
     height: 28px;
-    padding-inline: 10px;
+    padding-inline: var(--space-10);
     font-size: var(--text-control);
   }
 
   &[data-size="lg"] {
     height: 34px;
-    padding-inline: 14px;
+    padding-inline: var(--space-14);
   }
 
   &[data-shape] {
@@ -116,7 +116,7 @@
 
   &:is(:hover:enabled, [aria-expanded="true"]) {
     color: inherit;
-    background: rgb(255 255 255 / 14%);
+    background: var(--media-hover);
   }
 
   &:focus-visible {

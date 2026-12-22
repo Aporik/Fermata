@@ -1,5 +1,5 @@
 .group {
-  margin-top: 14px;
+  margin-top: var(--space-14);
 
   > h3 {
     font-size: var(--text-xs);
@@ -16,6 +16,6 @@
 
   & dd {
     display: flex;
-    gap: 6px;
+    gap: var(--space-6);
   }
 }

@@ -7,7 +7,7 @@
   /* What opens over the picture stays dark too. */
   color-scheme: dark;
   color: var(--media-fg);
-  background: #000;
+  background: var(--media-bg);
   container-type: inline-size;
 
   &:fullscreen {
@@ -44,7 +44,7 @@
   display: grid;
   place-content: center;
   justify-items: center;
-  gap: 8px;
+  gap: var(--space-8);
   font-size: var(--text-control);
   color: var(--media-fg);
   pointer-events: none;
@@ -66,7 +66,7 @@
   display: grid;
   place-content: center;
   justify-items: center;
-  gap: 2px;
+  gap: var(--space-2);
   width: 92px;
   height: 92px;
   margin: auto;
@@ -126,7 +126,7 @@
   > p > span {
     padding: 0.08em 0.36em;
     border-radius: var(--radius-xs);
-    background: rgb(0 0 0 / 80%);
+    background: var(--media-caption);
     box-decoration-break: clone;
 
     &:empty {
@@ -151,7 +151,7 @@
 .controls {
   position: absolute;
   inset: auto 0 0;
-  padding: 0 12px 12px;
+  padding: 0 var(--space-12) var(--space-12);
   transition: opacity var(--dur-base);
 
   .player[data-idle]:not(:has(.controls:hover, :focus-visible, [aria-expanded="true"])) & {
@@ -161,7 +161,7 @@
 
 .seek {
   position: relative;
-  margin: 0 6px 6px;
+  margin: 0 var(--space-6) var(--space-6);
   container-type: inline-size;
 }
 
@@ -171,7 +171,7 @@
   bottom: 13px;
   width: 100%;
   height: 16px;
-  fill: rgb(255 255 255 / 20%);
+  fill: var(--media-track);
   opacity: 0.6;
   pointer-events: none;
   transition: opacity var(--dur-fast);
@@ -268,7 +268,7 @@
   left: 0;
   display: grid;
   justify-items: center;
-  gap: 6px;
+  gap: var(--space-6);
   width: max-content;
   /* Centered on the pointer, but never past the ends of the bar. */
   translate: clamp(0px, calc(var(--at) * 100cqi - 50%), calc(100cqi - 100%));
@@ -285,9 +285,9 @@
 }
 
 .hover > canvas {
-  margin-bottom: 2px;
+  margin-bottom: var(--space-2);
   border-radius: var(--radius-lg);
-  background: #000;
+  background: var(--media-bg);
   box-shadow: var(--shadow-scene);
 
   &[hidden] {
@@ -298,21 +298,21 @@
 .hoverSong {
   overflow: hidden;
   max-width: 220px;
-  padding: 3px 10px;
+  padding: 3px var(--space-10);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .hoverTime {
-  padding: 2px 9px;
+  padding: var(--space-2) 9px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
 .row {
   display: flex;
-  gap: 8px;
+  gap: var(--space-8);
 }
 
 .group {
@@ -326,7 +326,7 @@
 .level {
   overflow: hidden;
   width: 0;
-  padding-block: 4px;
+  padding-block: var(--space-4);
   opacity: 0;
   transition:
     width var(--dur-slow) var(--ease-out),
@@ -334,13 +334,13 @@
 
   .volume:is(:hover, :has(:focus-visible)) & {
     width: 88px;
-    padding-inline: 8px 16px;
+    padding-inline: var(--space-8) var(--space-16);
     opacity: 1;
   }
 }
 
 .time {
-  gap: 4px;
+  gap: var(--space-4);
   padding-inline: 13px;
   font-size: var(--text-control);
   font-weight: 500;
@@ -379,7 +379,7 @@
 
 @container (width < 385px) {
   .row[data-cc] {
-    gap: 4px;
+    gap: var(--space-4);
   }
 
   .row[data-cc] .volume:is(:hover, :has(:focus-visible)) .level {

@@ -2,9 +2,9 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-12);
   min-width: 0;
-  padding: 6px 8px;
+  padding: var(--space-6) var(--space-8);
   border-radius: var(--radius-panel);
 
   &[data-interactive]:hover {
@@ -26,8 +26,8 @@
   }
 
   &[data-size="compact"] {
-    gap: 8px;
-    padding: 5px 6px;
+    gap: var(--space-8);
+    padding: 5px var(--space-6);
     border-radius: var(--radius-lg);
   }
 }
@@ -136,7 +136,7 @@
 
   align-items: center;
   gap: 5px;
-  margin-top: 2px;
+  margin-top: var(--space-2);
   font-size: var(--text-meta);
   color: var(--fg-3);
   white-space: nowrap;
@@ -164,7 +164,7 @@
 
 .skeletons {
   display: grid;
-  gap: 2px;
+  gap: var(--space-2);
   margin-inline: -8px;
 }
 

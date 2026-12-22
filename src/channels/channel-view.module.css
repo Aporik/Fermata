@@ -1,13 +1,13 @@
 .view {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 24px;
+  gap: var(--space-24);
 }
 .progress {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-6);
   font-size: var(--text-control);
   color: var(--fg-3);
 }
@@ -21,7 +21,7 @@
   }
 }
 .sources {
-  padding: 4px 8px;
+  padding: var(--space-4) var(--space-8);
   user-select: text;
   line-height: 2;
 }
@@ -29,10 +29,10 @@
 /* The line runs across the page's padding. */
 .tabs {
   margin-inline: -24px;
-  padding-inline: 24px;
+  padding-inline: var(--space-24);
   border-bottom: 1px solid var(--border);
 }
 
 .panel {
-  margin-top: 20px;
+  margin-top: var(--space-20);
 }

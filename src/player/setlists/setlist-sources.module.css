@@ -2,7 +2,7 @@
   width: 270px;
   max-height: 50vh;
   overflow: auto;
-  padding: 4px 8px 8px;
+  padding: var(--space-4) var(--space-8) var(--space-8);
   font-size: var(--text-control);
   line-height: 1.75;
   white-space: pre-wrap;
@@ -12,8 +12,8 @@
 .used {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  margin-inline-end: 4px;
+  gap: var(--space-4);
+  margin-inline-end: var(--space-4);
   font-size: var(--text-xs);
   color: var(--fg-3);
 }

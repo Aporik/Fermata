@@ -15,19 +15,19 @@
 .toolbar {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-4);
   height: 48px;
-  padding-inline: 12px;
+  padding-inline: var(--space-12);
   container-type: inline-size;
 
   > :first-child {
-    margin-inline-end: 8px;
+    margin-inline-end: var(--space-8);
   }
 }
 
 .end {
   display: flex;
-  gap: 4px;
+  gap: var(--space-4);
   margin-inline-start: auto;
 }
 
@@ -43,7 +43,7 @@
 
 .stage {
   position: relative;
-  margin: 0 6px 6px;
+  margin: 0 var(--space-6) var(--space-6);
 }
 
 .empty {
@@ -55,7 +55,7 @@
 /* Half of the gap between two cells. */
 .cell {
   position: absolute;
-  padding: 2px;
+  padding: var(--space-2);
 
   &[data-dragged] {
     z-index: var(--z-sticky);
@@ -116,7 +116,7 @@
 .bar {
   display: flex;
   align-items: center;
-  padding-inline: 4px;
+  padding-inline: var(--space-4);
 
   /* Over the edges that resize the cell. */
   > :not(.handle) {
@@ -185,7 +185,7 @@
   border-radius: 0 0 var(--radius-panel) var(--radius-panel);
   color-scheme: dark;
   color: var(--media-fg);
-  background: #000;
+  background: var(--media-bg);
   container-type: inline-size;
 
   > .surface,
@@ -209,8 +209,8 @@
   display: grid;
   place-content: center;
   justify-items: center;
-  gap: 8px;
-  padding: 12px;
+  gap: var(--space-8);
+  padding: var(--space-12);
   font-size: var(--text-control);
   text-align: center;
 
@@ -227,7 +227,7 @@
 .controls {
   position: absolute;
   inset: auto 0 0;
-  padding: 0 14px 8px;
+  padding: 0 var(--space-14) var(--space-8);
   opacity: 0;
   transition: opacity var(--dur-base);
 
@@ -239,8 +239,8 @@
 .row {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-top: 2px;
+  gap: var(--space-6);
+  margin-top: var(--space-2);
 }
 
 .volume {
@@ -251,12 +251,12 @@
 .level {
   overflow: hidden;
   width: 0;
-  padding-block: 4px;
+  padding-block: var(--space-4);
   transition: width var(--dur-slow) var(--ease-out);
 
   .volume:is(:hover, :focus-within) > & {
     width: 80px;
-    padding-inline: 8px;
+    padding-inline: var(--space-8);
   }
 }
 
@@ -269,12 +269,12 @@
 .layouts {
   display: grid;
   grid-template-columns: repeat(2, 120px);
-  gap: 8px;
-  padding: 2px 4px 4px;
+  gap: var(--space-8);
+  padding: var(--space-2) var(--space-4) var(--space-4);
 }
 
 .layout {
-  padding: 8px;
+  padding: var(--space-8);
   border-radius: var(--radius-panel);
 
   &:is(:hover, [aria-pressed="true"]) {
@@ -297,13 +297,13 @@
 }
 
 .swap {
-  margin-top: 14px;
+  margin-top: var(--space-14);
 
   > * {
     display: grid;
     place-items: center;
     overflow: hidden;
-    padding: 8px;
+    padding: var(--space-8);
     font-size: var(--text-xs);
     color: var(--fg);
     background-color: var(--press);
@@ -322,11 +322,11 @@
 }
 
 .find {
-  margin-top: 14px;
+  margin-top: var(--space-14);
 }
 
 .kind {
-  margin-top: 22px;
+  margin-top: var(--space-24);
   font-size: var(--text-control);
   font-weight: 600;
 }
@@ -334,8 +334,8 @@
 .found {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-  margin-top: 14px;
+  gap: var(--space-14);
+  margin-top: var(--space-14);
 }
 
 .result {
@@ -353,7 +353,7 @@
 .title {
   display: -webkit-box;
   overflow: hidden;
-  margin-top: 8px;
+  margin-top: var(--space-8);
   font-size: var(--text-control);
   font-weight: 500;
   -webkit-box-orient: vertical;
@@ -367,6 +367,6 @@
 
 .none {
   grid-column: 1 / -1;
-  margin-top: 14px;
+  margin-top: var(--space-14);
   color: var(--fg-3);
 }

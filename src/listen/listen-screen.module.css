@@ -1,5 +1,5 @@
 .artist {
-  margin-top: 4px;
+  margin-top: var(--space-4);
   font-size: var(--text-section);
   color: var(--fg-2);
   user-select: text;
@@ -9,9 +9,9 @@
 .stream {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-8);
   min-width: 0;
-  padding: 8px 8px 8px 14px;
+  padding: var(--space-8) var(--space-8) var(--space-8) var(--space-14);
   border-radius: var(--radius-panel);
   font-size: var(--text-control);
   background: var(--hover);
@@ -29,7 +29,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding-block: 8px;
+  padding-block: var(--space-8);
   border-radius: var(--radius-panel);
   background: var(--raised);
   box-shadow: inset 0 0 0 1px var(--border);
@@ -39,13 +39,13 @@
   display: flex;
   flex: none;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-2);
   height: 32px;
-  padding-inline: 14px 8px;
+  padding-inline: var(--space-14) var(--space-8);
   font-size: var(--text-control);
 
   > h2 {
-    margin-inline: 6px;
+    margin-inline: var(--space-6);
     font-weight: 600;
     white-space: nowrap;
   }
@@ -61,10 +61,10 @@
 .rows {
   display: grid;
   align-content: start;
-  gap: 2px;
+  gap: var(--space-2);
   min-height: 0;
-  margin-top: 6px;
-  padding-inline: 6px;
+  margin-top: var(--space-6);
+  padding-inline: var(--space-6);
   overflow: auto;
 }
 

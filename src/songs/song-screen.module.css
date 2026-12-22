@@ -1,7 +1,7 @@
 .list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
+  gap: var(--space-2);
   margin: 0 -8px;
 }
 
@@ -12,14 +12,14 @@
 
 .channels {
   display: grid;
-  gap: 6px;
-  margin-top: 4px;
+  gap: var(--space-6);
+  margin-top: var(--space-4);
 
   > li {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: var(--space-8);
     font-variant-numeric: tabular-nums;
   }
 }
@@ -27,7 +27,7 @@
 .channel {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-6);
   min-width: 0;
   color: var(--fg-2);
 
@@ -43,17 +43,17 @@
 }
 
 .trend {
-  margin-top: 8px;
+  margin-top: var(--space-8);
 }
 
 .times {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--space-4);
 }
 
 .time {
-  padding: 0 6px;
+  padding: 0 var(--space-6);
   border-radius: var(--radius-sm);
   font-variant-numeric: tabular-nums;
   color: var(--fg-2);

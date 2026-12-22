@@ -3,6 +3,7 @@ import { For, Show } from "solid-js";
 import type { SummarySentence } from "../../desktop/bindings";
 import { IconButton } from "../../ui/components/button";
 import { Icon } from "../../ui/components/icon";
+import { PlayingBars } from "../../ui/components/playing-bars";
 import { formatClock } from "../../ui/format";
 import { marks, matches, parts, type Range } from "../transcripts/find";
 import { EditLine, Line } from "../transcripts/rows";
@@ -96,11 +97,7 @@ export function TalkLine(props: {
             )}
           </Show>
           <Show when={props.current}>
-            <span class={styles.bars} data-playing={props.playing ? "" : undefined}>
-              <i />
-              <i />
-              <i />
-            </span>
+            <PlayingBars playing={props.playing} class={styles.bars} />
           </Show>
         </button>
         <Show when={rows().length > 0}>

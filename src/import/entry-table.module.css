@@ -15,10 +15,10 @@
 }
 .workspace aside {
   border-right: 1px solid var(--border);
-  padding: 22px 14px 100px;
+  padding: var(--space-24) var(--space-14) 100px;
 }
 .archive {
-  margin: 0 10px 14px;
+  margin: 0 var(--space-10) var(--space-14);
 }
 .facet,
 .group,
@@ -35,14 +35,14 @@
 .search {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-8);
   min-width: 0;
 }
 .archive,
 .summary p {
   font-size: var(--text-control);
   color: var(--fg-2);
-  margin-top: 6px;
+  margin-top: var(--space-6);
 }
 .clip,
 .text strong,
@@ -56,7 +56,7 @@
 .facet {
   width: 100%;
   min-height: 39px;
-  padding: 6px 10px;
+  padding: var(--space-6) var(--space-10);
   border-radius: var(--radius-lg);
   font-weight: 500;
   font-size: var(--text-control);
@@ -96,16 +96,16 @@
   font-size: var(--text-xs);
   color: var(--fg-3);
   font-weight: 550;
-  margin: 14px 10px 6px;
+  margin: var(--space-14) var(--space-10) var(--space-6);
 }
 .workspace h3,
 .repick {
-  margin-top: 18px;
-  padding-top: 18px;
+  margin-top: var(--space-20);
+  padding-top: var(--space-20);
   border-top: 1px solid var(--border);
 }
 .group {
-  gap: 2px;
+  gap: var(--space-2);
 }
 .group small {
   padding: 1px 5px;
@@ -116,7 +116,7 @@
 }
 .repick {
   justify-content: center;
-  gap: 4px;
+  gap: var(--space-4);
 }
 .table {
   display: flex;
@@ -126,8 +126,8 @@
 }
 .toolbar {
   min-height: 72px;
-  padding: 0 28px;
-  gap: 10px;
+  padding: 0 var(--space-28);
+  gap: var(--space-10);
   color: var(--fg-3);
 }
 .toolbar h2,
@@ -145,7 +145,7 @@
   flex: none;
   border: 1px solid var(--border);
   border-radius: var(--radius-full);
-  padding: 0 12px;
+  padding: 0 var(--space-12);
   height: 34px;
   font-size: var(--text-control);
   width: clamp(210px, 22vw, 296px);
@@ -165,7 +165,7 @@
   color: var(--fg);
 }
 .list {
-  padding: 0 16px 100px;
+  padding: 0 var(--space-16) 100px;
   flex: 1;
   scrollbar-gutter: stable;
 }
@@ -173,9 +173,9 @@
 .columns {
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr) 10% 23% minmax(132px, 18%);
-  gap: 12px;
+  gap: var(--space-12);
   align-items: center;
-  padding: 0 12px;
+  padding: 0 var(--space-12);
   border-radius: var(--radius-lg);
 }
 [data-result] .row,
@@ -203,7 +203,7 @@
   place-items: center;
   width: 16px;
   height: 16px;
-  margin: 2px;
+  margin: var(--space-2);
   border: 1px solid var(--fg-3);
   border-radius: var(--radius-sm);
 }
@@ -223,7 +223,7 @@
   border-radius: var(--radius-lg);
 }
 .file {
-  gap: 12px;
+  gap: var(--space-12);
 }
 .text {
   min-width: 0;
@@ -261,7 +261,7 @@
 }
 .channel button {
   margin-left: -8px;
-  padding: 6px 8px;
+  padding: var(--space-6) var(--space-8);
   border-radius: var(--radius-md);
   color: var(--fg);
 }
@@ -277,7 +277,7 @@
   background: color-mix(in srgb, var(--tone) 18%, transparent);
 }
 .verdict {
-  gap: 4px;
+  gap: var(--space-4);
 }
 .verdict > span {
   gap: 5px;
@@ -296,42 +296,42 @@
   backdrop-filter: var(--float-blur);
   box-shadow: var(--shadow-float);
   border-radius: var(--radius-menu);
-  padding: 10px;
-  gap: 12px;
+  padding: var(--space-10);
+  gap: var(--space-12);
   z-index: var(--z-chrome);
   white-space: nowrap;
 }
 .dock > span {
   font-size: var(--text-control);
   color: var(--fg-2);
-  padding: 0 10px;
+  padding: 0 var(--space-10);
 }
 .summary {
-  gap: 16px;
-  padding: 22px 28px;
+  gap: var(--space-16);
+  padding: var(--space-24) var(--space-28);
   border-bottom: 1px solid var(--border);
 }
 .summary > button {
   margin-left: auto;
 }
 .query {
-  padding: 6px;
+  padding: var(--space-6);
   width: 268px;
 }
 @media (width < 1100px) {
   .workspace aside {
-    padding-inline: 8px;
+    padding-inline: var(--space-8);
   }
   .toolbar {
-    padding-inline: 18px;
+    padding-inline: var(--space-20);
   }
   .list {
-    padding-inline: 8px;
+    padding-inline: var(--space-8);
   }
   .row,
   .columns {
-    gap: 8px;
-    padding-inline: 8px;
+    gap: var(--space-8);
+    padding-inline: var(--space-8);
     grid-template-columns: 20px minmax(0, 1fr) 62px 24% 126px;
   }
   .file {

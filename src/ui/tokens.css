@@ -81,6 +81,16 @@
   --media-control: rgb(0 0 0 / 30%);
   --media-badge: rgb(14 14 16 / 60%);
   --media-badge-blur: blur(10px) saturate(1.5);
+  --media-bg: #000;
+  --media-hover: rgb(255 255 255 / 14%);
+  --media-shade: rgb(0 0 0 / 55%);
+  --media-plate: rgb(0 0 0 / 70%);
+  --media-caption: rgb(0 0 0 / 80%);
+  /* Chat saved without its colors. */
+  --chat-paid: light-dark(oklch(0.93 0.05 80), oklch(0.36 0.05 70));
+  --chat-member: #0a8043;
+  /* Lightness and chroma of an avatar without a picture, whose hue comes from its name. */
+  --avatar-tint: 0.58 0.09;
 
   --shadow-panel:
     0 0 0 1px light-dark(transparent, rgb(255 255 255 / 4%)),
@@ -120,9 +130,11 @@
     inset 0 0 0 0.5px rgb(255 255 255 / 16%), inset 0 1px 0 rgb(255 255 255 / 12%);
   /* A light edge, since the scene lies on a picture much like itself. */
   --shadow-scene: 0 0 0 1.5px rgb(255 255 255 / 85%), 0 4px 16px rgb(0 0 0 / 40%);
+  --shadow-lifted: 0 0 0 1px var(--border), 0 10px 28px rgb(0 0 0 / 28%);
   --shadow-brand: 0 0 0 1px light-dark(rgb(0 0 0 / 8%), transparent), 0 1px 2px rgb(0 0 0 / 10%);
 
   --font: "Fermata Sans", "Segoe UI Emoji", sans-serif;
+  --text-micro: 11px;
   --text-badge: 11.5px;
   --text-xs: 12px;
   --text-meta: 12.5px;
@@ -133,6 +145,28 @@
   --text-dialog: 17px;
   --text-lg: 18px;
   --text-xl: 20px;
+  --text-2xl: 22px;
+  --text-3xl: 28px;
+  --text-4xl: 32px;
+  --text-hero: 40px;
+
+  /* Padding, margins and gaps take these. An odd pixel is an optical correction and stays a number. */
+  --space-2: 2px;
+  --space-4: 4px;
+  --space-6: 6px;
+  --space-8: 8px;
+  --space-10: 10px;
+  --space-12: 12px;
+  --space-14: 14px;
+  --space-16: 16px;
+  --space-20: 20px;
+  --space-24: 24px;
+  --space-28: 28px;
+  --space-32: 32px;
+  --space-40: 40px;
+  --space-48: 48px;
+  --space-56: 56px;
+  --space-64: 64px;
 
   --radius-xs: 2px;
   --radius-sm: 4px;
@@ -171,7 +205,10 @@
   --tone-fg: light-dark(oklch(0.52 0.17 27), oklch(0.74 0.13 25));
 }
 
-[data-tone="danger"] {
+/* A field that holds a wrong value takes the tone too. */
+[data-tone="danger"],
+[data-invalid],
+[aria-invalid="true"] {
   --tone: light-dark(oklch(0.6 0.135 18), oklch(0.72 0.12 20));
   --tone-fg: light-dark(oklch(0.52 0.13 18), oklch(0.76 0.1 20));
 }

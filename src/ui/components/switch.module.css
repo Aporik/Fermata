@@ -1,14 +1,14 @@
 .label {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-10);
 }
 
 .switch {
   flex: none;
   width: 34px;
   height: 20px;
-  padding: 2px;
+  padding: var(--space-2);
   border-radius: var(--radius-full);
   background: var(--scrollbar-hover);
   cursor: pointer;

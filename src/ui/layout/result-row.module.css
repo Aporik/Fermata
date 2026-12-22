@@ -1,8 +1,8 @@
 .row {
   position: relative;
   display: flex;
-  gap: 16px;
-  padding: 8px;
+  gap: var(--space-16);
+  padding: var(--space-8);
   border-radius: var(--radius-menu);
 
   &:hover {
@@ -23,7 +23,7 @@
   flex: 1;
   display: grid;
   align-content: start;
-  gap: 6px;
+  gap: var(--space-6);
   min-width: 0;
 }
 
@@ -64,5 +64,5 @@
 
 .skeletons {
   display: grid;
-  gap: 4px;
+  gap: var(--space-4);
 }

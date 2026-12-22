@@ -11,7 +11,7 @@
   &:fullscreen {
     color-scheme: dark;
     color: var(--fg);
-    background: #000;
+    background: var(--media-bg);
   }
 }
 
@@ -36,7 +36,7 @@
   display: grid;
   place-content: center;
   height: 100%;
-  padding-block: 18px;
+  padding-block: var(--space-20);
   scroll-snap-align: center;
   scroll-snap-stop: always;
   container-type: size;
@@ -45,7 +45,7 @@
 .short {
   display: flex;
   align-items: end;
-  gap: 14px;
+  gap: var(--space-14);
   height: min(100cqh, (100cqw - var(--beside)) * 16 / 9);
 }
 
@@ -86,12 +86,12 @@
   inset: 0 0 auto;
   display: grid;
   justify-items: start;
-  gap: 6px;
-  padding: 14px 16px 44px;
+  gap: var(--space-6);
+  padding: var(--space-14) var(--space-16) 44px;
   border-radius: var(--radius-panel) var(--radius-panel) 0 0;
   font-size: var(--text-control);
   color: var(--media-fg);
-  background: linear-gradient(rgb(0 0 0 / 55%), transparent);
+  background: linear-gradient(var(--media-shade), transparent);
   pointer-events: none;
 
   > * {
@@ -101,7 +101,7 @@
   > a {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--space-8);
     font-weight: 600;
   }
 
@@ -121,21 +121,21 @@
   display: grid;
   place-content: center;
   justify-items: center;
-  gap: 12px;
-  padding: 24px;
+  gap: var(--space-12);
+  padding: var(--space-24);
   border-radius: var(--radius-panel);
   font-weight: 600;
   text-align: center;
   color-scheme: dark;
   color: var(--media-fg);
-  background: rgb(0 0 0 / 70%);
+  background: var(--media-plate);
 }
 
 .actions {
   display: grid;
-  gap: 12px;
+  gap: var(--space-12);
   width: 56px;
-  padding-bottom: 20px;
+  padding-bottom: var(--space-20);
 }
 
 .back,
@@ -150,7 +150,7 @@
 .steps {
   inset: 50% 20px auto auto;
   display: grid;
-  gap: 10px;
+  gap: var(--space-10);
   translate: 0 -50%;
 }
 
@@ -170,8 +170,8 @@
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   min-height: 0;
-  margin-block: 14px;
-  margin-inline-end: 16px;
+  margin-block: var(--space-14);
+  margin-inline-end: var(--space-16);
   border-radius: var(--radius-panel);
   background: var(--hover);
 
@@ -179,7 +179,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 10px 10px 6px 18px;
+    padding: var(--space-10) var(--space-10) var(--space-6) var(--space-20);
 
     > h2 {
       font-size: var(--text-section);
@@ -191,9 +191,9 @@
 .facts {
   display: grid;
   align-content: start;
-  gap: 14px;
+  gap: var(--space-14);
   overflow: auto;
-  padding: 6px 18px 18px;
+  padding: var(--space-6) var(--space-20) var(--space-20);
   user-select: text;
 
   > h1 {
@@ -205,12 +205,12 @@
   > div {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--space-8);
 
     > a {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: var(--space-10);
       min-width: 0;
       font-weight: 600;
     }
@@ -222,7 +222,7 @@
 
   > section {
     display: grid;
-    gap: 8px;
+    gap: var(--space-8);
     font-size: var(--text-control);
     line-height: 1.65;
 

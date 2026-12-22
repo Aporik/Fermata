@@ -1,8 +1,8 @@
 .speed {
   display: grid;
-  gap: 12px;
+  gap: var(--space-12);
   width: 244px;
-  padding: 6px 8px 4px;
+  padding: var(--space-6) var(--space-8) var(--space-4);
 }
 
 .value {
@@ -17,14 +17,14 @@
   display: grid;
   grid-template-columns: auto 1fr auto;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-12);
 }
 
 .quick {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
   align-items: start;
-  gap: 6px;
+  gap: var(--space-6);
 
   > button {
     display: grid;
