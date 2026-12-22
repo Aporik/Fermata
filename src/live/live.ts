@@ -1,6 +1,6 @@
 import { createSignal, createStore, onSettled } from "solid-js";
 import type { BarDto, ItemId, RecordingDto, RecordingStateDto } from "../desktop/bindings";
-import type { Listed } from "../downloads/downloads";
+import { once, type Listed } from "../downloads/downloads";
 import { isOpen } from "./describe";
 import type { LiveSource } from "./source";
 
@@ -60,8 +60,15 @@ export function createLive(options: {
   let disposed = false;
   /** Items that an event told of, which is newer than a list that is read later. */
   const told = new Set<ItemId>();
+  const follow = once(() =>
+    options.source().subscribe((event) => {
+      told.add(event.item);
+      if (!disposed) receive(event, { listed: false });
+    }),
+  );
   async function list() {
     try {
+      await follow();
       const open = await options.source().recordings();
       if (disposed) return;
       for (const event of open) if (!told.has(event.item)) receive(event, { listed: true });
@@ -72,17 +79,7 @@ export function createLive(options: {
     }
   }
   onSettled(() => {
-    async function follow() {
-      await options.source().subscribe((event) => {
-        told.add(event.item);
-        if (!disposed) receive(event, { listed: false });
-      });
-      await list();
-    }
-    follow().catch((error: unknown) => {
-      options.onError(error);
-      setListed("failed");
-    });
+    void list();
     void reload().catch(options.onError);
     const timer = window.setInterval(
       () => void reload().catch(options.onError),
@@ -99,7 +96,7 @@ export function createLive(options: {
     /** Items whose recording is open, missed its stream or broke. */
     items: () => Object.keys(recordings),
     listed,
-    /** Reads the open recordings again after that failed. */
+    /** Follows and reads the open recordings again after that failed. */
     list,
     recording: (item: ItemId): RecordingStateDto | undefined => recordings[item],
     timeline: (item: ItemId): BarDto | undefined => timelines().get(item),

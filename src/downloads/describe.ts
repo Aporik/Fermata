@@ -93,14 +93,11 @@ export function promotionLabel(promotion: OpenPromotion): string {
   }
 }
 
-export function describePromotion(promotion: OpenPromotion): {
-  label: string;
-  value: number | null;
-} {
+export function describePromotion(promotion: OpenPromotion) {
   const label = promotionLabel(promotion);
-  if (promotion.state !== "saving" || promotion.status.state !== "downloading")
-    return { label, value: null };
-  return { label: label + " · " + describe(promotion.status), value: received(promotion.status) };
+  return promotion.state === "saving" && promotion.status.state === "downloading"
+    ? label + " · " + describe(promotion.status)
+    : label;
 }
 
 /** Why a save waits for a sign-in. */

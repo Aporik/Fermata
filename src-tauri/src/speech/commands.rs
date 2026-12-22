@@ -57,7 +57,6 @@ pub async fn transcribe(
 #[derive(Serialize, Type)]
 pub struct TranscriptJob {
     item: ItemId,
-    title: String,
     stage: TranscriptStage,
 }
 
@@ -74,9 +73,8 @@ pub async fn transcript_jobs(
         let jobs = lock(&library.transcription);
         let pending = (lock(&library.workspace).pending_transcripts()).map_err(error)?;
         let row = |item, stage: &TranscriptStage| {
-            let title = archive.catalog().items.get(&item)?.record.title.clone();
             let stage = stage.clone();
-            Some(TranscriptJob { item, title, stage })
+            (archive.catalog().items.contains_key(&item)).then_some(TranscriptJob { item, stage })
         };
         let mut rows: Vec<_> = (pending.iter())
             .filter_map(|r| row(r.item, jobs.stage(r.item).unwrap_or(&waiting)))

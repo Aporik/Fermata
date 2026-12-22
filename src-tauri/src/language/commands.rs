@@ -278,7 +278,6 @@ pub(super) fn enqueue(library: &Library, item: ItemId, regenerate: bool) -> Resu
 #[derive(Serialize, Type)]
 pub struct SummaryJob {
     item: ItemId,
-    title: String,
     regenerate: bool,
     stage: SummaryStage,
 }
@@ -315,7 +314,6 @@ pub async fn summary_jobs(
             });
             Some(SummaryJob {
                 item,
-                title: entry.record.title.clone(),
                 regenerate: request.regenerate,
                 stage,
             })

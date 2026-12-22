@@ -116,7 +116,7 @@ export function downloadsFixture(): DownloadsSource {
     analyzeSinging: async (item, version) => {
       analysis.set(item, {
         start: Date.now(),
-        job: { item, version, title: "노래 방송", duration: 240, stage: { state: "queued" } },
+        job: { item, version, duration: 240, stage: { state: "queued" } },
       });
     },
     singingJobs: async () => ({
@@ -139,7 +139,7 @@ export function downloadsFixture(): DownloadsSource {
     },
     transcriptGenerated: async (item) => transcripts.get(item)?.job.stage.state === "done",
     transcribe: async (item) => {
-      const job: TranscriptJob = { item, title: "잡담 방송", stage: { state: "queued" } };
+      const job: TranscriptJob = { item, stage: { state: "queued" } };
       transcripts.set(item, { job, start: Date.now() });
     },
     transcriptJobs: async () =>
@@ -168,7 +168,6 @@ export function downloadsFixture(): DownloadsSource {
     summarize: async (item, regenerate) => {
       const job: SummaryJob = {
         item,
-        title: "주말 잡담 방송",
         regenerate,
         stage: { state: "preparing" },
       };

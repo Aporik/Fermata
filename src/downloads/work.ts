@@ -123,6 +123,10 @@ export function endOf({ steps }: Entry) {
 export const inSection = (entries: readonly Entry[], phase: Phase) =>
   entries.filter(({ lead }) => lead.phase === phase);
 
+/** Whether a sign-in is all that a video needs, so its row can join the others that do. */
+export const waitsForSignIn = ({ steps, lead }: Entry) =>
+  steps.length === 1 && lead.phase === "problem" && lead.state === "blocked";
+
 /** Whether a step waits for its turn, which emptying the queue takes away. */
 export const isQueued = (step: WorkStep) => step.phase === "waiting" && step.for === "queue";
 

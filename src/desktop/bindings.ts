@@ -2179,7 +2179,6 @@ export type SingingInput = {
 export type SingingJob = {
 	item: ItemId,
 	version: VersionId | null,
-	title: string,
 	duration: number | null,
 	stage: SingingStage,
 };
@@ -2320,7 +2319,6 @@ export type Start =
 
 export type SummaryJob = {
 	item: ItemId,
-	title: string,
 	regenerate: boolean,
 	stage: SummaryStage,
 };
@@ -2453,7 +2451,6 @@ export type TranscriptHit = {
 
 export type TranscriptJob = {
 	item: ItemId,
-	title: string,
 	stage: TranscriptStage,
 };
 

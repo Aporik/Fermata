@@ -13,9 +13,9 @@ registerHooks({
     }
   },
 });
-const { remember } = await import("./ended.ts");
+const { isOver, remember } = await import("./ended.ts");
 const { createPace, describeLeft } = await import("./pace.ts");
-const { badgeOf, describeChanges, endOf, groupWork } = await import("./work.ts");
+const { badgeOf, describeChanges, endOf, groupWork, waitsForSignIn } = await import("./work.ts");
 
 /** Groups jobs of videos that are named after their IDs. */
 function group({ held = "abcdefgh", saves = {}, chats = {}, endedAt = [], ...rest }) {
@@ -37,7 +37,7 @@ const queued = { state: "queued" };
 const downloading = { state: "downloading", part: "video", received: 1.04e9, size: 2.5e9 };
 const best = { kind: "best" };
 const failed = (reason, quality = best) => ({ state: "failed", reason, detail: "", quality });
-const run = (item, stage) => ({ item, title: item, stage });
+const run = (item, stage) => ({ item, stage });
 const phases = (entries) => entries.map(({ video, lead }) => [video.id, lead.kind, lead.phase]);
 
 test("a video is one entry with its steps in order, in the section of its most urgent step", () => {
@@ -86,8 +86,22 @@ test("the badge counts every kind of failure, and work only without one", () => 
 });
 
 test("a video without a chat replay needs nothing", () => {
-  const [entry] = group({ chats: { a: failed("noChatReplay", null) } });
-  assert.deepEqual([entry.lead.phase, entry.lead.outcome], ["done", "absent"]);
+  const status = failed("noChatReplay", null);
+  assert.ok(isOver(status) && !isOver(failed("chatNetwork", null)));
+  const [entry] = group({ ended: [{ item: "a", chat: true, status, at: 7 }] });
+  assert.deepEqual([entry.lead.phase, entry.lead.outcome, endOf(entry)], ["done", "absent", 7]);
+});
+
+test("one sign-in covers only the videos that need nothing else", () => {
+  const blocked = { state: "blocked", reason: "expired", detail: "" };
+  const entries = group({
+    saves: { a: blocked, b: blocked, c: failed("storage") },
+    transcripts: [run("b", { state: "failed", failure: "decode" })],
+  });
+  assert.deepEqual(
+    entries.filter(waitsForSignIn).map(({ video }) => video.id),
+    ["a"],
+  );
 });
 
 test("a failed or cancelled save is asked for again at its own quality", () => {

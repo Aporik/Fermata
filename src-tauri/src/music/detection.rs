@@ -62,7 +62,6 @@ pub struct SingingJobs {
 pub struct SingingJob {
     item: ItemId,
     version: Option<VersionId>,
-    title: String,
     duration: Option<u32>,
     stage: SingingStage,
 }
@@ -189,15 +188,10 @@ impl Detection {
         input: AudioInput,
         manual: bool,
     ) -> Result<(), String> {
-        let (title, duration) = {
+        let duration = {
             let archive = lock(&library.archive);
-            let record = &archive
-                .catalog()
-                .items
-                .get(&item)
-                .ok_or("missing item")?
-                .record;
-            (record.title.clone(), record.duration)
+            let entry = archive.catalog().items.get(&item).ok_or("missing item")?;
+            entry.record.duration
         };
         let mut jobs = lock(&self.jobs);
         if jobs
@@ -237,7 +231,6 @@ impl Detection {
             status: SingingJob {
                 item,
                 version,
-                title,
                 duration,
                 stage: SingingStage::Queued,
             },

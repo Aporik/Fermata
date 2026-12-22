@@ -27,7 +27,8 @@ import {
   received,
   type OpenPromotion,
 } from "./describe";
-import { speakerOf, type SaveStates } from "./step";
+import { isOver } from "./ended";
+import { speakerOf, stopRecording, type SaveStates } from "./step";
 
 /** What Fermata does for a video, in the order it does it. */
 export const kinds = {
@@ -228,15 +229,11 @@ function recordingStep(recording: RecordingStateDto): WorkStep | undefined {
         phase: "waiting",
         for: "broadcast",
         reason: says,
-        stop: { does: "cancel", label: "녹화 취소", disabled: false },
+        stop: { does: "cancel", ...stopRecording(recording) },
       };
     case "recording":
     case "finalizing": {
-      const stop: Stop = {
-        does: "finish",
-        label: "녹화 끝내기",
-        disabled: recording.state === "finalizing",
-      };
+      const stop: Stop = { does: "finish", ...stopRecording(recording) };
       if (recording.state === "finalizing")
         return {
           kind: "save",
@@ -358,7 +355,7 @@ export function downloadStep(
       return undefined;
     case "failed":
       // A video without a chat replay lacks none.
-      if (status.reason === "noChatReplay" || status.reason === "chatOff")
+      if (isOver(status))
         return {
           kind,
           status: "absent",

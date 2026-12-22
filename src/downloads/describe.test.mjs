@@ -23,21 +23,21 @@ test("promotion reports the current yt-dlp part, including bytes without a total
       version: "post_live",
       status: { state: "downloading", part: "video", received: 1_230_000_000, size },
     });
-  assert.deepEqual(saving(2_470_000_000), { label: "다시보기 다운로드 중 · 영상 49%", value: 49 });
-  assert.deepEqual(saving(null), { label: "다시보기 다운로드 중 · 영상 1230.0 MB", value: null });
-  assert.equal(saving(1_200_000_000).value, 100);
+  assert.equal(saving(2_470_000_000), "다시보기 다운로드 중 · 영상 49%");
+  assert.equal(saving(null), "다시보기 다운로드 중 · 영상 1230.0 MB");
+  assert.equal(saving(1_200_000_000), "다시보기 다운로드 중 · 영상 100%");
 });
 
 test("promotion drops byte progress outside the transfer", () => {
   const progress = (state) =>
     describePromotion({ state, version: "vod", status: { state: "preparing" } });
-  assert.deepEqual(progress("saving"), { label: "VOD 다운로드 중", value: null });
-  assert.deepEqual(
+  assert.equal(progress("saving"), "VOD 다운로드 중");
+  assert.equal(
     describePromotion({ state: "saving", version: "vod", status: { state: "processing" } }),
-    { label: "VOD 파일 처리 중", value: null },
+    "VOD 파일 처리 중",
   );
-  assert.deepEqual(progress("comparing"), { label: "VOD 비교 중", value: null });
-  assert.deepEqual(progress("applying"), { label: "VOD 적용 중", value: null });
+  assert.equal(progress("comparing"), "VOD 비교 중");
+  assert.equal(progress("applying"), "VOD 적용 중");
 });
 
 const downloading = { state: "downloading", part: "video", received: 10, size: 40 };
@@ -56,7 +56,10 @@ test("one step follows a save from the press through its recording to the replay
   const waits = stepOf({ recording: undefined, promotion: { state: "waiting" } });
   assert.deepEqual([waits.status, waits.label], ["queued", "다시보기 대기 중"]);
   const replay = stepOf({ promotion: saving });
-  assert.deepEqual([replay.status, replay.value], ["downloading", 25]);
+  assert.deepEqual(
+    [replay.status, replay.label],
+    ["downloading", "다시보기 다운로드 중 · 영상 25%"],
+  );
   assert.equal(stepOf({}), undefined);
 });
 
@@ -74,7 +77,10 @@ test("a save that waits says so in its status and its label", () => {
   const retrying = stepOf({
     save: { state: "retrying", reason: "transient", detail: "", at: null },
   });
-  assert.deepEqual([retrying.status, retrying.value], ["queued", null]);
+  assert.deepEqual(
+    [retrying.status, retrying.label],
+    ["queued", "다운로드하지 못했어요 · 재시도 대기 중"],
+  );
 });
 
 test("a model that this PC cannot run names the GPU it needs", () => {

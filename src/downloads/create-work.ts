@@ -10,6 +10,7 @@ import type { Live } from "../live/live";
 import type { OrganizeSource } from "../organize/source";
 import { toastError } from "../ui/components/error-text";
 import type { Downloads } from "./downloads";
+import { isOver } from "./ended";
 import { createPace, describeLeft } from "./pace";
 import type { DownloadsSource } from "./source";
 import { saveStates } from "./step";
@@ -120,21 +121,31 @@ export function createWork(options: {
       analyses() !== undefined && downloads.listed() !== "reading" && live.listed() !== "reading",
   );
   let asked = 0;
+  let known: ReadonlyMap<ItemId, LibraryItem> | undefined;
   async function readVideos(ids: ItemId[]) {
     const turn = ++asked;
     try {
       const found = ids.length ? await options.organize().items(ids) : [];
       if (turn !== asked) return;
-      setVideos(new Map(found.map((video) => [video.id, video])));
+      known = new Map(found.map((video) => [video.id, video]));
+      setVideos(known);
       setUnnamed(false);
     } catch {
       if (turn === asked) setUnnamed(true);
     }
   }
   createEffect(
-    () => ({ ids: listed() ? items() : undefined, changes: options.changes() }),
-    ({ ids }) => {
-      if (ids !== undefined) void readVideos(ids ? ids.split(" ") : []);
+    () => ({
+      ids: listed() ? items() : undefined,
+      // Where a video plays only matters while its row shows.
+      changes: options.shown() ? options.changes() : undefined,
+    }),
+    ({ ids: joined, changes }, before) => {
+      if (joined === undefined) return;
+      const ids = joined ? joined.split(" ") : [];
+      const same = changes === undefined || changes === before?.changes;
+      // The read goes through the whole library, so work that ends asks for none.
+      if (!same || !known || ids.some((id) => !known?.has(id))) void readVideos(ids);
     },
   );
 
@@ -175,7 +186,7 @@ export function createWork(options: {
       chats: new Map(
         chats.flatMap((item) => {
           const status = downloads.chat(item);
-          return status ? [[item, status]] : [];
+          return status && !isOver(status) ? [[item, status]] : [];
         }),
       ),
       ended: downloads.ended(),

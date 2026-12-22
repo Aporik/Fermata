@@ -99,14 +99,13 @@ export function workFixture(asked: string | null) {
   let emitPromotion: (event: PromotionDto) => void = () => {};
   let emitRecording: (event: RecordingDto) => void = () => {};
 
-  const title = (item: ItemId) => videos.get(item)?.title ?? item;
   const length = (item: ItemId) => videos.get(item)?.durationSeconds ?? null;
   const sing = (item: ItemId, stage: SingingJob["stage"]) =>
-    singing.set(item, { item, version: null, title: title(item), duration: length(item), stage });
+    singing.set(item, { item, version: null, duration: length(item), stage });
   const write = (item: ItemId, stage: TranscriptJob["stage"]) =>
-    transcripts.set(item, { item, title: title(item), stage });
+    transcripts.set(item, { item, stage });
   const sum = (item: ItemId, stage: SummaryJob["stage"]) =>
-    summaries.set(item, { item, title: title(item), regenerate: false, stage });
+    summaries.set(item, { item, regenerate: false, stage });
   const queue = (count: number) => {
     for (let index = 0; index < count; index++) saves.set(`batch${index}`, { state: "queued" });
   };

@@ -22,7 +22,16 @@ import { createKept } from "../ui/layout/kept-scroll";
 import { Page, Panel } from "../ui/layout/panel";
 import type { Target, Work } from "./create-work";
 import { keepFocus, moveRows } from "./row-focus";
-import { describeChanges, inSection, isQueued, sections, type Entry, type Phase } from "./work";
+import {
+  describeChanges,
+  inSection,
+  isQueued,
+  sections,
+  stepKey,
+  waitsForSignIn,
+  type Entry,
+  type Phase,
+} from "./work";
 import { ModelRow, SignInRow, WorkRow, WorkRowPlace } from "./work-row";
 import styles from "./downloads-screen.module.css";
 
@@ -34,8 +43,6 @@ const SPEAK_AFTER_MS = 600;
 
 const targetsOf = (entries: readonly Entry[]): Target[] =>
   entries.flatMap(({ video, steps }) => steps.map((step) => ({ item: video.id, step })));
-
-const isBlocked = ({ lead }: Entry) => lead.phase === "problem" && lead.state === "blocked";
 
 /** Every video that Fermata works on, by how much it needs the person. */
 export function DownloadsScreen(props: {
@@ -117,13 +124,13 @@ function WorkList(props: { work: Work; thumbnailUrl: (video: LibraryItem) => str
     });
   }
   const problems = createMemo(() => inSection(props.work.entries(), "problem"));
-  /** Blocked saves that one sign-in lets go on, which then take one row. */
+  /** Saves that one sign-in lets go on, which then take one row. */
   const blocked = createMemo(() => {
-    const own = problems().filter(isBlocked);
+    const own = problems().filter(waitsForSignIn);
     return own.length > 1 ? own : [];
   });
-  const failed = createMemo(() =>
-    blocked().length ? problems().filter((entry) => !isBlocked(entry)) : problems(),
+  const others = createMemo(() =>
+    blocked().length ? problems().filter((entry) => !waitsForSignIn(entry)) : problems(),
   );
   const retries = createMemo(() =>
     targetsOf(problems()).filter(
@@ -150,7 +157,8 @@ function WorkList(props: { work: Work; thumbnailUrl: (video: LibraryItem) => str
   );
   const [shown, setShown] = createKept("waiting", FEW);
   async function empty() {
-    const videos = new Set(queued().map(({ item }) => item)).size;
+    const asked = queued();
+    const videos = new Set(asked.map(({ item }) => item)).size;
     const agreed = await confirm({
       title: `대기 중인 영상 ${videos}개의 작업을 취소할까요?`,
       description:
@@ -160,7 +168,10 @@ function WorkList(props: { work: Work; thumbnailUrl: (video: LibraryItem) => str
       confirmLabel: "대기열 비우기",
       danger: true,
     });
-    if (agreed) props.work.stop(queued());
+    if (!agreed) return;
+    // Some may have started meanwhile, and others joined the queue.
+    const agreedTo = new Set(asked.map(({ item, step }) => stepKey(item, step)));
+    props.work.stop(queued().filter(({ item, step }) => agreedTo.has(stepKey(item, step))));
   }
   return (
     <div class={styles.list} tabindex={-1} ref={(element) => (list = element)} onKeyDown={moveRows}>
@@ -210,7 +221,7 @@ function WorkList(props: { work: Work; thumbnailUrl: (video: LibraryItem) => str
             onToggle={() => toggle(SIGN_IN)}
           />
         </Show>
-        <Rows entries={failed()} />
+        <Rows entries={others()} />
       </Section>
       <Section phase="running" work={props.work}>
         <Rows entries={running()} />

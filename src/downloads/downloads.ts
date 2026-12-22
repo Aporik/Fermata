@@ -7,7 +7,7 @@ import type {
   QualityDto,
 } from "../desktop/bindings";
 import type { OpenPromotion } from "./describe";
-import { remember, type Ended } from "./ended";
+import { isOver, remember, type Ended } from "./ended";
 import type { DownloadsSource } from "./source";
 
 export type Downloads = ReturnType<typeof createDownloads>;
@@ -16,6 +16,16 @@ type Job = Pick<DownloadEventDto, "item" | "chat">;
 
 /** Whether the work that was open when the window started following is known. */
 export type Listed = "reading" | "read" | "failed";
+
+/** Runs `follow` until it succeeds, and never again after. */
+export function once(follow: () => Promise<void>) {
+  let following: Promise<void> | undefined;
+  return () =>
+    (following ??= follow().catch((error: unknown) => {
+      following = undefined;
+      throw error;
+    }));
+}
 
 /**
  * Follows every save and every chat replay job, apart, since a chat job runs after its save
@@ -82,7 +92,7 @@ export function createDownloads(options: {
       }
       if (at > Date.now()) expire();
     }
-    if (status.state === "done" || status.state === "cancelled") end(event, status);
+    if (isOver(status)) end(event, status);
     else forgetEnd(event);
     setStates((draft) => {
       if (["done", "cancelled", "dropped"].includes(status.state)) delete draft[event.item];
@@ -112,9 +122,22 @@ export function createDownloads(options: {
   /** What events told of, which is newer than a list that is read later. */
   const told = new Set<string>();
   const promotionKey = (item: ItemId) => "promotion:" + item;
+  const follow = once(() =>
+    options.source().subscribe((event) => {
+      told.add(key(event));
+      if (!disposed) receive(event);
+    }),
+  );
+  const followPromotions = once(() =>
+    options.source().subscribePromotions((event) => {
+      told.add(promotionKey(event.item));
+      if (!disposed) receivePromotion(event);
+    }),
+  );
   async function list() {
     try {
       const source = options.source();
+      await Promise.all([follow(), followPromotions()]);
       await Promise.all([
         source.running().then((running) => {
           for (const event of running) if (!disposed && !told.has(key(event))) receive(event);
@@ -131,24 +154,7 @@ export function createDownloads(options: {
     }
   }
   onSettled(() => {
-    async function follow() {
-      const source = options.source();
-      await Promise.all([
-        source.subscribe((event) => {
-          told.add(key(event));
-          if (!disposed) receive(event);
-        }),
-        source.subscribePromotions((event) => {
-          told.add(promotionKey(event.item));
-          if (!disposed) receivePromotion(event);
-        }),
-      ]);
-      await list();
-    }
-    follow().catch((error: unknown) => {
-      options.onError(error);
-      setListed("failed");
-    });
+    void list();
     return () => {
       disposed = true;
       for (const timer of timers.values()) window.clearTimeout(timer);
@@ -177,7 +183,7 @@ export function createDownloads(options: {
     /** The saves and chat replays that finished or were cancelled, the latest first. */
     ended,
     listed,
-    /** Reads the open work again after that failed. */
+    /** Follows and reads the open work again after that failed. */
     list,
     save(item: ItemId, quality: QualityDto) {
       start({ item, chat: false }, quality, (source) => source.save(item, quality));

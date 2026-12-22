@@ -2,7 +2,7 @@ import type { DownloadStatusDto, ItemId, RecordingStateDto } from "../desktop/bi
 import { describeRecording, isOpen, recordingDetail, recordingStatus } from "../live/describe";
 import type { Live } from "../live/live";
 import type { Status } from "../ui/components/status";
-import { describe, describePromotion, received, type OpenPromotion } from "./describe";
+import { describe, describePromotion, type OpenPromotion } from "./describe";
 import type { Downloads } from "./downloads";
 
 /** What saving an item does now, as its card, Watch and Downloads all show it. */
@@ -10,11 +10,9 @@ export type Step = {
   from: "recording" | "promotion" | "save";
   status: Status;
   label: string;
-  /** The percentage received. `null` while the total is unknown. */
-  value: number | null;
   /** More about the state, for a tooltip. */
   detail?: string;
-  /** What stopping it is called. A promotion and a failed save offer none. */
+  /** What stopping an open recording is called. */
   cancel?: { label: string; disabled: boolean };
 };
 
@@ -55,7 +53,7 @@ export function stepOf(states: SaveStates): Step | undefined {
       return {
         from: "promotion",
         status: speaker.state.state === "waiting" ? "queued" : "downloading",
-        ...describePromotion(speaker.state),
+        label: describePromotion(speaker.state),
       };
     case "save":
       return saveStep(speaker.state);
@@ -83,6 +81,12 @@ function isWorking({ state }: DownloadStatusDto) {
   return state !== "queued" && state !== "retrying" && state !== "blocked" && state !== "failed";
 }
 
+/** Ending a recording keeps what it received. One that received nothing is cancelled. */
+export const stopRecording = ({ state }: RecordingStateDto) => ({
+  label: state === "waiting" ? "녹화 취소" : "녹화 끝내기",
+  disabled: state === "finalizing",
+});
+
 function recordingStep(recording: RecordingStateDto): Step | undefined {
   const status = recordingStatus(recording);
   if (!status) return undefined;
@@ -90,28 +94,14 @@ function recordingStep(recording: RecordingStateDto): Step | undefined {
     from: "recording",
     status,
     label: describeRecording(recording),
-    value: null,
     detail: recordingDetail(recording),
-    // Ending a recording keeps what it received. One that received nothing is cancelled.
-    cancel: isOpen(recording)
-      ? {
-          label: recording.state === "waiting" ? "녹화 취소" : "녹화 끝내기",
-          disabled: recording.state === "finalizing",
-        }
-      : undefined,
+    cancel: isOpen(recording) ? stopRecording(recording) : undefined,
   };
 }
 
 function saveStep(save: DownloadStatusDto): Step {
   const label = describe(save);
   if (save.state === "failed")
-    return { from: "save", status: "failed", label, value: null, detail: save.detail };
-  return {
-    from: "save",
-    status: isWorking(save) ? "downloading" : "queued",
-    label,
-    value: received(save),
-    // Publishing moves files into the Archive and cannot stop halfway.
-    cancel: { label: "취소", disabled: save.state === "publishing" },
-  };
+    return { from: "save", status: "failed", label, detail: save.detail };
+  return { from: "save", status: isWorking(save) ? "downloading" : "queued", label };
 }
