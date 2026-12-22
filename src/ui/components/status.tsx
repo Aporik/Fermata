@@ -29,6 +29,7 @@ export const statuses = {
   stopped: { label: "멈춤", icon: "warning", tone: "warning" },
   failed: { label: "실패", icon: "error", tone: "danger" },
   recommended: { label: "추천", icon: "star", tone: "info" },
+  absent: { label: "없음", icon: "info", tone: "neutral" },
   estimated: { label: "추정", icon: "info", tone: "neutral" },
 } satisfies Record<string, { label: string; icon: IconName; tone: Tone }>;
 

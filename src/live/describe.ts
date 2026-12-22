@@ -6,7 +6,7 @@ import type {
   TrashReasonDto,
 } from "../desktop/bindings";
 import type { Status } from "../ui/components/status";
-import { formatClock } from "../ui/format";
+import { formatClock, formatWhen } from "../ui/format";
 
 export const origins: Record<OriginDto, string> = {
   recording: "실시간 녹화",
@@ -50,14 +50,6 @@ function range(gap: GapDto) {
   return `${point(gap.from)}–${point(gap.to)}`;
 }
 
-const clock = new Intl.DateTimeFormat("ko-KR", { timeStyle: "short" });
-const day = new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short" });
-
-function when(at: string) {
-  const date = new Date(at);
-  return date.toDateString() === new Date().toDateString() ? clock.format(date) : day.format(date);
-}
-
 /** Days until `expires`, counting a started day as whole. */
 export function daysLeft(expires: string, now = Date.now()) {
   return Math.max(0, Math.ceil((new Date(expires).getTime() - now) / 86_400_000));
@@ -94,7 +86,7 @@ export function recordingStatus(state: RecordingStateDto): Status | undefined {
 export function describeRecording(state: RecordingStateDto): string {
   switch (state.state) {
     case "waiting":
-      return state.next ? `${when(state.next)}에 다시 확인` : "라이브 시작을 기다려요";
+      return state.next ? `${formatWhen(state.next)}에 다시 확인` : "라이브 시작을 기다려요";
     case "recording": {
       const facts: string[] = [];
       if (state.delay !== null)

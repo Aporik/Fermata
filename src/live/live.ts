@@ -1,5 +1,6 @@
 import { createSignal, createStore, onSettled } from "solid-js";
 import type { BarDto, ItemId, RecordingDto, RecordingStateDto } from "../desktop/bindings";
+import type { Listed } from "../downloads/downloads";
 import { isOpen } from "./describe";
 import type { LiveSource } from "./source";
 
@@ -21,11 +22,12 @@ export function createLive(options: {
    * goes by its broadcast's start.
    */
   onPlanned: (item: ItemId) => void;
-  /** A recording of `item` ended, so the item may have new versions. */
-  onEnded: (item: ItemId) => void;
+  /** A recording of `item` ended, so the item may have new versions. `saved` when all of it is. */
+  onEnded: (item: ItemId, saved: boolean) => void;
   onError: (error: unknown) => void;
 }) {
   const [recordings, setRecordings] = createStore<Record<ItemId, RecordingStateDto>>({});
+  const [listed, setListed] = createSignal<Listed>("reading");
   const [timelines, setTimelines] = createSignal<Map<ItemId, BarDto>>(new Map());
   let reading = 0;
   async function reload() {
@@ -51,25 +53,36 @@ export function createLive(options: {
     });
     options.onRecording(item);
     if (state.state === "ended" || state.state === "missed") {
-      options.onEnded(item);
+      options.onEnded(item, state.state === "ended" && !kept && state.versions > 0);
       void reload().catch(options.onError);
     } else if (planned && !listed) options.onPlanned(item);
   }
+  let disposed = false;
+  /** Items that an event told of, which is newer than a list that is read later. */
+  const told = new Set<ItemId>();
+  async function list() {
+    try {
+      const open = await options.source().recordings();
+      if (disposed) return;
+      for (const event of open) if (!told.has(event.item)) receive(event, { listed: true });
+      setListed("read");
+    } catch (error) {
+      if (listed() === "reading") options.onError(error);
+      setListed("failed");
+    }
+  }
   onSettled(() => {
-    let disposed = false;
     async function follow() {
-      const source = options.source();
-      // An event that arrives before the list is newer than the list's entry for that item.
-      const followed = new Set<ItemId>();
-      await source.subscribe((event) => {
-        followed.add(event.item);
+      await options.source().subscribe((event) => {
+        told.add(event.item);
         if (!disposed) receive(event, { listed: false });
       });
-      const open = await source.recordings();
-      if (!disposed)
-        for (const event of open) if (!followed.has(event.item)) receive(event, { listed: true });
+      await list();
     }
-    void follow().catch(options.onError);
+    follow().catch((error: unknown) => {
+      options.onError(error);
+      setListed("failed");
+    });
     void reload().catch(options.onError);
     const timer = window.setInterval(
       () => void reload().catch(options.onError),
@@ -83,6 +96,11 @@ export function createLive(options: {
   return {
     /** Items whose stream is being recorded or waits to be. */
     open: () => Object.keys(recordings).filter((item) => isOpen(recordings[item])),
+    /** Items whose recording is open, missed its stream or broke. */
+    items: () => Object.keys(recordings),
+    listed,
+    /** Reads the open recordings again after that failed. */
+    list,
     recording: (item: ItemId): RecordingStateDto | undefined => recordings[item],
     timeline: (item: ItemId): BarDto | undefined => timelines().get(item),
     /**
@@ -94,6 +112,12 @@ export function createLive(options: {
         const state = draft[item];
         if (state?.state === "missed" || (state?.state === "ended" && !state.unfinalized))
           delete draft[item];
+      });
+    },
+    /** Clears a missed or broken recording of `item`. */
+    dismiss(item: ItemId) {
+      setRecordings((draft) => {
+        if (!isOpen(draft[item])) delete draft[item];
       });
     },
     reload() {

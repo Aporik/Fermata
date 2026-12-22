@@ -1,4 +1,4 @@
-import { createStore, onSettled } from "solid-js";
+import { createSignal, createStore, onSettled } from "solid-js";
 import type {
   DownloadEventDto,
   DownloadStatusDto,
@@ -7,16 +7,21 @@ import type {
   QualityDto,
 } from "../desktop/bindings";
 import type { OpenPromotion } from "./describe";
+import { remember, type Ended } from "./ended";
 import type { DownloadsSource } from "./source";
 
 export type Downloads = ReturnType<typeof createDownloads>;
 
 type Job = Pick<DownloadEventDto, "item" | "chat">;
 
+/** Whether the work that was open when the window started following is known. */
+export type Listed = "reading" | "read" | "failed";
+
 /**
  * Follows every save and every chat replay job, apart, since a chat job runs after its save
- * ended. A running or failed job keeps its last state until the next one. Also follows the
- * promotions that save an ended broadcast's replay.
+ * ended. A running or failed job keeps its last state until the next one, and the last ones that
+ * finished or were cancelled stay until Fermata quits. Also follows the promotions that save an
+ * ended broadcast's replay.
  */
 export function createDownloads(options: {
   source: () => DownloadsSource;
@@ -28,6 +33,8 @@ export function createDownloads(options: {
   const [saves, setSaves] = createStore<Record<ItemId, DownloadStatusDto>>({});
   const [chats, setChats] = createStore<Record<ItemId, DownloadStatusDto>>({});
   const [promotions, setPromotions] = createStore<Record<ItemId, OpenPromotion>>({});
+  const [ended, setEnded] = createSignal<readonly Ended[]>([]);
+  const [listed, setListed] = createSignal<Listed>("reading");
   const timers = new Map<string, number>();
   const key = (job: Job) => (job.chat ? "chat:" : "save:") + job.item;
   let pending: Promise<DownloadEventDto[]> | undefined;
@@ -75,11 +82,20 @@ export function createDownloads(options: {
       }
       if (at > Date.now()) expire();
     }
+    if (status.state === "done" || status.state === "cancelled") end(event, status);
+    else forgetEnd(event);
     setStates((draft) => {
-      if (status.state === "done" || status.state === "cancelled") delete draft[event.item];
+      if (["done", "cancelled", "dropped"].includes(status.state)) delete draft[event.item];
       else draft[event.item] = status;
     });
     if (status.state === "done") options.onSaved(event.item);
+  }
+  function end({ item, chat }: Job, status: Ended["status"]) {
+    setEnded((list) => remember(list, { item, chat, status, at: Date.now() }));
+  }
+  function forgetEnd({ item, chat }: Job) {
+    const same = (entry: Ended) => entry.item === item && entry.chat === chat;
+    setEnded((list) => (list.some(same) ? list.filter((entry) => !same(entry)) : list));
   }
   function receivePromotion({ item, state }: PromotionDto) {
     const before = promotions[item];
@@ -88,46 +104,67 @@ export function createDownloads(options: {
       else draft[item] = state;
     });
     // One that waits again has brought nothing yet.
-    if (state.state === "idle" && before && before.state !== "waiting") options.onSaved(item);
+    if (state.state !== "idle" || !before || before.state === "waiting") return;
+    end({ item, chat: false }, { state: "done" });
+    options.onSaved(item);
+  }
+  let disposed = false;
+  /** What events told of, which is newer than a list that is read later. */
+  const told = new Set<string>();
+  const promotionKey = (item: ItemId) => "promotion:" + item;
+  async function list() {
+    try {
+      const source = options.source();
+      await Promise.all([
+        source.running().then((running) => {
+          for (const event of running) if (!disposed && !told.has(key(event))) receive(event);
+        }),
+        source.promotions().then((open) => {
+          for (const event of open)
+            if (!disposed && !told.has(promotionKey(event.item))) receivePromotion(event);
+        }),
+      ]);
+      setListed("read");
+    } catch (error) {
+      if (listed() === "reading") options.onError(error);
+      setListed("failed");
+    }
   }
   onSettled(() => {
-    let disposed = false;
-    async function followPromotions() {
-      const source = options.source();
-      // An event that arrives before the list is newer than the list's entry for that item.
-      const followed = new Set<ItemId>();
-      await source.subscribePromotions((event) => {
-        followed.add(event.item);
-        if (!disposed) receivePromotion(event);
-      });
-      const open = await source.promotions();
-      if (!disposed)
-        for (const event of open) if (!followed.has(event.item)) receivePromotion(event);
-    }
-    void followPromotions().catch(options.onError);
     async function follow() {
       const source = options.source();
-      // An event that arrives before the list is newer than the list's entry for that job.
-      const followed = new Set<string>();
-      await source.subscribe((event) => {
-        followed.add(key(event));
-        if (!disposed) receive(event);
-      });
-      const running = await source.running();
-      if (!disposed) for (const event of running) if (!followed.has(key(event))) receive(event);
+      await Promise.all([
+        source.subscribe((event) => {
+          told.add(key(event));
+          if (!disposed) receive(event);
+        }),
+        source.subscribePromotions((event) => {
+          told.add(promotionKey(event.item));
+          if (!disposed) receivePromotion(event);
+        }),
+      ]);
+      await list();
     }
-    void follow().catch(options.onError);
+    follow().catch((error: unknown) => {
+      options.onError(error);
+      setListed("failed");
+    });
     return () => {
       disposed = true;
       for (const timer of timers.values()) window.clearTimeout(timer);
       timers.clear();
     };
   });
-  function start(job: Job, run: (source: DownloadsSource) => Promise<void>) {
+  function start(
+    job: Job,
+    quality: QualityDto | null,
+    run: (source: DownloadsSource) => Promise<void>,
+  ) {
     receive({ ...job, status: { state: "queued" } });
-    run(options.source()).catch((error: unknown) =>
-      receive({ ...job, status: { state: "failed", reason: "storage", detail: String(error) } }),
-    );
+    run(options.source()).catch((error: unknown) => {
+      const detail = String(error);
+      receive({ ...job, status: { state: "failed", reason: "storage", detail, quality } });
+    });
   }
   return {
     /** Items with a save or a promotion. */
@@ -137,12 +174,17 @@ export function createDownloads(options: {
     status: (item: ItemId): DownloadStatusDto | undefined => saves[item],
     promotion: (item: ItemId): OpenPromotion | undefined => promotions[item],
     chat: (item: ItemId): DownloadStatusDto | undefined => chats[item],
+    /** The saves and chat replays that finished or were cancelled, the latest first. */
+    ended,
+    listed,
+    /** Reads the open work again after that failed. */
+    list,
     save(item: ItemId, quality: QualityDto) {
-      start({ item, chat: false }, (source) => source.save(item, quality));
+      start({ item, chat: false }, quality, (source) => source.save(item, quality));
       options.onAsked(item);
     },
     saveChat(item: ItemId) {
-      start({ item, chat: true }, (source) => source.saveChat(item));
+      start({ item, chat: true }, null, (source) => source.saveChat(item));
     },
     /** Stops the item's save and its chat replay. */
     cancel(item: ItemId) {
@@ -151,6 +193,18 @@ export function createDownloads(options: {
     /** Stops only the chat replay. The saved media stays. */
     cancelChat(item: ItemId) {
       options.source().cancelChat(item).catch(options.onError);
+    },
+    /** Clears a save or a chat replay that failed or ended. */
+    dismiss(job: Job) {
+      forgetEnd(job);
+      const setStates = job.chat ? setChats : setSaves;
+      setStates((draft) => {
+        if (draft[job.item]?.state === "failed") delete draft[job.item];
+      });
+    },
+    /** Notes that the recording of `item` ended and left versions. */
+    recorded(item: ItemId) {
+      end({ item, chat: false }, { state: "done" });
     },
     /**
      * Shows the save that waits after a recording of `item` ended without capturing it, and then

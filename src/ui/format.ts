@@ -4,6 +4,15 @@ export function formatDate(isoDate: string) {
   return dateFormat.format(new Date(isoDate));
 }
 
+const today = new Intl.DateTimeFormat("ko-KR", { timeStyle: "short" });
+const another = new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short" });
+
+/** A moment such as `오후 3:20`, with its date on any day but today. */
+export function formatWhen(at: string) {
+  const date = new Date(at);
+  return (date.toDateString() === new Date().toDateString() ? today : another).format(date);
+}
+
 export function formatDuration(totalSeconds: number) {
   const hours = Math.floor(totalSeconds / 3600);
   const minutes = Math.floor((totalSeconds % 3600) / 60);
