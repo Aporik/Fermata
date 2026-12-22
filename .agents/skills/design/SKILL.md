@@ -1,6 +1,6 @@
 ---
 name: design
-description: Emil Kowalski desktop UI design and review for WebViews, components, layout, gestures, animation and visual polish.
+description: Emil Kowalski desktop UI research, design and review for WebViews, components, layout, gestures, animation and visual polish.
 ---
 
 # Desktop UI
@@ -11,6 +11,7 @@ Start with the single closest guide. Resolve paths relative to the document that
 
 Preserve keyboard access, visible focus and reduced motion. Avoid delays in frequent actions. Check interruption and realistic content. Respect project conventions and host permissions for dependencies, delegation and browser use.
 
+- Research how other products solve a UI problem before designing → [ui-research](references/ui-research/guide.md)
 - Compare interactive UI variants → [prototype](references/prototype/guide.md)
 - Apple-inspired web UI and motion → [apple-design](references/apple-design/guide.md)
 - Build transitions and single animations → [animate](references/animate/guide.md)
