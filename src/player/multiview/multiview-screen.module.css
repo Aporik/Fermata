@@ -252,7 +252,7 @@
   overflow: hidden;
   width: 0;
   padding-block: var(--space-4);
-  transition: width var(--dur-slow) var(--ease-out);
+  transition: width var(--spring-snap);
 
   .volume:is(:hover, :focus-within) > & {
     width: 80px;

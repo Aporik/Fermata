@@ -45,6 +45,11 @@
   }
 }
 
+/* It grows in the hand. */
+.slider[data-dragging] .thumb {
+  scale: 1.25;
+}
+
 .slider[data-kind="seek"]:not(:hover, :focus-within, [data-dragging]) .thumb {
   scale: 0;
   /* A spring would pass zero and show it flipped. */

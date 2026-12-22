@@ -98,13 +98,24 @@
   }
 }
 
+/* The one that comes slides in from the side it lay on. The one that goes is gone at once. */
 .picture {
   position: relative;
   grid-area: 1 / 1;
   justify-self: start;
+  transition:
+    opacity var(--dur-base) var(--ease-out),
+    translate var(--spring-snap);
 
   &[data-hidden] {
     visibility: hidden;
+    opacity: 0;
+    translate: -24px;
+    transition: none;
+  }
+
+  &:not([data-hidden]) ~ &[data-hidden] {
+    translate: 24px;
   }
 }
 
