@@ -12,7 +12,6 @@ import {
   Switch,
   useContext,
 } from "solid-js";
-import type { AccountSource } from "../account/source";
 import { ItemCard } from "../channels/item-card";
 import type { ChannelsSource } from "../channels/source";
 import type { ChannelSummary, HomeItem, HomeList } from "../desktop/bindings";
@@ -22,7 +21,7 @@ import { isOpen } from "../live/describe";
 import type { Live } from "../live/live";
 import { channelContext } from "../player/playlist/entries";
 import { follow } from "../player/playlist/playlist";
-import type { YtDlp } from "../settings/yt-dlp";
+import type { Problem } from "../settings/problems";
 import { Alert } from "../ui/components/alert";
 import { BrandMark } from "../ui/components/brand";
 import { Button } from "../ui/components/button";
@@ -61,8 +60,7 @@ export function HomeScreen(
     /** Shows this list whole instead. */
     list?: HomeList;
     channels: ChannelSummary[];
-    account: AccountSource;
-    ytDlp: YtDlp;
+    problems: Problem[];
     /** `undefined` until it is known. */
     automation: boolean | undefined;
     onAutomation: () => void;
@@ -78,7 +76,7 @@ export function HomeScreen(
           fallback={
             <>
               <PageTitle>홈</PageTitle>
-              <Notices account={props.account} downloads={props.downloads} ytDlp={props.ytDlp} />
+              <Notices problems={props.problems} downloads={props.downloads} />
               <Shown fallback={<OverviewSkeleton />}>
                 <Overview {...props} />
               </Shown>

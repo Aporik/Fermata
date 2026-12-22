@@ -1,0 +1,53 @@
+.problem {
+  margin-bottom: 12px;
+}
+
+.lead {
+  max-width: 64ch;
+  margin-bottom: 14px;
+  font-size: var(--text-control);
+  color: var(--fg-2);
+}
+
+.foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 10px;
+  padding-inline: 2px;
+  font-size: var(--text-meta);
+  color: var(--fg-3);
+}
+
+.version {
+  font-variant-numeric: tabular-nums;
+}
+
+.outcome {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 4px;
+}
+
+.files {
+  margin-top: 12px;
+}
+
+.cut {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.size {
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-2);
+}
+
+/* Keeps the sizes in one column, as an entry without an item has no button. */
+.act {
+  display: flex;
+  justify-content: end;
+  min-width: 68px;
+}

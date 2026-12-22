@@ -25,6 +25,7 @@ export function Button(
   const rest = omit(props, "variant", "size", "icon", "trailingIcon", "count", "children");
   return (
     <BaseButton
+      pendingAnnouncement="처리 중"
       {...rest}
       class={styles.button}
       data-variant={props.variant ?? "secondary"}

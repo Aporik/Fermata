@@ -35,10 +35,20 @@ const models = {
       lacks: 8e9,
     },
   ],
-} satisfies Record<ModelPurpose, LanguageModel[]>;
+} satisfies Record<ModelPurpose, Omit<LanguageModel, "installed">[]>;
 
 /** Pretends to download, then fails, because the preview cannot write an Archive. */
-export function downloadsFixture(): DownloadsSource {
+export function downloadsFixture(
+  show: {
+    /** Saves that wait for a sign-in. */
+    blocked?: boolean;
+    /** Models that can only be read again. */
+    modelsFail?: boolean;
+    /** The translation model was chosen on another GPU. */
+    gpuLost?: boolean;
+  } = {},
+): DownloadsSource {
+  let modelReads = 0;
   let emit: (event: DownloadEventDto) => void = () => {};
   const timers = new Map<string, number>();
   const size = 48_000_000;
@@ -88,8 +98,10 @@ export function downloadsFixture(): DownloadsSource {
   let transcribing = true;
   let summarizing = true;
   const chosen = {
-    summary: { selected: "e4b", chosen: 0, api: false },
-    translation: { selected: "small", chosen: 0, api: false },
+    summary: { selected: "e4b", here: "e4b", chosen: 0, api: false },
+    translation: show.gpuLost
+      ? { selected: "large", here: "large", chosen: 0, api: false }
+      : { selected: "small", here: "small", chosen: 0, api: false },
   };
   let api: {
     address: string;
@@ -195,10 +207,15 @@ export function downloadsFixture(): DownloadsSource {
       summarizing = on;
     },
     languageModels: async (purpose) => {
+      if (show.modelsFail && modelReads++ < 2) throw new Error("os error 5 (os error 5)");
       const model = chosen[purpose];
       const percent = Math.floor((Date.now() - model.chosen) / 300);
+      if (percent >= 100 && !model.api) model.here = model.selected;
       return {
-        models: models[purpose],
+        models: models[purpose].map((entry) => ({
+          ...entry,
+          installed: entry.id === model.here,
+        })),
         selected: model.api ? null : model.selected,
         download: percent < 100 && !model.api ? { retrying: false, percent } : null,
         api: api && {
@@ -211,7 +228,8 @@ export function downloadsFixture(): DownloadsSource {
       };
     },
     chooseLanguageModel: async (purpose, id) => {
-      chosen[purpose] = { selected: id, chosen: Date.now(), api: false };
+      const { here } = chosen[purpose];
+      chosen[purpose] = { selected: id, here, chosen: here === id ? 0 : Date.now(), api: false };
     },
     chooseLanguageApi: async (purpose) => {
       chosen[purpose].api = true;
@@ -256,7 +274,14 @@ export function downloadsFixture(): DownloadsSource {
       timers.delete("chat:" + item);
       emit({ item, chat: true, status: { state: "cancelled", quality: null } });
     },
-    running: async () => [],
+    running: async () =>
+      show.blocked
+        ? ["1", "2", "5"].map((item) => ({
+            item,
+            chat: false,
+            status: { state: "blocked", reason: "signInRequired", detail: "" },
+          }))
+        : [],
     subscribe: async (listener) => {
       emit = listener;
     },

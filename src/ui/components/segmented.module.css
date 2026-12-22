@@ -42,7 +42,7 @@
     outline: 2px solid var(--accent);
   }
 
-  &[data-disabled] {
+  &[data-readonly] {
     opacity: 0.4;
     cursor: default;
   }

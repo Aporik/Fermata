@@ -5,7 +5,6 @@ import {
   Errored,
   For,
   Loading,
-  refresh,
   Show,
   useContext,
 } from "solid-js";
@@ -17,7 +16,6 @@ import { Dialog } from "../ui/components/dialog";
 import { MenuItem } from "../ui/components/menu";
 import { Select, SelectPlace } from "../ui/components/select";
 import skeleton from "../ui/components/skeleton.module.css";
-import { Switch, SwitchPlace } from "../ui/components/switch";
 import { formatClock } from "../ui/format";
 import type { DownloadsSource } from "./source";
 import styles from "./singing.module.css";
@@ -139,33 +137,5 @@ export function SingingDialog(props: {
         </Loading>
       </Errored>
     </Dialog>
-  );
-}
-
-export function DetectionSwitch(props: { source: DownloadsSource }) {
-  const enabled = createMemo(() => props.source.automaticDetection());
-  const [busy, setBusy] = createSignal(false);
-  async function change(on: boolean) {
-    setBusy(true);
-    try {
-      await props.source.setAutomaticDetection(on);
-      await refresh(enabled);
-    } catch {
-      toast.error("설정을 저장하지 못했어요.");
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <Errored fallback={<Alert tone="danger" title="분석 설정을 읽지 못했어요." />}>
-      <Loading fallback={<SwitchPlace label="노래 구간 자동 분석" />}>
-        <Switch
-          label="노래 구간 자동 분석"
-          checked={enabled()}
-          disabled={busy()}
-          onChange={change}
-        />
-      </Loading>
-    </Errored>
   );
 }

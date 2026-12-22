@@ -1,20 +1,9 @@
-import {
-  createContext,
-  createMemo,
-  createSignal,
-  Errored,
-  Loading,
-  refresh,
-  Show,
-  useContext,
-} from "solid-js";
+import { createContext, createMemo, Errored, Loading, Show, useContext } from "solid-js";
 import { toast } from "@ui-sdk/solid/toast";
 import type { ItemId, SummaryJob, TranscriptJob } from "../desktop/bindings";
-import { Alert } from "../ui/components/alert";
 import { MenuItem } from "../ui/components/menu";
 import { Progress } from "../ui/components/progress";
 import { StatusChip } from "../ui/components/status";
-import { Switch, SwitchPlace } from "../ui/components/switch";
 import { formatClock } from "../ui/format";
 import type { DownloadsSource } from "./source";
 
@@ -92,31 +81,4 @@ export function generationProgress(job: TranscriptJob | SummaryJob) {
     case "cancelled":
       return undefined;
   }
-}
-
-export function GenerationSwitch(props: {
-  label: string;
-  read: () => Promise<boolean>;
-  save: (on: boolean) => Promise<void>;
-}) {
-  const enabled = createMemo(() => props.read());
-  const [busy, setBusy] = createSignal(false);
-  async function change(on: boolean) {
-    setBusy(true);
-    try {
-      await props.save(on);
-      await refresh(enabled);
-    } catch {
-      toast.error("설정을 저장하지 못했어요.");
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <Errored fallback={<Alert tone="danger" title={props.label + " 설정을 읽지 못했어요."} />}>
-      <Loading fallback={<SwitchPlace label={props.label} />}>
-        <Switch label={props.label} checked={enabled()} disabled={busy()} onChange={change} />
-      </Loading>
-    </Errored>
-  );
 }

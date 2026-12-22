@@ -503,6 +503,11 @@ fn choosing_another_model_leaves_a_running_download_and_replaces_the_installed_f
     until("large", || f.installed() == Some("large.gguf"));
     until("cleanup", || f.folders() == ["large.gguf-1"]);
     assert!(f.download().is_none() && !f.retrying());
+    let here = f.models.overview().installed;
+    assert_eq!(
+        here.iter().map(|m| m.name).collect::<Vec<_>>(),
+        ["large.gguf"]
+    );
     let asked: Vec<_> = f.requests().into_iter().map(|(name, _)| name).collect();
     assert_eq!(asked, ["small.gguf", "huge.gguf", "large.gguf"]);
 }

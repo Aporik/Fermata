@@ -21,6 +21,7 @@ export const statuses = {
   downloading: { label: "다운로드 중", icon: "downloading", tone: "progress" },
   queued: { label: "대기 중", icon: "waiting", tone: "neutral" },
   saved: { label: "보존됨", icon: "saved", tone: "success" },
+  signedOut: { label: "로그인 안 함", icon: "key", tone: "neutral" },
   signInNeeded: { label: "로그인 필요", icon: "key", tone: "warning" },
   signedIn: { label: "로그인됨", icon: "check", tone: "success" },
   signInExpired: { label: "로그인 만료", icon: "key", tone: "warning" },

@@ -2,8 +2,13 @@ import type { AccountDto, YoutubeChannelDto } from "../desktop/bindings";
 import type { AccountSource } from "./source";
 
 /** Signs in after a moment, with two channels to act as. Never reaches YouTube. */
-export function accountFixture(initial: AccountDto = { status: "signedOut", source: null }) {
+export function accountFixture(
+  initial: AccountDto = { status: "signedOut", source: null },
+  /** The first read fails. */
+  fails = false,
+) {
   let account = initial;
+  let reads = 0;
   let emit: (account: AccountDto) => void = () => {};
   let chosen: string | null = null;
   const set = (next: AccountDto) => {
@@ -15,7 +20,10 @@ export function accountFixture(initial: AccountDto = { status: "signedOut", sour
     { name: "미리보기 브랜드 채널", pageId: "brand", selected: chosen === "brand" },
   ];
   return {
-    status: async () => account,
+    status: async () => {
+      if (fails && reads++ === 0) throw new Error("Fixture failure");
+      return account;
+    },
     subscribe: async (listener) => {
       emit = listener;
       return () => {
@@ -37,7 +45,10 @@ export function accountFixture(initial: AccountDto = { status: "signedOut", sour
       chosen = null;
       set({ status: "signedOut", source: null });
     },
-    check: async () => account,
+    check: async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 800));
+      return account;
+    },
     channels: async () => channels(),
     choose: async (pageId) => {
       chosen = pageId;

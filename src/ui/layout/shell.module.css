@@ -188,6 +188,27 @@
   }
 }
 
+.problem {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: auto;
+  font-size: var(--text-control);
+  color: var(--tone-fg);
+
+  [data-compact] &::before {
+    content: "";
+    position: absolute;
+    top: 6px;
+    left: 30px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--tone);
+  }
+}
+
 .hidden {
   position: absolute;
   overflow: hidden;

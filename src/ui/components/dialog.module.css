@@ -11,6 +11,10 @@
   &[data-ending-style] {
     transition-duration: var(--dur-fast);
   }
+
+  &[data-still] {
+    transition: none;
+  }
 }
 
 .dialog {

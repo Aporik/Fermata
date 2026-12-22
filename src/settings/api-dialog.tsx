@@ -8,7 +8,7 @@ import { Button } from "../ui/components/button";
 import { CancelButton, confirm, Dialog } from "../ui/components/dialog";
 import { Field } from "../ui/components/field";
 import { SuggestField } from "../ui/components/suggest-field";
-import styles from "./settings-screen.module.css";
+import styles from "./api-dialog.module.css";
 
 type Place = "address" | "key" | "model" | "form";
 

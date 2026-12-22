@@ -1,55 +1,47 @@
-import { createSignal, onSettled } from "solid-js";
+import { createSignal } from "solid-js";
 import type { YtDlpChannel, YtDlpStatus } from "../desktop/bindings";
+import { createReading } from "../ui/reading";
 import type { YtDlpSource } from "./source";
 
 export type YtDlp = ReturnType<typeof createYtDlp>;
 
+type Task = "check" | "setChannel" | "rollBack";
+
 /** Follows the yt-dlp status, including checks that run in the background. */
 export function createYtDlp(options: { source: () => YtDlpSource }) {
-  const [status, setStatus] = createSignal<YtDlpStatus>();
-  const [busy, setBusy] = createSignal(false);
-  const [problem, setProblem] = createSignal<string>();
-  const [unread, setUnread] = createSignal(false);
-  onSettled(() => {
-    let disposed = false;
-    // An event that arrives before the first answer is newer than it.
-    let heard = false;
-    async function follow() {
-      const source = options.source();
-      await source.subscribe((next) => {
-        heard = true;
-        if (!disposed) setStatus(next);
-      });
-      const first = await source.status();
-      if (!disposed && !heard) setStatus(first);
-    }
-    void follow().catch((error: unknown) => {
-      setUnread(true);
-      setProblem(String(error));
-    });
-    return () => {
-      disposed = true;
-    };
+  const status = createReading<YtDlpStatus>({
+    subscribe: (listener) => options.source().subscribe(listener),
+    read: () => options.source().status(),
   });
-  function run(task: (source: YtDlpSource) => Promise<YtDlpStatus>) {
-    if (busy()) return;
-    setBusy(true);
+  const [running, setRunning] = createSignal<Task>();
+  const [problem, setProblem] = createSignal<string>();
+  async function run(name: Task, task: (source: YtDlpSource) => Promise<YtDlpStatus>) {
+    if (running()) return;
+    setRunning(name);
     setProblem(undefined);
-    task(options.source())
-      .then(setStatus, (error: unknown) => setProblem(String(error)))
-      .finally(() => setBusy(false));
+    try {
+      status.set(await task(options.source()));
+    } catch (error) {
+      setProblem(String(error));
+    } finally {
+      setRunning(undefined);
+    }
   }
   return {
-    status,
-    /** The first answer is still on its way. */
-    loading: () => !status() && !unread(),
+    reading: status,
+    /** `undefined` until it is read. */
+    status: status.value,
     /** A command is running, or a check runs in the background. */
-    busy: () => busy() || (status()?.checking ?? false),
+    busy: () => running() !== undefined || (status.value()?.checking ?? false),
+    /** The command that is running. */
+    running,
+    /** Why the last command failed. */
     problem,
     dismiss: () => setProblem(undefined),
-    check: () => run((source) => source.check()),
-    setChannel: (channel: YtDlpChannel) => run((source) => source.setChannel(channel)),
-    rollBack: () => run((source) => source.rollBack()),
+    check: () => run("check", (source) => source.check()),
+    setChannel: (channel: YtDlpChannel) =>
+      run("setChannel", (source) => source.setChannel(channel)),
+    rollBack: () => run("rollBack", (source) => source.rollBack()),
     openRelease: () => {
       options
         .source()

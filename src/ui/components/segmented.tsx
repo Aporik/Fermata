@@ -19,20 +19,28 @@ export function Segmented<T extends string>(props: {
   value: T;
   options: Option<T>[];
   onChange: (value: T) => void;
-  disabled?: boolean;
+  /** The last change still runs. It keeps the focus and takes no other. */
+  busy?: boolean;
+  /** Names the chosen option, for what leads to it. */
+  id?: string;
 }) {
   return (
     <SegmentedControl
       class={styles.track}
       aria-label={props.label}
       value={props.value}
-      disabled={props.disabled}
+      readOnly={props.busy}
       onValueChange={(value) => value && props.onChange(value as T)}
     >
       <SegmentedControlIndicator class={styles.thumb} />
       <For each={props.options}>
         {(option) => (
-          <SegmentedControlItem class={styles.item} value={option.value} aria-label={option.label}>
+          <SegmentedControlItem
+            class={styles.item}
+            id={option.value === props.value ? props.id : undefined}
+            value={option.value}
+            aria-label={option.label}
+          >
             <Show when={option.icon}>{(icon) => <Icon name={icon()} size={14} />}</Show>
             <span>{option.label}</span>
           </SegmentedControlItem>

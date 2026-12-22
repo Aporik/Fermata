@@ -8,6 +8,7 @@ import type {
 } from "../../desktop/bindings";
 import { apiProblems } from "../../downloads/api-problems";
 import { modelSize } from "../../import/format";
+import { SettingsContext, toControl } from "../../settings/target";
 import { Button } from "../../ui/components/button";
 import type { IconName } from "../../ui/components/icon";
 import { Progress } from "../../ui/components/progress";
@@ -65,6 +66,7 @@ function stopOf(reason: TranslationStop): { text: string; fix: "retry" | "settin
 /** Stands above the modes of a popover while Korean is on but does not come. */
 export function TranslationStatus(props: { mode: CaptionMode | ChatMode }) {
   const translation = useContext(TranslationContext);
+  const settings = useContext(SettingsContext);
   const state = createMemo((): TranslationState =>
     isKorean(props.mode) ? translation.state() : { state: "ready" },
   );
@@ -103,8 +105,12 @@ export function TranslationStatus(props: { mode: CaptionMode | ChatMode }) {
             <Show
               when={found().fix === "retry"}
               fallback={
-                <Button size="sm" icon="settings" onClick={() => (location.hash = "settings")}>
-                  설정 열기
+                <Button
+                  size="sm"
+                  icon="settings"
+                  onClick={() => settings.open(toControl("setting-translation-model"))}
+                >
+                  번역 설정 열기
                 </Button>
               }
             >

@@ -87,6 +87,8 @@ impl Drop for Hold {
 pub(crate) struct Overview<'a> {
     pub pc: &'a Pc,
     pub models: &'static [Entry],
+    /// The models whose files are here already.
+    pub installed: Vec<&'static Entry>,
     pub recommended: &'static Entry,
     pub wanted: &'static Entry,
     /// Set while the wanted model is on its way.
@@ -234,6 +236,9 @@ impl Models {
         Overview {
             pc: shared.pc(),
             models: shared.purpose.models,
+            installed: (shared.purpose.models.iter())
+                .filter(|entry| shared.has(entry))
+                .collect(),
             recommended: shared.purpose.recommended(shared.pc()),
             wanted,
             download: coming.then(|| self.download()),
