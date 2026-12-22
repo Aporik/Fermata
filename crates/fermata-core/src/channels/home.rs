@@ -1,5 +1,5 @@
 //! What Home lists across channels: broadcasts on air or ahead, items left halfway, items that
-//! discoveries classed new, and items saved last.
+//! discoveries classed new, and items saved last. Items that the person hid are in none of them.
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
@@ -146,13 +146,16 @@ impl<'a> Lists<'a> {
     }
 
     fn entry(&self, item: ItemId) -> Option<&'a ItemEntry> {
-        self.archive.catalog().items.get(&item)
+        let catalog = self.archive.catalog();
+        (catalog.items.get(&item)).filter(|_| !catalog.is_hidden(item))
     }
 
     /// Items with media in their folder.
     fn playable(&self) -> impl Iterator<Item = &'a ItemEntry> + use<'a> {
-        (self.archive.catalog().items.values())
+        let catalog = self.archive.catalog();
+        (catalog.items.values())
             .filter(|entry| !entry.record.versions().is_empty() && entry.missing.is_empty())
+            .filter(|entry| !catalog.is_hidden(entry.record.id()))
     }
 
     fn tab(&mut self, entry: &ItemEntry) -> Tab {
@@ -427,6 +430,31 @@ mod tests {
         assert_eq!(titles(&home.airing), ["live"]);
         assert_eq!(titles(&home.new), ["room"]);
         assert_eq!(fixture.all(HomeList::New), ["live", "room"]);
+    }
+
+    #[test]
+    fn a_hidden_item_is_in_no_list_until_it_shows_again() {
+        let mut fixture = Fixture::new();
+        let live = fixture.item("live", None);
+        fixture.list(live, true, Some(Broadcast::Live));
+        let saved = fixture.item("saved", None);
+        fixture.list(saved, true, Some(Broadcast::Live));
+        fixture.list(saved, true, None);
+        fixture.save(saved, "12T00:00:00");
+        fixture.workspace.set_position(saved, 300.0).unwrap();
+        for (hidden, count) in [(true, 0), (false, 1)] {
+            for item in [live, saved] {
+                let now = at("13T00:00:00");
+                let _saved = (fixture.archive)
+                    .edit_user_work(item, now, &mut fixture.workspace, |work| {
+                        work.hidden = hidden;
+                    })
+                    .unwrap();
+            }
+            let home = fixture.home();
+            let lists = [home.airing, home.unfinished, home.new, home.saved];
+            assert_eq!(lists.map(|list| list.len()), [count; 4]);
+        }
     }
 
     #[test]

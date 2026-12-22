@@ -180,6 +180,13 @@ export const commands = {
 	saveItemClip: (item: ItemId, clip: ClipInput) => __TAURI_INVOKE<UserWorkDto>("save_item_clip", { item, clip }),
 	/**  Deletes a clip. One already gone is not an error. */
 	deleteItemClip: (item: ItemId, clip: ClipId) => __TAURI_INVOKE<UserWorkDto>("delete_item_clip", { item, clip }),
+	/**  The items that the person hid. */
+	hiddenItems: () => __TAURI_INVOKE<ItemId[]>("hidden_items"),
+	/**
+	 *  Takes the items out of lists, or back with `hidden` false. The files stay. What rules would
+	 *  save of a hidden item waits meanwhile. An item that fails leaves the others changed.
+	 */
+	hideItems: (items: ItemId[], hidden: boolean) => __TAURI_INVOKE<null>("hide_items", { items, hidden }),
 	/**  The person's screenshots, clips, and notes across every item. */
 	myRecords: () => __TAURI_INVOKE<RecordsDto>("my_records"),
 	/**
@@ -871,6 +878,7 @@ export type ChannelSummary = {
 	subscribed: boolean,
 	/**  Names the profile image that the channel has, and changes with it. */
 	avatar: string | null,
+	/**  Without what the person hid, as `saved_count` is. */
 	itemCount: number,
 	savedCount: number,
 };
@@ -1420,11 +1428,14 @@ export type LibraryCounts = {
 	all: number,
 	saved: number,
 	metadataOnly: number,
+	hidden: number,
 };
 
 export type LibraryFilter = "all" | 
 /**  Items with a representative version, including one whose file is missing. */
-"saved" | "metadataOnly";
+"saved" | "metadataOnly" | 
+/**  Items that the person hid, which no other filter takes. */
+"hidden";
 
 export type LibraryItem = {
 	id: ItemId,

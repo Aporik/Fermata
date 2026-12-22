@@ -3,7 +3,7 @@ use std::sync::{Mutex, MutexGuard};
 use jiff::SignedDuration;
 
 use super::*;
-use crate::archive::Published;
+use crate::archive::{Published, UserWork};
 use crate::channels;
 use crate::discovery::{Listing, Sighting};
 use crate::queue::{Next, NoAccount, Outcome};
@@ -611,4 +611,71 @@ fn a_batch_of_recent_items_never_reaches_past_the_newest_matches() {
         3,
         "one that queues nothing leaves no batch"
     );
+}
+
+#[test]
+fn what_rules_would_save_of_a_hidden_item_waits_until_it_shows_again() {
+    let mut fixture = Fixture::new();
+    fixture.rules(vec![(Condition::default(), Action::Save(Quality::Audio))]);
+    let queued = fixture.item("queued", Some(Tab::Videos));
+    let early = fixture.item("early", Some(Tab::Videos));
+    let by_hand = fixture.item("by hand", Some(Tab::Videos));
+    let hide = |fixture: &mut Fixture, item, hidden| {
+        let (archive, workspace) = (&mut fixture.archive, &mut fixture.workspace);
+        let edit = |work: &mut UserWork| work.hidden = hidden;
+        let _saved = archive
+            .edit_user_work(item, start(), workspace, edit)
+            .unwrap();
+    };
+
+    fixture.discover(queued);
+    fixture.apply();
+    hide(&mut fixture, queued, true);
+    // Hidden before any rule decided.
+    hide(&mut fixture, early, true);
+    fixture.discover(early);
+    fixture.apply();
+    assert_eq!(fixture.workspace.pending_discoveries().unwrap(), []);
+    let (purpose, origin) = (Purpose::Media, Origin::User);
+    let workspace = &mut fixture.workspace;
+    queue::enqueue(workspace, by_hand, purpose, Quality::Best, origin, start()).unwrap();
+    hide(&mut fixture, by_hand, true);
+
+    // No batch reaches a hidden item.
+    let all = Condition::default();
+    let shown = preview(&fixture.archive, &fixture.workspace, fixture.channel, &all).unwrap();
+    assert_eq!(shown.matched, []);
+
+    let run = |fixture: Fixture| {
+        let workspace = Mutex::new(fixture.workspace);
+        let backoff = Mutex::new(Backoff::default());
+        let mut ran = Vec::new();
+        while let Next::Ran(job) = queue::run_next(
+            &workspace,
+            &backoff,
+            &backoff,
+            &NoAccount,
+            &[],
+            start,
+            |_| Some((Outcome::Done, queue::Context::Anonymous)),
+        )
+        .unwrap()
+        {
+            ran.push(job.item);
+        }
+        let workspace = workspace.into_inner().unwrap();
+        (
+            Fixture {
+                workspace,
+                ..fixture
+            },
+            ran,
+        )
+    };
+    let (mut fixture, ran) = run(fixture);
+    assert_eq!(ran, [by_hand]);
+    hide(&mut fixture, queued, false);
+    hide(&mut fixture, early, false);
+    let (_fixture, ran) = run(fixture);
+    assert_eq!(ran, [queued, early]);
 }

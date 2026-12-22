@@ -64,6 +64,11 @@ impl Catalog {
     pub fn item_by_source(&self, source: &SourceId) -> Option<ItemId> {
         self.item_sources.get(source).copied()
     }
+
+    /// Whether the person took `item` out of lists.
+    pub fn is_hidden(&self, item: ItemId) -> bool {
+        self.user_work.get(&item).is_some_and(|work| work.hidden)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

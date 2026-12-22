@@ -145,3 +145,16 @@ fn a_missed_recording_that_probed_signed_in_saves_signed_in() {
         (queue::Context::SignedIn, Quality::Audio, Origin::User)
     );
 }
+
+#[test]
+fn a_wait_whose_job_is_gone_is_told_cancelled() {
+    let fixture = Fixture::new();
+    let open = || live_jobs::open(&lock(&fixture.library.workspace)).unwrap();
+    let waits = || lock(&fixture.recorder.state).states.len();
+    fixture.recorder.forget(&open());
+    assert_eq!(waits(), 1);
+
+    fixture.recorder.forget(&[]);
+    assert_eq!(waits(), 0);
+    assert!(lock(&fixture.recorder.state).watches.is_empty());
+}

@@ -102,9 +102,10 @@ pub fn search_transcripts(
     let channels = workspace.channels()?;
     let items = workspace.items()?;
     let facts = workspace.item_facts()?;
+    let hidden = workspace.hidden()?;
     let mut found = Vec::new();
     for (id, head) in &heads {
-        let Some(entry) = items.get(id) else {
+        let Some(entry) = items.get(id).filter(|_| !hidden.contains(id)) else {
             continue;
         };
         let Some(channel) = channels.get(&entry.owner) else {

@@ -90,6 +90,7 @@ pub struct ChannelSummary {
     pub subscribed: bool,
     /// Names the profile image that the channel has, and changes with it.
     pub avatar: Option<String>,
+    /// Without what the person hid, as `saved_count` is.
     pub item_count: u32,
     pub saved_count: u32,
 }
@@ -244,6 +245,12 @@ pub fn link_youtube_source(
     Ok(())
 }
 
+/// Every item that the person did not hide.
+fn listed(archive: &Archive) -> impl Iterator<Item = &ItemEntry> {
+    let catalog = archive.catalog();
+    (catalog.items.values()).filter(|entry| !catalog.is_hidden(entry.record.id()))
+}
+
 pub fn channel_summary(
     archive: &Archive,
     workspace: &Workspace,
@@ -259,7 +266,7 @@ pub fn channel_summary(
         item_count: 0,
         saved_count: 0,
     };
-    for entry in archive.catalog().items.values().filter(|e| e.owner == id) {
+    for entry in listed(archive).filter(|entry| entry.owner == id) {
         summary.item_count += 1;
         summary.saved_count += u32::from(!entry.record.versions().is_empty());
     }
@@ -272,7 +279,7 @@ pub fn list_channels(
 ) -> Result<Vec<ChannelSummary>, ChannelError> {
     let subscribed = workspace.subscribed_channels()?;
     let mut counts = BTreeMap::new();
-    for entry in archive.catalog().items.values() {
+    for entry in listed(archive) {
         let (total, saved) = counts.entry(entry.owner).or_insert((0, 0));
         *total += 1;
         *saved += u32::from(!entry.record.versions().is_empty());

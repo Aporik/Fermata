@@ -15,6 +15,7 @@ import { Menu, MenuItem, MenuSeparator } from "../ui/components/menu";
 import { Popover } from "../ui/components/popover";
 import { StatusChip } from "../ui/components/status";
 import { ChannelHeader } from "../ui/layout/channel-header";
+import { Videos } from "../videos/video-actions";
 import type { ChannelsSource, Scan } from "./source";
 import { ChannelAvatars } from "./channel-avatar";
 import { ChannelStatsTab } from "./channel-stats";
@@ -48,7 +49,9 @@ export function ChannelView(props: {
   /** Counts closed download dialogs, which may have started saving posts. */
   const [closed, setClosed] = createSignal(0);
   const [problem, setProblem] = createSignal<string>();
-  const saved = createMemo(() => props.channel.items.filter((item) => item.hasMedia).length);
+  const { hidden } = useContext(Videos);
+  const listed = createMemo(() => props.channel.items.filter((item) => !hidden.has(item.id)));
+  const saved = createMemo(() => listed().filter((item) => item.hasMedia).length);
   const linked = () => props.channel.sources.length > 0;
   const active = () => !!props.scan?.active;
   function visit(id: ChannelId) {
@@ -67,7 +70,7 @@ export function ChannelView(props: {
         image={avatars().get(props.channel.id)}
         meta={
           <>
-            <span>영상 {props.channel.items.length}개</span>
+            <span>영상 {listed().length}개</span>
             <Show when={saved()}>
               <span>·</span>
               <span>보존 {saved()}개</span>

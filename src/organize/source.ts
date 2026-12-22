@@ -18,6 +18,10 @@ export interface OrganizeSource {
   /** Adds a clip, or renames or moves the one with the same ID. */
   saveClip(item: ItemId, clip: ClipInput): Promise<UserWorkDto>;
   deleteClip(item: ItemId, clip: ClipId): Promise<UserWorkDto>;
+  /** The items that the person hid. */
+  hidden(): Promise<ItemId[]>;
+  /** Takes the items out of lists, or back with `hidden` false. Their files stay. */
+  hide(items: ItemId[], hidden: boolean): Promise<void>;
   /** Screenshots taken with this install, and every item's clips and notes. */
   records(): Promise<RecordsDto>;
   /** The PNG of a screenshot. */

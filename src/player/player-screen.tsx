@@ -39,7 +39,7 @@ import { StatusChip } from "../ui/components/status";
 import { formatClock } from "../ui/format";
 import { Panel } from "../ui/layout/panel";
 import { SidePanel, SidePanelTab } from "../ui/layout/side-panel";
-import { PublishedDate } from "../videos/published-date";
+import { HiddenMark, PublishedDate } from "../videos/published-date";
 import { playableVideo } from "../videos/video-actions";
 import { CopyLinkButton, VideoMenuItems } from "../videos/video-menu";
 import { shares } from "./activity";
@@ -951,6 +951,7 @@ export function PlayerScreen(props: {
                   <Show when={playable().published}>
                     {(published) => <PublishedDate published={published()} />}
                   </Show>
+                  <HiddenMark item={props.item} />
                   <Show when={picture()}>
                     {(size) => (
                       <span class={styles.quality}>{Math.min(size().width, size().height)}p</span>

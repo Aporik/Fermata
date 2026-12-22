@@ -27,7 +27,7 @@ import { ListPage, ListPageSkeleton } from "../ui/layout/list-page";
 import { Page, Panel } from "../ui/layout/panel";
 import { createRowSelection, SelectableList, type RowSelection } from "../ui/layout/row-selection";
 import { VideoRow } from "../ui/layout/video-row";
-import { PublishedDate, SavedMark } from "../videos/published-date";
+import { HiddenMark, PublishedDate, SavedMark } from "../videos/published-date";
 import { SelectionActions } from "../videos/selection-actions";
 import { libraryVideo, Videos, videoStatus, watchedPart } from "../videos/video-actions";
 import { VideoMenuItems } from "../videos/video-menu";
@@ -241,6 +241,7 @@ function EntryRow(props: {
   const videos = useContext(Videos);
   const unavailable = () => props.entry.availability === "unavailable";
   const item = () => props.entry.item;
+  const hidden = () => !!item() && videos.hidden.has(item()!.id);
   const play = () => props.play;
   const href = () => {
     const found = play();
@@ -264,13 +265,14 @@ function EntryRow(props: {
           ? formatClock(item()!.durationSeconds!)
           : undefined
       }
-      dim={unavailable()}
+      dim={unavailable() || hidden()}
       meta={
         <>
           <Show when={uploader()}>{(name) => <span>{name()}</span>}</Show>
           <Show when={item()?.published}>
             {(published) => <PublishedDate published={published()} />}
           </Show>
+          <Show when={item()}>{(item) => <HiddenMark item={item().id} />}</Show>
           <SavedMark saved={item()?.media === "saved"} />
           <Show when={unavailable()}>
             <span class={styles.unavailable}>

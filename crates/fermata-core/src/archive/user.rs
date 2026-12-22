@@ -30,7 +30,7 @@ pub(super) const COLLECTIONS: &str = "collections";
 /// Edits less than this apart keep one replaced record between them.
 pub const JOINED_EDITS: SignedDuration = SignedDuration::from_mins(10);
 
-/// Contents of `user.json`: an item's notes, tags, and clips.
+/// Contents of `user.json`: an item's notes, tags, and clips, and whether the person hid it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UserWork {
@@ -47,6 +47,9 @@ pub struct UserWork {
     /// Keys of the built-in tags the person took off, which stay off whatever suggests them.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     removed_tags: BTreeSet<String>,
+    /// The person took the item out of lists.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
     /// A mark that earlier builds saved. Read so their records stay valid, and never written.
     #[serde(default, rename = "favorite", skip_serializing)]
     _favorite: IgnoredAny,
@@ -95,6 +98,7 @@ impl UserWork {
             notes: String::new(),
             tags: Vec::new(),
             removed_tags: BTreeSet::new(),
+            hidden: false,
             _favorite: IgnoredAny,
             clips: Vec::new(),
         }
@@ -187,6 +191,7 @@ impl UserWork {
         self.notes.is_empty()
             && self.tags.is_empty()
             && self.removed_tags.is_empty()
+            && !self.hidden
             && self.clips.is_empty()
     }
 

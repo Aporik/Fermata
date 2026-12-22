@@ -121,6 +121,7 @@ export function organizeFixture(records: "some" | "long" | "empty" = "some"): Or
           },
           { id: "c2", name: "다시 볼 공연", items: ["6"], added: {} },
         ];
+  const hidden = new Set<string>();
   let next = 3;
   const wait = () => new Promise((resolve) => setTimeout(resolve, 120));
   const of = (item: string) =>
@@ -147,6 +148,14 @@ export function organizeFixture(records: "some" | "long" | "empty" = "some"): Or
       }),
     deleteClip: (item, clip) =>
       edit(item, (draft) => void (draft.clips = draft.clips.filter((found) => found.id !== clip))),
+    hidden: async () => [...hidden],
+    hide: async (ids, on) => {
+      await wait();
+      for (const id of ids) {
+        if (on) hidden.add(id);
+        else hidden.delete(id);
+      }
+    },
     records: async () => {
       await wait();
       return structuredClone({

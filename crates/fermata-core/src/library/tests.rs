@@ -11,6 +11,8 @@ use crate::archive::{Archive, Channel, Item, Origin, Tab, UserWork};
 use crate::discovery::{Listing, Sighting};
 use crate::youtube::catalog::Broadcast;
 
+mod hidden;
+
 /// Fields drop in order, so the folder goes last, after the files that hold it open.
 struct Fixture {
     root: PathBuf,
@@ -182,6 +184,7 @@ fn filters_by_representative_version_and_counts_every_filter() {
         all: 5,
         saved: 3,
         metadata_only: 2,
+        hidden: 0,
     };
     for filter in [
         LibraryFilter::All,
@@ -194,6 +197,7 @@ fn filters_by_representative_version_and_counts_every_filter() {
         all: 2,
         saved: 1,
         metadata_only: 1,
+        hidden: 0,
     };
     assert_eq!(fixture.search("piano", LibraryFilter::Saved).counts, piano);
 }
@@ -962,4 +966,8 @@ fn only_what_is_listed_as_live_is_on_air() {
             .collect()
     };
     assert_eq!(titles(&fixture.workspace), ["겨울밤 라이브"]);
+    edit(&mut fixture, "겨울밤 라이브", |work| {
+        work.hidden = true
+    });
+    assert!(titles(&fixture.workspace).is_empty());
 }

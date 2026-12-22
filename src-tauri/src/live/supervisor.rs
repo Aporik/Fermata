@@ -12,8 +12,8 @@ use fermata_core::queue::{self, Job};
 use jiff::{SignedDuration, Timestamp};
 
 use super::plan::{self, After, Outcome, Plan, Watch};
-use super::recording::{Context, Stream, has_parts, log_probe, record};
-use super::{Active, Recorder, RecordingStateDto};
+use super::recording::{Context, Stream, has_parts, held, log_probe, record};
+use super::{Active, Recorder, RecordingStateDto, Shared};
 use crate::media::{Library, lock};
 
 /// How long the supervisor waits after a Workspace error, or for a disconnected Archive.
@@ -70,7 +70,14 @@ impl Recorder {
         context: &Arc<Context>,
     ) -> queue::Result<Option<Timestamp>> {
         let now = Timestamp::now();
-        let jobs = live_jobs::open(&lock(&library.workspace))?;
+        let (mut jobs, hidden) = {
+            let workspace = lock(&library.workspace);
+            (live_jobs::open(&workspace)?, workspace.hidden()?)
+        };
+        // A cancel still ends the job of a hidden item.
+        let finish = lock(&self.state).finish.clone();
+        jobs.retain(|job| finish.contains(&job.item) || !held(library, job, &hidden));
+        self.forget(&jobs);
         let mut wake: Option<Timestamp> = None;
         let mut due: Option<(Timestamp, Job, Watch)> = None;
         for job in jobs {
@@ -135,6 +142,29 @@ impl Recorder {
             return Ok(Some(Timestamp::now()));
         }
         Ok(wake)
+    }
+
+    /// Forgets the waits whose job is no longer among `jobs`, as after the person hid the item.
+    pub(super) fn forget(&self, jobs: &[Job]) {
+        let gone: Vec<ItemId> = {
+            let mut state = lock(&self.state);
+            let Shared { states, active, .. } = &*state;
+            let gone: Vec<_> = (states.iter())
+                .filter(|(item, state)| {
+                    matches!(state, RecordingStateDto::Waiting { .. })
+                        && !active.contains_key(item)
+                        && !jobs.iter().any(|job| job.item == **item)
+                })
+                .map(|(item, _)| *item)
+                .collect();
+            for item in &gone {
+                state.watches.remove(item);
+            }
+            gone
+        };
+        for item in gone {
+            self.emit(item, RecordingStateDto::Cancelled);
+        }
     }
 
     /// Concludes a job that no recording holds on a thread of its own, since finalizing its
@@ -236,6 +266,16 @@ impl Recorder {
                 return;
             }
         };
+        // The person may have hidden the item while the probe ran.
+        let hidden = lock(&library.workspace).hidden();
+        match hidden {
+            Ok(hidden) if held(library, job, &hidden) => return,
+            Ok(_) => {}
+            Err(error) => {
+                eprintln!("live: {error}");
+                return;
+            }
+        }
         match live_jobs::running(&mut lock(&library.workspace), item) {
             Ok(Some(_)) => {}
             Ok(None) => return,

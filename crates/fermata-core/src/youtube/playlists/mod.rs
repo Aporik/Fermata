@@ -100,6 +100,9 @@ pub(crate) fn preview(
                         result.unregistered += 1;
                         continue;
                     };
+                    if archive.catalog().is_hidden(id) {
+                        continue;
+                    }
                     result.matched.push(id);
                     if eligible(archive, workspace, id)? {
                         result.queueable.push(id)

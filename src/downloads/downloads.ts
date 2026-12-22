@@ -21,6 +21,8 @@ type Job = Pick<DownloadEventDto, "item" | "chat">;
 export function createDownloads(options: {
   source: () => DownloadsSource;
   onSaved: (item: ItemId) => void;
+  /** Runs as the person asks for a save. */
+  onAsked: (item: ItemId) => void;
   onError: (error: unknown) => void;
 }) {
   const [saves, setSaves] = createStore<Record<ItemId, DownloadStatusDto>>({});
@@ -137,6 +139,7 @@ export function createDownloads(options: {
     chat: (item: ItemId): DownloadStatusDto | undefined => chats[item],
     save(item: ItemId, quality: QualityDto) {
       start({ item, chat: false }, (source) => source.save(item, quality));
+      options.onAsked(item);
     },
     saveChat(item: ItemId) {
       start({ item, chat: true }, (source) => source.saveChat(item));

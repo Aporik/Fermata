@@ -88,16 +88,18 @@ pub(super) fn matching(
     Ok(found)
 }
 
-/// Lines whose raw text, titles or artists hold every word. Blank finds nothing.
+/// Lines whose raw text, titles or artists hold every word, without those of hidden items. Blank
+/// finds nothing.
 pub fn search_songs(workspace: &Workspace, scope: &SearchScope) -> index::Result<SongResults> {
     let folded = fold(&scope.text);
     let channels = workspace.channels()?;
     let items = workspace.items()?;
     let facts = workspace.item_facts()?;
+    let hidden = workspace.hidden()?;
     let mut found_channels = BTreeSet::new();
     let mut found = Vec::new();
     for (id, lines) in matching(workspace, &query_words(&folded))? {
-        let Some(entry) = items.get(&id) else {
+        let Some(entry) = items.get(&id).filter(|_| !hidden.contains(&id)) else {
             continue;
         };
         let Some(channel) = channels.get(&entry.owner) else {

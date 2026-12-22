@@ -15,6 +15,7 @@ pub mod setlists;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashSet;
 use std::sync::{Mutex, MutexGuard};
 
 use jiff::{SignedDuration, Timestamp};
@@ -344,6 +345,17 @@ pub struct Job {
     pub sign_in: Option<u64>,
     /// This round has used its extra attempt after a yt-dlp update.
     pub extra: bool,
+}
+
+impl Job {
+    /// Whether the job waits until its item, one of `hidden`, shows again: a save that a rule
+    /// queued and that does not run. The rest of a saved item's work goes on.
+    pub fn is_held(&self, hidden: &HashSet<ItemId>) -> bool {
+        matches!(self.origin, Origin::Rule(_))
+            && matches!(self.purpose, Purpose::Media | Purpose::Record)
+            && matches!(self.state, State::Waiting | State::Blocked)
+            && hidden.contains(&self.item)
+    }
 }
 
 /// When waiting jobs may start, from the request contexts' backoffs and the sign-in at `now`.
@@ -760,7 +772,8 @@ pub fn run_chat(
     run(workspace, anonymous, signed_in, account, takes, clock, work)
 }
 
-/// Runs the due job that `takes`, given the context the job would start in.
+/// Runs the due job that `takes`, given the context the job would start in. The jobs of a hidden
+/// item that [`Job::is_held`] names are never due.
 fn run(
     workspace: &Mutex<Workspace>,
     anonymous: &Mutex<Backoff>,
@@ -776,9 +789,10 @@ fn run(
     };
     let started = clock();
     let times = RetryTimes::new(started, account, anonymous, signed_in);
-    let takes = |job: &Job| takes(job, times.start(job));
     let job = {
         let mut workspace = lock(workspace);
+        let hidden = workspace.hidden()?;
+        let takes = |job: &Job| takes(job, times.start(job)) && !job.is_held(&hidden);
         let Some(mut job) =
             workspace.due_job(started, |job| takes(job) && times.backoff(job).is_none())?
         else {

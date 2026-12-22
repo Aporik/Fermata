@@ -1,11 +1,12 @@
 import type { JSX } from "@solidjs/web";
-import { Show } from "solid-js";
+import { Show, useContext } from "solid-js";
 import type { ChannelId, SearchSort, Tab } from "../desktop/bindings";
 import { TagMenu } from "../organize/tag-menu";
 import { builtInTags } from "../organize/tags";
 import { IconButton } from "../ui/components/button";
 import { ChoiceMenu, Menu, MenuCheckbox, MenuGroup, MenuSeparator } from "../ui/components/menu";
 import { ControlBar } from "../ui/layout/list-bar";
+import { Videos } from "../videos/video-actions";
 import type { Search } from "./search";
 
 const byDate: { value: SearchSort; label: string }[] = [
@@ -46,6 +47,7 @@ export function SearchBar(props: {
         .sort((a, b) => a.label.localeCompare(b.label)),
     ];
   };
+  const { hidden } = useContext(Videos);
   const saved = () => props.search.filter;
   const choose = (kind: Tab | undefined) =>
     // Shorts have no tags.
@@ -108,6 +110,13 @@ export function SearchBar(props: {
                     props.onChange({ filter: checked ? "metadataOnly" : "all" })
                   }
                 />
+                <Show when={hidden.any() || saved() === "hidden"}>
+                  <MenuCheckbox
+                    label="숨긴 영상만"
+                    checked={saved() === "hidden"}
+                    onChange={(checked) => props.onChange({ filter: checked ? "hidden" : "all" })}
+                  />
+                </Show>
               </MenuGroup>
             </Menu>
             <Show when={props.search.kind !== "shorts"}>

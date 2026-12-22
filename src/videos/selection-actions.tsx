@@ -18,7 +18,7 @@ export function SelectionActions(props: {
   children?: JSX.Element;
 }) {
   const organizer = useOrganizer();
-  const { downloads, live } = useContext(Videos);
+  const { downloads, live, hidden } = useContext(Videos);
   /** The ones that a save would fetch: on YouTube, not saved, over, and without a job under way. */
   const unsaved = createMemo(() =>
     props.videos.filter((video) => {
@@ -29,6 +29,13 @@ export function SelectionActions(props: {
   );
   function save(quality: QualityDto) {
     for (const video of unsaved()) downloads.save(video.id, quality);
+    props.onDone();
+  }
+  const ids = () => props.videos.map((video) => video.id);
+  /** Only hidden ones are chosen, which can show again. */
+  const allHidden = () => ids().length > 0 && ids().every(hidden.has);
+  function hide() {
+    hidden.set(ids(), !allHidden());
     props.onDone();
   }
   return (
@@ -51,7 +58,7 @@ export function SelectionActions(props: {
         {(organizer) => (
           <SaveToCollection
             organizer={organizer()}
-            items={props.videos.map((video) => video.id)}
+            items={ids()}
             except={props.list}
             onSaved={props.onDone}
             trigger={(trigger) => (
@@ -66,6 +73,13 @@ export function SelectionActions(props: {
           />
         )}
       </Show>
+      <IconButton
+        icon={allHidden() ? "show" : "hide"}
+        label={allHidden() ? "다시 보이기" : "숨기기"}
+        size="sm"
+        disabled={!props.videos.length}
+        onClick={hide}
+      />
       {props.children}
     </>
   );

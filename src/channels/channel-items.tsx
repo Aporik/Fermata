@@ -1,4 +1,4 @@
-import { createMemo, createSignal, Match, Show, Switch } from "solid-js";
+import { createMemo, createSignal, Match, Show, Switch, useContext } from "solid-js";
 import type { ChannelDetail, ChannelItemView, ItemId, Tab } from "../desktop/bindings";
 import type { Downloads } from "../downloads/downloads";
 import { isOpen } from "../live/describe";
@@ -17,7 +17,7 @@ import { BAR_COVERS, ListArea, ListBar } from "../ui/layout/list-bar";
 import { VideoGridSkeleton } from "../ui/layout/video-grid";
 import { VirtualGrid } from "../ui/layout/virtual-grid";
 import { SelectionActions } from "../videos/selection-actions";
-import { channelVideo } from "../videos/video-actions";
+import { channelVideo, Videos } from "../videos/video-actions";
 import styles from "./channel-items.module.css";
 import { ItemCard } from "./item-card";
 import { keepView, keptView, type ListView, type Sort } from "./list-view";
@@ -28,7 +28,12 @@ const sorts: { value: Sort; label: string }[] = [
   { value: "oldest", label: "오래된순" },
 ];
 
-const unfiltered = { members: undefined, collaboration: undefined, saved: undefined };
+const unfiltered = {
+  members: undefined,
+  collaboration: undefined,
+  saved: undefined,
+  hidden: undefined,
+};
 
 /** One tab of a channel's items. */
 export function ChannelItems(props: {
@@ -48,7 +53,11 @@ export function ChannelItems(props: {
   const [view, setView] = createSignal<ListView>(kept);
   const [chosen, setChosen] = createSignal<ReadonlySet<string>>();
 
-  const items = createMemo(() => props.channel.items.filter((item) => item.tab === props.tab));
+  const { hidden } = useContext(Videos);
+  const inTab = createMemo(() => props.channel.items.filter((item) => item.tab === props.tab));
+  const items = createMemo(() =>
+    view().hidden ? inTab() : inTab().filter((item) => !hidden.has(item.id)),
+  );
   const tagsOf = (item: ChannelItemView) => props.channel.tags[item.id] ?? [];
   /** The tags on the tab's items, built-in ones first. */
   const tags = createMemo(() => {
@@ -74,7 +83,8 @@ export function ChannelItems(props: {
     );
     return sort === "newest" ? found : found.toReversed();
   });
-  const filtered = () => view().saved !== undefined || !!view().members || !!view().collaboration;
+  const filtered = () =>
+    view().saved !== undefined || !!view().members || !!view().collaboration || !!view().hidden;
   const shape = () => (props.tab === "shorts" ? "short" : "card");
   const thumbnailUrl = (item: ChannelItemView) => props.source.thumbnailUrl(item);
   const context = () =>
@@ -135,6 +145,15 @@ export function ChannelItems(props: {
             : "파일을 가져오면 여기에 표시돼요."}
         </Empty>
       </Match>
+      <Match when={!items().length && inTab().length}>
+        <Empty
+          icon="hide"
+          title="모두 숨긴 영상이에요"
+          action={<Button onClick={() => change({ hidden: true })}>숨긴 영상 보기</Button>}
+        >
+          필터에서 다시 볼 수 있어요.
+        </Empty>
+      </Match>
       <Match when={!items().length}>
         <Empty icon="play" title={nothing[props.tab]}>
           이 채널이 올리면 여기에 나타나요.
@@ -147,7 +166,7 @@ export function ChannelItems(props: {
     <ListArea ref={(keep) => (keepBar = keep)}>
       {(bar) => (
         <>
-          <Show when={items().length}>
+          <Show when={inTab().length}>
             <ListBar
               ref={bar}
               chosen={chosen()}
@@ -203,6 +222,12 @@ export function ChannelItems(props: {
                     label="미다운로드"
                     checked={view().saved === false}
                     onChange={(checked) => change({ saved: checked ? false : undefined })}
+                  />
+                  <MenuSeparator />
+                  <MenuCheckbox
+                    label="숨긴 영상 보기"
+                    checked={!!view().hidden}
+                    onChange={(checked) => change({ hidden: checked || undefined })}
                   />
                 </MenuGroup>
               </Menu>

@@ -12,6 +12,8 @@ export interface ListView {
   collaboration?: true;
   /** Only items with this tag. */
   tag?: string;
+  /** Hidden items too. */
+  hidden?: true;
 }
 
 /** What a history entry keeps, with where the list was scrolled to. */
@@ -38,6 +40,7 @@ export function keptView(): KeptView {
     members: "members" in state && state.members === true ? true : undefined,
     collaboration: "collaboration" in state && state.collaboration === true ? true : undefined,
     tag: "tag" in state && typeof state.tag === "string" ? state.tag : undefined,
+    hidden: "hidden" in state && state.hidden === true ? true : undefined,
     place: "place" in state && isPlace(state.place) ? state.place : undefined,
   };
 }

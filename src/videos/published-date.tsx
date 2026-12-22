@@ -1,9 +1,10 @@
-import { createMemo, Show } from "solid-js";
+import { createMemo, Show, useContext } from "solid-js";
 import { formatPublished } from "../channels/date";
-import type { Published } from "../desktop/bindings";
+import type { ItemId, Published } from "../desktop/bindings";
 import { Icon } from "../ui/components/icon";
 import { Tooltip } from "../ui/components/tooltip";
 import styles from "./published-date.module.css";
+import { Videos } from "./video-actions";
 
 /**
  * The date lies above the link that covers its card or row, so a click on it goes to that link,
@@ -54,9 +55,22 @@ export function SavedMark(props: { saved: boolean }) {
 export function MembersMark(props: { members: boolean }) {
   return (
     <Show when={props.members}>
-      <span class={styles.members}>
+      <span class={styles.fact}>
         <Icon name="members" size={13} />
         회원 전용
+      </span>
+    </Show>
+  );
+}
+
+/** Says that the person hid the video, where a list still shows it. */
+export function HiddenMark(props: { item: ItemId }) {
+  const { hidden } = useContext(Videos);
+  return (
+    <Show when={hidden.has(props.item)}>
+      <span class={styles.fact}>
+        <Icon name="hide" size={13} />
+        숨김
       </span>
     </Show>
   );

@@ -15,6 +15,7 @@ pub fn announce(app: &AppHandle, archive: &Archive, found: &[ItemId]) {
     let catalog = archive.catalog();
     let rows: Vec<_> = found
         .iter()
+        .filter(|id| !catalog.is_hidden(**id))
         .filter_map(|id| {
             let entry = catalog.items.get(id)?;
             let channel = catalog.channels.get(&entry.owner)?;
