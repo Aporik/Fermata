@@ -202,11 +202,22 @@
     line-height: 1.45;
   }
 
-  > a {
+  > div {
     display: flex;
     align-items: center;
-    gap: 10px;
-    font-weight: 600;
+    gap: 8px;
+
+    > a {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      font-weight: 600;
+    }
+
+    > button {
+      flex: none;
+    }
   }
 
   > section {

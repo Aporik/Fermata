@@ -12,9 +12,20 @@
   gap: 8px;
 }
 
-.channel {
+.people {
   display: flex;
   flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+
+  > button {
+    flex: none;
+  }
+}
+
+.channel {
+  display: flex;
   align-items: center;
   gap: 10px;
   min-width: 0;
@@ -35,7 +46,7 @@
     flex-wrap: wrap;
   }
 
-  .channel {
+  .people {
     flex-basis: 100%;
   }
 }

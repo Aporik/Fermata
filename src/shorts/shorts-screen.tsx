@@ -15,6 +15,7 @@ import type { ChannelsSource } from "../channels/source";
 import type { ItemId, Playable } from "../desktop/bindings";
 import { SaveToCollection } from "../organize/new-collection";
 import { fail, useOrganizer } from "../organize/organizer";
+import { Collaborators } from "../player/collaborators";
 import { LinkedText } from "../player/linked-text";
 import { playbackOf } from "../player/playback";
 import type { PlayerControls } from "../player/player";
@@ -414,14 +415,17 @@ export function ShortsScreen(props: { item: ItemId; channels: ChannelsSource }) 
               {(playable) => (
                 <div class={styles.facts}>
                   <h1>{playable().title}</h1>
-                  <Show when={playable().channel}>
-                    {(channel) => (
-                      <a href={channelHref(channel().id, "videos")} draggable="false">
-                        <ChannelAvatar channel={channel().id} name={channel().name} size="md" />
-                        <span>{channel().name}</span>
-                      </a>
-                    )}
-                  </Show>
+                  <div>
+                    <Show when={playable().channel}>
+                      {(channel) => (
+                        <a href={channelHref(channel().id, "videos")} draggable="false">
+                          <ChannelAvatar channel={channel().id} name={channel().name} size="md" />
+                          <span>{channel().name}</span>
+                        </a>
+                      )}
+                    </Show>
+                    <Collaborators source={source} item={current()} version={playable().version} />
+                  </div>
                   <section>
                     <Show when={playable().published}>
                       {(published) => <PublishedDate published={published()} />}

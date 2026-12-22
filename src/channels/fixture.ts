@@ -304,6 +304,8 @@ function fixture(mode: "inline" | "scanning" | "empty" | "long") {
       setlists: setlistFixture(),
       transcripts,
       summary: (item) => transcripts.summary(item),
+      collaborators: async (item) =>
+        item === "0" || item === "5" ? ["유키 노아", "Sora Ch. 하늘색 작업실"] : [],
       earlierDetails: async (item) => (item === "0" || item === "5" ? earlier : []),
       open: async () => {},
       openLink: async () => {},

@@ -31,6 +31,8 @@ export interface PlayerSource {
   setlists: SetlistSource;
   transcripts: TranscriptSource;
   summary(item: ItemId): Promise<SummaryView>;
+  /** The names of the other channels of a collaboration, as its saved `info.json` lists them. */
+  collaborators(item: ItemId): Promise<string[]>;
   /** What the item was called and described as before, newest first. */
   earlierDetails(item: ItemId): Promise<EarlierDetails[]>;
   /** Opens the item's representative version in the default player. */

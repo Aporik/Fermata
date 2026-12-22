@@ -1,8 +1,9 @@
 //! Finding items across every channel, and showing their folders.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use fermata_core::archive::{ItemId, PlaylistId, SourceId};
+use fermata_core::archive::{Channel, Item, ItemId, PlaylistId, SourceId};
 use fermata_core::index::{self, Workspace};
 use fermata_core::library::{
     self, EarlierDetails, LibraryItem, LibraryPlaylist, LibraryQuery, LibraryResults,
@@ -10,7 +11,7 @@ use fermata_core::library::{
 };
 use tauri::State;
 
-use crate::media::{Opened, blocking, lock};
+use crate::media::{Library, Opened, blocking, lock};
 use crate::music::setlists::{SongDb, refreshed};
 
 /// Searches the Workspace.
@@ -63,6 +64,20 @@ pub async fn library_items(
     read(opened, move |workspace| library::items(workspace, &items)).await
 }
 
+/// The names of the channels of a collaboration besides the item's own, from the item's saved `info.json`.
+#[tauri::command]
+#[specta::specta]
+pub async fn item_collaborators(
+    item: ItemId,
+    opened: State<'_, Opened>,
+) -> Result<Vec<String>, String> {
+    blocking(opened, move |library| {
+        let (folder, record, owner) = item_record(&library, item)?;
+        library::collaborators(&folder, &record, &owner).map_err(|error| error.to_string())
+    })
+    .await
+}
+
 /// The titles and descriptions an item had before, newest first.
 #[tauri::command]
 #[specta::specta]
@@ -71,13 +86,7 @@ pub async fn earlier_item_details(
     opened: State<'_, Opened>,
 ) -> Result<Vec<EarlierDetails>, String> {
     blocking(opened, move |library| {
-        let (folder, record) = {
-            let archive = lock(&library.archive);
-            let folder = archive.item_folder(item).map_err(|e| e.to_string())?;
-            let entry =
-                (archive.catalog().items.get(&item)).ok_or("the item is not in the Archive")?;
-            (folder, entry.record.clone())
-        };
+        let (folder, record, _) = item_record(&library, item)?;
         library::earlier_details(&folder, &record.title, record.description.as_deref())
             .map_err(|error| error.to_string())
     })
@@ -108,6 +117,15 @@ pub async fn youtube_item(
         Ok(found.pop())
     })
     .await
+}
+
+/// Copies the item's folder, its record and its channel, so that their files are read without the lock.
+fn item_record(library: &Library, item: ItemId) -> Result<(PathBuf, Item, Channel), String> {
+    let archive = lock(&library.archive);
+    let folder = archive.item_folder(item).map_err(|e| e.to_string())?;
+    let entry = (archive.catalog().items.get(&item)).ok_or("the item is not in the Archive")?;
+    let owner = (archive.catalog().channels.get(&entry.owner)).ok_or("the item has no channel")?;
+    Ok((folder, entry.record.clone(), owner.record.clone()))
 }
 
 /// Every tag of the person's own on an item, once ignoring case, width, and kana script, sorted

@@ -1,0 +1,8 @@
+.names {
+  display: grid;
+  gap: 8px;
+  padding: 4px 10px 8px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
