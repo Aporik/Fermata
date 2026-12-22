@@ -7,6 +7,7 @@ import {
 } from "@ui-sdk/solid/tooltip";
 import { omit, Show, type ComponentProps } from "solid-js";
 import { Kbd } from "./kbd";
+import { yieldToPopup } from "./popups";
 import styles from "./tooltip.module.css";
 
 type TooltipProps = ComponentProps<typeof TooltipTrigger> & {
@@ -22,7 +23,7 @@ const DELAY_MS = 350;
 export function Tooltip(props: TooltipProps) {
   const trigger = omit(props, "label", "keys", "side", "disabled");
   return (
-    <TooltipRoot delay={DELAY_MS} disabled={props.disabled}>
+    <TooltipRoot delay={DELAY_MS} disabled={props.disabled} onOpenChange={yieldToPopup}>
       <TooltipTrigger {...trigger} />
       <TooltipContent class={styles.tooltip} side={props.side ?? "top"} sideOffset={6}>
         <span class={styles.body}>
@@ -42,7 +43,12 @@ export type SharedTooltip = ReturnType<typeof createSharedTooltip>;
 /** Stands once beside the list. */
 export function SharedTooltipContent(props: { tooltip: SharedTooltip }) {
   return (
-    <TooltipRoot controller={props.tooltip} type="description" delay={DELAY_MS}>
+    <TooltipRoot
+      controller={props.tooltip}
+      type="description"
+      delay={DELAY_MS}
+      onOpenChange={yieldToPopup}
+    >
       <TooltipContent<string> class={styles.tooltip} sideOffset={6}>
         {(state) => <span class={styles.body}>{state.payload}</span>}
       </TooltipContent>
