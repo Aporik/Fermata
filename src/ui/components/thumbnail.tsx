@@ -43,7 +43,7 @@ export function Thumbnail(props: {
             data-tone={status().tone}
             data-solid={props.status === "live" ? "" : undefined}
           >
-            <Icon name={status().icon} size={13} />
+            <Icon name={status().icon} size={13} breathes={props.status === "recording"} />
             {status().label}
           </span>
         )}

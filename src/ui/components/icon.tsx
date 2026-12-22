@@ -89,6 +89,7 @@ import copy from "remixicon/icons/Document/file-copy-line.svg?raw";
 import write from "remixicon/icons/Design/quill-pen-line.svg?raw";
 import star from "remixicon/icons/System/star-line.svg?raw";
 import styles from "./icon.module.css";
+import skeleton from "./skeleton.module.css";
 
 export const icons = {
   add,
@@ -185,10 +186,15 @@ export const icons = {
 
 export type IconName = keyof typeof icons;
 
-export function Icon(props: { name: IconName; size?: number }) {
+export function Icon(props: {
+  name: IconName;
+  size?: number;
+  /** Marks something that goes on right now, such as a recording. */
+  breathes?: boolean;
+}) {
   return (
     <span
-      class={styles.icon}
+      class={[styles.icon, { [skeleton.breathe]: props.breathes }]}
       data-icon={props.name}
       style={{ width: `${props.size ?? 16}px` }}
       innerHTML={icons[props.name]}
