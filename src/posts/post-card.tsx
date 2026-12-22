@@ -10,6 +10,7 @@ import { Button, IconButton } from "../ui/components/button";
 import { Icon } from "../ui/components/icon";
 import { Menu, MenuGroup, MenuItem, MenuRadio } from "../ui/components/menu";
 import { Tooltip } from "../ui/components/tooltip";
+import { formatVotes } from "../ui/format";
 import type { PostsSource } from "./source";
 import styles from "./post-card.module.css";
 
@@ -262,7 +263,9 @@ function Attachment(props: { attachment: AttachmentDto; files: Files }) {
                 )}
               </For>
             </ul>
-            <Show when={poll().total}>{(total) => <p class={styles.total}>{total()}</p>}</Show>
+            <Show when={poll().total}>
+              {(total) => <p class={styles.total}>{formatVotes(total())}</p>}
+            </Show>
           </div>
         )}
       </Match>

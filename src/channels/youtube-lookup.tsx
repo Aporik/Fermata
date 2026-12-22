@@ -6,6 +6,7 @@ import { Avatar } from "../ui/components/avatar";
 import { Button } from "../ui/components/button";
 import { ErrorText } from "../ui/components/error-text";
 import { Field } from "../ui/components/field";
+import { formatCount } from "../ui/format";
 import type { ChannelsSource } from "./source";
 import styles from "./youtube-lookup.module.css";
 
@@ -133,7 +134,7 @@ function Found(props: {
   const facts = () =>
     [
       props.channel.handle,
-      props.channel.subscribers !== null && `구독자 ${people(props.channel.subscribers)}명`,
+      props.channel.subscribers !== null && `구독자 ${formatCount(props.channel.subscribers)}명`,
     ]
       .filter(Boolean)
       .join(" · ");
@@ -172,6 +173,3 @@ function Found(props: {
     </div>
   );
 }
-
-const compact = new Intl.NumberFormat("ko-KR", { notation: "compact", maximumFractionDigits: 1 });
-const people = (count: number) => compact.format(count);

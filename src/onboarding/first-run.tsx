@@ -326,7 +326,7 @@ export function FirstRun(props: {
                     {(detail) => (
                       <div class={styles.banner}>
                         <Alert tone="danger" title="staging 폴더를 읽지 못했어요">
-                          {detail()}
+                          <ErrorText error={detail()} />
                         </Alert>
                       </div>
                     )}

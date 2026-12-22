@@ -1,5 +1,4 @@
 import type { JSX } from "@solidjs/web";
-import { toast } from "@ui-sdk/solid/toast";
 import {
   createEffect,
   createMemo,
@@ -44,6 +43,7 @@ import { RecordsScreen } from "../organize/records-screen";
 import type { OrganizeSource } from "../organize/source";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
+import { toastError } from "../ui/components/error-text";
 import { Page, Panel } from "../ui/layout/panel";
 import { NavItem, NavNotice, NavSection, Shell } from "../ui/layout/shell";
 import { Videos, type VideoActions } from "../videos/video-actions";
@@ -171,9 +171,7 @@ export function ChannelsApp(props: {
     const page = route();
     return page.kind === "home" ? page : undefined;
   });
-  const fail = (error: unknown) => {
-    toast.error("요청을 처리하지 못했어요.", { description: String(error) });
-  };
+  const fail = (error: unknown) => toastError("요청을 처리하지 못했어요.", error);
   const downloads = createDownloads({
     source: () => props.downloads,
     onSaved: (item) => {

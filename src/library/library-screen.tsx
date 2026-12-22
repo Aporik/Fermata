@@ -30,7 +30,7 @@ import { PageTitle } from "../ui/components/heading";
 import { Icon, type IconName } from "../ui/components/icon";
 import { LineTabs } from "../ui/components/line-tabs";
 import { MenuItem } from "../ui/components/menu";
-import { formatClock } from "../ui/format";
+import { formatClock, formatVotes } from "../ui/format";
 import { ListArea } from "../ui/layout/list-bar";
 import { Page, Panel } from "../ui/layout/panel";
 import { ResultRow, ResultRowsSkeleton } from "../ui/layout/result-row";
@@ -619,7 +619,7 @@ function PostRow(props: { post: LibraryPost; query: string }) {
                 </For>
               </ul>
               <Show when={poll().total}>
-                {(total) => <p class={styles.pollTotal}>{total()}</p>}
+                {(total) => <p class={styles.pollTotal}>{formatVotes(total())}</p>}
               </Show>
             </>
           )}
