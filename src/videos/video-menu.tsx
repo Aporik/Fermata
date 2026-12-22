@@ -14,7 +14,8 @@ import { Videos, type Video } from "./video-actions";
 
 /**
  * The menu of a video, the same wherever it is listed: getting it, its data, opening it elsewhere,
- * then the lists it is in, where the `children` take it out of the one that shows it.
+ * then the lists it is in, where the `children` take it out of the one that shows it, and deleting
+ * its files.
  */
 export function VideoMenuItems(props: {
   video: Video;
@@ -88,6 +89,11 @@ export function VideoMenuItems(props: {
         {hidden() ? "다시 보이기" : "숨기기"}
       </MenuItem>
       {props.children}
+      <Show when={saved()}>
+        <MenuItem icon="trash" danger onSelect={() => void videos.deletion.ask([props.video])}>
+          삭제
+        </MenuItem>
+      </Show>
     </>
   );
 }

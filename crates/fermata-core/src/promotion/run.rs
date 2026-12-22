@@ -266,6 +266,30 @@ pub fn settle_now(workspace: &mut Workspace, item: ItemId, now: Timestamp) -> Re
     )?))
 }
 
+/// Settles `item`, whose media the person deletes, without its job, which must not run. Nothing more
+/// is saved for it, and a save by hand is a save of its own again.
+pub(crate) fn settle_deleted(
+    workspace: &mut Workspace,
+    item: ItemId,
+    now: Timestamp,
+) -> index::Result<()> {
+    if let Some(mut progress) = workspace.promotion(item)?
+        && progress.settled.is_none()
+    {
+        progress.settled = Some(Settled {
+            reason: SettleReason::Requested,
+            at: now,
+        });
+        progress.settle = None;
+        progress.save = None;
+        progress.probe = None;
+        progress.asked = None;
+        workspace.put_promotion(&progress)?;
+    }
+    queue::cancel(workspace, item, Purpose::Promote)?;
+    Ok(())
+}
+
 /// Queues each unsettled promotion with work left whose job is done, as when work arrived just as
 /// its job finished. An ended job stays ended, and a cancelled one too unless settling now asked
 /// for it, except a job that ended because ffmpeg was missing, whether or not its promotion began.

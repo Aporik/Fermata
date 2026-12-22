@@ -20,7 +20,7 @@ The look and the layouts come from OshiArchive. [Tokens](../src/ui/tokens.css) a
 
 - Use a popover for a short task that starts from one button and loses nothing when the user clicks away. Saving to a playlist is one.
 - Use a dialog to confirm a deletion, for longer input with save and cancel, and for anything without a button to attach to, such as a step started from a menu.
-- Ask first only when something is lost for good. Hiding a video or taking it out of a playlist happens right away, and the toast offers to undo it.
+- Ask first only when something is lost for good. Hiding a video or taking it out of a playlist happens right away, and the toast offers to undo it. Deleting a saved video asks too, since its files go for good after 7 days, and its toast still offers to undo it.
 - A popover with more than one step swaps its page in place, with a back button. It never opens a second popover beside itself.
 
 ## Order

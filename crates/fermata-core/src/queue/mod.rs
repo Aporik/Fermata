@@ -615,6 +615,22 @@ pub fn cancel(workspace: &mut Workspace, item: ItemId, purpose: Purpose) -> Resu
     Ok(Some(job))
 }
 
+/// Leaves `item`, which has no open media save, with a finished or cancelled one, so that only the
+/// person starts another. One that failed would try again after a yt-dlp update.
+pub(crate) fn decline(workspace: &mut Workspace, item: ItemId, now: Timestamp) -> Result<()> {
+    let job = workspace.job(item, Purpose::Media)?;
+    if job.as_ref().is_some_and(|job| job.state != State::Ended) {
+        return Ok(());
+    }
+    let mut job =
+        job.unwrap_or_else(|| fresh(item, Purpose::Media, Quality::Best, Origin::User, now));
+    // What a rule queued is forgotten when its channel is registered again.
+    job.origin = Origin::User;
+    job.state = State::Cancelled;
+    job.at = None;
+    workspace.put_job(&mut job)
+}
+
 /// Cancels the open save of `item` for `purpose`, as [`cancel`] does. When the item has no media
 /// save, as after [`record_instead`] turned it into a recording, its open recording job comes back
 /// unchanged instead, for the recorder to end.

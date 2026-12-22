@@ -31,6 +31,7 @@ const videos = {
   downloads: { status: nothing, promotion: nothing, chat: nothing },
   live: { recording: nothing, timeline: nothing },
   hidden: { has: nothing, any: nothing, revision: nothing },
+  deletion: { ask: nothing, changed: nothing },
   open: leave,
   reveal: leave,
   browse: leave,

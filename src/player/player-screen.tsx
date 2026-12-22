@@ -41,7 +41,7 @@ import { formatClock } from "../ui/format";
 import { Panel } from "../ui/layout/panel";
 import { SidePanel, SidePanelTab } from "../ui/layout/side-panel";
 import { HiddenMark, PublishedDate } from "../videos/published-date";
-import { playableVideo } from "../videos/video-actions";
+import { playableVideo, Videos } from "../videos/video-actions";
 import { CopyLinkButton, VideoMenuItems } from "../videos/video-menu";
 import { shares } from "./activity";
 import { createItemChat, ItemChatTab } from "./chat/item-chat";
@@ -153,6 +153,37 @@ export function PlayerScreen(props: {
   createEffect(saving, (now, before) => {
     if (before === undefined || now !== undefined) return;
     void props.source.playable(props.item).then(setResaved, () => undefined);
+  });
+  const { deletion } = useContext(Videos);
+  // A deletion of what plays goes on online, and its undo comes back to the file.
+  /** The file is gone and nothing plays online in its place. */
+  let gone = false;
+  createEffect(deletion.changed, (changed) => {
+    if (!changed?.has(props.item)) return;
+    let current = true;
+    props.source.playable(props.item).then(
+      (found) => {
+        if (!current) return;
+        setResaved(found);
+        const saved = found.version !== null;
+        if (saved === (untrack(playable).version !== null) && !gone) return;
+        gone = false;
+        const at = saved ? barSeconds(found, untrack(position)) : untrack(position);
+        range.retryAt(at);
+        setBack({ at, paused: !untrack(playing) });
+        setProblem(undefined);
+        setAlone(undefined);
+        setPlayable(found);
+      },
+      (error: unknown) => {
+        if (!current) return;
+        gone = true;
+        fail(error);
+      },
+    );
+    return () => {
+      current = false;
+    };
   });
   /** The same as `local() !== null`, for reads outside any tracking scope. */
   let playingLocal = false;
