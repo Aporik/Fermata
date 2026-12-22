@@ -16,6 +16,7 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -43,13 +44,15 @@ const VIDEOS = [
   { id: "verifytalk1", title: "검증 잡담 방송", hz: 660, line: "오늘은 버섯 이야기예요" },
 ];
 
+const NAME = /^[a-z0-9][a-z0-9-]{0,30}$/;
+
 function fail(message) {
   console.error(message);
   process.exit(1);
 }
 
 function folders() {
-  if (!/^[a-z0-9][a-z0-9-]{0,30}$/.test(run ?? "")) {
+  if (!NAME.test(run ?? "")) {
     fail("Name the run with lowercase letters, digits and hyphens, such as import-1.");
   }
   const home = join(devCache(), "verify", run);
@@ -59,19 +62,32 @@ function folders() {
     archive: join(home, "archive"),
     data: join(home, "data"),
     media: join(home, "media"),
+    tools: join(home, "tools"),
     webview: join(home, "webview"),
     proof: join(home, "proof"),
   };
 }
 
-const readState = (paths) =>
-  existsSync(paths.state) ? JSON.parse(readFileSync(paths.state, "utf8")) : undefined;
+/** What `launch` recorded. Every checkout shares the runs' folder, so another's run is refused. */
+function readState(paths) {
+  if (!existsSync(paths.state)) fail(`No run is named ${run}.`);
+  const state = JSON.parse(readFileSync(paths.state, "utf8"));
+  if (state.root !== root) fail(`${run} belongs to the checkout ${state.root}.`);
+  return state;
+}
 
 /** The path and start time of process `pid`, which together prove that this run started it. */
 function processOf(pid) {
-  const script = `$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($p) { "$($p.Path)|$($p.StartTime.ToFileTimeUtc())" }`;
+  const script = `$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($p) { "$($p.Path)|$($p.StartTime.ToFileTimeUtc())" }; exit 0`;
   const out = execFileSync("powershell", ["-NoProfile", "-Command", script], { encoding: "utf8" });
-  return out.trim() || undefined;
+  return out.trim();
+}
+
+/** Whether the app that this run started still runs. Windows reuses process IDs. */
+function running({ pid, process }) {
+  if (!pid) return false;
+  // An interrupted launch records no start time, so only the path tells.
+  return process ? processOf(pid) === process : processOf(pid).startsWith(`${exe}|`);
 }
 
 /** The newest change to what the app is built from, committed or not. */
@@ -151,22 +167,29 @@ function writeMedia(folder) {
 const cli = join(root, ".agents", "node_modules", "@playwright", "cli", "playwright-cli.js");
 
 /** Runs playwright-cli on the session named after the run. */
-function ui(...args) {
+function playwright(...args) {
   const { status, stdout } = spawnSync(process.execPath, [cli, `--session=${run}`, ...args], {
     cwd: root,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "inherit"],
+    timeout: 60_000,
   });
-  process.stdout.write(stdout);
-  // playwright-cli prints a failed action and still exits 0.
-  if (status || stdout.includes("### Error")) process.exitCode = 1;
+  // playwright-cli prints a failed action and still exits 0. A page that hangs has no status.
+  return { ok: status === 0 && !stdout.includes("### Error"), hung: status === null, stdout };
 }
 
-const snapshot = () =>
-  execFileSync(process.execPath, [cli, `--session=${run}`, "snapshot"], {
-    cwd: root,
-    encoding: "utf8",
-  });
+function ui(...args) {
+  const { ok, hung, stdout } = playwright(...args);
+  process.stdout.write(stdout);
+  if (hung) console.error("FAIL: no answer in 60 seconds");
+  if (!ok) process.exitCode = 1;
+}
+
+function snapshot() {
+  const { ok, stdout } = playwright("snapshot");
+  if (!ok) fail(`FAIL: the page gives no snapshot\n${stdout}`);
+  return stdout;
+}
 
 /** Waits until the snapshot has `text`, or no longer has it. Prints the lines that have it. */
 async function wait(text, wanted) {
@@ -205,6 +228,18 @@ async function freePort() {
   return port;
 }
 
+/**
+ * The bundled tools without yt-dlp. The app starts it with a cleared environment, so it would not
+ * see the proxy that keeps the rest of the app off the network.
+ */
+function offlineTools(folder) {
+  mkdirSync(folder);
+  for (const name of readdirSync(toolsFolder())) {
+    if (name !== "yt-dlp.exe") linkSync(join(toolsFolder(), name), join(folder, name));
+  }
+  return folder;
+}
+
 /** The app's page on `port`, once its WebView answers. */
 async function appPage(port) {
   try {
@@ -217,12 +252,18 @@ async function appPage(port) {
 
 async function launch() {
   const paths = folders();
-  if (existsSync(paths.home)) fail(`${paths.home} exists. Pick another name, or stop that run.`);
+  if (existsSync(paths.home)) {
+    fail(`${paths.home} exists and may be another agent's run. Pick another name.`);
+  }
   if (!existsSync(exe)) fail("Build first: app.mjs build");
-  writeMedia(paths.media);
-  mkdirSync(paths.proof);
   const port = await freePort();
   const online = rest.includes("--online");
+  const state = { root, port, online };
+  const save = () => writeFileSync(paths.state, JSON.stringify(state));
+  mkdirSync(paths.proof, { recursive: true });
+  // Recorded before anything can fail, so that `stop` can clean up after it.
+  save();
+  writeMedia(paths.media);
   // Nothing listens on the discard port, so every request outside this PC fails at once.
   const nowhere = "http://127.0.0.1:9";
   const log = openSync(join(paths.proof, "app.log"), "a");
@@ -234,15 +275,17 @@ async function launch() {
       ...process.env,
       FERMATA_ARCHIVE: paths.archive,
       FERMATA_WORKSPACE: join(paths.data, "workspaces"),
-      FERMATA_TOOLS: toolsFolder(),
+      FERMATA_TOOLS: online ? toolsFolder() : offlineTools(paths.tools),
       WEBVIEW2_USER_DATA_FOLDER: paths.webview,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}${online ? "" : ` --proxy-server=${nowhere}`}`,
       ...(online ? {} : { HTTP_PROXY: nowhere, HTTPS_PROXY: nowhere, ALL_PROXY: nowhere }),
     },
   });
   app.unref();
-  const state = { pid: app.pid, process: processOf(app.pid), port, online };
-  writeFileSync(paths.state, JSON.stringify(state));
+  state.pid = app.pid;
+  save();
+  state.process = processOf(app.pid);
+  save();
   for (let tries = 0; tries < 120 && !(await appPage(port)); tries++) await sleep(250);
   ui("attach", `--cdp=http://127.0.0.1:${port}`);
   await doctor();
@@ -251,13 +294,13 @@ async function launch() {
 async function doctor() {
   const paths = folders();
   const state = readState(paths);
-  if (!state) fail(`No run is named ${run}.`);
   const page = await appPage(state.port);
   const built = statSync(exe, { throwIfNoEntry: false })?.mtimeMs ?? 0;
   const source = newestSource();
   const checks = [
-    ["process", processOf(state.pid) === state.process, `pid ${state.pid}`],
+    ["process", running(state), `pid ${state.pid}`],
     ["window", !!page, page?.url ?? `nothing answers on port ${state.port}`],
+    ["page", !!page && playwright("snapshot").ok, `playwright-cli session ${run}`],
     ["archive", existsSync(join(paths.archive, "archive.json")), paths.archive],
     [
       "build",
@@ -284,7 +327,7 @@ function listFiles(text = "") {
 
 function prove() {
   const [name] = rest;
-  if (!name) fail("usage: app.mjs prove <run> <name>");
+  if (!NAME.test(name ?? "")) fail("Name the proof with lowercase letters, digits and hyphens.");
   const at = join(folders().proof, name);
   writeFileSync(`${at}.txt`, `${snapshot()}\n${listFiles()}\n`);
   ui("screenshot", `--filename=${at}.png`);
@@ -293,14 +336,13 @@ function prove() {
 async function stop() {
   const paths = folders();
   const state = readState(paths);
-  if (!state) fail(`No run is named ${run}.`);
-  ui("detach");
-  // Windows reuses process IDs, so stop only the process that this run started.
-  if (processOf(state.pid) === state.process) {
+  playwright("detach");
+  if (running(state)) {
     execFileSync("taskkill", ["/PID", String(state.pid), "/T", "/F"], { stdio: "ignore" });
   }
-  for (const name of readdirSync(paths.home)) {
-    if (name === "proof") continue;
+  // The record goes last, so that a failed cleanup can be repeated.
+  const scratch = readdirSync(paths.home).filter((name) => !["proof", "run.json"].includes(name));
+  for (const name of [...scratch, "run.json"]) {
     // The WebView's processes let go of their files a moment after the app ends.
     rmSync(join(paths.home, name), { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   }

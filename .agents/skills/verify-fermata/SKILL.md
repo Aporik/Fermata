@@ -29,22 +29,22 @@ function app { node .agents/skills/verify-fermata/scripts/app.mjs @args }; $RUN 
 
 The Archive starts empty. Follow [Import files](features/import-files.md) to fill it. Each run has its own port, Archive, Workspace, WebView profile and downloads under `<dev cache>/verify/<run>`, so runs can go side by side. `<dev cache>` is `fm` in `FERMATA_DEV_HOME` or `%LOCALAPPDATA%`.
 
-Without network the app downloads no models or yt-dlp updates and sends YouTube nothing. `app launch $RUN --online` allows it. It starts large model downloads, so use it only for a change that needs YouTube, and read public pages only. Signing in needs the person.
+Without network the app downloads no models and sends YouTube nothing. It has no yt-dlp then, so saving from YouTube fails. `app launch $RUN --online` allows it. It starts large model downloads, so use it only for a change that needs YouTube, and read public pages only. Signing in needs the person.
 
 ## Doctor
 
-`app doctor $RUN` changes nothing. It checks that the process is the one this run started, its window answers, its Archive is the disposable one, and the build is newer than every source file. Run it first whenever something looks off. On a `FAIL`, stop the run and launch again.
+`app doctor $RUN` changes nothing. It checks that the process is the one this run started, its window and page answer, its Archive is the disposable one, and the build is newer than every source file. Run it first whenever something looks off. On a `FAIL`, stop the run and launch again.
 
 ## Drive
 
 - `app ui $RUN <command>` runs any `playwright-cli` command on the window, such as `snapshot`, `click`, `fill` or `press`. The [playwright-cli skill](../playwright-cli/SKILL.md) lists them.
 - Target by role and Korean name: `app ui $RUN click "getByRole('button', { name: '채널 추가' })"`. Refs such as `e15` change between snapshots.
 - The sidebar's links are in `getByRole('navigation', { name: '주 메뉴' })`, and a screen is in `getByRole('main')`. Scope to one of them when a name appears in both.
-- `app see $RUN "<text>"` waits until the snapshot has the text, and `app gone $RUN "<text>"` until it does not. Both exit 1 after 15 seconds. Use them after every action instead of a sleep.
+- `app see $RUN "<text>"` waits until the snapshot has the text, and `app gone $RUN "<text>"` until it does not. Both exit 1 after 15 seconds, or after 60 if the page hangs. Use them after every action instead of a sleep.
 - `app pick $RUN [path...]` answers the next import file dialogs, which belong to Windows, with those paths or the sample media.
-- A failed action prints `### Error` and exits 1. Do not go on after one.
+- A failed action exits 1. Do not go on after one.
 
-Never choose `기본 플레이어로 열기`, `폴더 열기` or `YouTube에서 열기`. They open other programs on the person's desktop.
+Never choose `기본 플레이어로 열기`, `폴더 열기` or `YouTube에서 열기`. They open other programs on the person's desktop. Never take a screenshot with the player's `스크린샷` button or its key, which saves into the person's real Pictures folder and replaces their clipboard.
 
 Start from the [feature map](features/README.md). It has the exact steps and end state of each mapped feature.
 
@@ -60,4 +60,4 @@ Start from the [feature map](features/README.md). It has the exact steps and end
 
 ## Cleanup
 
-`app stop $RUN` stops only the process this run started and deletes its Archive, Workspace, profile and media. The `proof` folder stays. A run name can be used again once you delete that folder. Stop every run you launched, also after a failure.
+`app stop $RUN` stops only the process this run started and deletes its Archive, Workspace, profile and media. The `proof` folder stays. A run name can be used again once you delete that folder. Stop every run you launched, also after a failed launch, and never one you did not.
