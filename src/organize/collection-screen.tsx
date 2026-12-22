@@ -8,13 +8,14 @@ import { DragHandle } from "../ui/components/sortable-list";
 import { Empty } from "../ui/components/empty";
 import { Menu, MenuItem, MenuRadio } from "../ui/components/menu";
 import { ListBar } from "../ui/layout/list-bar";
-import { ListPage, ListPageSkeleton } from "../ui/layout/list-page";
+import { ListPage } from "../ui/layout/list-page";
 import { Page, Panel } from "../ui/layout/panel";
 import { createRowSelection, SelectableList } from "../ui/layout/row-selection";
 import { VideoRow, VideoRowsSkeleton } from "../ui/layout/video-row";
 import { collectionContext } from "../player/playlist/entries";
 import { PlayButtons } from "../player/playlist/play-buttons";
 import { follow } from "../player/playlist/playlist";
+import { PlaylistSkeleton } from "../playlists/list-skeleton";
 import { SelectionActions } from "../videos/selection-actions";
 import { libraryVideo, Videos } from "../videos/video-actions";
 import { ItemRow } from "./item-row";
@@ -43,10 +44,7 @@ export function CollectionScreen(props: {
       <Show
         when={collection()}
         fallback={
-          <Show
-            when={props.organizer.loaded()}
-            fallback={<ListPageSkeleton bar label="재생목록 불러오는 중" />}
-          >
+          <Show when={props.organizer.loaded()} fallback={<PlaylistSkeleton />}>
             <Page>
               <Empty
                 icon="playlist"

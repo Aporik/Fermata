@@ -1,4 +1,4 @@
-import { createMemo, createSignal, Errored, For, Loading, Show } from "solid-js";
+import { createMemo, createSignal, Errored, For, Loading, Repeat, Show } from "solid-js";
 import type {
   ChannelPlanDto,
   ConditionDto,
@@ -15,6 +15,8 @@ import { Field } from "../ui/components/field";
 import { Icon } from "../ui/components/icon";
 import { Segmented } from "../ui/components/segmented";
 import { Select } from "../ui/components/select";
+import { Bar } from "../ui/components/skeleton";
+import skeleton from "../ui/components/skeleton.module.css";
 import { StatusChip } from "../ui/components/status";
 import { Switch } from "../ui/components/switch";
 import {
@@ -267,7 +269,7 @@ export function ConditionEditor(props: {
             </p>
           )}
         >
-          <Loading fallback={<p class={styles.meta}>찾는 중</p>}>
+          <Loading fallback={<PreviewSkeleton />}>
             <Show when={preview()} fallback={<p class={styles.meta}>맞는 항목 없음</p>}>
               {(found) => <Preview found={found()} batch={batch()} onlyPosts={onlyPosts()} />}
             </Show>
@@ -282,6 +284,30 @@ export function ConditionEditor(props: {
           {batch() ? "지금 저장" : rule ? "저장" : "추가"}
         </Button>
       </div>
+    </div>
+  );
+}
+
+function PreviewSkeleton() {
+  return (
+    <div class={skeleton.place} role="status" aria-label="맞는 항목 찾는 중">
+      <div class={styles.count}>
+        <Bar width="96px" />
+      </div>
+      <ul class={styles.matches} aria-hidden="true">
+        <Repeat count={3}>
+          {() => (
+            <li>
+              <span class={styles.title}>
+                <Bar width="60%" />
+              </span>
+              <span class={styles.meta}>
+                <Bar width="56px" />
+              </span>
+            </li>
+          )}
+        </Repeat>
+      </ul>
     </div>
   );
 }

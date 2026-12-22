@@ -1,4 +1,4 @@
-import { createMemo, For, Show } from "solid-js";
+import { createMemo, For, Repeat, Show } from "solid-js";
 import type { ArtistRank, SongRank } from "../desktop/bindings";
 import { fold } from "../organize/fold";
 import { IconButton } from "../ui/components/button";
@@ -7,6 +7,8 @@ import { SearchField } from "../ui/components/field";
 import { Icon } from "../ui/components/icon";
 import { More } from "../ui/components/more";
 import { Segmented } from "../ui/components/segmented";
+import { Bar } from "../ui/components/skeleton";
+import skeleton from "../ui/components/skeleton.module.css";
 import { createKept } from "../ui/layout/kept-scroll";
 import { songHref } from "./href";
 import styles from "./ranks.module.css";
@@ -159,6 +161,32 @@ export function ArtistRanks(props: { artists: ArtistRank[] }) {
         </ol>
         <More shown={shown()} total={found().length} onMore={() => setShown(shown() + PAGE)} />
       </Show>
+    </div>
+  );
+}
+
+/** Holds the places of ranked songs while a first load runs. */
+export function RanksSkeleton() {
+  return (
+    <div class={[styles.list, skeleton.place]} aria-hidden="true">
+      <Repeat count={5}>
+        {() => (
+          <div class={styles.row}>
+            <span class={styles.place} />
+            <span class={styles.text}>
+              <span class={styles.title}>
+                <Bar width="40%" />
+              </span>
+              <span class={styles.meta}>
+                <Bar width="20%" />
+              </span>
+            </span>
+            <span class={styles.count}>
+              <Bar width="28px" />
+            </span>
+          </div>
+        )}
+      </Repeat>
     </div>
   );
 }

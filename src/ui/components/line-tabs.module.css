@@ -49,6 +49,7 @@
 }
 
 .count {
+  display: inline-block;
   margin-inline-start: 6px;
   font-weight: 400;
   font-variant-numeric: tabular-nums;

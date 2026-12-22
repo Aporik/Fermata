@@ -1,6 +1,7 @@
 import type { JSX } from "@solidjs/web";
 import { createSignal, flush, onSettled, Show, untrack } from "solid-js";
-import { Button, IconButton } from "../components/button";
+import { Button, ButtonPlace, IconButton } from "../components/button";
+import skeleton from "../components/skeleton.module.css";
 import styles from "./list-bar.module.css";
 
 /** What the bar covers of the view's top while it sticks, with the same space on both sides. */
@@ -20,6 +21,24 @@ export function ControlBar(props: {
       {props.children}
       <Show when={props.end}>
         <div class={styles.end}>{props.end}</div>
+      </Show>
+    </div>
+  );
+}
+
+/** Holds the place of a `ControlBar`, with a `ButtonPlace` per control. */
+export function ControlBarSkeleton(props: {
+  children: JSX.Element;
+  /** The list has a selection mode. */
+  selects?: boolean;
+}) {
+  return (
+    <div class={[styles.bar, skeleton.place]}>
+      {props.children}
+      <Show when={props.selects}>
+        <div class={styles.end}>
+          <ButtonPlace icon="select" size="lg" />
+        </div>
       </Show>
     </div>
   );

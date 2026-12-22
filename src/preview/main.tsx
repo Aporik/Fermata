@@ -22,6 +22,7 @@ import { ToastHost } from "../ui/components/toast";
 import { type FrameSource, WindowFrame } from "../ui/layout/window-frame";
 import { mount } from "../ui/mount";
 import { Gallery } from "./gallery";
+import { slow } from "./slow";
 
 let attempts = 0;
 
@@ -39,6 +40,7 @@ const channels: Record<string, ChannelSource> = {
 
 const search = new URLSearchParams(location.search);
 const variant = search.get("variant") ?? "channels";
+const delay = Number(search.get("delay"));
 const theme = search.get("theme");
 if (theme === "light" || theme === "dark") document.documentElement.style.colorScheme = theme;
 
@@ -64,14 +66,19 @@ mount(() => (
 
 function Preview() {
   if (variant === "components") return <Gallery />;
-  const fixture = channelFixtures[variant]?.();
+  const found = channelFixtures[variant]?.();
+  const fixture = found && slow(found, delay);
   // JSX reads a prop each time, so a fixture made inline would differ between reads.
-  const downloads = downloadsFixture(variant === "downloads");
-  const ytDlpSource = ytDlpFixture();
-  const account = accountFixture();
-  const live = liveFixture();
-  const organize = organizeFixture(
-    variant === "records-long" ? "long" : variant === "records-empty" ? "empty" : "some",
+  const downloads = slow(downloadsFixture(variant === "downloads"), delay);
+  const ytDlpSource = slow(ytDlpFixture(), delay);
+  const account = slow(accountFixture(), delay);
+  const live = slow(liveFixture(), delay);
+  const library = slow(libraryFixtures.library(), delay);
+  const organize = slow(
+    organizeFixture(
+      variant === "records-long" ? "long" : variant === "records-empty" ? "empty" : "some",
+    ),
+    delay,
   );
   // Such as `?variant=channels&captions=both&translation=memory#play/5`.
   const translation = translationFixture({
@@ -89,7 +96,7 @@ function Preview() {
         <ChannelsApp
           {...fixture}
           imports={importFixtures.import()}
-          library={libraryFixtures.library()}
+          library={library}
           downloads={downloads}
           ytDlpSource={ytDlpSource}
           live={live}
@@ -116,7 +123,7 @@ function Preview() {
           <ChannelsApp
             {...channels}
             imports={importFixtures.import()}
-            library={libraryFixtures.library()}
+            library={library}
             downloads={downloads}
             ytDlpSource={ytDlpSource}
             live={live}
@@ -131,14 +138,14 @@ function Preview() {
       </>
     );
   }
-  const library = libraryFixtures[variant]?.();
-  if (library || variant.startsWith("playlist")) {
+  const listed = libraryFixtures[variant]?.();
+  if (listed || variant.startsWith("playlist")) {
     const loading = variant.endsWith("-loading");
     const empty = variant.endsWith("-empty");
     const lists = organizeFixture(empty ? "empty" : "some");
     if (loading) lists.collections = () => new Promise(() => {});
     const source =
-      library ??
+      listed ??
       libraryFixtures[loading ? "library-loading" : empty ? "library-empty" : "library"]();
     const app = channelFixtures.channels();
     if (!location.hash)

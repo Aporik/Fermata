@@ -23,7 +23,7 @@ import { Icon } from "../ui/components/icon";
 import { Menu, MenuItem, MenuSeparator } from "../ui/components/menu";
 import { formatClock } from "../ui/format";
 import { ListBar } from "../ui/layout/list-bar";
-import { ListPage, ListPageSkeleton } from "../ui/layout/list-page";
+import { ListPage } from "../ui/layout/list-page";
 import { Page, Panel } from "../ui/layout/panel";
 import { createRowSelection, SelectableList, type RowSelection } from "../ui/layout/row-selection";
 import { VideoRow } from "../ui/layout/video-row";
@@ -31,6 +31,7 @@ import { HiddenMark, PublishedDate, SavedMark } from "../videos/published-date";
 import { SelectionActions } from "../videos/selection-actions";
 import { libraryVideo, Videos, videoStatus, watchedPart } from "../videos/video-actions";
 import { VideoMenuItems } from "../videos/video-menu";
+import { PlaylistSkeleton } from "./list-skeleton";
 import styles from "./playlists.module.css";
 
 function formatDay(iso: string) {
@@ -64,7 +65,7 @@ export function PlaylistScreen(props: { library: LibrarySource; id: PlaylistId }
           </Page>
         )}
       >
-        <Loading on={props.id} fallback={<ListPageSkeleton bar label="재생목록 불러오는 중" />}>
+        <Loading on={props.id} fallback={<PlaylistSkeleton published />}>
           <Show
             when={detail()}
             fallback={

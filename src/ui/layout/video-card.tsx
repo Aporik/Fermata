@@ -4,6 +4,7 @@ import { IconButton } from "../components/button";
 import { Icon } from "../components/icon";
 import { NameInput, type Rename } from "../components/name-input";
 import { ContextMenu, Menu } from "../components/menu";
+import { Bar } from "../components/skeleton";
 import { Thumbnail } from "../components/thumbnail";
 import styles from "./video-card.module.css";
 import { followsHere } from "./link";
@@ -134,5 +135,26 @@ export function VideoCard(
         </li>
       )}
     />
+  );
+}
+
+/** Holds the place of a `VideoCard` while a first load runs. */
+export function VideoCardPlace(props: Pick<ComponentProps<typeof VideoCard>, "shape" | "stack">) {
+  return (
+    <li class={styles.card} data-stack={props.stack ? "" : undefined}>
+      <div class={styles.thumbnail}>
+        <Thumbnail shape={props.shape} />
+      </div>
+      <div class={styles.text}>
+        <div class={styles.title}>
+          <Bar width="85%" />
+        </div>
+        <Show when={props.shape !== "short"}>
+          <div class={styles.meta}>
+            <Bar width="45%" />
+          </div>
+        </Show>
+      </div>
+    </li>
   );
 }

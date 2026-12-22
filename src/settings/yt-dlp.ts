@@ -9,6 +9,7 @@ export function createYtDlp(options: { source: () => YtDlpSource }) {
   const [status, setStatus] = createSignal<YtDlpStatus>();
   const [busy, setBusy] = createSignal(false);
   const [problem, setProblem] = createSignal<string>();
+  const [unread, setUnread] = createSignal(false);
   onSettled(() => {
     let disposed = false;
     // An event that arrives before the first answer is newer than it.
@@ -22,7 +23,10 @@ export function createYtDlp(options: { source: () => YtDlpSource }) {
       const first = await source.status();
       if (!disposed && !heard) setStatus(first);
     }
-    void follow().catch((error: unknown) => setProblem(String(error)));
+    void follow().catch((error: unknown) => {
+      setUnread(true);
+      setProblem(String(error));
+    });
     return () => {
       disposed = true;
     };
@@ -37,6 +41,8 @@ export function createYtDlp(options: { source: () => YtDlpSource }) {
   }
   return {
     status,
+    /** The first answer is still on its way. */
+    loading: () => !status() && !unread(),
     /** A command is running, or a check runs in the background. */
     busy: () => busy() || (status()?.checking ?? false),
     problem,

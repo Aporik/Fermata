@@ -6,6 +6,7 @@ import {
   Match,
   onSettled,
   refresh,
+  Repeat,
   Show,
   Switch,
   useContext,
@@ -15,10 +16,12 @@ import type { DownloadStatusDto, SingingJob, SummaryJob, TranscriptJob } from ".
 import type { Live } from "../live/live";
 import type { OrganizeSource } from "../organize/source";
 import { Alert } from "../ui/components/alert";
-import { Button } from "../ui/components/button";
+import { Button, ButtonPlace } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
 import { PageTitle, SectionHead } from "../ui/components/heading";
 import { Progress } from "../ui/components/progress";
+import { Bar } from "../ui/components/skeleton";
+import skeleton from "../ui/components/skeleton.module.css";
 import { StatusChip } from "../ui/components/status";
 import { formatClock } from "../ui/format";
 import { Page, Panel } from "../ui/layout/panel";
@@ -150,7 +153,7 @@ export function DownloadsScreen(props: {
       <Page>
         <PageTitle>다운로드</PageTitle>
         <Errored fallback={<Alert tone="danger" title="작업을 읽지 못했어요." />}>
-          <Loading fallback={<div class={styles.placeholder} />}>
+          <Loading fallback={<JobsSkeleton />}>
             <Show
               when={
                 hasSinging() ||
@@ -277,6 +280,30 @@ export function DownloadsScreen(props: {
         </Errored>
       </Page>
     </Panel>
+  );
+}
+
+/** Which kinds of work run is not known yet, so the section has no title. */
+function JobsSkeleton() {
+  return (
+    <div class={[styles.content, skeleton.place]} role="status" aria-label="작업 불러오는 중">
+      <SectionHead>
+        <Bar width="72px" />
+      </SectionHead>
+      <Repeat count={3}>
+        {() => (
+          <div class={styles.job} aria-hidden="true">
+            <div class={styles.info}>
+              <strong>
+                <Bar width="45%" />
+              </strong>
+              <Bar width="96px" />
+            </div>
+            <ButtonPlace size="sm">취소</ButtonPlace>
+          </div>
+        )}
+      </Repeat>
+    </div>
   );
 }
 

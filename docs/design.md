@@ -1,6 +1,6 @@
 # Design
 
-The look and the layouts come from OshiArchive. [Tokens](../src/ui/tokens.css) and [components](../src/ui/components/) hold the values. Run `mise run dev:ui` to see the app on fixtures, or add `?variant=components` for every component. This page keeps the rules that code cannot show.
+The look and the layouts come from OshiArchive. [Tokens](../src/ui/tokens.css) and [components](../src/ui/components/) hold the values. Run `mise run dev:ui` to see the app on fixtures, or add `?variant=components` for every component. `&delay=1500` holds every read back to show its skeleton. This page keeps the rules that code cannot show.
 
 ## Chrome and color
 
@@ -14,7 +14,7 @@ The look and the layouts come from OshiArchive. [Tokens](../src/ui/tokens.css) a
 - Show that an action is unavailable by disabling it, not by explaining it. Put what an icon does in its tooltip.
 - An error says in one Korean sentence what happened and what the person can do, never the raw text. Use `ErrorText` or `toastError`, which keep the raw text for copying, and add a row to `src/ui/error-text.ts` for a new cause.
 - An empty state has an icon, a title, and one sentence. Add a button only when there is one obvious next step that is not already underway.
-- While a first load runs, show skeletons in the places the items will take, never an empty state. A refresh shows progress on its own button only.
+- While a first load runs, show skeletons in the places the items will take, never an empty state. Whatever is known already, such as a title or its tabs, shows at once. `skeleton.place` keeps the room from the start and fades in after 120 ms, so a fast read never flashes. A refresh shows progress on its own button only.
 
 ## Popover or dialog
 
@@ -46,5 +46,6 @@ The look and the layouts come from OshiArchive. [Tokens](../src/ui/tokens.css) a
 ## Motion
 
 - Nothing a person does a hundred times a day animates, and neither does a keyboard shortcut. Everything else stays under 300 ms.
-- A surface leaves the way it came, and faster. Popups grow from their trigger. Dialogs grow from the center.
+- A surface leaves the way it came, and faster. Popups grow from their trigger. Dialogs grow from the center. The pages of a popover slide the way they lead.
+- A highlight that points at a changed row may fade for longer, in color only.
 - Reduced motion removes movement and fades.

@@ -4,13 +4,16 @@ import {
   createSignal,
   omit,
   onSettled,
+  Repeat,
   Show,
   useContext,
   type ComponentProps,
 } from "solid-js";
-import { Avatar } from "../components/avatar";
+import { Avatar, AvatarPlace } from "../components/avatar";
 import { BrandBadge } from "../components/brand";
 import { Icon, type IconName } from "../components/icon";
+import { Bar } from "../components/skeleton";
+import skeleton from "../components/skeleton.module.css";
 import { Tooltip } from "../components/tooltip";
 import { StatusChip } from "../components/status";
 import { useTitleBar, WindowButtons } from "./window-frame";
@@ -179,5 +182,26 @@ export function NavItem(
         </Show>
       )}
     />
+  );
+}
+
+/** Holds the places of `NavItem`s with an avatar while a first load runs. */
+export function NavSkeleton(props: { label: string }) {
+  const compact = useContext(Compact);
+  return (
+    <div class={[styles.places, skeleton.place]} role="status" aria-label={props.label}>
+      <Repeat count={3}>
+        {() => (
+          <div class={styles.item} aria-hidden="true">
+            <span class={styles.lead}>
+              <AvatarPlace size="sm" />
+            </span>
+            <Show when={!compact()}>
+              <Bar width="96px" />
+            </Show>
+          </div>
+        )}
+      </Repeat>
+    </div>
   );
 }

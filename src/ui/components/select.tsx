@@ -11,6 +11,7 @@ import { For } from "solid-js";
 import { Icon } from "./icon";
 import menu from "./menu.module.css";
 import { passToTrigger } from "./popups";
+import { Bar } from "./skeleton";
 import styles from "./select.module.css";
 
 export function Select<T extends string>(props: {
@@ -55,6 +56,18 @@ export function Select<T extends string>(props: {
           </div>
         </SelectContent>
       </SelectRoot>
+    </div>
+  );
+}
+
+/** Holds the place of a `Select` whose options are still being read. */
+export function SelectPlace(props: { label?: string }) {
+  return (
+    <div class={styles.field}>
+      {props.label}
+      <span class={styles.trigger}>
+        <Bar width="96px" />
+      </span>
     </div>
   );
 }

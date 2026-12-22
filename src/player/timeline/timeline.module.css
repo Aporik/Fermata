@@ -47,6 +47,14 @@
   align-items: center;
   gap: 2px;
   padding-right: 4px;
+
+  > [aria-expanded] > [data-icon] {
+    transition: rotate var(--dur-fast) var(--ease-out);
+  }
+
+  > [aria-expanded="true"] > [data-icon] {
+    rotate: 90deg;
+  }
 }
 
 .seek {
@@ -306,10 +314,10 @@
 }
 
 .skeleton {
+  composes: place from "../../ui/components/skeleton.module.css";
   display: grid;
   gap: 14px;
   padding: 12px 10px;
-  animation: breathe 1.6s ease-in-out infinite alternate;
 
   > span {
     width: 70%;
@@ -320,15 +328,5 @@
     &:nth-child(even) {
       width: 45%;
     }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    animation: none;
-  }
-}
-
-@keyframes breathe {
-  to {
-    opacity: 0.5;
   }
 }

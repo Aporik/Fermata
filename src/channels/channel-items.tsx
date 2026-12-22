@@ -10,10 +10,10 @@ import { channelContext } from "../player/playlist/entries";
 import { follow } from "../player/playlist/playlist";
 import { channelShorts } from "../shorts/channel-shorts";
 import { openFeed } from "../shorts/feed";
-import { Button, IconButton } from "../ui/components/button";
+import { Button, ButtonPlace, IconButton } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
 import { ChoiceMenu, Menu, MenuCheckbox, MenuGroup, MenuSeparator } from "../ui/components/menu";
-import { BAR_COVERS, ListArea, ListBar } from "../ui/layout/list-bar";
+import { BAR_COVERS, ControlBarSkeleton, ListArea, ListBar } from "../ui/layout/list-bar";
 import { VideoGridSkeleton } from "../ui/layout/video-grid";
 import { VirtualGrid } from "../ui/layout/virtual-grid";
 import { SelectionActions } from "../videos/selection-actions";
@@ -287,3 +287,26 @@ const nothing: Record<Tab, string> = {
   live: "라이브가 없어요",
   shorts: "Shorts가 없어요",
 };
+
+/** Holds the place of `ChannelItems` while the channel is read. */
+export function ChannelItemsSkeleton(props: { tab: Tab }) {
+  return (
+    <>
+      <ControlBarSkeleton selects>
+        <ButtonPlace icon="chevronDown" size="lg">
+          최신순
+        </ButtonPlace>
+        <ButtonPlace icon="filter" size="lg" />
+        <Show when={props.tab !== "shorts"}>
+          <ButtonPlace icon="tag" size="lg" />
+        </Show>
+      </ControlBarSkeleton>
+      <div class={styles.list}>
+        <VideoGridSkeleton
+          label="채널 불러오는 중"
+          shape={props.tab === "shorts" ? "short" : "card"}
+        />
+      </div>
+    </>
+  );
+}

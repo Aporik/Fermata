@@ -23,6 +23,7 @@ import { playHref } from "../player/playlist/playlist";
 import { Button, IconButton } from "../ui/components/button";
 import { ErrorText } from "../ui/components/error-text";
 import { Menu, MenuItem } from "../ui/components/menu";
+import skeleton from "../ui/components/skeleton.module.css";
 import { isNotch } from "../ui/smooth-wheel";
 import { createFullscreenToggle } from "../ui/layout/fullscreen";
 import { Panel } from "../ui/layout/panel";
@@ -285,6 +286,13 @@ export function ShortsScreen(props: { item: ItemId; channels: ChannelsSource }) 
                           )}
                         </Show>
                         <Show when={short().item === current()}>
+                          <Show when={!short().image && !playing() && !failed()}>
+                            <div
+                              class={[styles.picture, skeleton.place]}
+                              role="status"
+                              aria-label="Shorts 불러오는 중"
+                            />
+                          </Show>
                           <Show when={playing()} keyed>
                             {(found) => (
                               <>

@@ -1,8 +1,10 @@
 import type { JSX } from "@solidjs/web";
-import { For, Match, Show, Switch } from "solid-js";
+import { Match, Repeat, Show, Switch } from "solid-js";
 import { IconButton } from "../components/button";
 import { Icon } from "../components/icon";
 import { ContextMenu, Menu } from "../components/menu";
+import { Bar } from "../components/skeleton";
+import skeleton from "../components/skeleton.module.css";
 import type { Status } from "../components/status";
 import { Thumbnail } from "../components/thumbnail";
 import styles from "./video-row.module.css";
@@ -152,23 +154,31 @@ export function VideoRowsSkeleton(props: {
   label: string;
   /** How many rows come, where that is known. */
   count?: number;
+  /** The rows have nothing before their thumbnail. */
+  plain?: boolean;
 }) {
   return (
-    <div class={styles.skeletons} role="status" aria-label={props.label}>
-      <For each={Array.from({ length: Math.min(props.count ?? 6, MOST_PLACES) })}>
+    <div class={[styles.skeletons, skeleton.place]} role="status" aria-label={props.label}>
+      <Repeat count={Math.min(props.count ?? 6, MOST_PLACES)}>
         {() => (
-          <div class={[styles.row, styles.skeleton]}>
-            <span class={styles.lead} />
+          <div class={styles.row} aria-hidden="true">
+            <Show when={!props.plain}>
+              <span class={styles.lead} />
+            </Show>
             <div class={styles.thumbnail}>
               <Thumbnail shape="row" />
             </div>
             <div class={styles.text}>
-              <span />
-              <span />
+              <div class={styles.title}>
+                <Bar width="60%" />
+              </div>
+              <div class={styles.meta}>
+                <Bar width="30%" />
+              </div>
             </div>
           </div>
         )}
-      </For>
+      </Repeat>
     </div>
   );
 }

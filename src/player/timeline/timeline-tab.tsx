@@ -25,7 +25,7 @@ import type { Row } from "../transcripts/source";
 import { playingRow, type Transcript } from "../transcripts/transcripts";
 import { Evidence } from "./evidence";
 import { Generate, Overview } from "./overview";
-import { slideHighlight } from "./slide";
+import { rowTops, slideHighlight, slideRows } from "./slide";
 import { Sources } from "./sources";
 import type { Talk } from "./talk";
 import { TalkLine } from "./talk-line";
@@ -110,6 +110,7 @@ export function TimelineTab(props: {
   const [scroller, setScroller] = createSignal<HTMLElement>();
   /** The scroller, for handlers. Effects follow `scroller` to run once it mounts. */
   let list: HTMLElement | undefined;
+  let entryList: HTMLElement | undefined;
   let intentAt = 0;
   /** The search hit to keep in view until the person scrolls or follows playback. */
   let pending: string | undefined;
@@ -243,6 +244,20 @@ export function TimelineTab(props: {
     (now, before) => {
       if (list && now !== undefined && before !== undefined && now !== before)
         slideHighlight(list, before, now);
+    },
+  );
+
+  // Rows slide only for an edit of the songs made here. The compute runs before the new rows render,
+  // so it still finds the old places.
+  createEffect(
+    () => ({
+      edits: props.setlists.edits(),
+      entries: shown(),
+      tops: songEditing() && entryList ? rowTops(entryList) : undefined,
+    }),
+    ({ edits, entries, tops }, before) => {
+      if (!before || !tops || !entryList || edits === before.edits) return;
+      slideRows(entryList, { entries: before.entries, tops }, entries);
     },
   );
 
@@ -459,6 +474,7 @@ export function TimelineTab(props: {
                 }
               >
                 <ol
+                  ref={(element) => (entryList = element)}
                   class={styles.entries}
                   onFocusIn={(event) => setTyping(isField(event.target))}
                   onFocusOut={() => setTyping(false)}

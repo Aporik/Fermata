@@ -1,6 +1,8 @@
 import type { JSX } from "@solidjs/web";
-import { Show } from "solid-js";
+import { Show, type ComponentProps } from "solid-js";
 import { NameInput, type Rename } from "../components/name-input";
+import { Bar } from "../components/skeleton";
+import skeleton from "../components/skeleton.module.css";
 import { Thumbnail } from "../components/thumbnail";
 import styles from "./list-page.module.css";
 import { VideoRowsSkeleton } from "./video-row";
@@ -49,15 +51,32 @@ export function ListPage(props: {
 }
 
 /** Holds the places of a `ListPage` and its rows while a first load runs. */
-export function ListPageSkeleton(props: { label: string; bar?: boolean }) {
+export function ListPageSkeleton(
+  props: Pick<ComponentProps<typeof ListPage>, "kind" | "meta" | "actions"> & {
+    label: string;
+    bar?: boolean;
+  },
+) {
   return (
     <div class={styles.page}>
-      <div class={[styles.hero, styles.skeleton]} aria-hidden="true">
-        <Thumbnail shape="hero" />
-        <span />
-        <span />
-        <span />
-      </div>
+      <aside class={styles.hero}>
+        <div class={skeleton.place}>
+          <Thumbnail shape="hero" />
+        </div>
+        <a class={styles.kind} href={props.kind.href}>
+          {props.kind.label}
+        </a>
+        <div class={[styles.name, skeleton.place]}>
+          <Bar width="70%" />
+        </div>
+        <div class={[styles.count, skeleton.place]}>
+          <Bar width="88px" />
+        </div>
+        <Show when={props.meta}>
+          {(meta) => <div class={[styles.meta, skeleton.place]}>{meta()}</div>}
+        </Show>
+        <div class={styles.actions}>{props.actions}</div>
+      </aside>
       <div class={styles.list} data-bar={props.bar ? "" : undefined}>
         <VideoRowsSkeleton label={props.label} />
       </div>

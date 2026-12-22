@@ -12,11 +12,12 @@ import {
 import { toast } from "@ui-sdk/solid/toast";
 import type { ItemId, VersionId } from "../desktop/bindings";
 import { Alert } from "../ui/components/alert";
-import { Button } from "../ui/components/button";
+import { Button, ButtonPlace } from "../ui/components/button";
 import { Dialog } from "../ui/components/dialog";
 import { MenuItem } from "../ui/components/menu";
-import { Select } from "../ui/components/select";
-import { Switch } from "../ui/components/switch";
+import { Select, SelectPlace } from "../ui/components/select";
+import skeleton from "../ui/components/skeleton.module.css";
+import { Switch, SwitchPlace } from "../ui/components/switch";
 import { formatClock } from "../ui/format";
 import type { DownloadsSource } from "./source";
 import styles from "./singing.module.css";
@@ -87,7 +88,18 @@ export function SingingDialog(props: {
       description={props.request.title}
     >
       <Errored fallback={<Alert tone="danger" title="분석 결과를 읽지 못했어요." />}>
-        <Loading fallback={<div class={styles.placeholder} />}>
+        <Loading
+          fallback={
+            <div
+              class={[styles.content, skeleton.place]}
+              role="status"
+              aria-label="분석 대상 불러오는 중"
+            >
+              <SelectPlace label="분석 대상" />
+              <ButtonPlace icon="music">분석 시작</ButtonPlace>
+            </div>
+          }
+        >
           <div class={styles.content}>
             <Show when={chosen()}>
               {(input) => (
@@ -146,7 +158,7 @@ export function DetectionSwitch(props: { source: DownloadsSource }) {
   }
   return (
     <Errored fallback={<Alert tone="danger" title="분석 설정을 읽지 못했어요." />}>
-      <Loading fallback={<div class={styles.placeholder} />}>
+      <Loading fallback={<SwitchPlace label="노래 구간 자동 분석" />}>
         <Switch
           label="노래 구간 자동 분석"
           checked={enabled()}

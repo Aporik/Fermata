@@ -9,6 +9,7 @@ import type {
 } from "../../desktop/bindings";
 import { Button } from "../../ui/components/button";
 import { Icon } from "../../ui/components/icon";
+import skeleton from "../../ui/components/skeleton.module.css";
 import {
   createSharedTooltip,
   SharedTooltipContent,
@@ -117,7 +118,7 @@ export function ChatView(props: {
 
 export function ChatSkeleton() {
   return (
-    <div class={styles.skeletons} role="status" aria-label="채팅 불러오는 중">
+    <div class={[styles.skeletons, skeleton.place]} role="status" aria-label="채팅 불러오는 중">
       <Repeat count={8}>{() => <span />}</Repeat>
     </div>
   );

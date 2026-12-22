@@ -157,3 +157,9 @@
     background: var(--brand-paper);
   }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .card:is([data-selected], [data-held]) > .thumbnail {
+    scale: none;
+  }
+}

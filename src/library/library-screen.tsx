@@ -20,18 +20,21 @@ import type {
 import { lineEntries, listen } from "../listen/entries";
 import { libraryPlay, searchContext } from "../player/playlist/entries";
 import { follow, playHref } from "../player/playlist/playlist";
+import { PostsSkeleton } from "../posts/post-card";
 import { lineTime, watchHref } from "../songs/href";
 import { SongPageItems } from "../songs/menu-items";
 import { Alert } from "../ui/components/alert";
-import { Button } from "../ui/components/button";
+import { AvatarPlace } from "../ui/components/avatar";
+import { Button, ButtonPlace } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
 import { ErrorText } from "../ui/components/error-text";
 import { PageTitle } from "../ui/components/heading";
 import { Icon, type IconName } from "../ui/components/icon";
 import { LineTabs } from "../ui/components/line-tabs";
 import { MenuItem } from "../ui/components/menu";
+import { Bar } from "../ui/components/skeleton";
 import { formatClock, formatVotes } from "../ui/format";
-import { ListArea } from "../ui/layout/list-bar";
+import { ControlBarSkeleton, ListArea } from "../ui/layout/list-bar";
 import { Page, Panel } from "../ui/layout/panel";
 import { ResultRow, ResultRowsSkeleton } from "../ui/layout/result-row";
 import { HiddenMark, PublishedDate, SavedMark } from "../videos/published-date";
@@ -123,9 +126,7 @@ export function LibraryScreen(props: {
         >
           <Loading
             fallback={
-              <div class={styles.loading}>
-                <ResultRowsSkeleton label="항목 불러오는 중" />
-              </div>
+              <ResultsSkeleton tab={props.search.tab ?? "items"} onChange={props.onChange} />
             }
           >
             <SearchResults
@@ -145,6 +146,59 @@ export function LibraryScreen(props: {
         </Errored>
       </Page>
     </Panel>
+  );
+}
+
+function tabChange(value: unknown): Partial<Search> {
+  const tab = searchTabs.find((tab) => tab === value);
+  return tab ? { tab } : {};
+}
+
+function ResultsSkeleton(props: { tab: SearchTab; onChange: (change: Partial<Search>) => void }) {
+  return (
+    <Tabs value={props.tab} onValueChange={(value) => props.onChange(tabChange(value))}>
+      <div class={styles.tabs}>
+        <LineTabs
+          label="결과 종류"
+          tabs={searchTabs.map((value) => ({ value, label: tabLabels[value], count: null }))}
+        />
+      </div>
+      <Show when={props.tab !== "playlists"}>
+        <ControlBarSkeleton>
+          <ButtonPlace icon="chevronDown" size="lg">
+            관련도순
+          </ButtonPlace>
+          <Show when={props.tab === "items"}>
+            <ButtonPlace icon="filter" size="lg" />
+            <ButtonPlace icon="tag" size="lg" />
+          </Show>
+        </ControlBarSkeleton>
+      </Show>
+      <Show
+        when={props.tab === "posts"}
+        fallback={
+          <div class={styles.waiting}>
+            <ResultRowsSkeleton label="항목 불러오는 중">
+              {() => (
+                <>
+                  <div class={styles.channel}>
+                    <AvatarPlace size="sm" />
+                    <Bar width="88px" />
+                  </div>
+                  <div class={styles.meta}>
+                    <Bar width="120px" />
+                  </div>
+                </>
+              )}
+            </ResultRowsSkeleton>
+          </div>
+        }
+      >
+        <div class={styles.waitingPosts}>
+          <PostsSkeleton label="게시글 불러오는 중" />
+        </div>
+      </Show>
+    </Tabs>
   );
 }
 
@@ -208,13 +262,7 @@ function SearchResults(props: {
     if (before !== undefined) head?.closest("main")?.scrollTo(0, 0);
   });
   return (
-    <Tabs
-      value={tab()}
-      onValueChange={(next) => {
-        const found = searchTabs.find((value) => value === next);
-        if (found) props.onChange({ tab: found });
-      }}
-    >
+    <Tabs value={tab()} onValueChange={(value) => props.onChange(tabChange(value))}>
       <div class={styles.tabs} ref={(element) => (head = element)}>
         <LineTabs
           label="결과 종류"

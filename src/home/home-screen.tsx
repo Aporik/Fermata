@@ -30,6 +30,8 @@ import { ErrorText } from "../ui/components/error-text";
 import { Empty } from "../ui/components/empty";
 import { PageTitle, SectionHead } from "../ui/components/heading";
 import { Icon } from "../ui/components/icon";
+import { Bar } from "../ui/components/skeleton";
+import skeleton from "../ui/components/skeleton.module.css";
 import { statuses } from "../ui/components/status";
 import { formatClock } from "../ui/format";
 import { Page, Panel } from "../ui/layout/panel";
@@ -77,7 +79,7 @@ export function HomeScreen(
             <>
               <PageTitle>홈</PageTitle>
               <Notices account={props.account} downloads={props.downloads} ytDlp={props.ytDlp} />
-              <Shown>
+              <Shown fallback={<OverviewSkeleton />}>
                 <Overview {...props} />
               </Shown>
             </>
@@ -90,7 +92,7 @@ export function HomeScreen(
   );
 }
 
-function Shown(props: { children: JSX.Element }) {
+function Shown(props: { fallback: JSX.Element; children: JSX.Element }) {
   return (
     <Errored
       fallback={(error, retry) => (
@@ -105,16 +107,38 @@ function Shown(props: { children: JSX.Element }) {
         </div>
       )}
     >
-      <Loading
-        fallback={
-          <div class={styles.list}>
-            <VideoGridSkeleton label="홈 불러오는 중" />
-          </div>
-        }
-      >
-        {props.children}
-      </Loading>
+      <Loading fallback={props.fallback}>{props.children}</Loading>
     </Errored>
+  );
+}
+
+/** Any list can come first, so its title waits with it. */
+function OverviewSkeleton() {
+  return (
+    <section class={styles.section}>
+      <div class={skeleton.place}>
+        <SectionHead>
+          <Bar width="72px" />
+        </SectionHead>
+      </div>
+      <VideoGridSkeleton label="홈 불러오는 중" />
+    </section>
+  );
+}
+
+function ListSkeleton(props: { list: HomeList }) {
+  const grid = () => <VideoGridSkeleton label={`${homeLists[props.list]} 불러오는 중`} />;
+  return (
+    <div class={styles.list}>
+      <Show when={props.list === "saved"} fallback={grid()}>
+        <section class={styles.day}>
+          <h3 class={skeleton.place}>
+            <Bar width="48px" />
+          </h3>
+          {grid()}
+        </section>
+      </Show>
+    </div>
   );
 }
 
@@ -262,7 +286,7 @@ function ListPage(props: Shared & { list: HomeList }) {
   return (
     <>
       <PageTitle parent={{ label: "홈", href: "#home" }}>{homeLists[props.list]}</PageTitle>
-      <Shown>
+      <Shown fallback={<ListSkeleton list={props.list} />}>
         <div class={styles.list}>
           <Show
             when={rows().length}

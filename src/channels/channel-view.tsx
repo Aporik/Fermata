@@ -1,8 +1,15 @@
+import type { JSX } from "@solidjs/web";
 import { Tabs, TabsPanel } from "@ui-sdk/solid/tabs";
-import { createMemo, createSignal, For, Show, useContext } from "solid-js";
-import type { ChannelDetail, ChannelId, ConditionDto, Tab } from "../desktop/bindings";
+import { createMemo, createSignal, For, Match, Show, Switch, useContext } from "solid-js";
+import type {
+  ChannelDetail,
+  ChannelId,
+  ChannelSummary,
+  ConditionDto,
+  Tab,
+} from "../desktop/bindings";
 import { Alert } from "../ui/components/alert";
-import { Button, IconButton } from "../ui/components/button";
+import { Button, ButtonPlace, IconButton } from "../ui/components/button";
 import { ErrorText } from "../ui/components/error-text";
 import type { Downloads } from "../downloads/downloads";
 import { DownloadDialog } from "../downloads/download-dialog";
@@ -11,17 +18,19 @@ import type { LibrarySource } from "../library/source";
 import type { Live } from "../live/live";
 import { confirm } from "../ui/components/dialog";
 import { ChannelPlaylists } from "./channel-playlists";
+import { PostsSkeleton } from "../posts/post-card";
 import { PostsTab } from "../posts/posts-tab";
 import { LineTabs } from "../ui/components/line-tabs";
 import { Menu, MenuItem, MenuSeparator } from "../ui/components/menu";
 import { Popover } from "../ui/components/popover";
 import { StatusChip } from "../ui/components/status";
-import { ChannelHeader } from "../ui/layout/channel-header";
+import { ChannelHeader, ChannelHeaderSkeleton } from "../ui/layout/channel-header";
+import { VideoGridSkeleton } from "../ui/layout/video-grid";
 import { Videos } from "../videos/video-actions";
 import type { ChannelsSource, Scan } from "./source";
 import { ChannelAvatars } from "./channel-avatar";
-import { ChannelStatsTab } from "./channel-stats";
-import { ChannelItems } from "./channel-items";
+import { ChannelStatsTab, StatsSkeleton } from "./channel-stats";
+import { ChannelItems, ChannelItemsSkeleton } from "./channel-items";
 import { RenameDialog } from "./rename-dialog";
 import { LinkSourceDialog } from "./link-source-dialog";
 import { channelHref, channelTabs, type ChannelTab } from "./route";
@@ -195,16 +204,7 @@ export function ChannelView(props: {
           </Alert>
         )}
       </Show>
-      <Tabs
-        value={props.tab}
-        onValueChange={(value) => {
-          const tab = channelTabs.find((tab) => tab.value === value);
-          if (tab) location.hash = channelHref(props.channel.id, tab.value);
-        }}
-      >
-        <div class={styles.tabs}>
-          <LineTabs label="채널 내용" tabs={[...channelTabs]} />
-        </div>
+      <ChannelTabs id={props.channel.id} tab={props.tab}>
         <For each={itemTabs}>
           {(tab) => (
             <TabsPanel value={tab}>
@@ -253,7 +253,7 @@ export function ChannelView(props: {
             <ChannelStatsTab channel={props.channel.id} library={props.library} />
           </Show>
         </TabsPanel>
-      </Tabs>
+      </ChannelTabs>
       <Show when={dialog() === "rename"}>
         <RenameDialog
           source={props.source}
@@ -284,6 +284,77 @@ export function ChannelView(props: {
           }}
         />
       </Show>
+    </div>
+  );
+}
+
+function ChannelTabs(props: { id: ChannelId; tab: ChannelTab; children: JSX.Element }) {
+  return (
+    <Tabs
+      value={props.tab}
+      onValueChange={(value) => {
+        const tab = channelTabs.find((tab) => tab.value === value);
+        if (tab) location.hash = channelHref(props.id, tab.value);
+      }}
+    >
+      <div class={styles.tabs}>
+        <LineTabs label="채널 내용" tabs={[...channelTabs]} />
+      </div>
+      {props.children}
+    </Tabs>
+  );
+}
+
+/** Holds the place of a `ChannelView` while the channel is read. */
+export function ChannelSkeleton(props: {
+  id: ChannelId;
+  tab: ChannelTab;
+  /** What the list of channels says about it, once that is read. */
+  known?: ChannelSummary;
+}) {
+  const avatars = useContext(ChannelAvatars);
+  const linked = () => props.known?.sources.length !== 0;
+  const itemTab = () => itemTabs.find((tab) => tab === props.tab);
+  return (
+    <div class={styles.view}>
+      <ChannelHeaderSkeleton
+        name={props.known?.name}
+        image={avatars().get(props.id)}
+        actions={
+          <>
+            <Show when={linked()}>
+              <Show when={props.known?.subscribed === false}>
+                <ButtonPlace icon="add">채널 등록</ButtonPlace>
+              </Show>
+              <ButtonPlace icon="refresh">갱신</ButtonPlace>
+              <ButtonPlace icon="download">다운로드</ButtonPlace>
+            </Show>
+            <ButtonPlace icon="more" />
+          </>
+        }
+      />
+      <ChannelTabs id={props.id} tab={props.tab}>
+        <Show
+          when={itemTab()}
+          fallback={
+            <div class={styles.panel}>
+              <Switch>
+                <Match when={props.tab === "playlists"}>
+                  <VideoGridSkeleton label="채널 불러오는 중" stack />
+                </Match>
+                <Match when={props.tab === "posts"}>
+                  <PostsSkeleton label="채널 불러오는 중" />
+                </Match>
+                <Match when={props.tab === "statistics"}>
+                  <StatsSkeleton />
+                </Match>
+              </Switch>
+            </div>
+          }
+        >
+          {(tab) => <ChannelItemsSkeleton tab={tab()} />}
+        </Show>
+      </ChannelTabs>
     </div>
   );
 }

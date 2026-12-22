@@ -45,7 +45,7 @@ export function CollectionGrid(props: { organizer: Organizer; library: LibrarySo
       fallback={
         <Show
           when={props.organizer.loaded()}
-          fallback={<VideoGridSkeleton label="재생목록 불러오는 중" />}
+          fallback={<VideoGridSkeleton label="재생목록 불러오는 중" stack count={3} />}
         >
           <Empty icon="playlistAdd" title="재생목록이 없어요">
             영상 메뉴에서 저장해 만들 수 있어요.

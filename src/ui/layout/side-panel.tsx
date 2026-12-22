@@ -1,6 +1,7 @@
 import type { JSX } from "@solidjs/web";
 import { Tabs, TabsPanel } from "@ui-sdk/solid/tabs";
 import { GlassTabs } from "../components/segmented";
+import skeleton from "../components/skeleton.module.css";
 import styles from "./side-panel.module.css";
 
 /** A panel beside the player whose glass tabs float over the content that scrolls below them. */
@@ -27,6 +28,16 @@ export function SidePanel(props: {
         </div>
         {props.children}
       </Tabs>
+    </aside>
+  );
+}
+
+/** Holds the place of a `SidePanel` whose tabs depend on what loads. The page beside it says so. */
+export function SidePanelSkeleton(props: { children: JSX.Element }) {
+  return (
+    <aside class={styles.panel} aria-hidden="true">
+      <div class={[styles.bar, styles.tabsPlace, skeleton.place]} />
+      <div class={styles.scroll}>{props.children}</div>
     </aside>
   );
 }
