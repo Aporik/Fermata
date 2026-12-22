@@ -11,6 +11,8 @@ export function VideoGridSkeleton(props: {
   shape?: "card" | "short";
   /** The cards stand for lists of videos. */
   stack?: boolean;
+  /** Fewer where another section follows, which would jump up from below a full page. */
+  count?: number;
 }) {
   return (
     <div class={styles.container} role="status" aria-label={props.label}>
@@ -19,7 +21,7 @@ export function VideoGridSkeleton(props: {
         data-shape={props.shape ?? "card"}
         aria-hidden="true"
       >
-        <Repeat count={12}>
+        <Repeat count={props.count ?? 12}>
           {() => <VideoCardPlace shape={props.shape} stack={props.stack} />}
         </Repeat>
       </ul>

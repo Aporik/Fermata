@@ -40,8 +40,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .breathe,
-  .place {
+  .breathe {
     animation: none;
+  }
+
+  .place {
+    animation: appear 1ms 120ms backwards;
   }
 }
