@@ -357,7 +357,7 @@ impl PreparedStep {
                 (listing, None, absent)
             }
             // The feed fails often on its own, and the Videos tab lists recent uploads too. The
-            // members listing only adds to the tabs. The caller paces its requests by a limit.
+            // members listing only adds to the tabs. A limit still fails, so that callers back off.
             Err(error)
                 if matches!(self.state, State::Rss(_) | State::Members(_))
                     && !matches!(self.target.mode, ScanMode::Feed(_) | ScanMode::Members)
