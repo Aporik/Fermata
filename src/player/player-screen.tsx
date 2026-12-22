@@ -50,6 +50,7 @@ import { createOnlineChat, OnlineChatTab } from "./chat/online-chat";
 import { createChatPictures, PictureUrlsContext } from "./chat/pictures";
 import { exportTo } from "./clips/export";
 import { SongExportDialog, type Performance } from "./clips/song-export";
+import { Collaborators } from "./collaborators";
 import { EarlierDetailsDialog, EarlierDetailsItem } from "./earlier-details";
 import type { PictureSize } from "./engine";
 import { Glow, glows } from "./glow";
@@ -889,14 +890,21 @@ export function PlayerScreen(props: {
               </Show>
               <h1 class={styles.title}>{playable().title}</h1>
               <div class={styles.row}>
-                <Show when={playable().channel} fallback={<span class={styles.channel} />}>
-                  {(channel) => (
-                    <a class={styles.channel} href={`#channel/${channel().id}`}>
-                      <ChannelAvatar channel={channel().id} name={channel().name} size="md" />
-                      <span>{channel().name}</span>
-                    </a>
-                  )}
-                </Show>
+                <div class={styles.people}>
+                  <Show when={playable().channel}>
+                    {(channel) => (
+                      <a class={styles.channel} href={`#channel/${channel().id}`}>
+                        <ChannelAvatar channel={channel().id} name={channel().name} size="md" />
+                        <span>{channel().name}</span>
+                      </a>
+                    )}
+                  </Show>
+                  <Collaborators
+                    source={props.source}
+                    item={props.item}
+                    version={playable().version}
+                  />
+                </div>
                 <Show when={hasRanges()}>
                   <RangeControl value={range.filter()} />
                 </Show>

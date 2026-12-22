@@ -128,6 +128,8 @@ export const commands = {
 	libraryOnAir: () => __TAURI_INVOKE<LibraryItem[]>("library_on_air"),
 	/**  The titles and descriptions an item had before, newest first. */
 	earlierItemDetails: (item: ItemId) => __TAURI_INVOKE<EarlierDetails[]>("earlier_item_details", { item }),
+	/**  The names of the channels of a collaboration besides the item's own, from the item's saved `info.json`. */
+	itemCollaborators: (item: ItemId) => __TAURI_INVOKE<string[]>("item_collaborators", { item }),
 	/**  The item of a YouTube video, or `None` when no channel holds it. */
 	youtubeItem: (video: string) => __TAURI_INVOKE<{
 	id: ItemId,
