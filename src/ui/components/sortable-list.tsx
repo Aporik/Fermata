@@ -98,6 +98,9 @@ interface Drag {
   frame: number;
 }
 
+/** Marks a row that still comes to rest, which the next drag stops. */
+const SETTLE = "settle";
+
 /** Springs each row from where the drag left it to where the list now puts it. */
 function settle(rows: HTMLElement[], left: number[], dropped: HTMLElement) {
   const timing = motion("--spring-move");
@@ -107,7 +110,7 @@ function settle(rows: HTMLElement[], left: number[], dropped: HTMLElement) {
     if (Math.abs(by) < 1) continue;
     // The dropped row stays over the others until it lands.
     const over = row === dropped ? { zIndex: [1, 1] } : {};
-    row.animate({ translate: [`0 ${by}px`, "0 0"], ...over }, timing);
+    row.animate({ translate: [`0 ${by}px`, "0 0"], ...over }, { ...timing, id: SETTLE });
   }
 }
 
@@ -119,6 +122,10 @@ function sortByDragging(list: HTMLElement, onMove: () => Move | undefined) {
 
   function lift({ row, pointer, y }: Press): Drag {
     const rows = [...list.children].filter((child) => child instanceof HTMLElement);
+    // A row that still slides would be measured on its way, and would not follow the pointer.
+    for (const other of rows)
+      for (const animation of other.getAnimations())
+        if (animation.id === SETTLE) animation.cancel();
     const boxes = rows.map((other) => other.getBoundingClientRect());
     const from = rows.indexOf(row);
     const gap = boxes[1] && boxes[0] ? boxes[1].top - boxes[0].bottom : 0;

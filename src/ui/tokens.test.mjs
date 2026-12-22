@@ -79,7 +79,7 @@ check(
   "times come from tokens",
   ({ property, value }) =>
     /^(transition|animation)(-duration|-delay)?$/.test(property) &&
-    /(^|[\s,])[\d.]+m?s\b/.test(value),
+    /(^|[\s,])(?!0m?s\b)[\d.]+m?s\b/.test(value),
 );
 
 /** The place of a spring that starts at rest, `seconds` after it is let go. */

@@ -281,8 +281,6 @@
   --pop-enter-large: 0.95;
   --pop-exit: 0.96;
   --press-scale: 0.96;
-  /* A card or a row is larger than a button, so it sinks less. */
-  --press-scale-large: 0.985;
   --spin: 0.9s linear infinite;
   /* What repeats while something plays or loads. */
   --loop-short: 650ms;
@@ -347,7 +345,6 @@
     --pop-enter-large: 1;
     --pop-exit: 1;
     --press-scale: 1;
-    --press-scale-large: 1;
     --spin: 0s;
   }
 }

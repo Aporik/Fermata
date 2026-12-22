@@ -30,6 +30,11 @@
     transition:
       opacity var(--dur-fast) var(--ease-exit),
       scale var(--dur-fast) var(--ease-exit);
+
+    /* As a surface does, so the button that closed it does not hold it in the page. */
+    & * {
+      transition: none;
+    }
   }
 
   &[data-still] {

@@ -41,11 +41,13 @@
   }
 
   /* It stretches toward the other side under a press. */
-  .switch:active:not([data-disabled]) > & {
-    width: 20px;
+  @media (prefers-reduced-motion: no-preference) {
+    .switch:active:not([data-disabled]) > & {
+      width: 20px;
 
-    &[data-checked] {
-      translate: 10px;
+      &[data-checked] {
+        translate: 10px;
+      }
     }
   }
 }

@@ -47,4 +47,6 @@
 
 .slider[data-kind="seek"]:not(:hover, :focus-within, [data-dragging]) .thumb {
   scale: 0;
+  /* A spring would pass zero and show it flipped. */
+  transition: scale var(--dur-fast) var(--ease-out);
 }

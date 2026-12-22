@@ -14,18 +14,10 @@
   border-radius: var(--radius-full);
   font-weight: 500;
   background: var(--active);
-  transition:
-    scale var(--spring-pop),
-    background-color var(--dur-fast);
+  transition: background-color var(--dur-fast);
 
   &:is(:hover:enabled, [aria-expanded="true"]) {
     background: var(--press);
-  }
-
-  &:enabled:active {
-    scale: var(--press-scale);
-    transition-duration: var(--dur-fast);
-    transition-timing-function: var(--ease-out);
   }
 
   &:disabled {

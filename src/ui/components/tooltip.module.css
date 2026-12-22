@@ -4,13 +4,8 @@
   max-width: 320px;
   pointer-events: none;
   /* It names what the pointer is on, so it comes without a spring. */
-  transition:
-    --pop-o var(--dur-fast) var(--ease-out),
-    --pop-s var(--dur-fast) var(--ease-out);
-
-  &[data-starting-style] {
-    --pop-s: var(--pop-exit);
-  }
+  --surface-spring: var(--dur-fast) var(--ease-out);
+  --surface-enter: var(--pop-exit);
 }
 
 .body {

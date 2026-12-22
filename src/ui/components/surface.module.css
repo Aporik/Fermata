@@ -6,6 +6,11 @@
  *
  * It springs out of its trigger and is there to read at once, since it fades in faster than it
  * grows. It leaves without a spring, faster than it came.
+ *
+ * Each module that composes this gets its own copy of these rules, in an order no module chooses,
+ * so a kind of surface changes its motion through `--surface-*` and never through a rule of the
+ * same weight. `--surface-enter` is how small it starts, `--surface-spring` how it grows, and
+ * `--surface-slide` how it moves when its place changes.
  */
 .surface {
   position: fixed;
@@ -21,7 +26,8 @@
   --pop-s: 1;
   transition:
     --pop-o var(--dur-fast) var(--ease-out),
-    --pop-s var(--spring-pop);
+    --pop-s var(--surface-spring, var(--spring-pop)),
+    translate var(--surface-slide, 0s);
 
   &::before {
     content: "";
@@ -44,7 +50,7 @@
 
   &[data-starting-style] {
     --pop-o: 0;
-    --pop-s: var(--pop-enter);
+    --pop-s: var(--surface-enter, var(--pop-enter));
   }
 
   &[data-ending-style] {
@@ -52,7 +58,14 @@
     --pop-s: var(--pop-exit);
     transition:
       --pop-o var(--dur-fast) var(--ease-exit),
-      --pop-s var(--dur-fast) var(--ease-exit);
+      --pop-s var(--dur-fast) var(--ease-exit),
+      translate var(--surface-slide, 0s);
+
+    /* The library keeps it in the page until all in it has come to rest, such as the button that
+       closed it and springs back. */
+    & * {
+      transition: none;
+    }
   }
 
   &[data-instant] {
