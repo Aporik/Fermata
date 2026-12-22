@@ -1,5 +1,6 @@
-.loading {
-  margin-top: 28px;
+/* The rows of the skeleton reach into the padding themselves. */
+.waiting {
+  margin-top: 12px;
 }
 
 .tabs {

@@ -1,5 +1,15 @@
 import { Tabs, TabsPanel } from "@ui-sdk/solid/tabs";
-import { createMemo, createSignal, Errored, For, Loading, onSettled, Show } from "solid-js";
+import {
+  createMemo,
+  createSignal,
+  Errored,
+  For,
+  Loading,
+  Match,
+  onSettled,
+  Show,
+  Switch,
+} from "solid-js";
 import type {
   Clip,
   ExportMode,
@@ -22,13 +32,14 @@ import { PageTitle } from "../ui/components/heading";
 import { LineTabs } from "../ui/components/line-tabs";
 import { MenuItem, MenuSeparator, MenuSub } from "../ui/components/menu";
 import { More } from "../ui/components/more";
+import { Bar } from "../ui/components/skeleton";
 import { createKept } from "../ui/layout/kept-scroll";
 import { formatClock } from "../ui/format";
 import { Page, Panel } from "../ui/layout/panel";
-import { ResultRow } from "../ui/layout/result-row";
+import { ResultRow, ResultRowsSkeleton } from "../ui/layout/result-row";
 import { VideoCard } from "../ui/layout/video-card";
 import { VideoGrid, VideoGridSkeleton } from "../ui/layout/video-grid";
-import { VideoRow } from "../ui/layout/video-row";
+import { VideoRow, VideoRowsSkeleton } from "../ui/layout/video-row";
 import { clipHref, firstTime, noteHref, screenshotHref } from "./moments";
 import { fail, type Organizer } from "./organizer";
 import styles from "./records-screen.module.css";
@@ -42,6 +53,11 @@ const NOTE_LINES = 6;
 
 type RecordTab = "screenshots" | "clips" | "notes";
 const recordTabs: RecordTab[] = ["screenshots", "clips", "notes"];
+const tabLabels: Record<RecordTab, string> = {
+  screenshots: "스크린샷",
+  clips: "클립",
+  notes: "메모",
+};
 
 /** The tab last chosen, kept until Fermata quits. */
 const [chosenTab, setChosenTab] = createSignal<RecordTab>();
@@ -80,13 +96,7 @@ export function RecordsScreen(props: Sources) {
             </Alert>
           )}
         >
-          <Loading
-            fallback={
-              <div class={styles.loading}>
-                <VideoGridSkeleton label="내 기록 불러오는 중" />
-              </div>
-            }
-          >
+          <Loading fallback={<RecordsSkeleton tab={chosenTab() ?? "screenshots"} />}>
             <Records
               found={found()}
               organizer={props.organizer}
@@ -97,6 +107,49 @@ export function RecordsScreen(props: Sources) {
         </Errored>
       </Page>
     </Panel>
+  );
+}
+
+function RecordsSkeleton(props: { tab: RecordTab }) {
+  const label = "내 기록 불러오는 중";
+  return (
+    <Tabs value={props.tab}>
+      <div class={styles.tabs}>
+        <LineTabs
+          label="기록 종류"
+          tabs={recordTabs.map((value) => ({ value, label: tabLabels[value], count: null }))}
+        />
+      </div>
+      <Switch>
+        <Match when={props.tab === "screenshots"}>
+          <div class={styles.grid}>
+            <VideoGridSkeleton label={label} />
+          </div>
+        </Match>
+        <Match when={props.tab === "clips"}>
+          <div class={styles.waiting}>
+            <VideoRowsSkeleton label={label} plain />
+          </div>
+        </Match>
+        <Match when={props.tab === "notes"}>
+          <div class={styles.rows}>
+            <ResultRowsSkeleton label={label}>
+              {() => (
+                <>
+                  <div class={styles.source}>
+                    <Bar width="120px" />
+                  </div>
+                  <div class={styles.note}>
+                    <Bar width="50%" />
+                    <Bar width="35%" />
+                  </div>
+                </>
+              )}
+            </ResultRowsSkeleton>
+          </div>
+        </Match>
+      </Switch>
+    </Tabs>
   );
 }
 
@@ -138,11 +191,11 @@ function Records(props: Sources & { found: RecordsDto }) {
       <div class={styles.tabs}>
         <LineTabs
           label="기록 종류"
-          tabs={[
-            { value: "screenshots", label: "스크린샷", count: count("screenshots") },
-            { value: "clips", label: "클립", count: count("clips") },
-            { value: "notes", label: "메모", count: count("notes") },
-          ]}
+          tabs={recordTabs.map((value) => ({
+            value,
+            label: tabLabels[value],
+            count: count(value),
+          }))}
         />
       </div>
       <TabsPanel value="screenshots">

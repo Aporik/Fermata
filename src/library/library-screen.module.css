@@ -3,8 +3,12 @@
   border-bottom: 1px solid var(--border);
 }
 
-.loading {
-  margin: 28px -8px 0;
+.waiting {
+  margin: 16px -8px 0;
+}
+
+.waitingPosts {
+  margin-top: 16px;
 }
 
 .rows {

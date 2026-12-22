@@ -1,7 +1,9 @@
 import type { JSX } from "@solidjs/web";
-import { For, Show, type ComponentProps } from "solid-js";
+import { Repeat, Show, type ComponentProps } from "solid-js";
 import { IconButton } from "../components/button";
 import { ContextMenu, Menu } from "../components/menu";
+import { Bar } from "../components/skeleton";
+import skeleton from "../components/skeleton.module.css";
 import { Thumbnail } from "../components/thumbnail";
 import styles from "./result-row.module.css";
 import { followsHere } from "./link";
@@ -74,17 +76,28 @@ export function ResultRow(
 }
 
 /** Holds the places of result rows while a first load runs. */
-export function ResultRowsSkeleton(props: { label: string }) {
+export function ResultRowsSkeleton(props: {
+  label: string;
+  /** What stands under the title of each row. */
+  children: () => JSX.Element;
+}) {
   return (
-    <div class={styles.skeletons} role="status" aria-label={props.label}>
-      <For each={Array.from({ length: 5 })}>
+    <div class={[styles.skeletons, skeleton.place]} role="status" aria-label={props.label}>
+      <Repeat count={5}>
         {() => (
-          <div class={styles.skeleton}>
-            <span />
-            <span />
+          <div class={styles.row} aria-hidden="true">
+            <div class={styles.thumbnail}>
+              <Thumbnail />
+            </div>
+            <div class={styles.text}>
+              <div class={styles.title}>
+                <Bar width="70%" />
+              </div>
+              {props.children()}
+            </div>
           </div>
         )}
-      </For>
+      </Repeat>
     </div>
   );
 }

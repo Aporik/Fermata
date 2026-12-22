@@ -1,22 +1,28 @@
 import type { JSX } from "@solidjs/web";
-import { For, onSettled } from "solid-js";
+import { onSettled, Repeat } from "solid-js";
+import skeleton from "../components/skeleton.module.css";
 import { columnsOf, gridStep, isPlainKey } from "./grid-keys";
+import { VideoCardPlace } from "./video-card";
 import styles from "./video-grid.module.css";
 
 /** Holds the places of videos while a first load runs. */
-export function VideoGridSkeleton(props: { label: string; shape?: "card" | "short" }) {
+export function VideoGridSkeleton(props: {
+  label: string;
+  shape?: "card" | "short";
+  /** The cards stand for lists of videos. */
+  stack?: boolean;
+}) {
   return (
     <div class={styles.container} role="status" aria-label={props.label}>
-      <div class={styles.grid} data-shape={props.shape ?? "card"}>
-        <For each={Array.from({ length: 8 })}>
-          {() => (
-            <div class={styles.skeleton}>
-              <span />
-              <span />
-            </div>
-          )}
-        </For>
-      </div>
+      <ul
+        class={[styles.grid, skeleton.place]}
+        data-shape={props.shape ?? "card"}
+        aria-hidden="true"
+      >
+        <Repeat count={12}>
+          {() => <VideoCardPlace shape={props.shape} stack={props.stack} />}
+        </Repeat>
+      </ul>
     </div>
   );
 }

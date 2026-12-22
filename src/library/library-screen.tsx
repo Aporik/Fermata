@@ -20,18 +20,21 @@ import type {
 import { lineEntries, listen } from "../listen/entries";
 import { libraryPlay, searchContext } from "../player/playlist/entries";
 import { follow, playHref } from "../player/playlist/playlist";
+import { PostsSkeleton } from "../posts/post-card";
 import { lineTime, watchHref } from "../songs/href";
 import { SongPageItems } from "../songs/menu-items";
 import { Alert } from "../ui/components/alert";
-import { Button } from "../ui/components/button";
+import { AvatarPlace } from "../ui/components/avatar";
+import { Button, ButtonPlace } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
 import { ErrorText } from "../ui/components/error-text";
 import { PageTitle } from "../ui/components/heading";
 import { Icon, type IconName } from "../ui/components/icon";
 import { LineTabs } from "../ui/components/line-tabs";
 import { MenuItem } from "../ui/components/menu";
+import { Bar } from "../ui/components/skeleton";
 import { formatClock, formatVotes } from "../ui/format";
-import { ListArea } from "../ui/layout/list-bar";
+import { ControlBarSkeleton, ListArea } from "../ui/layout/list-bar";
 import { Page, Panel } from "../ui/layout/panel";
 import { ResultRow, ResultRowsSkeleton } from "../ui/layout/result-row";
 import { HiddenMark, PublishedDate, SavedMark } from "../videos/published-date";
@@ -121,13 +124,7 @@ export function LibraryScreen(props: {
             </Alert>
           )}
         >
-          <Loading
-            fallback={
-              <div class={styles.loading}>
-                <ResultRowsSkeleton label="항목 불러오는 중" />
-              </div>
-            }
-          >
+          <Loading fallback={<ResultsSkeleton tab={props.search.tab ?? "items"} />}>
             <SearchResults
               results={results()}
               songs={songs()}
@@ -145,6 +142,54 @@ export function LibraryScreen(props: {
         </Errored>
       </Page>
     </Panel>
+  );
+}
+
+function ResultsSkeleton(props: { tab: SearchTab }) {
+  return (
+    <Tabs value={props.tab}>
+      <div class={styles.tabs}>
+        <LineTabs
+          label="결과 종류"
+          tabs={searchTabs.map((value) => ({ value, label: tabLabels[value], count: null }))}
+        />
+      </div>
+      <Show when={props.tab !== "playlists"}>
+        <ControlBarSkeleton>
+          <ButtonPlace icon="chevronDown" size="lg">
+            관련도순
+          </ButtonPlace>
+          <Show when={props.tab === "items"}>
+            <ButtonPlace icon="filter" size="lg" />
+            <ButtonPlace icon="tag" size="lg" />
+          </Show>
+        </ControlBarSkeleton>
+      </Show>
+      <Show
+        when={props.tab === "posts"}
+        fallback={
+          <div class={styles.waiting}>
+            <ResultRowsSkeleton label="항목 불러오는 중">
+              {() => (
+                <>
+                  <div class={styles.channel}>
+                    <AvatarPlace size="sm" />
+                    <Bar width="88px" />
+                  </div>
+                  <div class={styles.meta}>
+                    <Bar width="120px" />
+                  </div>
+                </>
+              )}
+            </ResultRowsSkeleton>
+          </div>
+        }
+      >
+        <div class={styles.waitingPosts}>
+          <PostsSkeleton label="게시글 불러오는 중" />
+        </div>
+      </Show>
+    </Tabs>
   );
 }
 
