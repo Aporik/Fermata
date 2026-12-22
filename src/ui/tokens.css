@@ -186,13 +186,108 @@
   --dur-fast: 120ms;
   --dur-base: 180ms;
   --dur-slow: 260ms;
+  /* These hold under reduced motion too. The player's answer to a key stays this long. */
+  --dur-answer: 700ms;
+  /* A hold that selects takes this long, as `HOLD` in `drag-select.ts` says. */
+  --dur-hold: 400ms;
+  /* A first load waits this long to say so, and a skeleton this long to show. */
+  --delay-loading: 300ms;
+  --delay-skeleton: 120ms;
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-move: cubic-bezier(0.3, 0.7, 0.2, 1);
   --ease-exit: cubic-bezier(0.4, 0, 1, 1);
-  --pop-enter: 0.96;
-  --pop-exit: 0.97;
-  --press-scale: 0.97;
+  /*
+   * A spring is a time and a curve together, as in `transition: scale var(--spring-pop)`. Snap
+   * settles without passing its place, for sizes. Move passes it by 4%, for what slides. Pop
+   * passes it by 8%, for what a press lets go of and what opens. `tokens.test.mjs` holds their
+   * stiffness and writes the curves.
+   */
+  --spring-snap: 380ms
+    linear(
+      0,
+      0.139,
+      0.374,
+      0.581,
+      0.734,
+      0.836,
+      0.901,
+      0.942,
+      0.966,
+      0.98,
+      0.989,
+      0.994,
+      0.996,
+      0.998,
+      1
+    );
+  --spring-move: 440ms
+    linear(
+      0,
+      0.078,
+      0.25,
+      0.446,
+      0.629,
+      0.778,
+      0.889,
+      0.963,
+      1.008,
+      1.03,
+      1.038,
+      1.037,
+      1.031,
+      1.023,
+      1.016,
+      1.01,
+      1.005,
+      1.002,
+      1,
+      0.999,
+      0.999,
+      0.999,
+      1
+    );
+  --spring-pop: 500ms
+    linear(
+      0,
+      0.075,
+      0.246,
+      0.451,
+      0.647,
+      0.812,
+      0.935,
+      1.017,
+      1.063,
+      1.082,
+      1.082,
+      1.07,
+      1.054,
+      1.037,
+      1.022,
+      1.01,
+      1.001,
+      0.996,
+      0.994,
+      0.993,
+      0.994,
+      0.995,
+      0.996,
+      0.998,
+      0.999,
+      1,
+      1
+    );
+  /* How small a popup starts and ends. A dialog fills more of the window, so it grows less. */
+  --pop-enter: 0.86;
+  --pop-enter-large: 0.95;
+  --pop-exit: 0.96;
+  --press-scale: 0.96;
   --spin: 0.9s linear infinite;
+  /* What repeats while something plays or loads. */
+  --loop-short: 650ms;
+  --loop: 900ms;
+  --loop-long: 1100ms;
+  --loop-sweep: 1.2s;
+  --loop-breath: 1.6s;
 
   --z-behind: -1;
   --z-chrome: 10;
@@ -243,7 +338,11 @@
     --dur-fast: 1ms;
     --dur-base: 1ms;
     --dur-slow: 1ms;
+    --spring-snap: 1ms linear;
+    --spring-move: 1ms linear;
+    --spring-pop: 1ms linear;
     --pop-enter: 1;
+    --pop-enter-large: 1;
     --pop-exit: 1;
     --press-scale: 1;
     --spin: 0s;

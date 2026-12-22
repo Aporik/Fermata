@@ -23,7 +23,7 @@
   /* Shrinks toward the selected look while a hold runs, which takes as long. */
   &[data-held] > .thumbnail {
     scale: 0.985;
-    transition: scale 400ms var(--ease-out);
+    transition: scale var(--dur-hold) var(--ease-out);
   }
 
   &[data-dim] > :is(.thumbnail, .text) {
@@ -60,7 +60,8 @@
 .thumbnail {
   position: relative;
   grid-column: 1 / -1;
-  transition: scale var(--dur-fast) var(--ease-out);
+  /* Springs back when a hold or a selection lets it go. */
+  transition: scale var(--spring-pop);
 }
 
 .text {

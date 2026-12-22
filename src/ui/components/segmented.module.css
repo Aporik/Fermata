@@ -60,9 +60,19 @@
   border-radius: var(--radius-full);
   background: var(--segment-thumb);
   box-shadow: var(--shadow-segment-thumb);
+  /* It never passes its place, which would take it out of the track. It sinks under a press. */
   transition:
-    translate var(--dur-base) var(--ease-move),
-    width var(--dur-base) var(--ease-move);
+    translate var(--spring-snap),
+    width var(--spring-snap),
+    scale var(--spring-pop);
+
+  .track:active > & {
+    scale: var(--press-scale);
+    transition:
+      translate var(--spring-snap),
+      width var(--spring-snap),
+      scale var(--dur-fast) var(--ease-out);
+  }
 
   &:not([data-visible]) {
     display: none;

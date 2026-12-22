@@ -2,14 +2,15 @@
   cursor: grabbing;
 
   > li {
-    transition: translate var(--dur-base) var(--ease-move);
+    transition: translate var(--spring-move);
   }
 
   > li[data-lifted] {
     z-index: 1;
     background: var(--raised);
     box-shadow: var(--shadow-lifted);
-    transition: none;
+    scale: 1.015;
+    transition: scale var(--spring-pop);
   }
 }
 

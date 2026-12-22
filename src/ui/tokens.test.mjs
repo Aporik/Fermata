@@ -75,6 +75,44 @@ check(
     }),
 );
 
+check(
+  "times come from tokens",
+  ({ property, value }) =>
+    /^(transition|animation)(-duration|-delay)?$/.test(property) &&
+    /(^|[\s,])(?!0m?s\b)[\d.]+m?s\b/.test(value),
+);
+
+/** The place of a spring that starts at rest, `seconds` after it is let go. */
+function sprung({ damping, stiffness }, seconds) {
+  const decay = Math.exp(-damping * stiffness * seconds);
+  if (damping >= 1) return 1 - decay * (1 + stiffness * seconds);
+  const swing = stiffness * Math.sqrt(1 - damping * damping);
+  return (
+    1 -
+    decay *
+      (Math.cos(swing * seconds) + ((damping * stiffness) / swing) * Math.sin(swing * seconds))
+  );
+}
+
+/** `damping` is 1 where a spring never passes its place, and `stiffness` is in radians a second. */
+const springs = {
+  snap: { damping: 1, stiffness: 24, time: 380, stops: 14 },
+  move: { damping: 0.72, stiffness: 22, time: 440, stops: 22 },
+  pop: { damping: 0.62, stiffness: 22, time: 500, stops: 26 },
+};
+
+for (const [name, spring] of Object.entries(springs))
+  test(`--spring-${name} follows its spring`, () => {
+    const places = Array.from({ length: spring.stops + 1 }, (_, stop) =>
+      // It ends in its place, however little is left of the swing.
+      stop === spring.stops
+        ? 1
+        : Number(sprung(spring, ((stop / spring.stops) * spring.time) / 1000).toFixed(3)),
+    );
+    const written = tokens.match(new RegExp(`--spring-${name}:([^;]+);`))?.[1];
+    assert.equal(written?.replace(/\s+/g, ""), `${spring.time}mslinear(${places.join(",")})`);
+  });
+
 /** Catches a misspelled step, such as `--space-18`. Names of other families belong to components. */
 test("every token a file reads exists", () => {
   const known = new Set(

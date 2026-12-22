@@ -82,7 +82,7 @@
 /* Grows a little while it fades, so it reads as an answer and not as a control. */
 .feedback {
   composes: disc;
-  animation: answer 700ms var(--ease-out) forwards;
+  animation: answer var(--dur-answer) var(--ease-out) forwards;
 
   @media (prefers-reduced-motion: reduce) {
     animation-name: fade;
@@ -229,7 +229,7 @@
   background: var(--media-fg);
   opacity: 0;
   translate: 0 -50%;
-  animation: bump 180ms var(--ease-out);
+  animation: bump var(--dur-base) var(--ease-out);
 
   &[data-after] {
     --nudge: -3px;
@@ -243,7 +243,7 @@
 .gaps:has(.bump) ~ [data-slot="slider-thumb"] {
   --nudge: 3px;
 
-  animation: bump 180ms var(--ease-out);
+  animation: bump var(--dur-base) var(--ease-out);
 
   @media (prefers-reduced-motion: reduce) {
     animation: none;

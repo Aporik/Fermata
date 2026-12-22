@@ -11,7 +11,7 @@ const SLIDE = "slide";
  * its own on the `::before` of its `[data-highlight]`, so nothing has to follow the layout later.
  */
 export function slideHighlight(list: Element, before: string, now: string) {
-  const timing = motion("--dur-slow", "--ease-move");
+  const timing = motion("--spring-move");
   if (!timing) return;
   const of = (entry: string) =>
     list.querySelector(`[data-entry="${CSS.escape(entry)}"] [data-highlight]`);
@@ -42,7 +42,7 @@ export function slideRows(
   before: { entries: Entry[]; tops: number[] },
   entries: Entry[],
 ) {
-  const timing = motion("--dur-slow", "--ease-move");
+  const timing = motion("--spring-move");
   const entering = motion("--dur-slow", "--ease-out");
   const flash = motion(FLASH_MS, "ease-out");
   if (!timing || !entering || !flash) return;

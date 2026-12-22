@@ -162,8 +162,9 @@ function Pages(props: {
     // The library follows a new size a frame late unless something else moved. This wakes it now, so
     // a popover above its anchor never leaves it.
     window.visualViewport?.dispatchEvent(new Event("scroll"));
-    const timing = motion("--dur-slow", "--ease-out");
-    if (!timing) return;
+    const timing = motion("--spring-snap");
+    const fade = motion("--dur-slow", "--ease-out");
+    if (!timing || !fade) return;
     const to = sizeOf(body);
     const from = painted ?? to;
     const width = sizeOf(page).width;
@@ -176,9 +177,9 @@ function Pages(props: {
         },
         timing,
       ),
+      page.animate({ opacity: [0, 1] }, fade),
       page.animate(
         {
-          opacity: [0, 1],
           transform: [`translateX(${shift}px)`, "none"],
           // Never narrower than it ends, so its text keeps its lines.
           width: [`${width + Math.max(from.width - to.width, 0)}px`, `${width}px`],

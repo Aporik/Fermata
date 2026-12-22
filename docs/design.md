@@ -47,7 +47,10 @@ A color, a text size, a corner and a space come from a token, and `src/ui/tokens
 
 ## Motion
 
-- Nothing a person does a hundred times a day animates, and neither does a keyboard shortcut. Everything else stays under 300 ms.
-- A surface leaves the way it came, and faster. Popups grow from their trigger. Dialogs grow from the center. The pages of a popover slide the way they lead.
+- Nothing a person does a hundred times a day animates, and neither does a keyboard shortcut. Everything else is in its place within 300 ms. A spring may take 200 ms more to come to rest there.
+- What a person moves, moves on a spring. `--spring-pop` passes its place a little, for what a press lets go of and for what opens. `--spring-move` passes it less, for what slides, such as a thumb or a row. `--spring-snap` never passes it, for sizes. Color and opacity take `--dur-*`, never a spring.
+- A control sinks under a press at once and springs back when let go.
+- A surface leaves the way it came, faster and without a spring. Popups grow from their trigger. Dialogs grow from the center. The pages of a popover slide the way they lead.
+- A tooltip comes without a spring.
 - A highlight that points at a changed row may fade for longer, in color only.
 - Reduced motion removes movement and fades.

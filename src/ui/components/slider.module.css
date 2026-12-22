@@ -37,7 +37,7 @@
   height: var(--thumb);
   border-radius: 50%;
   background: var(--media-fg);
-  transition: scale var(--dur-fast) var(--ease-out);
+  transition: scale var(--spring-pop);
 
   &:has(:focus-visible) {
     outline: 2px solid var(--media-fg);
@@ -47,4 +47,6 @@
 
 .slider[data-kind="seek"]:not(:hover, :focus-within, [data-dragging]) .thumb {
   scale: 0;
+  /* A spring would pass zero and show it flipped. */
+  transition: scale var(--dur-fast) var(--ease-out);
 }
