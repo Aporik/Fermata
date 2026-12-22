@@ -2,12 +2,10 @@ import { Avatar as AvatarRoot, AvatarFallback, AvatarImage } from "@ui-sdk/solid
 import { Show } from "solid-js";
 import styles from "./avatar.module.css";
 
+type Size = "xs" | "sm" | "md" | "lg" | "xl";
+
 /** Decorative. Put the name next to it as text, or label the control around it. */
-export function Avatar(props: {
-  name: string;
-  image?: string;
-  size: "xs" | "sm" | "md" | "lg" | "xl";
-}) {
+export function Avatar(props: { name: string; image?: string; size: Size }) {
   return (
     <AvatarRoot
       class={styles.avatar}
@@ -19,6 +17,11 @@ export function Avatar(props: {
       <AvatarFallback>{Array.from(props.name)[0]}</AvatarFallback>
     </AvatarRoot>
   );
+}
+
+/** Holds the place of an `Avatar`. */
+export function AvatarPlace(props: { size: Size }) {
+  return <span class={[styles.avatar, styles.place]} data-size={props.size} aria-hidden="true" />;
 }
 
 function hue(name: string) {

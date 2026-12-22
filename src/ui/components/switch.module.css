@@ -39,3 +39,9 @@
     background: var(--primary-fg);
   }
 }
+
+.place {
+  display: block;
+  background: var(--active);
+  cursor: default;
+}

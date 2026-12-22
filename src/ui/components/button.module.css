@@ -167,6 +167,12 @@
   }
 }
 
+/* Keeps the size of what it holds, which nobody can read or press yet. */
+.place {
+  color: transparent;
+  pointer-events: none;
+}
+
 .count {
   display: grid;
   place-items: center;

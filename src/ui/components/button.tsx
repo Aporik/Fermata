@@ -92,3 +92,24 @@ export function IconButton(
 }
 
 const iconSizes = { circle: 17, tall: 17, tool: 17, player: 20 };
+
+/** Holds the place of a button with these words, or of an icon button without any. */
+export function ButtonPlace(props: {
+  icon?: IconName;
+  size?: Look["size"];
+  shape?: "circle" | "tall";
+  children?: JSX.Element;
+}) {
+  return (
+    <span
+      class={[styles.button, styles.place]}
+      data-variant="secondary"
+      data-size={props.size ?? "md"}
+      data-shape={props.children ? undefined : (props.shape ?? "circle")}
+      aria-hidden="true"
+    >
+      <Show when={props.icon}>{(icon) => <Icon name={icon()} />}</Show>
+      {props.children}
+    </span>
+  );
+}
