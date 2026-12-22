@@ -62,6 +62,8 @@ export interface Setlists {
   /** The shown list's rows by start, removed ones included. A new list starts with none. */
   rows: () => Row[];
   editing: () => boolean;
+  /** Counts the saved edits. It changes together with the rows an edit changed. */
+  edits: () => number;
   /** Starts editing the shown list. */
   edit: () => void;
   /** Starts editing a new list, which the first row creates. */
@@ -91,6 +93,7 @@ export function createSetlists(options: {
   const [view, setView] = createSignal<View>();
   const [unreadable, setUnreadable] = createSignal(false);
   const [mode, setMode] = createSignal<Mode>("view");
+  const [edits, setEdits] = createSignal(0);
   const [refreshing, setRefreshing] = createSignal(false);
   /** Changes with the item and when the page closes, so a check by hand stops being followed. */
   let generation = 0;
@@ -177,6 +180,7 @@ export function createSetlists(options: {
       try {
         const made = typeof edit === "function" ? edit(latest) : edit;
         show(await options.source.edit(options.item(), latest.revision, made, options.clock()));
+        setEdits((count) => count + 1);
         saved?.();
         return true;
       } catch (error) {
@@ -226,6 +230,7 @@ export function createSetlists(options: {
     }),
     rows: createMemo(() => (mode() === "write" ? [] : (view()?.rows ?? []))),
     editing: () => mode() !== "view",
+    edits,
     edit() {
       writing = undefined;
       enter("edit");
