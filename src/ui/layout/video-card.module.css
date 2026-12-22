@@ -5,14 +5,30 @@
   column-gap: var(--space-4);
   align-content: start;
 
-  /* The frame reaches into the gap, so the card keeps its place. */
+  /* A plate under the pointer and under a chosen card. It reaches into the gap, so the card keeps
+     its place, and the gap stays the list's. */
+  &::before {
+    content: "";
+    position: absolute;
+    inset: -6px;
+    pointer-events: none;
+    border-radius: var(--radius-menu);
+    background: var(--hover);
+    opacity: 0;
+    transition:
+      opacity var(--dur-fast),
+      background-color var(--dur-fast);
+  }
+
+  /* A placeholder has nothing to open. */
+  &:is(:hover:has([data-card]), :has(:focus-visible, [aria-expanded="true"]))::before {
+    opacity: 1;
+  }
+
   &[data-selected] {
     &::before {
-      content: "";
-      position: absolute;
-      inset: -6px;
-      border-radius: var(--radius-menu);
       background: var(--press);
+      opacity: 1;
     }
 
     > .thumbnail {
@@ -156,6 +172,15 @@
   .card[data-selected] & {
     color: var(--brand-ink);
     background: var(--brand-paper);
+  }
+
+  /* The check pops in. */
+  > [data-icon] {
+    transition: scale var(--spring-pop);
+
+    @starting-style {
+      scale: 0.4;
+    }
   }
 }
 

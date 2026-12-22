@@ -329,7 +329,7 @@
   padding-block: var(--space-4);
   opacity: 0;
   transition:
-    width var(--dur-slow) var(--ease-out),
+    width var(--spring-snap),
     opacity var(--dur-fast);
 
   .volume:is(:hover, :has(:focus-visible)) & {

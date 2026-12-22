@@ -49,7 +49,7 @@
   padding-right: var(--space-4);
 
   > [aria-expanded] > [data-icon] {
-    transition: rotate var(--dur-fast) var(--ease-out);
+    transition: rotate var(--spring-pop);
   }
 
   > [aria-expanded="true"] > [data-icon] {

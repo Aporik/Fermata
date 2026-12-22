@@ -16,6 +16,15 @@
   border-radius: var(--radius-dialog);
   color: var(--fg-2);
   background: var(--active);
+  /* It pops in, since an empty page is something that happened. */
+  transition:
+    scale var(--spring-pop),
+    opacity var(--dur-fast) var(--ease-out);
+
+  @starting-style {
+    opacity: 0;
+    scale: var(--pop-enter);
+  }
 }
 
 .title {

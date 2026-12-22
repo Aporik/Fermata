@@ -81,5 +81,20 @@ export function Thumbnail(props: {
 function Picture(props: { src: string }) {
   const recovery = createImageRecovery();
   onCleanup(() => recovery.dispose());
-  return <img ref={recovery.attach} src={props.src} alt="" loading="lazy" draggable="false" />;
+  return (
+    <img
+      ref={(image) => {
+        recovery.attach(image);
+        // It has its address only after this, and one that the page holds already is complete then.
+        queueMicrotask(() => {
+          if (!image.complete) image.dataset.loading = "";
+        });
+      }}
+      src={props.src}
+      alt=""
+      loading="lazy"
+      draggable="false"
+      onLoad={(event) => delete event.currentTarget.dataset.loading}
+    />
+  );
 }

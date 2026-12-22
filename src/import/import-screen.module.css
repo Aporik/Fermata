@@ -141,9 +141,38 @@
   margin-top: var(--space-12);
   padding-top: var(--space-12);
 }
+/* The app's own chevron stands for the browser's marker, and the content opens on a spring. */
 .library summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
   cursor: pointer;
   padding: var(--space-8);
+  list-style: none;
+
+  > [data-icon] {
+    transition: rotate var(--spring-pop);
+  }
+}
+.library details[open] > summary > [data-icon],
+.library[open] > summary > [data-icon] {
+  rotate: 90deg;
+}
+.library,
+.library details {
+  interpolate-size: allow-keywords;
+
+  &::details-content {
+    overflow: clip;
+    height: 0;
+    transition:
+      height var(--spring-snap),
+      content-visibility var(--spring-snap) allow-discrete;
+  }
+
+  &[open]::details-content {
+    height: auto;
+  }
 }
 .library summary:hover {
   color: var(--fg);

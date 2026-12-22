@@ -104,7 +104,7 @@
 
   > [data-icon] {
     margin-inline-start: var(--space-2);
-    transition: rotate var(--dur-fast) var(--ease-out);
+    transition: rotate var(--spring-pop);
   }
 
   &[aria-expanded="true"] > [data-icon] {
@@ -189,11 +189,17 @@
   opacity: 0;
 }
 
+/* Opens downward and pushes the rows below. It closes at once. */
 .steps {
+  overflow: clip;
   padding-bottom: var(--space-6);
-  transition: opacity var(--dur-fast) var(--ease-out);
+  interpolate-size: allow-keywords;
+  transition:
+    opacity var(--dur-fast) var(--ease-out),
+    height var(--spring-snap);
 
   @starting-style {
+    height: 0;
     opacity: 0;
   }
 }
