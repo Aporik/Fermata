@@ -126,6 +126,8 @@ export const commands = {
 	libraryItems: (items: ItemId[]) => __TAURI_INVOKE<LibraryItem[]>("library_items", { items }),
 	/**  The broadcasts that a Live tab last listed as live, sorted by channel name and title. */
 	libraryOnAir: () => __TAURI_INVOKE<LibraryItem[]>("library_on_air"),
+	/**  The titles and descriptions an item had before, newest first. */
+	earlierItemDetails: (item: ItemId) => __TAURI_INVOKE<EarlierDetails[]>("earlier_item_details", { item }),
 	/**  The item of a YouTube video, or `None` when no channel holds it. */
 	youtubeItem: (video: string) => __TAURI_INVOKE<{
 	id: ItemId,
@@ -1116,6 +1118,17 @@ export type DownloadStatusDto =
 { state: "retrying"; reason: FailureReason; detail: string; at: string | null } | { state: "preparing" } | { state: "downloading"; part: PartDto; received: number; size: number | null } | { state: "processing" } | { state: "publishing" } | 
 /**  A chat replay reached `reached` seconds of the item's `length`. */
 { state: "chat"; reached: number; length: number | null } | { state: "done" } | { state: "cancelled" } | { state: "failed"; reason: FailureReason; detail: string };
+
+/**  What an item was called and described as until `until`. */
+export type EarlierDetails = {
+	/**
+	 *  When a record with other details replaced it, by the revision file's own time. A copy of
+	 *  the Archive may have lost it.
+	 */
+	until: string | null,
+	title: string,
+	description: string | null,
+};
 
 /**  The edits the watch panel makes. Each applies to the latest record. */
 export type Edit = Edit_Serialize | Edit_Deserialize;

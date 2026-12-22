@@ -22,6 +22,8 @@ export function VideoMenuItems(props: {
   withoutPlaylists?: boolean;
   /** The version singing is analyzed on, in place of the representative. */
   version?: Request["version"];
+  /** More of the video's own data. */
+  data?: JSX.Element;
   children?: JSX.Element;
 }) {
   const videos = useContext(Videos);
@@ -57,6 +59,9 @@ export function VideoMenuItems(props: {
         <Show when={saved()}>
           <TranscriptMenuItem item={props.video.id} />
         </Show>
+      </Show>
+      {props.data}
+      <Show when={analyzable() || "data" in props}>
         <MenuSeparator />
       </Show>
       <Show when={saved()}>

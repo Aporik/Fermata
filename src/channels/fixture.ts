@@ -2,6 +2,7 @@ import type {
   ChannelDetail,
   ChannelItemView,
   ChannelSummary,
+  EarlierDetails,
   HomeItem,
   HomeList,
   ProgramDto,
@@ -303,6 +304,7 @@ function fixture(mode: "inline" | "scanning" | "empty" | "long") {
       setlists: setlistFixture(),
       transcripts,
       summary: (item) => transcripts.summary(item),
+      earlierDetails: async (item) => (item === "0" || item === "5" ? earlier : []),
       open: async () => {},
       openLink: async () => {},
       savePosition: async () => {},
@@ -336,6 +338,14 @@ function fixture(mode: "inline" | "scanning" | "empty" | "long") {
     initialChannel: channels[0]?.id,
   };
 }
+const earlier: EarlierDetails[] = [
+  {
+    until: "2026-12-16T12:04:00Z",
+    title: "겨울밤 작업실 라이브 · 첫눈이 내리던 날",
+    description: `${description}\n\n신청곡은 채팅으로 받아요.`,
+  },
+  { until: "2026-12-14T09:30:00Z", title: "[예고] 겨울밤 작업실 라이브", description: null },
+];
 export const channelFixtures: Record<string, () => ReturnType<typeof fixture>> = {
   channels: () => fixture("inline"),
   downloads: () => fixture("inline"),

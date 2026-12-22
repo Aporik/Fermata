@@ -13,6 +13,7 @@ import {
 } from "solid-js";
 import { toast } from "@ui-sdk/solid/toast";
 import type {
+  EarlierDetails,
   ChatWindow,
   ItemId,
   KoreanMessage,
@@ -49,6 +50,7 @@ import { createOnlineChat, OnlineChatTab } from "./chat/online-chat";
 import { createChatPictures, PictureUrlsContext } from "./chat/pictures";
 import { exportTo } from "./clips/export";
 import { SongExportDialog, type Performance } from "./clips/song-export";
+import { EarlierDetailsDialog, EarlierDetailsItem } from "./earlier-details";
 import type { PictureSize } from "./engine";
 import { Glow, glows } from "./glow";
 import { LinkedText } from "./linked-text";
@@ -213,6 +215,7 @@ export function PlayerScreen(props: {
   const [playing, setPlaying] = createSignal(false);
   /** The performance whose export is being set up. */
   const [extracting, setExtracting] = createSignal<Performance>();
+  const [earlier, setEarlier] = createSignal<EarlierDetails[]>();
   const [gain, setGain] = createSignal(1);
   /** Another version that plays alone, in its own seconds, as the route or a citation asks. */
   const [alone, setAlone] = createSignal((): { version: VersionId; start: number } | undefined =>
@@ -654,6 +657,10 @@ export function PlayerScreen(props: {
     setChosenTab(value);
   }
 
+  function openLink(url: string) {
+    props.source.openLink(url).catch((error) => setProblem(String(error)));
+  }
+
   /** Opens the video on YouTube in the browser. */
   function browse() {
     const video = playable().youtube;
@@ -926,6 +933,13 @@ export function PlayerScreen(props: {
                         video={playableVideo(props.item, resaved() ?? playable())}
                         withoutPlaylists
                         version={alone()?.version ?? versionAt(position()) ?? null}
+                        data={
+                          <EarlierDetailsItem
+                            source={props.source}
+                            item={props.item}
+                            onOpen={setEarlier}
+                          />
+                        }
                       />
                     </Menu>
                   </Show>
@@ -960,11 +974,7 @@ export function PlayerScreen(props: {
                       <LinkedText
                         text={text()}
                         length={alone() ? undefined : duration() || undefined}
-                        onOpen={(url) =>
-                          void props.source
-                            .openLink(url)
-                            .catch((error) => setProblem(String(error)))
-                        }
+                        onOpen={openLink}
                         onSeek={seekItem}
                         still={airing() || !inApp()}
                       />
@@ -974,6 +984,11 @@ export function PlayerScreen(props: {
               </section>
             </WatchDetails>
           </WatchLayout>
+          <EarlierDetailsDialog
+            found={earlier()}
+            onClose={() => setEarlier(undefined)}
+            onOpenLink={openLink}
+          />
           <SongExportDialog
             song={extracting()}
             duration={duration() > 0 ? duration() : Infinity}

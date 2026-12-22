@@ -1,0 +1,23 @@
+.details {
+  display: grid;
+  gap: 16px;
+  margin-top: 12px;
+}
+
+.text {
+  display: grid;
+  gap: 8px;
+  font-size: 13.5px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  user-select: text;
+
+  > h3 {
+    font-size: 16px;
+    font-weight: 600;
+  }
+
+  > p {
+    white-space: pre-line;
+  }
+}

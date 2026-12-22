@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 
 use super::Cancel;
 
-pub(super) fn same_text(a: &str, b: &str) -> bool {
+pub(crate) fn same_text(a: &str, b: &str) -> bool {
     lines(a).eq(lines(b))
 }
 
