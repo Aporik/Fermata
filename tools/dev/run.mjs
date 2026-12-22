@@ -76,7 +76,12 @@ switch (command) {
     // T3 Code then keeps the worktree, which is the only way back to its builds.
     if (kept.length > 0) process.exitCode = 1;
     // T3 Code removes worktrees without running anything, so each settle catches up on those.
-    for (const reason of sweep({ cwd: process.cwd() })) console.warn(`Kept ${reason}`);
+    // Its failure must not keep this worktree.
+    try {
+      for (const reason of sweep({ cwd: process.cwd() })) console.warn(`Kept ${reason}`);
+    } catch (error) {
+      console.warn(`Could not sweep other checkouts. ${error.message}`);
+    }
     break;
   }
   case "core":

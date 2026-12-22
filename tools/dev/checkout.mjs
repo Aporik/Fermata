@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
 
@@ -27,9 +27,16 @@ export function claimHome(canonical, env = process.env) {
   const owner = join(home, "owner");
   if (existsSync(owner) && readFileSync(owner, "utf8") === canonical) return;
   mkdirSync(home, { recursive: true });
-  // A torn write would name no checkout, and sweep would take the home for an orphan.
-  writeFileSync(`${owner}.${process.pid}`, canonical);
-  renameSync(`${owner}.${process.pid}`, owner);
+  // A torn write would name another checkout.
+  const temporary = `${owner}.${process.pid}`;
+  writeFileSync(temporary, canonical);
+  try {
+    renameSync(temporary, owner);
+  } catch (error) {
+    // Windows refuses the rename while another command of this checkout claims the home.
+    rmSync(temporary, { force: true });
+    if (readFileSync(owner, "utf8") !== canonical) throw error;
+  }
 }
 
 export function checkout(canonical, env = process.env) {

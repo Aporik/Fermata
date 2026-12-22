@@ -23,11 +23,11 @@ run = [
 ]
 
 [tasks.clean]
-description = "Delete merged branches and clean worktrees with their builds, development Archives, and Workspaces, and the caches of checkouts that are gone"
+description = "Delete merged branches and clean worktrees with their builds, development Archives, and Workspaces, and the build folders of checkouts that are gone"
 run = "node tools/dev/run.mjs clean"
 
 [tasks."clean:builds"]
-description = "Delete the builds of the worktree it runs in and the caches of checkouts that are gone, which T3 Code does when a thread settles"
+description = "Delete the builds of the worktree it runs in and the build folders of checkouts that are gone, which T3 Code does when a thread settles"
 run = "node tools/dev/run.mjs clean:builds"
 
 [tasks."dev:ui"]

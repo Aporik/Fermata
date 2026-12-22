@@ -11,7 +11,7 @@ import {
   unlinkSync,
 } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import { checkoutHome, devCache } from "./checkout.mjs";
+import { checkoutHome, claimHome, devCache } from "./checkout.mjs";
 
 /**
  * Removes what finished work leaves behind. A branch is finished when a merged PR's head is its
@@ -136,11 +136,11 @@ export function cleanBuilds({ cwd, env = process.env }) {
 
 /**
  * Removes what checkouts that no longer exist left behind, however they went: `clean`, T3 Code, a
- * crash, or a manual delete. A build home is theirs when neither a registered worktree nor the
- * checkout its `owner` file names still exists and hashes to it. From such a home it deletes the folders
- * that mark themselves as caches with CACHEDIR.TAG, as Cargo's do, and the home once nothing else
- * is left. Beside the worktrees and in the build folder, it deletes folders that hold only what
- * setup generates. Returns what it kept, which no rerun changes.
+ * crash, or a manual delete. It deletes a build home whole once the checkout its `owner` file
+ * names is gone, and stamps the homes of registered worktrees that have none. A home that records
+ * no owner of its own may belong to a clone that has not run a command since, so it stays. Beside
+ * the worktrees and in the build folder, it deletes folders that hold only what setup generates.
+ * Returns what it kept, which no rerun changes.
  *
  * @param {{ cwd: string; env?: NodeJS.ProcessEnv }} options
  */
@@ -148,15 +148,12 @@ export function sweep({ cwd, env = process.env }) {
   const git = (args) =>
     execFileSync("git", args, { cwd, encoding: "utf8", env, stdio: "pipe" }).trimEnd();
   const kept = [];
+  const unowned = [];
   const worktrees = listWorktrees(git);
-  const checkout = (path, key) =>
-    checkoutHome(path, env).key === key && existsSync(join(path, ".git"));
-  const owned = (key, home) => {
-    if (worktrees.some(({ path }) => checkout(path, key))) return true;
-    const owner = join(home, "owner");
-    return existsSync(owner) && checkout(readFileSync(owner, "utf8"), key);
-  };
-  const root = devCache(env);
+  const live = (path) => existsSync(join(path, ".git"));
+  for (const { path } of worktrees) {
+    if (live(path) && existsSync(checkoutHome(path, env).home)) claimHome(path, env);
+  }
   // Another worktree's settle can sweep at the same time and delete an entry first.
   const settled = (path, step) => {
     try {
@@ -165,20 +162,21 @@ export function sweep({ cwd, env = process.env }) {
       if (error?.code !== "ENOENT") kept.push(`${path}: ${firstLine(error)}`);
     }
   };
+  const root = devCache(env);
   for (const key of existsSync(root) ? readdirSync(root) : []) {
     const home = join(root, key);
     // Other names belong to shared caches or to whoever made them.
     if (!/^[0-9a-f]{12}$/.test(key)) continue;
     settled(home, () => {
-      if (!lstatSync(home).isDirectory() || owned(key, home)) return;
-      const caches = readdirSync(home).filter((name) =>
-        existsSync(join(home, name, "CACHEDIR.TAG")),
-      );
-      cleanHome(home, caches, kept);
-      const data = readdirSync(home).filter((name) => name !== "owner");
-      if (data.length === 0) rmSync(home, { recursive: true, force: true, maxRetries: 3 });
-      else kept.push(`${home}: no checkout owns it, and it holds ${data.join(", ")}`);
+      if (!lstatSync(home).isDirectory()) return;
+      const owner = join(home, "owner");
+      const path = existsSync(owner) ? readFileSync(owner, "utf8") : undefined;
+      if (path === undefined || checkoutHome(path, env).key !== key) unowned.push(home);
+      else if (!live(path)) removeHome(home, kept);
     });
+  }
+  if (unowned.length > 0) {
+    kept.push(`${unowned.join(", ")}: no owner recorded. Run a mise task in its checkout first`);
   }
   const linked = worktrees.slice(1).map(({ path }) => dirname(path));
   for (const parent of new Set([root, ...linked])) {
@@ -194,6 +192,23 @@ export function sweep({ cwd, env = process.env }) {
   return kept;
 }
 
+/** Deletes the owner file last, so a home that a locked file kept is still known as an orphan. */
+function removeHome(home, kept) {
+  const owner = join(home, "owner");
+  for (const name of readdirSync(home)) {
+    if (name === "owner") continue;
+    try {
+      rmSync(join(home, name), { recursive: true, force: true, maxRetries: 3 });
+    } catch (error) {
+      kept.push(`${join(home, name)}: ${firstLine(error)}`);
+      return;
+    }
+  }
+  rmSync(owner, { force: true });
+  rmdirSync(home);
+  console.log(`Deleted ${home}`);
+}
+
 /** A folder that a removed worktree left, holding only node_modules and setup's links. */
 function leftover(path) {
   if (!lstatSync(path).isDirectory() || existsSync(join(path, ".git"))) return false;
@@ -202,6 +217,7 @@ function leftover(path) {
   return entries.every(
     (name) =>
       name === "node_modules" ||
+      (name === ".agents" && readdirSync(join(path, name)).every((n) => n === "node_modules")) ||
       (name === ".claude" &&
         readdirSync(join(path, name)).every((link) => isSetupLinkEntry(path, `.claude/${link}`))),
   );

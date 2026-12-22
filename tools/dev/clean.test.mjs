@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -11,6 +13,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import test from "node:test";
 import { checkoutHome, claimHome } from "./checkout.mjs";
 import { clean, cleanBuilds, sweep } from "./clean.mjs";
@@ -265,15 +269,8 @@ test("sweep removes what gone checkouts left and keeps what live ones own", (t) 
   const env = { ...process.env, FERMATA_DEV_HOME: join(root, "cache") };
   const git = (cwd, ...args) => execFileSync("git", args, { cwd, env, stdio: "pipe" });
   const home = (path) => checkoutHome(path, env).home;
-  const build = (path, ...data) => {
-    for (const name of ["t", "core"]) {
-      mkdirSync(join(home(path), name, "debug"), { recursive: true });
-      writeFileSync(
-        join(home(path), name, "CACHEDIR.TAG"),
-        "Signature: 8a477f597d28d172789f06886806bc55",
-      );
-    }
-    for (const name of data) {
+  const build = (path) => {
+    for (const name of ["t", "core", "archive", "webview"]) {
       mkdirSync(join(home(path), name), { recursive: true });
       writeFileSync(join(home(path), name, "data"), name);
     }
@@ -290,38 +287,40 @@ test("sweep removes what gone checkouts left and keeps what live ones own", (t) 
   };
 
   build(repo);
-  // A worktree that no development command ran in yet has no owner file.
+  // Worktrees made before owner files existed have none.
   const live = worktree("live");
-  build(live, "archive");
+  build(live);
   mkdirSync(join(live, "node_modules"));
-  const clone = join(root, "clone");
-  git(root, "clone", "--quiet", repo, clone);
-  claimHome(clone, env);
-  build(clone, "archive");
-  // T3 Code removes a worktree with Git, after its settle deleted the builds.
+  const claimed = join(root, "claimed");
+  git(root, "clone", "--quiet", repo, claimed);
+  claimHome(claimed, env);
+  build(claimed);
+  // Another clone that has not run a command since owner files began.
+  const unclaimed = join(root, "unclaimed");
+  git(root, "clone", "--quiet", repo, unclaimed);
+  build(unclaimed);
+  // T3 Code removes a worktree with Git after its settle deleted the builds.
   const removed = worktree("removed");
   claimHome(removed, env);
-  build(removed, "archive", "webview");
+  build(removed);
   git(repo, "worktree", "remove", removed);
   // A crash or a manual delete leaves the registration behind.
   const deleted = worktree("deleted");
   claimHome(deleted, env);
   build(deleted);
   rmSync(deleted, { recursive: true });
-  const unclaimed = join(root, "never-registered");
-  build(unclaimed);
   // An owner file copied from another home names a checkout that hashes elsewhere.
   const copied = join(root, "copied");
   build(copied);
-  writeFileSync(join(home(copied), "owner"), repo);
+  writeFileSync(join(home(copied), "owner"), join(root, "gone"));
   const linked = join(root, "linked");
-  symlinkSync(home(clone), home(linked), "junction");
+  symlinkSync(home(claimed), home(linked), "junction");
   const shared = join(env.FERMATA_DEV_HOME, "fm", "sidecars");
   mkdirSync(shared);
-  writeFileSync(join(shared, "CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55");
   const leftovers = [join(trees, "left"), join(env.FERMATA_DEV_HOME, "fm", "wt-left")];
   for (const path of leftovers) {
     mkdirSync(join(path, "node_modules", ".pnpm"), { recursive: true });
+    mkdirSync(join(path, ".agents", "node_modules"), { recursive: true });
     mkdirSync(join(path, ".claude"));
     symlinkSync(join(path, ".agents", "skills"), join(path, ".claude", "skills"), "junction");
   }
@@ -331,22 +330,45 @@ test("sweep removes what gone checkouts left and keeps what live ones own", (t) 
 
   for (const run of [1, 2]) {
     const kept = sweep({ cwd: live, env });
-    assert.deepEqual(kept, [
-      `${home(removed)}: no checkout owns it, and it holds archive, webview`,
-    ]);
-    for (const path of [repo, live, clone]) {
-      assert.ok(existsSync(join(home(path), "t", "CACHEDIR.TAG")), `run ${run}: ${path}`);
+    assert.equal(kept.length, 1, kept.join("\n"));
+    for (const path of [unclaimed, copied]) assert.ok(kept[0].includes(home(path)), kept[0]);
+    assert.match(kept[0], /no owner recorded/);
+    for (const path of [repo, live, claimed, unclaimed, copied]) {
+      for (const name of ["t", "archive", "webview"]) {
+        assert.ok(existsSync(join(home(path), name, "data")), `run ${run}: ${path} ${name}`);
+      }
     }
-    for (const path of [live, clone]) assert.ok(existsSync(join(home(path), "archive", "data")));
-    assert.equal(existsSync(join(home(removed), "t")), false);
-    assert.equal(existsSync(join(home(removed), "core")), false);
-    assert.ok(existsSync(join(home(removed), "archive", "data")));
-    assert.ok(existsSync(join(home(removed), "webview", "data")));
-    for (const path of [deleted, unclaimed, copied]) assert.equal(existsSync(home(path)), false);
-    assert.ok(existsSync(join(home(linked), "t", "CACHEDIR.TAG")));
-    assert.ok(existsSync(join(shared, "CACHEDIR.TAG")));
+    for (const path of [removed, deleted]) assert.equal(existsSync(home(path)), false, path);
+    assert.ok(existsSync(join(home(linked), "t", "data")));
+    assert.ok(existsSync(shared));
     for (const path of leftovers) assert.equal(existsSync(path), false, path);
     assert.ok(existsSync(join(notes, "notes.md")));
     assert.ok(existsSync(join(live, "node_modules")));
+  }
+  // The first sweep recorded the worktree's owner, so its home goes once the worktree does.
+  git(repo, "worktree", "remove", live, "--force");
+  sweep({ cwd: repo, env });
+  assert.equal(existsSync(home(live)), false);
+});
+
+test("commands of one checkout can claim its home at once", async () => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "fermata-claim-")));
+  try {
+    const env = { ...process.env, FERMATA_DEV_HOME: join(root, "cache") };
+    const checkout = join(root, "checkout");
+    const script = `
+      import { claimHome } from ${JSON.stringify(pathToFileURL(join(import.meta.dirname, "checkout.mjs")).href)};
+      while (Date.now() < ${Date.now() + 1500});
+      claimHome(${JSON.stringify(checkout)});
+    `;
+    const runs = Array.from({ length: 6 }, () =>
+      promisify(execFile)(process.execPath, ["--input-type=module", "-e", script], { env }),
+    );
+    await Promise.all(runs);
+    const { home } = checkoutHome(checkout, env);
+    assert.equal(readFileSync(join(home, "owner"), "utf8"), checkout);
+    assert.deepEqual(readdirSync(home), ["owner"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
