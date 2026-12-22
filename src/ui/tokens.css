@@ -91,7 +91,6 @@
   --chat-member: #0a8043;
   /* Lightness and chroma of an avatar without a picture, whose hue comes from its name. */
   --avatar-tint: 0.58 0.09;
-  --danger: light-dark(oklch(0.6 0.135 18), oklch(0.72 0.12 20));
 
   --shadow-panel:
     0 0 0 1px light-dark(transparent, rgb(255 255 255 / 4%)),
@@ -206,8 +205,11 @@
   --tone-fg: light-dark(oklch(0.52 0.17 27), oklch(0.74 0.13 25));
 }
 
-[data-tone="danger"] {
-  --tone: var(--danger);
+/* A field that holds a wrong value takes the tone too. */
+[data-tone="danger"],
+[data-invalid],
+[aria-invalid="true"] {
+  --tone: light-dark(oklch(0.6 0.135 18), oklch(0.72 0.12 20));
   --tone-fg: light-dark(oklch(0.52 0.13 18), oklch(0.76 0.1 20));
 }
 
