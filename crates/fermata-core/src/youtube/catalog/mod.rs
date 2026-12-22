@@ -1,9 +1,9 @@
 //! Lists a YouTube channel's items and keeps each one as a metadata-only Archive item.
 //!
 //! A scan reads the public and members RSS feeds, then pages through the Videos, Shorts, and Live
-//! tabs. It ends with the newest members-only uploads, which the tabs can leave out. Each page is saved before the next request, and nothing about the scan itself is stored.
-//! A later scan starts again from the feeds. The signed-in [`members`] listing pages through every
-//! members-only upload.
+//! tabs. It ends with the newest members-only uploads, which the tabs can leave out. Each page is
+//! saved before the next request, and nothing about the scan itself is stored. A later scan starts
+//! again from the feeds. The signed-in [`members`] listing pages through every members-only upload.
 
 pub(crate) mod browse;
 mod http;
