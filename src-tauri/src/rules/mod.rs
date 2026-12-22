@@ -420,6 +420,12 @@ pub async fn start_batches(
                 Ok((condition, batch.quality, recent))
             })
             .collect::<Result<Vec<_>, String>>()?;
+        let subscribed = || {
+            lock(&library.workspace)
+                .is_subscribed(channel)
+                .map_err(error)
+        };
+        let was_subscribed = subscribed()?;
         list_members(
             &library,
             &signed_in,
@@ -435,6 +441,9 @@ pub async fn start_batches(
             let started = {
                 let archive = lock(&library.archive);
                 let mut workspace = lock(&library.workspace);
+                if was_subscribed && !workspace.is_subscribed(channel).map_err(error)? {
+                    return Err("the channel was removed while its items were read".to_owned());
+                }
                 rules::start_batch(
                     &archive,
                     &mut workspace,
@@ -474,7 +483,7 @@ fn list_members<'a>(
     for source in sources.iter().filter(|source| {
         (conditions.clone()).any(|taken| taken.takes_items() && taken.takes_source(source))
     }) {
-        crate::channels::list_members(signed_in, library, channel, source, |_| {});
+        crate::channels::list_members(signed_in, library, channel, source, |_| true);
     }
 }
 

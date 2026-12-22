@@ -112,6 +112,8 @@ enum Refresh {
 struct ActiveScanState {
     /// A background poll holds the channel, and no manual scan has run yet.
     claimed: bool,
+    /// What a manual scan reads. `None` under a claim, before its first source, and once
+    /// [`ChannelRuntime::stop`] told it to end.
     in_flight: Option<(SourceId, Refresh)>,
     pending: VecDeque<(SourceId, Refresh)>,
 }
@@ -234,6 +236,26 @@ impl ChannelRuntime {
         })
     }
 
+    /// Drops what the manual scans of `id` still have to do. The one that runs ends after its page.
+    pub fn stop(&self, id: ChannelId) {
+        if let Some(state) = lock(&self.active).get_mut(&id) {
+            state.in_flight = None;
+            state.pending.clear();
+        }
+    }
+
+    /// Scans the sources of a channel that was just subscribed in full, from the first page of its
+    /// members listing too, which an earlier subscription may have left midway.
+    pub fn spawn_first_scan(
+        self: &Arc<Self>,
+        library: Arc<Library>,
+        id: ChannelId,
+        sources: Vec<SourceId>,
+    ) {
+        self.signed_in.start_over(&sources);
+        self.spawn_channel_scan(library, id, sources, true);
+    }
+
     pub fn spawn_channel_scan(
         self: &Arc<Self>,
         library: Arc<Library>,
@@ -311,6 +333,11 @@ impl Worker {
         None
     }
 
+    /// Whether the scan that this runs was told to end. Only for use while it runs.
+    fn stopped(&self) -> bool {
+        (lock(&self.runtime.active).get(&self.id)).is_some_and(|state| state.in_flight.is_none())
+    }
+
     fn run(mut self, library: &Library, transport: &mut impl Transport) {
         let channel_id = self.id;
         let runtime = self.runtime.clone();
@@ -373,7 +400,7 @@ impl Worker {
                 &mut members_failed,
             )
             .and_then(|()| {
-                if full {
+                if full && !self.stopped() {
                     lock(&library.workspace)
                         .mark_source_scanned(source, channels::now())
                         .map_err(error)?;
@@ -383,7 +410,7 @@ impl Worker {
         // A full scan, as at registration, lists members-only uploads even when a tab failed,
         // and so does any scan whose members feed failed, unless the Archive went away. A
         // listing that fails leaves the scan as it ended.
-        if (full || members_failed) && library.connected() {
+        if (full || members_failed) && library.connected() && !self.stopped() {
             list_members(
                 &self.runtime.signed_in,
                 library,
@@ -400,6 +427,7 @@ impl Worker {
                         pages,
                         page,
                     ));
+                    !self.stopped()
                 },
             );
         }
@@ -418,6 +446,9 @@ impl Worker {
     ) -> Result<(), String> {
         let mut scan = Scan::with_mode(self.id, source, mode);
         loop {
+            if self.stopped() {
+                return Ok(());
+            }
             let Some(step) = scan.prepare(&lock(&library.archive)).map_err(error)? else {
                 return Ok(());
             };
@@ -445,14 +476,14 @@ impl Worker {
 }
 
 /// Lists every page of `source`'s members-only uploads that the signed-in account can see into
-/// the channel `channel`, logs each page, and calls `saved` with each. Stops early when the
-/// signed-in context must wait. A listing that fails leaves what it saved.
+/// the channel `channel`, logs each page, and calls `saved` with each, which returns whether to
+/// go on. Stops early when the signed-in context must wait. A listing that fails leaves what it saved.
 pub(crate) fn list_members(
     signed_in: &SignedIn,
     library: &Library,
     channel: ChannelId,
     source: &SourceId,
-    mut saved: impl FnMut(Page),
+    mut saved: impl FnMut(Page) -> bool,
 ) {
     let mut sent = 0;
     loop {
@@ -475,8 +506,15 @@ pub(crate) fn list_members(
             signed_in.until(channels::now()),
         );
         match listed {
-            Ok(Listed::More(page)) => saved(page),
-            Ok(Listed::Done(page)) => return page.into_iter().for_each(saved),
+            Ok(Listed::More(page)) => {
+                if !saved(page) {
+                    return;
+                }
+            }
+            Ok(Listed::Done(page)) => {
+                page.map(saved);
+                return;
+            }
             Ok(Listed::Stopped(error)) => {
                 if let Some(error) = error {
                     eprintln!("members_scan: {error}");
@@ -664,6 +702,37 @@ mod tests {
             .map(|e| e["full"].as_bool().unwrap())
             .collect();
         assert_eq!(starts, [false, true]);
+    }
+
+    #[test]
+    fn a_stopped_scan_ends_after_its_page_and_a_later_one_starts_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = open(&dir);
+        let summary = registered(&library);
+        let source = &summary.sources[0];
+        let runtime = Arc::new(ChannelRuntime::default());
+        let scanned = || lock(&library.workspace).is_source_scanned(source).unwrap();
+        for again in [false, true] {
+            let mut feeds = 0;
+            let worker = runtime
+                .reserve(summary.id, summary.sources.clone(), Refresh::Full)
+                .unwrap();
+            worker.run(
+                &library,
+                &mut OnFeed(|_: &str| {
+                    feeds += 1;
+                    if feeds == 1 {
+                        runtime.stop(summary.id);
+                        if again {
+                            runtime.reserve(summary.id, summary.sources.clone(), Refresh::Full);
+                        }
+                    }
+                }),
+            );
+            assert_eq!(feeds, if again { 3 } else { 1 });
+            assert_eq!(scanned(), again);
+            assert!(runtime.status(false, 0).active.is_empty());
+        }
     }
 
     #[test]

@@ -148,18 +148,16 @@ fn queue_once_and_register_uploader_later() {
         owner
     );
     assert!(w.is_subscribed(owner).unwrap());
+    let mut register = |w: &mut Workspace| {
+        let source = SourceId::youtube(OWNER);
+        channels::register_youtube_channel(&mut archive, w, source, "Replacement", now)
+    };
+    assert!(register(&mut w).is_err());
     w.unsubscribe(owner).unwrap();
-    assert!(
-        channels::register_youtube_channel(
-            &mut archive,
-            &mut w,
-            SourceId::youtube(OWNER),
-            "Replacement",
-            now
-        )
-        .is_err()
-    );
-    assert_eq!(archive.catalog().channels[&owner].record.name, "Uploader");
+    assert_eq!(register(&mut w).unwrap(), owner);
+    let record = &archive.catalog().channels[&owner].record;
+    assert_eq!(record.name, "Replacement");
+    w.unsubscribe(owner).unwrap();
     w.set_rules(channel, &mut []).unwrap();
     assert!(!following(&w, "PLfake").unwrap());
     assert_eq!(current(&archive, back.source()), Some(&back));

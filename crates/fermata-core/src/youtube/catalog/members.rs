@@ -114,6 +114,11 @@ impl SignedIn {
         }
     }
 
+    /// Drops the kept page of each of `sources`, so its next listing begins at the first.
+    pub fn start_over(&self, sources: &[SourceId]) {
+        lock(&self.listings).retain(|source, _| !sources.contains(source));
+    }
+
     /// Lists the next page of `source`'s members-only uploads into the channel `owner`, resuming
     /// the listing where it stopped. Sends at most one request, adds it to `sent`, and holds no
     /// lock during it. Any other answer YouTube refuses ends the listing with an error.

@@ -2,6 +2,7 @@ mod home;
 mod image;
 mod infos;
 pub mod lookup;
+mod removal;
 mod tab;
 #[cfg(test)]
 mod tests;
@@ -13,6 +14,7 @@ pub use infos::read_infos;
 pub use lookup::{
     HttpLookup, LookupError, LookupRequest, LookupTransport, ResolvedChannel, find_channels,
 };
+pub use removal::{Removed, remove_channel};
 pub use tab::{Listed, kind_of};
 pub use url::{ChannelInput, parse_channel_input};
 
@@ -22,6 +24,7 @@ use crate::archive::{
 };
 use crate::index::{self, ItemFacts, Workspace};
 use crate::library::MediaState;
+use crate::queue::{Origin, Purpose, State};
 use crate::tags::Tags;
 use jiff::Timestamp;
 use std::collections::BTreeMap;
@@ -176,13 +179,35 @@ fn check_source(archive: &Archive, source: &SourceId) -> Result<(), ChannelError
     Ok(())
 }
 
-/// Only a channel created under its raw uploader ID can be named during registration.
-pub fn unnamed_uploader(archive: &Archive, source: &SourceId, owner: ChannelId) -> bool {
-    archive.catalog().channels.get(&owner).is_some_and(|entry| {
-        entry.record.name == source.id && entry.record.sources() == std::slice::from_ref(source)
-    })
+/// Subscribes `id` unless it is. Its sources start over as if first registered, so nothing that
+/// they published while Fermata did not look counts as new, and a batch takes again what a rule or
+/// batch had queued and [`remove_channel`] cancelled.
+fn subscribe(
+    archive: &Archive,
+    workspace: &mut Workspace,
+    id: ChannelId,
+    now: Timestamp,
+) -> Result<(), ChannelError> {
+    if !workspace.is_subscribed(id)? {
+        for source in channel(archive, id)?.sources() {
+            workspace.restart_source(source, now)?;
+        }
+        let items = &archive.catalog().items;
+        for job in workspace.jobs_in(&[State::Cancelled])? {
+            if matches!(job.purpose, Purpose::Media | Purpose::Record)
+                && job.origin != Origin::User
+                && (items.get(&job.item)).is_some_and(|item| item.owner == id)
+            {
+                workspace.delete_job(job.id)?;
+            }
+        }
+        workspace.subscribe(id, now)?;
+    }
+    Ok(())
 }
 
+/// Registers the channel of `source` under `display_name`. One that Fermata kept without a
+/// subscription, as after [`remove_channel`] or for an uploader, is registered as it is.
 pub fn register_youtube_channel(
     archive: &mut Archive,
     workspace: &mut Workspace,
@@ -192,12 +217,12 @@ pub fn register_youtube_channel(
 ) -> Result<ChannelId, ChannelError> {
     let name = name(display_name)?;
     if let Some(owner) = archive.catalog().channel_by_source(&source)
-        && unnamed_uploader(archive, &source, owner)
         && !workspace.is_subscribed(owner)?
     {
-        workspace.watch_source(&source, now)?;
-        rename_channel(archive, workspace, owner, name)?;
-        workspace.subscribe(owner, now)?;
+        if channel(archive, owner)?.name != name {
+            rename_channel(archive, workspace, owner, name)?;
+        }
+        subscribe(archive, workspace, owner, now)?;
         return Ok(owner);
     }
     check_source(archive, &source)?;
@@ -243,8 +268,7 @@ pub fn link_youtube_source(
     check_source(archive, &source)?;
     workspace.watch_source(&source, now)?;
     let _saved = archive.link_channel_source(id, source, workspace)?;
-    workspace.subscribe(id, now)?;
-    Ok(())
+    subscribe(archive, workspace, id, now)
 }
 
 /// Every item that the person did not hide.

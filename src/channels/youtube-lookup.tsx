@@ -13,6 +13,7 @@ import styles from "./youtube-lookup.module.css";
 /** Finds a YouTube channel by address, handle, ID or name, and picks one of what it finds. */
 export function YoutubeLookup(props: {
   source: ChannelsSource;
+  /** The channel to link what is found to, which takes only what no channel has. */
   current?: ChannelId;
   disabled: boolean;
   onResult: (result: ChannelLookupDto | undefined) => void;
@@ -23,6 +24,7 @@ export function YoutubeLookup(props: {
   const [problem, setProblem] = createSignal<string>();
   const [found, setFound] = createSignal<ChannelLookupDto[]>();
   const [picked, setPicked] = createSignal<string | null>(null);
+  const taken = (channel: ChannelLookupDto) => !!takenBy(channel, props.current);
   let disposed = false;
   // Counts what a late answer must match, since the person can edit the text meanwhile.
   let asked = 0;
@@ -51,7 +53,7 @@ export function YoutubeLookup(props: {
       const channels = await props.source.find(text);
       if (late()) return;
       setFound(channels);
-      if (channels.length === 1 && !channels[0].alreadyRegistered) pick(channels[0]);
+      if (channels.length === 1 && !taken(channels[0])) pick(channels[0]);
     } catch (error) {
       if (!late()) setProblem(String(error));
     } finally {
@@ -125,12 +127,17 @@ export function YoutubeLookup(props: {
   );
 }
 
+/** The channel that keeps `found` from being picked. A kept one can be registered again. */
+const takenBy = (found: ChannelLookupDto, linking?: ChannelId) =>
+  found.owner && (linking || found.owner.registered) ? found.owner : undefined;
+
 /** One channel to pick, or the way to the channel that already has it. */
 function Found(props: {
   channel: ChannelLookupDto;
   current?: ChannelId;
   onVisit: (id: ChannelId) => void;
 }) {
+  const owner = () => takenBy(props.channel, props.current);
   const facts = () =>
     [
       props.channel.handle,
@@ -140,11 +147,7 @@ function Found(props: {
       .join(" · ");
   return (
     <div class={styles.row}>
-      <Radio
-        class={styles.channel}
-        value={props.channel.source.id}
-        disabled={!!props.channel.alreadyRegistered}
-      >
+      <Radio class={styles.channel} value={props.channel.source.id} disabled={!!owner()}>
         <span class={styles.dot}>
           <RadioIndicator />
         </span>
@@ -158,14 +161,14 @@ function Found(props: {
           <span>{facts()}</span>
         </span>
       </Radio>
-      <Show when={props.channel.alreadyRegistered}>
+      <Show when={owner()}>
         {(owner) => (
           <Show
             when={owner().id !== props.current}
             fallback={<span class={styles.owned}>연결됨</span>}
           >
             <Button size="sm" onClick={() => props.onVisit(owner().id)}>
-              등록된 채널 보기
+              {owner().registered ? "등록된 채널 보기" : "보관 중인 채널 보기"}
             </Button>
           </Show>
         )}
