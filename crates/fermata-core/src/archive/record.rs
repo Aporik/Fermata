@@ -279,6 +279,12 @@ impl Item {
         eligible
     }
 
+    /// Leaves the item without a representative, which it may only be saved with when every
+    /// version is discarded.
+    pub fn clear_representative(&mut self) {
+        self.representative = None;
+    }
+
     /// Replaces a listed version's map to broadcast time. Returns whether the version is listed.
     #[must_use]
     pub fn set_map(&mut self, id: VersionId, map: Vec<Span>) -> bool {

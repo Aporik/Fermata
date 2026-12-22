@@ -14,7 +14,7 @@ import styles from "./settings-screen.module.css";
 /** The Archive's `trash/`: discarded versions to restore, and the button that empties it. */
 export function TrashSection(props: {
   source: LiveSource;
-  /** Restoring or deleting changed what live items list. */
+  /** Restoring or deleting changed which files items list. */
   onChanged: () => void;
 }) {
   const trash = createMemo(() => props.source.trash());
@@ -78,8 +78,8 @@ export function TrashSection(props: {
             휴지통
           </SectionHead>
           <p class={styles.note}>
-            라이브 항목에서 새 버전이나 발췌가 대신하게 된 파일을 여기로 옮겨요. 7일이 지나면
-            지우고, 그 전에는 복원할 수 있어요.
+            삭제한 영상과, 라이브 항목에서 새 버전이나 발췌가 대신하게 된 파일을 여기로 옮겨요.
+            7일이 지나면 지우고, 그 전에는 복원할 수 있어요.
           </p>
           <Show when={problem()}>
             {(message) => (
@@ -99,7 +99,7 @@ export function TrashSection(props: {
             fallback={
               <div class={styles.empty}>
                 <Empty icon="trash" title="휴지통이 비어 있어요">
-                  버린 버전이 생기면 7일 동안 여기에 있어요.
+                  삭제한 영상은 7일 동안 여기에 있어요.
                 </Empty>
               </div>
             }

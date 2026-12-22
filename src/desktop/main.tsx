@@ -406,6 +406,7 @@ const live: LiveSource = {
   },
   timelines: commands.liveTimelines,
   trash: commands.listTrash,
+  deleteMedia: commands.deleteMedia,
   restore: async (item, version) => {
     await commands.restoreVersion(item, version);
   },

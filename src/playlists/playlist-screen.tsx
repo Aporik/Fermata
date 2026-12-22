@@ -44,7 +44,11 @@ function itemHref(item: LibraryItem | null) {
 }
 
 export function PlaylistScreen(props: { library: LibrarySource; id: PlaylistId }) {
-  const detail = createMemo(() => props.library.playlist(props.id));
+  const { deletion } = useContext(Videos);
+  const detail = createMemo(() => {
+    deletion.changed();
+    return props.library.playlist(props.id);
+  });
   return (
     <Panel>
       <Errored

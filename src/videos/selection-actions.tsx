@@ -9,7 +9,7 @@ import { IconButton } from "../ui/components/button";
 import { Menu } from "../ui/components/menu";
 import { Videos, type Video } from "./video-actions";
 
-/** What selection mode does with `videos`. `children` go last. */
+/** What selection mode does with `videos`. `children` go before deleting. */
 export function SelectionActions(props: {
   videos: Video[];
   /** The person's own list that shows them. */
@@ -18,7 +18,7 @@ export function SelectionActions(props: {
   children?: JSX.Element;
 }) {
   const organizer = useOrganizer();
-  const { downloads, live, hidden } = useContext(Videos);
+  const { downloads, live, hidden, deletion } = useContext(Videos);
   /** The ones that a save would fetch: on YouTube, not saved, over, and without a job under way. */
   const unsaved = createMemo(() =>
     props.videos.filter((video) => {
@@ -37,6 +37,10 @@ export function SelectionActions(props: {
   function hide() {
     hidden.set(ids(), !allHidden());
     props.onDone();
+  }
+  const saved = () => props.videos.filter((video) => video.media === "saved");
+  async function remove() {
+    if (await deletion.ask(saved())) props.onDone();
   }
   return (
     <>
@@ -81,6 +85,13 @@ export function SelectionActions(props: {
         onClick={hide}
       />
       {props.children}
+      <IconButton
+        icon="trash"
+        label="삭제"
+        size="sm"
+        disabled={!saved().length}
+        onClick={() => void remove()}
+      />
     </>
   );
 }

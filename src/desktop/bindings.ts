@@ -449,7 +449,12 @@ export const commands = {
 	 *  and other entries of `trash/`, which only the person deletes.
 	 */
 	listTrash: () => __TAURI_INVOKE<TrashDto>("list_trash"),
-	/**  Lists a discarded version under its item again. */
+	/**
+	 *  Moves the media of each item to the trash. An item that cannot be deleted now leaves the others
+	 *  deleted.
+	 */
+	deleteMedia: (items: ItemId[]) => __TAURI_INVOKE<DeletionDto>("delete_media", { items }),
+	/**  Lists a discarded version under its item again, with those that the person deleted with it. */
 	restoreVersion: (item: ItemId, version: VersionId) => __TAURI_INVOKE<null>("restore_version", { item, version }),
 	/**  Deletes the trash entries at `paths` now, as the person asks. */
 	deleteTrash: (paths: string[]) => __TAURI_INVOKE<null>("delete_trash", { paths }),
@@ -1113,6 +1118,19 @@ export type ContentDto = {
 	attachments: AttachmentDto[],
 	published: Published | null,
 	observed: string,
+};
+
+/**  An item whose media went to the trash. */
+export type DeletedDto = {
+	item: ItemId,
+	/**  Restoring it brings back every version that went with it. */
+	version: VersionId,
+};
+
+export type DeletionDto = {
+	deleted: DeletedDto[],
+	/**  Why the first of the others was left as it is. */
+	problem: string | null,
 };
 
 export type DownloadEventDto = {

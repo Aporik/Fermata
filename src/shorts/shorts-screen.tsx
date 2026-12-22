@@ -45,7 +45,7 @@ const keepFocus = (event: MouseEvent) => event.preventDefault();
 export function ShortsScreen(props: { item: ItemId; channels: ChannelsSource }) {
   const source = untrack(() => props.channels.player);
   const organizer = useOrganizer();
-  const { hidden } = useContext(Videos);
+  const { hidden, deletion } = useContext(Videos);
   const first = untrack(() => props.item);
   const known = openedWith(first);
   const [feed, setFeed] = createSignal<Short[]>(
@@ -161,6 +161,19 @@ export function ShortsScreen(props: { item: ItemId; channels: ChannelsSource }) 
     return () => {
       stale = true;
     };
+  });
+
+  // A deletion of what plays goes on online, and its undo comes back to the file.
+  createEffect(deletion.changed, (changed) => {
+    const item = untrack(current);
+    if (!changed?.has(item)) return;
+    const show = (found: { playable?: Playable; failed?: string }) => {
+      if (current() === item) setRead({ item, ...found });
+    };
+    source.playable(item).then(
+      (playable) => show({ playable }),
+      (error: unknown) => show({ failed: String(error) }),
+    );
   });
 
   let disposed = false;

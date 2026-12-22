@@ -107,6 +107,12 @@ export const said: [string, string][] = [
   ["version {0} is not listed in its item", "이미 없는 파일이에요. 화면을 다시 열어 확인하세요."],
   ["version {} is no longer in the item", "클립의 원본 파일이 없어져 내보낼 수 없어요."],
   ["the item has no media", noMedia],
+  ["the item is being recorded", "녹화 중이에요. 녹화가 끝난 뒤 삭제하세요."],
+  ["the item is being saved", "저장 중이에요. 끝나거나 취소한 뒤 삭제하세요."],
+  [
+    "the versions of the item are being compared",
+    "방송을 마무리하는 중이에요. 끝난 뒤 삭제하세요.",
+  ],
   ["the clip is no longer in the item", "이미 지운 클립이에요."],
   ["the clip is already exporting", queued],
   ["the export was cancelled", "내보내기를 취소했어요."],

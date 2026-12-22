@@ -3,13 +3,18 @@
 mod timeline;
 
 use std::path::Path;
+use std::sync::Arc;
 
 use fermata_core::archive::{self, Clock, Item, ItemId, Origin, Version, VersionId};
+use fermata_core::deletion;
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::State;
 
+use crate::background::Background;
 use crate::media::{Library, Opened, blocking, lock};
+use crate::youtube::download::Downloads;
 use timeline::{BarDto, Versions};
 pub use timeline::{PieceDto, ProgramDto};
 #[cfg(test)]
@@ -237,7 +242,63 @@ pub async fn list_trash(opened: State<'_, Opened>) -> Result<TrashDto, String> {
     .await
 }
 
-/// Lists a discarded version under its item again.
+/// An item whose media went to the trash.
+#[derive(Clone, Debug, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletedDto {
+    item: ItemId,
+    /// Restoring it brings back every version that went with it.
+    version: VersionId,
+}
+
+#[derive(Clone, Debug, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletionDto {
+    deleted: Vec<DeletedDto>,
+    /// Why the first of the others was left as it is.
+    problem: Option<String>,
+}
+
+/// Moves the media of each item to the trash. An item that cannot be deleted now leaves the others
+/// deleted.
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_media(
+    items: Vec<ItemId>,
+    opened: State<'_, Opened>,
+    downloads: State<'_, Arc<Downloads>>,
+    background: State<'_, Arc<Background>>,
+) -> Result<DeletionDto, String> {
+    let (downloads, background) = (downloads.inner().clone(), background.inner().clone());
+    blocking(opened, move |library| {
+        let mut deletion = DeletionDto {
+            deleted: Vec::new(),
+            problem: None,
+        };
+        for item in items {
+            let result = {
+                let mut archive = lock(&library.archive);
+                let mut workspace = lock(&library.workspace);
+                deletion::delete(&mut archive, &mut workspace, item, Timestamp::now())
+            };
+            match result {
+                Ok(version) => {
+                    downloads.promotion_changed(&library, item);
+                    deletion.deleted.push(DeletedDto { item, version });
+                }
+                Err(error) => {
+                    deletion.problem.get_or_insert(error.to_string());
+                }
+            }
+        }
+        // A promotion that waited settles.
+        background.wake();
+        Ok(deletion)
+    })
+    .await
+}
+
+/// Lists a discarded version under its item again, with those that the person deleted with it.
 #[tauri::command]
 #[specta::specta]
 pub async fn restore_version(
@@ -247,10 +308,8 @@ pub async fn restore_version(
 ) -> Result<(), String> {
     blocking(opened, move |library| {
         let mut archive = lock(&library.archive);
-        let _: archive::Saved = archive
-            .restore(item, version, &mut lock(&library.workspace))
-            .map_err(|error| error.to_string())?;
-        Ok(())
+        deletion::restore(&mut archive, &mut lock(&library.workspace), item, version)
+            .map_err(|error| error.to_string())
     })
     .await
 }

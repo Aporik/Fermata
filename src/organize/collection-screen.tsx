@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show, useContext } from "solid-js";
 import type { CollectionDto, CollectionId, ItemId, LibraryItem } from "../desktop/bindings";
 import type { LibrarySource } from "../library/source";
 import { Alert } from "../ui/components/alert";
@@ -16,7 +16,7 @@ import { collectionContext } from "../player/playlist/entries";
 import { PlayButtons } from "../player/playlist/play-buttons";
 import { follow } from "../player/playlist/playlist";
 import { SelectionActions } from "../videos/selection-actions";
-import { libraryVideo } from "../videos/video-actions";
+import { libraryVideo, Videos } from "../videos/video-actions";
 import { ItemRow } from "./item-row";
 import { CollectionMenuItems } from "./menu-items";
 import { ordered, type Sort } from "./order";
@@ -81,10 +81,11 @@ function Collection(props: {
   const [details, setDetails] = createSignal<Map<ItemId, LibraryItem>>();
   const [problem, setProblem] = createSignal<string>();
   const [attempt, setAttempt] = createSignal(0);
+  const { deletion } = useContext(Videos);
   // Moving an item keeps the same items, so it reads nothing again.
   const members = createMemo(() => [...props.collection.items].sort().join(","));
   createEffect(
-    () => [members(), attempt()] as const,
+    () => [members(), attempt(), deletion.changed()] as const,
     ([joined]) => {
       let current = true;
       setProblem(undefined);

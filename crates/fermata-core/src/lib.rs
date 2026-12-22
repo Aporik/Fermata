@@ -3,6 +3,7 @@
 pub mod archive;
 pub mod channels;
 pub mod clips;
+pub mod deletion;
 pub mod diagnostics;
 pub mod discovery;
 pub mod files;

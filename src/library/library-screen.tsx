@@ -70,7 +70,7 @@ export function LibraryScreen(props: {
   search: Search;
   onChange: (change: Partial<Search>) => void;
 }) {
-  const { hidden } = useContext(Videos);
+  const { hidden, deletion } = useContext(Videos);
   // One memo each, so another tab searches nothing again.
   const text = createMemo(() => props.search.query);
   const channel = createMemo(() => props.search.channel ?? null);
@@ -89,6 +89,7 @@ export function LibraryScreen(props: {
 
   const results = createMemo(() => {
     hidden.revision();
+    deletion.changed();
     return props.source.search({
       scope: scope(limit()),
       filter: filter(),

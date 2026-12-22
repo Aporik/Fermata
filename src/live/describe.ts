@@ -20,7 +20,7 @@ export const origins: Record<OriginDto, string> = {
 export const trashReasons: Record<TrashReasonDto, string> = {
   covered: "새 버전에 내용이 모두 있어요",
   excerpted: "다른 버전에 없던 구간은 발췌로 남겼어요",
-  requested: "직접 버렸어요",
+  requested: "직접 삭제했어요",
 };
 
 const misses: Record<Miss, string> = {

@@ -46,6 +46,7 @@ import { Button } from "../ui/components/button";
 import { ErrorText, toastError } from "../ui/components/error-text";
 import { Page, Panel } from "../ui/layout/panel";
 import { NavItem, NavNotice, NavSection, Shell } from "../ui/layout/shell";
+import { createDeletion } from "../videos/deletion";
 import { createHidden } from "../videos/hidden";
 import { Videos, type VideoActions } from "../videos/video-actions";
 import { VideoGridSkeleton } from "../ui/layout/video-grid";
@@ -225,10 +226,15 @@ export function ChannelsApp(props: {
     },
   );
   const hidden = createHidden({ source: () => props.organize, onChanged: () => reload() });
+  const deletion = createDeletion({
+    source: () => props.live,
+    onChanged: mediaMoved,
+  });
   const videos: VideoActions = {
     downloads,
     live,
     hidden,
+    deletion,
     open: (item) => props.library.open(item),
     reveal: (item) => props.library.reveal(item),
     browse: (video) => props.channels.player.online.browse(video),
@@ -248,6 +254,11 @@ export function ChannelsApp(props: {
     void refresh(list);
     setChanges((count) => count + 1);
     if (current() && (!id || current() === id)) void refresh(detail);
+  }
+  /** Media went to the trash or came back. */
+  function mediaMoved() {
+    reload();
+    live.reload();
   }
   function visit(id: ChannelId) {
     setRegistering(false);
@@ -532,7 +543,7 @@ export function ChannelsApp(props: {
             importing={importActive()}
             ytDlp={ytDlp}
             trash={props.live}
-            onTrashChanged={() => live.reload()}
+            onTrashChanged={mediaMoved}
             openLogs={props.openLogs}
           />
         </Show>

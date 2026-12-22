@@ -46,6 +46,7 @@ pub use progress::{
     Seen, SettleReason, Settled, Stage,
 };
 use reference::Reference;
+pub(crate) use run::settle_deleted;
 pub use run::{
     Activity, Error, Observed, Promoter, SaveError, Saver, begin, follows_capture, observe, resume,
     settle_now,

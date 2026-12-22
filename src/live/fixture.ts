@@ -109,7 +109,7 @@ export function liveFixture(): LiveSource {
     return orphan ? [...discarded, orphan] : discarded;
   }
   function find(item: string) {
-    const found = list.find((owner) => owner.item === item);
+    const found = list.findLast((owner) => owner.item === item);
     if (!found) throw new Error("이 항목에는 휴지통에 버린 버전이 없어요.");
     return found;
   }
@@ -126,6 +126,15 @@ export function liveFixture(): LiveSource {
     trash: async () => {
       const all = entries();
       return { size: all.reduce((sum, entry) => sum + (entry.size ?? 0), 0), entries: all };
+    },
+    deleteMedia: async (items) => {
+      const free = items.filter((item) => item !== "0");
+      for (const item of free)
+        list.push({ item, title: item, trash: [trashed(`${item}-own`, "requested", 0)] });
+      return {
+        deleted: free.map((item) => ({ item, version: `${item}-own` })),
+        problem: free.length < items.length ? "the item is being recorded" : null,
+      };
     },
     restore: async (item, id) => {
       const owner = find(item);
