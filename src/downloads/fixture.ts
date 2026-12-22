@@ -4,7 +4,6 @@ import type {
   LanguageModel,
   ModelPurpose,
   PartDto,
-  PromotionDto,
   SingingJob,
   SummaryJob,
   TranscriptJob,
@@ -38,25 +37,8 @@ const models = {
   ],
 } satisfies Record<ModelPurpose, LanguageModel[]>;
 
-const promotions: PromotionDto[] = [
-  { item: "3", state: { state: "waiting" } },
-  {
-    item: "4",
-    state: {
-      state: "saving",
-      version: "post_live",
-      status: {
-        state: "downloading",
-        part: "video",
-        received: 1_037_400_000,
-        size: 2_470_000_000,
-      },
-    },
-  },
-];
-
 /** Pretends to download, then fails, because the preview cannot write an Archive. */
-export function downloadsFixture(showProgress: boolean): DownloadsSource {
+export function downloadsFixture(): DownloadsSource {
   let emit: (event: DownloadEventDto) => void = () => {};
   const timers = new Map<string, number>();
   const size = 48_000_000;
@@ -69,6 +51,7 @@ export function downloadsFixture(showProgress: boolean): DownloadsSource {
         state: "failed",
         reason: "storage",
         detail: "미리보기에서는 Archive에 저장하지 않아요.",
+        quality: chat ? null : { kind: "best" },
       },
     });
   }
@@ -117,25 +100,6 @@ export function downloadsFixture(showProgress: boolean): DownloadsSource {
   const served = ["gemma-4-12b-it", "gemma-4-e4b-it", "qwen4-14b-instruct"];
   const summaries = new Map<ItemId, { job: SummaryJob; start: number | null }>();
   const transcripts = new Map<ItemId, { job: TranscriptJob; start: number | null }>();
-  if (showProgress) {
-    summaries.set("talk", {
-      start: null,
-      job: {
-        item: "talk",
-        title: "주말 잡담 방송",
-        regenerate: false,
-        stage: { state: "segments", done: 4, total: 9 },
-      },
-    });
-    transcripts.set("talk", {
-      start: null,
-      job: {
-        item: "talk",
-        title: "주말 잡담 방송",
-        stage: { state: "model", retrying: false, percent: 62 },
-      },
-    });
-  }
   const analysis = new Map<ItemId, { job: SingingJob; start: number }>();
   return {
     singingInputs: async (item) => [
@@ -156,7 +120,7 @@ export function downloadsFixture(showProgress: boolean): DownloadsSource {
       });
     },
     singingJobs: async () => ({
-      prefetch: showProgress ? 34 : null,
+      prefetch: null,
       jobs: Array.from(analysis.values(), ({ job, start }) => {
         const seconds = Math.floor((Date.now() - start) / 100);
         if (job.stage.state !== "cancelled")
@@ -168,6 +132,7 @@ export function downloadsFixture(showProgress: boolean): DownloadsSource {
       const entry = analysis.get(item);
       if (entry) entry.job.stage = { state: "cancelled" };
     },
+    dismissSinging: async (items) => items.forEach((item) => analysis.delete(item)),
     automaticDetection: async () => automatic,
     setAutomaticDetection: async (on) => {
       automatic = on;
@@ -195,6 +160,7 @@ export function downloadsFixture(showProgress: boolean): DownloadsSource {
       const entry = transcripts.get(item);
       if (entry) entry.job.stage = { state: "cancelled" };
     },
+    dismissTranscripts: async (items) => items.forEach((item) => transcripts.delete(item)),
     automaticTranscription: async () => transcribing,
     setAutomaticTranscription: async (on) => {
       transcribing = on;
@@ -224,6 +190,7 @@ export function downloadsFixture(showProgress: boolean): DownloadsSource {
       const entry = summaries.get(item);
       if (entry) entry.job.stage = { state: "cancelled" };
     },
+    dismissSummaries: async (items) => items.forEach((item) => summaries.delete(item)),
     automaticSummary: async () => summarizing,
     setAutomaticSummary: async (on) => {
       summarizing = on;
@@ -281,19 +248,20 @@ export function downloadsFixture(showProgress: boolean): DownloadsSource {
         if (!timers.has(key)) continue;
         window.clearInterval(timers.get(key));
         timers.delete(key);
-        emit({ item, chat, status: { state: "cancelled" } });
+        const quality = chat ? null : ({ kind: "best" } as const);
+        emit({ item, chat, status: { state: "cancelled", quality } });
       }
     },
     cancelChat: async (item) => {
       window.clearInterval(timers.get("chat:" + item));
       timers.delete("chat:" + item);
-      emit({ item, chat: true, status: { state: "cancelled" } });
+      emit({ item, chat: true, status: { state: "cancelled", quality: null } });
     },
     running: async () => [],
     subscribe: async (listener) => {
       emit = listener;
     },
-    promotions: async () => (showProgress ? promotions : []),
+    promotions: async () => [],
     subscribePromotions: async () => {},
   };
 }

@@ -16,13 +16,12 @@ import { Progress } from "../ui/components/progress";
 import { StatusChip } from "../ui/components/status";
 import { Switch, SwitchPlace } from "../ui/components/switch";
 import { formatClock } from "../ui/format";
-import { apiProblems } from "./api-problems";
 import type { DownloadsSource } from "./source";
 
 /** The source that item menus transcribe with. */
 export const Transcripts = createContext<DownloadsSource>();
 
-export async function transcribe(source: DownloadsSource, item: ItemId) {
+async function transcribe(source: DownloadsSource, item: ItemId) {
   try {
     await source.transcribe(item);
     toast.success("다운로드에서 진행 상황을 확인하세요.");
@@ -60,6 +59,7 @@ export function ModelProgress(props: { retrying: boolean; percent: number | null
   );
 }
 
+/** How far a run is. Nothing once it ended. */
 export function generationProgress(job: TranscriptJob | SummaryJob) {
   const stage = job.stage;
   switch (stage.state) {
@@ -88,21 +88,9 @@ export function generationProgress(job: TranscriptJob | SummaryJob) {
       );
     }
     case "done":
-      return (
-        <StatusChip
-          status="saved"
-          label={"sentences" in stage ? stage.sentences + "문장" : stage.segments + "줄"}
-        />
-      );
     case "failed":
-      return (
-        <StatusChip
-          status="failed"
-          label={"problem" in stage && stage.problem ? apiProblems[stage.problem] : undefined}
-        />
-      );
     case "cancelled":
-      return <StatusChip status="cancelled" />;
+      return undefined;
   }
 }
 

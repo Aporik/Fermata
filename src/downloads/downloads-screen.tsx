@@ -1,356 +1,318 @@
+import type { JSX } from "@solidjs/web";
 import {
+  createEffect,
   createMemo,
-  Errored,
+  createSignal,
   For,
-  Loading,
-  Match,
+  onCleanup,
   onSettled,
-  refresh,
   Repeat,
   Show,
-  Switch,
-  useContext,
 } from "solid-js";
-import { toast } from "@ui-sdk/solid/toast";
-import type { DownloadStatusDto, SingingJob, SummaryJob, TranscriptJob } from "../desktop/bindings";
-import type { Live } from "../live/live";
-import type { OrganizeSource } from "../organize/source";
+import type { ItemId, LibraryItem } from "../desktop/bindings";
 import { Alert } from "../ui/components/alert";
-import { Button, ButtonPlace } from "../ui/components/button";
+import { Button } from "../ui/components/button";
+import { confirm } from "../ui/components/dialog";
 import { Empty } from "../ui/components/empty";
 import { PageTitle, SectionHead } from "../ui/components/heading";
-import { Progress } from "../ui/components/progress";
+import { More } from "../ui/components/more";
 import { Bar } from "../ui/components/skeleton";
 import skeleton from "../ui/components/skeleton.module.css";
-import { StatusChip } from "../ui/components/status";
-import { formatClock } from "../ui/format";
+import { createKept } from "../ui/layout/kept-scroll";
 import { Page, Panel } from "../ui/layout/panel";
-import { describe } from "./describe";
-import type { Downloads } from "./downloads";
-import { Singing } from "./singing";
-import type { DownloadsSource } from "./source";
-import { itemStep } from "./step";
-import { generationProgress, transcribe } from "./transcripts";
-import styles from "./singing.module.css";
+import type { Target, Work } from "./create-work";
+import { keepFocus, moveRows } from "./row-focus";
+import { describeChanges, inSection, isQueued, sections, type Entry, type Phase } from "./work";
+import { ModelRow, SignInRow, WorkRow, WorkRowPlace } from "./work-row";
+import styles from "./downloads-screen.module.css";
 
-/** How far a chat replay has read through the broadcast, such as `채팅 42:10 / 1:13:56`. */
-function chatProgress(status: DownloadStatusDto) {
-  if (status.state !== "chat") return undefined;
-  const { reached, length } = status;
-  if (length === null) return { label: "채팅 " + formatClock(reached), value: null };
-  return {
-    label: `채팅 ${formatClock(reached)} / ${formatClock(length)}`,
-    value: length > 0 ? Math.min(100, Math.floor((reached * 100) / length)) : null,
-  };
-}
+/** The first few of a long queue stand for the rest, so what is done stays in reach. */
+const FEW = 5;
+const MORE = 50;
+/** Changes that come close together, as when the queue empties, are told as one. */
+const SPEAK_AFTER_MS = 600;
 
-function progress(job: SingingJob) {
-  const stage = job.stage;
-  switch (stage.state) {
-    case "queued":
-      return <StatusChip status="queued" />;
-    case "model":
-      return (
-        <Progress
-          label={stage.percent === null ? "모델 준비 중" : "모델 다운로드 중"}
-          value={stage.percent}
-        />
-      );
-    case "preparing":
-      return <StatusChip status="collecting" label="분석 준비 중" />;
-    case "fetching":
-      return (
-        <Progress
-          label="오디오 다운로드"
-          value={stage.fraction === null ? null : Math.min(100, Math.round(stage.fraction * 100))}
-        />
-      );
-    case "running":
-      return (
-        <Progress
-          label={"분석 중 · " + formatClock(stage.seconds ?? 0)}
-          value={
-            job.duration
-              ? Math.min(99, Math.floor(((stage.seconds ?? 0) * 100) / job.duration))
-              : null
-          }
-        />
-      );
-    case "failed":
-      return <StatusChip status="failed" />;
-    case "cancelled":
-      return <StatusChip status="cancelled" />;
-    case "done":
-      return <StatusChip status="saved" label={"노래 구간 " + stage.songs + "개"} />;
-  }
-}
+const targetsOf = (entries: readonly Entry[]): Target[] =>
+  entries.flatMap(({ video, steps }) => steps.map((step) => ({ item: video.id, step })));
 
+const isBlocked = ({ lead }: Entry) => lead.phase === "problem" && lead.state === "blocked";
+
+/** Every video that Fermata works on, by how much it needs the person. */
 export function DownloadsScreen(props: {
-  downloads: Downloads;
-  live: Live;
-  source: DownloadsSource;
-  organize: OrganizeSource;
+  work: Work;
+  thumbnailUrl: (video: LibraryItem) => string | undefined;
 }) {
-  const open = useContext(Singing);
-  const singing = createMemo(() => props.source.singingJobs());
-  const hasSinging = () => singing().jobs.length > 0 || singing().prefetch !== null;
-  const summaries = createMemo(() => props.source.summaryJobs());
-  const transcripts = createMemo(() => props.source.transcriptJobs());
-  const saves = createMemo(() => {
-    const items = [...new Set([...props.live.open(), ...props.downloads.items()])];
-    return items.length ? props.organize.items(items) : [];
-  });
-  const chats = createMemo(() => {
-    const items = props.downloads.chatItems();
-    return items.length ? props.organize.items(items) : [];
-  });
-  onSettled(() => {
-    const timer = setInterval(() => {
-      void refresh(singing);
-      void refresh(transcripts);
-      void refresh(summaries);
-    }, 1000);
-    return () => clearInterval(timer);
-  });
-  async function cancel(job: SingingJob) {
-    try {
-      await props.source.cancelSinging(job.item);
-      void refresh(singing);
-    } catch {
-      toast.error("분석을 취소하지 못했어요.");
-    }
-  }
-  async function cancelSummary(job: SummaryJob) {
-    try {
-      await props.source.cancelSummary(job.item);
-      void refresh(summaries);
-    } catch {
-      toast.error("요약 생성을 취소하지 못했어요.");
-    }
-  }
-  async function retrySummary(job: SummaryJob) {
-    try {
-      await props.source.summarize(job.item, job.regenerate);
-      void refresh(summaries);
-    } catch {
-      toast.error("요약 생성을 시작하지 못했어요.");
-    }
-  }
-  async function cancelTranscript(job: TranscriptJob) {
-    try {
-      await props.source.cancelTranscript(job.item);
-      void refresh(transcripts);
-    } catch {
-      toast.error("스크립트 생성을 취소하지 못했어요.");
-    }
-  }
-  async function retry(job: TranscriptJob) {
-    await transcribe(props.source, job.item);
-    void refresh(transcripts);
-  }
   return (
     <Panel>
       <Page>
-        <PageTitle>다운로드</PageTitle>
-        <Errored fallback={<Alert tone="danger" title="작업을 읽지 못했어요." />}>
-          <Loading fallback={<JobsSkeleton />}>
-            <Show
-              when={
-                hasSinging() ||
-                transcripts().length ||
-                summaries().length ||
-                saves().length ||
-                chats().length
-              }
-              fallback={
-                <Empty icon="download" title="진행 중인 작업이 없어요">
-                  영상 저장과 분석 작업이 여기에 표시돼요.
-                </Empty>
-              }
-            >
-              <Show when={saves().length}>
-                <section class={styles.content}>
-                  <SectionHead>영상 저장</SectionHead>
-                  <For each={saves()}>
-                    {(item) => (
-                      <Show when={itemStep(props.downloads, props.live, item.id)}>
-                        {(step) => (
-                          <div class={styles.job}>
-                            <div class={styles.info}>
-                              <strong>{item.title}</strong>
-                              <Show
-                                when={step().status === "downloading"}
-                                fallback={
-                                  <StatusChip status={step().status} label={step().label} />
-                                }
-                              >
-                                <Progress label={step().label} value={step().value} labelled />
-                              </Show>
-                            </div>
-                            <Show when={step().cancel}>
-                              {(cancel) => (
-                                <Button
-                                  disabled={cancel().disabled}
-                                  onClick={() => props.downloads.cancel(item.id)}
-                                >
-                                  {cancel().label}
-                                </Button>
-                              )}
-                            </Show>
-                          </div>
-                        )}
-                      </Show>
-                    )}
-                  </For>
-                </section>
-              </Show>
-              <Show when={chats().length}>
-                <section class={styles.content}>
-                  <SectionHead>채팅 저장</SectionHead>
-                  <For each={chats()}>
-                    {(item) => (
-                      <Show when={props.downloads.chat(item.id)}>
-                        {(status) => (
-                          <div class={styles.job}>
-                            <div class={styles.info}>
-                              <strong>{item.title}</strong>
-                              <Show when={chatProgress(status())} fallback={describe(status())}>
-                                {(reading) => <Progress {...reading()} />}
-                              </Show>
-                            </div>
-                            <Show when={status().state !== "failed"}>
-                              <Button
-                                disabled={status().state === "publishing"}
-                                onClick={() => props.downloads.cancelChat(item.id)}
-                              >
-                                취소
-                              </Button>
-                            </Show>
-                          </div>
-                        )}
-                      </Show>
-                    )}
-                  </For>
-                </section>
-              </Show>
-              <Show when={hasSinging()}>
-                <section class={styles.content}>
-                  <SectionHead>노래 구간 분석</SectionHead>
-                  <Show when={singing().prefetch !== null}>
-                    <Progress label="모델 다운로드 중" value={singing().prefetch} />
-                  </Show>
-                  <For each={singing().jobs} keyed={(job) => job.item}>
-                    {(job) => (
-                      <div class={styles.job}>
-                        <div class={styles.info}>
-                          <strong>{job().title}</strong>
-                          {progress(job())}
-                        </div>
-                        <Show
-                          when={["done", "cancelled", "failed"].includes(job().stage.state)}
-                          fallback={
-                            <Button size="sm" variant="outline" onClick={() => cancel(job())}>
-                              취소
-                            </Button>
-                          }
-                        >
-                          <Button size="sm" onClick={() => open?.(job())}>
-                            {job().stage.state === "done" ? "결과 보기" : "다시 분석"}
-                          </Button>
-                        </Show>
-                      </div>
-                    )}
-                  </For>
-                </section>
-              </Show>
-              <GenerationJobs
-                title="스크립트 생성"
-                jobs={transcripts()}
-                cancel={cancelTranscript}
-                retry={retry}
-              />
-              <GenerationJobs
-                title="요약 생성"
-                jobs={summaries()}
-                cancel={cancelSummary}
-                retry={retrySummary}
-              />
-            </Show>
-          </Loading>
-        </Errored>
+        <div class={styles.top}>
+          <PageTitle>다운로드</PageTitle>
+          <Show when={props.work.ready()} fallback={<SumsPlace />}>
+            <Sums work={props.work} />
+          </Show>
+        </div>
+        <Show when={props.work.ready()} fallback={<WorkSkeleton />}>
+          <WorkList work={props.work} thumbnailUrl={props.thumbnailUrl} />
+        </Show>
       </Page>
     </Panel>
   );
 }
 
-/** Which kinds of work run is not known yet, so the section has no title. */
-function JobsSkeleton() {
+const sectionId = (phase: Phase) => "downloads-" + phase;
+
+/** How much there is of what lies further down. Each number leads to its section. */
+function Sums(props: { work: Work }) {
+  const sums = createMemo(() => {
+    const counted = sections.flatMap(({ phase, title }) => {
+      const count = countOf(props.work, phase);
+      return count ? [{ phase, title, count }] : [];
+    });
+    // A single section says its number itself, and problems always come first.
+    return counted.length > 1 ? counted.filter(({ phase }) => phase !== "problem") : [];
+  });
+  function jump(phase: Phase) {
+    const section = document.getElementById(sectionId(phase));
+    section?.focus({ preventScroll: true });
+    section?.scrollIntoView({ block: "start" });
+  }
   return (
-    <div class={[styles.content, skeleton.place]} role="status" aria-label="작업 불러오는 중">
-      <SectionHead>
-        <Bar width="72px" />
-      </SectionHead>
-      <Repeat count={3}>
-        {() => (
-          <div class={styles.job} aria-hidden="true">
-            <div class={styles.info}>
-              <strong>
-                <Bar width="45%" />
-              </strong>
-              <Bar width="96px" />
-            </div>
-            <ButtonPlace size="sm">취소</ButtonPlace>
-          </div>
-        )}
-      </Repeat>
+    <Show when={sums().length}>
+      <p class={styles.sums}>
+        <For each={sums()} keyed={(sum) => sum.phase}>
+          {(sum) => (
+            <button type="button" class={styles.sum} onClick={() => jump(sum().phase)}>
+              {sum().title} <b>{sum().count}</b>
+            </button>
+          )}
+        </For>
+      </p>
+    </Show>
+  );
+}
+
+function SumsPlace() {
+  return (
+    <p class={[styles.sums, skeleton.place]} aria-hidden="true">
+      <Repeat count={3}>{() => <Bar width="52px" />}</Repeat>
+    </p>
+  );
+}
+
+/** The rows of a section. The model that comes for analyses to follow is one of those that run. */
+const countOf = (work: Work, phase: Phase) =>
+  inSection(work.entries(), phase).length +
+  (phase === "running" && work.prefetch() !== null ? 1 : 0);
+
+function WorkList(props: { work: Work; thumbnailUrl: (video: LibraryItem) => string | undefined }) {
+  let list: HTMLElement | undefined;
+  onSettled(() => list && keepFocus(list));
+  const spoken = createSpoken(() => props.work.entries());
+  const [open, setOpen] = createSignal<ReadonlySet<ItemId>>(new Set<ItemId>());
+  function toggle(item: ItemId) {
+    setOpen((items) => {
+      const next = new Set(items);
+      if (!next.delete(item)) next.add(item);
+      return next;
+    });
+  }
+  const problems = createMemo(() => inSection(props.work.entries(), "problem"));
+  /** Blocked saves that one sign-in lets go on, which then take one row. */
+  const blocked = createMemo(() => {
+    const own = problems().filter(isBlocked);
+    return own.length > 1 ? own : [];
+  });
+  const failed = createMemo(() =>
+    blocked().length ? problems().filter((entry) => !isBlocked(entry)) : problems(),
+  );
+  const retries = createMemo(() =>
+    targetsOf(problems()).filter(
+      ({ step }) => step.phase === "problem" && step.state === "failed" && step.again,
+    ),
+  );
+  const running = createMemo(() => inSection(props.work.entries(), "running"));
+  const waiting = createMemo(() => inSection(props.work.entries(), "waiting"));
+  const queued = createMemo(() => targetsOf(waiting()).filter(({ step }) => isQueued(step)));
+  const done = createMemo(() => inSection(props.work.entries(), "done"));
+  const Rows = (own: { entries: readonly Entry[]; compact?: boolean }) => (
+    <For each={own.entries} keyed={(entry) => entry.video.id}>
+      {(entry) => (
+        <WorkRow
+          entry={entry()}
+          work={props.work}
+          image={props.thumbnailUrl(entry().video)}
+          compact={own.compact}
+          open={open().has(entry().video.id)}
+          onToggle={() => toggle(entry().video.id)}
+        />
+      )}
+    </For>
+  );
+  const [shown, setShown] = createKept("waiting", FEW);
+  async function empty() {
+    const videos = new Set(queued().map(({ item }) => item)).size;
+    const agreed = await confirm({
+      title: `대기 중인 영상 ${videos}개의 작업을 취소할까요?`,
+      description:
+        videos < waiting().length
+          ? "진행 중인 작업, 녹화 예약과 다시보기 대기는 그대로 둬요."
+          : "진행 중인 작업은 그대로 둬요.",
+      confirmLabel: "대기열 비우기",
+      danger: true,
+    });
+    if (agreed) props.work.stop(queued());
+  }
+  return (
+    <div class={styles.list} tabindex={-1} ref={(element) => (list = element)} onKeyDown={moveRows}>
+      <p class={styles.spoken} role="status">
+        {spoken()}
+      </p>
+      <Show when={props.work.lost().length}>
+        <Alert
+          tone="danger"
+          title={`${props.work.lost().join(", ")} 작업을 읽지 못했어요`}
+          action={
+            <Button size="sm" onClick={() => void props.work.read()}>
+              다시 읽기
+            </Button>
+          }
+        >
+          다른 작업은 계속 보여요.
+        </Alert>
+      </Show>
+      <Show
+        when={
+          !props.work.entries().length &&
+          props.work.prefetch() === null &&
+          !props.work.lost().length
+        }
+      >
+        <Empty icon="download" title="진행 중인 작업이 없어요">
+          영상을 저장하거나 분석하면 여기에서 진행 상황을 볼 수 있어요.
+        </Empty>
+      </Show>
+      <Section
+        phase="problem"
+        work={props.work}
+        action={
+          <Show when={retries().length > 1}>
+            <Button size="sm" variant="ghost" onClick={() => props.work.again(retries())}>
+              모두 다시 시도
+            </Button>
+          </Show>
+        }
+      >
+        <Show when={blocked().length}>
+          <SignInRow
+            entries={blocked()}
+            work={props.work}
+            open={open().has(SIGN_IN)}
+            onToggle={() => toggle(SIGN_IN)}
+          />
+        </Show>
+        <Rows entries={failed()} />
+      </Section>
+      <Section phase="running" work={props.work}>
+        <Rows entries={running()} />
+        <Show when={props.work.prefetch() !== null}>
+          <ModelRow percent={props.work.prefetch()} />
+        </Show>
+      </Section>
+      <Section
+        phase="waiting"
+        work={props.work}
+        action={
+          <Show when={queued().length}>
+            <Button size="sm" variant="ghost" onClick={() => void empty()}>
+              대기열 비우기
+            </Button>
+          </Show>
+        }
+      >
+        <Rows entries={waiting().slice(0, shown())} compact />
+        <Show when={waiting().length > shown()}>
+          <li class={styles.more}>
+            <More
+              shown={shown()}
+              total={waiting().length}
+              onMore={() => setShown(shown() + MORE)}
+            />
+          </li>
+        </Show>
+      </Section>
+      <Section
+        phase="done"
+        work={props.work}
+        action={
+          <Button size="sm" variant="ghost" onClick={() => props.work.dismiss(targetsOf(done()))}>
+            목록 지우기
+          </Button>
+        }
+      >
+        <Rows entries={done()} compact />
+      </Section>
     </div>
   );
 }
 
-function GenerationJobs<T extends TranscriptJob | SummaryJob>(props: {
-  title: string;
-  jobs: T[];
-  cancel: (job: T) => Promise<void>;
-  retry: (job: T) => Promise<void>;
-}) {
+/** Stands for the row of blocked saves among the open videos. */
+const SIGN_IN = "sign-in";
+
+function Section(props: { phase: Phase; work: Work; action?: JSX.Element; children: JSX.Element }) {
+  const title = () => sections.find(({ phase }) => phase === props.phase)?.title;
+  const count = () => countOf(props.work, props.phase);
   return (
-    <Show when={props.jobs.length}>
-      <section class={styles.content}>
-        <SectionHead>{props.title}</SectionHead>
-        <For each={props.jobs} keyed={(job) => job.item}>
-          {(job) => (
-            <div class={styles.job}>
-              <div class={styles.info}>
-                <strong>{job().title}</strong>
-                {generationProgress(job())}
-              </div>
-              <Switch
-                fallback={
-                  <Button size="sm" variant="outline" onClick={() => props.cancel(job())}>
-                    취소
-                  </Button>
-                }
-              >
-                <Match when={job().stage.state === "done"}>
-                  <Button
-                    size="sm"
-                    onClick={() =>
-                      (location.hash = `play/${job().item}${"regenerate" in job() ? "/overview" : "/transcript/generated"}`)
-                    }
-                  >
-                    결과 보기
-                  </Button>
-                </Match>
-                <Match when={["failed", "cancelled"].includes(job().stage.state)}>
-                  <Button size="sm" onClick={() => props.retry(job())}>
-                    다시 시도
-                  </Button>
-                </Match>
-              </Switch>
-            </div>
-          )}
-        </For>
+    <Show when={count()}>
+      <section
+        id={sectionId(props.phase)}
+        class={styles.section}
+        aria-label={title()}
+        tabindex={-1}
+      >
+        <SectionHead count={count()} action={props.action}>
+          {title()}
+        </SectionHead>
+        <ul class={styles.rows}>{props.children}</ul>
       </section>
     </Show>
+  );
+}
+
+/** Says what changed, for a screen reader. */
+function createSpoken(entries: () => readonly Entry[]) {
+  const [spoken, setSpoken] = createSignal("");
+  let told: readonly Entry[] | undefined;
+  let latest: readonly Entry[] = [];
+  let timer: number | undefined;
+  createEffect(
+    () => entries(),
+    (now) => {
+      latest = now;
+      told ??= now;
+      timer ??= window.setTimeout(() => {
+        timer = undefined;
+        const text = describeChanges(told ?? latest, latest);
+        told = latest;
+        if (text) setSpoken(text);
+      }, SPEAK_AFTER_MS);
+    },
+  );
+  onCleanup(() => window.clearTimeout(timer));
+  return spoken;
+}
+
+/** Which sections there will be is not known yet, so the one that stands in has no title. */
+function WorkSkeleton() {
+  return (
+    <div class={[styles.list, skeleton.place]} role="status" aria-label="작업 불러오는 중">
+      <div class={styles.section}>
+        <SectionHead>
+          <Bar width="72px" />
+        </SectionHead>
+        <div class={styles.rows}>
+          <Repeat count={4}>{() => <WorkRowPlace />}</Repeat>
+        </div>
+      </div>
+    </div>
   );
 }

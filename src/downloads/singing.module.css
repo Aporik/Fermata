@@ -13,28 +13,3 @@
   font-size: var(--text-control);
   font-variant-numeric: tabular-nums;
 }
-
-.job {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  padding-block: 6px;
-}
-
-.info {
-  display: grid;
-  gap: 6px;
-  flex: 1;
-  min-width: 0;
-  color: var(--fg-2);
-  font-size: var(--text-meta);
-
-  > strong {
-    color: var(--fg);
-    font-weight: 500;
-    font-size: var(--text-control);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-}

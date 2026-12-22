@@ -17,7 +17,9 @@ import { DownloadsScreen } from "../downloads/downloads-screen";
 import { Singing, SingingDialog, type Request } from "../downloads/singing";
 import { Transcripts } from "../downloads/transcripts";
 import { createDownloads } from "../downloads/downloads";
-import { itemStep, workCounts } from "../downloads/step";
+import { createWork } from "../downloads/create-work";
+import { itemStep } from "../downloads/step";
+import { badgeOf } from "../downloads/work";
 import type { PlansSource } from "../downloads/plans";
 import { HomeScreen } from "../home/home-screen";
 import type { DownloadsSource } from "../downloads/source";
@@ -187,13 +189,22 @@ export function ChannelsApp(props: {
     source: () => props.live,
     onRecording: (item) => downloads.forget(item),
     onPlanned: () => reload(),
-    onEnded: (item) => {
+    onEnded: (item, saved) => {
+      if (saved) downloads.recorded(item);
       downloads.resume(item, () => live.leaveToSave(item));
       reload();
     },
     onError: fail,
   });
-  const work = createMemo(() => workCounts(downloads, live));
+  const work = createWork({
+    downloads,
+    live,
+    source: () => props.downloads,
+    organize: () => props.organize,
+    shown: () => route().kind === "downloads",
+    changes: () => changes(),
+  });
+  const badge = createMemo(() => badgeOf(work.entries()));
   const recorded = createMemo(() =>
     live
       .open()
@@ -239,6 +250,10 @@ export function ChannelsApp(props: {
   const ytDlp = createYtDlp({ source: () => props.ytDlpSource });
   const organizer = createOrganizer({ source: () => props.organize });
   const translation = createTranslation({ source: () => props.translation });
+  const settingsSection = createMemo(() => {
+    const page = route();
+    return page.kind === "settings" ? page.section : undefined;
+  });
   const shownCollection = createMemo(() => {
     const page = route();
     return page.kind === "collection" ? page.id : undefined;
@@ -365,8 +380,8 @@ export function ChannelsApp(props: {
               label="다운로드"
               icon="download"
               href="#downloads"
-              count={work().problems ? undefined : work().active}
-              alerts={work().problems}
+              count={badge().count}
+              alerts={badge().alerts}
               current={route().kind === "downloads"}
             />
             <NavItem
@@ -497,14 +512,13 @@ export function ChannelsApp(props: {
         </Show>
         <Show when={route().kind === "downloads"}>
           <DownloadsScreen
-            downloads={downloads}
-            live={live}
-            source={props.downloads}
-            organize={props.organize}
+            work={work}
+            thumbnailUrl={(video) => props.library.thumbnailUrl(video)}
           />
         </Show>
         <Show when={route().kind === "settings"}>
           <SettingsScreen
+            section={settingsSection()}
             downloads={props.downloads}
             account={props.account}
             importing={importActive()}

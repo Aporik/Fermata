@@ -2,6 +2,7 @@ import { accountFixture } from "../account/fixture";
 import { ChannelsApp } from "../channels/channels-app";
 import { channelFixtures } from "../channels/fixture";
 import { downloadsFixture } from "../downloads/fixture";
+import { workFixture } from "../downloads/work-fixture";
 import sample from "../fixtures/channel.json";
 import longNames from "../fixtures/long-names.json";
 import { importFixtures } from "../import/fixture";
@@ -69,15 +70,18 @@ function Preview() {
   const found = channelFixtures[variant]?.();
   const fixture = found && slow(found, delay);
   // JSX reads a prop each time, so a fixture made inline would differ between reads.
-  const downloads = slow(downloadsFixture(variant === "downloads"), delay);
+  // Such as `?variant=downloads&scene=failure#downloads`.
+  const work = variant === "downloads" ? workFixture(search.get("scene")) : undefined;
+  const downloads = slow(work?.downloads ?? downloadsFixture(), delay);
   const ytDlpSource = slow(ytDlpFixture(), delay);
   const account = slow(accountFixture(), delay);
-  const live = slow(liveFixture(), delay);
-  const library = slow(libraryFixtures.library(), delay);
+  const live = slow(work?.live ?? liveFixture(), delay);
+  const library = slow({ ...libraryFixtures.library(), ...work?.library }, delay);
   const organize = slow(
-    organizeFixture(
-      variant === "records-long" ? "long" : variant === "records-empty" ? "empty" : "some",
-    ),
+    work?.organize ??
+      organizeFixture(
+        variant === "records-long" ? "long" : variant === "records-empty" ? "empty" : "some",
+      ),
     delay,
   );
   // Such as `?variant=channels&captions=both&translation=memory#play/5`.

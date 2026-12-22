@@ -1,5 +1,6 @@
 .copy {
   display: inline-block;
-  margin-left: 4px;
+  /* The button is taller than the line it ends. */
+  margin: -4px 0 -4px 4px;
   vertical-align: middle;
 }
