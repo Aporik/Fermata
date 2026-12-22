@@ -16,6 +16,7 @@ import { Empty } from "../ui/components/empty";
 import { ErrorText, toastError } from "../ui/components/error-text";
 import { Icon } from "../ui/components/icon";
 import { MenuItem, MenuSeparator } from "../ui/components/menu";
+import { Bar } from "../ui/components/skeleton";
 import { formatClock } from "../ui/format";
 import { ListPage, ListPageSkeleton } from "../ui/layout/list-page";
 import { Page, Panel } from "../ui/layout/panel";
@@ -48,7 +49,27 @@ export function SongScreen(props: {
           </Page>
         )}
       >
-        <Loading on={props.songKey} fallback={<ListPageSkeleton label="노래 불러오는 중" />}>
+        <Loading
+          on={props.songKey}
+          fallback={
+            <ListPageSkeleton
+              label="노래 불러오는 중"
+              kind={songList}
+              meta={
+                <>
+                  <Bar width="96px" />
+                  <Bar width="64px" />
+                  <Bar width="120px" />
+                </>
+              }
+              actions={
+                <Button icon="play" variant="primary" disabled>
+                  모두 재생
+                </Button>
+              }
+            />
+          }
+        >
           <Show
             when={page()}
             fallback={
@@ -66,6 +87,8 @@ export function SongScreen(props: {
     </Panel>
   );
 }
+
+const songList = { label: "노래", href: searchHref({ tab: "songs" }) };
 
 /** The performance being extracted, as found on its item's bar. */
 interface Extracting {
@@ -109,7 +132,7 @@ function Song(props: { page: SongPage; library: LibrarySource; player: PlayerSou
   return (
     <ListPage
       image={props.page.streams[0] ? imageOf(props.page.streams[0].item) : undefined}
-      kind={{ label: "노래", href: searchHref({ tab: "songs" }) }}
+      kind={songList}
       name={props.page.title}
       count={`${props.page.count}회`}
       meta={

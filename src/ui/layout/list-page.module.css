@@ -97,41 +97,6 @@
   }
 }
 
-.skeleton {
-  animation: breathe 1.6s ease-in-out infinite alternate;
-
-  > span {
-    width: 64px;
-    height: 13px;
-    margin-top: 14px;
-    border-radius: var(--radius-full);
-    background: var(--active);
-
-    + span {
-      width: 70%;
-      height: 22px;
-    }
-
-    + span + span {
-      width: 88px;
-      height: 13px;
-      margin-bottom: 45px;
-    }
-  }
-}
-
-@keyframes breathe {
-  to {
-    opacity: 0.5;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .skeleton {
-    animation: none;
-  }
-}
-
 /* The list needs the width, so the summary moves above it and lies down. */
 @media (width < 820px) {
   .page {
