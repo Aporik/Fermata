@@ -56,7 +56,7 @@ export function TalkLine(props: {
       aria-current={props.current ? "true" : undefined}
       data-found={props.found && props.found.row === undefined ? "" : undefined}
     >
-      <div class={styles.head}>
+      <div class={styles.head} data-highlight="">
         <button
           type="button"
           class={styles.seek}
