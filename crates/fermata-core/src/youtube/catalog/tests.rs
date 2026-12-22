@@ -6,6 +6,8 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::archive::{Channel, ItemEntry, ItemId, TimeUnit};
+use crate::channels::kind_of;
+use crate::discovery::Class;
 
 const CHANNEL: &str = "UC-example";
 
@@ -168,11 +170,12 @@ impl Fixture {
     }
 }
 
-/// The counts of a page, without the video IDs it listed or whether it was the feed.
+/// The counts of a page, without the video IDs it listed or whether it was a feed or a tab.
 fn counts(page: Page) -> Page {
     Page {
         videos: Vec::new(),
         feed: None,
+        tab: false,
         ..page
     }
 }
@@ -477,7 +480,7 @@ fn a_failed_feed_leaves_approximate_dates_until_a_later_feed_refines_them() {
         .insert(feed.clone(), "<html>503</html>".to_owned());
 
     let pages = fixture.scan(&mut upstream).unwrap();
-    assert!(pages[0].feed_error.as_ref().unwrap().contains("rss"));
+    assert!(pages[0].skipped_error.as_ref().unwrap().contains("rss"));
     assert_eq!(fixture.identities().len(), 5);
     let recent = &fixture.item("vid-recent1").record;
     assert!(matches!(
@@ -731,13 +734,13 @@ fn failed_browse_fetch_ends_split_scan() {
         .step(&mut replay, &mut f.archive, &mut f.workspace)
         .unwrap()
         .unwrap();
-    assert!(page.feed_error.is_some());
+    assert!(page.skipped_error.is_some());
     let members = scan
         .step(&mut replay, &mut f.archive, &mut f.workspace)
         .unwrap()
         .unwrap();
     // A channel without a membership program has no members feed, which is no failure.
-    assert_eq!(members.feed_error, None);
+    assert_eq!(members.skipped_error, None);
     let prepared = scan.prepare(&f.archive).unwrap().unwrap();
     assert!(prepared.fetch(&mut replay).is_err());
 }
@@ -809,9 +812,59 @@ fn the_members_feed_marks_its_videos_until_a_tab_shows_one_without_the_badge() {
         .unwrap();
     assert!(marked(&fixture, "vid-recent1"));
     assert!(marked(&fixture, "vid-short1"));
+    // No tab lists either yet, and the feed links the Short as one.
+    let kind =
+        |video: &str| kind_of(&fixture.archive, &fixture.workspace, fixture.item(video)).unwrap();
+    assert_eq!(kind("vid-short1"), Tab::Shorts);
+    assert_eq!(kind("vid-recent1"), Tab::Videos);
 
     fixture.scan(&mut upstream).unwrap();
     assert!(!marked(&fixture, "vid-recent1"));
     // The Shorts tab shows no badges, so it says nothing.
     assert!(marked(&fixture, "vid-short1"));
+}
+
+#[test]
+fn a_scan_ends_with_the_newest_members_only_uploads_and_goes_without_them() {
+    let mut fixture = Fixture::new();
+    let mut upstream = Replay::upstream();
+    upstream.responses.insert(
+        Request::Rss {
+            channel: CHANNEL.to_owned(),
+            feed: Feed::Members,
+        },
+        include_str!("fixtures/feed.xml").to_owned(),
+    );
+    // The listing fails, and what the tabs listed stays.
+    let pages = fixture.scan(&mut upstream).unwrap();
+    assert!(pages.last().unwrap().skipped_error.is_some());
+    fixture.item("vid-recent1");
+
+    let members = Request::Members {
+        channel: CHANNEL.to_owned(),
+    };
+    let listing = include_str!("fixtures/members.json").replace("2 weeks", "Streamed 2 weeks");
+    upstream.responses.insert(members.clone(), listing);
+    let source = SourceId::youtube(CHANNEL);
+    let now = Timestamp::now();
+    fixture.workspace.subscribe(fixture.owner, now).unwrap();
+    fixture.workspace.mark_source_scanned(&source, now).unwrap();
+    let pages = fixture.scan(&mut upstream).unwrap();
+    // It names a next page, which only the signed-in listing reads.
+    assert_eq!(upstream.sent.last(), Some(&members));
+    let last = pages.last().unwrap();
+    assert_eq!((last.created, last.skipped_error.as_ref()), (2, None));
+    let kind =
+        |video: &str| kind_of(&fixture.archive, &fixture.workspace, fixture.item(video)).unwrap();
+    assert_eq!(kind("mem-recent1"), Tab::Live);
+    assert_eq!(kind("mem-older2"), Tab::Videos);
+    let facts = fixture.workspace.item_facts().unwrap();
+    assert!(facts.marks(fixture.id("mem-older2")).members);
+    // One without a date may be airing or scheduled, which the Live tab tells.
+    let class = |video: &str| {
+        let discovery = fixture.workspace.discovery(fixture.id(video)).unwrap();
+        discovery.map(|discovery| discovery.class)
+    };
+    assert_eq!(class("mem-recent1"), Some(Class::Seen));
+    assert_eq!(class("mem-older2"), None);
 }

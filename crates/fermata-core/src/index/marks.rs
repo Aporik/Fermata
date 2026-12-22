@@ -1,25 +1,30 @@
 //! What YouTube's listings show of an item that its record does not keep: whether it is for
-//! members only, and whether it is a collaboration. Disposable: the next listing tells it again.
+//! members only, whether it is a collaboration, and which tab it belongs to when no tab lists it
+//! yet. Disposable: the next listing tells it again.
 
 use std::collections::HashMap;
 
 use rusqlite::params;
 
 use super::{Result, Transaction, Workspace};
-use crate::archive::ItemId;
+use crate::archive::{ItemId, Tab};
 
 pub(super) const SCHEMA: &str = "
     DROP TABLE IF EXISTS marks;
     CREATE TABLE marks (
-        item TEXT PRIMARY KEY, members INTEGER, collaboration INTEGER
+        item TEXT PRIMARY KEY, members INTEGER, collaboration INTEGER, tab TEXT
     ) STRICT;
 ";
+/// Added by schema 28.
+pub(super) const TAB: &str = "ALTER TABLE marks ADD COLUMN tab TEXT;";
 
 /// What one listing shows. `None` says nothing, and leaves what another listing showed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Seen {
     pub members: Option<bool>,
     pub collaboration: Option<bool>,
+    /// The tab that a feed or the members listing gives away. A tab listing tells it by its order.
+    pub tab: Option<Tab>,
 }
 
 /// What is known of an item. An item that no listing showed is neither.
@@ -27,6 +32,8 @@ pub struct Seen {
 pub struct Marks {
     pub members: bool,
     pub collaboration: bool,
+    /// The tab that its `info.json` tells, or else a feed or the members listing.
+    pub tab: Option<Tab>,
 }
 
 /// Forgets items that left the catalog.
@@ -40,24 +47,27 @@ pub(super) fn rebuild(tx: &Transaction) -> Result<()> {
 
 impl Workspace {
     /// The items with any mark. An item that no listing told of is for members when its
-    /// `info.json` says so.
+    /// `info.json` says so, and the tab in its `info.json` outranks what a listing told.
     pub(super) fn marks(&self) -> Result<HashMap<ItemId, Marks>> {
         let mut statement = self.db.prepare_cached(
-            "SELECT item, members, collaboration FROM (
+            "SELECT item, members, collaboration, tab FROM (
                 SELECT marks.item AS item,
                     COALESCE(marks.members, infos.members, 0) AS members,
-                    COALESCE(collaboration, 0) AS collaboration
+                    COALESCE(collaboration, 0) AS collaboration,
+                    COALESCE(infos.tab, marks.tab) AS tab
                 FROM marks LEFT JOIN infos ON infos.item = marks.item
                 UNION ALL
-                SELECT item, members, 0 FROM infos WHERE item NOT IN (SELECT item FROM marks)
-             ) WHERE members OR collaboration",
+                SELECT item, members, 0, tab FROM infos WHERE item NOT IN (SELECT item FROM marks)
+             ) WHERE members OR collaboration OR tab IS NOT NULL",
         )?;
         let mut rows = statement.query([])?;
         let mut found = HashMap::new();
         while let Some(row) = rows.next()? {
+            let tab = row.get::<_, Option<String>>(3)?;
             let marks = Marks {
                 members: row.get(1)?,
                 collaboration: row.get(2)?,
+                tab: tab.map(|tab| serde_json::from_str(&tab)).transpose()?,
             };
             found.insert(row.get::<_, String>(0)?.parse()?, marks);
         }
@@ -69,14 +79,17 @@ impl Workspace {
         if seen == Seen::default() {
             return Ok(false);
         }
+        let tab = (seen.tab.as_ref()).map(serde_json::to_string).transpose()?;
         let changed = self.db.execute(
-            "INSERT INTO marks (item, members, collaboration) VALUES (?1, ?2, ?3)
+            "INSERT INTO marks (item, members, collaboration, tab) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT (item) DO UPDATE SET
                 members = COALESCE(excluded.members, members),
-                collaboration = COALESCE(excluded.collaboration, collaboration)
+                collaboration = COALESCE(excluded.collaboration, collaboration),
+                tab = COALESCE(excluded.tab, tab)
              WHERE members IS NOT COALESCE(excluded.members, members)
-                OR collaboration IS NOT COALESCE(excluded.collaboration, collaboration)",
-            params![item.to_string(), seen.members, seen.collaboration],
+                OR collaboration IS NOT COALESCE(excluded.collaboration, collaboration)
+                OR tab IS NOT COALESCE(excluded.tab, tab)",
+            params![item.to_string(), seen.members, seen.collaboration, tab],
         )?;
         Ok(changed > 0)
     }
@@ -92,6 +105,7 @@ mod tests {
         Seen {
             members,
             collaboration,
+            tab: None,
         }
     }
 
@@ -131,5 +145,24 @@ mod tests {
 
         archive.reindex(&mut workspace).unwrap();
         assert_eq!(marks(&workspace), Some((true, true)));
+
+        // The info told no tab, so what a listing gives away counts until one does.
+        let short = Seen {
+            tab: Some(Tab::Shorts),
+            ..Seen::default()
+        };
+        assert_eq!(workspace.said_tab(id).unwrap(), None);
+        assert!(workspace.note_marks(id, short).unwrap());
+        assert!(!workspace.note_marks(id, short).unwrap());
+        assert_eq!(marks(&workspace), Some((true, true)));
+        assert_eq!(workspace.said_tab(id).unwrap(), Some(Tab::Shorts));
+        assert_eq!(workspace.marks().unwrap()[&id].tab, Some(Tab::Shorts));
+        let info = Info {
+            tab: Some(Tab::Live),
+            ..Info::default()
+        };
+        workspace.save_info(id, "info.json", info).unwrap();
+        assert_eq!(workspace.said_tab(id).unwrap(), Some(Tab::Live));
+        assert_eq!(workspace.marks().unwrap()[&id].tab, Some(Tab::Live));
     }
 }

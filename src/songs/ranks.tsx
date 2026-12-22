@@ -21,13 +21,6 @@ const sorts: { value: Sort; label: string }[] = [
   { value: "name", label: "이름" },
 ];
 
-type Scope = "all" | "shared" | "unique";
-const scopes: { value: Scope; label: string }[] = [
-  { value: "all", label: "전체" },
-  { value: "shared", label: "여러 채널" },
-  { value: "unique", label: "한 채널" },
-];
-
 const names = new Intl.Collator("ko-KR");
 
 function matches(words: string[], ...texts: (string | null)[]) {
@@ -39,23 +32,14 @@ function wordsOf(query: string) {
   return fold(query).split(/\s+/).filter(Boolean);
 }
 
-/** A song ranking the person can search and sort. `scoped` filters by how many channels sang it. */
-export function SongRanks(props: {
-  songs: SongRank[];
-  scoped?: boolean;
-  onPlay: (key: string) => void;
-}) {
+/** A song ranking the person can search and sort. */
+export function SongRanks(props: { songs: SongRank[]; onPlay: (key: string) => void }) {
   const [query, setQuery] = createKept("songs query", "");
   const [sort, setSort] = createKept<Sort>("songs sort", "count");
-  const [scope, setScope] = createKept<Scope>("songs scope", "all");
   const [shown, setShown] = createKept("songs shown", PAGE);
   const found = createMemo(() => {
     const words = wordsOf(query());
-    const rows = props.songs.filter(
-      (song) =>
-        (scope() === "all" || (scope() === "shared") === song.channels > 1) &&
-        matches(words, song.title, song.artist),
-    );
+    const rows = props.songs.filter((song) => matches(words, song.title, song.artist));
     if (sort() === "recent")
       return rows.toSorted((a, b) => (b.last ?? "").localeCompare(a.last ?? ""));
     if (sort() === "name") return rows.toSorted((a, b) => names.compare(a.title, b.title));
@@ -74,9 +58,6 @@ export function SongRanks(props: {
             }}
           />
         </div>
-        <Show when={props.scoped}>
-          <Segmented label="부른 채널" value={scope()} options={scopes} onChange={setScope} />
-        </Show>
         <Segmented label="정렬" value={sort()} options={sorts} onChange={setSort} />
       </div>
       <Show
@@ -90,16 +71,7 @@ export function SongRanks(props: {
         <ol class={styles.list}>
           <For each={found().slice(0, shown())}>
             {(song, index) => (
-              <SongRankRow
-                song={song}
-                place={index() + 1}
-                detail={
-                  props.scoped
-                    ? (song.only?.name ?? (song.channels > 1 ? `채널 ${song.channels}곳` : null))
-                    : null
-                }
-                onPlay={() => props.onPlay(song.key)}
-              />
+              <SongRankRow song={song} place={index() + 1} onPlay={() => props.onPlay(song.key)} />
             )}
           </For>
         </ol>
@@ -113,8 +85,6 @@ export function SongRanks(props: {
 export function SongRankRow(props: {
   song: SongRank;
   place: number;
-  /** A fact after the artist. */
-  detail?: string | null;
   /** Shows the change from the previous 30 days instead of the total. */
   trend?: boolean;
   onPlay: () => void;
@@ -125,9 +95,7 @@ export function SongRankRow(props: {
       <span class={styles.place}>{props.place}</span>
       <a class={styles.text} href={songHref(props.song.key)}>
         <span class={styles.title}>{props.song.title}</span>
-        <span class={styles.meta}>
-          {[props.song.artist, props.detail].filter(Boolean).join(" · ")}
-        </span>
+        <span class={styles.meta}>{props.song.artist}</span>
       </a>
       <Show when={props.trend} fallback={<span class={styles.count}>{props.song.count}회</span>}>
         <span class={styles.count}>

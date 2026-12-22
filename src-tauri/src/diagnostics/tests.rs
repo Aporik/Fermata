@@ -189,6 +189,7 @@ fn a_live_tab_poll_logs_first_sightings_and_live_changes() {
                 (Class::New, None),
             ),
         ],
+        tab: true,
         ..Page::default()
     };
     let start = at("2026-12-01T00:00:05Z");

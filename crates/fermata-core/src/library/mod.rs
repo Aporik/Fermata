@@ -268,7 +268,6 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
     let (work, setlists) = (workspace.user_work()?, workspace.setlists()?);
     let tags = Tags::new(&work, &setlists, workspace)?;
     let airings = airings(workspace)?;
-    let infos = workspace.info_tabs()?;
     let listed: HashMap<ChannelId, Listed> = channels
         .iter()
         .map(|(&id, entry)| (id, Listed::index(&entry.record)))
@@ -304,8 +303,8 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
         let mut by = MatchedBy::Title;
         if !by_title || narrowed.is_some() || query.kind.is_some() {
             let airing = airings.get(&entry.record.id()).copied();
-            let info = infos.get(&entry.record.id()).copied();
-            let kind = listed[&entry.owner].kind(&entry.record, airing, info);
+            let said = facts.marks(entry.record.id()).tab;
+            let kind = listed[&entry.owner].kind(&entry.record, airing, said);
             let tags = tags.of(&entry.record, kind);
             let wanted = |wanted: &String| tags.iter().any(|tag| fold(tag) == *wanted);
             if query.kind.is_some_and(|wanted| wanted != kind)

@@ -342,7 +342,6 @@ pub fn channel_detail(
     let facts = workspace.item_facts()?;
     archive::order::sort_newest_first(record, &mut entries, |e| &e.record, &facts.dates);
     let airings = airings(workspace)?;
-    let infos = workspace.info_tabs()?;
     let listed = Listed::index(record);
     let known = Tags::of_archive(archive, workspace)?;
     let mut tags = BTreeMap::new();
@@ -350,7 +349,7 @@ pub fn channel_detail(
         .map(|entry| {
             let id = entry.record.id();
             let airing = airings.get(&id).copied();
-            let tab = listed.kind(&entry.record, airing, infos.get(&id).copied());
+            let tab = listed.kind(&entry.record, airing, facts.marks(id).tab);
             let found = known.of(&entry.record, tab);
             if !found.is_empty() {
                 tags.insert(id, found);

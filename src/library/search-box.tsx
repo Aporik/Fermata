@@ -1,5 +1,6 @@
 import { createSignal, onSettled } from "solid-js";
 import { SearchField } from "../ui/components/field";
+import { POPUP } from "../ui/components/popups";
 import { searchFromHash, searchHref } from "./search";
 
 /** Typing waits this long before it searches. Enter searches at once. */
@@ -35,8 +36,8 @@ export function SearchBox(props: {
   onSettled(() => {
     const focus = (event: KeyboardEvent) => {
       if (event.code !== "KeyK" || !event.ctrlKey || event.altKey || event.shiftKey) return;
-      // A dialog keeps the focus.
-      if (event.target instanceof Element && event.target.closest("[role='dialog']")) return;
+      // An open popup keeps the focus.
+      if (event.target instanceof Element && event.target.closest(POPUP)) return;
       event.preventDefault();
       input?.focus();
       input?.select();

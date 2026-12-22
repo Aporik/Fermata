@@ -20,12 +20,13 @@ import { For, Show, type ComponentProps } from "solid-js";
 import { Button } from "./button";
 import { Icon, type IconName } from "./icon";
 import styles from "./menu.module.css";
+import { passToTrigger } from "./popups";
 
 export type Trigger = ComponentProps<typeof MenuTrigger>["render"];
 
 export function Menu(props: { trigger: Trigger; align?: "start" | "end"; children: JSX.Element }) {
   return (
-    <MenuRoot>
+    <MenuRoot onOpenChange={passToTrigger}>
       <MenuTrigger render={props.trigger} />
       <MenuContent class={styles.menu} align={props.align ?? "start"} sideOffset={4}>
         <div class={styles.list}>{props.children}</div>
@@ -46,7 +47,7 @@ export function ContextMenu(props: {
     </MenuContent>
   );
   return (
-    <MenuRoot>
+    <MenuRoot onOpenChange={passToTrigger}>
       <MenuContextTrigger
         disabled={props.disabled}
         render={(trigger) => props.render(trigger, content())}

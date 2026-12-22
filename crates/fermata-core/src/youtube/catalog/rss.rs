@@ -4,7 +4,7 @@ use jiff::Timestamp;
 use roxmltree::{Document, Node};
 
 use super::{Listing, Observation, canonical_thumbnail};
-use crate::archive::{Published, SourceId};
+use crate::archive::{Published, SourceId, Tab};
 use crate::index::Seen;
 
 const ATOM: &str = "http://www.w3.org/2005/Atom";
@@ -37,6 +37,10 @@ fn observation(entry: Node, seen: Timestamp) -> Result<Observation, String> {
         .transpose()?
         .map(|at| Published::Exact { at });
     let group = child(entry, (MEDIA, "group"));
+    // Any other video has a `/watch` link, whether it was streamed or not.
+    let short = child(entry, (ATOM, "link"))
+        .and_then(|link| link.attribute("href"))
+        .is_some_and(|url| url.contains("/shorts/"));
     Ok(Observation {
         video: SourceId::youtube(video),
         title: text(entry, (ATOM, "title"))
@@ -56,7 +60,10 @@ fn observation(entry: Node, seen: Timestamp) -> Result<Observation, String> {
             .into_iter()
             .collect(),
         broadcast: None,
-        marks: Seen::default(),
+        marks: Seen {
+            tab: short.then_some(Tab::Shorts),
+            ..Seen::default()
+        },
         seen,
     })
 }
@@ -96,6 +103,8 @@ mod tests {
         );
         assert_eq!(listing.observations.len(), 2);
         assert_eq!(listing.observations[1].description, None);
+        assert_eq!(first.marks.tab, None);
+        assert_eq!(listing.observations[1].marks.tab, Some(Tab::Shorts));
         assert!(listing.next.is_none());
     }
 

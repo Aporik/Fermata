@@ -68,7 +68,7 @@ impl ScanEventDto {
             created: count(page.created),
             updated: count(page.updated),
             skipped: count(page.skipped),
-            feed_error: page.feed_error,
+            feed_error: page.feed.and(page.skipped_error),
             index_stale: page.index_stale,
         }
     }
@@ -455,12 +455,17 @@ impl Worker {
             self.runtime
                 .discovery_requests
                 .fetch_add(1, Ordering::Relaxed);
-            let fetched = step.fetch(transport).map_err(error)?;
+            let extra = step.is_extra();
+            let fetched = match step.fetch(transport) {
+                // The tabs are read, so a limit on what only adds to them loses nothing.
+                Err(error) if extra && error.is_throttled() => return Ok(()),
+                fetched => fetched.map_err(error)?,
+            };
             let (page, next) = fetched
                 .commit(&mut lock(&library.archive), &mut lock(&library.workspace))
                 .map_err(error)?;
             scan = next;
-            *members_failed |= page.feed == Some(Feed::Members) && page.feed_error.is_some();
+            *members_failed |= page.feed == Some(Feed::Members) && page.skipped_error.is_some();
             if let Some(url) = &page.avatar {
                 self.runtime.save_avatar(library, self.id, source, url);
             }
@@ -598,7 +603,8 @@ mod tests {
                 .map(|e| e["state"].as_str().unwrap())
                 .collect::<Vec<_>>(),
             [
-                "started", "progress", "progress", "progress", "progress", "progress", "finished"
+                "started", "progress", "progress", "progress", "progress", "progress", "progress",
+                "finished"
             ]
         );
         assert!(
@@ -607,7 +613,7 @@ mod tests {
                 .unwrap()
         );
         assert!(runtime.status(false, 0).active.is_empty());
-        assert_eq!(runtime.status(false, 3).discovery_requests, 8);
+        assert_eq!(runtime.status(false, 3).discovery_requests, 9);
     }
 
     #[test]
@@ -799,16 +805,45 @@ mod tests {
             .try_iter()
             .map(|event| event["state"].as_str().unwrap().to_owned())
             .collect();
-        // The feeds, the three tabs, and the two playlist pages, then a recent scan.
+        // The feeds, the three tabs, the newest members-only uploads, and the two pages of the
+        // signed-in playlist, then a recent scan.
         let full = states.iter().position(|state| state == "finished").unwrap();
         assert_eq!(
             states[..full]
                 .iter()
                 .filter(|state| *state == "progress")
                 .count(),
-            7
+            8
         );
-        assert_eq!(runtime.status(false, 0).discovery_requests, 7 + 5);
+        assert_eq!(runtime.status(false, 0).discovery_requests, 8 + 6);
+    }
+
+    #[test]
+    fn a_limit_on_the_newest_members_only_uploads_keeps_the_scan_of_the_tabs() {
+        struct Limited;
+        impl Transport for Limited {
+            fn send(&mut self, request: &Request) -> Result<String, TransportError> {
+                match request {
+                    Request::Members { .. } => Err(Box::new(catalog::Throttled(429))),
+                    _ => OnFeed(|_: &str| {}).send(request),
+                }
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let library = open(&dir);
+        let summary = registered(&library);
+        let runtime = Arc::new(ChannelRuntime::default());
+        let events = observe(&runtime);
+        let worker = runtime
+            .reserve(summary.id, summary.sources.clone(), Refresh::Manual)
+            .unwrap();
+        worker.run(&library, &mut Limited);
+        assert_eq!(events.try_iter().last().unwrap()["state"], "finished");
+        assert!(
+            lock(&library.workspace)
+                .is_source_scanned(&summary.sources[0])
+                .unwrap()
+        );
     }
 
     #[test]

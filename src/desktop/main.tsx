@@ -241,7 +241,6 @@ const library: LibrarySource = {
   songs: commands.searchSongLines,
   transcripts: commands.searchTranscripts,
   song: (key) => commands.songPage(key, offset()),
-  insights: () => commands.songInsights(offset()),
   channelSongs: (channel) => commands.channelSongStats(channel, offset()),
   playlists: commands.listPlaylists,
   playlist: commands.getPlaylist,

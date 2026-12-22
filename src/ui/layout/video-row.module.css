@@ -98,6 +98,7 @@
     overflow: hidden;
     text-align: start;
     text-overflow: ellipsis;
+    vertical-align: top;
   }
 
   > :is(a, button)::after {

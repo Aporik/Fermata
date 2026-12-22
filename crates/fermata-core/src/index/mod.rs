@@ -53,7 +53,7 @@ use crate::archive::{
     Provider, RecordError, SourceId, UserWork,
 };
 
-const SCHEMA_VERSION: i64 = 27;
+const SCHEMA_VERSION: i64 = 28;
 /// Added by schema 10.
 const PLAYBACK: &str = "
     CREATE TABLE positions (item TEXT PRIMARY KEY, seconds REAL NOT NULL) STRICT;
@@ -222,6 +222,8 @@ impl Workspace {
         }
         if version < 26 {
             tx.execute_batch(marks::SCHEMA)?;
+        } else if version < 28 {
+            tx.execute_batch(marks::TAB)?;
         }
         if version < 27 {
             tx.execute_batch(infos::SCHEMA)?;

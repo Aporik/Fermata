@@ -22,13 +22,11 @@ import type { PlansSource } from "../downloads/plans";
 import { HomeScreen } from "../home/home-screen";
 import type { DownloadsSource } from "../downloads/source";
 import { ImportScreen } from "../import/import-screen";
-import { InsightsScreen } from "../insights/insights-screen";
 import type { ImportSource } from "../import/import-source";
 import { LibraryScreen } from "../library/library-screen";
 import { searchFromHash, searchHref, type Search } from "../library/search";
 import { SearchBox } from "../library/search-box";
 import { ListenScreen } from "../listen/listen-screen";
-import { queue } from "../listen/queue";
 import { createLive } from "../live/live";
 import type { LiveSource } from "../live/source";
 import { ArchiveConnected } from "../onboarding/connection";
@@ -373,19 +371,11 @@ export function ChannelsApp(props: {
               current={route().kind === "downloads"}
             />
             <NavItem
-              label="인사이트"
-              icon="insights"
-              href="#insights"
-              current={route().kind === "insights" || route().kind === "song"}
+              label="재생목록"
+              icon="playlist"
+              href="#playlists"
+              current={["playlists", "playlist", "collection"].includes(route().kind)}
             />
-            <Show when={queue()}>
-              <NavItem
-                label="노래 모드"
-                icon="music"
-                href="#listen"
-                current={route().kind === "listen"}
-              />
-            </Show>
             <NavItem
               label="내 기록"
               icon="bookmark"
@@ -395,59 +385,40 @@ export function ChannelsApp(props: {
           </>
         }
         lists={
-          <>
-            <NavSection label="채널" href="#channels">
-              <Errored fallback={() => null}>
-                <Loading fallback={null}>
-                  <For
-                    each={allChannels() ? list() : list().slice(0, NAV_CHANNELS)}
-                    keyed={(channel) => channel.id}
-                  >
-                    {(channel) => (
-                      <NavItem
-                        label={channel().name}
-                        avatar={{ image: avatars().get(channel().id) }}
-                        status={
-                          recording().has(channel().id)
-                            ? "recording"
-                            : scans()[channel().id]?.active
-                              ? "collecting"
-                              : undefined
-                        }
-                        href={`#channel/${channel().id}`}
-                        current={current() === channel().id}
-                      />
-                    )}
-                  </For>
-                  <Show when={list().length > NAV_CHANNELS}>
+          <NavSection label="채널" href="#channels">
+            <Errored fallback={() => null}>
+              <Loading fallback={null}>
+                <For
+                  each={allChannels() ? list() : list().slice(0, NAV_CHANNELS)}
+                  keyed={(channel) => channel.id}
+                >
+                  {(channel) => (
                     <NavItem
-                      label={allChannels() ? "접기" : "더 보기"}
-                      icon="more"
-                      onClick={() => setAllChannels((all) => !all)}
+                      label={channel().name}
+                      avatar={{ image: avatars().get(channel().id) }}
+                      status={
+                        recording().has(channel().id)
+                          ? "recording"
+                          : scans()[channel().id]?.active
+                            ? "collecting"
+                            : undefined
+                      }
+                      href={`#channel/${channel().id}`}
+                      current={current() === channel().id}
                     />
-                  </Show>
-                </Loading>
-              </Errored>
-              <NavItem label="채널 추가" icon="add" onClick={add} />
-            </NavSection>
-            <NavSection
-              label="재생목록"
-              href="#playlists"
-              compactIcon="playlist"
-              current={["playlists", "playlist", "collection"].includes(route().kind)}
-            >
-              <For each={organizer.collections()} keyed={(collection) => collection.id}>
-                {(collection) => (
+                  )}
+                </For>
+                <Show when={list().length > NAV_CHANNELS}>
                   <NavItem
-                    label={collection().name}
-                    icon="playlist"
-                    href={`#collection/${collection().id}`}
-                    current={shownCollection() === collection().id}
+                    label={allChannels() ? "접기" : "더 보기"}
+                    icon="more"
+                    onClick={() => setAllChannels((all) => !all)}
                   />
-                )}
-              </For>
-            </NavSection>
-          </>
+                </Show>
+              </Loading>
+            </Errored>
+            <NavItem label="채널 추가" icon="add" onClick={add} />
+          </NavSection>
         }
       >
         <Show when={home()}>
@@ -508,9 +479,6 @@ export function ChannelsApp(props: {
           {(key) => (
             <SongScreen songKey={key} library={props.library} player={props.channels.player} />
           )}
-        </Show>
-        <Show when={route().kind === "insights"}>
-          <InsightsScreen library={props.library} />
         </Show>
         <Show when={route().kind === "records"}>
           <RecordsScreen

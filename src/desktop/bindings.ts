@@ -327,12 +327,12 @@ export const commands = {
 	/**  Newest broadcast first, undated ones last. The queue plays them in this order. */
 	streams: SongStream[],
 } | null>("song_page", { key, offset }),
-	/**  Songs, artists and singing across the Archive. */
-	songInsights: (offset: number) => __TAURI_INVOKE<Insights>("song_insights", { offset }),
 	/**  One channel's repertoire, artists and singing, or `null` when the channel is gone. */
 	channelSongStats: (channel: ChannelId, offset: number) => __TAURI_INVOKE<{
 	singing: ChannelSinging,
+	/**  Most performances first. */
 	songs: SongRank[],
+	/**  Most gained over the previous 30 days first, of songs sung in the last 30. */
 	trending: SongRank[],
 	artists: ArtistRank[],
 } | null>("channel_song_stats", { channel, offset }),
@@ -866,7 +866,6 @@ export type ChannelPlanDto_Serialize = {
 };
 
 export type ChannelSinging = {
-	channel: ChannelName,
 	items: number,
 	/**  Items with at least one song line. */
 	sung: number,
@@ -881,7 +880,9 @@ export type ChannelSinging = {
 
 export type ChannelStats = {
 	singing: ChannelSinging,
+	/**  Most performances first. */
 	songs: SongRank[],
+	/**  Most gained over the previous 30 days first, of songs sung in the last 30. */
 	trending: SongRank[],
 	artists: ArtistRank[],
 };
@@ -1368,16 +1369,6 @@ export type ImportedItem = {
 	media: Media | null,
 	/**  The representative file is not in the item folder. */
 	missing: boolean,
-};
-
-export type Insights = {
-	/**  Most performances first. */
-	songs: SongRank[],
-	/**  Most gained over the previous 30 days first, of songs sung in the last 30. */
-	trending: SongRank[],
-	artists: ArtistRank[],
-	/**  Channels with songs or analyzed sound, most performances first. */
-	channels: ChannelSinging[],
 };
 
 export type ItemId = string;
@@ -2248,10 +2239,6 @@ export type SongRank = {
 	title: string,
 	artist: string | null,
 	count: number,
-	/**  Channels that sang it. */
-	channels: number,
-	/**  The channel, when only one sang it. */
-	only: ChannelName | null,
 	recent: number,
 	previous: number,
 	/**  The newest dated broadcast that holds it. */

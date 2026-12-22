@@ -111,7 +111,7 @@ pub(super) fn poll_events(
             error.status(),
         ),
         // A sweep goes on with the tabs after its feed failed.
-        (None, Some(page)) if page.feed_error.is_some() => (PollOutcome::Network, None),
+        (None, Some(page)) if page.skipped_error.is_some() => (PollOutcome::Network, None),
         // A members listing is absent on HTTP 404 or on an error alert with HTTP 200.
         (None, Some(page)) if page.absent => (
             PollOutcome::Absent,
@@ -149,9 +149,7 @@ pub(super) fn poll_events(
         backoff_until: ran.backoff_until,
         item: None,
     })];
-    // The members listing shows no broadcast state either.
-    let tabs =
-        source != Source::MembersScan && ran.page.as_ref().is_some_and(|page| page.feed.is_none());
+    let tab = ran.page.as_ref().is_some_and(|page| page.tab);
     events.extend(sightings.map(|seen| {
         let recorded = seen.recorded;
         let was_airing = recorded
@@ -164,7 +162,7 @@ pub(super) fn poll_events(
             source,
             first: recorded.before.is_none(),
             class: recorded.class.into(),
-            live: tabs.then_some(match recorded.broadcast {
+            live: tab.then_some(match recorded.broadcast {
                 Some(Broadcast::Live) => Live::Live,
                 Some(Broadcast::Upcoming { .. }) => Live::Upcoming,
                 None if was_airing => Live::Ended,

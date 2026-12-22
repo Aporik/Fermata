@@ -1175,11 +1175,8 @@ fn a_limited_listing_backs_off_alone_and_resumes_at_its_page_in_the_next_scan() 
     harness.run(start() + hours(1));
     assert_eq!(harness.class("page1"), Some(Class::Seen));
     assert_eq!(harness.class("page2"), None);
-    let limited = harness
-        .sent
-        .iter()
-        .filter(|(_, sent)| *sent == "members_scan")
-        .nth(1)
+    let limited = (harness.sent.iter())
+        .rfind(|(_, sent)| *sent == "members_scan")
         .unwrap()
         .0;
     let until = limited + SignedDuration::from_mins(15);

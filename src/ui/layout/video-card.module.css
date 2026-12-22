@@ -67,13 +67,18 @@
   margin-top: 8px;
 }
 
-.title {
+/* A button is a box of its own, so the title cannot clamp the text inside one. */
+.title,
+.name {
   display: -webkit-box;
   overflow: hidden;
-  font-weight: 500;
-  line-height: 1.45;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+}
+
+.title {
+  font-weight: 500;
+  line-height: 1.45;
 
   /* The field for a new title reaches past the text. */
   &:has(> input) {
@@ -85,6 +90,7 @@
 /* Covers the whole card, so a click anywhere opens or selects it. */
 .target {
   text-align: start;
+  vertical-align: top;
 
   &::after {
     content: "";

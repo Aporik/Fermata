@@ -10,6 +10,7 @@ import {
 import { For } from "solid-js";
 import { Icon } from "./icon";
 import menu from "./menu.module.css";
+import { passToTrigger } from "./popups";
 import styles from "./select.module.css";
 
 export function Select<T extends string>(props: {
@@ -30,6 +31,7 @@ export function Select<T extends string>(props: {
         value={props.value}
         onValueChange={(value) => value && props.onChange(value as T)}
         disabled={props.disabled}
+        onOpenChange={passToTrigger}
       >
         <SelectLabel class={props.labelHidden ? styles.hidden : undefined}>
           {props.label}

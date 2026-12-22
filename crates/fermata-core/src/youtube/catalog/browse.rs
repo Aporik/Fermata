@@ -145,6 +145,7 @@ fn marks(lockup: &Value) -> Seen {
             badge["badgeStyle"] == "BADGE_MEMBERS_ONLY" || badge["badgeText"] == "Members only"
         })),
         collaboration: Some(texts > 1),
+        tab: None,
     }
 }
 
@@ -198,7 +199,10 @@ pub(super) fn video(lockup: &Value, seen: Timestamp) -> Result<Option<Observatio
         duration: badges.into_iter().filter_map(clock).next(),
         thumbnails: thumbnails(image),
         broadcast,
-        marks: Seen::default(),
+        marks: Seen {
+            tab: streamed(&parts).then_some(Tab::Live),
+            ..Seen::default()
+        },
         seen,
     }))
 }
@@ -267,6 +271,14 @@ pub(crate) fn ago(text: &str) -> Option<(u32, TimeUnit)> {
     Some((count.parse().ok()?, unit))
 }
 
+/// Whether a date says `Streamed 1 day ago`, as that of a stream that ended does. One text can
+/// hold the views before it.
+pub(super) fn streamed(texts: &[&str]) -> bool {
+    (texts.iter())
+        .flat_map(|text| text.split(" • "))
+        .any(|text| text.starts_with("Streamed ") && text.ends_with(" ago"))
+}
+
 /// Reads `Scheduled for 12/31/26, 6:30 AM`, which requests ask for in UTC.
 fn scheduled(text: &str) -> Option<Timestamp> {
     let text = text
@@ -312,6 +324,9 @@ mod tests {
         }
         assert_eq!(ago("3 weeks ago"), Some((3, TimeUnit::Week)));
         assert_eq!(ago("Streamed 1 day ago"), Some((1, TimeUnit::Day)));
+        assert!(streamed(&["1.2K views", "Streamed 1 day ago"]));
+        assert!(streamed(&["1.2K views • Streamed 1 day ago"]));
+        assert!(!streamed(&["Streamed Songs", "Premiered 3 hours ago"]));
         assert_eq!(ago("1.2K views"), None);
         assert_eq!(ago("Scheduled for 12/24/26"), None);
         assert_eq!(ago("a while ago"), None);
@@ -368,6 +383,7 @@ mod tests {
             let expected = Seen {
                 members: Some(members),
                 collaboration: Some(collaboration),
+                tab: None,
             };
             assert_eq!(marks(&lockup), expected, "{lockup}");
         }
