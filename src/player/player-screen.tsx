@@ -34,6 +34,7 @@ import { RenameDialog } from "../organize/rename-dialog";
 import { TagsButton, type Singing } from "../organize/tags-button";
 import { Alert } from "../ui/components/alert";
 import { Button, IconButton } from "../ui/components/button";
+import { ErrorText } from "../ui/components/error-text";
 import { Menu } from "../ui/components/menu";
 import { StatusChip } from "../ui/components/status";
 import { formatClock } from "../ui/format";
@@ -43,10 +44,8 @@ import { HiddenMark, PublishedDate } from "../videos/published-date";
 import { playableVideo } from "../videos/video-actions";
 import { CopyLinkButton, VideoMenuItems } from "../videos/video-menu";
 import { shares } from "./activity";
-import { ChatTab, createChat, type ChatStart } from "./chat/chat-panel";
+import { createItemChat, ItemChatTab } from "./chat/item-chat";
 import { soon } from "./chat/korean";
-import { LiveChatTab, type LiveSpot } from "./chat/live-chat";
-import { createOnlineChat, OnlineChatTab } from "./chat/online-chat";
 import { createChatPictures, PictureUrlsContext } from "./chat/pictures";
 import { exportTo } from "./clips/export";
 import { SongExportDialog, type Performance } from "./clips/song-export";
@@ -204,7 +203,9 @@ export function PlayerScreen(props: {
     const found = playback();
     return found?.on === "item" && found.media.kind === "program" ? found.media.program : undefined;
   });
-  const [problem, setProblem] = createSignal<string>();
+  /** What the page says in place of a player, or a request that failed. */
+  const [problem, setProblem] = createSignal<{ title: string; error?: unknown }>();
+  const fail = (error: unknown) => setProblem({ title: "요청을 처리하지 못했어요", error });
   const [picture, setPicture] = createSignal<PictureSize>();
   /** In the item's clock: seconds on a live item's bar, else the file's seconds. */
   const [position, setPosition] = createSignal(0);
@@ -353,35 +354,25 @@ export function PlayerScreen(props: {
     (plays) => {
       if (plays) return;
       if (!queue()?.picked) skipFailed();
-      else props.source.open(props.item).catch((error) => setProblem(String(error)));
+      else props.source.open(props.item).catch(fail);
     },
   );
 
   const translation = useContext(TranslationContext);
-  const savedChat = createChat(() => ({
-    item: props.item,
-    version: local(),
-    source: props.source.chat,
-  }));
-  const { chat } = savedChat;
-  const online = createOnlineChat({
-    item: createMemo(() =>
-      playback()?.on === "remote" && playable().broadcast && !airing() && !alone()
-        ? props.item
-        : null,
-    ),
-    source: () => props.source.chat.online,
+  const chat = createItemChat({
+    item: () => props.item,
+    source: () => props.source.chat,
+    version: local,
+    airing,
+    remote: () => playback()?.on === "remote" && playable().broadcast && !airing() && !alone(),
     visible: () => frame.open(),
   });
   const pictures = createChatPictures(() => ({
     item: props.item,
     source: props.source.chat.pictures,
   }));
-  /** What the saved chat shows first, where the live chat was. */
-  const [chatStart, setChatStart] = createSignal<ChatStart>();
   /** Neither the embed nor the signed-in window plays the broadcast. */
   const [unseen, setUnseen] = createSignal(false);
-  let spot: (() => LiveSpot) | undefined;
   let disposed = false;
   onSettled(() => () => {
     disposed = true;
@@ -422,14 +413,13 @@ export function PlayerScreen(props: {
 
   /** Turns the page into the saved item. Without media that plays here it stays as it is. */
   async function takeOver() {
-    const saved = await handOver(props.item, props.source, () => spot?.());
+    const saved = await handOver(props.item, props.source, chat.spot);
     const start = saved?.start;
     const korean = start && (await koreanOf(start.window));
     // A new recording may have begun meanwhile.
     if (!saved || disposed || !captured()) return;
     const { seconds } = saved;
-    setChatStart(start && { ...start, korean });
-    savedChat.take(saved.chat, saved.version);
+    chat.take(saved.chat, saved.version, start && { ...start, korean });
     // The tab last chosen elsewhere does not take over from the chat.
     if (tab() === "chat") setAsked("chat");
     setPosition(seconds);
@@ -447,7 +437,7 @@ export function PlayerScreen(props: {
   const [activity, setActivity] = createSignal<number[]>();
   createEffect(
     () => {
-      const found = chat();
+      const found = chat.saved.chat();
       const length = Math.round(duration() * 1000);
       if (!found || airing() || alone() || length <= 0) return undefined;
       return { item: props.item, map: chatClock() ?? found.map, length };
@@ -587,7 +577,7 @@ export function PlayerScreen(props: {
 
   /** Moves on in a list. A video on its own keeps what still plays, such as its other files. */
   function skipFailed(message = "이 영상을 재생할 수 없어요.") {
-    setProblem(message);
+    setProblem({ title: message });
     if (shownList() && skip(props.turn, "failed")) toast.error("재생하지 못해 건너뛰었어요.");
   }
 
@@ -636,7 +626,7 @@ export function PlayerScreen(props: {
       local() !== null,
   );
   const tabs = createMemo(() => [
-    ...(airing() || chat() || online.chat() ? [{ value: "chat", label: "채팅" } as const] : []),
+    ...(chat.exists() ? [{ value: "chat", label: "채팅" } as const] : []),
     ...(timelineShown() && !airing() ? [{ value: "timeline", label: "타임라인" } as const] : []),
     ...(shownList() ? [{ value: "playlist", label: "재생목록" } as const] : []),
     { value: "notes", label: "메모" } as const,
@@ -659,14 +649,13 @@ export function PlayerScreen(props: {
   }
 
   function openLink(url: string) {
-    props.source.openLink(url).catch((error) => setProblem(String(error)));
+    props.source.openLink(url).catch(fail);
   }
 
   /** Opens the video on YouTube in the browser. */
   function browse() {
     const video = playable().youtube;
-    if (video !== null)
-      props.source.online.browse(video).catch((error) => setProblem(String(error)));
+    if (video !== null) props.source.online.browse(video).catch(fail);
   }
 
   /** The app has a player for the item, which could still have nothing to play. */
@@ -683,7 +672,13 @@ export function PlayerScreen(props: {
 
   return (
     <Panel fixed>
-      <Errored fallback={(error) => <Alert tone="danger" title={String(error())} />}>
+      <Errored
+        fallback={(error) => (
+          <Alert tone="danger" title="영상을 불러오지 못했어요">
+            <ErrorText error={error()} />
+          </Alert>
+        )}
+      >
         <Loading fallback={<WatchLoading />}>
           <WatchLayout
             frame={frame}
@@ -699,42 +694,13 @@ export function PlayerScreen(props: {
                     if (found) chooseTab(found.value);
                   }}
                 >
-                  <Show when={airing()}>
-                    <LiveChatTab
-                      value="chat"
-                      item={props.item}
-                      source={props.source.chat.live}
-                      onSpot={(found) => {
-                        spot = found;
-                      }}
-                    />
-                  </Show>
-                  <Show when={!airing() && chat()}>
-                    {(found) => (
-                      <ChatTab
-                        value="chat"
-                        item={props.item}
-                        map={chatClock() ?? found().map}
-                        position={position()}
-                        source={props.source.chat}
-                        start={chatStart()}
-                        onEmpty={savedChat.close}
-                        onFail={savedChat.close}
-                      />
-                    )}
-                  </Show>
-                  <Show when={openTab() === "chat" && frame.open() && online.chat()}>
-                    {(found) => (
-                      <OnlineChatTab
-                        value="chat"
-                        item={props.item}
-                        chat={found()}
-                        position={position()}
-                        source={props.source.chat.online}
-                        onEmpty={online.close}
-                      />
-                    )}
-                  </Show>
+                  <ItemChatTab
+                    value="chat"
+                    chat={chat}
+                    map={chatClock()}
+                    position={position()}
+                    open={openTab() === "chat" && frame.open()}
+                  />
                   <Show when={timelineShown() && !airing()}>
                     <TimelineTab
                       item={props.item}
@@ -797,7 +763,13 @@ export function PlayerScreen(props: {
               </PictureUrlsContext>
             }
           >
-            <Show when={problem()}>{(text) => <Alert tone="danger" title={text()} />}</Show>
+            <Show when={problem()}>
+              {(found) => (
+                <Alert tone="danger" title={found().title}>
+                  <Show when={found().error}>{(error) => <ErrorText error={error()} />}</Show>
+                </Alert>
+              )}
+            </Show>
             <WatchStage picture={picture()}>
               <Show when={airing() && unseen()}>
                 <UnseenBroadcast onBrowse={browse} />
@@ -846,7 +818,7 @@ export function PlayerScreen(props: {
                       const message = playsFile()
                         ? "이 파일을 앱에서 재생할 수 없어요."
                         : "이 영상을 재생할 수 없어요.";
-                      if (playingAlone) setProblem(message);
+                      if (playingAlone) setProblem({ title: message });
                       else skipFailed(message);
                     }}
                     onScreenshot={playable().video && playsFile() ? saveScreenshot : undefined}

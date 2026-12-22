@@ -28,7 +28,7 @@ import { Button } from "../ui/components/button";
 import { confirm } from "../ui/components/dialog";
 import { ErrorText } from "../ui/components/error-text";
 import { Icon, type IconName } from "../ui/components/icon";
-import { detailOf, reasonOf, reasons } from "./cause";
+import { reasonOf, reasons } from "./cause";
 import { ArchiveConnected } from "./connection";
 import { Setup } from "./setup";
 import type { ArchiveSource } from "./source";
@@ -209,12 +209,9 @@ export function FirstRun(props: {
                         <p class={styles.chosen}>{chosen()}</p>
                         <Show when={obstacle()}>
                           {(found) => (
-                            <>
-                              <p>{reasonOf(found())}</p>
-                              <Show when={detailOf(found())}>
-                                {(detail) => <p class={styles.detail}>{detail()}</p>}
-                              </Show>
-                            </>
+                            <p>
+                              <ErrorText error={found().detail} text={reasonOf(found())} />
+                            </p>
                           )}
                         </Show>
                       </div>
@@ -233,15 +230,7 @@ export function FirstRun(props: {
                             </>
                           )}
                         </Show>
-                        {reasonOf(refused())}
-                        <Show when={detailOf(refused())}>
-                          {(detail) => (
-                            <>
-                              <br />
-                              {detail()}
-                            </>
-                          )}
-                        </Show>
+                        <ErrorText error={refused().detail} text={reasonOf(refused())} />
                       </Alert>
                     </div>
                   )}
