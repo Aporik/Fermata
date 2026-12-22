@@ -133,7 +133,8 @@ export const isQueued = (step: WorkStep) => step.phase === "waiting" && step.for
 /** What the sidebar shows beside `다운로드`. Problems take the place of the count. */
 export function badgeOf(entries: readonly Entry[]) {
   const alerts = inSection(entries, "problem").length;
-  const active = entries.filter(({ lead }) => lead.phase === "running" || isQueued(lead)).length;
+  const works = (step: WorkStep) => step.phase === "running" || isQueued(step);
+  const active = entries.filter(({ steps }) => steps.some(works)).length;
   return { alerts, count: alerts ? undefined : active };
 }
 

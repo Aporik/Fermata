@@ -6,6 +6,7 @@ import type {
   SummaryJob,
   TranscriptJob,
 } from "../desktop/bindings";
+import { isOpen } from "../live/describe";
 import type { Live } from "../live/live";
 import type { OrganizeSource } from "../organize/source";
 import { toastError } from "../ui/components/error-text";
@@ -62,6 +63,10 @@ export function createWork(options: {
   const [unnamed, setUnnamed] = createSignal(false);
   const [now, setNow] = createSignal(Date.now());
   const [left, setLeft] = createSignal<ReadonlyMap<string, string>>(new Map());
+  /** Failures cleared from the list. Cards and menus still go by them, and the next state is new. */
+  const [cleared, setCleared] = createSignal<ReadonlySet<object>>(new Set<object>());
+  const uncleared = <T extends object>(state: T | undefined) =>
+    state && !cleared().has(state) ? state : undefined;
 
   let reads = 0;
   async function readAnalyses() {
@@ -182,10 +187,15 @@ export function createWork(options: {
     const chats = downloads.chatItems();
     return groupWork({
       videos: videos() ?? new Map(),
-      saves: new Map([...saves].map((item) => [item, saveStates(downloads, live, item)])),
+      saves: new Map(
+        [...saves].map((item) => {
+          const { recording, promotion, save } = saveStates(downloads, live, item);
+          return [item, { recording: uncleared(recording), promotion, save: uncleared(save) }];
+        }),
+      ),
       chats: new Map(
         chats.flatMap((item) => {
-          const status = downloads.chat(item);
+          const status = uncleared(downloads.chat(item));
           return status && !isOver(status) ? [[item, status]] : [];
         }),
       ),
@@ -272,11 +282,19 @@ export function createWork(options: {
     const source = options.source();
     const of = (kind: Kind) =>
       targets.flatMap(({ item, step }) => (step.kind === kind ? item : []));
+    const failures = new Set<object>(cleared());
     for (const item of of("save")) {
-      downloads.dismiss({ item, chat: false });
-      live.dismiss(item);
+      downloads.forgetEnd({ item, chat: false });
+      const { recording, save } = saveStates(downloads, live, item);
+      if (recording && !isOpen(recording)) failures.add(recording);
+      if (save?.state === "failed") failures.add(save);
     }
-    for (const item of of("chat")) downloads.dismiss({ item, chat: true });
+    for (const item of of("chat")) {
+      downloads.forgetEnd({ item, chat: true });
+      const status = downloads.chat(item);
+      if (status?.state === "failed") failures.add(status);
+    }
+    setCleared(failures);
     const requests: Promise<void>[] = [];
     const [singing, transcripts, summaries] = [of("singing"), of("transcript"), of("summary")];
     if (singing.length) requests.push(source.dismissSinging(singing));

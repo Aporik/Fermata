@@ -139,7 +139,10 @@ function WorkList(props: { work: Work; thumbnailUrl: (video: LibraryItem) => str
   );
   const running = createMemo(() => inSection(props.work.entries(), "running"));
   const waiting = createMemo(() => inSection(props.work.entries(), "waiting"));
-  const queued = createMemo(() => targetsOf(waiting()).filter(({ step }) => isQueued(step)));
+  /** Every step that waits for its turn, also of a video that already runs or failed. */
+  const queued = createMemo(() =>
+    targetsOf(props.work.entries()).filter(({ step }) => isQueued(step)),
+  );
   const done = createMemo(() => inSection(props.work.entries(), "done"));
   const Rows = (own: { entries: readonly Entry[]; compact?: boolean }) => (
     <For each={own.entries} keyed={(entry) => entry.video.id}>
@@ -158,18 +161,18 @@ function WorkList(props: { work: Work; thumbnailUrl: (video: LibraryItem) => str
   const [shown, setShown] = createKept("waiting", FEW);
   async function empty() {
     const asked = queued();
-    const videos = new Set(asked.map(({ item }) => item)).size;
+    const elsewhere = targetsOf(waiting()).some(({ step }) => !isQueued(step));
     const agreed = await confirm({
-      title: `대기 중인 영상 ${videos}개의 작업을 취소할까요?`,
-      description:
-        videos < waiting().length
-          ? "진행 중인 작업, 녹화 예약과 다시보기 대기는 그대로 둬요."
-          : "진행 중인 작업은 그대로 둬요.",
+      title: `대기 중인 작업 ${asked.length}개를 취소할까요?`,
+      description: elsewhere
+        ? "진행 중인 작업, 녹화 예약과 다시보기 대기는 그대로 둬요."
+        : "진행 중인 작업은 그대로 둬요.",
       confirmLabel: "대기열 비우기",
       danger: true,
     });
     if (!agreed) return;
     // Some may have started meanwhile, and others joined the queue.
+    await props.work.read();
     const agreedTo = new Set(asked.map(({ item, step }) => stepKey(item, step)));
     props.work.stop(queued().filter(({ item, step }) => agreedTo.has(stepKey(item, step))));
   }

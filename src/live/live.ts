@@ -111,12 +111,6 @@ export function createLive(options: {
           delete draft[item];
       });
     },
-    /** Clears a missed or broken recording of `item`. */
-    dismiss(item: ItemId) {
-      setRecordings((draft) => {
-        if (!isOpen(draft[item])) delete draft[item];
-      });
-    },
     reload() {
       void reload().catch(options.onError);
     },

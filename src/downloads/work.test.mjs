@@ -85,6 +85,15 @@ test("the badge counts every kind of failure, and work only without one", () => 
   assert.deepEqual(badgeOf(broken), { alerts: 5, count: undefined });
 });
 
+test("the badge counts a video whose queued step is not the one its row speaks for", () => {
+  const entries = group({
+    saves: { a: { promotion: { state: "waiting" } }, b: { promotion: { state: "waiting" } } },
+    chats: { a: queued },
+  });
+  assert.equal(entries[0].lead.for, "replay");
+  assert.deepEqual(badgeOf(entries), { alerts: 0, count: 1 });
+});
+
 test("a video without a chat replay needs nothing", () => {
   const status = failed("noChatReplay", null);
   assert.ok(isOver(status) && !isOver(failed("chatNetwork", null)));

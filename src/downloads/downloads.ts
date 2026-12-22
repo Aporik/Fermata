@@ -113,10 +113,11 @@ export function createDownloads(options: {
       if (state.state === "idle") delete draft[item];
       else draft[item] = state;
     });
+    // Every version that is saved is applied last, so one that failed never gets there.
+    if (before?.state === "applying" && state.state !== "applying")
+      end({ item, chat: false }, { state: "done" });
     // One that waits again has brought nothing yet.
-    if (state.state !== "idle" || !before || before.state === "waiting") return;
-    end({ item, chat: false }, { state: "done" });
-    options.onSaved(item);
+    if (state.state === "idle" && before && before.state !== "waiting") options.onSaved(item);
   }
   let disposed = false;
   /** What events told of, which is newer than a list that is read later. */
@@ -200,14 +201,8 @@ export function createDownloads(options: {
     cancelChat(item: ItemId) {
       options.source().cancelChat(item).catch(options.onError);
     },
-    /** Clears a save or a chat replay that failed or ended. */
-    dismiss(job: Job) {
-      forgetEnd(job);
-      const setStates = job.chat ? setChats : setSaves;
-      setStates((draft) => {
-        if (draft[job.item]?.state === "failed") delete draft[job.item];
-      });
-    },
+    /** Clears the end of a save or a chat replay. */
+    forgetEnd,
     /** Notes that the recording of `item` ended and left versions. */
     recorded(item: ItemId) {
       end({ item, chat: false }, { state: "done" });
