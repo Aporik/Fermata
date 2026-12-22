@@ -6,11 +6,13 @@ import {
   readFileSync,
   readlinkSync,
   realpathSync,
+  renameSync,
   rmdirSync,
   rmSync,
+  statSync,
   unlinkSync,
 } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, parse, relative, resolve } from "node:path";
 import { checkoutHome, claimHome, devCache } from "./checkout.mjs";
 
 /**
@@ -149,11 +151,6 @@ export function sweep({ cwd, env = process.env }) {
     execFileSync("git", args, { cwd, encoding: "utf8", env, stdio: "pipe" }).trimEnd();
   const kept = [];
   const unowned = [];
-  const worktrees = listWorktrees(git);
-  const live = (path) => existsSync(join(path, ".git"));
-  for (const { path } of worktrees) {
-    if (live(path) && existsSync(checkoutHome(path, env).home)) claimHome(path, env);
-  }
   // Another worktree's settle can sweep at the same time and delete an entry first.
   const settled = (path, step) => {
     try {
@@ -162,17 +159,29 @@ export function sweep({ cwd, env = process.env }) {
       if (error?.code !== "ENOENT") kept.push(`${path}: ${firstLine(error)}`);
     }
   };
+  const worktrees = listWorktrees(git);
+  for (const { path } of worktrees) {
+    const { home } = checkoutHome(path, env);
+    settled(path, () => {
+      if (!gone(path) && existsSync(home)) claimHome(path, env);
+    });
+  }
   const root = devCache(env);
-  for (const key of existsSync(root) ? readdirSync(root) : []) {
-    const home = join(root, key);
+  for (const name of existsSync(root) ? readdirSync(root) : []) {
+    const home = join(root, name);
+    // A sweep that could not finish deleting left it.
+    if (/^[0-9a-f]{12}\.gone$/.test(name)) {
+      settled(home, () => rmSync(home, { recursive: true, force: true, maxRetries: 3 }));
+      continue;
+    }
     // Other names belong to shared caches or to whoever made them.
-    if (!/^[0-9a-f]{12}$/.test(key)) continue;
+    if (!/^[0-9a-f]{12}$/.test(name)) continue;
     settled(home, () => {
       if (!lstatSync(home).isDirectory()) return;
       const owner = join(home, "owner");
       const path = existsSync(owner) ? readFileSync(owner, "utf8") : undefined;
-      if (path === undefined || checkoutHome(path, env).key !== key) unowned.push(home);
-      else if (!live(path)) removeHome(home, kept);
+      if (path === undefined || checkoutHome(path, env).key !== name) unowned.push(home);
+      else if (gone(path)) removeHome(home, path);
     });
   }
   if (unowned.length > 0) {
@@ -192,20 +201,34 @@ export function sweep({ cwd, env = process.env }) {
   return kept;
 }
 
-/** Deletes the owner file last, so a home that a locked file kept is still known as an orphan. */
-function removeHome(home, kept) {
-  const owner = join(home, "owner");
-  for (const name of readdirSync(home)) {
-    if (name === "owner") continue;
+/** Only a missing checkout on a drive that is there. An absent drive and a denied read keep it. */
+function gone(path) {
+  try {
+    statSync(join(path, ".git"));
+    return false;
+  } catch (error) {
+    if (error?.code !== "ENOENT" && error?.code !== "ENOTDIR") return false;
+    return existsSync(parse(path).root);
+  }
+}
+
+/**
+ * Moves the home aside before deleting it, so a checkout re-created at the same path starts a new
+ * one, and a home that a busy file kept still names its owner.
+ */
+function removeHome(home, owner) {
+  const doomed = `${home}.gone`;
+  rmSync(doomed, { recursive: true, force: true, maxRetries: 3 });
+  renameSync(home, doomed);
+  if (!gone(owner)) {
     try {
-      rmSync(join(home, name), { recursive: true, force: true, maxRetries: 3 });
-    } catch (error) {
-      kept.push(`${join(home, name)}: ${firstLine(error)}`);
+      renameSync(doomed, home);
       return;
+    } catch {
+      // The re-created checkout already started a new home.
     }
   }
-  rmSync(owner, { force: true });
-  rmdirSync(home);
+  rmSync(doomed, { recursive: true, force: true, maxRetries: 3 });
   console.log(`Deleted ${home}`);
 }
 

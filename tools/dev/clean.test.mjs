@@ -315,6 +315,16 @@ test("sweep removes what gone checkouts left and keeps what live ones own", (t) 
   writeFileSync(join(home(copied), "owner"), join(root, "gone"));
   const linked = join(root, "linked");
   symlinkSync(home(claimed), home(linked), "junction");
+  // A clone on a drive that is unplugged now.
+  const letter = "QRSTUVWXYZ".split("").find((drive) => !existsSync(`${drive}:\\`));
+  const unplugged = process.platform === "win32" && letter ? `${letter}:\\clone` : undefined;
+  if (unplugged) {
+    build(unplugged);
+    writeFileSync(join(home(unplugged), "owner"), unplugged);
+  }
+  // A sweep that could not finish deleting.
+  const unfinished = `${home(join(root, "unfinished"))}.gone`;
+  mkdirSync(join(unfinished, "t"), { recursive: true });
   const shared = join(env.FERMATA_DEV_HOME, "fm", "sidecars");
   mkdirSync(shared);
   const leftovers = [join(trees, "left"), join(env.FERMATA_DEV_HOME, "fm", "wt-left")];
@@ -339,6 +349,8 @@ test("sweep removes what gone checkouts left and keeps what live ones own", (t) 
       }
     }
     for (const path of [removed, deleted]) assert.equal(existsSync(home(path)), false, path);
+    if (unplugged) assert.ok(existsSync(join(home(unplugged), "archive", "data")));
+    assert.equal(existsSync(unfinished), false);
     assert.ok(existsSync(join(home(linked), "t", "data")));
     assert.ok(existsSync(shared));
     for (const path of leftovers) assert.equal(existsSync(path), false, path);
@@ -355,19 +367,21 @@ test("commands of one checkout can claim its home at once", async () => {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "fermata-claim-")));
   try {
     const env = { ...process.env, FERMATA_DEV_HOME: join(root, "cache") };
-    const checkout = join(root, "checkout");
+    const checkouts = Array.from({ length: 50 }, (_, index) => join(root, `checkout-${index}`));
     const script = `
       import { claimHome } from ${JSON.stringify(pathToFileURL(join(import.meta.dirname, "checkout.mjs")).href)};
       while (Date.now() < ${Date.now() + 1500});
-      claimHome(${JSON.stringify(checkout)});
+      for (const checkout of ${JSON.stringify(checkouts)}) claimHome(checkout);
     `;
     const runs = Array.from({ length: 6 }, () =>
       promisify(execFile)(process.execPath, ["--input-type=module", "-e", script], { env }),
     );
     await Promise.all(runs);
-    const { home } = checkoutHome(checkout, env);
-    assert.equal(readFileSync(join(home, "owner"), "utf8"), checkout);
-    assert.deepEqual(readdirSync(home), ["owner"]);
+    for (const checkout of checkouts) {
+      const { home } = checkoutHome(checkout, env);
+      assert.equal(readFileSync(join(home, "owner"), "utf8"), checkout);
+      assert.deepEqual(readdirSync(home), ["owner"]);
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
