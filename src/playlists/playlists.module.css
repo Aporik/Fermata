@@ -1,12 +1,12 @@
 .grid {
-  margin-top: 16px;
+  margin-top: var(--space-16);
 }
 
 .list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
-  margin: 8px -8px 0;
+  gap: var(--space-2);
+  margin: var(--space-8) -8px 0;
 }
 
 .number {
@@ -24,13 +24,13 @@
 .unavailable {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-4);
 }
 
 .publisher {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-6);
   width: fit-content;
   color: var(--fg-2);
 
@@ -40,15 +40,15 @@
 }
 
 .section {
-  margin-top: 28px;
+  margin-top: var(--space-28);
 
   > .list {
-    margin-top: 10px;
+    margin-top: var(--space-10);
   }
 }
 
 .emptyNote {
-  padding: 12px 0;
+  padding: var(--space-12) 0;
   font-size: var(--text-control);
   color: var(--fg-3);
 }

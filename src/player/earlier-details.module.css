@@ -1,19 +1,19 @@
 .details {
   display: grid;
-  gap: 16px;
-  margin-top: 12px;
+  gap: var(--space-16);
+  margin-top: var(--space-12);
 }
 
 .text {
   display: grid;
-  gap: 8px;
-  font-size: 13.5px;
+  gap: var(--space-8);
+  font-size: var(--text-sm);
   line-height: 1.65;
   overflow-wrap: anywhere;
   user-select: text;
 
   > h3 {
-    font-size: 16px;
+    font-size: var(--text-base);
     font-weight: 600;
   }
 

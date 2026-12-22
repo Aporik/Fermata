@@ -1,13 +1,13 @@
 .ranks {
   display: grid;
-  gap: 12px;
+  gap: var(--space-12);
 }
 
 .tools {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-8);
 }
 
 .search {
@@ -23,9 +23,9 @@
   display: grid;
   grid-template-columns: 28px minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-10);
   min-height: 48px;
-  padding: 4px 6px 4px 4px;
+  padding: var(--space-4) var(--space-6) var(--space-4) var(--space-4);
   border-radius: var(--radius-lg);
 
   &:hover {
@@ -70,7 +70,7 @@
 .count {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-6);
   font-size: var(--text-control);
   font-variant-numeric: tabular-nums;
   color: var(--fg-2);

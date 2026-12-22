@@ -1,7 +1,7 @@
 .progress {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 6px 12px;
+  gap: var(--space-6) var(--space-12);
   font-size: var(--text-control);
   font-variant-numeric: tabular-nums;
 }

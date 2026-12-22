@@ -5,7 +5,7 @@
   top: 0;
   display: flex;
   justify-content: center;
-  margin-bottom: 6px;
+  margin-bottom: var(--space-6);
   pointer-events: none;
 
   > * {
@@ -19,13 +19,13 @@
 /* Keeps the highlights behind every entry's text, and above the panel. */
 .entries {
   display: grid;
-  gap: 2px;
+  gap: var(--space-2);
   isolation: isolate;
 }
 
 .entry {
   border-radius: var(--radius-lg);
-  scroll-margin-block: 92px 64px;
+  scroll-margin-block: 92px var(--space-64);
 
   &[aria-current] > .head::before {
     content: "";
@@ -45,8 +45,8 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding-right: 4px;
+  gap: var(--space-2);
+  padding-right: var(--space-4);
 
   > [aria-expanded] > [data-icon] {
     transition: rotate var(--dur-fast) var(--ease-out);
@@ -61,10 +61,10 @@
   display: flex;
   flex: 1;
   align-items: baseline;
-  gap: 10px;
+  gap: var(--space-10);
   min-width: 0;
   min-height: 38px;
-  padding: 7px 10px;
+  padding: 7px var(--space-10);
   border-radius: var(--radius-lg);
   font-size: var(--text-control);
   text-align: start;
@@ -104,7 +104,7 @@
 }
 
 .paragraph {
-  padding: 0 10px 8px;
+  padding: 0 var(--space-10) var(--space-8);
   font-size: var(--text-control);
   line-height: 1.7;
   overflow-wrap: anywhere;
@@ -132,9 +132,9 @@
 
 .rows {
   display: grid;
-  gap: 2px;
-  margin: 0 0 6px 10px;
-  padding-left: 6px;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-6) var(--space-10);
+  padding-left: var(--space-6);
   box-shadow: inset 1.5px 0 0 var(--border);
 }
 
@@ -146,9 +146,9 @@
 
 .overview {
   display: grid;
-  gap: 8px;
-  margin-bottom: 8px;
-  padding: 12px;
+  gap: var(--space-8);
+  margin-bottom: var(--space-8);
+  padding: var(--space-12);
   border-radius: var(--radius-lg);
   background: var(--active);
 }
@@ -156,7 +156,7 @@
 .overviewHead {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-6);
   min-height: 24px;
 
   > :last-child {
@@ -183,18 +183,18 @@
 }
 
 .prompt {
-  margin-bottom: 8px;
-  padding: 10px;
+  margin-bottom: var(--space-8);
+  padding: var(--space-10);
 }
 
 .topics {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--space-6);
 }
 
 .topic {
-  padding: 3px 10px;
+  padding: 3px var(--space-10);
   border-radius: var(--radius-full);
   font-size: var(--text-badge);
   font-weight: 500;
@@ -214,18 +214,18 @@
 
 .evidence {
   display: grid;
-  gap: 8px;
+  gap: var(--space-8);
 }
 
 .evidenceHead {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 10px 0;
+  gap: var(--space-6);
+  padding: var(--space-4) var(--space-10) 0;
 }
 
 .claim {
-  padding: 0 10px;
+  padding: 0 var(--space-10);
   font-size: var(--text-control);
   font-weight: 600;
   line-height: 1.6;
@@ -234,9 +234,9 @@
 
 .quote {
   display: grid;
-  gap: 2px;
+  gap: var(--space-2);
   width: 100%;
-  padding: 6px 0;
+  padding: var(--space-6) 0;
   border-radius: var(--radius-lg);
   text-align: start;
   background: var(--active);
@@ -249,8 +249,8 @@
 .quoteRow {
   display: flex;
   align-items: baseline;
-  gap: 10px;
-  padding: 4px 10px;
+  gap: var(--space-10);
+  padding: var(--space-4) var(--space-10);
   font-size: var(--text-control);
   line-height: 1.6;
 }
@@ -263,61 +263,15 @@
   translate: -50%;
 }
 
-/* Three bars that move while the entry plays, and rest while it is paused. */
 .bars {
-  display: flex;
-  flex: none;
-  align-self: center;
-  align-items: flex-end;
-  gap: 2px;
-  height: 11px;
   margin-left: auto;
-
-  > i {
-    width: 2px;
-    height: 100%;
-    border-radius: var(--radius-xs);
-    background: var(--fg);
-    transform-origin: bottom;
-    scale: 1 0.35;
-  }
-
-  > i:nth-child(2) {
-    scale: 1 0.8;
-  }
-
-  &[data-playing] > i {
-    animation: level 900ms ease-in-out infinite alternate;
-
-    &:nth-child(2) {
-      animation-duration: 650ms;
-    }
-
-    &:nth-child(3) {
-      animation-duration: 1100ms;
-    }
-
-    @media (prefers-reduced-motion: reduce) {
-      animation: none;
-    }
-  }
-}
-
-@keyframes level {
-  from {
-    scale: 1 0.25;
-  }
-
-  to {
-    scale: 1 1;
-  }
 }
 
 .skeleton {
   composes: place from "../../ui/components/skeleton.module.css";
   display: grid;
-  gap: 14px;
-  padding: 12px 10px;
+  gap: var(--space-14);
+  padding: var(--space-12) var(--space-10);
 
   > span {
     width: 70%;

@@ -1,13 +1,13 @@
 .tiles {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 8px;
+  gap: var(--space-8);
 }
 
 .tile {
   display: grid;
-  gap: 4px;
-  padding: 12px 14px;
+  gap: var(--space-4);
+  padding: var(--space-12) var(--space-14);
   border-radius: var(--radius-panel);
   background: var(--raised);
   box-shadow: inset 0 0 0 1px var(--border);

@@ -1,12 +1,12 @@
 .list {
   position: relative;
   display: flex;
-  gap: 28px;
+  gap: var(--space-28);
   height: 44px;
 }
 
 .tab {
-  padding-inline: 2px;
+  padding-inline: var(--space-2);
   font-weight: 500;
   white-space: nowrap;
   color: var(--fg-2);
@@ -50,7 +50,7 @@
 
 .count {
   display: inline-block;
-  margin-inline-start: 6px;
+  margin-inline-start: var(--space-6);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
   color: var(--fg-3);

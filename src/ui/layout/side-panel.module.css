@@ -67,7 +67,7 @@
   right: 11px;
   bottom: 11px;
   display: flex;
-  gap: 6px;
+  gap: var(--space-6);
   max-width: calc(100% - 22px);
   /* Popups open from a glass control, so they take over its lighter glass. */
   --float-bg: var(--float-pop);

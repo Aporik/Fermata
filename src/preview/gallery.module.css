@@ -2,18 +2,18 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(460px, 100%), 1fr));
   align-content: start;
-  gap: 16px;
+  gap: var(--space-16);
   height: 100%;
   overflow: auto;
-  padding: 24px;
+  padding: var(--space-24);
   background: var(--surface);
 }
 
 .group {
   display: grid;
   align-content: start;
-  gap: 14px;
-  padding: 16px;
+  gap: var(--space-14);
+  padding: var(--space-16);
   border: 1px solid var(--border);
   border-radius: var(--radius-panel);
 
@@ -27,12 +27,12 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-12);
 }
 
 .swatch {
   display: grid;
-  gap: 4px;
+  gap: var(--space-4);
   width: 64px;
   font-size: var(--text-badge);
   color: var(--fg-2);
@@ -45,25 +45,25 @@
 }
 
 .form {
-  margin-top: 16px;
+  margin-top: var(--space-16);
 }
 
 .glassDemo {
   display: grid;
-  gap: 10px;
+  gap: var(--space-10);
 }
 
 .player {
   display: grid;
-  gap: 12px;
-  padding: 16px;
+  gap: var(--space-12);
+  padding: var(--space-16);
   border-radius: var(--radius-panel);
-  background: #000;
+  background: var(--media-bg);
 }
 
 .thumbnails {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   align-items: start;
-  gap: 14px;
+  gap: var(--space-14);
 }

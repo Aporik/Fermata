@@ -1,14 +1,14 @@
 .posts {
   display: grid;
-  gap: 14px;
+  gap: var(--space-14);
   max-width: 800px;
 }
 
 .post {
   display: flex;
-  gap: 12px;
+  gap: var(--space-12);
   align-items: flex-start;
-  padding: 14px 14px 16px 18px;
+  padding: var(--space-14) var(--space-14) var(--space-16) var(--space-20);
   border-radius: var(--radius-panel);
   box-shadow: inset 0 0 0 1px var(--border);
 
@@ -20,7 +20,7 @@
 .body {
   flex: 1;
   display: grid;
-  gap: 10px;
+  gap: var(--space-10);
   min-width: 0;
 }
 
@@ -28,7 +28,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
+  gap: var(--space-4) var(--space-8);
   min-height: 28px;
   color: var(--fg-3);
 }
@@ -45,7 +45,7 @@
 .members {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-4);
   font-size: var(--text-xs);
 }
 
@@ -112,7 +112,7 @@
   position: absolute;
   right: 8px;
   bottom: 8px;
-  padding: 2px 7px;
+  padding: var(--space-2) 7px;
   border-radius: var(--radius-full);
   font-size: var(--text-badge);
   font-weight: 500;
@@ -158,14 +158,14 @@
 
 .poll {
   display: grid;
-  gap: 8px;
+  gap: var(--space-8);
 
   > li {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: var(--space-10);
     min-height: 38px;
-    padding: 4px 14px 4px 4px;
+    padding: var(--space-4) var(--space-14) var(--space-4) var(--space-4);
     border-radius: var(--radius-lg);
     font-size: var(--text-control);
     background: linear-gradient(var(--active), var(--active)) no-repeat 0 0 / var(--part) 100%;
@@ -176,7 +176,7 @@
 .choice {
   flex: 1;
   min-width: 0;
-  padding-inline-start: 10px;
+  padding-inline-start: var(--space-10);
 }
 
 .choiceImage {
@@ -201,7 +201,7 @@
 }
 
 .total {
-  margin-top: 8px;
+  margin-top: var(--space-8);
   font-size: var(--text-xs);
   color: var(--fg-3);
 }
@@ -209,10 +209,10 @@
 .video {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-10);
   width: 100%;
   min-height: 44px;
-  padding: 8px 14px;
+  padding: var(--space-8) var(--space-14);
   border-radius: var(--radius-lg);
   font-size: var(--text-control);
   text-align: start;
@@ -238,8 +238,8 @@
 
 .repost {
   display: grid;
-  gap: 8px;
-  padding: 10px 14px 12px;
+  gap: var(--space-8);
+  padding: var(--space-10) var(--space-14) var(--space-12);
   border-radius: var(--radius-lg);
   box-shadow: inset 0 0 0 1px var(--border);
 }
@@ -247,10 +247,10 @@
 .unknown {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-6);
   justify-self: start;
   height: 26px;
-  padding-inline: 10px;
+  padding-inline: var(--space-10);
   border-radius: var(--radius-full);
   font-size: var(--text-xs);
   color: var(--fg-2);

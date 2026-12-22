@@ -18,7 +18,7 @@
 }
 
 html {
-  font: 14px/1.55 var(--font);
+  font: var(--text-sm) / 1.55 var(--font);
   color: var(--fg);
 }
 
@@ -93,7 +93,7 @@ body {
 }
 
 ::-webkit-scrollbar-track {
-  margin-block: 10px;
+  margin-block: var(--space-10);
 }
 
 ::-webkit-scrollbar-corner {

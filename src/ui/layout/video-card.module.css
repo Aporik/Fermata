@@ -2,7 +2,7 @@
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  column-gap: 4px;
+  column-gap: var(--space-4);
   align-content: start;
 
   /* The frame reaches into the gap, so the card keeps its place. */
@@ -64,7 +64,7 @@
 }
 
 .text {
-  margin-top: 8px;
+  margin-top: var(--space-8);
 }
 
 /* A button is a box of its own, so the title cannot clamp the text inside one. */
@@ -113,7 +113,7 @@
   display: flex;
   align-items: center;
   gap: 5px;
-  margin-top: 2px;
+  margin-top: var(--space-2);
   font-size: var(--text-meta);
   color: var(--fg-3);
   white-space: nowrap;
@@ -127,7 +127,7 @@
 
 .detail {
   overflow: hidden;
-  margin-top: 2px;
+  margin-top: var(--space-2);
   font-size: var(--text-meta);
   color: var(--fg-3);
   text-overflow: ellipsis;

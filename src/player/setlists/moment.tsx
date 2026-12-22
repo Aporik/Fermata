@@ -2,6 +2,7 @@ import type { JSX } from "@solidjs/web";
 import { For, Show } from "solid-js";
 import type { Song } from "../../desktop/bindings";
 import { ContextMenu } from "../../ui/components/menu";
+import { PlayingBars } from "../../ui/components/playing-bars";
 import styles from "./moment.module.css";
 
 /** A line of a setlist that moves the player to its time, when it has one there. */
@@ -39,11 +40,7 @@ export function Moment(props: {
           >
             {props.children}
             <Show when={props.current}>
-              <span class={styles.bars} data-playing={props.playing ? "" : undefined}>
-                <i />
-                <i />
-                <i />
-              </span>
+              <PlayingBars playing={props.playing} />
             </Show>
           </button>
           {content}

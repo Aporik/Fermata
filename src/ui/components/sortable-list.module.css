@@ -8,9 +8,7 @@
   > li[data-lifted] {
     z-index: 1;
     background: var(--raised);
-    box-shadow:
-      0 0 0 1px var(--border),
-      0 10px 28px rgb(0 0 0 / 28%);
+    box-shadow: var(--shadow-lifted);
     transition: none;
   }
 }

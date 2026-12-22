@@ -13,7 +13,7 @@
 }
 
 .chip[data-pill] {
-  padding: 2px 8px;
+  padding: var(--space-2) var(--space-8);
   border-radius: var(--radius-full);
   background: color-mix(in oklch, var(--tone) 10%, transparent);
   font-variant-numeric: tabular-nums;

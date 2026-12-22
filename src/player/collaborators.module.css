@@ -1,7 +1,7 @@
 .names {
   display: grid;
-  gap: 8px;
-  padding: 4px 10px 8px;
+  gap: var(--space-8);
+  padding: var(--space-4) var(--space-10) var(--space-8);
   font-weight: 500;
   overflow-wrap: anywhere;
   user-select: text;

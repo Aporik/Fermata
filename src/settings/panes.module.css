@@ -1,10 +1,10 @@
 .problem {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-12);
 }
 
 .lead {
   max-width: 64ch;
-  margin-bottom: 14px;
+  margin-bottom: var(--space-14);
   font-size: var(--text-control);
   color: var(--fg-2);
 }
@@ -13,9 +13,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  margin-top: 10px;
-  padding-inline: 2px;
+  gap: var(--space-16);
+  margin-top: var(--space-10);
+  padding-inline: var(--space-2);
   font-size: var(--text-meta);
   color: var(--fg-3);
 }
@@ -27,11 +27,11 @@
 .outcome {
   display: flex;
   flex-wrap: wrap;
-  column-gap: 4px;
+  column-gap: var(--space-4);
 }
 
 .files {
-  margin-top: 12px;
+  margin-top: var(--space-12);
 }
 
 .cut {

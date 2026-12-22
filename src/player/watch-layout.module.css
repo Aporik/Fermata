@@ -12,8 +12,8 @@
 
   &[data-panel] {
     grid-template-columns: minmax(0, 1fr) clamp(400px, 30cqi + 114px, 680px);
-    gap: 20px;
-    padding-inline: 20px 16px;
+    gap: var(--space-20);
+    padding-inline: var(--space-20) var(--space-16);
   }
 }
 
@@ -21,25 +21,25 @@
 .main {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--space-14);
   min-width: 0;
   overflow: auto;
   scrollbar-gutter: stable both-edges;
-  padding-block: 16px;
+  padding-block: var(--space-16);
   padding-inline: max(20px, (100cqi - (100cqh - 220px) * 16 / 9) / 2);
 
   /* Its scrollbar sits in the gap, so the player keeps the full width of the column. */
   .layout[data-panel] > & {
     scrollbar-gutter: stable;
     margin-right: -16px;
-    padding-inline: 0 4px;
+    padding-inline: 0 var(--space-4);
   }
 }
 
 .side {
   display: grid;
   min-height: 0;
-  padding-block: 16px;
+  padding-block: var(--space-16);
 
   &[hidden] {
     display: none;
@@ -65,10 +65,10 @@
   .layout[data-panel] {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: var(--space-14);
     overflow: auto;
     scrollbar-gutter: stable;
-    padding: 16px 8px 16px 20px;
+    padding: var(--space-16) var(--space-8) var(--space-16) var(--space-20);
 
     > .main {
       display: contents;
@@ -136,7 +136,7 @@
 .details {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 14px;
+  gap: var(--space-14);
   container-type: inline-size;
 }
 

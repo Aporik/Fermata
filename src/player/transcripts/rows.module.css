@@ -1,9 +1,9 @@
 .line {
   display: flex;
   align-items: baseline;
-  gap: 10px;
+  gap: var(--space-10);
   width: 100%;
-  padding: 7px 10px;
+  padding: 7px var(--space-10);
   border-radius: var(--radius-lg);
   font-size: var(--text-control);
   line-height: 1.6;
@@ -30,7 +30,7 @@
   }
 
   /* Kept clear of the buttons that float over the list's end. */
-  scroll-margin-block: 8px 64px;
+  scroll-margin-block: var(--space-8) var(--space-64);
 }
 
 .time {
@@ -60,7 +60,7 @@
   display: inline-flex;
   flex: 1;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-6);
 }
 
 .mark {
@@ -69,64 +69,15 @@
   background: var(--match);
 }
 
-/* Three bars that move while the row plays, and rest while it is paused. */
-.bars {
-  display: flex;
-  flex: none;
-  align-self: center;
-  align-items: flex-end;
-  gap: 2px;
-  height: 11px;
-
-  > i {
-    width: 2px;
-    height: 100%;
-    border-radius: var(--radius-xs);
-    background: var(--fg);
-    transform-origin: bottom;
-    scale: 1 0.35;
-  }
-
-  > i:nth-child(2) {
-    scale: 1 0.8;
-  }
-
-  &[data-playing] > i {
-    animation: level 900ms ease-in-out infinite alternate;
-
-    &:nth-child(2) {
-      animation-duration: 650ms;
-    }
-
-    &:nth-child(3) {
-      animation-duration: 1100ms;
-    }
-
-    @media (prefers-reduced-motion: reduce) {
-      animation: none;
-    }
-  }
-}
-
-@keyframes level {
-  from {
-    scale: 1 0.25;
-  }
-
-  to {
-    scale: 1 1;
-  }
-}
-
 .edit {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
-  padding: 4px 6px 4px 10px;
+  gap: var(--space-8);
+  padding: var(--space-4) var(--space-6) var(--space-4) var(--space-10);
   border-radius: var(--radius-lg);
   font-size: var(--text-control);
   line-height: 1.6;
-  scroll-margin-block: 8px 64px;
+  scroll-margin-block: var(--space-8) var(--space-64);
 
   &[aria-current] {
     background: var(--active);
@@ -161,7 +112,7 @@
   flex: 1;
   min-width: 0;
   min-height: 0;
-  padding: 3px 6px;
+  padding: 3px var(--space-6);
   border-radius: var(--radius-md);
   font: inherit;
   line-height: inherit;
@@ -190,13 +141,13 @@
   display: flex;
   flex: 1;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-6);
   min-width: 0;
 }
 
 .add {
   height: 34px;
-  padding-inline: 14px;
+  padding-inline: var(--space-14);
   border-radius: var(--radius-full);
   font-size: var(--text-control);
   color: var(--fg-3);
@@ -236,7 +187,7 @@
 
 .count {
   flex: none;
-  padding-inline: 4px;
+  padding-inline: var(--space-4);
   font-size: var(--text-badge);
   font-variant-numeric: tabular-nums;
   color: var(--fg-2);

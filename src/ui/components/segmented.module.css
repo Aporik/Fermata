@@ -2,7 +2,7 @@
   position: relative;
   isolation: isolate;
   display: inline-flex;
-  gap: 2px;
+  gap: var(--space-2);
   flex: none;
   padding: 3px;
   border-radius: var(--radius-full);
@@ -23,9 +23,9 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: var(--space-4);
   height: 26px;
-  padding-inline: 12px;
+  padding-inline: var(--space-12);
   border-radius: var(--radius-full);
   font-size: var(--text-control);
   font-weight: 500;

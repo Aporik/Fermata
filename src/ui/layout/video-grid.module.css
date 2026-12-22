@@ -6,13 +6,13 @@
   --columns: 2;
   display: grid;
   grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
-  gap: 18px 14px;
+  gap: var(--space-20) var(--space-14);
   /* It holds the focus for a card that scrolled away. */
   outline: none;
 
   &[data-shape="short"] {
     --columns: 3;
-    gap: 16px 12px;
+    gap: var(--space-16) var(--space-12);
   }
 }
 
@@ -39,11 +39,11 @@
 @container (width >= 1124px) {
   .grid {
     --columns: 5;
-    row-gap: 40px;
+    row-gap: var(--space-40);
 
     &[data-shape="short"] {
       --columns: 6;
-      row-gap: 16px;
+      row-gap: var(--space-16);
     }
   }
 }

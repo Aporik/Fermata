@@ -6,7 +6,7 @@
 .input {
   width: 100%;
   min-height: 260px;
-  padding: 8px 6px;
+  padding: var(--space-8) var(--space-6);
   font-size: var(--text-control);
   line-height: 1.75;
   user-select: text;

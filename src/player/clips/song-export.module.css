@@ -1,19 +1,19 @@
 .form {
   display: grid;
-  gap: 16px;
-  margin-top: 16px;
+  gap: var(--space-16);
+  margin-top: var(--space-16);
 }
 
 .bounds {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 20px;
+  gap: var(--space-8) var(--space-20);
 }
 
 .bound {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-8);
   min-height: 32px;
   font-size: var(--text-control);
   color: var(--fg-2);

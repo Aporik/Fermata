@@ -1,7 +1,7 @@
 .notices {
   display: grid;
-  gap: 8px;
-  margin-top: 18px;
+  gap: var(--space-8);
+  margin-top: var(--space-20);
 
   &:empty {
     display: none;
@@ -10,18 +10,18 @@
 
 .section {
   display: grid;
-  gap: 12px;
-  margin-top: 40px;
+  gap: var(--space-12);
+  margin-top: var(--space-40);
 
   &:first-of-type {
-    margin-top: 30px;
+    margin-top: var(--space-32);
   }
 }
 
 .more {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-6);
   font-size: var(--text-control);
   font-weight: 500;
   color: var(--fg-2);
@@ -41,15 +41,15 @@
 }
 
 .list {
-  margin-top: 22px;
+  margin-top: var(--space-24);
 }
 
 .day {
   display: grid;
-  gap: 10px;
+  gap: var(--space-10);
 
   & + & {
-    margin-top: 28px;
+    margin-top: var(--space-28);
   }
 
   > h3 {
@@ -62,12 +62,12 @@
 .start {
   display: grid;
   justify-items: center;
-  gap: 10px;
-  padding: 80px 24px;
+  gap: var(--space-10);
+  padding: 80px var(--space-24);
   text-align: center;
 
   > h2 {
-    margin-top: 6px;
+    margin-top: var(--space-6);
     font-size: var(--text-xl);
     font-weight: 700;
   }

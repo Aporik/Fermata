@@ -3,6 +3,7 @@ import { createMemo, createSignal, flush, For, Show } from "solid-js";
 import { IconButton } from "../../ui/components/button";
 import { SearchField } from "../../ui/components/field";
 import { Icon } from "../../ui/components/icon";
+import { PlayingBars } from "../../ui/components/playing-bars";
 import { formatClock } from "../../ui/format";
 import { parts, type Range } from "./find";
 import type { Edit, Row } from "./source";
@@ -47,11 +48,7 @@ export function Line(props: {
           <TimedText start={shownTime(props.row)} text={props.row.text} marks={props.marks} />
         </Show>
         <Show when={props.current}>
-          <span class={styles.bars} data-playing={props.playing ? "" : undefined}>
-            <i />
-            <i />
-            <i />
-          </span>
+          <PlayingBars playing={props.playing} />
         </Show>
       </button>
     </li>

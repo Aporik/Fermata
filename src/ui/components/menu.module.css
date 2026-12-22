@@ -8,15 +8,15 @@
 .list {
   max-height: min(var(--list-height), 420px);
   overflow: auto;
-  padding: 6px;
+  padding: var(--space-6);
 }
 
 .item {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-10);
   height: 32px;
-  padding-inline: 10px;
+  padding-inline: var(--space-10);
   border-radius: var(--radius-lg);
   font-weight: 500;
   white-space: nowrap;
@@ -49,9 +49,9 @@
 .end {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-8);
   margin-inline-start: auto;
-  padding-inline-start: 14px;
+  padding-inline-start: var(--space-14);
 }
 
 .value {
@@ -70,7 +70,7 @@
   align-items: center;
   justify-content: space-between;
   height: 30px;
-  padding-inline: 10px;
+  padding-inline: var(--space-10);
   font-size: var(--text-xs);
   color: var(--fg-3);
 }
@@ -93,6 +93,6 @@
 
 .separator {
   height: 1px;
-  margin: 6px 10px;
+  margin: var(--space-6) var(--space-10);
   background: var(--border);
 }
