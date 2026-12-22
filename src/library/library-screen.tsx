@@ -124,7 +124,11 @@ export function LibraryScreen(props: {
             </Alert>
           )}
         >
-          <Loading fallback={<ResultsSkeleton tab={props.search.tab ?? "items"} />}>
+          <Loading
+            fallback={
+              <ResultsSkeleton tab={props.search.tab ?? "items"} onChange={props.onChange} />
+            }
+          >
             <SearchResults
               results={results()}
               songs={songs()}
@@ -145,9 +149,14 @@ export function LibraryScreen(props: {
   );
 }
 
-function ResultsSkeleton(props: { tab: SearchTab }) {
+function tabChange(value: unknown): Partial<Search> {
+  const tab = searchTabs.find((tab) => tab === value);
+  return tab ? { tab } : {};
+}
+
+function ResultsSkeleton(props: { tab: SearchTab; onChange: (change: Partial<Search>) => void }) {
   return (
-    <Tabs value={props.tab}>
+    <Tabs value={props.tab} onValueChange={(value) => props.onChange(tabChange(value))}>
       <div class={styles.tabs}>
         <LineTabs
           label="결과 종류"
@@ -253,13 +262,7 @@ function SearchResults(props: {
     if (before !== undefined) head?.closest("main")?.scrollTo(0, 0);
   });
   return (
-    <Tabs
-      value={tab()}
-      onValueChange={(next) => {
-        const found = searchTabs.find((value) => value === next);
-        if (found) props.onChange({ tab: found });
-      }}
-    >
+    <Tabs value={tab()} onValueChange={(value) => props.onChange(tabChange(value))}>
       <div class={styles.tabs} ref={(element) => (head = element)}>
         <LineTabs
           label="결과 종류"

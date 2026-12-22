@@ -144,12 +144,7 @@ export function TrashSection(props: {
   );
 }
 
-function Head(props: {
-  /** How much the trash holds. */
-  size?: string;
-  /** Absent while there is nothing to empty. */
-  onEmpty?: () => void;
-}) {
+function Head(props: { size?: string; onEmpty?: () => void }) {
   return (
     <>
       <SectionHead

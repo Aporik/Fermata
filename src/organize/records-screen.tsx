@@ -110,10 +110,15 @@ export function RecordsScreen(props: Sources) {
   );
 }
 
+function chooseTab(value: unknown) {
+  const tab = recordTabs.find((tab) => tab === value);
+  if (tab) setChosenTab(tab);
+}
+
 function RecordsSkeleton(props: { tab: RecordTab }) {
   const label = "내 기록 불러오는 중";
   return (
-    <Tabs value={props.tab}>
+    <Tabs value={props.tab} onValueChange={chooseTab}>
       <div class={styles.tabs}>
         <LineTabs
           label="기록 종류"
@@ -181,13 +186,7 @@ function Records(props: Sources & { found: RecordsDto }) {
     return props.found.work.length > 0 ? "notes" : "screenshots";
   });
   return (
-    <Tabs
-      value={chosenTab() ?? first()}
-      onValueChange={(next) => {
-        const tab = recordTabs.find((value) => value === next);
-        if (tab) setChosenTab(tab);
-      }}
-    >
+    <Tabs value={chosenTab() ?? first()} onValueChange={chooseTab}>
       <div class={styles.tabs}>
         <LineTabs
           label="기록 종류"

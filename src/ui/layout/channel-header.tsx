@@ -29,7 +29,6 @@ export function ChannelHeader(props: {
 export function ChannelHeaderSkeleton(props: {
   name?: string;
   image?: string;
-  /** The places of its buttons. */
   actions: JSX.Element;
 }) {
   return (

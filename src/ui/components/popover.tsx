@@ -22,13 +22,12 @@ import { Icon, type IconName } from "./icon";
 import styles from "./popover.module.css";
 import { NameForm } from "./name-form";
 
-/** How far a page comes in from the side. */
 const PAGE_SHIFT = 14;
 
 /**
  * Holds one page at a time. To open another page, change `title` and the children, and pass
  * `onBack`. Going back returns the focus to the `PopoverItem` labeled like the page it leaves.
- * `title` also names the page, so changing it slides, unless the popover opens at that moment.
+ * `title` also names the page. Changing it slides when either page has `onBack`.
  */
 export function Popover(props: {
   /** Leave it out when `open` controls the popover. */

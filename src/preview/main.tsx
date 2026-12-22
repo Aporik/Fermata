@@ -40,7 +40,6 @@ const channels: Record<string, ChannelSource> = {
 
 const search = new URLSearchParams(location.search);
 const variant = search.get("variant") ?? "channels";
-/** Such as `?delay=1500`, which holds each first load that long. */
 const delay = Number(search.get("delay"));
 const theme = search.get("theme");
 if (theme === "light" || theme === "dark") document.documentElement.style.colorScheme = theme;

@@ -152,7 +152,7 @@ export function SettingsScreen(props: {
           <Show
             when={status()}
             fallback={
-              <Show when={!props.ytDlp.problem()}>
+              <Show when={props.ytDlp.loading()}>
                 <YtDlpSkeleton />
               </Show>
             }

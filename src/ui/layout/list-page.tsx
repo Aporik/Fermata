@@ -54,7 +54,6 @@ export function ListPage(props: {
 export function ListPageSkeleton(
   props: Pick<ComponentProps<typeof ListPage>, "kind" | "meta" | "actions"> & {
     label: string;
-    /** The list has a bar. */
     bar?: boolean;
   },
 ) {

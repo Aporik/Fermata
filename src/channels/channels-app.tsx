@@ -533,13 +533,15 @@ export function ChannelsApp(props: {
                   fallback={
                     <Show when={current()} keyed fallback={<ChannelsSkeleton onAdd={add} />}>
                       {(id) => (
-                        <Loading fallback={<ChannelSkeleton id={id} tab={channelTab()} />}>
-                          <ChannelSkeleton
-                            id={id}
-                            tab={channelTab()}
-                            known={list().find((channel) => channel.id === id)}
-                          />
-                        </Loading>
+                        <Errored fallback={<ChannelSkeleton id={id} tab={channelTab()} />}>
+                          <Loading fallback={<ChannelSkeleton id={id} tab={channelTab()} />}>
+                            <ChannelSkeleton
+                              id={id}
+                              tab={channelTab()}
+                              known={list().find((channel) => channel.id === id)}
+                            />
+                          </Loading>
+                        </Errored>
                       )}
                     </Show>
                   }
