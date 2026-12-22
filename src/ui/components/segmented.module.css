@@ -61,8 +61,8 @@
   background: var(--segment-thumb);
   box-shadow: var(--shadow-segment-thumb);
   transition:
-    translate var(--dur-base) var(--ease-move),
-    width var(--dur-base) var(--ease-move);
+    translate var(--spring-move),
+    width var(--spring-snap);
 
   &:not([data-visible]) {
     display: none;

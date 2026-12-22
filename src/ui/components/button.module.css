@@ -11,8 +11,9 @@
   font-size: var(--text-sm);
   font-weight: 500;
   white-space: nowrap;
+  /* It sinks at once under a press and springs back when let go. */
   transition:
-    scale var(--dur-fast) var(--ease-out),
+    scale var(--spring-pop),
     background-color var(--dur-fast),
     color var(--dur-fast);
 
@@ -50,6 +51,8 @@
 
   &:enabled:active:not([aria-disabled="true"]) {
     scale: var(--press-scale);
+    transition-duration: var(--dur-fast);
+    transition-timing-function: var(--ease-out);
   }
 
   &:is(:disabled, [data-disabled]) {

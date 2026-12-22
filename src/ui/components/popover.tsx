@@ -162,7 +162,7 @@ function Pages(props: {
     // The library follows a new size a frame late unless something else moved. This wakes it now, so
     // a popover above its anchor never leaves it.
     window.visualViewport?.dispatchEvent(new Event("scroll"));
-    const timing = motion("--dur-slow", "--ease-out");
+    const timing = motion("--spring-snap");
     if (!timing) return;
     const to = sizeOf(body);
     const from = painted ?? to;

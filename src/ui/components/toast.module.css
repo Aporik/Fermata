@@ -22,11 +22,19 @@
   inset: auto 0 0;
   border-radius: var(--radius-menu);
   translate: var(--toast-swipe-x, 0)
-    calc(var(--toast-swipe-y, 0px) - var(--toast-offset) - var(--toast-index) * 10px);
+    calc(
+      var(--toast-swipe-y, 0px) - var(--toast-offset) - var(--toast-index) * 10px +
+        var(--toast-rise, 0px)
+    );
   transition:
-    --pop-o var(--dur-base) var(--ease-out),
-    --pop-s var(--dur-base) var(--ease-out),
-    translate var(--dur-slow) var(--ease-move);
+    --pop-o var(--dur-fast) var(--ease-out),
+    --pop-s var(--spring-pop),
+    translate var(--spring-move);
+
+  /* It rises into its place, and the ones above it make room the same way. */
+  &[data-starting-style] {
+    --toast-rise: 24px;
+  }
 
   &[data-swiping] {
     transition: none;

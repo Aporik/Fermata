@@ -25,6 +25,10 @@
   margin: auto;
   border-radius: var(--radius-dialog);
 
+  &[data-starting-style] {
+    --pop-s: var(--pop-enter-large);
+  }
+
   &[data-wide] {
     width: min(600px, calc(100vw - 32px));
   }

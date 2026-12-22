@@ -3,6 +3,9 @@
  * rounded backdrop filter that scales, and because an element with its own opacity below 1 stops
  * its descendants from blurring the page. So the surface only scales, its children only fade, and
  * the glass undoes the scale. Scrolling belongs to an inner element, or the glass scrolls away.
+ *
+ * It springs out of its trigger and is there to read at once, since it fades in faster than it
+ * grows. It leaves without a spring, faster than it came.
  */
 .surface {
   position: fixed;
@@ -17,8 +20,8 @@
   --pop-o: 1;
   --pop-s: 1;
   transition:
-    --pop-o var(--dur-base) var(--ease-out),
-    --pop-s var(--dur-base) var(--ease-out);
+    --pop-o var(--dur-fast) var(--ease-out),
+    --pop-s var(--spring-pop);
 
   &::before {
     content: "";
@@ -47,8 +50,9 @@
   &[data-ending-style] {
     --pop-o: 0;
     --pop-s: var(--pop-exit);
-    transition-duration: var(--dur-fast);
-    transition-timing-function: var(--ease-exit);
+    transition:
+      --pop-o var(--dur-fast) var(--ease-exit),
+      --pop-s var(--dur-fast) var(--ease-exit);
   }
 
   &[data-instant] {

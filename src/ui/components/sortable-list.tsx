@@ -1,5 +1,6 @@
 import type { JSX } from "@solidjs/web";
 import { flush, onSettled } from "solid-js";
+import { motion } from "../motion";
 import { Icon } from "./icon";
 import styles from "./sortable-list.module.css";
 
@@ -97,6 +98,19 @@ interface Drag {
   frame: number;
 }
 
+/** Springs each row from where the drag left it to where the list now puts it. */
+function settle(rows: HTMLElement[], left: number[], dropped: HTMLElement) {
+  const timing = motion("--spring-move");
+  if (!timing) return;
+  for (const [index, row] of rows.entries()) {
+    const by = (left[index] ?? 0) - row.getBoundingClientRect().top;
+    if (Math.abs(by) < 1) continue;
+    // The dropped row stays over the others until it lands.
+    const over = row === dropped ? { zIndex: [1, 1] } : {};
+    row.animate({ translate: [`0 ${by}px`, "0 0"], ...over }, timing);
+  }
+}
+
 /** The dragged row follows the pointer while the others make room. Escape puts it back. */
 function sortByDragging(list: HTMLElement, onMove: () => Move | undefined) {
   let press: Press | undefined;
@@ -171,6 +185,7 @@ function sortByDragging(list: HTMLElement, onMove: () => Move | undefined) {
     removeEventListener("keydown", escape, { capture: true });
     if (!ended) return;
     cancelAnimationFrame(ended.frame);
+    const left = ended.rows.map((row) => row.getBoundingClientRect().top);
     delete list.dataset.sorting;
     delete ended.row.dataset.lifted;
     for (const row of ended.rows) row.style.translate = "";
@@ -181,10 +196,12 @@ function sortByDragging(list: HTMLElement, onMove: () => Move | undefined) {
     const same =
       list.children.length === ended.rows.length &&
       ended.rows.every((row, index) => list.children[index] === row);
-    if (!keep || !same || ended.to === ended.from) return;
-    onMove()?.(ended.from, ended.to);
-    // The row takes its new place in the frame that drops it.
-    flush();
+    if (keep && same && ended.to !== ended.from) {
+      onMove()?.(ended.from, ended.to);
+      // The row takes its new place in the frame that drops it.
+      flush();
+    }
+    if (same) settle(ended.rows, left, ended.row);
   }
 
   function follow(event: PointerEvent) {
