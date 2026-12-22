@@ -17,9 +17,21 @@ import type { OrganizeSource } from "../organize/source";
 import { artwork } from "../preview/artwork";
 import { downloadsFixture } from "./fixture";
 import type { DownloadsSource } from "./source";
+import { stresses } from "./stress-fixture";
 
 /** What Downloads shows with `?variant=downloads&scene=<scene>`. */
-const scenes = ["busy", "failure", "long", "idle", "empty", "loading", "error"] as const;
+const scenes = [
+  "busy",
+  "failure",
+  "long",
+  "idle",
+  "empty",
+  "loading",
+  "error",
+  "worst",
+  "one",
+  "many",
+] as const;
 type Scene = (typeof scenes)[number];
 
 const channels = { studio: "달빛 작업실", walk: "산책하는 오후", stage: "공연 기록" };
@@ -179,6 +191,23 @@ export function workFixture(asked: string | null) {
     end("drums", false, { state: "cancelled", quality: { kind: "best" } });
   }
 
+  if (scene === "worst" || scene === "one" || scene === "many") {
+    const stress = stresses[scene]();
+    for (const video of stress.videos) {
+      videos.set(video.id, video);
+      seeds.set(video.id, seeds.size + 1);
+    }
+    for (const [item, state] of stress.recordings) recordings.set(item, state);
+    for (const [item, state] of stress.promotions) promotions.set(item, state);
+    for (const [item, status] of stress.saves) saves.set(item, status);
+    for (const [item, status] of stress.chats) chats.set(item, status);
+    ended.push(...stress.ended);
+    for (const [item, stage] of stress.singing) sing(item, stage);
+    for (const [item, stage] of stress.transcripts) write(item, stage);
+    for (const [item, stage] of stress.summaries) sum(item, stage);
+    prefetch = stress.prefetch;
+  }
+
   function report(item: ItemId, chat: boolean, status: DownloadStatusDto) {
     const list = chat ? chats : saves;
     if (status.state === "done" || status.state === "cancelled") list.delete(item);
@@ -213,7 +242,7 @@ export function workFixture(asked: string | null) {
       if (next) report(next[0], false, { state: "preparing" });
     }
     for (const [item, status] of chats)
-      if (status.state === "chat" && status.length) {
+      if (status.state === "chat" && status.length && status.reached < status.length) {
         const reached = status.reached + 6;
         report(item, true, reached < status.length ? { ...status, reached } : { state: "done" });
       }
@@ -295,6 +324,9 @@ export function workFixture(asked: string | null) {
     ...organizeFixture(),
     items: (ids) => read(ids.flatMap((id) => videos.get(id) ?? [])),
   };
-  const library = { thumbnailUrl: ({ id }: LibraryItem) => artwork(seeds.get(id) ?? 0) };
+  const library = {
+    thumbnailUrl: ({ id, hasThumbnail }: LibraryItem) =>
+      hasThumbnail ? artwork(seeds.get(id) ?? 0) : undefined,
+  };
   return { downloads, live, organize, library };
 }
