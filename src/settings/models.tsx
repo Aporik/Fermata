@@ -7,6 +7,7 @@ import {
   Loading,
   onSettled,
   refresh,
+  Repeat,
   Show,
 } from "solid-js";
 import type { ModelPurpose } from "../desktop/bindings";
@@ -14,8 +15,10 @@ import { modelNeeds } from "../downloads/describe";
 import type { DownloadsSource } from "../downloads/source";
 import { ModelProgress } from "../downloads/transcripts";
 import { Alert } from "../ui/components/alert";
-import { Button, IconButton } from "../ui/components/button";
+import { Button, ButtonPlace, IconButton } from "../ui/components/button";
 import { SectionHead } from "../ui/components/heading";
+import { Bar } from "../ui/components/skeleton";
+import skeleton from "../ui/components/skeleton.module.css";
 import { StatusChip } from "../ui/components/status";
 import { ApiDialog } from "./api-dialog";
 import styles from "./settings-screen.module.css";
@@ -63,8 +66,27 @@ export function ModelsSection(props: {
       <Errored fallback={<Alert tone="danger" title={`${props.title}을 읽지 못했어요`} />}>
         <Loading
           fallback={
-            <div class={styles.entries} role="status" aria-label={`${props.title} 불러오는 중`}>
-              <For each={Array.from({ length: 3 })}>{() => <div class={styles.place} />}</For>
+            <div
+              class={[styles.entries, skeleton.place]}
+              role="status"
+              aria-label={`${props.title} 불러오는 중`}
+            >
+              {/* The app's own models and `API`. */}
+              <Repeat count={props.purpose === "summary" ? 4 : 3}>
+                {() => (
+                  <div class={styles.entry} aria-hidden="true">
+                    <div class={styles.model}>
+                      <span class={styles.name}>
+                        <Bar width="120px" />
+                      </span>
+                      <span class={styles.meta}>
+                        <Bar width="160px" />
+                      </span>
+                    </div>
+                    <ButtonPlace size="sm">선택</ButtonPlace>
+                  </div>
+                )}
+              </Repeat>
             </div>
           }
         >

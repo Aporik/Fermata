@@ -38,9 +38,3 @@
     white-space: nowrap;
   }
 }
-
-.placeholder {
-  height: 32px;
-  background: var(--surface);
-  border-radius: 8px;
-}

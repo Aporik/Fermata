@@ -1,14 +1,16 @@
-import { createMemo, createSignal, Errored, For, Loading, refresh, Show } from "solid-js";
+import { createMemo, createSignal, Errored, For, Loading, refresh, Repeat, Show } from "solid-js";
 import type { TrashEntryDto } from "../desktop/bindings";
 import { bytes } from "../import/format";
 import { daysLeft, origins, trashReasons } from "../live/describe";
 import type { LiveSource } from "../live/source";
 import { Alert } from "../ui/components/alert";
-import { Button } from "../ui/components/button";
+import { Button, ButtonPlace } from "../ui/components/button";
 import { confirm } from "../ui/components/dialog";
 import { Empty } from "../ui/components/empty";
 import { ErrorText } from "../ui/components/error-text";
 import { SectionHead } from "../ui/components/heading";
+import { Bar } from "../ui/components/skeleton";
+import skeleton from "../ui/components/skeleton.module.css";
 import styles from "./settings-screen.module.css";
 
 /** The Archive's `trash/`: discarded versions to restore, and the button that empties it. */
@@ -61,26 +63,44 @@ export function TrashSection(props: {
           </>
         )}
       >
-        <Loading fallback={<SectionHead>휴지통</SectionHead>}>
-          <SectionHead
-            note={trash().entries.length ? total(trash().size) : undefined}
-            action={
-              <Button
-                icon="trash"
-                variant="danger"
-                disabled={busy() || !trash().entries.length}
-                onClick={() => void empty(trash().entries, trash().size)}
+        <Loading
+          fallback={
+            <>
+              <Head />
+              <div
+                class={[styles.entries, skeleton.place]}
+                role="status"
+                aria-label="휴지통 불러오는 중"
               >
-                휴지통 비우기
-              </Button>
+                <Repeat count={2}>
+                  {() => (
+                    <div class={styles.entry} aria-hidden="true">
+                      <span class={styles.text}>
+                        <strong>
+                          <Bar width="40%" />
+                        </strong>
+                        <span>
+                          <Bar width="60%" />
+                        </span>
+                      </span>
+                      <ButtonPlace icon="reset" size="sm">
+                        복원
+                      </ButtonPlace>
+                    </div>
+                  )}
+                </Repeat>
+              </div>
+            </>
+          }
+        >
+          <Head
+            size={trash().entries.length ? total(trash().size) : undefined}
+            onEmpty={
+              busy() || !trash().entries.length
+                ? undefined
+                : () => void empty(trash().entries, trash().size)
             }
-          >
-            휴지통
-          </SectionHead>
-          <p class={styles.note}>
-            삭제한 영상과, 라이브 항목에서 새 버전이나 발췌가 대신하게 된 파일을 여기로 옮겨요.
-            7일이 지나면 지우고, 그 전에는 복원할 수 있어요.
-          </p>
+          />
           <Show when={problem()}>
             {(message) => (
               <div class={styles.problem}>
@@ -121,6 +141,37 @@ export function TrashSection(props: {
         </Loading>
       </Errored>
     </section>
+  );
+}
+
+function Head(props: {
+  /** How much the trash holds. */
+  size?: string;
+  /** Absent while there is nothing to empty. */
+  onEmpty?: () => void;
+}) {
+  return (
+    <>
+      <SectionHead
+        note={props.size}
+        action={
+          <Button
+            icon="trash"
+            variant="danger"
+            disabled={!props.onEmpty}
+            onClick={() => props.onEmpty?.()}
+          >
+            휴지통 비우기
+          </Button>
+        }
+      >
+        휴지통
+      </SectionHead>
+      <p class={styles.note}>
+        삭제한 영상과, 라이브 항목에서 새 버전이나 발췌가 대신하게 된 파일을 여기로 옮겨요. 7일이
+        지나면 지우고, 그 전에는 복원할 수 있어요.
+      </p>
+    </>
   );
 }
 

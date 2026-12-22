@@ -11,11 +11,13 @@ import {
 } from "solid-js";
 import type { AccountDto, AccountSourceDto, AccountStatusDto } from "../desktop/bindings";
 import { Alert } from "../ui/components/alert";
-import { Button } from "../ui/components/button";
+import { Button, ButtonPlace } from "../ui/components/button";
 import { confirm } from "../ui/components/dialog";
 import { ErrorText } from "../ui/components/error-text";
 import { SectionHead } from "../ui/components/heading";
-import { Select } from "../ui/components/select";
+import { Select, SelectPlace } from "../ui/components/select";
+import { Bar } from "../ui/components/skeleton";
+import skeleton from "../ui/components/skeleton.module.css";
 import { type Status, StatusChip } from "../ui/components/status";
 import type { AccountSource } from "./source";
 import styles from "./account-controls.module.css";
@@ -177,7 +179,19 @@ export function AccountControls(props: { state: ReturnType<typeof createAccount>
           </Alert>
         )}
       >
-        <Loading fallback={null}>
+        <Loading
+          fallback={
+            <div class={skeleton.place} role="status" aria-label="계정 상태 불러오는 중">
+              <div class={styles.lead}>
+                <Bar width="320px" />
+              </div>
+              <div class={styles.actions}>
+                <ButtonPlace icon="key">앱에서 로그인</ButtonPlace>
+                <ButtonPlace icon="fileText">쿠키 파일 가져오기</ButtonPlace>
+              </div>
+            </div>
+          }
+        >
           <Show when={props.state.signingIn() && !props.state.signedIn()}>
             <div class={styles.notice}>
               <Alert tone="info" title="열린 창에서 로그인하세요">
@@ -226,7 +240,17 @@ export function AccountControls(props: { state: ReturnType<typeof createAccount>
                           </Alert>
                         )}
                       >
-                        <Loading fallback={<p class={styles.note}>채널 목록 불러오는 중</p>}>
+                        <Loading
+                          fallback={
+                            <div
+                              class={[styles.field, skeleton.place]}
+                              role="status"
+                              aria-label="채널 목록 불러오는 중"
+                            >
+                              <SelectPlace />
+                            </div>
+                          }
+                        >
                           <div class={styles.field}>
                             <Select
                               label="채널"

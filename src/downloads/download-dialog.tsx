@@ -6,6 +6,7 @@ import {
   For,
   Loading,
   refresh,
+  Repeat,
   Show,
 } from "solid-js";
 import type {
@@ -16,11 +17,13 @@ import type {
   RuleInputDto,
 } from "../desktop/bindings";
 import { Alert } from "../ui/components/alert";
-import { Button, IconButton } from "../ui/components/button";
+import { Button, ButtonPlace, IconButton } from "../ui/components/button";
 import { Dialog } from "../ui/components/dialog";
 import { ErrorText } from "../ui/components/error-text";
 import { Menu, MenuItem, MenuSeparator } from "../ui/components/menu";
 import { Progress } from "../ui/components/progress";
+import { Bar } from "../ui/components/skeleton";
+import skeleton from "../ui/components/skeleton.module.css";
 import { ConditionEditor, type Editing } from "./condition-editor";
 import {
   actionLabel,
@@ -118,7 +121,7 @@ export function DownloadDialog(props: {
           </Alert>
         )}
       >
-        <Loading fallback={<p class={styles.meta}>불러오는 중</p>}>
+        <Loading fallback={editing() ? <EditorSkeleton /> : <RulesSkeleton />}>
           <Show when={plan()}>
             {(current) => (
               <Show
@@ -252,6 +255,62 @@ export function DownloadDialog(props: {
         </Loading>
       </Errored>
     </Dialog>
+  );
+}
+
+function RulesSkeleton() {
+  return (
+    <div class={styles.list}>
+      <section aria-label="자동">
+        <h3 class={styles.label}>자동</h3>
+        <div
+          class={[styles.rows, skeleton.place]}
+          role="status"
+          aria-label="다운로드 규칙 불러오는 중"
+        >
+          <Repeat count={3}>
+            {() => (
+              <div class={styles.row} aria-hidden="true">
+                <span class={styles.order} />
+                <span class={styles.summary}>
+                  <Bar width="50%" />
+                </span>
+                <span class={styles.action}>
+                  <Bar width="56px" />
+                </span>
+                <ButtonPlace icon="moreVertical" />
+              </div>
+            )}
+          </Repeat>
+        </div>
+      </section>
+      <div class={styles.footer}>
+        <Button icon="add" disabled>
+          추가
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** The fields of a `ConditionEditor`, which starts from the channel's plan. */
+function EditorSkeleton() {
+  return (
+    <div
+      class={[styles.editor, skeleton.place]}
+      role="status"
+      aria-label="다운로드 조건 불러오는 중"
+    >
+      <Bar width="240px" />
+      <Repeat count={3}>
+        {() => (
+          <div class={styles.group} aria-hidden="true">
+            <Bar width="72px" />
+            <Bar width="100%" />
+          </div>
+        )}
+      </Repeat>
+    </div>
   );
 }
 

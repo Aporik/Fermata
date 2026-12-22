@@ -14,11 +14,10 @@ import { Alert } from "../ui/components/alert";
 import { MenuItem } from "../ui/components/menu";
 import { Progress } from "../ui/components/progress";
 import { StatusChip } from "../ui/components/status";
-import { Switch } from "../ui/components/switch";
+import { Switch, SwitchPlace } from "../ui/components/switch";
 import { formatClock } from "../ui/format";
 import { apiProblems } from "./api-problems";
 import type { DownloadsSource } from "./source";
-import styles from "./singing.module.css";
 
 /** The source that item menus transcribe with. */
 export const Transcripts = createContext<DownloadsSource>();
@@ -127,7 +126,7 @@ export function GenerationSwitch(props: {
   }
   return (
     <Errored fallback={<Alert tone="danger" title={props.label + " 설정을 읽지 못했어요."} />}>
-      <Loading fallback={<div class={styles.placeholder} />}>
+      <Loading fallback={<SwitchPlace label={props.label} />}>
         <Switch label={props.label} checked={enabled()} disabled={busy()} onChange={change} />
       </Loading>
     </Errored>

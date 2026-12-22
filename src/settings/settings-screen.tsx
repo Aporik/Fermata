@@ -13,6 +13,8 @@ import { Button } from "../ui/components/button";
 import { ErrorText } from "../ui/components/error-text";
 import { PageTitle, SectionHead } from "../ui/components/heading";
 import { Segmented } from "../ui/components/segmented";
+import { Bar } from "../ui/components/skeleton";
+import skeleton from "../ui/components/skeleton.module.css";
 import { StatusChip } from "../ui/components/status";
 import { Switch } from "../ui/components/switch";
 import { Page, Panel } from "../ui/layout/panel";
@@ -147,7 +149,14 @@ export function SettingsScreen(props: {
               </div>
             )}
           </Show>
-          <Show when={status()}>
+          <Show
+            when={status()}
+            fallback={
+              <Show when={!props.ytDlp.problem()}>
+                <YtDlpSkeleton />
+              </Show>
+            }
+          >
             {(status) => (
               <dl class={styles.rows}>
                 <dt>사용 중</dt>
@@ -262,5 +271,24 @@ export function SettingsScreen(props: {
         </section>
       </Page>
     </Panel>
+  );
+}
+
+function YtDlpSkeleton() {
+  return (
+    <dl class={styles.rows}>
+      <dt>사용 중</dt>
+      <dd class={skeleton.place} role="status" aria-label="yt-dlp 상태 불러오는 중">
+        <Bar width="180px" />
+      </dd>
+      <dt>채널</dt>
+      <dd class={skeleton.place}>
+        <Bar width="240px" />
+      </dd>
+      <dt>마지막 확인</dt>
+      <dd class={skeleton.place}>
+        <Bar width="220px" />
+      </dd>
+    </dl>
   );
 }
