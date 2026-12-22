@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, realpathSync, symlinkSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { checkout } from "./checkout.mjs";
-import { clean } from "./clean.mjs";
+import { clean, cleanBuilds } from "./clean.mjs";
 import { writeAppNotices, writeSidecarNotices } from "./notices.mjs";
 import { fetchSidecars, toolsFolder } from "./sidecars.mjs";
 
@@ -39,7 +39,7 @@ switch (command) {
     }
     break;
   case "clean": {
-    let merged = new Map();
+    let merged = [];
     try {
       const prs = JSON.parse(
         execFileSync(
@@ -49,17 +49,15 @@ switch (command) {
             "list",
             "--state",
             "merged",
-            "--base",
-            "main",
             "--limit",
-            "200",
+            "10000",
             "--json",
             "headRefName,headRefOid",
           ],
           { encoding: "utf8" },
         ),
       );
-      merged = new Map(prs.map((pr) => [pr.headRefName, pr.headRefOid]));
+      merged = prs.map((pr) => [pr.headRefName, pr.headRefOid]);
     } catch (error) {
       console.warn(`Keeping every branch, because gh could not list merged PRs. ${error.message}`);
     }
@@ -67,6 +65,9 @@ switch (command) {
     for (const reason of kept) console.warn(`Kept ${reason}`);
     break;
   }
+  case "clean:builds":
+    for (const reason of cleanBuilds({ cwd: process.cwd() })) console.warn(`Kept ${reason}`);
+    break;
   case "core":
   case "cargo": {
     if (command === "core") process.env.CARGO_TARGET_DIR = coreTarget;

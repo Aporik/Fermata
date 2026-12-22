@@ -15,13 +15,15 @@ import { checkoutHome } from "./checkout.mjs";
  * Removes what finished work leaves behind. A branch is finished when a merged PR's head is its
  * tip, so a squash merge counts and a commit made after the PR keeps the branch. A branch with
  * another name counts too when every commit it adds to main is part of a merged PR's head, which
- * covers a head pushed under a new name and the branches it absorbed. Running it again changes
- * nothing. Returns why it kept a finished branch or a folder.
+ * covers a head pushed under a new name and the branches it absorbed. A worktree without a branch
+ * follows the second rule. Running it again changes nothing. Returns why it kept a finished branch,
+ * a folder, or any other worktree.
  *
- * @param {{ cwd: string; merged: Map<string, string>; env?: NodeJS.ProcessEnv }} options
- *   `merged` maps the head branch of each merged PR to its head commit.
+ * @param {{ cwd: string; merged: Iterable<[string, string]>; env?: NodeJS.ProcessEnv }} options
+ *   `merged` holds the head branch and head commit of each merged PR. A branch name can repeat.
  */
 export function clean({ cwd, merged, env = process.env }) {
+  const heads = [...merged];
   const git = (args, at = cwd) =>
     execFileSync("git", args, { cwd: at, encoding: "utf8", env, stdio: "pipe" }).trimEnd();
   const kept = [];
@@ -31,13 +33,35 @@ export function clean({ cwd, merged, env = process.env }) {
   const worktrees = listWorktrees(git);
   const [main] = worktrees;
   const here = realpathSync.native(git(["rev-parse", "--show-toplevel"]));
-  const absorbed = absorbedCommits(git, cwd, env, merged);
+  const absorbed = absorbedCommits(
+    git,
+    cwd,
+    env,
+    heads.map(([, head]) => head),
+  );
+  const finished = (branch, tip) =>
+    absorbed.has(tip) || heads.some(([name, head]) => name === branch && head === tip);
+  /** Whether the worktree is gone. */
+  const remove = (name, path) => {
+    try {
+      const reason = removeWorktree(git, path);
+      if (reason) {
+        kept.push(`${name}: ${path} ${reason}`);
+        return false;
+      }
+    } catch (error) {
+      kept.push(`${name}: could not remove ${path}. ${firstLine(error)}`);
+      return false;
+    }
+    cleanHome(checkoutHome(path, env).home, developmentFolders, kept);
+    return true;
+  };
 
   for (const line of git(["for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads"])
     .split("\n")
     .filter(Boolean)) {
     const [branch, tip] = line.split(" ");
-    if (branch === "main" || (merged.get(branch) !== tip && !absorbed.has(tip))) continue;
+    if (branch === "main" || !finished(branch, tip)) continue;
     const worktree = worktrees.find((item) => item.branch === branch);
     if (worktree === main) {
       if (changed(main.path)) {
@@ -53,21 +77,20 @@ export function clean({ cwd, merged, env = process.env }) {
     } else if (worktree?.path === here) {
       kept.push(`${branch}: run this from the main checkout to remove ${here}`);
       continue;
-    } else if (worktree) {
-      try {
-        const reason = removeWorktree(git, worktree.path);
-        if (reason) {
-          kept.push(`${branch}: ${worktree.path} ${reason}`);
-          continue;
-        }
-      } catch (error) {
-        kept.push(`${branch}: could not remove ${worktree.path}. ${firstLine(error)}`);
-        continue;
-      }
-      cleanHome(checkoutHome(worktree.path, env).home, kept);
-    }
+    } else if (worktree && !remove(branch, worktree.path)) continue;
     git(["branch", "--quiet", "--delete", "--force", branch]);
     console.log(`Deleted ${branch}`);
+  }
+
+  for (const { path, branch, head } of worktrees) {
+    if (path === main.path || path === here || branch === "main") continue;
+    if (finished(branch, head)) {
+      if (!branch && remove("detached", path)) console.log(`Deleted ${path}`);
+      continue;
+    }
+    const own = git(["rev-list", "--count", `origin/main..${head}`]) !== "0";
+    const reason = own ? "has commits that no merged PR contains" : "has no commits of its own";
+    kept.push(`${branch ?? "detached"}: ${path} ${reason}`);
   }
 
   // Main moves only forward, so nothing that exists only on it is lost.
@@ -85,6 +108,30 @@ export function clean({ cwd, merged, env = process.env }) {
 
   return kept;
 }
+
+/**
+ * Removes the builds of the linked worktree at `cwd`, which stay outside it and would outlive it.
+ * Returns why it kept a folder.
+ *
+ * @param {{ cwd: string; env?: NodeJS.ProcessEnv }} options
+ */
+export function cleanBuilds({ cwd, env = process.env }) {
+  const git = (...args) => execFileSync("git", args, { cwd, encoding: "utf8", env }).trimEnd();
+  const [own, shared] = git(
+    "rev-parse",
+    "--path-format=absolute",
+    "--git-dir",
+    "--git-common-dir",
+  ).split("\n");
+  if (own === shared) throw new Error("The main checkout keeps its builds. Run this in a worktree");
+  const kept = [];
+  const root = realpathSync.native(git("rev-parse", "--show-toplevel"));
+  cleanHome(checkoutHome(root, env).home, buildFolders, kept);
+  return kept;
+}
+
+const buildFolders = ["t", "core"];
+const developmentFolders = [...buildFolders, "archive", "workspace", "tools"];
 
 const generated = new Set([
   "node_modules/",
@@ -152,7 +199,7 @@ function removeWorktree(git, path) {
   if (existsSync(path)) return "still exists";
 }
 
-function cleanHome(home, kept) {
+function cleanHome(home, folders, kept) {
   function directory(path) {
     try {
       const stat = lstatSync(path, { throwIfNoEntry: false });
@@ -165,7 +212,7 @@ function cleanHome(home, kept) {
     return false;
   }
   if (!directory(home)) return;
-  for (const name of ["t", "core", "archive", "workspace", "tools"]) {
+  for (const name of folders) {
     const folder = join(home, name);
     if (!directory(folder)) continue;
     try {
@@ -178,8 +225,7 @@ function cleanHome(home, kept) {
 }
 
 /** Commits in merged PR heads that main lacks. A branch that only branched from main has none. */
-function absorbedCommits(git, cwd, env, merged) {
-  const heads = [...new Set(merged.values())];
+function absorbedCommits(git, cwd, env, heads) {
   if (heads.length === 0) return new Set();
   const present = execFileSync("git", ["cat-file", "--batch-check=%(objectname) %(objecttype)"], {
     cwd,
@@ -212,6 +258,7 @@ function listWorktrees(git) {
       return {
         path: existsSync(fields.worktree) ? realpathSync.native(fields.worktree) : fields.worktree,
         branch: fields.branch?.replace(/^refs\/heads\//, ""),
+        head: fields.HEAD,
       };
     });
 }

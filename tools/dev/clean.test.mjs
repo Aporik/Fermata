@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { checkoutHome } from "./checkout.mjs";
-import { clean } from "./clean.mjs";
+import { clean, cleanBuilds } from "./clean.mjs";
 
 test("clean removes merged work and keeps everything else", (t) => {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "fermata-clean-")));
@@ -52,11 +52,19 @@ test("clean removes merged work and keeps everything else", (t) => {
   commit(repo, "base");
   git(repo, "push", "--quiet", "--set-upstream", "origin", "main");
 
-  const merged = new Map();
+  // GitHub lists the newest PR first, and a branch name can come back.
+  const merged = [];
+  const forget = (branch) => {
+    const [[, head]] = merged.splice(
+      merged.findIndex(([name]) => name === branch),
+      1,
+    );
+    return head;
+  };
   const worktree = (branch) => {
     const path = join(root, branch);
     git(repo, "worktree", "add", "--quiet", "-b", branch, path, "main");
-    merged.set(branch, commit(path, branch));
+    merged.push([branch, commit(path, branch)]);
     git(path, "push", "--quiet", "origin", branch);
     mkdirSync(join(home(path), "t"), { recursive: true });
     return path;
@@ -104,6 +112,8 @@ test("clean removes merged work and keeps everything else", (t) => {
   const scratch = worktree("scratch");
   writeFileSync(join(scratch, "notes"), "local");
   git(scratch, "config", "status.showUntrackedFiles", "no");
+  const reused = worktree("reused");
+  merged.push(["reused", git(repo, "rev-parse", "main")]);
   const later = worktree("later");
   commit(later, "after-merge");
   const edited = worktree("edited");
@@ -111,17 +121,24 @@ test("clean removes merged work and keeps everything else", (t) => {
   git(repo, "branch", "open");
   // The PR's head branch has another name on GitHub.
   const renamed = worktree("renamed");
-  merged.set("renamed-on-github", merged.get("renamed"));
-  merged.delete("renamed");
+  merged.push(["renamed-on-github", forget("renamed")]);
   // A delegate's branch that the merged head builds on.
   const absorbed = worktree("absorbed");
-  merged.delete("absorbed");
+  const absorbedHead = forget("absorbed");
   const final = join(root, "final");
   git(repo, "worktree", "add", "--quiet", "-b", "final", final, "absorbed");
-  merged.set("final", commit(final, "final"));
+  merged.push(["final", commit(final, "final")]);
+  const detached = (name, commit) => {
+    const path = join(root, name);
+    git(repo, "worktree", "add", "--quiet", "--detach", path, commit);
+    mkdirSync(join(home(path), "t"), { recursive: true });
+    return path;
+  };
+  const reviewed = detached("reviewed", absorbedHead);
+  const fresh = detached("fresh", "main");
   // The checkout that runs clean sits on merged work too.
   git(repo, "switch", "--quiet", "--create", "here");
-  merged.set("here", commit(repo, "here"));
+  merged.push(["here", commit(repo, "here")]);
   mkdirSync(join(home(repo), "t"), { recursive: true });
   mkdirSync(join(env.FERMATA_DEV_HOME, "fm", "removed"), { recursive: true });
 
@@ -148,6 +165,9 @@ test("clean removes merged work and keeps everything else", (t) => {
     assert.match(report, /^personal: .*\.claude\/skills/m);
     assert.match(report, /^personal-agents: .*\.claude\/agents/m);
     assert.match(report, /^scratch: .*notes/m);
+    assert.match(report, /^later: .*later has commits that no merged PR contains$/m);
+    assert.match(report, /^detached: .*fresh has no commits of its own$/m);
+    assert.equal(report.match(/^edited: /gm).length, 1, report);
     for (const path of [home(linked), linkedArchive]) {
       assert.equal(
         kept.some((line) => line.startsWith(`${path}:`)),
@@ -169,7 +189,11 @@ test("clean removes merged work and keeps everything else", (t) => {
     assert.equal(git(repo, "branch", "--show-current"), "main");
     assert.equal(git(repo, "rev-parse", "main"), newest);
     assert.equal(existsSync(done), false);
-    for (const path of [renamed, absorbed, final]) assert.equal(existsSync(path), false, path);
+    for (const path of [renamed, absorbed, final, reused, reviewed]) {
+      assert.equal(existsSync(path), false, path);
+    }
+    assert.equal(existsSync(join(home(reviewed), "t")), false);
+    assert.ok(existsSync(join(home(fresh), "t")));
     assert.equal(existsSync(later), true);
     for (const name of ["t", "core", "archive", "workspace", "tools"]) {
       assert.equal(existsSync(join(home(done), name)), false, name);
@@ -189,4 +213,36 @@ test("clean removes merged work and keeps everything else", (t) => {
     assert.equal(existsSync(home(later)), true);
     assert.equal(existsSync(home(repo)), true);
   }
+});
+
+test("cleanBuilds removes only the builds of its own worktree", (t) => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "fermata-builds-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const env = { ...process.env, FERMATA_DEV_HOME: join(root, "cache") };
+  const git = (cwd, ...args) => execFileSync("git", args, { cwd, env, stdio: "pipe" });
+  const repo = join(root, "repo");
+  git(root, "init", "--quiet", "--initial-branch=main", repo);
+  const identity = ["-c", "user.name=test", "-c", "user.email=test@example.com"];
+  git(repo, ...identity, "commit", "--quiet", "--allow-empty", "-m", "base");
+  const [settled, busy] = ["settled", "busy"].map((name) => {
+    git(repo, "worktree", "add", "--quiet", "-b", name, join(root, name));
+    return join(root, name);
+  });
+  const folders = ["t", "core", "archive", "workspace", "tools", "webview"];
+  const left = (path) =>
+    folders.filter((name) => existsSync(join(checkoutHome(path, env).home, name)));
+  for (const path of [repo, settled, busy]) {
+    for (const name of folders) {
+      mkdirSync(join(checkoutHome(path, env).home, name), { recursive: true });
+    }
+  }
+  mkdirSync(join(settled, "src"));
+
+  assert.throws(() => cleanBuilds({ cwd: repo, env }), /main checkout/);
+  for (const cwd of [settled, join(settled, "src")]) {
+    assert.deepEqual(cleanBuilds({ cwd, env }), []);
+    assert.deepEqual(left(settled), ["archive", "workspace", "tools", "webview"]);
+  }
+  assert.deepEqual(left(busy), folders);
+  assert.deepEqual(left(repo), folders);
 });

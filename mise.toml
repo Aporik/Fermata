@@ -26,6 +26,10 @@ run = [
 description = "Delete merged branches and clean worktrees with their builds, development Archives, and Workspaces"
 run = "node tools/dev/run.mjs clean"
 
+[tasks."clean:builds"]
+description = "Delete the builds of the worktree it runs in, which T3 Code does when a thread settles"
+run = "node tools/dev/run.mjs clean:builds"
+
 [tasks."dev:ui"]
 description = "Preview the app on fixtures and its components without Cargo"
 run = "node tools/dev/run.mjs dev:ui"
