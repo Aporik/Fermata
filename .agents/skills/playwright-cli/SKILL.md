@@ -23,6 +23,8 @@ Use host `preview_*` tools when the user asks for shared browser work. For local
 ./.agents/node_modules/.bin/playwright-cli.cmd close
 ```
 
+If `open` cannot find Chrome, pass `--browser msedge`.
+
 ## Windows URLs with `&`
 
 `cmd.exe` and PowerShell treat `&` as a command separator, truncating query strings. Escape `&` with `^&` in `cmd.exe`, or use `--%` in PowerShell:
@@ -33,7 +35,7 @@ Use host `preview_*` tools when the user asks for shared browser work. For local
 
 ## Snapshots
 
-Each command returns a snapshot revision (`r1`, `r2`, ...). Small changes print an inline diff (`-` removed, `+` added, `...` unchanged siblings, `- None` unchanged) so you do not need to open the snapshot file. Open the saved `.playwright-cli/*.yml` file only on the first revision or when no diff section is printed. Use `find` or `snapshot --depth=4` on large pages.
+Each command returns a snapshot revision (`r1`, `r2`, ...). Small changes print an inline diff (`-` removed, `+` added, `...` unchanged siblings, `- None` unchanged) so you do not need to open the snapshot file. When an action prints no diff, such as on the first revision, run `snapshot` and read its output. `snapshot` writes no file, so the newest `.playwright-cli/*.yml` can be stale. Do not read page state from it. Use `find` or `snapshot --depth=4` on large pages.
 
 ## References
 
