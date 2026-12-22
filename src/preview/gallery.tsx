@@ -51,6 +51,8 @@ import styles from "./gallery.module.css";
 
 const surfaces = ["--surface", "--raised", "--hover", "--active", "--press", "--primary"];
 const textSizes = ["--text-badge", "--text-xs", "--text-sm", "--text-base", "--text-xl"];
+const springs = ["--spring-snap", "--spring-move", "--spring-pop"];
+const spaces = [2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 28, 32, 40, 48, 56, 64];
 const sorts = [
   { value: "newest", label: "최신순" },
   { value: "oldest", label: "오래된순" },
@@ -81,6 +83,7 @@ export function Gallery() {
   const [seek, setSeek] = createSignal(80);
   const [volume, setVolume] = createSignal(60);
   const [answer, setAnswer] = createSignal("아직 묻지 않았어요.");
+  const [moved, setMoved] = createSignal(false);
 
   async function ask() {
     const agreed = await confirm({
@@ -118,6 +121,37 @@ export function Gallery() {
             <p style={{ "font-size": `var(${token})` }}>느린 오후 Fermata ひととき 0123</p>
           )}
         </For>
+      </Group>
+
+      <Group title="움직임과 간격">
+        <Row>
+          <Button variant="outline" icon="swap" onClick={() => setMoved(!moved())}>
+            움직이기
+          </Button>
+        </Row>
+        <For each={springs}>
+          {(token) => (
+            <div class={styles.spring}>
+              {token}
+              <div>
+                <i
+                  data-moved={moved() ? "" : undefined}
+                  style={{ transition: `translate var(${token})` }}
+                />
+              </div>
+            </div>
+          )}
+        </For>
+        <Row>
+          <For each={spaces}>
+            {(space) => (
+              <div class={styles.space}>
+                <div style={{ width: `var(--space-${space})` }} />
+                {space}
+              </div>
+            )}
+          </For>
+        </Row>
       </Group>
 
       <Group title="버튼">

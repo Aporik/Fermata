@@ -44,6 +44,50 @@
   }
 }
 
+/* A dot that crosses its track on one spring. */
+.spring {
+  display: grid;
+  gap: var(--space-4);
+  font-size: var(--text-badge);
+  color: var(--fg-2);
+
+  > div {
+    container-type: inline-size;
+    /* About as far as a thumb or a row travels, so the spring shows as it does in the app. */
+    max-width: 240px;
+    padding: var(--space-4);
+    border-radius: var(--radius-full);
+    background: var(--active);
+  }
+
+  & i {
+    display: block;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: var(--primary);
+
+    &[data-moved] {
+      translate: calc(100cqw - 20px);
+    }
+  }
+}
+
+.space {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-4);
+  font-size: var(--text-badge);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-2);
+
+  > div {
+    height: 16px;
+    border-radius: var(--radius-xs);
+    background: var(--primary);
+  }
+}
+
 .form {
   margin-top: var(--space-16);
 }
