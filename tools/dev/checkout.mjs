@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
 
@@ -15,6 +16,27 @@ export function checkoutHome(canonical, env = process.env) {
     .digest("hex")
     .slice(0, 12);
   return { key, home: join(devCache(env), key) };
+}
+
+/**
+ * Records which checkout a build home belongs to, so `sweep` can tell when its owner is gone.
+ * Every development command calls it before it writes anything into the home.
+ */
+export function claimHome(canonical, env = process.env) {
+  const { home } = checkoutHome(canonical, env);
+  const owner = join(home, "owner");
+  if (existsSync(owner) && readFileSync(owner, "utf8") === canonical) return;
+  mkdirSync(home, { recursive: true });
+  // A torn write would name another checkout.
+  const temporary = `${owner}.${process.pid}`;
+  writeFileSync(temporary, canonical);
+  try {
+    renameSync(temporary, owner);
+  } catch (error) {
+    // Windows refuses the rename while another command of this checkout claims the home.
+    rmSync(temporary, { force: true });
+    if (readFileSync(owner, "utf8") !== canonical) throw error;
+  }
 }
 
 export function checkout(canonical, env = process.env) {

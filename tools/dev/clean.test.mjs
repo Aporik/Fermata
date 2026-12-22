@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -11,9 +13,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import test from "node:test";
-import { checkoutHome } from "./checkout.mjs";
-import { clean, cleanBuilds } from "./clean.mjs";
+import { checkoutHome, claimHome } from "./checkout.mjs";
+import { clean, cleanBuilds, sweep } from "./clean.mjs";
 
 test("clean removes merged work and keeps everything else", (t) => {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "fermata-clean-")));
@@ -257,4 +261,128 @@ test("cleanBuilds removes only the builds of its own worktree", (t) => {
   }
   assert.deepEqual(left(busy), folders);
   assert.deepEqual(left(repo), folders);
+});
+
+test("sweep removes what gone checkouts left and keeps what live ones own", (t) => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "fermata-sweep-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const env = { ...process.env, FERMATA_DEV_HOME: join(root, "cache") };
+  const git = (cwd, ...args) => execFileSync("git", args, { cwd, env, stdio: "pipe" });
+  const home = (path) => checkoutHome(path, env).home;
+  const build = (path) => {
+    for (const name of ["t", "core", "archive", "webview"]) {
+      mkdirSync(join(home(path), name), { recursive: true });
+      writeFileSync(join(home(path), name, "data"), name);
+    }
+  };
+  const repo = join(root, "repo");
+  git(root, "init", "--quiet", "--initial-branch=main", repo);
+  const identity = ["-c", "user.name=test", "-c", "user.email=test@example.com"];
+  git(repo, ...identity, "commit", "--quiet", "--allow-empty", "-m", "base");
+  const trees = join(root, "worktrees");
+  const worktree = (name) => {
+    const path = join(trees, name);
+    git(repo, "worktree", "add", "--quiet", "-b", name, path);
+    return path;
+  };
+
+  build(repo);
+  // Worktrees made before owner files existed have none.
+  const live = worktree("live");
+  build(live);
+  mkdirSync(join(live, "node_modules"));
+  const claimed = join(root, "claimed");
+  git(root, "clone", "--quiet", repo, claimed);
+  claimHome(claimed, env);
+  build(claimed);
+  // Another clone that has not run a command since owner files began.
+  const unclaimed = join(root, "unclaimed");
+  git(root, "clone", "--quiet", repo, unclaimed);
+  build(unclaimed);
+  // T3 Code removes a worktree with Git after its settle deleted the builds.
+  const removed = worktree("removed");
+  claimHome(removed, env);
+  build(removed);
+  git(repo, "worktree", "remove", removed);
+  // A crash or a manual delete leaves the registration behind.
+  const deleted = worktree("deleted");
+  claimHome(deleted, env);
+  build(deleted);
+  rmSync(deleted, { recursive: true });
+  // An owner file copied from another home names a checkout that hashes elsewhere.
+  const copied = join(root, "copied");
+  build(copied);
+  writeFileSync(join(home(copied), "owner"), join(root, "gone"));
+  const linked = join(root, "linked");
+  symlinkSync(home(claimed), home(linked), "junction");
+  // A clone on a drive that is unplugged now.
+  const letter = "QRSTUVWXYZ".split("").find((drive) => !existsSync(`${drive}:\\`));
+  const unplugged = process.platform === "win32" && letter ? `${letter}:\\clone` : undefined;
+  if (unplugged) {
+    build(unplugged);
+    writeFileSync(join(home(unplugged), "owner"), unplugged);
+  }
+  // A sweep that could not finish deleting.
+  const unfinished = `${home(join(root, "unfinished"))}.gone`;
+  mkdirSync(join(unfinished, "t"), { recursive: true });
+  const shared = join(env.FERMATA_DEV_HOME, "fm", "sidecars");
+  mkdirSync(shared);
+  const leftovers = [join(trees, "left"), join(env.FERMATA_DEV_HOME, "fm", "wt-left")];
+  for (const path of leftovers) {
+    mkdirSync(join(path, "node_modules", ".pnpm"), { recursive: true });
+    mkdirSync(join(path, ".agents", "node_modules"), { recursive: true });
+    mkdirSync(join(path, ".claude"));
+    symlinkSync(join(path, ".agents", "skills"), join(path, ".claude", "skills"), "junction");
+  }
+  const notes = join(trees, "notes");
+  mkdirSync(join(notes, "node_modules"), { recursive: true });
+  writeFileSync(join(notes, "notes.md"), "local");
+
+  for (const run of [1, 2]) {
+    const kept = sweep({ cwd: live, env });
+    assert.equal(kept.length, 1, kept.join("\n"));
+    for (const path of [unclaimed, copied]) assert.ok(kept[0].includes(home(path)), kept[0]);
+    assert.match(kept[0], /no owner recorded/);
+    for (const path of [repo, live, claimed, unclaimed, copied]) {
+      for (const name of ["t", "archive", "webview"]) {
+        assert.ok(existsSync(join(home(path), name, "data")), `run ${run}: ${path} ${name}`);
+      }
+    }
+    for (const path of [removed, deleted]) assert.equal(existsSync(home(path)), false, path);
+    if (unplugged) assert.ok(existsSync(join(home(unplugged), "archive", "data")));
+    assert.equal(existsSync(unfinished), false);
+    assert.ok(existsSync(join(home(linked), "t", "data")));
+    assert.ok(existsSync(shared));
+    for (const path of leftovers) assert.equal(existsSync(path), false, path);
+    assert.ok(existsSync(join(notes, "notes.md")));
+    assert.ok(existsSync(join(live, "node_modules")));
+  }
+  // The first sweep recorded the worktree's owner, so its home goes once the worktree does.
+  git(repo, "worktree", "remove", live, "--force");
+  sweep({ cwd: repo, env });
+  assert.equal(existsSync(home(live)), false);
+});
+
+test("commands of one checkout can claim its home at once", async () => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "fermata-claim-")));
+  try {
+    const env = { ...process.env, FERMATA_DEV_HOME: join(root, "cache") };
+    const checkouts = Array.from({ length: 50 }, (_, index) => join(root, `checkout-${index}`));
+    const script = `
+      import { claimHome } from ${JSON.stringify(pathToFileURL(join(import.meta.dirname, "checkout.mjs")).href)};
+      while (Date.now() < ${Date.now() + 1500});
+      for (const checkout of ${JSON.stringify(checkouts)}) claimHome(checkout);
+    `;
+    const runs = Array.from({ length: 6 }, () =>
+      promisify(execFile)(process.execPath, ["--input-type=module", "-e", script], { env }),
+    );
+    await Promise.all(runs);
+    for (const checkout of checkouts) {
+      const { home } = checkoutHome(checkout, env);
+      assert.equal(readFileSync(join(home, "owner"), "utf8"), checkout);
+      assert.deepEqual(readdirSync(home), ["owner"]);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
