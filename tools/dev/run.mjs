@@ -52,12 +52,16 @@ switch (command) {
             "--limit",
             "10000",
             "--json",
-            "headRefName,headRefOid",
+            "headRefName,headRefOid,baseRefName",
           ],
           { encoding: "utf8" },
         ),
       );
-      merged = prs.map((pr) => [pr.headRefName, pr.headRefOid]);
+      merged = prs.map((pr) => ({
+        branch: pr.headRefName,
+        head: pr.headRefOid,
+        base: pr.baseRefName,
+      }));
     } catch (error) {
       console.warn(`Keeping every branch, because gh could not list merged PRs. ${error.message}`);
     }
@@ -65,9 +69,13 @@ switch (command) {
     for (const reason of kept) console.warn(`Kept ${reason}`);
     break;
   }
-  case "clean:builds":
-    for (const reason of cleanBuilds({ cwd: process.cwd() })) console.warn(`Kept ${reason}`);
+  case "clean:builds": {
+    const kept = cleanBuilds({ cwd: process.cwd() });
+    for (const reason of kept) console.warn(`Kept ${reason}`);
+    // T3 Code then keeps the worktree, which is the only way back to its builds.
+    if (kept.length > 0) process.exitCode = 1;
     break;
+  }
   case "core":
   case "cargo": {
     if (command === "core") process.env.CARGO_TARGET_DIR = coreTarget;

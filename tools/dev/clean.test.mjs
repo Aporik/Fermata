@@ -52,19 +52,16 @@ test("clean removes merged work and keeps everything else", (t) => {
   commit(repo, "base");
   git(repo, "push", "--quiet", "--set-upstream", "origin", "main");
 
-  // GitHub lists the newest PR first, and a branch name can come back.
   const merged = [];
+  const merge = (branch, head, base = "main") => merged.push({ branch, head, base });
   const forget = (branch) => {
-    const [[, head]] = merged.splice(
-      merged.findIndex(([name]) => name === branch),
-      1,
-    );
-    return head;
+    const index = merged.findIndex((pr) => pr.branch === branch);
+    return merged.splice(index, 1)[0].head;
   };
   const worktree = (branch) => {
     const path = join(root, branch);
     git(repo, "worktree", "add", "--quiet", "-b", branch, path, "main");
-    merged.push([branch, commit(path, branch)]);
+    merge(branch, commit(path, branch));
     git(path, "push", "--quiet", "origin", branch);
     mkdirSync(join(home(path), "t"), { recursive: true });
     return path;
@@ -112,8 +109,9 @@ test("clean removes merged work and keeps everything else", (t) => {
   const scratch = worktree("scratch");
   writeFileSync(join(scratch, "notes"), "local");
   git(scratch, "config", "status.showUntrackedFiles", "no");
+  // GitHub lists the newest PR first, and an older one can have the same branch name.
   const reused = worktree("reused");
-  merged.push(["reused", git(repo, "rev-parse", "main")]);
+  merge("reused", git(repo, "rev-parse", "main"));
   const later = worktree("later");
   commit(later, "after-merge");
   const edited = worktree("edited");
@@ -121,13 +119,13 @@ test("clean removes merged work and keeps everything else", (t) => {
   git(repo, "branch", "open");
   // The PR's head branch has another name on GitHub.
   const renamed = worktree("renamed");
-  merged.push(["renamed-on-github", forget("renamed")]);
+  merge("renamed-on-github", forget("renamed"));
   // A delegate's branch that the merged head builds on.
   const absorbed = worktree("absorbed");
   const absorbedHead = forget("absorbed");
   const final = join(root, "final");
   git(repo, "worktree", "add", "--quiet", "-b", "final", final, "absorbed");
-  merged.push(["final", commit(final, "final")]);
+  merge("final", commit(final, "final"));
   const detached = (name, commit) => {
     const path = join(root, name);
     git(repo, "worktree", "add", "--quiet", "--detach", path, commit);
@@ -136,9 +134,16 @@ test("clean removes merged work and keeps everything else", (t) => {
   };
   const reviewed = detached("reviewed", absorbedHead);
   const fresh = detached("fresh", "main");
+  // The parent's own PR is still open when the PR stacked on it merges into it.
+  const parent = worktree("parent");
+  forget("parent");
+  const child = join(root, "child");
+  git(repo, "worktree", "add", "--quiet", "-b", "child", child, "parent");
+  merge("child", commit(child, "child"), "parent");
+  git(repo, "worktree", "add", "--quiet", "--orphan", "-b", "orphan", join(root, "orphan"));
   // The checkout that runs clean sits on merged work too.
   git(repo, "switch", "--quiet", "--create", "here");
-  merged.push(["here", commit(repo, "here")]);
+  merge("here", commit(repo, "here"));
   mkdirSync(join(home(repo), "t"), { recursive: true });
   mkdirSync(join(env.FERMATA_DEV_HOME, "fm", "removed"), { recursive: true });
 
@@ -165,8 +170,10 @@ test("clean removes merged work and keeps everything else", (t) => {
     assert.match(report, /^personal: .*\.claude\/skills/m);
     assert.match(report, /^personal-agents: .*\.claude\/agents/m);
     assert.match(report, /^scratch: .*notes/m);
-    assert.match(report, /^later: .*later has commits that no merged PR contains$/m);
+    assert.match(report, /^later: .*later has commits not found in a known merged PR$/m);
     assert.match(report, /^detached: .*fresh has no commits of its own$/m);
+    assert.match(report, /^parent: .*parent has commits not found in a known merged PR$/m);
+    assert.match(report, /^orphan: .*orphan has no commits of its own$/m);
     assert.equal(report.match(/^edited: /gm).length, 1, report);
     for (const path of [home(linked), linkedArchive]) {
       assert.equal(
@@ -182,6 +189,7 @@ test("clean removes merged work and keeps everything else", (t) => {
       "locked",
       "main",
       "open",
+      "parent",
       "personal",
       "personal-agents",
       "scratch",
@@ -189,12 +197,14 @@ test("clean removes merged work and keeps everything else", (t) => {
     assert.equal(git(repo, "branch", "--show-current"), "main");
     assert.equal(git(repo, "rev-parse", "main"), newest);
     assert.equal(existsSync(done), false);
-    for (const path of [renamed, absorbed, final, reused, reviewed]) {
+    for (const path of [renamed, absorbed, final, reused, reviewed, child]) {
       assert.equal(existsSync(path), false, path);
     }
     assert.equal(existsSync(join(home(reviewed), "t")), false);
     assert.ok(existsSync(join(home(fresh), "t")));
     assert.equal(existsSync(later), true);
+    assert.ok(existsSync(join(parent, "parent")));
+    assert.ok(existsSync(join(home(parent), "t")));
     for (const name of ["t", "core", "archive", "workspace", "tools"]) {
       assert.equal(existsSync(join(home(done), name)), false, name);
     }
@@ -239,6 +249,8 @@ test("cleanBuilds removes only the builds of its own worktree", (t) => {
   mkdirSync(join(settled, "src"));
 
   assert.throws(() => cleanBuilds({ cwd: repo, env }), /main checkout/);
+  const misled = { ...env, GIT_DIR: join(repo, ".git", "worktrees", "settled") };
+  assert.throws(() => cleanBuilds({ cwd: repo, env: misled }), /main checkout/);
   for (const cwd of [settled, join(settled, "src")]) {
     assert.deepEqual(cleanBuilds({ cwd, env }), []);
     assert.deepEqual(left(settled), ["archive", "workspace", "tools", "webview"]);

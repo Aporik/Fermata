@@ -38,12 +38,12 @@ Product decisions live in `docs/roadmap.md`. Read it before changing product beh
 
 Before opening a PR, review it once at the tier of its riskiest change. When unsure, pick the higher tier. pstack skills load only on request, so read the named skill's `SKILL.md` under `.agents/skills/` and follow it.
 
-| Change                                                                                                                    | Review                                                                                                                                                             |
-| ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Docs, comments, formatting                                                                                                | Review the diff yourself                                                                                                                                           |
-| Features and bug fixes                                                                                                    | One fresh agent that did not write the change, briefed with `.agents/agents/thermo-nuclear-review-subagent.md` and `.agents/skills/thermo-nuclear-review/SKILL.md` |
-| Complex refactors, or code touching storage, concurrency, or data integrity, including `crates/fermata-core/src/archive/` | `thermos`                                                                                                                                                          |
-| Large architecture changes                                                                                                | `interrogate` on the design before implementing, then `thermos` on the diff                                                                                        |
+| Change | Review |
+| --- | --- |
+| Docs, comments, formatting | Review the diff yourself |
+| Features and bug fixes | One fresh agent that did not write the change, briefed with `.agents/agents/thermo-nuclear-review-subagent.md` and `.agents/skills/thermo-nuclear-review/SKILL.md` |
+| Complex refactors, or code touching storage, concurrency, or data integrity, including `crates/fermata-core/src/archive/` | `thermos` |
+| Large architecture changes | `interrogate` on the design before implementing, then `thermos` on the diff |
 
 Fix confirmed defects. Skip taste and speculative findings. Do not review again after fixes unless a fix changes the design or raises the tier. Name the tier and outcome under `## Verification` in the PR description.
 
