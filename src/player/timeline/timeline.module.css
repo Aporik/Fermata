@@ -47,6 +47,14 @@
   align-items: center;
   gap: 2px;
   padding-right: 4px;
+
+  > [aria-expanded] > [data-icon] {
+    transition: rotate var(--dur-fast) var(--ease-out);
+  }
+
+  > [aria-expanded="true"] > [data-icon] {
+    rotate: 90deg;
+  }
 }
 
 .seek {

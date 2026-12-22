@@ -13,7 +13,8 @@ registerHooks({
     }
   },
 });
-const { entryOf, filtered, find, hitRows, playingEntry, timeline } = await import("./timeline.ts");
+const { entryOf, filtered, find, hitRows, playingEntry, sameEntries, timeline } =
+  await import("./timeline.ts");
 const { queryWords } = await import("../transcripts/find.ts");
 
 /** A setlist line placed at `at`, or unplaced with `null`. */
@@ -345,4 +346,20 @@ test("the second of two identical sentences keeps its own saved rows", () => {
   assert.equal(first.text, second.text);
   assert.equal(second.rows[0].start, 12);
   assert.equal(second.seek.start, 12);
+});
+
+test("an edit keeps entries by key, and by time and title when it copies the list", () => {
+  const list = (songs) => timeline({ ...stream(), songs, tracks: [], talk: [], rows: [] });
+  const own = (id, title, at) => song(0, title, at, { key: { kind: "authored", id } });
+  const before = list([song(1, "Silver Rain", 120), song(2, "Silver Rain", 400)]);
+  const songs = (entries) => entries.filter((entry) => entry.kind === "song");
+  const moved = list([song(1, "Silver Rain", 500), song(2, "Silver Rain", 400)]);
+  assert.deepEqual(sameEntries(songs(before), songs(moved)), [1, 0]);
+  const copied = list([
+    own("a", "Silver Rain", 120),
+    own("b", "Morning Glass", 300),
+    own("c", "Silver Rain", 400),
+    own("d", "Silver Rain", 400),
+  ]);
+  assert.deepEqual(sameEntries(songs(before), songs(copied)), [0, undefined, 1, undefined]);
 });

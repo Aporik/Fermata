@@ -105,7 +105,7 @@ export function TalkLine(props: {
         </button>
         <Show when={rows().length > 0}>
           <IconButton
-            icon={props.expanded ? "chevronDown" : "chevronRight"}
+            icon="chevronRight"
             label={props.expanded ? "원문 접기" : "원문 펼치기"}
             size="sm"
             aria-expanded={props.expanded ? "true" : "false"}

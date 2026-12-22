@@ -168,6 +168,29 @@ function songKey(row: SongRow) {
   return `song:${rowKey(row.key)}`;
 }
 
+/**
+ * The index in `before` of each entry of `after`. Copying a collected list for its first own song
+ * gives every row a new key, so songs also match by their time and titles.
+ */
+export function sameEntries(before: Entry[], after: Entry[]): (number | undefined)[] {
+  const byKey = new Map(before.map((entry, index) => [entry.key, index]));
+  const found = after.map((entry) => byKey.get(entry.key));
+  const taken = new Set(found);
+  return found.map((known, index) => {
+    const text = songText(after[index]);
+    if (known !== undefined || text === undefined) return known;
+    const copied = before.findIndex((entry, at) => !taken.has(at) && songText(entry) === text);
+    if (copied < 0) return undefined;
+    taken.add(copied);
+    return copied;
+  });
+}
+
+function songText(entry: Entry | undefined) {
+  if (entry?.kind !== "song" || !entry.row) return undefined;
+  return JSON.stringify([entry.row.start?.seconds, entry.row.songs.map((song) => song.title)]);
+}
+
 /** The entries a filter keeps. */
 export function filtered(entries: Entry[], filter: Filter): Entry[] {
   if (filter === "all") return entries;
