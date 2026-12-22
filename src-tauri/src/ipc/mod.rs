@@ -101,7 +101,6 @@ pub fn builder() -> Builder<tauri::Wry> {
             music::setlists::create_song,
             music::setlists::search_song_lines,
             music::songs::song_page,
-            music::songs::song_insights,
             music::songs::channel_song_stats,
             clips::pick_export_folder,
             clips::export_clip,

@@ -546,7 +546,6 @@ function answering(answer: () => Promise<never>): LibrarySource {
     playlists: answer,
     playlist: answer,
     song: answer,
-    insights: answer,
     channelSongs: answer,
   };
 }

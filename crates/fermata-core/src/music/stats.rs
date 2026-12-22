@@ -116,10 +116,6 @@ pub struct SongRank {
     pub title: String,
     pub artist: Option<String>,
     pub count: u32,
-    /// Channels that sang it.
-    pub channels: u32,
-    /// The channel, when only one sang it.
-    pub only: Option<ChannelName>,
     pub recent: u32,
     pub previous: u32,
     /// The newest dated broadcast that holds it.
@@ -142,7 +138,6 @@ pub struct ArtistRank {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ChannelSinging {
-    pub channel: ChannelName,
     pub items: u32,
     /// Items with at least one song line.
     pub sung: u32,
@@ -158,22 +153,11 @@ pub struct ChannelSinging {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
-pub struct Insights {
+pub struct ChannelStats {
+    pub singing: ChannelSinging,
     /// Most performances first.
     pub songs: Vec<SongRank>,
     /// Most gained over the previous 30 days first, of songs sung in the last 30.
-    pub trending: Vec<SongRank>,
-    pub artists: Vec<ArtistRank>,
-    /// Channels with songs or analyzed sound, most performances first.
-    pub channels: Vec<ChannelSinging>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-#[serde(rename_all = "camelCase")]
-pub struct ChannelStats {
-    pub singing: ChannelSinging,
-    pub songs: Vec<SongRank>,
     pub trending: Vec<SongRank>,
     pub artists: Vec<ArtistRank>,
 }
@@ -380,12 +364,6 @@ pub fn song_page(
     }))
 }
 
-/// Counts of one song while tallying.
-struct SongTally {
-    rank: SongRank,
-    channels: Vec<ChannelName>,
-}
-
 struct ArtistTally {
     rank: ArtistRank,
     songs: HashSet<String>,
@@ -394,10 +372,9 @@ struct ArtistTally {
 /// Songs and artists of the streams, newest first, which name songs and artists as they show.
 #[derive(Default)]
 struct Tally {
-    songs: HashMap<String, SongTally>,
+    songs: HashMap<String, SongRank>,
     artists: HashMap<String, ArtistTally>,
-    /// Per channel: items with lines, performances and distinct songs.
-    channels: HashMap<ChannelId, (u32, u32, HashSet<String>)>,
+    performances: u32,
 }
 
 impl Tally {
@@ -405,36 +382,23 @@ impl Tally {
         let mut tally = Self::default();
         for stream in streams {
             let on = day(stream.published.as_ref(), offset);
-            let channel = channel_name(stream.channel);
-            let counts = tally.channels.entry(channel.id).or_default();
-            counts.0 += 1;
             for line in stream.lines {
                 for song in line.distinct() {
-                    counts.1 += 1;
-                    counts.2.insert(song.key.clone());
-                    let found =
-                        (tally.songs.entry(song.key.clone())).or_insert_with(|| SongTally {
-                            rank: SongRank {
-                                key: song.key.clone(),
-                                title: song.title.clone(),
-                                artist: song.artist.clone(),
-                                count: 0,
-                                channels: 0,
-                                only: None,
-                                recent: 0,
-                                previous: 0,
-                                last: stream.at,
-                            },
-                            channels: Vec::new(),
-                        });
-                    found.rank.count += 1;
+                    tally.performances += 1;
+                    let found = (tally.songs.entry(song.key.clone())).or_insert_with(|| SongRank {
+                        key: song.key.clone(),
+                        title: song.title.clone(),
+                        artist: song.artist.clone(),
+                        count: 0,
+                        recent: 0,
+                        previous: 0,
+                        last: stream.at,
+                    });
+                    found.count += 1;
                     match ago(on, today) {
-                        Some(ago) if ago < PERIOD => found.rank.recent += 1,
-                        Some(ago) if ago < 2 * PERIOD => found.rank.previous += 1,
+                        Some(ago) if ago < PERIOD => found.recent += 1,
+                        Some(ago) if ago < 2 * PERIOD => found.previous += 1,
                         _ => {}
-                    }
-                    if !found.channels.contains(&channel) {
-                        found.channels.push(channel.clone());
                     }
                     let Some(artist) = song.artist.as_deref() else {
                         continue;
@@ -460,16 +424,7 @@ impl Tally {
     }
 
     fn songs(&self) -> Vec<SongRank> {
-        let mut songs: Vec<SongRank> = (self.songs.values())
-            .map(|found| SongRank {
-                channels: u32::try_from(found.channels.len()).unwrap_or(u32::MAX),
-                only: match found.channels.as_slice() {
-                    [only] => Some(only.clone()),
-                    _ => None,
-                },
-                ..found.rank.clone()
-            })
-            .collect();
+        let mut songs: Vec<SongRank> = self.songs.values().cloned().collect();
         songs.sort_by(|a, b| {
             (Reverse(a.count), Reverse(a.last), &a.title, &a.key).cmp(&(
                 Reverse(b.count),
@@ -497,30 +452,33 @@ impl Tally {
         });
         artists
     }
+}
 
-    fn singing(&self, channel: &ChannelEntry, read: &Read, audio: &AudioResults) -> ChannelSinging {
-        let id = channel.record.id();
-        let (sung, performances, songs) = self.channels.get(&id).map_or((0, 0, 0), |c| {
-            (c.0, c.1, u32::try_from(c.2.len()).unwrap_or(u32::MAX))
-        });
-        let mut singing = ChannelSinging {
-            channel: channel_name(channel),
-            items: 0,
-            sung,
-            performances,
-            songs,
-            singing: 0.0,
-            analyzed: 0.0,
-        };
-        for entry in read.items.values().filter(|entry| entry.owner == id) {
-            singing.items += 1;
-            if let Some((heard, covered)) = coverage(entry, audio) {
-                singing.singing += heard;
-                singing.analyzed += covered;
-            }
+/// The singing of `channel`, whose streams `tally` counted.
+fn singing(
+    channel: ChannelId,
+    sung: usize,
+    tally: &Tally,
+    read: &Read,
+    audio: &AudioResults,
+) -> ChannelSinging {
+    let count = |len: usize| u32::try_from(len).unwrap_or(u32::MAX);
+    let mut singing = ChannelSinging {
+        items: 0,
+        sung: count(sung),
+        performances: tally.performances,
+        songs: count(tally.songs.len()),
+        singing: 0.0,
+        analyzed: 0.0,
+    };
+    for entry in (read.items.values()).filter(|entry| entry.owner == channel) {
+        singing.items += 1;
+        if let Some((heard, covered)) = coverage(entry, audio) {
+            singing.singing += heard;
+            singing.analyzed += covered;
         }
-        singing
     }
+    singing
 }
 
 /// Songs sung in the last 30 days, most gained first.
@@ -560,27 +518,6 @@ fn coverage(entry: &ItemEntry, audio: &AudioResults) -> Option<(f64, f64)> {
     Some((heard, analysis.duration))
 }
 
-/// Songs, artists and singing across the Archive.
-pub fn insights(workspace: &Workspace, now: Timestamp, offset: Offset) -> index::Result<Insights> {
-    let read = Read::load(workspace)?;
-    let audio = workspace.audio_results()?;
-    let tally = Tally::new(&read.streams(None), offset.to_datetime(now).date(), offset);
-    let songs = tally.songs();
-    let mut channels: Vec<ChannelSinging> = (read.channels.values())
-        .map(|channel| tally.singing(channel, &read, &audio))
-        .filter(|channel| channel.performances > 0 || channel.analyzed > 0.0)
-        .collect();
-    channels.sort_by(|a, b| {
-        (Reverse(a.performances), &a.channel.name).cmp(&(Reverse(b.performances), &b.channel.name))
-    });
-    Ok(Insights {
-        trending: trending(&songs),
-        artists: tally.artists(),
-        songs,
-        channels,
-    })
-}
-
 /// One channel's repertoire, artists and singing, or `None` when the Workspace lacks it.
 pub fn channel_stats(
     workspace: &Workspace,
@@ -589,15 +526,15 @@ pub fn channel_stats(
     offset: Offset,
 ) -> index::Result<Option<ChannelStats>> {
     let read = Read::load(workspace)?;
-    let Some(entry) = read.channels.get(&channel) else {
+    if !read.channels.contains_key(&channel) {
         return Ok(None);
-    };
+    }
     let audio = workspace.audio_results()?;
     let streams = read.streams(Some(channel));
     let tally = Tally::new(&streams, offset.to_datetime(now).date(), offset);
     let songs = tally.songs();
     Ok(Some(ChannelStats {
-        singing: tally.singing(entry, &read, &audio),
+        singing: singing(channel, streams.len(), &tally, &read, &audio),
         trending: trending(&songs),
         artists: tally.artists(),
         songs,

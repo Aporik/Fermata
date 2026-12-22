@@ -36,7 +36,6 @@ export type Route =
   | { kind: "import" }
   | { kind: "search"; search: Search }
   | { kind: "song"; key: string }
-  | { kind: "insights" }
   | { kind: "records" }
   | { kind: "collection"; id: CollectionId }
   | { kind: "playlists" }
@@ -70,7 +69,6 @@ export function routeFromHash(hash: string, initial?: ChannelId): Route {
   if (search) return { kind: "search", search };
   const song = hash.match(/^#songs\/(.+)$/)?.[1];
   if (song !== undefined) return { kind: "song", key: decodeURIComponent(song) };
-  if (hash === "#insights") return { kind: "insights" };
   if (hash === "#records") return { kind: "records" };
   const collection = hash.match(/^#collection\/([\w-]+)$/)?.[1];
   if (collection) return { kind: "collection", id: collection };

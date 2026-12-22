@@ -1,7 +1,6 @@
 import type {
   ChannelId,
   ChannelStats,
-  Insights,
   ItemId,
   LibraryItem,
   LibraryPlaylist,
@@ -31,8 +30,6 @@ export interface LibrarySource {
   transcripts(scope: SearchScope): Promise<TranscriptResults>;
   /** Every performance of the song `key`, or `null` when none is left. */
   song(key: string): Promise<SongPage | null>;
-  /** Songs, artists and singing across the Archive. */
-  insights(): Promise<Insights>;
   /** One channel's repertoire, artists and singing. */
   channelSongs(channel: ChannelId): Promise<ChannelStats | null>;
   playlists(): Promise<LibraryPlaylist[]>;

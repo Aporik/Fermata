@@ -3,7 +3,6 @@ import type {
   ChannelCount,
   ChannelId,
   ChannelSinging,
-  Insights,
   LibraryItem,
   Performance,
   Song,
@@ -86,16 +85,12 @@ function ranks(lines: SungLine[]): SongRank[] {
     }
   return [...found.values()]
     .map(({ song, lines: sung }): SongRank => {
-      const channels = [...new Map(sung.map((l) => [l.item.channel, l.item])).values()];
       const trend = trendOf(sung);
       return {
         key: song.key,
         title: song.title,
         artist: song.artist,
         count: sung.length,
-        channels: channels.length,
-        only:
-          channels.length === 1 ? { id: channels[0].channel, name: channels[0].channelName } : null,
         recent: trend.recent,
         previous: trend.previous,
         last: sung[0]?.item.published?.precision === "exact" ? sung[0].item.published.at : null,
@@ -130,7 +125,6 @@ function singing(items: LibraryItem[], lines: SungLine[], channel: ChannelId): C
   const sung = lines.filter((line) => line.item.channel === channel);
   const analyzed = own.filter((item) => item.media === "saved");
   return {
-    channel: { id: channel, name: own[0]?.channelName ?? channel },
     items: own.length,
     sung: new Set(sung.map((line) => line.item.id)).size,
     performances: sung.reduce((sum, line) => sum + distinct(line.songs).length, 0),
@@ -144,7 +138,7 @@ function singing(items: LibraryItem[], lines: SungLine[], channel: ChannelId): C
 export function songStats(
   items: LibraryItem[],
   lines: SungLine[],
-): Pick<LibrarySource, "song" | "insights" | "channelSongs"> {
+): Pick<LibrarySource, "song" | "channelSongs"> {
   return {
     song: async (key) => {
       const sung = lines.filter((line) => line.songs.some((song) => song.key === key));
@@ -183,18 +177,6 @@ export function songStats(
         first: (dated.at(-1) ?? streams.at(-1)!).item.id,
         trend: trendOf(sung),
         streams,
-      };
-    },
-    insights: async (): Promise<Insights> => {
-      const songs = ranks(lines);
-      const channels = [...new Set(items.map((item) => item.channel))]
-        .map((channel) => singing(items, lines, channel))
-        .filter((channel) => channel.performances > 0 || (channel.analyzed ?? 0) > 0);
-      return {
-        songs,
-        trending: songs.filter((song) => song.recent > 0).slice(0, 10),
-        artists: artists(lines),
-        channels,
       };
     },
     channelSongs: async (channel) => {

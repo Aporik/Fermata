@@ -32,21 +32,6 @@ function factsOf(singing: ChannelSinging): Fact[] {
   ];
 }
 
-/** A channel's singing in one line. */
-export function SingingFacts(props: { singing: ChannelSinging }) {
-  return (
-    <span class={styles.line}>
-      <For each={factsOf(props.singing).slice(1)}>
-        {(fact) => (
-          <span title={fact.title}>
-            {fact.label} {fact.value}
-          </span>
-        )}
-      </For>
-    </span>
-  );
-}
-
 /** A channel's singing as tiles. */
 export function SingingTiles(props: { singing: ChannelSinging }) {
   return (

@@ -87,7 +87,7 @@ export function VideoCard(
                       class={styles.target}
                       onClick={() => selection().onToggle()}
                     >
-                      {props.title}
+                      <span class={styles.name}>{props.title}</span>
                     </button>
                   )}
                 </Match>

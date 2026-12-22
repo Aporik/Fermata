@@ -345,58 +345,31 @@ fn statistics_rank_songs_and_take_singing_from_analysis_alone() {
         .save_audio(&remote("b"), &analyzed(&[(0.0, 3000.0)], 3000.0))
         .unwrap();
 
-    let insights = insights(&f.workspace, now(), Offset::UTC).unwrap();
-    let ranks: Vec<_> = (insights.songs.iter())
-        .map(|s| (s.title.as_str(), s.count, s.channels))
+    let stats = channel_stats(&f.workspace, creator, now(), Offset::UTC)
+        .unwrap()
+        .unwrap();
+    let ranks: Vec<_> = (stats.songs.iter())
+        .map(|s| (s.title.as_str(), s.count))
         .collect();
-    assert_eq!(
-        ranks,
-        [
-            ("Sora", 3, 2),
-            ("Kaze", 3, 1),
-            ("Ame", 2, 2),
-            ("Niji", 1, 1)
-        ]
-    );
-    let only = insights.songs[1].only.as_ref().map(|c| c.name.as_str());
-    assert_eq!(only, Some("Creator"));
-    assert!(insights.songs[0].only.is_none());
-    let trending: Vec<_> = (insights.trending.iter())
+    assert_eq!(ranks, [("Kaze", 3), ("Sora", 2), ("Ame", 1)]);
+    let trending: Vec<_> = (stats.trending.iter())
         .map(|s| (s.title.as_str(), s.recent, s.previous))
         .collect();
-    assert_eq!(
-        trending,
-        [
-            ("Sora", 2, 1),
-            ("Kaze", 2, 1),
-            ("Niji", 1, 0),
-            ("Ame", 1, 1)
-        ]
-    );
-    let artists: Vec<_> = (insights.artists.iter())
+    assert_eq!(trending, [("Kaze", 2, 1), ("Sora", 1, 1)]);
+    let artists: Vec<_> = (stats.artists.iter())
         .map(|a| (a.name.as_str(), a.count, a.songs))
         .collect();
-    assert_eq!(artists, [("Kumo", 5, 2), ("Fuu", 4, 2)]);
-    let channels: Vec<_> = (insights.channels.iter())
-        .map(|c| {
-            (
-                c.channel.name.as_str(),
-                c.items,
-                c.sung,
-                c.performances,
-                c.songs,
-                c.singing,
-                c.analyzed,
-            )
-        })
-        .collect();
-    assert_eq!(
-        channels,
-        [
-            ("Creator", 2, 2, 6, 3, 900.0, 3600.0),
-            ("Guest", 1, 1, 3, 3, 0.0, 0.0)
-        ]
-    );
+    assert_eq!(artists, [("Kumo", 3, 2), ("Fuu", 3, 1)]);
+    let ChannelSinging {
+        items,
+        sung,
+        performances,
+        songs,
+        singing,
+        analyzed,
+    } = stats.singing;
+    assert_eq!((items, sung, performances, songs), (2, 2, 6, 3));
+    assert_eq!((singing, analyzed), (900.0, 3600.0));
 
     let stats = channel_stats(&f.workspace, guest, now(), Offset::UTC)
         .unwrap()
@@ -407,8 +380,8 @@ fn statistics_rank_songs_and_take_singing_from_analysis_alone() {
         .map(|s| (s.title.as_str(), s.count))
         .collect();
     assert_eq!(ranks, [("Ame", 1), ("Niji", 1), ("Sora", 1)]);
-    assert!(stats.songs.iter().all(|s| s.channels == 1));
     assert_eq!(stats.singing.performances, 3);
+    assert_eq!((stats.singing.singing, stats.singing.analyzed), (0.0, 0.0));
     assert!(
         channel_stats(
             &f.workspace,
@@ -489,10 +462,6 @@ fn timing() {
     time("song page", &mut || {
         let page = f.page(&key).unwrap();
         assert!(page.count > 10);
-    });
-    time("insights", &mut || {
-        let found = insights(&f.workspace, now(), Offset::UTC).unwrap();
-        assert_eq!(found.songs.len(), SONGS);
     });
     time("channel stats", &mut || {
         let found = channel_stats(&f.workspace, channels[0], now(), Offset::UTC).unwrap();
@@ -650,7 +619,9 @@ fn merged_and_redirected_links_count_as_their_targets_without_rewriting_the_arch
     let niji_page = f.page(&format!("artist_title:{kumo}:niji")).unwrap();
     assert_eq!(niji_page.length, Some(180.0));
     assert!(f.page(&format!("work:{old_sora}")).is_none());
-    let ranks = insights(&f.workspace, now(), Offset::UTC).unwrap();
+    let ranks = channel_stats(&f.workspace, creator, now(), Offset::UTC)
+        .unwrap()
+        .unwrap();
     let counts: Vec<(&str, u32)> = (ranks.songs.iter())
         .map(|rank| (rank.title.as_str(), rank.count))
         .collect();

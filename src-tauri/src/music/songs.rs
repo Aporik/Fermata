@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use fermata_core::archive::ChannelId;
 use fermata_core::index::Workspace;
-use fermata_core::music::stats::{self, ChannelStats, Insights, SongPage};
+use fermata_core::music::stats::{self, ChannelStats, SongPage};
 use jiff::Timestamp;
 use jiff::tz::Offset;
 use tauri::State;
@@ -40,23 +40,6 @@ pub async fn song_page(
     blocking(opened, move |library| {
         read(&library, &db, offset, |workspace, songs, now, offset| {
             stats::song_page(workspace, &songs.layers(), &key, now, offset)
-        })
-    })
-    .await
-}
-
-/// Songs, artists and singing across the Archive.
-#[tauri::command]
-#[specta::specta]
-pub async fn song_insights(
-    offset: i32,
-    opened: State<'_, Opened>,
-    db: State<'_, Arc<SongDb>>,
-) -> Result<Insights, String> {
-    let db = Arc::clone(&db);
-    blocking(opened, move |library| {
-        read(&library, &db, offset, |workspace, _, now, offset| {
-            stats::insights(workspace, now, offset)
         })
     })
     .await

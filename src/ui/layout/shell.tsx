@@ -62,14 +62,8 @@ export function Shell(props: {
   );
 }
 
-/** A collapsed sidebar shows only `compactIcon` when it is set, and the children otherwise. */
-export function NavSection(props: {
-  label: string;
-  href: string;
-  compactIcon?: IconName;
-  current?: boolean;
-  children: JSX.Element;
-}) {
+/** A titled list. A collapsed sidebar shows it without the title. */
+export function NavSection(props: { label: string; href: string; children: JSX.Element }) {
   const compact = useContext(Compact);
   return (
     <div class={styles.section} role="group" aria-label={props.label}>
@@ -79,11 +73,7 @@ export function NavSection(props: {
           <Icon name="chevronRight" />
         </a>
       </Show>
-      <Show when={compact() && props.compactIcon} fallback={props.children}>
-        {(icon) => (
-          <NavItem label={props.label} href={props.href} icon={icon()} current={props.current} />
-        )}
-      </Show>
+      {props.children}
     </div>
   );
 }
