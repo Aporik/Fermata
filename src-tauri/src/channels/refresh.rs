@@ -68,7 +68,8 @@ impl ScanEventDto {
             created: count(page.created),
             updated: count(page.updated),
             skipped: count(page.skipped),
-            feed_error: page.feed_error,
+            // A members listing that failed says it here too, and has no feed.
+            feed_error: page.feed.and(page.feed_error),
             index_stale: page.index_stale,
         }
     }
