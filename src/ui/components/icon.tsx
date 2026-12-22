@@ -24,7 +24,6 @@ import position from "remixicon/icons/Map/map-pin-time-line.svg?raw";
 import youtube from "remixicon/icons/Logos/youtube-line.svg?raw";
 import capture from "remixicon/icons/Media/camera-line.svg?raw";
 import captions from "remixicon/icons/Media/closed-captioning-fill.svg?raw";
-import manage from "remixicon/icons/Media/equalizer-line.svg?raw";
 import fullscreen from "remixicon/icons/Media/fullscreen-line.svg?raw";
 import fullscreenExit from "remixicon/icons/Media/fullscreen-exit-line.svg?raw";
 import music from "remixicon/icons/Media/music-2-line.svg?raw";
@@ -41,7 +40,6 @@ import speed from "remixicon/icons/Media/speed-up-line.svg?raw";
 import next from "remixicon/icons/Media/skip-forward-fill.svg?raw";
 import muted from "remixicon/icons/Media/volume-mute-fill.svg?raw";
 import volume from "remixicon/icons/Media/volume-up-fill.svg?raw";
-import glow from "remixicon/icons/Weather/shining-line.svg?raw";
 import key from "remixicon/icons/Others/key-2-line.svg?raw";
 import add from "remixicon/icons/System/add-line.svg?raw";
 import warning from "remixicon/icons/System/alert-line.svg?raw";
@@ -70,7 +68,6 @@ import unmaximize from "remixicon/icons/System/checkbox-multiple-blank-line.svg?
 import minimize from "remixicon/icons/System/subtract-line.svg?raw";
 import waiting from "remixicon/icons/System/time-line.svg?raw";
 import people from "remixicon/icons/User & Faces/team-line.svg?raw";
-import analyze from "remixicon/icons/Media/voiceprint-line.svg?raw";
 import arrowDown from "remixicon/icons/Arrows/arrow-down-line.svg?raw";
 import arrowUp from "remixicon/icons/Arrows/arrow-up-line.svg?raw";
 import comment from "remixicon/icons/Communication/chat-1-line.svg?raw";
@@ -96,7 +93,6 @@ import styles from "./icon.module.css";
 
 export const icons = {
   add,
-  analyze,
   arrowDown,
   arrowUp,
   autoplay,
@@ -131,7 +127,6 @@ export const icons = {
   fullscreen,
   fullscreenExit,
   gift,
-  glow,
   hide,
   history,
   home,
@@ -141,7 +136,6 @@ export const icons = {
   languages,
   link,
   loading,
-  manage,
   maximize,
   members,
   minimize,

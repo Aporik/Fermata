@@ -32,7 +32,6 @@ import {
   PopoverNew,
   PopoverRadio,
   PopoverSeparator,
-  PopoverSwitch,
 } from "../ui/components/popover";
 import { NameForm } from "../ui/components/name-form";
 import { Progress } from "../ui/components/progress";
@@ -220,8 +219,7 @@ export function Gallery() {
               when={sortPage()}
               fallback={
                 <div>
-                  <PopoverSwitch
-                    icon="members"
+                  <PopoverCheck
                     label="회원 전용"
                     checked={membersOnly()}
                     onChange={setMembersOnly}
